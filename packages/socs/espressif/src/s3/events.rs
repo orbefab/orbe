@@ -9,7 +9,9 @@
 //! checks at each poll.
 
 use super::clock::Tick;
-use super::soc::{AES, LEDC, PCNT, RMT, RSA, SPI2, SPI3, SYSTIMER, TIMG0, TIMG1, USB_SERIAL_JTAG};
+use super::soc::{
+    AES, LEDC, PCNT, RMT, RSA, SHA, SPI0, SPI1, SPI2, SPI3, SYSTIMER, TIMG0, TIMG1, USB_SERIAL_JTAG,
+};
 use super::uart::Uarts;
 use super::usb;
 
@@ -54,6 +56,10 @@ impl Peripheral {
 
 const EVERY: u16 = (1 << Peripheral::ALL.len()) - 1;
 
+/// The first and last 4 KB blocks of the Wi-Fi MAC's registers, `0x6003_3000` to `0x6003_5fff`.
+const WIFI_MAC: u32 = 0x6003_3000;
+const WIFI_MAC_END: u32 = 0x6003_5000;
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Events {
     at: [Option<Tick>; Peripheral::ALL.len()],
@@ -80,9 +86,10 @@ impl Events {
     }
 
     /// Forgets the events an access to the register at `addr` can move. The UART's receivers
-    /// sample their pads, so an access that can drive a pad forgets the UART's event too. An
-    /// access to a block not named here, such as the GPIO matrix, the clocks or the gates,
-    /// forgets every event.
+    /// sample their pads, so an access that can drive a pad forgets the UART's event too. SHA,
+    /// SPI0 and SPI1 have no event and move none, and the Wi-Fi MAC's blocks move only the
+    /// radio's. An access to a block not named here, such as the GPIO matrix, the clocks or the
+    /// gates, forgets every event.
     #[inline]
     pub(crate) fn touch(&mut self, addr: u32) {
         let moved = match addr & !0xfff {
@@ -99,6 +106,8 @@ impl Events {
             AES => Peripheral::Aes.bit(),
             RSA => Peripheral::Rsa.bit(),
             base if Uarts::index(base).is_some() => Peripheral::Uart.bit() | Peripheral::Pcnt.bit(),
+            SHA | SPI0 | SPI1 => 0,
+            WIFI_MAC..=WIFI_MAC_END => Peripheral::Radio.bit(),
             _ => EVERY,
         };
         self.held &= !moved;
@@ -224,10 +233,22 @@ mod tests {
                 true, true, true, true, true, true, true, true, true, false, true
             ]
         );
-        keep_all(&mut events);
-        // The Wi-Fi MAC's block is not named, so an access there forgets every event.
-        events.touch(0x6003_3d08);
-        assert_eq!(left(&events), [false; 11]);
+        for addr in [0x6003_3d08, 0x6003_42f8, 0x6003_5018] {
+            keep_all(&mut events);
+            events.touch(addr);
+            assert_eq!(
+                left(&events),
+                [
+                    true, true, true, true, true, true, true, true, true, true, false
+                ],
+                "{addr:#x}"
+            );
+        }
+        for addr in [SHA + 0x80, SPI0 + 0x18, SPI1, SPI1 + 0xc0] {
+            keep_all(&mut events);
+            events.touch(addr);
+            assert_eq!(left(&events), [true; 11], "{addr:#x}");
+        }
         keep_all(&mut events);
         events.touch(GPIO + 4);
         assert_eq!(left(&events), [false; 11]);

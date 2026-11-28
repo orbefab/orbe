@@ -152,6 +152,14 @@ pub trait Bus {
         None
     }
 
+    /// The word at `addr`, a multiple of 4, when it lies in memory that a load reads with no
+    /// side effect and that changes only by a store or at [`Bus::next_event`]. The core then
+    /// keeps a spin on that word as a [`RamSpin`](crate::RamSpin), which the chip can park
+    /// until a store to the word. The default is no address, and the core keeps no such spin.
+    fn ram_word(&self, _addr: u32) -> Option<u32> {
+        None
+    }
+
     /// Whether a fetch now returns [`Exit::Stop`] whatever its address. The core asks before an
     /// instruction it runs without fetching at the start of a step, and stops there as the fetch
     /// would. It does not ask between the ops of a straight run, so a bus sets this only in an

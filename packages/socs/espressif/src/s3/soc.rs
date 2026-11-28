@@ -64,8 +64,8 @@ pub(crate) const GPIO: u32 = 0x6000_4000;
 pub(crate) const RTC_CNTL: u32 = 0x6000_8000;
 pub(crate) const IO_MUX: u32 = 0x6000_9000;
 /// SPI0, the controller the cache reads the flash through. Its registers are plain words.
-const SPI0: u32 = 0x6000_3000;
-const SPI1: u32 = 0x6000_2000;
+pub(crate) const SPI0: u32 = 0x6000_3000;
+pub(crate) const SPI1: u32 = 0x6000_2000;
 pub(crate) const EFUSE: u32 = 0x6000_7000;
 const ANALOG: u32 = 0x6000_e000;
 pub(crate) const TIMG0: u32 = 0x6001_f000;
@@ -78,7 +78,7 @@ pub(crate) const PCNT: u32 = 0x6001_7000;
 pub(crate) const RMT: u32 = 0x6001_6000;
 pub(crate) const USB_SERIAL_JTAG: u32 = 0x6003_8000;
 pub(crate) const AES: u32 = 0x6003_a000;
-const SHA: u32 = 0x6003_b000;
+pub(crate) const SHA: u32 = 0x6003_b000;
 pub(crate) const RSA: u32 = 0x6003_c000;
 const APB_SARADC: u32 = 0x6004_0000;
 pub(crate) const GDMA: u32 = 0x6003_f000;
@@ -217,6 +217,17 @@ pub(crate) struct Step {
     /// Whether the other core is halted or parked, so a store outside SRAM and RTC memory wakes
     /// it unless [`Soc::quiet_store`] says otherwise.
     pub(crate) other_sleeps: bool,
+    /// The SRAM word offset the other core spins on while it is parked there. A store to it, or
+    /// one that moves the code version, wakes that core.
+    pub(crate) watched: Option<u32>,
+}
+
+impl Step {
+    /// Whether `addr` falls in the SRAM word the other core spins on.
+    fn watches(&self, addr: u32) -> bool {
+        self.watched
+            .is_some_and(|word| Soc::sram_word(addr) == Some(word))
+    }
 }
 
 /// What one core sees of the SoC.
@@ -736,6 +747,7 @@ impl Soc {
                 paired: false,
                 app_released: None,
                 other_sleeps: false,
+                watched: None,
             },
         )
     }
@@ -860,23 +872,37 @@ impl Soc {
     /// firmware that prints reads one of them before each byte it sends. A load of any SYSTIMER
     /// register only fires the alarms due by its tick, and none is due before the next event
     /// the last poll found, so it moves no line either. `esp_timer_get_time`, under Arduino's
-    /// `millis()` and `micros()`, reads `UNIT0_OP` and the value registers on every call.
+    /// `millis()` and `micros()`, reads `UNIT0_OP` and the value registers on every call. A load
+    /// of a SHA or SPI1 register reads what the block keeps and changes nothing. PBKDF2 reads
+    /// `SHA_H_MEM` after each block, and the flash driver polls SPI1 through each write.
     pub(crate) fn load_moves_lines(addr: u32) -> bool {
         let word = addr & !3;
+        let base = word & !(BLOCK - 1);
         let status = uart::BASES.iter().any(|&base| word == base + uart::STATUS);
         !status
             && word != USB_SERIAL_JTAG + usb::EP1_CONF
-            && word & !(BLOCK - 1) != SYSTIMER
+            && !matches!(base, SYSTIMER | SHA | SPI1)
             && Self::access_moves_lines(addr)
     }
 
     /// A store to a SYSTIMER unit's `OP` word latches the count into its value registers and
     /// sets `VALUE_VALID`. It moves no line, no alarm and no event of the other core, so it
-    /// neither ends a straight run nor wakes a sleeping core. While LEDC has output waiting, a
-    /// SYSTIMER store rearms the run, so then it is not quiet.
+    /// neither ends a straight run nor wakes a sleeping core. So does a store to a SHA register
+    /// that starts no DMA hash and leaves its interrupt alone: a block hash runs at its store and
+    /// raises nothing. So does a store to an SPI1 register other than `INT_ENA`: SPI1 raises no
+    /// line, a flash command it starts has no event, and a store that sets `INT_ENA` ends the
+    /// run. While LEDC has output waiting, each of these stores rearms the run, so then none is
+    /// quiet.
     pub(crate) fn quiet_store(&self, addr: u32) -> bool {
         let word = addr & !3;
-        (word == SYSTIMER + 0x04 || word == SYSTIMER + 0x08) && !self.ledc.has_output()
+        let (base, offset) = (word & !(BLOCK - 1), word & (BLOCK - 1));
+        let quiet = match base {
+            SYSTIMER => offset == 0x04 || offset == 0x08,
+            SHA => sha::quiet(offset),
+            SPI1 => offset != spi1::INT_ENA,
+            _ => false,
+        };
+        quiet && !self.ledc.has_output()
     }
 
     pub(crate) fn sram_offset(addr: u32, fetch: bool) -> Option<u32> {
@@ -884,6 +910,11 @@ impl Soc {
             .filter(|w| w.code || !fetch)
             .find(|w| (w.start..w.end).contains(&addr))
             .map(|w| addr - w.start + w.offset)
+    }
+
+    /// The SRAM word offset `addr` falls in, if `addr` lies in either SRAM window.
+    pub(crate) fn sram_word(addr: u32) -> Option<u32> {
+        Self::sram_offset(addr, false).map(|offset| offset & !3)
     }
 
     /// Writes `bytes` from `addr` into SRAM or RTC memory, as a loader does. Every byte lies in
@@ -2396,9 +2427,19 @@ impl Bus for CoreBus<'_> {
         self.soc.load(now, addr, width)
     }
 
+    /// A store to the word the other core spins on, or one that moves the code version, wakes
+    /// that core, which would read the word or fetch its next op after this step.
     fn store(&mut self, now: Cycle, addr: u32, width: Width, value: u32) -> Result<(), Exit> {
         self.stamp_start();
-        self.soc.store(&self.step, now, addr, width, value)
+        if self.step.watched.is_none() {
+            return self.soc.store(&self.step, now, addr, width, value);
+        }
+        let version = self.soc.code.version();
+        let stored = self.soc.store(&self.step, now, addr, width, value);
+        if self.step.watches(addr) || self.soc.code.version() != version {
+            self.soc.steer(Steer::Wake(self.step.start));
+        }
+        stored
     }
 
     /// The poll that opens a step whose lines may have changed, so it marks the step's start.
@@ -2413,8 +2454,10 @@ impl Bus for CoreBus<'_> {
         self.unstamped = true;
     }
 
+    /// A store to the word the other core spins on ends a straight run, so this core returns
+    /// before its next step and the other core wakes first.
     fn access_moves_lines(&self, addr: u32) -> bool {
-        Soc::access_moves_lines(addr) && !self.soc.quiet_store(addr)
+        (Soc::access_moves_lines(addr) && !self.soc.quiet_store(addr)) || self.step.watches(addr)
     }
 
     fn load_moves_lines(&self, addr: u32) -> bool {
@@ -2432,6 +2475,13 @@ impl Bus for CoreBus<'_> {
 
     fn code_version(&self) -> Option<u64> {
         Some(self.soc.code.version())
+    }
+
+    /// SRAM changes only by a store, a DMA write that an event or a run's end lands, or a
+    /// loader between runs, and a load from it has no side effect.
+    fn ram_word(&self, addr: u32) -> Option<u32> {
+        let offset = Soc::sram_offset(addr, false)?;
+        Some(self.soc.sram.read(offset, Width::Word))
     }
 
     fn fetch_held(&self) -> bool {

@@ -44,6 +44,12 @@ pub(crate) const PERIPHERAL: u32 = 7;
 
 const DATE_VALUE: u32 = 0x2019_0402;
 
+/// Whether a store to the register at `offset` leaves the SHA interrupt and GDMA alone: any but
+/// the two that start a DMA hash, `SHA_CLEAR_IRQ_REG` and `SHA_INT_ENA_REG`.
+pub(crate) fn quiet(offset: u32) -> bool {
+    !matches!(offset, DMA_START | DMA_CONTINUE | CLEAR_IRQ | INT_ENA)
+}
+
 /// `SHA_MODE_REG` encodings on ESP32-S3 (`rom/sha.h`).
 const SHA1: u32 = 0;
 const SHA224: u32 = 1;
