@@ -3,9 +3,10 @@
 //! runs, with no diagnostic, and its scan puts a probe request on the air on each channel and
 //! finds the network on its own. Its `WiFi.begin()` then authenticates, associates, runs the
 //! 4-way handshake and leases an address over DHCP in frames its MAC seals and opens under
-//! CCMP-128, and the run ends where its TBTT would first raise the power interrupt.
+//! CCMP-128, and goes into power save, its RF powered down between the beacons its TBTT wakes it
+//! for. It prints its address, then looks up `pool.ntp.org`, asks the network for the time over
+//! SNTP and prints the date, and dozes on with no fault to the end of the run.
 //! Without the network the same app stops at the radio, as before.
-
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 
@@ -23,7 +24,7 @@ use crate::active::script::station::{aad, nonce};
 use crate::blob::Blobs;
 use crate::diagnostic::Diagnostic;
 use crate::netlist::Netlist;
-use crate::session::{BUDGET, SerialCursor, Session, Status};
+use crate::session::{BUDGET, NetworkSendRejected, SerialCursor, Session, Status};
 
 const MS: u64 = 1_000_000_000;
 
@@ -274,19 +275,14 @@ fn sent_to_the_ap(session: &Session) -> Vec<AirFrame> {
     sent
 }
 
-/// The run ends where the station's TBTT would first raise the power interrupt, which the model
-/// does not run, by name.
-fn ends_at_the_first_tbtt(session: &Session, status: Status) -> Time {
-    assert_eq!(status, Status::Faulted);
-    match session.fault() {
-        Some(&Diagnostic::ChipUnsupportedSetting {
-            peripheral: "RADIO",
-            setting: Setting::Register("tbtt"),
-            at,
-            ..
-        }) => at,
-        fault => panic!("{fault:?}"),
-    }
+/// The run reaches its stop with no fault and no diagnostic.
+fn runs_to_its_stop(session: &Session, status: Status) {
+    assert_eq!(status, Status::Stopped, "{:?}", session.fault());
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
 }
 
 /// The network's rows other than the station's power-save ones.
@@ -402,29 +398,30 @@ fn dhcp_type(msdu: &[u8], sport: u16, dport: u16) -> u8 {
 /// the first is lwIP's DHCP Discover, with the PN the driver put in its CCMP header, and the
 /// network's answer to it is a DHCP Offer. The station's DHCP Request follows the Offer, which
 /// its MAC opened, and the network ACKs it. The station's PNs rise, and so do the network's.
-/// Then the station goes into power save, and the run ends by name at about 3.274 s, where its
-/// TBTT would first raise the power interrupt.
+/// Then the station goes into power save and prints its address. At about 8.995 s it looks up
+/// `pool.ntp.org`, which the network answers with the router's address, asks the router for the
+/// time over SNTP, which the network answers with its epoch and the time since the start, and
+/// prints the date. The run then reaches its stop with no fault.
 #[test]
-fn the_stock_station_joins_the_network_leases_an_address_and_ends_at_its_first_tbtt() {
-    let netlist = station(NETWORK, 3400);
+fn the_stock_station_joins_the_network_and_prints_its_address_and_the_date_from_sntp() {
+    let netlist = station(NETWORK, 9100);
     let mut session = open(&netlist, Vec::new(), BUDGET);
-    let status = session.advance_to(Time::from_ps(3400 * MS));
-    let at = ends_at_the_first_tbtt(&session, status);
-    assert!((3270..3280).contains(&(at.as_ps() / MS)), "{at:?}");
-    assert!(
-        session.diagnostics().is_empty(),
-        "{:?}",
-        session.diagnostics()
-    );
+    let status = session.advance_to(Time::from_ps(9100 * MS));
+    runs_to_its_stop(&session, status);
     let text = printed(&session);
     assert!(
-        text.ends_with("scan 1\nap orbe ch 6\n"),
+        text.ends_with("scan 1\nap orbe ch 6\nip 192.168.1.100\ntime 2026-03-14\n"),
         "UART0 output:\n{text}"
     );
 
     let sta = Mac(STA);
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let rows = joined(&session);
+    let [.., Event::Sntp { utc_ms, .. }] = rows[..] else {
+        panic!("{rows:?}");
+    };
     assert_eq!(
-        joined(&session),
+        rows,
         [
             Event::Auth { sta, status: 0 },
             Event::Assoc {
@@ -437,8 +434,20 @@ fn the_stock_station_joins_the_network_leases_an_address_and_ends_at_its_first_t
                 sta,
                 ip: Ipv4Addr::new(192, 168, 1, 100)
             },
+            Event::Dns {
+                sta,
+                name: "pool.ntp.org".into(),
+                answer: Some(router)
+            },
+            Event::Sntp { sta, utc_ms },
         ]
     );
+    let asked = (session.network_rows().iter())
+        .find(|row| matches!(row.event, Event::Sntp { .. }))
+        .map(|row| row.at.as_ps() / MS)
+        .expect("the SNTP row");
+    assert_eq!(utc_ms, 1_773_480_360_000 + asked);
+    assert!((8990..9000).contains(&asked), "{asked} ms");
     assert!(
         (session.network_rows().iter()).any(|row| row.event == Event::Doze { sta }),
         "power save"
@@ -494,16 +503,21 @@ fn the_stock_station_joins_the_network_leases_an_address_and_ends_at_its_first_t
 /// When the station's Authentication reaches the network but the ACK does not reach the
 /// station, its MAC reports an ACK timeout and the driver sends the same frame again, with the
 /// same sequence number and the Retry bit set, after the ACK would have ended. The network
-/// answers both, and the join goes on to the same lease and the same end.
+/// answers both, and the join goes on to the same lease, which the sketch prints.
 #[test]
 fn a_lost_ack_has_the_driver_send_the_authentication_again_with_the_retry_bit() {
-    let netlist = station(NETWORK, 3400);
+    let netlist = station(NETWORK, 4300);
     let mut session = open(&netlist, Vec::new(), BUDGET);
     session.actives.lose_acks(|frame| {
         frame.mpdu[0] == 0xb0 && frame.mpdu[1] & RETRY == 0 && frame.mpdu[10..16] == STA
     });
-    let status = session.advance_to(Time::from_ps(3400 * MS));
-    ends_at_the_first_tbtt(&session, status);
+    let status = session.advance_to(Time::from_ps(4300 * MS));
+    runs_to_its_stop(&session, status);
+    let text = printed(&session);
+    assert!(
+        text.ends_with("ip 192.168.1.100\n"),
+        "UART0 output:\n{text}"
+    );
 
     let sent = sent_to_the_ap(&session);
     let auth: Vec<&AirFrame> = sent.iter().filter(|f| f.mpdu[0] == 0xb0).collect();
@@ -533,5 +547,607 @@ fn a_lost_ack_has_the_driver_send_the_authentication_again_with_the_retry_bit() 
                 ip: Ipv4Addr::new(192, 168, 1, 100)
             },
         ]
+    );
+}
+
+/// From the first doze at about 3.261 s, the station wakes at each TBTT, hears the beacon and
+/// dozes again, and wakes to send lwIP's first ARP probes and its power-save frames. The run
+/// gives the same frames on the air, the same network rows and the same output whether it
+/// goes straight through or in steps of 1.013 ms from 3.2 s.
+#[test]
+fn the_station_dozes_and_wakes_the_same_however_the_run_splits() {
+    let end = 3_800 * MS;
+    let run = |step: Option<u64>| {
+        let netlist = station(NETWORK, 3_800);
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        if let Some(step) = step {
+            let mut at = 3_200 * MS;
+            while at < end {
+                assert_eq!(session.advance_to(Time::from_ps(at)), Status::Running);
+                at += step;
+            }
+        }
+        let status = session.advance_to(Time::from_ps(end));
+        runs_to_its_stop(&session, status);
+        let mut aired: Vec<AirFrame> = Vec::new();
+        for (_, frame) in session.actives.aired() {
+            if frame.start.as_ps() >= 3_200 * MS && !aired.iter().any(|f| f.end == frame.end) {
+                aired.push(frame.clone());
+            }
+        }
+        (printed(&session), session.network_rows().to_vec(), aired)
+    };
+    let straight = run(None);
+    let sta = Mac(STA);
+    let rows = &straight.1;
+    let at = |event: &Event| {
+        rows.iter()
+            .find(|row| row.event == *event)
+            .map(|row| row.at)
+    };
+    let doze = at(&Event::Doze { sta }).expect("a doze");
+    assert!((3255..3265).contains(&(doze.as_ps() / MS)), "{doze:?}");
+    assert!(
+        rows.iter()
+            .any(|row| row.at > doze && row.event == Event::Wake { sta })
+    );
+    let beacons = (straight.2.iter())
+        .filter(|f| f.mpdu[0] == 0x80 && f.start > doze)
+        .count();
+    assert!(beacons >= 4, "{beacons} beacons");
+    assert!(run(Some(1_013_000_000)) == straight, "in steps");
+}
+
+/// Internet checksum (RFC 1071) for constructing ICMP Echo Requests and checking Echo Replies.
+fn inet_checksum(bytes: &[u8]) -> u16 {
+    let mut sum = 0u32;
+    let (chunks, rem) = bytes.as_chunks::<2>();
+    for chunk in chunks {
+        sum += u32::from(u16::from_be_bytes(*chunk));
+    }
+    if let [last] = rem {
+        sum += u32::from(*last) << 8;
+    }
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+/// An LLC/SNAP IPv4 ICMP Echo Request from `src` to `dst` with `id`, `seq` and `payload`.
+fn icmp_echo_request(src: Ipv4Addr, dst: Ipv4Addr, id: u16, seq: u16, payload: &[u8]) -> Vec<u8> {
+    let mut icmp = vec![8, 0, 0, 0];
+    icmp.extend(id.to_be_bytes());
+    icmp.extend(seq.to_be_bytes());
+    icmp.extend(payload);
+    let icmp_sum = inet_checksum(&icmp);
+    icmp[2..4].copy_from_slice(&icmp_sum.to_be_bytes());
+
+    let total = (20 + icmp.len()) as u16;
+    let mut ip = vec![0x45, 0];
+    ip.extend(total.to_be_bytes());
+    ip.extend([0, 0, 0x40, 0, 64, 1, 0, 0]);
+    ip.extend(src.octets());
+    ip.extend(dst.octets());
+    let ip_sum = inet_checksum(&ip);
+    ip[10..12].copy_from_slice(&ip_sum.to_be_bytes());
+
+    let mut msdu = LLC_IPV4.to_vec();
+    msdu.extend(ip);
+    msdu.extend(icmp);
+    msdu
+}
+
+/// After entering power save, the station wakes its RF 3 000 us before each beacon, matching the
+/// ahead time `hal_set_sta_tbtt` programs (not 528 us late).
+#[test]
+fn the_dozing_station_wakes_3000_us_before_its_beacon() {
+    let netlist = station(NETWORK, 3_600);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    // Advance just past a doze beacon so `committed[chip]` sits right after a beacon while
+    // dozing, before the next beacon at 3 379 200 us.
+    assert_eq!(
+        session.advance_to(Time::from_ps(3_370 * MS)),
+        Status::Running
+    );
+    let chip = (session.actives.cores().iter())
+        .position(|core| matches!(core, Core::Mcu(_)))
+        .expect("the chip");
+    let beacon_ps = 3_379_200_000_000u64;
+    let wake = session
+        .actives
+        .first_tuned_in(
+            chip,
+            Time::from_ps(beacon_ps - 5_000_000_000),
+            Time::from_ps(beacon_ps),
+            1_000_000,
+        )
+        .expect("station woke its RF before the beacon");
+    // Advance past that beacon and verify it starts at `beacon_ps`.
+    let status = session.advance_to(Time::from_ps(3_400 * MS));
+    assert_eq!(status, Status::Running);
+    let beacon = session
+        .actives
+        .aired()
+        .iter()
+        .map(|(_, f)| f)
+        .find(|f| f.mpdu[0] == 0x80 && f.start.as_ps() == beacon_ps)
+        .expect("the beacon at 3 379 200 us");
+    let lead_us = (beacon.start.as_ps() - wake.as_ps()) / 1_000_000;
+    // TBTT fires at 3 000 us ahead, and the ISR and `rom_open_i2c_xpd` power the RF ~44 us later.
+    assert!(
+        (2_900..=3_000).contains(&lead_us),
+        "expected ~3000 us TBTT lead, got {lead_us} us (wake={} us, beacon={} us)",
+        wake.as_ps() / 1_000_000,
+        beacon.start.as_ps() / 1_000_000,
+    );
+}
+
+/// Extracts decrypted ICMP Echo Replies matching `want_id` sent by the station to the AP,
+/// verifying each reply's ICMP checksum.
+fn icmp_echo_replies(session: &Session, want_id: u16) -> Vec<(u16, Vec<u8>, AirFrame)> {
+    let sent = sent_to_the_ap(session);
+    let answers = sent_to_the_station(session);
+    let tk = tk(&answers, &sent[3..]);
+    let mut replies = Vec::new();
+    for frame in &sent {
+        if frame.mpdu[0] == 0x08 && frame.mpdu[1] & 0x40 != 0 {
+            let (_, Some(msdu)) = opened(&tk, &frame.mpdu) else {
+                continue;
+            };
+            if msdu.starts_with(&LLC_IPV4) && msdu.len() >= 8 + 20 + 8 {
+                let ip = &msdu[8..];
+                let ihl = usize::from(ip[0] & 0x0f) * 4;
+                let total = usize::from(u16::from_be_bytes([ip[2], ip[3]]));
+                if ip[9] == 1 && total <= ip.len() && total >= ihl + 8 {
+                    let icmp = &ip[ihl..total];
+                    if icmp[0] == 0 && icmp[1] == 0 {
+                        assert_eq!(inet_checksum(icmp), 0, "ICMP reply checksum");
+                        let id = u16::from_be_bytes([icmp[4], icmp[5]]);
+                        let seq = u16::from_be_bytes([icmp[6], icmp[7]]);
+                        if id == want_id {
+                            replies.push((seq, icmp[8..].to_vec(), frame.clone()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    replies
+}
+
+/// The last power-save event (`Doze` or `Wake`) recorded by the network.
+fn last_power_save(session: &Session) -> Option<Event> {
+    session
+        .network_rows()
+        .iter()
+        .rev()
+        .find(|row| matches!(row.event, Event::Doze { .. } | Event::Wake { .. }))
+        .map(|row| row.event.clone())
+}
+
+/// Two ICMP Echo Requests buffered by the access point while the station dozes are delivered when
+/// the station wakes on the TIM beacon, and lwIP sends both Echo Replies back-to-back through the
+/// hardware TXOP table (`0x6003_437c`).
+#[test]
+fn two_buffered_pings_to_the_dozing_station_are_both_answered() {
+    let netlist = station(NETWORK, 4_600);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    assert_eq!(
+        session.advance_to(Time::from_ps(4_300 * MS)),
+        Status::Running
+    );
+    let sta = Mac(STA);
+    assert_eq!(
+        last_power_save(&session),
+        Some(Event::Doze { sta }),
+        "station should be dozing"
+    );
+
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let sta_ip = Ipv4Addr::new(192, 168, 1, 100);
+    let ping1 = icmp_echo_request(router, sta_ip, 0x1234, 1, b"first-ping");
+    let ping2 = icmp_echo_request(router, sta_ip, 0x1234, 2, b"second-ping");
+    let inject_at = Time::from_ps(4_300 * MS);
+    session.send_to_station(inject_at, sta, &ping1).unwrap();
+    session.send_to_station(inject_at, sta, &ping2).unwrap();
+
+    let status = session.advance_to(Time::from_ps(4_600 * MS));
+    runs_to_its_stop(&session, status);
+
+    let replies = icmp_echo_replies(&session, 0x1234);
+    let summary: Vec<(u16, Vec<u8>)> = replies
+        .iter()
+        .map(|(seq, body, _)| (*seq, body.clone()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![(1, b"first-ping".to_vec()), (2, b"second-ping".to_vec())],
+        "both buffered pings must be answered"
+    );
+    // Both replies go in one hardware TXOP burst, so reply 2 starts SIFS (10 us) after reply 1's
+    // ACK, to the chip's next 480 MHz tick.
+    let after_ack = replies[0].2.end.as_ps() + replies[0].2.rate.acked_after();
+    let gap_ps = replies[1].2.start.as_ps() - after_ack;
+    assert!(
+        (10_000_000..=10_004_168).contains(&gap_ps),
+        "expected SIFS (10 us) TXOP gap after ACK, got {gap_ps} ps"
+    );
+}
+
+/// An ICMP Echo Request injected while the station is already awake (during its ARP wake windows)
+/// resettles the session's held landing instead of stepping past the new air frame, refuses a
+/// time in the simulated past by name, delivers the frame immediately without waiting for a TIM
+/// beacon, answers the post-IP ping during the wake window, and produces the same run however the
+/// schedule is split.
+#[test]
+fn a_ping_arriving_during_the_wake_window_is_answered() {
+    let sta = Mac(STA);
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let sta_ip = Ipv4Addr::new(192, 168, 1, 100);
+
+    // 1. Pre-IP ARP probe wake at 4.010 s (RF on from ~4.009 s to ~4.060 s): injecting at
+    //    4 010 000 us must resettle the pre-solved 1 ms step instead of panicking, refuse a time
+    //    in the past by name, and deliver/ACK the frame immediately on the air.
+    {
+        let netlist = station(NETWORK, 4_100);
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        assert_eq!(
+            session.advance_to(Time::from_ps(4_010 * MS)),
+            Status::Running
+        );
+        assert_eq!(
+            last_power_save(&session),
+            Some(Event::Wake { sta }),
+            "station should be awake for its ARP probe at 4.010 s"
+        );
+        let ping = icmp_echo_request(router, sta_ip, 0x2001, 1, b"pre-ip-wake");
+        assert_eq!(
+            session.send_to_station(Time::from_ps(4_009 * MS), sta, &ping),
+            Err(NetworkSendRejected::EventInPast),
+            "event before now must be refused by name"
+        );
+        session
+            .send_to_station(Time::from_ps(4_010 * MS), sta, &ping)
+            .unwrap();
+        let status = session.advance_to(Time::from_ps(4_100 * MS));
+        runs_to_its_stop(&session, status);
+        assert!(
+            !session
+                .network_rows()
+                .iter()
+                .any(|r| matches!(r.event, Event::Lost { .. } | Event::Dropped { .. })),
+            "frame delivered during 4.010 s wake must be ACKed with no loss"
+        );
+        let delivered = sent_to_the_station(&session)
+            .into_iter()
+            .find(|f| f.start == Time::from_ps(4_010 * MS))
+            .expect("frame aired immediately at 4.010 s");
+        assert_eq!(delivered.end, Time::from_ps(4_010_042_000_000));
+    }
+
+    // 2. Post-IP ARP announcement wake at 5.010 s (Wake at ~5.0093 s, Doze at ~5.0596 s, next
+    //    beacon at 5.0176 s): the ping airs immediately at 5.010 s, is answered before the next
+    //    beacon, and gives the exact same run whether run straight through or split in 1.013 ms
+    //    chunks.
+    let run = |step: Option<u64>| {
+        let end = 5_100 * MS;
+        let inject = 5_010 * MS;
+        let netlist = station(NETWORK, 5_100);
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        if let Some(step) = step {
+            let mut at = 4_995 * MS;
+            while at < inject {
+                assert_eq!(session.advance_to(Time::from_ps(at)), Status::Running);
+                at += step;
+            }
+        }
+        assert_eq!(session.advance_to(Time::from_ps(inject)), Status::Running);
+        assert_eq!(
+            last_power_save(&session),
+            Some(Event::Wake { sta }),
+            "station should be awake for its ARP announcement at 5.010 s"
+        );
+        let ping = icmp_echo_request(router, sta_ip, 0x2002, 1, b"awake-ping");
+        session
+            .send_to_station(Time::from_ps(inject), sta, &ping)
+            .unwrap();
+        if let Some(step) = step {
+            let mut at = inject + step;
+            while at < end {
+                assert_eq!(session.advance_to(Time::from_ps(at)), Status::Running);
+                at += step;
+            }
+        }
+        let status = session.advance_to(Time::from_ps(end));
+        runs_to_its_stop(&session, status);
+        let mut aired: Vec<AirFrame> = Vec::new();
+        for (_, frame) in session.actives.aired() {
+            if frame.start.as_ps() >= 4_995 * MS && !aired.iter().any(|f| f.end == frame.end) {
+                aired.push(frame.clone());
+            }
+        }
+        let replies = icmp_echo_replies(&session, 0x2002);
+        (
+            printed(&session),
+            session.network_rows().to_vec(),
+            aired,
+            replies,
+        )
+    };
+
+    let straight = run(None);
+    assert!(
+        !straight
+            .1
+            .iter()
+            .any(|r| matches!(r.event, Event::Lost { .. } | Event::Dropped { .. })),
+        "no lost or dropped frames: {:?}",
+        straight.1
+    );
+    let [(seq, body, reply_frame)] = &straight.3[..] else {
+        panic!("expected one Echo Reply, got {:?}", straight.3);
+    };
+    assert_eq!((*seq, body.as_slice()), (1, b"awake-ping".as_slice()));
+    // The next beacon after 5.010 s is at 49 * 102.4 ms = 5 017 600 us; the reply finishes well
+    // before it, confirming the ping was delivered immediately while awake.
+    assert!(
+        reply_frame.end < Time::from_ps(5_017_600_000_000),
+        "expected reply before 5.0176 s beacon, ended at {} us",
+        reply_frame.end.as_ps() / 1_000_000
+    );
+    assert!(run(Some(1_013_000_000)) == straight, "split schedule");
+}
+
+/// Four ICMP Echo Requests buffered at 4.300 s before the station has ever ARP'd the router
+/// (`192.168.1.1`) are all delivered on the air and ACKed by the station's MAC (no `Lost` or
+/// `Dropped` row). Stock Arduino-ESP32 3.3.12 lwIP compiles `ARP_QUEUEING=1` with
+/// `ARP_QUEUE_LEN=3` (`lwip/opt.h:656`, `etharp_query` in `app.bin` at `0x4202_3a3f`:
+/// `bltui a10, 3, 0x4202_3a98`, whose not-taken path frees the new pbuf and `memp_free` pool 10
+/// and returns `255` / `ERR_MEM`),
+/// so lwIP queues replies 1 to 3 while waiting for its ARP Reply and frees reply 4 in software;
+/// the 3 queued replies go out in one 10 us SIFS TXOP burst once the ARP Reply arrives.
+#[test]
+fn four_buffered_pings_before_arp_hit_lwips_arp_queue_limit_of_three() {
+    let netlist = station(NETWORK, 4_600);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    assert_eq!(
+        session.advance_to(Time::from_ps(4_300 * MS)),
+        Status::Running
+    );
+    let sta = Mac(STA);
+    assert_eq!(last_power_save(&session), Some(Event::Doze { sta }));
+
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let sta_ip = Ipv4Addr::new(192, 168, 1, 100);
+    let inject_at = Time::from_ps(4_300 * MS);
+    for seq in 1..=4u16 {
+        let ping = icmp_echo_request(
+            router,
+            sta_ip,
+            0x3004,
+            seq,
+            format!("cold-{seq}").as_bytes(),
+        );
+        session.send_to_station(inject_at, sta, &ping).unwrap();
+    }
+
+    let status = session.advance_to(Time::from_ps(4_600 * MS));
+    runs_to_its_stop(&session, status);
+    assert!(
+        !session
+            .network_rows()
+            .iter()
+            .any(|r| matches!(r.event, Event::Lost { .. } | Event::Dropped { .. })),
+        "MAC must ACK all 4 downlink frames with no loss"
+    );
+
+    // All 4 Echo Requests aired from the AP after 4.300 s.
+    let sent = sent_to_the_ap(&session);
+    let answers = sent_to_the_station(&session);
+    let tk = tk(&answers, &sent[3..]);
+    let downlink_seqs: Vec<u16> = answers
+        .iter()
+        .filter(|f| f.start.as_ps() >= 4_300 * MS && f.mpdu[0] == 0x08 && f.mpdu[1] & 0x40 != 0)
+        .filter_map(|f| {
+            let (_, Some(msdu)) = opened(&tk, &f.mpdu) else {
+                return None;
+            };
+            if msdu.starts_with(&LLC_IPV4) && msdu.len() >= 8 + 20 + 8 && msdu[8 + 9] == 1 {
+                let icmp = &msdu[8 + 20..];
+                (icmp[0] == 8 && u16::from_be_bytes([icmp[4], icmp[5]]) == 0x3004)
+                    .then(|| u16::from_be_bytes([icmp[6], icmp[7]]))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        downlink_seqs,
+        vec![1, 2, 3, 4],
+        "AP delivered all 4 requests"
+    );
+
+    let replies = icmp_echo_replies(&session, 0x3004);
+    let seqs: Vec<u16> = replies.iter().map(|(seq, _, _)| *seq).collect();
+    assert_eq!(
+        seqs,
+        vec![1, 2, 3],
+        "stock lwIP ARP_QUEUE_LEN=3 queues 3 replies during ARP resolution"
+    );
+    for pair in replies.windows(2) {
+        let after_ack = pair[0].2.end.as_ps() + pair[0].2.rate.acked_after();
+        let gap_ps = pair[1].2.start.as_ps() - after_ack;
+        assert!(
+            (10_000_000..=10_004_168).contains(&gap_ps),
+            "expected SIFS (10 us) TXOP gap, got {gap_ps} ps"
+        );
+    }
+}
+
+/// Once the router's MAC is in the station's ARP cache (after one prior ping resolves ARP), both
+/// N=4 and N=8 buffered Echo Requests to a dozing station are all delivered and answered with
+/// zero loss, and N=9 answers 8 while recording `Event::Dropped` for the 9th exceeding the AP's
+/// power-save buffer (`HELD = 8`).
+#[test]
+fn four_and_eight_buffered_pings_with_warm_arp_are_all_answered() {
+    let sta = Mac(STA);
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let sta_ip = Ipv4Addr::new(192, 168, 1, 100);
+
+    for (n, want_replies, want_dropped) in [(4u16, 4usize, 0usize), (8, 8, 0), (9, 8, 1)] {
+        let netlist = station(NETWORK, 4_800);
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        assert_eq!(
+            session.advance_to(Time::from_ps(4_250 * MS)),
+            Status::Running
+        );
+        let warmup = icmp_echo_request(router, sta_ip, 0x4000, 0, b"arp-warm");
+        session
+            .send_to_station(Time::from_ps(4_250 * MS), sta, &warmup)
+            .unwrap();
+
+        assert_eq!(
+            session.advance_to(Time::from_ps(4_400 * MS)),
+            Status::Running
+        );
+        assert_eq!(
+            last_power_save(&session),
+            Some(Event::Doze { sta }),
+            "station should be dozing before N={n} burst"
+        );
+        let inject_at = Time::from_ps(4_400 * MS);
+        for seq in 1..=n {
+            let ping = icmp_echo_request(
+                router,
+                sta_ip,
+                0x4000 + n,
+                seq,
+                format!("warm-{n}-{seq}").as_bytes(),
+            );
+            session.send_to_station(inject_at, sta, &ping).unwrap();
+        }
+
+        let status = session.advance_to(Time::from_ps(4_800 * MS));
+        runs_to_its_stop(&session, status);
+
+        let lost = session
+            .network_rows()
+            .iter()
+            .filter(|r| matches!(r.event, Event::Lost { .. }))
+            .count();
+        let dropped = session
+            .network_rows()
+            .iter()
+            .filter(|r| matches!(r.event, Event::Dropped { .. }))
+            .count();
+        assert_eq!(lost, 0, "N={n}: no unacknowledged frames");
+        assert_eq!(dropped, want_dropped, "N={n}: dropped row count");
+
+        let replies = icmp_echo_replies(&session, 0x4000 + n);
+        let summary: Vec<(u16, Vec<u8>)> = replies
+            .iter()
+            .map(|(seq, body, _)| (*seq, body.clone()))
+            .collect();
+        let expected: Vec<(u16, Vec<u8>)> = (1..=want_replies as u16)
+            .map(|seq| (seq, format!("warm-{n}-{seq}").into_bytes()))
+            .collect();
+        assert_eq!(summary, expected, "N={n}: expected {want_replies} replies");
+    }
+}
+
+/// Rule: `Network::flush(at, sta)` drops only frames belonging to `sta`'s earlier association
+/// (held frames and queued bufferable frames with `ready <= at`) and records `Event::Dropped`
+/// for each discarded frame. Frames queued for a time after `at` (`ready > at`) have not arrived
+/// yet at `at` and stay in the queue.
+///
+/// Pings queued through `Session::send_to_station` before the run starts at times before and
+/// after association (3.1806 s) are never silently lost: each ping is either answered or
+/// recorded as `Event::Dropped`, never neither.
+#[test]
+fn pings_queued_before_the_run_starts_are_answered_or_recorded_as_dropped() {
+    let sta = Mac(STA);
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let sta_ip = Ipv4Addr::new(192, 168, 1, 100);
+
+    let netlist = station(NETWORK, 5_100);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+
+    // Queue every ping before advancing the session (at t = 0):
+    // - 1 ping at 2.000 s (before association/keys: dropped at 2.000 s).
+    // - 1 warmup ping at 4.250 s (after association, while dozing: resolves ARP and replies).
+    // - 9 pings at 4.400 s (after association, while dozing: 8 held & answered, 9th dropped).
+    // - 1 ping at 5.010 s (after association, during the ARP announcement wake window: answered).
+    let early = icmp_echo_request(router, sta_ip, 0x5001, 1, b"pre-assoc");
+    session
+        .send_to_station(Time::from_ps(2_000 * MS), sta, &early)
+        .unwrap();
+
+    let warmup = icmp_echo_request(router, sta_ip, 0x5002, 1, b"pre-queued-warm");
+    session
+        .send_to_station(Time::from_ps(4_250 * MS), sta, &warmup)
+        .unwrap();
+
+    for seq in 1..=9u16 {
+        let ping = icmp_echo_request(
+            router,
+            sta_ip,
+            0x5003,
+            seq,
+            format!("pre-queued-burst-{seq}").as_bytes(),
+        );
+        session
+            .send_to_station(Time::from_ps(4_400 * MS), sta, &ping)
+            .unwrap();
+    }
+
+    let awake = icmp_echo_request(router, sta_ip, 0x5004, 1, b"pre-queued-awake");
+    session
+        .send_to_station(Time::from_ps(5_010 * MS), sta, &awake)
+        .unwrap();
+
+    let status = session.advance_to(Time::from_ps(5_100 * MS));
+    runs_to_its_stop(&session, status);
+
+    let lost = session
+        .network_rows()
+        .iter()
+        .filter(|r| matches!(r.event, Event::Lost { .. }))
+        .count();
+    let dropped_times: Vec<Time> = session
+        .network_rows()
+        .iter()
+        .filter(|r| matches!(r.event, Event::Dropped { sta: who } if who == sta))
+        .map(|r| r.at)
+        .collect();
+    assert_eq!(lost, 0, "no unacknowledged frames");
+
+    let early_replies = icmp_echo_replies(&session, 0x5001);
+    let warm_replies = icmp_echo_replies(&session, 0x5002);
+    let burst_replies = icmp_echo_replies(&session, 0x5003);
+    let awake_replies = icmp_echo_replies(&session, 0x5004);
+
+    assert!(early_replies.is_empty(), "pre-association ping cannot air");
+    assert_eq!(warm_replies.len(), 1, "warmup ping must be answered");
+    let burst_seqs: Vec<u16> = burst_replies.iter().map(|(seq, _, _)| *seq).collect();
+    assert_eq!(
+        burst_seqs,
+        (1..=8).collect::<Vec<u16>>(),
+        "first 8 post-association burst pings must be answered"
+    );
+    assert_eq!(awake_replies.len(), 1, "awake-window ping must be answered");
+    assert_eq!(
+        dropped_times,
+        vec![Time::from_ps(2_000 * MS), Time::from_ps(4_400 * MS)],
+        "pre-association ping and 9th held-overflow ping must each record Event::Dropped"
+    );
+
+    let total_queued = 1 + 1 + 9 + 1;
+    let total_answered =
+        early_replies.len() + warm_replies.len() + burst_replies.len() + awake_replies.len();
+    assert_eq!(
+        total_answered + dropped_times.len(),
+        total_queued,
+        "every queued ping must be either answered or recorded as dropped"
     );
 }

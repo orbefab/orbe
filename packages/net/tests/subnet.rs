@@ -473,7 +473,8 @@ fn reassoc() -> Vec<u8> {
 }
 
 // A frame held for a dozing station belongs to its association: a new (Re)Association drops
-// it, so the TIM no longer names the station and a PS-Poll gets a Null frame.
+// it and records a `dropped` row, so the TIM no longer names the station and a PS-Poll gets a
+// Null frame.
 #[test]
 fn a_new_association_drops_the_frames_held_for_the_old_one() {
     for request in [common::assoc(common::SSID, None), reassoc()] {
@@ -498,6 +499,16 @@ fn a_new_association_drops_the_frames_held_for_the_old_one() {
             "{:?}",
             air.rows_seen()
         );
+        let dropped = format!(
+            r#"{{"t_ps":{},"event":"dropped","sta":"{STA}"}}"#,
+            ms(40.0).as_ps()
+        );
+        assert_eq!(
+            air.rows_seen().iter().filter(|r| **r == dropped).count(),
+            1,
+            "{:?}",
+            air.rows_seen()
+        );
         assert!(echoes(&air).is_empty());
         let beacon = (air.aired().into_iter())
             .find(|f| f.mpdu[0] == 0x80 && f.start > ms(40.0))
@@ -513,8 +524,8 @@ fn a_new_association_drops_the_frames_held_for_the_old_one() {
 }
 
 // A station that leaves takes nothing more: an answer still queued for it when it sends a
-// Deauthentication or Disassociation is dropped, as mac80211 flushes a removed station's
-// queues. On a WPA2 network the frame would not be sealed, on an open one it would still air.
+// Deauthentication or Disassociation is dropped and recorded as `dropped`, as mac80211 flushes
+// a removed station's queues.
 #[test]
 fn nothing_is_sent_to_a_station_that_left() {
     for leave in [
@@ -528,5 +539,121 @@ fn nothing_is_sent_to_a_station_that_left() {
             .send(ms(30.1), leave);
         let air = run(script, ms(40.0), network(Security::Open));
         assert!(echoes(&air).is_empty(), "{:?}", air.rows_seen());
+        let dropped = format!(
+            r#"{{"t_ps":{},"event":"dropped","sta":"{STA}"}}"#,
+            ms(30.1).as_ps()
+        );
+        assert_eq!(
+            air.rows_seen().iter().filter(|r| **r == dropped).count(),
+            1,
+            "{:?}",
+            air.rows_seen()
+        );
     }
+}
+
+// Rule: `flush(at, sta)` discards only frames belonging to `sta`'s earlier association (held
+// frames and queued bufferable frames with `ready <= at`), recording one `dropped` row per
+// discarded frame. Frames queued for a time strictly after `at` (`ready > at`) have not arrived
+// yet at `at` and stay in the queue; if `sta` is not associated when a queued MSDU's ready time
+// arrives, it is dropped and recorded then.
+#[test]
+fn flush_drops_past_frames_loudly_and_keeps_future_ones() {
+    let mut net = network(Security::Open);
+    // Queue three MSDUs before the run starts:
+    // 1. at 5 ms (before association at 11 ms): dropped when its ready time arrives.
+    // 2. at 11 ms (exactly at association): ready <= assoc time, dropped by flush at 11 ms.
+    // 3. at 30 ms (after association at 11 ms and re-association at 20 ms): kept and delivered.
+    let early = lan::ping(2, 1, b"too-early");
+    let at_assoc = lan::ping(2, 2, b"at-assoc");
+    let after_assoc = lan::ping(2, 3, b"after-assoc");
+    net.send_msdu(ms(5.0), STA, &early).unwrap();
+    net.send_msdu(ms(11.0), STA, &at_assoc).unwrap();
+    net.send_msdu(ms(30.0), STA, &after_assoc).unwrap();
+    let script = Script::default()
+        .send(ms(10.0), common::auth(0, 1))
+        .send(ms(11.0), common::assoc(common::SSID, None))
+        .send(ms(20.0), reassoc());
+    let air = run(script, ms(40.0), net);
+
+    let sent_msdus: Vec<&[u8]> = data_sent(&air).into_iter().map(|f| &f.mpdu[24..]).collect();
+    assert_eq!(sent_msdus, [after_assoc.as_slice()]);
+    let dropped: Vec<&str> = air
+        .rows_seen()
+        .into_iter()
+        .filter(|r| r.contains(r#""event":"dropped""#))
+        .collect();
+    assert_eq!(
+        dropped,
+        [
+            format!(
+                r#"{{"t_ps":{},"event":"dropped","sta":"{STA}"}}"#,
+                ms(5.0).as_ps()
+            ),
+            format!(
+                r#"{{"t_ps":{},"event":"dropped","sta":"{STA}"}}"#,
+                ms(11.0).as_ps()
+            ),
+        ]
+    );
+}
+
+// A waking station receives its older held frames before later-queued frames. When the transmit
+// queue is not full, every frame airs in order with no drops; when the 16-slot queue is full,
+// the older held frames win and the newest frames are dropped with one `dropped` row each.
+#[test]
+fn waking_station_delivers_held_frames_before_later_queued_frames() {
+    let msdu = |id: u8| vec![0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00, id];
+    let ids = |air: &Air| -> Vec<u8> {
+        data_sent(air)
+            .into_iter()
+            .map(|f| {
+                assert_eq!(&f.mpdu[24..32], &[0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00]);
+                f.mpdu[32]
+            })
+            .collect()
+    };
+    fn drops(air: &Air) -> Vec<&str> {
+        air.rows_seen()
+            .into_iter()
+            .filter(|r| r.contains(r#""event":"dropped""#))
+            .collect()
+    }
+
+    let mut net = network(Security::Open);
+    for id in 1..=8u8 {
+        net.send_msdu(ms(21.0 + f64::from(id)), STA, &msdu(id))
+            .unwrap();
+    }
+    let script = Script::default()
+        .send(ms(10.0), common::auth(0, 1))
+        .send(ms(11.0), common::assoc(common::SSID, None))
+        .send(ms(20.0), common::null(true))
+        .send(ms(40.0), common::null(false));
+    let mut air = Air::new(script);
+    air.run_through(&mut net, ms(35.0));
+    assert!(data_sent(&air).is_empty());
+    assert!(drops(&air).is_empty());
+
+    // Queue not full: ids 1..=9 air in order with no drops.
+    let mut not_full_net = net.clone();
+    let mut not_full_air = air.clone();
+    not_full_net.send_msdu(ms(50.0), STA, &msdu(9)).unwrap();
+    not_full_air.run_through(&mut not_full_net, ms(80.0));
+    assert_eq!(ids(&not_full_air), (1..=9).collect::<Vec<u8>>());
+    assert!(drops(&not_full_air).is_empty());
+
+    // Queue full with 16 later frames (ids 9..=24): the 8 held frames (1..=8) and oldest 8
+    // queued frames (9..=16) air in order, and the newest 8 frames (17..=24) are dropped.
+    for id in 9..=24u8 {
+        net.send_msdu(ms(50.0 + f64::from(id - 9)), STA, &msdu(id))
+            .unwrap();
+    }
+    air.run_through(&mut net, ms(90.0));
+    assert_eq!(ids(&air), (1..=16).collect::<Vec<u8>>());
+    let expected = format!(
+        r#"{{"t_ps":{},"event":"dropped","sta":"{STA}"}}"#,
+        ms(40.0).as_ps()
+    );
+    assert_eq!(drops(&air), vec![expected.as_str(); 8]);
 }
