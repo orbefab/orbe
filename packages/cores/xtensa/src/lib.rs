@@ -33,6 +33,11 @@
 //! The ISA lets a chip leave `WAITI` at any time (8.3.341, p 643). This core leaves only to take
 //! an interrupt.
 //!
+//! A short loop that only loads one word of RAM, tests it and branches back is a [`RamSpin`]
+//! when the bus gives that word through [`Bus::ram_word`]. The core keeps the one it stands in
+//! after a run, so its chip can stop running it until the word or the lines can change, and
+//! [`Core::leave_spin`] then moves it on as if it had run each pass.
+//!
 //! On a bus with a code version the core runs straight runs. After a step that takes no
 //! interrupt, does not wait or count `ICOUNT`, and runs an op that writes none of `PS`,
 //! `INTENABLE`, the pending interrupts, `ICOUNT`, `ICOUNTLEVEL`, `CCOUNT` and the `CCOMPAREn`,
@@ -74,7 +79,7 @@ mod special;
 
 pub use bus::{Bus, Cause, Cycle, Exit, Reset, Width};
 pub use config::{Config, Esp32, Esp32s3, Interrupts};
-pub use core::{CoprocessorDisabled, Core, Missing, Stop, Unimplemented};
+pub use core::{CoprocessorDisabled, Core, Missing, RamSpin, Stop, Unimplemented};
 pub use decode::{Decoded, Insn, Op};
 pub use paged::{PAGE, PagedRam};
 pub use special::Sr;

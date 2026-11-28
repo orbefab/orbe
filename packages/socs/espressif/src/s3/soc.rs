@@ -217,6 +217,9 @@ pub(crate) struct Step {
     /// Whether the other core is halted or parked, so a store outside SRAM and RTC memory wakes
     /// it unless [`Soc::quiet_store`] says otherwise.
     pub(crate) other_sleeps: bool,
+    /// The SRAM word the other core spins on while it is parked there. A store to it, or one
+    /// that moves the code version, wakes that core.
+    pub(crate) watched: Option<u32>,
 }
 
 /// What one core sees of the SoC.
@@ -736,6 +739,7 @@ impl Soc {
                 paired: false,
                 app_released: None,
                 other_sleeps: false,
+                watched: None,
             },
         )
     }
@@ -2396,9 +2400,19 @@ impl Bus for CoreBus<'_> {
         self.soc.load(now, addr, width)
     }
 
+    /// A store to the word the other core spins on, or one that moves the code version, wakes
+    /// that core, which would read the word or fetch its next op after this step.
     fn store(&mut self, now: Cycle, addr: u32, width: Width, value: u32) -> Result<(), Exit> {
         self.stamp_start();
-        self.soc.store(&self.step, now, addr, width, value)
+        let Some(word) = self.step.watched else {
+            return self.soc.store(&self.step, now, addr, width, value);
+        };
+        let version = self.soc.code.version();
+        let stored = self.soc.store(&self.step, now, addr, width, value);
+        if addr & !3 == word || self.soc.code.version() != version {
+            self.soc.steer(Steer::Wake(self.step.start));
+        }
+        stored
     }
 
     /// The poll that opens a step whose lines may have changed, so it marks the step's start.
@@ -2413,8 +2427,11 @@ impl Bus for CoreBus<'_> {
         self.unstamped = true;
     }
 
+    /// A store to the word the other core spins on ends a straight run, so this core returns
+    /// before its next step and the other core wakes first.
     fn access_moves_lines(&self, addr: u32) -> bool {
-        Soc::access_moves_lines(addr) && !self.soc.quiet_store(addr)
+        (Soc::access_moves_lines(addr) && !self.soc.quiet_store(addr))
+            || self.step.watched == Some(addr & !3)
     }
 
     fn load_moves_lines(&self, addr: u32) -> bool {
@@ -2432,6 +2449,13 @@ impl Bus for CoreBus<'_> {
 
     fn code_version(&self) -> Option<u64> {
         Some(self.soc.code.version())
+    }
+
+    /// SRAM changes only by a store, a DMA write that an event or a run's end lands, or a
+    /// loader between runs, and a load from it has no side effect.
+    fn ram_word(&self, addr: u32) -> Option<u32> {
+        let offset = Soc::sram_offset(addr, false)?;
+        Some(self.soc.sram.read(offset, Width::Word))
     }
 
     fn fetch_held(&self) -> bool {

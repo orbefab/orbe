@@ -11,8 +11,11 @@ use crate::special::{Access, CCOMPARE, EPC, EPS, Sr};
 
 mod decodes;
 mod options;
+mod ram;
 mod simple;
 mod spin;
+
+pub use ram::RamSpin;
 
 use decodes::{Decodes, Kept, Stores};
 
@@ -213,6 +216,8 @@ pub struct Core<C: Config> {
     watching: bool,
     /// Instructions already decoded, by PC and the bytes the fetch read.
     decodes: Decodes,
+    /// Where a spin on RAM may start, and the one found in this run.
+    spins: ram::Spins,
     chip: PhantomData<C>,
 }
 
@@ -252,6 +257,7 @@ impl<C: Config> Core<C> {
             watches: [Watch::default(); 2],
             watching: false,
             decodes: Decodes::default(),
+            spins: ram::Spins::default(),
             chip: PhantomData,
         };
         core.sr[Sr::Ps as usize] = RESET_PS;
@@ -416,6 +422,7 @@ impl<C: Config> Core<C> {
     /// next instruction is not modeled. An instruction that starts before `limit` runs whole, so
     /// the cycle may pass it. A core in `WAITI` stops at `limit` exactly.
     pub fn run_until<B: Bus>(&mut self, bus: &mut B, limit: Cycle) -> Stop {
+        self.forget_spin();
         if limit.0.wrapping_sub(self.cycle.0) <= 1 {
             return self.run_one(bus, limit);
         }
@@ -477,6 +484,16 @@ impl<C: Config> Core<C> {
             return Ok(());
         }
         let counting = self.counting();
+        if !counting && self.at_spin_head() {
+            let wake = if ASK {
+                self.lines_until
+            } else {
+                bus.next_event(self.cycle).unwrap_or(Cycle(u64::MAX))
+            };
+            let table = self.decodes.take();
+            self.find_ram_spin(&*bus, &table, wake);
+            self.decodes.put(table);
+        }
         let icount = self.sr[Sr::Icount as usize];
         // Below debug level the usual rule applies. The S3 also re-takes at debug level.
         // A higher level does not, so the entry cannot lower `PS.INTLEVEL`.
@@ -559,6 +576,11 @@ impl<C: Config> Core<C> {
                     // A branch back that went back may close a spin on `CCOUNT`.
                     if kept.back && self.refetch {
                         self.skip_spin(bus, &mut table, slot, horizon.min(self.lines_until));
+                    } else if kept.ram_back && self.refetch {
+                        self.note_back();
+                        if self.at_spin_head() && self.cycle < self.lines_until {
+                            self.find_ram_spin(&*bus, &table, self.lines_until);
+                        }
                     }
                 }
                 Ok(()) => break,
@@ -980,6 +1002,9 @@ impl<C: Config> Core<C> {
         }
         self.refetch = false;
         let done = self.run(bus, kept).map(|op| (op, kept.rechecks));
+        if kept.ram_back && self.refetch && done.is_ok() {
+            self.note_back();
+        }
         self.decodes.put(table);
         done
     }

@@ -89,7 +89,8 @@ pub(crate) enum Steer {
     /// Whether the APP CPU runs or its clock runs changed. `clocked` is whether its clock ran
     /// up to `at`.
     Run { at: Cycle, clocked: bool },
-    /// A store outside SRAM and RTC memory while the other core is halted or parked.
+    /// A store outside SRAM and RTC memory while the other core is halted or parked, or a
+    /// store to the SRAM word the other core spins on or one that moves the code version.
     Wake(Cycle),
 }
 

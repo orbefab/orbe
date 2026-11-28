@@ -28,6 +28,13 @@
 //! the input's tick, where a core that polled at each run's limit would read it. A change that
 //! keeps a core parked across runs must rouse it at an input, with a test that pins its cycle.
 //!
+//! A core that stops at a slice's limit inside a spin on one SRAM word, which it found as a
+//! [`RamSpin`], parks the same way until the spin's wake. So the other core no longer runs a
+//! step at a time while one waits on a flag, as during a flash write. Besides what rouses a
+//! core in `WAITI`, a store to that word and a store that moves the code version rouse it, and
+//! the storing core returns before its next step. Roused at a cycle, it stands on the first op
+//! of its spin that starts there or after, as if it had run each pass.
+//!
 //! `CCOUNT` counts through a hold while the APP CPU's clock runs, and not while
 //! `CLKGATE_EN` gates it. A reset sets it to 0.
 //!
@@ -36,7 +43,7 @@
 //! [`APP_RESET_BOUND`] PRO CPU cycles pass with no reset. The bound is the model's, not a chip
 //! figure. A jump to itself while that release is pending ends at the bound, not as a halt.
 
-use orbe_xtensa::{Core, Cycle, Sr, Stop};
+use orbe_xtensa::{Core, Cycle, RamSpin, Sr, Stop};
 
 use super::Refused;
 use super::app::Steer;
@@ -83,17 +90,29 @@ enum Run {
     Ready,
     /// In `WAITI`, with no poll before `wake` that can latch what no access changed.
     Parked { wake: Cycle },
+    /// In a spin on one SRAM word, with no poll before the spin's wake that can latch what no
+    /// access changed.
+    Spinning(RamSpin),
     /// At a jump to itself that only an NMI leaves, with no source routed to its NMI line.
     Halted,
 }
 
 impl Lane {
-    /// Unparks a parked core at `at`.
+    /// Unparks a parked core at `at`. A spinning core moves on to its first step at or after
+    /// `at`, where it would stand had it spun there.
     fn rouse(&mut self, at: Cycle) {
-        if let Run::Parked { wake } = self.run {
-            debug_assert!(at <= wake, "roused at {at:?} past its wake {wake:?}");
-            self.core.skip_to(at);
-            self.run = Run::Ready;
+        match self.run {
+            Run::Parked { wake } => {
+                debug_assert!(at <= wake, "roused at {at:?} past its wake {wake:?}");
+                self.core.skip_to(at);
+                self.run = Run::Ready;
+            }
+            Run::Spinning(spin) => {
+                debug_assert!(at <= spin.wake(), "roused at {at:?} past its wake");
+                self.core.leave_spin(&spin, at);
+                self.run = Run::Ready;
+            }
+            Run::Ready | Run::Halted => {}
         }
     }
 }
@@ -191,6 +210,7 @@ impl Cores {
         match lane.run {
             Run::Ready => Some(lane.core.cycle()),
             Run::Parked { wake } => Some(wake),
+            Run::Spinning(spin) => Some(spin.wake()),
             Run::Halted => None,
         }
     }
@@ -208,7 +228,7 @@ impl Cores {
         [CoreId::Pro, CoreId::App]
             .into_iter()
             .filter_map(|id| self.lane(id))
-            .any(|lane| matches!(lane.run, Run::Parked { .. }))
+            .any(|lane| matches!(lane.run, Run::Parked { .. } | Run::Spinning(_)))
     }
 
     /// Sets `reached` to the lowest key, or to `until` when no core may run.
@@ -273,6 +293,10 @@ impl Cores {
             {
                 limit = limit.min(Cycle(at.0 + APP_RESET_BOUND));
             }
+            let watched = match self.lane(other_core(pick)).map(|lane| lane.run) {
+                Some(Run::Spinning(spin)) => Some(spin.word()),
+                _ => None,
+            };
             let step = Step {
                 core: pick,
                 start: Cycle(0),
@@ -281,6 +305,7 @@ impl Cores {
                 other_sleeps: self
                     .lane(other_core(pick))
                     .is_some_and(|lane| lane.run != Run::Ready),
+                watched,
             };
             #[cfg(test)]
             {
@@ -300,6 +325,8 @@ impl Cores {
                     let lane = self.lane_mut(pick).expect("a key");
                     if let Some(wake) = lane.core.wake() {
                         lane.run = Run::Parked { wake };
+                    } else if let Some(spin) = lane.core.ram_spin() {
+                        lane.run = Run::Spinning(spin);
                     }
                 }
                 Stop::Yield => {}
@@ -358,7 +385,7 @@ impl Cores {
                     return;
                 };
                 match lane.run {
-                    Run::Parked { .. } => lane.rouse(Cycle(at.0 + bias(other))),
+                    Run::Parked { .. } | Run::Spinning(_) => lane.rouse(Cycle(at.0 + bias(other))),
                     Run::Halted if nmi => {
                         lane.core.skip_to(at);
                         lane.run = Run::Ready;

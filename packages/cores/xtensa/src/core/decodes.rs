@@ -45,6 +45,8 @@ pub(super) struct Kept {
     /// The ops before this `back` branch were found to make no spin at the slot's code
     /// version.
     pub(super) spinless: bool,
+    /// A `beqz` or `bnez` a few bytes back, which a spin on RAM can end with.
+    pub(super) ram_back: bool,
 }
 
 impl Kept {
@@ -65,6 +67,7 @@ impl Kept {
             rechecks: rechecks(op),
             back: super::spin::closes(&insn, pc),
             spinless: false,
+            ram_back: super::ram::closes(&insn, pc),
             insn,
         }
     }
@@ -129,6 +132,7 @@ const EMPTY: Slot = Slot {
         rechecks: true,
         back: false,
         spinless: false,
+        ram_back: false,
     },
 };
 
