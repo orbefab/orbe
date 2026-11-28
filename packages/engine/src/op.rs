@@ -57,7 +57,7 @@ fn solve(
 ) -> Result<(Circuit, Vec<active::Core>, Vec<chip::State>, Vec<Finite>), Diagnostic> {
     let circuit = Circuit::new(netlist.clone())?;
     let start = Iterate::initial(&circuit);
-    let cores = Actives::power_on(&circuit);
+    let mut cores = Actives::power_on(&circuit);
     let settled = settle(
         &circuit,
         &mut Solver::new(&circuit.layout),
@@ -69,6 +69,9 @@ fn solve(
         None,
         OP_BUDGET,
     )?;
+    for k in settled.released {
+        cores[k].supply_released();
+    }
     let row = observe::observe(
         &circuit,
         columns,
@@ -86,6 +89,8 @@ pub(crate) struct Settled {
     pub(crate) levels: Levels,
     /// Whether the first solve converged from the guess.
     pub(crate) guessed: bool,
+    /// Active slots whose supply gate switched from powered to released during settle.
+    pub(crate) released: Vec<usize>,
 }
 
 /// The ladder at `base` with `chips` in force, from `start`, with `budget` per rung. Under
@@ -116,10 +121,12 @@ pub(crate) fn settle(
     let mut guessed = false;
     let mut prior = prior.cloned();
     let mut changed = Vec::new();
+    let mut settled_cores: Option<Vec<active::Core>> = None;
+    let mut released = Vec::new();
     for _ in 0..SETTLE_ROUNDS {
         let conditions = Conditions {
             chips: &chips,
-            cores,
+            cores: settled_cores.as_deref().unwrap_or(cores),
             ..base
         };
         let budget_from_guess = crate::session::predict::GUESS_BUDGET.min(budget);
@@ -141,7 +148,18 @@ pub(crate) fn settle(
                 chips,
                 levels,
                 guessed,
+                released,
             });
+        }
+        let newly_released = circuit.released_gates(&chips, &next);
+        if !newly_released.is_empty() {
+            let local = settled_cores.get_or_insert_with(|| cores.to_vec());
+            for k in newly_released {
+                local[k].supply_released();
+                if !released.contains(&k) {
+                    released.push(k);
+                }
+            }
         }
         changed = circuit
             .state_parts()

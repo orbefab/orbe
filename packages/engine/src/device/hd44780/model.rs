@@ -272,6 +272,16 @@ impl Device for Hd44780 {
         }
     }
 
+    fn supply_released(&mut self) {
+        self.controller.supply(Time::ZERO, false, false);
+        self.fast = false;
+        self.prev = None;
+        self.rose = None;
+        self.fell = None;
+        self.out = None;
+        self.due = None;
+    }
+
     fn view(&self) -> View<'_> {
         let powered = self.controller.powered();
         let display_on = self.controller.display_on();

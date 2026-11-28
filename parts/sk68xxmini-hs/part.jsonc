@@ -66,7 +66,7 @@
         "source": {
           "datasheet": {
             "doc": "SPC / SK68XX MINI-HS Rev. 04",
-            "at": "Section 8, VDD +3.7 V to +5.5 V. Below 3.7 V the draw fades to none at 0 V",
+            "at": "Section 8, VDD +3.7 V to +5.5 V",
             "basis": "min"
           }
         }

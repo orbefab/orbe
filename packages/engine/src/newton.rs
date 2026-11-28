@@ -218,6 +218,26 @@ impl Circuit {
         &self.gate_states
     }
 
+    /// The active slots whose supply gate switched from [`Powered::On`] in `before` to
+    /// [`Powered::Off`] in `after`.
+    pub(crate) fn released_gates(
+        &self,
+        before: &[chip::State],
+        after: &[chip::State],
+    ) -> Vec<usize> {
+        let passives = self.layout.chips().len();
+        self.gates
+            .iter()
+            .enumerate()
+            .filter_map(|(g, &k)| {
+                let slot = passives + g;
+                (before[slot] == chip::State::Supply(Powered::On)
+                    && after[slot] == chip::State::Supply(Powered::Off))
+                .then_some(k)
+            })
+            .collect()
+    }
+
     /// Every chip's next state, from the levels just before and just after one time.
     pub(crate) fn react(
         &self,

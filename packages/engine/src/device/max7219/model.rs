@@ -463,6 +463,15 @@ impl Device for Max7219 {
         }
     }
 
+    fn supply_released(&mut self) {
+        self.powered = false;
+        self.reset_registers();
+        self.dout = false;
+        self.dout_due = None;
+        self.i_seg_a = 0.0;
+        self.refresh_frame();
+    }
+
     fn input(&mut self, cx: &mut Cx, at: Time, levels: Levels) {
         if !levels.high(WATCH_SUPPLY) {
             self.powered = false;

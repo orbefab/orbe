@@ -1326,6 +1326,11 @@ impl Session {
             to < transient.stop && at.as_ps().saturating_add(transient.max_step) > to.as_ps(),
         );
         self.stats.stops += stopped;
+        let released_on_landing = circuit.released_gates(&accepted.chips, &chips);
+        if !released_on_landing.is_empty() {
+            self.actives
+                .supply_released(circuit, at, &released_on_landing);
+        }
         let scheduled = self.breakpoints.is_edge(at);
         let restart = (scheduled || chips != accepted.chips || driven) && at < transient.stop;
         let landed = at.as_ps() - accepted.at.as_ps();
@@ -1388,11 +1393,17 @@ impl Session {
             self.stats.guessed += u64::from(held.guessed);
             // A restart whose chips settled elsewhere teaches nothing about the chips it
             // started with.
-            if restarted_chips.is_some_and(|chips| chips == held.chips) {
+            if held.released.is_empty() && restarted_chips.is_some_and(|chips| chips == held.chips)
+            {
                 self.predictor.learn(&converged.iterate, &held.iterate);
             }
+            if !held.released.is_empty() {
+                self.actives.supply_released(circuit, at, &held.released);
+                self.predictor.sync(self.actives.cores());
+            }
             self.ratings.restarted();
-            self.actives.input(circuit, at, &levels, &held.levels);
+            self.actives
+                .input(circuit, at, &levels, &held.levels, &held.released);
             // A restart that moved no store's slope keeps the segment and its step. A segment a
             // scheduled edge starts takes `EDGE_STEP`, up to its breakpoint 1 ns after the
             // edge. One a chip or a core starts takes what its slopes allow, at least that.

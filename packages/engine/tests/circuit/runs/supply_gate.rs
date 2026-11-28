@@ -794,7 +794,7 @@ fn hd44780_device_draw_with_cap_oscillates_at_band_thresholds() {
     }
 }
 
-/// MAX7219 with a device draw whose powered load pulls VCC below 1.8 V while releasing lets it
+/// MAX7219 with a post-reset shutdown draw that pulls VCC below 1.8 V while releasing lets it
 /// rise above 2.0 V: reports `chip.unsettled` promptly without a capacitor, and oscillates
 /// cleanly between 1.80 V and 2.00 V with 1 uF on VCC.
 #[test]
@@ -880,16 +880,14 @@ fn max7219_device_draw_unsettled_without_cap_and_oscillates_with_cap() {
     }
 }
 
-/// A lit WS2812 (with no DOUT, so its supply gate comes from `draw` alone) whose channel draw
-/// pulls VCC below release (2.7 V) while releasing to its idle draw lets VCC rise above 3.0 V
-/// reports `chip.unsettled` promptly on a capacitorless step.
+/// A lit WS2812 that browns out on a capacitorless supply step resets as part of the release
+/// switch and stays powered and dark on its post-reset idle draw (both without `DOUT`, and with
+/// `DOUT` pulled to `VCC` through 1 kohm), rather than falsely reporting `chip.unsettled`.
 #[test]
-fn ws2812_lit_draw_without_cap_reports_unsettled() {
-    // 24 '1' bits (0xFFFFFF, full white = 36 mA channel + 1 mA idle = 37 mA), then 300 us low to
-    // latch while VCC = 5 V, then step VCC source to 3.1 V through 20 ohm (37 mA pulls VCC to
-    // ~2.4 V < 2.7 V; 1 mA idle leaves VCC at ~3.08 V > 3.0 V).
+fn ws2812_lit_brown_out_without_cap_resets_and_stays_powered_dark() {
     let mut din_events = Vec::new();
     let mut t = 10_000_000u64; // 10 us
+    // 24 '1' bits (0xFFFFFF, full white = 36 mA channel + 1 mA idle = 37 mA).
     for _ in 0..24 {
         din_events.push(serde_json::json!({ "t_ps": t, "level": val(5.0, "V") }));
         t += 700_000; // 700 ns high ('1')
@@ -897,11 +895,180 @@ fn ws2812_lit_draw_without_cap_reports_unsettled() {
         t += 550_000; // 550 ns low
     }
     let step_at = t + 400_000_000; // 400 us after last bit -> latched
-    let doc = serde_json::json!({
+    let stop_ps = step_at + MS;
+
+    for with_dout in [false, true] {
+        let mut nets = vec!["gnd", "vs", "vcc", "din"];
+        let mut parts = vec![
+            source(
+                "vs",
+                "vs",
+                serde_json::json!({
+                    "kind": "step", "initial": val(5.0, "V"), "final": val(3.1, "V"), "at_ps": step_at,
+                }),
+            ),
+            resistor("rs", "vs", "vcc", 20.0),
+            source(
+                "v_din",
+                "din",
+                serde_json::json!({
+                    "kind": "steps", "initial": val(0.0, "V"), "events": din_events,
+                }),
+            ),
+        ];
+        let mut px = serde_json::json!({
+            "name": "px",
+            "kind": "ws2812",
+            "leds": 1,
+            "pins": { "VCC": "vcc", "GND": "gnd", "DIN": "din" },
+            "input_threshold": { "low": val(0.3, "1"), "high": val(0.7, "1") },
+            "min_supply": val(3.0, "V"),
+            "draw": {
+                "channel_current": val(0.012, "A"),
+                "idle_current": val(0.001, "A"),
+                "holds_above": val(3.0, "V"),
+            },
+        });
+        if with_dout {
+            nets.push("dout");
+            parts.push(resistor("r_dout", "vcc", "dout", 1_000.0));
+            px["pins"]["DOUT"] = serde_json::json!("dout");
+            px["dout"] = serde_json::json!({
+                "output": stage(50.0, 50.0),
+                "delay": { "value": 150_000, "unit": "ps" },
+            });
+        }
+        parts.push(px);
+        let doc = serde_json::json!({
+            "version": 1,
+            "seed": 0,
+            "analysis": { "transient": {
+                "stop_ps": stop_ps, "max_step_ps": 100_000_000u64, "grid_ps": 100_000_000u64,
+            } },
+            "ground": "gnd",
+            "nets": nets,
+            "parts": parts,
+        });
+
+        let json = serde_json::to_vec(&doc).unwrap();
+        let netlist = netlist::parse(&json).unwrap();
+        let mut session = Session::open(netlist).unwrap();
+        let px_name = orbe_engine::name::Name::new("px").unwrap();
+        let vcc_ref: orbe_engine::name::Ref = "#net.vcc".parse().unwrap();
+
+        // Just before the step: lit full white, VCC sagging under 37 mA.
+        assert_ne!(
+            session.advance_to(Time::from_ps(step_at - 10_000_000)),
+            Status::Faulted,
+            "with_dout={with_dout}"
+        );
+        let vcc_before = session.probe().get(&vcc_ref).unwrap().get();
+        let want_before = if with_dout {
+            (5.0 / 20.0 - 0.037) / (1.0 / 20.0 + 1.0 / 1050.0)
+        } else {
+            4.26
+        };
+        assert!(
+            (vcc_before - want_before).abs() < 1e-3,
+            "with_dout={with_dout}: before VCC {vcc_before} vs {want_before}"
+        );
+        assert_eq!(
+            session.leds(&px_name).unwrap().chain().pixels,
+            vec![[255, 255, 255]]
+        );
+
+        // Through the step to the end: resets to dark, stays powered at 1 mA draw, no diagnostic.
+        assert_ne!(
+            session.advance_to(Time::from_ps(stop_ps)),
+            Status::Faulted,
+            "with_dout={with_dout}"
+        );
+        assert!(
+            session.diagnostics().is_empty(),
+            "with_dout={with_dout}: {:?}",
+            session.diagnostics()
+        );
+        let vcc_after = session.probe().get(&vcc_ref).unwrap().get();
+        let i_total = (3.1 - vcc_after) / 20.0;
+        if with_dout {
+            let dout_ref: orbe_engine::name::Ref = "#net.dout".parse().unwrap();
+            let v_dout = session.probe().get(&dout_ref).unwrap().get();
+            assert!(
+                v_dout < 0.25,
+                "with_dout=true: DOUT should drive low (powered), got {v_dout} V"
+            );
+            let want_after = (3.1 / 20.0 - 0.001) / (1.0 / 20.0 + 1.0 / 1050.0);
+            assert!(
+                (vcc_after - want_after).abs() < 1e-3,
+                "with_dout=true: final VCC {vcc_after} vs {want_after}"
+            );
+            let i_draw = i_total - (vcc_after - v_dout) / 1_000.0;
+            assert!(
+                (i_draw - 0.001).abs() < 1e-5,
+                "with_dout=true: final draw {i_draw} A"
+            );
+        } else {
+            assert!(
+                (vcc_after - 3.08).abs() < 1e-3,
+                "with_dout=false: final VCC {vcc_after} V"
+            );
+            assert!(
+                (i_total - 0.001).abs() < 1e-5,
+                "with_dout=false: final draw {i_total} A"
+            );
+        }
+        assert_eq!(
+            session.leds(&px_name).unwrap().chain().pixels,
+            vec![[0, 0, 0]],
+            "with_dout={with_dout}: pixel must clear on release"
+        );
+        assert_eq!(
+            session.leds(&px_name).unwrap().latched(),
+            None,
+            "with_dout={with_dout}: latch time must clear on release"
+        );
+
+        // No 1 ps sag to ~2.43 V: every accepted step after the voltage step stays above 3.0 V.
+        let stepped = orbe_engine::simulate_steps(&netlist::parse(&json).unwrap());
+        assert!(
+            stepped.diagnostics().is_empty(),
+            "with_dout={with_dout}: {:?}",
+            stepped.diagnostics()
+        );
+        let trace = stepped.trace().unwrap();
+        let vcc_steps = column(&stepped, "#net.vcc");
+        for (time, &v) in trace.time().iter().zip(&vcc_steps) {
+            if time.as_ps() > step_at {
+                assert!(
+                    v > 3.0,
+                    "with_dout={with_dout}: VCC dipped to {v} V at {} ps (1 ps lag?)",
+                    time.as_ps()
+                );
+            }
+        }
+    }
+
+    // Confirm the re-powered pixel still receives DIN and latches a new dim frame after brown-out.
+    let mut follow_events = din_events;
+    let mut t2 = step_at + 100_000_000; // 100 us after brown-out
+    let frame2 = 0x100000u32; // G=0x10, R=0, B=0 (~1.75 mA total -> VCC ~3.065 V)
+    for bit in (0..24).rev() {
+        let high_ps = if (frame2 >> bit) & 1 != 0 {
+            700_000
+        } else {
+            300_000
+        };
+        follow_events.push(serde_json::json!({ "t_ps": t2, "level": val(5.0, "V") }));
+        t2 += high_ps;
+        follow_events.push(serde_json::json!({ "t_ps": t2, "level": val(0.0, "V") }));
+        t2 += 550_000;
+    }
+    let follow_stop = t2 + 400_000_000;
+    let follow_doc = serde_json::json!({
         "version": 1,
         "seed": 0,
         "analysis": { "transient": {
-            "stop_ps": step_at + MS, "max_step_ps": 100_000_000u64, "grid_ps": 100_000_000u64,
+            "stop_ps": follow_stop, "max_step_ps": 100_000_000u64, "grid_ps": 100_000_000u64,
         } },
         "ground": "gnd",
         "nets": ["gnd", "vs", "vcc", "din"],
@@ -911,7 +1078,7 @@ fn ws2812_lit_draw_without_cap_reports_unsettled() {
             })),
             resistor("rs", "vs", "vcc", 20.0),
             source("v_din", "din", serde_json::json!({
-                "kind": "steps", "initial": val(0.0, "V"), "events": din_events,
+                "kind": "steps", "initial": val(0.0, "V"), "events": follow_events,
             })),
             {
                 "name": "px",
@@ -928,13 +1095,215 @@ fn ws2812_lit_draw_without_cap_reports_unsettled() {
             },
         ],
     });
+    let mut follow =
+        Session::open(netlist::parse(&serde_json::to_vec(&follow_doc).unwrap()).unwrap()).unwrap();
+    let px_name = orbe_engine::name::Name::new("px").unwrap();
+    assert_ne!(
+        follow.advance_to(Time::from_ps(follow_stop)),
+        Status::Faulted
+    );
+    assert!(
+        follow.diagnostics().is_empty(),
+        "{:?}",
+        follow.diagnostics()
+    );
+    assert_eq!(
+        follow.leds(&px_name).unwrap().chain().pixels,
+        vec![[0x10, 0x00, 0x00]]
+    );
+    assert!(
+        follow
+            .leds(&px_name)
+            .unwrap()
+            .latched()
+            .is_some_and(|at| at.as_ps() > step_at)
+    );
+}
+
+/// A MAX7219 in display test (30 mA logic draw, 1 mA shutdown) whose capacitorless supply steps
+/// from 5 V to 2.3 V through 20 ohm resets to shutdown as part of the release switch and settles
+/// powered at 2.28 V and 1 mA with no diagnostics.
+#[test]
+fn max7219_display_test_brown_out_without_cap_resets_to_shutdown() {
+    // Shift 0x0F01 (display test on) over SPI while VCC = 5 V, then step source to 2.3 V.
+    let mut din_events = Vec::new();
+    let mut clk_events = Vec::new();
+    let mut load_events = Vec::new();
+    let mut t = 1_000_000u64; // 1 us
+    let step = 1_000_000u64; // 1 us
+    load_events.push(serde_json::json!({ "t_ps": t, "level": val(0.0, "V") }));
+    t += step;
+    let mut din_high = false;
+    for bit in (0..16).rev() {
+        let high = (0x0F01u16 >> bit) & 1 != 0;
+        if high != din_high {
+            din_events.push(
+                serde_json::json!({ "t_ps": t, "level": val(if high { 5.0 } else { 0.0 }, "V") }),
+            );
+            din_high = high;
+        }
+        t += step;
+        clk_events.push(serde_json::json!({ "t_ps": t, "level": val(5.0, "V") }));
+        t += step;
+        clk_events.push(serde_json::json!({ "t_ps": t, "level": val(0.0, "V") }));
+        t += step;
+    }
+    load_events.push(serde_json::json!({ "t_ps": t, "level": val(5.0, "V") }));
+    t += 2 * step;
+    let step_at = t + 20_000_000;
+    let stop_ps = step_at + MS;
+
+    let doc = serde_json::json!({
+        "version": 1,
+        "seed": 0,
+        "analysis": { "transient": {
+            "stop_ps": stop_ps, "max_step_ps": 100_000_000u64, "grid_ps": 100_000_000u64,
+        } },
+        "ground": "gnd",
+        "nets": ["gnd", "vs", "vcc", "din", "clk", "load", "dout", "iset"],
+        "parts": [
+            source("vs", "vs", serde_json::json!({
+                "kind": "step", "initial": val(5.0, "V"), "final": val(2.3, "V"), "at_ps": step_at,
+            })),
+            resistor("rs", "vs", "vcc", 20.0),
+            source("v_din", "din", serde_json::json!({
+                "kind": "steps", "initial": val(0.0, "V"), "events": din_events,
+            })),
+            source("v_clk", "clk", serde_json::json!({
+                "kind": "steps", "initial": val(0.0, "V"), "events": clk_events,
+            })),
+            source("v_load", "load", serde_json::json!({
+                "kind": "steps", "initial": val(5.0, "V"), "events": load_events,
+            })),
+            resistor("r_dout", "dout", "gnd", 1_000_000.0),
+            resistor("r_iset", "iset", "gnd", 1_000_000.0),
+            {
+                "name": "u1",
+                "kind": "max7219",
+                "pins": {
+                    "VCC": "vcc", "GND": "gnd", "DIN": "din", "CLK": "clk",
+                    "LOAD": "load", "DOUT": "dout", "ISET": "iset",
+                },
+                "input_threshold": { "low": val(0.8, "V"), "high": val(3.5, "V") },
+                "dout": stage(1000.0, 250.0),
+                "led_forward_voltage": val(1.85, "V"),
+                "draw": {
+                    "shutdown_current": val(0.001, "A"),
+                    "logic_current": val(0.030, "A"),
+                    "holds_above": val(2.0, "V"),
+                },
+            },
+        ],
+    });
+
+    let netlist = netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    let mut session = Session::open(netlist).unwrap();
+    let u1 = orbe_engine::name::Name::new("u1").unwrap();
+    let vcc_ref: orbe_engine::name::Ref = "#net.vcc".parse().unwrap();
+
+    // Before the step: display test active, drawing 30 mA -> VCC = 4.40 V.
+    assert_ne!(
+        session.advance_to(Time::from_ps(step_at - 5_000_000)),
+        Status::Faulted
+    );
+    let vcc_before = session.probe().get(&vcc_ref).unwrap().get();
+    assert!(
+        (vcc_before - 4.40).abs() < 1e-3,
+        "before VCC {vcc_before} V"
+    );
+    let before_panel = session.display(&u1).unwrap().panel();
+    assert!(before_panel.flags.display_on);
+    assert_eq!(before_panel.settings.get("display_test"), Some(1));
+
+    // After the step: reset to shutdown, powered at 2.28 V and 1 mA, no diagnostics.
+    assert_ne!(session.advance_to(Time::from_ps(stop_ps)), Status::Faulted);
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+    let vcc_after = session.probe().get(&vcc_ref).unwrap().get();
+    assert!((vcc_after - 2.28).abs() < 1e-3, "final VCC {vcc_after} V");
+    let i_after = (2.3 - vcc_after) / 20.0;
+    assert!((i_after - 0.001).abs() < 1e-5, "final draw {i_after} A");
+    let after_display = session.display(&u1).unwrap();
+    let after_panel = after_display.panel();
+    assert!(
+        !after_panel.flags.display_on,
+        "must be blank after reset to shutdown"
+    );
+    assert!(after_panel.flags.sleep, "must be in shutdown");
+    assert!(!after_panel.flags.reset, "must remain powered at 2.28 V");
+    assert_eq!(after_panel.settings.get("display_test"), Some(0));
+    assert!(
+        after_display.image().iter().all(|&b| b == 0),
+        "frame must be blank"
+    );
+
+    // No 1 ps sag to ~1.73 V: every accepted step after the voltage step stays at ~2.28 V.
+    let stepped =
+        orbe_engine::simulate_steps(&netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap());
+    assert!(
+        stepped.diagnostics().is_empty(),
+        "{:?}",
+        stepped.diagnostics()
+    );
+    let trace = stepped.trace().unwrap();
+    let vcc_steps = column(&stepped, "#net.vcc");
+    for (time, &v) in trace.time().iter().zip(&vcc_steps) {
+        if time.as_ps() > step_at {
+            assert!(
+                (v - 2.28).abs() < 1e-3,
+                "max7219 VCC dipped to {v} V at {} ps (1 ps lag?)",
+                time.as_ps()
+            );
+        }
+    }
+}
+
+/// A WS2812 with both `draw` and a `DOUT` pull-up load whose post-reset state (1 mA idle draw
+/// plus `DOUT` driving low through 100 ohm to `VCC`) still pulls `VCC` below release (2.7 V)
+/// while releasing lets it rise above 3.0 V genuinely has no consistent state and reports
+/// `chip.unsettled`.
+#[test]
+fn ws2812_post_reset_load_without_cap_reports_unsettled() {
+    let doc = serde_json::json!({
+        "version": 1,
+        "seed": 0,
+        "analysis": { "transient": {
+            "stop_ps": 2 * MS, "max_step_ps": MS / 10, "grid_ps": MS / 10,
+        } },
+        "ground": "gnd",
+        "nets": ["gnd", "vs", "vcc", "dout"],
+        "parts": [
+            source("vs", "vs", serde_json::json!({
+                "kind": "step", "initial": val(0.0, "V"), "final": val(3.1, "V"), "at_ps": MS,
+            })),
+            resistor("rs", "vs", "vcc", 50.0),
+            resistor("r_dout", "vcc", "dout", 100.0),
+            {
+                "name": "px",
+                "kind": "ws2812",
+                "leds": 1,
+                "pins": { "VCC": "vcc", "GND": "gnd", "DIN": "gnd", "DOUT": "dout" },
+                "input_threshold": { "low": val(0.3, "1"), "high": val(0.7, "1") },
+                "min_supply": val(3.0, "V"),
+                "dout": { "output": stage(50.0, 50.0), "delay": { "value": 150_000, "unit": "ps" } },
+                "draw": {
+                    "channel_current": val(0.012, "A"),
+                    "idle_current": val(0.001, "A"),
+                    "holds_above": val(3.0, "V"),
+                },
+            },
+        ],
+    });
     let (res, stats) =
         orbe_engine::simulate_stats(&netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap());
     let codes: Vec<_> = res.diagnostics().iter().map(|d| d.code()).collect();
-    assert_eq!(codes, ["chip.unsettled"], "ws2812 lit draw without cap");
+    assert_eq!(codes, ["chip.unsettled"], "ws2812 post-reset load");
     assert!(
-        stats.landings < 500,
-        "ws2812 inconsistent draw must stop at the edge, took {} landings",
+        stats.landings < 100,
+        "must stop promptly at the edge, took {} landings",
         stats.landings
     );
 }

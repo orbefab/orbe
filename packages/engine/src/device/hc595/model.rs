@@ -166,6 +166,14 @@ impl Device for Hc595 {
         Drives::new(drives)
     }
 
+    fn supply_released(&mut self) {
+        self.prev = None;
+        self.shift_due = None;
+        self.latch_due = None;
+        self.clear_due = None;
+        self.oe_due = None;
+    }
+
     fn input(&mut self, _cx: &mut Cx, at: Time, levels: Levels) {
         // Below the recommended minimum the part does nothing. Dropping a pending edge
         // here does not change the drive image; the host is what releases the pins.

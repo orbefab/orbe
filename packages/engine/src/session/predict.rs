@@ -167,6 +167,14 @@ impl Predictor {
     pub(crate) fn restarted(&mut self) {
         std::mem::swap(&mut self.image, &mut self.next);
     }
+
+    /// Updates the kept cores' image when a supply gate released during a restart.
+    pub(crate) fn sync(&mut self, cores: &[active::Core]) {
+        self.image.clear();
+        for core in cores {
+            image(core, &mut self.image);
+        }
+    }
 }
 
 /// Everything of `core`'s image the circuit stamps.

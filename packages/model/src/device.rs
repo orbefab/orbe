@@ -70,6 +70,11 @@ pub trait Device: State {
     fn released_draw(&self) -> Draw {
         Draw::NONE
     }
+    /// Called as part of the supply gate switching from powered to released, when
+    /// [`min_supply_v`](Self::min_supply_v) is `Some`. A device that resets on brown-out
+    /// clears its state, drives and draw here so any immediate re-powering stamps the
+    /// post-reset image with no 1 ps lag.
+    fn supply_released(&mut self) {}
     /// Its watches' levels from `at` on.
     fn input(&mut self, _cx: &mut Cx, _at: Time, _levels: Levels) {}
     /// The volts of each of its samples at its stop at `at`, in declaration order.

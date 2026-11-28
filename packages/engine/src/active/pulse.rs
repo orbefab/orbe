@@ -471,6 +471,21 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
         self.feed(dev, world, levels[0], at, false);
     }
 
+    fn supply_released(&mut self, dev: &mut Hosting<D>) {
+        if self.supply.is_none() {
+            return;
+        }
+        self.undo = None;
+        self.powered = false;
+        self.line = Line::Fresh;
+        self.idle_at = None;
+        dev.clear_latched();
+        if let Some(relay) = &mut self.relay {
+            relay.edges.clear();
+            relay.due.clear();
+        }
+    }
+
     fn claim(&mut self, dev: &mut Hosting<D>, at: Time) {
         let Some((start, train)) = dev.take_queued() else {
             return;

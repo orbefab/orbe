@@ -321,6 +321,16 @@ impl Core {
         }
     }
 
+    /// Resets the core's device, port and cached image as part of a supply-gate release.
+    pub(crate) fn supply_released(&mut self) {
+        match *self {
+            Core::Device(ref mut core) => core.supply_released(),
+            Core::Mcu(_) | Core::Net(_) => {}
+            #[cfg(test)]
+            Core::Script(_) => {}
+        }
+    }
+
     /// Whether each output pulls down, in the order of its image, or empty when none does. Only a
     /// microcontroller says so, and only at a stop.
     pub(crate) fn pulled_down(&self) -> &[bool] {
@@ -1684,14 +1694,37 @@ impl Actives {
         (row.record.end, sender, row.record.seq)
     }
 
+    /// Resets each active chip in `slots` whose supply gate switched from [`Powered::On`] to
+    /// [`Powered::Off`] at `at`, committing its copy there so both copies hold the post-reset
+    /// state and image immediately.
+    pub(crate) fn supply_released(&mut self, circuit: &Circuit, at: Time, slots: &[usize]) {
+        let world = circuit.netlist.world();
+        for &k in slots {
+            let (committed, ahead) = (&mut self.committed[k], &mut self.ahead[k]);
+            if !matches!(ahead.reach, Reach::Twin(twin) if twin == at) {
+                ahead.rewind(world, committed, at);
+                ahead.commit(committed, &mut self.staged);
+            }
+            committed.supply_released();
+            ahead.core.supply_released();
+        }
+    }
+
     /// After a restart at `at`, with `after` read on the held solve and `before` read on the
-    /// step. Every stop at `at` is landed by then, so each core whose watches flipped only takes
-    /// them.
-    pub(crate) fn input(&mut self, circuit: &Circuit, at: Time, before: &Levels, after: &Levels) {
+    /// step. Every stop at `at` is landed by then, so each core whose watches flipped, or whose
+    /// supply gate released during settle, takes `after`'s levels.
+    pub(crate) fn input(
+        &mut self,
+        circuit: &Circuit,
+        at: Time,
+        before: &Levels,
+        after: &Levels,
+        released: &[usize],
+    ) {
         for (k, (committed, ahead)) in self.committed.iter_mut().zip(&mut self.ahead).enumerate() {
             let watched = circuit.active_watches(k);
             let levels = after.of(watched.clone());
-            if before.of(watched) == levels {
+            if before.of(watched) == levels && !released.contains(&k) {
                 continue;
             }
             ahead.input(

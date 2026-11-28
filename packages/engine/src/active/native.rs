@@ -27,6 +27,8 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     fn draw(&self) -> Draw;
     /// [`orbe_model::Device::released_draw`] for this device.
     fn released_draw(&self) -> Draw;
+    /// Resets the device, its port and its cached image as part of a supply-gate release.
+    fn supply_released(&mut self);
     fn sample(&mut self, world: &World, at: Time, volts: &[f64]);
     fn input(&mut self, world: &World, at: Time, levels: &[bool]);
     fn event(&mut self, world: &World, at: Time, event: Event<'_>);
@@ -371,6 +373,8 @@ pub(crate) trait Port<D>: Clone + Send + 'static {
     fn take_due(&mut self, dev: &mut Hosting<D>, world: &World, at: Time) -> bool;
     /// The chip's watch levels from `at`. The port reads them before the device does.
     fn input(&mut self, dev: &mut Hosting<D>, world: &World, at: Time, levels: &[bool]);
+    /// Resets the port as part of a supply-gate release.
+    fn supply_released(&mut self, _dev: &mut Hosting<D>) {}
     /// Takes the train a call on the device queued at `at`. Only a port that plays trains
     /// takes one.
     fn claim(&mut self, _dev: &mut Hosting<D>, _at: Time) {}
@@ -441,6 +445,11 @@ impl<D, A: Port<D>, B: Port<D>> Port<D> for (A, B) {
     fn input(&mut self, dev: &mut Hosting<D>, world: &World, at: Time, levels: &[bool]) {
         self.0.input(dev, world, at, levels);
         self.1.input(dev, world, at, levels);
+    }
+
+    fn supply_released(&mut self, dev: &mut Hosting<D>) {
+        self.0.supply_released(dev);
+        self.1.supply_released(dev);
     }
 
     fn claim(&mut self, dev: &mut Hosting<D>, at: Time) {
@@ -639,6 +648,12 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
 
     fn released_draw(&self) -> Draw {
         self.dev.device.released_draw()
+    }
+
+    fn supply_released(&mut self) {
+        self.port.supply_released(&mut self.dev);
+        self.dev.device.supply_released();
+        self.refresh();
     }
 
     fn sample(&mut self, world: &World, at: Time, volts: &[f64]) {
