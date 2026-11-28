@@ -488,11 +488,7 @@ impl Network {
                     dropped.extend(std::iter::repeat_n(station.mac, station.held.len()));
                 }
                 for pending in s.queue.drain(..) {
-                    if let (Some(sta), Out::Mpdu(mpdu)) = (pending.to, &pending.out)
-                        && frame::bufferable(mpdu)
-                    {
-                        dropped.push(sta);
-                    }
+                    dropped.push(pending.to.unwrap_or(Mac::BROADCAST));
                 }
                 let leaving = !s.stations.is_empty();
                 s.stations.clear();
@@ -724,27 +720,41 @@ impl Network {
         self.state.stations.retain(|station| station.mac != sta);
     }
 
-    fn queue(&mut self, at: Time, to: Mac, out: Out, polled: Option<bool>) {
-        if self.state.queue.len() < QUEUE {
-            let to = (!to.is_group()).then_some(to);
-            let pending = Pending {
-                ready: at,
-                to,
-                out,
-                polled,
-            };
-            // Keep `ready` non-decreasing so a frame queued for a later time does not block
-            // earlier answers behind it.
-            let pos = self
-                .state
-                .queue
-                .iter()
-                .rposition(|p| p.ready <= at)
-                .map_or(0, |i| i + 1);
+    /// Inserts `pending` at `pos` in the transmit queue. When the queue is full, the newest
+    /// frame (at the back of the queue) is dropped and recorded with [`Event::Dropped`].
+    fn insert_queued(&mut self, at: Time, pos: usize, pending: Pending) {
+        let dropped = if pos < QUEUE {
             self.state.queue.insert(pos, pending);
+            (self.state.queue.len() > QUEUE).then(|| self.state.queue.pop_back().expect("full"))
         } else {
-            self.row(at, Event::Dropped { sta: to });
+            Some(pending)
+        };
+        if let Some(dropped) = dropped {
+            self.row(
+                at,
+                Event::Dropped {
+                    sta: dropped.to.unwrap_or(Mac::BROADCAST),
+                },
+            );
         }
+    }
+
+    fn queue(&mut self, at: Time, to: Mac, out: Out, polled: Option<bool>) {
+        let pending = Pending {
+            ready: at,
+            to: (!to.is_group()).then_some(to),
+            out,
+            polled,
+        };
+        // Keep `ready` non-decreasing so a frame queued for a later time does not block
+        // earlier answers behind it.
+        let pos = self
+            .state
+            .queue
+            .iter()
+            .rposition(|p| p.ready <= at)
+            .map_or(0, |i| i + 1);
+        self.insert_queued(at, pos, pending);
     }
 
     fn send(&mut self, at: Time, subtype: u8, to: Mac, body: &[u8]) {
@@ -1338,22 +1348,17 @@ impl Network {
         let by_ready = (queue.iter())
             .rposition(|p| p.ready <= at)
             .map_or(0, |i| i + 1);
-        let mut index = (queue.iter())
+        let start = (queue.iter())
             .position(|p| p.to == Some(sta) && p.polled.is_none())
             .map_or(by_ready, |i| i.min(by_ready));
-        for mpdu in held {
-            if self.state.queue.len() < QUEUE {
-                let pending = Pending {
-                    ready: at,
-                    to: Some(sta),
-                    out: Out::Mpdu(mpdu),
-                    polled: None,
-                };
-                self.state.queue.insert(index, pending);
-                index += 1;
-            } else {
-                self.row(at, Event::Dropped { sta });
-            }
+        for (index, mpdu) in (start..).zip(held) {
+            let pending = Pending {
+                ready: at,
+                to: Some(sta),
+                out: Out::Mpdu(mpdu),
+                polled: None,
+            };
+            self.insert_queued(at, index, pending);
         }
     }
 

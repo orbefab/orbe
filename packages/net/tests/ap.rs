@@ -381,3 +381,67 @@ fn send_msdu_in_the_past_is_refused() {
     );
     assert_eq!(net, before);
 }
+
+// Going down at the same timestamp as an Authentication Request drops the queued Authentication
+// Response along with any queued data frame, recording one `dropped` row for each.
+#[test]
+fn set_up_down_drops_queued_auth_response() {
+    let mut net = network(Security::Open);
+    net.send_msdu(ms(21.0), STA, b"\xaa\xaa\x03\x00\x00\x00\x08\x00marker")
+        .unwrap();
+    let script = Script::default()
+        .send(ms(10.0), common::auth(0, 1))
+        .send(ms(11.0), common::assoc(common::SSID, None))
+        .send(ms(20.0), common::auth(0, 1))
+        .up(ms(20.0), false);
+    let mut air = Air::new(script);
+    air.run_through(&mut net, ms(30.0));
+
+    let sent = air.sent();
+    assert_eq!(
+        sent.iter()
+            .filter(|f| f.mpdu[0] == 0xb0 && f.start >= ms(20.0))
+            .count(),
+        0,
+        "second auth response should not air after AP goes down"
+    );
+    assert_eq!(
+        sent.iter().filter(|f| f.mpdu[0] == 0x08).count(),
+        0,
+        "data marker should not air after AP goes down"
+    );
+    assert_eq!(
+        sent.iter()
+            .filter(|f| f.mpdu[0] == 0xc0 && f.mpdu[4..10] == Mac::BROADCAST.0)
+            .count(),
+        1
+    );
+    let dropped: Vec<&str> = air
+        .rows_seen()
+        .into_iter()
+        .filter(|r| r.contains(r#""event":"dropped""#))
+        .collect();
+    let expected = row(ms(20.0), &format!(r#""dropped","sta":"{STA}""#));
+    assert_eq!(dropped, [expected.as_str(), expected.as_str()]);
+}
+
+// Going down at the same timestamp as a Probe Request drops the queued Probe Response and
+// records a `dropped` row for it.
+#[test]
+fn set_up_down_drops_queued_probe_response() {
+    let script = Script::default()
+        .send(ms(20.0), hex(common::capture::PROBE_58))
+        .up(ms(20.0), false);
+    let air = run(script, ms(30.0), Security::Open);
+
+    assert!(air.sent().is_empty());
+    let dropped: Vec<&str> = air
+        .rows_seen()
+        .into_iter()
+        .filter(|r| r.contains(r#""event":"dropped""#))
+        .collect();
+    assert_eq!(
+        dropped,
+        [row(ms(20.0), &format!(r#""dropped","sta":"{STA}""#))]
+    );
+}
