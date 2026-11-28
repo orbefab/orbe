@@ -902,7 +902,9 @@ fn a_ping_arriving_during_the_wake_window_is_answered() {
 /// Four ICMP Echo Requests buffered at 4.300 s before the station has ever ARP'd the router
 /// (`192.168.1.1`) are all delivered on the air and ACKed by the station's MAC (no `Lost` or
 /// `Dropped` row). Stock Arduino-ESP32 3.3.12 lwIP compiles `ARP_QUEUEING=1` with
-/// `ARP_QUEUE_LEN=3` (`lwip/opt.h:656`, `etharp_query` in `app.bin` at `0x4202_95ac: bgeui a10, 3`),
+/// `ARP_QUEUE_LEN=3` (`lwip/opt.h:656`, `etharp_query` in `app.bin` at `0x4202_3a3f`:
+/// `bltui a10, 3, 0x4202_3a98`, whose not-taken path frees the new pbuf and `memp_free` pool 10
+/// and returns `255` / `ERR_MEM`),
 /// so lwIP queues replies 1 to 3 while waiting for its ARP Reply and frees reply 4 in software;
 /// the 3 queued replies go out in one 10 us SIFS TXOP burst once the ARP Reply arrives.
 #[test]
@@ -1052,4 +1054,100 @@ fn four_and_eight_buffered_pings_with_warm_arp_are_all_answered() {
             .collect();
         assert_eq!(summary, expected, "N={n}: expected {want_replies} replies");
     }
+}
+
+/// Rule: `Network::flush(at, sta)` drops only frames belonging to `sta`'s earlier association
+/// (held frames and queued bufferable frames with `ready <= at`) and records `Event::Dropped`
+/// for each discarded frame. Frames queued for a time after `at` (`ready > at`) have not arrived
+/// yet at `at` and stay in the queue.
+///
+/// Pings queued through `Session::send_to_station` before the run starts at times before and
+/// after association (3.1806 s) are never silently lost: each ping is either answered or
+/// recorded as `Event::Dropped`, never neither.
+#[test]
+fn pings_queued_before_the_run_starts_are_answered_or_recorded_as_dropped() {
+    let sta = Mac(STA);
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let sta_ip = Ipv4Addr::new(192, 168, 1, 100);
+
+    let netlist = station(NETWORK, 5_100);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+
+    // Queue every ping before advancing the session (at t = 0):
+    // - 1 ping at 2.000 s (before association/keys: dropped at 2.000 s).
+    // - 1 warmup ping at 4.250 s (after association, while dozing: resolves ARP and replies).
+    // - 9 pings at 4.400 s (after association, while dozing: 8 held & answered, 9th dropped).
+    // - 1 ping at 5.010 s (after association, during the ARP announcement wake window: answered).
+    let early = icmp_echo_request(router, sta_ip, 0x5001, 1, b"pre-assoc");
+    session
+        .send_to_station(Time::from_ps(2_000 * MS), sta, &early)
+        .unwrap();
+
+    let warmup = icmp_echo_request(router, sta_ip, 0x5002, 1, b"pre-queued-warm");
+    session
+        .send_to_station(Time::from_ps(4_250 * MS), sta, &warmup)
+        .unwrap();
+
+    for seq in 1..=9u16 {
+        let ping = icmp_echo_request(
+            router,
+            sta_ip,
+            0x5003,
+            seq,
+            format!("pre-queued-burst-{seq}").as_bytes(),
+        );
+        session
+            .send_to_station(Time::from_ps(4_400 * MS), sta, &ping)
+            .unwrap();
+    }
+
+    let awake = icmp_echo_request(router, sta_ip, 0x5004, 1, b"pre-queued-awake");
+    session
+        .send_to_station(Time::from_ps(5_010 * MS), sta, &awake)
+        .unwrap();
+
+    let status = session.advance_to(Time::from_ps(5_100 * MS));
+    runs_to_its_stop(&session, status);
+
+    let lost = session
+        .network_rows()
+        .iter()
+        .filter(|r| matches!(r.event, Event::Lost { .. }))
+        .count();
+    let dropped_times: Vec<Time> = session
+        .network_rows()
+        .iter()
+        .filter(|r| matches!(r.event, Event::Dropped { sta: who } if who == sta))
+        .map(|r| r.at)
+        .collect();
+    assert_eq!(lost, 0, "no unacknowledged frames");
+
+    let early_replies = icmp_echo_replies(&session, 0x5001);
+    let warm_replies = icmp_echo_replies(&session, 0x5002);
+    let burst_replies = icmp_echo_replies(&session, 0x5003);
+    let awake_replies = icmp_echo_replies(&session, 0x5004);
+
+    assert!(early_replies.is_empty(), "pre-association ping cannot air");
+    assert_eq!(warm_replies.len(), 1, "warmup ping must be answered");
+    let burst_seqs: Vec<u16> = burst_replies.iter().map(|(seq, _, _)| *seq).collect();
+    assert_eq!(
+        burst_seqs,
+        (1..=8).collect::<Vec<u16>>(),
+        "first 8 post-association burst pings must be answered"
+    );
+    assert_eq!(awake_replies.len(), 1, "awake-window ping must be answered");
+    assert_eq!(
+        dropped_times,
+        vec![Time::from_ps(2_000 * MS), Time::from_ps(4_400 * MS)],
+        "pre-association ping and 9th held-overflow ping must each record Event::Dropped"
+    );
+
+    let total_queued = 1 + 1 + 9 + 1;
+    let total_answered =
+        early_replies.len() + warm_replies.len() + burst_replies.len() + awake_replies.len();
+    assert_eq!(
+        total_answered + dropped_times.len(),
+        total_queued,
+        "every queued ping must be either answered or recorded as dropped"
+    );
 }

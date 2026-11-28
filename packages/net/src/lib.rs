@@ -29,8 +29,9 @@
 //! always says no non-ERP station is present, so it does not protect its ERP-OFDM frames even
 //! when a station that offers only DSSS or CCK rates has joined. It sends no group Data frame,
 //! so an answer to a station's broadcast goes to that station alone, and it does not pass
-//! frames between stations. When a station's association ends, the frames held or queued for
-//! it go with it, as mac80211 flushes a removed station's queues.
+//! frames between stations. When a station's association ends, the frames held for it and the
+//! bufferable ones already queued for it are dropped, each making an [`Event::Dropped`] row, as
+//! mac80211 flushes a removed station's queues.
 
 mod ccmp;
 mod element;
@@ -482,10 +483,23 @@ impl Network {
         let s = &mut self.state;
         match (up, s.power) {
             (false, Power::Up) => {
-                s.queue.clear();
+                let mut dropped = Vec::new();
+                for station in &mut s.stations {
+                    dropped.extend(std::iter::repeat_n(station.mac, station.held.len()));
+                }
+                for pending in s.queue.drain(..) {
+                    if let (Some(sta), Out::Mpdu(mpdu)) = (pending.to, &pending.out)
+                        && frame::bufferable(mpdu)
+                    {
+                        dropped.push(sta);
+                    }
+                }
                 let leaving = !s.stations.is_empty();
                 s.stations.clear();
                 s.power = if leaving { Power::Leaving } else { Power::Down };
+                for sta in dropped {
+                    self.row(at, Event::Dropped { sta });
+                }
                 self.row(at, Event::Down);
                 if leaving {
                     self.send_deauth(at, Mac::BROADCAST, LEAVING, true);
@@ -611,6 +625,14 @@ impl Network {
         if pending.polled == Some(true) {
             mpdu[1] |= frame::MORE_DATA;
         }
+        if let Some(to) = pending.to
+            && frame::has_msdu(&mpdu)
+            && !frame::carries_eapol(&mpdu)
+            && self.station(to).is_none_or(|s| s.aid.is_none())
+        {
+            self.row(start, Event::Dropped { sta: to });
+            return true;
+        }
         let rate = match pending.to {
             Some(to) if frame::has_msdu(&mpdu) && !frame::carries_eapol(&mpdu) => {
                 self.station(to).map_or(BASIC, |s| s.rate)
@@ -672,20 +694,33 @@ impl Network {
         self.state.stations.iter_mut().find(|sta| sta.mac == mac)
     }
 
-    /// Drops the frames of `sta`'s association: those held for it, and the bufferable ones
-    /// queued for it. Linux mac80211 likewise flushes a station's queues when it is removed.
-    fn flush(&mut self, sta: Mac) {
+    /// Drops the frames of `sta`'s earlier association: those held for it, and the bufferable
+    /// ones queued for it with `ready <= at`, recording [`Event::Dropped`] for each. Frames
+    /// queued for a time after `at` have not arrived yet and stay in the queue. Linux mac80211
+    /// likewise flushes a station's queues when it is removed.
+    fn flush(&mut self, at: Time, sta: Mac) {
+        let mut dropped = 0;
         if let Some(station) = self.station(sta) {
+            dropped += station.held.len();
             station.held.clear();
         }
         self.state.queue.retain(|p| {
-            !(p.to == Some(sta) && matches!(&p.out, Out::Mpdu(mpdu) if frame::bufferable(mpdu)))
+            let discard = p.to == Some(sta)
+                && p.ready <= at
+                && matches!(&p.out, Out::Mpdu(mpdu) if frame::bufferable(mpdu));
+            if discard {
+                dropped += 1;
+            }
+            !discard
         });
+        for _ in 0..dropped {
+            self.row(at, Event::Dropped { sta });
+        }
     }
 
     /// Forgets `sta` and drops its frames.
-    fn remove(&mut self, sta: Mac) {
-        self.flush(sta);
+    fn remove(&mut self, at: Time, sta: Mac) {
+        self.flush(at, sta);
         self.state.stations.retain(|station| station.mac != sta);
     }
 
@@ -868,7 +903,7 @@ impl Network {
                     && station.aid.is_some()
                 {
                     station.unassociate();
-                    self.flush(sta);
+                    self.flush(at, sta);
                     self.row(
                         at,
                         Event::Disassoc {
@@ -882,7 +917,7 @@ impl Network {
             (frame::MANAGEMENT, frame::DEAUTH) => {
                 let reason = frame::u16_at(body, 0).unwrap_or(0);
                 if self.station(sta).is_some() {
-                    self.remove(sta);
+                    self.remove(at, sta);
                     self.row(
                         at,
                         Event::Deauth {
@@ -943,7 +978,7 @@ impl Network {
         if status == SUCCESS {
             if let Some(station) = self.station(sta) {
                 station.unassociate();
-                self.flush(sta);
+                self.flush(at, sta);
             } else if self.state.stations.len() < MAX_STATIONS {
                 self.state.stations.push(Station {
                     mac: sta,
@@ -969,8 +1004,8 @@ impl Network {
     /// station (11.3.5.3). Its SSID must be the access point's, and under WPA2-PSK its RSNE
     /// must ask for CCMP-128 and PSK, and the 4-way handshake starts. The station keeps its
     /// AID, or takes the lowest free one, and its Data frames but EAPOL-Key ones go at the
-    /// fastest rate both its rate elements and the access point's name. Frames held or queued
-    /// for an earlier association are dropped. A station that has not authenticated gets a
+    /// fastest rate both its rate elements and the access point's name. Frames held or already
+    /// queued for an earlier association are dropped. A station that has not authenticated gets a
     /// Deauthentication, reason 6 (11.3.3).
     fn associate(&mut self, at: Time, sta: Mac, body: &[u8], reassoc: bool) {
         // Capability Information and Listen Interval, then the current AP's address in a
@@ -982,8 +1017,9 @@ impl Network {
             self.send_deauth(at, sta, CLASS2_FROM_NONAUTH, true);
             return;
         }
-        // Its earlier association, if any, ends here, and the frames held or queued for it go.
-        self.flush(sta);
+        // Its earlier association, if any, ends here, and the frames held or already queued for
+        // it go.
+        self.flush(at, sta);
         let ssid = element::find(elements, element::SSID);
         let rsne = element::find(elements, element::RSN);
         let status = if ssid != Some(&self.config.ssid) {
@@ -1119,7 +1155,7 @@ impl Network {
             .and_then(|s| s.rsna.as_ref())
             .map(|r| r.sent);
         if sent >= Some(timing::EAPOL_SENDS) {
-            self.remove(sta);
+            self.remove(at, sta);
             self.send_deauth(at, sta, FOURWAY_HANDSHAKE_TIMEOUT, true);
         } else {
             self.send_key(at, sta);
@@ -1150,7 +1186,7 @@ impl Network {
                     return;
                 }
                 if element::find(key.data, element::RSN) != Some(&rsna.rsne) {
-                    self.remove(sta);
+                    self.remove(at, sta);
                     self.send_deauth(at, sta, IE_IN_4WAY_DIFFERS, true);
                     return;
                 }
@@ -1299,9 +1335,12 @@ impl Network {
         // answer a PS-Poll, which left the held ones first. So they go just ahead of the rest,
         // and its frames go in the order they were made.
         let queue = &self.state.queue;
+        let by_ready = (queue.iter())
+            .rposition(|p| p.ready <= at)
+            .map_or(0, |i| i + 1);
         let mut index = (queue.iter())
             .position(|p| p.to == Some(sta) && p.polled.is_none())
-            .unwrap_or(queue.len());
+            .map_or(by_ready, |i| i.min(by_ready));
         for mpdu in held {
             if self.state.queue.len() < QUEUE {
                 let pending = Pending {

@@ -85,6 +85,7 @@ fn stations_take_the_lowest_free_aid() {
             row(ms(11.0), &format!(r#""auth","sta":"{OTHER}","status":0"#)),
             assoc(ms(12.0), OTHER, 1),
             assoc(ms(13.0), STA, 2),
+            row(ms(14.0), &format!(r#""dropped","sta":"{STA}""#)),
             assoc(ms(14.0), STA, 2),
         ]
     );

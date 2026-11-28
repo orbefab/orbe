@@ -72,7 +72,8 @@ pub enum Event {
     Lost {
         sta: Mac,
     },
-    /// The access point had no room for a frame to the station, and dropped it.
+    /// The access point dropped a frame to the station (no room, no keys, or its association
+    /// ended).
     Dropped {
         sta: Mac,
     },
