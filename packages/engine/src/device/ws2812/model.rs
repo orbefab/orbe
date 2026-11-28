@@ -20,9 +20,14 @@ use orbe_model::{
     Time, View,
 };
 
-/// Watch order: `DIN`, then the supply comparator when the part sets `min_supply`.
+/// Watch order: `DIN`, then the supply watch when the part sets `min_supply`: high once the supply
+/// rises to `min_supply`, low once it falls below [`RELEASE_FRACTION`] of it.
 pub const WATCH_DIN: usize = 0;
 pub const WATCH_SUPPLY: usize = 1;
+
+/// The share of `min_supply` below which the chain powers down, until the supply rises to
+/// `min_supply` again. Neither sheet gives a power-on reset or hysteresis, so the band is a guess.
+pub const RELEASE_FRACTION: f64 = 0.9;
 
 /// The most LEDs one part holds.
 pub const LED_MAX: u16 = 1024;
@@ -86,10 +91,8 @@ pub struct Ws2812<const N: usize> {
 impl<const N: usize> State for Ws2812<N> {}
 
 impl<const N: usize> Ws2812<N> {
-    /// Clears latched colours, partial bits and queued `DOUT` edges on power loss. Leaves
-    /// `self.out` alone so `drive()` stays unchanged during `input()`; if `DOUT` was high,
-    /// queues a fall 1 ps later so it starts low once power returns.
-    fn power_off(&mut self, at: Time) {
+    /// Clears latched colours, partial bits and queued `DOUT` edges on power loss.
+    fn clear_state(&mut self) {
         self.index = 0;
         self.acc = 0;
         self.got = 0;
@@ -100,6 +103,13 @@ impl<const N: usize> Ws2812<N> {
         self.first = 0;
         self.queued = 0;
         self.lit = 0;
+    }
+
+    /// Clears state on power loss during `input()`. Leaves `self.out` alone so `drive()` stays
+    /// unchanged during `input()`; if `DOUT` was high, queues a fall 1 ps later so it starts low
+    /// once power returns.
+    fn power_off(&mut self, at: Time) {
+        self.clear_state();
         if self.delay > 0 && self.out {
             self.queue(at.as_ps().saturating_add(1), false);
         }
@@ -223,6 +233,10 @@ impl<const N: usize> Device for Ws2812<N> {
         self.min_supply_v
     }
 
+    fn release_supply_v(&self) -> Option<f64> {
+        self.min_supply_v.map(|min| RELEASE_FRACTION * min)
+    }
+
     /// Stops at each `DOUT` edge.
     fn run_until(&mut self, _cx: &mut Cx, limit: Time) -> Option<Stop> {
         let Some(at) = self.next_edge().filter(|&at| at <= limit) else {
@@ -269,6 +283,22 @@ impl<const N: usize> Device for Ws2812<N> {
             amps: f64::from(self.count) * self.idle + self.channel * f64::from(self.lit) / 255.0,
             holds_above_v: self.holds_above_v,
         }
+    }
+
+    fn released_draw(&self) -> Draw {
+        Draw {
+            amps: f64::from(self.count) * self.idle,
+            holds_above_v: self.holds_above_v,
+        }
+    }
+
+    fn supply_released(&mut self) {
+        if self.min_supply_v.is_none() {
+            return;
+        }
+        self.powered = false;
+        self.clear_state();
+        self.out = false;
     }
 
     fn view(&self) -> View<'_> {
