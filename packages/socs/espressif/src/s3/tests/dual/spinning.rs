@@ -93,10 +93,11 @@ fn releaser(app: &Program, flag: u32, interrupt: bool) -> Program {
 type Seen = ([u32; 3], Vec<u64>, Vec<Halt>);
 
 /// What a run through `through` crystal cycles in runs `step` apart, with `slices` slices to run
-/// in, leaves. The registers are a2 to a8 but a5, which holds the flag's address.
-fn seen(flag: u32, interrupt: bool, through: u64, step: u64, slices: u64) -> Seen {
-    let (app, _) = spinner(flag, interrupt);
-    let pro = releaser(&app, flag, interrupt);
+/// in, leaves when the APP CPU spins on `read` and the PRO CPU stores to `write`. The registers
+/// are a2 to a8 but a5, which holds the flag's address.
+fn seen_pair(read: u32, write: u32, interrupt: bool, through: u64, step: u64, slices: u64) -> Seen {
+    let (app, _) = spinner(read, interrupt);
+    let pro = releaser(&app, write, interrupt);
     let mut chip = chip(&pro, &boot_rom(), &[&app, &handler()]);
     chip.cores.slices_left = slices;
     let mut halts = Vec::new();
@@ -114,10 +115,18 @@ fn seen(flag: u32, interrupt: bool, through: u64, step: u64, slices: u64) -> See
     (out, state, halts)
 }
 
+/// What a run through `through` crystal cycles in runs `step` apart, with `slices` slices to run
+/// in, leaves. The registers are a2 to a8 but a5, which holds the flag's address.
+fn seen(flag: u32, interrupt: bool, through: u64, step: u64, slices: u64) -> Seen {
+    seen_pair(flag, flag, interrupt, through, step, slices)
+}
+
 const THROUGH: u64 = 30_000;
 /// Enough slices for a spin that parks, and far too few for one that runs each pass.
 const FEW: u64 = 400;
 const MANY: u64 = 1_000_000;
+const FLAG_DRAM: u32 = OUT + 0x40;
+const FLAG_IRAM: u32 = RAM[0].start + (FLAG_DRAM - RAM[1].start + RAM[1].offset);
 
 /// The PRO CPU sets the flag about 25,000 cycles in. The APP CPU leaves its spin on the SRAM
 /// flag at the `CCOUNT` it leaves the one on the RTC flag at, stands at the same PC and cycle
@@ -157,6 +166,42 @@ fn an_interrupt_ends_a_spin_on_an_sram_flag_on_the_op_it_falls_on() {
     for step in [1, 7, 1000] {
         assert_eq!(
             seen(OUT + 0x40, true, THROUGH, step, MANY),
+            sram,
+            "runs {step} apart"
+        );
+    }
+}
+
+/// The APP CPU spins on a DRAM address while the PRO CPU sets the same SRAM word through its
+/// IRAM alias. It wakes at the same cycle and state as when parking is impossible.
+#[test]
+fn a_spin_on_dram_wakes_on_a_store_through_its_iram_alias() {
+    let sram = seen_pair(FLAG_DRAM, FLAG_IRAM, false, THROUGH, THROUGH, FEW);
+    let rtc = seen(RTC_FAST.start, false, THROUGH, THROUGH, MANY);
+    assert_eq!(sram, rtc);
+    let [left, ..] = sram.0;
+    assert!((20_000..THROUGH as u32).contains(&left), "left at {left}");
+    for step in [1, 7, 1000] {
+        assert_eq!(
+            seen_pair(FLAG_DRAM, FLAG_IRAM, false, THROUGH, step, MANY),
+            sram,
+            "runs {step} apart"
+        );
+    }
+}
+
+/// The APP CPU spins on an IRAM address while the PRO CPU sets the same SRAM word through its
+/// DRAM alias. It wakes at the same cycle and state as when parking is impossible.
+#[test]
+fn a_spin_on_iram_wakes_on_a_store_through_its_dram_alias() {
+    let sram = seen_pair(FLAG_IRAM, FLAG_DRAM, false, THROUGH, THROUGH, FEW);
+    let rtc = seen(RTC_FAST.start, false, THROUGH, THROUGH, MANY);
+    assert_eq!(sram, rtc);
+    let [left, ..] = sram.0;
+    assert!((20_000..THROUGH as u32).contains(&left), "left at {left}");
+    for step in [1, 7, 1000] {
+        assert_eq!(
+            seen_pair(FLAG_IRAM, FLAG_DRAM, false, THROUGH, step, MANY),
             sram,
             "runs {step} apart"
         );

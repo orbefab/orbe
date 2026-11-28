@@ -294,7 +294,9 @@ impl Cores {
                 limit = limit.min(Cycle(at.0 + APP_RESET_BOUND));
             }
             let watched = match self.lane(other_core(pick)).map(|lane| lane.run) {
-                Some(Run::Spinning(spin)) => Some(spin.word()),
+                Some(Run::Spinning(spin)) => {
+                    Some(Soc::sram_word(spin.word()).expect("a spin watches SRAM"))
+                }
                 _ => None,
             };
             let step = Step {

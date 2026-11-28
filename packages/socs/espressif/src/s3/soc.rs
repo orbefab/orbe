@@ -217,9 +217,17 @@ pub(crate) struct Step {
     /// Whether the other core is halted or parked, so a store outside SRAM and RTC memory wakes
     /// it unless [`Soc::quiet_store`] says otherwise.
     pub(crate) other_sleeps: bool,
-    /// The SRAM word the other core spins on while it is parked there. A store to it, or one
-    /// that moves the code version, wakes that core.
+    /// The SRAM word offset the other core spins on while it is parked there. A store to it, or
+    /// one that moves the code version, wakes that core.
     pub(crate) watched: Option<u32>,
+}
+
+impl Step {
+    /// Whether `addr` falls in the SRAM word the other core spins on.
+    fn watches(&self, addr: u32) -> bool {
+        self.watched
+            .is_some_and(|word| Soc::sram_word(addr) == Some(word))
+    }
 }
 
 /// What one core sees of the SoC.
@@ -902,6 +910,11 @@ impl Soc {
             .filter(|w| w.code || !fetch)
             .find(|w| (w.start..w.end).contains(&addr))
             .map(|w| addr - w.start + w.offset)
+    }
+
+    /// The SRAM word offset `addr` falls in, if `addr` lies in either SRAM window.
+    pub(crate) fn sram_word(addr: u32) -> Option<u32> {
+        Self::sram_offset(addr, false).map(|offset| offset & !3)
     }
 
     /// Writes `bytes` from `addr` into SRAM or RTC memory, as a loader does. Every byte lies in
@@ -2418,12 +2431,12 @@ impl Bus for CoreBus<'_> {
     /// that core, which would read the word or fetch its next op after this step.
     fn store(&mut self, now: Cycle, addr: u32, width: Width, value: u32) -> Result<(), Exit> {
         self.stamp_start();
-        let Some(word) = self.step.watched else {
+        if self.step.watched.is_none() {
             return self.soc.store(&self.step, now, addr, width, value);
-        };
+        }
         let version = self.soc.code.version();
         let stored = self.soc.store(&self.step, now, addr, width, value);
-        if addr & !3 == word || self.soc.code.version() != version {
+        if self.step.watches(addr) || self.soc.code.version() != version {
             self.soc.steer(Steer::Wake(self.step.start));
         }
         stored
@@ -2444,8 +2457,7 @@ impl Bus for CoreBus<'_> {
     /// A store to the word the other core spins on ends a straight run, so this core returns
     /// before its next step and the other core wakes first.
     fn access_moves_lines(&self, addr: u32) -> bool {
-        (Soc::access_moves_lines(addr) && !self.soc.quiet_store(addr))
-            || self.step.watched == Some(addr & !3)
+        (Soc::access_moves_lines(addr) && !self.soc.quiet_store(addr)) || self.step.watches(addr)
     }
 
     fn load_moves_lines(&self, addr: u32) -> bool {
