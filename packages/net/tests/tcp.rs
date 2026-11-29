@@ -10,7 +10,7 @@ use common::{
     keyed_network, ms,
 };
 use orbe_model::Time;
-use orbe_net::{Config, Network, Security, TcpPeer};
+use orbe_net::{Config, Network, Security, TcpId, TcpPeer};
 
 fn open_net(ports: &[u16]) -> Network {
     let mut cfg = Config::new(common::SSID, BSSID, common::channel(), Security::Open).unwrap();
@@ -874,4 +874,261 @@ fn client_initiated_fin_syn_retransmit_and_zero_window_recovery() {
     );
     assert!(!net.tcp_is_open(id));
     assert!(net.tcp_peer(id).is_none());
+}
+
+fn near_ms(got: Time, want_ms: u64) -> bool {
+    got.as_ps().abs_diff(want_ms.saturating_mul(1_000_000_000)) <= 10_000_000_000
+}
+
+fn join_and_handshake(
+    port: u16,
+    sport: u16,
+    cli_isn: u32,
+    wnd: u16,
+    at_ms: u64,
+) -> (Network, Air, TcpId, u32, u32) {
+    let mut net = open_net(&[port]);
+    let mut air = Air::new(Script::default());
+    deliver_at(&mut net, &mut air, ms(10.0), common::auth(0, 1));
+    deliver_at(
+        &mut net,
+        &mut air,
+        ms(11.0),
+        common::assoc(common::SSID, None),
+    );
+    run_step(&mut net, &mut air, ms(20.0));
+
+    let from = sent_tcp(&air).len();
+    deliver_at(
+        &mut net,
+        &mut air,
+        ms(at_ms as f64),
+        sta_tcp(sport, port, cli_isn, 0, TCP_SYN, wnd, Some(1436), &[]),
+    );
+    run_step(&mut net, &mut air, ms((at_ms + 4) as f64));
+    let sa = sent_tcp(&air)[from].1.clone();
+    assert_eq!(sa.flags, TCP_SYN | TCP_ACK);
+    let srv_seq = sa.seq.wrapping_add(1);
+    let cli_seq = cli_isn.wrapping_add(1);
+    deliver_at(
+        &mut net,
+        &mut air,
+        ms((at_ms + 4) as f64),
+        sta_tcp(sport, port, cli_seq, srv_seq, TCP_ACK, wnd, None, &[]),
+    );
+    let id = net.tcp_accept(port).expect("handshake ACK accepts");
+    (net, air, id, srv_seq, cli_seq)
+}
+
+#[test]
+fn zero_window_reopen_keeps_data_and_a_fresh_rto() {
+    // Peer window starts at 0. One probe, then the window opens. Data must leave, and if that
+    // segment is lost the next copy is 500 ms later, not on the leftover persist deadline.
+    let (mut net, mut air, id, srv_seq, cli_seq) = join_and_handshake(7000, 47000, 4000, 0, 30);
+    run_step(&mut net, &mut air, ms(100.0));
+    let payload = b"persist-payload";
+    net.tcp_write(ms(100.0), id, payload).unwrap();
+    run_step(&mut net, &mut air, ms(650.0));
+    let probes: Vec<Time> = sent_tcp(&air)
+        .into_iter()
+        .filter(|(_, s)| {
+            s.payload.is_empty() && s.flags & TCP_SYN == 0 && s.seq == srv_seq.wrapping_sub(1)
+        })
+        .map(|(t, _)| t)
+        .collect();
+    assert!(
+        probes.iter().any(|t| near_ms(*t, 600)),
+        "expected a zero-window probe near 600 ms, got {probes:?}"
+    );
+    deliver_at(
+        &mut net,
+        &mut air,
+        ms(700.0),
+        sta_tcp(47000, 7000, cli_seq, srv_seq, TCP_ACK, 8000, None, &[]),
+    );
+    run_step(&mut net, &mut air, ms(710.0));
+    let sent_at_open: Vec<Time> = sent_tcp(&air)
+        .into_iter()
+        .filter(|(_, s)| s.payload == payload)
+        .map(|(t, _)| t)
+        .collect();
+    assert!(
+        sent_at_open.iter().any(|t| near_ms(*t, 700)),
+        "window update did not release queued bytes: {sent_at_open:?}"
+    );
+    run_step(&mut net, &mut air, ms(2_200.0));
+    let copies: Vec<Time> = sent_tcp(&air)
+        .into_iter()
+        .filter(|(_, s)| s.payload == payload)
+        .map(|(t, _)| t)
+        .collect();
+    assert!(
+        copies.iter().any(|t| near_ms(*t, 1200)),
+        "lost segment after a window reopen must retransmit at 500 ms, not on the persist timer; copies={copies:?}"
+    );
+    assert!(net.tcp_is_open(id));
+}
+
+#[test]
+fn zero_window_after_six_probes_still_retransmits() {
+    // After six probes the retry counter must not already be exhausted when the window opens.
+    let (mut net, mut air, id, srv_seq, cli_seq) = join_and_handshake(7000, 47001, 5000, 0, 2_000);
+    let payload = b"persist-payload";
+    run_step(&mut net, &mut air, ms(2_100.0));
+    net.tcp_write(ms(2_100.0), id, payload).unwrap();
+    run_step(&mut net, &mut air, ms(18_000.0));
+    let probes = sent_tcp(&air)
+        .into_iter()
+        .filter(|(_, s)| {
+            s.payload.is_empty() && s.flags & TCP_SYN == 0 && s.seq == srv_seq.wrapping_sub(1)
+        })
+        .count();
+    assert!(
+        probes >= 6,
+        "expected 6 zero-window probes before reopen, got {probes}"
+    );
+    deliver_at(
+        &mut net,
+        &mut air,
+        ms(18_100.0),
+        sta_tcp(47001, 7000, cli_seq, srv_seq, TCP_ACK, 8000, None, &[]),
+    );
+    run_step(&mut net, &mut air, ms(22_000.0));
+    let copies: Vec<Time> = sent_tcp(&air)
+        .into_iter()
+        .filter(|(_, s)| s.dport == 47001 && s.payload == payload)
+        .map(|(t, _)| t)
+        .collect();
+    assert!(
+        copies.len() >= 2 && net.tcp_is_open(id),
+        "data sent when the window reopened after 6 probes was not retransmitted: {copies:?}; open={} peer={:?}",
+        net.tcp_is_open(id),
+        net.tcp_peer(id)
+    );
+}
+
+#[test]
+fn answered_zero_window_probes_keep_the_connection() {
+    // RFC 9293 MUST-37: while the peer answers zero-window probes, the sender keeps the connection.
+    let (mut net, mut air, id, srv_seq, cli_seq) = join_and_handshake(7000, 47003, 7000, 0, 30);
+    run_step(&mut net, &mut air, ms(100.0));
+    let payload = b"still-queued";
+    net.tcp_write(ms(100.0), id, payload).unwrap();
+    for ack_at in [650u64, 1_650, 3_650, 7_650, 11_650, 15_650, 19_650] {
+        deliver_at(
+            &mut net,
+            &mut air,
+            ms(ack_at as f64),
+            sta_tcp(47003, 7000, cli_seq, srv_seq, TCP_ACK, 0, None, &[]),
+        );
+    }
+    run_step(&mut net, &mut air, ms(21_000.0));
+    let sent = sent_tcp(&air).iter().any(|(_, s)| s.payload == payload);
+    assert!(
+        net.tcp_is_open(id) && net.tcp_peer(id).is_some(),
+        "peer answered every zero-window probe and the connection is gone"
+    );
+    assert!(!sent, "data left while the window stayed 0");
+    deliver_at(
+        &mut net,
+        &mut air,
+        ms(21_100.0),
+        sta_tcp(47003, 7000, cli_seq, srv_seq, TCP_ACK, 8000, None, &[]),
+    );
+    run_step(&mut net, &mut air, ms(21_110.0));
+    let released = sent_tcp(&air).iter().any(|(_, s)| s.payload == payload);
+    assert!(
+        released && net.tcp_is_open(id),
+        "window update after answered probes did not deliver queued bytes"
+    );
+}
+
+#[test]
+fn unanswered_zero_window_probes_abort_after_limit_and_persist_is_deterministic() {
+    // Peer never answers any zero-window probe -> 6 probes (at 600, 1600, 3600, 7600, 11600,
+    // 15600 ms), then connection is aborted at 19600 ms.
+    let (mut net, mut air, id, srv_seq, cli_seq) = join_and_handshake(7000, 47004, 8000, 0, 30);
+    run_step(&mut net, &mut air, ms(100.0));
+    net.tcp_write(ms(100.0), id, b"unanswered").unwrap();
+    run_step(&mut net, &mut air, ms(20_000.0));
+    let probes: Vec<Time> = sent_tcp(&air)
+        .into_iter()
+        .filter(|(_, s)| {
+            s.payload.is_empty() && s.flags & TCP_SYN == 0 && s.seq == srv_seq.wrapping_sub(1)
+        })
+        .map(|(t, _)| t)
+        .collect();
+    assert_eq!(probes.len(), 6, "probes={probes:?}");
+    for (got, want) in probes.iter().zip([600u64, 1600, 3600, 7600, 11600, 15600]) {
+        assert!(near_ms(*got, want), "probe at {got:?}, expected {want} ms");
+    }
+    assert!(!net.tcp_is_open(id));
+    assert!(net.tcp_peer(id).is_none());
+    let prev = sent_tcp(&air).len();
+    deliver_at(
+        &mut net,
+        &mut air,
+        ms(20_100.0),
+        sta_tcp(47004, 7000, cli_seq, srv_seq, TCP_ACK, 8000, None, &[]),
+    );
+    run_step(&mut net, &mut air, ms(20_104.0));
+    let rst = &sent_tcp(&air)[prev].1;
+    assert_eq!((rst.flags, rst.seq), (TCP_RST, srv_seq));
+
+    // Persist -> answered probe -> reopen -> RTO clone/rewind/split determinism.
+    let run_persist = |split: bool, rewind_at: Option<Time>| -> (Vec<Seen>, Network) {
+        let (mut n, mut a, cid, s_seq, c_seq) = join_and_handshake(7000, 47005, 9000, 0, 30);
+        let step_to = |n: &mut Network, a: &mut Air, to: Time| {
+            if split {
+                let mut cur = n.reached();
+                while cur < to {
+                    let next = to.min(Time::from_ps(cur.as_ps() + 137_000_000_000));
+                    run_step(n, a, next);
+                    cur = next;
+                }
+            } else {
+                run_step(n, a, to);
+            }
+        };
+        step_to(&mut n, &mut a, ms(100.0));
+        n.tcp_write(ms(100.0), cid, b"persist-det").unwrap();
+        if let Some(cut) = rewind_at {
+            step_to(&mut n, &mut a, cut);
+            let saved_n = n.clone();
+            let saved_a = a.clone();
+            run_step(
+                &mut n,
+                &mut a,
+                Time::from_ps(cut.as_ps() + 2_000_000_000_000),
+            );
+            n.clone_from(&saved_n);
+            a.clone_from(&saved_a);
+            assert_eq!(n, saved_n);
+        }
+        step_to(&mut n, &mut a, ms(650.0));
+        deliver_at(
+            &mut n,
+            &mut a,
+            ms(650.0),
+            sta_tcp(47005, 7000, c_seq, s_seq, TCP_ACK, 0, None, &[]),
+        );
+        step_to(&mut n, &mut a, ms(1_700.0));
+        deliver_at(
+            &mut n,
+            &mut a,
+            ms(1_700.0),
+            sta_tcp(47005, 7000, c_seq, s_seq, TCP_ACK, 8000, None, &[]),
+        );
+        step_to(&mut n, &mut a, ms(2_500.0));
+        (a.seen, n)
+    };
+    let (want_seen, want_net) = run_persist(false, None);
+    let (split_seen, split_net) = run_persist(true, None);
+    assert_eq!(split_seen, want_seen);
+    assert_eq!(split_net, want_net);
+    for cut in [ms(599.0), ms(600.0), ms(601.0)] {
+        let (rw_seen, rw_net) = run_persist(false, Some(cut));
+        assert_eq!(rw_seen, want_seen, "rewind at {cut:?}");
+        assert_eq!(rw_net, want_net, "rewind at {cut:?}");
+    }
 }

@@ -35,6 +35,12 @@ pub const INITIAL_RTO_PS: u64 = 500 * MS;
 pub const MAX_RTO_PS: u64 = 4_000 * MS;
 /// Maximum consecutive retransmission timeouts before aborting a connection.
 pub const MAX_RETRIES: u8 = 6;
+/// Initial zero-window persist probe interval (500 ms).
+pub const INITIAL_PERSIST_PS: u64 = 500 * MS;
+/// Maximum zero-window persist probe interval after exponential backoff (4 s).
+pub const MAX_PERSIST_PS: u64 = 4_000 * MS;
+/// Maximum consecutive unanswered zero-window probes before aborting a connection.
+pub const MAX_UNANSWERED_PROBES: u8 = 6;
 /// Duration a closed connection stays in TIME-WAIT before its slot is reclaimed (4 s).
 pub const TIME_WAIT_PS: u64 = 4_000 * MS;
 
@@ -177,6 +183,77 @@ enum ConnState {
     TimeWait,
 }
 
+/// Active timer on a TCP connection.
+///
+/// Retransmission, zero-window persist, and TIME-WAIT are mutually exclusive states, each carrying
+/// only the state valid for that timer so persist probes and data retransmissions cannot share
+/// deadlines or retry counters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConnTimer {
+    Idle,
+    /// Retransmission timer for SYN+ACK, in-flight data, or FIN.
+    Retransmit {
+        deadline: Time,
+        rto_ps: u64,
+        retries: u8,
+    },
+    /// Zero-window persist timer when `peer_wnd == 0`, `tx` is non-empty, and nothing is in flight.
+    ///
+    /// Backoff doubles from [`INITIAL_PERSIST_PS`] up to [`MAX_PERSIST_PS`]. `unanswered` counts
+    /// consecutive probes with no ACK from the peer and resets to 0 on every ACK (RFC 9293
+    /// MUST-37), so an acknowledging peer keeps the connection open indefinitely while a dead peer
+    /// is aborted after [`MAX_UNANSWERED_PROBES`] unanswered probes.
+    Persist {
+        deadline: Time,
+        backoff_ps: u64,
+        unanswered: u8,
+    },
+    /// TIME-WAIT 2*MSL timer.
+    TimeWait {
+        deadline: Time,
+    },
+}
+
+impl ConnTimer {
+    fn deadline(self) -> Option<Time> {
+        match self {
+            ConnTimer::Idle => None,
+            ConnTimer::Retransmit { deadline, .. }
+            | ConnTimer::Persist { deadline, .. }
+            | ConnTimer::TimeWait { deadline } => Some(deadline),
+        }
+    }
+
+    fn arm_retransmit(at: Time) -> ConnTimer {
+        match add_time(at, INITIAL_RTO_PS) {
+            Some(deadline) => ConnTimer::Retransmit {
+                deadline,
+                rto_ps: INITIAL_RTO_PS,
+                retries: 0,
+            },
+            None => ConnTimer::Idle,
+        }
+    }
+
+    fn arm_persist(at: Time) -> ConnTimer {
+        match add_time(at, INITIAL_PERSIST_PS) {
+            Some(deadline) => ConnTimer::Persist {
+                deadline,
+                backoff_ps: INITIAL_PERSIST_PS,
+                unanswered: 0,
+            },
+            None => ConnTimer::Idle,
+        }
+    }
+
+    fn arm_time_wait(at: Time) -> ConnTimer {
+        match add_time(at, TIME_WAIT_PS) {
+            Some(deadline) => ConnTimer::TimeWait { deadline },
+            None => ConnTimer::Idle,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Connection {
     id: TcpId,
@@ -211,10 +288,8 @@ struct Connection {
     /// Pending ACK to emit if no data/FIN segment carries it on flush.
     ack_needed: bool,
 
-    // Retransmission / persist / TIME-WAIT timer.
-    rto_ps: u64,
-    retries: u8,
-    deadline: Option<Time>,
+    /// Mutually exclusive retransmission, persist, or TIME-WAIT timer.
+    timer: ConnTimer,
 }
 
 /// Parameters of an outgoing TCP segment on a connection.
@@ -357,8 +432,8 @@ impl Connection {
                 },
                 out,
             );
-            if self.deadline.is_none() {
-                self.arm_rto(at);
+            if !matches!(self.timer, ConnTimer::Retransmit { .. }) {
+                self.timer = ConnTimer::arm_retransmit(at);
             }
         }
 
@@ -379,19 +454,19 @@ impl Connection {
                 },
                 out,
             );
-            if self.deadline.is_none() {
-                self.arm_rto(at);
+            if !matches!(self.timer, ConnTimer::Retransmit { .. }) {
+                self.timer = ConnTimer::arm_retransmit(at);
             }
         }
 
         // If peer closed its receive window to 0 while we have unsent data and nothing in flight,
         // arm the persist timer so a lost window update cannot stall the connection forever.
-        if self.snd_una == self.snd_nxt
-            && self.peer_wnd == 0
-            && !self.tx.is_empty()
-            && self.deadline.is_none()
-        {
-            self.arm_rto(at);
+        if self.snd_una == self.snd_nxt && self.peer_wnd == 0 && !self.tx.is_empty() {
+            if !matches!(self.timer, ConnTimer::Persist { .. }) {
+                self.timer = ConnTimer::arm_persist(at);
+            }
+        } else if matches!(self.timer, ConnTimer::Persist { .. }) {
+            self.timer = ConnTimer::Idle;
         }
 
         if self.ack_needed {
@@ -418,10 +493,116 @@ impl Connection {
         };
     }
 
-    fn arm_rto(&mut self, at: Time) {
-        self.rto_ps = INITIAL_RTO_PS;
-        self.retries = 0;
-        self.deadline = add_time(at, self.rto_ps);
+    /// Handles a fired [`ConnTimer::Retransmit`] timeout. Returns true if the connection should
+    /// be aborted and removed.
+    fn on_retransmit_timeout(
+        &mut self,
+        at: Time,
+        router: Ipv4Addr,
+        rto_ps: u64,
+        retries: u8,
+        out: &mut Vec<SegmentOut>,
+    ) -> bool {
+        if self.state != ConnState::SynReceived && self.snd_una == self.snd_nxt {
+            self.timer = ConnTimer::Idle;
+            return false;
+        }
+        if retries >= MAX_RETRIES {
+            return true;
+        }
+        let next_rto = rto_ps.saturating_mul(2).min(MAX_RTO_PS);
+        self.timer = match add_time(at, next_rto) {
+            Some(deadline) => ConnTimer::Retransmit {
+                deadline,
+                rto_ps: next_rto,
+                retries: retries + 1,
+            },
+            None => ConnTimer::Idle,
+        };
+        if self.state == ConnState::SynReceived {
+            self.emit_syn_ack(router, out);
+            return false;
+        }
+        let in_flight_data = self.sent_data_bytes();
+        if in_flight_data > 0 {
+            let chunk = in_flight_data.min(usize::from(self.peer_mss).max(1));
+            let mut buf = Vec::with_capacity(chunk);
+            for i in 0..chunk {
+                buf.push(self.tx[i]);
+            }
+            let mut flags = ACK;
+            if chunk == self.tx.len() {
+                flags |= PSH;
+            }
+            if self.fin_sent && chunk == in_flight_data {
+                flags |= FIN;
+            }
+            self.emit_segment(
+                router,
+                OutSeg {
+                    seq: self.snd_una,
+                    ack: self.rcv_nxt,
+                    flags,
+                    mss: None,
+                    payload: &buf,
+                },
+                out,
+            );
+        } else if self.fin_sent {
+            self.emit_segment(
+                router,
+                OutSeg {
+                    seq: self.snd_una,
+                    ack: self.rcv_nxt,
+                    flags: FIN | ACK,
+                    mss: None,
+                    payload: &[],
+                },
+                out,
+            );
+        }
+        false
+    }
+
+    /// Handles a fired [`ConnTimer::Persist`] timeout. Returns true if the connection should be
+    /// aborted and removed after [`MAX_UNANSWERED_PROBES`] consecutive unanswered probes.
+    fn on_persist_timeout(
+        &mut self,
+        at: Time,
+        router: Ipv4Addr,
+        backoff_ps: u64,
+        unanswered: u8,
+        out: &mut Vec<SegmentOut>,
+    ) -> bool {
+        if self.snd_una != self.snd_nxt || self.peer_wnd != 0 || self.tx.is_empty() {
+            self.timer = ConnTimer::Idle;
+            return false;
+        }
+        if unanswered >= MAX_UNANSWERED_PROBES {
+            return true;
+        }
+        let next_backoff = backoff_ps.saturating_mul(2).min(MAX_PERSIST_PS);
+        self.timer = match add_time(at, next_backoff) {
+            Some(deadline) => ConnTimer::Persist {
+                deadline,
+                backoff_ps: next_backoff,
+                unanswered: unanswered + 1,
+            },
+            None => ConnTimer::Idle,
+        };
+        // Zero-window probe: 0-byte ACK at snd_nxt - 1 prompts a window ACK.
+        self.emit_segment(
+            router,
+            OutSeg {
+                seq: self.snd_nxt.wrapping_sub(1),
+                ack: self.rcv_nxt,
+                flags: ACK,
+                mss: None,
+                payload: &[],
+            },
+            out,
+        );
+        false
     }
 }
 
@@ -593,7 +774,7 @@ impl Tcp {
 
     /// Earliest pending retransmission, persist or TIME-WAIT deadline across all connections.
     pub(crate) fn next_deadline(&self) -> Option<Time> {
-        self.conns.iter().filter_map(|c| c.deadline).min()
+        self.conns.iter().filter_map(|c| c.timer.deadline()).min()
     }
 
     /// Processes the earliest connection whose deadline is at or before `at`.
@@ -607,7 +788,7 @@ impl Tcp {
             .conns
             .iter()
             .enumerate()
-            .filter_map(|(i, c)| c.deadline.map(|d| (d, i)))
+            .filter_map(|(i, c)| c.timer.deadline().map(|d| (d, i)))
             .min_by_key(|&(d, _)| d)
             .filter(|&(d, _)| d <= at)
             .map(|(_, i)| i)
@@ -617,93 +798,17 @@ impl Tcp {
 
         let remove = {
             let conn = &mut self.conns[idx];
-            match conn.state {
-                ConnState::TimeWait => true,
-                ConnState::SynReceived => {
-                    if conn.retries >= MAX_RETRIES {
-                        true
-                    } else {
-                        conn.retries += 1;
-                        conn.rto_ps = conn.rto_ps.saturating_mul(2).min(MAX_RTO_PS);
-                        conn.deadline = add_time(at, conn.rto_ps);
-                        conn.emit_syn_ack(router, out);
-                        false
-                    }
-                }
-                _ if conn.snd_una != conn.snd_nxt => {
-                    if conn.retries >= MAX_RETRIES {
-                        true
-                    } else {
-                        conn.retries += 1;
-                        conn.rto_ps = conn.rto_ps.saturating_mul(2).min(MAX_RTO_PS);
-                        conn.deadline = add_time(at, conn.rto_ps);
-                        let in_flight_data = conn.sent_data_bytes();
-                        if in_flight_data > 0 {
-                            let chunk = in_flight_data.min(usize::from(conn.peer_mss).max(1));
-                            let mut buf = Vec::with_capacity(chunk);
-                            for i in 0..chunk {
-                                buf.push(conn.tx[i]);
-                            }
-                            let mut flags = ACK;
-                            if chunk == conn.tx.len() {
-                                flags |= PSH;
-                            }
-                            if conn.fin_sent && chunk == in_flight_data {
-                                flags |= FIN;
-                            }
-                            conn.emit_segment(
-                                router,
-                                OutSeg {
-                                    seq: conn.snd_una,
-                                    ack: conn.rcv_nxt,
-                                    flags,
-                                    mss: None,
-                                    payload: &buf,
-                                },
-                                out,
-                            );
-                        } else if conn.fin_sent {
-                            conn.emit_segment(
-                                router,
-                                OutSeg {
-                                    seq: conn.snd_una,
-                                    ack: conn.rcv_nxt,
-                                    flags: FIN | ACK,
-                                    mss: None,
-                                    payload: &[],
-                                },
-                                out,
-                            );
-                        }
-                        false
-                    }
-                }
-                _ if conn.peer_wnd == 0 && !conn.tx.is_empty() => {
-                    if conn.retries >= MAX_RETRIES {
-                        true
-                    } else {
-                        conn.retries += 1;
-                        conn.rto_ps = conn.rto_ps.saturating_mul(2).min(MAX_RTO_PS);
-                        conn.deadline = add_time(at, conn.rto_ps);
-                        // Zero-window probe: 0-byte ACK at snd_nxt - 1 prompts a window ACK.
-                        conn.emit_segment(
-                            router,
-                            OutSeg {
-                                seq: conn.snd_nxt.wrapping_sub(1),
-                                ack: conn.rcv_nxt,
-                                flags: ACK,
-                                mss: None,
-                                payload: &[],
-                            },
-                            out,
-                        );
-                        false
-                    }
-                }
-                _ => {
-                    conn.deadline = None;
-                    false
-                }
+            match conn.timer {
+                ConnTimer::Idle => false,
+                ConnTimer::TimeWait { .. } => true,
+                ConnTimer::Retransmit {
+                    rto_ps, retries, ..
+                } => conn.on_retransmit_timeout(at, router, rto_ps, retries, out),
+                ConnTimer::Persist {
+                    backoff_ps,
+                    unanswered,
+                    ..
+                } => conn.on_persist_timeout(at, router, backoff_ps, unanswered, out),
             }
         };
 
@@ -804,9 +909,7 @@ impl Tcp {
                 close_requested: false,
                 fin_sent: false,
                 ack_needed: false,
-                rto_ps: INITIAL_RTO_PS,
-                retries: 0,
-                deadline: add_time(at, INITIAL_RTO_PS),
+                timer: ConnTimer::arm_retransmit(at),
             };
             conn.emit_syn_ack(router, out);
             self.conns.push(conn);
@@ -890,23 +993,21 @@ impl Tcp {
                 conn.tx.drain(..data_acked);
                 let fin_acked = conn.fin_sent && acked > data_acked;
                 conn.snd_una = seg.ack;
-                conn.rto_ps = INITIAL_RTO_PS;
-                conn.retries = 0;
-                if conn.snd_una == conn.snd_nxt {
-                    conn.deadline = None;
+                conn.timer = if conn.snd_una == conn.snd_nxt {
+                    ConnTimer::Idle
                 } else {
-                    conn.deadline = add_time(at, conn.rto_ps);
-                }
+                    ConnTimer::arm_retransmit(at)
+                };
                 if fin_acked {
                     conn.fin_sent = false;
                     match conn.state {
                         ConnState::FinWait1 => {
                             conn.state = ConnState::FinWait2;
-                            conn.deadline = None;
+                            conn.timer = ConnTimer::Idle;
                         }
                         ConnState::Closing => {
                             conn.state = ConnState::TimeWait;
-                            conn.deadline = add_time(at, TIME_WAIT_PS);
+                            conn.timer = ConnTimer::arm_time_wait(at);
                         }
                         ConnState::LastAck => {
                             closed = true;
@@ -917,6 +1018,13 @@ impl Tcp {
             }
             if seq_ge(seg.ack, conn.snd_una) {
                 conn.update_peer_window(seg);
+                if conn.peer_wnd == 0 {
+                    if let ConnTimer::Persist { unanswered, .. } = &mut conn.timer {
+                        *unanswered = 0;
+                    }
+                } else if matches!(conn.timer, ConnTimer::Persist { .. }) {
+                    conn.timer = ConnTimer::Idle;
+                }
             }
             closed
         };
@@ -989,8 +1097,7 @@ impl Tcp {
                     ConnState::FinWait1 => conn.state = ConnState::Closing,
                     ConnState::FinWait2 => {
                         conn.state = ConnState::TimeWait;
-                        conn.retries = 0;
-                        conn.deadline = add_time(at, TIME_WAIT_PS);
+                        conn.timer = ConnTimer::arm_time_wait(at);
                     }
                     _ => {}
                 }
@@ -998,7 +1105,7 @@ impl Tcp {
                 // Duplicate or out-of-order FIN: acknowledge current rcv_nxt.
                 conn.ack_needed = true;
                 if conn.state == ConnState::TimeWait {
-                    conn.deadline = add_time(at, TIME_WAIT_PS);
+                    conn.timer = ConnTimer::arm_time_wait(at);
                 }
             }
         }
@@ -1043,9 +1150,7 @@ impl Tcp {
             conn.syn_unacked = false;
             conn.snd_una = conn.snd_nxt;
             conn.state = ConnState::Established;
-            conn.rto_ps = INITIAL_RTO_PS;
-            conn.retries = 0;
-            conn.deadline = None;
+            conn.timer = ConnTimer::Idle;
             conn.peer_wnd = seg.window;
             conn.snd_wl1 = seg.seq;
             conn.snd_wl2 = seg.ack;
