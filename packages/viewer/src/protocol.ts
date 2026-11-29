@@ -163,7 +163,7 @@ export interface ScreenImage {
 }
 
 /** UART text since the previous frame, at most 4096 UTF-8 bytes. The session keeps one serial
- * text, the bytes of every USART in the order their stop bits ended, decoded as UTF-8 the way
+ * tail, the bytes of every USART in the order their stop bits ended, decoded as UTF-8 the way
  * `serial contains` searches it. It does not record which USART a byte came from, so this names
  * no port. */
 export interface SerialText {

@@ -1,4 +1,4 @@
-// Runs the asset step on crafted models. scripts/check-assets.sh runs it.
+// Runs the asset step on crafted models. scripts/check-assets.sh runs it, and so does the site build.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

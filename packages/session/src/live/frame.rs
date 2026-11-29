@@ -191,9 +191,9 @@ pub struct Pace {
 }
 
 impl Live {
-    /// The session's serial text: every USART's bytes in the order their stop bits ended,
-    /// decoded as UTF-8, the same text `serial contains` searches. Empty when no scene is
-    /// open. The session does not record which USART a byte came from.
+    /// The session's serial text: USART bytes in the order their stop bits ended, decoded as
+    /// UTF-8, the same tail `serial contains` searches. Empty when no scene is open. The
+    /// session does not record which USART a byte came from.
     pub fn serial(&self) -> &str {
         self.open
             .as_ref()

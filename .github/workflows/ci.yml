@@ -6,7 +6,8 @@
 # `scripts/check-viewer.sh` runs in shard 1/2 only.
 # Each shard plays the page with no session, which runs a Block, so those jobs
 # install Rust and wasm-bindgen. The page build itself does not. The site is
-# built once, and that build is shared, including the wrangler deploy pointer.
+# built once, which also runs the asset-step tests, and that build is shared,
+# including the wrangler deploy pointer.
 # Every job that downloads the site puts that pointer back before `wrangler` or
 # `vite preview` starts; neither server starts without it. The wrangler suite is
 # three shards that download it and run the full site suite. The vite preview
