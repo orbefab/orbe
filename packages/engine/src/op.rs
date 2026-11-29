@@ -66,11 +66,12 @@ fn solve(
         None,
         circuit.power_on(),
         &cores,
+        &[],
         None,
         OP_BUDGET,
     )?;
-    for k in settled.released {
-        cores[k].supply_released();
+    for &(k, switch) in &settled.switched {
+        cores[k].apply_gate_switch(switch);
     }
     let row = observe::observe(
         &circuit,
@@ -89,8 +90,12 @@ pub(crate) struct Settled {
     pub(crate) levels: Levels,
     /// Whether the first solve converged from the guess.
     pub(crate) guessed: bool,
-    /// Active slots whose supply gate switched from powered to released during settle.
-    pub(crate) released: Vec<usize>,
+    /// Supply-gate transitions during settle, in round order, including re-applying
+    /// `supply_powered` when a gate that powered up at this instant sees its watch levels move
+    /// in a later settle round.
+    pub(crate) switched: Vec<(usize, active::GateSwitch)>,
+    /// Whether any active chip's gate switched or its power-up drive/draw changed during settle.
+    pub(crate) image_changed: bool,
 }
 
 /// The ladder at `base` with `chips` in force, from `start`, with `budget` per rung. Under
@@ -99,6 +104,11 @@ pub(crate) struct Settled {
 /// while any state changed it solves again. `prior` is the levels just before, `None` at
 /// t = 0. Levels are read only on the solve that converged at `base`, never on a fallback
 /// rung. Without a chip it is one climb.
+///
+/// `initially_switched` carries any supply-gate transitions applied on the landing at this
+/// instant before settle; any gate that powered up at this instant (there or in an earlier
+/// settle round) re-runs `supply_powered` if its watch levels change in a later round, and
+/// triggers another round if its drives or draw change.
 ///
 /// A `guess` starts the first solve instead of `start`, Newton alone with
 /// [`GUESS_BUDGET`](crate::session::predict::GUESS_BUDGET). When that does not converge the
@@ -112,6 +122,7 @@ pub(crate) fn settle(
     guess: Option<Iterate>,
     chips: Vec<chip::State>,
     cores: &[active::Core],
+    initially_switched: &[(usize, active::GateSwitch)],
     prior: Option<&Levels>,
     budget: u32,
 ) -> Result<Settled, Diagnostic> {
@@ -122,7 +133,15 @@ pub(crate) fn settle(
     let mut prior = prior.cloned();
     let mut changed = Vec::new();
     let mut settled_cores: Option<Vec<active::Core>> = None;
-    let mut released = Vec::new();
+    let mut switched = Vec::new();
+    let mut image_changed = false;
+    let mut powered: Vec<(usize, orbe_model::Levels)> = initially_switched
+        .iter()
+        .filter_map(|&(k, switch)| match switch {
+            active::GateSwitch::Powered(levels) => Some((k, levels)),
+            active::GateSwitch::Released => None,
+        })
+        .collect();
     for _ in 0..SETTLE_ROUNDS {
         let conditions = Conditions {
             chips: &chips,
@@ -142,30 +161,64 @@ pub(crate) fn settle(
         };
         let levels = circuit.watches.levels(&iterate.solution, prior.as_ref());
         let next = circuit.react(&chips, prior.as_ref().unwrap_or(&levels), &levels);
-        if next == chips {
+        let newly_switched = circuit.switched_gates(&chips, &next, &levels);
+        if !newly_switched.is_empty() {
+            image_changed = true;
+            let local = settled_cores.get_or_insert_with(|| cores.to_vec());
+            for &(k, switch) in &newly_switched {
+                local[k].apply_gate_switch(switch);
+                match switch {
+                    active::GateSwitch::Released => powered.retain(|&(slot, _)| slot != k),
+                    active::GateSwitch::Powered(lv) => {
+                        if let Some(entry) = powered.iter_mut().find(|(slot, _)| *slot == k) {
+                            entry.1 = lv;
+                        } else {
+                            powered.push((k, lv));
+                        }
+                    }
+                }
+            }
+            switched.extend(newly_switched.iter().copied());
+        }
+        let mut repowered_changed = Vec::new();
+        for (k, last_levels) in &mut powered {
+            if newly_switched.iter().any(|&(slot, _)| slot == *k) {
+                continue;
+            }
+            let now = orbe_model::Levels::from_slice(levels.of(circuit.active_watches(*k)));
+            if now == *last_levels {
+                continue;
+            }
+            *last_levels = now;
+            let local = settled_cores.get_or_insert_with(|| cores.to_vec());
+            let old_drive = local[*k].drive().to_vec();
+            let old_draw = local[*k].draw();
+            local[*k].supply_powered(now);
+            switched.push((*k, active::GateSwitch::Powered(now)));
+            if local[*k].drive() != old_drive || local[*k].draw() != old_draw {
+                image_changed = true;
+                repowered_changed.push(*k);
+            }
+        }
+        if next == chips && repowered_changed.is_empty() {
             return Ok(Settled {
                 iterate,
                 chips,
                 levels,
                 guessed,
-                released,
+                switched,
+                image_changed,
             });
-        }
-        let newly_released = circuit.released_gates(&chips, &next);
-        if !newly_released.is_empty() {
-            let local = settled_cores.get_or_insert_with(|| cores.to_vec());
-            for k in newly_released {
-                local[k].supply_released();
-                if !released.contains(&k) {
-                    released.push(k);
-                }
-            }
         }
         changed = circuit
             .state_parts()
             .zip(next.iter().zip(&chips))
             .filter(|(_, (new, old))| new != old)
             .map(|(id, _)| Ref::Part(circuit.netlist.part(id).name.clone()))
+            .chain(repowered_changed.into_iter().filter_map(|k| {
+                let id = circuit.actives[k].part?;
+                Some(Ref::Part(circuit.netlist.part(id).name.clone()))
+            }))
             .collect();
         chips = next;
         start = iterate;

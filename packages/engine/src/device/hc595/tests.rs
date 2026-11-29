@@ -1,7 +1,7 @@
 //! The shift register through its host core: edges, the storage register, `OE`,
 //! clear, and a second register fed from `QHp`.
 
-use orbe_model::{Device, Drive, Fields, Time};
+use orbe_model::{Device, Drive, Fields, Levels, Time};
 
 use super::Quiet;
 use super::model::{self, DISABLE_PS, ENABLE_PS, Hc595 as DeviceHc595, LATCH_PS, SHIFT_PS};
@@ -45,6 +45,7 @@ impl Host {
             model::OUTPUTS,
         );
         let pins = levels(false, false, false, true, false);
+        core.supply_powered(Levels::from_slice(&pins));
         core.input(&world, Time::ZERO, &pins);
         Host {
             core,
@@ -203,5 +204,92 @@ fn a_clock_while_clear_is_low_does_not_shift() {
     host.run(host.now + 20_000);
     host.clock(host.now + 10_000, true);
     host.latch(host.now + 10_000);
+    assert_eq!(settled(&mut host), [Drive::Low; model::OUTPUTS]);
+}
+
+#[test]
+fn supply_release_clears_registers_and_power_up_follows_oe_without_delay() {
+    let mut host = Host::new();
+    for _ in 0..8 {
+        host.clock(host.now + 100_000, true);
+    }
+    host.latch(host.now + 100_000);
+    assert_eq!(settled(&mut host), [Drive::High; model::OUTPUTS]);
+
+    // Supply gate release resets the device synchronously (registers cleared, outputs off).
+    host.core.supply_released();
+    let expected_off = [
+        Drive::Off,
+        Drive::Off,
+        Drive::Off,
+        Drive::Off,
+        Drive::Off,
+        Drive::Off,
+        Drive::Off,
+        Drive::Off,
+        Drive::Low,
+    ];
+    assert_eq!(host.core.drive(), &expected_off);
+
+    // Supply returns with OE high: QA-QH stay Off immediately (no 23 ns low drive), QHp drives Low.
+    let mut pins = host.pins;
+    pins[OE] = true;
+    pins[SUPPLY] = true;
+    host.core.supply_powered(Levels::from_slice(&pins));
+    assert_eq!(host.core.drive(), &expected_off);
+    host.set(host.now + 10_000, pins);
+    assert_eq!(host.drives(host.now + 1_000), expected_off);
+    assert_eq!(host.drives(host.now + DISABLE_PS), expected_off);
+
+    // Lowering OE after power-up enables QA-QH after ENABLE_PS (15 ns) with cleared storage.
+    pins[OE] = false;
+    host.set(host.now + 10_000, pins);
+    assert_eq!(host.drives(host.now + ENABLE_PS - 1), expected_off);
+    assert_eq!(
+        host.drives(host.now + ENABLE_PS),
+        [Drive::Low; model::OUTPUTS]
+    );
+
+    // Release again, then power up with OE low: outputs come up driven Low immediately (no delay),
+    // and latching without shifting keeps QA-QH low because the shift register was cleared too.
+    host.core.supply_released();
+    pins[OE] = false;
+    pins[SUPPLY] = true;
+    host.core.supply_powered(Levels::from_slice(&pins));
+    assert_eq!(host.core.drive(), &[Drive::Low; model::OUTPUTS]);
+    host.set(host.now + 10_000, pins);
+    assert_eq!(host.drives(host.now + 1_000), [Drive::Low; model::OUTPUTS]);
+    host.latch(host.now + 100_000);
+    assert_eq!(settled(&mut host), [Drive::Low; model::OUTPUTS]);
+
+    // Shifting after power-up works normally.
+    host.clock(host.now + 100_000, true);
+    host.latch(host.now + 100_000);
+    assert_eq!(settled(&mut host)[model::QA], Drive::High);
+}
+
+#[test]
+fn supply_drop_through_input_clears_registers_one_picosecond_later() {
+    let mut host = Host::new();
+    for _ in 0..8 {
+        host.clock(host.now + 100_000, true);
+    }
+    host.latch(host.now + 100_000);
+    assert_eq!(settled(&mut host), [Drive::High; model::OUTPUTS]);
+
+    // Drop SUPPLY through input() directly (without a supply gate calling supply_released).
+    let mut pins = host.pins;
+    pins[SUPPLY] = false;
+    let dropped = host.now + 10_000;
+    host.set(dropped, pins);
+    // input() itself must not change drive(); 1 ps later run_until clears the registers and outputs.
+    assert_eq!(host.core.drive(), &[Drive::High; model::OUTPUTS]);
+    let after_drop = host.drives(dropped + 1);
+    assert!(after_drop[..8].iter().all(|&d| d == Drive::Off));
+    assert_eq!(after_drop[model::QHP], Drive::Low);
+
+    pins[SUPPLY] = true;
+    host.set(host.now + 10_000, pins);
+    host.latch(host.now + 100_000);
     assert_eq!(settled(&mut host), [Drive::Low; model::OUTPUTS]);
 }

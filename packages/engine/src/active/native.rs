@@ -29,6 +29,8 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     fn released_draw(&self) -> Draw;
     /// Resets the device, its port and its cached image as part of a supply-gate release.
     fn supply_released(&mut self);
+    /// Initializes the device and its cached image as part of a supply-gate power-up.
+    fn supply_powered(&mut self, levels: Levels);
     fn sample(&mut self, world: &World, at: Time, volts: &[f64]);
     fn input(&mut self, world: &World, at: Time, levels: &[bool]);
     fn event(&mut self, world: &World, at: Time, event: Event<'_>);
@@ -653,6 +655,11 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
     fn supply_released(&mut self) {
         self.port.supply_released(&mut self.dev);
         self.dev.device.supply_released();
+        self.refresh();
+    }
+
+    fn supply_powered(&mut self, levels: Levels) {
+        self.dev.device.supply_powered(levels);
         self.refresh();
     }
 

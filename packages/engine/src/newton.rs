@@ -218,22 +218,34 @@ impl Circuit {
         &self.gate_states
     }
 
-    /// The active slots whose supply gate switched from [`Powered::On`] in `before` to
-    /// [`Powered::Off`] in `after`.
-    pub(crate) fn released_gates(
+    /// The active slots whose supply gate switched between `before` and `after`, paired with
+    /// the transition (and the chip's watch levels on `levels` when powering up).
+    pub(crate) fn switched_gates(
         &self,
         before: &[chip::State],
         after: &[chip::State],
-    ) -> Vec<usize> {
+        levels: &Levels,
+    ) -> Vec<(usize, active::GateSwitch)> {
         let passives = self.layout.chips().len();
         self.gates
             .iter()
             .enumerate()
             .filter_map(|(g, &k)| {
                 let slot = passives + g;
-                (before[slot] == chip::State::Supply(Powered::On)
-                    && after[slot] == chip::State::Supply(Powered::Off))
-                .then_some(k)
+                match (before[slot], after[slot]) {
+                    (chip::State::Supply(Powered::On), chip::State::Supply(Powered::Off)) => {
+                        Some((k, active::GateSwitch::Released))
+                    }
+                    (chip::State::Supply(Powered::Off), chip::State::Supply(Powered::On)) => {
+                        Some((
+                            k,
+                            active::GateSwitch::Powered(orbe_model::Levels::from_slice(
+                                levels.of(self.active_watches(k)),
+                            )),
+                        ))
+                    }
+                    _ => None,
+                }
             })
             .collect()
     }
