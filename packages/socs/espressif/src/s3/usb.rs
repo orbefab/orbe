@@ -333,6 +333,13 @@ impl UsbSerialJtag {
         [recv, token, tx].into_iter().flatten().min()
     }
 
+    /// The first tick after `after` at which the host finished, or will finish, reading a packet
+    /// whose bytes are not taken yet.
+    pub(crate) fn sent_after(&self, after: Tick) -> Option<Tick> {
+        let read = self.sent.iter().map(|&(at, _)| at).find(|&at| at > after);
+        read.or(self.tx_done.filter(|&at| at > after))
+    }
+
     /// The first sent byte not taken yet, when the host finished reading its packet at or before
     /// `through`.
     pub(crate) fn take_sent(&mut self, through: Tick) -> Option<(Tick, u8)> {

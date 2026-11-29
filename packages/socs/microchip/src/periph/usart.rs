@@ -502,6 +502,20 @@ impl Usart {
         None
     }
 
+    /// How many bytes the shifter finished that are still held, which grows only when one ends.
+    pub(crate) fn sent_len(&self) -> usize {
+        self.tx_out.len()
+    }
+
+    /// The oscillator cycle the first held asynchronous frame that ended after `after` ended.
+    pub(crate) fn sent_end_after(&self, after: u64) -> Option<u64> {
+        self.tx_out
+            .iter()
+            .filter(|out| out.start.is_some())
+            .map(|out| out.end)
+            .find(|&end| end > after)
+    }
+
     /// The bytes the shifter finished. A reset keeps them for [`Self::restore_sent`], and the
     /// frame still in the shifter or the buffer is not among them.
     pub(crate) fn take_all_sent(&mut self) -> Vec<Shifted> {

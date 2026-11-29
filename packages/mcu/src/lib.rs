@@ -20,9 +20,10 @@ pub use sent::{Sent, SentKind, SpiPins};
 ///
 /// The engine keeps the contract the run depends on:
 /// - `run_until(limit)` runs from the last time it reached and stops at the first time in
-///   `(reached, limit]` where its drives may change, it samples, or a record it sent ends. It
-///   returns `None` once it has done everything up to `limit`. Two calls to `l1` then `l2`
-///   leave the state one call to `l2` does. All of a time's effects are one stop.
+///   `(reached, limit]` where its drives may change, it samples, a record it sent ends, or a
+///   byte's stop bit ends on one of its USARTs. It returns `None` once it has done everything up
+///   to `limit`. Two calls to `l1` then `l2` leave the state one call to `l2` does. All of a
+///   time's effects are one stop.
 /// - A clocked chip runs to cycle `floor(limit_ps * f / 1e12)` and puts a stop at cycle `c` at
 ///   `ceil(c * 1e12 / f)` ps, counting from its clock domain's last frequency change.
 /// - Only `run_until` changes the drives, the pull-downs and [`held`](Mcu::held). What `input`,
@@ -40,8 +41,9 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     /// it says otherwise.
     const WORLD: &'static [Quantity] = &[];
 
-    /// The first time in `(reached, limit]` where the drives may change, it samples, or a record
-    /// it sent ends. `None` once everything up to `limit` is done.
+    /// The first time in `(reached, limit]` where the drives may change, it samples, a record it
+    /// sent ends, or a byte's stop bit ends on one of its USARTs. `None` once everything up to
+    /// `limit` is done.
     fn run_until(&mut self, limit: Time) -> Option<Stop>;
     /// One drive per output, in the order the engine built its outputs.
     fn drive(&self) -> &[Drive];

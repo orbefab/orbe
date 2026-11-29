@@ -563,11 +563,12 @@ impl Cpu {
 
     fn run(&mut self, limit: u64, until_news: bool) {
         let div = self.clock_div();
+        let frames = self.bus.frames();
         let in_reset = self.counters_held();
         let mut probe = PassProbe::new();
         while self.cycles() < limit && !self.core.is_stopped() && !self.gaps_due() {
             if self.core.can_fetch() {
-                if !self.run_free(limit, until_news, div, &mut probe) {
+                if !self.run_free(limit, until_news, div, frames, &mut probe) {
                     if probe.resting() {
                         self.step();
                     } else {
@@ -585,7 +586,7 @@ impl Cpu {
                     break;
                 }
             }
-            if until_news && (self.has_news(div) || self.counters_held() != in_reset) {
+            if until_news && (self.has_news(div, frames) || self.counters_held() != in_reset) {
                 break;
             }
         }
@@ -1078,9 +1079,16 @@ impl Cpu {
     /// next event, and `false` before any other op, which the caller steps. `probe` sees the
     /// projected loads, which a later pass can read otherwise.
     #[inline(always)]
-    fn run_free(&mut self, limit: u64, until_news: bool, div: u32, probe: &mut PassProbe) -> bool {
+    fn run_free(
+        &mut self,
+        limit: u64,
+        until_news: bool,
+        div: u32,
+        frames: u64,
+        probe: &mut PassProbe,
+    ) -> bool {
         let irq_open = self.bus.pending_irq() != 0 && self.core.interrupts_enabled();
-        if irq_open || !self.bus.quiet() || (until_news && self.has_news(div)) {
+        if irq_open || !self.bus.quiet() || (until_news && self.has_news(div, frames)) {
             return false;
         }
         let start = self.core.cycles();

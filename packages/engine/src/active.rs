@@ -167,9 +167,9 @@ impl Takes {
 ///
 /// Every kind keeps this contract:
 /// - `run_until(limit)` runs from the last time it reached and stops at the first time in
-///   `(reached, limit]` where its image may change or it samples, or returns `None` once it has
-///   done everything up to `limit`. Two calls to `l1` then `l2` leave the state one call to `l2`
-///   does. All of a time's effects are one stop.
+///   `(reached, limit]` where its image may change, it samples, or a byte's stop bit ends on one
+///   of its USARTs, or returns `None` once it has done everything up to `limit`. Two calls to
+///   `l1` then `l2` leave the state one call to `l2` does. All of a time's effects are one stop.
 /// - A clocked kind runs to cycle `floor(limit_ps * f / 1e12)` and puts a stop at cycle `c` at
 ///   `ceil(c * 1e12 / f)` ps, counting from its clock domain's last frequency change.
 /// - `sample`, `input` and `take` never change the image. What they cause comes at least 1 ps
