@@ -2779,3 +2779,264 @@ fn split_patterns_around_persist_match_including_clone_rewind() {
         assert!(payloads(&lab.air).iter().any(|(_, p, _)| p == b"edge"));
     });
 }
+
+#[test]
+fn fin_wait_2_timeout_reclaims_silently_and_is_deterministic_across_splits_and_rewind() {
+    // 1. 16 connections enter FIN-WAIT-2 (server FIN ACKed, no client FIN); 17th SYN gets RST
+    //    before 60 s and SYN+ACK after the 60 s FIN-WAIT-2 timeout reclaims them silently.
+    let mut net = open_net(&[7000]);
+    let mut air = Air::new(Script::default());
+    deliver_at(&mut net, &mut air, ms(10.0), common::auth(0, 1));
+    deliver_at(
+        &mut net,
+        &mut air,
+        ms(11.0),
+        common::assoc(common::SSID, None),
+    );
+    run_step(&mut net, &mut air, ms(20.0));
+
+    let mut t = 25.0;
+    let mut ids = Vec::new();
+    for i in 0..16u16 {
+        let sport = 47200 + i;
+        let cli_isn = 50_000 + u32::from(i) * 100;
+        let before = sent_tcp(&air).len();
+        deliver_at(
+            &mut net,
+            &mut air,
+            ms(t),
+            sta_tcp(sport, 7000, cli_isn, 0, TCP_SYN, 8_000, Some(1436), &[]),
+        );
+        run_step(&mut net, &mut air, ms(t + 4.0));
+        let srv_seq = sent_tcp(&air)[before..]
+            .last()
+            .unwrap()
+            .1
+            .seq
+            .wrapping_add(1);
+        deliver_at(
+            &mut net,
+            &mut air,
+            ms(t + 5.0),
+            sta_tcp(sport, 7000, cli_isn + 1, srv_seq, TCP_ACK, 8_000, None, &[]),
+        );
+        let id = net.tcp_accept(7000).expect("accepted");
+        net.tcp_close(ms(t + 6.0), id).unwrap();
+        run_step(&mut net, &mut air, ms(t + 10.0));
+        deliver_at(
+            &mut net,
+            &mut air,
+            ms(t + 11.0),
+            sta_tcp(
+                sport,
+                7000,
+                cli_isn + 1,
+                srv_seq.wrapping_add(1),
+                TCP_ACK,
+                8_000,
+                None,
+                &[],
+            ),
+        );
+        assert!(net.tcp_is_open(id));
+        ids.push(id);
+        t += 15.0;
+    }
+
+    let before_exp = t + 50_000.0;
+    let seen = sent_tcp(&air).len();
+    deliver_at(
+        &mut net,
+        &mut air,
+        ms(before_exp),
+        sta_tcp(47300, 7000, 99_000, 0, TCP_SYN, 8_000, Some(1436), &[]),
+    );
+    run_step(&mut net, &mut air, ms(before_exp + 4.0));
+    assert_eq!(sent_tcp(&air)[seen].1.flags, TCP_RST | TCP_ACK);
+
+    let segs_before_expiry = sent_tcp(&air).len();
+    let after_exp = t + 61_000.0;
+    run_step(&mut net, &mut air, ms(after_exp));
+    assert_eq!(
+        sent_tcp(&air).len(),
+        segs_before_expiry,
+        "FIN-WAIT-2 expiry must drop slots silently without RST"
+    );
+    assert!(ids.iter().all(|&id| net.tcp_peer(id).is_none()));
+
+    deliver_at(
+        &mut net,
+        &mut air,
+        ms(after_exp + 5.0),
+        sta_tcp(47301, 7000, 99_100, 0, TCP_SYN, 8_000, Some(1436), &[]),
+    );
+    run_step(&mut net, &mut air, ms(after_exp + 9.0));
+    assert_eq!(
+        sent_tcp(&air)[segs_before_expiry].1.flags,
+        TCP_SYN | TCP_ACK
+    );
+
+    // 2. Split-run (random + picosecond boundary) and Clone/rewind determinism across the 60 s deadline.
+    let setup = || {
+        let mut net = open_net(&[7000]);
+        let mut air = Air::new(Script::default());
+        deliver_at(&mut net, &mut air, ms(10.0), common::auth(0, 1));
+        deliver_at(
+            &mut net,
+            &mut air,
+            ms(11.0),
+            common::assoc(common::SSID, None),
+        );
+        run_step(&mut net, &mut air, ms(20.0));
+        deliver_at(
+            &mut net,
+            &mut air,
+            ms(30.0),
+            sta_tcp(47400, 7000, 10_000, 0, TCP_SYN, 8_000, Some(1436), &[]),
+        );
+        run_step(&mut net, &mut air, ms(34.0));
+        let srv_seq = sent_tcp(&air).last().unwrap().1.seq.wrapping_add(1);
+        deliver_at(
+            &mut net,
+            &mut air,
+            ms(35.0),
+            sta_tcp(47400, 7000, 10_001, srv_seq, TCP_ACK, 8_000, None, &[]),
+        );
+        let id = net.tcp_accept(7000).unwrap();
+        run_step(&mut net, &mut air, ms(100.0));
+        net.tcp_close(ms(100.0), id).unwrap();
+        run_step(&mut net, &mut air, ms(110.0));
+        // Entering FIN-WAIT-2 at 150 ms arms the 60 s deadline at 60_150 ms.
+        deliver_at(
+            &mut net,
+            &mut air,
+            ms(150.0),
+            sta_tcp(
+                47400,
+                7000,
+                10_001,
+                srv_seq.wrapping_add(1),
+                TCP_ACK,
+                8_000,
+                None,
+                &[],
+            ),
+        );
+        (net, air, id, srv_seq)
+    };
+
+    let deadline_ps = 60_150u64 * 1_000_000_000;
+    let late_ack_at = ms(60_200.0);
+    let until = ms(60_250.0);
+
+    let (mut want_net, mut want_air, id, srv_seq) = setup();
+    let segs_at_fw2 = sent_tcp(&want_air).len();
+    run_step(&mut want_net, &mut want_air, Time::from_ps(deadline_ps - 1));
+    assert!(want_net.tcp_is_open(id));
+    run_step(&mut want_net, &mut want_air, Time::from_ps(deadline_ps));
+    assert!(want_net.tcp_peer(id).is_none());
+    assert_eq!(sent_tcp(&want_air).len(), segs_at_fw2);
+    deliver_at(
+        &mut want_net,
+        &mut want_air,
+        late_ack_at,
+        sta_tcp(
+            47400,
+            7000,
+            10_001,
+            srv_seq.wrapping_add(1),
+            TCP_ACK,
+            8_000,
+            None,
+            &[],
+        ),
+    );
+    run_step(&mut want_net, &mut want_air, until);
+    assert_eq!(sent_tcp(&want_air)[segs_at_fw2].1.flags, TCP_RST);
+
+    // Exact picosecond splits and Clone/rewind right around the FIN-WAIT-2 deadline.
+    for offs in [-2i64, -1, 0, 1, 2] {
+        let cut = Time::from_ps((deadline_ps as i64 + offs) as u64);
+        let (mut net, mut air, _, srv) = setup();
+        run_step(&mut net, &mut air, cut);
+        let ckpt_net = net.clone();
+        let ckpt_air = air.clone();
+
+        let finish = |n: &mut Network, a: &mut Air| {
+            deliver_at(
+                n,
+                a,
+                late_ack_at,
+                sta_tcp(
+                    47400,
+                    7000,
+                    10_001,
+                    srv.wrapping_add(1),
+                    TCP_ACK,
+                    8_000,
+                    None,
+                    &[],
+                ),
+            );
+            run_step(n, a, until);
+        };
+        finish(&mut net, &mut air);
+        assert_same(
+            &air.seen,
+            &want_air.seen,
+            &net,
+            &want_net,
+            &format!("fw2 split offset {offs} ps"),
+        );
+
+        let mut re_net = net.clone();
+        let mut re_air = air.clone();
+        re_net.clone_from(&ckpt_net);
+        re_air.clone_from(&ckpt_air);
+        finish(&mut re_net, &mut re_air);
+        assert_same(
+            &re_air.seen,
+            &want_air.seen,
+            &re_net,
+            &want_net,
+            &format!("fw2 rewind offset {offs} ps"),
+        );
+    }
+
+    // Random split schedules across the full 60 s FIN-WAIT-2 window.
+    for seed in 1..=8u64 {
+        let (mut net, mut air, _, srv) = setup();
+        let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut cur = ms(150.0);
+        while cur < late_ack_at {
+            let span = late_ack_at.as_ps() - cur.as_ps();
+            let reach = 1u64 << rng.below(44);
+            let next = Time::from_ps(cur.as_ps() + 1 + rng.below(reach.min(span)));
+            run_step(&mut net, &mut air, next);
+            cur = next;
+        }
+        deliver_at(
+            &mut net,
+            &mut air,
+            late_ack_at,
+            sta_tcp(
+                47400,
+                7000,
+                10_001,
+                srv.wrapping_add(1),
+                TCP_ACK,
+                8_000,
+                None,
+                &[],
+            ),
+        );
+        run_step(&mut net, &mut air, until);
+        assert_same(
+            &air.seen,
+            &want_air.seen,
+            &net,
+            &want_net,
+            &format!("fw2 random split seed {seed}"),
+        );
+    }
+}

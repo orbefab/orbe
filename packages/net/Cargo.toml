@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 orbe-model.workspace = true
 orbe-crypto.workspace = true
+httparse.workspace = true
 
 [features]
 # Lets a test replay a capture: a `Config` takes the capture's nonce counter and group key, and

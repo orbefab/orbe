@@ -1255,6 +1255,177 @@ fn the_stock_wificlient_exchanges_multi_segment_tcp_data_closes_and_gets_refused
     );
 }
 
+/// A stock Arduino-ESP32 `HTTPClient` sketch resolves hostnames via DNS and sends GET and POST
+/// requests over plain HTTP on both one reused keep-alive connection and separate connections,
+/// printing status codes and bodies while `orbe-net` logs each `Event::Http` row with no lost or
+/// dropped frames and no diagnostics.
+#[test]
+fn the_stock_httpclient_runs_get_and_post_over_reused_and_separate_connections() {
+    let stop_ms = 3_500u64;
+    let netlist = stock_wifi("esp32s3-stock-http", NETWORK, stop_ms);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session
+        .with_network(|net, _| {
+            net.add_http_host(
+                orbe_net::HttpHost::new("plain.orbe.test")
+                    .route(
+                        orbe_net::HttpMethod::Get,
+                        "/config",
+                        orbe_net::HttpRoute::ok_json(r#"{"interval_s":5}"#),
+                    )
+                    .route(
+                        orbe_net::HttpMethod::Post,
+                        "/readings",
+                        orbe_net::HttpRoute::text(201, "ok"),
+                    ),
+            );
+            net.add_http_host(orbe_net::HttpHost::new("other.orbe.test").route(
+                orbe_net::HttpMethod::Post,
+                "/echo",
+                orbe_net::HttpRoute::ok("accepted"),
+            ));
+        })
+        .expect("network present");
+
+    let status = session.advance_to(Time::from_ps(stop_ms * MS));
+    runs_to_its_stop(&session, status);
+
+    let text = printed(&session);
+    assert!(
+        text.contains("ip 192.168.1.100\n"),
+        "expected DHCP lease in UART0 output:\n{text}"
+    );
+    for expected in [
+        "r1 200 {\"interval_s\":5}\n",
+        "r2 201 ok\n",
+        "r3 404 Not Found\n",
+        "r4 200 {\"interval_s\":5}\n",
+        "r5 200 accepted\n",
+        "done\r\n",
+    ] {
+        assert!(
+            text.contains(expected),
+            "missing {expected:?} in UART0 output:\n{text}"
+        );
+    }
+
+    let sta = Mac(STA);
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let dns_names: Vec<&str> = session
+        .network_rows()
+        .iter()
+        .filter_map(|row| match &row.event {
+            Event::Dns {
+                sta: who,
+                name,
+                answer,
+            } if *who == sta && *answer == Some(router) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        dns_names.contains(&"plain.orbe.test") && dns_names.contains(&"other.orbe.test"),
+        "expected DNS lookups for both HTTP hosts, got {dns_names:?}"
+    );
+
+    let http_events: Vec<Event> = session
+        .network_rows()
+        .iter()
+        .filter(|row| matches!(row.event, Event::Http { .. }))
+        .map(|row| row.event.clone())
+        .collect();
+    assert_eq!(
+        http_events,
+        [
+            Event::Http {
+                sta,
+                scheme: orbe_net::HttpScheme::Http,
+                method: "GET".into(),
+                host: "plain.orbe.test".into(),
+                path: "/config".into(),
+                status: 200,
+                body: String::new(),
+            },
+            Event::Http {
+                sta,
+                scheme: orbe_net::HttpScheme::Http,
+                method: "POST".into(),
+                host: "plain.orbe.test".into(),
+                path: "/readings".into(),
+                status: 201,
+                body: r#"{"temp":25.0}"#.into(),
+            },
+            Event::Http {
+                sta,
+                scheme: orbe_net::HttpScheme::Http,
+                method: "GET".into(),
+                host: "plain.orbe.test".into(),
+                path: "/missing".into(),
+                status: 404,
+                body: String::new(),
+            },
+            Event::Http {
+                sta,
+                scheme: orbe_net::HttpScheme::Http,
+                method: "GET".into(),
+                host: "plain.orbe.test".into(),
+                path: "/config".into(),
+                status: 200,
+                body: String::new(),
+            },
+            Event::Http {
+                sta,
+                scheme: orbe_net::HttpScheme::Http,
+                method: "POST".into(),
+                host: "other.orbe.test".into(),
+                path: "/echo".into(),
+                status: 200,
+                body: "hello-http".into(),
+            },
+        ]
+    );
+
+    // Verify keep-alive reuse on the wire: 5 HTTP requests over 3 TCP connections (1 reused for
+    // r1..r3, plus 2 separate connections for r4 and r5).
+    let sent = sent_to_the_ap(&session);
+    let answers = sent_to_the_station(&session);
+    let tk = tk(&answers, &sent[3..]);
+    let syn_count = sent
+        .iter()
+        .filter(|f| f.mpdu[0] == 0x08 && f.mpdu[1] & 0x40 != 0)
+        .filter(|f| {
+            let (_, Some(msdu)) = opened(&tk, &f.mpdu) else {
+                return false;
+            };
+            if !msdu.starts_with(&LLC_IPV4) || msdu.len() < 8 + 20 + 20 {
+                return false;
+            }
+            let ip = &msdu[8..];
+            let ihl = usize::from(ip[0] & 0x0f) * 4;
+            if ip[9] != 6 || ip.len() < ihl + 20 {
+                return false;
+            }
+            let tcp = &ip[ihl..];
+            let dport = u16::from_be_bytes([tcp[2], tcp[3]]);
+            let flags = tcp[13];
+            dport == 80 && (flags & 0x12) == 0x02 // SYN without ACK
+        })
+        .count();
+    assert_eq!(
+        syn_count, 3,
+        "expected 3 TCP connections (1 keep-alive reused for r1..r3 + 2 separate for r4, r5)"
+    );
+
+    assert!(
+        !session
+            .network_rows()
+            .iter()
+            .any(|r| matches!(r.event, Event::Lost { .. } | Event::Dropped { .. })),
+        "no lost or dropped air frames: {:?}",
+        session.network_rows()
+    );
+}
+
 /// The `esp32s3-stock-adc2wifi` fixture wired with 1.65 V on GPIO6 (ADC1 CH5) and 1.10 V on
 /// GPIO12 (ADC2 CH1), run for `stop_ms`, with `network` after the parts.
 fn adc2wifi(network: &str, stop_ms: u64) -> Netlist {

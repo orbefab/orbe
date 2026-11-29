@@ -43,6 +43,9 @@ pub const MAX_PERSIST_PS: u64 = 4_000 * MS;
 pub const MAX_UNANSWERED_PROBES: u8 = 6;
 /// Duration a closed connection stays in TIME-WAIT before its slot is reclaimed (4 s).
 pub const TIME_WAIT_PS: u64 = 4_000 * MS;
+/// Duration a locally closed connection stays in FIN-WAIT-2 waiting for the peer's FIN before its
+/// slot is silently reclaimed (60 s), matching Linux's `TCP_FIN_TIMEOUT` (`tcp_fin_timeout`).
+pub const FIN_WAIT_2_PS: u64 = 60_000 * MS;
 
 // TCP header flags (RFC 9293 3.1).
 const FIN: u8 = 0x01;
@@ -185,9 +188,9 @@ enum ConnState {
 
 /// Active timer on a TCP connection.
 ///
-/// Retransmission, zero-window persist, and TIME-WAIT are mutually exclusive states, each carrying
-/// only the state valid for that timer so persist probes and data retransmissions cannot share
-/// deadlines or retry counters.
+/// Retransmission, zero-window persist, FIN-WAIT-2, and TIME-WAIT are mutually exclusive states,
+/// each carrying only the state valid for that timer so persist probes and data retransmissions
+/// cannot share deadlines or retry counters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConnTimer {
     Idle,
@@ -209,6 +212,10 @@ enum ConnTimer {
         backoff_ps: u64,
         unanswered: u8,
     },
+    /// FIN-WAIT-2 timeout (`FIN_WAIT_2_PS`), dropping an orphaned half-closed slot silently.
+    FinWait2 {
+        deadline: Time,
+    },
     /// TIME-WAIT 2*MSL timer.
     TimeWait {
         deadline: Time,
@@ -221,6 +228,7 @@ impl ConnTimer {
             ConnTimer::Idle => None,
             ConnTimer::Retransmit { deadline, .. }
             | ConnTimer::Persist { deadline, .. }
+            | ConnTimer::FinWait2 { deadline }
             | ConnTimer::TimeWait { deadline } => Some(deadline),
         }
     }
@@ -243,6 +251,13 @@ impl ConnTimer {
                 backoff_ps: INITIAL_PERSIST_PS,
                 unanswered: 0,
             },
+            None => ConnTimer::Idle,
+        }
+    }
+
+    fn arm_fin_wait_2(at: Time) -> ConnTimer {
+        match add_time(at, FIN_WAIT_2_PS) {
+            Some(deadline) => ConnTimer::FinWait2 { deadline },
             None => ConnTimer::Idle,
         }
     }
@@ -289,7 +304,7 @@ struct Connection {
     /// Pending ACK to emit if no data/FIN segment carries it on flush.
     ack_needed: bool,
 
-    /// Mutually exclusive retransmission, persist, or TIME-WAIT timer.
+    /// Mutually exclusive retransmission, persist, FIN-WAIT-2, or TIME-WAIT timer.
     timer: ConnTimer,
 }
 
@@ -785,7 +800,8 @@ impl Tcp {
         );
     }
 
-    /// Earliest pending retransmission, persist or TIME-WAIT deadline across all connections.
+    /// Earliest pending retransmission, persist, FIN-WAIT-2, or TIME-WAIT deadline across all
+    /// connections.
     pub(crate) fn next_deadline(&self) -> Option<Time> {
         self.conns.iter().filter_map(|c| c.timer.deadline()).min()
     }
@@ -813,7 +829,7 @@ impl Tcp {
             let conn = &mut self.conns[idx];
             match conn.timer {
                 ConnTimer::Idle => false,
-                ConnTimer::TimeWait { .. } => true,
+                ConnTimer::FinWait2 { .. } | ConnTimer::TimeWait { .. } => true,
                 ConnTimer::Retransmit {
                     rto_ps, retries, ..
                 } => conn.on_retransmit_timeout(at, router, rto_ps, retries, out),
@@ -1016,7 +1032,7 @@ impl Tcp {
                     match conn.state {
                         ConnState::FinWait1 => {
                             conn.state = ConnState::FinWait2;
-                            conn.timer = ConnTimer::Idle;
+                            conn.timer = ConnTimer::arm_fin_wait_2(at);
                         }
                         ConnState::Closing => {
                             conn.state = ConnState::TimeWait;
@@ -1630,5 +1646,58 @@ mod tests {
             // Every case yields default peer MSS 536 (never 0).
             assert_eq!(t.conns[0].peer_mss, DEFAULT_PEER_MSS);
         }
+    }
+
+    #[test]
+    fn fin_wait_2_times_out_silently_after_60s() {
+        let mut tcp = Tcp::new();
+        tcp.listen(7000);
+        let (id, srv_seq) = handshake(&mut tcp, 46000, 7000, 1000, 5760, Some(1436));
+        let mut out = Vec::new();
+        tcp.close(ms(20), ROUTER, id, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(parse_server(&out[0]).flags, FIN | ACK);
+
+        out.clear();
+        let ack = client_seg(
+            46000,
+            7000,
+            1001,
+            srv_seq.wrapping_add(1),
+            ACK,
+            5760,
+            None,
+            &[],
+        );
+        tcp.receive(ms(30), ROUTER, STA, CLIENT, &ack, &mut out);
+        assert!(out.is_empty());
+        assert!(tcp.is_open(id));
+        let deadline = Time::from_ps(30 * MS + FIN_WAIT_2_PS);
+        assert_eq!(tcp.next_deadline(), Some(deadline));
+
+        assert!(!tcp.on_timeout(Time::from_ps(deadline.as_ps() - 1), ROUTER, &mut out));
+        assert!(tcp.peer(id).is_some());
+
+        assert!(tcp.on_timeout(deadline, ROUTER, &mut out));
+        assert!(
+            out.is_empty(),
+            "FIN-WAIT-2 expiry drops silently with no RST"
+        );
+        assert!(tcp.peer(id).is_none());
+        assert_eq!(tcp.next_deadline(), None);
+
+        let late_ack = client_seg(
+            46000,
+            7000,
+            1001,
+            srv_seq.wrapping_add(1),
+            ACK,
+            5760,
+            None,
+            &[],
+        );
+        tcp.receive(ms(60_040), ROUTER, STA, CLIENT, &late_ack, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(parse_server(&out[0]).flags, RST);
     }
 }
