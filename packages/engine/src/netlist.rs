@@ -97,6 +97,14 @@ impl Netlist {
         self.network.as_ref()
     }
 
+    /// Rewrites the netlist's `network` configuration before opening a test session.
+    #[cfg(test)]
+    pub(crate) fn map_network(&mut self, f: impl FnOnce(orbe_net::Config) -> orbe_net::Config) {
+        if let Some(config) = self.network.take() {
+            self.network = Some(f(config));
+        }
+    }
+
     /// Appends a change of declared quantity `quantity` to `level` at `at`, a time
     /// `Schedule::earliest` returned for it, and moves every part field that reads it.
     pub fn append_world(&mut self, quantity: Quantity, at: Time, level: Finite) {

@@ -5,6 +5,7 @@
 
 mod dhcp;
 mod dns;
+pub(crate) mod mqtt;
 mod sntp;
 pub(crate) mod tcp;
 
@@ -15,6 +16,7 @@ use orbe_model::Time;
 use crate::rsn::LLC_SNAP;
 use crate::{Event, Mac};
 
+pub use mqtt::{MQTT_PORT, MqttClientInfo, MqttConfig, MqttPublishError};
 pub use tcp::{TcpId, TcpPeer};
 
 const IPV4: u16 = 0x0800;
@@ -123,13 +125,14 @@ impl Subnet {
     }
 }
 
-/// Mutable per-run state of the subnet: DHCP leases and server-side TCP state.
+/// Mutable per-run state of the subnet: DHCP leases, server-side TCP, and optional MQTT broker.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SubnetState {
     /// The station each DHCP lease went to, in the order of the leases. A station keeps its
     /// lease for good.
     pub(crate) leased: Vec<Mac>,
     pub(crate) tcp: tcp::Tcp,
+    pub(crate) mqtt: Option<mqtt::Broker>,
 }
 
 /// One outgoing MSDU (from its LLC/SNAP header on) to a station.
@@ -146,22 +149,94 @@ pub(crate) struct Outcome {
 }
 
 impl SubnetState {
+    #[cfg(test)]
     pub(crate) fn new(tcp_ports: &[u16]) -> SubnetState {
+        SubnetState::with_mqtt(tcp_ports, None)
+    }
+
+    pub(crate) fn with_mqtt(tcp_ports: &[u16], mqtt: Option<&MqttConfig>) -> SubnetState {
         let mut state = SubnetState::default();
         for &port in tcp_ports {
             state.tcp.listen(port);
+        }
+        if let Some(cfg) = mqtt
+            && cfg.port != 0
+        {
+            let broker = mqtt::Broker::new(cfg);
+            state.tcp.listen(broker.port());
+            state.mqtt = Some(broker);
         }
         state
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Time> {
-        self.tcp.next_deadline()
+        let tcp = self.tcp.next_deadline();
+        let mqtt = self.mqtt.as_ref().and_then(mqtt::Broker::next_deadline);
+        match (tcp, mqtt) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     pub(crate) fn on_timeout(&mut self, at: Time, subnet: &Subnet) -> Outcome {
         let mut segs = Vec::new();
-        self.tcp.on_timeout(at, subnet.router, &mut segs);
-        wrap_tcp_segments(subnet.router, segs)
+        let mut rows = Vec::new();
+        let tcp_due = self.tcp.next_deadline().filter(|&d| d <= at);
+        let mqtt_due = self
+            .mqtt
+            .as_ref()
+            .and_then(mqtt::Broker::next_deadline)
+            .filter(|&d| d <= at);
+        match (tcp_due, mqtt_due) {
+            (Some(t), Some(m)) if m < t => {
+                if let Some(broker) = &mut self.mqtt {
+                    broker.on_timeout(at, subnet.router, &mut self.tcp, &mut segs, &mut rows);
+                }
+            }
+            (Some(_), _) => {
+                self.tcp.on_timeout(at, subnet.router, &mut segs);
+                if let Some(broker) = &mut self.mqtt {
+                    broker.poll(at, subnet.router, &mut self.tcp, &mut segs, &mut rows);
+                }
+            }
+            (None, Some(_)) => {
+                if let Some(broker) = &mut self.mqtt {
+                    broker.on_timeout(at, subnet.router, &mut self.tcp, &mut segs, &mut rows);
+                }
+            }
+            (None, None) => {}
+        }
+        let mut outcome = wrap_tcp_segments(subnet.router, segs);
+        outcome.rows = rows;
+        outcome
+    }
+
+    pub(crate) fn mqtt_publish(
+        &mut self,
+        at: Time,
+        subnet: &Subnet,
+        topic: &str,
+        payload: &[u8],
+        retain: bool,
+    ) -> Result<Outcome, MqttPublishError> {
+        let Some(broker) = &mut self.mqtt else {
+            return Err(MqttPublishError::NotEnabled);
+        };
+        let mut segs = Vec::new();
+        let mut rows = Vec::new();
+        broker.publish_from_broker(
+            at,
+            subnet.router,
+            &mut self.tcp,
+            topic,
+            payload,
+            retain,
+            &mut segs,
+            &mut rows,
+        )?;
+        let mut outcome = wrap_tcp_segments(subnet.router, segs);
+        outcome.rows = rows;
+        Ok(outcome)
     }
 
     pub(crate) fn tcp_read(&mut self, at: Time, subnet: &Subnet, id: TcpId) -> (Vec<u8>, Outcome) {
@@ -338,10 +413,16 @@ fn ipv4(subnet: &Subnet, state: &mut SubnetState, at: Time, sta: Mac, packet: &[
         },
         tcp::TCP if to_router && !ip.src.is_unspecified() && !ip.src.is_broadcast() => {
             let mut segs = Vec::new();
+            let mut rows = Vec::new();
             state
                 .tcp
                 .receive(at, subnet.router, sta, ip.src, ip.payload, &mut segs);
-            wrap_tcp_segments(subnet.router, segs)
+            if let Some(broker) = &mut state.mqtt {
+                broker.poll(at, subnet.router, &mut state.tcp, &mut segs, &mut rows);
+            }
+            let mut outcome = wrap_tcp_segments(subnet.router, segs);
+            outcome.rows = rows;
+            outcome
         }
         UDP if to_router || broadcast => {
             let Some((sport, dport, data)) = udp(&ip) else {
@@ -548,7 +629,7 @@ pub(crate) mod tests {
     pub(crate) fn ask(subnet: &Subnet, leased: &mut Vec<Mac>, msdu: &[u8]) -> Option<Answer> {
         let mut state = SubnetState {
             leased: std::mem::take(leased),
-            tcp: tcp::Tcp::new(),
+            ..SubnetState::default()
         };
         let mut outcome = answer(subnet, &mut state, ROUTER, Time::ZERO, STA, ROUTER, msdu);
         *leased = state.leased;

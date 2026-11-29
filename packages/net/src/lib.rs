@@ -42,7 +42,7 @@ mod subnet;
 mod timing;
 pub mod tls;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
@@ -51,7 +51,7 @@ use orbe_model::air::{Ack, AirFrame, Channel, Rate, Signal};
 use orbe_model::{Stop, Time};
 
 pub use row::{By, Event, Row};
-pub use subnet::{Subnet, TcpId, TcpPeer};
+pub use subnet::{MQTT_PORT, MqttClientInfo, MqttConfig, MqttPublishError, Subnet, TcpId, TcpPeer};
 
 use frame::Header;
 use rsn::Ptk;
@@ -60,6 +60,13 @@ use timing::{BASIC, DIFS};
 /// `ps` picoseconds after `at`.
 fn after(at: Time, ps: u64) -> Time {
     Time::from_ps(at.as_ps().saturating_add(ps))
+}
+
+/// Adds `host` to DNS `names` if not already present (case-insensitively).
+fn add_dns_name(names: &mut Vec<String>, host: &str) {
+    if !host.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(host)) {
+        names.push(host.to_string());
+    }
 }
 
 /// A MAC address.
@@ -113,6 +120,8 @@ pub struct Config {
     tcp_ports: Vec<u16>,
     /// Cached X.509 v3 DER leaf certificates for TLS hosts, built once behind `Arc`.
     tls_certs: tls::LeafCerts,
+    /// Built-in MQTT 3.1.1 broker configuration, when enabled.
+    mqtt: Option<MqttConfig>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,14 +193,18 @@ impl Config {
             subnet: Subnet::default(),
             tcp_ports: Vec::new(),
             tls_certs: tls::LeafCerts::default(),
+            mqtt: None,
         })
     }
 
     /// The access point with `subnet` behind it. `None` when the subnet's mask is not
     /// contiguous, its leases are not host addresses of its subnet apart from the router's, or
     /// its epoch is past [`Subnet::epoch`]'s bound.
-    pub fn with_subnet(mut self, subnet: Subnet) -> Option<Config> {
+    pub fn with_subnet(mut self, mut subnet: Subnet) -> Option<Config> {
         subnet.is_valid().then(|| {
+            if let Some(host) = self.mqtt.as_ref().and_then(|m| m.host.as_deref()) {
+                add_dns_name(&mut subnet.names, host);
+            }
             self.subnet = subnet;
             self
         })
@@ -205,6 +218,24 @@ impl Config {
             self.tcp_ports.insert(pos, port);
         }
         self
+    }
+
+    /// Enables the built-in MQTT 3.1.1 broker from `t = 0`. If `mqtt.host` is set, that hostname
+    /// is added to DNS resolving to the router address. Port 0 is ignored.
+    pub fn with_mqtt(mut self, mqtt: MqttConfig) -> Config {
+        if mqtt.port == 0 {
+            return self;
+        }
+        if let Some(host) = mqtt.host.as_deref() {
+            add_dns_name(&mut self.subnet.names, host);
+        }
+        self.mqtt = Some(mqtt);
+        self
+    }
+
+    /// The built-in MQTT broker configuration, when enabled.
+    pub fn mqtt_config(&self) -> Option<&MqttConfig> {
+        self.mqtt.as_ref()
     }
 
     /// Pre-builds and caches X.509 v3 DER leaf certificates for `hosts` behind `Arc`, so cloning
@@ -408,7 +439,7 @@ enum Out {
 
 impl Network {
     pub fn new(config: Config) -> Network {
-        let subnet = subnet::SubnetState::new(&config.tcp_ports);
+        let subnet = subnet::SubnetState::with_mqtt(&config.tcp_ports, config.mqtt.as_ref());
         Network {
             state: State {
                 reached: Time::ZERO,
@@ -637,6 +668,63 @@ impl Network {
         let outcome = self.state.subnet.tcp_abort(&config.subnet, id);
         self.emit_outcome(at, outcome);
         Ok(())
+    }
+
+    /// Injects a broker-originated MQTT PUBLISH at `at`, updating topic state (and retained state
+    /// when `retain` is true) and delivering QoS 0 PUBLISH packets to matching connected
+    /// subscribers.
+    pub fn mqtt_publish(
+        &mut self,
+        at: Time,
+        topic: &str,
+        payload: &[u8],
+        retain: bool,
+    ) -> Result<(), MqttPublishError> {
+        self.check_time(at).map_err(MqttPublishError::PastEvent)?;
+        let config = Arc::clone(&self.config);
+        let outcome = self
+            .state
+            .subnet
+            .mqtt_publish(at, &config.subnet, topic, payload, retain)?;
+        self.emit_outcome(at, outcome);
+        Ok(())
+    }
+
+    /// Current retained payload for `topic`, if the MQTT broker is enabled and holds one.
+    pub fn mqtt_retained(&self, topic: &str) -> Option<&[u8]> {
+        self.state.subnet.mqtt.as_ref()?.retained(topic)
+    }
+
+    /// Snapshot of all current retained MQTT topics and payloads.
+    pub fn mqtt_retained_map(&self) -> BTreeMap<String, Vec<u8>> {
+        self.state
+            .subnet
+            .mqtt
+            .as_ref()
+            .map_or_else(BTreeMap::new, subnet::mqtt::Broker::retained_map)
+    }
+
+    /// Latest payload published on `topic` (retained or non-retained), if any.
+    pub fn mqtt_topic(&self, topic: &str) -> Option<&[u8]> {
+        self.state.subnet.mqtt.as_ref()?.topic(topic)
+    }
+
+    /// Map of the latest payload published on each MQTT topic, when the broker is enabled.
+    pub fn mqtt_topics(&self) -> Option<&BTreeMap<String, Vec<u8>>> {
+        self.state
+            .subnet
+            .mqtt
+            .as_ref()
+            .map(subnet::mqtt::Broker::topics)
+    }
+
+    /// Connected MQTT clients and their subscriptions, in deterministic connection order.
+    pub fn mqtt_clients(&self) -> Vec<MqttClientInfo> {
+        self.state
+            .subnet
+            .mqtt
+            .as_ref()
+            .map_or_else(Vec::new, subnet::mqtt::Broker::clients)
     }
 
     fn check_time(&self, at: Time) -> Result<(), PastEvent> {

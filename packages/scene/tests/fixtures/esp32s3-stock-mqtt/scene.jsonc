@@ -1,0 +1,16 @@
+// Joins a WPA2 access point, connects by hostname to an MQTT 3.1.1 broker on port 1883 via
+// esp-mqtt, subscribes to "cmd/#", receives an initial retained message and a live broker
+// publish, publishes a QoS 1 reply, and stays alive across PINGREQ/PINGRESP rounds. The app is
+// the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/mqtt.
+{
+  "format": 1,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    }
+  },
+  "wires": [],
+  "ground": "board.GND"
+}
