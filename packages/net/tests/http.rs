@@ -1267,6 +1267,23 @@ fn absolute_form_is_accepted_and_routed() {
     assert_eq!(net.http_requests()[1].path, "/");
     assert_eq!(net.http_requests()[1].query.as_deref(), Some("k=1"));
 
+    // Empty port uses the scheme default (RFC 3986 3.2.3 / RFC 9110 4.2.3).
+    cli.send(
+        &mut net,
+        &mut air,
+        b"GET /config HTTP/1.1\r\nHost: plain.orbe.test:\r\n\r\n",
+    );
+    expect_one(&cli.take_rx(), 200, "keep-alive", br#"{"interval_s":5}"#);
+    assert_eq!(net.http_requests()[2].host, "plain.orbe.test");
+
+    cli.send(
+        &mut net,
+        &mut air,
+        b"GET http://plain.orbe.test:/config HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n",
+    );
+    expect_one(&cli.take_rx(), 200, "keep-alive", br#"{"interval_s":5}"#);
+    assert_eq!(net.http_requests()[3].host, "plain.orbe.test");
+
     // Non-default port in target authority overrides Host and does not match port 80 vhost.
     cli.send(
         &mut net,
@@ -1286,7 +1303,7 @@ fn absolute_form_is_accepted_and_routed() {
     expect_one(&cli.take_rx(), 200, "close", br#"{"interval_s":5}"#);
     assert!(cli.srv_fin);
 
-    // Invalid absolute-form targets and missing Host on HTTP/1.1 get 400 + close.
+    // Invalid absolute-form targets, empty-host port, IPv6 literals, and missing Host on HTTP/1.1 get 400 + close.
     for (idx, bad) in [
         &b"GET http://plain.orbe.test/config HTTP/1.1\r\n\r\n"[..],
         b"GET https://plain.orbe.test/config HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n",
@@ -1295,6 +1312,9 @@ fn absolute_form_is_accepted_and_routed() {
         b"GET http://user@plain.orbe.test/config HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n",
         b"GET http:///config HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n",
         b"GET http://plain.orbe.test/config#frag HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n",
+        b"GET /config HTTP/1.1\r\nHost: :\r\n\r\n",
+        b"GET /config HTTP/1.1\r\nHost: [::1]:80\r\n\r\n",
+        b"GET http://[::1]/config HTTP/1.1\r\nHost: [::1]\r\n\r\n",
     ]
     .into_iter()
     .enumerate()
@@ -1345,6 +1365,45 @@ fn expect_100_continue_and_417_follow_rfc_9110() {
     expect_one(&cli.take_rx(), 201, "keep-alive", b"ok");
     assert_eq!(net.http_requests()[2].body, b"hi");
 
+    // Empty Expect list elements are ignored (RFC 9110 5.6.1.2).
+    for (expect_hdr, body_chunk) in [
+        ("100-continue,", b"wxyz"),
+        (", 100-continue", b"1234"),
+        (", 100-CONTINUE , 100-continue ,", b"5678"),
+    ] {
+        let req = format!(
+            "POST /readings HTTP/1.1\r\nHost: plain.orbe.test\r\nContent-Length: 4\r\nExpect: {expect_hdr}\r\n\r\n"
+        );
+        cli.send(&mut net, &mut air, req.as_bytes());
+        assert_eq!(
+            cli.take_rx(),
+            "HTTP/1.1 100 Continue\r\n\r\n",
+            "{expect_hdr}"
+        );
+        cli.send(&mut net, &mut air, body_chunk);
+        expect_one(&cli.take_rx(), 201, "keep-alive", b"ok");
+        assert!(!cli.srv_fin);
+    }
+
+    cli.send(
+        &mut net,
+        &mut air,
+        b"GET /config HTTP/1.1\r\nHost: plain.orbe.test\r\nExpect:\r\n\r\n",
+    );
+    expect_one(&cli.take_rx(), 200, "keep-alive", br#"{"interval_s":5}"#);
+
+    cli.send(
+        &mut net,
+        &mut air,
+        b"POST /readings HTTP/1.1\r\nHost: plain.orbe.test\r\nContent-Length: 4\r\nExpect: , , \r\n\r\n",
+    );
+    assert!(
+        cli.rx_bytes.is_empty(),
+        "empty Expect list must not send 100 Continue"
+    );
+    cli.send(&mut net, &mut air, b"abcd");
+    expect_one(&cli.take_rx(), 201, "keep-alive", b"ok");
+
     // 2. Final error responses (404, 405, 400 body limit) go straight out without 100 Continue
     //    and close the connection so framing cannot desynchronize.
     for (sport, req, want_status, want_body, want_allow) in [
@@ -1380,11 +1439,11 @@ fn expect_100_continue_and_417_follow_rfc_9110() {
         assert!(cli.srv_fin);
     }
 
-    // 3. Unknown or malformed Expect value -> 417 Expectation Failed + close.
+    // 3. Unknown Expect token (alone or in a list) -> 417 Expectation Failed + close.
     for (idx, bad) in [
         &b"POST /readings HTTP/1.1\r\nHost: plain.orbe.test\r\nContent-Length: 5\r\nExpect: unknown\r\n\r\n"[..],
         b"POST /readings HTTP/1.1\r\nHost: plain.orbe.test\r\nContent-Length: 5\r\nExpect: 100-continue, other\r\n\r\n",
-        b"POST /readings HTTP/1.1\r\nHost: plain.orbe.test\r\nContent-Length: 5\r\nExpect: \r\n\r\n",
+        b"POST /readings HTTP/1.1\r\nHost: plain.orbe.test\r\nContent-Length: 5\r\nExpect: , other\r\n\r\n",
     ]
     .into_iter()
     .enumerate()
@@ -2200,7 +2259,7 @@ fn adversarial_exchange_is_deterministic_across_splits_and_rewind() {
 fn timeout_408_and_keepalive_idle_are_deterministic_across_splits_and_rewind() {
     // Three concurrent connections:
     //  - 49100: accepted at 30 ms, never sends a byte -> 408 + FIN at 60_030 ms.
-    //  - 49101: sends partial headers at 40 ms and another fragment at 2_000 ms -> 408 + FIN at 62_000 ms.
+    //  - 49101: accepted at 40 ms, sends partial headers at 42 ms and 2_000 ms -> 408 + FIN at 60_040 ms.
     //  - 49102: completes GET /config at 50 ms -> idle keep-alive FIN without 408 at 75_050 ms.
     let probe = Script::default()
         .send(ms(10.0), common::auth(0, 1))
@@ -2301,7 +2360,7 @@ fn timeout_408_and_keepalive_idle_are_deterministic_across_splits_and_rewind() {
                 &[],
             ),
         )
-        // Conn 1 sends one more partial fragment at 2_000 ms, pushing its 408 to 62_000 ms.
+        // Conn 1 sends another partial header fragment at 2_000 ms, which must not move its 60_040 ms deadline.
         .send(
             ms(2_000.0),
             sta_tcp(
@@ -2356,7 +2415,7 @@ fn timeout_408_and_keepalive_idle_are_deterministic_across_splits_and_rewind() {
     }
 
     // Clone + rewind checkpoints before, between, and right around the 60 s and 75 s deadlines.
-    for cut_ms in [100.0, 2_001.0, 60_029.0, 60_035.0, 61_999.0, 75_049.0] {
+    for cut_ms in [100.0, 2_001.0, 60_029.0, 60_035.0, 60_039.0, 75_049.0] {
         let cut = ms(cut_ms);
         let mut air = Air::new(script.clone());
         let mut net = Network::new(extended_http_config());
@@ -2375,4 +2434,125 @@ fn timeout_408_and_keepalive_idle_are_deterministic_across_splits_and_rewind() {
         assert_eq!(re_net, want_net, "rewind from {cut_ms} ms");
         assert_eq!(re_net.http_requests(), want_net.http_requests());
     }
+}
+
+#[test]
+fn slow_drip_header_times_out_at_60s_and_fin_wait_2_reclaims_slots() {
+    // Slow-dripping header bytes must not restart the 60 s header deadline.
+    let (mut net, mut air) = associated_extended();
+    let mut cli = ClientStream::open(&mut net, &mut air, 50001, 25.0);
+    cli.send(&mut net, &mut air, b"GET /config HTTP/1.1\r\nX-Drip: ");
+    cli.advance(&mut net, &mut air, 59_000.0);
+    assert!(cli.rx_bytes.is_empty() && !cli.srv_fin);
+    cli.send(&mut net, &mut air, b"a");
+    cli.advance(&mut net, &mut air, 2_000.0);
+    expect_one(&cli.take_rx(), 408, "close", b"Request Timeout");
+    assert!(cli.srv_fin);
+
+    // Same rule on a second request over a reused keep-alive connection.
+    let mut ka = ClientStream::open(&mut net, &mut air, 50002, cli.t_ms + 5.0);
+    ka.send(
+        &mut net,
+        &mut air,
+        b"GET /empty HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n",
+    );
+    expect_one(&ka.take_rx(), 200, "keep-alive", b"");
+    ka.advance(&mut net, &mut air, 20_000.0);
+    ka.send(&mut net, &mut air, b"GET /config HTTP/1.1\r\nX-Drip: ");
+    ka.advance(&mut net, &mut air, 30_000.0);
+    ka.send(&mut net, &mut air, b"b");
+    ka.advance(&mut net, &mut air, 29_000.0);
+    assert!(ka.rx_bytes.is_empty() && !ka.srv_fin);
+    ka.advance(&mut net, &mut air, 2_000.0);
+    expect_one(&ka.take_rx(), 408, "close", b"Request Timeout");
+    assert!(ka.srv_fin);
+
+    // 16 stalled connections get 408+FIN; clients ACK without sending FIN (FIN-WAIT-2).
+    // TCP's 60 s FIN-WAIT-2 timeout reclaims the slots so a 17th connection succeeds.
+    let (mut net, mut air) = associated_extended();
+    let mut t = 25.0;
+    let mut held = Vec::new();
+    for i in 0..16u16 {
+        let mut c = ClientStream::open(&mut net, &mut air, 51000 + i, t);
+        c.send(&mut net, &mut air, b"GET /config HTTP/1.1\r\nHo");
+        t = c.t_ms + 1.0;
+        held.push(c);
+    }
+    let mut now = t + 61_000.0;
+    run_step(&mut net, &mut air, ms(now));
+    for c in &mut held {
+        c.t_ms = now;
+        c.collect(&mut net, &mut air);
+        expect_one(&c.take_rx(), 408, "close", b"Request Timeout");
+        assert!(c.srv_fin);
+        now = c.t_ms + 1.0;
+    }
+    // Before 60 s in FIN-WAIT-2, slots are still occupied.
+    let before_exp = now + 50_000.0;
+    let seen = sent_tcp(&air).len();
+    deliver_at(
+        &mut net,
+        &mut air,
+        ms(before_exp),
+        sta_tcp(
+            52000,
+            HTTP_PORT,
+            0x7777_0000,
+            0,
+            TCP_SYN,
+            5760,
+            Some(1436),
+            &[],
+        ),
+    );
+    run_step(&mut net, &mut air, ms(before_exp + 5.0));
+    let rst = sent_tcp(&air)[seen..]
+        .iter()
+        .find(|s| s.dport == 52000)
+        .cloned();
+    assert!(rst.is_some_and(|s| s.flags & TCP_RST != 0));
+
+    // After 60 s in FIN-WAIT-2, slots are silently reclaimed and a 17th client gets 200 OK.
+    let after_exp = now + 62_000.0;
+    run_step(&mut net, &mut air, ms(after_exp));
+    let mut fresh = ClientStream::open(&mut net, &mut air, 52001, after_exp + 5.0);
+    fresh.send(
+        &mut net,
+        &mut air,
+        b"GET /config HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n",
+    );
+    expect_one(&fresh.take_rx(), 200, "keep-alive", br#"{"interval_s":5}"#);
+
+    // Same for 16 keep-alive connections that idle out at 75 s with FIN and never receive client FIN.
+    let (mut net, mut air) = associated_extended();
+    let mut t = 25.0;
+    let mut cl = Vec::new();
+    for i in 0..16u16 {
+        let mut c = ClientStream::open(&mut net, &mut air, 59100 + i, t);
+        c.send(
+            &mut net,
+            &mut air,
+            b"GET /empty HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n",
+        );
+        expect_one(&c.take_rx(), 200, "keep-alive", b"");
+        t = c.t_ms + 1.0;
+        cl.push(c);
+    }
+    let mut now = t + 76_000.0;
+    run_step(&mut net, &mut air, ms(now));
+    for c in &mut cl {
+        c.t_ms = now;
+        c.collect(&mut net, &mut air);
+        assert!(c.srv_fin && c.rx_bytes.is_empty());
+        now = c.t_ms + 1.0;
+    }
+    let after_fw2 = now + 62_000.0;
+    run_step(&mut net, &mut air, ms(after_fw2));
+    let mut fresh = ClientStream::open(&mut net, &mut air, 59200, after_fw2 + 5.0);
+    fresh.send(
+        &mut net,
+        &mut air,
+        b"GET /config HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n",
+    );
+    expect_one(&fresh.take_rx(), 200, "keep-alive", br#"{"interval_s":5}"#);
 }

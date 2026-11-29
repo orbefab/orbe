@@ -34,9 +34,10 @@ pub const MAX_BODY_BYTES: usize = 65_536;
 
 const SEC: u64 = 1_000_000_000_000;
 /// Request timeout (60 s), matching nginx's `client_header_timeout` and `client_body_timeout`
-/// defaults. Measured from connection accept until the first byte arrives and from the last
-/// received byte while headers or a request body are incomplete; on expiry the server replies
-/// `408 Request Timeout` (RFC 9110 section 15.5.9) with `Connection: close` and closes.
+/// defaults. Bounds the whole header block from accept (or the first byte of a subsequent
+/// keep-alive or pipelined request) without restarting per chunk, and resets on each received
+/// chunk while a request body is incomplete; on expiry the server replies `408 Request Timeout`
+/// (RFC 9110 section 15.5.9) with `Connection: close` and closes.
 pub const REQUEST_TIMEOUT_PS: u64 = 60 * SEC;
 /// Keep-alive idle timeout (75 s), matching nginx's `keepalive_timeout` default. Measured from
 /// completion of the last request on a persistent connection; on expiry the server closes
@@ -518,6 +519,8 @@ impl HttpConn {
                     else {
                         unreachable!();
                     };
+                    // Clear the finished request's timer so any pipelined header starts a fresh 60 s deadline.
+                    self.timer = HttpTimer::None;
                     self.dispatch(at, table, head, body, &mut out);
                     if !keep_alive {
                         out.close = true;
@@ -531,7 +534,10 @@ impl HttpConn {
         self.timer = match &self.phase {
             ConnPhase::Closing => HttpTimer::None,
             ConnPhase::Body(_) => HttpTimer::arm_request(at),
-            ConnPhase::Headers if !self.buf.is_empty() => HttpTimer::arm_request(at),
+            ConnPhase::Headers if !self.buf.is_empty() => match self.timer {
+                HttpTimer::Request(_) => self.timer,
+                HttpTimer::None | HttpTimer::KeepAlive(_) => HttpTimer::arm_request(at),
+            },
             ConnPhase::Headers => HttpTimer::arm_keep_alive(at),
         };
 
@@ -745,12 +751,18 @@ fn parse_head(buf: &[u8], scheme: HttpScheme) -> HeadResult {
                 }
             }
         } else if header.name.eq_ignore_ascii_case("expect") {
-            // RFC 9110 10.1.1: `100-continue` is case-insensitive; any other expectation
-            // returns 417 Expectation Failed.
-            if value.eq_ignore_ascii_case("100-continue") {
-                expect_100 = true;
-            } else {
-                expect_failed = true;
+            // RFC 9110 10.1.1 & 5.6.1.2: Expect is a list whose empty elements MUST be ignored;
+            // `100-continue` is case-insensitive and any other expectation returns 417.
+            for token in value.split(',') {
+                let t = trim_ows(token);
+                if t.is_empty() {
+                    continue;
+                }
+                if t.eq_ignore_ascii_case("100-continue") {
+                    expect_100 = true;
+                } else {
+                    expect_failed = true;
+                }
             }
         }
     }
@@ -858,11 +870,10 @@ fn parse_host_header(value: &str, default_port: u16) -> Option<String> {
         return None;
     }
     let (host, port) = match value.split_once(':') {
+        // RFC 3986 3.2.3 & RFC 9110 4.2.3: an empty port means the scheme's default port.
+        Some((h, "")) if !h.is_empty() => (h, None),
         Some((h, p)) => {
-            if h.is_empty() || p.is_empty() || p.contains(':') {
-                return None;
-            }
-            if !p.bytes().all(|b| b.is_ascii_digit()) {
+            if h.is_empty() || p.contains(':') || !p.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
             let port = p.parse::<u16>().ok()?;
@@ -1040,6 +1051,10 @@ mod tests {
             Some("plain.orbe.test")
         );
         assert_eq!(
+            parse_host_header("Plain.Orbe.Test:", 80).as_deref(),
+            Some("plain.orbe.test")
+        );
+        assert_eq!(
             parse_host_header("Plain.Orbe.Test:8080", 80).as_deref(),
             Some("plain.orbe.test:8080")
         );
@@ -1047,7 +1062,13 @@ mod tests {
             parse_host_header("api.orbe.test:443", 443).as_deref(),
             Some("api.orbe.test")
         );
-        for bad in ["", ":80", "a:b", "a:99999", "a b", "a/b", "a:80:80"] {
+        assert_eq!(
+            parse_host_header("api.orbe.test:", 443).as_deref(),
+            Some("api.orbe.test")
+        );
+        for bad in [
+            "", ":", ":80", "a::", "a:b", "a:99999", "a b", "a/b", "a:80:80", "[::1]", "[::1]:80",
+        ] {
             assert_eq!(parse_host_header(bad, 80), None, "{bad:?}");
         }
     }
@@ -1119,6 +1140,14 @@ mod tests {
             parse_request_target("https://api.orbe.test:443", HttpScheme::Https),
             Some((Some("api.orbe.test".to_string()), "/".to_string(), None))
         );
+        assert_eq!(
+            parse_request_target("http://plain.orbe.test:/config", HttpScheme::Http),
+            Some((
+                Some("plain.orbe.test".to_string()),
+                "/config".to_string(),
+                None
+            ))
+        );
         for bad in [
             "relative/path",
             "https://plain.orbe.test/config",
@@ -1167,5 +1196,59 @@ mod tests {
         // Near u64::MAX must not panic or wrap.
         let late = HttpConn::new(STA, HttpScheme::Http, Time::from_ps(u64::MAX));
         assert_eq!(late.deadline(), None);
+
+        // Partial header chunks do not restart the header deadline; body chunks do.
+        let mut drip = HttpConn::new(STA, HttpScheme::Http, Time::from_ps(100));
+        assert!(
+            !drip
+                .feed(Time::from_ps(500), &table, b"POST /readings ")
+                .close
+        );
+        assert_eq!(
+            drip.deadline(),
+            Some(Time::from_ps(100 + REQUEST_TIMEOUT_PS))
+        );
+        assert!(
+            !drip
+                .feed(Time::from_ps(1_000), &table, b"HTTP/1.1\r\n")
+                .close
+        );
+        assert_eq!(
+            drip.deadline(),
+            Some(Time::from_ps(100 + REQUEST_TIMEOUT_PS))
+        );
+        assert!(
+            !drip
+                .feed(
+                    Time::from_ps(2_000),
+                    &table,
+                    b"Host: plain.orbe.test\r\nContent-Length: 4\r\n\r\nab"
+                )
+                .close
+        );
+        assert_eq!(
+            drip.deadline(),
+            Some(Time::from_ps(2_000 + REQUEST_TIMEOUT_PS))
+        );
+        assert!(!drip.feed(Time::from_ps(3_000), &table, b"c").close);
+        assert_eq!(
+            drip.deadline(),
+            Some(Time::from_ps(3_000 + REQUEST_TIMEOUT_PS))
+        );
+        assert!(!drip.feed(Time::from_ps(4_000), &table, b"d").close);
+        assert_eq!(
+            drip.deadline(),
+            Some(Time::from_ps(4_000 + KEEPALIVE_TIMEOUT_PS))
+        );
+        assert!(!drip.feed(Time::from_ps(5_000), &table, b"GET /con").close);
+        assert_eq!(
+            drip.deadline(),
+            Some(Time::from_ps(5_000 + REQUEST_TIMEOUT_PS))
+        );
+        assert!(!drip.feed(Time::from_ps(6_000), &table, b"fig").close);
+        assert_eq!(
+            drip.deadline(),
+            Some(Time::from_ps(5_000 + REQUEST_TIMEOUT_PS))
+        );
     }
 }
