@@ -107,6 +107,9 @@ struct Store {
     supply_rail: Option<Node>,
     /// The index of the part the store is in, in netlist order.
     part: usize,
+    /// Newton's floor on the flow: `ABSTOL`, or for capacitors in parallel the floor of the one
+    /// that carries the largest share of their current, over that share.
+    abstol: f64,
 }
 
 impl Store {
@@ -134,10 +137,10 @@ impl Store {
     }
 
     /// Newton's tolerance on the flow at `x`. A branch row is settled to `RELTOL` of its
-    /// current plus `ABSTOL`, and each end on a row to `RELTOL` of its voltage plus `VNTOL`.
+    /// current plus its floor, and each end on a row to `RELTOL` of its voltage plus `VNTOL`.
     fn flow_resolved(&self, x: &Solution) -> f64 {
         match self.inductor {
-            false => RELTOL * x.get(self.branch).abs() + ABSTOL,
+            false => RELTOL * x.get(self.branch).abs() + self.abstol,
             true => self
                 .ends
                 .iter()
@@ -339,8 +342,15 @@ impl Stores {
 
         let mut stores = Vec::new();
         for (id, part) in netlist.parts() {
+            let parallel = layout.parallel(id);
+            if parallel.is_some_and(|parallel| !parallel.first) {
+                continue;
+            }
             let cap_rail = match &part.model {
-                Model::Capacitor(cap) if cap.capacitance.si.get() >= SUPPLY_CAP_MIN_F => {
+                Model::Capacitor(cap)
+                    if parallel.map_or(cap.capacitance.si.get(), |parallel| parallel.farad)
+                        >= SUPPLY_CAP_MIN_F =>
+                {
                     match cap.pins {
                         [net, NetId::GROUND] | [NetId::GROUND, net]
                             if !net.is_ground()
@@ -355,10 +365,14 @@ impl Stores {
                 _ => None,
             };
             for cap in element::Device::charges(&part.model) {
+                let (size, abstol) = match parallel {
+                    None => (cap.farad, ABSTOL),
+                    Some(parallel) => (parallel.farad, ABSTOL * parallel.farad / parallel.largest),
+                };
                 stores.push(Store {
                     ends: cap.ends.map(|end| end.node(layout, id)),
                     branch: layout.branch_row(id, cap.k),
-                    size: cap.farad,
+                    size,
                     inductor: false,
                     charge: match part.model {
                         Model::Capacitor(_) => 0.0,
@@ -366,6 +380,7 @@ impl Stores {
                     },
                     supply_rail: cap_rail,
                     part: id.index(),
+                    abstol,
                 });
             }
         }
@@ -379,6 +394,7 @@ impl Stores {
                     charge: 0.0,
                     supply_rail: None,
                     part: id.index(),
+                    abstol: ABSTOL,
                 });
             }
         }
@@ -683,6 +699,7 @@ mod tests {
                 charge: CHGTOL,
                 supply_rail: None,
                 part: 0,
+                abstol: ABSTOL,
             }],
         }
     }
@@ -806,6 +823,7 @@ mod tests {
             charge,
             supply_rail: None,
             part: 0,
+            abstol: ABSTOL,
         };
         let near = |got: f64, want: f64| (got - want).abs() <= 1e-9 * want;
         // 1 pF that has not moved, or has rippled 0.1 mV: 3e-6 of it is under 1 nV an end.
@@ -844,6 +862,7 @@ mod tests {
             charge,
             supply_rail: None,
             part: 0,
+            abstol: ABSTOL,
         };
         let stores = Stores {
             stores: vec![cap(1, CHGTOL), cap(2, CHGTOL), cap(3, 0.0), cap(4, CHGTOL)],
@@ -950,6 +969,7 @@ mod tests {
             charge: 0.0,
             supply_rail: Some(Node::Row(0)),
             part: 0,
+            abstol: ABSTOL,
         };
         let sol = |v: f64, i: f64| Solution::from(vec![v, i]);
         let h = 1e-6;
@@ -984,7 +1004,7 @@ mod tests {
               "voltage": { "value": 5.0, "unit": "V" } },
             { "name": "c_dec", "kind": "capacitor", "pins": { "a": "vcc", "b": "gnd" },
               "capacitance": { "value": 1e-6, "unit": "F" }, "initial": null },
-            { "name": "c_small", "kind": "capacitor", "pins": { "a": "vcc", "b": "gnd" },
+            { "name": "c_small", "kind": "capacitor", "pins": { "a": "gnd", "b": "vcc" },
               "capacitance": { "value": 1e-9, "unit": "F" }, "initial": null },
             { "name": "r1", "kind": "resistor", "pins": { "a": "vcc", "b": "rc" },
               "resistance": { "value": 1000.0, "unit": "ohm" }, "ratings": { "power": null } },

@@ -1,5 +1,6 @@
-use crate::netlist::{NetId, Netlist, PartId};
+use crate::netlist::{Model, NetId, Netlist, PartId};
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -55,6 +56,58 @@ pub(crate) struct Layout {
     junctions: usize,
     /// The passive chips, ascending. A chip's index here is its slot in `Conditions::chips`.
     chips: Vec<PartId>,
+    /// By part, the capacitors in parallel it is one of.
+    parallel: Vec<Option<Parallel>>,
+}
+
+/// Capacitor parts with no series resistance, from the same pin `a` to the same pin `b`,
+/// held at the same voltage at t = 0 or all open there. They are one capacitance on the first
+/// one's branch row, which carries their total current. Each carries the share of it its
+/// capacitance is, as each would on its own row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Parallel {
+    /// Farad, the capacitances added up in part order.
+    pub(crate) farad: f64,
+    /// Farad, the largest of them.
+    pub(crate) largest: f64,
+    /// Whether this part is the first of them, which stamps them all.
+    pub(crate) first: bool,
+}
+
+/// By part, the capacitors in parallel it is one of, and the first of them.
+fn parallels(netlist: &Netlist) -> Vec<Option<(PartId, Parallel)>> {
+    let mut groups: Vec<Vec<(PartId, f64)>> = Vec::new();
+    let mut found = BTreeMap::new();
+    for (id, part) in netlist.parts() {
+        if let Model::Capacitor(cap) = &part.model
+            && cap.series_resistance.is_none()
+        {
+            let held = cap.initial.as_ref().map(|volts| volts.si.get().to_bits());
+            let k = *found.entry((cap.pins, held)).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[k].push((id, cap.capacitance.si.get()));
+        }
+    }
+    let mut parallel = vec![None; netlist.parts().len()];
+    for group in groups.into_iter().filter(|group| group.len() > 1) {
+        let farad = group.iter().map(|&(_, farad)| farad).sum();
+        let largest = group.iter().map(|&(_, farad)| farad).fold(0.0, f64::max);
+        let lead = group[0].0;
+        for &(id, _) in &group {
+            let first = id == lead;
+            parallel[id.index()] = Some((
+                lead,
+                Parallel {
+                    farad,
+                    largest,
+                    first,
+                },
+            ));
+        }
+    }
+    parallel
 }
 
 /// A part's unknowns, and how many capacitors and inductors it owns.
@@ -86,8 +139,20 @@ fn assemble(netlist: &Netlist, chips: Vec<PartId>) -> Layout {
         gmin_rows.push(row);
         row += 1;
     }
-    let mut part_rows = Vec::with_capacity(netlist.parts().len());
-    for (_, part) in netlist.parts() {
+    let parallel = parallels(netlist);
+    let mut part_rows: Vec<PartRows> = Vec::with_capacity(netlist.parts().len());
+    for (id, part) in netlist.parts() {
+        if let Some((lead, Parallel { first: false, .. })) = parallel[id.index()] {
+            part_rows.push(PartRows {
+                internal: row,
+                branch: part_rows[lead.index()].branch,
+                branches: 1,
+                junctions: junction..junction,
+                charges: 0,
+                fluxes: 0,
+            });
+            continue;
+        }
         let (extra, charges, fluxes) = shape(&part.model);
         debug_assert!(
             charges + fluxes <= extra.branches,
@@ -125,6 +190,10 @@ fn assemble(netlist: &Netlist, chips: Vec<PartId>) -> Layout {
         size: row,
         junctions: junction,
         chips,
+        parallel: parallel
+            .into_iter()
+            .map(|group| group.map(|(_, parallel)| parallel))
+            .collect(),
     };
     layout.floors = (0..layout.size)
         .map(
@@ -155,6 +224,11 @@ impl Layout {
 
     pub(crate) fn junctions(&self) -> usize {
         self.junctions
+    }
+
+    /// The capacitors in parallel `part` is one of. `None` for any other part.
+    pub(crate) fn parallel(&self, part: PartId) -> Option<Parallel> {
+        self.parallel[part.index()]
     }
 
     /// The row of `part`'s branch `k`.
