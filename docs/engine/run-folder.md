@@ -372,7 +372,7 @@ t_ps,part,usart,byte
 6598062500,u1,USART0,53
 ```
 
-- `t_ps` is the start-bit time in integer picoseconds. It is the first picosecond at or after the oscillator cycle the start bit began, the time the core drove `TXD` low. When `TXD` read high before the start bit and nothing else loads it, that is the fall in `logic.vcd`. [avr.md](avr.md#sent-bytes) says when there is no fall at that time.
+- `t_ps` is the start-bit time in integer picoseconds, the `TXD` edge in `logic.vcd` when the USART sent the byte. On an AVR that is the first picosecond at or after the oscillator cycle the start bit began. On an ESP32-S3 the pin edge lands one picosecond after that cycle, and `t_ps` is that edge. [avr.md](avr.md#sent-bytes) says when there is no fall at that time.
 - On `USB_SERIAL_JTAG`, `t_ps` is the time the byte's packet went, and every byte of one packet has that time, as [esp32s3.md](esp32s3.md#what-it-models) says. On `UART0`, `UART1` and `UART2`, `t_ps` is the start bit, as that page says for a UART byte.
 - `part` is the chip's part name and `usart` the USART's datasheet name. Neither needs quoting.
 - `byte` is decimal, 0 to 255.

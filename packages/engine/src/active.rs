@@ -850,11 +850,13 @@ struct Staging {
 /// Every byte of one chip whose stop bit ended at or before `through` was staged, once, and
 /// so was every TWI phase that ended by then.
 ///
-/// `through` is never past the session's last accepted step. A commit is at a step being
-/// accepted, and the session's delivery from the copies is through the accepted step. Nothing
-/// accepted is undone, so a staged byte comes only from accepted history. A re-solve after an
-/// input can move steps and watch flips anywhere after the accepted step, and none of that
-/// span is delivered yet.
+/// `through` moves only forward. A commit delivers through the step it accepts. The session
+/// delivers through the last accepted step, or through `now` when a declared input holds the
+/// landing there. A byte whose stop ends on that landing is already queued, and the input
+/// does not rewrite it, so the later accept finds `through` already there and delivers it once.
+/// Nothing accepted is undone, so a staged byte comes only from history the copy has reached.
+/// A re-solve after an input can move steps and watch flips anywhere after the accepted step.
+/// A byte past the held landing is not delivered yet.
 ///
 /// A byte is staged only when its end is in `(through, to]`, and `through` then becomes `to`,
 /// so none is staged twice. `to` is never before `through`, because each delivery is through
@@ -1068,11 +1070,12 @@ impl Ahead {
         self.core.input(world, at, levels);
     }
 
-    /// Whether the copy has done everything up to `at`.
+    /// Whether the copy has done everything up to `at`. A copy stopped at `at` has already
+    /// queued what ends there. The stop's sample and inputs land later and do not change it.
     fn has_done(&self, at: Time) -> bool {
         match self.reach {
             Reach::Done(reached) | Reach::Twin(reached) => reached >= at,
-            Reach::Stopped(stop) => stop.at > at,
+            Reach::Stopped(stop) => stop.at >= at,
         }
     }
 }
