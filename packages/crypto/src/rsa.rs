@@ -1,17 +1,27 @@
-//! Chip-agnostic multi-precision integer arithmetic for Espressif RSA/MPI accelerators.
+//! Multi-precision Montgomery integer arithmetic (up to 4096 bits) and RSASSA-PKCS1-v1_5 with
+//! SHA-256 (RFC 8017).
 //!
-//! Operands are little-endian slices of 32-bit limbs, up to 128 words (4096 bits). Implements
-//! plain multiplication, Montgomery multiplication, two-stage modular multiplication and
-//! Montgomery modular exponentiation matching the hardware's `M' = -M^-1 mod 2^32` and
-//! `rb = R^2 mod M` convention.
+//! Low-level functions (`mul`, `mont_mul`, `mod_mult`, `mod_exp`, `popcount_up_to`) operate on
+//! little-endian slices of 32-bit limbs up to [`MAX_WORDS`] words (4096 bits), matching the
+//! `M' = -M^-1 mod 2^32` and `rb = R^2 mod M` convention used by Espressif's RSA/MPI hardware
+//! accelerators. High-level [`RsaPublicKey`] and [`RsaPrivateKey`] build RSASSA-PKCS1-v1_5
+//! SHA-256 signing and verification on top of the same modular exponentiation.
 
 use std::cmp::Ordering;
 
+use crate::sha256::sha256;
+
 /// Maximum operand width in 32-bit words (4096 bits).
-pub(crate) const MAX_WORDS: usize = 128;
+pub const MAX_WORDS: usize = 128;
+
+/// DER `DigestInfo` prefix for SHA-256 (RFC 8017 §9.2 Notes 1).
+const SHA256_DIGEST_INFO_PREFIX: [u8; 19] = [
+    0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05,
+    0x00, 0x04, 0x20,
+];
 
 /// Computes `Z = X * Y` where `x` and `y` have length `n` and `z` has length `2 * n`.
-pub(crate) fn mul(x: &[u32], y: &[u32], z: &mut [u32]) {
+pub fn mul(x: &[u32], y: &[u32], z: &mut [u32]) {
     let n = x.len();
     debug_assert_eq!(y.len(), n);
     debug_assert_eq!(z.len(), 2 * n);
@@ -36,7 +46,7 @@ pub(crate) fn mul(x: &[u32], y: &[u32], z: &mut [u32]) {
 /// conditional subtraction produces the canonical residue in `[0, m)`. When `b >= m` (possible
 /// if firmware supplies unreduced inputs), repeated reduction is avoided by full division only
 /// when `t >= 2 * m`.
-pub(crate) fn mont_mul(a: &[u32], b: &[u32], m: &[u32], m_dash: u32, out: &mut [u32]) {
+pub fn mont_mul(a: &[u32], b: &[u32], m: &[u32], m_dash: u32, out: &mut [u32]) {
     let n = m.len();
     debug_assert!(n > 0 && n <= MAX_WORDS);
     debug_assert_eq!(a.len(), n);
@@ -85,7 +95,7 @@ pub(crate) fn mont_mul(a: &[u32], b: &[u32], m: &[u32], m_dash: u32, out: &mut [
 
 /// Two-stage Montgomery modular multiplication `X * Y * rb * R^-2 mod M` (which equals
 /// `X * Y mod M` when `rb = R^2 mod M`).
-pub(crate) fn mod_mult(x: &[u32], y: &[u32], m: &[u32], rb: &[u32], m_dash: u32, out: &mut [u32]) {
+pub fn mod_mult(x: &[u32], y: &[u32], m: &[u32], rb: &[u32], m_dash: u32, out: &mut [u32]) {
     let n = m.len();
     let mut tmp = [0u32; MAX_WORDS];
     // Stage 1: tmp = MontMul(x, rb) = x * R mod m (rb < m in standard use).
@@ -99,7 +109,7 @@ pub(crate) fn mod_mult(x: &[u32], y: &[u32], m: &[u32], rb: &[u32], m_dash: u32,
 /// `top_bit` is the highest bit index of `Y` to inspect (for example `search_pos` when the
 /// hardware's search option is enabled, or `32 * n - 1` otherwise). Bits above `top_bit` are
 /// ignored, matching the hardware's search start position.
-pub(crate) fn mod_exp(
+pub fn mod_exp(
     x: &[u32],
     y: &[u32],
     m: &[u32],
@@ -138,7 +148,7 @@ pub(crate) fn mod_exp(
 }
 
 /// Counts the number of 1-bits in `y` at or below `limit` (inclusive).
-pub(crate) fn popcount_up_to(y: &[u32], limit: usize) -> usize {
+pub fn popcount_up_to(y: &[u32], limit: usize) -> usize {
     if y.is_empty() {
         return 0;
     }
@@ -156,6 +166,252 @@ pub(crate) fn popcount_up_to(y: &[u32], limit: usize) -> usize {
     };
     count += (y[full_words] & mask).count_ones() as usize;
     count
+}
+
+/// Computes `M' = -M^-1 mod 2^32` for an odd modulus whose least-significant limb is `m0`.
+///
+/// # Panics
+///
+/// When `m0` is even.
+pub fn m_dash(m0: u32) -> u32 {
+    assert_eq!(m0 & 1, 1, "Montgomery modulus must be odd");
+    let mut inv = 1u32;
+    for _ in 0..5 {
+        inv = inv.wrapping_mul(2u32.wrapping_sub(m0.wrapping_mul(inv)));
+    }
+    inv.wrapping_neg()
+}
+
+/// Computes `R^2 mod M` where `R = 2^(32 * m.len())`.
+///
+/// # Panics
+///
+/// When `m` is empty, longer than [`MAX_WORDS`], or zero.
+pub fn r_squared_mod(m: &[u32]) -> Vec<u32> {
+    let n = m.len();
+    assert!(n > 0 && n <= MAX_WORDS, "invalid modulus limb length");
+    assert!(m.iter().any(|&w| w != 0), "modulus must be non-zero");
+    let mut rem = vec![0u32; n + 1];
+    rem[0] = 1;
+    for _ in 0..(64 * n) {
+        let mut carry = 0u32;
+        for limb in &mut rem[..=n] {
+            let next_carry = *limb >> 31;
+            *limb = (*limb << 1) | carry;
+            carry = next_carry;
+        }
+        if rem[n] != 0 || cmp_limbs(&rem[..n], m) != Ordering::Less {
+            sub_limbs(&mut rem[..=n], m);
+        }
+    }
+    rem.truncate(n);
+    rem
+}
+
+/// RSA public key `(n, e)` with precomputed Montgomery parameters for verification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RsaPublicKey {
+    n_bytes: Vec<u8>,
+    e_bytes: Vec<u8>,
+    n: Vec<u32>,
+    e: Vec<u32>,
+    rb: Vec<u32>,
+    md: u32,
+}
+
+/// RSA private key `(n, d)` with precomputed Montgomery parameters for signing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RsaPrivateKey {
+    modulus_len: usize,
+    n: Vec<u32>,
+    d: Vec<u32>,
+    rb: Vec<u32>,
+    md: u32,
+}
+
+impl RsaPublicKey {
+    /// Constructs a public key from big-endian unsigned modulus `n` and public exponent `e`.
+    ///
+    /// Leading zero bytes are stripped. Returns `None` if `n` is empty, even, exceeds 4096 bits,
+    /// is too short for PKCS#1 v1.5 SHA-256 (`< 62` bytes), or `e` is zero or exceeds `n`'s width.
+    pub fn from_be_bytes(n: &[u8], e: &[u8]) -> Option<RsaPublicKey> {
+        let n_bytes = strip_leading_zeros(n);
+        let e_bytes = strip_leading_zeros(e);
+        if n_bytes.len() < SHA256_DIGEST_INFO_PREFIX.len() + 32 + 11 || e_bytes.is_empty() {
+            return None;
+        }
+        if n_bytes.last().copied().unwrap_or(0) & 1 == 0 {
+            return None;
+        }
+        let words = n_bytes.len().div_ceil(4);
+        if words > MAX_WORDS || e_bytes.len() > words * 4 {
+            return None;
+        }
+        let n_limbs = limbs_from_be_bytes(n_bytes, words);
+        let e_limbs = limbs_from_be_bytes(e_bytes, words);
+        let rb = r_squared_mod(&n_limbs);
+        let md = m_dash(n_limbs[0]);
+        Some(RsaPublicKey {
+            n_bytes: n_bytes.to_vec(),
+            e_bytes: e_bytes.to_vec(),
+            n: n_limbs,
+            e: e_limbs,
+            rb,
+            md,
+        })
+    }
+
+    /// Big-endian modulus without leading zeros.
+    pub fn modulus_be(&self) -> &[u8] {
+        &self.n_bytes
+    }
+
+    /// Big-endian public exponent without leading zeros.
+    pub fn exponent_be(&self) -> &[u8] {
+        &self.e_bytes
+    }
+
+    /// Modulus length `k` in bytes (signature length).
+    pub fn modulus_len(&self) -> usize {
+        self.n_bytes.len()
+    }
+
+    /// Verifies an RSASSA-PKCS1-v1_5 SHA-256 signature over `message` (RFC 8017 §8.2.2).
+    pub fn verify_pkcs1v15_sha256(&self, message: &[u8], signature: &[u8]) -> bool {
+        let digest = sha256(message);
+        self.verify_pkcs1v15_sha256_digest(&digest, signature)
+    }
+
+    /// Verifies an RSASSA-PKCS1-v1_5 signature over a precomputed SHA-256 `digest`.
+    pub fn verify_pkcs1v15_sha256_digest(&self, digest: &[u8; 32], signature: &[u8]) -> bool {
+        let k = self.modulus_len();
+        if signature.len() != k {
+            return false;
+        }
+        let words = self.n.len();
+        let sig_limbs = limbs_from_be_bytes(signature, words);
+        if cmp_limbs(&sig_limbs, &self.n) != Ordering::Less {
+            return false;
+        }
+        let mut em_limbs = vec![0u32; words];
+        mod_exp(
+            &sig_limbs,
+            &self.e,
+            &self.n,
+            &self.rb,
+            self.md,
+            32 * words - 1,
+            &mut em_limbs,
+        );
+        let got = limbs_to_be_bytes(&em_limbs, k);
+        let expected = emsa_pkcs1v15_sha256(digest, k);
+        // Constant-time equality over the encoded message.
+        let mut diff = 0u8;
+        for (a, b) in got.iter().zip(expected.iter()) {
+            diff |= a ^ b;
+        }
+        diff == 0
+    }
+}
+
+impl RsaPrivateKey {
+    /// Constructs a private key from big-endian unsigned modulus `n` and private exponent `d`.
+    ///
+    /// Leading zero bytes are stripped. Returns `None` if `n` is empty, even, exceeds 4096 bits,
+    /// is too short for PKCS#1 v1.5 SHA-256 (`< 62` bytes), or `d` is zero or exceeds `n`'s width.
+    pub fn from_be_bytes(n: &[u8], d: &[u8]) -> Option<RsaPrivateKey> {
+        let n_bytes = strip_leading_zeros(n);
+        let d_bytes = strip_leading_zeros(d);
+        if n_bytes.len() < SHA256_DIGEST_INFO_PREFIX.len() + 32 + 11 || d_bytes.is_empty() {
+            return None;
+        }
+        if n_bytes.last().copied().unwrap_or(0) & 1 == 0 {
+            return None;
+        }
+        let words = n_bytes.len().div_ceil(4);
+        if words > MAX_WORDS || d_bytes.len() > words * 4 {
+            return None;
+        }
+        let n_limbs = limbs_from_be_bytes(n_bytes, words);
+        let d_limbs = limbs_from_be_bytes(d_bytes, words);
+        let rb = r_squared_mod(&n_limbs);
+        let md = m_dash(n_limbs[0]);
+        Some(RsaPrivateKey {
+            modulus_len: n_bytes.len(),
+            n: n_limbs,
+            d: d_limbs,
+            rb,
+            md,
+        })
+    }
+
+    /// Modulus length `k` in bytes (signature length).
+    pub fn modulus_len(&self) -> usize {
+        self.modulus_len
+    }
+
+    /// Signs `message` with RSASSA-PKCS1-v1_5 and SHA-256 (RFC 8017 §8.2.1).
+    pub fn sign_pkcs1v15_sha256(&self, message: &[u8]) -> Vec<u8> {
+        let digest = sha256(message);
+        self.sign_pkcs1v15_sha256_digest(&digest)
+    }
+
+    /// Signs a precomputed SHA-256 `digest` with RSASSA-PKCS1-v1_5.
+    pub fn sign_pkcs1v15_sha256_digest(&self, digest: &[u8; 32]) -> Vec<u8> {
+        let k = self.modulus_len;
+        let words = self.n.len();
+        let em = emsa_pkcs1v15_sha256(digest, k);
+        let em_limbs = limbs_from_be_bytes(&em, words);
+        let mut sig_limbs = vec![0u32; words];
+        mod_exp(
+            &em_limbs,
+            &self.d,
+            &self.n,
+            &self.rb,
+            self.md,
+            32 * words - 1,
+            &mut sig_limbs,
+        );
+        limbs_to_be_bytes(&sig_limbs, k)
+    }
+}
+
+/// EMSA-PKCS1-v1_5-ENCODE for SHA-256 (RFC 8017 §9.2):
+/// `0x00 || 0x01 || 0xff...0xff || 0x00 || DigestInfo(digest)`.
+fn emsa_pkcs1v15_sha256(digest: &[u8; 32], em_len: usize) -> Vec<u8> {
+    let t_len = SHA256_DIGEST_INFO_PREFIX.len() + digest.len();
+    assert!(em_len >= t_len + 11, "RSA modulus too short for SHA-256");
+    let ps_len = em_len - t_len - 3;
+    let mut em = Vec::with_capacity(em_len);
+    em.push(0x00);
+    em.push(0x01);
+    em.resize(2 + ps_len, 0xff);
+    em.push(0x00);
+    em.extend_from_slice(&SHA256_DIGEST_INFO_PREFIX);
+    em.extend_from_slice(digest);
+    em
+}
+
+fn strip_leading_zeros(bytes: &[u8]) -> &[u8] {
+    let first = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len());
+    &bytes[first..]
+}
+
+fn limbs_from_be_bytes(bytes: &[u8], words: usize) -> Vec<u32> {
+    let mut out = vec![0u32; words];
+    for (i, &b) in bytes.iter().rev().enumerate() {
+        out[i / 4] |= u32::from(b) << (8 * (i % 4));
+    }
+    out
+}
+
+fn limbs_to_be_bytes(limbs: &[u32], out_len: usize) -> Vec<u8> {
+    let mut out = vec![0u8; out_len];
+    for (i, slot) in out.iter_mut().rev().enumerate() {
+        let word = limbs.get(i / 4).copied().unwrap_or(0);
+        *slot = (word >> (8 * (i % 4))) as u8;
+    }
+    out
 }
 
 fn get_bit(limbs: &[u32], bit: usize) -> bool {
@@ -229,47 +485,13 @@ fn rem_limbs(t: &mut [u32], m: &[u32]) {
 mod tests {
     use super::*;
 
-    /// Computes `M' = -M^-1 mod 2^32` for odd `M`.
-    fn m_dash(m0: u32) -> u32 {
-        assert_eq!(m0 & 1, 1);
-        let mut inv = 1u32;
-        for _ in 0..5 {
-            inv = inv.wrapping_mul(2u32.wrapping_sub(m0.wrapping_mul(inv)));
-        }
-        inv.wrapping_neg()
-    }
-
-    /// Computes `R^2 mod M` where `R = 2^(32 * n)`.
-    fn r_squared_mod(m: &[u32]) -> Vec<u32> {
-        let n = m.len();
-        let mut rem = vec![0u32; n + 1];
-        rem[0] = 1;
-        for _ in 0..(64 * n) {
-            let mut carry = 0u32;
-            for limb in &mut rem[..=n] {
-                let next_carry = *limb >> 31;
-                *limb = (*limb << 1) | carry;
-                carry = next_carry;
-            }
-            if rem[n] != 0 || cmp_limbs(&rem[..n], m) != Ordering::Less {
-                sub_limbs(&mut rem[..=n], m);
-            }
-        }
-        rem.truncate(n);
-        rem
-    }
-
     fn from_be_hex(hex: &str, words: usize) -> Vec<u32> {
         assert_eq!(hex.len() % 2, 0);
         let bytes: Vec<u8> = (0..hex.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect();
-        let mut out = vec![0u32; words];
-        for (i, &b) in bytes.iter().rev().enumerate() {
-            out[i / 4] |= u32::from(b) << (8 * (i % 4));
-        }
-        out
+        limbs_from_be_bytes(&bytes, words)
     }
 
     fn to_be_hex(limbs: &[u32]) -> String {

@@ -40,6 +40,7 @@ mod row;
 mod rsn;
 mod subnet;
 mod timing;
+pub mod tls;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -108,6 +109,8 @@ pub struct Config {
     /// Its keys under WPA2-PSK.
     psk: Option<Psk>,
     subnet: Subnet,
+    /// Cached X.509 v3 DER leaf certificates for TLS hosts, built once behind `Arc`.
+    tls_certs: tls::LeafCerts,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +180,7 @@ impl Config {
             channel,
             psk,
             subnet: Subnet::default(),
+            tls_certs: tls::LeafCerts::default(),
         })
     }
 
@@ -188,6 +192,18 @@ impl Config {
             self.subnet = subnet;
             self
         })
+    }
+
+    /// Pre-builds and caches X.509 v3 DER leaf certificates for `hosts` behind `Arc`, so cloning
+    /// the [`Config`] or [`Network`] never rebuilds them.
+    pub fn with_tls_hosts<'a>(mut self, hosts: impl IntoIterator<Item = &'a str>) -> Config {
+        self.tls_certs = tls::LeafCerts::new(hosts);
+        self
+    }
+
+    /// The cached TLS leaf certificates for this network configuration.
+    pub fn tls_certs(&self) -> &tls::LeafCerts {
+        &self.tls_certs
     }
 
     /// The key counter starting at `counter`, whose first value is the first ANonce.
@@ -400,6 +416,11 @@ impl Network {
             },
             config: Arc::new(config),
         }
+    }
+
+    /// The cached TLS leaf certificates shared by every clone of this network.
+    pub fn tls_certs(&self) -> &tls::LeafCerts {
+        self.config.tls_certs()
     }
 
     /// Runs from the last time it reached. Returns the first stop in `(reached, limit]`, where

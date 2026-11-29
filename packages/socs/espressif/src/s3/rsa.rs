@@ -22,7 +22,7 @@
 //!
 //! Registers come from IDF's `soc/esp32s3/include/soc/hwcrypto_reg.h` and `hal/mpi_ll.h`.
 
-use crate::crypto::rsa::{self as math, MAX_WORDS};
+use orbe_crypto::rsa::{self as math, MAX_WORDS};
 
 use super::clock::Tick;
 

@@ -47,6 +47,8 @@ schemars = "1"
 # Tests only, and without its HTTP and file resolvers, so it never fetches a schema.
 jsonschema = { version = "0.61", default-features = false }
 httparse = "1"
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+hmac = { version = "0.12", default-features = false }
 sha2 = "0.10"
 # Exact, because a new libm can move the last bits of a run.
 libm = "=0.2.16"
