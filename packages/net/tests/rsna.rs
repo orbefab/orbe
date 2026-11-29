@@ -84,8 +84,7 @@ fn a_station_with_the_passphrase_gets_its_keys() {
     );
     // Its key data, unwrapped under the KEK: the RSNE of the beacons, then a GTK KDE with Key
     // ID 1 and a 16-octet GTK, padded to a multiple of 8.
-    let kek = orbe_crypto::aes::AesKey::new(&ptk[16..32]).unwrap();
-    let data = orbe_crypto::key_wrap::unwrap(&kek, &m3[99..]).unwrap();
+    let data = orbe_crypto::key_wrap::unwrap(&ptk[16..32], &m3[99..]).unwrap();
     assert_eq!(data[..2], [48, 20]);
     assert_eq!(data[2..22], RSN_PSK);
     assert_eq!(data[22..30], hex("dd16000fac010100"));
