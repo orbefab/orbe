@@ -176,8 +176,9 @@ export interface SerialText {
   /** The bytes to append, or, when `replace` is true, the text to show instead. At most 4096
    * bytes. A continuation longer than that is this many bytes now and the rest on later frames. */
   readonly text: string;
-  /** True when `text` leaves out earlier bytes the session still has. A page says "earlier
-   * output trimmed" at that cut. Absent when nothing before `text` was left out. */
+  /** True when `text` leaves out earlier bytes. The session trimmed them before this frame,
+   * including bytes a viewer never received. A page says "earlier output trimmed" at that cut.
+   * Absent when nothing before `text` was left out. */
   readonly trimmed?: boolean;
 }
 

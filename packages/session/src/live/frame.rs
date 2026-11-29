@@ -201,6 +201,14 @@ impl Live {
             .unwrap_or("")
     }
 
+    /// Absolute UTF-8 index of the first byte [`Self::serial`] still holds.
+    pub fn serial_start(&self) -> u64 {
+        self.open
+            .as_ref()
+            .map(|open| open.serial.start())
+            .unwrap_or(0)
+    }
+
     /// The `scene` message for the open scene.
     pub fn scene(&self) -> Option<Value> {
         let open = self.open.as_ref()?;
@@ -247,6 +255,11 @@ impl Progress<'_> {
     /// The session's serial text, as [`Live::serial`] reads it.
     pub fn serial(&self) -> &str {
         self.open.serial.text()
+    }
+
+    /// Absolute UTF-8 index of the first byte [`Self::serial`] still holds.
+    pub fn serial_start(&self) -> u64 {
+        self.open.serial.start()
     }
 
     /// A sample taken inside a step. It reads `stepping` unless the slice it follows stopped or

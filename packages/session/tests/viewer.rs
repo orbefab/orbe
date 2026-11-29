@@ -43,10 +43,20 @@ fn frames_read_after_every_slice_change_no_reply() {
         .iter()
         .map(|line| {
             let reply = watched.run_with(&command(line), &mut |progress| {
-                sent.extend(frames.frame(progress.sample(), progress.serial(), None));
+                sent.extend(frames.frame(
+                    progress.sample(),
+                    progress.serial(),
+                    progress.serial_start(),
+                    None,
+                ));
                 ControlFlow::Continue(())
             });
-            sent.extend(frames.frame(watched.sample().unwrap(), watched.serial(), None));
+            sent.extend(frames.frame(
+                watched.sample().unwrap(),
+                watched.serial(),
+                watched.serial_start(),
+                None,
+            ));
             reply
         })
         .collect();
@@ -84,7 +94,12 @@ fn a_frame_inside_a_step_says_stepping() {
     let mut frames = Feed::default();
     let mut inside = Vec::new();
     let stepped = live.run_with(&command("step 5ms"), &mut |progress| {
-        inside.extend(frames.frame(progress.sample(), progress.serial(), None));
+        inside.extend(frames.frame(
+            progress.sample(),
+            progress.serial(),
+            progress.serial_start(),
+            None,
+        ));
         ControlFlow::Continue(())
     });
     assert!(stepped.ok(), "{}", stepped.text());
@@ -93,7 +108,12 @@ fn a_frame_inside_a_step_says_stepping() {
         inside.iter().all(|f| f["state"] == "stepping"),
         "{inside:?}"
     );
-    let after = frames.frame(live.sample().unwrap(), live.serial(), None);
+    let after = frames.frame(
+        live.sample().unwrap(),
+        live.serial(),
+        live.serial_start(),
+        None,
+    );
     assert_eq!(
         after.expect("a frame once the step ends")["state"],
         "paused"
@@ -128,7 +148,12 @@ fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
     let mut live = opened();
     let mut frames = Feed::default();
     let first = frames
-        .frame(live.sample().unwrap(), live.serial(), None)
+        .frame(
+            live.sample().unwrap(),
+            live.serial(),
+            live.serial_start(),
+            None,
+        )
         .unwrap();
     assert_eq!(first["switches"], json!([0, 0]));
     assert!(
@@ -141,19 +166,34 @@ fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
     );
     assert!(
         frames
-            .frame(live.sample().unwrap(), live.serial(), None)
+            .frame(
+                live.sample().unwrap(),
+                live.serial(),
+                live.serial_start(),
+                None
+            )
             .is_none()
     );
 
     assert!(live.run(&command("press @btn1")).ok());
-    let at_landing = frames.frame(live.sample().unwrap(), live.serial(), None);
+    let at_landing = frames.frame(
+        live.sample().unwrap(),
+        live.serial(),
+        live.serial_start(),
+        None,
+    );
     assert!(
         at_landing.is_none(),
         "reads at t show the circuit before an input at t"
     );
     assert!(live.run(&command("step 1ms")).ok());
     let after = frames
-        .frame(live.sample().unwrap(), live.serial(), None)
+        .frame(
+            live.sample().unwrap(),
+            live.serial(),
+            live.serial_start(),
+            None,
+        )
         .unwrap();
     assert_eq!(after["switches"], json!([1, 0]));
 }
@@ -216,7 +256,12 @@ fn a_paused_set_shows_on_the_next_frame_and_moves_the_divider_once_time_runs() {
     let mut live = light_divider();
     let mut frames = Feed::default();
     let first = frames
-        .frame(live.sample().unwrap(), live.serial(), None)
+        .frame(
+            live.sample().unwrap(),
+            live.serial(),
+            live.serial_start(),
+            None,
+        )
         .unwrap();
     assert_eq!(first["world"], json!([300.0]));
     let before = live.run(&command("get @ldr.a"));
@@ -229,7 +274,12 @@ fn a_paused_set_shows_on_the_next_frame_and_moves_the_divider_once_time_runs() {
     let set = live.run(&command("set light 50"));
     assert!(set.ok(), "{}", set.text());
     let paused = frames
-        .frame(live.sample().unwrap(), live.serial(), None)
+        .frame(
+            live.sample().unwrap(),
+            live.serial(),
+            live.serial_start(),
+            None,
+        )
         .expect("a paused set sends a frame");
     assert_eq!(
         (paused["state"].as_str(), &paused["world"]),
@@ -239,7 +289,12 @@ fn a_paused_set_shows_on_the_next_frame_and_moves_the_divider_once_time_runs() {
     let stepped = live.run(&command("step 1ms"));
     assert!(stepped.ok(), "{}", stepped.text());
     let after = frames
-        .frame(live.sample().unwrap(), live.serial(), None)
+        .frame(
+            live.sample().unwrap(),
+            live.serial(),
+            live.serial_start(),
+            None,
+        )
         .unwrap();
     assert_eq!(after["world"], json!([50.0]));
     let got = live.run(&command("get @ldr.a"));
@@ -275,7 +330,12 @@ fn a_change_the_scene_schedules_shows_only_once_time_reaches_it() {
         let mut frames = Feed::default();
         world.push(
             frames
-                .frame(live.sample().unwrap(), live.serial(), None)
+                .frame(
+                    live.sample().unwrap(),
+                    live.serial(),
+                    live.serial_start(),
+                    None,
+                )
                 .unwrap()["world"]
                 .clone(),
         );
@@ -734,11 +794,21 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
         "step 50ms",
     ] {
         let reply = live.run_with(&parse_at(line, &root), &mut |progress| {
-            frames.extend(feed.burst(progress.sample(), progress.serial(), None));
+            frames.extend(feed.burst(
+                progress.sample(),
+                progress.serial(),
+                progress.serial_start(),
+                None,
+            ));
             ControlFlow::Continue(())
         });
         assert!(reply.ok(), "{line}: {}", reply.text());
-        frames.extend(feed.burst(live.sample().unwrap(), live.serial(), None));
+        frames.extend(feed.burst(
+            live.sample().unwrap(),
+            live.serial(),
+            live.serial_start(),
+            None,
+        ));
     }
 
     let mut text = String::new();
@@ -776,11 +846,21 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
     );
 
     let stepped = live.run_with(&parse_at("step 116ms", &root), &mut |progress| {
-        fresh_frames.extend(feed.burst(progress.sample(), progress.serial(), None));
+        fresh_frames.extend(feed.burst(
+            progress.sample(),
+            progress.serial(),
+            progress.serial_start(),
+            None,
+        ));
         ControlFlow::Continue(())
     });
     assert!(stepped.ok(), "{}", stepped.text());
-    fresh_frames.extend(feed.burst(live.sample().unwrap(), live.serial(), None));
+    fresh_frames.extend(feed.burst(
+        live.sample().unwrap(),
+        live.serial(),
+        live.serial_start(),
+        None,
+    ));
 
     let mut fresh = String::new();
     let mut at = 0;

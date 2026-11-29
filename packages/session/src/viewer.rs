@@ -202,8 +202,9 @@ pub(crate) struct SerialText {
     /// viewer that just joined should show.
     #[serde(skip_serializing_if = "Option::is_none")]
     replace: Option<bool>,
-    /// True when `text` leaves out earlier bytes the session still has. A page says "earlier
-    /// output trimmed" at that cut. Absent when nothing before `text` was left out.
+    /// True when `text` leaves out earlier bytes. The session trimmed them before this frame,
+    /// including bytes a viewer never received. A page says "earlier output trimmed" at that
+    /// cut. Absent when nothing before `text` was left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     trimmed: Option<bool>,
 }
@@ -323,16 +324,17 @@ pub fn part_scene(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Value, Stri
 }
 
 /// The `scene` and `frame` messages a session's viewers get. It numbers the frames, and gives
-/// each LED its mean current since the frame before. `shown` is the serial text the previous
-/// frame ended on.
+/// each LED its mean current since the frame before. `end` is how much serial text it has sent,
+/// as an absolute UTF-8 index into the bytes since this scene opened.
 #[derive(Default)]
 pub struct Feed {
     seq: u64,
     last: Option<Sample>,
-    shown: String,
-    /// Absolute UTF-8 index where `shown` ends. A trimmed tail continues from here, so `from`
-    /// does not restart when the session drops bytes it has already sent.
+    /// Absolute UTF-8 index of the next serial byte to send.
     end: u64,
+    /// The scene just opened. The next text replaces what a page shows, unless nothing has
+    /// been sent yet and the new log still starts at byte 0.
+    opened: bool,
 }
 
 impl Feed {
@@ -342,15 +344,16 @@ impl Feed {
     /// from the log the session still has.
     pub fn join(&mut self, live: &Live) -> Vec<Value> {
         self.last = None;
+        let start = live.serial_start();
         let current = live.serial().to_string();
-        if (self.end as usize) < current.len() {
-            self.end = current.len() as u64;
-        }
+        // A joiner is shown the tail the session still has. The shared cursor moves to the
+        // end of that tail, so the next frame does not send it again.
+        self.end = start + current.len() as u64;
+        self.opened = false;
         let snapshot = serial_snapshot_ending(&current, self.end);
-        self.shown = current.clone();
         let mut out: Vec<Value> = live.scene().into_iter().collect();
         if let Some(sample) = live.sample()
-            && let Some(mut frame) = self.frame(sample, &current, None)
+            && let Some(mut frame) = self.frame(sample, &current, start, None)
         {
             if let Some(snapshot) = snapshot {
                 frame["serial"] =
@@ -364,24 +367,33 @@ impl Feed {
     /// What every viewer gets after a command ran, a viewer's or a client's: the new scene when
     /// it opened one, then a frame when the circuit shows something new or its serial text
     /// changed. A continuation longer than one frame's cap is several frames, each the next
-    /// bytes. `shown` stays as it was across `open` until those frames: the new text is not a
-    /// continuation, so the first of them carries `replace` and a page that missed `scene` still
-    /// drops the old text.
+    /// bytes. Across `open` the next serial text replaces what a page shows, so a page that
+    /// missed `scene` still drops the previous scene's text. The first scene's text is an
+    /// append, because a page has nothing yet.
     pub fn after(&mut self, live: &Live, reply: &Reply) -> Vec<Value> {
         let mut out = Vec::new();
         if let Data::Opened { .. } = reply.data {
             self.last = None;
+            self.note_opened();
             out.extend(live.scene());
         }
         out.extend(self.now(live, None));
         out
     }
 
+    /// The serial cursor belongs to the scene that just opened.
+    fn note_opened(&mut self) {
+        self.opened = true;
+    }
+
     /// The frames of `live` at `now`: one when the circuit shows something new, then one more
     /// for each serial chunk still unread. `pace` is a `play` tick's.
     pub fn now(&mut self, live: &Live, pace: Option<Pace>) -> Vec<Value> {
         match live.sample() {
-            Some(sample) => self.burst(sample, live.serial(), pace),
+            Some(sample) => {
+                let start = live.serial_start();
+                self.burst(sample, live.serial(), start, pace)
+            }
             None => Vec::new(),
         }
     }
@@ -389,16 +401,22 @@ impl Feed {
     /// Every frame [`Feed::frame`] would send for this sample, so a continuation longer than
     /// [`SERIAL_FRAME`] bytes arrives whole, one chunk a frame. Later chunks keep the first
     /// frame's LED means.
-    pub fn burst(&mut self, sample: Sample, serial: &str, pace: Option<Pace>) -> Vec<Value> {
+    pub fn burst(
+        &mut self,
+        sample: Sample,
+        serial: &str,
+        start: u64,
+        pace: Option<Pace>,
+    ) -> Vec<Value> {
         let mut out = Vec::new();
         let mut led_a: Option<Value> = None;
-        while let Some(mut frame) = self.frame(sample.clone(), serial, pace) {
+        while let Some(mut frame) = self.frame(sample.clone(), serial, start, pace) {
             if let Some(led) = &led_a {
                 frame["led_a"] = led.clone();
             } else {
                 led_a = Some(frame["led_a"].clone());
             }
-            let pending = serial_pending(&self.shown, serial);
+            let pending = serial_pending(self.end, serial, start);
             out.push(frame);
             if !pending {
                 break;
@@ -410,10 +428,16 @@ impl Feed {
     /// The `frame` message for `sample`, or `None` when it shows what the last one did and
     /// `serial` is still the text the previous frame ended on. An LED's current is its mean
     /// since the last frame, or its present current when no time passed. `serial` is the
-    /// session's serial text. The frame carries at most [`SERIAL_FRAME`] unread bytes.
-    /// [`Feed::burst`] sends the rest.
-    pub fn frame(&mut self, sample: Sample, serial: &str, pace: Option<Pace>) -> Option<Value> {
-        let update = serial_update(&mut self.shown, &mut self.end, serial);
+    /// session's serial text and `start` is the absolute UTF-8 index of its first byte. The
+    /// frame carries at most [`SERIAL_FRAME`] unread bytes. [`Feed::burst`] sends the rest.
+    pub fn frame(
+        &mut self,
+        sample: Sample,
+        serial: &str,
+        start: u64,
+        pace: Option<Pace>,
+    ) -> Option<Value> {
+        let update = serial_update(&mut self.end, &mut self.opened, serial, start);
         if update.is_none() && self.last.as_ref() == Some(&sample) {
             return None;
         }
@@ -472,80 +496,60 @@ fn screens(last: Option<&Sample>, sample: &Sample) -> Option<Vec<Option<ScreenIm
     images.iter().any(Option::is_some).then_some(images)
 }
 
-/// The serial a frame should carry, and `shown` advances by the bytes that frame sends. `None`
-/// when `current` is still `shown`. A continuation sends the next [`SERIAL_FRAME`] bytes, on a
-/// character boundary, and the rest waits for later frames. A session that dropped a prefix and
-/// kept most of `shown` continues from `end` instead of replacing the page. Anything else
-/// replaces what a page shows, starting at the beginning of `current`, one chunk at a time.
-fn serial_update(shown: &mut String, end: &mut u64, current: &str) -> Option<SerialText> {
-    if let Some(extra) = current.strip_prefix(shown.as_str()) {
-        if extra.is_empty() {
-            return None;
+/// The serial a frame should carry. `start` is the absolute UTF-8 index of `current`'s first
+/// byte, which the session records as it trims, and `end` is the absolute index of the next
+/// byte to send. What is new is `current` past `end`. Nothing here is decided by comparing the
+/// two strings: a repeated line is also a prefix of itself, so the shortest matching drop is
+/// not the drop that happened. When `end` falls outside the retained text, bytes the viewer
+/// never received are already gone, and this frame replaces the page with the tail and says so.
+fn serial_update(
+    end: &mut u64,
+    opened: &mut bool,
+    current: &str,
+    start: u64,
+) -> Option<SerialText> {
+    let abs_end = start + current.len() as u64;
+    if *opened {
+        *opened = false;
+        // The first scene starts with nothing sent and its log at byte 0, so that text is an
+        // append. Any later scene, or a log that already dropped bytes, replaces the page.
+        if *end != 0 || start != 0 {
+            return Some(replaced(end, current, start));
         }
-        let piece = utf8_prefix(extra, SERIAL_FRAME);
-        let from = *end;
-        shown.push_str(piece);
-        *end += piece.len() as u64;
-        return Some(SerialText {
-            from,
-            text: piece.to_string(),
-            replace: None,
-            trimmed: None,
-        });
     }
-    if let Some(extra) = slide(shown, current) {
-        let piece = utf8_prefix(extra, SERIAL_FRAME);
-        let from = *end;
-        let suffix_len = current.len() - extra.len();
-        *shown = current[..suffix_len + piece.len()].to_string();
-        *end += piece.len() as u64;
-        return Some(SerialText {
-            from,
-            text: piece.to_string(),
-            replace: None,
-            trimmed: None,
-        });
+    if *end < start || *end > abs_end {
+        return Some(replaced(end, current, start));
     }
-    let piece = utf8_prefix(current, SERIAL_FRAME);
-    *shown = piece.to_string();
-    *end = piece.len() as u64;
+    if *end == abs_end {
+        return None;
+    }
+    let piece = utf8_prefix(&current[(*end - start) as usize..], SERIAL_FRAME);
+    let from = *end;
+    *end = from + piece.len() as u64;
     Some(SerialText {
-        from: 0,
+        from,
         text: piece.to_string(),
-        replace: Some(true),
+        replace: None,
         trimmed: None,
     })
 }
 
-/// The new bytes when `current` is `shown` with a short prefix dropped and a suffix added.
-/// The kept suffix has to be most of `shown`, which is a cap trim and not a new log.
-fn slide<'a>(shown: &str, current: &'a str) -> Option<&'a str> {
-    if shown.len() < 2 || current.is_empty() {
-        return None;
+/// `current` from its first byte, one frame's worth, as a replacement. `start` above 0 means
+/// bytes before this text were trimmed, including bytes a viewer never received.
+fn replaced(end: &mut u64, current: &str, start: u64) -> SerialText {
+    let piece = utf8_prefix(current, SERIAL_FRAME);
+    *end = start + piece.len() as u64;
+    SerialText {
+        from: start,
+        text: piece.to_string(),
+        replace: Some(true),
+        trimmed: (start > 0).then_some(true),
     }
-    let mut drop = 1;
-    while drop < shown.len() {
-        if !shown.is_char_boundary(drop) {
-            drop += 1;
-            continue;
-        }
-        let suffix = &shown[drop..];
-        if suffix.len() <= shown.len() / 2 {
-            break;
-        }
-        if suffix.len() < current.len() && current.starts_with(suffix) {
-            return Some(&current[suffix.len()..]);
-        }
-        drop += 1;
-    }
-    None
 }
 
-/// Whether `current` still has bytes past `shown`.
-fn serial_pending(shown: &str, current: &str) -> bool {
-    current
-        .strip_prefix(shown)
-        .is_some_and(|extra| !extra.is_empty())
+/// Whether `current` still holds bytes at or past `end`.
+fn serial_pending(end: u64, current: &str, start: u64) -> bool {
+    start + current.len() as u64 > end
 }
 
 /// The bounded serial a viewer that has seen nothing should show. The whole log when it fits
@@ -555,7 +559,7 @@ fn serial_snapshot(current: &str) -> Option<SerialText> {
     serial_snapshot_ending(current, current.len() as u64)
 }
 
-/// `end` is the absolute index just past `current`. A fresh viewer passes `current.len()`.
+/// `end` is the absolute index of the byte just past `current`.
 fn serial_snapshot_ending(current: &str, end: u64) -> Option<SerialText> {
     if current.is_empty() {
         return None;
@@ -662,18 +666,18 @@ mod tests {
     fn serial_text_arrives_once_and_a_shorter_log_replaces_it() {
         let mut feed = Feed::default();
         let sample = paused();
-        let bare = feed.frame(sample.clone(), "", None).unwrap();
+        let bare = feed.frame(sample.clone(), "", 0, None).unwrap();
         assert!(bare.get("serial").is_none(), "{bare}");
 
-        let first = feed.frame(sample.clone(), "ab", None).unwrap();
+        let first = feed.frame(sample.clone(), "ab", 0, None).unwrap();
         assert_eq!(first["serial"], json!({ "from": 0, "text": "ab" }));
-        assert!(feed.frame(sample.clone(), "ab", None).is_none());
+        assert!(feed.frame(sample.clone(), "ab", 0, None).is_none());
 
-        let next = feed.frame(sample.clone(), "abcd", None).unwrap();
+        let next = feed.frame(sample.clone(), "abcd", 0, None).unwrap();
         assert_eq!(next["serial"], json!({ "from": 2, "text": "cd" }));
         assert_eq!(next["seq"], first["seq"].as_u64().unwrap() + 1);
 
-        let shrunk = feed.frame(sample.clone(), "ab", None).unwrap();
+        let shrunk = feed.frame(sample.clone(), "ab", 0, None).unwrap();
         assert_eq!(
             shrunk["serial"],
             json!({ "from": 0, "text": "ab", "replace": true })
@@ -681,7 +685,8 @@ mod tests {
 
         let mut long = "é".repeat(3000);
         long.push('z');
-        let frames = feed.burst(sample.clone(), &long, None);
+        feed.note_opened();
+        let frames = feed.burst(sample.clone(), &long, 0, None);
         let mut got = String::new();
         for (index, frame) in frames.iter().enumerate() {
             let serial = &frame["serial"];
@@ -699,14 +704,14 @@ mod tests {
         }
         assert_eq!(got, long);
 
-        let more = feed.burst(sample.clone(), &format!("{long}!"), None);
+        let more = feed.burst(sample.clone(), &format!("{long}!"), 0, None);
         assert_eq!(more.len(), 1, "{more:?}");
         assert_eq!(
             more[0]["serial"],
             json!({ "from": long.len() as u64, "text": "!" })
         );
 
-        let cleared = feed.frame(sample, "", None).unwrap();
+        let cleared = feed.frame(sample, "", 0, None).unwrap();
         assert_eq!(
             cleared["serial"],
             json!({ "from": 0, "text": "", "replace": true })
@@ -718,12 +723,12 @@ mod tests {
         let mut feed = Feed::default();
         let sample = paused();
         let mut log = "A".repeat(100);
-        let first = feed.burst(sample.clone(), &log, None);
+        let first = feed.burst(sample.clone(), &log, 0, None);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0]["serial"], json!({ "from": 0, "text": log }));
 
         log.push_str(&"B".repeat(5000));
-        let frames = feed.burst(sample.clone(), &log, None);
+        let frames = feed.burst(sample.clone(), &log, 0, None);
         assert!(frames.len() > 1, "{}", frames.len());
         let mut got = "A".repeat(100);
         let mut end = got.len();
@@ -742,7 +747,7 @@ mod tests {
         assert_eq!(end, log.len());
 
         log.push('C');
-        let last = feed.burst(sample, &log, None);
+        let last = feed.burst(sample, &log, 0, None);
         assert_eq!(last.len(), 1, "{last:?}");
         assert_eq!(
             last[0]["serial"],
@@ -755,15 +760,15 @@ mod tests {
         let mut feed = Feed::default();
         let sample = paused();
         let log = "x".repeat(8000);
-        let first = feed.burst(sample.clone(), &log, None);
+        let first = feed.burst(sample.clone(), &log, 0, None);
         assert!(first.len() > 1, "{}", first.len());
         let next = format!("{}YZ", &log[100..]);
-        let frames = feed.burst(sample, &next, None);
+        let frames = feed.burst(sample, &next, 100, None);
         assert_eq!(frames.len(), 1, "{frames:?}");
         assert!(frames[0]["serial"].get("replace").is_none(), "{frames:?}");
         assert_eq!(frames[0]["serial"]["text"], "YZ");
         assert_eq!(frames[0]["serial"]["from"], log.len() as u64);
-        assert!(feed.shown.len() <= next.len());
+        assert_eq!(feed.end, 100 + next.len() as u64);
     }
 
     #[test]
@@ -798,7 +803,7 @@ mod tests {
             screens: vec![glass(0)],
             ..paused()
         };
-        let frame = feed.frame(first.clone(), "", None).unwrap();
+        let frame = feed.frame(first.clone(), "", 0, None).unwrap();
         assert_eq!(
             frame["screens"],
             json!([{ "width": 1, "height": 2, "rgba": "AAAAAAAAAAA=", "lit": false }])
@@ -807,18 +812,18 @@ mod tests {
             t_ps: 1,
             ..first.clone()
         };
-        let same = feed.frame(later, "", None).unwrap();
+        let same = feed.frame(later, "", 0, None).unwrap();
         assert!(same.get("screens").is_none(), "{same}");
         let changed = Sample {
             t_ps: 2,
             screens: vec![glass(255)],
             ..first
         };
-        let frame = feed.frame(changed, "", None).unwrap();
+        let frame = feed.frame(changed, "", 0, None).unwrap();
         assert_eq!(frame["screens"][0]["rgba"], "//////////8=");
         assert_eq!(frame["screens"][0]["lit"], true);
         assert!(paused().screens.is_empty());
-        let bare = Feed::default().frame(paused(), "", None).unwrap();
+        let bare = Feed::default().frame(paused(), "", 0, None).unwrap();
         assert!(bare.get("screens").is_none(), "{bare}");
     }
 

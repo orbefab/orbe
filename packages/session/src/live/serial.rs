@@ -106,6 +106,11 @@ impl Serial {
         &self.text
     }
 
+    /// Absolute UTF-8 index of the first byte of [`Self::text`]. Bytes before this were trimmed.
+    pub(super) fn start(&self) -> u64 {
+        self.dropped as u64
+    }
+
     pub(super) fn held(&self) -> usize {
         self.held.len()
     }
@@ -170,6 +175,10 @@ impl Serial {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::live::{FrameState, Sample};
+    use crate::viewer::Feed;
+    use serde_json::Value;
 
     fn arrive(serial: &mut Serial, bytes: &[u8], at_ps: u64, ended: bool) -> Option<Change> {
         let timed = bytes.iter().zip(at_ps..).map(|(&b, at)| (b, at));
@@ -303,5 +312,178 @@ mod tests {
             "{}",
             serial.actual()
         );
+    }
+
+    /// What a page keeps when it applies each frame and does not itself trim. `replaces` counts
+    /// frames that were not an append, and `trims` counts frames that said earlier bytes were
+    /// left out.
+    struct Page {
+        text: String,
+        end: u64,
+        replaces: usize,
+        trims: usize,
+    }
+
+    impl Page {
+        fn apply(&mut self, frame: &Value) {
+            let Some(serial) = frame.get("serial") else {
+                return;
+            };
+            let from = serial["from"].as_u64().unwrap();
+            let piece = serial["text"].as_str().unwrap();
+            let replace = serial["replace"].as_bool() == Some(true) || from != self.end;
+            if serial["trimmed"].as_bool() == Some(true) {
+                self.trims += 1;
+            }
+            if replace {
+                self.replaces += 1;
+                self.text = piece.to_string();
+            } else {
+                self.text.push_str(piece);
+            }
+            self.end = from + piece.len() as u64;
+        }
+    }
+
+    fn paused() -> Sample {
+        Sample {
+            t_ps: 0,
+            state: FrameState::Paused,
+            pins: vec![],
+            leds: vec![],
+            switches: vec![],
+            pixels: vec![],
+            horns: vec![],
+            screens: vec![],
+            world: vec![],
+            params: vec![],
+            diagnostics: 0,
+            fault: None,
+        }
+    }
+
+    fn deliver(feed: &mut Feed, serial: &Serial, page: &mut Page) {
+        for frame in feed.burst(paused(), serial.text(), serial.start(), None) {
+            page.apply(&frame);
+        }
+    }
+
+    /// `bytes` arrive `per_frame` at a time, and the viewer is caught up after each arrival.
+    fn play(bytes: &[u8], per_frame: usize) -> Page {
+        let mut serial = Serial::default();
+        let mut feed = Feed::default();
+        let mut page = Page {
+            text: String::new(),
+            end: 0,
+            replaces: 0,
+            trims: 0,
+        };
+        for chunk in bytes.chunks(per_frame) {
+            push(&mut serial, chunk);
+            deliver(&mut feed, &serial, &mut page);
+        }
+        page
+    }
+
+    #[test]
+    fn repeated_lines_reach_the_viewer_after_every_trim() {
+        let stream = "Hello, world!\n".repeat(20_000);
+        for per_frame in [5, 14, 384, 4_000] {
+            let page = play(stream.as_bytes(), per_frame);
+            assert_eq!(page.replaces, 0, "per {per_frame}");
+            assert_eq!(page.trims, 0, "per {per_frame}");
+            assert_eq!(page.text, stream, "per {per_frame}");
+        }
+    }
+
+    #[test]
+    fn distinct_lines_reach_the_viewer_after_every_trim() {
+        let stream: String = (0..20_000).map(|i| format!("line {i}\n")).collect();
+        assert!(stream.len() > SERIAL_CAP);
+        for per_frame in [5, 14, 384, 4_000] {
+            let page = play(stream.as_bytes(), per_frame);
+            assert_eq!(page.replaces, 0, "per {per_frame}");
+            assert_eq!(page.text, stream, "per {per_frame}");
+        }
+    }
+
+    /// The bytes up to the cap arrive in large pieces. The bytes across the cap, where a trim
+    /// can split a character, arrive `fine` at a time.
+    fn play_cut(bytes: &[u8], fine: usize) -> Page {
+        let mut serial = Serial::default();
+        let mut feed = Feed::default();
+        let mut page = Page {
+            text: String::new(),
+            end: 0,
+            replaces: 0,
+            trims: 0,
+        };
+        let head = bytes.len().min(SERIAL_CAP.saturating_sub(8));
+        for chunk in bytes[..head].chunks(4_000) {
+            push(&mut serial, chunk);
+            deliver(&mut feed, &serial, &mut page);
+        }
+        for chunk in bytes[head..].chunks(fine) {
+            push(&mut serial, chunk);
+            deliver(&mut feed, &serial, &mut page);
+        }
+        page
+    }
+
+    #[test]
+    fn a_multibyte_character_at_the_cut_arrives_whole() {
+        for glyph in ["é", "€", "😀"] {
+            let stream = glyph.repeat(SERIAL_CAP / glyph.len() + 2_000);
+            for fine in [1, 2, 3, 5] {
+                let page = play_cut(stream.as_bytes(), fine);
+                assert_eq!(page.replaces, 0, "{glyph} fine {fine}");
+                assert_eq!(page.text, stream, "{glyph} fine {fine}");
+            }
+            for per_frame in [384, 4_000, 6_000] {
+                let page = play(stream.as_bytes(), per_frame);
+                assert_eq!(page.replaces, 0, "{glyph} per {per_frame}");
+                assert_eq!(page.text, stream, "{glyph} per {per_frame}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_viewer_that_misses_trimmed_bytes_is_told_once() {
+        let line = "Hello, world!\n";
+        let mut serial = Serial::default();
+        let mut feed = Feed::default();
+        let mut page = Page {
+            text: String::new(),
+            end: 0,
+            replaces: 0,
+            trims: 0,
+        };
+        push(&mut serial, line.repeat(100).as_bytes());
+        deliver(&mut feed, &serial, &mut page);
+        assert_eq!(page.text, line.repeat(100));
+        assert_eq!(page.replaces, 0);
+
+        push(&mut serial, line.repeat(20_000).as_bytes());
+        assert!(
+            serial.start() > page.end,
+            "the tail dropped bytes the viewer never got"
+        );
+        deliver(&mut feed, &serial, &mut page);
+        assert_eq!(page.replaces, 1, "the gap is one replace");
+        assert_eq!(page.trims, 1, "the gap says earlier output was trimmed");
+        assert_eq!(page.text, serial.text());
+        assert_eq!(page.end, serial.start() + serial.text().len() as u64);
+
+        let more = line.repeat(30);
+        let before = page.text.len();
+        push(&mut serial, more.as_bytes());
+        deliver(&mut feed, &serial, &mut page);
+        assert_eq!(
+            page.replaces, 1,
+            "keeping up after the gap does not replace again"
+        );
+        assert_eq!(page.trims, 1);
+        assert_eq!(page.text.len(), before + more.len());
+        assert!(page.text.ends_with(&more));
     }
 }
