@@ -1480,10 +1480,10 @@ def bare_flyback(refs):
     file is absent. The summary reads the collector extreme and the one release
     from ngspice's own points.
     """
-    fixture = Path("packages/engine/tests/circuit/fixtures/p-relay-npn-bare")
+    fixture = refs.ROOT / "packages/engine/tests/circuit/fixtures/p-relay-npn-bare"
     ok = refs.bare_fixture(fixture)
     ok = ok and refs.rows_skipped_reason(fixture) == "ringing at about 9 us sits on a 50 us grid"
-    ok = ok and not refs.bare_fixture(Path("packages/engine/tests/circuits/relay-switch"))
+    ok = ok and not refs.bare_fixture(refs.ROOT / "packages/engine/tests/circuits/relay-switch")
     ok = ok and led_coil_without_marker(refs)
     times = [0.0, 1e-6, 2e-6, 3e-6]
     current = [0.0, 0.06, 0.02, 0.0]
