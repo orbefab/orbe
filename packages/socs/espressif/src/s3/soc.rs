@@ -104,7 +104,7 @@ pub(crate) struct Soc {
     rom: Option<Arc<[u8]>>,
     flash: Option<Flash>,
     /// The code version the cores' decode tables run on, and the lines it watches.
-    code: Code,
+    pub(crate) code: Code,
     /// The next event of each peripheral the last poll found.
     events: Events,
     /// Registers kept as plain words, by address.

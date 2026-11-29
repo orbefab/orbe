@@ -43,7 +43,7 @@
 //! [`APP_RESET_BOUND`] PRO CPU cycles pass with no reset. The bound is the model's, not a chip
 //! figure. A jump to itself while that release is pending ends at the bound, not as a halt.
 
-use orbe_xtensa::{Core, Cycle, RamSpin, Sr, Stop};
+use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 
 use super::Refused;
 use super::app::Steer;
@@ -161,6 +161,24 @@ impl Cores {
 
     pub(crate) fn reached(&self) -> Cycle {
         self.reached
+    }
+
+    /// Each core's decode table, the PRO CPU's first, which leaves them none.
+    pub(crate) fn take_decodes(&mut self) -> [Decodes; 2] {
+        [CoreId::Pro, CoreId::App].map(|id| {
+            self.lane_mut(id)
+                .map_or_else(Decodes::default, |lane| lane.core.take_decodes())
+        })
+    }
+
+    /// Gives each started core back the table [`Cores::take_decodes`] took from that core, on
+    /// code the same as the code it was built on.
+    pub(crate) fn put_decodes(&mut self, decodes: [Decodes; 2]) {
+        for (id, decodes) in [CoreId::Pro, CoreId::App].into_iter().zip(decodes) {
+            if let Some(lane) = self.lane_mut(id) {
+                lane.core.put_decodes(decodes);
+            }
+        }
     }
 
     /// The core `id`, which has started.

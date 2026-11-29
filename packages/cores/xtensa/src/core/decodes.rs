@@ -138,8 +138,11 @@ const EMPTY: Slot = Slot {
 
 /// The slots, allocated at the first fetch. Two tables always compare equal, since a table
 /// changes no result.
+///
+/// [`Core::take_decodes`](super::Core::take_decodes) hands a core's table out, so a copy of
+/// another core can be given it back.
 #[derive(Default)]
-pub(super) struct Decodes(Option<Box<[Slot]>>);
+pub struct Decodes(Option<Box<[Slot]>>);
 
 /// The slots, held apart from the core while it runs one of them.
 pub(super) struct Taken(Box<[Slot]>);

@@ -37,6 +37,10 @@ fn the_words_say_what_the_tests_name() {
     says(&A7_IS_7[..2], "movi.n\ta7, 7");
     says(&[0xc0, 0x04, 0x00], "callx0\ta4");
     says(&[0x0d, 0xf0], "ret.n");
+    let mut program = Program::new(&[]);
+    program.or(8, 3, 4).add(7, 7, 5);
+    says(&program.code[..3], "or\ta8, a3, a4");
+    says(&program.code[3..], "add\ta7, a7, a5");
 }
 
 impl Program {
@@ -279,7 +283,7 @@ fn a_store_by_the_other_core_over_a_run_op_runs_the_new_op() {
 
 /// A rewind puts back the code a copy held, and the core runs that code, not what it decoded
 /// after the copy was taken. The loop runs the word at `BASE`, `movi.n a5, n; nop.n`, and jumps
-/// back to it.
+/// back to it. The run ahead and the rewound run each move the code once, to the same version.
 #[test]
 fn a_rewound_chip_runs_the_code_it_holds_and_not_what_it_ran_ahead() {
     let mut program = Program::new(&[]);
@@ -289,9 +293,132 @@ fn a_rewound_chip_runs_the_code_it_holds_and_not_what_it_ran_ahead() {
     let copy = chip.clone();
     chip.soc.poke(BASE, &movi_n_a5(2));
     assert_eq!(a5_after(&mut chip, 100), 2);
-    chip.clone_from(&copy);
+    chip.copy_from(&copy);
     chip.soc.poke(BASE, &movi_n_a5(3));
     assert_eq!(a5_after(&mut chip, 100), 3);
+}
+
+/// The code enables GPIO4's and GPIO21's inputs, polls `GPIO_IN` until a pad rises, stores
+/// `movi.n a5, 2; nop.n` over the word at `site` when GPIO4 is high, and jumps to `site`, which
+/// holds `movi.n a5, 1; nop.n` and spins. No fetch reads `site`'s line before the jump, so the
+/// store moves no version.
+fn stores_when_gpio4_is_high() -> (Program, u32) {
+    let gpio_input = 1 << 12 | 1 << 9;
+    let movi_2 = u32::from_le_bytes(movi_n_a5(2));
+    let mut program = Program::new(&[GPIO, 1 << 4, movi_2, 0, IO_MUX, gpio_input]);
+    program
+        .l32r(2, 4)
+        .l32r(3, 5)
+        .s32i(3, 2, 0x14)
+        .s32i(3, 2, 0x58);
+    program.l32r(2, 0).l32r(7, 1).l32r(3, 2).l32r(4, 3);
+    let poll = program.pc();
+    program.l32i(6, 2, 0x3c).beqz(6, poll).and(6, 6, 7);
+    let skip = program.pc() + 3 + 3;
+    program.beqz(6, skip).s32i(3, 4, 0);
+    assert_eq!(program.pc(), skip);
+    let site = BASE + 0x100;
+    program.j(site);
+    while program.pc() < site {
+        program.raw(&[0]);
+    }
+    program.raw(&movi_n_a5(1)).raw(&LOOP);
+    program.literals[3] = site;
+    (program, site)
+}
+
+/// The run ahead stores new code over a line no fetch had read and runs it, which moves no
+/// version. The rewound chip takes the input that skips the store, so it runs the code the copy
+/// holds, at the version the run ahead decoded the new code at.
+#[test]
+fn a_rewound_chip_runs_the_code_it_holds_where_the_run_ahead_stored_unfetched_code() {
+    let (program, site) = stores_when_gpio4_is_high();
+    let mut chip = program.chip_on(&[4, 21]);
+    assert_eq!(a5_after(&mut chip, 100), 0);
+    let copy = chip.clone();
+    let version = chip.soc.code.version();
+    chip.input(c(100), [(4, true), (21, true)]);
+    assert_eq!(a5_after(&mut chip, 300), 2);
+    assert_eq!(chip.cores.core(CoreId::Pro).pc(), site + 4);
+    assert_eq!(
+        chip.soc.code.version(),
+        version,
+        "the store moved no version"
+    );
+    chip.copy_from(&copy);
+    chip.input(c(100), [(21, true)]);
+    assert_eq!(a5_after(&mut chip, 300), 1);
+    assert_eq!(chip.cores.core(CoreId::Pro).pc(), site + 4);
+}
+
+/// The PC, `a5`, `a6`, `a7` and cycle of the PRO CPU.
+fn state(chip: &Esp32s3) -> (u32, [u32; 3], u64) {
+    let core = chip.cores.core(CoreId::Pro);
+    (core.pc(), [core.a(5), core.a(6), core.a(7)], core.cycle().0)
+}
+
+/// Each pass runs the word at `site`, `movi.n a5, 1` or `2`, adds `a5` to `a7`, counts in `a6`,
+/// waits, and stores the other word over `site`. So the code moves once a pass and the lines
+/// are fetched first again after each move.
+fn swaps_its_own_op() -> Program {
+    let one = u32::from_le_bytes(movi_n_a5(1));
+    let two = u32::from_le_bytes(movi_n_a5(2));
+    let mut program = Program::new(&[0, two, one]);
+    program
+        .l32r(2, 0)
+        .l32r(3, 1)
+        .l32r(4, 2)
+        .movi(6, 0)
+        .movi(7, 0)
+        .align();
+    let site = program.pc();
+    program.literals[0] = site;
+    program
+        .raw(&movi_n_a5(1))
+        .add(7, 7, 5)
+        .addi(6, 6, 1)
+        .delay(8, 30)
+        .s32i(3, 2, 0)
+        .or(8, 3, 3)
+        .or(3, 4, 4)
+        .or(4, 8, 8)
+        .j(site);
+    program
+}
+
+/// A run cut into commits, where each commit's copy first runs past the commit, is rewound to
+/// the last commit, and runs to the commit, ends each commit where a run with no rewind does.
+/// The overshoots vary, so some rewinds cross a move of the code or a line fetched first and
+/// some cross neither.
+#[test]
+fn a_run_rewound_at_any_cut_reads_what_a_run_with_no_rewind_does() {
+    let program = swaps_its_own_op();
+    let step = 37;
+    let commits = 120;
+    let mut plain = program.chip_on(&[]);
+    let mut want = Vec::new();
+    for k in 1..=commits {
+        while plain.run_until(c(k * step)).is_some() {}
+        want.push(state(&plain));
+    }
+    assert!(want.last().unwrap().1[1] > 20, "{:?}", want.last());
+
+    let mut committed = program.chip_on(&[]);
+    let mut ahead = committed.clone();
+    let mut got = Vec::new();
+    let mut seed = 0x9e37_79b9_u64;
+    for k in 1..=commits {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let past = k * step + seed % (3 * step);
+        while ahead.run_until(c(past)).is_some() {}
+        ahead.copy_from(&committed);
+        while ahead.run_until(c(k * step)).is_some() {}
+        got.push(state(&ahead));
+        committed.copy_from(&ahead);
+    }
+    assert_eq!(got, want);
 }
 
 /// A loop raises and lowers GPIO21. Its first pass decodes every op, and each later pass runs

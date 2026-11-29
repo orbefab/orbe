@@ -22,7 +22,7 @@ impl Program {
         self.rri8(6, t, s, offset)
     }
 
-    fn l32i(&mut self, t: u8, s: u8, offset: u8) -> &mut Program {
+    pub(super) fn l32i(&mut self, t: u8, s: u8, offset: u8) -> &mut Program {
         self.rri8(2, t, s, offset)
     }
 
@@ -43,8 +43,18 @@ impl Program {
     }
 
     /// `and ar, as, at`.
-    fn and(&mut self, r: u8, s: u8, t: u8) -> &mut Program {
+    pub(super) fn and(&mut self, r: u8, s: u8, t: u8) -> &mut Program {
         self.raw(&[t << 4, r << 4 | s, 0x10])
+    }
+
+    /// `or ar, as, at`.
+    pub(super) fn or(&mut self, r: u8, s: u8, t: u8) -> &mut Program {
+        self.raw(&[t << 4, r << 4 | s, 0x20])
+    }
+
+    /// `add ar, as, at`.
+    pub(super) fn add(&mut self, r: u8, s: u8, t: u8) -> &mut Program {
+        self.raw(&[t << 4, r << 4 | s, 0x80])
     }
 
     pub(super) fn branch(&mut self, op: u8, s: u8, to: u32) -> &mut Program {

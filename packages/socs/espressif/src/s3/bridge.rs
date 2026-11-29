@@ -38,7 +38,7 @@ pub const PINS: [&str; 42] = [
 ];
 
 /// An ESP32-S3 and the GPIOs the host wired.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Bridge {
     chip: Esp32s3,
     /// The GPIO of each output and watch.
@@ -62,6 +62,53 @@ pub struct Bridge {
     served: Option<Time>,
     /// Supply state driven by the host's supply watch.
     power: Power,
+}
+
+impl Clone for Bridge {
+    fn clone(&self) -> Self {
+        Bridge {
+            chip: self.chip.clone(),
+            gpios: self.gpios.clone(),
+            sampled: self.sampled.clone(),
+            image: self.image.clone(),
+            pulled_down: self.pulled_down.clone(),
+            strong_pull_up: self.strong_pull_up.clone(),
+            levels: self.levels.clone(),
+            fault: self.fault,
+            held: self.held,
+            served: self.served,
+            power: self.power,
+        }
+    }
+
+    /// Keeps the cores' decode tables when they hold on `source`'s code, which spares a rewind
+    /// to the committed copy decoding its code again.
+    fn clone_from(&mut self, source: &Self) {
+        let Bridge {
+            chip,
+            gpios,
+            sampled,
+            image,
+            pulled_down,
+            strong_pull_up,
+            levels,
+            fault,
+            held,
+            served,
+            power,
+        } = self;
+        chip.copy_from(&source.chip);
+        gpios.clone_from(&source.gpios);
+        sampled.clone_from(&source.sampled);
+        image.clone_from(&source.image);
+        pulled_down.clone_from(&source.pulled_down);
+        strong_pull_up.clone_from(&source.strong_pull_up);
+        levels.clone_from(&source.levels);
+        *fault = source.fault;
+        *held = source.held;
+        *served = source.served;
+        *power = source.power;
+    }
 }
 
 /// Supply state of the chip, driven by the host's supply watch.

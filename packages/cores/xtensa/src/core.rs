@@ -15,9 +15,10 @@ mod ram;
 mod simple;
 mod spin;
 
+pub use decodes::Decodes;
 pub use ram::RamSpin;
 
-use decodes::{Decodes, Kept, Stores};
+use decodes::{Kept, Stores};
 
 const PS_INTLEVEL: u32 = 0xf;
 const PS_EXCM: u32 = 1 << 4;
@@ -267,6 +268,19 @@ impl<C: Config> Core<C> {
             core.arm_timer(i);
         }
         core
+    }
+
+    /// The instructions it decoded, which leaves it none.
+    pub fn take_decodes(&mut self) -> Decodes {
+        std::mem::take(&mut self.decodes)
+    }
+
+    /// Runs on with `decodes`, which [`Core::take_decodes`] took from a core. Each decode in it
+    /// kept at the code version this core's bus reads now must hold what a fetch from that bus
+    /// reads, and none may be kept at a later version. A table taken from a core whose bus holds
+    /// the same code meets that.
+    pub fn put_decodes(&mut self, decodes: Decodes) {
+        self.decodes = decodes;
     }
 
     /// The reset state with its cycle at `at` and `CCOUNT` 0.
