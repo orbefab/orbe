@@ -70,6 +70,13 @@ impl Net {
         self.network.send_msdu(at, sta, msdu)
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_network<R>(&mut self, f: impl FnOnce(&mut Network) -> R) -> R {
+        let out = f(&mut self.network);
+        self.take_rows();
+        out
+    }
+
     /// Hands over and drops each row it made at or before `through`, in order.
     pub(crate) fn drain_rows(&mut self, through: Time, made: impl FnMut(Row)) {
         let ended = self.rows.partition_point(|row| row.at <= through);

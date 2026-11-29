@@ -54,12 +54,13 @@ struct Slot {
     reg: u8,
 }
 
-/// Pin reports queued for the host.
+/// Pin reports queued for the host, and how many times a USART finished a byte.
 #[derive(Debug, Clone)]
 struct HostQueues {
     pins: VecDeque<PinReport>,
     pending: Vec<PinReport>,
     pin_overflow: u64,
+    frames: u64,
 }
 
 impl HostQueues {
@@ -399,6 +400,7 @@ impl Bus {
                 pins: VecDeque::with_capacity(PIN_QUEUE_CAP),
                 pending: Vec::with_capacity(crate::periph::PENDING_PIN_CAP),
                 pin_overflow: 0,
+                frames: 0,
             },
             sleep_armed: false,
             wdt_reset: false,
@@ -870,6 +872,32 @@ impl Bus {
         }
     }
 
+    /// How many times a USART finished a byte, which only an event does.
+    pub(crate) fn frames(&self) -> u64 {
+        self.host.frames
+    }
+
+    fn sent_len(&self) -> usize {
+        self.usarts().map(crate::periph::Usart::sent_len).sum()
+    }
+
+    /// The oscillator cycle the first held asynchronous frame on any USART that ended after
+    /// `after` ended.
+    pub(crate) fn sent_end_after(&self, after: u64) -> Option<u64> {
+        self.usarts()
+            .filter_map(|usart| usart.sent_end_after(after))
+            .min()
+    }
+
+    fn usarts(&self) -> impl Iterator<Item = &crate::periph::Usart> {
+        self.index.usart.iter().flatten().filter_map(|&slot| {
+            match &self.devices[usize::from(slot)] {
+                Device::Usart(usart) => Some(usart),
+                _ => None,
+            }
+        })
+    }
+
     pub(crate) fn usart_mut(&mut self, index: u8) -> Option<&mut crate::periph::Usart> {
         let slot = self
             .index
@@ -992,6 +1020,7 @@ impl Bus {
             self.fire_host_spi(at);
         }
         let clock = self.clock_view();
+        let sent = self.sent_len();
         {
             let Bus {
                 devices,
@@ -1006,6 +1035,9 @@ impl Bus {
                     dev.fire(at, &clock, mux, &mut ctx);
                 }
             }
+        }
+        if self.sent_len() != sent {
+            self.host.frames += 1;
         }
         if let Some(slot) = self.index.prescaler
             && let Device::Prescaler(pre) = &mut self.devices[usize::from(slot)]

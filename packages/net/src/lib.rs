@@ -51,7 +51,7 @@ use orbe_model::air::{Ack, AirFrame, Channel, Rate, Signal};
 use orbe_model::{Stop, Time};
 
 pub use row::{By, Event, Row};
-pub use subnet::Subnet;
+pub use subnet::{Subnet, TcpId, TcpPeer};
 
 use frame::Header;
 use rsn::Ptk;
@@ -109,6 +109,8 @@ pub struct Config {
     /// Its keys under WPA2-PSK.
     psk: Option<Psk>,
     subnet: Subnet,
+    /// TCP ports listening for passive opens when the network starts.
+    tcp_ports: Vec<u16>,
     /// Cached X.509 v3 DER leaf certificates for TLS hosts, built once behind `Arc`.
     tls_certs: tls::LeafCerts,
 }
@@ -180,6 +182,7 @@ impl Config {
             channel,
             psk,
             subnet: Subnet::default(),
+            tcp_ports: Vec::new(),
             tls_certs: tls::LeafCerts::default(),
         })
     }
@@ -192,6 +195,16 @@ impl Config {
             self.subnet = subnet;
             self
         })
+    }
+
+    /// Opens TCP `port` on the router for passive connections from t = 0. Port 0 is ignored.
+    pub fn with_tcp_port(mut self, port: u16) -> Config {
+        if port != 0
+            && let Err(pos) = self.tcp_ports.binary_search(&port)
+        {
+            self.tcp_ports.insert(pos, port);
+        }
+        self
     }
 
     /// Pre-builds and caches X.509 v3 DER leaf certificates for `hosts` behind `Arc`, so cloning
@@ -292,9 +305,8 @@ struct State {
     /// [`Network::acked`].
     awaiting: Option<(Time, Mac)>,
     rows: Vec<Row>,
-    /// The station each DHCP lease went to, in the order of the leases. A station keeps its
-    /// lease for good.
-    leased: Vec<Mac>,
+    /// Mutable subnet state: DHCP leases and server-side TCP connections.
+    subnet: subnet::SubnetState,
     /// Each MSDU it took from a station, for a test that replays a capture.
     #[cfg(feature = "replay")]
     delivered: Vec<(Mac, Vec<u8>)>,
@@ -396,6 +408,7 @@ enum Out {
 
 impl Network {
     pub fn new(config: Config) -> Network {
+        let subnet = subnet::SubnetState::new(&config.tcp_ports);
         Network {
             state: State {
                 reached: Time::ZERO,
@@ -410,7 +423,7 @@ impl Network {
                 counter: config.psk.as_ref().map_or([0; 32], |psk| psk.counter),
                 awaiting: None,
                 rows: Vec::new(),
-                leased: Vec::new(),
+                subnet,
                 #[cfg(feature = "replay")]
                 delivered: Vec::new(),
             },
@@ -545,13 +558,94 @@ impl Network {
     /// CCMP-128 on a WPA2-PSK network. While `sta` dozes, the access point holds it and sets its
     /// bit in the next Beacon's TIM. Refuses a time before [`reached`](Self::reached).
     pub fn send_msdu(&mut self, at: Time, sta: Mac, msdu: &[u8]) -> Result<(), PastEvent> {
+        self.check_time(at)?;
+        self.send_data(at, sta, msdu, self.config.psk.is_some());
+        Ok(())
+    }
+
+    /// Opens TCP `port` on the router for passive connections. Port 0 is ignored.
+    pub fn tcp_listen(&mut self, port: u16) {
+        self.state.subnet.tcp.listen(port);
+    }
+
+    /// Stops listening for new TCP connections on `port`. Existing connections stay open.
+    pub fn tcp_unlisten(&mut self, port: u16) {
+        self.state.subnet.tcp.unlisten(port);
+    }
+
+    /// Returns the next accepted TCP connection on `port`, in acceptance order.
+    pub fn tcp_accept(&mut self, port: u16) -> Option<TcpId> {
+        self.state.subnet.tcp.accept(port)
+    }
+
+    /// The peer endpoint and local port of an active TCP connection.
+    pub fn tcp_peer(&self, id: TcpId) -> Option<TcpPeer> {
+        self.state.subnet.tcp.peer(id)
+    }
+
+    /// Number of in-order bytes buffered and ready to read on `id`.
+    pub fn tcp_readable(&self, id: TcpId) -> usize {
+        self.state.subnet.tcp.readable(id)
+    }
+
+    /// Whether the peer has sent FIN (or the connection is no longer open).
+    pub fn tcp_peer_closed(&self, id: TcpId) -> bool {
+        self.state.subnet.tcp.peer_closed(id)
+    }
+
+    /// Whether the connection is still active (not reset or fully closed).
+    pub fn tcp_is_open(&self, id: TcpId) -> bool {
+        self.state.subnet.tcp.is_open(id)
+    }
+
+    /// Drains received in-order bytes from `id` at `at`, queuing a window update ACK if reading
+    /// reopened a shrunk receive window. Refuses a time before [`reached`](Self::reached).
+    pub fn tcp_read(&mut self, at: Time, id: TcpId) -> Result<Vec<u8>, PastEvent> {
+        self.check_time(at)?;
+        let config = Arc::clone(&self.config);
+        let (bytes, outcome) = self.state.subnet.tcp_read(at, &config.subnet, id);
+        self.emit_outcome(at, outcome);
+        Ok(bytes)
+    }
+
+    /// Queues `data` to send on `id` at `at` and emits ready segments up to the peer window cap.
+    /// Returns the number of bytes accepted (0 if `id` is closed or unknown). Refuses a time
+    /// before [`reached`](Self::reached).
+    pub fn tcp_write(&mut self, at: Time, id: TcpId, data: &[u8]) -> Result<usize, PastEvent> {
+        self.check_time(at)?;
+        let config = Arc::clone(&self.config);
+        let (written, outcome) = self.state.subnet.tcp_write(at, &config.subnet, id, data);
+        self.emit_outcome(at, outcome);
+        Ok(written)
+    }
+
+    /// Closes the server's write half of `id` at `at`, sending FIN once all queued bytes go.
+    /// Refuses a time before [`reached`](Self::reached).
+    pub fn tcp_close(&mut self, at: Time, id: TcpId) -> Result<(), PastEvent> {
+        self.check_time(at)?;
+        let config = Arc::clone(&self.config);
+        let outcome = self.state.subnet.tcp_close(at, &config.subnet, id);
+        self.emit_outcome(at, outcome);
+        Ok(())
+    }
+
+    /// Aborts `id` immediately at `at` with RST+ACK and removes the connection. Refuses a time
+    /// before [`reached`](Self::reached).
+    pub fn tcp_abort(&mut self, at: Time, id: TcpId) -> Result<(), PastEvent> {
+        self.check_time(at)?;
+        let config = Arc::clone(&self.config);
+        let outcome = self.state.subnet.tcp_abort(&config.subnet, id);
+        self.emit_outcome(at, outcome);
+        Ok(())
+    }
+
+    fn check_time(&self, at: Time) -> Result<(), PastEvent> {
         if at < self.state.reached {
             return Err(PastEvent {
                 at,
                 reached: self.state.reached,
             });
         }
-        self.send_data(at, sta, msdu, self.config.psk.is_some());
         Ok(())
     }
 
@@ -1170,28 +1264,42 @@ impl Network {
         self.send_data(at, sta, &msdu, false);
     }
 
-    /// Times out the first handshake whose deadline is the earliest, if it is by `until`: it
-    /// sends its message again, or after the last send it deauthenticates the station with
-    /// reason 15. Returns whether one timed out.
+    /// Fires the earliest pending handshake or subnet deadline at or before `until`. Returns
+    /// whether one fired.
     fn time_out(&mut self, until: Time) -> bool {
-        let Some((at, sta)) = (self.state.stations.iter())
+        let rsna = (self.state.stations.iter())
             .filter_map(|station| Some((station.rsna.as_ref()?.timeout()?, station.mac)))
             .min_by_key(|&(at, _)| at)
-            .filter(|&(at, _)| at <= until)
-        else {
-            return false;
-        };
-        let sent = self
-            .station(sta)
-            .and_then(|s| s.rsna.as_ref())
-            .map(|r| r.sent);
-        if sent >= Some(timing::EAPOL_SENDS) {
-            self.remove(at, sta);
-            self.send_deauth(at, sta, FOURWAY_HANDSHAKE_TIMEOUT, true);
-        } else {
-            self.send_key(at, sta);
+            .filter(|&(at, _)| at <= until);
+        let subnet = self.state.subnet.next_deadline().filter(|&at| at <= until);
+        match (rsna, subnet) {
+            (Some((r_at, _)), Some(s_at)) if s_at < r_at => {
+                let config = Arc::clone(&self.config);
+                let outcome = self.state.subnet.on_timeout(s_at, &config.subnet);
+                self.emit_outcome(s_at, outcome);
+                true
+            }
+            (Some((at, sta)), _) => {
+                let sent = self
+                    .station(sta)
+                    .and_then(|s| s.rsna.as_ref())
+                    .map(|r| r.sent);
+                if sent >= Some(timing::EAPOL_SENDS) {
+                    self.remove(at, sta);
+                    self.send_deauth(at, sta, FOURWAY_HANDSHAKE_TIMEOUT, true);
+                } else {
+                    self.send_key(at, sta);
+                }
+                true
+            }
+            (None, Some(at)) => {
+                let config = Arc::clone(&self.config);
+                let outcome = self.state.subnet.on_timeout(at, &config.subnet);
+                self.emit_outcome(at, outcome);
+                true
+            }
+            (None, None) => false,
         }
-        true
     }
 
     /// An EAPOL frame from an associated station (12.7.6). Message 2 must answer a send of
@@ -1285,12 +1393,12 @@ impl Network {
     }
 
     /// An MSDU from an associated station to `da` past the controlled port, which goes to the
-    /// subnet. The router's answer goes back at once, under CCMP-128 on a WPA2-PSK network.
+    /// subnet. The router's answers go back at once, under CCMP-128 on a WPA2-PSK network.
     fn deliver(&mut self, at: Time, sta: Mac, da: Mac, msdu: Vec<u8>) {
         let config = Arc::clone(&self.config);
-        let answer = subnet::answer(
+        let outcome = subnet::answer(
             &config.subnet,
-            &mut self.state.leased,
+            &mut self.state.subnet,
             config.bssid,
             at,
             sta,
@@ -1299,11 +1407,16 @@ impl Network {
         );
         #[cfg(feature = "replay")]
         self.state.delivered.push((sta, msdu));
-        if let Some(answer) = answer {
-            self.send_data(at, sta, &answer.msdu, config.psk.is_some());
-            if let Some(event) = answer.event {
-                self.row(at, event);
-            }
+        self.emit_outcome(at, outcome);
+    }
+
+    fn emit_outcome(&mut self, at: Time, outcome: subnet::Outcome) {
+        let protect = self.config.psk.is_some();
+        for frame in outcome.frames {
+            self.send_data(at, frame.sta, &frame.msdu, protect);
+        }
+        for event in outcome.rows {
+            self.row(at, event);
         }
     }
 

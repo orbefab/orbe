@@ -142,6 +142,104 @@ pub fn ping(id: u16, sequence: u16, data: &[u8]) -> Vec<u8> {
     ipv4(LEASE, ROUTER, 1, &m)
 }
 
+pub const TCP_FIN: u8 = 0x01;
+pub const TCP_SYN: u8 = 0x02;
+pub const TCP_RST: u8 = 0x04;
+pub const TCP_PSH: u8 = 0x08;
+pub const TCP_ACK: u8 = 0x10;
+
+fn tcp_sum(src: [u8; 4], dst: [u8; 4], segment: &[u8]) -> u16 {
+    let mut pseudo = src.to_vec();
+    pseudo.extend(dst);
+    pseudo.extend([0, 6]);
+    pseudo.extend((segment.len() as u16).to_be_bytes());
+    pseudo.extend(segment);
+    checksum(&pseudo)
+}
+
+/// A TCP segment from `src` to `dst` wrapped in LLC/SNAP + IPv4.
+#[allow(clippy::too_many_arguments)]
+pub fn tcp(
+    src: [u8; 4],
+    sport: u16,
+    dst: [u8; 4],
+    dport: u16,
+    seq: u32,
+    ack: u32,
+    flags: u8,
+    window: u16,
+    mss: Option<u16>,
+    payload: &[u8],
+) -> Vec<u8> {
+    let header_len = if mss.is_some() { 24 } else { 20 };
+    let mut t = Vec::with_capacity(header_len + payload.len());
+    t.extend(sport.to_be_bytes());
+    t.extend(dport.to_be_bytes());
+    t.extend(seq.to_be_bytes());
+    t.extend(ack.to_be_bytes());
+    t.push(((header_len / 4) as u8) << 4);
+    t.push(flags);
+    t.extend(window.to_be_bytes());
+    t.extend([0, 0, 0, 0]);
+    if let Some(mss) = mss {
+        t.extend([2, 4]);
+        t.extend(mss.to_be_bytes());
+    }
+    t.extend(payload);
+    let sum = tcp_sum(src, dst, &t);
+    t[16..18].copy_from_slice(&sum.to_be_bytes());
+    ipv4(src, dst, 6, &t)
+}
+
+/// Parsed TCP segment sent by the router.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TcpSegment {
+    pub sport: u16,
+    pub dport: u16,
+    pub seq: u32,
+    pub ack: u32,
+    pub flags: u8,
+    pub window: u16,
+    pub mss: Option<u16>,
+    pub payload: Vec<u8>,
+}
+
+/// A TCP segment from the router, checked for IPv4 and TCP checksums.
+pub fn read_tcp(msdu: &[u8]) -> TcpSegment {
+    let (protocol, dst, t) = read_ipv4(msdu);
+    assert_eq!(protocol, 6);
+    assert!(t.len() >= 20);
+    assert_eq!(tcp_sum(ROUTER, dst, &t), 0, "TCP checksum");
+    let header_len = usize::from(t[12] >> 4) * 4;
+    assert!(header_len >= 20 && header_len <= t.len());
+    let mut mss = None;
+    let opts = &t[20..header_len];
+    let mut i = 0;
+    while i < opts.len() {
+        match opts[i] {
+            0 => break,
+            1 => i += 1,
+            kind => {
+                let len = usize::from(opts[i + 1]);
+                if kind == 2 && len == 4 {
+                    mss = Some(u16::from_be_bytes([opts[i + 2], opts[i + 3]]));
+                }
+                i += len;
+            }
+        }
+    }
+    TcpSegment {
+        sport: u16::from_be_bytes([t[0], t[1]]),
+        dport: u16::from_be_bytes([t[2], t[3]]),
+        seq: u32::from_be_bytes([t[4], t[5], t[6], t[7]]),
+        ack: u32::from_be_bytes([t[8], t[9], t[10], t[11]]),
+        flags: t[13],
+        window: u16::from_be_bytes([t[14], t[15]]),
+        mss,
+        payload: t[header_len..].to_vec(),
+    }
+}
+
 /// An IPv4 datagram from the router, checked: its protocol, destination and payload.
 pub fn read_ipv4(msdu: &[u8]) -> (u8, [u8; 4], Vec<u8>) {
     assert_eq!(msdu[..8], LLC_IPV4, "{msdu:02x?}");

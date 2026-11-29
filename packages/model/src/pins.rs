@@ -95,8 +95,8 @@ impl Levels {
     }
 }
 
-/// Where a run stopped before its limit: at `at` its drives may change, it samples, or a record
-/// or an air frame it sent ends.
+/// Where a run stopped before its limit: at `at` its drives may change, it samples, a record or
+/// an air frame it sent ends, or a byte's stop bit ends on one of its USARTs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stop {
     pub at: Time,

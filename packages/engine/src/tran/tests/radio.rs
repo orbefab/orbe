@@ -28,12 +28,12 @@ use crate::session::{BUDGET, NetworkSendRejected, SerialCursor, Session, Status}
 
 const MS: u64 = 1_000_000_000;
 
-/// The DevKitC-1 module's supply and the stock station app, run for `stop_ms`, with `network`
-/// after the parts.
-fn station(network: &str, stop_ms: u64) -> Netlist {
+/// The DevKitC-1 module's supply and the stock Wi-Fi app in `fixture`, run for `stop_ms`, with
+/// `network` after the parts.
+fn stock_wifi(fixture: &str, network: &str, stop_ms: u64) -> Netlist {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let rom = std::fs::read(root.join("parts/esp32s3-qfn56/esp32s3_rev0_rom.elf")).unwrap();
-    let fixture = root.join("packages/scene/tests/fixtures/esp32s3-stock-station");
+    let fixture = root.join("packages/scene/tests/fixtures").join(fixture);
     let partitions = std::fs::read(fixture.join("partitions.bin")).unwrap();
     let app = std::fs::read(fixture.join("app.bin")).unwrap();
 
@@ -79,6 +79,12 @@ fn station(network: &str, stop_ms: u64) -> Netlist {
         leak = ohm(66e6),
     );
     crate::netlist::parse_with(json.as_bytes(), &blobs).unwrap()
+}
+
+/// The DevKitC-1 module's supply and the stock station app, run for `stop_ms`, with `network`
+/// after the parts.
+fn station(network: &str, stop_ms: u64) -> Netlist {
+    stock_wifi("esp32s3-stock-station", network, stop_ms)
 }
 
 /// What the chip sent on UART0.
@@ -1149,6 +1155,103 @@ fn pings_queued_before_the_run_starts_are_answered_or_recorded_as_dropped() {
         total_answered + dropped_times.len(),
         total_queued,
         "every queued ping must be either answered or recorded as dropped"
+    );
+}
+
+/// A stock Arduino-ESP32 `WiFiClient` sketch connects to a test-configured open TCP port on the
+/// router, exchanges 3600 bytes (multiple MSS segments) in both directions, closes cleanly with
+/// FIN, and receives an immediate RST+ACK refusal on a closed port.
+#[test]
+fn the_stock_wificlient_exchanges_multi_segment_tcp_data_closes_and_gets_refused_on_closed_port() {
+    let stop_ms = 3_000u64;
+    let netlist = stock_wifi("esp32s3-stock-tcp", NETWORK, stop_ms);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session
+        .with_network(|net, _| net.tcp_listen(7000))
+        .expect("network present");
+
+    let mut conn: Option<orbe_net::TcpId> = None;
+    let mut server_rx_total = 0usize;
+    let mut server_closed = false;
+
+    let mut t_ms = 20u64;
+    while t_ms < stop_ms {
+        let status = session.advance_to(Time::from_ps(t_ms * MS));
+        assert_eq!(status, Status::Running, "{:?}", session.fault());
+        let cur_conn = conn;
+        let cur_closed = server_closed;
+        if let Some((accepted, rx_len, closed_now)) = session.with_network(|net, at| {
+            let accepted = if cur_conn.is_none() {
+                net.tcp_accept(7000)
+            } else {
+                None
+            };
+            let mut rx_len = 0;
+            let mut closed_now = false;
+            if let Some(id) = cur_conn.or(accepted) {
+                let incoming = net.tcp_read(at, id).unwrap();
+                if !incoming.is_empty() {
+                    rx_len = incoming.len();
+                    let reply: Vec<u8> = incoming.into_iter().map(|b| b ^ 0x5a).collect();
+                    let written = net.tcp_write(at, id, &reply).unwrap();
+                    assert_eq!(written, reply.len());
+                }
+                if !cur_closed && net.tcp_peer_closed(id) {
+                    net.tcp_close(at, id).unwrap();
+                    closed_now = true;
+                }
+            }
+            (accepted, rx_len, closed_now)
+        }) {
+            if conn.is_none() {
+                conn = accepted;
+            }
+            server_rx_total += rx_len;
+            if closed_now {
+                server_closed = true;
+            }
+        }
+        t_ms += 20;
+    }
+
+    let status = session.advance_to(Time::from_ps(stop_ms * MS));
+    runs_to_its_stop(&session, status);
+
+    let text = printed(&session);
+    assert!(
+        text.contains("ip 192.168.1.100\n"),
+        "expected DHCP lease in UART0 output:\n{text}"
+    );
+    assert!(
+        text.contains("open 1\nsent 3600\nrecv 3600 bad 0\nclosed 1\r\n"),
+        "expected multi-segment TCP exchange and clean close in UART0 output:\n{text}"
+    );
+    let refused_line = text
+        .lines()
+        .find(|line| line.starts_with("refused "))
+        .unwrap_or_else(|| panic!("expected closed-port refusal line in UART0 output:\n{text}"));
+    let parts: Vec<&str> = refused_line.split_whitespace().collect();
+    assert_eq!(
+        parts.get(..3),
+        Some(&["refused", "0", "ms"][..]),
+        "{refused_line}"
+    );
+    let refused_ms: u64 = parts[3].parse().expect("refused elapsed ms");
+    assert!(
+        refused_ms < 500,
+        "closed port must refuse immediately with RST+ACK, took {refused_ms} ms"
+    );
+
+    assert!(conn.is_some(), "server accepted connection on port 7000");
+    assert_eq!(server_rx_total, 3600, "server received all 3600 bytes");
+    assert!(server_closed, "server observed peer FIN and closed cleanly");
+    assert!(
+        !session
+            .network_rows()
+            .iter()
+            .any(|r| matches!(r.event, Event::Lost { .. } | Event::Dropped { .. })),
+        "no lost or dropped air frames: {:?}",
+        session.network_rows()
     );
 }
 

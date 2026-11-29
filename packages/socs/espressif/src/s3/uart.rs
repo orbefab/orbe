@@ -1100,6 +1100,19 @@ impl Uarts {
         }
     }
 
+    /// The first end after `after` of a stop bit of a byte, sent or received, not taken yet.
+    pub(crate) fn sent_after(&self, after: Tick) -> Option<Tick> {
+        self.ports
+            .iter()
+            .filter_map(|port| {
+                port.sent
+                    .iter()
+                    .map(|sent| sent.end)
+                    .find(|&end| end > after)
+            })
+            .min()
+    }
+
     pub(crate) fn take_sent(&mut self, through: Tick) -> Option<Sent> {
         let (index, _) = self
             .ports

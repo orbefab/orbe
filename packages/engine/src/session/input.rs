@@ -341,6 +341,23 @@ impl Session {
         )?;
         Ok(self.resettle(at))
     }
+
+    /// Runs `f` against the network at the session's current time and resettles the held step.
+    #[cfg(test)]
+    pub(crate) fn with_network<R>(
+        &mut self,
+        mut f: impl FnMut(&mut orbe_net::Network, Time) -> R,
+    ) -> Option<R> {
+        let State::Running { accepted, now, .. } = &self.state else {
+            return None;
+        };
+        let (accepted_at, now) = (accepted.at, *now);
+        let result =
+            self.actives
+                .with_network_twin(self.circuit.netlist.world(), accepted_at, |net| f(net, now))?;
+        let _ = self.resettle(now);
+        Some(result)
+    }
 }
 
 /// The part `input` sets, the event it appends and the time it lands, from `from` on, in
