@@ -1,0 +1,937 @@
+//! Deterministic HTTP/1.1 responder on top of a reliable byte stream (TCP port 80, and
+//! later TLS on port 443).
+//!
+//! Buffers request headers and `Content-Length` bodies across arbitrary segment boundaries,
+//! routes by HTTP `Host` header and `(method, path)` against a declarative route table, keeps
+//! HTTP/1.1 connections alive unless `Connection: close` is requested, returns `404` on an
+//! unknown host or path and `405` (with `Allow`) on a known path with another method, and
+//! answers malformed or unsupported requests with `400` or `501` and closes the connection.
+//! Chunked request bodies, gzip/deflate encodings and HTTP/2 are excluded.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fmt::{self, Write as _};
+
+use orbe_model::Time;
+
+use crate::{Event, Mac};
+
+/// Plain HTTP port listened on when at least one non-TLS host is configured.
+pub const HTTP_PORT: u16 = 80;
+/// HTTPS port reserved for TLS hosts.
+pub const HTTPS_PORT: u16 = 443;
+
+/// Maximum buffered request header block size, including the terminating `\r\n\r\n`.
+pub const MAX_HEADER_BYTES: usize = 8192;
+/// Maximum number of request headers accepted by the parser.
+pub const MAX_HEADERS: usize = 64;
+/// Maximum request body size accepted via `Content-Length`.
+pub const MAX_BODY_BYTES: usize = 65_536;
+
+/// Transport scheme for an HTTP virtual host or recorded exchange.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HttpScheme {
+    Http,
+    Https,
+}
+
+impl HttpScheme {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            HttpScheme::Http => "http",
+            HttpScheme::Https => "https",
+        }
+    }
+
+    pub const fn default_port(self) -> u16 {
+        match self {
+            HttpScheme::Http => HTTP_PORT,
+            HttpScheme::Https => HTTPS_PORT,
+        }
+    }
+}
+
+impl fmt::Display for HttpScheme {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// HTTP methods supported in declarative route tables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HttpMethod {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+    Head,
+}
+
+impl HttpMethod {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            HttpMethod::Get => "GET",
+            HttpMethod::Post => "POST",
+            HttpMethod::Put => "PUT",
+            HttpMethod::Patch => "PATCH",
+            HttpMethod::Delete => "DELETE",
+            HttpMethod::Head => "HEAD",
+        }
+    }
+
+    /// Parses an exact uppercase HTTP method token into a supported [`HttpMethod`].
+    pub fn parse(token: &str) -> Option<HttpMethod> {
+        match token {
+            "GET" => Some(HttpMethod::Get),
+            "POST" => Some(HttpMethod::Post),
+            "PUT" => Some(HttpMethod::Put),
+            "PATCH" => Some(HttpMethod::Patch),
+            "DELETE" => Some(HttpMethod::Delete),
+            "HEAD" => Some(HttpMethod::Head),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for HttpMethod {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Response body and content type for a declarative HTTP route.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HttpBody {
+    /// Plain-text response (`Content-Type: text/plain; charset=utf-8`).
+    Text(String),
+    /// Compact deterministic JSON response (`Content-Type: application/json`).
+    Json(String),
+}
+
+impl HttpBody {
+    pub const fn content_type(&self) -> &'static str {
+        match self {
+            HttpBody::Text(_) => "text/plain; charset=utf-8",
+            HttpBody::Json(_) => "application/json",
+        }
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            HttpBody::Text(s) | HttpBody::Json(s) => s.as_bytes(),
+        }
+    }
+}
+
+/// One declarative HTTP route response: status code and body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpRoute {
+    status: u16,
+    body: HttpBody,
+}
+
+impl HttpRoute {
+    pub fn new(status: u16, body: HttpBody) -> HttpRoute {
+        HttpRoute { status, body }
+    }
+
+    /// Plain-text response with `status` and `body`.
+    pub fn text(status: u16, body: impl Into<String>) -> HttpRoute {
+        HttpRoute {
+            status,
+            body: HttpBody::Text(body.into()),
+        }
+    }
+
+    /// JSON response with `status` and compact JSON `body`.
+    pub fn json(status: u16, body: impl Into<String>) -> HttpRoute {
+        HttpRoute {
+            status,
+            body: HttpBody::Json(body.into()),
+        }
+    }
+
+    /// Empty plain-text response with `status`.
+    pub fn empty(status: u16) -> HttpRoute {
+        HttpRoute::text(status, "")
+    }
+
+    /// `200 OK` plain-text response.
+    pub fn ok(body: impl Into<String>) -> HttpRoute {
+        HttpRoute::text(200, body)
+    }
+
+    /// `200 OK` JSON response.
+    pub fn ok_json(body: impl Into<String>) -> HttpRoute {
+        HttpRoute::json(200, body)
+    }
+
+    pub const fn status(&self) -> u16 {
+        self.status
+    }
+
+    pub fn body(&self) -> &HttpBody {
+        &self.body
+    }
+}
+
+/// One configured virtual host and its declarative routes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpHost {
+    hostname: String,
+    tls: bool,
+    routes: BTreeMap<String, BTreeMap<HttpMethod, HttpRoute>>,
+}
+
+impl HttpHost {
+    /// Creates a plain HTTP virtual host (served on port 80).
+    pub fn new(hostname: impl Into<String>) -> HttpHost {
+        HttpHost {
+            hostname: hostname.into().to_ascii_lowercase(),
+            tls: false,
+            routes: BTreeMap::new(),
+        }
+    }
+
+    /// Creates an HTTPS virtual host (served on port 443 only, never port 80).
+    pub fn tls(hostname: impl Into<String>) -> HttpHost {
+        HttpHost {
+            hostname: hostname.into().to_ascii_lowercase(),
+            tls: true,
+            routes: BTreeMap::new(),
+        }
+    }
+
+    /// Registers a route for `(method, path)`. Paths without a leading `/` get one prepended.
+    pub fn route(
+        mut self,
+        method: HttpMethod,
+        path: impl Into<String>,
+        route: HttpRoute,
+    ) -> HttpHost {
+        let path = path.into();
+        let normalized = if path.starts_with('/') {
+            path
+        } else {
+            format!("/{path}")
+        };
+        self.routes
+            .entry(normalized)
+            .or_default()
+            .insert(method, route);
+        self
+    }
+
+    pub fn hostname(&self) -> &str {
+        &self.hostname
+    }
+
+    pub const fn is_tls(&self) -> bool {
+        self.tls
+    }
+}
+
+/// Result of matching a request against an [`HttpTable`].
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RouteMatch<'a> {
+    Matched(&'a HttpRoute),
+    MethodNotAllowed(Vec<HttpMethod>),
+    NotFound,
+}
+
+/// Declarative virtual-host route table shared behind `Arc<Config>`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HttpTable {
+    hosts: BTreeMap<String, HttpHost>,
+}
+
+impl HttpTable {
+    pub fn new() -> HttpTable {
+        HttpTable::default()
+    }
+
+    /// Inserts or replaces a virtual host configuration.
+    pub fn insert(&mut self, host: HttpHost) {
+        self.hosts.insert(host.hostname.clone(), host);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.hosts.is_empty()
+    }
+
+    /// Whether any non-TLS host is configured (meaning port 80 should accept HTTP).
+    pub fn has_plain_hosts(&self) -> bool {
+        self.hosts.values().any(|h| !h.tls)
+    }
+
+    /// Whether any TLS host is configured (meaning port 443 should accept HTTPS).
+    pub fn has_tls_hosts(&self) -> bool {
+        self.hosts.values().any(|h| h.tls)
+    }
+
+    /// Configured hostnames in deterministic sorted order.
+    pub fn hostnames(&self) -> impl Iterator<Item = &str> {
+        self.hosts.keys().map(String::as_str)
+    }
+
+    pub fn get(&self, hostname: &str) -> Option<&HttpHost> {
+        self.hosts.get(&hostname.to_ascii_lowercase())
+    }
+
+    /// Matches `(scheme, host, method, path)`. Plain HTTP never matches `tls: true` hosts,
+    /// and HTTPS never matches `tls: false` hosts.
+    pub(crate) fn lookup(
+        &self,
+        scheme: HttpScheme,
+        host: &str,
+        method: &str,
+        path: &str,
+    ) -> RouteMatch<'_> {
+        let want_tls = scheme == HttpScheme::Https;
+        let Some(host_cfg) = self.hosts.get(host).filter(|h| h.tls == want_tls) else {
+            return RouteMatch::NotFound;
+        };
+        let Some(methods) = host_cfg.routes.get(path) else {
+            return RouteMatch::NotFound;
+        };
+        if let Some(m) = HttpMethod::parse(method)
+            && let Some(route) = methods.get(&m)
+        {
+            return RouteMatch::Matched(route);
+        }
+        RouteMatch::MethodNotAllowed(methods.keys().copied().collect())
+    }
+}
+
+/// One completed HTTP exchange recorded by the router's HTTP responder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpRecord {
+    pub at: Time,
+    pub sta: Mac,
+    pub scheme: HttpScheme,
+    pub method: String,
+    pub host: String,
+    pub path: String,
+    pub query: Option<String>,
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+impl HttpRecord {
+    /// Request body decoded as UTF-8 (lossily if non-UTF-8 bytes were sent).
+    pub fn body_text(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.body)
+    }
+}
+
+/// Output emitted by [`HttpConn::feed`] or [`HttpConn::on_eof`].
+#[derive(Default)]
+pub(crate) struct HttpOutput {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) records: Vec<HttpRecord>,
+    pub(crate) events: Vec<Event>,
+    pub(crate) close: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ParsedHead {
+    method: String,
+    host: String,
+    path: String,
+    query: Option<String>,
+    content_length: usize,
+    keep_alive: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ConnPhase {
+    /// Buffering request line and headers until `\r\n\r\n`.
+    Headers,
+    /// Headers parsed; buffering `content_length` body bytes.
+    Body(ParsedHead),
+    /// Sent a closing response (`Connection: close` or protocol error); ignore further input.
+    Closing,
+}
+
+/// Per-connection HTTP/1.1 parser and responder state machine.
+///
+/// Transport-agnostic: port 80 feeds plaintext TCP bytes directly with [`HttpScheme::Http`],
+/// and a TLS wrapper on port 443 can feed decrypted application bytes with [`HttpScheme::Https`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HttpConn {
+    sta: Mac,
+    scheme: HttpScheme,
+    buf: Vec<u8>,
+    phase: ConnPhase,
+}
+
+impl HttpConn {
+    pub(crate) fn new(sta: Mac, scheme: HttpScheme) -> HttpConn {
+        HttpConn {
+            sta,
+            scheme,
+            buf: Vec::new(),
+            phase: ConnPhase::Headers,
+        }
+    }
+
+    pub(crate) fn is_closing(&self) -> bool {
+        self.phase == ConnPhase::Closing
+    }
+
+    /// Feeds newly received bytes from the peer and returns any serialized HTTP responses,
+    /// completed request records/events, and whether the transport should be closed afterwards.
+    pub(crate) fn feed(&mut self, at: Time, table: &HttpTable, incoming: &[u8]) -> HttpOutput {
+        let mut out = HttpOutput::default();
+        if self.phase == ConnPhase::Closing || incoming.is_empty() {
+            return out;
+        }
+        self.buf.extend_from_slice(incoming);
+
+        loop {
+            match &self.phase {
+                ConnPhase::Closing => break,
+                ConnPhase::Headers => {
+                    if self.buf.is_empty() {
+                        break;
+                    }
+                    match parse_head(&self.buf, self.scheme) {
+                        HeadResult::Partial => {
+                            if self.buf.len() > MAX_HEADER_BYTES {
+                                self.fail(&mut out, 400);
+                            }
+                            break;
+                        }
+                        HeadResult::Error(status) => {
+                            self.fail(&mut out, status);
+                            break;
+                        }
+                        HeadResult::Complete { head, header_end } => {
+                            if header_end > MAX_HEADER_BYTES {
+                                self.fail(&mut out, 400);
+                                break;
+                            }
+                            self.buf.drain(..header_end);
+                            self.phase = ConnPhase::Body(head);
+                        }
+                    }
+                }
+                ConnPhase::Body(head) => {
+                    if self.buf.len() < head.content_length {
+                        break;
+                    }
+                    let body_len = head.content_length;
+                    let keep_alive = head.keep_alive;
+                    let body: Vec<u8> = self.buf.drain(..body_len).collect();
+                    let next_phase = if keep_alive {
+                        ConnPhase::Headers
+                    } else {
+                        ConnPhase::Closing
+                    };
+                    let ConnPhase::Body(head) = std::mem::replace(&mut self.phase, next_phase)
+                    else {
+                        unreachable!();
+                    };
+                    self.dispatch(at, table, head, body, &mut out);
+                    if !keep_alive {
+                        out.close = true;
+                        self.buf.clear();
+                        break;
+                    }
+                }
+            }
+        }
+
+        out
+    }
+
+    /// Handles a peer half-close (TCP FIN or TLS `close_notify`).
+    ///
+    /// An idle keep-alive connection closes cleanly without sending an error response; a
+    /// connection with partial headers or a truncated `Content-Length` body gets `400 Bad Request`
+    /// before closing.
+    pub(crate) fn on_eof(&mut self) -> HttpOutput {
+        let mut out = HttpOutput::default();
+        match &self.phase {
+            ConnPhase::Closing => {}
+            ConnPhase::Headers if self.buf.is_empty() => {
+                self.phase = ConnPhase::Closing;
+                out.close = true;
+            }
+            ConnPhase::Headers | ConnPhase::Body(_) => {
+                self.fail(&mut out, 400);
+            }
+        }
+        out
+    }
+
+    fn fail(&mut self, out: &mut HttpOutput, status: u16) {
+        let reason = reason_phrase(status);
+        write_response(
+            &mut out.bytes,
+            status,
+            "text/plain; charset=utf-8",
+            reason.as_bytes(),
+            None,
+            false,
+            false,
+        );
+        self.phase = ConnPhase::Closing;
+        self.buf.clear();
+        out.close = true;
+    }
+
+    fn dispatch(
+        &self,
+        at: Time,
+        table: &HttpTable,
+        head: ParsedHead,
+        body: Vec<u8>,
+        out: &mut HttpOutput,
+    ) {
+        let is_head = head.method == "HEAD";
+        let status = match table.lookup(self.scheme, &head.host, &head.method, &head.path) {
+            RouteMatch::Matched(route) => {
+                write_response(
+                    &mut out.bytes,
+                    route.status,
+                    route.body.content_type(),
+                    route.body.as_bytes(),
+                    None,
+                    head.keep_alive,
+                    is_head,
+                );
+                route.status
+            }
+            RouteMatch::MethodNotAllowed(allowed) => {
+                write_response(
+                    &mut out.bytes,
+                    405,
+                    "text/plain; charset=utf-8",
+                    b"Method Not Allowed",
+                    Some(&allowed),
+                    head.keep_alive,
+                    is_head,
+                );
+                405
+            }
+            RouteMatch::NotFound => {
+                write_response(
+                    &mut out.bytes,
+                    404,
+                    "text/plain; charset=utf-8",
+                    b"Not Found",
+                    None,
+                    head.keep_alive,
+                    is_head,
+                );
+                404
+            }
+        };
+
+        let body_text = String::from_utf8_lossy(&body).into_owned();
+        out.events.push(Event::Http {
+            sta: self.sta,
+            scheme: self.scheme,
+            method: head.method.clone(),
+            host: head.host.clone(),
+            path: head.path.clone(),
+            status,
+            body: body_text,
+        });
+        out.records.push(HttpRecord {
+            at,
+            sta: self.sta,
+            scheme: self.scheme,
+            method: head.method,
+            host: head.host,
+            path: head.path,
+            query: head.query,
+            status,
+            body,
+        });
+    }
+}
+
+enum HeadResult {
+    Partial,
+    Complete { head: ParsedHead, header_end: usize },
+    Error(u16),
+}
+
+fn parse_head(buf: &[u8], scheme: HttpScheme) -> HeadResult {
+    let mut slots = [httparse::EMPTY_HEADER; MAX_HEADERS];
+    let mut req = httparse::Request::new(&mut slots);
+    let header_end = match req.parse(buf) {
+        Ok(httparse::Status::Complete(end)) => end,
+        Ok(httparse::Status::Partial) => return HeadResult::Partial,
+        Err(_) => return HeadResult::Error(400),
+    };
+
+    let (Some(method), Some(target), Some(version)) = (req.method, req.path, req.version) else {
+        return HeadResult::Error(400);
+    };
+    if !matches!(version, 0 | 1) {
+        return HeadResult::Error(400);
+    }
+    if !target.starts_with('/') {
+        return HeadResult::Error(400);
+    }
+    let (path, query) = match target.split_once('?') {
+        Some((p, q)) => (p.to_string(), Some(q.to_string())),
+        None => (target.to_string(), None),
+    };
+
+    let mut host: Option<String> = None;
+    let mut content_length: Option<usize> = None;
+    let mut has_transfer_encoding = false;
+    let mut empty_transfer_encoding = false;
+    let mut unsupported_content_encoding = false;
+    let mut saw_close = false;
+    let mut saw_keep_alive = false;
+
+    for header in req.headers.iter() {
+        let Ok(raw_value) = std::str::from_utf8(header.value) else {
+            return HeadResult::Error(400);
+        };
+        let value = trim_ows(raw_value);
+        if header.name.eq_ignore_ascii_case("host") {
+            if host.is_some() {
+                // RFC 9112 3.2: more than one Host header is 400.
+                return HeadResult::Error(400);
+            }
+            let Some(parsed_host) = parse_host_header(value, scheme.default_port()) else {
+                return HeadResult::Error(400);
+            };
+            host = Some(parsed_host);
+        } else if header.name.eq_ignore_ascii_case("content-length") {
+            let Some(parsed_len) = parse_content_length(value, content_length) else {
+                return HeadResult::Error(400);
+            };
+            content_length = Some(parsed_len);
+        } else if header.name.eq_ignore_ascii_case("transfer-encoding") {
+            has_transfer_encoding = true;
+            if value.is_empty() {
+                empty_transfer_encoding = true;
+            }
+        } else if header.name.eq_ignore_ascii_case("content-encoding") {
+            for token in value.split(',') {
+                let t = trim_ows(token);
+                if !t.is_empty() && !t.eq_ignore_ascii_case("identity") {
+                    unsupported_content_encoding = true;
+                }
+            }
+        } else if header.name.eq_ignore_ascii_case("connection") {
+            for token in value.split(',') {
+                let t = trim_ows(token);
+                if t.eq_ignore_ascii_case("close") {
+                    saw_close = true;
+                } else if t.eq_ignore_ascii_case("keep-alive") {
+                    saw_keep_alive = true;
+                }
+            }
+        }
+    }
+
+    // RFC 9112 6.3: Transfer-Encoding combined with Content-Length is a framing error (400);
+    // Transfer-Encoding alone (chunked, gzip, etc.) is not implemented (501).
+    if has_transfer_encoding {
+        if content_length.is_some() || empty_transfer_encoding {
+            return HeadResult::Error(400);
+        }
+        return HeadResult::Error(501);
+    }
+    if unsupported_content_encoding {
+        return HeadResult::Error(501);
+    }
+
+    // RFC 9112 3.2: HTTP/1.1 requests MUST include a valid Host header.
+    let host = match host {
+        Some(h) => h,
+        None if version == 1 => return HeadResult::Error(400),
+        None => String::new(),
+    };
+
+    let content_length = content_length.unwrap_or(0);
+    if content_length > MAX_BODY_BYTES {
+        return HeadResult::Error(400);
+    }
+
+    let keep_alive = if version == 1 {
+        !saw_close
+    } else {
+        saw_keep_alive && !saw_close
+    };
+
+    HeadResult::Complete {
+        head: ParsedHead {
+            method: method.to_string(),
+            host,
+            path,
+            query,
+            content_length,
+            keep_alive,
+        },
+        header_end,
+    }
+}
+
+/// Trims HTTP optional whitespace (SP and HTAB, RFC 9110 5.6.3).
+fn trim_ows(s: &str) -> &str {
+    s.trim_matches([' ', '\t'])
+}
+
+/// Parses an HTTP `Host` header value, stripping the scheme's default port and normalizing to
+/// ASCII lowercase. Returns `None` on invalid syntax.
+fn parse_host_header(value: &str, default_port: u16) -> Option<String> {
+    if value.is_empty()
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b'/' | b'@' | b'?' | b'#' | b'\\'))
+    {
+        return None;
+    }
+    let (host, port) = match value.split_once(':') {
+        Some((h, p)) => {
+            if h.is_empty() || p.is_empty() || p.contains(':') {
+                return None;
+            }
+            if !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let port = p.parse::<u16>().ok()?;
+            (h, Some(port))
+        }
+        None => (value, None),
+    };
+    let lower = host.to_ascii_lowercase();
+    match port {
+        Some(p) if p != default_port => Some(format!("{lower}:{p}")),
+        _ => Some(lower),
+    }
+}
+
+/// Parses one `Content-Length` header value (possibly comma-separated) and verifies every value
+/// agrees with `existing` (RFC 9112 6.3).
+fn parse_content_length(value: &str, mut existing: Option<usize>) -> Option<usize> {
+    if value.is_empty() {
+        return None;
+    }
+    for part in value.split(',') {
+        let item = trim_ows(part);
+        if item.is_empty() || !item.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n = item.parse::<usize>().ok()?;
+        match existing {
+            Some(prev) if prev != n => return None,
+            _ => existing = Some(n),
+        }
+    }
+    existing
+}
+
+fn write_response(
+    out: &mut Vec<u8>,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    allow: Option<&[HttpMethod]>,
+    keep_alive: bool,
+    is_head: bool,
+) {
+    let reason = reason_phrase(status);
+    let no_body_status = (100..200).contains(&status) || status == 204 || status == 304;
+    let omit_content_length = (100..200).contains(&status) || status == 204;
+
+    let mut head = String::with_capacity(128);
+    let _ = write!(head, "HTTP/1.1 {status:03} {reason}\r\n");
+    if !omit_content_length {
+        if !no_body_status || !body.is_empty() {
+            let _ = write!(head, "Content-Type: {content_type}\r\n");
+        }
+        let _ = write!(head, "Content-Length: {}\r\n", body.len());
+    }
+    if let Some(methods) = allow
+        && !methods.is_empty()
+    {
+        head.push_str("Allow: ");
+        for (i, method) in methods.iter().enumerate() {
+            if i > 0 {
+                head.push_str(", ");
+            }
+            head.push_str(method.as_str());
+        }
+        head.push_str("\r\n");
+    }
+    let connection = if keep_alive { "keep-alive" } else { "close" };
+    let _ = write!(head, "Connection: {connection}\r\n\r\n");
+
+    out.extend_from_slice(head.as_bytes());
+    if !is_head && !no_body_status {
+        out.extend_from_slice(body);
+    }
+}
+
+fn reason_phrase(status: u16) -> &'static str {
+    match status {
+        100 => "Continue",
+        101 => "Switching Protocols",
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        206 => "Partial Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        303 => "See Other",
+        304 => "Not Modified",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        410 => "Gone",
+        411 => "Length Required",
+        413 => "Content Too Large",
+        414 => "URI Too Long",
+        415 => "Unsupported Media Type",
+        422 => "Unprocessable Content",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        505 => "HTTP Version Not Supported",
+        _ => "Status",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STA: Mac = Mac([0x02, 0, 0, 0, 0, 1]);
+
+    fn sample_table() -> HttpTable {
+        let mut table = HttpTable::new();
+        table.insert(
+            HttpHost::new("plain.orbe.test")
+                .route(HttpMethod::Get, "/config", HttpRoute::ok_json(r#"{"n":5}"#))
+                .route(
+                    HttpMethod::Post,
+                    "/readings",
+                    HttpRoute::text(201, "created"),
+                )
+                .route(HttpMethod::Head, "/config", HttpRoute::ok("ignored-body")),
+        );
+        table.insert(HttpHost::tls("api.orbe.test").route(
+            HttpMethod::Post,
+            "/readings",
+            HttpRoute::text(201, "tls-ok"),
+        ));
+        table
+    }
+
+    #[test]
+    fn route_table_separates_http_and_https_hosts() {
+        let table = sample_table();
+        assert!(table.has_plain_hosts());
+        assert!(table.has_tls_hosts());
+        assert!(matches!(
+            table.lookup(HttpScheme::Http, "plain.orbe.test", "GET", "/config"),
+            RouteMatch::Matched(r) if r.status() == 200
+        ));
+        assert_eq!(
+            table.lookup(HttpScheme::Http, "api.orbe.test", "POST", "/readings"),
+            RouteMatch::NotFound
+        );
+        assert!(matches!(
+            table.lookup(HttpScheme::Https, "api.orbe.test", "POST", "/readings"),
+            RouteMatch::Matched(r) if r.status() == 201
+        ));
+        assert_eq!(
+            table.lookup(HttpScheme::Https, "plain.orbe.test", "GET", "/config"),
+            RouteMatch::NotFound
+        );
+        assert_eq!(
+            table.lookup(HttpScheme::Http, "plain.orbe.test", "DELETE", "/config"),
+            RouteMatch::MethodNotAllowed(vec![HttpMethod::Get, HttpMethod::Head])
+        );
+    }
+
+    #[test]
+    fn host_header_normalizes_case_and_default_port() {
+        assert_eq!(
+            parse_host_header("Plain.Orbe.Test:80", 80).as_deref(),
+            Some("plain.orbe.test")
+        );
+        assert_eq!(
+            parse_host_header("Plain.Orbe.Test:8080", 80).as_deref(),
+            Some("plain.orbe.test:8080")
+        );
+        assert_eq!(
+            parse_host_header("api.orbe.test:443", 443).as_deref(),
+            Some("api.orbe.test")
+        );
+        for bad in ["", ":80", "a:b", "a:99999", "a b", "a/b", "a:80:80"] {
+            assert_eq!(parse_host_header(bad, 80), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn single_byte_chunks_produce_same_output_as_whole_request() {
+        let table = sample_table();
+        let req = b"POST /readings?src=s3 HTTP/1.1\r\nHost: PLAIN.ORBE.TEST:80\r\nContent-Length: 13\r\n\r\n{\"temp\":25.0}";
+
+        let mut whole = HttpConn::new(STA, HttpScheme::Http);
+        let out_whole = whole.feed(Time::from_ps(10), &table, req);
+        assert!(!out_whole.close);
+        assert_eq!(out_whole.records.len(), 1);
+        assert_eq!(out_whole.records[0].path, "/readings");
+        assert_eq!(out_whole.records[0].query.as_deref(), Some("src=s3"));
+        assert_eq!(out_whole.records[0].host, "plain.orbe.test");
+        assert_eq!(out_whole.records[0].body, br#"{"temp":25.0}"#);
+
+        let mut bytewise = HttpConn::new(STA, HttpScheme::Http);
+        let mut combined_bytes = Vec::new();
+        let mut combined_records = Vec::new();
+        let mut combined_events = Vec::new();
+        for b in req {
+            let out = bytewise.feed(Time::from_ps(10), &table, std::slice::from_ref(b));
+            combined_bytes.extend(out.bytes);
+            combined_records.extend(out.records);
+            combined_events.extend(out.events);
+            assert!(!out.close);
+        }
+        assert_eq!(combined_bytes, out_whole.bytes);
+        assert_eq!(combined_records, out_whole.records);
+        assert_eq!(combined_events, out_whole.events);
+        assert_eq!(bytewise, whole);
+    }
+
+    #[test]
+    fn eof_with_truncated_body_returns_400() {
+        let table = sample_table();
+        let mut conn = HttpConn::new(STA, HttpScheme::Http);
+        let req =
+            b"POST /readings HTTP/1.1\r\nHost: plain.orbe.test\r\nContent-Length: 20\r\n\r\nshort";
+        let out1 = conn.feed(Time::from_ps(10), &table, req);
+        assert!(out1.bytes.is_empty());
+        assert!(!out1.close);
+
+        let out2 = conn.on_eof();
+        assert!(out2.close);
+        assert!(out2.records.is_empty());
+        let text = String::from_utf8(out2.bytes).unwrap();
+        assert!(text.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{text}");
+        assert!(text.contains("Connection: close\r\n"), "{text}");
+    }
+}

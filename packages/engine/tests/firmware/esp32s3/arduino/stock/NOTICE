@@ -27,7 +27,7 @@ https://github.com/adafruit/Adafruit_BusIO/archive/refs/tags/1.17.0.tar.gz.
 The wire1 sketch uses Adafruit SSD1306 2.5.17, Adafruit GFX Library 2.0.0 and Adafruit BusIO
 1.17.4 under those same licenses.
 
-The station, adc2wifi and tcp apps also link ESP-IDF's Wi-Fi, PHY and coexistence libraries (esp_wifi/lib,
+The station, adc2wifi, tcp and http apps also link ESP-IDF's Wi-Fi, PHY and coexistence libraries (esp_wifi/lib,
 esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which Espressif ships as object code under the
 Apache License 2.0, and more of Mbed TLS, under the terms above. They link lwIP, Copyright (c)
 2001, 2002 Swedish Institute of Computer Science, under the BSD 3-clause license whose notice is
@@ -137,3 +137,5 @@ adc2wifi     packages/scene/tests/fixtures/esp32s3-stock-adc2wifi
              app 863536 ce7b3a73b3946d5bce90b4e17690b5fe77f2710eda59991ee92a9c1966d451e4
 tcp          packages/scene/tests/fixtures/esp32s3-stock-tcp
              app 856400 a4a0e796ed1324603e594078b7a9232fee76d1dec0b408d1eb0e2f065f19276b
+http         packages/scene/tests/fixtures/esp32s3-stock-http
+             app 980560 205ba77e659bb1991ee7f2fbeed7d0fd5702484f5ef3f83539c5335f1c65d46a

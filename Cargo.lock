@@ -932,6 +932,7 @@ dependencies = [
 name = "orbe-net"
 version = "0.3.1"
 dependencies = [
+ "httparse",
  "orbe-crypto",
  "orbe-model",
  "orbe-net",
