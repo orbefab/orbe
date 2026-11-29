@@ -1,11 +1,12 @@
 //! The subnet behind the access point. A station's MSDUs come in after IEEE 802.2 LLC/SNAP
 //! (RFC 1042), and the router answers ARP for its address (RFC 826), leases addresses over
-//! DHCP (RFC 2131), answers pings (RFC 792), and serves DNS (RFC 1035) and SNTP (RFC 4330).
-//! Every answer is made at the time its request lands. Anything else is dropped.
+//! DHCP (RFC 2131), answers pings (RFC 792), serves DNS (RFC 1035) and SNTP (RFC 4330), and
+//! terminates server-side TCP (RFC 9293) on configured listening ports. Anything else is dropped.
 
 mod dhcp;
 mod dns;
 mod sntp;
+pub(crate) mod tcp;
 
 use std::net::Ipv4Addr;
 
@@ -13,6 +14,8 @@ use orbe_model::Time;
 
 use crate::rsn::LLC_SNAP;
 use crate::{Event, Mac};
+
+pub use tcp::{TcpId, TcpPeer};
 
 const IPV4: u16 = 0x0800;
 const ARP: u16 = 0x0806;
@@ -120,41 +123,134 @@ impl Subnet {
     }
 }
 
-/// What the router answers an MSDU with: the MSDU it sends the station, from its LLC header
-/// on, and the row it makes.
-pub(crate) struct Answer {
+/// Mutable per-run state of the subnet: DHCP leases and server-side TCP state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SubnetState {
+    /// The station each DHCP lease went to, in the order of the leases. A station keeps its
+    /// lease for good.
+    pub(crate) leased: Vec<Mac>,
+    pub(crate) tcp: tcp::Tcp,
+}
+
+/// One outgoing MSDU (from its LLC/SNAP header on) to a station.
+pub(crate) struct Outgoing {
+    pub(crate) sta: Mac,
     pub(crate) msdu: Vec<u8>,
-    pub(crate) event: Option<Event>,
+}
+
+/// Zero to N outgoing frames and zero to N rows produced by one MSDU, timer or listener call.
+#[derive(Default)]
+pub(crate) struct Outcome {
+    pub(crate) frames: Vec<Outgoing>,
+    pub(crate) rows: Vec<Event>,
+}
+
+impl SubnetState {
+    pub(crate) fn new(tcp_ports: &[u16]) -> SubnetState {
+        let mut state = SubnetState::default();
+        for &port in tcp_ports {
+            state.tcp.listen(port);
+        }
+        state
+    }
+
+    pub(crate) fn next_deadline(&self) -> Option<Time> {
+        self.tcp.next_deadline()
+    }
+
+    pub(crate) fn on_timeout(&mut self, at: Time, subnet: &Subnet) -> Outcome {
+        let mut segs = Vec::new();
+        self.tcp.on_timeout(at, subnet.router, &mut segs);
+        wrap_tcp_segments(subnet.router, segs)
+    }
+
+    pub(crate) fn tcp_read(&mut self, at: Time, subnet: &Subnet, id: TcpId) -> (Vec<u8>, Outcome) {
+        let mut segs = Vec::new();
+        let bytes = self.tcp.read(at, subnet.router, id, &mut segs);
+        (bytes, wrap_tcp_segments(subnet.router, segs))
+    }
+
+    pub(crate) fn tcp_write(
+        &mut self,
+        at: Time,
+        subnet: &Subnet,
+        id: TcpId,
+        data: &[u8],
+    ) -> (usize, Outcome) {
+        let mut segs = Vec::new();
+        let written = self.tcp.write(at, subnet.router, id, data, &mut segs);
+        (written, wrap_tcp_segments(subnet.router, segs))
+    }
+
+    pub(crate) fn tcp_close(&mut self, at: Time, subnet: &Subnet, id: TcpId) -> Outcome {
+        let mut segs = Vec::new();
+        self.tcp.close(at, subnet.router, id, &mut segs);
+        wrap_tcp_segments(subnet.router, segs)
+    }
+
+    pub(crate) fn tcp_abort(&mut self, subnet: &Subnet, id: TcpId) -> Outcome {
+        let mut segs = Vec::new();
+        self.tcp.abort(subnet.router, id, &mut segs);
+        wrap_tcp_segments(subnet.router, segs)
+    }
+}
+
+fn wrap_msdu(ethertype: u16, packet: &[u8]) -> Vec<u8> {
+    let mut msdu = Vec::with_capacity(LLC_SNAP.len() + 2 + packet.len());
+    msdu.extend(LLC_SNAP);
+    msdu.extend(ethertype.to_be_bytes());
+    msdu.extend(packet);
+    msdu
+}
+
+fn wrap_tcp_segments(router: Ipv4Addr, segs: Vec<tcp::SegmentOut>) -> Outcome {
+    let frames = segs
+        .into_iter()
+        .map(|seg| Outgoing {
+            sta: seg.sta,
+            msdu: wrap_msdu(IPV4, &datagram(router, seg.dst_ip, tcp::TCP, &seg.payload)),
+        })
+        .collect();
+    Outcome {
+        frames,
+        rows: Vec::new(),
+    }
 }
 
 /// The router's answer to the MSDU `msdu`, from its LLC header on, that station `sta` sent at
-/// `at` to `da`, under `subnet`, its router at `router`. `leased` holds the station each lease
-/// went to, in order.
+/// `at` to `da`, under `subnet`, its router at `router`.
 pub(crate) fn answer(
     subnet: &Subnet,
-    leased: &mut Vec<Mac>,
+    state: &mut SubnetState,
     router: Mac,
     at: Time,
     sta: Mac,
     da: Mac,
     msdu: &[u8],
-) -> Option<Answer> {
+) -> Outcome {
     if da != router && da != Mac::BROADCAST {
-        return None;
+        return Outcome::default();
     }
-    let (ethertype, body) = msdu.strip_prefix(&LLC_SNAP)?.split_first_chunk::<2>()?;
-    let (ethertype, packet, event) = match u16::from_be_bytes(*ethertype) {
-        ARP => (ARP, arp(subnet, router, body)?, None),
-        IPV4 => {
-            let (packet, event) = ipv4(subnet, leased, at, sta, body)?;
-            (IPV4, packet, event)
-        }
-        _ => return None,
+    let Some((ethertype, body)) = msdu
+        .strip_prefix(&LLC_SNAP)
+        .and_then(|rest| rest.split_first_chunk::<2>())
+    else {
+        return Outcome::default();
     };
-    let mut msdu = LLC_SNAP.to_vec();
-    msdu.extend(ethertype.to_be_bytes());
-    msdu.extend(packet);
-    Some(Answer { msdu, event })
+    match u16::from_be_bytes(*ethertype) {
+        ARP => match arp(subnet, router, body) {
+            Some(packet) => Outcome {
+                frames: vec![Outgoing {
+                    sta,
+                    msdu: wrap_msdu(ARP, &packet),
+                }],
+                rows: Vec::new(),
+            },
+            None => Outcome::default(),
+        },
+        IPV4 => ipv4(subnet, state, at, sta, body),
+        _ => Outcome::default(),
+    }
 }
 
 /// An ARP Request for the router's address gets a Reply from the router. So does a probe for
@@ -223,42 +319,61 @@ fn datagram(src: Ipv4Addr, dst: Ipv4Addr, protocol: u8, payload: &[u8]) -> Vec<u
 }
 
 /// A datagram from the station to the router's address, or to a broadcast address for DHCP.
-fn ipv4(
-    subnet: &Subnet,
-    leased: &mut Vec<Mac>,
-    at: Time,
-    sta: Mac,
-    packet: &[u8],
-) -> Option<(Vec<u8>, Option<Event>)> {
-    let ip = Datagram::parse(packet)?;
+fn ipv4(subnet: &Subnet, state: &mut SubnetState, at: Time, sta: Mac, packet: &[u8]) -> Outcome {
+    let Some(ip) = Datagram::parse(packet) else {
+        return Outcome::default();
+    };
     let to_router = ip.dst == subnet.router;
     let broadcast = ip.dst == Ipv4Addr::BROADCAST || ip.dst == subnet.broadcast();
     match ip.protocol {
-        ICMP if to_router => {
-            let reply = echo(ip.payload)?;
-            Some((datagram(subnet.router, ip.src, ICMP, &reply), None))
+        ICMP if to_router => match echo(ip.payload) {
+            Some(reply) => Outcome {
+                frames: vec![Outgoing {
+                    sta,
+                    msdu: wrap_msdu(IPV4, &datagram(subnet.router, ip.src, ICMP, &reply)),
+                }],
+                rows: Vec::new(),
+            },
+            None => Outcome::default(),
+        },
+        tcp::TCP if to_router && !ip.src.is_unspecified() && !ip.src.is_broadcast() => {
+            let mut segs = Vec::new();
+            state
+                .tcp
+                .receive(at, subnet.router, sta, ip.src, ip.payload, &mut segs);
+            wrap_tcp_segments(subnet.router, segs)
         }
         UDP if to_router || broadcast => {
-            let (sport, dport, data) = udp(&ip)?;
-            let (dst, port, reply, event) = match dport {
+            let Some((sport, dport, data)) = udp(&ip) else {
+                return Outcome::default();
+            };
+            let Some((dst, port, reply, event)) = (match dport {
                 DHCP_SERVER if sport == DHCP_CLIENT => {
-                    let (dst, reply, event) = dhcp::answer(subnet, leased, sta, data)?;
-                    (dst, DHCP_CLIENT, reply, event)
+                    dhcp::answer(subnet, &mut state.leased, sta, data)
+                        .map(|(dst, reply, event)| (dst, DHCP_CLIENT, reply, event))
                 }
                 DNS | NTP if to_router && !ip.src.is_unspecified() && !ip.src.is_broadcast() => {
-                    let (reply, event) = if dport == DNS {
-                        dns::answer(subnet, sta, data)?
+                    let result = if dport == DNS {
+                        dns::answer(subnet, sta, data)
                     } else {
-                        sntp::answer(subnet.epoch, at, sta, data)?
+                        sntp::answer(subnet.epoch, at, sta, data)
                     };
-                    (ip.src, sport, reply, Some(event))
+                    result.map(|(reply, event)| (ip.src, sport, reply, Some(event)))
                 }
-                _ => return None,
+                _ => None,
+            }) else {
+                return Outcome::default();
             };
             let segment = udp_segment(subnet.router, dport, dst, port, &reply);
-            Some((datagram(subnet.router, dst, UDP, &segment), event))
+            Outcome {
+                frames: vec![Outgoing {
+                    sta,
+                    msdu: wrap_msdu(IPV4, &datagram(subnet.router, dst, UDP, &segment)),
+                }],
+                rows: event.into_iter().collect(),
+            }
         }
-        _ => None,
+        _ => Outcome::default(),
     }
 }
 
@@ -285,7 +400,7 @@ fn udp<'a>(ip: &Datagram<'a>) -> Option<(u16, u16, &'a [u8])> {
         return None;
     }
     let segment = &segment[..len];
-    if sum != 0 && checksum(&[&pseudo_header(ip.src, ip.dst, len), segment]) != 0 {
+    if sum != 0 && checksum(&[&pseudo_header(ip.src, ip.dst, UDP, len), segment]) != 0 {
         return None;
     }
     Some((u16_at(segment, 0)?, u16_at(segment, 2)?, &segment[8..]))
@@ -300,7 +415,7 @@ fn udp_segment(src: Ipv4Addr, sport: u16, dst: Ipv4Addr, dport: u16, data: &[u8]
     out.extend([0, 0]);
     out.extend(data);
     // A computed 0 goes as all ones, since 0 means no checksum.
-    let sum = match checksum(&[&pseudo_header(src, dst, len), &out]) {
+    let sum = match checksum(&[&pseudo_header(src, dst, UDP, len), &out]) {
         0 => 0xffff,
         sum => sum,
     };
@@ -308,12 +423,12 @@ fn udp_segment(src: Ipv4Addr, sport: u16, dst: Ipv4Addr, dport: u16, data: &[u8]
     out
 }
 
-/// The pseudo-header a UDP checksum covers.
-fn pseudo_header(src: Ipv4Addr, dst: Ipv4Addr, len: usize) -> [u8; 12] {
+/// The IPv4 pseudo-header a UDP or TCP checksum covers.
+pub(super) fn pseudo_header(src: Ipv4Addr, dst: Ipv4Addr, protocol: u8, len: usize) -> [u8; 12] {
     let mut out = [0; 12];
     out[..4].copy_from_slice(&src.octets());
     out[4..8].copy_from_slice(&dst.octets());
-    out[9] = UDP;
+    out[9] = protocol;
     out[10..].copy_from_slice(&(len as u16).to_be_bytes());
     out
 }
@@ -321,7 +436,7 @@ fn pseudo_header(src: Ipv4Addr, dst: Ipv4Addr, len: usize) -> [u8; 12] {
 /// The Internet checksum of the parts, taken in order as one run of octets (RFC 1071): the
 /// one's complement of the one's complement sum of its 16-bit words. A run with its checksum
 /// in place sums to 0.
-fn checksum(parts: &[&[u8]]) -> u16 {
+pub(super) fn checksum(parts: &[&[u8]]) -> u16 {
     let mut sum: u32 = 0;
     let mut odd: Option<u8> = None;
     for &b in parts.iter().flat_map(|part| part.iter()) {
@@ -339,7 +454,7 @@ fn checksum(parts: &[&[u8]]) -> u16 {
     !(sum as u16)
 }
 
-fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
+pub(super) fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
 }
 
@@ -417,6 +532,11 @@ pub(crate) mod tests {
         msdu(IPV4, &datagram(src, dst, UDP, &segment))
     }
 
+    pub(crate) struct Answer {
+        pub(crate) msdu: Vec<u8>,
+        pub(crate) event: Option<Event>,
+    }
+
     /// The UDP data of an answer, after checking its headers and checksums.
     pub(crate) fn udp_data(answer: &Answer) -> Vec<u8> {
         let packet = answer.msdu.strip_prefix(&msdu(IPV4, &[])[..]).unwrap();
@@ -426,7 +546,20 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn ask(subnet: &Subnet, leased: &mut Vec<Mac>, msdu: &[u8]) -> Option<Answer> {
-        answer(subnet, leased, ROUTER, Time::ZERO, STA, ROUTER, msdu)
+        let mut state = SubnetState {
+            leased: std::mem::take(leased),
+            tcp: tcp::Tcp::new(),
+        };
+        let mut outcome = answer(subnet, &mut state, ROUTER, Time::ZERO, STA, ROUTER, msdu);
+        *leased = state.leased;
+        let frame = outcome.frames.pop()?;
+        assert!(outcome.frames.is_empty());
+        let event = outcome.rows.pop();
+        assert!(outcome.rows.is_empty());
+        Some(Answer {
+            msdu: frame.msdu,
+            event,
+        })
     }
 
     fn arp_request(spa: [u8; 4], tpa: [u8; 4]) -> Vec<u8> {
@@ -508,10 +641,11 @@ pub(crate) mod tests {
         );
         let late = Time::from_ps(u64::MAX);
         let subnet = with(MAX_EPOCH);
-        let answer = answer(&subnet, &mut vec![], ROUTER, late, STA, ROUTER, &request).unwrap();
+        let mut state = SubnetState::default();
+        let outcome = answer(&subnet, &mut state, ROUTER, late, STA, ROUTER, &request);
         let row = crate::Row {
             at: late,
-            event: answer.event.unwrap(),
+            event: outcome.rows.into_iter().next().unwrap(),
         };
         assert!(
             row.json().contains(r#""sent":"9999-12-31T23:59:59."#),
@@ -566,7 +700,12 @@ pub(crate) mod tests {
         let good = udp_msdu(sta, 5000, subnet.router, DNS, &query);
         assert!(ask(&subnet, &mut vec![], &good).is_some());
         let other = Mac([0x02, 0, 0, 0, 0, 9]);
-        assert!(answer(&subnet, &mut vec![], ROUTER, Time::ZERO, STA, other, &good).is_none());
+        let mut state = SubnetState::default();
+        assert!(
+            answer(&subnet, &mut state, ROUTER, Time::ZERO, STA, other, &good)
+                .frames
+                .is_empty()
+        );
         // More Fragments.
         let mut fragment = good.clone();
         fragment[8 + 6] = 0x20;
@@ -629,14 +768,49 @@ pub(crate) mod tests {
                 &request,
             ));
         }
-        let mut leased = Vec::new();
+        // Add TCP SYN segments (for both open and closed ports) to the fuzz corpus.
+        for (dport, flags) in [(7000u16, 0x02u8), (7001, 0x02), (7000, 0x18)] {
+            let mut seg = vec![0; 24];
+            seg[0..2].copy_from_slice(&40000u16.to_be_bytes());
+            seg[2..4].copy_from_slice(&dport.to_be_bytes());
+            seg[4..8].copy_from_slice(&1000u32.to_be_bytes());
+            seg[12] = 6 << 4;
+            seg[13] = flags;
+            seg[14..16].copy_from_slice(&5760u16.to_be_bytes());
+            seg[20..24].copy_from_slice(&[2, 4, 0x05, 0x9c]);
+            let sum = checksum(&[
+                &pseudo_header(sta, subnet.router, tcp::TCP, seg.len()),
+                &seg,
+            ]);
+            seg[16..18].copy_from_slice(&sum.to_be_bytes());
+            requests.push(msdu(IPV4, &datagram(sta, subnet.router, tcp::TCP, &seg)));
+        }
+        let mut state = SubnetState::new(&[7000]);
         for request in &requests {
             assert!(
-                ask(&subnet, &mut leased, request).is_some(),
+                !answer(
+                    &subnet,
+                    &mut state,
+                    ROUTER,
+                    Time::ZERO,
+                    STA,
+                    ROUTER,
+                    request
+                )
+                .frames
+                .is_empty(),
                 "{request:02x?}"
             );
             for len in 0..request.len() {
-                let _ = ask(&subnet, &mut leased, &request[..len]);
+                let _ = answer(
+                    &subnet,
+                    &mut state,
+                    ROUTER,
+                    Time::ZERO,
+                    STA,
+                    ROUTER,
+                    &request[..len],
+                );
             }
         }
         let mut rng = Rng(0x2545_f491_4f6c_dd1d);
@@ -649,7 +823,7 @@ pub(crate) mod tests {
             if rng.below(3) == 0 {
                 msdu.truncate(rng.below(msdu.len() as u64 + 1) as usize);
             }
-            let _ = ask(&subnet, &mut leased, &msdu);
+            let _ = answer(&subnet, &mut state, ROUTER, Time::ZERO, STA, ROUTER, &msdu);
             // The same past the checksums, so the parsers see the corruption.
             if msdu.len() > 8 + 20 && msdu[6..8] == [8, 0] {
                 let ihl = usize::from(msdu[8] & 0xf) * 4;
@@ -657,11 +831,26 @@ pub(crate) mod tests {
                     msdu[8 + 10..8 + 12].fill(0);
                     let sum = checksum(&[&msdu[8..8 + ihl]]);
                     msdu[8 + 10..8 + 12].copy_from_slice(&sum.to_be_bytes());
-                    if msdu[8 + 9] == UDP && msdu.len() >= 8 + ihl + 8 {
+                    let proto = msdu[8 + 9];
+                    if proto == UDP && msdu.len() >= 8 + ihl + 8 {
                         msdu[8 + ihl + 6..8 + ihl + 8].fill(0);
+                    } else if proto == tcp::TCP
+                        && let Some(total) = u16_at(&msdu[8..], 2).map(usize::from)
+                        && total >= ihl + 20
+                        && 8 + total <= msdu.len()
+                    {
+                        let src = ipv4_at(&msdu[8..], 12).unwrap();
+                        let dst = ipv4_at(&msdu[8..], 16).unwrap();
+                        msdu[8 + ihl + 16..8 + ihl + 18].fill(0);
+                        let seg_len = total - ihl;
+                        let sum = checksum(&[
+                            &pseudo_header(src, dst, tcp::TCP, seg_len),
+                            &msdu[8 + ihl..8 + total],
+                        ]);
+                        msdu[8 + ihl + 16..8 + ihl + 18].copy_from_slice(&sum.to_be_bytes());
                     }
                 }
-                let _ = ask(&subnet, &mut leased, &msdu);
+                let _ = answer(&subnet, &mut state, ROUTER, Time::ZERO, STA, ROUTER, &msdu);
             }
         }
     }

@@ -1599,6 +1599,36 @@ impl Actives {
         Ok(())
     }
 
+    /// Runs `f` on both committed and ahead copies of the network after syncing them at
+    /// `accepted`. Callers must resettle any unaccepted landing afterwards.
+    #[cfg(test)]
+    pub(crate) fn with_network_twin<R>(
+        &mut self,
+        world: &World,
+        accepted: Time,
+        mut f: impl FnMut(&mut orbe_net::Network) -> R,
+    ) -> Option<R> {
+        let slot = self
+            .committed
+            .iter()
+            .position(|core| matches!(core, Core::Net(_)))?;
+        if !matches!(self.ahead[slot].reach, Reach::Twin(twin) if twin == accepted) {
+            self.ahead[slot].rewind(world, &self.committed[slot], accepted);
+            self.ahead[slot].commit(&mut self.committed[slot], &mut self.staged);
+        }
+        let result = match &mut self.committed[slot] {
+            Core::Net(net) => net.with_network(&mut f),
+            _ => unreachable!(),
+        };
+        match &mut self.ahead[slot].core {
+            Core::Net(net) => {
+                let _ = net.with_network(&mut f);
+            }
+            _ => unreachable!(),
+        }
+        Some(result)
+    }
+
     /// Each frame a landing handed on, with its sender's slot.
     #[cfg(test)]
     pub(crate) fn aired(&self) -> &[(usize, AirFrame)] {

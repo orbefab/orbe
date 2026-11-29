@@ -1,0 +1,15 @@
+// Joins a WPA2 access point, exchanges multi-segment TCP data on an open port, closes with FIN,
+// and checks immediate refusal on a closed port. The app is the stock sketch
+// packages/engine/tests/firmware/esp32s3/arduino/stock/tcp.
+{
+  "format": 1,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    }
+  },
+  "wires": [],
+  "ground": "board.GND"
+}
