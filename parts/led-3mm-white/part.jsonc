@@ -8,7 +8,7 @@
   "tags": ["led", "light", "indicator", "through-hole", "white"],
   "license": "MIT OR Apache-2.0",
   "docs": {
-    "Kingbright L-934QWC-D, Spec No DSAE9128, Rev V.3": null,
+    "Kingbright L-934QWC-D, Spec No DSAE9128, Rev V.3": "https://www.farnell.com/datasheets/512996.pdf",
   },
   "real": { "maker": "Kingbright", "number": "L-934QWC-D", "datasheet": "Kingbright L-934QWC-D, Spec No DSAE9128, Rev V.3" },
   "pins": { "anode": [1], "cathode": [2] },

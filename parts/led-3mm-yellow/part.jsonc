@@ -8,7 +8,7 @@
   "tags": ["led", "light", "indicator", "through-hole", "yellow"],
   "license": "MIT OR Apache-2.0",
   "docs": {
-    "Kingbright L-934YD, Spec No DSAA9497, Rev V.11B": null,
+    "Kingbright L-934YD, Spec No DSAA9497, Rev V.11B": "https://static.rapidonline.com/pdf/55-0812.pdf",
   },
   "real": { "maker": "Kingbright", "number": "L-934YD", "datasheet": "Kingbright L-934YD, Spec No DSAA9497, Rev V.11B" },
   "buy": [

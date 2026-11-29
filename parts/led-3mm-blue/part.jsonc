@@ -8,7 +8,7 @@
   "tags": ["led", "light", "indicator", "through-hole", "blue"],
   "license": "MIT OR Apache-2.0",
   "docs": {
-    "Kingbright L-934VBC-D, Spec No DSAP9934, Rev V.1B": null,
+    "Kingbright L-934VBC-D, Spec No DSAP9934, Rev V.1B": "https://www.tme.eu/Document/d03a73469836d23a9c831fa719450b0a/L-934VBC-D%28Ver.1B%29.pdf",
   },
   "real": { "maker": "Kingbright", "number": "L-934VBC-D", "datasheet": "Kingbright L-934VBC-D, Spec No DSAP9934, Rev V.1B" },
   "buy": [
