@@ -2,7 +2,7 @@
 // are the engine's U3 stand-ins, from packages/engine/tests/circuits/atmega-board-button/netlist.json, parts
 // `usb_tx` and `usb_dtr`.
 {
-  "format": 1, "part": "atmega16u2-qfn32", "version": "0.2.0", "listed": false, "title": "ATmega16U2 USB controller, QFN-32", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "atmega16u2-qfn32", "version": "0.2.1", "listed": false, "title": "ATmega16U2 USB controller, QFN-32", "license": "MIT OR Apache-2.0",
   "summary": "ATmega16U2-MU USB controller in a 5 x 5 mm QFN-32. The dot marks lead 1. The exposed pad is lead 33.",
   "tags": ["microcontroller", "avr", "usb", "qfn"],
   "docs": {
@@ -25,6 +25,7 @@
         "space": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "On a 5.0 V supply the chip's high is that rail. Figure 27-13 starts at VCC at 0 mA. Space is the ground rail." } } },
         "events": [],
       },
+      "series_resistance": { "value": 80.0, "unit": "ohm", "source": { "datasheet": { "doc": "Microchip 7799E, ATmega8U2/16U2/32U2", "at": "section 26.2 DC Characteristics (VCC = 5 V): VOH minimum 4.2 V at IOH = -10 mA on Standard IOs; (5.0 V - 4.2 V) / 10 mA = 80 ohm (VOL max is 0.7 V at 10 mA, 70 ohm)", "basis": "min" } } },
       "pins": { "p": "PD3", "n": "GND" },
     },
     "host_dtr": {
@@ -34,6 +35,7 @@
         "initial": { "value": 5.0, "unit": "V", "source": { "closed_form": { "note": "PD7 high is the 5.0 V rail. Figure 27-13 starts at VCC at 0 mA." } } },
         "events": [],
       },
+      "series_resistance": { "value": 80.0, "unit": "ohm", "source": { "datasheet": { "doc": "Microchip 7799E, ATmega8U2/16U2/32U2", "at": "section 26.2 DC Characteristics (VCC = 5 V): VOH minimum 4.2 V at IOH = -10 mA on Standard IOs; (5.0 V - 4.2 V) / 10 mA = 80 ohm (VOL max is 0.7 V at 10 mA, 70 ohm)", "basis": "min" } } },
       "pins": { "p": "PD7", "n": "GND" },
     },
   },
@@ -43,6 +45,6 @@
       "XTAL1", "XTAL2", "VCC", "PC2", "PD0", "PD1", "PD2", "PD4", "PD5", "PD6", "PB0", "PB1", "PB2", "PB3", "PB4", "PB5",
       "PB6", "PB7", "PC7", "PC6", "RESET", "PC5", "PC4", "UCAP", "UGND", "DP", "DM", "UVCC", "AVCC",
     ],
-    "why": "The engine has no ATmega16U2. A serial source stands in for TXD1 on PD3 and a steps source for DTR on PD7.",
+    "why": "The engine has no ATmega16U2. A serial source stands in for TXD1 on PD3 and a steps source for DTR on PD7, each behind 80 ohm from section 26.2 VOH min (4.2 V at -10 mA on 5 V; VOL max 0.7 V at 10 mA, 70 ohm, is not modeled separately).",
   }],
 }

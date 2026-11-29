@@ -94,7 +94,7 @@ A deck with a transistor also shunts every net but ground to ground with 1e12 oh
 
 A linear regulator is the branch in [netlist.md](netlist.md#linear-regulator). `bx_<name>_v` sets the voltage of `x_<name>` from ground. `vx_<name>` reads the pass current from `x_<name>` to `out`, and that current is `-#<name>.iout`. `fx_<name>` returns the same current from `in` to ground. `bx_<name>_g` sets the ground current into `x_<name>_g`, and `vx_<name>_g` reads it from `in` to that node. `#<name>.iin` is the sum of the two ammeters. The deck does not shunt `x_<name>` or `x_<name>_g`. It does shunt every external net but ground. A deck with a linear regulator reserves names starting with `x_` in either analysis. `p` is `(V(in) - V(gnd)) * iin + (V(out) - V(gnd)) * iout`.
 
-A source with a waveform writes `dc <initial>` in an operating point deck, the value the engine's operating point holds. A transient deck is described below.
+A source with a waveform writes `dc <initial>` in an operating point deck, the value the engine's operating point holds. A `voltage_source` with `series_resistance` splits into `rx_<name>_s` from `p` to `x_<name>` and `v<name>` from `x_<name>` to `n`, reserving names starting with `x_` and leaving `x_<name>` unshunted so `i(v<name>)` matches the engine's branch current. A transient deck is described below.
 
 The options are `temp=25 tnom=25 reltol=1e-9 abstol=1e-15 vntol=1e-12 gmin=1e-12`. 25 C with `tnom` equal to `temp` matches the engine's 298.15 K with no temperature scaling. The tolerances are tighter than ngspice's defaults, so ngspice's own error stays far under the comparison bound.
 

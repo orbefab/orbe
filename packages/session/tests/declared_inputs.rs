@@ -100,36 +100,40 @@ fn a_live_session_lands_the_same_inputs_after_the_attempt_that_passed_them() {
     assert!(printed(&lines, "ldr.i = 15.0 mA"), "{}", lines.join("\n"));
 }
 
-/// The button test's press, after a step whose last attempt tried past 400 ms. The pin the
-/// button pulls low falls at 400 ms, and the LED turns green. The same holds when the step to
-/// 400 ms is split after the attempt that passed it, so a declaration made only once the time
-/// is near would be too late.
+/// The button test's press, and a press at 200 ms after a step whose last attempt tried past
+/// 200 ms (to 203.20734287 ms). The pin the button pulls low falls at the asked time, and the LED
+/// turns green. The same holds when the step to 200 ms is split after the attempt that passed it,
+/// so a declaration made only once the time is near would be too late.
 #[test]
-fn the_devkitc_press_lands_at_400_ms() {
-    for steps in ["step 400ms", "step 399700us\nstep 300us"] {
+fn the_devkitc_press_lands_at_its_declared_time() {
+    for (at, steps) in [
+        ("400ms", "step 400ms"),
+        ("200ms", "step 200ms"),
+        ("200ms", "step 199700us\nstep 300us"),
+    ] {
         let script = format!(
             "open\n{steps}\npress @btn1\nstep 80ms\nexpect @board.led rgb(0,40,0)\nexpect no diagnostics\n"
         );
         let lines = tested(&devkitc(), &script);
         assert!(
-            printed(&lines, "pressed btn1 at t=400ms;"),
-            "{}",
+            printed(&lines, &format!("pressed btn1 at t={at};")),
+            "{at} ({steps}):\n{}",
             lines.join("\n")
         );
         assert!(
-            printed(&lines, "\n  400ms board.GPIO4 low"),
-            "{}",
+            printed(&lines, &format!("\n  {at} board.GPIO4 low")),
+            "{at} ({steps}):\n{}",
             lines.join("\n")
         );
     }
 }
 
-/// A live session lands that press where it always has.
+/// A live session lands the 200 ms press after the attempt that passed 200 ms.
 #[test]
-fn a_live_devkitc_press_lands_after_the_attempt_that_passed_400_ms() {
-    let lines = live(&devkitc(), "open\nstep 400ms\npress @btn1\n");
+fn a_live_devkitc_press_lands_after_the_attempt_that_passed_200_ms() {
+    let lines = live(&devkitc(), "open\nstep 200ms\npress @btn1\n");
     assert!(
-        printed(&lines, "pressed btn1 at t=401.52607112ms;"),
+        printed(&lines, "pressed btn1 at t=203.20734287ms;"),
         "{}",
         lines.join("\n")
     );

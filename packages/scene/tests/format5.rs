@@ -357,3 +357,22 @@ fn accepted_warnings_checks_format_7_and_rejects_wildcards_and_leaf_parts() {
         "{leaf_found:#?}"
     );
 }
+
+#[test]
+fn voltage_source_series_resistance_before_format_7_is_told_to_set_format_7() {
+    for id in ["ch340g", "cp2102n-qfn28", "atmega16u2-qfn32"] {
+        let found = findings(&in_format(id, 7, 6));
+        assert!(
+            found.iter().any(|d| {
+                d.code == Code::Syntax
+                    && d.message
+                        == "the engine's `voltage_source` takes `series_resistance` only in part format 7; this file is format 6"
+                    && d.hint == "set \"format\": 7 in this part file"
+            }),
+            "{id}: {found:#?}"
+        );
+        let text =
+            fs::read_to_string(common::repo().join(format!("parts/{id}/part.jsonc"))).unwrap();
+        assert_eq!(findings(&text), [], "{id}");
+    }
+}

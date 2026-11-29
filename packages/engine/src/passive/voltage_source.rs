@@ -9,20 +9,26 @@ use crate::mna::{Probe, Stamp, Unknowns};
 use crate::name::Quantity;
 use crate::name::{Name, Ref};
 use crate::netlist::json::waveform::{VOLT, VOLTAGE, WireWaveform, resolve_waveform};
-use crate::netlist::json::{ParseCtx, PinMap, resolve_pins, resolve_rating};
+use crate::netlist::json::{
+    ParseCtx, PinMap, WireValue, resolve_pins, resolve_rating, resolve_value,
+};
 use crate::netlist::{
     Conduction, Kind, LevelField, NetId, Schedule, Serial, SerialField, Value, Waveform,
 };
 use crate::newton::Side;
 
-/// Ideal voltage source. V(p) - V(n) = voltage. Only parse builds one, so `p` and `n` are on two
-/// nets.
+/// Voltage source, with an optional series resistance. With none, `V(p) - V(n) = voltage`.
+/// With one, `V(p) - V(n) = voltage + series_resistance * i`, where `i` enters `p` and leaves `n`.
+/// Only parse builds one, so `p` and `n` are on two nets.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoltageSource {
     /// Nets of pins `p`, `n`.
     pub pins: [NetId; 2],
     /// Volt. Any finite value.
     pub voltage: Waveform,
+    /// Ohm, greater than 0. Output/series resistance in series with `voltage`. `None` is an ideal
+    /// voltage source.
+    pub series_resistance: Option<Value>,
     /// Ampere, greater than 0: the most the supply delivers, which bounds `i`. `None` when the
     /// part has no `ratings` object or its `current` is `null`.
     pub max_current: Option<Rating>,
@@ -38,6 +44,9 @@ pub(crate) struct WireVoltageSource {
     pub(crate) name: String,
     pins: PinMap,
     voltage: WireWaveform,
+    /// Absent on an ideal voltage source.
+    #[serde(default)]
+    series_resistance: Option<WireValue>,
     /// Optional, so a source written before sources had ratings keeps its meaning.
     #[serde(default)]
     ratings: Option<WireVoltageSourceRatings>,
@@ -65,6 +74,7 @@ pub(crate) fn resolve_voltage_source(
     let WireVoltageSource {
         pins,
         voltage,
+        series_resistance,
         ratings,
         ..
     } = wire;
@@ -85,16 +95,25 @@ pub(crate) fn resolve_voltage_source(
         None
     });
     let voltage = resolve_waveform(part_ref, &VOLTAGE, voltage, out);
+    let series_resistance = match series_resistance {
+        None => Some(None),
+        Some(ohms) => {
+            resolve_value(part_ref, "series_resistance", "ohm", true, ohms, out).map(Some)
+        }
+    };
     let max_current = match ratings {
         None => Some(None),
         Some(ratings) => resolve_rating(part_ref, "ratings.current", "A", ratings.current, out),
     };
-    match (pins, voltage, max_current) {
-        (Some(pins), Some(voltage), Some(max_current)) => Some(VoltageSource {
-            pins,
-            voltage,
-            max_current,
-        }),
+    match (pins, voltage, series_resistance, max_current) {
+        (Some(pins), Some(voltage), Some(series_resistance), Some(max_current)) => {
+            Some(VoltageSource {
+                pins,
+                voltage,
+                series_resistance,
+                max_current,
+            })
+        }
         _ => None,
     }
 }
@@ -118,7 +137,20 @@ impl Kind for VoltageSource {
     #[inline]
     fn stamp(&self, stamp: &mut Stamp<'_>) {
         let volts = stamp.conditions.level(&self.voltage);
-        stamp.voltage_source(self.pins[0], self.pins[1], 0, volts);
+        match &self.series_resistance {
+            None => stamp.voltage_source(self.pins[0], self.pins[1], 0, volts),
+            Some(r) => {
+                stamp.branch_current(self.pins[0], self.pins[1], 0);
+                stamp.branch_row(
+                    self.pins[0],
+                    self.pins[1],
+                    0,
+                    -r.si.get(),
+                    1.0,
+                    volts * stamp.conditions.source_scale,
+                );
+            }
+        }
     }
     fn reads_iterate(&self) -> bool {
         false
@@ -165,5 +197,204 @@ impl Kind for VoltageSource {
     }
     fn serial_mut(&mut self) -> Option<&mut Serial> {
         self.voltage.serial_mut()
+    }
+}
+
+#[cfg(test)]
+mod series_resistance {
+    use crate::diagnostic::{Diagnostic, ValueRule};
+    use crate::name::Ref;
+    use crate::run_folder::Results;
+
+    fn op_of(json: &str) -> Results {
+        let netlist = crate::netlist::parse(json.as_bytes()).expect("the netlist parses");
+        let results = crate::simulate(&netlist);
+        assert!(
+            results.observations().op().is_some(),
+            "{:?}",
+            results.diagnostics()
+        );
+        results
+    }
+
+    fn quantity(results: &Results, reference: &str) -> f64 {
+        let op = results.observations().op().expect("an operating point");
+        op.values[&reference.parse::<Ref>().unwrap()].get()
+    }
+
+    #[test]
+    fn series_resistance_divides_voltage_when_sourcing_and_sinking() {
+        // Source 5 V behind 300 ohm into a 700 ohm load to ground: V(out) = 3.5 V, i = -5 mA.
+        let sourcing = op_of(
+            r#"{
+              "version": 1,
+              "seed": 0,
+              "analysis": { "op": {} },
+              "ground": "gnd",
+              "nets": ["gnd", "out"],
+              "parts": [
+                { "name": "v1", "kind": "voltage_source", "pins": { "p": "out", "n": "gnd" },
+                  "voltage": { "value": 5.0, "unit": "V" },
+                  "series_resistance": { "value": 300.0, "unit": "ohm" } },
+                { "name": "rl", "kind": "resistor", "pins": { "a": "out", "b": "gnd" },
+                  "resistance": { "value": 700.0, "unit": "ohm" },
+                  "ratings": { "power": null } }
+              ]
+            }"#,
+        );
+        let v_out = quantity(&sourcing, "#net.out");
+        let i_v1 = quantity(&sourcing, "#v1.i");
+        let v_v1 = quantity(&sourcing, "#v1.v");
+        let p_v1 = quantity(&sourcing, "#v1.p");
+        // Node gmin (1e-12 S) shunts `out` by 3.5 V * 1e-12 S * (300 || 700) = 7.35e-10 V.
+        assert!((v_out - 3.5).abs() < 1e-8, "v_out={v_out}");
+        assert!((v_v1 - 3.5).abs() < 1e-8, "v_v1={v_v1}");
+        assert!((i_v1 + 0.005).abs() < 1e-10, "i_v1={i_v1}");
+        assert!((p_v1 - v_v1 * i_v1).abs() < 1e-14, "p_v1={p_v1}");
+
+        // Rail-referenced 0 V source (like an idle-high DTR from VCC) behind 300 ohm pulled
+        // through 100 ohm to ground: V(dtr) = 5 * 100 / 400 = 1.25 V, i = -12.5 mA.
+        let rail_ref = op_of(
+            r#"{
+              "version": 1,
+              "seed": 0,
+              "analysis": { "op": {} },
+              "ground": "gnd",
+              "nets": ["gnd", "vcc", "dtr"],
+              "parts": [
+                { "name": "vcc", "kind": "voltage_source", "pins": { "p": "vcc", "n": "gnd" },
+                  "voltage": { "value": 5.0, "unit": "V" } },
+                { "name": "dtr", "kind": "voltage_source", "pins": { "p": "dtr", "n": "vcc" },
+                  "voltage": { "kind": "steps", "initial": { "value": 0.0, "unit": "V" }, "events": [] },
+                  "series_resistance": { "value": 300.0, "unit": "ohm" } },
+                { "name": "rl", "kind": "resistor", "pins": { "a": "dtr", "b": "gnd" },
+                  "resistance": { "value": 100.0, "unit": "ohm" },
+                  "ratings": { "power": null } }
+              ]
+            }"#,
+        );
+        let v_dtr = quantity(&rail_ref, "#net.dtr");
+        let i_dtr = quantity(&rail_ref, "#dtr.i");
+        assert!((v_dtr - 1.25).abs() < 1e-8, "v_dtr={v_dtr}");
+        assert!((i_dtr + 0.0125).abs() < 1e-10, "i_dtr={i_dtr}");
+
+        // Sinking: 0 V source behind 300 ohm pulled up to 5 V via 700 ohm -> V(out) = 1.5 V, i = +5 mA.
+        let sinking = op_of(
+            r#"{
+              "version": 1,
+              "seed": 0,
+              "analysis": { "op": {} },
+              "ground": "gnd",
+              "nets": ["gnd", "vcc", "out"],
+              "parts": [
+                { "name": "vcc", "kind": "voltage_source", "pins": { "p": "vcc", "n": "gnd" },
+                  "voltage": { "value": 5.0, "unit": "V" } },
+                { "name": "v1", "kind": "voltage_source", "pins": { "p": "out", "n": "gnd" },
+                  "voltage": { "value": 0.0, "unit": "V" },
+                  "series_resistance": { "value": 300.0, "unit": "ohm" } },
+                { "name": "ru", "kind": "resistor", "pins": { "a": "vcc", "b": "out" },
+                  "resistance": { "value": 700.0, "unit": "ohm" },
+                  "ratings": { "power": null } }
+              ]
+            }"#,
+        );
+        let v_sink = quantity(&sinking, "#net.out");
+        let i_sink = quantity(&sinking, "#v1.i");
+        assert!((v_sink - 1.5).abs() < 1e-8, "v_sink={v_sink}");
+        assert!((i_sink - 0.005).abs() < 1e-10, "i_sink={i_sink}");
+    }
+
+    #[test]
+    fn series_resistance_sets_the_rc_time_constant_in_transient() {
+        // 5 V behind 300 ohm into 100 nF (tau = 30 us), stepping from 0 V to 5 V at t = 1 us.
+        let json = r#"{
+          "version": 1,
+          "seed": 0,
+          "analysis": { "transient": { "stop_ps": 61000000, "max_step_ps": 1000000, "grid_ps": 1000000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "out"],
+          "parts": [
+            { "name": "v1", "kind": "voltage_source", "pins": { "p": "out", "n": "gnd" },
+              "voltage": {
+                "kind": "steps",
+                "initial": { "value": 0.0, "unit": "V" },
+                "events": [{ "t_ps": 1000000, "level": { "value": 5.0, "unit": "V" } }]
+              },
+              "series_resistance": { "value": 300.0, "unit": "ohm" } },
+            { "name": "c1", "kind": "capacitor", "pins": { "a": "out", "b": "gnd" },
+              "capacitance": { "value": 1e-7, "unit": "F" },
+              "initial": null }
+          ]
+        }"#;
+        let netlist = crate::netlist::parse(json.as_bytes()).expect("the netlist parses");
+        let results = crate::simulate(&netlist);
+        let trace = results.trace().expect("a transient trace");
+        let target = "#net.out".parse::<Ref>().unwrap();
+        let col = trace
+            .columns()
+            .iter()
+            .position(|c| c == &target)
+            .expect("net column");
+        // At t = 31 us (1 tau = 30 us after the step), V(out) = 5 * (1 - 1/e).
+        let row = trace
+            .time()
+            .iter()
+            .position(|t| t.as_ps() == 31_000_000)
+            .expect("row at 31 us");
+        let got = trace.column(col)[row];
+        let want = 5.0 * (1.0 - libm::exp(-1.0));
+        assert!(
+            (got - want).abs() < 1e-4,
+            "at 1 tau: got {got} V against {want} V"
+        );
+    }
+
+    #[test]
+    fn non_positive_or_wrong_unit_series_resistance_is_refused() {
+        let zero = r#"{
+          "version": 1,
+          "seed": 0,
+          "analysis": { "op": {} },
+          "ground": "gnd",
+          "nets": ["gnd", "a"],
+          "parts": [
+            { "name": "v1", "kind": "voltage_source", "pins": { "p": "a", "n": "gnd" },
+              "voltage": { "value": 5.0, "unit": "V" },
+              "series_resistance": { "value": 0.0, "unit": "ohm" } }
+          ]
+        }"#;
+        let err = crate::netlist::parse(zero.as_bytes()).unwrap_err();
+        assert!(
+            matches!(
+                err.as_slice(),
+                [Diagnostic::NetlistValue {
+                    field,
+                    rule: ValueRule::Positive,
+                    ..
+                }] if field == "series_resistance"
+            ),
+            "{err:?}"
+        );
+
+        let wrong_unit = r#"{
+          "version": 1,
+          "seed": 0,
+          "analysis": { "op": {} },
+          "ground": "gnd",
+          "nets": ["gnd", "a"],
+          "parts": [
+            { "name": "v1", "kind": "voltage_source", "pins": { "p": "a", "n": "gnd" },
+              "voltage": { "value": 5.0, "unit": "V" },
+              "series_resistance": { "value": 300.0, "unit": "V" } }
+          ]
+        }"#;
+        let err = crate::netlist::parse(wrong_unit.as_bytes()).unwrap_err();
+        assert!(
+            matches!(
+                err.as_slice(),
+                [Diagnostic::NetlistUnit { field, .. }] if field == "series_resistance"
+            ),
+            "{err:?}"
+        );
     }
 }

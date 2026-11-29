@@ -1,7 +1,7 @@
 {
-  "format": 1,
+  "format": 7,
   "part": "cp2102n-qfn28",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "listed": false,
   "title": "CP2102N USB to serial, QFN-28",
   "summary": "Silicon Labs CP2102N-A02-GQFN28, a USB-to-UART bridge in a 5 x 5 mm QFN-28.",
@@ -25,7 +25,7 @@
           "unit": "V",
           "source": {
             "closed_form": {
-              "note": "On CP2102N-A02, note 3 says VIO is VDD. The ESP32-S3-DevKitC-1 v1.1 ties VDD to 3.3 V, so a mark is that rail and a space is ground. Table 3.7 high-drive VOH is at least VIO minus 0.7 V at IOH = -7 mA when VIO is at least 3.0 V, and this ideal rail does not model that drop."
+              "note": "On CP2102N-A02, note 3 says VIO is VDD. The ESP32-S3-DevKitC-1 v1.1 ties VDD to 3.3 V, so a mark is that rail and a space is ground. Table 3.7 high-drive VOH is at least VIO minus 0.7 V at IOH = -7 mA when VIO is at least 3.0 V, modeled by series_resistance."
             }
           }
         },
@@ -39,6 +39,17 @@
           }
         },
         "events": []
+      },
+      "series_resistance": {
+        "value": 100.0,
+        "unit": "ohm",
+        "source": {
+          "datasheet": {
+            "doc": "Silicon Labs CP2102N Data Sheet Rev. 1.3",
+            "at": "Table 3.7 GPIO, High Drive VOH minimum VIO - 0.7 V at IOH = -7 mA when VIO >= 3.0 V; 0.7 V / 7 mA = 100 ohm (low-drive VOH is VIO - 0.7 V at -4.75 mA, 147 ohm; high-drive VOL max is 0.6 V at 13.5 mA, 44.4 ohm)",
+            "basis": "min"
+          }
+        }
       },
       "pins": { "p": "TXD", "n": "GND" }
     },
@@ -57,6 +68,17 @@
         },
         "events": []
       },
+      "series_resistance": {
+        "value": 100.0,
+        "unit": "ohm",
+        "source": {
+          "datasheet": {
+            "doc": "Silicon Labs CP2102N Data Sheet Rev. 1.3",
+            "at": "Table 3.7 GPIO, High Drive VOH minimum VIO - 0.7 V at IOH = -7 mA when VIO >= 3.0 V; 0.7 V / 7 mA = 100 ohm (low-drive VOH is VIO - 0.7 V at -4.75 mA, 147 ohm; high-drive VOL max is 0.6 V at 13.5 mA, 44.4 ohm)",
+            "basis": "min"
+          }
+        }
+      },
       "pins": { "p": "DTR", "n": "GND" }
     },
     "host_rts": {
@@ -74,6 +96,17 @@
         },
         "events": []
       },
+      "series_resistance": {
+        "value": 100.0,
+        "unit": "ohm",
+        "source": {
+          "datasheet": {
+            "doc": "Silicon Labs CP2102N Data Sheet Rev. 1.3",
+            "at": "Table 3.7 GPIO, High Drive VOH minimum VIO - 0.7 V at IOH = -7 mA when VIO >= 3.0 V; 0.7 V / 7 mA = 100 ohm (low-drive VOH is VIO - 0.7 V at -4.75 mA, 147 ohm; high-drive VOL max is 0.6 V at 13.5 mA, 44.4 ohm)",
+            "basis": "min"
+          }
+        }
+      },
       "pins": { "p": "RTS", "n": "GND" }
     }
   },
@@ -84,6 +117,6 @@
       "CHREN", "CHR1", "CHR0", "GPIO3", "GPIO2", "GPIO1", "GPIO0", "GPIO6", "GPIO5", "GPIO4",
       "CTS", "RXD", "DSR"
     ],
-    "why": "The engine has no USB-serial chip. A serial source stands in for TXD and steps sources for DTR and RTS. USB D+ and D- are called DP and DM here because a pin name cannot hold a plus or a minus. The sheet's GPIO names carry a dot, and these drop it. Pin 9 is RSTb. The sheet recommends a 1 kohm pull-up from RSTb to VDD on a device with no VIO pin, and that resistor is not in this part."
+    "why": "The engine has no USB-serial chip. A serial source stands in for TXD and steps sources for DTR and RTS, each behind 100 ohm from Table 3.7 high-drive VOH min (VIO - 0.7 V at -7 mA; low-drive and VOL sink drive are not modeled separately). USB D+ and D- are called DP and DM here because a pin name cannot hold a plus or a minus. The sheet's GPIO names carry a dot, and these drop it. Pin 9 is RSTb. The sheet recommends a 1 kohm pull-up from RSTb to VDD on a device with no VIO pin, and that resistor is not in this part."
   }]
 }
