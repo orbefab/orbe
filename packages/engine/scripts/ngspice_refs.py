@@ -790,6 +790,7 @@ def translate_shape(title, netlist):
     regulators = any(p.get("kind") == "linear_regulator" for p in parts)
     junctions = any(p.get("kind") in ("diode", "led", "zener") for p in parts)
     cap_esrs = any(p.get("kind") == "capacitor" and p.get("series_resistance") is not None for p in parts)
+    vs_rs = any(p.get("kind") == "voltage_source" and p.get("series_resistance") is not None for p in parts)
     if (transistors or has_inductor(netlist) or zeners or regulators) and any(
         n.lower().startswith("x_") for n in names
     ):
@@ -798,6 +799,8 @@ def translate_shape(title, netlist):
         )
     if cap_esrs and any(n.lower().startswith("x_") for n in names):
         raise Skip("a capacitor with series_resistance reserves names starting with x_")
+    if vs_rs and any(n.lower().startswith("x_") for n in names):
+        raise Skip("a voltage_source with series_resistance reserves names starting with x_")
 
     def node(net):
         return "0" if net == ground else net.lower()
@@ -841,7 +844,14 @@ def translate_shape(title, netlist):
             lines.append(f"r{name}_a {a} {wiper} {position * ohms!r}")
             lines.append(f"r{name}_b {wiper} {b} {(1.0 - position) * ohms!r}")
         elif kind == "voltage_source":
-            lines.append(f"v{name} {pins} {source_value(part['voltage'], transient, corners)}")
+            if part.get("series_resistance") is not None:
+                p_node, n_node = (node(net) for net in pin_list)
+                inner = f"x_{name}"
+                lines.append(f"rx_{name}_s {p_node} {inner} {number(part['series_resistance'])}")
+                lines.append(f"v{name} {inner} {n_node} {source_value(part['voltage'], transient, corners)}")
+                mapping[f"v({inner})"] = None
+            else:
+                lines.append(f"v{name} {pins} {source_value(part['voltage'], transient, corners)}")
             mapping[f"i(v{name})"] = ref
         elif kind == "current_source":
             # The engine's current leaves at `p`, and ngspice's flows from its first node

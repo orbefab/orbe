@@ -1729,9 +1729,9 @@ mod tests {
             held.text(),
             "\
 t=50ms (from 50ms), @led1 off at 50ms
-  brightness led1 off 307.5481541619561 nA over 20ms
-  brightness nano.led_l off 306.9005386136615 nA over 20ms
-  brightness nano.led_pwr lit 3.0249488152231714 mA over 20ms"
+  brightness led1 off 307.5481541399391 nA over 20ms
+  brightness nano.led_l off 306.9005386267847 nA over 20ms
+  brightness nano.led_pwr lit 3.0249488152963453 mA over 20ms"
         );
 
         let unmet = step(&mut live, "--until @led1 lit");

@@ -147,3 +147,179 @@ fn the_engine_reads_whole_numbers_as_integers() {
     }
     println!("kinds read with integers: {kinds:?}");
 }
+
+/// Pressing the reset switch charges the 100 nF DTR auto-reset capacitor through the CH340G's
+/// 300 ohm output resistance instead of an ideal 0 V source from the 5 V rail. Neither the Uno
+/// (whose `c_reset` is simulated) nor a Nano with a 100 nF reset capacitor spikes the rail or
+/// browns out the MCU; the MCU resets only through RESET.
+#[test]
+fn pressing_reset_does_not_spike_the_5v_rail_through_dtr() {
+    // 1. Uno R3 compatible board (CH340G + simulated 100 nF c_reset).
+    let uno_project = common::project("nano-button");
+    std::fs::copy(
+        common::repo().join("blocks/uno-button-led/scene.jsonc"),
+        uno_project.path().join("scene.jsonc"),
+    )
+    .unwrap();
+    let uno_netlist =
+        orbe_scene::read(&Files::disk(), &uno_project.path().join("scene.jsonc")).unwrap();
+    let mut uno = Session::open_json(uno_netlist.json.as_bytes(), &Blobs::new()).unwrap();
+
+    // Advance past startup and press btn1 to prove the sketch is running.
+    uno.apply(&Input {
+        part: Name::new("btn1").unwrap(),
+        at: ms(100),
+        setting: Setting::Contact(Contact::Closed),
+    })
+    .unwrap();
+    assert_eq!(uno.advance_to(ms(110)), Status::Running);
+    assert!(read(&uno, "#led1.i") > 0.005, "sketch did not light led1");
+    let v5_before = read(&uno, "#net.uno__5V");
+    assert!(v5_before > 4.95, "uno 5V idle was {v5_before} V");
+
+    // Press the Uno's reset switch at 110 ms and sample finely across the charge transient.
+    let t_press_ps: u64 = 110 * 1_000_000_000;
+    uno.apply(&Input {
+        part: Name::new("uno__sw_reset").unwrap(),
+        at: Time::from_ps(t_press_ps),
+        setting: Setting::Contact(Contact::Closed),
+    })
+    .unwrap();
+    let mut uno_min_v5 = f64::INFINITY;
+    let mut uno_max_dtr_i = 0.0_f64;
+    let mut uno_max_sw_i = 0.0_f64;
+    let mut uno_max_usb_i = 0.0_f64;
+    for dt_ns in [
+        1_u64, 2, 5, 10, 20, 50, 100, 500, 1_000, 10_000, 100_000, 1_000_000,
+    ] {
+        assert_eq!(
+            uno.advance_to(Time::from_ps(t_press_ps + dt_ns * 1_000)),
+            Status::Running
+        );
+        uno_min_v5 = uno_min_v5.min(read(&uno, "#net.uno__5V"));
+        uno_max_dtr_i = uno_max_dtr_i.max(read(&uno, "#uno__usb_serial__host_dtr.i").abs());
+        uno_max_sw_i = uno_max_sw_i.max(read(&uno, "#uno__sw_reset.i").abs());
+        uno_max_usb_i = uno_max_usb_i.max(read(&uno, "#uno__usb__host.i").abs());
+    }
+    println!(
+        "uno reset press: min 5V = {uno_min_v5:.6} V, max |dtr| = {uno_max_dtr_i:.6} A, max |sw_reset| = {uno_max_sw_i:.6} A, max |usb| = {uno_max_usb_i:.6} A"
+    );
+    assert!(
+        uno_min_v5 > 4.95,
+        "uno 5V dipped to {uno_min_v5} V on reset press"
+    );
+    assert!(
+        uno_max_dtr_i > 0.010 && uno_max_dtr_i < 0.020,
+        "uno DTR current was {uno_max_dtr_i} A (expected ~16.6 mA through 300 ohm)"
+    );
+    assert!(
+        uno_max_usb_i < 0.100,
+        "uno USB current spiked to {uno_max_usb_i} A"
+    );
+    assert!(
+        read(&uno, "#net.uno__RESET") < 0.05,
+        "RESET was not pulled low while sw_reset closed"
+    );
+    assert!(
+        read(&uno, "#led1.i") < 1e-6,
+        "MCU did not reset via RESET while sw_reset closed"
+    );
+
+    // Release reset and confirm RESET returns high with no supply/current warnings.
+    uno.apply(&Input {
+        part: Name::new("uno__sw_reset").unwrap(),
+        at: ms(115),
+        setting: Setting::Contact(Contact::Open),
+    })
+    .unwrap();
+    assert_eq!(uno.advance_to(ms(125)), Status::Running);
+    assert!(
+        read(&uno, "#net.uno__RESET") > 4.5,
+        "RESET did not return high after release"
+    );
+    let uno_diags: Vec<String> = uno
+        .diagnostics()
+        .iter()
+        .map(|d| serde_json::to_string(d).unwrap())
+        .collect();
+    for code in ["rating.supply_low", "rating.current"] {
+        assert!(
+            uno_diags.iter().all(|d| !d.contains(code)),
+            "uno emitted {code} on reset press: {uno_diags:#?}"
+        );
+    }
+
+    // 2. Nano board (CH340G): host_dtr carries 300 ohm series_resistance, so even with a 100 nF
+    // reset capacitor wired between DTR and RESET, pressing sw_reset cannot spike or brown out 5V.
+    let nano_project = common::project("nano-button");
+    let nano_netlist =
+        orbe_scene::read(&Files::disk(), &nano_project.path().join("scene.jsonc")).unwrap();
+    let mut nano_json: serde_json::Value = serde_json::from_str(&nano_netlist.json).unwrap();
+    let dtr_part = nano_json["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "nano__usb_serial__host_dtr")
+        .expect("nano__usb_serial__host_dtr");
+    assert_eq!(dtr_part["series_resistance"]["value"].as_f64(), Some(300.0));
+    assert_eq!(dtr_part["series_resistance"]["unit"].as_str(), Some("ohm"));
+    let dtr_net = dtr_part["pins"]["p"].as_str().unwrap().to_string();
+    nano_json["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": "nano__c_reset_probe",
+            "kind": "capacitor",
+            "pins": { "a": dtr_net, "b": "nano__RESET" },
+            "capacitance": { "value": 1e-7, "unit": "F" },
+            "initial": null
+        }));
+    let nano_bytes = serde_json::to_vec(&nano_json).unwrap();
+    let mut nano = Session::open_json(&nano_bytes, &Blobs::new()).unwrap();
+    assert_eq!(nano.advance_to(ms(100)), Status::Running);
+    let nano_press_ps: u64 = 100 * 1_000_000_000;
+    nano.apply(&Input {
+        part: Name::new("nano__sw_reset").unwrap(),
+        at: Time::from_ps(nano_press_ps),
+        setting: Setting::Contact(Contact::Closed),
+    })
+    .unwrap();
+    let mut nano_min_v5 = f64::INFINITY;
+    let mut nano_max_dtr_i = 0.0_f64;
+    let mut nano_max_usb_i = 0.0_f64;
+    for dt_ns in [1_u64, 2, 5, 10, 20, 50, 100, 1_000, 10_000, 100_000] {
+        assert_eq!(
+            nano.advance_to(Time::from_ps(nano_press_ps + dt_ns * 1_000)),
+            Status::Running
+        );
+        nano_min_v5 = nano_min_v5.min(read(&nano, "#net.nano__5V"));
+        nano_max_dtr_i = nano_max_dtr_i.max(read(&nano, "#nano__usb_serial__host_dtr.i").abs());
+        nano_max_usb_i = nano_max_usb_i.max(read(&nano, "#nano__usb__host.i").abs());
+    }
+    println!(
+        "nano reset press (with 100 nF c_reset): min 5V = {nano_min_v5:.6} V, max |dtr| = {nano_max_dtr_i:.6} A, max |usb| = {nano_max_usb_i:.6} A"
+    );
+    assert!(
+        nano_min_v5 > 4.70,
+        "nano 5V dipped to {nano_min_v5} V on reset press"
+    );
+    assert!(
+        nano_max_dtr_i > 0.010 && nano_max_dtr_i < 0.020,
+        "nano DTR current was {nano_max_dtr_i} A (expected ~15.8 mA through 300 ohm)"
+    );
+    assert!(
+        nano_max_usb_i < 0.060,
+        "nano USB current spiked to {nano_max_usb_i} A"
+    );
+    let nano_diags: Vec<String> = nano
+        .diagnostics()
+        .iter()
+        .map(|d| serde_json::to_string(d).unwrap())
+        .collect();
+    for code in ["rating.supply_low", "rating.current"] {
+        assert!(
+            nano_diags.iter().all(|d| !d.contains(code)),
+            "nano emitted {code} on reset press: {nano_diags:#?}"
+        );
+    }
+}

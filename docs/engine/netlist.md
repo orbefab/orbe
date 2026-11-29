@@ -193,9 +193,11 @@ Each leg must be positive, and its reciprocal must be finite, the same check as 
 
 ### Voltage source
 
-`kind` is `voltage_source`. Pins are `p` and `n`. The source sets `V(p) - V(n)` equal to `voltage`.
+`kind` is `voltage_source`. Pins are `p` and `n`. With no `series_resistance`, the source sets `V(p) - V(n)` equal to `voltage`.
 
 `voltage` is a value in `V`, which may be any finite number, including 0 and negative values. Or it is a waveform in `V`, described in [Source waveforms](#source-waveforms). A different unit is `netlist.unit`.
+
+`series_resistance` is optional. When present, it is a value in `ohm` that follows the resistance rules (greater than 0, finite reciprocal). The source then sets `V(p) - V(n) = voltage + series_resistance * i`, where `i` is the branch current entering `p` and leaving `n` (so sourcing current out of `p` drops the terminal voltage by `series_resistance * |i|`). A value of 0 or below is `netlist.value` with rule `positive` on `series_resistance`, and a wrong unit is `netlist.unit` on that field.
 
 `p` and `n` must be on two nets. A source with both on one net is `net.short`, an error, because no solve can hold one net apart from itself.
 

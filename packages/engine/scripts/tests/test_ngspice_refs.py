@@ -729,6 +729,24 @@ def source_decks(refs):
     ]
     ok = all(lines == want for (lines, _), want in cases)
     ok = ok and cases[1][0][1]["i(@is1[current])"] == refs.Negated("#s1.i")
+    vs_rs = {
+        "analysis": op,
+        "ground": "gnd",
+        "nets": ["gnd", "a"],
+        "parts": [
+            {
+                "name": "s1",
+                "kind": "voltage_source",
+                "pins": {"p": "a", "n": "gnd"},
+                "voltage": {"value": 5.0},
+                "series_resistance": {"value": 300.0},
+            }
+        ],
+    }
+    rs_text, rs_mapping = refs.translate("vs-rs", vs_rs)
+    rs_lines = [line for line in rs_text.splitlines() if line.startswith(("rx_s1_s", "vs1", "save"))]
+    ok = ok and rs_lines == ["rx_s1_s a x_s1 300.0", "vs1 x_s1 0 dc 5.0", "save all"]
+    ok = ok and rs_mapping["i(vs1)"] == "#s1.i" and rs_mapping["v(x_s1)"] is None
     return {"name": "source decks", "ok": ok}
 
 
