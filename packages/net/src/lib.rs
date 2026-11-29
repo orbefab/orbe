@@ -53,7 +53,8 @@ use orbe_model::{Stop, Time};
 
 pub use http::{
     HTTP_PORT, HTTPS_PORT, HttpBody, HttpHost, HttpMethod, HttpRecord, HttpRoute, HttpScheme,
-    HttpTable, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS,
+    HttpTable, KEEPALIVE_TIMEOUT_PS, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS,
+    REQUEST_TIMEOUT_PS,
 };
 pub use row::{By, Event, Row};
 pub use subnet::{Subnet, TcpId, TcpPeer};

@@ -163,14 +163,51 @@ impl SubnetState {
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Time> {
-        self.tcp.next_deadline()
+        let tcp = self.tcp.next_deadline();
+        let http = self
+            .http_conns
+            .iter()
+            .filter_map(|(_, c)| c.deadline())
+            .min();
+        match (tcp, http) {
+            (Some(t), Some(h)) => Some(t.min(h)),
+            (t, h) => t.or(h),
+        }
     }
 
     pub(crate) fn on_timeout(&mut self, at: Time, subnet: &Subnet) -> Outcome {
         let mut segs = Vec::new();
-        self.tcp.on_timeout(at, subnet.router, &mut segs);
-        self.http_conns.retain(|(id, _)| self.tcp.is_open(*id));
-        wrap_tcp_segments(subnet.router, segs)
+        let mut rows = Vec::new();
+        if self.tcp.on_timeout(at, subnet.router, &mut segs) {
+            self.http_conns.retain(|(id, _)| self.tcp.is_open(*id));
+            return wrap_tcp_segments(subnet.router, segs);
+        }
+        if let Some(idx) = self
+            .http_conns
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, c))| c.deadline().map(|d| (d, i)))
+            .min_by_key(|&(d, _)| d)
+            .filter(|&(d, _)| d <= at)
+            .map(|(_, i)| i)
+        {
+            let (id, conn) = &mut self.http_conns[idx];
+            let id = *id;
+            let out = conn.on_timeout();
+            if !out.bytes.is_empty() {
+                let _ = self.tcp.write(at, subnet.router, id, &out.bytes, &mut segs);
+            }
+            self.http_log.extend(out.records);
+            rows.extend(out.events);
+            if out.close {
+                self.tcp.close(at, subnet.router, id, &mut segs);
+            }
+        }
+        self.http_conns
+            .retain(|(id, conn)| self.tcp.is_open(*id) && !conn.is_closing());
+        let mut outcome = wrap_tcp_segments(subnet.router, segs);
+        outcome.rows = rows;
+        outcome
     }
 
     fn drive_http(
@@ -185,7 +222,7 @@ impl SubnetState {
             while let Some(id) = self.tcp.accept(http::HTTP_PORT) {
                 if let Some(peer) = self.tcp.peer(id) {
                     self.http_conns
-                        .push((id, HttpConn::new(peer.sta, HttpScheme::Http)));
+                        .push((id, HttpConn::new(peer.sta, HttpScheme::Http, at)));
                 }
             }
         }

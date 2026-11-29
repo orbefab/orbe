@@ -2,11 +2,15 @@
 //! later TLS on port 443).
 //!
 //! Buffers request headers and `Content-Length` bodies across arbitrary segment boundaries,
-//! routes by HTTP `Host` header and `(method, path)` against a declarative route table, keeps
-//! HTTP/1.1 connections alive unless `Connection: close` is requested, returns `404` on an
-//! unknown host or path and `405` (with `Allow`) on a known path with another method, and
-//! answers malformed or unsupported requests with `400` or `501` and closes the connection.
-//! Chunked request bodies, gzip/deflate encodings and HTTP/2 are excluded.
+//! accepts origin-form and absolute-form request targets (RFC 9112 3.2.1–3.2.2), routes by
+//! target authority or `Host` header (RFC 9110 7.2) and `(method, path)` against a declarative
+//! route table, answers `Expect: 100-continue` before waiting for a body (RFC 9110 10.1.1),
+//! keeps HTTP/1.1 connections alive unless `Connection: close` is requested, times out stalled
+//! requests with `408 Request Timeout` (RFC 9110 15.5.9) and closes idle keep-alive
+//! connections, returns `404` on an unknown host or path and `405` (with `Allow`) on a known
+//! path with another method, and answers malformed or unsupported requests with `400`, `417`,
+//! or `501` and closes the connection. Chunked request bodies, gzip/deflate encodings and
+//! HTTP/2 are excluded.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -21,12 +25,27 @@ pub const HTTP_PORT: u16 = 80;
 /// HTTPS port reserved for TLS hosts.
 pub const HTTPS_PORT: u16 = 443;
 
-/// Maximum buffered request header block size, including the terminating `\r\n\r\n`.
+/// Maximum buffered request header block size, inclusive of the terminating `\r\n\r\n`.
 pub const MAX_HEADER_BYTES: usize = 8192;
 /// Maximum number of request headers accepted by the parser.
 pub const MAX_HEADERS: usize = 64;
 /// Maximum request body size accepted via `Content-Length`.
 pub const MAX_BODY_BYTES: usize = 65_536;
+
+const SEC: u64 = 1_000_000_000_000;
+/// Request timeout (60 s), matching nginx's `client_header_timeout` and `client_body_timeout`
+/// defaults. Measured from connection accept until the first byte arrives and from the last
+/// received byte while headers or a request body are incomplete; on expiry the server replies
+/// `408 Request Timeout` (RFC 9110 section 15.5.9) with `Connection: close` and closes.
+pub const REQUEST_TIMEOUT_PS: u64 = 60 * SEC;
+/// Keep-alive idle timeout (75 s), matching nginx's `keepalive_timeout` default. Measured from
+/// completion of the last request on a persistent connection; on expiry the server closes
+/// cleanly without sending `408`.
+pub const KEEPALIVE_TIMEOUT_PS: u64 = 75 * SEC;
+
+fn add_time(at: Time, delta_ps: u64) -> Option<Time> {
+    at.as_ps().checked_add(delta_ps).map(Time::from_ps)
+}
 
 /// Transport scheme for an HTTP virtual host or recorded exchange.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -325,7 +344,7 @@ impl HttpRecord {
     }
 }
 
-/// Output emitted by [`HttpConn::feed`] or [`HttpConn::on_eof`].
+/// Output emitted by [`HttpConn::feed`], [`HttpConn::on_eof`], or [`HttpConn::on_timeout`].
 #[derive(Default)]
 pub(crate) struct HttpOutput {
     pub(crate) bytes: Vec<u8>,
@@ -342,6 +361,7 @@ struct ParsedHead {
     query: Option<String>,
     content_length: usize,
     keep_alive: bool,
+    expect_100: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -354,6 +374,38 @@ enum ConnPhase {
     Closing,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HttpTimer {
+    None,
+    /// Waiting for the first request after accept or the remainder of an incomplete request.
+    Request(Time),
+    /// Idle keep-alive connection waiting for the next request.
+    KeepAlive(Time),
+}
+
+impl HttpTimer {
+    fn deadline(self) -> Option<Time> {
+        match self {
+            HttpTimer::None => None,
+            HttpTimer::Request(at) | HttpTimer::KeepAlive(at) => Some(at),
+        }
+    }
+
+    fn arm_request(at: Time) -> HttpTimer {
+        match add_time(at, REQUEST_TIMEOUT_PS) {
+            Some(deadline) => HttpTimer::Request(deadline),
+            None => HttpTimer::None,
+        }
+    }
+
+    fn arm_keep_alive(at: Time) -> HttpTimer {
+        match add_time(at, KEEPALIVE_TIMEOUT_PS) {
+            Some(deadline) => HttpTimer::KeepAlive(deadline),
+            None => HttpTimer::None,
+        }
+    }
+}
+
 /// Per-connection HTTP/1.1 parser and responder state machine.
 ///
 /// Transport-agnostic: port 80 feeds plaintext TCP bytes directly with [`HttpScheme::Http`],
@@ -364,20 +416,26 @@ pub(crate) struct HttpConn {
     scheme: HttpScheme,
     buf: Vec<u8>,
     phase: ConnPhase,
+    timer: HttpTimer,
 }
 
 impl HttpConn {
-    pub(crate) fn new(sta: Mac, scheme: HttpScheme) -> HttpConn {
+    pub(crate) fn new(sta: Mac, scheme: HttpScheme, at: Time) -> HttpConn {
         HttpConn {
             sta,
             scheme,
             buf: Vec::new(),
             phase: ConnPhase::Headers,
+            timer: HttpTimer::arm_request(at),
         }
     }
 
     pub(crate) fn is_closing(&self) -> bool {
         self.phase == ConnPhase::Closing
+    }
+
+    pub(crate) fn deadline(&self) -> Option<Time> {
+        self.timer.deadline()
     }
 
     /// Feeds newly received bytes from the peer and returns any serialized HTTP responses,
@@ -398,7 +456,9 @@ impl HttpConn {
                     }
                     match parse_head(&self.buf, self.scheme) {
                         HeadResult::Partial => {
-                            if self.buf.len() > MAX_HEADER_BYTES {
+                            // MAX_HEADER_BYTES is inclusive of the terminating `\r\n\r\n`, so
+                            // reaching the limit without a terminator can never fit.
+                            if self.buf.len() >= MAX_HEADER_BYTES {
                                 self.fail(&mut out, 400);
                             }
                             break;
@@ -407,13 +467,38 @@ impl HttpConn {
                             self.fail(&mut out, status);
                             break;
                         }
-                        HeadResult::Complete { head, header_end } => {
-                            if header_end > MAX_HEADER_BYTES {
-                                self.fail(&mut out, 400);
-                                break;
-                            }
+                        HeadResult::Complete {
+                            mut head,
+                            header_end,
+                        } => {
                             self.buf.drain(..header_end);
-                            self.phase = ConnPhase::Body(head);
+                            if head.expect_100 && self.buf.len() < head.content_length {
+                                match table.lookup(
+                                    self.scheme,
+                                    &head.host,
+                                    &head.method,
+                                    &head.path,
+                                ) {
+                                    RouteMatch::Matched(_) => {
+                                        out.bytes
+                                            .extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
+                                        self.phase = ConnPhase::Body(head);
+                                    }
+                                    RouteMatch::MethodNotAllowed(_) | RouteMatch::NotFound => {
+                                        // RFC 9110 10.1.1 / RFC 9112 9.6: answering before
+                                        // reading the body must close so framing stays in sync.
+                                        head.keep_alive = false;
+                                        self.dispatch(at, table, head, Vec::new(), &mut out);
+                                        self.phase = ConnPhase::Closing;
+                                        self.timer = HttpTimer::None;
+                                        self.buf.clear();
+                                        out.close = true;
+                                        break;
+                                    }
+                                }
+                            } else {
+                                self.phase = ConnPhase::Body(head);
+                            }
                         }
                     }
                 }
@@ -443,6 +528,31 @@ impl HttpConn {
             }
         }
 
+        self.timer = match &self.phase {
+            ConnPhase::Closing => HttpTimer::None,
+            ConnPhase::Body(_) => HttpTimer::arm_request(at),
+            ConnPhase::Headers if !self.buf.is_empty() => HttpTimer::arm_request(at),
+            ConnPhase::Headers => HttpTimer::arm_keep_alive(at),
+        };
+
+        out
+    }
+
+    /// Handles a fired request or keep-alive idle deadline.
+    pub(crate) fn on_timeout(&mut self) -> HttpOutput {
+        let mut out = HttpOutput::default();
+        match self.timer {
+            HttpTimer::None => {}
+            HttpTimer::Request(_) => {
+                self.fail(&mut out, 408);
+            }
+            HttpTimer::KeepAlive(_) => {
+                self.phase = ConnPhase::Closing;
+                self.timer = HttpTimer::None;
+                self.buf.clear();
+                out.close = true;
+            }
+        }
         out
     }
 
@@ -457,6 +567,7 @@ impl HttpConn {
             ConnPhase::Closing => {}
             ConnPhase::Headers if self.buf.is_empty() => {
                 self.phase = ConnPhase::Closing;
+                self.timer = HttpTimer::None;
                 out.close = true;
             }
             ConnPhase::Headers | ConnPhase::Body(_) => {
@@ -478,6 +589,7 @@ impl HttpConn {
             false,
         );
         self.phase = ConnPhase::Closing;
+        self.timer = HttpTimer::None;
         self.buf.clear();
         out.close = true;
     }
@@ -568,6 +680,9 @@ fn parse_head(buf: &[u8], scheme: HttpScheme) -> HeadResult {
         Ok(httparse::Status::Partial) => return HeadResult::Partial,
         Err(_) => return HeadResult::Error(400),
     };
+    if header_end > MAX_HEADER_BYTES {
+        return HeadResult::Error(400);
+    }
 
     let (Some(method), Some(target), Some(version)) = (req.method, req.path, req.version) else {
         return HeadResult::Error(400);
@@ -575,12 +690,8 @@ fn parse_head(buf: &[u8], scheme: HttpScheme) -> HeadResult {
     if !matches!(version, 0 | 1) {
         return HeadResult::Error(400);
     }
-    if !target.starts_with('/') {
+    let Some((target_host, path, query)) = parse_request_target(target, scheme) else {
         return HeadResult::Error(400);
-    }
-    let (path, query) = match target.split_once('?') {
-        Some((p, q)) => (p.to_string(), Some(q.to_string())),
-        None => (target.to_string(), None),
     };
 
     let mut host: Option<String> = None;
@@ -590,6 +701,8 @@ fn parse_head(buf: &[u8], scheme: HttpScheme) -> HeadResult {
     let mut unsupported_content_encoding = false;
     let mut saw_close = false;
     let mut saw_keep_alive = false;
+    let mut expect_100 = false;
+    let mut expect_failed = false;
 
     for header in req.headers.iter() {
         let Ok(raw_value) = std::str::from_utf8(header.value) else {
@@ -631,6 +744,14 @@ fn parse_head(buf: &[u8], scheme: HttpScheme) -> HeadResult {
                     saw_keep_alive = true;
                 }
             }
+        } else if header.name.eq_ignore_ascii_case("expect") {
+            // RFC 9110 10.1.1: `100-continue` is case-insensitive; any other expectation
+            // returns 417 Expectation Failed.
+            if value.eq_ignore_ascii_case("100-continue") {
+                expect_100 = true;
+            } else {
+                expect_failed = true;
+            }
         }
     }
 
@@ -647,15 +768,21 @@ fn parse_head(buf: &[u8], scheme: HttpScheme) -> HeadResult {
     }
 
     // RFC 9112 3.2: HTTP/1.1 requests MUST include a valid Host header.
-    let host = match host {
-        Some(h) => h,
-        None if version == 1 => return HeadResult::Error(400),
-        None => String::new(),
+    // RFC 9112 3.2.2 & RFC 9110 7.2: an absolute-form target's authority replaces Host.
+    let host = match (host, target_host) {
+        (None, _) if version == 1 => return HeadResult::Error(400),
+        (_, Some(th)) => th,
+        (Some(h), None) => h,
+        (None, None) => String::new(),
     };
 
     let content_length = content_length.unwrap_or(0);
     if content_length > MAX_BODY_BYTES {
         return HeadResult::Error(400);
+    }
+
+    if expect_failed {
+        return HeadResult::Error(417);
     }
 
     let keep_alive = if version == 1 {
@@ -672,8 +799,46 @@ fn parse_head(buf: &[u8], scheme: HttpScheme) -> HeadResult {
             query,
             content_length,
             keep_alive,
+            // RFC 9110 10.1.1: ignore 100-continue on HTTP/1.0 requests.
+            expect_100: expect_100 && version == 1,
         },
         header_end,
+    }
+}
+
+/// Parses an origin-form (RFC 9112 3.2.1) or absolute-form (RFC 9112 3.2.2) request-target.
+///
+/// Returns `(target_host, path, query)`. `target_host` is `Some` for absolute-form targets,
+/// whose authority replaces the `Host` header for routing (RFC 9110 7.2).
+fn parse_request_target(
+    target: &str,
+    scheme: HttpScheme,
+) -> Option<(Option<String>, String, Option<String>)> {
+    if target.starts_with('/') {
+        let (path, query) = split_path_query(target);
+        return Some((None, path, query));
+    }
+    let (uri_scheme, rest) = target.split_once("://")?;
+    if !uri_scheme.eq_ignore_ascii_case(scheme.as_str()) || rest.contains('#') {
+        return None;
+    }
+    let auth_end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let host = parse_host_header(&rest[..auth_end], scheme.default_port())?;
+    let tail = &rest[auth_end..];
+    let (path, query) = if tail.is_empty() {
+        ("/".to_string(), None)
+    } else if let Some(q) = tail.strip_prefix('?') {
+        ("/".to_string(), Some(q.to_string()))
+    } else {
+        split_path_query(tail)
+    };
+    Some((Some(host), path, query))
+}
+
+fn split_path_query(target: &str) -> (String, Option<String>) {
+    match target.split_once('?') {
+        Some((p, q)) => (p.to_string(), Some(q.to_string())),
+        None => (target.to_string(), None),
     }
 }
 
@@ -801,6 +966,7 @@ fn reason_phrase(status: u16) -> &'static str {
         413 => "Content Too Large",
         414 => "URI Too Long",
         415 => "Unsupported Media Type",
+        417 => "Expectation Failed",
         422 => "Unprocessable Content",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
@@ -891,7 +1057,7 @@ mod tests {
         let table = sample_table();
         let req = b"POST /readings?src=s3 HTTP/1.1\r\nHost: PLAIN.ORBE.TEST:80\r\nContent-Length: 13\r\n\r\n{\"temp\":25.0}";
 
-        let mut whole = HttpConn::new(STA, HttpScheme::Http);
+        let mut whole = HttpConn::new(STA, HttpScheme::Http, Time::ZERO);
         let out_whole = whole.feed(Time::from_ps(10), &table, req);
         assert!(!out_whole.close);
         assert_eq!(out_whole.records.len(), 1);
@@ -900,7 +1066,7 @@ mod tests {
         assert_eq!(out_whole.records[0].host, "plain.orbe.test");
         assert_eq!(out_whole.records[0].body, br#"{"temp":25.0}"#);
 
-        let mut bytewise = HttpConn::new(STA, HttpScheme::Http);
+        let mut bytewise = HttpConn::new(STA, HttpScheme::Http, Time::ZERO);
         let mut combined_bytes = Vec::new();
         let mut combined_records = Vec::new();
         let mut combined_events = Vec::new();
@@ -920,7 +1086,7 @@ mod tests {
     #[test]
     fn eof_with_truncated_body_returns_400() {
         let table = sample_table();
-        let mut conn = HttpConn::new(STA, HttpScheme::Http);
+        let mut conn = HttpConn::new(STA, HttpScheme::Http, Time::ZERO);
         let req =
             b"POST /readings HTTP/1.1\r\nHost: plain.orbe.test\r\nContent-Length: 20\r\n\r\nshort";
         let out1 = conn.feed(Time::from_ps(10), &table, req);
@@ -933,5 +1099,73 @@ mod tests {
         let text = String::from_utf8(out2.bytes).unwrap();
         assert!(text.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{text}");
         assert!(text.contains("Connection: close\r\n"), "{text}");
+    }
+
+    #[test]
+    fn request_target_accepts_origin_and_absolute_form() {
+        assert_eq!(
+            parse_request_target("/config?v=2", HttpScheme::Http),
+            Some((None, "/config".to_string(), Some("v=2".to_string())))
+        );
+        assert_eq!(
+            parse_request_target("HTTP://Plain.Orbe.Test:80/config?v=2", HttpScheme::Http),
+            Some((
+                Some("plain.orbe.test".to_string()),
+                "/config".to_string(),
+                Some("v=2".to_string())
+            ))
+        );
+        assert_eq!(
+            parse_request_target("https://api.orbe.test:443", HttpScheme::Https),
+            Some((Some("api.orbe.test".to_string()), "/".to_string(), None))
+        );
+        for bad in [
+            "relative/path",
+            "https://plain.orbe.test/config",
+            "http://user@plain.orbe.test/config",
+            "http:///config",
+            "http://plain.orbe.test/config#frag",
+        ] {
+            assert_eq!(parse_request_target(bad, HttpScheme::Http), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn request_and_keepalive_timers_saturate_and_fire() {
+        let table = sample_table();
+        let mut conn = HttpConn::new(STA, HttpScheme::Http, Time::from_ps(100));
+        assert_eq!(
+            conn.deadline(),
+            Some(Time::from_ps(100 + REQUEST_TIMEOUT_PS))
+        );
+        let out = conn.on_timeout();
+        assert!(out.close);
+        assert_eq!(conn.deadline(), None);
+        let text = String::from_utf8(out.bytes).unwrap();
+        assert!(
+            text.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+            "{text}"
+        );
+        assert!(text.contains("Connection: close\r\n"), "{text}");
+
+        let mut ka = HttpConn::new(STA, HttpScheme::Http, Time::from_ps(100));
+        let out1 = ka.feed(
+            Time::from_ps(200),
+            &table,
+            b"GET /config HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n",
+        );
+        assert!(!out1.close);
+        assert_eq!(
+            ka.deadline(),
+            Some(Time::from_ps(200 + KEEPALIVE_TIMEOUT_PS))
+        );
+        let out2 = ka.on_timeout();
+        assert!(out2.close);
+        assert!(out2.bytes.is_empty());
+        assert_eq!(ka.deadline(), None);
+
+        // Near u64::MAX must not panic or wrap.
+        let late = HttpConn::new(STA, HttpScheme::Http, Time::from_ps(u64::MAX));
+        assert_eq!(late.deadline(), None);
     }
 }
