@@ -16,7 +16,7 @@ A chip is its state. `Mcu` needs `Clone`, and a copy is a checkpoint. The engine
 | `TWI` | Whether it has a TWI master, whose phases go to `i2c.csv`. `false` by default. |
 | `SENDS` | Whether it sends records, which go to `link.csv`. `false` by default. |
 | `WORLD` | The world quantities it reads at a sample, each when the netlist declares it. None by default. The ATmega328P's temperature sensor reads `temperature`. |
-| `run_until(limit)` | Runs from the last time it reached. Returns the first stop in `(reached, limit]` where its drives may change, it samples, or a record it sent ends, or `None` once it has done everything up to `limit`. A run split at any limit is the same run. |
+| `run_until(limit)` | Runs from the last time it reached. Returns the first stop in `(reached, limit]` where its drives may change, it samples, a record it sent ends, or a byte's stop bit ends on one of its USARTs, or `None` once it has done everything up to `limit`. A run split at any limit is the same run. |
 | `drive()` | One `Drive` per output, in the order the engine built its outputs. |
 | `pulled_down()` | Whether each output pulls down to the chip's own GND pin, in the order of `drive()`. Empty by default, which pulls none down. |
 | `held()` | Whether a reset holds it, which changes its own supply current. `false` by default. |

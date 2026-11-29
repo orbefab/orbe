@@ -7,8 +7,8 @@ use crate::Level;
 
 impl Cpu {
     /// [`Self::run_until`], returning after the first step that leaves the host something to
-    /// act on: a pin report, a sample-and-hold waiting for [`Self::answer_sample`], or a new
-    /// `CLKPR` division. A start-up or a sleep never coasts past `limit`.
+    /// act on: a pin report, a sample-and-hold waiting for [`Self::answer_sample`], a new
+    /// `CLKPR` division, or a USART frame's end. A start-up or a sleep never coasts past `limit`.
     pub fn run_to_news(&mut self, limit: u64) {
         self.run(limit, true);
     }
@@ -58,9 +58,19 @@ impl Cpu {
         }
     }
 
-    /// A pin report, a sample-and-hold the host must answer, or a division other than `div`.
-    pub(super) fn has_news(&self, div: u32) -> bool {
-        self.bus.has_pin_reports() || self.bus.sample_due().is_some() || self.clock_div() != div
+    /// A pin report, a sample-and-hold the host must answer, a division other than `div`, or
+    /// a byte a USART finished since it had finished `frames`.
+    pub(super) fn has_news(&self, div: u32, frames: u64) -> bool {
+        self.bus.has_pin_reports()
+            || self.bus.sample_due().is_some()
+            || self.clock_div() != div
+            || self.bus.frames() != frames
+    }
+
+    /// The oscillator cycle the first asynchronous USART frame that ended after oscillator
+    /// cycle `after` ended, while the host has not taken it.
+    pub(crate) fn sent_end_after(&self, after: u64) -> Option<u64> {
+        self.bus.sent_end_after(after)
     }
 
     pub(crate) fn is_reset_pin(&self, pin: u32) -> bool {

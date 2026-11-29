@@ -9,8 +9,8 @@
 use crate::{Channel, Cpu, I2cStamp, Level, PIN_COUNT, PinDrive, Sent};
 
 /// Where [`Timeline::run_until`] stopped: at oscillator cycle `at` a drive changed, the chip
-/// went into or out of a held reset, the ADC samples, or the chip refused what the firmware
-/// reached.
+/// went into or out of a held reset, the ADC samples, a USART frame's stop bit ended, or the
+/// chip refused what the firmware reached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Halt {
     pub at: u64,
@@ -80,9 +80,9 @@ impl Timeline {
     }
 
     /// Runs from where it reached and stops at the first oscillator cycle in `(reached, limit]`
-    /// where a drive changes, the chip goes into or out of a held reset, the ADC samples, or the
-    /// chip refuses. `None` once everything up to `limit` is done, and always after a refusal.
-    /// What the core did past its refusal never shows.
+    /// where a drive changes, the chip goes into or out of a held reset, the ADC samples, a
+    /// USART frame's stop bit ends, or the chip refuses. `None` once everything up to `limit`
+    /// is done, and always after a refusal. What the core did past its refusal never shows.
     /// Two calls to `l1` then `l2` leave the state one call to `l2` does.
     pub fn run_until(&mut self, limit: u64) -> Option<Halt> {
         assert!(
@@ -100,7 +100,8 @@ impl Timeline {
         loop {
             let edge = self.pending.first().map(|&(at, _, _)| at);
             let hold = self.holds.first().map(|&(at, _)| at);
-            let next = edge.into_iter().chain(hold).chain(self.sample);
+            let sent = self.cpu.sent_end_after(self.reached);
+            let next = edge.into_iter().chain(hold).chain(self.sample).chain(sent);
             match next.chain(self.refusal).min() {
                 Some(at) if at <= limit => {
                     if at <= self.done() {

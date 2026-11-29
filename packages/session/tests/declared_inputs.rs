@@ -100,24 +100,24 @@ fn a_live_session_lands_the_same_inputs_after_the_attempt_that_passed_them() {
     assert!(printed(&lines, "ldr.i = 15.0 mA"), "{}", lines.join("\n"));
 }
 
-/// The button test's press, after a step whose last attempt tried past 400 ms. The pin the
-/// button pulls low falls at 400 ms, and the LED turns green. The same holds when the step to
-/// 400 ms is split after the attempt that passed it, so a declaration made only once the time
-/// is near would be too late.
+/// The button test's press, at 250 ms, after a step whose last attempt tried past 250 ms. The
+/// pin the button pulls low falls at 250 ms, and the LED turns green. The same holds when the
+/// step to 250 ms is split after the attempt that passed it, so a declaration made only once the
+/// time is near would be too late.
 #[test]
-fn the_devkitc_press_lands_at_400_ms() {
-    for steps in ["step 400ms", "step 399700us\nstep 300us"] {
+fn the_devkitc_press_lands_at_250_ms() {
+    for steps in ["step 250ms", "step 249700us\nstep 300us"] {
         let script = format!(
             "open\n{steps}\npress @btn1\nstep 80ms\nexpect @board.led rgb(0,40,0)\nexpect no diagnostics\n"
         );
         let lines = tested(&devkitc(), &script);
         assert!(
-            printed(&lines, "pressed btn1 at t=400ms;"),
+            printed(&lines, "pressed btn1 at t=250ms;"),
             "{}",
             lines.join("\n")
         );
         assert!(
-            printed(&lines, "\n  400ms board.GPIO4 low"),
+            printed(&lines, "\n  250ms board.GPIO4 low"),
             "{}",
             lines.join("\n")
         );
@@ -126,10 +126,10 @@ fn the_devkitc_press_lands_at_400_ms() {
 
 /// A live session lands that press where it always has.
 #[test]
-fn a_live_devkitc_press_lands_after_the_attempt_that_passed_400_ms() {
-    let lines = live(&devkitc(), "open\nstep 400ms\npress @btn1\n");
+fn a_live_devkitc_press_lands_after_the_attempt_that_passed_250_ms() {
+    let lines = live(&devkitc(), "open\nstep 250ms\npress @btn1\n");
     assert!(
-        printed(&lines, "pressed btn1 at t=401.52607112ms;"),
+        printed(&lines, "pressed btn1 at t=252.969350502ms;"),
         "{}",
         lines.join("\n")
     );

@@ -204,7 +204,8 @@ pub enum Refused {
 /// Where a run stopped before its limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Halt {
-    /// At `at` a pad's drive changed, a record ended, an ADC conversion samples its pad, or
+    /// At `at` a pad's drive changed, a record ended, an ADC conversion samples its pad, a
+    /// UART byte's stop bit ended, the host finished reading a USB Serial/JTAG packet, or
     /// several of these. A record is an SPI2 transfer, an LEDC update that took effect on a pad
     /// with a net, an RMT transmission or a Wi-Fi frame. [`Esp32s3::drive`] gives the new
     /// drives, [`Esp32s3::take_transfers`], [`Esp32s3::take_duties`] and
@@ -299,6 +300,8 @@ pub struct Esp32s3 {
     trains: Vec<Train>,
     /// How many of `trains` have been reported and wait to be taken.
     reported_trains: usize,
+    /// The tick through which every UART stop bit's end and USB packet's read was reported.
+    reported_serial: Tick,
     /// The LEDC signal changes that move a pad's drive and are not reported yet: each one's tick,
     /// signal and level.
     moves: Vec<(Tick, u16, bool)>,
@@ -475,6 +478,7 @@ impl Esp32s3 {
             reported_duties: 0,
             trains: Vec::new(),
             reported_trains: 0,
+            reported_serial: Tick(0),
             moves: Vec::new(),
             fault: None,
             ended: false,
@@ -540,12 +544,14 @@ impl Esp32s3 {
                 .map(|train| Tick(train.end.0 + 1));
             let frame = self.soc.radio().and_then(wifi::Radio::end);
             let sar_fair = self.soc.sar_fair_contention();
+            let packet = self.soc.usb.sent_after(self.now());
             let until = [
                 Some(Tick(limit.0 + 1)),
                 due,
                 spi,
                 frame,
                 sar_fair,
+                packet,
                 ledc.map(|at| Tick(at.0 + 1)),
                 i2c.map(|at| Tick(at.0 + 1)),
                 rmt,
@@ -858,7 +864,15 @@ impl Esp32s3 {
             .and_then(wifi::Radio::end)
             .filter(|&end| end <= self.now());
         let record = [transfer, duty, train, frame].into_iter().flatten().min();
-        let change = [self.changed, record, self.sampled]
+        let serial = [
+            self.soc.uart.sent_after(self.reported_serial),
+            self.soc.usb.sent_after(self.reported_serial),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|&end| end <= self.now())
+        .min();
+        let change = [self.changed, record, self.sampled, serial]
             .into_iter()
             .flatten()
             .min();
@@ -905,6 +919,7 @@ impl Esp32s3 {
                 if sample {
                     self.sampled = None;
                 }
+                self.reported_serial = self.reported_serial.max(at);
                 if record {
                     for port in 0..2 {
                         while self.soc.spi[port].end(self.reported[port]) == Some(at) {
@@ -1404,7 +1419,27 @@ mod tests {
         };
         let mut whole = uart_queued().chip();
         let seen = halts(&mut whole, 4000, 4000);
-        let drives: Vec<PadDrive> = seen.iter().map(|&(_, drive)| drive).collect();
+        let quiet = |halt: &Halt| {
+            matches!(
+                halt,
+                Halt::Change {
+                    image: false,
+                    record: false,
+                    sample: false,
+                    ..
+                }
+            )
+        };
+        let drives: Vec<PadDrive> = seen
+            .iter()
+            .filter(|(halt, _)| !quiet(halt))
+            .map(|&(_, drive)| drive)
+            .collect();
+        let ends: Vec<Tick> = seen
+            .iter()
+            .filter(|(halt, _)| quiet(halt))
+            .map(|(halt, _)| halt.at())
+            .collect();
         let sent = bytes(&mut whole);
         // The route idles the pad high. Each 0x00 frame then falls for its start bit and
         // rises for its stop bit, including the byte that was queued behind the first.
@@ -1421,6 +1456,11 @@ mod tests {
         );
         assert_eq!(sent.len(), 2, "{sent:?}");
         assert!(sent.iter().all(|byte| byte.0 == 0 && byte.1 == 0x00));
+        assert_eq!(
+            ends,
+            [sent[0].3, sent[1].3],
+            "each stop bit's end is a halt"
+        );
         assert_eq!(
             sent[1].2, sent[0].3,
             "the next start bit begins as the stop bit ends"
@@ -1879,7 +1919,17 @@ mod tests {
         // Before 11 + 2,500 = 2,511 cycles, the host has not finished reading the packet yet.
         assert_eq!(chip.run_until(c(2_500)), None);
         assert_eq!(chip.take_sent(c(2_500)), None);
-        // Once the host reads the packet, SERIAL_IN_EMPTY wakes WAITI and jumps to vector 0x4000_0300.
+        // The host's read of the packet is a halt. SERIAL_IN_EMPTY then wakes WAITI and jumps to
+        // vector 0x4000_0300.
+        assert_eq!(
+            chip.run_until(c(3_000)),
+            Some(Halt::Change {
+                at: c(2_511),
+                image: false,
+                record: false,
+                sample: false,
+            })
+        );
         assert_eq!(
             chip.run_until(c(3_000)),
             Some(Halt::Fault(

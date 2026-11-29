@@ -20,7 +20,7 @@ use crate::active::{self, Actives};
 use crate::mcu::Mcu;
 use crate::newton::{Circuit, Conditions, Iterate};
 use crate::op;
-use crate::session::{BUDGET, Budget, Input, SerialCursor, Session, Setting, State, Status};
+use crate::session::{BUDGET, Budget, Input, SerialCursor, Session, Setting, Status};
 use orbe_mcu::Mcu as _;
 
 const MHZ_8: u32 = 8_000_000;
@@ -155,53 +155,50 @@ fn held(core: &active::Core) -> usize {
 }
 
 /// `packages/engine/tests/circuits/atmega-analog-serial` for its 19 ms. `analog_serial.S` prints ADC0 on TXD, one
-/// line a reading. Each landing that commits the core delivers every byte whose stop bit ended
-/// by then, so neither copy holds one after it. The last `\n` ends after the last commit, so
-/// only the delivery at `stop` takes it.
+/// line a reading. The end of each stop bit is a stop of the core, so a landing commits it there
+/// and delivers the byte, and neither copy holds one after it. The last `\n` ends before `stop`,
+/// so the landings deliver every byte and the delivery at `stop` adds none.
 #[test]
-fn a_landing_delivers_what_its_core_sent_and_stop_delivers_the_rest() {
+fn each_stop_bit_end_is_a_landing_that_delivers_its_byte() {
     let netlist = analog_serial();
     let stop = transient(&netlist).stop;
     let want = alone(&netlist, &[MHZ_16], stop);
     assert_eq!(want.last().unwrap().byte.byte, b'\n');
+    assert!(want.last().unwrap().end < stop);
 
     let circuit = Circuit::new(netlist).unwrap();
     let start = settled(&circuit);
     let (x, levels) = (&start.iterate.solution, &start.levels);
     let mut actives = Actives::new(&circuit, levels);
-    let (mut at, mut committed) = (Time::ZERO, Time::ZERO);
+    let (mut at, mut stops) = (Time::ZERO, Vec::new());
     while at < stop {
         at = actives.horizon(circuit.netlist.world(), stop);
-        let (_, stops) = actives.land(&circuit, at, x, levels, levels, false);
-        if stops == 0 {
+        let (_, landed) = actives.land(&circuit, at, x, levels, levels, false);
+        if landed == 0 {
             continue;
         }
-        committed = at;
+        stops.push(at);
         for core in actives.cores().iter().chain(actives.ahead_cores()) {
             assert_eq!(held(core), 0, "a frame left on a copy at {at:?}");
         }
     }
-    let landed = ended_by(&want, committed);
-    assert!(
-        landed < want.len(),
-        "the last byte ends after the last commit"
-    );
-    let landings: Vec<_> = actives.deliver(committed).collect();
-    assert_eq!(landings, rows(&want[..landed]));
-    let rest: Vec<_> = actives.deliver(stop).collect();
-    assert_eq!(rest, rows(&want[landed..]));
+    for frame in &want {
+        assert!(stops.contains(&frame.end), "no stop at {:?}", frame.end);
+    }
+    let landings: Vec<_> = actives.deliver(want.last().unwrap().end).collect();
+    assert_eq!(landings, rows(&want));
     assert_eq!(
         actives.deliver(stop).count(),
         0,
-        "a second delivery at the same time adds nothing"
+        "the delivery at stop adds nothing"
     );
 }
 
-/// Each call reads the bytes whose stop bit ended after the last call's accepted step and by
-/// its own, with the start the core run alone gives them. The calls end on stop-bit ends, 1 ps
-/// before them, and short and long strides on.
+/// Each call reads the bytes whose stop bit ended after the last call's time and by its own,
+/// with the start the core run alone gives them. The calls end on stop-bit ends, 1 ps before
+/// them, and short and long strides on.
 #[test]
-fn each_call_reads_the_bytes_that_ended_by_the_accepted_step() {
+fn each_call_reads_the_bytes_that_ended_by_its_time() {
     let netlist = analog_serial();
     let stop = transient(&netlist).stop;
     let want = alone(&netlist, &[MHZ_16], stop);
@@ -224,16 +221,12 @@ fn each_call_reads_the_bytes_that_ended_by_the_accepted_step() {
         let (bytes, after) = session.serial_since(cursor).expect("cursor still held");
         read.extend_from_slice(bytes);
         cursor = after;
-        let accepted = session.accepted();
-        assert_eq!(
-            read,
-            rows(&want[..ended_by(&want, accepted)]),
-            "at {accepted:?}"
-        );
+        let now = session.now();
+        assert_eq!(read, rows(&want[..ended_by(&want, now)]), "at {now:?}");
         assert_eq!(
             session.serial_since(cursor),
             Some((&[][..], cursor)),
-            "at {accepted:?}"
+            "at {now:?}"
         );
     }
     assert_eq!(session.status(), Status::Stopped);
@@ -283,9 +276,9 @@ fn a_fault_ends_the_bytes_at_now() {
     assert_eq!(read_csv(&csv, session.usarts()), log(&session));
 }
 
-/// A call that ends where the first line's `\n` ends does not read it, because no step lands
-/// there. Then the re-solve after a new wiper position hits the step limit, and the session ends
-/// at the accepted step, with the log it had.
+/// A call that ends 1 ps before the first line's `\n` ends does not read it. Then the re-solve
+/// after a new wiper position hits the step limit, and the session ends at the accepted step,
+/// with the log it had.
 #[test]
 fn a_fault_on_a_re_solve_keeps_the_log() {
     let netlist = analog_serial();
@@ -295,7 +288,7 @@ fn a_fault_on_a_re_solve_keeps_the_log() {
         .position(|frame| frame.byte.byte == b'\n')
         .unwrap();
     let mut session = open(&netlist, Vec::new(), BUDGET);
-    session.advance_to(want[newline].end);
+    session.advance_to(Time::from_ps(want[newline].end.as_ps() - 1));
     let accepted = session.accepted();
     assert!(accepted < want[newline].end, "{accepted:?}");
     let (bytes, cursor) = session
@@ -379,8 +372,7 @@ fn a_rewind_past_a_delivered_byte_delivers_it_once() {
 
 /// `packages/engine/tests/circuits/atmega-analog-serial` with `RESET` through 50 nF from a node that 12.1 kohm and 50 nF
 /// filter off `vd`, and 10 kohm from `RESET` to VCC. `vd` falls from 13.608876 V to 0 V at
-/// `fall`, and `RESET` dips under its low threshold for a few us, about 415 us later. `sw2` closes
-/// 10 kohm from VCC to GND, on a net no chip watches.
+/// `fall`, and `RESET` dips under its low threshold for a few us, about 415 us later.
 fn analog_serial_with_a_reset_dip(fall: Time) -> Vec<u8> {
     let mut json: serde_json::Value =
         serde_json::from_slice(&example("atmega-analog-serial", u64::MAX)).unwrap();
@@ -395,38 +387,28 @@ fn analog_serial_with_a_reset_dip(fall: Time) -> Vec<u8> {
     }));
     parts.push(serde_json::from_str(&resistor("rd", "d", "a", 12.1e3)).unwrap());
     parts.push(serde_json::from_str(&resistor("rr", "vcc", "pc6", 10e3)).unwrap());
-    parts.push(serde_json::from_str(&resistor("rq", "vcc", "q", 10e3)).unwrap());
     for (name, a, b) in [("cd1", "a", "gnd"), ("cd2", "a", "pc6")] {
         parts.push(serde_json::json!({
             "name": name, "kind": "capacitor", "pins": { "a": a, "b": b },
             "capacitance": { "value": 5e-8, "unit": "F" }, "initial": null
         }));
     }
-    parts.push(serde_json::json!({
-        "name": "sw2", "kind": "switch", "pins": { "a": "q", "b": "gnd" },
-        "on_resistance": { "value": 1.0, "unit": "ohm" },
-        "off_resistance": { "value": 1e9, "unit": "ohm" },
-        "initial": "open", "events": [], "bounce": null
-    }));
     let nets = json["nets"].as_array_mut().unwrap();
-    nets.extend(["d".into(), "a".into(), "q".into()]);
+    nets.extend(["d".into(), "a".into()]);
     serde_json::to_vec(&json).unwrap()
 }
 
-/// `RESET` dips over the first `\n`'s end, and the step held over that end never shows it. A
-/// call that ends there stands inside the dip. `sw2` then lands there, and the re-solve's step
-/// ends inside the dip, so `RESET` flips before the `\n` ends, and the reset drops the frame on
-/// the wire. The session never read the `\n`. Its bytes are the first bytes of one call on its
-/// netlist with `sw2` landed, and once it has ended they are all of them.
+/// `RESET` dips over the first `\n`'s end. The end is a stop of the core, so a step lands
+/// there, and that step shows the dip, which a step held over the end would not. The reset
+/// drops the frame on the wire, so the session never reads the `\n`, at the end or later. Its
+/// bytes are the first bytes of one call on its netlist, and once it has ended they are all of
+/// them.
 ///
 /// The 13.608876 V and the 415.65 us lead came from a search over `vd`'s level near where the dip
-/// first crosses 2.1 V, with 12.1 kohm and 50 nF, for a dip that no step end falls inside, with
-/// neighbours each side that pass too. The steps there are 3 us long, so the dip is a few uV
-/// deep and starts 2 us before the end, which leaves the reset its synchronizer's cycles. A
-/// change to the steps around that end fails one of the premise assertions, and re-tuning is
-/// the same search.
+/// first crosses 2.1 V, with 12.1 kohm and 50 nF, for a dip of a few uV that starts 2 us before
+/// the end, which leaves the reset its synchronizer's cycles.
 #[test]
-fn a_byte_after_the_accepted_step_waits_for_the_steps_an_input_moves() {
+fn a_reset_that_dips_over_a_stop_bit_end_drops_the_byte() {
     let end = alone(
         &analog_serial(),
         &[MHZ_16],
@@ -443,30 +425,16 @@ fn a_byte_after_the_accepted_step_waits_for_the_steps_an_input_moves() {
     let newline = ended_by(&want, end) - 1;
     assert_eq!((want[newline].byte.byte, want[newline].end), (b'\n', end));
     let reset = Ref::Logic(Name::new("u1").unwrap(), Name::new("PC6").unwrap());
-    let pc6 = Ref::Net(Name::new("pc6").unwrap());
+    let one_call = serial_of_one_call(&netlist, BUDGET);
+    assert!(!one_call.contains(&want[newline].byte));
 
-    let mut session = Session::open(netlist.clone()).unwrap();
+    let mut session = Session::open(netlist).unwrap();
     session.advance_to(end);
-    let State::Running { accepted, next, .. } = &session.state else {
-        panic!("the session ended");
-    };
-    assert!(
-        accepted.at < end && end < next.at,
-        "{:?} {:?}",
-        accepted.at,
-        next.at
-    );
-    assert_eq!(session.level(&reset), Some(Level::High));
-    let dip = session.probe().get(&pc6).unwrap().get();
-    assert!(dip < 0.42 * 5.0, "RESET at {dip} V");
-    assert_eq!(log(&session), rows(&want[..newline]));
-    assert_eq!(session.apply(&close("sw2", end)).unwrap().at, end);
     assert_eq!(session.level(&reset), Some(Level::Low));
-    let landed = session.circuit.netlist.clone();
-    assert!(serial_of_one_call(&landed, BUDGET).starts_with(&log(&session)));
+    assert_eq!(log(&session), rows(&want[..newline]));
+    assert!(one_call.starts_with(&log(&session)));
     assert_eq!(session.advance_to(stop), Status::Stopped);
-    assert_eq!(log(&session), serial_of_one_call(&landed, BUDGET));
-    assert!(!log(&session).contains(&want[newline].byte));
+    assert_eq!(log(&session), one_call);
 }
 
 /// A switch closes `PD2` to GND on the start bit of the third byte. The core stops there, so the
@@ -485,9 +453,9 @@ fn an_input_on_a_twin_delivers_no_byte_twice() {
     assert_eq!(log(&session), rows(&want));
 }
 
-/// `swr` pulls `RESET` low 1 us after the first `\n` ends, and no step has landed since that
-/// end. The core runs again from its last commit to the reset, which keeps the frames that
-/// ended, so the `\n` is read. The core then stays in reset.
+/// `swr` pulls `RESET` low 1 us after the first `\n` ends. A step lands where the `\n` ends,
+/// which reads it, and none before. The reset keeps the frames that ended, so the `\n` stays
+/// read, and the core then stays in reset.
 #[test]
 fn a_byte_that_ended_before_a_reset_is_read() {
     let netlist = analog_serial_with_a_switch();
@@ -502,10 +470,10 @@ fn a_byte_that_ended_before_a_reset_is_read() {
     let mut session = Session::open(netlist).unwrap();
     session.advance_to(Time::from_ps(end.as_ps() - 1));
     assert_eq!(log(&session), rows(&want[..newline]));
+    session.advance_to(end);
+    assert_eq!(session.accepted(), end);
+    assert_eq!(log(&session), rows(&want[..=newline]));
     assert_eq!(session.apply(&close("swr", reset)).unwrap().at, reset);
-    session.advance_to(Time::from_ps(reset.as_ps() - 1));
-    assert!(session.accepted() < end, "a step landed before the reset");
-    assert_eq!(log(&session), rows(&want[..newline]));
     session.advance_to(reset);
     assert_eq!(session.accepted(), reset);
     let pin = Ref::Logic(Name::new("u1").unwrap(), Name::new("PC6").unwrap());

@@ -909,12 +909,13 @@ impl Session {
     }
 
     /// Every byte a USART sent after the ones `cursor` has read, up to the last whose stop bit
-    /// ended at or before the last accepted step, and the cursor past them. So a byte appears at
-    /// most one step after its stop bit ends, and once the session has ended every byte that
-    /// ended by `now` is here. The bytes are in the order their stop bits ended, then by part
-    /// name, USART index and send order. On one USART that is the order they started. Solves
-    /// nothing. A cursor past the end, from another session or a count the caller made, reads
-    /// nothing and stays.
+    /// ended at or before the last accepted step, and the cursor past them. The end of a stop bit
+    /// is a stop of its core, so a byte appears once a call reaches the end of its stop bit,
+    /// unless that call waits there for a declared input, and once the session has ended every
+    /// byte that ended by `now` is here. The bytes are in the order their stop bits ended, then
+    /// by part name, USART index and send order. On one USART that is the order they started.
+    /// Solves nothing. A cursor past the end, from another session or a count the caller made,
+    /// reads nothing and stays.
     /// `None` when `cursor` is before a byte `forget_serial` dropped.
     pub fn serial_since(&self, cursor: SerialCursor) -> Option<(&[SerialByte], SerialCursor)> {
         let cursor = u64::from(cursor);
