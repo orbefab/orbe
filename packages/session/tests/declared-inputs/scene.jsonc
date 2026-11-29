@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "parts": {
+    "v1": { "type": "./source.jsonc", "voltage": "5" },
+    "sw1": { "type": "./switch.jsonc" },
+    "r1": { "type": "./resistor.jsonc", "resistance": "1k" },
+    "c1": { "type": "./capacitor.jsonc", "capacitance": "5p" },
+    "sw2": { "type": "./switch.jsonc" },
+    "r3": { "type": "./resistor.jsonc", "resistance": "1k" },
+    "c2": { "type": "./capacitor.jsonc", "capacitance": "5p" },
+    "ldr": { "type": "./ldr.jsonc" },
+    "pot1": { "type": "./pot.jsonc", "resistance": "10k" },
+    "r2": { "type": "./resistor.jsonc", "resistance": "10k" }
+  },
+  "wires": [
+    ["v1.pos", "sw1.a"],
+    ["sw1.b", "r1.a"],
+    ["r1.b", "c1.a"],
+    ["c1.b", "v1.neg"],
+    ["v1.pos", "sw2.a"],
+    ["sw2.b", "r3.a"],
+    ["r3.b", "c2.a"],
+    ["c2.b", "v1.neg"],
+    ["v1.pos", "ldr.a"],
+    ["ldr.b", "v1.neg"],
+    ["v1.pos", "pot1.a"],
+    ["pot1.b", "v1.neg"],
+    ["pot1.wiper", "r2.a"],
+    ["r2.b", "v1.neg"]
+  ],
+  "ground": "v1.neg",
+  "world": { "light": 300 }
+}

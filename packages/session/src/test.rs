@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use orbe_scene::Files;
 
-use crate::command::Command;
+use crate::command::{Command, Step};
+use crate::duration::Duration as Simulated;
 use crate::live::{Live, StepTimeoutHint, TEST_STEP_BUDGET};
 use crate::reply::{Code, Data, Error, Reply};
 
@@ -84,10 +85,14 @@ pub fn run_with(
     let mut scenes = Vec::new();
     let mut lines = Vec::new();
     let mut checked = false;
+    let parsed: Vec<_> = text
+        .lines()
+        .map(|line| Command::parse(line, root))
+        .collect();
     for (index, line) in text.lines().enumerate() {
         let line_number = index + 1;
         let line_text = line.trim();
-        let reply = match Command::parse(line, root) {
+        let reply = match parsed[index].clone() {
             Ok(None) => continue,
             Ok(Some(Command::Play | Command::Pause)) => live.refuse(Error::new(
                 Code::Usage,
@@ -121,6 +126,13 @@ pub fn run_with(
             scenes.push(scene.clone());
         }
         let ok = reply.ok();
+        let fixes_time = matches!(
+            parsed[index],
+            Ok(Some(Command::Open(_) | Command::Step(Step::Until { .. })))
+        );
+        if ok && fixes_time {
+            live.declare(&ahead(&parsed[index + 1..], reply.t_ps));
+        }
         lines.push(Line {
             number: line_number,
             text: line_text.to_string(),
@@ -154,6 +166,43 @@ pub fn run_with(
         lines,
         refused,
     }
+}
+
+/// The inputs the lines after a time the test reached at `now_ps` make, each with the time it
+/// runs at, up to the next line whose time is not known in advance: a `step --until`, or one
+/// that opens, closes or refuses. A line that refuses ends the test, so nothing after it runs.
+fn ahead(lines: &[Result<Option<Command>, String>], now_ps: u64) -> Vec<(Command, Simulated)> {
+    let mut at = now_ps;
+    let mut planned = Vec::new();
+    for line in lines {
+        match line {
+            Ok(None) => {}
+            Ok(Some(Command::Step(Step::For(length)))) => {
+                let Some(end) = at.checked_add(length.as_ps()) else {
+                    break;
+                };
+                at = end;
+            }
+            Ok(Some(
+                command @ (Command::Press(_)
+                | Command::Release(_)
+                | Command::Set(_)
+                | Command::SetParam(_)),
+            )) => planned.push((command.clone(), Simulated::from_ps(at))),
+            Ok(Some(
+                Command::Get(_) | Command::GetWorld(_) | Command::Snapshot | Command::Expect(_),
+            )) => {}
+            Ok(Some(
+                Command::Open(_)
+                | Command::Close
+                | Command::Play
+                | Command::Pause
+                | Command::Step(Step::Until { .. }),
+            ))
+            | Err(_) => break,
+        }
+    }
+    planned
 }
 
 /// A test file and its project folder, as paths from the working folder.

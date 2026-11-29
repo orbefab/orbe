@@ -278,6 +278,10 @@ impl Open {
             }
             _ => {}
         }
+        // Where `--until` stops is not known in advance, so no declared input waits past it.
+        if until.is_some() {
+            self.engine.declare(&[]);
+        }
         let from = self.engine.now().as_ps();
         let end = match step {
             Step::For(length) => from

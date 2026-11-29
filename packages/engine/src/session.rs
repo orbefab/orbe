@@ -3,6 +3,7 @@ use orbe_model::Time;
 use crate::netlist::{Analysis, Netlist, Transient};
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::mem::size_of;
 
 use crate::blob::Blobs;
@@ -39,7 +40,7 @@ pub(crate) mod predict;
 #[cfg(test)]
 pub(crate) use input::NetworkSendRejected;
 pub use input::{
-    Applied, DeviceEvent, Input, Rejected, Serial, Setting, WorldApplied, WorldChange,
+    Applied, DeviceEvent, Input, Planned, Rejected, Serial, Setting, WorldApplied, WorldChange,
 };
 
 const STEP_BUDGET: u32 = 50;
@@ -283,12 +284,17 @@ pub struct Session {
     inputs: Inputs,
     /// The start of each restart's solve, learned from the restarts before it.
     pub(crate) predictor: predict::Predictor,
+    /// Where each input [`Session::declare`] declared will land, with how many land there,
+    /// until they do. Each time is a breakpoint, and a call that ends on one holds the step
+    /// landing there.
+    declared: BTreeMap<Time, u32>,
     pub(crate) state: State,
 }
 
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum State {
-    /// `accepted.at <= now < next.at`. `next` is solved from `accepted` and not accepted.
+    /// `accepted.at <= now <= next.at`. `next` is solved from `accepted` and not accepted. `now`
+    /// is `next.at` only while an input declared for that time has not landed.
     Running {
         accepted: Accepted,
         now: Time,
@@ -576,6 +582,7 @@ impl Session {
             ratings,
             inputs,
             predictor,
+            declared: BTreeMap::new(),
             state: State::TAKEN,
         };
         session.state = session.solved(accepted);
@@ -722,7 +729,9 @@ impl Session {
         }
     }
 
-    /// Accepts every step that lands at or before `to`, and `stop` caps `to`. A running session
+    /// Accepts every step that lands at or before `to`, and `stop` caps `to`. A step that lands
+    /// at `to` itself waits while an input [`Self::declare`] declared there has not landed, so
+    /// that input lands at `to`. A running session
     /// then stands at `to`, and a time at or before `now` does nothing. A fault ends the session
     /// at its last accepted step. Then the log holds every byte whose stop bit ended by the last
     /// accepted step, and no other.
@@ -731,7 +740,9 @@ impl Session {
         let mut state = std::mem::replace(&mut self.state, State::TAKEN);
         loop {
             state = match state {
-                State::Running { accepted, next, .. } if next.at <= to => {
+                State::Running { accepted, next, .. }
+                    if next.at < to || next.at == to && !self.declared.contains_key(&to) =>
+                {
                     self.accept(accepted, next, to)
                 }
                 _ => break,
@@ -774,9 +785,14 @@ impl Session {
                 now,
                 next,
             } if *now > accepted.at => {
-                let (values, interpolated) = match self.span(accepted, next).probe(*now) {
-                    Probed::Solved(values) => (values, false),
-                    Probed::Interpolated(values) => (values, true),
+                // A step held at `now` for a declared input is the probe's solve, done once.
+                let (values, interpolated) = if *now == next.at {
+                    (next.row.clone(), false)
+                } else {
+                    match self.span(accepted, next).probe(*now) {
+                        Probed::Solved(values) => (values, false),
+                        Probed::Interpolated(values) => (values, true),
+                    }
                 };
                 let mut integrals = self.integrals.clone();
                 let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
@@ -1085,10 +1101,13 @@ impl Session {
                     limit: self.budget.work,
                 });
             }
-            let clipped = plan.clip(
-                accepted.at,
-                self.breakpoints.next_after(&circuit.netlist, accepted.at),
-            );
+            let breakpoint = self.breakpoints.next_after(&circuit.netlist, accepted.at);
+            let declared = self
+                .declared
+                .range(Time::from_ps(accepted.at.as_ps() + 1)..)
+                .next()
+                .map_or(breakpoint, |(&at, _)| at.min(breakpoint));
+            let clipped = plan.clip(accepted.at, declared);
             let at = self.actives.horizon(
                 circuit.netlist.world(),
                 Time::from_ps(accepted.at.as_ps() + clipped),
