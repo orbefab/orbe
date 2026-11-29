@@ -197,7 +197,8 @@ enum ConnTimer {
         rto_ps: u64,
         retries: u8,
     },
-    /// Zero-window persist timer when `peer_wnd == 0`, `tx` is non-empty, and nothing is in flight.
+    /// Zero-window persist timer when `peer_wnd == 0`, unsent data or a pending FIN is queued, and
+    /// nothing is in flight.
     ///
     /// Backoff doubles from [`INITIAL_PERSIST_PS`] up to [`MAX_PERSIST_PS`]. `unanswered` counts
     /// consecutive probes with no ACK from the peer and resets to 0 on every ACK (RFC 9293
@@ -281,7 +282,7 @@ struct Connection {
     tx: VecDeque<u8>,
     /// True while our SYN is unacked (consumes 1 sequence number at `snd_una`).
     syn_unacked: bool,
-    /// Listener requested a graceful close (send FIN after `tx` is fully sent).
+    /// Listener requested a graceful close and our FIN has not been sent yet.
     close_requested: bool,
     /// Our FIN is currently in flight (consumes 1 sequence number after all `tx` bytes).
     fin_sent: bool,
@@ -369,7 +370,7 @@ impl Connection {
     }
 
     /// Emits ready TX data up to `min(peer_wnd, 4 * peer_mss)` in flight, a FIN if requested and
-    /// all data has been sent, or a bare ACK if `ack_needed`.
+    /// it fits in the send window after all data has been sent, or a bare ACK if `ack_needed`.
     fn flush(&mut self, at: Time, router: Ipv4Addr, out: &mut Vec<SegmentOut>) {
         if matches!(self.state, ConnState::SynReceived) {
             return;
@@ -413,9 +414,10 @@ impl Connection {
             let mut flags = ACK;
             if sent == self.tx.len() {
                 flags |= PSH;
-                if self.close_requested && !self.fin_sent {
+                if self.close_requested && !self.fin_sent && chunk < avail {
                     flags |= FIN;
                     self.snd_nxt = self.snd_nxt.wrapping_add(1);
+                    self.close_requested = false;
                     self.fin_sent = true;
                     self.transition_on_fin_sent();
                 }
@@ -438,30 +440,38 @@ impl Connection {
         }
 
         if self.close_requested && !self.fin_sent && sent == self.tx.len() {
-            let seq = self.snd_nxt;
-            self.snd_nxt = self.snd_nxt.wrapping_add(1);
-            self.fin_sent = true;
-            self.transition_on_fin_sent();
-            self.ack_needed = false;
-            self.emit_segment(
-                router,
-                OutSeg {
-                    seq,
-                    ack: self.rcv_nxt,
-                    flags: FIN | ACK,
-                    mss: None,
-                    payload: &[],
-                },
-                out,
-            );
-            if !matches!(self.timer, ConnTimer::Retransmit { .. }) {
-                self.timer = ConnTimer::arm_retransmit(at);
+            let in_flight = self.snd_nxt.wrapping_sub(self.snd_una) as usize;
+            if in_flight < cap {
+                let seq = self.snd_nxt;
+                self.snd_nxt = self.snd_nxt.wrapping_add(1);
+                self.close_requested = false;
+                self.fin_sent = true;
+                self.transition_on_fin_sent();
+                self.ack_needed = false;
+                self.emit_segment(
+                    router,
+                    OutSeg {
+                        seq,
+                        ack: self.rcv_nxt,
+                        flags: FIN | ACK,
+                        mss: None,
+                        payload: &[],
+                    },
+                    out,
+                );
+                if !matches!(self.timer, ConnTimer::Retransmit { .. }) {
+                    self.timer = ConnTimer::arm_retransmit(at);
+                }
             }
         }
 
-        // If peer closed its receive window to 0 while we have unsent data and nothing in flight,
-        // arm the persist timer so a lost window update cannot stall the connection forever.
-        if self.snd_una == self.snd_nxt && self.peer_wnd == 0 && !self.tx.is_empty() {
+        // If peer closed its receive window to 0 while we have unsent data or a pending FIN and
+        // nothing in flight, arm the persist timer so a lost window update cannot stall the
+        // connection forever.
+        if self.snd_una == self.snd_nxt
+            && self.peer_wnd == 0
+            && (!self.tx.is_empty() || self.close_requested)
+        {
             if !matches!(self.timer, ConnTimer::Persist { .. }) {
                 self.timer = ConnTimer::arm_persist(at);
             }
@@ -574,7 +584,10 @@ impl Connection {
         unanswered: u8,
         out: &mut Vec<SegmentOut>,
     ) -> bool {
-        if self.snd_una != self.snd_nxt || self.peer_wnd != 0 || self.tx.is_empty() {
+        if self.snd_una != self.snd_nxt
+            || self.peer_wnd != 0
+            || (self.tx.is_empty() && !self.close_requested)
+        {
             self.timer = ConnTimer::Idle;
             return false;
         }
