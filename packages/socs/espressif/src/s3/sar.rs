@@ -1,5 +1,6 @@
 //! The SAR ADCs' RTC controllers in SENS, which run one-shot conversions of ADC1 and ADC2 as
-//! IDF's `adc_oneshot` driver starts them, with Wi-Fi off.
+//! IDF's `adc_oneshot` driver starts them, and ADC2's hardware arbiter (`APB_SARADC_APB_ADC_ARB_CTRL_REG`)
+//! sharing SAR ADC2 with the Wi-Fi PHY's PWDET controller.
 //!
 //! IDF v5.5.5's `adc_oneshot_read` on the ESP32-S3 goes through `hal/adc_oneshot_hal.c` and
 //! `hal/esp32s3/include/hal/adc_ll.h`: it sets the reader's clock divider to 1, the output
@@ -7,8 +8,19 @@
 //! RTC controller with `MEASn_START_FORCE` and `SARn_EN_PAD_FORCE`. It writes `DREF` 4 and the
 //! unit's initial code through the analog I2C, then clears and sets `MEASn_START_SAR` and polls
 //! `MEASn_DONE_SAR` before it reads `MEASn_DATA_SAR`. ADC2 also gets the arbiter's default,
-//! `ADC_ARBITER_CONFIG_DEFAULT`: no forced grant. Channel `n` of ADC1 is GPIO `n + 1` and of
+//! `ADC_ARBITER_CONFIG_DEFAULT`: fixed priority with `WIFI_PRIORITY = 2 > RTC_PRIORITY = 1 >
+//! APB_PRIORITY = 0` and no forced grant (`0x1910`). Channel `n` of ADC1 is GPIO `n + 1` and of
 //! ADC2 GPIO `n + 11`, `soc/esp32s3/include/soc/adc_channel.h`.
+//!
+//! Per TRM v1.8 §39.3.8, when PWDET has higher priority than RTC (or the arbiter is masked to
+//! PWDET with `GRANT_FORCE | WIFI_FORCE`), an RTC start while PWDET is active does not start a
+//! conversion and reports flag `2'b01` (`ADC_LL_RTC_CTRL_UNSELECTED`, `0x4000`) in bits 15:14 of
+//! `SENS_MEAS2_DATA_SAR`; a PWDET start while RTC is converting interrupts the conversion and
+//! reports flag `2'b10` (`ADC_LL_RTC_CTRL_BREAK`, `0x8000`). IDF's `adc_oneshot_hal_convert`
+//! checks `flag == 0` (`adc_oneshot_ll_raw_check_valid`), sets `*out_raw = -1` on nonzero flag,
+//! and `adc_oneshot_read` returns `ESP_ERR_TIMEOUT`. Fair arbitration (`FIX_PRIORITY = 0`) under
+//! PWDET contention, equal fixed priorities, priority 3, invalid forced-grant masks,
+//! `APB_PRIORITY != 0`, and an unmasked arbiter with `APB_CLK <= 8 MHz` are refused by name.
 //!
 //! A rising `MEASn_START_SAR` samples the pad at its tick, through the host, and the code is the
 //! one [`Curve`] gives that voltage at the channel's attenuation. `MEASn_DONE_SAR` rises and the
@@ -110,11 +122,26 @@ pub(crate) const TSENS_BIT: u32 = 1 << 29;
 pub(crate) const IOMUX_CLK_EN: u32 = 1 << 31;
 /// `SARADC_MEAS_STATUS`, which reads 0, and the I2C slave addresses, which have no effect here.
 pub(crate) const SLAVE_ADDRS: u32 = 0x003f_ffff;
-/// `ADC_ARB_GRANT_FORCE` and `ADC_ARB_RTC_FORCE`, `soc/esp32s3/register/soc/apb_saradc_reg.h`.
+/// `APB_SARADC_APB_ADC_ARB_CTRL_REG` fields, `soc/esp32s3/register/soc/apb_saradc_reg.h` and
+/// TRM v1.8 Register 39.63.
+const FIX_PRIORITY: u32 = 1 << 12;
+const WIFI_PRIORITY_SHIFT: u32 = 10;
+const RTC_PRIORITY_SHIFT: u32 = 8;
+const APB_PRIORITY_SHIFT: u32 = 6;
+const PRIORITY_MASK: u32 = 0b11;
 const GRANT_FORCE: u32 = 1 << 5;
+const WIFI_FORCE: u32 = 1 << 4;
 const RTC_FORCE: u32 = 1 << 3;
-/// `APB_SARADC_APB_ADC_ARB_CTRL_REG`'s reset value.
+const APB_FORCE: u32 = 1 << 2;
+const ARB_RESERVED: u32 = !(0x1fff & !0b11);
+/// `APB_SARADC_APB_ADC_ARB_CTRL_REG`'s reset value: `WIFI_PRIORITY = 2`, `RTC_PRIORITY = 1`.
 const ARB_RESET: u32 = 0x900;
+/// Data flags in bits 15:14 of `SENS_MEAS2_DATA_SAR` (TRM v1.8 §39.3.8, `hal/adc_ll.h`).
+const FLAG_UNSELECTED: u16 = 0b01 << 14;
+const FLAG_BREAK: u16 = 0b10 << 14;
+/// Ticks per APB cycle at 8 MHz (`480 MHz / 8 MHz = 60`). Per TRM v1.8 §39.3.8, the arbiter
+/// must be masked (`GRANT_FORCE = 1`) when `APB_CLK <= 8 MHz` (`apb_ticks >= 60`).
+const ARB_MAX_APB_TICKS: u64 = TICK_HZ / 8_000_000;
 
 /// `RTC_CNTL_FAST_CLK_RTC_SEL` and `RTC_CNTL_CK8M_DIV_SEL`. The first resets to 0, XTAL_D2.
 const FAST_RC: u32 = 1 << 29;
@@ -146,17 +173,80 @@ pub(crate) struct Context<'a> {
     pub(crate) analog: &'a Analog,
     /// `RTC_CNTL_RTC_CLK_CONF_REG`, if the model keeps it.
     pub(crate) clk_conf: Option<u32>,
+    /// Ticks per APB clock cycle (`clock.source.apb()`), for the ADC2 arbiter's > 8 MHz rule.
+    pub(crate) apb_ticks: u64,
+    /// The tick at or after the start tick at which the Wi-Fi PHY's PWDET controller is active or
+    /// next scheduled to take SAR ADC2 (`Radio::pwdet_preempt_at`), if any.
+    pub(crate) pwdet_preempt_at: Option<Tick>,
     pub(crate) netted: &'a [u8],
 }
 
-/// A conversion that started.
+/// Decoded state of ADC2's hardware arbiter (`APB_SARADC_APB_ADC_ARB_CTRL_REG`, TRM v1.8 §39.3.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Arbiter {
+    /// Masked (`GRANT_FORCE = 1`) to RTC: RTC runs unconditionally.
+    ForceRtc,
+    /// Masked (`GRANT_FORCE = 1`) to PWDET: RTC does not start (`FLAG_UNSELECTED`).
+    ForceWifi,
+    /// Fixed priority (`FIX_PRIORITY = 1`), RTC priority > Wi-Fi priority.
+    FixRtcWins,
+    /// Fixed priority (`FIX_PRIORITY = 1`), Wi-Fi priority > RTC priority (IDF default).
+    FixWifiWins,
+    /// Fair / cyclic arbitration (`FIX_PRIORITY = 0`, reset value): runs when PWDET is idle,
+    /// refuses `arbiter_fair` on contention.
+    Fair,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Outcome {
+    /// Waiting for the host to sample `pad` through `curve`.
+    Pending { pad: u8, curve: Curve },
+    /// Sampled 12-bit code (`flag = 0b00`), or `FLAG_UNSELECTED` (`0x4000`).
+    Ready(u16),
+}
+
+/// A pending or realized mid-conversion PWDET preemption of ADC2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Preempt {
+    /// Fixed-priority or forced-Wi-Fi preemption at `at` (`FLAG_BREAK`).
+    Break(Tick),
+    /// Fair-mode contention scheduled at `at` (refused as `arbiter_fair` when `at` arrives).
+    Fair(Tick),
+}
+
+impl Preempt {
+    fn at(self) -> Tick {
+        match self {
+            Preempt::Break(at) | Preempt::Fair(at) => at,
+        }
+    }
+}
+
+/// A conversion that started (or was blocked by the arbiter with `FLAG_UNSELECTED`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Conversion {
-    pad: u8,
-    curve: Curve,
+    /// Natural completion tick of the conversion (or start tick for `FLAG_UNSELECTED`).
     end: Tick,
-    /// The code, once the host gave the pad's voltage.
-    code: Option<u16>,
+    /// Pending or realized mid-conversion PWDET preemption (`< end`), if any.
+    preempt: Option<Preempt>,
+    outcome: Outcome,
+}
+
+impl Conversion {
+    fn done_at(&self) -> Tick {
+        self.preempt.map_or(self.end, Preempt::at)
+    }
+
+    fn result(&self) -> u16 {
+        if self.preempt.is_some() {
+            FLAG_BREAK
+        } else {
+            let Outcome::Ready(code) = self.outcome else {
+                panic!("the host gave the sample before the conversion ended");
+            };
+            code
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -201,7 +291,9 @@ impl Sar {
 
     /// Whether `unit` converts at `now`.
     fn converting(&self, unit: usize, now: Tick) -> bool {
-        self.units[unit].last.is_some_and(|last| now < last.end)
+        self.units[unit]
+            .last
+            .is_some_and(|last| now < last.done_at())
     }
 
     /// SENS's register at `offset` at `now`, `None` for one the model does not keep.
@@ -212,11 +304,7 @@ impl Sar {
         };
         let state = &self.units[unit];
         let (done, data) = match state.last {
-            Some(last) if now >= last.end => (
-                DONE,
-                last.code
-                    .expect("the host gave the sample before the conversion ended"),
-            ),
+            Some(last) if now >= last.done_at() => (DONE, last.result()),
             _ => (0, state.data),
         };
         Some(word & !(DONE | DATA) | done | u32::from(data))
@@ -226,8 +314,107 @@ impl Sar {
         self.arb_ctrl
     }
 
-    pub(crate) fn write_arb_ctrl(&mut self, value: u32) {
+    pub(crate) fn write_arb_ctrl(&mut self, now: Tick, value: u32) -> Result<(), &'static str> {
+        if self.converting(1, now) && value != self.arb_ctrl {
+            return Err("change_while_converting");
+        }
         self.arb_ctrl = value;
+        Ok(())
+    }
+
+    /// Decodes ADC2's arbiter at `apb_ticks`, or names the setting the model does not run.
+    fn arbiter(&self, apb_ticks: u64) -> Result<Arbiter, &'static str> {
+        if self.arb_ctrl & ARB_RESERVED != 0 {
+            return Err("arbiter");
+        }
+        if self.arb_ctrl & GRANT_FORCE != 0 {
+            return match self.arb_ctrl & (WIFI_FORCE | RTC_FORCE | APB_FORCE) {
+                RTC_FORCE => Ok(Arbiter::ForceRtc),
+                WIFI_FORCE => Ok(Arbiter::ForceWifi),
+                _ => Err("arbiter"),
+            };
+        }
+        if apb_ticks >= ARB_MAX_APB_TICKS {
+            return Err("arbiter_clock");
+        }
+        if (self.arb_ctrl >> APB_PRIORITY_SHIFT) & PRIORITY_MASK != 0 {
+            return Err("arbiter");
+        }
+        let wifi = (self.arb_ctrl >> WIFI_PRIORITY_SHIFT) & PRIORITY_MASK;
+        let rtc = (self.arb_ctrl >> RTC_PRIORITY_SHIFT) & PRIORITY_MASK;
+        if wifi > 2 || rtc > 2 {
+            return Err("arbiter");
+        }
+        if self.arb_ctrl & FIX_PRIORITY == 0 {
+            return Ok(Arbiter::Fair);
+        }
+        if wifi > rtc {
+            Ok(Arbiter::FixWifiWins)
+        } else if rtc > wifi {
+            Ok(Arbiter::FixRtcWins)
+        } else {
+            Err("arbiter")
+        }
+    }
+
+    /// Computes the pending preemption of an ADC2 conversion running to `end` at `now`, given
+    /// `preempt` (`Radio::pwdet_preempt_at(now)`).
+    fn pending_preempt(
+        arbiter: Arbiter,
+        now: Tick,
+        end: Tick,
+        preempt: Option<Tick>,
+    ) -> Result<Option<Preempt>, &'static str> {
+        let Some(at) = preempt.filter(|&at| at < end) else {
+            return Ok(None);
+        };
+        match arbiter {
+            Arbiter::FixWifiWins | Arbiter::ForceWifi => Ok(Some(Preempt::Break(at))),
+            Arbiter::ForceRtc | Arbiter::FixRtcWins => Ok(None),
+            Arbiter::Fair if at <= now => Err("arbiter_fair"),
+            Arbiter::Fair => Ok(Some(Preempt::Fair(at))),
+        }
+    }
+
+    /// Recomputes any in-progress ADC2 conversion's pending preemption at `now` from `preempt`
+    /// (`Radio::pwdet_preempt_at(now)`). A preemption that has already landed (`done_at <= now`)
+    /// is final; while the conversion still runs (`now < done_at`), clearing or moving PWDET's
+    /// next start updates or cancels the pending preemption. Returns `Err("arbiter_fair")` if
+    /// fair mode contends immediately at `now`.
+    pub(crate) fn sync_pwdet(
+        &mut self,
+        now: Tick,
+        preempt: Option<Tick>,
+        apb_ticks: u64,
+    ) -> Result<(), &'static str> {
+        debug_assert!(preempt.is_none_or(|at| at >= now));
+        if !self.converting(1, now) {
+            return Ok(());
+        }
+        let end = self.units[1].last.expect("converting").end;
+        let arbiter = self.arbiter(apb_ticks)?;
+        let next = Self::pending_preempt(arbiter, now, end, preempt)?;
+        self.units[1].last.as_mut().expect("converting").preempt = next;
+        Ok(())
+    }
+
+    /// The tick at which a scheduled fair-mode PWDET contention will refuse ADC2 if still armed.
+    pub(crate) fn fair_contention(&self) -> Option<Tick> {
+        match self.units[1].last.and_then(|last| last.preempt) {
+            Some(Preempt::Fair(at)) => Some(at),
+            _ => None,
+        }
+    }
+
+    /// Checks an APB clock change at `now` while ADC2 converts with an unmasked arbiter.
+    pub(crate) fn reclock(&self, now: Tick, apb_ticks: u64) -> Result<(), &'static str> {
+        if self.converting(1, now)
+            && self.arb_ctrl & GRANT_FORCE == 0
+            && apb_ticks >= ARB_MAX_APB_TICKS
+        {
+            return Err("arbiter_clock");
+        }
+        Ok(())
     }
 
     pub(crate) fn tsens_clocked(&self) -> bool {
@@ -262,8 +449,7 @@ impl Sar {
         }
         let started = match Self::unit_of(offset) {
             Some(unit) if value & START_SAR != 0 && before & START_SAR == 0 => {
-                let pad = self.start(unit, value, now, context).map_err(Some)?;
-                Some(pad)
+                self.start(unit, value, now, context).map_err(Some)?
             }
             _ => None,
         };
@@ -320,15 +506,16 @@ impl Sar {
         busy.then_some("change_while_converting")
     }
 
-    /// Starts a conversion of `unit` with `MEASn_CTRL2` at `ctrl2`, or names the setting that
-    /// the model does not run.
+    /// Starts a conversion of `unit` with `MEASn_CTRL2` at `ctrl2`, returning `Ok(Some(pad))` when
+    /// it samples GPIO `pad` now, `Ok(None)` when the arbiter blocked or already scheduled
+    /// interruption without needing a sample, or `Err` naming the setting the model does not run.
     fn start(
         &mut self,
         unit: usize,
         ctrl2: u32,
         now: Tick,
         context: &Context,
-    ) -> Result<u8, &'static str> {
+    ) -> Result<Option<u8>, &'static str> {
         // A start while the unit converts changes its `MEASn_CTRL2`, which `refused` ends first.
         debug_assert!(!self.converting(unit, now));
         if ctrl2 & START_FORCE == 0 || ctrl2 & EN_PAD_FORCE == 0 {
@@ -357,9 +544,11 @@ impl Sar {
         if divider == 0 {
             return Err("clk_div");
         }
-        if unit == 1 && self.arb_ctrl & (GRANT_FORCE | RTC_FORCE) == GRANT_FORCE {
-            return Err("arbiter");
-        }
+        let arbiter = if unit == 1 {
+            Some(self.arbiter(context.apb_ticks)?)
+        } else {
+            None
+        };
         let atten = (self.word([ATTEN1, ATTEN2][unit]) >> (2 * channel) & 0b11) as usize;
         let curve = Curve::new(context.efuse, unit, atten).ok_or("calibration")?;
         let byte = |reg| context.analog.byte(I2C_SAR_ADC, reg);
@@ -381,6 +570,36 @@ impl Sar {
         if test & TEST_MUX != 0 {
             return Err("test_mux");
         }
+        debug_assert!(context.pwdet_preempt_at.is_none_or(|at| at >= now));
+        let pwdet_active = context.pwdet_preempt_at == Some(now);
+        if let Some(arbiter) = arbiter {
+            match arbiter {
+                Arbiter::ForceWifi => {
+                    self.record_outcome(
+                        unit,
+                        Conversion {
+                            end: now,
+                            preempt: None,
+                            outcome: Outcome::Ready(FLAG_UNSELECTED),
+                        },
+                    );
+                    return Ok(None);
+                }
+                Arbiter::FixWifiWins if pwdet_active => {
+                    self.record_outcome(
+                        unit,
+                        Conversion {
+                            end: now,
+                            preempt: None,
+                            outcome: Outcome::Ready(FLAG_UNSELECTED),
+                        },
+                    );
+                    return Ok(None);
+                }
+                Arbiter::Fair if pwdet_active => return Err("arbiter_fair"),
+                _ => {}
+            }
+        }
         let clk_conf = context.clk_conf.unwrap_or(0);
         let (hz, divided) = if clk_conf & FAST_RC != 0 {
             (
@@ -391,24 +610,38 @@ impl Sar {
             (XTAL_D2_HZ, 1)
         };
         let ticks = (CYCLES * divider * divided * TICK_HZ).div_ceil(hz);
+        let end = Tick(now.0 + ticks);
+        let preempt = match arbiter {
+            Some(arbiter) => Self::pending_preempt(arbiter, now, end, context.pwdet_preempt_at)?,
+            None => None,
+        };
+        self.record_outcome(
+            unit,
+            Conversion {
+                end,
+                preempt,
+                outcome: Outcome::Pending { pad, curve },
+            },
+        );
+        Ok(Some(pad))
+    }
+
+    /// Moves any finished conversion's result into `data` and installs `conversion` as the active one.
+    fn record_outcome(&mut self, unit: usize, conversion: Conversion) {
         let state = &mut self.units[unit];
         if let Some(last) = state.last {
-            state.data = last.code.expect("the host gave the last sample");
+            state.data = last.result();
         }
-        state.last = Some(Conversion {
-            pad,
-            curve,
-            end: Tick(now.0 + ticks),
-            code: None,
-        });
-        Ok(pad)
+        state.last = Some(conversion);
     }
 
     /// Gives each conversion waiting for its sample the code at its pad's `volts`.
     pub(crate) fn sample(&mut self, volts: impl Fn(u8) -> f64) {
         for unit in &mut self.units {
-            if let Some(last) = unit.last.as_mut().filter(|last| last.code.is_none()) {
-                last.code = Some(last.curve.code(volts(last.pad) * 1000.0));
+            if let Some(last) = unit.last.as_mut()
+                && let Outcome::Pending { pad, curve } = last.outcome
+            {
+                last.outcome = Outcome::Ready(curve.code(volts(pad) * 1000.0));
             }
         }
     }
@@ -459,18 +692,32 @@ mod tests {
         }
     }
 
+    const APB_80MHZ: u64 = TICK_HZ / 80_000_000;
+    const APB_8MHZ: u64 = TICK_HZ / 8_000_000;
+
+    fn ctx<'a>(
+        efuse: &'a EfuseSet,
+        analog: &'a Analog,
+        clk_conf: Option<u32>,
+        netted: &'a [u8],
+    ) -> Context<'a> {
+        Context {
+            efuse,
+            analog,
+            clk_conf,
+            apb_ticks: APB_80MHZ,
+            pwdet_preempt_at: None,
+            netted,
+        }
+    }
+
     const CTRL2: u32 = EN_PAD_FORCE | 1 << (EN_PAD_SHIFT + 5) | START_FORCE;
 
     #[test]
     fn a_conversion_samples_its_pad_and_shows_its_code_25_cycles_later() {
         let set = EfuseSet::default();
         let analog = analog(0, 3);
-        let context = Context {
-            efuse: &set,
-            analog: &analog,
-            clk_conf: Some(0x30c8_069c),
-            netted: &[6],
-        };
+        let context = ctx(&set, &analog, Some(0x30c8_069c), &[6]);
         let mut sar = Sar::new();
         setup(&mut sar, 3, &context);
         let start = Tick(1000);
@@ -499,12 +746,7 @@ mod tests {
             (Some(0x30c8_069c | 1 << CK8M_DIV_SEL_SHIFT), 1, 1372),
             (None, 1, 600),
         ] {
-            let context = Context {
-                efuse: &set,
-                analog: &analog,
-                clk_conf,
-                netted: &[6],
-            };
+            let context = ctx(&set, &analog, clk_conf, &[6]);
             let mut sar = Sar::new();
             setup(&mut sar, 3, &context);
             sar.write(Tick(0), READER1, 0x2004_0000 | divider, &context)
@@ -536,12 +778,7 @@ mod tests {
         cycle.write(4, 0x0141_0269);
         let wrong_code = analog(0, 0);
         let uncalibrated = set.with("BLK_VERSION_MAJOR", 0);
-        let context = |analog, efuse, netted| Context {
-            efuse,
-            analog,
-            clk_conf: None,
-            netted,
-        };
+        let context = |analog, efuse, netted| ctx(efuse, analog, None, netted);
         type Change = fn(&mut Sar);
         let none: Change = |_| {};
         type Case<'a> = (&'a str, Change, &'a Analog, &'a EfuseSet, &'a [u8], u32);
@@ -630,39 +867,232 @@ mod tests {
         );
     }
 
-    /// ADC2 starts on GPIO11 up when the arbiter grants the RTC controller, and not when a
-    /// forced grant names another.
+    /// ADC2 arbitration: forced grants, fixed priority vs PWDET (both blocked at start with
+    /// `FLAG_UNSELECTED` and interrupted mid-conversion with `FLAG_BREAK`), fair mode contention
+    /// refusal, invalid arbiter settings, and the `APB_CLK <= 8 MHz` rule.
     #[test]
-    fn adc2_runs_unless_the_arbiter_is_forced_away() {
+    fn adc2_arbiter_handles_grants_priorities_preemption_and_refusals() {
         let set = EfuseSet::default();
         let analog = analog(1, 3);
-        let context = Context {
-            efuse: &set,
-            analog: &analog,
-            clk_conf: None,
-            netted: &[13],
-        };
         let ctrl2 = EN_PAD_FORCE | 1 << (EN_PAD_SHIFT + 2) | START_FORCE;
-        let start = |arb: u32| {
+        let idf_default = ARB_RESET | FIX_PRIORITY | WIFI_FORCE; // 0x1910: wifi=2 > rtc=1
+        let rtc_higher = FIX_PRIORITY | 1 << WIFI_PRIORITY_SHIFT | 2 << RTC_PRIORITY_SHIFT;
+        let setup_adc2 = |arb: u32, context: &Context| {
             let mut sar = Sar::new();
             for (offset, value) in [
                 (CLK_GATE, SARADC_BIT),
                 (POWER, XPD_ON),
+                (READER2, 0x4005_0001),
                 (MEAS2_CTRL2, ctrl2),
             ] {
-                sar.write(Tick(0), offset, value, &context).expect("setup");
+                sar.write(Tick(0), offset, value, context).expect("setup");
             }
-            sar.write_arb_ctrl(arb);
-            sar.write(Tick(1), MEAS2_CTRL2, ctrl2 | START_SAR, &context)
+            sar.write_arb_ctrl(Tick(0), arb).expect("arb");
+            sar
         };
-        assert_eq!(start(ARB_RESET), Ok(Some(13)));
+
+        // Wi-Fi off / PWDET idle: reset (fair) and IDF default both start and sample GPIO13.
+        let idle = ctx(&set, &analog, None, &[13]);
         assert_eq!(
-            start(0x900 | 1 << 12 | 1 << 4),
-            Ok(Some(13)),
-            "IDF's default"
+            setup_adc2(ARB_RESET, &idle).write(Tick(1), MEAS2_CTRL2, ctrl2 | START_SAR, &idle),
+            Ok(Some(13))
         );
-        assert_eq!(start(GRANT_FORCE | 1 << 4), Err(Some("arbiter")));
-        assert_eq!(start(GRANT_FORCE | RTC_FORCE), Ok(Some(13)));
+        assert_eq!(
+            setup_adc2(idf_default, &idle).write(Tick(1), MEAS2_CTRL2, ctrl2 | START_SAR, &idle),
+            Ok(Some(13)),
+            "IDF's default with PWDET idle"
+        );
+
+        // Masked to PWDET (`GRANT_FORCE | WIFI_FORCE`): RTC is not started, flag 2'b01 (`0x4000`).
+        let mut sar = setup_adc2(GRANT_FORCE | WIFI_FORCE, &idle);
+        assert_eq!(
+            sar.write(Tick(1), MEAS2_CTRL2, ctrl2 | START_SAR, &idle),
+            Ok(None)
+        );
+        assert_eq!(
+            sar.read(Tick(1), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            DONE | u32::from(FLAG_UNSELECTED)
+        );
+
+        // Masked to RTC (`GRANT_FORCE | RTC_FORCE`): runs even when PWDET is active and APB <= 8 MHz.
+        let busy_slow = Context {
+            apb_ticks: APB_8MHZ,
+            pwdet_preempt_at: Some(Tick(1)),
+            ..ctx(&set, &analog, None, &[13])
+        };
+        let mut sar = setup_adc2(GRANT_FORCE | RTC_FORCE, &busy_slow);
+        assert_eq!(
+            sar.write(Tick(1), MEAS2_CTRL2, ctrl2 | START_SAR, &busy_slow),
+            Ok(Some(13))
+        );
+        assert_eq!(sar.sync_pwdet(Tick(100), Some(Tick(100)), APB_8MHZ), Ok(()));
+        sar.sample(|_| 1.5);
+        let expected = Curve::new(&set, 1, 3).unwrap().code(1500.0);
+        assert_eq!(
+            sar.read(Tick(601), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            DONE | u32::from(expected)
+        );
+
+        // IDF default with PWDET active at start: conversion not started, flag 2'b01 (`0x4000`).
+        let busy = Context {
+            pwdet_preempt_at: Some(Tick(1)),
+            ..ctx(&set, &analog, None, &[13])
+        };
+        let mut sar = setup_adc2(idf_default, &busy);
+        assert_eq!(
+            sar.write(Tick(1), MEAS2_CTRL2, ctrl2 | START_SAR, &busy),
+            Ok(None)
+        );
+        assert_eq!(
+            sar.read(Tick(2), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            DONE | u32::from(FLAG_UNSELECTED)
+        );
+
+        // IDF default with PWDET preempting mid-conversion via `sync_pwdet`: flag 2'b10 (`0x8000`).
+        let mut sar = setup_adc2(idf_default, &idle);
+        assert_eq!(
+            sar.write(Tick(10), MEAS2_CTRL2, ctrl2 | START_SAR, &idle),
+            Ok(Some(13))
+        );
+        sar.sample(|_| 1.5);
+        assert_eq!(sar.read(Tick(200), MEAS2_CTRL2).unwrap() & DONE, 0);
+        assert_eq!(
+            sar.sync_pwdet(Tick(200), Some(Tick(250)), APB_80MHZ),
+            Ok(())
+        );
+        assert_eq!(sar.read(Tick(249), MEAS2_CTRL2).unwrap() & DONE, 0);
+        assert_eq!(
+            sar.read(Tick(250), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            DONE | u32::from(FLAG_BREAK)
+        );
+        // Once the preemption at Tick(250) has landed, disarming afterwards does not undo it.
+        assert_eq!(sar.sync_pwdet(Tick(250), None, APB_80MHZ), Ok(()));
+        assert_eq!(
+            sar.read(Tick(610), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            DONE | u32::from(FLAG_BREAK)
+        );
+
+        // IDF default with an already-queued TX frame starting before conversion ends: starts and
+        // samples at Tick(10), interrupts at Tick(250) if still armed, or completes normally if
+        // PWDET is disarmed before Tick(250).
+        let upcoming = Context {
+            pwdet_preempt_at: Some(Tick(250)),
+            ..ctx(&set, &analog, None, &[13])
+        };
+        let mut sar = setup_adc2(idf_default, &upcoming);
+        assert_eq!(
+            sar.write(Tick(10), MEAS2_CTRL2, ctrl2 | START_SAR, &upcoming),
+            Ok(Some(13))
+        );
+        sar.sample(|_| 1.5);
+        assert_eq!(sar.read(Tick(249), MEAS2_CTRL2).unwrap() & DONE, 0);
+        assert_eq!(
+            sar.read(Tick(250), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            DONE | u32::from(FLAG_BREAK)
+        );
+        let mut disarmed = setup_adc2(idf_default, &upcoming);
+        assert_eq!(
+            disarmed.write(Tick(10), MEAS2_CTRL2, ctrl2 | START_SAR, &upcoming),
+            Ok(Some(13))
+        );
+        disarmed.sample(|_| 1.5);
+        assert_eq!(disarmed.sync_pwdet(Tick(100), None, APB_80MHZ), Ok(()));
+        assert_eq!(disarmed.read(Tick(250), MEAS2_CTRL2).unwrap() & DONE, 0);
+        assert_eq!(
+            disarmed.read(Tick(610), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            DONE | u32::from(expected)
+        );
+
+        // Fixed priority with RTC > Wi-Fi: RTC wins at start and ignores PWDET preemption.
+        let busy10 = Context {
+            pwdet_preempt_at: Some(Tick(10)),
+            ..ctx(&set, &analog, None, &[13])
+        };
+        let mut sar = setup_adc2(rtc_higher, &busy10);
+        assert_eq!(
+            sar.write(Tick(10), MEAS2_CTRL2, ctrl2 | START_SAR, &busy10),
+            Ok(Some(13))
+        );
+        sar.sample(|_| 1.5);
+        assert_eq!(
+            sar.sync_pwdet(Tick(100), Some(Tick(100)), APB_80MHZ),
+            Ok(())
+        );
+        assert_eq!(
+            sar.read(Tick(610), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            DONE | u32::from(expected)
+        );
+
+        // Fair mode (`FIX_PRIORITY = 0`) under PWDET contention is refused by name.
+        assert_eq!(
+            setup_adc2(ARB_RESET, &busy).write(Tick(1), MEAS2_CTRL2, ctrl2 | START_SAR, &busy),
+            Err(Some("arbiter_fair"))
+        );
+        let mut sar = setup_adc2(ARB_RESET, &idle);
+        assert_eq!(
+            sar.write(Tick(10), MEAS2_CTRL2, ctrl2 | START_SAR, &idle),
+            Ok(Some(13))
+        );
+        sar.sample(|_| 1.5);
+        assert_eq!(
+            sar.sync_pwdet(Tick(200), Some(Tick(200)), APB_80MHZ),
+            Err("arbiter_fair")
+        );
+        // Fair mode with a future scheduled TX frame tracks `fair_contention` until disarmed.
+        let mut fair_upcoming = setup_adc2(ARB_RESET, &upcoming);
+        assert_eq!(
+            fair_upcoming.write(Tick(10), MEAS2_CTRL2, ctrl2 | START_SAR, &upcoming),
+            Ok(Some(13))
+        );
+        fair_upcoming.sample(|_| 1.5);
+        assert_eq!(fair_upcoming.fair_contention(), Some(Tick(250)));
+        assert_eq!(fair_upcoming.sync_pwdet(Tick(100), None, APB_80MHZ), Ok(()));
+        assert_eq!(fair_upcoming.fair_contention(), None);
+        assert_eq!(
+            fair_upcoming.read(Tick(610), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            DONE | u32::from(expected)
+        );
+
+        // Unmasked arbiter with APB_CLK <= 8 MHz is refused by name (`arbiter_clock`).
+        let slow = Context {
+            apb_ticks: APB_8MHZ,
+            ..ctx(&set, &analog, None, &[13])
+        };
+        assert_eq!(
+            setup_adc2(idf_default, &slow).write(Tick(1), MEAS2_CTRL2, ctrl2 | START_SAR, &slow),
+            Err(Some("arbiter_clock"))
+        );
+        let mut sar = setup_adc2(idf_default, &idle);
+        sar.write(Tick(10), MEAS2_CTRL2, ctrl2 | START_SAR, &idle)
+            .unwrap();
+        sar.sample(|_| 1.5);
+        assert_eq!(sar.reclock(Tick(100), APB_8MHZ), Err("arbiter_clock"));
+        assert_eq!(
+            sar.write_arb_ctrl(Tick(100), GRANT_FORCE | RTC_FORCE),
+            Err("change_while_converting")
+        );
+
+        // Invalid arbiter configs are refused as `arbiter`.
+        for bad in [
+            GRANT_FORCE,                                                       // no force bit
+            GRANT_FORCE | WIFI_FORCE | RTC_FORCE,                              // two force bits
+            GRANT_FORCE | APB_FORCE, // DIG ADC2 controller
+            FIX_PRIORITY | 1 << WIFI_PRIORITY_SHIFT | 1 << RTC_PRIORITY_SHIFT, // equal priorities
+            FIX_PRIORITY | 3 << WIFI_PRIORITY_SHIFT | 1 << RTC_PRIORITY_SHIFT, // wifi priority 3
+            FIX_PRIORITY | 3 << WIFI_PRIORITY_SHIFT | 2 << RTC_PRIORITY_SHIFT, // wifi priority 3
+            FIX_PRIORITY | 1 << WIFI_PRIORITY_SHIFT | 3 << RTC_PRIORITY_SHIFT, // rtc priority 3
+            FIX_PRIORITY | 2 << WIFI_PRIORITY_SHIFT | 3 << RTC_PRIORITY_SHIFT, // rtc priority 3
+            3 << WIFI_PRIORITY_SHIFT | 1 << RTC_PRIORITY_SHIFT, // fair + wifi 3
+            2 << WIFI_PRIORITY_SHIFT | 3 << RTC_PRIORITY_SHIFT, // fair + rtc 3
+            idf_default | 1 << APB_PRIORITY_SHIFT, // nonzero APB_PRIORITY
+            idf_default | 1 << 13,   // reserved bit
+        ] {
+            assert_eq!(
+                setup_adc2(bad, &idle).write(Tick(1), MEAS2_CTRL2, ctrl2 | START_SAR, &idle),
+                Err(Some("arbiter")),
+                "arb={bad:#x}"
+            );
+        }
     }
 
     /// Each store-time setting the model does not run is refused before it is written.
@@ -670,12 +1100,7 @@ mod tests {
     fn a_store_with_a_setting_the_model_does_not_run_is_refused() {
         let set = EfuseSet::default();
         let analog = Analog::default();
-        let context = Context {
-            efuse: &set,
-            analog: &analog,
-            clk_conf: None,
-            netted: &[],
-        };
+        let context = ctx(&set, &analog, None, &[]);
         for (offset, value, setting) in [
             (READER1, 0x2004_0002 | 1 << 28, "data_inv"),
             (READER1, 0x2004_0002 | 1 << 19, "sample_num"),
@@ -716,12 +1141,7 @@ mod tests {
     fn a_change_while_converting_is_refused() {
         let set = EfuseSet::default();
         let analog = analog(0, 3);
-        let context = Context {
-            efuse: &set,
-            analog: &analog,
-            clk_conf: None,
-            netted: &[6],
-        };
+        let context = ctx(&set, &analog, None, &[6]);
         let mut sar = Sar::new();
         setup(&mut sar, 3, &context);
         sar.write(Tick(0), MEAS1_CTRL2, CTRL2 | START_SAR, &context)

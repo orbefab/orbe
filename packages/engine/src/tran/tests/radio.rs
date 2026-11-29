@@ -1151,3 +1151,152 @@ fn pings_queued_before_the_run_starts_are_answered_or_recorded_as_dropped() {
         "every queued ping must be either answered or recorded as dropped"
     );
 }
+
+/// The `esp32s3-stock-adc2wifi` fixture wired with 1.65 V on GPIO6 (ADC1 CH5) and 1.10 V on
+/// GPIO12 (ADC2 CH1), run for `stop_ms`, with `network` after the parts.
+fn adc2wifi(network: &str, stop_ms: u64) -> Netlist {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let rom = std::fs::read(root.join("parts/esp32s3-qfn56/esp32s3_rev0_rom.elf")).unwrap();
+    let fixture = root.join("packages/scene/tests/fixtures/esp32s3-stock-adc2wifi");
+    let partitions = std::fs::read(fixture.join("partitions.bin")).unwrap();
+    let app = std::fs::read(fixture.join("app.bin")).unwrap();
+
+    let mut blobs = Blobs::new();
+    let rom_bytes = rom.len();
+    let rom_sha = blobs.add(Arc::from(rom));
+    let part_bytes = partitions.len();
+    let part_sha = blobs.add(Arc::from(partitions));
+    let app_bytes = app.len();
+    let app_sha = blobs.add(Arc::from(app));
+
+    let ohm = |value: f64| format!(r#"{{ "value": {value:?}, "unit": "ohm" }}"#);
+    let json = format!(
+        r#"{{
+          "version": 1,
+          "seed": 0,
+          "analysis": {{ "transient": {{ "stop_ps": {stop}, "max_step_ps": {MS}, "grid_ps": {MS} }} }},
+          "ground": "gnd",
+          "nets": ["gnd", "vdd", "adc1", "adc2"],
+          "parts": [
+            {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "vdd", "n": "gnd" }},
+              "voltage": {{ "value": 3.3, "unit": "V" }} }},
+            {{ "name": "va1", "kind": "voltage_source", "pins": {{ "p": "adc1", "n": "gnd" }},
+              "voltage": {{ "value": 1.65, "unit": "V" }} }},
+            {{ "name": "va2", "kind": "voltage_source", "pins": {{ "p": "adc2", "n": "gnd" }},
+              "voltage": {{ "value": 1.10, "unit": "V" }} }},
+            {{ "name": "u1", "kind": "esp32s3",
+              "pins": {{ "VCC": "vdd", "GND": "gnd", "GPIO6": "adc1", "GPIO12": "adc2" }},
+              "rom": {{ "sha256": "{rom_sha}", "bytes": {rom_bytes} }},
+              "firmware": {{
+                "flash": [
+                  {{ "offset": 32768, "sha256": "{part_sha}", "bytes": {part_bytes} }},
+                  {{ "offset": 65536, "sha256": "{app_sha}", "bytes": {app_bytes} }}
+                ]
+              }},
+              "output": {{ "high_drop": {{ "value": 0.0, "unit": "V" }}, "high_resistance": {r},
+                          "low_drop": {{ "value": 0.0, "unit": "V" }}, "low_resistance": {r} }},
+              "pull_up_resistance": {pull},
+              "leakage_resistance": {leak},
+              "input_threshold": {{ "low": {{ "value": 0.25, "unit": "1" }},
+                                   "high": {{ "value": 0.75, "unit": "1" }} }} }}
+          ]{network}
+        }}"#,
+        stop = stop_ms * MS,
+        r = ohm(17.0),
+        pull = ohm(45e3),
+        leak = ohm(66e6),
+    );
+    crate::netlist::parse_with(json.as_bytes(), &blobs).unwrap()
+}
+
+/// Stock Arduino `analogRead` on ADC1 (GPIO6, 1.65 V) and ADC2 (GPIO12, 1.10 V) before Wi-Fi
+/// starts, after connecting to the WPA2 network (while idle/dozing), and while transmitting UDP
+/// frames on the connected station. Also verifies the same pre-Wi-Fi read with no network.
+#[test]
+fn stock_arduino_analog_read_on_adc1_and_adc2_before_and_after_wifi_connects() {
+    // 1. With Wi-Fi off (no network): pre-connect read works as before on both ADC1 and ADC2.
+    let (off_text, off_diags) = uart0(&adc2wifi("", 100));
+    let off_line = off_text
+        .lines()
+        .find(|line| line.starts_with("off "))
+        .unwrap_or_else(|| panic!("expected `off` line with Wi-Fi off, got:\n{off_text}"));
+    let parse_pair = |line: &str| -> (u16, u32, u16, u32) {
+        let p: Vec<&str> = line.split_whitespace().collect();
+        assert_eq!(p.len(), 7, "unexpected line: {line}");
+        assert_eq!(p[1], "adc1");
+        assert_eq!(p[4], "adc2");
+        (
+            p[2].parse().unwrap(),
+            p[3].parse().unwrap(),
+            p[5].parse().unwrap(),
+            p[6].parse().unwrap(),
+        )
+    };
+    let (a1_raw, a1_mv, a2_raw, a2_mv) = parse_pair(off_line);
+    assert!((1645..=1655).contains(&a1_mv), "off adc1 mv={a1_mv}");
+    assert!((1095..=1105).contains(&a2_mv), "off adc2 mv={a2_mv}");
+    assert!(a1_raw < 4096 && a2_raw < 4096, "{a1_raw} {a2_raw}");
+    assert!(
+        off_diags
+            .iter()
+            .any(|d| d.code() == "chip.unsupported_setting"),
+        "without network, WiFi.mode stops at the unsimulated radio: {off_diags:?}"
+    );
+
+    // 2. With network: reads before connecting, connects, reads after connecting (idle/dozing),
+    //    and hits arbiter contention (`analogRead(12) == 65535`) during active UDP TX.
+    let netlist = adc2wifi(NETWORK, 4_500);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let status = session.advance_to(Time::from_ps(4_500 * MS));
+    runs_to_its_stop(&session, status);
+    let text = printed(&session);
+
+    let off_on_net = text
+        .lines()
+        .find(|line| line.starts_with("off "))
+        .unwrap_or_else(|| panic!("missing `off` line:\n{text}"));
+    assert_eq!(parse_pair(off_on_net), (a1_raw, a1_mv, a2_raw, a2_mv));
+    assert!(
+        text.lines().any(|line| line.trim() == "ip 192.168.1.100"),
+        "expected DHCP address:\n{text}"
+    );
+    assert!(
+        session
+            .network_rows()
+            .iter()
+            .any(|row| matches!(row.event, Event::Doze { .. })),
+        "expected connected station to enter modem sleep (doze)"
+    );
+    let on_line = text
+        .lines()
+        .find(|line| line.starts_with("on "))
+        .unwrap_or_else(|| panic!("missing `on` line:\n{text}"));
+    assert_eq!(
+        parse_pair(on_line),
+        (a1_raw, a1_mv, a2_raw, a2_mv),
+        "idle/dozing connected read matches pre-Wi-Fi read"
+    );
+    let tx_line = text
+        .lines()
+        .find(|line| line.starts_with("tx "))
+        .unwrap_or_else(|| panic!("missing `tx` line:\n{text}"));
+    let parts: Vec<&str> = tx_line.split_whitespace().collect();
+    assert_eq!(parts.len(), 7, "unexpected tx line: {tx_line}");
+    let ok: u32 = parts[2].parse().unwrap();
+    let busy: u32 = parts[4].parse().unwrap();
+    let tx_adc1: u16 = parts[6].parse().unwrap();
+    assert_eq!(
+        ok + busy,
+        2_400,
+        "all 2400 ADC2 reads accounted for: {tx_line}"
+    );
+    assert_eq!(tx_adc1, a1_raw, "ADC1 unaffected during Wi-Fi TX");
+    assert!(
+        ok > 0,
+        "expected successful ADC2 reads between frames: {tx_line}"
+    );
+    assert!(
+        busy > 0,
+        "expected arbiter contention (analogRead == 65535) during active TX: {tx_line}"
+    );
+}

@@ -791,6 +791,25 @@ const RF_TX_PU: u32 = RF_COMMON_PU | TXRF_I2C_PU;
 const RF_ALL_PU: u32 = RF_RX_PU | RF_TX_PU;
 const ANA_CONF_BITS: u32 = RF_ALL_PU | SAR_I2C_PU;
 
+/// PWDET (Power/Peak Detect) registers driven by the PHY ROM and `libphy.a`:
+/// `rom_en_pwdet` (`0x40036508`), `rom_tx_pwctrl_bg_init` (`0x40036bc8`),
+/// `rom_pkdet_vol_start` (`0x40036a18`), `rom_phy_pwdet_always_en` (`0x40036ce0`),
+/// `rom_phy_pwdet_onetime_en` (`0x40036d1c`), and `pwdet_tone_start` (`libphy.a`).
+/// `PWDET_CONF` (`0x6000_e060`) is `PWDET_CONF_REG` in IDF's `hal/esp32s3/include/hal/sar_ctrl_ll.h`.
+const PWDET_CTRL: u32 = 0x6000_e050;
+const PWDET_ALWAYS_EN: u32 = 1 << 0;
+const PWDET_START: u32 = 1 << 1;
+const PWDET_EN: u32 = 0b11 << 6;
+const PWDET_CONF: u32 = 0x6000_e060;
+const PWDET_ONETIME_EN: u32 = 1 << 0;
+const PWDET_TX_BG_EN: u32 = 1 << 1;
+const PWDET_FE: u32 = 0x6000_6048;
+const PWDET_FE_EN: u32 = 1 << 7;
+/// Duration of one software-triggered PWDET measurement burst (`rom_pkdet_vol_start`,
+/// `pwdet_tone_start`, `rom_phy_pwdet_onetime_en`): 25 cycles of 17.5 MHz (~1.43 us), fitting
+/// inside `pwdet_tone_start`'s 2 us delay. Exact hardware duration is unverified on the board.
+const PWDET_BURST_TICKS: u64 = 686;
+
 /// The radio's words, in [`WORDS`] order, and the MAC's transmit path.
 #[derive(Clone, Debug)]
 pub(crate) struct Radio {
@@ -841,6 +860,8 @@ pub(crate) struct Radio {
     pwr: u32,
     /// `RTC_CNTL_ANA_CONF_REG` as last written ([`ANA_CONF`]).
     rf: u32,
+    /// End of a software-triggered PWDET measurement burst on SAR ADC2, while `now < end`.
+    pwdet_until: Option<Tick>,
 }
 
 /// A frame the radio hears on the channel it is tuned to.
@@ -945,6 +966,7 @@ impl Radio {
             tsf_active: false,
             pwr: 0,
             rf: 0,
+            pwdet_until: None,
         }
     }
 
@@ -1159,6 +1181,12 @@ impl Radio {
                 if latched != 0 {
                     self.tsf_latched = self.timer(now, latched.trailing_zeros() as usize);
                 }
+            }
+            PWDET_CTRL if starts(PWDET_START) && self.pwdet_enabled() => {
+                self.pwdet_until = Some(Tick(now.0 + PWDET_BURST_TICKS));
+            }
+            PWDET_CONF if starts(PWDET_ONETIME_EN) && self.pwdet_enabled() => {
+                self.pwdet_until = Some(Tick(now.0 + PWDET_BURST_TICKS));
             }
             _ => {}
         }
@@ -1423,7 +1451,59 @@ impl Radio {
         }
         let busy = self.airing.is_some() || self.pending.is_some();
         self.rf = ana_conf;
+        if ana_conf & RF_TX_PU != RF_TX_PU {
+            self.pwdet_until = None;
+        }
         (busy && ana_conf & RF_ALL_PU != RF_ALL_PU).then_some("rf_off_tx")
+    }
+
+    /// Whether RF TX power and `rom_en_pwdet`'s gates allow PWDET to request SAR ADC2.
+    fn pwdet_enabled(&self) -> bool {
+        self.rf & RF_TX_PU == RF_TX_PU
+            && self.word(PWDET_CTRL) & PWDET_EN == PWDET_EN
+            && self.word(PWDET_FE) & PWDET_FE_EN != 0
+    }
+
+    /// Whether the Wi-Fi PHY's PWDET controller is actively using SAR ADC2 at `now`: RF TX on
+    /// (false with Wi-Fi off or the station dozing), `rom_en_pwdet` gates enabled, and either
+    /// `rom_phy_pwdet_always_en` set, a software PWDET burst running, or background TX power
+    /// control (`rom_tx_pwctrl_bg_init`) armed while a frame is on the air.
+    fn pwdet_active(&self, now: Tick) -> bool {
+        if !self.pwdet_enabled() {
+            return false;
+        }
+        if self.word(PWDET_CTRL) & PWDET_ALWAYS_EN != 0 {
+            return true;
+        }
+        if self.pwdet_until.is_some_and(|end| now < end) {
+            return true;
+        }
+        self.word(PWDET_CONF) & PWDET_TX_BG_EN != 0
+            && self
+                .airing
+                .as_ref()
+                .is_some_and(|frame| frame.start <= now && now < frame.end)
+    }
+
+    /// The earliest future tick after `now` at which an already-queued TX frame will start
+    /// hardware background PWDET on SAR ADC2, if any.
+    fn next_pwdet_start(&self, now: Tick) -> Option<Tick> {
+        if !self.pwdet_enabled() || self.word(PWDET_CONF) & PWDET_TX_BG_EN == 0 {
+            return None;
+        }
+        self.airing
+            .as_ref()
+            .filter(|frame| now < frame.start)
+            .map(|frame| frame.start)
+    }
+
+    /// The tick at or after `now` at which PWDET is active or next scheduled to start on SAR ADC2.
+    pub(crate) fn pwdet_preempt_at(&self, now: Tick) -> Option<Tick> {
+        if self.pwdet_active(now) {
+            Some(now)
+        } else {
+            self.next_pwdet_start(now)
+        }
     }
 
     /// Hears `frame`, which ended at `now` on the channel the radio is tuned to. When a filter
