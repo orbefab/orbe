@@ -9,7 +9,7 @@ orbe never compiles. Build an `esp32s3-devkitc-1` sketch with arduino-cli and na
 ```sh
 arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
 arduino-cli core update-index
-arduino-cli core install esp32:esp32
+arduino-cli core install esp32:esp32@3.3.12
 ```
 
 ## The sketch

@@ -8,7 +8,7 @@
   "tags": ["led", "light", "indicator", "through-hole", "green"],
   "license": "MIT OR Apache-2.0",
   "docs": {
-    "Kingbright L-934GD, Spec No DSAA6381, Rev V.15B": null,
+    "Kingbright L-934GD, Spec No DSAA6381, Rev V.15B": "https://static.rapidonline.com/pdf/55-0804.pdf",
   },
   "real": { "maker": "Kingbright", "number": "L-934GD", "datasheet": "Kingbright L-934GD, Spec No DSAA6381, Rev V.15B" },
   "buy": [

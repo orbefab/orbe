@@ -4,7 +4,7 @@ A hardware simulator for the AI agent you already use.
 
 orbe runs real firmware on simulated Arduino boards, so your agent can test a circuit before you build it. Your agent drives it from the command line, headless. You can watch the same circuit live in 3D. It works with any agent, on your own subscription. orbe is made by [Orbefab](https://orbefab.com), and its parts and Blocks are at [orbefab.com/orbe](https://orbefab.com/orbe/).
 
-It runs the Arduino Nano and Uno today. ESP32 is in progress.
+It runs the Arduino Nano, the Arduino Uno and the ESP32-S3 DevKitC-1.
 
 ## Install
 
