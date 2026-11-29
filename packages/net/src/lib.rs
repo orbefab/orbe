@@ -50,7 +50,7 @@ use orbe_crypto::prf::prf;
 use orbe_model::air::{Ack, AirFrame, Channel, Rate, Signal};
 use orbe_model::{Stop, Time};
 
-pub use row::{By, Event, Row};
+pub use row::{By, Event, MqttDisconnReason, Row};
 pub use subnet::{MQTT_PORT, MqttClientInfo, MqttConfig, MqttPublishError, Subnet, TcpId, TcpPeer};
 
 use frame::Header;
@@ -221,7 +221,9 @@ impl Config {
     }
 
     /// Enables the built-in MQTT 3.1.1 broker from `t = 0`. If `mqtt.host` is set, that hostname
-    /// is added to DNS resolving to the router address. Port 0 is ignored.
+    /// is added to DNS resolving to the router address. Port 0 is ignored. The broker closes a
+    /// connection whose unparsed bytes pass 256 KiB, and every session end or broker close emits
+    /// [`Event::MqttDisconn`] with a [`MqttDisconnReason`].
     pub fn with_mqtt(mut self, mqtt: MqttConfig) -> Config {
         if mqtt.port == 0 {
             return self;

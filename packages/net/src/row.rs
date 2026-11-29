@@ -21,6 +21,25 @@ pub enum By {
     Station,
 }
 
+/// Why an MQTT session ended or the broker closed a client connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MqttDisconnReason {
+    /// The client sent a clean MQTT DISCONNECT packet (`"disconnect"`).
+    Disconnect,
+    /// The client closed or reset TCP without sending MQTT DISCONNECT (`"tcp_close"`).
+    TcpClose,
+    /// The client sent a malformed packet, invalid topic or filter, rejected CONNECT, or
+    /// violated packet ordering (`"protocol_error"`).
+    ProtocolError,
+    /// Buffered undecoded RX bytes exceeded the broker's 256 KiB per-connection limit
+    /// (`"packet_too_large"`).
+    PacketTooLarge,
+    /// No packet arrived within 1.5x the client's keep-alive interval (`"keep_alive_timeout"`).
+    KeepAliveTimeout,
+    /// Another client completed CONNECT with the same ClientId (`"takeover"`).
+    Takeover,
+}
+
 /// What happened. `sta` is a station's address, or `ff:ff:ff:ff:ff:ff` for a frame to every
 /// station. Status and reason codes are IEEE 802.11-2020's (Tables 9-50 and 9-49).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,9 +150,10 @@ pub enum Event {
     MqttPing {
         sta: Mac,
     },
-    /// A station's MQTT session ended.
+    /// A station's MQTT session ended or the broker closed its connection.
     MqttDisconn {
         sta: Mac,
+        reason: MqttDisconnReason,
     },
 }
 
@@ -145,6 +165,14 @@ impl Row {
         let by = |by: By| match by {
             By::Ap => "ap",
             By::Station => "station",
+        };
+        let mqtt_reason = |reason: MqttDisconnReason| match reason {
+            MqttDisconnReason::Disconnect => "disconnect",
+            MqttDisconnReason::TcpClose => "tcp_close",
+            MqttDisconnReason::ProtocolError => "protocol_error",
+            MqttDisconnReason::PacketTooLarge => "packet_too_large",
+            MqttDisconnReason::KeepAliveTimeout => "keep_alive_timeout",
+            MqttDisconnReason::Takeover => "takeover",
         };
         let _ = match &self.event {
             Event::Up => write!(out, "\"ap_up\""),
@@ -247,7 +275,11 @@ impl Row {
                 })
             }),
             Event::MqttPing { sta } => write!(out, "\"mqtt_ping\",\"sta\":\"{sta}\""),
-            Event::MqttDisconn { sta } => write!(out, "\"mqtt_disconn\",\"sta\":\"{sta}\""),
+            Event::MqttDisconn { sta, reason } => write!(
+                out,
+                "\"mqtt_disconn\",\"sta\":\"{sta}\",\"reason\":\"{}\"",
+                mqtt_reason(*reason)
+            ),
         };
         out.push('}');
         out
@@ -446,10 +478,21 @@ mod tests {
             json(Event::MqttPing { sta: STA }),
             r#"{"t_ps":12,"event":"mqtt_ping","sta":"00:0d:93:82:36:3a"}"#
         );
-        assert_eq!(
-            json(Event::MqttDisconn { sta: STA }),
-            r#"{"t_ps":12,"event":"mqtt_disconn","sta":"00:0d:93:82:36:3a"}"#
-        );
+        for (reason, name) in [
+            (MqttDisconnReason::Disconnect, "disconnect"),
+            (MqttDisconnReason::TcpClose, "tcp_close"),
+            (MqttDisconnReason::ProtocolError, "protocol_error"),
+            (MqttDisconnReason::PacketTooLarge, "packet_too_large"),
+            (MqttDisconnReason::KeepAliveTimeout, "keep_alive_timeout"),
+            (MqttDisconnReason::Takeover, "takeover"),
+        ] {
+            assert_eq!(
+                json(Event::MqttDisconn { sta: STA, reason }),
+                format!(
+                    r#"{{"t_ps":12,"event":"mqtt_disconn","sta":"00:0d:93:82:36:3a","reason":"{name}"}}"#
+                )
+            );
+        }
     }
 
     #[test]

@@ -1320,7 +1320,8 @@ fn split_and_clone_rewind_determinism_byte_for_byte() {
     assert!(
         rows(&want_seen)
             .iter()
-            .any(|r| r.contains(r#""event":"mqtt_disconn""#))
+            .any(|r| r.contains(r#""event":"mqtt_disconn""#)
+                && r.contains(r#""reason":"keep_alive_timeout""#))
     );
 
     // Clone & rewind at key boundaries: mid-exchange, right before/at/after 1.5x keepalive (3070ms).
@@ -1412,4 +1413,567 @@ fn multi_segment_large_publish_and_broker_hostname_dns() {
     assert_eq!(echoed[0].topic, "bulk/data");
     assert_eq!(echoed[0].payload, big_payload);
     assert_eq!(net.mqtt_retained("bulk/data"), Some(big_payload.as_slice()));
+}
+
+fn disconn_reasons(seen: &[Seen]) -> Vec<String> {
+    rows(seen)
+        .into_iter()
+        .filter(|r| r.contains(r#""event":"mqtt_disconn""#))
+        .map(|r| {
+            let rest = r
+                .split(r#""reason":""#)
+                .nth(1)
+                .unwrap_or_else(|| panic!("mqtt_disconn row missing reason: {r}"));
+            rest.split('"').next().unwrap().to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn server_assigned_client_id_skips_connected_ids() {
+    let mut net = mqtt_net(MqttConfig::new());
+    let mut air = Air::new(Script::default());
+    join_open(&mut net, &mut air);
+
+    let mut first = MqttClient::open(&mut net, &mut air, ms(30.0), 49601, 100);
+    first.send(
+        &mut net,
+        &mut air,
+        ms(40.0),
+        &pkt_connect(
+            "orbe-client-1",
+            true,
+            0,
+            Some(("will/assigned-1", b"kicked", 0, true)),
+            None,
+        ),
+    );
+    assert_eq!(
+        first.drain(&mut net, &mut air, ms(50.0)),
+        [0x20, 0x02, 0, 0]
+    );
+
+    let mut second = MqttClient::open(&mut net, &mut air, ms(60.0), 49602, 200);
+    second.send(
+        &mut net,
+        &mut air,
+        ms(70.0),
+        &pkt_connect(
+            "orbe-client-2",
+            true,
+            0,
+            Some(("will/assigned-2", b"kicked", 0, true)),
+            None,
+        ),
+    );
+    assert_eq!(
+        second.drain(&mut net, &mut air, ms(80.0)),
+        [0x20, 0x02, 0, 0]
+    );
+
+    let mut empty = MqttClient::open(&mut net, &mut air, ms(90.0), 49603, 300);
+    empty.send(
+        &mut net,
+        &mut air,
+        ms(100.0),
+        &pkt_connect("", true, 0, None, None),
+    );
+    assert_eq!(
+        empty.drain(&mut net, &mut air, ms(110.0)),
+        [0x20, 0x02, 0, 0]
+    );
+
+    let _ = first.drain(&mut net, &mut air, ms(120.0));
+    let _ = second.drain(&mut net, &mut air, ms(125.0));
+    assert!(!first.got_fin, "orbe-client-1 must not be taken over");
+    assert!(!second.got_fin, "orbe-client-2 must not be taken over");
+    assert!(net.mqtt_retained("will/assigned-1").is_none());
+    assert!(net.mqtt_retained("will/assigned-2").is_none());
+    assert!(disconn_reasons(&air.seen).is_empty());
+
+    let ids: Vec<String> = net
+        .mqtt_clients()
+        .into_iter()
+        .map(|c| c.client_id)
+        .collect();
+    assert_eq!(ids, vec!["orbe-client-1", "orbe-client-2", "orbe-client-3"]);
+}
+
+#[test]
+fn disconnect_rows_report_every_session_end_and_broker_close_reason() {
+    let mut net = mqtt_net(MqttConfig::new());
+    let mut air = Air::new(Script::default());
+    join_open(&mut net, &mut air);
+
+    let mut t = 30.0;
+    let mut sport = 49700u16;
+    let mut next_port = || {
+        let p = sport;
+        sport += 1;
+        p
+    };
+
+    let mut c = MqttClient::open(&mut net, &mut air, ms(t), next_port(), 100);
+    t += 10.0;
+    c.send(
+        &mut net,
+        &mut air,
+        ms(t),
+        &pkt_connect("clean", true, 0, Some(("will/clean", b"x", 0, true)), None),
+    );
+    t += 10.0;
+    assert_eq!(c.drain(&mut net, &mut air, ms(t)), [0x20, 0x02, 0, 0]);
+    let prev = disconn_reasons(&air.seen).len();
+    t += 10.0;
+    c.send(&mut net, &mut air, ms(t), &pkt_disconnect());
+    t += 10.0;
+    let _ = c.drain(&mut net, &mut air, ms(t));
+    assert!(c.got_fin);
+    assert!(net.mqtt_retained("will/clean").is_none());
+    assert_eq!(&disconn_reasons(&air.seen)[prev..], ["disconnect"]);
+    t += 5.0;
+    c.send_rst(&mut net, &mut air, ms(t));
+
+    for (idx, use_rst) in [false, true].into_iter().enumerate() {
+        t += 15.0;
+        let mut c = MqttClient::open(&mut net, &mut air, ms(t), next_port(), 200 + idx as u32);
+        t += 10.0;
+        c.send(
+            &mut net,
+            &mut air,
+            ms(t),
+            &pkt_connect(&format!("tcp-{idx}"), true, 0, None, None),
+        );
+        t += 10.0;
+        assert_eq!(c.drain(&mut net, &mut air, ms(t)), [0x20, 0x02, 0, 0]);
+        let prev = disconn_reasons(&air.seen).len();
+        t += 10.0;
+        if use_rst {
+            c.send_rst(&mut net, &mut air, ms(t));
+        } else {
+            c.send_fin(&mut net, &mut air, ms(t));
+        }
+        t += 10.0;
+        let _ = c.drain(&mut net, &mut air, ms(t));
+        assert_eq!(&disconn_reasons(&air.seen)[prev..], ["tcp_close"]);
+        if !use_rst {
+            t += 5.0;
+            c.send_rst(&mut net, &mut air, ms(t));
+        }
+    }
+
+    t += 15.0;
+    let mut ka = MqttClient::open(&mut net, &mut air, ms(t), next_port(), 300);
+    t += 10.0;
+    ka.send(
+        &mut net,
+        &mut air,
+        ms(t),
+        &pkt_connect("ka-reason", true, 1, None, None),
+    );
+    t += 10.0;
+    assert_eq!(ka.drain(&mut net, &mut air, ms(t)), [0x20, 0x02, 0, 0]);
+    let prev = disconn_reasons(&air.seen).len();
+    t += 1600.0;
+    let _ = ka.drain(&mut net, &mut air, ms(t));
+    assert!(ka.got_fin);
+    assert_eq!(&disconn_reasons(&air.seen)[prev..], ["keep_alive_timeout"]);
+    t += 5.0;
+    ka.send_rst(&mut net, &mut air, ms(t));
+
+    t += 15.0;
+    let mut old = MqttClient::open(&mut net, &mut air, ms(t), next_port(), 400);
+    t += 10.0;
+    old.send(
+        &mut net,
+        &mut air,
+        ms(t),
+        &pkt_connect("dup-id", true, 0, None, None),
+    );
+    t += 10.0;
+    assert_eq!(old.drain(&mut net, &mut air, ms(t)), [0x20, 0x02, 0, 0]);
+    let prev = disconn_reasons(&air.seen).len();
+    t += 15.0;
+    let mut neu = MqttClient::open(&mut net, &mut air, ms(t), next_port(), 410);
+    t += 10.0;
+    neu.send(
+        &mut net,
+        &mut air,
+        ms(t),
+        &pkt_connect("dup-id", true, 0, None, None),
+    );
+    t += 10.0;
+    assert_eq!(neu.drain(&mut net, &mut air, ms(t)), [0x20, 0x02, 0, 0]);
+    let _ = old.drain(&mut net, &mut air, ms(t + 5.0));
+    assert!(old.got_fin);
+    assert_eq!(&disconn_reasons(&air.seen)[prev..], ["takeover"]);
+    t += 10.0;
+    old.send_rst(&mut net, &mut air, ms(t));
+    neu.send(&mut net, &mut air, ms(t + 5.0), &pkt_disconnect());
+    let _ = neu.drain(&mut net, &mut air, ms(t + 15.0));
+    neu.send_rst(&mut net, &mut air, ms(t + 20.0));
+    t += 25.0;
+
+    let pre_connect_cases: Vec<(Vec<u8>, Vec<u8>)> = vec![
+        (pkt_pingreq(), vec![]),
+        (
+            frame(
+                0x10,
+                &[0, 4, b'M', b'Q', b'T', b'T', 4, 0x03, 0, 10, 0, 1, b'a'],
+            ),
+            vec![],
+        ),
+        (
+            frame(
+                0x10,
+                &[0, 4, b'M', b'Q', b'T', b'T', 5, 0x02, 0, 10, 0, 0, 1, b'a'],
+            ),
+            vec![0x20, 0x02, 0, 1],
+        ),
+        (
+            pkt_connect("", false, 10, None, None),
+            vec![0x20, 0x02, 0, 2],
+        ),
+    ];
+    for (idx, (pkt, want_reply)) in pre_connect_cases.into_iter().enumerate() {
+        t += 15.0;
+        let mut c = MqttClient::open(&mut net, &mut air, ms(t), next_port(), 500 + idx as u32);
+        let prev = disconn_reasons(&air.seen).len();
+        t += 10.0;
+        c.send(&mut net, &mut air, ms(t), &pkt);
+        t += 10.0;
+        assert_eq!(c.drain(&mut net, &mut air, ms(t)), want_reply);
+        assert!(c.got_fin, "pre-connect protocol error {idx} must close TCP");
+        assert_eq!(
+            &disconn_reasons(&air.seen)[prev..],
+            ["protocol_error"],
+            "pre-connect protocol error {idx} must emit mqtt_disconn"
+        );
+        t += 5.0;
+        c.send_rst(&mut net, &mut air, ms(t));
+    }
+
+    for (idx, bad_pkt) in [
+        pkt_subscribe(1, &[("sport/tennis#", 0)]),
+        pkt_connect("again", true, 0, None, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        t += 15.0;
+        let mut c = MqttClient::open(&mut net, &mut air, ms(t), next_port(), 600 + idx as u32);
+        t += 10.0;
+        c.send(
+            &mut net,
+            &mut air,
+            ms(t),
+            &pkt_connect(&format!("perr-{idx}"), true, 0, None, None),
+        );
+        t += 10.0;
+        assert_eq!(c.drain(&mut net, &mut air, ms(t)), [0x20, 0x02, 0, 0]);
+        let prev = disconn_reasons(&air.seen).len();
+        t += 10.0;
+        c.send(&mut net, &mut air, ms(t), &bad_pkt);
+        t += 10.0;
+        assert!(c.drain(&mut net, &mut air, ms(t)).is_empty());
+        assert!(c.got_fin);
+        assert_eq!(&disconn_reasons(&air.seen)[prev..], ["protocol_error"]);
+        t += 5.0;
+        c.send_rst(&mut net, &mut air, ms(t));
+    }
+
+    t += 15.0;
+    let mut wide = MqttClient::open(&mut net, &mut air, ms(t), next_port(), 700);
+    t += 10.0;
+    wide.send(
+        &mut net,
+        &mut air,
+        ms(t),
+        &pkt_connect(
+            "wide",
+            true,
+            0,
+            Some(("will/wide", b"too-big", 0, true)),
+            None,
+        ),
+    );
+    t += 10.0;
+    assert_eq!(wide.drain(&mut net, &mut air, ms(t)), [0x20, 0x02, 0, 0]);
+
+    let prev = disconn_reasons(&air.seen).len();
+    t += 5.0;
+    wide.send(&mut net, &mut air, ms(t), &[0x30, 0xff, 0xff, 0x7f]);
+    t += 5.0;
+    assert!(wide.drain(&mut net, &mut air, ms(t)).is_empty());
+    assert!(!wide.got_fin);
+
+    let chunk = vec![0x5a_u8; 1400];
+    let mut sent = 0usize;
+    while sent < 300_000 && !wide.got_fin {
+        t += 2.0;
+        wide.send(&mut net, &mut air, ms(t), &chunk);
+        t += 2.0;
+        let _ = wide.drain(&mut net, &mut air, ms(t));
+        sent += chunk.len();
+    }
+    assert!(wide.got_fin, "frame exceeding 256 KiB must close TCP");
+    assert!(
+        sent > 256 * 1024 && sent <= 256 * 1024 + chunk.len(),
+        "expected close right past 256 KiB, sent {sent} body bytes"
+    );
+    assert_eq!(net.mqtt_retained("will/wide"), Some(&b"too-big"[..]));
+    assert_eq!(&disconn_reasons(&air.seen)[prev..], ["packet_too_large"]);
+    t += 5.0;
+    wide.send_rst(&mut net, &mut air, ms(t));
+
+    t += 15.0;
+    let mut pre_wide = MqttClient::open(&mut net, &mut air, ms(t), next_port(), 800);
+    let prev = disconn_reasons(&air.seen).len();
+    t += 5.0;
+    pre_wide.send(&mut net, &mut air, ms(t), &[0x10, 0xff, 0xff, 0x7f]);
+    let mut sent = 0usize;
+    while sent < 300_000 && !pre_wide.got_fin {
+        t += 2.0;
+        pre_wide.send(&mut net, &mut air, ms(t), &chunk);
+        t += 2.0;
+        let _ = pre_wide.drain(&mut net, &mut air, ms(t));
+        sent += chunk.len();
+    }
+    assert!(pre_wide.got_fin);
+    assert_eq!(&disconn_reasons(&air.seen)[prev..], ["packet_too_large"]);
+}
+
+#[test]
+fn overlapping_subscribe_retained_replace_clear_resubscribe_and_will_retain() {
+    let mut net = mqtt_net(MqttConfig::new());
+    let mut air = Air::new(Script::default());
+    join_open(&mut net, &mut air);
+
+    let mut pubr = MqttClient::open(&mut net, &mut air, ms(30.0), 49801, 100);
+    pubr.send(
+        &mut net,
+        &mut air,
+        ms(40.0),
+        &pkt_connect("ret", true, 0, Some(("status/ret", b"gone", 1, true)), None),
+    );
+    assert_eq!(pubr.drain(&mut net, &mut air, ms(50.0)), [0x20, 0x02, 0, 0]);
+
+    pubr.send(
+        &mut net,
+        &mut air,
+        ms(60.0),
+        &pkt_publish("room/light", b"on", 1, true, false, Some(1)),
+    );
+    assert_eq!(pubr.drain(&mut net, &mut air, ms(70.0)), [0x40, 0x02, 0, 1]);
+    assert_eq!(net.mqtt_retained("room/light"), Some(&b"on"[..]));
+
+    // Overlapping multi-filter SUBSCRIBE behaves as a sequence of SUBSCRIBEs (`[MQTT-3.8.4-4]`),
+    // delivering the retained message once per matching filter (`[MQTT-3.3.1-6]`).
+    let mut sub = MqttClient::open(&mut net, &mut air, ms(80.0), 49802, 200);
+    sub.send(
+        &mut net,
+        &mut air,
+        ms(90.0),
+        &pkt_connect("rsub", true, 0, None, None),
+    );
+    assert_eq!(sub.drain(&mut net, &mut air, ms(100.0)), [0x20, 0x02, 0, 0]);
+    sub.send(
+        &mut net,
+        &mut air,
+        ms(110.0),
+        &pkt_subscribe(1, &[("room/#", 1), ("room/light", 0)]),
+    );
+    let raw = sub.drain(&mut net, &mut air, ms(125.0));
+    assert_eq!(&raw[..6], &[0x90, 0x04, 0, 1, 1, 0]);
+    let retained = decode_server_publishes(&raw[6..]);
+    assert_eq!(
+        retained,
+        vec![
+            DecodedPublish {
+                topic: "room/light".into(),
+                payload: b"on".to_vec(),
+                qos: 1,
+                retain: true,
+                dup: false,
+                pid: Some(1),
+            },
+            DecodedPublish {
+                topic: "room/light".into(),
+                payload: b"on".to_vec(),
+                qos: 0,
+                retain: true,
+                dup: false,
+                pid: None,
+            },
+        ]
+    );
+
+    pubr.send(
+        &mut net,
+        &mut air,
+        ms(135.0),
+        &pkt_publish("room/light", b"off", 0, true, false, None),
+    );
+    let _ = pubr.drain(&mut net, &mut air, ms(145.0));
+    let live = decode_server_publishes(&sub.drain(&mut net, &mut air, ms(155.0)));
+    assert_eq!(
+        live,
+        vec![DecodedPublish {
+            topic: "room/light".into(),
+            payload: b"off".to_vec(),
+            qos: 0,
+            retain: false,
+            dup: false,
+            pid: None,
+        }]
+    );
+    assert_eq!(net.mqtt_retained("room/light"), Some(&b"off"[..]));
+
+    sub.send(
+        &mut net,
+        &mut air,
+        ms(165.0),
+        &pkt_unsubscribe(2, &["room/#", "room/light"]),
+    );
+    assert_eq!(sub.drain(&mut net, &mut air, ms(175.0)), [0xb0, 0x02, 0, 2]);
+    sub.send(
+        &mut net,
+        &mut air,
+        ms(185.0),
+        &pkt_subscribe(3, &[("room/light", 1)]),
+    );
+    let raw = sub.drain(&mut net, &mut air, ms(195.0));
+    assert_eq!(&raw[..5], &[0x90, 0x03, 0, 3, 1]);
+    let again = decode_server_publishes(&raw[5..]);
+    assert_eq!(
+        again,
+        vec![DecodedPublish {
+            topic: "room/light".into(),
+            payload: b"off".to_vec(),
+            qos: 0,
+            retain: true,
+            dup: false,
+            pid: None,
+        }]
+    );
+
+    pubr.send(
+        &mut net,
+        &mut air,
+        ms(205.0),
+        &pkt_publish("room/light", b"", 0, true, false, None),
+    );
+    let _ = pubr.drain(&mut net, &mut air, ms(215.0));
+    assert!(net.mqtt_retained("room/light").is_none());
+    assert_eq!(net.mqtt_topic("room/light"), Some(&b""[..]));
+    let cleared = decode_server_publishes(&sub.drain(&mut net, &mut air, ms(225.0)));
+    assert_eq!(
+        cleared,
+        vec![DecodedPublish {
+            topic: "room/light".into(),
+            payload: vec![],
+            qos: 0,
+            retain: false,
+            dup: false,
+            pid: None,
+        }]
+    );
+
+    let mut late = MqttClient::open(&mut net, &mut air, ms(235.0), 49803, 300);
+    late.send(
+        &mut net,
+        &mut air,
+        ms(245.0),
+        &pkt_connect("late", true, 0, None, None),
+    );
+    assert_eq!(
+        late.drain(&mut net, &mut air, ms(255.0)),
+        [0x20, 0x02, 0, 0]
+    );
+    late.send(
+        &mut net,
+        &mut air,
+        ms(265.0),
+        &pkt_subscribe(1, &[("room/light", 1)]),
+    );
+    assert_eq!(
+        late.drain(&mut net, &mut air, ms(275.0)),
+        [0x90, 0x03, 0, 1, 1]
+    );
+
+    pubr.send(&mut net, &mut air, ms(285.0), &pkt_disconnect());
+    let _ = pubr.drain(&mut net, &mut air, ms(295.0));
+    assert!(pubr.got_fin);
+    assert!(net.mqtt_retained("status/ret").is_none());
+
+    let mut dying = MqttClient::open(&mut net, &mut air, ms(305.0), 49804, 400);
+    dying.send(
+        &mut net,
+        &mut air,
+        ms(315.0),
+        &pkt_connect(
+            "dying",
+            true,
+            0,
+            Some(("status/ret", b"gone", 1, true)),
+            None,
+        ),
+    );
+    assert_eq!(
+        dying.drain(&mut net, &mut air, ms(325.0)),
+        [0x20, 0x02, 0, 0]
+    );
+    late.send(
+        &mut net,
+        &mut air,
+        ms(335.0),
+        &pkt_subscribe(2, &[("status/#", 1)]),
+    );
+    assert_eq!(
+        late.drain(&mut net, &mut air, ms(345.0)),
+        [0x90, 0x03, 0, 2, 1]
+    );
+    dying.send_fin(&mut net, &mut air, ms(355.0));
+    let will_live = decode_server_publishes(&late.drain(&mut net, &mut air, ms(370.0)));
+    assert_eq!(
+        will_live,
+        vec![DecodedPublish {
+            topic: "status/ret".into(),
+            payload: b"gone".to_vec(),
+            qos: 1,
+            retain: false,
+            dup: false,
+            pid: Some(1),
+        }]
+    );
+    assert_eq!(net.mqtt_retained("status/ret"), Some(&b"gone"[..]));
+
+    let mut neu = MqttClient::open(&mut net, &mut air, ms(380.0), 49805, 500);
+    neu.send(
+        &mut net,
+        &mut air,
+        ms(390.0),
+        &pkt_connect("neu", true, 0, None, None),
+    );
+    assert_eq!(neu.drain(&mut net, &mut air, ms(400.0)), [0x20, 0x02, 0, 0]);
+    neu.send(
+        &mut net,
+        &mut air,
+        ms(410.0),
+        &pkt_subscribe(1, &[("status/ret", 0)]),
+    );
+    let raw = neu.drain(&mut net, &mut air, ms(425.0));
+    assert_eq!(&raw[..5], &[0x90, 0x03, 0, 1, 0]);
+    let will_ret = decode_server_publishes(&raw[5..]);
+    assert_eq!(
+        will_ret,
+        vec![DecodedPublish {
+            topic: "status/ret".into(),
+            payload: b"gone".to_vec(),
+            qos: 0,
+            retain: true,
+            dup: false,
+            pid: None,
+        }]
+    );
 }

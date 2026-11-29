@@ -12,6 +12,12 @@
 //! arrives so IDs are never reused while in flight; per MQTT 3.1.1 Section 4.4, unacknowledged
 //! messages are not retransmitted within an active TCP connection (the subnet's TCP layer handles
 //! transport retransmission) and are discarded when a clean-session client disconnects.
+//!
+//! Limits and disconnect reasons: each connection buffers at most 256 KiB of undecoded RX bytes
+//! (`MAX_RX_BUFFER`; ESP32-S3 clients buffer whole messages in RAM, so firmware does not send
+//! larger frames). Every ended session and every broker-initiated close emits
+//! [`Event::MqttDisconn`] with a [`MqttDisconnReason`]: `disconnect`, `tcp_close`,
+//! `protocol_error`, `packet_too_large`, `keep_alive_timeout`, or `takeover`.
 
 mod packet;
 mod topic;
@@ -22,7 +28,7 @@ use std::net::Ipv4Addr;
 use orbe_model::Time;
 
 use super::tcp::{SegmentOut, Tcp, TcpId, TcpPeer};
-use crate::{Event, Mac, PastEvent};
+use crate::{Event, Mac, MqttDisconnReason, PastEvent};
 
 use packet::{
     CONNACK_ACCEPTED, CONNACK_IDENTIFIER_REJECTED, CONNACK_UNACCEPTABLE_PROTOCOL, ClientPacket,
@@ -305,7 +311,7 @@ impl Broker {
             segs,
             rows,
         };
-        self.disconnect_unclean(&mut io, id);
+        self.disconnect_unclean(&mut io, id, MqttDisconnReason::KeepAliveTimeout);
         true
     }
 
@@ -358,7 +364,7 @@ impl Broker {
                     false
                 };
                 if overflow {
-                    self.disconnect_unclean(&mut io, id);
+                    self.disconnect_unclean(&mut io, id, MqttDisconnReason::PacketTooLarge);
                     continue;
                 }
                 self.drain_packets(&mut io, id);
@@ -366,7 +372,7 @@ impl Broker {
 
             // If still tracked, check whether TCP closed or peer sent FIN without DISCONNECT.
             if self.has_conn(id) && (!io.tcp.is_open(id) || io.tcp.peer_closed(id)) {
-                self.disconnect_unclean(&mut io, id);
+                self.disconnect_unclean(&mut io, id, MqttDisconnReason::TcpClose);
             }
         }
     }
@@ -410,7 +416,7 @@ impl Broker {
             match outcome {
                 ParseOutcome::Incomplete => return,
                 ParseOutcome::ProtocolError => {
-                    self.disconnect_unclean(io, id);
+                    self.disconnect_unclean(io, id, MqttDisconnReason::ProtocolError);
                     return;
                 }
                 ParseOutcome::Packet { packet, consumed } => {
@@ -442,19 +448,17 @@ impl Broker {
                 ClientPacket::ConnectBadProtocolLevel => {
                     let resp = encode_connack(false, CONNACK_UNACCEPTABLE_PROTOCOL);
                     io.tcp.write(io.at, io.router, id, &resp, io.segs);
-                    io.tcp.close(io.at, io.router, id, io.segs);
-                    self.remove_conn(id);
+                    self.disconnect_unclean(io, id, MqttDisconnReason::ProtocolError);
                     false
                 }
                 ClientPacket::ConnectIdentifierRejected => {
                     let resp = encode_connack(false, CONNACK_IDENTIFIER_REJECTED);
                     io.tcp.write(io.at, io.router, id, &resp, io.segs);
-                    io.tcp.close(io.at, io.router, id, io.segs);
-                    self.remove_conn(id);
+                    self.disconnect_unclean(io, id, MqttDisconnReason::ProtocolError);
                     false
                 }
                 _ => {
-                    self.disconnect_unclean(io, id);
+                    self.disconnect_unclean(io, id, MqttDisconnReason::ProtocolError);
                     false
                 }
             };
@@ -470,7 +474,7 @@ impl Broker {
             ClientPacket::Connect(_)
             | ClientPacket::ConnectBadProtocolLevel
             | ClientPacket::ConnectIdentifierRejected => {
-                self.disconnect_unclean(io, id);
+                self.disconnect_unclean(io, id, MqttDisconnReason::ProtocolError);
                 false
             }
             ClientPacket::Publish(publish) => {
@@ -502,7 +506,10 @@ impl Broker {
             ClientPacket::Disconnect => {
                 // Clean disconnect discards any registered Will without publishing (`[MQTT-3.14.4-3]`).
                 if let Some(conn) = self.remove_conn(id) {
-                    io.rows.push(Event::MqttDisconn { sta: conn.sta });
+                    io.rows.push(Event::MqttDisconn {
+                        sta: conn.sta,
+                        reason: MqttDisconnReason::Disconnect,
+                    });
                     io.tcp.close(io.at, io.router, id, io.segs);
                 }
                 false
@@ -512,10 +519,18 @@ impl Broker {
 
     fn handle_connect(&mut self, io: &mut BrokerIo<'_>, id: TcpId, connect: ConnectPacket) {
         let client_id = if connect.client_id.is_empty() {
-            // `[MQTT-3.1.3-6]`: assign a deterministic unique ClientId when empty + clean_session.
-            let assigned = format!("orbe-client-{}", self.next_assigned_id);
-            self.next_assigned_id += 1;
-            assigned
+            // `[MQTT-3.1.3-6]`: the id must be unique, so skip any a connected client chose.
+            loop {
+                let assigned = format!("orbe-client-{}", self.next_assigned_id);
+                self.next_assigned_id += 1;
+                if !self
+                    .conns
+                    .iter()
+                    .any(|c| c.connected && c.client_id == assigned)
+                {
+                    break assigned;
+                }
+            }
         } else {
             connect.client_id
         };
@@ -527,7 +542,7 @@ impl Broker {
             .find(|c| c.connected && c.id != id && c.client_id == client_id)
             .map(|c| c.id);
         if let Some(old_id) = duplicate {
-            self.disconnect_unclean(io, old_id);
+            self.disconnect_unclean(io, old_id, MqttDisconnReason::Takeover);
         }
 
         let Some(conn) = self.conn_mut(id) else {
@@ -707,26 +722,33 @@ impl Broker {
     }
 
     /// Tears down `id` without a clean MQTT DISCONNECT: publishes its Last Will if connected and
-    /// registered (`[MQTT-3.1.2-8]`), emits `Event::MqttDisconn`, and closes its TCP socket.
-    fn disconnect_unclean(&mut self, io: &mut BrokerIo<'_>, id: TcpId) {
+    /// registered (`[MQTT-3.1.2-8]`), emits `Event::MqttDisconn` with `reason`, and closes its TCP
+    /// socket. A broker close before CONNECT emits the row too, so no rejection is silent; a
+    /// client that closes TCP before CONNECT had no session and emits none.
+    fn disconnect_unclean(&mut self, io: &mut BrokerIo<'_>, id: TcpId, reason: MqttDisconnReason) {
         let Some(conn) = self.remove_conn(id) else {
             return;
         };
         if io.tcp.is_open(id) {
             io.tcp.close(io.at, io.router, id, io.segs);
         }
-        if conn.connected {
-            if let Some(will) = conn.will {
-                self.apply_publish(
-                    io,
-                    Some(conn.sta),
-                    &will.topic,
-                    &will.payload,
-                    will.qos,
-                    will.retain,
-                );
-            }
-            io.rows.push(Event::MqttDisconn { sta: conn.sta });
+        if conn.connected
+            && let Some(will) = conn.will
+        {
+            self.apply_publish(
+                io,
+                Some(conn.sta),
+                &will.topic,
+                &will.payload,
+                will.qos,
+                will.retain,
+            );
+        }
+        if conn.connected || reason != MqttDisconnReason::TcpClose {
+            io.rows.push(Event::MqttDisconn {
+                sta: conn.sta,
+                reason,
+            });
         }
     }
 
