@@ -478,31 +478,12 @@ fn an_open_whose_every_process_dies_names_the_crash_log() {
     let log = runtime.sessions().join("s2/log");
     let child = runtime
         .command(dir.path(), &["open", "--session", "s2"])
-        .env("ORBE_TEST_READ_DELAY", "3s")
+        .env("ORBE_TEST_READ_DELAY", OPEN_READ_DELAY)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut kills = 0;
-    let mut spins = 0;
-    while kills < 5 && spins < 2_000 {
-        spins += 1;
-        if gone(child.id()) {
-            break;
-        }
-        let Some(&pid) = runtime.daemons().first() else {
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
-        };
-        if accepted_sockets(pid) < 2 {
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
-        }
-        fs::write(&log, "panic: dies\n").unwrap();
-        kill("-KILL", pid);
-        wait_until("the killed session process is dead", || gone(pid));
-        kills += 1;
-    }
+    let kills = kill_accepted_opens(&runtime, child.id(), &log, "panic: dies\n");
     let run = Run::new(child.wait_with_output().unwrap());
     assert_eq!(kills, 5, "{}{}", run.stdout, run.stderr);
     assert_eq!(run.code, 4, "{}{}", run.stdout, run.stderr);
@@ -532,31 +513,12 @@ fn an_open_after_a_crash_names_that_crash_not_a_retry() {
     let log = runtime.sessions().join("s2/log");
     let child = runtime
         .command(dir.path(), &["open", "--session", "s2"])
-        .env("ORBE_TEST_READ_DELAY", "3s")
+        .env("ORBE_TEST_READ_DELAY", OPEN_READ_DELAY)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut kills = 0;
-    let mut spins = 0;
-    while kills < 5 && spins < 2_000 {
-        spins += 1;
-        if gone(child.id()) {
-            break;
-        }
-        let Some(&pid) = runtime.daemons().first() else {
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
-        };
-        if accepted_sockets(pid) < 2 {
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
-        }
-        fs::write(&log, "panic: retry\n").unwrap();
-        kill("-KILL", pid);
-        wait_until("the killed session process is dead", || gone(pid));
-        kills += 1;
-    }
+    let kills = kill_accepted_opens(&runtime, child.id(), &log, "panic: retry\n");
     let run = Run::new(child.wait_with_output().unwrap());
     assert_eq!(kills, 5, "{}{}", run.stdout, run.stderr);
     assert_eq!(run.code, 4, "{}{}", run.stdout, run.stderr);
@@ -835,6 +797,36 @@ fn a_client_refused_open_after_a_crash_uses_previous_crash() {
             );
         }
     }
+}
+
+/// How long the session process waits before it reads `open`. The client stops waiting for a
+/// reply after 30 s. A busy machine can leave this test unscheduled for longer than 3 s, and
+/// then that process answers `open` before the test can kill it.
+const OPEN_READ_DELAY: &str = "25s";
+
+/// Kills each session process that has accepted `open`, five times. `open` starts the next
+/// process as soon as the socket closes, while the killed process can still be listed. The
+/// next accept is killed without waiting for that exit. Waiting let the next process finish
+/// its read and answer `open`.
+fn kill_accepted_opens(runtime: &Runtime, child: u32, log: &Path, text: &str) -> usize {
+    let mut killed = Vec::new();
+    while killed.len() < 5 {
+        if gone(child) {
+            break;
+        }
+        let next = runtime
+            .daemons()
+            .into_iter()
+            .find(|pid| !killed.contains(pid) && accepted_sockets(*pid) >= 2);
+        let Some(pid) = next else {
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        };
+        fs::write(log, text).unwrap();
+        kill("-KILL", pid);
+        killed.push(pid);
+    }
+    killed.len()
 }
 
 /// Sockets the process holds. The listener is one; an accepted connection is the second.
