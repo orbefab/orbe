@@ -79,7 +79,7 @@ mod special;
 
 pub use bus::{Bus, Cause, Cycle, Exit, Reset, Width};
 pub use config::{Config, Esp32, Esp32s3, Interrupts};
-pub use core::{CoprocessorDisabled, Core, Missing, RamSpin, Stop, Unimplemented};
+pub use core::{CoprocessorDisabled, Core, Decodes, Missing, RamSpin, Stop, Unimplemented};
 pub use decode::{Decoded, Insn, Op};
 pub use paged::{PAGE, PagedRam};
 pub use special::Sr;

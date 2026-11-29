@@ -465,6 +465,21 @@ impl Esp32s3 {
         self.soc.sample_temperature(temp_c);
     }
 
+    /// Makes it a copy of `source`, as `clone_from` does. Its cores keep the instructions they
+    /// decoded when `source` holds the same code: a rewind to a copy taken with no move of the
+    /// code and no line fetched first since.
+    pub(crate) fn copy_from(&mut self, source: &Esp32s3) {
+        let decodes = self
+            .soc
+            .code
+            .same(&source.soc.code)
+            .then(|| self.cores.take_decodes());
+        self.clone_from(source);
+        if let Some(decodes) = decodes {
+            self.cores.put_decodes(decodes);
+        }
+    }
+
     fn with(core: Core<orbe_xtensa::Esp32s3>, soc: Soc) -> Esp32s3 {
         Esp32s3 {
             cores: Cores::new(core),

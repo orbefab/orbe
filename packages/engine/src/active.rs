@@ -212,8 +212,9 @@ impl Clone for Core {
 
     /// Reuses the buffers of a core of the same kind. Every landing copies each core it commits
     /// over that core's last commit. A copy of an `esp32s3` core starts with an empty table of
-    /// decoded instructions, so a landing leaves the running core's table in place and a rewind
-    /// starts that core empty.
+    /// decoded instructions, and one over an `esp32s3` keeps that core's table when it holds on
+    /// the source's code. So the committed core holds no table, and a rewind keeps the running
+    /// core's unless the code changed since the commit.
     fn clone_from(&mut self, source: &Self) {
         match self {
             Core::Device(core) => match source {
