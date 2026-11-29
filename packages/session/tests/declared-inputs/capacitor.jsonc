@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "pins": { "a": [1], "b": [2] },
+  "params": { "capacitance": { "unit": "F", "required": true, "sets": "/capacitance" } },
+  "model": { "kind": "capacitor", "initial": null }
+}
