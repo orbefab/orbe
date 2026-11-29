@@ -331,6 +331,24 @@ impl Core {
         }
     }
 
+    /// Initializes the core's device and cached image as part of a supply-gate power-up.
+    pub(crate) fn supply_powered(&mut self, levels: orbe_model::Levels) {
+        match *self {
+            Core::Device(ref mut core) => core.supply_powered(levels),
+            Core::Mcu(_) | Core::Net(_) => {}
+            #[cfg(test)]
+            Core::Script(_) => {}
+        }
+    }
+
+    /// Applies one supply-gate transition to the core.
+    pub(crate) fn apply_gate_switch(&mut self, switch: GateSwitch) {
+        match switch {
+            GateSwitch::Released => self.supply_released(),
+            GateSwitch::Powered(levels) => self.supply_powered(levels),
+        }
+    }
+
     /// Whether each output pulls down, in the order of its image, or empty when none does. Only a
     /// microcontroller says so, and only at a stop.
     pub(crate) fn pulled_down(&self) -> &[bool] {
@@ -650,6 +668,13 @@ const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
 pub(crate) enum Powered {
     Off,
     On,
+}
+
+/// One transition of an active chip's supply gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GateSwitch {
+    Released,
+    Powered(orbe_model::Levels),
 }
 
 /// The watch whose level is [`Powered`] for a chip with outputs or a draw and a minimum supply,
@@ -1053,8 +1078,8 @@ impl Ahead {
 }
 
 impl Actives {
-    /// The power-on cores, given their levels on the operating point at t = 0.
-    pub(crate) fn new(circuit: &Circuit, levels: &Levels) -> Actives {
+    /// The power-on cores after operating-point settle, given their levels at t = 0.
+    pub(crate) fn new(circuit: &Circuit, cores: Vec<Core>, levels: &Levels) -> Actives {
         let mut usarts = Vec::new();
         let mut twis = Vec::new();
         let mut senders = Vec::new();
@@ -1062,12 +1087,13 @@ impl Actives {
         let mut displays = Vec::new();
         let mut leds = Vec::new();
         let mut horns = Vec::new();
-        let committed: Vec<Core> = circuit
-            .actives
-            .iter()
+        let committed: Vec<Core> = cores
+            .into_iter()
             .enumerate()
-            .map(|(k, chip)| {
-                let mut core = chip.core.clone();
+            .map(|(k, mut core)| {
+                let drive = core.drive().to_vec();
+                let pulled_down = core.pulled_down().to_vec();
+                let strong_pull_up = core.strong_pull_up().to_vec();
                 core.input(
                     circuit.netlist.world(),
                     Time::ZERO,
@@ -1075,11 +1101,7 @@ impl Actives {
                 );
                 assert_eq!(
                     (core.drive(), core.pulled_down(), core.strong_pull_up()),
-                    (
-                        chip.core.drive(),
-                        chip.core.pulled_down(),
-                        chip.core.strong_pull_up(),
-                    ),
+                    (&drive[..], &pulled_down[..], &strong_pull_up[..]),
                     "the power-on input never changes an image"
                 );
                 core
@@ -1756,37 +1778,41 @@ impl Actives {
         (row.record.end, sender, row.record.seq)
     }
 
-    /// Resets each active chip in `slots` whose supply gate switched from [`Powered::On`] to
-    /// [`Powered::Off`] at `at`, committing its copy there so both copies hold the post-reset
-    /// state and image immediately.
-    pub(crate) fn supply_released(&mut self, circuit: &Circuit, at: Time, slots: &[usize]) {
+    /// Applies each supply-gate transition in `switches` at `at`, committing each affected copy
+    /// there so both copies hold the post-switch state and image immediately.
+    pub(crate) fn apply_gate_switches(
+        &mut self,
+        circuit: &Circuit,
+        at: Time,
+        switches: &[(usize, GateSwitch)],
+    ) {
         let world = circuit.netlist.world();
-        for &k in slots {
+        for &(k, switch) in switches {
             let (committed, ahead) = (&mut self.committed[k], &mut self.ahead[k]);
             if !matches!(ahead.reach, Reach::Twin(twin) if twin == at) {
                 ahead.rewind(world, committed, at);
                 ahead.commit(committed, &mut self.staged);
             }
-            committed.supply_released();
-            ahead.core.supply_released();
+            committed.apply_gate_switch(switch);
+            ahead.core.apply_gate_switch(switch);
         }
     }
 
     /// After a restart at `at`, with `after` read on the held solve and `before` read on the
     /// step. Every stop at `at` is landed by then, so each core whose watches flipped, or whose
-    /// supply gate released during settle, takes `after`'s levels.
+    /// supply gate switched during settle, takes `after`'s levels.
     pub(crate) fn input(
         &mut self,
         circuit: &Circuit,
         at: Time,
         before: &Levels,
         after: &Levels,
-        released: &[usize],
+        switched: &[(usize, GateSwitch)],
     ) {
         for (k, (committed, ahead)) in self.committed.iter_mut().zip(&mut self.ahead).enumerate() {
             let watched = circuit.active_watches(k);
             let levels = after.of(watched.clone());
-            if before.of(watched) == levels && !released.contains(&k) {
+            if before.of(watched) == levels && !switched.iter().any(|&(slot, _)| slot == k) {
                 continue;
             }
             ahead.input(

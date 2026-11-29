@@ -69,8 +69,8 @@ fn solve(
         None,
         OP_BUDGET,
     )?;
-    for k in settled.released {
-        cores[k].supply_released();
+    for &(k, switch) in &settled.switched {
+        cores[k].apply_gate_switch(switch);
     }
     let row = observe::observe(
         &circuit,
@@ -89,8 +89,8 @@ pub(crate) struct Settled {
     pub(crate) levels: Levels,
     /// Whether the first solve converged from the guess.
     pub(crate) guessed: bool,
-    /// Active slots whose supply gate switched from powered to released during settle.
-    pub(crate) released: Vec<usize>,
+    /// Supply-gate transitions during settle, in round order.
+    pub(crate) switched: Vec<(usize, active::GateSwitch)>,
 }
 
 /// The ladder at `base` with `chips` in force, from `start`, with `budget` per rung. Under
@@ -122,7 +122,7 @@ pub(crate) fn settle(
     let mut prior = prior.cloned();
     let mut changed = Vec::new();
     let mut settled_cores: Option<Vec<active::Core>> = None;
-    let mut released = Vec::new();
+    let mut switched = Vec::new();
     for _ in 0..SETTLE_ROUNDS {
         let conditions = Conditions {
             chips: &chips,
@@ -148,18 +148,16 @@ pub(crate) fn settle(
                 chips,
                 levels,
                 guessed,
-                released,
+                switched,
             });
         }
-        let newly_released = circuit.released_gates(&chips, &next);
-        if !newly_released.is_empty() {
+        let newly_switched = circuit.switched_gates(&chips, &next, &levels);
+        if !newly_switched.is_empty() {
             let local = settled_cores.get_or_insert_with(|| cores.to_vec());
-            for k in newly_released {
-                local[k].supply_released();
-                if !released.contains(&k) {
-                    released.push(k);
-                }
+            for &(k, switch) in &newly_switched {
+                local[k].apply_gate_switch(switch);
             }
+            switched.extend(newly_switched);
         }
         changed = circuit
             .state_parts()

@@ -490,6 +490,7 @@ impl Session {
         let stores = Stores::new(&circuit.netlist, &circuit.layout);
         let start = Iterate::initial(&circuit);
         let mut solver = Solver::new(&circuit.layout);
+        let mut cores = Actives::power_on(&circuit);
         let start = op::settle(
             &circuit,
             &mut solver,
@@ -497,11 +498,14 @@ impl Session {
             start,
             None,
             circuit.power_on(),
-            &Actives::power_on(&circuit),
+            &cores,
             None,
             op::OP_BUDGET,
         )
         .map_err(fail)?;
+        for &(k, switch) in &start.switched {
+            cores[k].apply_gate_switch(switch);
+        }
         let row = observe::observe(
             &circuit,
             &columns,
@@ -513,7 +517,7 @@ impl Session {
         let signals = circuit.logic_refs();
         let logic = circuit.logic_levels(&start.chips, &start.levels);
         let integrals = vec![0.0; columns.refs().len()];
-        let mut actives = Actives::new(&circuit, &start.levels);
+        let mut actives = Actives::new(&circuit, cores, &start.levels);
         if rows.is_some() {
             actives.keep_shown();
         }
@@ -1353,10 +1357,10 @@ impl Session {
             to < transient.stop && at.as_ps().saturating_add(transient.max_step) > to.as_ps(),
         );
         self.stats.stops += stopped;
-        let released_on_landing = circuit.released_gates(&accepted.chips, &chips);
-        if !released_on_landing.is_empty() {
+        let switched_on_landing = circuit.switched_gates(&accepted.chips, &chips, &levels);
+        if !switched_on_landing.is_empty() {
             self.actives
-                .supply_released(circuit, at, &released_on_landing);
+                .apply_gate_switches(circuit, at, &switched_on_landing);
         }
         let scheduled = self.breakpoints.is_edge(at);
         let restart = (scheduled || chips != accepted.chips || driven) && at < transient.stop;
@@ -1420,17 +1424,18 @@ impl Session {
             self.stats.guessed += u64::from(held.guessed);
             // A restart whose chips settled elsewhere teaches nothing about the chips it
             // started with.
-            if held.released.is_empty() && restarted_chips.is_some_and(|chips| chips == held.chips)
+            if held.switched.is_empty() && restarted_chips.is_some_and(|chips| chips == held.chips)
             {
                 self.predictor.learn(&converged.iterate, &held.iterate);
             }
-            if !held.released.is_empty() {
-                self.actives.supply_released(circuit, at, &held.released);
+            if !held.switched.is_empty() {
+                self.actives
+                    .apply_gate_switches(circuit, at, &held.switched);
                 self.predictor.sync(self.actives.cores());
             }
             self.ratings.restarted();
             self.actives
-                .input(circuit, at, &levels, &held.levels, &held.released);
+                .input(circuit, at, &levels, &held.levels, &held.switched);
             // A restart that moved no store's slope keeps the segment and its step. A segment a
             // scheduled edge starts takes `EDGE_STEP`, up to its breakpoint 1 ns after the
             // edge. One a chip or a core starts takes what its slopes allow, at least that.

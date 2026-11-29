@@ -12,10 +12,13 @@
 //! A drive changes in `run_until`, after the edge that caused it.
 //!
 //! Once the supply rises to [`MIN_VCC_V`] the host drives the outputs and the device reads its
-//! inputs. Once it falls below [`RELEASE_VCC_V`] the host releases every output, the device
-//! ignores its inputs, and its shift and storage registers clear back to [`Hc595::power_on`] so
-//! register contents do not survive a power loss. SCLS041J specifies no power-on reset (a real
-//! chip's flip-flop state after power-up is undefined); the model powers on cleared.
+//! inputs: at power-up (`t = 0` and every re-power), `QA` to `QH` follow the `OE` level read at
+//! that moment with no propagation delay (off while `OE` is high, driven low while `OE` is low),
+//! and `QHp` drives low. Once the supply falls below [`RELEASE_VCC_V`] the host releases every
+//! output, the device ignores its inputs, and its shift and storage registers clear back to
+//! [`Hc595::power_on`] so register contents do not survive a power loss. SCLS041J specifies no
+//! power-on reset (a real chip's flip-flop state after power-up is undefined); the model powers
+//! on cleared.
 
 use orbe_model::{Cx, Device, Drive, Drives, Error, Levels, Params, State, Stop, Time};
 
@@ -66,7 +69,7 @@ pub struct Hc595 {
     clear_due: Option<Time>,
     /// Whether the outputs are enabled at this time.
     oe_due: Option<(Time, bool)>,
-    /// Clears registers and re-enables outputs 1 ps after `WATCH_SUPPLY` falls when `input()`
+    /// Clears registers and output enable 1 ps after `WATCH_SUPPLY` falls when `input()`
     /// runs without an immediate `supply_released()` call.
     reset_due: Option<Time>,
 }
@@ -74,12 +77,17 @@ pub struct Hc595 {
 impl State for Hc595 {}
 
 impl Hc595 {
-    const fn power_on() -> Hc595 {
+    /// Single source of truth for the cleared power-up / power-off state. With `levels`, the chip
+    /// is powering up now: `prev` records the logic pins and `enabled` follows `!OE` immediately
+    /// with no propagation delay. Without `levels` (before power-up or on supply release), `prev`
+    /// is `None` and `enabled` is `false`.
+    fn power_on(levels: Option<Levels>) -> Hc595 {
+        let prev = levels.map(|levels| [0, 1, 2, 3, 4].map(|watch| levels.high(watch)));
         Hc595 {
             shift: 0,
             storage: 0,
-            enabled: true,
-            prev: None,
+            enabled: prev.is_some_and(|pins| !pins[WATCH_OE]),
+            prev,
             shift_due: None,
             latch_due: None,
             clear_due: None,
@@ -119,16 +127,13 @@ impl Device for Hc595 {
     const RELEASE_SUPPLY_V: Option<f64> = Some(RELEASE_VCC_V);
 
     fn new(_params: &Params<'_>) -> Result<Hc595, Error> {
-        Ok(Hc595::power_on())
+        Ok(Hc595::power_on(None))
     }
 
     fn run_until(&mut self, _cx: &mut Cx, limit: Time) -> Option<Stop> {
         let at = self.due().filter(|&at| at <= limit)?;
         if self.reset_due == Some(at) {
-            self.shift = 0;
-            self.storage = 0;
-            self.enabled = true;
-            self.reset_due = None;
+            *self = Hc595::power_on(None);
         }
         if self.clear_due == Some(at) {
             self.shift = 0;
@@ -182,7 +187,11 @@ impl Device for Hc595 {
     }
 
     fn supply_released(&mut self) {
-        *self = Hc595::power_on();
+        *self = Hc595::power_on(None);
+    }
+
+    fn supply_powered(&mut self, levels: Levels) {
+        *self = Hc595::power_on(Some(levels));
     }
 
     fn input(&mut self, _cx: &mut Cx, at: Time, levels: Levels) {
@@ -196,19 +205,18 @@ impl Device for Hc595 {
             self.latch_due = None;
             self.clear_due = None;
             self.oe_due = None;
-            if self.shift != 0 || self.storage != 0 || !self.enabled {
+            if self.shift != 0 || self.storage != 0 || self.enabled {
                 self.reset_due = Some(Self::later(at, 1));
             }
             return;
         }
         let now = [0, 1, 2, 3, 4].map(|watch| levels.high(watch));
         let Some(prev) = self.prev else {
+            // Only reached when a caller drives `input()` without a supply-gate `supply_powered`.
             self.prev = Some(now);
-            if now[WATCH_OE] {
-                self.oe_due = Some((Self::later(at, DISABLE_PS), false));
-            }
-            if !now[WATCH_SRCLR] {
-                self.clear_due = Some(Self::later(at, CLEAR_PS));
+            let enabled = !now[WATCH_OE];
+            if self.enabled != enabled {
+                self.oe_due = Some((Self::later(at, 1), enabled));
             }
             return;
         };
