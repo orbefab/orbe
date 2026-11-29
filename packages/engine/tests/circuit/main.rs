@@ -4,6 +4,7 @@ mod atmega328p;
 mod chip;
 mod contact;
 mod divider;
+mod guards;
 mod inductor;
 mod junction;
 mod led_forward;

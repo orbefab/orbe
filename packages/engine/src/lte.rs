@@ -12,10 +12,11 @@
 
 use orbe_model::Time;
 
-use crate::netlist::{Model, Netlist};
-
-use crate::element;
+use crate::active;
+use crate::chip::Ne555;
+use crate::element::{self, StoreEnd};
 use crate::mna::{Layout, Node, Solution};
+use crate::netlist::{Chip, Model, NetId, Netlist};
 use crate::newton::{ABSTOL, Integration, RELTOL, VNTOL};
 
 /// The share of its range a store's state may be off by on one step. On a decay BDF2's error
@@ -64,6 +65,26 @@ const ANSWER_PS: u64 = 5_000_000;
 /// unused channels, which only ripple with the bus, move 0.1 to 1 of their small ranges.
 const ANSWER_SHARE: f64 = 0.1;
 
+/// Minimum capacitance of a grounded supply-rail decoupling capacitor eligible for the
+/// supply-ripple floor.
+const SUPPLY_CAP_MIN_F: f64 = 10e-9;
+
+/// LTE contribution floor in volts for a grounded supply-rail decoupling capacitor while its
+/// rail stays steady above [`SUPPLY_MIN_V`] and ripples rather than charges.
+const SUPPLY_FLOOR: f64 = 1e-4;
+
+/// Minimum rail voltage in volts for the supply-ripple floor. Below this the rail is off,
+/// starting up, or browning out and keeps the 1 nV floor.
+const SUPPLY_MIN_V: f64 = 1.0;
+
+/// Maximum rail voltage move in volts over a step (and across BDF2 history points) for the
+/// supply-ripple floor to stay active.
+const SUPPLY_MOVE_V: f64 = 2e-3;
+
+/// Maximum capacitor current in amperes treated as supply-rail ripple rather than charging or a
+/// heavy load step.
+const SUPPLY_RIPPLE_A: f64 = 10e-3;
+
 /// A capacitor or an inductor. A capacitor's state is the voltage across it, and its slope
 /// times its capacitance is its current. An inductor's state is its current, and its slope times
 /// its inductance is the voltage across it.
@@ -80,6 +101,10 @@ struct Store {
     /// capacitor part's voltage and current are what a user reads, and at a charge floor a 1 pF
     /// RC edge's current leaves its closed form by more than 1e-4 of its swing.
     charge: f64,
+    /// The non-ground rail node when this store is a grounded supply-rail decoupling capacitor
+    /// eligible for [`SUPPLY_FLOOR`]. Always `None` on device capacitances, inductors, ungrounded
+    /// capacitors, capacitors below [`SUPPLY_CAP_MIN_F`], and capacitors on an inductor node.
+    supply_rail: Option<Node>,
     /// The index of the part the store is in, in netlist order.
     part: usize,
 }
@@ -142,8 +167,9 @@ impl Store {
     /// The absolute tolerance on a state that has moved `range` since t = 0: `ABSTOL` on an
     /// inductor's current, and on a capacitor `VNTOL` for each end on a row, or, while it
     /// `answers` a chip's or a core's edge, its charge floor over its capacitance when that is
-    /// more. The charge floor is at most `DEVICE_SHARE` of the range.
-    fn floor(&self, range: f64, answers: bool) -> f64 {
+    /// more, or [`SUPPLY_FLOOR`] when `ripple` holds on a supply decoupling capacitor. The charge
+    /// floor is at most `DEVICE_SHARE` of the range.
+    fn floor(&self, range: f64, answers: bool, ripple: bool) -> f64 {
         match self.inductor {
             false => {
                 let ends = self
@@ -155,15 +181,69 @@ impl Store {
                     true => (self.charge / self.size).min(DEVICE_SHARE * range),
                     false => 0.0,
                 };
-                (ends as f64 * VNTOL).max(charge)
+                let supply = match ripple {
+                    true => SUPPLY_FLOOR,
+                    false => 0.0,
+                };
+                (ends as f64 * VNTOL).max(charge).max(supply)
             }
             true => ABSTOL,
         }
     }
 
     /// `SHARE` of the range `lo` to `hi` plus the floor.
-    fn tolerance(&self, (lo, hi): (f64, f64), answers: bool) -> f64 {
-        SHARE * (hi - lo) + self.floor(hi - lo, answers)
+    fn tolerance(&self, (lo, hi): (f64, f64), answers: bool, ripple: bool) -> f64 {
+        SHARE * (hi - lo) + self.floor(hi - lo, answers, ripple)
+    }
+
+    /// Whether this store is a supply decoupling capacitor sitting above [`SUPPLY_MIN_V`] with
+    /// ripple-sized current at `x`.
+    fn rippling_at(&self, x: &Solution) -> bool {
+        let Some(rail) = self.supply_rail else {
+            return false;
+        };
+        x.node(rail).abs() >= SUPPLY_MIN_V
+            && self.state(x).abs() >= SUPPLY_MIN_V
+            && self.flow(x).abs() <= SUPPLY_RIPPLE_A
+    }
+
+    /// Whether this store may use [`SUPPLY_FLOOR`] on a step of `h` seconds from `last` to `next`
+    /// with `past`: steady above [`SUPPLY_MIN_V`], moving at most [`SUPPLY_MOVE_V`] on this step
+    /// and across its BDF2 history, and carrying ripple-sized rather than charging current.
+    fn rippling_step(&self, past: &Past, last: &Solution, next: &Solution, h: f64) -> bool {
+        let Some(rail) = self.supply_rail else {
+            return false;
+        };
+        if !self.rippling_at(last) || !self.rippling_at(next) {
+            return false;
+        }
+        let x0 = self.state(last);
+        let x = self.state(next);
+        if (x - x0).abs() > SUPPLY_MOVE_V
+            || (next.node(rail) - last.node(rail)).abs() > SUPPLY_MOVE_V
+            || h * self.slope(next).abs() > SUPPLY_MOVE_V
+        {
+            return false;
+        }
+        match past {
+            Past::Start => true,
+            Past::One { start: (_, start) } => {
+                self.rippling_at(start)
+                    && (x0 - self.state(start)).abs() <= SUPPLY_MOVE_V
+                    && (last.node(rail) - start.node(rail)).abs() <= SUPPLY_MOVE_V
+            }
+            Past::Two {
+                before: (_, before),
+                older: (_, older),
+            } => {
+                self.rippling_at(before)
+                    && self.rippling_at(older)
+                    && (x0 - self.state(before)).abs() <= SUPPLY_MOVE_V
+                    && (self.state(before) - self.state(older)).abs() <= SUPPLY_MOVE_V
+                    && (last.node(rail) - before.node(rail)).abs() <= SUPPLY_MOVE_V
+                    && (before.node(rail) - older.node(rail)).abs() <= SUPPLY_MOVE_V
+            }
+        }
     }
 
     /// Whether the slope at `held` left the one at `step` by more than Newton's tolerance on
@@ -190,9 +270,90 @@ pub(crate) struct Stores {
 }
 
 impl Stores {
-    pub(crate) fn new(netlist: &Netlist, layout: &Layout) -> Stores {
+    pub(crate) fn new(netlist: &Netlist, layout: &Layout, actives: &[active::Chip]) -> Stores {
+        let net_count = netlist.nets().len();
+        let mut supply_nets = vec![false; net_count];
+        let mut inductor_nets = vec![false; net_count];
+        let mut mark_supply = |net: NetId| {
+            if !net.is_ground() {
+                supply_nets[net.index()] = true;
+            }
+        };
+        let mut mark_inductor = |net: NetId| {
+            if !net.is_ground() {
+                inductor_nets[net.index()] = true;
+            }
+        };
+        for (_, part) in netlist.parts() {
+            match &part.model {
+                Model::LinearRegulator(reg) => {
+                    mark_supply(reg.pins[0]);
+                    mark_supply(reg.pins[1]);
+                }
+                Model::VoltageSource(vs) => match vs.pins {
+                    [net, NetId::GROUND] | [NetId::GROUND, net] => mark_supply(net),
+                    _ => {}
+                },
+                Model::OpAmp(op) => mark_supply(op.pins[3]),
+                Model::AnalogTempSensor(sensor) => mark_supply(sensor.pins[0]),
+                Model::Chip(Chip::Ne555(ne555)) => mark_supply(ne555.pins[Ne555::VCC]),
+                _ => {}
+            }
+            let coils = element::Device::inductors(&part.model);
+            if !coils.is_empty() {
+                match &part.model {
+                    Model::Inductor(ind) => {
+                        mark_inductor(ind.pins[0]);
+                        mark_inductor(ind.pins[1]);
+                    }
+                    Model::Relay(relay) => {
+                        mark_inductor(relay.pins[0]);
+                        mark_inductor(relay.pins[1]);
+                    }
+                    _ => {
+                        for &pin in part.model.pins() {
+                            mark_inductor(pin);
+                        }
+                    }
+                }
+                for coil in coils {
+                    for end in coil.ends {
+                        if let StoreEnd::Net(net) = end {
+                            mark_inductor(net);
+                        }
+                    }
+                }
+            }
+        }
+        for chip in actives {
+            if let Some(supply) = chip.supply {
+                mark_supply(supply.vcc);
+            }
+            if let Some((vcc, _)) = chip.draw {
+                mark_supply(vcc);
+            }
+            for output in &chip.outputs {
+                mark_supply(output.vcc);
+            }
+        }
+
         let mut stores = Vec::new();
         for (id, part) in netlist.parts() {
+            let cap_rail = match &part.model {
+                Model::Capacitor(cap) if cap.capacitance.si.get() >= SUPPLY_CAP_MIN_F => {
+                    match cap.pins {
+                        [net, NetId::GROUND] | [NetId::GROUND, net]
+                            if !net.is_ground()
+                                && supply_nets[net.index()]
+                                && !inductor_nets[net.index()] =>
+                        {
+                            Some(Node::from(net))
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
             for cap in element::Device::charges(&part.model) {
                 stores.push(Store {
                     ends: cap.ends.map(|end| end.node(layout, id)),
@@ -203,6 +364,7 @@ impl Stores {
                         Model::Capacitor(_) => 0.0,
                         _ => CHGTOL,
                     },
+                    supply_rail: cap_rail,
                     part: id.index(),
                 });
             }
@@ -215,6 +377,7 @@ impl Stores {
                     size: coil.henry,
                     inductor: true,
                     charge: 0.0,
+                    supply_rail: None,
                     part: id.index(),
                 });
             }
@@ -252,7 +415,8 @@ impl Stores {
             .iter()
             .zip(ranges.spans.iter().zip(&ranges.until))
             .map(|(store, (&range, &until))| {
-                store.tolerance(range, at.as_ps() < until) / store.slope(x).abs()
+                store.tolerance(range, at.as_ps() < until, store.rippling_at(x))
+                    / store.slope(x).abs()
             })
             .fold(f64::INFINITY, f64::min);
         (seconds * 1e12) as u64
@@ -476,7 +640,9 @@ pub(crate) fn error(
             }
         };
         let answers = at.as_ps() < until;
-        let tolerance = store.tolerance((lo.min(x), hi.max(x)), answers) + store.moved(moved);
+        let ripple = store.rippling_step(past, last, next, h);
+        let tolerance =
+            store.tolerance((lo.min(x), hi.max(x)), answers, ripple) + store.moved(moved);
         let over = error.abs() / tolerance;
         if over > ratio {
             worst = Some(k);
@@ -515,6 +681,7 @@ mod tests {
                 size: 1.0,
                 inductor: false,
                 charge: CHGTOL,
+                supply_rail: None,
                 part: 0,
             }],
         }
@@ -637,24 +804,30 @@ mod tests {
             size: farad,
             inductor: false,
             charge,
+            supply_rail: None,
             part: 0,
         };
         let near = |got: f64, want: f64| (got - want).abs() <= 1e-9 * want;
         // 1 pF that has not moved, or has rippled 0.1 mV: 3e-6 of it is under 1 nV an end.
-        assert_eq!(cap(1e-12, CHGTOL).floor(0.0, true), 2.0 * VNTOL);
-        assert_eq!(cap(1e-12, CHGTOL).floor(1e-4, true), 2.0 * VNTOL);
+        assert_eq!(cap(1e-12, CHGTOL).floor(0.0, true, false), 2.0 * VNTOL);
+        assert_eq!(cap(1e-12, CHGTOL).floor(1e-4, true, false), 2.0 * VNTOL);
         // 1 fF over 1.5 mV: 3e-6 of it, 4.5 nV, not 0.2 V.
-        assert!(near(cap(1e-15, CHGTOL).floor(1.5e-3, true), 4.5e-9));
+        assert!(near(cap(1e-15, CHGTOL).floor(1.5e-3, true, false), 4.5e-9));
         // 1 fF over 5 V: 3e-6 of 5 V, not 0.2 V.
-        assert!(near(cap(1e-15, CHGTOL).floor(5.0, true), 1.5e-5));
+        assert!(near(cap(1e-15, CHGTOL).floor(5.0, true, false), 1.5e-5));
         // 21 pF over 3.3 V: its charge, 9.5 uV, is under 3e-6 of 3.3 V.
-        assert!(near(cap(21e-12, CHGTOL).floor(3.3, true), CHGTOL / 21e-12));
-        assert_eq!(cap(1e-6, CHGTOL).floor(0.0, true), 2.0 * VNTOL);
-        assert_eq!(cap(1e-12, 0.0).floor(0.0, true), 2.0 * VNTOL);
-        assert_eq!(cap(1e-12, 0.0).floor(5.0, true), 2.0 * VNTOL);
+        assert!(near(
+            cap(21e-12, CHGTOL).floor(3.3, true, false),
+            CHGTOL / 21e-12
+        ));
+        assert_eq!(cap(1e-6, CHGTOL).floor(0.0, true, false), 2.0 * VNTOL);
+        assert_eq!(cap(1e-12, 0.0).floor(0.0, true, false), 2.0 * VNTOL);
+        assert_eq!(cap(1e-12, 0.0).floor(5.0, true, false), 2.0 * VNTOL);
         // Outside an edge's answer every capacitance keeps 1 nV an end.
-        assert_eq!(cap(1e-15, CHGTOL).floor(5.0, false), 2.0 * VNTOL);
-        assert_eq!(cap(21e-12, CHGTOL).floor(3.3, false), 2.0 * VNTOL);
+        assert_eq!(cap(1e-15, CHGTOL).floor(5.0, false, false), 2.0 * VNTOL);
+        assert_eq!(cap(21e-12, CHGTOL).floor(3.3, false, false), 2.0 * VNTOL);
+        // A rippling supply decoupling capacitor uses SUPPLY_FLOOR.
+        assert_eq!(cap(1e-6, 0.0).floor(0.0, false, true), SUPPLY_FLOOR);
     }
 
     /// A device's capacitance whose slope a chip's or a core's edge moved, by enough to move
@@ -669,6 +842,7 @@ mod tests {
             size: 1e-12,
             inductor: false,
             charge,
+            supply_rail: None,
             part: 0,
         };
         let stores = Stores {
@@ -763,6 +937,88 @@ mod tests {
                 .integration(Time::from_ps(10), &x, 10)
                 .coefficients,
             [1.0, -1.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn supply_ripple_floor_guards_voltage_move_and_charging_current() {
+        let cap = Store {
+            ends: [Node::Row(0), Node::Ground],
+            branch: 1,
+            size: 1e-6,
+            inductor: false,
+            charge: 0.0,
+            supply_rail: Some(Node::Row(0)),
+            part: 0,
+        };
+        let sol = |v: f64, i: f64| Solution::from(vec![v, i]);
+        let h = 1e-6;
+        // Steady 3.3 V rail with sub-mV ripple and 0.5 mA current uses the ripple floor.
+        assert!(cap.rippling_step(&Past::Start, &sol(3.3, 0.5e-3), &sol(3.3004, 0.1e-3), h));
+        // Below 1 V returns to the 1 nV floor.
+        assert!(!cap.rippling_step(&Past::Start, &sol(0.9, 0.1e-3), &sol(0.9001, 0.1e-3), h));
+        assert!(!cap.rippling_step(&Past::Start, &sol(1.001, -0.1e-3), &sol(0.999, -0.1e-3), h));
+        // Rail moving more than 2 mV returns to the 1 nV floor.
+        assert!(!cap.rippling_step(&Past::Start, &sol(3.3, 0.5e-3), &sol(3.3025, 0.1e-3), h));
+        // Charging current above the ripple ceiling returns to the 1 nV floor.
+        assert!(!cap.rippling_step(&Past::Start, &sol(3.3, 20e-3), &sol(3.3005, 5e-3), h));
+        // Projected end-of-step move above 2 mV returns to the 1 nV floor.
+        assert!(!cap.rippling_step(&Past::Start, &sol(3.3, 3e-3), &sol(3.301, 3e-3), 1e-3));
+        // BDF2 history that moved more than 2 mV returns to the 1 nV floor.
+        let past = Past::One {
+            start: (Time::from_ps(0), sol(3.295, 0.5e-3)),
+        };
+        assert!(!cap.rippling_step(&past, &sol(3.3, 0.5e-3), &sol(3.3002, 0.1e-3), h));
+    }
+
+    #[test]
+    fn supply_ripple_excludes_small_non_supply_and_inductor_capacitors() {
+        let json = br#"{
+          "version": 1,
+          "seed": 0,
+          "analysis": { "transient": { "stop_ps": 1000000, "max_step_ps": 10000, "grid_ps": 10000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "vcc", "rc", "lc"],
+          "parts": [
+            { "name": "v1", "kind": "voltage_source", "pins": { "p": "vcc", "n": "gnd" },
+              "voltage": { "value": 5.0, "unit": "V" } },
+            { "name": "c_dec", "kind": "capacitor", "pins": { "a": "vcc", "b": "gnd" },
+              "capacitance": { "value": 1e-6, "unit": "F" }, "initial": null },
+            { "name": "c_small", "kind": "capacitor", "pins": { "a": "vcc", "b": "gnd" },
+              "capacitance": { "value": 1e-9, "unit": "F" }, "initial": null },
+            { "name": "r1", "kind": "resistor", "pins": { "a": "vcc", "b": "rc" },
+              "resistance": { "value": 1000.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "c_rc", "kind": "capacitor", "pins": { "a": "rc", "b": "gnd" },
+              "capacitance": { "value": 1e-5, "unit": "F" }, "initial": null },
+            { "name": "v2", "kind": "voltage_source", "pins": { "p": "lc", "n": "gnd" },
+              "voltage": { "value": 5.0, "unit": "V" } },
+            { "name": "l1", "kind": "inductor", "pins": { "a": "lc", "b": "gnd" },
+              "inductance": { "value": 1e-3, "unit": "H" },
+              "series_resistance": { "value": 10.0, "unit": "ohm" } },
+            { "name": "c_lc", "kind": "capacitor", "pins": { "a": "lc", "b": "gnd" },
+              "capacitance": { "value": 1e-6, "unit": "F" }, "initial": null }
+          ]
+        }"#;
+        let netlist = crate::netlist::parse(json).unwrap();
+        let circuit = crate::newton::Circuit::new(netlist).unwrap();
+        let stores = Stores::new(&circuit.netlist, &circuit.layout, &circuit.actives);
+        let flagged: Vec<(&str, bool)> = stores
+            .stores
+            .iter()
+            .filter(|s| !s.inductor)
+            .map(|s| {
+                let name = circuit.netlist.parts().nth(s.part).unwrap().1.name.as_str();
+                (name, s.supply_rail.is_some())
+            })
+            .collect();
+        assert_eq!(
+            flagged,
+            vec![
+                ("c_dec", true),
+                ("c_lc", false),
+                ("c_rc", false),
+                ("c_small", false),
+            ]
         );
     }
 }
