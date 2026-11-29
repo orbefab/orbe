@@ -2,6 +2,7 @@ mod active;
 mod air;
 mod avr;
 mod breakpoints;
+mod declared;
 mod display;
 mod events;
 mod failures;

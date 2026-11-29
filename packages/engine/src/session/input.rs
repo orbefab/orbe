@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
+
 use orbe_model::{Time, Value as FieldValue};
 
 use crate::device::Mismatch;
 use crate::netlist::{
-    Appended, Baud, Contact, Frame, MIN_GAP_PS, Model, Schedule, SerialSend, Value,
+    Appended, Baud, Contact, Frame, MIN_GAP_PS, Model, Netlist, PartId, Schedule, SerialSend, Value,
 };
 use crate::passive::position_rule;
 
@@ -58,6 +60,32 @@ pub struct WorldChange {
     pub at: Time,
     /// In the quantity's unit.
     pub value: Finite,
+}
+
+/// An input or a world change a caller will make later, for [`Session::declare`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Planned {
+    Input(Input),
+    World(WorldChange),
+}
+
+impl Planned {
+    /// The time it asks for.
+    pub fn at(&self) -> Time {
+        match self {
+            Planned::Input(input) => input.at,
+            Planned::World(change) => change.at,
+        }
+    }
+}
+
+/// Where a world change lands, and what it does to its quantity's schedule.
+struct WorldLanding {
+    at: Time,
+    /// Events at or after this time are dropped.
+    drop_at: Time,
+    /// Whether a step of the new value is appended at `at`.
+    append: bool,
 }
 
 /// An input in its part's events.
@@ -147,14 +175,10 @@ impl Session {
     /// accepted step.
     pub fn apply(&mut self, input: &Input) -> Result<Applied, Rejected> {
         let from = self.from(input.at)?;
-        let netlist = &self.circuit.netlist;
-        let id = netlist.part_id(&input.part).ok_or(Rejected::UnknownPart)?;
-        let (appended, at, same) = decision(&netlist.part(id).model, &input.setting, from)?;
-        if same {
-            return Err(Rejected::NoChange);
-        }
-        let at = self.before_stop(at)?;
+        let (id, appended, at) =
+            input_landing(&self.circuit.netlist, input, from, self.transient.stop)?;
         self.circuit.netlist.append(id, at, appended);
+        self.landed(at);
         Ok(self.land(Changer::Part(id), at))
     }
 
@@ -175,65 +199,83 @@ impl Session {
             State::Running { accepted, .. } => accepted.at,
             State::Ended { .. } => unreachable!("from() accepted a running session"),
         };
-        let quantity = change.quantity;
-        let (at, keep_landing, append) = {
-            let schedule = self
-                .circuit
-                .netlist
-                .world()
-                .schedule(quantity)
-                .ok_or(Rejected::Undeclared)?;
-            if !quantity.holds(change.value.get()) {
-                return Err(Rejected::Value(ValueRule::Range));
-            }
-            let pending = schedule.after(from).si;
-            let kept = schedule.before(from).si;
-            let differs = schedule
-                .events()
-                .iter()
-                .any(|event| event.at > from && event.to.si != change.value);
-            if pending == change.value && !differs {
-                return Err(Rejected::NoChange);
-            }
-            let at = if pending == change.value {
-                from
-            } else {
-                landing_without_later(schedule, from).ok_or(Rejected::PastStop)?
-            };
-            // A step at `from` has not taken effect: a read there is `kept`. Keeping the step
-            // is right only when it already holds the value. Dropping it restores `kept`, so a
-            // set of that value appends nothing.
-            let keep_landing = pending == change.value;
-            let append = !keep_landing && kept != change.value;
-            (at, keep_landing, append)
-        };
-        let at = self.before_stop(Some(at))?;
-        // An event at the landing that already holds the value stays. A different one is
-        // dropped, and replaced only when the value from before it differs.
-        let drop_at = if keep_landing {
-            Time::from_ps(from.as_ps().saturating_add(1))
-        } else {
-            from
-        };
-        let dropped = self.circuit.netlist.drop_world_from(quantity, drop_at);
-        if append {
-            self.circuit
-                .netlist
-                .append_world(quantity, at, change.value);
+        let landing = world_landing(&self.circuit.netlist, change, from, self.transient.stop)?;
+        let dropped = revise_world(&mut self.circuit.netlist, change, &landing);
+        if landing.append {
+            self.landed(landing.at);
         }
+        let quantity = change.quantity;
         let next = self
             .circuit
             .netlist
             .world()
             .next_change_after(quantity, accepted_at);
         self.breakpoints.retarget(Changer::World(quantity), next);
-        let applied = self.resettle(at);
+        let applied = self.resettle(landing.at);
         Ok(WorldApplied {
             at: applied.at,
             status: applied.status,
             dropped: u32::try_from(dropped).expect("a quantity's steps fit in the reply"),
-            already: !append,
+            already: !landing.append,
         })
+    }
+
+    /// Declares the inputs and world changes a caller will make, in the order it will make
+    /// them, each asked for at its own time. Each lands where `apply` or `set` would land it
+    /// after the ones before it, and that time becomes a breakpoint. A call that ends there
+    /// holds the step that lands there until the input arrives, so an input asked for at a
+    /// declared time lands at it, and the session takes the steps of a batch run with the
+    /// inputs scheduled there. One that would be refused, or a world change that appends
+    /// nothing, declares nothing. Returns where each lands, or `None` for those. The
+    /// declarations replace any earlier ones still waiting, and when that moves a breakpoint
+    /// inside the held step, the held step is solved again from the accepted one.
+    pub fn declare(&mut self, planned: &[Planned]) -> Vec<Option<Time>> {
+        let stop = self.transient.stop;
+        let mut netlist = self.circuit.netlist.clone();
+        let landings: Vec<Option<Time>> = planned
+            .iter()
+            .map(|planned| {
+                let from = self.from(planned.at()).ok()?;
+                match planned {
+                    Planned::Input(input) => {
+                        let (id, appended, at) = input_landing(&netlist, input, from, stop).ok()?;
+                        netlist.append(id, at, appended);
+                        Some(at)
+                    }
+                    Planned::World(change) => {
+                        let landing = world_landing(&netlist, change, from, stop).ok()?;
+                        revise_world(&mut netlist, change, &landing);
+                        landing.append.then_some(landing.at)
+                    }
+                }
+            })
+            .collect();
+        let mut declared = BTreeMap::new();
+        for &at in landings.iter().flatten() {
+            *declared.entry(at).or_insert(0) += 1;
+        }
+        let was = std::mem::replace(&mut self.declared, declared);
+        if let State::Running { next, .. } = &self.state {
+            let reach = next.reach;
+            let moved = was
+                .keys()
+                .chain(self.declared.keys())
+                .any(|&at| at <= reach);
+            if was != self.declared && moved {
+                self.resolve();
+            }
+        }
+        landings
+    }
+
+    /// An input or a world change landed at `at`, so one declared there no longer waits.
+    fn landed(&mut self, at: Time) {
+        if let Some(count) = self.declared.get_mut(&at) {
+            *count -= 1;
+            if *count == 0 {
+                self.declared.remove(&at);
+            }
+        }
     }
 
     /// The first time an input asked for at `asked` may land: after the accepted step, at or
@@ -246,11 +288,6 @@ impl Session {
         Ok(asked.max(*now).max(after_accepted).max(accepted.reach))
     }
 
-    fn before_stop(&self, at: Option<Time>) -> Result<Time, Rejected> {
-        at.filter(|&at| at < self.transient.stop)
-            .ok_or(Rejected::PastStop)
-    }
-
     /// Arms `changer`'s new edge at `at` and solves the held step again from the accepted one.
     fn land(&mut self, changer: Changer, at: Time) -> Applied {
         self.breakpoints.arm(changer, at);
@@ -260,13 +297,19 @@ impl Session {
     /// Solves the held step again from the accepted one. The breakpoints are already the
     /// schedule's.
     fn resettle(&mut self, at: Time) -> Applied {
+        let status = self.resolve();
+        Applied { at, status }
+    }
+
+    /// Solves the held step again from the accepted one and accepts every step that then lands
+    /// by `now`.
+    fn resolve(&mut self) -> Status {
         let State::Running { accepted, now, .. } = std::mem::replace(&mut self.state, State::TAKEN)
         else {
             unreachable!("the session runs");
         };
         self.state = self.solved(accepted);
-        let status = self.advance_to(now);
-        Applied { at, status }
+        self.advance_to(now)
     }
 
     /// Queues `msdu` from the network's router to `sta` at `at` and resettles the held step so
@@ -315,6 +358,81 @@ impl Session {
         let _ = self.resettle(now);
         Some(result)
     }
+}
+
+/// The part `input` sets, the event it appends and the time it lands, from `from` on, in
+/// `netlist`.
+fn input_landing(
+    netlist: &Netlist,
+    input: &Input,
+    from: Time,
+    stop: Time,
+) -> Result<(PartId, Appended, Time), Rejected> {
+    let id = netlist.part_id(&input.part).ok_or(Rejected::UnknownPart)?;
+    let (appended, at, same) = decision(&netlist.part(id).model, &input.setting, from)?;
+    if same {
+        return Err(Rejected::NoChange);
+    }
+    Ok((id, appended, before_stop(at, stop)?))
+}
+
+/// Where `change` lands from `from` on in `netlist`, and what it does there.
+fn world_landing(
+    netlist: &Netlist,
+    change: &WorldChange,
+    from: Time,
+    stop: Time,
+) -> Result<WorldLanding, Rejected> {
+    let schedule = netlist
+        .world()
+        .schedule(change.quantity)
+        .ok_or(Rejected::Undeclared)?;
+    if !change.quantity.holds(change.value.get()) {
+        return Err(Rejected::Value(ValueRule::Range));
+    }
+    let pending = schedule.after(from).si;
+    let kept = schedule.before(from).si;
+    let differs = schedule
+        .events()
+        .iter()
+        .any(|event| event.at > from && event.to.si != change.value);
+    if pending == change.value && !differs {
+        return Err(Rejected::NoChange);
+    }
+    let at = if pending == change.value {
+        from
+    } else {
+        landing_without_later(schedule, from).ok_or(Rejected::PastStop)?
+    };
+    let at = before_stop(Some(at), stop)?;
+    // A step at `from` has not taken effect: a read there is `kept`. Keeping the step is right
+    // only when it already holds the value. Dropping it restores `kept`, so a set of that value
+    // appends nothing.
+    let keep_landing = pending == change.value;
+    let drop_at = if keep_landing {
+        Time::from_ps(from.as_ps().saturating_add(1))
+    } else {
+        from
+    };
+    Ok(WorldLanding {
+        at,
+        drop_at,
+        append: !keep_landing && kept != change.value,
+    })
+}
+
+/// Applies `landing` of `change` to `netlist`: drops the later events, then appends the new
+/// value when the landing does. Returns how many events it dropped.
+fn revise_world(netlist: &mut Netlist, change: &WorldChange, landing: &WorldLanding) -> usize {
+    let dropped = netlist.drop_world_from(change.quantity, landing.drop_at);
+    if landing.append {
+        netlist.append_world(change.quantity, landing.at, change.value);
+    }
+    dropped
+}
+
+fn before_stop(at: Option<Time>, stop: Time) -> Result<Time, Rejected> {
+    at.filter(|&at| at < stop).ok_or(Rejected::PastStop)
 }
 
 /// The first time at or after `from` that a new step can land once events at or after `from`

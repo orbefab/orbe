@@ -22,7 +22,8 @@ use orbe_engine::name::{Name, Quantity, Ref as EngineRef};
 
 use orbe_engine::finite::Finite;
 use orbe_engine::{
-    EdgeCursor, Input, Probe, Refused, Rejected, Session, Setting, Status, SupplyMark, WorldChange,
+    EdgeCursor, Input, Planned, Probe, Refused, Rejected, Session, Setting, Status, SupplyMark,
+    WorldChange,
 };
 use orbe_model::Time;
 use orbe_scene::{Files, MapParam, RefMap, View};
@@ -188,6 +189,17 @@ impl Live {
         match result {
             Ok(data) => self.reply(data, None),
             Err(failed) => self.reply(failed.data, Some(failed.error)),
+        }
+    }
+
+    /// Declares the inputs a script will make, each a command and the time it runs at, in the
+    /// order it runs them, so each lands at that time and the steps before it are the ones a
+    /// run with the input scheduled there takes. A command that is no input, or one the
+    /// session would refuse, declares nothing. The declarations replace any earlier ones still
+    /// waiting. Only `orbe test` declares: it knows its script, and a person or a page does not.
+    pub fn declare(&mut self, planned: &[(Command, Duration)]) {
+        if let Some(open) = self.open.as_mut() {
+            open.declare(planned);
         }
     }
 
@@ -373,6 +385,23 @@ fn refused(dir: &Path, scene: &str, found: Vec<orbe_scene::Diagnostic>) -> Box<F
         ),
     };
     failed(error, Data::Invalid(placed))
+}
+
+/// A live param a `set` turns: its label, such as `pot1.position`, its engine part, its unit
+/// and the value, in that unit.
+struct ParamInput {
+    label: String,
+    engine: String,
+    unit: String,
+    value: f64,
+}
+
+fn world_change(set: &WorldSet, at: Time) -> WorldChange {
+    WorldChange {
+        quantity: set.quantity,
+        at,
+        value: Finite::new(set.value).expect("the command's value is finite"),
+    }
 }
 
 fn engine_name(name: &str) -> Name {
@@ -697,18 +726,34 @@ impl Open {
         diagnostic
     }
 
-    fn contact(&mut self, r: &Ref, pressed: bool) -> Outcome {
-        let path = match self.resolve(r).map_err(fail)? {
-            Target::Part(path) => path,
-            _ => {
-                return Err(fail(Error::new(
-                    Code::NotSettable,
-                    format!("{r} is not a part"),
-                    "press a switch by its part name, such as `@btn1`",
-                )));
-            }
+    fn declare(&mut self, planned: &[(Command, Duration)]) {
+        let planned: Vec<Planned> = planned
+            .iter()
+            .filter_map(|(command, at)| {
+                let at = Time::from_ps(at.as_ps());
+                let input = match command {
+                    Command::Press(r) => self.contact_input(r, true, at).ok()?.1,
+                    Command::Release(r) => self.contact_input(r, false, at).ok()?.1,
+                    Command::SetParam(set) => self.param_input(set, at).ok()?.1,
+                    Command::Set(set) => return Some(Planned::World(world_change(set, at))),
+                    _ => return None,
+                };
+                Some(Planned::Input(input))
+            })
+            .collect();
+        self.engine.declare(&planned);
+    }
+
+    /// The input a `press` or a `release` of `r` makes at `at`, and the part's path.
+    fn contact_input(&self, r: &Ref, pressed: bool, at: Time) -> Result<(String, Input), Error> {
+        let Target::Part(path) = self.resolve(r)? else {
+            return Err(Error::new(
+                Code::NotSettable,
+                format!("{r} is not a part"),
+                "press a switch by its part name, such as `@btn1`",
+            ));
         };
-        let engine = one_engine(&path, &self.refs.parts[&path], Code::NotSettable).map_err(fail)?;
+        let engine = one_engine(&path, &self.refs.parts[&path], Code::NotSettable)?;
         let contact = if pressed {
             Contact::Closed
         } else {
@@ -716,9 +761,17 @@ impl Open {
         };
         let input = Input {
             part: engine_name(&engine),
-            at: self.engine.now(),
+            at,
             setting: Setting::Contact(contact),
         };
+        Ok((path, input))
+    }
+
+    fn contact(&mut self, r: &Ref, pressed: bool) -> Outcome {
+        let (path, input) = self
+            .contact_input(r, pressed, self.engine.now())
+            .map_err(fail)?;
+        let engine = input.part.as_str().to_string();
         let applied = self
             .engine
             .apply(&input)
@@ -738,11 +791,7 @@ impl Open {
     }
 
     fn set(&mut self, set: &WorldSet) -> Outcome {
-        let change = WorldChange {
-            quantity: set.quantity,
-            at: self.engine.now(),
-            value: Finite::new(set.value).expect("the command's value is finite"),
-        };
+        let change = world_change(set, self.engine.now());
         let applied = match self.engine.set(&change) {
             Err(Rejected::NoChange) => {
                 let landed_ps = self
@@ -779,21 +828,35 @@ impl Open {
 
     /// Turns a part's live param, such as a potentiometer's position, from now on. The engine
     /// moves the field in place, so the next step solves with it.
-    fn set_param(&mut self, set: &ParamSet) -> Outcome {
-        let (label, engine, spec) = self
-            .live_param(&set.target, Code::NotSettable)
-            .map_err(fail)?;
+    /// The input `set` makes at `at`, and the param it turns.
+    fn param_input(&self, set: &ParamSet, at: Time) -> Result<(ParamInput, Input), Error> {
+        let (label, engine, spec) = self.live_param(&set.target, Code::NotSettable)?;
+        let value = self.param_value(set, &label, &spec)?;
+        let input = Input {
+            part: engine_name(&engine),
+            at,
+            setting: Setting::Level(Finite::new(value).expect("the command's value is finite")),
+        };
+        let param = ParamInput {
+            label,
+            engine,
+            unit: spec.unit,
+            value,
+        };
+        Ok((param, input))
+    }
+
+    /// The value `set` gives its param, in the param's unit, inside its range.
+    fn param_value(&self, set: &ParamSet, label: &str, spec: &MapParam) -> Result<f64, Error> {
         let value = match orbe_scene::parse_quantity(&set.text, &spec.unit) {
             Ok(value) if value.is_finite() => value,
-            Ok(_) => {
-                return Err(fail(number_error(&label, &set.text, &spec.unit)));
-            }
+            Ok(_) => return Err(number_error(label, &set.text, &spec.unit)),
             Err(reason) => {
-                return Err(fail(Error::new(
+                return Err(Error::new(
                     Code::Usage,
                     format!("{reason}; {}", quantity_hint(&spec.unit)),
                     format!("write {label} in its unit"),
-                )));
+                ));
             }
         };
         let (above, below) = (spec.above, spec.below);
@@ -806,22 +869,30 @@ impl Open {
                 (None, Some(below)) => format!("below {below}"),
                 (None, None) => unreachable!("an unbounded value is inside"),
             };
-            return Err(fail(Error::new(
+            return Err(Error::new(
                 Code::Value,
                 format!("{label} is {bounds}, not {value}"),
                 format!("set {label} to a value {bounds}"),
-            )));
+            ));
         }
-        let name = engine_name(&engine);
-        let input = Input {
-            part: name.clone(),
-            at: self.engine.now(),
-            setting: Setting::Level(Finite::new(value).expect("the command's value is finite")),
-        };
+        Ok(value)
+    }
+
+    /// Turns a part's live param, such as a potentiometer's position, from now on. The engine
+    /// moves the field in place, so the next step solves with it.
+    fn set_param(&mut self, set: &ParamSet) -> Outcome {
+        let (param, input) = self.param_input(set, self.engine.now()).map_err(fail)?;
+        let ParamInput {
+            label,
+            engine,
+            unit,
+            value,
+        } = param;
+        let name = input.part.clone();
         let data = |landed_ps: u64, already: bool| Data::SetParam {
             target: label.clone(),
             value,
-            unit: spec.unit.clone(),
+            unit: unit.clone(),
             landed_ps,
             already,
         };

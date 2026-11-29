@@ -12,14 +12,18 @@ The input is JSON. The folder holds `manifest.json`, `netlist.json`, `diagnostic
 | `packages/engine/device-check` | `orbe-device-check` | Builds each built-in device's `model.rs` with `orbe-model` and `std` alone, so a device that names anything else fails the workspace build. |
 | `packages/model` | `orbe-model` | Unstable, 0.x. The contract a device implements: `Device`, `I2cTarget`, `PulseTarget`, `SpiTarget` and `DutyTarget`, the plain data they pass, `Time`, `Drive`, `Levels`, `Stop`, the records and the air's frames, and the state containers `Pages` and `Sha256`. [model.md](model.md) says what a device implements. |
 | `packages/mcu` | `orbe-mcu` | Unstable, 0.x. The contract a microcontroller's chip crate implements: `Mcu`, the bytes and TWI phases it delivers, the records it sends, and its faults and notes. It depends on `orbe-model` alone. [mcu.md](mcu.md) says what a chip implements. |
-| `packages/crypto` | `orbe-crypto` | AES and its block modes, CCM, AES key wrap, SHA-1, HMAC-SHA1, PBKDF2-HMAC-SHA1 and the IEEE 802.11 PRF, on `std` alone, each checked against the known answers of its standard. `orbe-espressif` runs its AES and SHA-1. |
-| `packages/net` | `orbe-net` | Unstable, 0.x. The network a radio chip's frames reach: an access point on the air, behind the same air calls as `Mcu`, open or WPA2-PSK, with the 4-way handshake and CCMP-128, and the subnet behind it, whose router answers ARP, DHCP, ping, DNS and SNTP. It depends on `orbe-model` and `orbe-crypto`. `orbe-engine` runs it as the network of a netlist with `network`. |
+| `packages/crypto` | `orbe-crypto` | AES and its block modes, CCM, AES-128-GCM, AES key wrap, SHA-1, SHA-256, HMAC-SHA1, HMAC-SHA256, PBKDF2-HMAC-SHA1, the IEEE 802.11 PRF, the TLS 1.2 SHA-256 PRF, X25519, and RSA Montgomery arithmetic with RSASSA-PKCS1-v1_5 SHA-256, each checked against the known answers of its standard. `orbe-espressif` runs its AES, SHA-1 and RSA arithmetic. |
+| `packages/net` | `orbe-net` | Unstable, 0.x. The network a radio chip's frames reach: an access point on the air, behind the same air calls as `Mcu`, open or WPA2-PSK, with the 4-way handshake and CCMP-128, the subnet behind it, whose router answers ARP, DHCP, ping, DNS and SNTP, and a fixed local test CA that builds deterministic X.509 v3 leaf certificates. It depends on `orbe-model` and `orbe-crypto`. `orbe-engine` runs it as the network of a netlist with `network`. |
 | `packages/cores/xtensa` | `orbe-xtensa` | The Xtensa LX6 and LX7 core of the ESP32 and the ESP32-S3, with both generated opcode tables. `gen/regen.sh` regenerates the tables. |
 | `packages/cores/avr` | `orbe-avr` | The AVR instruction set. A chip implements its bus. |
 | `packages/socs/microchip` | `orbe-microchip` | The ATmega328P around `orbe-avr`, and its bridge on `orbe-mcu`. `orbe-engine` runs it for each `atmega328p` part. |
 | `packages/socs/espressif` | `orbe-espressif` | The ESP32-S3 around `orbe-xtensa`: both cores in one time order, its memories, its peripherals and its boot path, from the captured state in `src/s3/boot/state.txt`, and its bridge on `orbe-mcu`. `orbe-engine` runs it for each `esp32s3` part. [esp32s3.md](esp32s3.md) says what it models. |
 
 `packages/engine/tests/circuits` holds the netlists the tests and checks run, each with its blobs and references. `packages/engine/tests/firmware` holds their firmware sources and images. `packages/engine/scripts` holds the scripts that rebuild that firmware and check run folders apart from the engine.
+
+## Local test CA
+
+`orbe-net` ships a fixed, self-signed RSA-2048 X.509 v3 root certificate (`CN=Orbe Test CA (DO NOT TRUST)`) together with its keypair and a fixed RSA-2048 leaf keypair so closed-world TLS simulation can issue deterministic per-hostname leaf certificates without OS randomness or wall-clock time. Both private keys are public in the repository and test-only; never install the test CA certificate into a real operating system, browser, or physical device trust store.
 
 ## Cores and chips
 

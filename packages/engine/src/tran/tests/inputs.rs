@@ -269,7 +269,7 @@ pub(super) fn without_events(input: &[u8]) -> Vec<u8> {
 }
 
 /// A recorded session on the netlist `input` parses to.
-fn recorded(input: &[u8], rows: Rows, budget: Budget) -> Session {
+pub(super) fn recorded(input: &[u8], rows: Rows, budget: Budget) -> Session {
     let netlist = netlist::parse(input).unwrap();
     let transient = transient(&netlist);
     let columns = Columns::new(&netlist);
@@ -319,7 +319,7 @@ fn last_contact(switch: &Switch) -> Contact {
         .map_or(*switch.schedule.initial(), |event| event.to)
 }
 
-fn set(part: &str, at: u64, to: Contact) -> Input {
+pub(super) fn set(part: &str, at: u64, to: Contact) -> Input {
     Input {
         part: Name::new(part).unwrap(),
         at: Time::from_ps(at),
@@ -327,7 +327,7 @@ fn set(part: &str, at: u64, to: Contact) -> Input {
     }
 }
 
-fn level(part: &str, at: u64, si: f64) -> Input {
+pub(super) fn level(part: &str, at: u64, si: f64) -> Input {
     Input {
         part: Name::new(part).unwrap(),
         at: Time::from_ps(at),
@@ -703,7 +703,7 @@ fn land(landings: &mut Netlist, input: &Input, at: Time) {
 
 /// Advances `session` to its end and checks that a batch run of its netlist, which holds each
 /// input it took as an event, writes the run folder the session recorded.
-fn ends_as_its_landings(mut session: Session) {
+pub(super) fn ends_as_its_landings(mut session: Session) {
     let stop = transient(netlist_of(&session)).stop;
     session.advance_to(stop);
     let landings = netlist_of(&session).clone();

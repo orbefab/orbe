@@ -56,8 +56,8 @@ use crate::tran::Rows;
 pub use crate::ratings::SupplyMark;
 pub use crate::serial::SerialByte;
 pub use session::{
-    Applied, DeviceEvent, Display, EdgeCursor, Input, Leds, Probe, Refused, Rejected, Serial,
-    SerialCursor, Session, Setting, Status, WorldApplied, WorldChange,
+    Applied, DeviceEvent, Display, EdgeCursor, Input, Leds, Planned, Probe, Refused, Rejected,
+    Serial, SerialCursor, Session, Setting, Status, WorldApplied, WorldChange,
 };
 pub use topology::floating_nets;
 
