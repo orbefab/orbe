@@ -114,11 +114,11 @@ impl Watchers {
 
     /// Sends a frame of `sample` when it shows something new, including serial text since the
     /// previous frame.
-    fn frame(&mut self, sample: Sample, serial: &str, pace: Option<Pace>) {
+    fn frame(&mut self, sample: Sample, serial: &str, start: u64, pace: Option<Pace>) {
         if self.viewers.is_empty() {
             return;
         }
-        let frames = self.feed.burst(sample, serial, pace);
+        let frames = self.feed.burst(sample, serial, start, pace);
         self.send_all(frames);
     }
 
@@ -211,7 +211,12 @@ impl Held {
             StepTimeoutHint::Session,
             &mut |progress, _elapsed| {
                 if watchers.due() {
-                    watchers.frame(progress.sample(), progress.serial(), None);
+                    watchers.frame(
+                        progress.sample(),
+                        progress.serial(),
+                        progress.serial_start(),
+                        None,
+                    );
                 }
                 // `close` ends the session. A hang-up leaves it where the step stopped.
                 if closing.load(Ordering::Relaxed) {
@@ -298,7 +303,7 @@ impl Held {
     fn frame(&mut self, pace: Option<Pace>) {
         let Held { live, watchers, .. } = self;
         if let Some(sample) = live.sample() {
-            watchers.frame(sample, live.serial(), pace);
+            watchers.frame(sample, live.serial(), live.serial_start(), pace);
         }
     }
 

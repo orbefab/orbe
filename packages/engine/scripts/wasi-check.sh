@@ -4,7 +4,7 @@
 # each, file for file, after masking manifest.json's created_at. When that run exits non-zero, it
 # prints the run's diagnostics. It needs bash 4.2 or later, rustup with the wasm32-wasip1 target,
 # and node with node:wasi. It installs nothing: a missing target exits 2 with the command that adds
-# it, and a node without node:wasi prints a skip line and passes.
+# it. A node without node:wasi prints a skip line and passes, unless CI is set, when it fails.
 #
 # Usage: packages/engine/scripts/wasi-check.sh [SCRATCH_DIR]
 #
@@ -23,6 +23,10 @@ for tool in node rustup; do
 done
 if ! node --disable-warning=ExperimentalWarning --input-type=module -e 'import { WASI } from "node:wasi"' >/dev/null 2>&1; then
   echo "wasi-check: skip WASI orbe-run, node:wasi is not available"
+  # A local machine may lack the experimental module. CI must not treat that as a pass.
+  if [[ -n ${CI:-} ]]; then
+    exit 1
+  fi
   exit 0
 fi
 if ! rustup target list --installed | grep -qx wasm32-wasip1; then
