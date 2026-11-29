@@ -1468,7 +1468,7 @@ impl Radio {
     /// (false with Wi-Fi off or the station dozing), `rom_en_pwdet` gates enabled, and either
     /// `rom_phy_pwdet_always_en` set, a software PWDET burst running, or background TX power
     /// control (`rom_tx_pwctrl_bg_init`) armed while a frame is on the air.
-    pub(crate) fn pwdet_active(&self, now: Tick) -> bool {
+    fn pwdet_active(&self, now: Tick) -> bool {
         if !self.pwdet_enabled() {
             return false;
         }
@@ -1487,7 +1487,7 @@ impl Radio {
 
     /// The earliest future tick after `now` at which an already-queued TX frame will start
     /// hardware background PWDET on SAR ADC2, if any.
-    pub(crate) fn next_pwdet_start(&self, now: Tick) -> Option<Tick> {
+    fn next_pwdet_start(&self, now: Tick) -> Option<Tick> {
         if !self.pwdet_enabled() || self.word(PWDET_CONF) & PWDET_TX_BG_EN == 0 {
             return None;
         }

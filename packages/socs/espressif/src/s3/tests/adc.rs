@@ -445,3 +445,128 @@ fn adc2_arbiter_refuses_slow_apb_clock_and_contended_fair_mode() {
         "contended fair mode: {last:?}"
     );
 }
+
+/// Disarming background PWDET (`PWDET_CONF`, `PWDET_FE`, or `PWDET_CTRL` gates) after ADC2 starts
+/// and before a queued TX frame goes on the air cancels the pending preemption so ADC2 converts
+/// normally, matching disarming before the start; re-arming before the frame airs preempts again;
+/// and step splits match. The same holds in fair mode: disarming avoids `arbiter_fair`, while
+/// leaving it armed faults at the frame start.
+#[test]
+fn adc2_disarming_background_pwdet_before_frame_start_converts_normally() {
+    let expected = Curve::new(&EfuseSet::default(), 1, 3)
+        .expect("calibrated")
+        .code(GPIO12_VOLTS * 1000.0);
+    let expected_word = 1 << 16 | u32::from(expected);
+    let plcp0 = 1 << 31 | 1 << 30 | (TX_DESCRIPTOR & 0xf_ffff);
+    let tx_armed = vec![
+        (ANA_CONF, RF_ON),
+        (FREQ, (1 << 8) | (2 * 12)),
+        (PWDET_FE, 0x80),
+        (PWDET_CTRL, 0xc0),
+        (PWDET_CONF, 0x02),
+        (PLCP1, 24),
+        (PLCP0, plcp0),
+    ];
+    let run_case = |before: &[(u32, u32)], arb: u32, after: &[(u32, u32)], step: u64| {
+        let prog = adc2_program(&setup_adc2(before, arb, 50, CTRL2_ADC2 | START), after);
+        let (seen, mut chip) = run_adc2(&prog, true, step, 4000);
+        (chip.load_word(DATA).unwrap(), seen)
+    };
+
+    // Baseline: disarm before the ADC2 start.
+    let mut disarmed_before = tx_armed.clone();
+    disarmed_before.push((PWDET_CONF, 0));
+    let (before_word, _) = run_case(&disarmed_before, ARB_IDF, &[], 4000);
+    assert_eq!(before_word & 0x1_ffff, expected_word, "disarm before start");
+
+    // All three disarm writes after ADC2 starts, before the queued frame airs.
+    for (name, disarm) in [
+        ("PWDET_CONF", (PWDET_CONF, 0)),
+        ("PWDET_FE", (PWDET_FE, 0)),
+        ("PWDET_CTRL", (PWDET_CTRL, 0)),
+    ] {
+        let (after_word, seen) = run_case(&tx_armed, ARB_IDF, &[disarm], 4000);
+        assert_eq!(
+            after_word, before_word,
+            "{name} cleared after start should match disarm before start"
+        );
+        for step in [7, 19, 101] {
+            let (split_word, split_seen) = run_case(&tx_armed, ARB_IDF, &[disarm], step);
+            assert_eq!(split_word, after_word, "{name} step {step} word");
+            assert_eq!(split_seen, seen, "{name} step {step} halts");
+        }
+    }
+
+    // Disarm then re-arm before the frame goes on the air: preemption still fires (`FLAG_BREAK`).
+    let rearm = [(PWDET_CONF, 0), (PWDET_CONF, 0x02)];
+    let (rearm_word, rearm_seen) = run_case(&tx_armed, ARB_IDF, &rearm, 4000);
+    assert_eq!(
+        rearm_word & 0x1_ffff,
+        1 << 16 | 0x8000,
+        "re-armed before frame start"
+    );
+    for step in [7, 19, 101] {
+        let (split_word, split_seen) = run_case(&tx_armed, ARB_IDF, &rearm, step);
+        assert_eq!(split_word, rearm_word, "rearm step {step} word");
+        assert_eq!(split_seen, rearm_seen, "rearm step {step} halts");
+    }
+
+    // Fair mode (`0x900`): disarming before frame start converts normally; leaving it armed
+    // faults as `arbiter_fair` consistently across step splits.
+    let (fair_ok, _) = run_case(&tx_armed, 0x900, &[(PWDET_CONF, 0)], 4000);
+    assert_eq!(
+        fair_ok & 0x1_ffff,
+        expected_word,
+        "fair mode disarmed before frame start"
+    );
+    let (_, fair_seen) = run_case(&tx_armed, 0x900, &[], 4000);
+    assert!(
+        matches!(
+            fair_seen.last(),
+            Some((
+                Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register("SENS", "arbiter_fair"), _)
+                ),
+                _
+            ))
+        ),
+        "fair mode armed at frame start: {fair_seen:?}"
+    );
+    for step in [7, 19, 101] {
+        let (_, split_seen) = run_case(&tx_armed, 0x900, &[], step);
+        assert_eq!(split_seen, fair_seen, "fair armed step {step}");
+    }
+}
+
+/// Priority 3 in `ADC_ARB_WIFI_PRIORITY` or `ADC_ARB_RTC_PRIORITY` (outside IDF's documented 0..=2
+/// range) is refused with the named `arbiter` reason when the arbiter is unmasked.
+#[test]
+fn adc2_arbiter_refuses_priority_three() {
+    const FIX: u32 = 1 << 12;
+    for arb in [
+        FIX | 3 << 10 | 1 << 8,
+        FIX | 3 << 10 | 2 << 8,
+        FIX | 1 << 10 | 3 << 8,
+        FIX | 2 << 10 | 3 << 8,
+        3 << 10 | 1 << 8,
+        2 << 10 | 3 << 8,
+    ] {
+        let prog = stores(&setup_adc2(&[], arb, 1, CTRL2_ADC2 | START));
+        let mut chip = prog.chip_on(&[12]);
+        let mut last = None;
+        while let Some(halt) = chip.run_until(c(400)) {
+            last = Some(halt);
+        }
+        assert!(
+            matches!(
+                last,
+                Some(Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register("SENS", "arbiter"), _)
+                ))
+            ),
+            "priority 3 arb={arb:#x}: {last:?}"
+        );
+    }
+}

@@ -441,7 +441,7 @@ impl Esp32s3 {
     /// Whether any station acknowledged the frame that ended at the last halt. The chip takes it
     /// there before it runs on.
     pub fn acked(&mut self, ack: orbe_model::air::Ack) {
-        if let Err((at, setting)) = self.soc.acked(ack) {
+        if let Err((at, setting)) = self.soc.acked(self.now(), ack) {
             let pc = Pc {
                 core: CoreId::Pro,
                 pc: self.cores.core(CoreId::Pro).pc(),
@@ -503,6 +503,7 @@ impl Esp32s3 {
             self.settle_i2c(limit);
             self.settle_rmt();
             self.settle_uart();
+            self.settle_sar();
             if let Some(halt) = self.next_halt() {
                 if halt.at() > limit {
                     return None;
@@ -538,11 +539,13 @@ impl Esp32s3 {
                 .get(self.reported_trains)
                 .map(|train| Tick(train.end.0 + 1));
             let frame = self.soc.radio().and_then(wifi::Radio::end);
+            let sar_fair = self.soc.sar_fair_contention();
             let until = [
                 Some(Tick(limit.0 + 1)),
                 due,
                 spi,
                 frame,
+                sar_fair,
                 ledc.map(|at| Tick(at.0 + 1)),
                 i2c.map(|at| Tick(at.0 + 1)),
                 rmt,
@@ -789,6 +792,25 @@ impl Esp32s3 {
         {
             let refused = Refused::Register(name, setting);
             self.fault = Some((at, Fault::Refused(refused, self.uart_pc)));
+        }
+    }
+
+    /// Ends the run when a scheduled fair-mode PWDET contention arrives on an in-progress ADC2
+    /// conversion that was not disarmed before the TX frame went on the air.
+    fn settle_sar(&mut self) {
+        if self.ended {
+            return;
+        }
+        if let Some(at) = self.soc.sar_fair_contention()
+            && at <= self.now()
+            && self.fault.is_none_or(|(fault, _)| at < fault)
+        {
+            let pc = Pc {
+                core: CoreId::Pro,
+                pc: self.cores.core(CoreId::Pro).pc(),
+            };
+            let refused = Refused::Register("SENS", "arbiter_fair");
+            self.fault = Some((at, Fault::Refused(refused, pc)));
         }
     }
 
