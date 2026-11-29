@@ -18,7 +18,6 @@ mod common;
 use std::path::PathBuf;
 
 use common::{Air, BSSID, STA, Script, ms};
-use orbe_crypto::aes::AesKey;
 use orbe_model::Sha256;
 use orbe_model::air::{AirFrame, Rate};
 use orbe_net::{Config, Network};
@@ -124,8 +123,7 @@ fn the_handshake_and_data_of_wpa_induction_replay() {
     data.extend(anonce.max(snonce.try_into().unwrap()));
     let mut ptk = [0; 48];
     orbe_crypto::prf::prf(&pmk, b"Pairwise key expansion", &data, &mut ptk);
-    let kek = AesKey::new(&ptk[16..32]).unwrap();
-    let key_data = orbe_crypto::key_wrap::unwrap(&kek, &m3[99..]).unwrap();
+    let key_data = orbe_crypto::key_wrap::unwrap(&ptk[16..32], &m3[99..]).unwrap();
     let rsne = &key_data[2..2 + usize::from(key_data[1])];
     let beacon = common::elements(frame(1));
     assert!(beacon.iter().any(|(id, body)| *id == 48 && body == rsne));

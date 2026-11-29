@@ -218,8 +218,8 @@ impl Station {
         let mic = hmac::hmac_sha1(&ptk[..16], &zeroed);
         assert_eq!(eapol[81..97], mic[..16], "message 3's MIC under the PTK");
         let len = usize::from(u16::from_be_bytes([eapol[97], eapol[98]]));
-        let kek = AesKey::new(&ptk[16..32]).expect("a 128-bit key");
-        let data = key_wrap::unwrap(&kek, &eapol[99..99 + len]).expect("key data under the KEK");
+        let data =
+            key_wrap::unwrap(&ptk[16..32], &eapol[99..99 + len]).expect("key data under the KEK");
         assert!(
             data.windows(4).any(|w| w == [0x00, 0x0f, 0xac, 0x01]),
             "a GTK KDE in {data:02x?}"

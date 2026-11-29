@@ -1,6 +1,5 @@
 //! WPA2-PSK keys and the EAPOL-Key frames of the 4-way handshake, after IEEE 802.11-2020 12.7.
 
-use orbe_crypto::aes::AesKey;
 use orbe_crypto::hmac::hmac_sha1;
 use orbe_crypto::key_wrap;
 use orbe_crypto::pbkdf2::pbkdf2_sha1;
@@ -205,8 +204,7 @@ pub(crate) fn message_3(
             data.push(0);
         }
     }
-    let kek = AesKey::new(&ptk.kek).expect("a 128-bit KEK");
-    let wrapped = key_wrap::wrap(&kek, &data).expect("key data of 16 octets or more");
+    let wrapped = key_wrap::wrap(&ptk.kek, &data).expect("key data of 16 octets or more");
     key_frame(
         &Fields {
             info: VERSION_2 | PAIRWISE | INSTALL | ACK | MIC | SECURE | ENCRYPTED,
@@ -275,8 +273,7 @@ mod tests {
         assert!(key.mic_ok(&ptk.kck));
         assert!(!key.mic_ok(&ptk.tk));
         assert_eq!(key.replay, 5);
-        let kek = AesKey::new(&ptk.kek).unwrap();
-        let plain = key_wrap::unwrap(&kek, key.data).unwrap();
+        let plain = key_wrap::unwrap(&ptk.kek, key.data).unwrap();
         // RSNE 22, GTK KDE 24, then 0xdd and a zero to 48.
         assert_eq!(plain.len(), 48);
         assert_eq!(plain[46..], [0xdd, 0]);

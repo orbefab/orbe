@@ -1,6 +1,5 @@
 //! RFC 3394 §4, the AES key wrap test vectors.
 
-use orbe_crypto::aes::AesKey;
 use orbe_crypto::key_wrap::{unwrap, wrap};
 
 use super::decode;
@@ -50,16 +49,16 @@ fn key_wrap_matches_rfc_3394() {
         ),
     ];
     for (section, kek_len, data_len, ciphertext) in cases {
-        let kek = AesKey::new(&decode(KEK)[..kek_len]).unwrap();
+        let kek = &decode(KEK)[..kek_len];
         let data = &decode(KEY_DATA)[..data_len];
         let ciphertext = decode(ciphertext);
         assert_eq!(
-            wrap(&kek, data).as_deref(),
+            wrap(kek, data).as_deref(),
             Some(&ciphertext[..]),
             "wrap {section}"
         );
         assert_eq!(
-            unwrap(&kek, &ciphertext).as_deref(),
+            unwrap(kek, &ciphertext).as_deref(),
             Some(data),
             "unwrap {section}"
         );
@@ -68,12 +67,12 @@ fn key_wrap_matches_rfc_3394() {
 
 #[test]
 fn key_wrap_refuses_a_bad_length_or_a_changed_byte() {
-    let kek = AesKey::new(&decode(KEK)[..16]).unwrap();
+    let kek = &decode(KEK)[..16];
     let mut ciphertext = decode("1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5");
-    assert_eq!(wrap(&kek, &[0; 8]), None);
-    assert_eq!(wrap(&kek, &[0; 20]), None);
-    assert_eq!(unwrap(&kek, &ciphertext[..16]), None);
-    assert_eq!(unwrap(&kek, &ciphertext[..23]), None);
+    assert_eq!(wrap(kek, &[0; 8]), None);
+    assert_eq!(wrap(kek, &[0; 20]), None);
+    assert_eq!(unwrap(kek, &ciphertext[..16]), None);
+    assert_eq!(unwrap(kek, &ciphertext[..23]), None);
     ciphertext[12] ^= 1;
-    assert_eq!(unwrap(&kek, &ciphertext), None);
+    assert_eq!(unwrap(kek, &ciphertext), None);
 }

@@ -1,31 +1,21 @@
 //! HMAC-SHA1 (RFC 2104) and HMAC-SHA256 (RFC 2104 / RFC 4231).
 
 use hmac::{Hmac, Mac};
+use sha1::Sha1;
 use sha2::Sha256;
-
-use crate::sha1::{Sha1, sha1};
 
 /// HMAC-SHA1 keyed once. A clone carries the keyed state, so PBKDF2 and the PRF hash the key
 /// only once however many MACs they take.
 #[derive(Clone, Debug)]
 pub struct HmacSha1 {
-    inner: Sha1,
-    outer: Sha1,
+    inner: Hmac<Sha1>,
 }
 
 impl HmacSha1 {
     pub fn new(key: &[u8]) -> HmacSha1 {
-        let mut block = [0u8; 64];
-        if key.len() > 64 {
-            block[..20].copy_from_slice(&sha1(key));
-        } else {
-            block[..key.len()].copy_from_slice(key);
+        HmacSha1 {
+            inner: Hmac::<Sha1>::new_from_slice(key).expect("HMAC accepts keys of any length"),
         }
-        let mut inner = Sha1::new();
-        inner.update(&block.map(|b| b ^ 0x36));
-        let mut outer = Sha1::new();
-        outer.update(&block.map(|b| b ^ 0x5c));
-        HmacSha1 { inner, outer }
     }
 
     pub fn update(&mut self, data: &[u8]) {
@@ -33,9 +23,7 @@ impl HmacSha1 {
     }
 
     pub fn finish(self) -> [u8; 20] {
-        let mut outer = self.outer;
-        outer.update(&self.inner.finish());
-        outer.finish()
+        self.inner.finalize().into_bytes().into()
     }
 }
 

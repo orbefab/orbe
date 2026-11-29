@@ -48,7 +48,13 @@ schemars = "1"
 jsonschema = { version = "0.61", default-features = false }
 httparse = "1"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+aes = { version = "0.8", default-features = false }
+aes-kw = { version = "0.2", default-features = false }
+ccm = { version = "0.5", default-features = false, features = ["alloc"] }
 hmac = { version = "0.12", default-features = false }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+# The portable compress function on every target, so the accelerator and the browser run one.
+sha1 = { version = "0.10", default-features = false, features = ["compress", "force-soft"] }
 sha2 = "0.10"
 # The free `x25519` function only. Key generation stays with the caller, so no randomness source.
 x25519-dalek = { version = "2.0.1", default-features = false }
@@ -73,7 +79,8 @@ unsafe_code = "forbid"
 
 # The chip models run firmware instruction by instruction, so builds without optimisation still
 # optimise the solver, the cores, the chips and the crypto they run. Adding a part hashes the
-# built-in catalog on this path, so `sha2` is optimised too.
+# built-in catalog on this path, so `sha2` is optimised too. `aes` and `sha1` hold the cipher rounds
+# and the compress function the crypto runs.
 [profile.dev.package.orbe-engine]
 opt-level = 3
 
@@ -90,6 +97,12 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.orbe-crypto]
+opt-level = 3
+
+[profile.dev.package.aes]
+opt-level = 3
+
+[profile.dev.package.sha1]
 opt-level = 3
 
 [profile.dev.package.sha2]
