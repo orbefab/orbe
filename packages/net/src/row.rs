@@ -21,6 +21,25 @@ pub enum By {
     Station,
 }
 
+/// Why an MQTT session ended or the broker closed a client connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MqttDisconnReason {
+    /// The client sent a clean MQTT DISCONNECT packet (`"disconnect"`).
+    Disconnect,
+    /// The client closed or reset TCP without sending MQTT DISCONNECT (`"tcp_close"`).
+    TcpClose,
+    /// The client sent a malformed packet, invalid topic or filter, rejected CONNECT, or
+    /// violated packet ordering (`"protocol_error"`).
+    ProtocolError,
+    /// Buffered undecoded RX bytes exceeded the broker's 256 KiB per-connection limit
+    /// (`"packet_too_large"`).
+    PacketTooLarge,
+    /// No packet arrived within 1.5x the client's keep-alive interval (`"keep_alive_timeout"`).
+    KeepAliveTimeout,
+    /// Another client completed CONNECT with the same ClientId (`"takeover"`).
+    Takeover,
+}
+
 /// What happened. `sta` is a station's address, or `ff:ff:ff:ff:ff:ff` for a frame to every
 /// station. Status and reason codes are IEEE 802.11-2020's (Tables 9-50 and 9-49).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +124,37 @@ pub enum Event {
         sta: Mac,
         utc_ms: u64,
     },
+    /// A station completed an MQTT 3.1.1 CONNECT handshake.
+    MqttConn {
+        sta: Mac,
+        client_id: String,
+    },
+    /// A station subscribed to an MQTT topic filter.
+    MqttSub {
+        sta: Mac,
+        topic: String,
+    },
+    /// A station unsubscribed from an MQTT topic filter.
+    MqttUnsub {
+        sta: Mac,
+        topic: String,
+    },
+    /// An MQTT PUBLISH arrived from a station (`sta: Some`) or the broker (`sta: None`).
+    MqttPub {
+        sta: Option<Mac>,
+        topic: String,
+        payload: Vec<u8>,
+        retain: bool,
+    },
+    /// The MQTT broker answered a station's PINGREQ with PINGRESP.
+    MqttPing {
+        sta: Mac,
+    },
+    /// A station's MQTT session ended or the broker closed its connection.
+    MqttDisconn {
+        sta: Mac,
+        reason: MqttDisconnReason,
+    },
     /// The router's HTTP responder answered a request from `sta`.
     Http {
         sta: Mac,
@@ -125,6 +175,14 @@ impl Row {
         let by = |by: By| match by {
             By::Ap => "ap",
             By::Station => "station",
+        };
+        let mqtt_reason = |reason: MqttDisconnReason| match reason {
+            MqttDisconnReason::Disconnect => "disconnect",
+            MqttDisconnReason::TcpClose => "tcp_close",
+            MqttDisconnReason::ProtocolError => "protocol_error",
+            MqttDisconnReason::PacketTooLarge => "packet_too_large",
+            MqttDisconnReason::KeepAliveTimeout => "keep_alive_timeout",
+            MqttDisconnReason::Takeover => "takeover",
         };
         let _ = match &self.event {
             Event::Up => write!(out, "\"ap_up\""),
@@ -190,6 +248,47 @@ impl Row {
                 out,
                 "\"sntp\",\"sta\":\"{sta}\",\"sent\":\"{}\"",
                 utc(*utc_ms)
+            ),
+            Event::MqttConn { sta, client_id } => write!(
+                out,
+                "\"mqtt_conn\",\"sta\":\"{sta}\",\"client_id\":\"{}\"",
+                json_text(client_id)
+            ),
+            Event::MqttSub { sta, topic } => write!(
+                out,
+                "\"mqtt_sub\",\"sta\":\"{sta}\",\"topic\":\"{}\"",
+                json_text(topic)
+            ),
+            Event::MqttUnsub { sta, topic } => write!(
+                out,
+                "\"mqtt_unsub\",\"sta\":\"{sta}\",\"topic\":\"{}\"",
+                json_text(topic)
+            ),
+            Event::MqttPub {
+                sta,
+                topic,
+                payload,
+                retain,
+            } => write!(out, "\"mqtt_pub\",\"sta\":").and_then(|()| {
+                match sta {
+                    Some(sta) => write!(out, "\"{sta}\""),
+                    None => write!(out, "null"),
+                }
+                .and_then(|()| {
+                    let text = String::from_utf8_lossy(payload);
+                    write!(
+                        out,
+                        ",\"topic\":\"{}\",\"payload\":\"{}\",\"retain\":{retain}",
+                        json_text(topic),
+                        json_text(&text)
+                    )
+                })
+            }),
+            Event::MqttPing { sta } => write!(out, "\"mqtt_ping\",\"sta\":\"{sta}\""),
+            Event::MqttDisconn { sta, reason } => write!(
+                out,
+                "\"mqtt_disconn\",\"sta\":\"{sta}\",\"reason\":\"{}\"",
+                mqtt_reason(*reason)
             ),
             Event::Http {
                 sta,
@@ -363,6 +462,64 @@ mod tests {
             }),
             r#"{"t_ps":12,"event":"sntp","sta":"00:0d:93:82:36:3a","sent":"2026-03-14T09:26:02.090Z"}"#
         );
+        assert_eq!(
+            json(Event::MqttConn {
+                sta: STA,
+                client_id: "esp32-relay".into()
+            }),
+            r#"{"t_ps":12,"event":"mqtt_conn","sta":"00:0d:93:82:36:3a","client_id":"esp32-relay"}"#
+        );
+        assert_eq!(
+            json(Event::MqttSub {
+                sta: STA,
+                topic: "cmd/#".into()
+            }),
+            r#"{"t_ps":12,"event":"mqtt_sub","sta":"00:0d:93:82:36:3a","topic":"cmd/#"}"#
+        );
+        assert_eq!(
+            json(Event::MqttUnsub {
+                sta: STA,
+                topic: "cmd/#".into()
+            }),
+            r#"{"t_ps":12,"event":"mqtt_unsub","sta":"00:0d:93:82:36:3a","topic":"cmd/#"}"#
+        );
+        assert_eq!(
+            json(Event::MqttPub {
+                sta: Some(STA),
+                topic: "state/relay".into(),
+                payload: b"on".to_vec(),
+                retain: false,
+            }),
+            r#"{"t_ps":12,"event":"mqtt_pub","sta":"00:0d:93:82:36:3a","topic":"state/relay","payload":"on","retain":false}"#
+        );
+        assert_eq!(
+            json(Event::MqttPub {
+                sta: None,
+                topic: "cmd/relay".into(),
+                payload: b"off".to_vec(),
+                retain: true,
+            }),
+            r#"{"t_ps":12,"event":"mqtt_pub","sta":null,"topic":"cmd/relay","payload":"off","retain":true}"#
+        );
+        assert_eq!(
+            json(Event::MqttPing { sta: STA }),
+            r#"{"t_ps":12,"event":"mqtt_ping","sta":"00:0d:93:82:36:3a"}"#
+        );
+        for (reason, name) in [
+            (MqttDisconnReason::Disconnect, "disconnect"),
+            (MqttDisconnReason::TcpClose, "tcp_close"),
+            (MqttDisconnReason::ProtocolError, "protocol_error"),
+            (MqttDisconnReason::PacketTooLarge, "packet_too_large"),
+            (MqttDisconnReason::KeepAliveTimeout, "keep_alive_timeout"),
+            (MqttDisconnReason::Takeover, "takeover"),
+        ] {
+            assert_eq!(
+                json(Event::MqttDisconn { sta: STA, reason }),
+                format!(
+                    r#"{{"t_ps":12,"event":"mqtt_disconn","sta":"00:0d:93:82:36:3a","reason":"{name}"}}"#
+                )
+            );
+        }
         assert_eq!(
             json(Event::Http {
                 sta: STA,

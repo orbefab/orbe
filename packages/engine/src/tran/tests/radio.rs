@@ -1255,6 +1255,175 @@ fn the_stock_wificlient_exchanges_multi_segment_tcp_data_closes_and_gets_refused
     );
 }
 
+/// A stock Arduino-ESP32 `esp-mqtt` (`mqtt_client.h`) sketch connects by hostname
+/// (`mqtt.orbe.test`) to the built-in MQTT 3.1.1 broker on port 1883, subscribes to `"cmd/#"`,
+/// receives an initial retained message and a live `Network::mqtt_publish`, publishes a QoS 1
+/// reply on `"state/relay"`, and stays alive across at least two `PINGREQ`/`PINGRESP` rounds.
+#[test]
+fn the_stock_esp_mqtt_client_connects_by_hostname_exchanges_messages_and_pings() {
+    let sta = Mac(STA);
+    let stop_ms = 6_500u64;
+    let mut netlist = stock_wifi("esp32s3-stock-mqtt", NETWORK, stop_ms);
+    netlist.map_network(|cfg| {
+        cfg.with_mqtt(
+            orbe_net::MqttConfig::new()
+                .with_host("mqtt.orbe.test")
+                .with_retained("cmd/relay", b"off"),
+        )
+    });
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+
+    let mut live_sent = false;
+    let mut sub_seen_ms: Option<u64> = None;
+    let mut t_ms = 100u64;
+    while t_ms < stop_ms {
+        let status = session.advance_to(Time::from_ps(t_ms * MS));
+        assert_eq!(status, Status::Running, "{:?}", session.fault());
+        if sub_seen_ms.is_none()
+            && session
+                .network_rows()
+                .iter()
+                .any(|r| matches!(&r.event, Event::MqttSub { topic, .. } if topic == "cmd/#"))
+        {
+            sub_seen_ms = Some(t_ms);
+        }
+        if !live_sent && sub_seen_ms.is_some_and(|seen| t_ms >= seen + 100) {
+            session
+                .with_network(|net, at| net.mqtt_publish(at, "cmd/relay", b"on", false).unwrap())
+                .expect("network present");
+            live_sent = true;
+        }
+        t_ms += 100;
+    }
+
+    let (reply_topic, retained_cmd, clients) = session
+        .with_network(|net, _| {
+            (
+                net.mqtt_topic("state/relay").map(<[u8]>::to_vec),
+                net.mqtt_retained("cmd/relay").map(<[u8]>::to_vec),
+                net.mqtt_clients(),
+            )
+        })
+        .expect("network present");
+    assert_eq!(reply_topic.as_deref(), Some(&b"ack:on"[..]));
+    assert_eq!(retained_cmd.as_deref(), Some(&b"off"[..]));
+    assert_eq!(clients.len(), 1);
+    assert_eq!(clients[0].client_id, "esp32-mqtt");
+    assert_eq!(clients[0].subscriptions, vec![("cmd/#".to_string(), 1)]);
+
+    let status = session.advance_to(Time::from_ps(stop_ms * MS));
+    runs_to_its_stop(&session, status);
+    assert!(
+        session.diagnostics().is_empty(),
+        "unexpected diagnostics: {:?}",
+        session.diagnostics()
+    );
+    assert!(live_sent, "sketch never subscribed before stop");
+
+    let text = printed(&session);
+    assert!(
+        text.contains("ip 192.168.1.100\n"),
+        "expected DHCP lease in UART0 output:\n{text}"
+    );
+    assert!(
+        text.contains("mqtt connected sp=0\n"),
+        "expected MQTT connect in UART0 output:\n{text}"
+    );
+    assert!(
+        text.contains("mqtt subscribed "),
+        "expected SUBACK event in UART0 output:\n{text}"
+    );
+    assert!(
+        text.contains("mqtt rx cmd/relay=off retain=1 qos=0\n"),
+        "expected initial retained message in UART0 output:\n{text}"
+    );
+    assert!(
+        text.contains("mqtt rx cmd/relay=on retain=0 qos=0\n"),
+        "expected live mqtt_publish message in UART0 output:\n{text}"
+    );
+    assert!(
+        text.contains("mqtt published "),
+        "expected QoS 1 PUBACK event in UART0 output:\n{text}"
+    );
+    assert!(
+        !text.contains("mqtt disconnected") && !text.contains("mqtt error"),
+        "unexpected MQTT disconnect or error in UART0 output:\n{text}"
+    );
+
+    let rows = session.network_rows();
+    assert!(
+        rows.iter().any(|r| matches!(
+            &r.event,
+            Event::Dns {
+                sta: who,
+                name,
+                answer: Some(ip),
+            } if *who == sta
+                && name.eq_ignore_ascii_case("mqtt.orbe.test")
+                && *ip == Ipv4Addr::new(192, 168, 1, 1)
+        )),
+        "expected DNS A lookup for mqtt.orbe.test: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|r| matches!(
+            &r.event,
+            Event::MqttConn { sta: who, client_id } if *who == sta && client_id == "esp32-mqtt"
+        )),
+        "expected MqttConn row: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|r| matches!(
+            &r.event,
+            Event::MqttSub { sta: who, topic } if *who == sta && topic == "cmd/#"
+        )),
+        "expected MqttSub row: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|r| matches!(
+            &r.event,
+            Event::MqttPub {
+                sta: None,
+                topic,
+                payload,
+                retain: false,
+            } if topic == "cmd/relay" && payload == b"on"
+        )),
+        "expected broker MqttPub row: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|r| matches!(
+            &r.event,
+            Event::MqttPub {
+                sta: Some(who),
+                topic,
+                payload,
+                retain: false,
+            } if *who == sta && topic == "state/relay" && payload == b"ack:on"
+        )),
+        "expected station reply MqttPub row: {rows:?}"
+    );
+    let pings = rows
+        .iter()
+        .filter(|r| matches!(r.event, Event::MqttPing { sta: who } if who == sta))
+        .count();
+    assert!(
+        pings >= 2,
+        "expected at least 2 PINGREQ/PINGRESP rounds, got {pings}: {rows:?}"
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|r| matches!(r.event, Event::MqttDisconn { .. })),
+        "expected client to stay alive across keepalive rounds: {rows:?}"
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|r| matches!(r.event, Event::Lost { .. } | Event::Dropped { .. })),
+        "no lost or dropped air frames: {rows:?}"
+    );
+}
+
 /// A stock Arduino-ESP32 `HTTPClient` sketch resolves hostnames via DNS and sends GET and POST
 /// requests over plain HTTP on both one reused keep-alive connection and separate connections,
 /// printing status codes and bodies while `orbe-net` logs each `Event::Http` row with no lost or

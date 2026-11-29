@@ -1,0 +1,394 @@
+//! The HTTP/1.1 responder and the MQTT 3.1.1 broker on one subnet: a station resolves both
+//! hostnames, does an HTTP GET and an MQTT CONNECT/SUBSCRIBE/PUBLISH on two connections, then
+//! goes idle. A TCP retransmission, the HTTP keep-alive close and the MQTT keep-alive expiry
+//! each fire at their own deadline, the HTTP and MQTT deadlines on the same picosecond, and the
+//! run is identical when split at and around those deadlines and after clone plus rewind.
+
+mod common;
+
+use common::lan::{self, LEASE, ROUTER, TCP_ACK, TCP_FIN, TCP_PSH, TCP_SYN, TcpSegment};
+use common::{Air, BSSID, Rng, STA, Script, clear, data_sent, ms};
+use orbe_model::Time;
+use orbe_net::{
+    Config, HTTP_PORT, HttpHost, HttpMethod, HttpRoute, KEEPALIVE_TIMEOUT_PS, MQTT_PORT,
+    MqttConfig, Network, Security,
+};
+
+const HTTP_SPORT: u16 = 49200;
+const MQTT_SPORT: u16 = 49201;
+const HTTP_ISN: u32 = 0x1000;
+const MQTT_ISN: u32 = 0x2000;
+/// MQTT keep-alive in seconds; the broker expires a client 1.5 times this after its last packet.
+const KEEP_ALIVE_S: u16 = 49;
+const GET: &[u8] = b"GET /config HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n";
+const RESPONSE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 16\r\nConnection: keep-alive\r\n\r\n{\"interval_s\":5}";
+const CONNACK: [u8; 4] = [0x20, 0x02, 0x00, 0x00];
+const SUBACK: [u8; 5] = [0x90, 0x03, 0x00, 0x01, 0x01];
+
+// The station's sends.
+const SYN_HTTP_MS: f64 = 25.0;
+const SYN_MQTT_MS: f64 = 35.0;
+const CONNECT_MS: f64 = 45.0;
+const GET_MS: f64 = 50.0;
+const ACK_MQTT_MS: f64 = 1_000.0;
+const PUBLISH_MS: f64 = 1_550.0;
+
+// The deadlines. The CONNACK and SUBACK go unacknowledged until `ACK_MQTT_MS`, so TCP
+// retransmits them one initial RTO (500 ms) after `CONNECT_MS`. The HTTP keep-alive idles out
+// 75 s after the GET, and the MQTT client 1.5 x 49 s = 73.5 s after its PUBLISH, which is the
+// same picosecond. Neither FIN is acknowledged, so both are retransmitted 500 ms later.
+const TCP_RETRANSMIT_MS: f64 = CONNECT_MS + 500.0;
+const IDLE_MS: f64 = GET_MS + 75_000.0;
+const FIN_RETRANSMIT_MS: f64 = IDLE_MS + 500.0;
+const UNTIL_MS: f64 = 76_000.0;
+
+fn config() -> Config {
+    Config::new(common::SSID, BSSID, common::channel(), Security::Open)
+        .unwrap()
+        .with_http_host(HttpHost::new("plain.orbe.test").route(
+            HttpMethod::Get,
+            "/config",
+            HttpRoute::ok_json(r#"{"interval_s":5}"#),
+        ))
+        .with_mqtt(MqttConfig::new().with_host("mqtt.orbe.test"))
+}
+
+fn sta_tcp(sport: u16, dport: u16, seq: u32, ack: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
+    let mss = (flags == TCP_SYN).then_some(1436);
+    clear(
+        STA,
+        BSSID,
+        &lan::tcp(
+            LEASE, sport, ROUTER, dport, seq, ack, flags, 5760, mss, payload,
+        ),
+    )
+}
+
+fn str_field(out: &mut Vec<u8>, s: &[u8]) {
+    out.extend((s.len() as u16).to_be_bytes());
+    out.extend_from_slice(s);
+}
+
+fn packet(byte0: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![byte0, u8::try_from(body.len()).unwrap()];
+    out.extend_from_slice(body);
+    out
+}
+
+fn connect_and_subscribe() -> Vec<u8> {
+    let mut connect = Vec::new();
+    str_field(&mut connect, b"MQTT");
+    connect.extend([4, 0x02]);
+    connect.extend(KEEP_ALIVE_S.to_be_bytes());
+    str_field(&mut connect, b"both-cli");
+    let mut subscribe = vec![0x00, 0x01];
+    str_field(&mut subscribe, b"cmd/#");
+    subscribe.push(1);
+    let mut flight = packet(0x10, &connect);
+    flight.extend(packet(0x82, &subscribe));
+    flight
+}
+
+fn publish() -> Vec<u8> {
+    let mut body = Vec::new();
+    str_field(&mut body, b"state/relay");
+    body.extend_from_slice(b"on");
+    packet(0x30, &body)
+}
+
+/// Every TCP segment the router sent, with the start of its frame.
+fn sent_tcp(air: &Air) -> Vec<(Time, TcpSegment)> {
+    data_sent(air)
+        .into_iter()
+        .filter(|f| {
+            let msdu = &f.mpdu[24..];
+            msdu.len() >= 28 && msdu[6..8] == [0x08, 0x00] && msdu[8 + 9] == 6
+        })
+        .map(|f| (f.start, lan::read_tcp(&f.mpdu[24..])))
+        .collect()
+}
+
+/// The router's ISNs for the two connections, from a run of the script's prefix through both
+/// SYNs.
+fn server_isns() -> (u32, u32) {
+    let probe = Script::default()
+        .send(ms(10.0), common::auth(0, 1))
+        .send(ms(11.0), common::assoc(common::SSID, None))
+        .send(
+            ms(SYN_HTTP_MS),
+            sta_tcp(HTTP_SPORT, HTTP_PORT, HTTP_ISN, 0, TCP_SYN, &[]),
+        )
+        .send(
+            ms(SYN_MQTT_MS),
+            sta_tcp(MQTT_SPORT, MQTT_PORT, MQTT_ISN, 0, TCP_SYN, &[]),
+        );
+    let mut air = Air::new(probe);
+    let mut net = Network::new(config());
+    air.run_through(&mut net, ms(SYN_MQTT_MS + 4.0));
+    let segs = sent_tcp(&air);
+    let isn = |port: u16| {
+        segs.iter()
+            .find(|(_, s)| s.dport == port && s.flags == TCP_SYN | TCP_ACK)
+            .expect("SYN+ACK")
+            .1
+            .seq
+    };
+    (isn(HTTP_SPORT), isn(MQTT_SPORT))
+}
+
+fn script() -> Script {
+    let (srv_http, srv_mqtt) = server_isns();
+    let (srv_http, srv_mqtt) = (srv_http.wrapping_add(1), srv_mqtt.wrapping_add(1));
+    let flight = connect_and_subscribe();
+    let mqtt_seq = MQTT_ISN + 1;
+    let mqtt_acked = srv_mqtt.wrapping_add((CONNACK.len() + SUBACK.len()) as u32);
+    Script::default()
+        .send(ms(10.0), common::auth(0, 1))
+        .send(ms(11.0), common::assoc(common::SSID, None))
+        .send(
+            ms(15.0),
+            clear(STA, BSSID, &lan::dns_query(0x0101, "plain.orbe.test", 1)),
+        )
+        .send(
+            ms(18.0),
+            clear(STA, BSSID, &lan::dns_query(0x0102, "mqtt.orbe.test", 1)),
+        )
+        .send(
+            ms(SYN_HTTP_MS),
+            sta_tcp(HTTP_SPORT, HTTP_PORT, HTTP_ISN, 0, TCP_SYN, &[]),
+        )
+        .send(
+            ms(30.0),
+            sta_tcp(HTTP_SPORT, HTTP_PORT, HTTP_ISN + 1, srv_http, TCP_ACK, &[]),
+        )
+        .send(
+            ms(SYN_MQTT_MS),
+            sta_tcp(MQTT_SPORT, MQTT_PORT, MQTT_ISN, 0, TCP_SYN, &[]),
+        )
+        .send(
+            ms(40.0),
+            sta_tcp(MQTT_SPORT, MQTT_PORT, mqtt_seq, srv_mqtt, TCP_ACK, &[]),
+        )
+        .send(
+            ms(CONNECT_MS),
+            sta_tcp(
+                MQTT_SPORT,
+                MQTT_PORT,
+                mqtt_seq,
+                srv_mqtt,
+                TCP_PSH | TCP_ACK,
+                &flight,
+            ),
+        )
+        .send(
+            ms(GET_MS),
+            sta_tcp(
+                HTTP_SPORT,
+                HTTP_PORT,
+                HTTP_ISN + 1,
+                srv_http,
+                TCP_PSH | TCP_ACK,
+                GET,
+            ),
+        )
+        .send(
+            ms(60.0),
+            sta_tcp(
+                HTTP_SPORT,
+                HTTP_PORT,
+                HTTP_ISN + 1 + GET.len() as u32,
+                srv_http.wrapping_add(RESPONSE.len() as u32),
+                TCP_ACK,
+                &[],
+            ),
+        )
+        .send(
+            ms(ACK_MQTT_MS),
+            sta_tcp(
+                MQTT_SPORT,
+                MQTT_PORT,
+                mqtt_seq + flight.len() as u32,
+                mqtt_acked,
+                TCP_ACK,
+                &[],
+            ),
+        )
+        .send(
+            ms(PUBLISH_MS),
+            sta_tcp(
+                MQTT_SPORT,
+                MQTT_PORT,
+                mqtt_seq + flight.len() as u32,
+                mqtt_acked,
+                TCP_PSH | TCP_ACK,
+                &publish(),
+            ),
+        )
+}
+
+/// The segments the router sent to `port` whose frames start in `[from, to)`.
+fn segments_in(air: &Air, port: u16, from: f64, to: f64) -> Vec<(Time, TcpSegment)> {
+    sent_tcp(air)
+        .into_iter()
+        .filter(|(at, s)| s.dport == port && ms(from) <= *at && *at < ms(to))
+        .collect()
+}
+
+fn run(split: &mut dyn FnMut(Time, Time) -> Option<Time>) -> (Air, Network) {
+    let mut air = Air::new(script());
+    let mut net = Network::new(config());
+    air.run(&mut net, ms(UNTIL_MS), split);
+    (air, net)
+}
+
+#[test]
+fn http_and_mqtt_timers_fire_at_their_own_deadlines_on_one_subnet() {
+    assert_eq!(
+        ms(IDLE_MS).as_ps(),
+        ms(GET_MS).as_ps() + KEEPALIVE_TIMEOUT_PS,
+        "the HTTP keep-alive deadline"
+    );
+    assert_eq!(
+        ms(IDLE_MS).as_ps(),
+        ms(PUBLISH_MS).as_ps() + u64::from(KEEP_ALIVE_S) * 1_500_000_000_000,
+        "the MQTT keep-alive deadline is the same picosecond"
+    );
+    let (air, net) = run(&mut |_, _| None);
+
+    // DNS answers both the HTTP host and the MQTT host with the router.
+    let rows = air.rows_seen();
+    for name in ["plain.orbe.test", "mqtt.orbe.test"] {
+        assert!(
+            rows.iter().any(|r| r.contains("\"event\":\"dns\"")
+                && r.contains(&format!("\"name\":\"{name}\""))
+                && r.contains("\"answer\":\"192.168.1.1\"")),
+            "no DNS answer for {name}: {rows:#?}"
+        );
+    }
+
+    // HTTP serves the GET and MQTT the CONNACK, SUBACK and PUBLISH.
+    let http_rx: Vec<u8> = segments_in(&air, HTTP_SPORT, 0.0, IDLE_MS)
+        .into_iter()
+        .flat_map(|(_, s)| s.payload)
+        .collect();
+    assert_eq!(http_rx, RESPONSE);
+    assert_eq!(net.http_requests().len(), 1);
+    assert!(rows.iter().any(|r| r.contains("\"event\":\"http\"")
+        && r.contains("\"path\":\"/config\"")
+        && r.contains("\"status\":200")));
+    let mqtt_first: Vec<(Time, TcpSegment)> = segments_in(&air, MQTT_SPORT, 0.0, IDLE_MS)
+        .into_iter()
+        .filter(|(_, s)| !s.payload.is_empty())
+        .collect();
+    let acks = [&CONNACK[..], &SUBACK[..]].concat();
+    let (retransmit_at, retransmitted) = mqtt_first.last().expect("a retransmission");
+    let first: Vec<u8> = mqtt_first[..mqtt_first.len() - 1]
+        .iter()
+        .flat_map(|(_, s)| s.payload.clone())
+        .collect();
+    assert_eq!(first, acks, "the CONNACK and SUBACK");
+    assert_eq!(retransmitted.payload, acks, "one retransmission of both");
+    for want in [
+        "\"event\":\"mqtt_conn\",\"sta\":\"00:0d:93:82:36:3a\",\"client_id\":\"both-cli\"",
+        "\"event\":\"mqtt_sub\",\"sta\":\"00:0d:93:82:36:3a\",\"topic\":\"cmd/#\"",
+        "\"event\":\"mqtt_pub\",\"sta\":\"00:0d:93:82:36:3a\",\"topic\":\"state/relay\"",
+    ] {
+        assert!(rows.iter().any(|r| r.contains(want)), "no row {want}");
+    }
+
+    // The TCP retransmission goes out at its deadline, not before.
+    assert!(
+        ms(TCP_RETRANSMIT_MS) <= *retransmit_at && *retransmit_at < ms(TCP_RETRANSMIT_MS + 1.0),
+        "retransmission at {retransmit_at:?}"
+    );
+
+    // No FIN before the shared idle deadline; at it, HTTP closes first, then MQTT.
+    for port in [HTTP_SPORT, MQTT_SPORT] {
+        assert!(
+            segments_in(&air, port, 0.0, IDLE_MS)
+                .iter()
+                .all(|(_, s)| s.flags & TCP_FIN == 0),
+            "early FIN to {port}"
+        );
+    }
+    let fin = |port: u16, from: f64| {
+        let segs = segments_in(&air, port, from, from + 1.0);
+        let [(at, seg)] = <[_; 1]>::try_from(segs).expect("one FIN");
+        assert_eq!(seg.flags & TCP_FIN, TCP_FIN, "a FIN to {port}");
+        assert!(seg.payload.is_empty(), "a bare FIN to {port}");
+        at
+    };
+    let http_fin = fin(HTTP_SPORT, IDLE_MS);
+    let mqtt_fin = fin(MQTT_SPORT, IDLE_MS);
+    assert!(
+        http_fin < mqtt_fin,
+        "HTTP's deadline fires before MQTT's on a tie"
+    );
+    let disconn = format!(
+        r#"{{"t_ps":{},"event":"mqtt_disconn","sta":"00:0d:93:82:36:3a","reason":"keep_alive_timeout"}}"#,
+        ms(IDLE_MS).as_ps()
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.contains("\"event\":\"mqtt_disconn\""))
+            .collect::<Vec<_>>(),
+        [&disconn.as_str()]
+    );
+
+    // Neither FIN is acknowledged, so TCP retransmits both one RTO later.
+    fin(HTTP_SPORT, FIN_RETRANSMIT_MS);
+    fin(MQTT_SPORT, FIN_RETRANSMIT_MS);
+    assert!(segments_in(&air, HTTP_SPORT, IDLE_MS + 1.0, FIN_RETRANSMIT_MS).is_empty());
+    assert!(segments_in(&air, MQTT_SPORT, IDLE_MS + 1.0, FIN_RETRANSMIT_MS).is_empty());
+}
+
+#[test]
+fn http_and_mqtt_on_one_subnet_split_and_rewind_identically() {
+    let (want_air, want_net) = run(&mut |_, _| None);
+    let deadlines = [TCP_RETRANSMIT_MS, IDLE_MS, FIN_RETRANSMIT_MS].map(|d| ms(d).as_ps());
+    let around: Vec<Time> = deadlines
+        .iter()
+        .flat_map(|&d| [d - 1, d, d + 1])
+        .map(Time::from_ps)
+        .collect();
+
+    // Steps that stop one picosecond before, at, and one picosecond after each deadline.
+    let (air, net) = run(&mut |from, to| around.iter().copied().find(|&t| from < t && t < to));
+    assert_eq!(air.seen, want_air.seen, "split at the deadlines");
+    assert_eq!(net, want_net, "split at the deadlines");
+
+    // Random steps.
+    for seed in 1..=8u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let (air, net) = run(&mut |from, to| {
+            let span = to.as_ps() - from.as_ps();
+            if span < 2 || rng.below(8) == 0 {
+                return None;
+            }
+            let reach = 1u64 << rng.below(40);
+            Some(Time::from_ps(
+                from.as_ps() + 1 + rng.below(reach.min(span - 1)),
+            ))
+        });
+        assert_eq!(air.seen, want_air.seen, "split seed {seed}");
+        assert_eq!(net, want_net, "split seed {seed}");
+    }
+
+    // Clone and rewind from checkpoints at and around each deadline.
+    for &cut in &around {
+        let mut air = Air::new(script());
+        let mut net = Network::new(config());
+        air.run_through(&mut net, cut);
+        let (mut re_air, mut re_net) = (air.clone(), net.clone());
+
+        air.run_through(&mut net, ms(UNTIL_MS));
+        assert_eq!(air.seen, want_air.seen, "original past {cut:?}");
+        assert_eq!(net, want_net, "original past {cut:?}");
+
+        re_air.run_through(&mut re_net, ms(UNTIL_MS));
+        assert_eq!(re_air.seen, want_air.seen, "rewind from {cut:?}");
+        assert_eq!(re_net, want_net, "rewind from {cut:?}");
+        assert_eq!(re_net.http_requests(), want_net.http_requests());
+        assert_eq!(re_net.mqtt_clients(), want_net.mqtt_clients());
+    }
+}

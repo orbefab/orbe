@@ -27,9 +27,10 @@ https://github.com/adafruit/Adafruit_BusIO/archive/refs/tags/1.17.0.tar.gz.
 The wire1 sketch uses Adafruit SSD1306 2.5.17, Adafruit GFX Library 2.0.0 and Adafruit BusIO
 1.17.4 under those same licenses.
 
-The station, adc2wifi, tcp and http apps also link ESP-IDF's Wi-Fi, PHY and coexistence libraries (esp_wifi/lib,
+The station, adc2wifi, tcp, http and mqtt apps also link ESP-IDF's Wi-Fi, PHY and coexistence libraries (esp_wifi/lib,
 esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which Espressif ships as object code under the
-Apache License 2.0, and more of Mbed TLS, under the terms above. They link lwIP, Copyright (c)
+Apache License 2.0, and more of Mbed TLS, under the terms above. The mqtt app also links ESP-IDF's
+esp-mqtt library (libmqtt.a, Apache License 2.0). They link lwIP, Copyright (c)
 2001, 2002 Swedish Institute of Computer Science, under the BSD 3-clause license whose notice is
 in station/LICENSE-lwip; wpa_supplicant, Copyright (c) 2002-2022 Jouni Malinen and contributors,
 under the BSD license whose notice is in station/LICENSE-wpa_supplicant; and cJSON, Copyright
@@ -139,3 +140,5 @@ tcp          packages/scene/tests/fixtures/esp32s3-stock-tcp
              app 856400 a4a0e796ed1324603e594078b7a9232fee76d1dec0b408d1eb0e2f065f19276b
 http         packages/scene/tests/fixtures/esp32s3-stock-http
              app 980560 205ba77e659bb1991ee7f2fbeed7d0fd5702484f5ef3f83539c5335f1c65d46a
+mqtt         packages/scene/tests/fixtures/esp32s3-stock-mqtt
+             app 962160 64dde8e7d73ce5e6572dcaee72b623ea2dd563036dd6880cffc98d5f15a29c6a

@@ -5,6 +5,7 @@
 
 mod dhcp;
 mod dns;
+pub(crate) mod mqtt;
 mod sntp;
 pub(crate) mod tcp;
 
@@ -16,6 +17,7 @@ use crate::http::{self, HttpConn, HttpRecord, HttpScheme, HttpTable};
 use crate::rsn::LLC_SNAP;
 use crate::{Event, Mac};
 
+pub use mqtt::{MQTT_PORT, MqttClientInfo, MqttConfig, MqttPublishError};
 pub use tcp::{TcpId, TcpPeer};
 
 const IPV4: u16 = 0x0800;
@@ -124,7 +126,8 @@ impl Subnet {
     }
 }
 
-/// Mutable per-run state of the subnet: DHCP leases, server-side TCP and HTTP responder state.
+/// Mutable per-run state of the subnet: DHCP leases, server-side TCP, HTTP responder state, and
+/// optional MQTT broker.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SubnetState {
     /// The station each DHCP lease went to, in the order of the leases. A station keeps its
@@ -135,6 +138,15 @@ pub(crate) struct SubnetState {
     pub(crate) http_conns: Vec<(TcpId, HttpConn)>,
     /// Completed HTTP exchanges, in chronological order.
     pub(crate) http_log: Vec<HttpRecord>,
+    pub(crate) mqtt: Option<mqtt::Broker>,
+}
+
+/// Which subnet timer [`SubnetState::on_timeout`] fires, in tie order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Timer {
+    Tcp,
+    Http,
+    Mqtt,
 }
 
 /// One outgoing MSDU (from its LLC/SNAP header on) to a station.
@@ -151,7 +163,11 @@ pub(crate) struct Outcome {
 }
 
 impl SubnetState {
-    pub(crate) fn new(tcp_ports: &[u16], listen_http: bool) -> SubnetState {
+    pub(crate) fn new(
+        tcp_ports: &[u16],
+        listen_http: bool,
+        mqtt: Option<&MqttConfig>,
+    ) -> SubnetState {
         let mut state = SubnetState::default();
         for &port in tcp_ports {
             state.tcp.listen(port);
@@ -159,55 +175,122 @@ impl SubnetState {
         if listen_http {
             state.tcp.listen(http::HTTP_PORT);
         }
+        if let Some(cfg) = mqtt
+            && cfg.port != 0
+        {
+            let broker = mqtt::Broker::new(cfg);
+            state.tcp.listen(broker.port());
+            state.mqtt = Some(broker);
+        }
         state
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Time> {
         let tcp = self.tcp.next_deadline();
-        let http = self
-            .http_conns
+        let http = self.next_http_deadline();
+        let mqtt = self.mqtt.as_ref().and_then(mqtt::Broker::next_deadline);
+        [tcp, http, mqtt].into_iter().flatten().min()
+    }
+
+    /// The earliest deadline among the open plain-HTTP connections.
+    fn next_http_deadline(&self) -> Option<Time> {
+        self.http_conns
             .iter()
             .filter_map(|(_, c)| c.deadline())
-            .min();
-        match (tcp, http) {
-            (Some(t), Some(h)) => Some(t.min(h)),
-            (t, h) => t.or(h),
-        }
+            .min()
     }
 
     pub(crate) fn on_timeout(&mut self, at: Time, subnet: &Subnet) -> Outcome {
         let mut segs = Vec::new();
         let mut rows = Vec::new();
-        if self.tcp.on_timeout(at, subnet.router, &mut segs) {
-            self.http_conns.retain(|(id, _)| self.tcp.is_open(*id));
-            return wrap_tcp_segments(subnet.router, segs);
-        }
-        if let Some(idx) = self
-            .http_conns
-            .iter()
-            .enumerate()
-            .filter_map(|(i, (_, c))| c.deadline().map(|d| (d, i)))
-            .min_by_key(|&(d, _)| d)
-            .filter(|&(d, _)| d <= at)
-            .map(|(_, i)| i)
-        {
-            let (id, conn) = &mut self.http_conns[idx];
-            let id = *id;
-            let out = conn.on_timeout();
-            if !out.bytes.is_empty() {
-                let _ = self.tcp.write(at, subnet.router, id, &out.bytes, &mut segs);
+        // One call fires exactly one deadline: the earliest at or before `at` among TCP, HTTP
+        // and MQTT, with ties going to TCP, then HTTP, then MQTT.
+        let fire = [
+            (self.tcp.next_deadline(), Timer::Tcp),
+            (self.next_http_deadline(), Timer::Http),
+            (
+                self.mqtt.as_ref().and_then(mqtt::Broker::next_deadline),
+                Timer::Mqtt,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(deadline, timer)| Some((deadline.filter(|&d| d <= at)?, timer)))
+        .min()
+        .map(|(_, timer)| timer);
+        match fire {
+            Some(Timer::Tcp) => {
+                self.tcp.on_timeout(at, subnet.router, &mut segs);
+                self.http_conns.retain(|(id, _)| self.tcp.is_open(*id));
+                if let Some(broker) = &mut self.mqtt {
+                    broker.poll(at, subnet.router, &mut self.tcp, &mut segs, &mut rows);
+                }
+                let mut outcome = wrap_tcp_segments(subnet.router, segs);
+                outcome.rows = rows;
+                return outcome;
             }
-            self.http_log.extend(out.records);
-            rows.extend(out.events);
-            if out.close {
-                self.tcp.close(at, subnet.router, id, &mut segs);
+            Some(Timer::Http) => {
+                if let Some(idx) = self
+                    .http_conns
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, (_, c))| c.deadline().map(|d| (d, i)))
+                    .min_by_key(|&(d, _)| d)
+                    .filter(|&(d, _)| d <= at)
+                    .map(|(_, i)| i)
+                {
+                    let (id, conn) = &mut self.http_conns[idx];
+                    let id = *id;
+                    let out = conn.on_timeout();
+                    if !out.bytes.is_empty() {
+                        let _ = self.tcp.write(at, subnet.router, id, &out.bytes, &mut segs);
+                    }
+                    self.http_log.extend(out.records);
+                    rows.extend(out.events);
+                    if out.close {
+                        self.tcp.close(at, subnet.router, id, &mut segs);
+                    }
+                }
             }
+            Some(Timer::Mqtt) => {
+                if let Some(broker) = &mut self.mqtt {
+                    broker.on_timeout(at, subnet.router, &mut self.tcp, &mut segs, &mut rows);
+                }
+            }
+            None => {}
         }
         self.http_conns
             .retain(|(id, conn)| self.tcp.is_open(*id) && !conn.is_closing());
         let mut outcome = wrap_tcp_segments(subnet.router, segs);
         outcome.rows = rows;
         outcome
+    }
+
+    pub(crate) fn mqtt_publish(
+        &mut self,
+        at: Time,
+        subnet: &Subnet,
+        topic: &str,
+        payload: &[u8],
+        retain: bool,
+    ) -> Result<Outcome, MqttPublishError> {
+        let Some(broker) = &mut self.mqtt else {
+            return Err(MqttPublishError::NotEnabled);
+        };
+        let mut segs = Vec::new();
+        let mut rows = Vec::new();
+        broker.publish_from_broker(
+            at,
+            subnet.router,
+            &mut self.tcp,
+            topic,
+            payload,
+            retain,
+            &mut segs,
+            &mut rows,
+        )?;
+        let mut outcome = wrap_tcp_segments(subnet.router, segs);
+        outcome.rows = rows;
+        Ok(outcome)
     }
 
     fn drive_http(
@@ -438,12 +521,15 @@ fn ipv4(
         },
         tcp::TCP if to_router && !ip.src.is_unspecified() && !ip.src.is_broadcast() => {
             let mut segs = Vec::new();
+            let mut rows = Vec::new();
             state
                 .tcp
                 .receive(at, subnet.router, sta, ip.src, ip.payload, &mut segs);
-            let mut rows = Vec::new();
             if http.has_plain_hosts() || !state.http_conns.is_empty() {
                 state.drive_http(at, subnet.router, http, &mut segs, &mut rows);
+            }
+            if let Some(broker) = &mut state.mqtt {
+                broker.poll(at, subnet.router, &mut state.tcp, &mut segs, &mut rows);
             }
             let mut outcome = wrap_tcp_segments(subnet.router, segs);
             outcome.rows = rows;
@@ -915,7 +1001,7 @@ pub(crate) mod tests {
             requests.push(msdu(IPV4, &datagram(sta, subnet.router, tcp::TCP, &seg)));
         }
         let http = HttpTable::new();
-        let mut state = SubnetState::new(&[7000], false);
+        let mut state = SubnetState::new(&[7000], false, None);
         for request in &requests {
             assert!(
                 !answer(
