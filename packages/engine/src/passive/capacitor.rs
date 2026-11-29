@@ -5,7 +5,7 @@ use serde::Deserialize;
 use crate::diagnostic::{Diagnostic, ValueRule};
 use crate::element::{Observed, OwnedCapacitor, OwnedInductor, StoreEnd, TWO_PIN, Update};
 use crate::finite::Finite;
-use crate::mna::{Probe, Stamp, Unknowns};
+use crate::mna::{Parallel, Probe, Stamp, Unknowns};
 use crate::name::Quantity;
 use crate::netlist::json::{ParseCtx, PinMap, WireValue, bounded, resolve_pins, resolve_value};
 use crate::netlist::{Conduction, Kind, NetId, Value};
@@ -247,20 +247,20 @@ impl Kind for Capacitor {
     fn inductors(&self) -> Vec<OwnedInductor> {
         Vec::new()
     }
-    /// Its only capacitor is branch 0.
+    /// Its only capacitor is branch 0. The first of capacitors in parallel stamps their total,
+    /// and the others stamp nothing.
     #[inline]
     fn stamp(&self, stamp: &mut Stamp<'_>) {
+        let farad = match stamp.layout.parallel(stamp.part) {
+            None => self.capacitance.si.get(),
+            Some(Parallel { first: false, .. }) => return,
+            Some(Parallel { farad, .. }) => farad,
+        };
         let initial = self.initial.as_ref().map(|initial| initial.si.get());
         if let Some(esr) = &self.series_resistance {
             stamp.conductance(self.pins[0], stamp.internal(0), 1.0 / esr.si.get());
         }
-        stamp_capacitor(
-            stamp,
-            0,
-            self.dielectric(),
-            self.capacitance.si.get(),
-            initial,
-        );
+        stamp_capacitor(stamp, 0, self.dielectric(), farad, initial);
     }
     fn reads_iterate(&self) -> bool {
         false
@@ -283,8 +283,13 @@ impl Kind for Capacitor {
     fn ratings(&self) -> (Option<(Quantity, &Rating)>, Option<&Rating>) {
         (None, None)
     }
+    /// Of capacitors in parallel, its share of their current is its share of their capacitance.
     fn observe(&self, probe: &Probe<'_>, _at: Time, _side: Side) -> Option<Observed> {
-        Some(Observed::two_pin(self.pins, probe.branch(0), probe))
+        let current = match probe.layout.parallel(probe.part) {
+            None => probe.branch(0),
+            Some(Parallel { farad, .. }) => probe.branch(0) * (self.capacitance.si.get() / farad),
+        };
+        Some(Observed::two_pin(self.pins, current, probe))
     }
     fn conduction(&self) -> Conduction {
         Conduction::Other

@@ -251,6 +251,44 @@ fn a_held_capacitor_discharges_along_its_closed_form() {
     assert!(worst.0 <= 1e-5 && worst.1 <= 1e-5, "{worst:?}");
 }
 
+/// 1 uF and 3 uF in parallel, held at 5 V, discharge through 1 kohm as one 4 uF. Each carries
+/// the share of the current its capacitance is.
+#[test]
+fn capacitors_in_parallel_each_carry_their_share_of_the_discharge() {
+    let json = transient(
+        8_000_000_000,
+        10_000_000,
+        r#""gnd", "vout""#,
+        &[
+            &resistor("r1", "vout", "gnd", 1000.0),
+            &held_capacitor("c1", "vout", "gnd", 1e-6, 5.0),
+            &held_capacitor("c2", "vout", "gnd", 3e-6, 5.0),
+        ],
+    );
+    let results = simulate(&json);
+    let trace = trace(&results);
+    let (vout, small, large) = (
+        column(trace, "#net.vout"),
+        column(trace, "#c1.i"),
+        column(trace, "#c2.i"),
+    );
+    let total: Vec<f64> = small.iter().zip(large).map(|(a, b)| a + b).collect();
+    let (v_span, i_span) = (span(vout), span(&total));
+    let mut worst = (0.0f64, 0.0f64);
+    for (row, at) in trace.time().iter().enumerate() {
+        assert!(
+            (large[row] - 3.0 * small[row]).abs() <= 1e-12 * large[row].abs(),
+            "row {row}: {} A and {} A",
+            small[row],
+            large[row]
+        );
+        let decay = libm::exp(-(at.as_ps() as f64 * 1e-12) / 4e-3);
+        worst.0 = worst.0.max((vout[row] - 5.0 * decay).abs() / v_span);
+        worst.1 = worst.1.max((total[row] + 5e-3 * decay).abs() / i_span);
+    }
+    assert!(worst.0 <= 1e-5 && worst.1 <= 1e-5, "{worst:?}");
+}
+
 #[test]
 fn a_10_ps_discharge_after_an_edge_is_within_the_documented_floor_error() {
     let results = simulate(&PICOSECOND_EDGE.replace("1.001e-10", "1.001e-11"));

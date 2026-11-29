@@ -82,6 +82,9 @@ struct Store {
     charge: f64,
     /// The index of the part the store is in, in netlist order.
     part: usize,
+    /// Newton's floor on the flow: `ABSTOL`, or for capacitors in parallel the floor of the one
+    /// that carries the largest share of their current, over that share.
+    abstol: f64,
 }
 
 impl Store {
@@ -109,10 +112,10 @@ impl Store {
     }
 
     /// Newton's tolerance on the flow at `x`. A branch row is settled to `RELTOL` of its
-    /// current plus `ABSTOL`, and each end on a row to `RELTOL` of its voltage plus `VNTOL`.
+    /// current plus its floor, and each end on a row to `RELTOL` of its voltage plus `VNTOL`.
     fn flow_resolved(&self, x: &Solution) -> f64 {
         match self.inductor {
-            false => RELTOL * x.get(self.branch).abs() + ABSTOL,
+            false => RELTOL * x.get(self.branch).abs() + self.abstol,
             true => self
                 .ends
                 .iter()
@@ -193,17 +196,26 @@ impl Stores {
     pub(crate) fn new(netlist: &Netlist, layout: &Layout) -> Stores {
         let mut stores = Vec::new();
         for (id, part) in netlist.parts() {
+            let parallel = layout.parallel(id);
+            if parallel.is_some_and(|parallel| !parallel.first) {
+                continue;
+            }
             for cap in element::Device::charges(&part.model) {
+                let (size, abstol) = match parallel {
+                    None => (cap.farad, ABSTOL),
+                    Some(parallel) => (parallel.farad, ABSTOL * parallel.farad / parallel.largest),
+                };
                 stores.push(Store {
                     ends: cap.ends.map(|end| end.node(layout, id)),
                     branch: layout.branch_row(id, cap.k),
-                    size: cap.farad,
+                    size,
                     inductor: false,
                     charge: match part.model {
                         Model::Capacitor(_) => 0.0,
                         _ => CHGTOL,
                     },
                     part: id.index(),
+                    abstol,
                 });
             }
         }
@@ -216,6 +228,7 @@ impl Stores {
                     inductor: true,
                     charge: 0.0,
                     part: id.index(),
+                    abstol: ABSTOL,
                 });
             }
         }
@@ -516,6 +529,7 @@ mod tests {
                 inductor: false,
                 charge: CHGTOL,
                 part: 0,
+                abstol: ABSTOL,
             }],
         }
     }
@@ -638,6 +652,7 @@ mod tests {
             inductor: false,
             charge,
             part: 0,
+            abstol: ABSTOL,
         };
         let near = |got: f64, want: f64| (got - want).abs() <= 1e-9 * want;
         // 1 pF that has not moved, or has rippled 0.1 mV: 3e-6 of it is under 1 nV an end.
@@ -670,6 +685,7 @@ mod tests {
             inductor: false,
             charge,
             part: 0,
+            abstol: ABSTOL,
         };
         let stores = Stores {
             stores: vec![cap(1, CHGTOL), cap(2, CHGTOL), cap(3, 0.0), cap(4, CHGTOL)],
