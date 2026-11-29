@@ -50,6 +50,8 @@ httparse = "1"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 hmac = { version = "0.12", default-features = false }
 sha2 = "0.10"
+# The free `x25519` function only. Key generation stays with the caller, so no randomness source.
+x25519-dalek = { version = "2.0.1", default-features = false }
 # Exact, because a new libm can move the last bits of a run.
 libm = "=0.2.16"
 strsim = "0.11"
