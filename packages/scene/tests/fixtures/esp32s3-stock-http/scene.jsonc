@@ -1,0 +1,15 @@
+// Joins a WPA2 access point, resolves hostnames over DNS, and sends GET and POST requests over
+// plain HTTP on one reused HTTPClient and on separate connections. The app is the stock sketch
+// packages/engine/tests/firmware/esp32s3/arduino/stock/http.
+{
+  "format": 1,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    }
+  },
+  "wires": [],
+  "ground": "board.GND"
+}

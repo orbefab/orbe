@@ -36,6 +36,7 @@
 mod ccmp;
 mod element;
 mod frame;
+mod http;
 mod row;
 mod rsn;
 mod subnet;
@@ -50,6 +51,11 @@ use orbe_crypto::prf::prf;
 use orbe_model::air::{Ack, AirFrame, Channel, Rate, Signal};
 use orbe_model::{Stop, Time};
 
+pub use http::{
+    HTTP_PORT, HTTPS_PORT, HttpBody, HttpHost, HttpMethod, HttpRecord, HttpRoute, HttpScheme,
+    HttpTable, KEEPALIVE_TIMEOUT_PS, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS,
+    REQUEST_TIMEOUT_PS,
+};
 pub use row::{By, Event, MqttDisconnReason, Row};
 pub use subnet::{MQTT_PORT, MqttClientInfo, MqttConfig, MqttPublishError, Subnet, TcpId, TcpPeer};
 
@@ -57,16 +63,16 @@ use frame::Header;
 use rsn::Ptk;
 use timing::{BASIC, DIFS};
 
+/// Appends `name` to `names` if not already present (case-insensitive).
+fn push_dns_name(names: &mut Vec<String>, name: &str) {
+    if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+        names.push(name.to_string());
+    }
+}
+
 /// `ps` picoseconds after `at`.
 fn after(at: Time, ps: u64) -> Time {
     Time::from_ps(at.as_ps().saturating_add(ps))
-}
-
-/// Adds `host` to DNS `names` if not already present (case-insensitively).
-fn add_dns_name(names: &mut Vec<String>, host: &str) {
-    if !host.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(host)) {
-        names.push(host.to_string());
-    }
 }
 
 /// A MAC address.
@@ -116,8 +122,13 @@ pub struct Config {
     /// Its keys under WPA2-PSK.
     psk: Option<Psk>,
     subnet: Subnet,
+    /// Extra dynamic hostnames registered via builder methods so [`with_subnet`](Self::with_subnet)
+    /// keeps them in `subnet.names` regardless of builder call order.
+    dns_names: Vec<String>,
     /// TCP ports listening for passive opens when the network starts.
     tcp_ports: Vec<u16>,
+    /// Declarative HTTP/HTTPS virtual hosts and routes.
+    http: HttpTable,
     /// Cached X.509 v3 DER leaf certificates for TLS hosts, built once behind `Arc`.
     tls_certs: tls::LeafCerts,
     /// Built-in MQTT 3.1.1 broker configuration, when enabled.
@@ -191,7 +202,9 @@ impl Config {
             channel,
             psk,
             subnet: Subnet::default(),
+            dns_names: Vec::new(),
             tcp_ports: Vec::new(),
+            http: HttpTable::new(),
             tls_certs: tls::LeafCerts::default(),
             mqtt: None,
         })
@@ -202,12 +215,45 @@ impl Config {
     /// its epoch is past [`Subnet::epoch`]'s bound.
     pub fn with_subnet(mut self, mut subnet: Subnet) -> Option<Config> {
         subnet.is_valid().then(|| {
-            if let Some(host) = self.mqtt.as_ref().and_then(|m| m.host.as_deref()) {
-                add_dns_name(&mut subnet.names, host);
+            for name in &self.dns_names {
+                push_dns_name(&mut subnet.names, name);
+            }
+            for host in self.http.hostnames() {
+                push_dns_name(&mut subnet.names, host);
+            }
+            if let Some(host) = self.mqtt.as_ref().and_then(|m| m.host.as_deref())
+                && !host.is_empty()
+            {
+                push_dns_name(&mut subnet.names, host);
             }
             self.subnet = subnet;
             self
         })
+    }
+
+    /// Adds a dynamic hostname that the subnet's DNS server answers with the router's IPv4 address.
+    pub fn with_dns_name(mut self, name: impl Into<String>) -> Config {
+        let lower = name.into().to_ascii_lowercase();
+        if !lower.is_empty() {
+            push_dns_name(&mut self.dns_names, &lower);
+            push_dns_name(&mut self.subnet.names, &lower);
+        }
+        self
+    }
+
+    /// Registers a declarative HTTP/HTTPS virtual host and adds its hostname to the subnet's DNS
+    /// names. Non-TLS hosts are served automatically on TCP port 80.
+    pub fn with_http_host(mut self, host: HttpHost) -> Config {
+        if !host.hostname().is_empty() {
+            push_dns_name(&mut self.subnet.names, host.hostname());
+        }
+        self.http.insert(host);
+        self
+    }
+
+    /// The configured HTTP/HTTPS virtual-host route table.
+    pub fn http_hosts(&self) -> &HttpTable {
+        &self.http
     }
 
     /// Opens TCP `port` on the router for passive connections from t = 0. Port 0 is ignored.
@@ -228,8 +274,10 @@ impl Config {
         if mqtt.port == 0 {
             return self;
         }
-        if let Some(host) = mqtt.host.as_deref() {
-            add_dns_name(&mut self.subnet.names, host);
+        if let Some(host) = mqtt.host.as_deref()
+            && !host.is_empty()
+        {
+            push_dns_name(&mut self.subnet.names, host);
         }
         self.mqtt = Some(mqtt);
         self
@@ -441,7 +489,11 @@ enum Out {
 
 impl Network {
     pub fn new(config: Config) -> Network {
-        let subnet = subnet::SubnetState::with_mqtt(&config.tcp_ports, config.mqtt.as_ref());
+        let subnet = subnet::SubnetState::new(
+            &config.tcp_ports,
+            config.http.has_plain_hosts(),
+            config.mqtt.as_ref(),
+        );
         Network {
             state: State {
                 reached: Time::ZERO,
@@ -462,6 +514,25 @@ impl Network {
             },
             config: Arc::new(config),
         }
+    }
+
+    /// Registers a declarative HTTP/HTTPS virtual host on this network, adding its hostname to
+    /// DNS and opening TCP port 80 when the host is plain HTTP.
+    pub fn add_http_host(&mut self, host: HttpHost) {
+        let open_port_80 = !host.is_tls();
+        let config = Arc::make_mut(&mut self.config);
+        if !host.hostname().is_empty() {
+            push_dns_name(&mut config.subnet.names, host.hostname());
+        }
+        config.http.insert(host);
+        if open_port_80 {
+            self.state.subnet.tcp.listen(http::HTTP_PORT);
+        }
+    }
+
+    /// Completed HTTP exchanges recorded by the router's HTTP responder, in chronological order.
+    pub fn http_requests(&self) -> &[HttpRecord] {
+        &self.state.subnet.http_log
     }
 
     /// The cached TLS leaf certificates shared by every clone of this network.
@@ -1488,6 +1559,7 @@ impl Network {
         let config = Arc::clone(&self.config);
         let outcome = subnet::answer(
             &config.subnet,
+            &config.http,
             &mut self.state.subnet,
             config.bssid,
             at,

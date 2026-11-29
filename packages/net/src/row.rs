@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 
 use orbe_model::Time;
 
-use crate::Mac;
+use crate::{HttpScheme, Mac};
 
 /// One thing the network did, at a time.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,6 +155,16 @@ pub enum Event {
         sta: Mac,
         reason: MqttDisconnReason,
     },
+    /// The router's HTTP responder answered a request from `sta`.
+    Http {
+        sta: Mac,
+        scheme: HttpScheme,
+        method: String,
+        host: String,
+        path: String,
+        status: u16,
+        body: String,
+    },
 }
 
 impl Row {
@@ -279,6 +289,23 @@ impl Row {
                 out,
                 "\"mqtt_disconn\",\"sta\":\"{sta}\",\"reason\":\"{}\"",
                 mqtt_reason(*reason)
+            ),
+            Event::Http {
+                sta,
+                scheme,
+                method,
+                host,
+                path,
+                status,
+                body,
+            } => write!(
+                out,
+                "\"http\",\"sta\":\"{sta}\",\"scheme\":\"{}\",\"method\":\"{}\",\"host\":\"{}\",\"path\":\"{}\",\"status\":{status},\"body\":\"{}\"",
+                scheme.as_str(),
+                json_text(method),
+                json_text(host),
+                json_text(path),
+                json_text(body),
             ),
         };
         out.push('}');
@@ -493,6 +520,18 @@ mod tests {
                 )
             );
         }
+        assert_eq!(
+            json(Event::Http {
+                sta: STA,
+                scheme: HttpScheme::Http,
+                method: "POST".into(),
+                host: "plain.orbe.test".into(),
+                path: "/readings".into(),
+                status: 201,
+                body: r#"{"temp":25.0}"#.into(),
+            }),
+            r#"{"t_ps":12,"event":"http","sta":"00:0d:93:82:36:3a","scheme":"http","method":"POST","host":"plain.orbe.test","path":"/readings","status":201,"body":"{\"temp\":25.0}"}"#
+        );
     }
 
     #[test]

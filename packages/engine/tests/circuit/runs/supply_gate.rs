@@ -1307,3 +1307,111 @@ fn ws2812_post_reset_load_without_cap_reports_unsettled() {
         stats.landings
     );
 }
+
+/// A 74HC595 with `QA` latched high into a heavy ground load whose capacitorless supply steps
+/// from 5 V to 2.1 V through 50 ohm resets its registers on release and settles powered at 2.1 V
+/// with `QA` driving low and no diagnostics (matching `ws2812` and `max7219` brown-out resets).
+#[test]
+fn hc595_latched_high_brown_out_without_cap_resets_and_stays_powered_low() {
+    let step_at = MS;
+    let stop_ps = 2 * MS;
+    let doc = serde_json::json!({
+        "version": 1,
+        "seed": 0,
+        "analysis": { "transient": {
+            "stop_ps": stop_ps, "max_step_ps": 100_000_000u64, "grid_ps": 100_000_000u64,
+        } },
+        "ground": "gnd",
+        "nets": ["gnd", "vs", "vcc", "srclk", "rclk", "qa"],
+        "parts": [
+            source("vs", "vs", serde_json::json!({
+                "kind": "step", "initial": val(5.0, "V"), "final": val(2.1, "V"), "at_ps": step_at,
+            })),
+            resistor("rs", "vs", "vcc", 50.0),
+            resistor("r_qa", "qa", "gnd", 100.0),
+            source("v_srclk", "srclk", serde_json::json!({
+                "kind": "steps", "initial": val(0.0, "V"),
+                "events": [
+                    { "t_ps": 100_000_000u64, "level": val(5.0, "V") },
+                    { "t_ps": 120_000_000u64, "level": val(0.0, "V") },
+                ],
+            })),
+            source("v_rclk", "rclk", serde_json::json!({
+                "kind": "steps", "initial": val(0.0, "V"),
+                "events": [
+                    { "t_ps": 300_000_000u64, "level": val(5.0, "V") },
+                    { "t_ps": 320_000_000u64, "level": val(0.0, "V") },
+                ],
+            })),
+            {
+                "name": "u1",
+                "kind": "hc595",
+                "pins": {
+                    "QB": "gnd", "QC": "gnd", "QD": "gnd", "QE": "gnd", "QF": "gnd", "QG": "gnd",
+                    "QH": "gnd", "GND": "gnd", "QHp": "gnd", "SRCLR": "vcc", "SRCLK": "srclk",
+                    "RCLK": "rclk", "OE": "gnd", "SER": "vcc", "QA": "qa", "VCC": "vcc",
+                },
+                "output": stage(25.0, 25.0),
+                "serial_output": stage(50.0, 50.0),
+                "input_threshold": { "low": val(0.3, "1"), "high": val(0.7, "1") },
+                "ratings": {
+                    "pin_current": null, "supply_current": null,
+                    "input_margin": null, "output_margin": null,
+                },
+            },
+        ],
+    });
+    let netlist = netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    let mut session = Session::open(netlist).unwrap();
+    let vcc_ref: orbe_engine::name::Ref = "#net.vcc".parse().unwrap();
+    let qa_ref: orbe_engine::name::Ref = "#net.qa".parse().unwrap();
+
+    // Before the step: QA is latched high into 100 ohm -> VCC = 5 * 125 / 175 ~ 3.571 V.
+    assert_ne!(
+        session.advance_to(Time::from_ps(step_at - 100_000_000)),
+        Status::Faulted
+    );
+    let vcc_before = session.probe().get(&vcc_ref).unwrap().get();
+    let qa_before = session.probe().get(&qa_ref).unwrap().get();
+    assert!(
+        (vcc_before - 5.0 * 125.0 / 175.0).abs() < 1e-3,
+        "before VCC {vcc_before}"
+    );
+    assert!(
+        (qa_before - 5.0 * 100.0 / 175.0).abs() < 1e-3,
+        "before QA {qa_before}"
+    );
+
+    // At the step: QA high would pull VCC to 2.1 * 125 / 175 = 1.50 V < 1.8 V, so release resets
+    // storage to 0 and re-powering drives QA low (0 V) with VCC at 2.10 V and no diagnostics.
+    assert_ne!(session.advance_to(Time::from_ps(stop_ps)), Status::Faulted);
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+    let vcc_after = session.probe().get(&vcc_ref).unwrap().get();
+    let qa_after = session.probe().get(&qa_ref).unwrap().get();
+    assert!((vcc_after - 2.1).abs() < 1e-3, "after VCC {vcc_after}");
+    assert!(qa_after.abs() < 1e-3, "after QA {qa_after}");
+
+    // No 1 ps dip after the step: every accepted step past `step_at` sits at 2.1 V.
+    let stepped =
+        orbe_engine::simulate_steps(&netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap());
+    assert!(
+        stepped.diagnostics().is_empty(),
+        "{:?}",
+        stepped.diagnostics()
+    );
+    let trace = stepped.trace().unwrap();
+    let vcc_steps = column(&stepped, "#net.vcc");
+    for (time, &v) in trace.time().iter().zip(&vcc_steps) {
+        if time.as_ps() > step_at {
+            assert!(
+                (v - 2.1).abs() < 1e-3,
+                "hc595 VCC dipped to {v} V at {} ps (1 ps lag?)",
+                time.as_ps()
+            );
+        }
+    }
+}

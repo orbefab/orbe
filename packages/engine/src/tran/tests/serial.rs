@@ -84,6 +84,7 @@ fn settled(circuit: &Circuit) -> op::Settled {
         None,
         circuit.power_on(),
         &Actives::power_on(circuit),
+        &[],
         None,
         op::OP_BUDGET,
     )
@@ -169,7 +170,7 @@ fn each_stop_bit_end_is_a_landing_that_delivers_its_byte() {
     let circuit = Circuit::new(netlist).unwrap();
     let start = settled(&circuit);
     let (x, levels) = (&start.iterate.solution, &start.levels);
-    let mut actives = Actives::new(&circuit, levels);
+    let mut actives = Actives::new(&circuit, Actives::power_on(&circuit), levels);
     let (mut at, mut stops) = (Time::ZERO, Vec::new());
     while at < stop {
         at = actives.horizon(circuit.netlist.world(), stop);
