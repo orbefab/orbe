@@ -640,3 +640,352 @@ fn operating_point_and_first_sample_drive_outputs_low_without_nonlinear_parts() 
         );
     }
 }
+
+/// Circuit that shifts `0xA5` (LSB `QA = 1`, `QB = 0`, MSB `QH = 1`, `QHp = 1`) and latches it
+/// while powered at 5 V, drops `VCC` to `dip_v` (directly or through a 100 ohm / 1 uF RC),
+/// restores `VCC` to 5 V, pulses `RCLK` without shifting (to verify the shift register cleared
+/// too), and then shifts one `1` and latches again (to verify recovery).
+fn power_cycle_netlist(
+    dip_v: f64,
+    with_rc: bool,
+    max_step_ps: u64,
+    grid_ps: u64,
+) -> serde_json::Value {
+    const MS: u64 = 1_000_000_000;
+    const US: u64 = 1_000_000;
+
+    // Shift 0xA5 MSB first: bits 7..0 = 1,0,1,0,0,1,0,1 so QA=1, QB=0, QC=1, ..., QH=1, QHp=1.
+    let byte = 0xA5u8;
+    let mut ser_events = Vec::new();
+    let mut srclk_events = Vec::new();
+    let mut ser_high = false;
+    let mut t = 100 * US;
+    for bit in (0..8).rev() {
+        let high = (byte >> bit) & 1 != 0;
+        if high != ser_high {
+            ser_events.push((t, if high { 5.0 } else { 0.0 }));
+            ser_high = high;
+        }
+        srclk_events.push((t + 20 * US, 5.0));
+        srclk_events.push((t + 40 * US, 0.0));
+        t += 100 * US;
+    }
+    if ser_high {
+        ser_events.push((t, 0.0));
+    }
+
+    // Latch at 1 ms while powered at 5 V.
+    let mut rclk_events = vec![(MS, 5.0), (MS + 20 * US, 0.0)];
+
+    // Drop supply at 2 ms, restore at 4 ms (with RC tau = 100 us, 2 ms is 20 tau).
+    let vcc_events = [(2 * MS, dip_v), (4 * MS, 5.0)];
+
+    // Pulse RCLK at 7 ms with no prior shift: if shift survived, QA/QH would re-latch high.
+    rclk_events.push((7 * MS, 5.0));
+    rclk_events.push((7 * MS + 20 * US, 0.0));
+
+    // Shift a single '1' at 8 ms and latch at 8.5 ms to confirm normal operation after recovery.
+    ser_events.push((8 * MS - 20 * US, 5.0));
+    srclk_events.push((8 * MS, 5.0));
+    srclk_events.push((8 * MS + 20 * US, 0.0));
+    ser_events.push((8 * MS + 40 * US, 0.0));
+    rclk_events.push((8 * MS + 500 * US, 5.0));
+    rclk_events.push((8 * MS + 520 * US, 0.0));
+
+    let mut nets = vec![
+        "gnd", "five", "vcc", "ser", "srclk", "rclk", "qa", "qb", "qc", "qd", "qe", "qf", "qg",
+        "qh", "qhp",
+    ];
+    let mut parts = vec![
+        source("five", "five", 5.0),
+        steps("ser", "ser", &ser_events),
+        steps("srclk", "srclk", &srclk_events),
+        steps("rclk", "rclk", &rclk_events),
+        // 100 kohm to 5 V + 10 kohm to GND on QA, QH, QHp so High ~ 5 V, Low ~ 0 V, Off ~ 0.455 V.
+        resistor("qa_up", "five", "qa", 100_000.0),
+        resistor("qa_dn", "qa", "gnd", 10_000.0),
+        resistor("qb_dn", "qb", "gnd", 10_000.0),
+        resistor("qh_up", "five", "qh", 100_000.0),
+        resistor("qh_dn", "qh", "gnd", 10_000.0),
+        resistor("qhp_up", "five", "qhp", 100_000.0),
+        resistor("qhp_dn", "qhp", "gnd", 10_000.0),
+        serde_json::json!({
+            "name": "u1",
+            "kind": "hc595",
+            "pins": {
+                "QB": "qb", "QC": "qc", "QD": "qd", "QE": "qe", "QF": "qf", "QG": "qg",
+                "QH": "qh", "GND": "gnd", "QHp": "qhp", "SRCLR": "vcc", "SRCLK": "srclk",
+                "RCLK": "rclk", "OE": "gnd", "SER": "ser", "QA": "qa", "VCC": "vcc",
+            },
+            "output": stage(33.333333333333336, 28.333333333333332),
+            "serial_output": stage(50.0, 42.5),
+            "input_threshold": { "low": val(0.3, "1"), "high": val(0.7, "1") },
+            "ratings": {
+                "pin_current": val(0.035, "A"),
+                "supply_current": val(0.07, "A"),
+                "input_margin": serde_json::Value::Null,
+                "output_margin": serde_json::Value::Null,
+            },
+        }),
+    ];
+
+    let vcc_wave = serde_json::json!({
+        "kind": "steps",
+        "initial": val(5.0, "V"),
+        "events": vcc_events
+            .iter()
+            .map(|(at, volts)| serde_json::json!({ "t_ps": at, "level": val(*volts, "V") }))
+            .collect::<Vec<_>>(),
+    });
+    if with_rc {
+        nets.push("vs");
+        parts.push(serde_json::json!({
+            "name": "vs",
+            "kind": "voltage_source",
+            "pins": { "p": "vs", "n": "gnd" },
+            "voltage": vcc_wave,
+        }));
+        parts.push(resistor("r_vcc", "vs", "vcc", 100.0));
+        parts.push(serde_json::json!({
+            "name": "c_vcc",
+            "kind": "capacitor",
+            "pins": { "a": "vcc", "b": "gnd" },
+            "capacitance": val(1e-6, "F"),
+            "initial": null,
+        }));
+    } else {
+        parts.push(serde_json::json!({
+            "name": "vcc",
+            "kind": "voltage_source",
+            "pins": { "p": "vcc", "n": "gnd" },
+            "voltage": vcc_wave,
+        }));
+    }
+
+    serde_json::json!({
+        "version": 1,
+        "seed": 0,
+        "analysis": { "transient": {
+            "stop_ps": 10 * MS,
+            "max_step_ps": max_step_ps,
+            "grid_ps": grid_ps,
+        } },
+        "ground": "gnd",
+        "nets": nets,
+        "parts": parts,
+    })
+}
+
+#[test]
+fn supply_drop_to_zero_loses_shift_and_storage_registers_across_step_splits() {
+    const MS: u64 = 1_000_000_000;
+    const US: u64 = 1_000_000;
+    let grid_ps = 500 * US;
+
+    for with_rc in [false, true] {
+        for max_step_ps in [100 * US, 500 * US, 2 * MS] {
+            let doc = power_cycle_netlist(0.0, with_rc, max_step_ps, grid_ps);
+            let json = serde_json::to_vec(&doc).unwrap();
+            let batch = orbe_engine::run(
+                &json,
+                orbe_engine::timestamp::Timestamp::from_unix_seconds(0),
+            );
+            assert!(
+                batch.results.diagnostics().is_empty(),
+                "with_rc={with_rc} max_step_ps={max_step_ps}: {:?}",
+                batch.results.diagnostics()
+            );
+            let trace = batch.results.trace().unwrap();
+            let columns = trace.columns().to_vec();
+
+            // Check at several distinct session split schedules and verify bit-for-bit equality
+            // against the batch trace at every grid point.
+            let schedules: [&[u64]; 3] = [
+                &[],
+                &[
+                    1_500 * US,
+                    2_000 * US + 1,
+                    3_000 * US,
+                    4_050 * US,
+                    6_000 * US,
+                    7_500 * US,
+                    9_000 * US,
+                ],
+                &[
+                    1_111 * US + 7,
+                    2_050 * US + 13,
+                    2_120 * US + 3,
+                    4_010 * US + 19,
+                    4_080 * US + 5,
+                    6_999 * US + 999_999,
+                    7_100 * US + 11,
+                    8_600 * US + 17,
+                ],
+            ];
+            for splits in schedules {
+                let mut session = Session::open_json(&json, &Blobs::new()).unwrap();
+                let mut stops: Vec<u64> = (0..trace.rows() as u64).map(|k| k * grid_ps).collect();
+                stops.extend_from_slice(splits);
+                stops.sort_unstable();
+                stops.dedup();
+                for at in stops {
+                    session.advance_to(Time::from_ps(at));
+                    assert!(
+                        session.diagnostics().is_empty(),
+                        "with_rc={with_rc} max_step_ps={max_step_ps} at={at}: {:?}",
+                        session.diagnostics()
+                    );
+                    if at % grid_ps == 0 {
+                        let row = (at / grid_ps) as usize;
+                        let probe = session.probe();
+                        for (col, reference) in columns.iter().enumerate() {
+                            let got = probe.get(reference).unwrap().get().to_bits();
+                            let want = trace.column(col)[row].to_bits();
+                            assert_eq!(
+                                got, want,
+                                "with_rc={with_rc} max_step_ps={max_step_ps} col={reference} at={at} ps"
+                            );
+                        }
+                    }
+                    // Key behavioral checkpoints:
+                    if at == 1_500 * US {
+                        // Before supply drop: 0xA5 latched -> QA, QH, QHp high; QB low.
+                        assert!(amps(&session, "#net.qa") > 4.5, "before drop QA");
+                        assert!(amps(&session, "#net.qb") < 0.05, "before drop QB");
+                        assert!(amps(&session, "#net.qh") > 4.5, "before drop QH");
+                        assert!(amps(&session, "#net.qhp") > 4.5, "before drop QHp");
+                    } else if at == 3_500 * US {
+                        // Unpowered at 0 V: all outputs released to the resistor divider.
+                        for net in ["qa", "qh", "qhp"] {
+                            let v = amps(&session, &format!("#net.{net}"));
+                            assert!(
+                                (v - DIVIDER_V).abs() < 1e-2,
+                                "unpowered {net} = {v} vs divider {DIVIDER_V}"
+                            );
+                        }
+                    } else if at == 6_000 * US {
+                        // Restored to 5 V, before any clock: outputs power on cleared (all low).
+                        for net in ["qa", "qb", "qh", "qhp"] {
+                            let v = amps(&session, &format!("#net.{net}"));
+                            assert!(
+                                v < 0.05,
+                                "with_rc={with_rc} max_step_ps={max_step_ps}: after restore {net} = {v} V (survived?)"
+                            );
+                        }
+                    } else if at == 7_500 * US {
+                        // After pulsing RCLK without shifting: QA and QH stay low, proving the
+                        // shift register was cleared too.
+                        for net in ["qa", "qh", "qhp"] {
+                            let v = amps(&session, &format!("#net.{net}"));
+                            assert!(
+                                v < 0.05,
+                                "with_rc={with_rc} max_step_ps={max_step_ps}: after RCLK {net} = {v} V (shift survived?)"
+                            );
+                        }
+                    } else if at == 9_000 * US {
+                        // After shifting a new '1' and latching: QA drives high again.
+                        assert!(amps(&session, "#net.qa") > 4.5, "recovered QA");
+                        assert!(amps(&session, "#net.qh") < 0.05, "recovered QH");
+                        assert!(amps(&session, "#net.qhp") < 0.05, "recovered QHp");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn supply_dip_inside_hysteresis_band_keeps_registers_and_below_release_clears_them() {
+    const MS: u64 = 1_000_000_000;
+    const US: u64 = 1_000_000;
+
+    // 1.85 V stays above RELEASE_VCC_V (1.8 V), so shift and storage survive the dip.
+    let mut kept = open(power_cycle_netlist(1.85, false, 100 * US, 500 * US));
+    kept.advance_to(Time::from_ps(6 * MS));
+    assert!(amps(&kept, "#net.qa") > 4.5, "QA survived 1.85 V dip");
+    assert!(amps(&kept, "#net.qh") > 4.5, "QH survived 1.85 V dip");
+    assert!(amps(&kept, "#net.qhp") > 4.5, "QHp survived 1.85 V dip");
+
+    // 1.75 V falls below RELEASE_VCC_V (1.8 V), so shift and storage clear.
+    let mut cleared = open(power_cycle_netlist(1.75, false, 100 * US, 500 * US));
+    cleared.advance_to(Time::from_ps(6 * MS));
+    assert!(amps(&cleared, "#net.qa") < 0.05, "QA cleared on 1.75 V dip");
+    assert!(amps(&cleared, "#net.qh") < 0.05, "QH cleared on 1.75 V dip");
+    assert!(
+        amps(&cleared, "#net.qhp") < 0.05,
+        "QHp cleared on 1.75 V dip"
+    );
+    cleared.advance_to(Time::from_ps(7_500 * US));
+    assert!(
+        amps(&cleared, "#net.qa") < 0.05 && amps(&cleared, "#net.qh") < 0.05,
+        "RCLK after 1.75 V dip keeps outputs low"
+    );
+}
+
+#[test]
+fn oe_high_before_power_loss_re_enables_when_oe_is_low_on_power_up() {
+    const MS: u64 = 1_000_000_000;
+    const US: u64 = 1_000_000;
+
+    let doc = serde_json::json!({
+        "version": 1,
+        "seed": 0,
+        "analysis": { "transient": { "stop_ps": 6 * MS, "max_step_ps": 100 * US, "grid_ps": 500 * US } },
+        "ground": "gnd",
+        "nets": ["gnd", "five", "vcc", "srclk", "rclk", "oe", "qa"],
+        "parts": [
+            source("five", "five", 5.0),
+            serde_json::json!({
+                "name": "vcc",
+                "kind": "voltage_source",
+                "pins": { "p": "vcc", "n": "gnd" },
+                "voltage": {
+                    "kind": "steps",
+                    "initial": val(5.0, "V"),
+                    "events": [
+                        { "t_ps": 2 * MS, "level": val(0.0, "V") },
+                        { "t_ps": 4 * MS, "level": val(5.0, "V") },
+                    ],
+                },
+            }),
+            steps("srclk", "srclk", &[(200 * US, 5.0), (220 * US, 0.0)]),
+            steps("rclk", "rclk", &[(500 * US, 5.0), (520 * US, 0.0)]),
+            // OE goes high at 1 ms while powered, then returns low at 3 ms while unpowered.
+            steps("oe", "oe", &[(MS, 5.0), (3 * MS, 0.0)]),
+            resistor("qa_up", "five", "qa", 100_000.0),
+            resistor("qa_dn", "qa", "gnd", 10_000.0),
+            serde_json::json!({
+                "name": "u1",
+                "kind": "hc595",
+                "pins": {
+                    "QB": "gnd", "QC": "gnd", "QD": "gnd", "QE": "gnd", "QF": "gnd", "QG": "gnd",
+                    "QH": "gnd", "GND": "gnd", "QHp": "gnd", "SRCLR": "five", "SRCLK": "srclk",
+                    "RCLK": "rclk", "OE": "oe", "SER": "five", "QA": "qa", "VCC": "vcc",
+                },
+                "output": stage(33.333333333333336, 28.333333333333332),
+                "serial_output": stage(50.0, 42.5),
+                "input_threshold": { "low": val(0.3, "1"), "high": val(0.7, "1") },
+                "ratings": {
+                    "pin_current": val(0.035, "A"),
+                    "supply_current": val(0.07, "A"),
+                    "input_margin": serde_json::Value::Null,
+                    "output_margin": serde_json::Value::Null,
+                },
+            }),
+        ],
+    });
+    let mut session = open(doc);
+    session.advance_to(Time::from_ps(800 * US));
+    assert!(amps(&session, "#net.qa") > 4.5, "QA latched high before OE");
+    session.advance_to(Time::from_ps(1_500 * US));
+    assert!(
+        (amps(&session, "#net.qa") - DIVIDER_V).abs() < 1e-2,
+        "QA high-Z while OE is high"
+    );
+    session.advance_to(Time::from_ps(5 * MS));
+    assert!(
+        amps(&session, "#net.qa") < 0.05,
+        "QA must come back enabled and driven low after power-up with OE low, got {}",
+        amps(&session, "#net.qa")
+    );
+}
