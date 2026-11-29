@@ -441,8 +441,13 @@ impl Esp32s3 {
     /// Whether any station acknowledged the frame that ended at the last halt. The chip takes it
     /// there before it runs on.
     pub fn acked(&mut self, ack: orbe_model::air::Ack) {
-        if let Some(radio) = self.soc.radio_mut() {
-            radio.acked(ack);
+        if let Err((at, setting)) = self.soc.acked(ack) {
+            let pc = Pc {
+                core: CoreId::Pro,
+                pc: self.cores.core(CoreId::Pro).pc(),
+            };
+            let refused = Refused::Register("SENS", setting);
+            self.fault.get_or_insert((at, Fault::Refused(refused, pc)));
         }
     }
 

@@ -624,6 +624,21 @@ impl Soc {
         self.radio.as_deref_mut()
     }
 
+    /// Passes an air ACK to the radio, and notifies SAR ADC2 if a TXOP follow-up frame starts
+    /// background PWDET during an in-progress ADC2 conversion.
+    pub(crate) fn acked(&mut self, ack: orbe_model::air::Ack) -> Result<(), (Tick, &'static str)> {
+        let Some(radio) = self.radio.as_deref_mut() else {
+            return Ok(());
+        };
+        radio.acked(ack);
+        if let Some(at) = radio.next_pwdet_start(Tick(0)) {
+            self.sar
+                .pwdet_preempt(at, self.clock.source.apb())
+                .map_err(|setting| (at, setting))?;
+        }
+        Ok(())
+    }
+
     /// The radio hears `frame`, which ended at `now`, and writes what it received into SRAM.
     /// It returns whether the MAC acknowledges it, or the setting it refused.
     pub(crate) fn hear(&mut self, now: Tick, frame: wifi::Heard<'_>) -> Result<bool, &'static str> {
@@ -773,12 +788,15 @@ impl Soc {
     /// Keeps `stall` equal to the plain word at `addr` the caller just wrote with `value`.
     fn wrote_plain(&mut self, now: Tick, addr: u32, value: u32) {
         if addr == RTC_CNTL + wifi::ANA_CONF
-            && let Some(setting) = self
-                .radio
-                .as_mut()
-                .and_then(|radio| radio.power(now, value))
+            && let Some(radio) = self.radio.as_mut()
         {
-            self.ending = Some(Ending::Refused(Refused::Register("RADIO", setting)));
+            if let Some(setting) = radio.power(now, value) {
+                self.ending = Some(Ending::Refused(Refused::Register("RADIO", setting)));
+            } else if let Some(at) = radio.pwdet_preempt_at(now)
+                && let Err(setting) = self.sar.pwdet_preempt(at, self.clock.source.apb())
+            {
+                self.ending = Some(Ending::Refused(Refused::Register("SENS", setting)));
+            }
         }
         if addr == RTC_CNTL + OPTIONS0 {
             self.stall.0 = value;
@@ -1149,11 +1167,27 @@ impl Soc {
         if let Some(radio) = &mut self.radio {
             let sram = &self.sram;
             let byte = |at| Self::sram_offset(at, false).map(|k| sram.read(k, Width::Byte) as u8);
-            match radio.write(now, addr, value, byte) {
+            let store = radio.write(now, addr, value, byte);
+            let preempt = matches!(store, Store::Kept | Store::Sent)
+                .then(|| radio.pwdet_preempt_at(now))
+                .flatten();
+            match store {
                 Store::Unkept => {}
-                Store::Kept => return true,
+                Store::Kept => {
+                    if let Some(at) = preempt
+                        && let Err(setting) = self.sar.pwdet_preempt(at, self.clock.source.apb())
+                    {
+                        self.ending = Some(Ending::Refused(Refused::Register("SENS", setting)));
+                    }
+                    return true;
+                }
                 Store::Sent => {
                     self.started = true;
+                    if let Some(at) = preempt
+                        && let Err(setting) = self.sar.pwdet_preempt(at, self.clock.source.apb())
+                    {
+                        self.ending = Some(Ending::Refused(Refused::Register("SENS", setting)));
+                    }
                     return true;
                 }
                 Store::Refused(setting) => {
@@ -1197,6 +1231,15 @@ impl Soc {
                     efuse: &self.efuse.set,
                     analog: &self.analog,
                     clk_conf: self.plain.get(&(RTC_CNTL + sar::CLK_CONF)).copied(),
+                    apb_ticks: self.clock.source.apb(),
+                    pwdet_active: self
+                        .radio
+                        .as_ref()
+                        .is_some_and(|radio| radio.pwdet_active(now)),
+                    next_pwdet_start: self
+                        .radio
+                        .as_ref()
+                        .and_then(|radio| radio.next_pwdet_start(now)),
                     netted: &self.netted,
                 };
                 let sens_offset = offset - sar::SENS;
@@ -1218,7 +1261,9 @@ impl Soc {
                 }
             }
             APB_SARADC if offset == sar::ARB_CTRL => {
-                self.sar.write_arb_ctrl(value);
+                if let Err(setting) = self.sar.write_arb_ctrl(now, value) {
+                    self.ending = Some(Ending::Refused(Refused::Register("SENS", setting)));
+                }
                 true
             }
             RTC_CNTL => self
@@ -1680,6 +1725,9 @@ impl Soc {
                 self.clock.switch(at, source);
                 self.watchdogs.reclock(tick, source.apb());
                 self.rng.reclock(tick, source.apb());
+                if let Err(setting) = self.sar.reclock(tick, source.apb()) {
+                    self.ending = Some(Ending::Refused(Refused::Register("SENS", setting)));
+                }
                 self.reclocked = true;
             }
             Some(_) => {}
