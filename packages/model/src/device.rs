@@ -77,9 +77,9 @@ pub trait Device: State {
     fn supply_released(&mut self) {}
     /// Called as part of the supply gate switching from released to powered, when
     /// [`min_supply_v`](Self::min_supply_v) is `Some`, with the device's watch levels on the
-    /// solve that crossed [`min_supply_v`](Self::min_supply_v). A device whose power-up drives
-    /// depend on an input level initializes its power-up state and drives here with no
-    /// propagation delay.
+    /// solve that crossed [`min_supply_v`](Self::min_supply_v), and again in later settle rounds
+    /// of that same instant if those watch levels move. A device whose power-up drives depend on
+    /// an input level initializes its power-up state and drives here with no propagation delay.
     fn supply_powered(&mut self, _levels: Levels) {}
     /// Its watches' levels from `at` on.
     fn input(&mut self, _cx: &mut Cx, _at: Time, _levels: Levels) {}

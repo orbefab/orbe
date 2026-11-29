@@ -499,6 +499,7 @@ impl Session {
             None,
             circuit.power_on(),
             &cores,
+            &[],
             None,
             op::OP_BUDGET,
         )
@@ -1400,6 +1401,7 @@ impl Session {
                 guess,
                 chips,
                 self.actives.cores(),
+                &switched_on_landing,
                 &levels,
                 self.budget.restart,
             )
@@ -1424,14 +1426,15 @@ impl Session {
             self.stats.guessed += u64::from(held.guessed);
             // A restart whose chips settled elsewhere teaches nothing about the chips it
             // started with.
-            if held.switched.is_empty() && restarted_chips.is_some_and(|chips| chips == held.chips)
-            {
+            if !held.image_changed && restarted_chips.is_some_and(|chips| chips == held.chips) {
                 self.predictor.learn(&converged.iterate, &held.iterate);
             }
             if !held.switched.is_empty() {
                 self.actives
                     .apply_gate_switches(circuit, at, &held.switched);
-                self.predictor.sync(self.actives.cores());
+                if held.image_changed {
+                    self.predictor.sync(self.actives.cores());
+                }
             }
             self.ratings.restarted();
             self.actives
@@ -1791,6 +1794,7 @@ fn restart_solve(
     guess: Option<Iterate>,
     chips: Vec<chip::State>,
     cores: &[active::Core],
+    initially_switched: &[(usize, active::GateSwitch)],
     levels: &Levels,
     budget: u32,
 ) -> Result<op::Settled, Diagnostic> {
@@ -1809,6 +1813,7 @@ fn restart_solve(
         guess,
         chips,
         cores,
+        initially_switched,
         Some(levels),
         budget,
     )

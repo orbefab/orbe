@@ -2081,3 +2081,406 @@ fn daisy_chain_single_chip_power_loss_clears_only_that_chip() {
         }
     }
 }
+
+fn hc595_chip_with_loads(
+    name: &str,
+    prefix: &str,
+    vcc: &str,
+    oe: &str,
+) -> (serde_json::Value, Vec<serde_json::Value>, Vec<String>) {
+    let q = |s: &str| format!("{prefix}{s}");
+    let nets: Vec<String> = QS.iter().map(|s| q(s)).collect();
+    let part = hc595_part(
+        name,
+        [
+            &q("qb"),
+            &q("qc"),
+            &q("qd"),
+            &q("qe"),
+            &q("qf"),
+            &q("qg"),
+            &q("qh"),
+            "gnd",
+            &q("qhp"),
+            "five",
+            "srclk",
+            "rclk",
+            oe,
+            "ser",
+            &q("qa"),
+            vcc,
+        ],
+    );
+    let mut loads = Vec::new();
+    for n in &nets {
+        loads.push(resistor(&format!("{n}_up"), "five", n, 100_000.0));
+        loads.push(resistor(&format!("{n}_dn"), n, "gnd", 10_000.0));
+    }
+    (part, loads, nets)
+}
+
+fn pattern_of(volts: &[f64]) -> String {
+    let mut s: String = volts[..8].iter().map(|&v| classify_pin(v, 0.0)).collect();
+    s.push(' ');
+    s.push(classify_pin(volts[8], 0.0));
+    s
+}
+
+/// Runs `doc` as a batch and across three split schedules, asserting bit-for-bit equality at
+/// every grid row and returning the voltages of `nets` at each of `checks`.
+fn probe_doc_splits(
+    doc: &serde_json::Value,
+    stop: u64,
+    grid: u64,
+    checks: &[u64],
+    nets: &[&str],
+) -> Vec<Vec<f64>> {
+    let bytes = serde_json::to_vec(doc).unwrap();
+    let done = orbe_engine::run(
+        &bytes,
+        orbe_engine::timestamp::Timestamp::from_unix_seconds(0),
+    );
+    let errs: Vec<_> = done
+        .results
+        .diagnostics()
+        .iter()
+        .filter(|d| d.severity() == orbe_engine::diagnostic::Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "batch errors: {errs:?}");
+    let trace = done.results.trace().expect("trace");
+    let columns = trace.columns().to_vec();
+    let grid_rows: Vec<u64> = (0..trace.rows() as u64)
+        .map(|k| (k * grid).min(stop))
+        .collect();
+    let mut edges = Vec::new();
+    for &c in checks {
+        edges.extend([c.saturating_sub(1), c, c + 1]);
+    }
+    let mut jitter = Vec::new();
+    let mut x: u64 = 0x1234_5678_9ABC_DEF1;
+    for _ in 0..60 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        jitter.push(x % stop);
+    }
+    let schedules: Vec<Vec<u64>> = vec![vec![], edges.clone(), [edges, jitter].concat()];
+    let mut first: Option<Vec<Vec<f64>>> = None;
+    for sched in schedules {
+        let mut session = Session::open_json(&bytes, &Blobs::new()).unwrap();
+        let mut stops = grid_rows.clone();
+        stops.extend(sched.iter().copied().filter(|&t| t > 0 && t <= stop));
+        stops.extend(checks.iter().copied());
+        stops.sort_unstable();
+        stops.dedup();
+        let mut got = Vec::new();
+        for at in stops {
+            let status = session.advance_to(Time::from_ps(at));
+            assert_ne!(
+                status,
+                orbe_engine::Status::Faulted,
+                "faulted at {at}: {:?}",
+                session.diagnostics()
+            );
+            if let Some(row) = grid_rows.iter().position(|&g| g == at) {
+                let probe = session.probe();
+                for (col, reference) in columns.iter().enumerate() {
+                    let g = probe.get(reference).unwrap().get().to_bits();
+                    let w = trace.column(col)[row].to_bits();
+                    assert_eq!(g, w, "split differs from batch: {reference} at {at}");
+                }
+            }
+            if checks.contains(&at) {
+                got.push(
+                    nets.iter()
+                        .map(|n| amps(&session, &format!("#net.{n}")))
+                        .collect(),
+                );
+            }
+        }
+        match &first {
+            None => first = Some(got),
+            Some(f) => assert_eq!(f, &got, "split schedules disagree"),
+        }
+    }
+    first.unwrap()
+}
+
+fn powerup_checks(t: u64) -> Vec<u64> {
+    vec![
+        t - 1,
+        t,
+        t + 1,
+        t + 1_000,
+        t + 14 * NS,
+        t + 16 * NS,
+        t + 22 * NS,
+        t + 24 * NS,
+        t + US,
+    ]
+}
+
+/// When u1's OE is driven by u2's QHp (with a pull-up) and both share VCC, u2's QHp settles
+/// u1's OE low in the same power-up instant; u1 must drive QA–QH low from te + 1 ps with no
+/// 15 ns enable delay on both initial power-up and re-power (and across an RC supply ramp).
+#[test]
+fn hc595_oe_driven_by_chip_powering_up() {
+    let te = MS;
+    let re = 5 * MS;
+    for pull_to in ["five", "vcc"] {
+        let (p1, l1, n1) = hc595_chip_with_loads("u1", "a_", "vcc", "b_qhp");
+        let (p2, l2, n2) = hc595_chip_with_loads("u2", "b_", "vcc", "gnd");
+        let mut nets: Vec<String> = ["gnd", "five", "vcc", "ser", "srclk", "rclk"]
+            .map(str::to_string)
+            .to_vec();
+        nets.extend(n1.iter().cloned());
+        nets.extend(n2.iter().cloned());
+        let mut parts = vec![
+            vsrc("five", "five", "gnd", val(5.0, "V")),
+            vsrc(
+                "vcc",
+                "vcc",
+                "gnd",
+                steps_wave(0.0, &[(te, 5.0), (3 * MS, 0.0), (re, 5.0)]),
+            ),
+            vsrc("ser", "ser", "gnd", val(0.0, "V")),
+            vsrc("srclk", "srclk", "gnd", val(0.0, "V")),
+            vsrc("rclk", "rclk", "gnd", val(0.0, "V")),
+            p1,
+            p2,
+            resistor("oe_pull", pull_to, "b_qhp", 1_000.0),
+        ];
+        parts.extend(l1);
+        parts.extend(
+            l2.into_iter()
+                .filter(|p| p["name"] != "b_qhp_up" && p["name"] != "b_qhp_dn"),
+        );
+        let doc = serde_json::json!({
+            "version": 1,
+            "seed": 0,
+            "analysis": { "transient": { "stop_ps": 7 * MS, "max_step_ps": 100 * US, "grid_ps": 500 * US } },
+            "ground": "gnd",
+            "nets": nets,
+            "parts": parts,
+        });
+        let mut checks = powerup_checks(te);
+        checks.extend(powerup_checks(re));
+        let names: Vec<&str> = n1.iter().map(String::as_str).collect();
+        let got = probe_doc_splits(&doc, 7 * MS, 500 * US, &checks, &names);
+        for (&c, v) in checks.iter().zip(&got) {
+            let want = if c == te - 1 || c == te || c == re - 1 || c == re {
+                OFF_PAT
+            } else {
+                ZERO_PAT
+            };
+            assert_eq!(pattern_of(v), want, "pull={pull_to} u1 at {c} ps");
+        }
+    }
+
+    // RC supply ramp crossing 2.0 V on a landing (switched_on_landing -> restart settle).
+    let (p1, l1, n1) = hc595_chip_with_loads("u1", "a_", "vcc", "b_qhp");
+    let (p2, l2, n2) = hc595_chip_with_loads("u2", "b_", "vcc", "gnd");
+    let mut nets: Vec<String> = ["gnd", "five", "vs", "vcc", "ser", "srclk", "rclk"]
+        .map(str::to_string)
+        .to_vec();
+    nets.extend(n1.iter().cloned());
+    nets.extend(n2.iter().cloned());
+    let mut parts = vec![
+        vsrc("five", "five", "gnd", val(5.0, "V")),
+        vsrc("vs", "vs", "gnd", steps_wave(0.0, &[(MS, 5.0)])),
+        resistor("r_vcc", "vs", "vcc", 100.0),
+        cap("c_vcc", "vcc", 1e-6),
+        vsrc("ser", "ser", "gnd", val(0.0, "V")),
+        vsrc("srclk", "srclk", "gnd", val(0.0, "V")),
+        vsrc("rclk", "rclk", "gnd", val(0.0, "V")),
+        p1,
+        p2,
+        resistor("oe_pull", "five", "b_qhp", 1_000.0),
+    ];
+    parts.extend(l1);
+    parts.extend(
+        l2.into_iter()
+            .filter(|p| p["name"] != "b_qhp_up" && p["name"] != "b_qhp_dn"),
+    );
+    let doc = serde_json::json!({
+        "version": 1,
+        "seed": 0,
+        "analysis": { "transient": { "stop_ps": 2 * MS, "max_step_ps": 100 * US, "grid_ps": 100 * US } },
+        "ground": "gnd",
+        "nets": nets,
+        "parts": parts,
+    });
+    // Crossing of 2.0 V occurs near 1 ms + 0.5108 * 100 us ~= 1.05108 ms. Probe every 5 ns
+    // around it: u1 must transition straight from ZZZZZZZZ Z to LLLLLLLL L with no ZZZZZZZZ L
+    // window.
+    let checks: Vec<u64> = (0..60).map(|k| MS + 51 * US + k * 5 * NS).collect();
+    let names: Vec<&str> = n1.iter().map(String::as_str).collect();
+    let got = probe_doc_splits(&doc, 2 * MS, 100 * US, &checks, &names);
+    let pats: Vec<String> = got.iter().map(|v| pattern_of(v)).collect();
+    assert_eq!(pats.first().unwrap(), OFF_PAT);
+    assert_eq!(pats.last().unwrap(), ZERO_PAT);
+    assert!(
+        pats.iter().all(|p| p == OFF_PAT || p == ZERO_PAT),
+        "unexpected intermediate ZZZZZZZZ L window on RC ramp: {pats:?}"
+    );
+}
+
+/// In `op` and at t = 0 in transient, u1's OE driven by u2's QHp (1 kohm pull-up) settles low
+/// during operating-point settle; u1 must read driven low in `op`, in transient `obs["op"]`,
+/// on a fresh `Session` probe at t = 0, and from t = 1 ps onward with no 15 ns enable delay.
+#[test]
+fn hc595_op_chained_oe() {
+    let (p1, l1, n1) = hc595_chip_with_loads("u1", "a_", "vcc", "b_qhp");
+    let (p2, l2, n2) = hc595_chip_with_loads("u2", "b_", "vcc", "gnd");
+    let mut nets: Vec<String> = ["gnd", "five", "vcc", "ser", "srclk", "rclk"]
+        .map(str::to_string)
+        .to_vec();
+    nets.extend(n1.iter().cloned());
+    nets.extend(n2.iter().cloned());
+    let mut parts = vec![
+        vsrc("five", "five", "gnd", val(5.0, "V")),
+        vsrc("vcc", "vcc", "gnd", val(5.0, "V")),
+        vsrc("ser", "ser", "gnd", val(0.0, "V")),
+        vsrc("srclk", "srclk", "gnd", val(0.0, "V")),
+        vsrc("rclk", "rclk", "gnd", val(0.0, "V")),
+        p1,
+        p2,
+        resistor("oe_pull", "five", "b_qhp", 1_000.0),
+    ];
+    parts.extend(l1);
+    parts.extend(
+        l2.into_iter()
+            .filter(|p| p["name"] != "b_qhp_up" && p["name"] != "b_qhp_dn"),
+    );
+    let tran = serde_json::json!({
+        "version": 1,
+        "seed": 0,
+        "analysis": { "transient": { "stop_ps": MS, "max_step_ps": 100 * US, "grid_ps": 100 * US } },
+        "ground": "gnd",
+        "nets": nets,
+        "parts": parts,
+    });
+    let mut op = tran.clone();
+    op["analysis"] = serde_json::json!({ "op": {} });
+
+    let op_run = orbe_engine::run(
+        &serde_json::to_vec(&op).unwrap(),
+        orbe_engine::timestamp::Timestamp::from_unix_seconds(0),
+    );
+    assert!(
+        op_run.results.diagnostics().is_empty(),
+        "op diags: {:?}",
+        op_run.results.diagnostics()
+    );
+    let obs: serde_json::Value =
+        serde_json::from_slice(op_run.folder.file("observations.json").unwrap()).unwrap();
+    let oe_v = obs["op"]["#net.b_qhp"].as_f64().unwrap();
+    assert!(oe_v < 0.3, "expected b_qhp driven low in op, got {oe_v}");
+    let v: Vec<f64> = n1
+        .iter()
+        .map(|q| obs["op"][format!("#net.{q}")].as_f64().unwrap())
+        .collect();
+    assert_eq!(pattern_of(&v), ZERO_PAT, "op u1 with chained OE");
+
+    let tr_bytes = serde_json::to_vec(&tran).unwrap();
+    let tr_run = orbe_engine::run(
+        &tr_bytes,
+        orbe_engine::timestamp::Timestamp::from_unix_seconds(0),
+    );
+    let tr_obs: serde_json::Value =
+        serde_json::from_slice(tr_run.folder.file("observations.json").unwrap()).unwrap();
+    let v: Vec<f64> = n1
+        .iter()
+        .map(|q| tr_obs["op"][format!("#net.{q}")].as_f64().unwrap())
+        .collect();
+    assert_eq!(pattern_of(&v), ZERO_PAT, "tran op u1 with chained OE");
+
+    let session = Session::open_json(&tr_bytes, &Blobs::new()).unwrap();
+    let v: Vec<f64> = n1
+        .iter()
+        .map(|q| amps(&session, &format!("#net.{q}")))
+        .collect();
+    assert_eq!(pattern_of(&v), ZERO_PAT, "session t=0 u1 with chained OE");
+
+    let names: Vec<&str> = n1.iter().map(String::as_str).collect();
+    let checks = [1, 1_000, 14 * NS, 16 * NS, 22 * NS, 24 * NS, US];
+    let got = probe_doc_splits(&tran, MS, 100 * US, &checks, &names);
+    for (&c, v) in checks.iter().zip(&got) {
+        assert_eq!(pattern_of(v), ZERO_PAT, "tran u1 at {c} ps");
+    }
+}
+
+/// When u1 loses VCC at the same instant u2 gains VCC, and u2's OE is u1's QA with a pull-up,
+/// u1 releasing QA pulls u2's OE high in that same power-up instant; u2 must come up off (Z)
+/// from te + 1 ps with no 23 ns low-drive glitch.
+#[test]
+fn hc595_release_and_powerup_same_solve() {
+    let te = MS;
+    for (label, v1, v2, powerup) in [
+        (
+            "same instant",
+            steps_wave(5.0, &[(te, 0.0)]),
+            steps_wave(0.0, &[(te, 5.0)]),
+            te,
+        ),
+        (
+            "u2 later",
+            steps_wave(5.0, &[(te, 0.0)]),
+            steps_wave(0.0, &[(te + 100 * NS, 5.0)]),
+            te + 100 * NS,
+        ),
+    ] {
+        let (p1, l1, n1) = hc595_chip_with_loads("u1", "a_", "vcc1", "gnd");
+        let (p2, l2, n2) = hc595_chip_with_loads("u2", "b_", "vcc2", "a_qa");
+        let mut nets: Vec<String> = ["gnd", "five", "vcc1", "vcc2", "ser", "srclk", "rclk"]
+            .map(str::to_string)
+            .to_vec();
+        nets.extend(n1.iter().cloned());
+        nets.extend(n2.iter().cloned());
+        let mut parts = vec![
+            vsrc("five", "five", "gnd", val(5.0, "V")),
+            vsrc("vcc1", "vcc1", "gnd", v1),
+            vsrc("vcc2", "vcc2", "gnd", v2),
+            vsrc("ser", "ser", "gnd", val(0.0, "V")),
+            vsrc("srclk", "srclk", "gnd", val(0.0, "V")),
+            vsrc("rclk", "rclk", "gnd", val(0.0, "V")),
+            p1,
+            p2,
+            resistor("oe_pull", "five", "a_qa", 1_000.0),
+        ];
+        parts.extend(
+            l1.into_iter()
+                .filter(|p| p["name"] != "a_qa_up" && p["name"] != "a_qa_dn"),
+        );
+        parts.extend(l2);
+        let doc = serde_json::json!({
+            "version": 1,
+            "seed": 0,
+            "analysis": { "transient": { "stop_ps": 2 * MS, "max_step_ps": 100 * US, "grid_ps": 500 * US } },
+            "ground": "gnd",
+            "nets": nets,
+            "parts": parts,
+        });
+        let checks = powerup_checks(powerup);
+        let mut names: Vec<&str> = n2.iter().map(String::as_str).collect();
+        names.push("a_qa");
+        let got = probe_doc_splits(&doc, 2 * MS, 500 * US, &checks, &names);
+        for (&c, v) in checks.iter().zip(&got) {
+            if c == powerup - 1 || c == powerup {
+                assert_eq!(pattern_of(v), OFF_PAT, "{label} before power-up at {c} ps");
+            } else {
+                assert!(
+                    v[9] > 4.9,
+                    "{label} expected u2.OE pulled high at {c} ps, got {}",
+                    v[9]
+                );
+                assert_eq!(
+                    pattern_of(v),
+                    OE_OFF_ZERO_PAT,
+                    "{label} u2 at {c} ps (OE={:.3} V)",
+                    v[9]
+                );
+            }
+        }
+    }
+}

@@ -1800,7 +1800,7 @@ impl Actives {
 
     /// After a restart at `at`, with `after` read on the held solve and `before` read on the
     /// step. Every stop at `at` is landed by then, so each core whose watches flipped, or whose
-    /// supply gate switched during settle, takes `after`'s levels.
+    /// supply gate released during settle, takes `after`'s levels.
     pub(crate) fn input(
         &mut self,
         circuit: &Circuit,
@@ -1812,7 +1812,11 @@ impl Actives {
         for (k, (committed, ahead)) in self.committed.iter_mut().zip(&mut self.ahead).enumerate() {
             let watched = circuit.active_watches(k);
             let levels = after.of(watched.clone());
-            if before.of(watched) == levels && !switched.iter().any(|&(slot, _)| slot == k) {
+            if before.of(watched) == levels
+                && !switched
+                    .iter()
+                    .any(|&(slot, switch)| slot == k && matches!(switch, GateSwitch::Released))
+            {
                 continue;
             }
             ahead.input(

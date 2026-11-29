@@ -84,6 +84,7 @@ fn settled(circuit: &Circuit) -> op::Settled {
         None,
         circuit.power_on(),
         &Actives::power_on(circuit),
+        &[],
         None,
         op::OP_BUDGET,
     )
