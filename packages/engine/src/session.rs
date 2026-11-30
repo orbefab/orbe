@@ -104,6 +104,8 @@ pub(crate) struct Accepted {
     /// The furthest end of any attempt toward this step or one before it, rejected, stalled
     /// or cut by a watch. An edge there or later cuts none of them.
     pub(crate) reach: Time,
+    /// Supply-gate cycles closed by this step. A rejected step leaves the count here.
+    cycles: active::SupplyCycles,
 }
 
 /// A step from an accepted one that converged, passed its error check, is located at its
@@ -491,13 +493,14 @@ impl Session {
         let start = Iterate::initial(&circuit);
         let mut solver = Solver::new(&circuit.layout);
         let mut cores = Actives::power_on(&circuit);
+        let power_on = circuit.power_on();
         let start = op::settle(
             &circuit,
             &mut solver,
             Conditions::NOMINAL,
             start,
             None,
-            circuit.power_on(),
+            power_on.clone(),
             &cores,
             &[],
             None,
@@ -506,6 +509,17 @@ impl Session {
         .map_err(fail)?;
         for &(k, switch) in &start.switched {
             cores[k].apply_gate_switch(switch);
+        }
+        let mut cycles = active::SupplyCycles::new(circuit.actives.len());
+        if let Some(fault) = cycles.note(
+            &circuit,
+            Time::ZERO,
+            &power_on,
+            &start.switched,
+            &[],
+            &start.chips,
+        ) {
+            return Err(fail(fault));
         }
         let row = observe::observe(
             &circuit,
@@ -552,6 +566,7 @@ impl Session {
             chips: start.chips,
             levels: start.levels,
             reach: Time::ZERO,
+            cycles,
         };
         let stats = RunStats {
             start_iterations: solver.solves.total(),
@@ -1494,6 +1509,17 @@ impl Session {
             if euler {
                 self.plan = Plan::RESTART;
             }
+            let mut cycles = accepted.cycles.clone();
+            if let Some(fault) = cycles.note(
+                circuit,
+                at,
+                &accepted.chips,
+                &switched_on_landing,
+                &held.switched,
+                &held.chips,
+            ) {
+                return self.ended(at, row, End::Fault(fault));
+            }
             Accepted {
                 at,
                 ranges,
@@ -1504,12 +1530,24 @@ impl Session {
                 chips: held.chips,
                 levels: held.levels,
                 reach,
+                cycles,
             }
         } else {
             if let Some(worst) = paced {
                 self.leaders.pacing[worst] += 1;
             }
             self.plan = if euler { Plan::RESTART } else { planned() };
+            let mut cycles = accepted.cycles.clone();
+            if let Some(fault) = cycles.note(
+                circuit,
+                at,
+                &accepted.chips,
+                &switched_on_landing,
+                &[],
+                &chips,
+            ) {
+                return self.ended(at, row, End::Fault(fault));
+            }
             Accepted {
                 at,
                 past: if euler {
@@ -1526,6 +1564,7 @@ impl Session {
                 chips,
                 levels: levels.clone(),
                 reach,
+                cycles,
             }
         };
         // A flip the chips reacted to is recorded at `at`, even when the restart's
