@@ -1466,6 +1466,9 @@ impl<'p> Circuit<'p> {
         if let Some(world) = world(scene, parts.iter().map(|part| &part.fields)) {
             head["world"] = world;
         }
+        if let Some(network) = &scene.network {
+            head["network"] = network.netlist();
+        }
         let head = Head(head);
         let clean = self.out.is_empty();
         let mut left_out: BTreeMap<usize, Reported> = BTreeMap::new();
@@ -1523,6 +1526,7 @@ impl<'p> Circuit<'p> {
         let mut refs = self.map(nets);
         refs.quiet_floating = self.quiet_floating(nets);
         refs.quiet_warnings = quiet_warnings;
+        refs.network = scene.network.as_ref().map(crate::network::Network::map);
         Some(Netlist {
             json: text,
             parts: parts.len() - left_out.len(),

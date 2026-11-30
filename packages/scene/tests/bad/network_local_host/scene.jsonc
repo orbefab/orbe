@@ -1,0 +1,14 @@
+// A host under .local, which mDNS would serve and the network does not.
+{
+  "format": 2,
+  "parts": {
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "ground": "led1.cathode",
+  "wires": [["r1.b", "led1.anode"], ["led1.cathode", "r1.a"]],
+  "network": {
+    "aps": { "home": { "ssid": "orbe-lab" } },
+    "hosts": { "api.local": { "routes": { "GET /": { "body": "ok" } } } },
+  },
+}
