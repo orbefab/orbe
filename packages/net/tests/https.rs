@@ -2,7 +2,10 @@
 //! the handshake and requests through server TCP, the `http` rows with scheme `https`, a
 //! client's alert as a `tls_alert` row, `close_notify` each way and a TCP close without it, the
 //! handshake timeout, the server's burst inside the in-flight cap, ties with plain HTTP's
-//! deadlines, and a `Clone` taken at any step replaying the same air.
+//! deadlines, and a `Clone` taken at any step replaying the same air. rustls is a dev-dependency
+//! on Linux only, so these run there.
+
+#![cfg(target_os = "linux")]
 
 mod common;
 

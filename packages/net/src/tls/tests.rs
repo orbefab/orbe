@@ -1,14 +1,14 @@
 //! The TLS 1.2 server against rustls, an independent client, and against a scripted client that
 //! frames its records and messages any way a test asks.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use orbe_crypto::gcm;
 use orbe_crypto::prf::tls12_prf_sha256;
 use orbe_crypto::x25519;
 use orbe_model::Sha256;
 
-use super::ca::{LeafCerts, TEST_CA_DER, leaf_cert_der, leaf_public_key};
+use super::ca::{LeafCerts, leaf_cert_der, leaf_public_key};
 use super::server::*;
 use crate::By;
 
@@ -1114,148 +1114,155 @@ fn garbage_never_panics_the_server() {
     }
 }
 
-// rustls, an independent TLS 1.2 client.
+// rustls, an independent TLS 1.2 client, a dev-dependency on Linux only, where the tests run.
+#[cfg(target_os = "linux")]
+mod against_rustls {
+    use std::sync::Arc;
 
-use rustls::pki_types::{CertificateDer, ServerName};
+    use rustls::pki_types::{CertificateDer, ServerName};
 
-fn rustls_client(host: &str, root: &[u8]) -> rustls::ClientConnection {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.add(CertificateDer::from(root.to_vec())).unwrap();
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS12])
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    config.require_ems = true;
-    let name = ServerName::try_from(host.to_string()).unwrap();
-    rustls::ClientConnection::new(Arc::new(config), name).unwrap()
-}
+    use super::*;
+    use crate::tls::ca::TEST_CA_DER;
 
-/// Moves bytes between the two until neither has more, the client's in pieces of at most
-/// `piece` bytes. Returns what the server took and sent.
-fn pump(
-    client: &mut rustls::ClientConnection,
-    server: &mut TlsServer,
-    piece: usize,
-) -> (TlsOut, Result<(), rustls::Error>) {
-    let mut all = TlsOut::default();
-    loop {
-        let mut wire = Vec::new();
-        while client.wants_write() {
-            client.write_tls(&mut wire).unwrap();
-        }
-        let mut answer = Vec::new();
-        for chunk in wire.chunks(piece.max(1)) {
-            let out = feed(server, chunk);
-            answer.extend(&out.bytes);
-            all.app.extend(out.app);
-            all.alerts.extend(out.alerts);
-            all.peer_closed |= out.peer_closed;
-            all.close |= out.close;
-        }
-        all.bytes.extend(&answer);
-        if wire.is_empty() && answer.is_empty() {
-            return (all, Ok(()));
-        }
-        let mut rd = &answer[..];
-        while !rd.is_empty() {
-            client.read_tls(&mut rd).unwrap();
-            if let Err(e) = client.process_new_packets() {
-                // Let the client's alert reach the server.
-                let mut wire = Vec::new();
-                while client.wants_write() {
-                    client.write_tls(&mut wire).unwrap();
-                }
-                let out = feed(server, &wire);
+    fn rustls_client(host: &str, root: &[u8]) -> rustls::ClientConnection {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(CertificateDer::from(root.to_vec())).unwrap();
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS12])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        config.require_ems = true;
+        let name = ServerName::try_from(host.to_string()).unwrap();
+        rustls::ClientConnection::new(Arc::new(config), name).unwrap()
+    }
+
+    /// Moves bytes between the two until neither has more, the client's in pieces of at most
+    /// `piece` bytes. Returns what the server took and sent.
+    fn pump(
+        client: &mut rustls::ClientConnection,
+        server: &mut TlsServer,
+        piece: usize,
+    ) -> (TlsOut, Result<(), rustls::Error>) {
+        let mut all = TlsOut::default();
+        loop {
+            let mut wire = Vec::new();
+            while client.wants_write() {
+                client.write_tls(&mut wire).unwrap();
+            }
+            let mut answer = Vec::new();
+            for chunk in wire.chunks(piece.max(1)) {
+                let out = feed(server, chunk);
+                answer.extend(&out.bytes);
+                all.app.extend(out.app);
                 all.alerts.extend(out.alerts);
+                all.peer_closed |= out.peer_closed;
                 all.close |= out.close;
-                return (all, Err(e));
+            }
+            all.bytes.extend(&answer);
+            if wire.is_empty() && answer.is_empty() {
+                return (all, Ok(()));
+            }
+            let mut rd = &answer[..];
+            while !rd.is_empty() {
+                client.read_tls(&mut rd).unwrap();
+                if let Err(e) = client.process_new_packets() {
+                    // Let the client's alert reach the server.
+                    let mut wire = Vec::new();
+                    while client.wants_write() {
+                        client.write_tls(&mut wire).unwrap();
+                    }
+                    let out = feed(server, &wire);
+                    all.alerts.extend(out.alerts);
+                    all.close |= out.close;
+                    return (all, Err(e));
+                }
             }
         }
     }
-}
 
-#[test]
-fn rustls_completes_the_handshake_with_ems_and_exchanges_data_in_any_pieces() {
-    for piece in [usize::MAX, 1, 7, 1436] {
-        let mut client = rustls_client(API, TEST_CA_DER);
-        let mut server = TlsServer::new(0);
-        let (out, result) = pump(&mut client, &mut server, piece);
-        result.unwrap();
-        assert!(out.alerts.is_empty(), "{out:?}");
-        assert!(!client.is_handshaking() && server.is_open());
-        assert_eq!(
-            client.negotiated_cipher_suite().unwrap().suite(),
-            rustls::CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
-        );
-        assert_eq!(
-            client.negotiated_key_exchange_group().unwrap().name(),
-            rustls::NamedGroup::X25519
-        );
+    #[test]
+    fn rustls_completes_the_handshake_with_ems_and_exchanges_data_in_any_pieces() {
+        for piece in [usize::MAX, 1, 7, 1436] {
+            let mut client = rustls_client(API, TEST_CA_DER);
+            let mut server = TlsServer::new(0);
+            let (out, result) = pump(&mut client, &mut server, piece);
+            result.unwrap();
+            assert!(out.alerts.is_empty(), "{out:?}");
+            assert!(!client.is_handshaking() && server.is_open());
+            assert_eq!(
+                client.negotiated_cipher_suite().unwrap().suite(),
+                rustls::CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+            );
+            assert_eq!(
+                client.negotiated_key_exchange_group().unwrap().name(),
+                rustls::NamedGroup::X25519
+            );
 
-        use std::io::{Read, Write};
-        client
-            .writer()
-            .write_all(b"GET /config HTTP/1.1\r\nHost: api.orbe.test\r\n\r\n")
-            .unwrap();
-        let (out, result) = pump(&mut client, &mut server, piece);
-        result.unwrap();
-        assert_eq!(
-            out.app,
-            b"GET /config HTTP/1.1\r\nHost: api.orbe.test\r\n\r\n"
-        );
+            use std::io::{Read, Write};
+            client
+                .writer()
+                .write_all(b"GET /config HTTP/1.1\r\nHost: api.orbe.test\r\n\r\n")
+                .unwrap();
+            let (out, result) = pump(&mut client, &mut server, piece);
+            result.unwrap();
+            assert_eq!(
+                out.app,
+                b"GET /config HTTP/1.1\r\nHost: api.orbe.test\r\n\r\n"
+            );
 
-        // A reply larger than a record.
-        let reply = vec![b'z'; MAX_PLAINTEXT + 100];
-        let mut bytes = Vec::new();
-        server.send_app(&reply, &mut bytes);
-        let mut rd = &bytes[..];
-        while !rd.is_empty() {
-            client.read_tls(&mut rd).unwrap();
-            client.process_new_packets().unwrap();
+            // A reply larger than a record.
+            let reply = vec![b'z'; MAX_PLAINTEXT + 100];
+            let mut bytes = Vec::new();
+            server.send_app(&reply, &mut bytes);
+            let mut rd = &bytes[..];
+            while !rd.is_empty() {
+                client.read_tls(&mut rd).unwrap();
+                client.process_new_packets().unwrap();
+            }
+            let mut got = Vec::new();
+            let _ = client.reader().read_to_end(&mut got);
+            assert_eq!(got, reply);
+
+            // close_notify each way.
+            client.send_close_notify();
+            let (out, result) = pump(&mut client, &mut server, piece);
+            result.unwrap();
+            assert!(out.peer_closed);
+            let mut back = TlsOut::default();
+            server.close_notify(&mut back);
+            client.read_tls(&mut &back.bytes[..]).unwrap();
+            let state = client.process_new_packets().unwrap();
+            assert!(state.peer_has_closed());
         }
-        let mut got = Vec::new();
-        let _ = client.reader().read_to_end(&mut got);
-        assert_eq!(got, reply);
-
-        // close_notify each way.
-        client.send_close_notify();
-        let (out, result) = pump(&mut client, &mut server, piece);
-        result.unwrap();
-        assert!(out.peer_closed);
-        let mut back = TlsOut::default();
-        server.close_notify(&mut back);
-        client.read_tls(&mut &back.bytes[..]).unwrap();
-        let state = client.process_new_packets().unwrap();
-        assert!(state.peer_has_closed());
     }
-}
 
-#[test]
-fn rustls_refusing_the_chain_or_the_name_sends_an_alert_the_server_records() {
-    // A root that did not sign the leaf.
-    let mut client = rustls_client(API, &leaf_cert_der(OTHER));
-    let mut server = TlsServer::new(0);
-    let (out, result) = pump(&mut client, &mut server, usize::MAX);
-    assert!(result.is_err());
-    assert!(out.close);
-    let [(By::Station, AlertLevel::Fatal, alert)] = out.alerts[..] else {
-        panic!("{out:?}");
-    };
-    assert!(
-        matches!(alert, TlsAlert::UNKNOWN_CA | TlsAlert::BAD_CERTIFICATE),
-        "{alert:?}"
-    );
+    #[test]
+    fn rustls_refusing_the_chain_or_the_name_sends_an_alert_the_server_records() {
+        // A root that did not sign the leaf.
+        let mut client = rustls_client(API, &leaf_cert_der(OTHER));
+        let mut server = TlsServer::new(0);
+        let (out, result) = pump(&mut client, &mut server, usize::MAX);
+        assert!(result.is_err());
+        assert!(out.close);
+        let [(By::Station, AlertLevel::Fatal, alert)] = out.alerts[..] else {
+            panic!("{out:?}");
+        };
+        assert!(
+            matches!(alert, TlsAlert::UNKNOWN_CA | TlsAlert::BAD_CERTIFICATE),
+            "{alert:?}"
+        );
 
-    // A name the server has no leaf for gets the default leaf, which the client refuses.
-    let mut client = rustls_client("plain.orbe.test", TEST_CA_DER);
-    let mut server = TlsServer::new(0);
-    let (out, result) = pump(&mut client, &mut server, usize::MAX);
-    assert!(result.is_err());
-    assert_eq!(server.sni(), Some("plain.orbe.test"));
-    assert_eq!(
-        out.alerts,
-        [(By::Station, AlertLevel::Fatal, TlsAlert::BAD_CERTIFICATE)]
-    );
+        // A name the server has no leaf for gets the default leaf, which the client refuses.
+        let mut client = rustls_client("plain.orbe.test", TEST_CA_DER);
+        let mut server = TlsServer::new(0);
+        let (out, result) = pump(&mut client, &mut server, usize::MAX);
+        assert!(result.is_err());
+        assert_eq!(server.sni(), Some("plain.orbe.test"));
+        assert_eq!(
+            out.alerts,
+            [(By::Station, AlertLevel::Fatal, TlsAlert::BAD_CERTIFICATE)]
+        );
+    }
 }
