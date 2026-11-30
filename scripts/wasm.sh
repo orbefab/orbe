@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds packages/wasm into one wasm-bindgen package that loads in a browser module Worker and in a
 # node worker thread. The folder holds orbe_wasm.js, orbe_wasm_bg.wasm, their two .d.ts files,
-# worker.js, package.json, LICENSE-MIT, and LICENSE-APACHE. docs/wasm.md says how to load it.
+# worker.js, package.json, LICENSE-MIT, LICENSE-APACHE, and THIRD_PARTY_LICENSES.
+# docs/wasm.md says how to load it.
 #
 # Usage: scripts/wasm.sh [OUT_DIR]
 #
@@ -353,6 +354,7 @@ cat >"$out/package.json" <<EOF
   "files": [
     "LICENSE-APACHE",
     "LICENSE-MIT",
+    "THIRD_PARTY_LICENSES",
     "package.json",
     "orbe_wasm.d.ts",
     "orbe_wasm.js",
@@ -366,4 +368,8 @@ cat >"$out/package.json" <<EOF
 }
 EOF
 cp "$repo/LICENSE-APACHE" "$repo/LICENSE-MIT" "$repo/packages/wasm/worker.js" "$out/"
+python3 "$repo/scripts/third-party-licenses.py" \
+  --target wasm32-unknown-unknown \
+  --package orbe-wasm \
+  --out "$out/THIRD_PARTY_LICENSES"
 echo "$out"
