@@ -19,7 +19,7 @@
 //! [`Arc`], which every copy shares, and the rest is small. Its inputs are times and frames,
 //! so equal networks given equal calls stay equal, and a run split at any limit is the same
 //! run. Its nonces and keys come from a fixed seed, so they too are the same on every run.
-//! Nothing in the engine builds one yet.
+//! The engine builds one from a netlist's `network`.
 //!
 //! It sends a station its Data frames at the fastest rate both name, up to 54 Mb/s ERP-OFDM,
 //! and its EAPOL-Key, management, group and Null frames at 1 Mb/s, its lowest basic rate, as
@@ -248,8 +248,23 @@ impl Config {
     /// Registers a declarative HTTP/HTTPS virtual host and adds its hostname to the subnet's DNS
     /// names. Non-TLS hosts are served on TCP port 80. A TLS host is served on port 443 alone,
     /// behind the leaf certificate this builds for it, and a plain request for it on port 80
-    /// gets a reset.
-    pub fn with_http_host(mut self, host: HttpHost) -> Config {
+    /// gets a reset. `None` when that port is already a TCP or MQTT listener: the subnet
+    /// registers HTTP before MQTT, so a shared port would let the HTTP acceptor answer an
+    /// MQTT CONNECT. A second host of the same scheme shares the one listener.
+    pub fn with_http_host(mut self, host: HttpHost) -> Option<Config> {
+        let port = if host.is_tls() {
+            http::HTTPS_PORT
+        } else {
+            http::HTTP_PORT
+        };
+        let opens = if host.is_tls() {
+            !self.http.has_tls_hosts()
+        } else {
+            !self.http.has_plain_hosts()
+        };
+        if opens && self.listener_taken(port) {
+            return None;
+        }
         if !host.hostname().is_empty() {
             push_dns_name(&mut self.subnet.names, host.hostname());
         }
@@ -257,7 +272,7 @@ impl Config {
             self.tls_certs.insert(host.hostname());
         }
         self.http.insert(host);
-        self
+        Some(self)
     }
 
     /// The configured HTTP/HTTPS virtual-host route table.
@@ -266,22 +281,33 @@ impl Config {
     }
 
     /// Opens TCP `port` on the router for passive connections from t = 0. Port 0 is ignored.
-    pub fn with_tcp_port(mut self, port: u16) -> Config {
-        if port != 0
-            && let Err(pos) = self.tcp_ports.binary_search(&port)
-        {
+    /// The same port twice is one listener. `None` when HTTP, HTTPS, or the MQTT broker
+    /// already listens there.
+    pub fn with_tcp_port(mut self, port: u16) -> Option<Config> {
+        if port == 0 || self.tcp_ports.binary_search(&port).is_ok() {
+            return Some(self);
+        }
+        if self.listener_taken(port) {
+            return None;
+        }
+        if let Err(pos) = self.tcp_ports.binary_search(&port) {
             self.tcp_ports.insert(pos, port);
         }
-        self
+        Some(self)
     }
 
     /// Enables the built-in MQTT 3.1.1 broker from `t = 0`. If `mqtt.host` is set, that hostname
-    /// is added to DNS resolving to the router address. Port 0 is ignored. The broker closes a
-    /// connection whose unparsed bytes pass 256 KiB, and every session end or broker close emits
+    /// is added to DNS resolving to the router address. Port 0 is ignored and leaves the broker
+    /// off. `None` when that port is already an HTTP, HTTPS, or TCP listener. Replacing a broker
+    /// that was already set keeps a single MQTT listener. The broker closes a connection whose
+    /// unparsed bytes pass 256 KiB, and every session end or broker close emits
     /// [`Event::MqttDisconn`] with a [`MqttDisconnReason`].
-    pub fn with_mqtt(mut self, mqtt: MqttConfig) -> Config {
+    pub fn with_mqtt(mut self, mqtt: MqttConfig) -> Option<Config> {
         if mqtt.port == 0 {
-            return self;
+            return Some(self);
+        }
+        if self.http_or_tcp(mqtt.port) {
+            return None;
         }
         if let Some(host) = mqtt.host.as_deref()
             && !host.is_empty()
@@ -289,7 +315,20 @@ impl Config {
             push_dns_name(&mut self.subnet.names, host);
         }
         self.mqtt = Some(mqtt);
-        self
+        Some(self)
+    }
+
+    /// Whether plain HTTP, HTTPS, or a TCP listener already has `port`. A second host of a
+    /// scheme that is already listening does not count: that scheme has one listener.
+    fn http_or_tcp(&self, port: u16) -> bool {
+        (port == http::HTTP_PORT && self.http.has_plain_hosts())
+            || (port == http::HTTPS_PORT && self.http.has_tls_hosts())
+            || self.tcp_ports.binary_search(&port).is_ok()
+    }
+
+    /// Whether `port` already belongs to HTTP, HTTPS, a TCP listener, or the MQTT broker.
+    fn listener_taken(&self, port: u16) -> bool {
+        self.http_or_tcp(port) || self.mqtt.as_ref().is_some_and(|mqtt| mqtt.port == port)
     }
 
     /// The built-in MQTT broker configuration, when enabled.
@@ -530,9 +569,25 @@ impl Network {
 
     /// Registers a declarative HTTP/HTTPS virtual host on this network, adding its hostname to
     /// DNS and opening TCP port 80 when the host is plain HTTP, or building its leaf certificate
-    /// and opening port 443 when it is TLS.
-    pub fn add_http_host(&mut self, host: HttpHost) {
+    /// and opening port 443 when it is TLS. Returns whether the host was installed. `false`
+    /// when this is the first host of that scheme and the port already belongs to HTTP, HTTPS,
+    /// a TCP listener, or the MQTT broker: the network is unchanged, as with
+    /// [`Config::with_http_host`]. A second host of the same scheme shares the one listener.
+    pub fn add_http_host(&mut self, host: HttpHost) -> bool {
         let tls = host.is_tls();
+        let port = if tls {
+            http::HTTPS_PORT
+        } else {
+            http::HTTP_PORT
+        };
+        let opens = if tls {
+            !self.config.http.has_tls_hosts()
+        } else {
+            !self.config.http.has_plain_hosts()
+        };
+        if opens && self.config.listener_taken(port) {
+            return false;
+        }
         let config = Arc::make_mut(&mut self.config);
         if !host.hostname().is_empty() {
             push_dns_name(&mut config.subnet.names, host.hostname());
@@ -541,12 +596,8 @@ impl Network {
             config.tls_certs.insert(host.hostname());
         }
         config.http.insert(host);
-        let port = if tls {
-            http::HTTPS_PORT
-        } else {
-            http::HTTP_PORT
-        };
         self.state.subnet.tcp.listen(port);
+        true
     }
 
     /// Completed HTTP exchanges recorded by the router's HTTP responder, in chronological order.
@@ -764,7 +815,9 @@ impl Network {
 
     /// Injects a broker-originated MQTT PUBLISH at `at`, updating topic state (and retained state
     /// when `retain` is true) and delivering QoS 0 PUBLISH packets to matching connected
-    /// subscribers.
+    /// subscribers. A deadline still owed by `at` runs first, so its row is before this publish.
+    /// A topic the broker would refuse, or a network with no broker, changes nothing, including
+    /// how far the network has run.
     pub fn mqtt_publish(
         &mut self,
         at: Time,
@@ -773,6 +826,18 @@ impl Network {
         retain: bool,
     ) -> Result<(), MqttPublishError> {
         self.check_time(at).map_err(MqttPublishError::PastEvent)?;
+        if self.state.subnet.mqtt.is_none() {
+            return Err(MqttPublishError::NotEnabled);
+        }
+        if !subnet::mqtt::is_valid_topic_name(topic) {
+            return Err(MqttPublishError::InvalidTopic);
+        }
+        // The caller lands a frame that ends by `at`. Running it here would take that stop.
+        let stop = self.run_until(at);
+        debug_assert!(
+            stop.is_none(),
+            "a publish runs only where the network has no frame ending"
+        );
         let config = Arc::clone(&self.config);
         let outcome = self
             .state

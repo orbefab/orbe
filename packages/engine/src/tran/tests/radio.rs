@@ -1270,6 +1270,7 @@ fn the_stock_esp_mqtt_client_connects_by_hostname_exchanges_messages_and_pings()
                 .with_host("mqtt.orbe.test")
                 .with_retained("cmd/relay", b"off"),
         )
+        .expect("the broker listens on 1883")
     });
     let mut session = open(&netlist, Vec::new(), BUDGET);
 
@@ -1289,22 +1290,16 @@ fn the_stock_esp_mqtt_client_connects_by_hostname_exchanges_messages_and_pings()
         }
         if !live_sent && sub_seen_ms.is_some_and(|seen| t_ms >= seen + 100) {
             session
-                .with_network(|net, at| net.mqtt_publish(at, "cmd/relay", b"on", false).unwrap())
-                .expect("network present");
+                .mqtt_publish("cmd/relay", b"on")
+                .expect("live publish");
             live_sent = true;
         }
         t_ms += 100;
     }
 
-    let (reply_topic, retained_cmd, clients) = session
-        .with_network(|net, _| {
-            (
-                net.mqtt_topic("state/relay").map(<[u8]>::to_vec),
-                net.mqtt_retained("cmd/relay").map(<[u8]>::to_vec),
-                net.mqtt_clients(),
-            )
-        })
-        .expect("network present");
+    let reply_topic = session.mqtt_topic("state/relay").map(<[u8]>::to_vec);
+    let retained_cmd = session.mqtt_retained("cmd/relay").map(<[u8]>::to_vec);
+    let clients = session.mqtt_clients();
     assert_eq!(reply_topic.as_deref(), Some(&b"ack:on"[..]));
     assert_eq!(retained_cmd.as_deref(), Some(&b"off"[..]));
     assert_eq!(clients.len(), 1);
@@ -1427,7 +1422,7 @@ fn the_stock_esp_mqtt_client_connects_by_hostname_exchanges_messages_and_pings()
 /// A stock Arduino-ESP32 `HTTPClient` sketch resolves hostnames via DNS and sends GET and POST
 /// requests over plain HTTP on both one reused keep-alive connection and separate connections,
 /// printing status codes and bodies while `orbe-net` logs each `Event::Http` row with no lost or
-/// dropped frames and no diagnostics.
+/// dropped frames. The one request for a route the host does not serve warns once.
 #[test]
 fn the_stock_httpclient_runs_get_and_post_over_reused_and_separate_connections() {
     let stop_ms = 3_500u64;
@@ -1457,7 +1452,30 @@ fn the_stock_httpclient_runs_get_and_post_over_reused_and_separate_connections()
         .expect("network present");
 
     let status = session.advance_to(Time::from_ps(stop_ms * MS));
-    runs_to_its_stop(&session, status);
+    assert_eq!(status, Status::Stopped, "{:?}", session.fault());
+    let unmatched: Vec<_> = session
+        .diagnostics()
+        .into_iter()
+        .map(|d| match d {
+            Diagnostic::NetworkHttp {
+                method,
+                host,
+                path,
+                status,
+                ..
+            } => (method, host, path, status),
+            other => panic!("unexpected diagnostic {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        unmatched,
+        [(
+            "GET".into(),
+            "plain.orbe.test".into(),
+            "/missing".into(),
+            404
+        )]
+    );
 
     let text = printed(&session);
     assert!(
@@ -1598,7 +1616,10 @@ fn the_stock_httpclient_runs_get_and_post_over_reused_and_separate_connections()
 /// The stock HTTPS app on a network with a plain host and a TLS host, run to `stop_ms`, in
 /// steps of `step` ps from 1840 ms when given. Returns what UART0 printed, the network's rows
 /// and the frames on the air from 1840 ms.
-fn https_session(stop_ms: u64, step: Option<u64>) -> (String, Vec<orbe_net::Row>, Vec<AirFrame>) {
+fn https_session(
+    stop_ms: u64,
+    step: Option<u64>,
+) -> (String, Vec<orbe_net::Row>, Vec<AirFrame>, Vec<Diagnostic>) {
     let netlist = stock_wifi("esp32s3-stock-https", NETWORK, stop_ms);
     let mut session = open(&netlist, Vec::new(), BUDGET);
     session
@@ -1632,14 +1653,20 @@ fn https_session(stop_ms: u64, step: Option<u64>) -> (String, Vec<orbe_net::Row>
         }
     }
     let status = session.advance_to(Time::from_ps(stop_ms * MS));
-    runs_to_its_stop(&session, status);
+    assert_eq!(status, Status::Stopped, "{:?}", session.fault());
+    let diagnostics = session.diagnostics();
     let mut aired: Vec<AirFrame> = Vec::new();
     for (_, frame) in session.actives.aired() {
         if frame.start.as_ps() >= from && !aired.iter().any(|f| f.end == frame.end) {
             aired.push(frame.clone());
         }
     }
-    (printed(&session), session.network_rows().to_vec(), aired)
+    (
+        printed(&session),
+        session.network_rows().to_vec(),
+        aired,
+        diagnostics,
+    )
 }
 
 /// A stock `WiFiClientSecure` and `HTTPClient` sketch makes HTTPS requests to the router's TLS
@@ -1648,7 +1675,7 @@ fn https_session(stop_ms: u64, step: Option<u64>) -> (String, Vec<orbe_net::Row>
 /// alert in a `tls_alert` row, and with plain HTTP to an HTTPS-only host, which gets a reset.
 #[test]
 fn the_stock_wificlientsecure_makes_https_requests_and_refuses_a_wrong_ca_or_host() {
-    let (text, rows, _) = https_session(3_000, None);
+    let (text, rows, _, diagnostics) = https_session(3_000, None);
     for expected in [
         "ip 192.168.1.100\n",
         "s1 201 ok err ",
@@ -1707,6 +1734,31 @@ fn the_stock_wificlientsecure_makes_https_requests_and_refuses_a_wrong_ca_or_hos
             .any(|r| matches!(r.event, Event::Lost { .. } | Event::Dropped { .. })),
         "no lost or dropped air frames: {rows:?}"
     );
+    let mut http = Vec::new();
+    let mut tls = Vec::new();
+    for diagnostic in &diagnostics {
+        match diagnostic {
+            Diagnostic::NetworkHttp {
+                method,
+                host,
+                path,
+                status,
+                ..
+            } => http.push((method.as_str(), host.as_str(), path.as_str(), *status)),
+            Diagnostic::NetworkTls { host, at, .. } => {
+                let message = diagnostic.message_with(&|r| r.to_string());
+                assert!(
+                    message.contains("pin the Orbe test CA or call setInsecure()"),
+                    "{message}"
+                );
+                assert!(message.contains(&format!("{} ps", at.as_ps())), "{message}");
+                tls.push(host.as_str());
+            }
+            other => panic!("unexpected diagnostic {other:?}"),
+        }
+    }
+    assert_eq!(http, [("GET", "192.168.1.1", "/config", 404)]);
+    assert_eq!(tls, ["api.orbe.test", "plain.orbe.test"]);
 }
 
 /// The stock HTTPS app's handshakes run the same in odd steps as straight, so a checkpoint and
@@ -1867,5 +1919,135 @@ fn stock_arduino_analog_read_on_adc1_and_adc2_before_and_after_wifi_connects() {
     assert!(
         busy > 0,
         "expected arbiter contention (analogRead == 65535) during active TX: {tx_line}"
+    );
+}
+
+/// `NETWORK` plus `extra` fields inside the object: the hosts and the broker the netlist serves.
+fn served(extra: &str) -> String {
+    format!(
+        r#", "network": {{ "ssid": "orbe", "bssid": "02:6f:72:62:65:01", "channel": 6, "passphrase": "orbe-password", "epoch_s": 1773480360{extra} }}"#
+    )
+}
+
+/// One stock sketch of each kind, with the hosts and the broker written in the netlist.
+#[test]
+fn the_netlist_serves_http_https_and_mqtt_to_the_stock_sketches() {
+    let http = served(
+        r#", "hosts": {
+            "plain.orbe.test": {"routes": {
+                "GET /config": {"json": {"interval_s": 5}},
+                "POST /readings": {"status": 201, "body": "ok"}
+            }},
+            "other.orbe.test": {"routes": {"POST /echo": {"body": "accepted"}}}
+        }"#,
+    );
+    let netlist = stock_wifi("esp32s3-stock-http", &http, 3_500);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let status = session.advance_to(Time::from_ps(3_500 * MS));
+    assert_eq!(status, Status::Stopped, "{:?}", session.fault());
+    let text = printed(&session);
+    assert!(
+        text.contains("r1 200 {\"interval_s\":5}\n"),
+        "HTTP GET from the netlist:\n{text}"
+    );
+    assert_eq!(
+        session
+            .http_log()
+            .iter()
+            .filter(|row| row.method == "GET" && row.path == "/config" && row.status == 200)
+            .count(),
+        2
+    );
+    let mut diagnostics = Vec::new();
+    let files = session.outcome(&mut diagnostics).trace.unwrap().files();
+    let log = String::from_utf8(
+        files
+            .iter()
+            .find(|(name, _)| *name == "network.jsonl")
+            .expect("network.jsonl")
+            .1
+            .clone(),
+    )
+    .unwrap();
+    assert!(
+        log.lines()
+            .any(|line| line.contains(r#""event":"http""#) && line.contains(r#""part":"u1""#)),
+        "{log}"
+    );
+
+    let https = served(
+        r#", "hosts": {
+            "plain.orbe.test": {"routes": {"GET /config": {"json": {"plain": true}}}},
+            "api.orbe.test": {"tls": true, "routes": {
+                "POST /readings": {"status": 201, "body": "ok"},
+                "GET /config": {"json": {"interval_s": 5}}
+            }}
+        }"#,
+    );
+    let netlist = stock_wifi("esp32s3-stock-https", &https, 3_000);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let status = session.advance_to(Time::from_ps(3_000 * MS));
+    assert_eq!(status, Status::Stopped, "{:?}", session.fault());
+    let text = printed(&session);
+    assert!(
+        text.contains("s1 201 ok err "),
+        "HTTPS POST with the test CA:\n{text}"
+    );
+    assert!(session.http_log().iter().any(|row| {
+        row.scheme == orbe_net::HttpScheme::Https
+            && row.method == "POST"
+            && row.host == "api.orbe.test"
+            && row.status == 201
+    }));
+    let tls: Vec<_> = session
+        .diagnostics()
+        .into_iter()
+        .filter_map(|d| match d {
+            Diagnostic::NetworkTls { host, .. } => Some(host),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tls, ["api.orbe.test", "plain.orbe.test"]);
+
+    let mqtt = served(r#", "mqtt": {"host": "mqtt.orbe.test", "retained": {"cmd/relay": "off"}}"#);
+    let netlist = stock_wifi("esp32s3-stock-mqtt", &mqtt, 6_500);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let mut live_sent = false;
+    let mut sub_seen_ms = None;
+    let mut t_ms = 100u64;
+    while t_ms < 6_500 {
+        assert_eq!(
+            session.advance_to(Time::from_ps(t_ms * MS)),
+            Status::Running,
+            "{:?}",
+            session.fault()
+        );
+        if sub_seen_ms.is_none()
+            && session
+                .network_rows()
+                .iter()
+                .any(|row| matches!(&row.event, Event::MqttSub { topic, .. } if topic == "cmd/#"))
+        {
+            sub_seen_ms = Some(t_ms);
+        }
+        if !live_sent && sub_seen_ms.is_some_and(|seen| t_ms >= seen + 100) {
+            session
+                .mqtt_publish("cmd/relay", b"on")
+                .expect("live publish");
+            live_sent = true;
+        }
+        t_ms += 100;
+    }
+    assert!(live_sent, "the sketch never subscribed");
+    assert_eq!(session.mqtt_topic("state/relay"), Some(&b"ack:on"[..]));
+    assert_eq!(session.mqtt_retained("cmd/relay"), Some(&b"off"[..]));
+    let text = printed(&session);
+    assert!(
+        text.contains("mqtt rx cmd/relay=off retain=1 qos=0\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("mqtt rx cmd/relay=on retain=0 qos=0\n"),
+        "{text}"
     );
 }

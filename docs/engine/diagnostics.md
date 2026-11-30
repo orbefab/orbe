@@ -15,7 +15,7 @@ A diagnostic is one JSON object. The fields are written in this order.
 
 The run sorts diagnostics by `t_ps`, then `code`, then `refs`, then the JSON bytes of the whole object. A `null` time sorts before a number, so every input finding precedes a solver finding.
 
-A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as [engine.md](engine.md#sessions) says. The folder's warnings are `net.floating`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.link_miswired`, `chip.floating_input`, `chip.unmodeled_register` and `chip.restart`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [engine.md](engine.md#sessions) says when the samples are taken.
+A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as [engine.md](engine.md#sessions) says. The folder's warnings are `net.floating`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.link_miswired`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http` and `network.tls`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [engine.md](engine.md#sessions) says when the samples are taken.
 
 A run whose diagnostics are all warnings still writes the operating point. A run with an error writes the observations it reached, as [run-folder.md](run-folder.md#observationsjson) says. That is `{}` when nothing solved, as at t = 0. A transient keeps its grid rows before the error, and its last accepted step is the last row. Its observations end there. A warning found before that error is kept, including a rating sampled on any accepted step before it.
 
@@ -295,6 +295,34 @@ The message is:
 `data` is `{}`.
 
 Parse checks it, so the netlist is refused and nothing solves. An ideal source across one net has a branch row of zeros, which the solve would report as `solver.singular` at the source. A wire from a board's 5V straight to its GND does this on a board whose USB source feeds 5V with nothing in between. A source of 0 V across one net is the same short.
+
+## network.http
+
+Severity `warning`. No refs. `t_ps` is the time of the first request for that method, host and path.
+
+The message is:
+
+```text
+{method} {host}{path} got {status}, breaking rule unmatched_route at {t_ps} ps, the first time
+```
+
+`data` holds `host`, `method`, `path`, `rule` and `status`. `rule` is `unmatched_route`. `status` is 404 or 405.
+
+A request the router answers with 404 or 405 breaks the rule. The same method, host and path warns once, at that first row's time, however many times it is requested again. A different path warns again, and so does a different method on the same path. A 405 is unmatched the same way a 404 is. A request that gets any other status does not warn.
+
+## network.tls
+
+Severity `warning`. No refs. `t_ps` is the time of the first alert that client sent for that host.
+
+The message is:
+
+```text
+{host} sent a TLS alert at {t_ps} ps, breaking rule client_alert, the first time; pin the Orbe test CA or call setInsecure()
+```
+
+`data` holds `host` and `rule`. `rule` is `client_alert`.
+
+A TLS alert the station sends on the router's HTTPS port breaks the rule. One host warns once, at that first row's time. A second host warns on its own. An alert the router sends does not warn. A `close_notify` makes no row and no warning.
 
 ## solver.singular
 

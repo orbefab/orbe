@@ -35,7 +35,8 @@ use packet::{
     ConnectPacket, ParseOutcome, PublishPacket, Will, encode_connack, encode_pingresp,
     encode_puback, encode_publish, encode_suback, encode_unsuback, parse_packet,
 };
-use topic::{is_valid_topic_name, topic_matches};
+pub(crate) use topic::is_valid_topic_name;
+use topic::topic_matches;
 
 /// Default MQTT over TCP port.
 pub const MQTT_PORT: u16 = 1883;

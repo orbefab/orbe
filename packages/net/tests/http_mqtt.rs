@@ -9,6 +9,7 @@ mod common;
 use common::lan::{self, LEASE, ROUTER, TCP_ACK, TCP_FIN, TCP_PSH, TCP_SYN, TcpSegment};
 use common::{Air, BSSID, Rng, STA, Script, clear, data_sent, ms};
 use orbe_model::Time;
+use orbe_model::air::{Ack, AirFrame};
 use orbe_net::{
     Config, HTTP_PORT, HttpHost, HttpMethod, HttpRoute, KEEPALIVE_TIMEOUT_PS, MQTT_PORT,
     MqttConfig, Network, Security,
@@ -50,7 +51,9 @@ fn config() -> Config {
             "/config",
             HttpRoute::ok_json(r#"{"interval_s":5}"#),
         ))
+        .unwrap()
         .with_mqtt(MqttConfig::new().with_host("mqtt.orbe.test"))
+        .unwrap()
 }
 
 fn sta_tcp(sport: u16, dport: u16, seq: u32, ack: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
@@ -391,4 +394,231 @@ fn http_and_mqtt_on_one_subnet_split_and_rewind_identically() {
         assert_eq!(re_net.http_requests(), want_net.http_requests());
         assert_eq!(re_net.mqtt_clients(), want_net.mqtt_clients());
     }
+}
+
+/// MQTT on port 80 used to be swallowed by the HTTP acceptor, which answered CONNECT with 400.
+/// The builders refuse the shared port instead, in either order, and the same for 443 and a
+/// TCP listener.
+#[test]
+fn mqtt_on_port_80_is_not_swallowed_by_the_http_acceptor() {
+    let base = Config::new(common::SSID, BSSID, common::channel(), Security::Open).unwrap();
+    let plain = HttpHost::new("plain.orbe.test").route(HttpMethod::Get, "/ok", HttpRoute::ok("ok"));
+    let tls = HttpHost::tls("api.orbe.test").route(HttpMethod::Get, "/ok", HttpRoute::ok("ok"));
+    let on = |port: u16| {
+        MqttConfig::new()
+            .with_port(port)
+            .with_host("mqtt.orbe.test")
+    };
+
+    assert!(
+        base.clone()
+            .with_http_host(plain.clone())
+            .unwrap()
+            .with_mqtt(on(HTTP_PORT))
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_mqtt(on(HTTP_PORT))
+            .unwrap()
+            .with_http_host(plain.clone())
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_http_host(tls.clone())
+            .unwrap()
+            .with_mqtt(on(443))
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_mqtt(on(443))
+            .unwrap()
+            .with_http_host(tls)
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_tcp_port(7000)
+            .unwrap()
+            .with_mqtt(on(7000))
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_mqtt(on(7000))
+            .unwrap()
+            .with_tcp_port(7000)
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_http_host(plain.clone())
+            .unwrap()
+            .with_tcp_port(HTTP_PORT)
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_tcp_port(HTTP_PORT)
+            .unwrap()
+            .with_http_host(plain.clone())
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_http_host(plain.clone())
+            .unwrap()
+            .with_mqtt(MqttConfig::new().with_host("mqtt.orbe.test"))
+            .is_some()
+    );
+    assert!(
+        base.clone()
+            .with_http_host(plain)
+            .unwrap()
+            .with_http_host(HttpHost::new("other.orbe.test"))
+            .is_some()
+    );
+    assert!(
+        base.with_http_host(HttpHost::tls("api.orbe.test"))
+            .unwrap()
+            .with_mqtt(on(HTTP_PORT))
+            .is_some()
+    );
+}
+
+/// `add_http_host` refuses a port HTTP, HTTPS, TCP or the broker already has, and leaves an
+/// MQTT broker on port 80 answering CONNECT. A second host of a scheme that is already
+/// listening is installed.
+#[test]
+fn add_http_host_refuses_a_port_another_listener_has() {
+    let base = Config::new(common::SSID, BSSID, common::channel(), Security::Open).unwrap();
+    let plain = HttpHost::new("plain.orbe.test").route(HttpMethod::Get, "/ok", HttpRoute::ok("ok"));
+    let tls = HttpHost::tls("api.orbe.test").route(HttpMethod::Get, "/ok", HttpRoute::ok("ok"));
+
+    let mut broker = Network::new(
+        base.clone()
+            .with_mqtt(
+                MqttConfig::new()
+                    .with_port(HTTP_PORT)
+                    .with_host("mqtt.orbe.test"),
+            )
+            .unwrap(),
+    );
+    assert!(!broker.add_http_host(plain.clone()));
+    let back = mqtt_handshake(broker, HTTP_PORT);
+    assert!(
+        back.windows(CONNACK.len()).any(|window| window == CONNACK),
+        "CONNECT was not answered with CONNACK: {}",
+        String::from_utf8_lossy(&back)
+    );
+
+    let mut https = Network::new(
+        base.clone()
+            .with_mqtt(MqttConfig::new().with_port(443).with_host("mqtt.orbe.test"))
+            .unwrap(),
+    );
+    assert!(!https.add_http_host(tls));
+
+    let mut tcp = Network::new(base.clone().with_tcp_port(HTTP_PORT).unwrap());
+    assert!(!tcp.add_http_host(plain.clone()));
+
+    let mut free = Network::new(
+        base.with_mqtt(MqttConfig::new().with_host("mqtt.orbe.test"))
+            .unwrap(),
+    );
+    assert!(free.add_http_host(plain));
+    assert!(free.add_http_host(HttpHost::new("other.orbe.test")));
+}
+
+fn mqtt_handshake(mut net: Network, port: u16) -> Vec<u8> {
+    let mut aired = Vec::new();
+    let sport = 41001u16;
+    let isn = 0x2000u32;
+    hear_frame(&mut net, &mut aired, ms(10.0), common::auth(0, 1));
+    hear_frame(
+        &mut net,
+        &mut aired,
+        ms(12.0),
+        common::assoc(common::SSID, None),
+    );
+    hear_frame(
+        &mut net,
+        &mut aired,
+        ms(30.0),
+        sta_tcp(sport, port, isn, 0, TCP_SYN, &[]),
+    );
+    run_net(&mut net, &mut aired, ms(50.0));
+    let Some(synack) = tcp_to_station(&aired, sport)
+        .into_iter()
+        .find(|seg| seg.flags & TCP_SYN != 0)
+    else {
+        return Vec::new();
+    };
+    let srv = synack.seq.wrapping_add(1);
+    hear_frame(
+        &mut net,
+        &mut aired,
+        ms(55.0),
+        sta_tcp(sport, port, isn + 1, srv, TCP_ACK, &[]),
+    );
+    let mut body = vec![0, 4];
+    body.extend(b"MQTT");
+    body.extend([4, 2]);
+    body.extend(0u16.to_be_bytes());
+    body.extend(5u16.to_be_bytes());
+    body.extend(b"cport");
+    let connect = packet(0x10, &body);
+    hear_frame(
+        &mut net,
+        &mut aired,
+        ms(70.0),
+        sta_tcp(sport, port, isn + 1, srv, TCP_PSH | TCP_ACK, &connect),
+    );
+    run_net(&mut net, &mut aired, ms(100.0));
+    tcp_to_station(&aired, sport)
+        .into_iter()
+        .flat_map(|seg| seg.payload)
+        .collect()
+}
+
+fn run_net(net: &mut Network, aired: &mut Vec<AirFrame>, until: Time) {
+    while let Some(stop) = net.run_until(until) {
+        let mut frame = None;
+        net.take_aired(|got| frame = Some(got));
+        let Some(frame) = frame else {
+            continue;
+        };
+        let ack = if frame.mpdu.len() >= 10 && frame.mpdu[4..10] == STA.0 {
+            Ack::Acked
+        } else {
+            Ack::None
+        };
+        net.acked(stop.at, ack);
+        aired.push(frame);
+    }
+}
+
+fn hear_frame(net: &mut Network, aired: &mut Vec<AirFrame>, at: Time, mpdu: Vec<u8>) {
+    run_net(net, aired, at);
+    net.hear(at, &common::from_station(at, &mpdu), common::SIGNAL);
+}
+
+fn tcp_to_station(frames: &[AirFrame], sport: u16) -> Vec<TcpSegment> {
+    frames
+        .iter()
+        .filter_map(|frame| {
+            let mpdu = frame.mpdu.as_ref();
+            if mpdu.len() < 52 || mpdu[0] != 0x08 {
+                return None;
+            }
+            let msdu = &mpdu[24..];
+            if msdu.len() < 28 || msdu[6..8] != [0x08, 0x00] || msdu[8 + 9] != 6 {
+                return None;
+            }
+            let seg = lan::read_tcp(msdu);
+            (seg.dport == sport).then_some(seg)
+        })
+        .collect()
 }

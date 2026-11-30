@@ -161,6 +161,12 @@ impl EfuseSet {
         self.name
     }
 
+    /// The Wi-Fi station MAC this set gives the radio, first byte first.
+    pub fn mac(&self) -> [u8; 6] {
+        let raw = self.field("MAC").to_le_bytes();
+        [raw[0], raw[1], raw[2], raw[3], raw[4], raw[5]]
+    }
+
     /// The pieces of `field`, when it is one csv field.
     fn pieces(field: &str) -> Option<&'static [(usize, u32, u32)]> {
         FIELDS

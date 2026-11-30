@@ -1019,12 +1019,17 @@ struct Staging {
 /// A display row is made at or before the landing that commits it, and that commit stages it
 /// with its own time. So the committed core holds no row.
 ///
-/// The network makes its rows as it runs, and is delivered as a USART is: a row is staged only
-/// when its time is in `(through, to]`. Its run makes the same rows again after a rewind, and
-/// one at or before `through` was staged from the copy that made it first. A row made at a
-/// landing has the landing's time, which is past every delivery.
+/// The network makes its rows as it runs, and is delivered as a USART is. `through` is `None`
+/// until the first delivery, so a row at t = 0 is kept. After that a row is staged only when
+/// its time is past `through` and at or before `to`. Its run makes the same rows again after a
+/// rewind, and one at or before `through` was staged from the copy that made it first. A row
+/// made at a landing has the landing's time, which is past every delivery. A live publish can
+/// make a row at a time already delivered; that row is staged from the copy run ahead before
+/// the next delivery, which would drop it. The committed copy keeps its own, so a rewind makes
+/// the row again and that later delivery drops the copy.
 struct Delivered {
-    through: Time,
+    /// `None` until the first delivery. A USART byte still starts from t = 0.
+    through: Option<Time>,
     /// The index in `Actives::usarts` of the chip's first USART.
     usart: u16,
     /// The index in `Actives::twis` of the chip's TWI. A chip with none delivers no phase.
@@ -1042,6 +1047,7 @@ struct Delivered {
 impl Delivered {
     fn deliver(&mut self, core: &mut Core, to: Time, staged: &mut Staging) {
         let (through, usart, twi) = (self.through, self.usart, self.twi);
+        let byte_through = through.unwrap_or(Time::ZERO);
         let staged_phases = &mut self.phases;
         let staged_bytes = &mut self.bytes;
         let Staging {
@@ -1050,7 +1056,7 @@ impl Delivered {
         core.deliver(
             to,
             |frame| {
-                if frame.end > through {
+                if frame.end > byte_through {
                     bytes.push(Staged {
                         end: frame.end,
                         byte: SerialByte {
@@ -1077,13 +1083,16 @@ impl Delivered {
                 }
             },
             |row| {
-                if row.at > through {
+                if through.is_none_or(|through| row.at > through) {
                     net.push(row);
                 }
             },
         );
-        debug_assert!(through <= to, "a delivery never goes back");
-        self.through = to;
+        debug_assert!(
+            through.is_none_or(|through| through <= to),
+            "a delivery never goes back"
+        );
+        self.through = Some(to);
     }
 
     /// Stages each record the copy holds that ended at or before `to`, drops it from the copy,
@@ -1250,7 +1259,7 @@ impl Actives {
             .zip(&circuit.actives)
             .map(|(core, chip)| {
                 let delivered = Delivered {
-                    through: Time::ZERO,
+                    through: None,
                     usart: u16::try_from(usarts.len()).expect("a run has few USARTs"),
                     twi: u16::try_from(twis.len()).expect("a run has few TWIs"),
                     phases: 0,
@@ -1761,7 +1770,6 @@ impl Actives {
 
     /// Runs `f` on both committed and ahead copies of the network after syncing them at
     /// `accepted`. Callers must resettle any unaccepted landing afterwards.
-    #[cfg(test)]
     pub(crate) fn with_network_twin<R>(
         &mut self,
         world: &World,
@@ -1787,6 +1795,27 @@ impl Actives {
             _ => unreachable!(),
         }
         Some(result)
+    }
+
+    /// Stages each network row the copy run ahead made at or before the last delivery. A live
+    /// publish makes those after that delivery, so the next one would drop them. The committed
+    /// copy keeps its rows: a rewind makes them again, and that delivery drops the copies.
+    pub(crate) fn stage_network_rows_already_due(&mut self) {
+        let Some(slot) = self
+            .committed
+            .iter()
+            .position(|core| matches!(core, Core::Net(_)))
+        else {
+            return;
+        };
+        let Some(through) = self.ahead[slot].delivered.through else {
+            return;
+        };
+        let mut due = Vec::new();
+        if let Core::Net(net) = &mut self.ahead[slot].core {
+            net.drain_rows(through, |row| due.push(row));
+        }
+        self.staged.net.extend(due);
     }
 
     /// Each frame a landing handed on, with its sender's slot.
@@ -2038,6 +2067,29 @@ impl Actives {
     /// Every network row staged since the last call, in the order the network made them.
     pub(crate) fn net_rows(&mut self) -> Vec<orbe_net::Row> {
         std::mem::take(&mut self.staged.net)
+    }
+
+    /// The committed network, after the last accepted step.
+    pub(crate) fn network(&self) -> Option<&orbe_net::Network> {
+        self.committed.iter().find_map(|core| match core {
+            Core::Net(net) => Some(net.network()),
+            _ => None,
+        })
+    }
+
+    /// Each named script station's MAC and part name. A radio script has no part name.
+    #[cfg(test)]
+    pub(crate) fn script_stations(&self) -> Vec<([u8; 6], String)> {
+        self.committed
+            .iter()
+            .filter_map(|core| match core {
+                Core::Script(script) => {
+                    let mac = script.station()?.mac;
+                    Some((mac, script.part_name()?.to_string()))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Every display row staged since the last call, ordered by time, then by part name, then

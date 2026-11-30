@@ -3,7 +3,7 @@ use orbe_model::Time;
 use crate::netlist::{Analysis, Netlist, Transient};
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
 use crate::blob::Blobs;
@@ -42,6 +42,58 @@ pub(crate) use input::NetworkSendRejected;
 pub use input::{
     Applied, DeviceEvent, Input, Planned, Rejected, Serial, Setting, WorldApplied, WorldChange,
 };
+
+/// One JSON line per network row. `part` names the chip whose MAC the row's station is, and is
+/// left off when the row names no station or two chips share that MAC.
+fn network_log(rows: &[orbe_net::Row], netlist: &Netlist, actives: &Actives) -> Vec<u8> {
+    let mut names: BTreeMap<[u8; 6], Option<String>> = BTreeMap::new();
+    for (_, part) in netlist.parts() {
+        if let crate::netlist::Model::Chip(crate::netlist::Chip::Esp32s3(mcu)) = &part.model {
+            note_station(&mut names, mcu.efuse.mac(), part.name.as_str());
+        }
+    }
+    #[cfg(test)]
+    {
+        for (mac, name) in actives.script_stations() {
+            note_station(&mut names, mac, &name);
+        }
+    }
+    #[cfg(not(test))]
+    let _ = actives;
+    let mut out = Vec::new();
+    for row in rows {
+        let mut line = row.json();
+        if let Some(sta) = row.event.sta()
+            && let Some(Some(part)) = names.get(&sta.0)
+        {
+            line.pop();
+            line.push_str(",\"part\":\"");
+            line.push_str(part);
+            line.push_str("\"}");
+        }
+        out.extend(line.as_bytes());
+        out.push(b'\n');
+    }
+    out
+}
+
+fn note_station(names: &mut BTreeMap<[u8; 6], Option<String>>, mac: [u8; 6], name: &str) {
+    names
+        .entry(mac)
+        .and_modify(|slot| *slot = None)
+        .or_insert_with(|| Some(name.to_string()));
+}
+
+/// Why [`Session::mqtt_publish`] did not publish.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MqttPublishReject {
+    /// The session has ended.
+    Ended,
+    /// The netlist has no `network`.
+    NoNetwork,
+    /// The broker refused the topic or the time.
+    Broker(orbe_net::MqttPublishError),
+}
 
 const STEP_BUDGET: u32 = 50;
 
@@ -276,6 +328,10 @@ pub struct Session {
     /// What the network did at or before the last accepted step, in the order it did it. Only a
     /// recorded session keeps them.
     network: Vec<orbe_net::Row>,
+    /// `(method, host, path)` already warned as `network.http` `unmatched_route`.
+    unmatched: BTreeSet<(String, String, String)>,
+    /// Hosts already warned as `network.tls` `client_alert`.
+    alerted: BTreeSet<String>,
     pub(crate) record: Option<Record>,
     /// `net.floating` warnings. `start` fills this from the netlist.
     pub(crate) warnings: Vec<Diagnostic>,
@@ -597,6 +653,8 @@ impl Session {
             link: Vec::new(),
             display: Vec::new(),
             network: Vec::new(),
+            unmatched: BTreeSet::new(),
+            alerted: BTreeSet::new(),
             record,
             warnings,
             ratings,
@@ -778,6 +836,7 @@ impl Session {
         let records = self.actives.records();
         let rows = self.actives.rows();
         let network = self.actives.net_rows();
+        self.note_network(&network);
         if self.record.is_some() {
             self.i2c.extend(self.actives.phases());
             self.link.extend(records);
@@ -807,6 +866,118 @@ impl Session {
     /// recorded session whose netlist has a `network`. Empty otherwise.
     pub fn network_rows(&self) -> &[orbe_net::Row] {
         &self.network
+    }
+
+    /// Completed HTTP exchanges the router recorded, in order. Empty when the netlist has no
+    /// `network`. Each `body` is the request body.
+    pub fn http_log(&self) -> &[orbe_net::HttpRecord] {
+        match self.actives.network() {
+            Some(network) => network.http_requests(),
+            None => &[],
+        }
+    }
+
+    /// How many HTTP exchanges the router has recorded.
+    pub fn http_count(&self) -> usize {
+        self.http_log().len()
+    }
+
+    /// The last HTTP exchange the router recorded.
+    pub fn http_last(&self) -> Option<&orbe_net::HttpRecord> {
+        self.http_log().last()
+    }
+
+    /// The request body of the last HTTP exchange.
+    pub fn http_last_body(&self) -> Option<&[u8]> {
+        self.http_last().map(|record| record.body.as_slice())
+    }
+
+    /// The latest payload published on each MQTT topic, when the broker is on.
+    pub fn mqtt_topics(&self) -> Option<&BTreeMap<String, Vec<u8>>> {
+        self.actives
+            .network()
+            .and_then(orbe_net::Network::mqtt_topics)
+    }
+
+    /// The latest payload published on `topic`.
+    pub fn mqtt_topic(&self, topic: &str) -> Option<&[u8]> {
+        self.actives.network().and_then(|net| net.mqtt_topic(topic))
+    }
+
+    /// The retained payload a later subscriber is given for `topic`. A live publish without
+    /// `RETAIN` does not change it.
+    pub fn mqtt_retained(&self, topic: &str) -> Option<&[u8]> {
+        self.actives
+            .network()
+            .and_then(|net| net.mqtt_retained(topic))
+    }
+
+    /// Connected MQTT clients, in connection order. Empty when the broker is off.
+    pub fn mqtt_clients(&self) -> Vec<orbe_net::MqttClientInfo> {
+        self.actives
+            .network()
+            .map(orbe_net::Network::mqtt_clients)
+            .unwrap_or_default()
+    }
+
+    /// Publishes `payload` on `topic` at the session's current time, QoS 0, without `RETAIN`.
+    /// The network runs every deadline up to that time first, so a row it still owed comes
+    /// before this one. Matching subscribers get it, and the topic's latest payload updates.
+    /// Both the committed network and the copy run ahead take the same publish. A row at a
+    /// time already delivered is staged now, because the next delivery would drop it.
+    pub fn mqtt_publish(&mut self, topic: &str, payload: &[u8]) -> Result<(), MqttPublishReject> {
+        let (accepted_at, now) = match &self.state {
+            State::Running { accepted, now, .. } => (accepted.at, *now),
+            State::Ended { .. } => return Err(MqttPublishReject::Ended),
+        };
+        let world = self.circuit.netlist.world();
+        let published = self.actives.with_network_twin(world, accepted_at, |net| {
+            net.mqtt_publish(now, topic, payload, false)
+        });
+        let Some(published) = published else {
+            return Err(MqttPublishReject::NoNetwork);
+        };
+        self.actives.stage_network_rows_already_due();
+        let _ = self.resettle(now);
+        published.map_err(MqttPublishReject::Broker)
+    }
+
+    /// One `network.http` warning per method, host and path that got 404 or 405, and one
+    /// `network.tls` warning per host whose client sent an alert. Each is at the first row's time.
+    fn note_network(&mut self, rows: &[orbe_net::Row]) {
+        for row in rows {
+            match &row.event {
+                orbe_net::Event::Http {
+                    method,
+                    host,
+                    path,
+                    status,
+                    ..
+                } if *status == 404 || *status == 405 => {
+                    let key = (method.clone(), host.clone(), path.clone());
+                    if self.unmatched.insert(key) {
+                        self.warnings.push(Diagnostic::NetworkHttp {
+                            at: row.at,
+                            method: method.clone(),
+                            host: host.clone(),
+                            path: path.clone(),
+                            status: *status,
+                        });
+                    }
+                }
+                orbe_net::Event::TlsAlert {
+                    host,
+                    by: orbe_net::By::Station,
+                    ..
+                } if self.alerted.insert(host.clone()) => {
+                    self.warnings.push(Diagnostic::NetworkTls {
+                        at: row.at,
+                        host: host.clone(),
+                    });
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Every analog column at `now`. On an accepted step it is that step's row. Between steps it
@@ -1064,6 +1235,13 @@ impl Session {
                 *seen = Some(leds.observed());
             }
             trace.attach_leds(leds);
+        }
+        if self.circuit.netlist.network().is_some() {
+            trace.attach_network(network_log(
+                &self.network,
+                &self.circuit.netlist,
+                &self.actives,
+            ));
         }
         if let End::Fault(fault) = end {
             diagnostics.push(fault);

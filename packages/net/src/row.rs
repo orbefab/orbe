@@ -178,6 +178,38 @@ pub enum Event {
     },
 }
 
+impl Event {
+    /// The station this row is about, when it names one. A broker publish has none.
+    pub fn sta(&self) -> Option<Mac> {
+        match self {
+            Event::Up | Event::Down => None,
+            Event::Auth { sta, .. }
+            | Event::Assoc { sta, .. }
+            | Event::Deauth { sta, .. }
+            | Event::Disassoc { sta, .. }
+            | Event::Handshake { sta, .. }
+            | Event::AddbaDeclined { sta, .. }
+            | Event::Doze { sta, .. }
+            | Event::Wake { sta, .. }
+            | Event::Lost { sta, .. }
+            | Event::Dropped { sta, .. }
+            | Event::DhcpAck { sta, .. }
+            | Event::DhcpNak { sta, .. }
+            | Event::Dns { sta, .. }
+            | Event::NxDomain { sta, .. }
+            | Event::Sntp { sta, .. }
+            | Event::MqttConn { sta, .. }
+            | Event::MqttSub { sta, .. }
+            | Event::MqttUnsub { sta, .. }
+            | Event::MqttPing { sta }
+            | Event::MqttDisconn { sta, .. }
+            | Event::Http { sta, .. }
+            | Event::TlsAlert { sta, .. } => Some(*sta),
+            Event::MqttPub { sta, .. } => *sta,
+        }
+    }
+}
+
 impl Row {
     /// The row as one line of JSON, without the newline: `t_ps`, `event`, then the event's
     /// fields in a fixed order.
