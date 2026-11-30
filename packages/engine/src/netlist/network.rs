@@ -16,7 +16,7 @@ use orbe_net::{
 /// The top-level `network`. A field out of its range is `netlist.syntax` at `network`.
 #[derive(Deserialize)]
 #[serde(try_from = "WireNetworkFields")]
-pub(crate) struct WireNetwork(pub(crate) Config);
+pub(crate) struct WireNetwork(pub(crate) Config, pub(crate) crate::air::Link);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +28,12 @@ struct WireNetworkFields {
     passphrase: Option<String>,
     #[serde(default)]
     epoch_s: Option<u64>,
+    /// Whether the access point is up at t = 0. Absent means up.
+    #[serde(default)]
+    up: Option<bool>,
+    /// The signal each station hears from the access point, and it from them, in dBm.
+    #[serde(default)]
+    rssi_dbm: Option<i8>,
     /// Hostname to the routes that host serves. Absent means no HTTP or HTTPS listener.
     #[serde(default, deserialize_with = "hosts_map")]
     hosts: BTreeMap<String, WireHost>,
@@ -172,8 +178,42 @@ impl TryFrom<WireNetworkFields> for WireNetwork {
         if let Some(mqtt) = &wire.mqtt {
             config = broker(config, mqtt)?;
         }
-        Ok(WireNetwork(config))
+        let rssi_dbm = wire.rssi_dbm.unwrap_or(crate::air::SIGNAL.rssi_dbm);
+        if !crate::air::RSSI_DBM.contains(&rssi_dbm) {
+            return Err("`rssi_dbm` is -100 to -20".to_string());
+        }
+        let link = crate::air::Link {
+            up: wire.up.unwrap_or(true),
+            rssi_dbm,
+        };
+        Ok(WireNetwork(config, link))
     }
+}
+
+/// Checks the `hosts` and `mqtt` of a network as the netlist reads them, so a scene can say
+/// what is wrong before it writes one. `value` holds only those two keys.
+pub fn check_services(value: &serde_json::Value) -> Result<(), String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Services {
+        #[serde(default, deserialize_with = "hosts_map")]
+        hosts: BTreeMap<String, WireHost>,
+        #[serde(default)]
+        mqtt: Option<WireMqtt>,
+    }
+    let services = Services::deserialize(value).map_err(|error| error.to_string())?;
+    let config = Config::new(
+        b"check",
+        Mac([2, 0, 0, 0, 0, 1]),
+        Channel::new(6).expect("6"),
+        Security::Open,
+    )
+    .expect("a valid access point");
+    let config = hosts(config, &services.hosts)?;
+    if let Some(mqtt) = &services.mqtt {
+        broker(config, mqtt)?;
+    }
+    Ok(())
 }
 
 fn hosts(mut config: Config, hosts: &BTreeMap<String, WireHost>) -> Result<Config, String> {

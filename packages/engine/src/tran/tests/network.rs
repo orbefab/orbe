@@ -7,7 +7,7 @@ use orbe_model::air::{AirFrame, Channel, Rate};
 use super::fixtures::open;
 use crate::diagnostic::Diagnostic;
 use crate::netlist::Netlist;
-use crate::session::{BUDGET, MqttPublishReject, Session, State, Status};
+use crate::session::{BUDGET, MqttPublishReject, NetworkReject, Session, State, Status};
 
 const MS: u64 = 1_000_000_000;
 const BSSID: [u8; 6] = [0x02, 0x6f, 0x72, 0x62, 0x65, 0x01];
@@ -800,5 +800,48 @@ fn an_unmatched_route_warns_once_per_method_host_and_path() {
             ("POST".into(), "app.test".into(), "/missing".into(), 404),
             ("GET".into(), "app.test".into(), "/only".into(), 405),
         ]
+    );
+}
+
+/// `up` false starts the access point down, and `set_network_up` brings it up at the time the
+/// session has reached. `rssi_dbm` sets the signal and `set_network_rssi` changes it, within
+/// -100 to -20 dBm. Both refuse after the stop and without a network.
+#[test]
+fn up_and_rssi_dbm_start_the_access_point_and_change_while_it_runs() {
+    let mut session = open(
+        &circuit(
+            20,
+            10,
+            r#", "network": { "ssid": "orbe", "bssid": "02:6f:72:62:65:01", "channel": 6,
+                "up": false, "rssi_dbm": -70 }"#,
+        ),
+        Vec::new(),
+        BUDGET,
+    );
+    assert_eq!(session.network_rssi(), Some(-70));
+    assert_eq!(session.advance_to(Time::from_ps(5 * MS)), Status::Running);
+    session.set_network_up(true).unwrap();
+    session.set_network_rssi(-80).unwrap();
+    assert_eq!(session.network_rssi(), Some(-80));
+    assert_eq!(session.set_network_rssi(-10), Err(NetworkReject::Rssi));
+    assert_eq!(session.set_network_rssi(-101), Err(NetworkReject::Rssi));
+    session.advance_to(Time::from_ps(20 * MS));
+    assert_eq!(
+        rows(&session),
+        [
+            r#"{"t_ps":0,"event":"ap_down"}"#,
+            r#"{"t_ps":5000000000,"event":"ap_up"}"#,
+        ]
+    );
+    assert_eq!(session.set_network_up(false), Err(NetworkReject::Ended));
+
+    let mut bare = open(&circuit(20, 10, ""), Vec::new(), BUDGET);
+    assert_eq!(bare.set_network_up(false), Err(NetworkReject::NoNetwork));
+    assert_eq!(bare.set_network_rssi(-60), Err(NetworkReject::NoNetwork));
+    assert_eq!(bare.network_rssi(), None);
+
+    assert!(
+        refuse(r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"rssi_dbm":-10}"#)
+            .contains("`rssi_dbm` is -100 to -20"),
     );
 }

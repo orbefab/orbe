@@ -145,7 +145,7 @@ Each curve is monotonic in `w` over the range of a quantity it may read, except 
 
 ## Network
 
-`network` is one access point on the air and the subnet behind it, which `orbe-net` runs. No scene writes it yet, so only a netlist given to `orbe-run` has one. A netlist without it builds no air, and its runs are the runs it had before the air existed. An `esp32s3` in a netlist with it is built with its radio, as [esp32s3.md](esp32s3.md#the-wi-fi-radio) says.
+`network` is one access point on the air and the subnet behind it, which `orbe-net` runs. A scene's `network` writes it. A netlist without it builds no air, and its runs are the runs it had before the air existed. An `esp32s3` in a netlist with it is built with its radio, as [esp32s3.md](esp32s3.md#the-wi-fi-radio) says.
 
 ```json
 "network": {
@@ -154,6 +154,8 @@ Each curve is monotonic in `w` over the range of a quantity it may read, except 
   "channel": 6,
   "passphrase": "breadboard",
   "epoch_s": 1773480360,
+  "up": true,
+  "rssi_dbm": -50,
   "hosts": {
     "plain.orbe.test": {
       "routes": {
@@ -175,7 +177,7 @@ Each curve is monotonic in `w` over the range of a quantity it may read, except 
 }
 ```
 
-`ssid` is 1 to 32 bytes. `bssid` is six hex octets joined by `:`, an individual address. `channel` is a 2.4 GHz channel, 1 to 14. With `passphrase`, 8 to 63 characters from space to `~`, the access point asks for WPA2-PSK with CCMP-128. Without it the network is open. `epoch_s` is the seconds from 1970-01-01T00:00:00Z that the network's clock reads at t = 0, at most 253383854055, and 1767225600, 2026-01-01T00:00:00Z, without it. The subnet is `192.168.1.0/24`, with the router at `.1` and leases from `.100`.
+`ssid` is 1 to 32 bytes. `bssid` is six hex octets joined by `:`, an individual address. `channel` is a 2.4 GHz channel, 1 to 14. With `passphrase`, 8 to 63 characters from space to `~`, the access point asks for WPA2-PSK with CCMP-128. Without it the network is open. `epoch_s` is the seconds from 1970-01-01T00:00:00Z that the network's clock reads at t = 0, at most 253383854055, and 1767225600, 2026-01-01T00:00:00Z, without it. The subnet is `192.168.1.0/24`, with the router at `.1` and leases from `.100`. `up` is false for an access point that starts down: it sends no beacon and answers no frame until a session brings it up. It is true without it. `rssi_dbm` is the signal strength, -100 to -20 dBm, that each station's radio reports for a frame from the access point, and the access point for a frame from a station. It is -50 without it. A frame is heard at any value. A frame between two stations is heard at -50.
 
 `hosts` maps a hostname to the routes that host serves. Without it the router serves no HTTP. `tls` is false when omitted: the host is plain HTTP on port 80 and nothing on 443. `tls` true serves HTTPS on port 443 and nothing on 80. There is no port field and no response-header field. A route key is `METHOD /path`. The method is `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `HEAD`. The path starts with `/` and has no `?` or space. The same route key twice is refused. `status` is 100 to 599, and 200 when omitted. The body is `body`, a string, or `json`, any JSON value stored as its compact text, and `null` is the JSON value `null`. A route has one of them. Neither leaves the body empty. Every host name resolves to the router.
 

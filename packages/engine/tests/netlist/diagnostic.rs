@@ -191,6 +191,26 @@ fn samples() -> Vec<Diagnostic> {
             first: Time::from_ps(9_500),
             over_ps: Some(2_000_000),
         }),
+        Diagnostic::NetworkHttp {
+            at: Time::from_ps(11_000),
+            method: "GET".into(),
+            host: "plain.orbe.test".into(),
+            path: "/missing".into(),
+            status: 404,
+        },
+        Diagnostic::NetworkTls {
+            at: Time::from_ps(12_000),
+            host: "api.orbe.test".into(),
+        },
+        Diagnostic::NetworkDns {
+            at: Time::from_ps(13_000),
+            part: Some("#board".parse().unwrap()),
+            name: "example.com".into(),
+        },
+        Diagnostic::NetworkJoin {
+            at: Time::from_ps(14_000),
+            part: None,
+        },
     ]
 }
 
@@ -228,7 +248,7 @@ fn codes_are_unique_and_match_the_grammar() {
         assert!(is_code(code), "{code}");
         assert!(seen.insert(code), "duplicate code {code}");
     }
-    assert_eq!(seen.len(), 29);
+    assert_eq!(seen.len(), 33);
 }
 
 /// `docs/engine/diagnostics.md` gives each code its own `## <code>` heading.
@@ -280,6 +300,10 @@ fn severity_refs_and_time_follow_the_variant() {
             "rating.supply_low",
             "regulator.current_limit",
             "mosfet.body_diode",
+            "network.http",
+            "network.tls",
+            "network.dns",
+            "network.join",
         ]
     );
     for diagnostic in &found {
@@ -289,7 +313,8 @@ fn severity_refs_and_time_follow_the_variant() {
             || code == "regulator.current_limit"
             || code == "mosfet.body_diode"
             || code == "chip.protocol"
-            || code == "chip.link_miswired";
+            || code == "chip.link_miswired"
+            || code.starts_with("network.");
         assert_eq!(diagnostic.severity() == Severity::Warning, warning);
         if code.starts_with("solver.") || code == "rating.current" {
             assert_eq!(diagnostic.at(), Some(Time::ZERO));
@@ -309,6 +334,14 @@ fn severity_refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(8_000)));
         } else if code == "mosfet.body_diode" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(9_500)));
+        } else if let Some(i) = ["network.http", "network.tls", "network.dns", "network.join"]
+            .iter()
+            .position(|network| *network == code)
+        {
+            assert_eq!(
+                diagnostic.at(),
+                Some(Time::from_ps(11_000 + 1_000 * i as u64))
+            );
         } else {
             assert_eq!(diagnostic.at(), None);
         }
@@ -464,6 +497,16 @@ fn severity_refs_and_time_follow_the_variant() {
     assert_eq!(
         body_diode,
         r##"{"code":"mosfet.body_diode","severity":"warning","refs":["#m1"],"t_ps":9500,"message":"#m1 source sits 3.3 V above drain, past its 0.8 V body diode forward voltage; the body diode is not simulated, so a real part would conduct from source to drain for 2000000 ps","data":{"channel":"nmos","forward_voltage":0.8,"over_ps":2000000,"peak":3.304,"peak_ps":10500}}"##
+    );
+    let dns = serde_json::to_string(by_code(&found, "network.dns")).unwrap();
+    assert_eq!(
+        dns,
+        r##"{"code":"network.dns","severity":"warning","refs":["#board"],"t_ps":13000,"message":"#board looked up `example.com`, which the network's DNS does not answer, at 13000 ps, breaking rule unknown_name, the first time","data":{"name":"example.com","part":"#board","rule":"unknown_name"}}"##
+    );
+    let join = serde_json::to_string(by_code(&found, "network.join")).unwrap();
+    assert_eq!(
+        join,
+        r##"{"code":"network.join","severity":"warning","refs":[],"t_ps":14000,"message":"a station failed the WPA2 handshake at 14000 ps, breaking rule password, the first time; the password it sent is not the access point's","data":{"part":null,"rule":"password"}}"##
     );
 }
 

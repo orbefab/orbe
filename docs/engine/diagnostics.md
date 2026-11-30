@@ -324,6 +324,34 @@ The message is:
 
 A TLS alert the station sends on the router's HTTPS port breaks the rule. One host warns once, at that first row's time. A second host warns on its own. An alert the router sends does not warn. A `close_notify` makes no row and no warning.
 
+## network.dns
+
+Severity `warning`. Refs hold the chip whose station asked, when one chip has that station's MAC, and are empty otherwise. `t_ps` is the time of the first lookup of that name.
+
+The message is:
+
+```text
+{part} looked up `{name}`, which the network's DNS does not answer, at {t_ps} ps, breaking rule unknown_name, the first time
+```
+
+`{part}` is `a station` when no one chip has the MAC. `data` holds `name`, `part` and `rule`. `rule` is `unknown_name`. `part` is the ref, or `null`.
+
+A lookup the router answers with NXDOMAIN breaks the rule. The router answers the common public time server names, each name in `hosts` and the `mqtt` host, as [netlist.md](netlist.md#network) says. One name warns once, at that first row's time, whichever station asks. A second name warns on its own.
+
+## network.join
+
+Severity `warning`. Refs hold the chip whose station failed, when one chip has that station's MAC, and are empty otherwise. `t_ps` is the time the access point gave up.
+
+The message is:
+
+```text
+{part} failed the WPA2 handshake at {t_ps} ps, breaking rule password, the first time; the password it sent is not the access point's
+```
+
+`{part}` is `a station` when no one chip has the MAC. `data` holds `part` and `rule`. `rule` is `password`. `part` is the ref, or `null`.
+
+The rule is broken when the access point deauthenticates a station with reason 15, a 4-way handshake timeout. That happens when no answer the station sent carried a MIC under the network's `passphrase`, which is what a wrong password does. One station warns once. An open network never breaks the rule.
+
 ## solver.singular
 
 Severity `error`. Refs is the unknown the elimination found no pivot for, a net or a part: every entry left in its column is zero, or within the rounding of the sums that made it. `t_ps` is 0 for the operating point. In a transient it is the end of the step that failed, the probe's time for a probe locating a chip event, or the restart's time for the restart solve after a switch edge, a source jump or a chip drive change.

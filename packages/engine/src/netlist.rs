@@ -10,6 +10,7 @@ mod catalog;
 
 pub(crate) use catalog::Kind;
 pub use catalog::{Conduction, Model, engine_kinds, live_field};
+pub use network::check_services;
 
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -70,6 +71,8 @@ pub struct Netlist {
     world: World,
     /// The access point and subnet the air reaches, when the netlist has one.
     network: Option<orbe_net::Config>,
+    /// Whether that access point is up at t = 0, and the signal on its links.
+    link: crate::air::Link,
 }
 
 impl Netlist {
@@ -95,6 +98,11 @@ impl Netlist {
     /// reach. `None` builds no air.
     pub(crate) fn network(&self) -> Option<&orbe_net::Config> {
         self.network.as_ref()
+    }
+
+    /// Whether the access point is up at t = 0, and the signal on its links.
+    pub(crate) fn link(&self) -> crate::air::Link {
+        self.link
     }
 
     /// Rewrites the netlist's `network` configuration before opening a test session.
