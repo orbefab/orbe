@@ -419,6 +419,7 @@ if [[ $input == *.tar.gz ]]; then
   mkdir -p "$work/root"
   tar -xzf "$input" -C "$work/root" || fail "could not extract the archive"
   [[ -f $work/root/orbe ]] || fail "the archive has no orbe binary at its top"
+  [[ -f $work/root/THIRD_PARTY_LICENSES ]] || fail "the archive has no THIRD_PARTY_LICENSES beside the binary"
   chmod 755 "$work/root/orbe" || fail "could not mark the unpacked orbe executable"
 
   # A copy whose checksum file does not match. install.sh must refuse it and write no binary.
@@ -464,6 +465,8 @@ if [[ $input == *.tar.gz ]]; then
   printf '%s\n' "$cmd_out"
   [[ -x $work/bin/orbe ]] || fail "install.sh did not write an executable orbe"
   cmp -s "$work/bin/orbe" "$work/root/orbe" || fail "install.sh installed an orbe that is not the one in the archive"
+  [[ -f $work/bin/THIRD_PARTY_LICENSES ]] || fail "install.sh did not copy THIRD_PARTY_LICENSES"
+  cmp -s "$work/bin/THIRD_PARTY_LICENSES" "$work/root/THIRD_PARTY_LICENSES" || fail "install.sh copied different license notices"
   orbe_bin=$work/bin/orbe
 else
   [[ -x $input ]] || fail "$input is not executable"
