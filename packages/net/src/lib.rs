@@ -569,9 +569,25 @@ impl Network {
 
     /// Registers a declarative HTTP/HTTPS virtual host on this network, adding its hostname to
     /// DNS and opening TCP port 80 when the host is plain HTTP, or building its leaf certificate
-    /// and opening port 443 when it is TLS.
-    pub fn add_http_host(&mut self, host: HttpHost) {
+    /// and opening port 443 when it is TLS. Returns whether the host was installed. `false`
+    /// when this is the first host of that scheme and the port already belongs to HTTP, HTTPS,
+    /// a TCP listener, or the MQTT broker: the network is unchanged, as with
+    /// [`Config::with_http_host`]. A second host of the same scheme shares the one listener.
+    pub fn add_http_host(&mut self, host: HttpHost) -> bool {
         let tls = host.is_tls();
+        let port = if tls {
+            http::HTTPS_PORT
+        } else {
+            http::HTTP_PORT
+        };
+        let opens = if tls {
+            !self.config.http.has_tls_hosts()
+        } else {
+            !self.config.http.has_plain_hosts()
+        };
+        if opens && self.config.listener_taken(port) {
+            return false;
+        }
         let config = Arc::make_mut(&mut self.config);
         if !host.hostname().is_empty() {
             push_dns_name(&mut config.subnet.names, host.hostname());
@@ -580,12 +596,8 @@ impl Network {
             config.tls_certs.insert(host.hostname());
         }
         config.http.insert(host);
-        let port = if tls {
-            http::HTTPS_PORT
-        } else {
-            http::HTTP_PORT
-        };
         self.state.subnet.tcp.listen(port);
+        true
     }
 
     /// Completed HTTP exchanges recorded by the router's HTTP responder, in chronological order.
@@ -803,7 +815,9 @@ impl Network {
 
     /// Injects a broker-originated MQTT PUBLISH at `at`, updating topic state (and retained state
     /// when `retain` is true) and delivering QoS 0 PUBLISH packets to matching connected
-    /// subscribers.
+    /// subscribers. A deadline still owed by `at` runs first, so its row is before this publish.
+    /// A topic the broker would refuse, or a network with no broker, changes nothing, including
+    /// how far the network has run.
     pub fn mqtt_publish(
         &mut self,
         at: Time,
@@ -812,6 +826,18 @@ impl Network {
         retain: bool,
     ) -> Result<(), MqttPublishError> {
         self.check_time(at).map_err(MqttPublishError::PastEvent)?;
+        if self.state.subnet.mqtt.is_none() {
+            return Err(MqttPublishError::NotEnabled);
+        }
+        if !subnet::mqtt::is_valid_topic_name(topic) {
+            return Err(MqttPublishError::InvalidTopic);
+        }
+        // The caller lands a frame that ends by `at`. Running it here would take that stop.
+        let stop = self.run_until(at);
+        debug_assert!(
+            stop.is_none(),
+            "a publish runs only where the network has no frame ending"
+        );
         let config = Arc::clone(&self.config);
         let outcome = self
             .state

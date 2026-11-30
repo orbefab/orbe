@@ -921,8 +921,10 @@ impl Session {
     }
 
     /// Publishes `payload` on `topic` at the session's current time, QoS 0, without `RETAIN`.
-    /// Matching subscribers get it, and the topic's latest payload updates. Both the committed
-    /// network and the copy run ahead take the same publish.
+    /// The network runs every deadline up to that time first, so a row it still owed comes
+    /// before this one. Matching subscribers get it, and the topic's latest payload updates.
+    /// Both the committed network and the copy run ahead take the same publish. A row at a
+    /// time already delivered is staged now, because the next delivery would drop it.
     pub fn mqtt_publish(&mut self, topic: &str, payload: &[u8]) -> Result<(), MqttPublishReject> {
         let (accepted_at, now) = match &self.state {
             State::Running { accepted, now, .. } => (accepted.at, *now),
@@ -935,6 +937,7 @@ impl Session {
         let Some(published) = published else {
             return Err(MqttPublishReject::NoNetwork);
         };
+        self.actives.stage_network_rows_already_due();
         let _ = self.resettle(now);
         published.map_err(MqttPublishReject::Broker)
     }

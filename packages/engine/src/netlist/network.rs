@@ -2,8 +2,11 @@
 //! `orbe-net` runs them.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::marker::PhantomData;
 
 use serde::Deserialize;
+use serde::de::{self, Deserializer, MapAccess, Visitor};
 
 use orbe_model::air::Channel;
 use orbe_net::{
@@ -26,7 +29,7 @@ struct WireNetworkFields {
     #[serde(default)]
     epoch_s: Option<u64>,
     /// Hostname to the routes that host serves. Absent means no HTTP or HTTPS listener.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hosts_map")]
     hosts: BTreeMap<String, WireHost>,
     /// The MQTT broker. Absent means no broker.
     #[serde(default)]
@@ -39,6 +42,7 @@ struct WireHost {
     /// Plain HTTP on port 80 when false, HTTPS on port 443 alone when true.
     #[serde(default)]
     tls: bool,
+    #[serde(deserialize_with = "routes_map")]
     routes: BTreeMap<String, WireRoute>,
 }
 
@@ -49,8 +53,25 @@ struct WireRoute {
     status: u16,
     #[serde(default)]
     body: Option<String>,
+    /// Absent when the field is missing. Present for any JSON value, including `null`.
     #[serde(default)]
-    json: Option<serde_json::Value>,
+    json: JsonBody,
+}
+
+/// `json` on a route. `None` would treat JSON `null` as a missing field.
+#[derive(Debug, Default)]
+enum JsonBody {
+    #[default]
+    Absent,
+    Present(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for JsonBody {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<JsonBody, D::Error> {
+        Ok(JsonBody::Present(serde_json::Value::deserialize(
+            deserializer,
+        )?))
+    }
 }
 
 fn status_ok() -> u16 {
@@ -61,8 +82,68 @@ fn status_ok() -> u16 {
 #[serde(deny_unknown_fields)]
 struct WireMqtt {
     host: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "topics_map")]
     retained: BTreeMap<String, String>,
+}
+
+fn hosts_map<'de, D>(deserializer: D) -> Result<BTreeMap<String, WireHost>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    unique_map(deserializer, "host")
+}
+
+fn routes_map<'de, D>(deserializer: D) -> Result<BTreeMap<String, WireRoute>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    unique_map(deserializer, "route")
+}
+
+fn topics_map<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    unique_map(deserializer, "topic")
+}
+
+/// A map that refuses a repeated key. `BTreeMap` would keep the last one.
+fn unique_map<'de, D, V>(
+    deserializer: D,
+    kind: &'static str,
+) -> Result<BTreeMap<String, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Visit<V> {
+        kind: &'static str,
+        _value: PhantomData<V>,
+    }
+
+    impl<'de, V: Deserialize<'de>> Visitor<'de> for Visit<V> {
+        type Value = BTreeMap<String, V>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a map")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry::<String, V>()? {
+                if out.insert(key.clone(), value).is_some() {
+                    let kind = self.kind;
+                    return Err(de::Error::custom(format!("duplicate {kind} `{key}`")));
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    deserializer.deserialize_map(Visit {
+        kind,
+        _value: PhantomData,
+    })
 }
 
 impl TryFrom<WireNetworkFields> for WireNetwork {
@@ -159,7 +240,7 @@ fn rfc1035_label(label: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
 }
 
-const ROUTE: &str = "a route is `METHOD /path` with method GET, POST, PUT, PATCH, DELETE or HEAD, and a path that starts with `/` and has no `?`";
+const ROUTE: &str = "a route is `METHOD /path` with method GET, POST, PUT, PATCH, DELETE or HEAD, and a path that starts with `/` and has no `?` or space";
 
 fn route_key(key: &str) -> Result<(HttpMethod, &str), String> {
     let Some((method, path)) = key.split_once(' ') else {
@@ -168,7 +249,7 @@ fn route_key(key: &str) -> Result<(HttpMethod, &str), String> {
     let Some(method) = HttpMethod::parse(method) else {
         return Err(format!("`{key}` is not a route; {ROUTE}"));
     };
-    if !path.starts_with('/') || path.contains('?') {
+    if !path.starts_with('/') || path.contains(['?', ' ']) {
         return Err(format!("`{key}` is not a route; {ROUTE}"));
     }
     Ok((method, path))
@@ -176,12 +257,14 @@ fn route_key(key: &str) -> Result<(HttpMethod, &str), String> {
 
 fn route_body(route: &WireRoute) -> Result<HttpBody, String> {
     match (&route.body, &route.json) {
-        (Some(_), Some(_)) => Err("a route has `body` or `json`, not both".to_string()),
-        (Some(text), None) => Ok(HttpBody::Text(text.clone())),
-        (None, Some(value)) => Ok(HttpBody::Json(
+        (Some(_), JsonBody::Present(_)) => {
+            Err("a route has `body` or `json`, not both".to_string())
+        }
+        (Some(text), JsonBody::Absent) => Ok(HttpBody::Text(text.clone())),
+        (None, JsonBody::Present(value)) => Ok(HttpBody::Json(
             serde_json::to_string(value).expect("a JSON value serializes"),
         )),
-        (None, None) => Ok(HttpBody::Text(String::new())),
+        (None, JsonBody::Absent) => Ok(HttpBody::Text(String::new())),
     }
 }
 
@@ -189,9 +272,9 @@ fn broker(config: Config, mqtt: &WireMqtt) -> Result<Config, String> {
     hostname(&mqtt.host, "`mqtt.host`")?;
     let mut built = MqttConfig::new().with_host(&mqtt.host);
     for (topic, payload) in &mqtt.retained {
-        if topic.is_empty() || topic.contains('+') || topic.contains('#') {
+        if topic.is_empty() || topic.contains(['+', '#', '\0']) {
             return Err(format!(
-                "`{topic}` is not a retained topic; a retained topic is non-empty and has no `+` or `#`"
+                "`{topic}` is not a retained topic; a retained topic is non-empty and has no `+`, `#` or NUL"
             ));
         }
         built

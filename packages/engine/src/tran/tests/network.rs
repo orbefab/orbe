@@ -216,15 +216,15 @@ fn a_network_field_out_of_its_rule_names_what_is_allowed() {
         ),
         (
             r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"hosts":{"app.test":{"routes":{"GOT /x":{}}}}}"#,
-            "schema mismatch at `network` (`GOT /x` is not a route; a route is `METHOD /path` with method GET, POST, PUT, PATCH, DELETE or HEAD, and a path that starts with `/` and has no `?` at line 1 column 324)",
+            "schema mismatch at `network` (`GOT /x` is not a route; a route is `METHOD /path` with method GET, POST, PUT, PATCH, DELETE or HEAD, and a path that starts with `/` and has no `?` or space at line 1 column 324)",
         ),
         (
             r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"hosts":{"app.test":{"routes":{"GET config":{}}}}}"#,
-            "schema mismatch at `network` (`GET config` is not a route; a route is `METHOD /path` with method GET, POST, PUT, PATCH, DELETE or HEAD, and a path that starts with `/` and has no `?` at line 1 column 328)",
+            "schema mismatch at `network` (`GET config` is not a route; a route is `METHOD /path` with method GET, POST, PUT, PATCH, DELETE or HEAD, and a path that starts with `/` and has no `?` or space at line 1 column 328)",
         ),
         (
             r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"hosts":{"app.test":{"routes":{"GET /a?b":{}}}}}"#,
-            "schema mismatch at `network` (`GET /a?b` is not a route; a route is `METHOD /path` with method GET, POST, PUT, PATCH, DELETE or HEAD, and a path that starts with `/` and has no `?` at line 1 column 326)",
+            "schema mismatch at `network` (`GET /a?b` is not a route; a route is `METHOD /path` with method GET, POST, PUT, PATCH, DELETE or HEAD, and a path that starts with `/` and has no `?` or space at line 1 column 326)",
         ),
         (
             r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"hosts":{"app.test":{"routes":{"GET /ok":{"body":"a","json":1}}}}}"#,
@@ -240,15 +240,31 @@ fn a_network_field_out_of_its_rule_names_what_is_allowed() {
         ),
         (
             r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"mqtt":{"host":"mqtt.test","retained":{"":"off"}}}"#,
-            "schema mismatch at `network` (`` is not a retained topic; a retained topic is non-empty and has no `+` or `#` at line 1 column 328)",
+            "schema mismatch at `network` (`` is not a retained topic; a retained topic is non-empty and has no `+`, `#` or NUL at line 1 column 328)",
         ),
         (
             r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"mqtt":{"host":"mqtt.test","retained":{"cmd/#":"off"}}}"#,
-            "schema mismatch at `network` (`cmd/#` is not a retained topic; a retained topic is non-empty and has no `+` or `#` at line 1 column 333)",
+            "schema mismatch at `network` (`cmd/#` is not a retained topic; a retained topic is non-empty and has no `+`, `#` or NUL at line 1 column 333)",
         ),
         (
             r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"mqtt":{"host":"mqtt.test","retained":{"a/+":"off"}}}"#,
-            "schema mismatch at `network` (`a/+` is not a retained topic; a retained topic is non-empty and has no `+` or `#` at line 1 column 331)",
+            "schema mismatch at `network` (`a/+` is not a retained topic; a retained topic is non-empty and has no `+`, `#` or NUL at line 1 column 331)",
+        ),
+        (
+            r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"hosts":{"app.test":{"routes":{"GET /a b":{}}}}}"#,
+            "schema mismatch at `network` (`GET /a b` is not a route; a route is `METHOD /path` with method GET, POST, PUT, PATCH, DELETE or HEAD, and a path that starts with `/` and has no `?` or space at line 1 column 326)",
+        ),
+        (
+            r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"hosts":{"app.test":{"routes":{"GET /x ":{}}}}}"#,
+            "schema mismatch at `network` (`GET /x ` is not a route; a route is `METHOD /path` with method GET, POST, PUT, PATCH, DELETE or HEAD, and a path that starts with `/` and has no `?` or space at line 1 column 325)",
+        ),
+        (
+            r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"hosts":{"app.test":{"routes":{"GET /ok":{"body":"a","json":null}}}}}"#,
+            "schema mismatch at `network` (a route has `body` or `json`, not both at line 1 column 347)",
+        ),
+        (
+            "{\"ssid\":\"orbe\",\"bssid\":\"02:6f:72:62:65:01\",\"channel\":6,\"mqtt\":{\"host\":\"mqtt.test\",\"retained\":{\"a\\u0000b\":\"off\"}}}",
+            "schema mismatch at `network` (`a\u{0}b` is not a retained topic; a retained topic is non-empty and has no `+`, `#` or NUL at line 1 column 336)",
         ),
     ];
     for (network, message) in cases {
@@ -283,6 +299,275 @@ fn a_host_and_a_broker_in_the_netlist_resolve_and_keep_an_empty_body() {
     );
 }
 
+/// The same host, route key or retained topic spelled the same way twice is `netlist.syntax`.
+/// The error names the map, as a repeated pin does.
+#[test]
+fn a_repeated_host_route_or_topic_is_syntax() {
+    let cases = [
+        (
+            r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"hosts":{"a.test":{"routes":{}},"a.test":{"routes":{"GET /x":{}}}}}"#,
+            "duplicate host `a.test`",
+            "network.hosts",
+        ),
+        (
+            r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"hosts":{"app.test":{"routes":{"GET /x":{},"GET /x":{"status":500}}}}}"#,
+            "duplicate route `GET /x`",
+            "network.hosts.app.test.routes",
+        ),
+        (
+            r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"mqtt":{"host":"mqtt.test","retained":{"cmd/relay":"off","cmd/relay":"on"}}}"#,
+            "duplicate topic `cmd/relay`",
+            "network.mqtt.retained",
+        ),
+    ];
+    for (network, detail, path) in cases {
+        let json = format!(
+            r#"{{"version":1,"seed":0,"analysis":{{"op":{{}}}},"ground":"gnd","nets":["gnd"],"parts":[{{"name":"r1","kind":"resistor","pins":{{"a":"gnd","b":"gnd"}},"resistance":{{"value":1000.0,"unit":"ohm"}},"ratings":{{"power":null}}}}],"network":{network}}}"#
+        );
+        let found = crate::netlist::parse(json.as_bytes()).expect_err(detail);
+        let Diagnostic::NetlistSyntax {
+            path: got,
+            detail: text,
+            ..
+        } = &found[0]
+        else {
+            panic!("{detail}: {found:?}");
+        };
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code(), "netlist.syntax");
+        assert_eq!(got, path, "{text}");
+        assert!(text.contains(detail), "{text}");
+    }
+}
+
+/// `json: null` is the JSON text `null`, not an empty body.
+#[test]
+fn a_json_null_body_is_the_json_text_null() {
+    let network = r#", "network": {
+        "ssid": "orbe", "bssid": "02:6f:72:62:65:01", "channel": 6,
+        "hosts": { "app.test": { "routes": { "GET /x": { "json": null } } } }
+    }"#;
+    let netlist = circuit(1, 1, network);
+    let host = netlist
+        .network()
+        .unwrap()
+        .http_hosts()
+        .get("app.test")
+        .unwrap();
+    let shown = format!("{host:?}");
+    assert!(shown.contains("Json(\"null\")"), "{shown}");
+}
+
+/// A publish at t = 0 is a row, whether or not the session has already stood there, and the
+/// run does not depend on the steps taken around it.
+#[test]
+fn a_publish_at_zero_is_kept_however_the_run_is_split() {
+    let netlist = circuit(100, 10, &broker());
+    let once = |advance_first: bool, chunks: &[u64], landed: bool| {
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        if advance_first {
+            assert_eq!(session.advance_to(Time::ZERO), Status::Running);
+        }
+        session.mqtt_publish("cmd/relay", b"on").unwrap();
+        if landed {
+            while let State::Running { next, .. } = &session.state {
+                let at = next.at;
+                session.advance_to(at);
+            }
+        } else {
+            for &at in chunks {
+                session.advance_to(Time::from_ps(at));
+            }
+            assert_eq!(session.advance_to(Time::from_ps(100 * MS)), Status::Stopped);
+        }
+        seen(&session)
+    };
+    let want = once(false, &[], false);
+    let published = want
+        .0
+        .iter()
+        .find(|row| row.contains("\"mqtt_pub\""))
+        .unwrap();
+    assert!(
+        published.starts_with(r#"{"t_ps":0,"event":"mqtt_pub","sta":null"#),
+        "{published}"
+    );
+    assert_eq!(
+        want.0
+            .iter()
+            .filter(|row| row.contains("\"mqtt_pub\""))
+            .count(),
+        1,
+        "{:?}",
+        want.0
+    );
+    assert_eq!(want.1.as_deref(), Some(&b"on"[..]));
+    assert_eq!(want.2.as_deref(), Some(&b"off"[..]));
+    assert_eq!(once(true, &[], false), want, "after standing at t = 0");
+    assert_eq!(
+        once(false, &[MS, 10 * MS, 20 * MS], false),
+        want,
+        "in chunks"
+    );
+    assert_eq!(once(false, &[], true), want, "landed at every step");
+
+    let mut on_step = open(&netlist, Vec::new(), BUDGET);
+    assert_eq!(on_step.advance_to(Time::from_ps(10 * MS)), Status::Running);
+    on_step.mqtt_publish("cmd/relay", b"on").unwrap();
+    assert_eq!(on_step.advance_to(Time::from_ps(100 * MS)), Status::Stopped);
+    let row = rows(&on_step)
+        .into_iter()
+        .find(|row| row.contains("\"mqtt_pub\""))
+        .unwrap();
+    assert!(
+        row.starts_with(r#"{"t_ps":10000000000,"event":"mqtt_pub","sta":null"#),
+        "{row}"
+    );
+}
+
+fn mqtt_packet(kind: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![kind, u8::try_from(body.len()).unwrap()];
+    out.extend_from_slice(body);
+    out
+}
+
+/// A client with a 1 s keep-alive, subscribed to `cmd/relay`, whose last packet is at 140 ms.
+fn connected(netlist: &Netlist) -> Session {
+    let mut session = open(netlist, Vec::new(), BUDGET);
+    hear(&mut session, 120, management(11, &[0, 0, 1, 0, 0, 0]));
+    let mut body = vec![0x31, 0x04, 0x0a, 0x00, 0, 4];
+    body.extend(b"orbe");
+    let rates = [0x82u8, 0x84, 0x8b, 0x96, 0x24, 0x30, 0x48, 0x6c];
+    body.extend([1, rates.len() as u8]);
+    body.extend(rates);
+    hear(&mut session, 122, management(0, &body));
+    assert_eq!(session.advance_to(Time::from_ps(124 * MS)), Status::Running);
+    let sport = 40000u16;
+    let isn = 0x2000_0000u32;
+    hear(&mut session, 126, tcp_to(sport, 1883, isn, 0, 0x02, &[]));
+    session.advance_to(Time::from_ps(130 * MS));
+    let syn = segments(&session, sport)
+        .into_iter()
+        .find(|seg| seg.flags & 0x12 == 0x12)
+        .expect("SYN-ACK");
+    let mut cli = isn.wrapping_add(1);
+    let srv = syn.seq.wrapping_add(1);
+    hear(&mut session, 132, tcp_to(sport, 1883, cli, srv, 0x10, &[]));
+    let connect = {
+        let mut body = vec![0, 4];
+        body.extend(b"MQTT");
+        body.extend([4, 2]);
+        body.extend(1u16.to_be_bytes());
+        body.extend(2u16.to_be_bytes());
+        body.extend(b"ka");
+        mqtt_packet(0x10, &body)
+    };
+    hear(
+        &mut session,
+        136,
+        tcp_to(sport, 1883, cli, srv, 0x18, &connect),
+    );
+    cli = cli.wrapping_add(connect.len() as u32);
+    let subscribe = {
+        let mut body = vec![0, 1, 0, 9];
+        body.extend(b"cmd/relay");
+        body.push(0);
+        mqtt_packet(0x82, &body)
+    };
+    hear(
+        &mut session,
+        140,
+        tcp_to(sport, 1883, cli, srv.wrapping_add(4), 0x18, &subscribe),
+    );
+    session.advance_to(Time::from_ps(150 * MS));
+    assert_eq!(session.mqtt_clients().len(), 1, "{:?}", rows(&session));
+    session
+}
+
+/// A live publish just after the broker drops a quiet client is a later row, in the log too,
+/// for a run taken whole, in chunks, or landed at every step.
+#[test]
+fn a_publish_after_a_keepalive_stays_in_time_order() {
+    let network = r#", "network": { "ssid": "orbe", "bssid": "02:6f:72:62:65:01", "channel": 6,
+        "mqtt": { "host": "mqtt.orbe.test" } }"#;
+    let netlist = circuit(2_000, 7, network);
+    let mut probe = connected(&netlist);
+    assert_eq!(probe.advance_to(Time::from_ps(2_000 * MS)), Status::Stopped);
+    let disconn = probe
+        .network_rows()
+        .iter()
+        .find(|row| matches!(row.event, orbe_net::Event::MqttDisconn { .. }))
+        .expect("keep-alive disconnect")
+        .at;
+    let at = Time::from_ps(disconn.as_ps() + 1);
+
+    let finish = |chunks: &[u64], landed: bool| -> Vec<String> {
+        let mut session = connected(&netlist);
+        for &stop in chunks.iter().filter(|&&stop| stop < at.as_ps()) {
+            session.advance_to(Time::from_ps(stop));
+        }
+        assert_eq!(session.advance_to(at), Status::Running);
+        session.mqtt_publish("cmd/relay", b"on").unwrap();
+        if landed {
+            while let State::Running { next, .. } = &session.state {
+                let next_at = next.at;
+                session.advance_to(next_at);
+            }
+        } else {
+            assert_eq!(
+                session.advance_to(Time::from_ps(2_000 * MS)),
+                Status::Stopped
+            );
+        }
+        let got = rows(&session);
+        let times: Vec<u64> = session
+            .network_rows()
+            .iter()
+            .map(|row| row.at.as_ps())
+            .collect();
+        assert!(times.windows(2).all(|pair| pair[0] <= pair[1]), "{got:#?}");
+        let published = session
+            .network_rows()
+            .iter()
+            .find(|row| matches!(row.event, orbe_net::Event::MqttPub { .. }))
+            .unwrap();
+        let gone = session
+            .network_rows()
+            .iter()
+            .find(|row| matches!(row.event, orbe_net::Event::MqttDisconn { .. }))
+            .unwrap();
+        assert_eq!(gone.at, disconn);
+        assert_eq!(published.at, at);
+        assert!(gone.at < published.at);
+        let mut diagnostics = Vec::new();
+        let files = session.outcome(&mut diagnostics).trace.unwrap().files();
+        let log = String::from_utf8(
+            files
+                .into_iter()
+                .find(|(name, _)| *name == "network.jsonl")
+                .expect("network.jsonl")
+                .1,
+        )
+        .unwrap();
+        let file_times: Vec<u64> = log
+            .lines()
+            .map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).unwrap();
+                value["t_ps"].as_u64().unwrap()
+            })
+            .collect();
+        assert!(
+            file_times.windows(2).all(|pair| pair[0] <= pair[1]),
+            "{log}"
+        );
+        got
+    };
+
+    let want = finish(&[], false);
+    assert_eq!(finish(&[1_500 * MS, 1_600 * MS], false), want, "in chunks");
+    assert_eq!(finish(&[], true), want, "landed at every step");
+}
+
 fn management(subtype: u8, body: &[u8]) -> Vec<u8> {
     let mut frame = vec![subtype << 4, 0, 0x3a, 0x01];
     frame.extend(BSSID);
@@ -315,9 +600,13 @@ fn checksum(data: &[u8]) -> u16 {
 }
 
 fn tcp(sport: u16, seq: u32, ack: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
+    tcp_to(sport, 80, seq, ack, flags, payload)
+}
+
+fn tcp_to(sport: u16, dport: u16, seq: u32, ack: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
     let mut segment = Vec::new();
     segment.extend(sport.to_be_bytes());
-    segment.extend(80u16.to_be_bytes());
+    segment.extend(dport.to_be_bytes());
     segment.extend(seq.to_be_bytes());
     segment.extend(ack.to_be_bytes());
     segment.push(5 << 4);
