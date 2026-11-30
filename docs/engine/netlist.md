@@ -183,7 +183,7 @@ A hostname is an RFC 1035 name: each label starts with a letter, then letters, d
 
 `mqtt` is the broker. Without it there is no broker. `host` is its hostname, which resolves to the router, and the broker listens on port 1883. `retained` maps a topic to the payload a later subscriber is given. A retained topic is non-empty and has no `+`, `#` or NUL. The same topic twice is refused. Without `retained` nothing is retained.
 
-A field out of its range, a missing field and an unknown field are `netlist.syntax`. The error names that field's path, and the message says what the field allows.
+A field out of its range, a missing field and an unknown field are `netlist.syntax`. A missing, unknown or wrong-type field is reported at its own path. A value out of its rule is reported at `network`, and the message names the field, what it allows, and its line and column.
 
 ## Names
 
