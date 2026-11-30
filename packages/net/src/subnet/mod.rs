@@ -356,15 +356,17 @@ impl SubnetState {
             let incoming = self.tcp.read(at, router, *id, segs);
             if !incoming.is_empty() {
                 let out = conn.feed(at, http, &incoming);
-                if out.abort {
-                    self.tcp.abort(router, *id, segs);
-                    continue;
-                }
+                // Requests answered before the one that triggers a reset keep their answers
+                // and records, so the reset follows them as it would on a split stream.
                 if !out.bytes.is_empty() {
                     let _ = self.tcp.write(at, router, *id, &out.bytes, segs);
                 }
                 self.http_log.extend(out.records);
                 rows.extend(out.events);
+                if out.abort {
+                    self.tcp.abort(router, *id, segs);
+                    continue;
+                }
                 if out.close {
                     self.tcp.close(at, router, *id, segs);
                 }

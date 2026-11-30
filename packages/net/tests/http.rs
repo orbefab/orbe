@@ -619,6 +619,52 @@ fn host_routing_404_405_and_tls_only_host_isolation() {
 }
 
 #[test]
+fn plain_exchange_before_a_tls_host_request_is_kept_however_the_stream_splits() {
+    // A plain request answered on port 80 stays answered and recorded when the next request on
+    // the same connection names a TLS-only host and gets the reset, whether both requests share
+    // a segment or not.
+    let plain = &b"GET /config HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n"[..];
+    let tls = &b"POST /readings HTTP/1.1\r\nHost: api.orbe.test\r\nContent-Length: 2\r\n\r\nhi"[..];
+    let joined = [plain, tls].concat();
+    let mut seen = Vec::new();
+    for chunks in [vec![&joined[..]], vec![plain, tls]] {
+        let (mut net, mut air) = associated_open_net(base_http_config(Security::Open));
+        let mut cli = ClientStream::open(&mut net, &mut air, 40090, 25.0);
+        for chunk in &chunks {
+            cli.send(&mut net, &mut air, chunk);
+        }
+        assert!(cli.srv_rst, "the TLS-host request must get a reset");
+        let rx = cli.take_rx();
+        assert!(rx.starts_with("HTTP/1.1 200 OK\r\n"), "{rx}");
+        let log: Vec<(String, String, String, u16)> = net
+            .http_requests()
+            .iter()
+            .map(|r| (r.method.clone(), r.host.clone(), r.path.clone(), r.status))
+            .collect();
+        let rows = air
+            .rows_seen()
+            .into_iter()
+            .filter(|r| r.contains(r#""event":"http""#))
+            .count();
+        seen.push((rx, log, rows));
+    }
+    assert_eq!(
+        seen[0].1,
+        [(
+            "GET".to_string(),
+            "plain.orbe.test".to_string(),
+            "/config".to_string(),
+            200
+        )]
+    );
+    assert_eq!(seen[0].2, 1);
+    assert_eq!(
+        seen[0], seen[1],
+        "what is answered and recorded depends on the split"
+    );
+}
+
+#[test]
 fn malformed_and_unsupported_requests_return_400_or_501_and_never_panic() {
     let cases: &[(&str, &[u8], u16)] = &[
         ("bad request line", b"GARBAGE\r\n\r\n", 400),

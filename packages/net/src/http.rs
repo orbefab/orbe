@@ -360,7 +360,8 @@ pub(crate) struct HttpOutput {
     pub(crate) records: Vec<HttpRecord>,
     pub(crate) events: Vec<Event>,
     pub(crate) close: bool,
-    /// Reset the connection at once: a plain request named a host that serves HTTPS only.
+    /// Reset the connection after `bytes` are written: a plain request named a host that
+    /// serves HTTPS only.
     pub(crate) abort: bool,
 }
 
