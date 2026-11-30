@@ -11,8 +11,8 @@ use common::{Air, BSSID, Rng, STA, Script, clear, data_sent, ms};
 use orbe_model::Time;
 use orbe_model::air::{Ack, AirFrame};
 use orbe_net::{
-    Config, HTTP_PORT, HttpHost, HttpMethod, HttpRoute, KEEPALIVE_TIMEOUT_PS, MQTT_PORT,
-    MqttConfig, Network, Security,
+    Config, HTTP_PORT, HTTPS_PORT, HttpHost, HttpMethod, HttpRoute, KEEPALIVE_TIMEOUT_PS,
+    MQTT_PORT, MqttConfig, Network, Security,
 };
 
 const HTTP_SPORT: u16 = 49200;
@@ -530,6 +530,127 @@ fn add_http_host_refuses_a_port_another_listener_has() {
     );
     assert!(free.add_http_host(plain));
     assert!(free.add_http_host(HttpHost::new("other.orbe.test")));
+}
+
+/// A port opened with `tcp_listen` is the same clash as a port opened with `with_tcp_port`.
+/// The other order keeps the host: `tcp_listen` on a port the host already holds does not take
+/// the accepted connections.
+#[test]
+fn http_host_and_tcp_listen_do_not_take_each_others_port() {
+    let base = Config::new(common::SSID, BSSID, common::channel(), Security::Open).unwrap();
+    let plain =
+        HttpHost::new("plain.orbe.test").route(HttpMethod::Get, "/ok", HttpRoute::ok("pong"));
+    let tls = HttpHost::tls("api.orbe.test").route(HttpMethod::Get, "/ok", HttpRoute::ok("pong"));
+
+    let mut app = Network::new(base.clone());
+    app.tcp_listen(HTTP_PORT);
+    assert!(
+        !app.add_http_host(plain.clone()),
+        "plain host took a port opened with tcp_listen"
+    );
+    let mut aired = Vec::new();
+    let srv = connect_tcp(&mut app, &mut aired, 41011, HTTP_PORT, 0x2100).expect("SYN+ACK");
+    let req = b"GET /ok HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n";
+    hear_frame(
+        &mut app,
+        &mut aired,
+        ms(70.0),
+        sta_tcp(41011, HTTP_PORT, 0x2101, srv, TCP_PSH | TCP_ACK, req),
+    );
+    run_net(&mut app, &mut aired, ms(100.0));
+    let back = tcp_bytes(&aired, 41011);
+    assert!(
+        !back.windows(8).any(|window| window == b"HTTP/1.1"),
+        "refused host still answered: {}",
+        String::from_utf8_lossy(&back)
+    );
+    let id = app
+        .tcp_accept(HTTP_PORT)
+        .expect("app listener lost the accept");
+    let got = app.tcp_read(ms(100.0), id).unwrap();
+    assert_eq!(got, req, "app did not receive the request bytes");
+
+    let mut https_app = Network::new(base.clone());
+    https_app.tcp_listen(HTTPS_PORT);
+    assert!(
+        !https_app.add_http_host(tls.clone()),
+        "TLS host took a port opened with tcp_listen"
+    );
+    let mut aired = Vec::new();
+    connect_tcp(&mut https_app, &mut aired, 41012, HTTPS_PORT, 0x2200).expect("SYN+ACK");
+    assert!(
+        https_app.tcp_accept(HTTPS_PORT).is_some(),
+        "app listener on 443 lost the accept after a refused TLS host"
+    );
+
+    let mut host = Network::new(base.clone());
+    assert!(host.add_http_host(plain));
+    host.tcp_listen(HTTP_PORT);
+    let mut aired = Vec::new();
+    let srv = connect_tcp(&mut host, &mut aired, 41013, HTTP_PORT, 0x2300).expect("SYN+ACK");
+    hear_frame(
+        &mut host,
+        &mut aired,
+        ms(70.0),
+        sta_tcp(41013, HTTP_PORT, 0x2301, srv, TCP_PSH | TCP_ACK, req),
+    );
+    run_net(&mut host, &mut aired, ms(100.0));
+    let back = tcp_bytes(&aired, 41013);
+    assert!(
+        back.windows(b"pong".len()).any(|window| window == b"pong"),
+        "HTTP host stopped answering after tcp_listen: {}",
+        String::from_utf8_lossy(&back)
+    );
+    assert!(
+        host.tcp_accept(HTTP_PORT).is_none(),
+        "tcp_listen took an accepted connection from the HTTP host"
+    );
+
+    let mut tls_host = Network::new(base);
+    assert!(tls_host.add_http_host(tls));
+    tls_host.tcp_listen(HTTPS_PORT);
+    let mut aired = Vec::new();
+    connect_tcp(&mut tls_host, &mut aired, 41014, HTTPS_PORT, 0x2400).expect("SYN+ACK");
+    assert!(
+        tls_host.tcp_accept(HTTPS_PORT).is_none(),
+        "tcp_listen took an accepted connection from the HTTPS host"
+    );
+}
+
+fn connect_tcp(
+    net: &mut Network,
+    aired: &mut Vec<AirFrame>,
+    sport: u16,
+    port: u16,
+    isn: u32,
+) -> Option<u32> {
+    hear_frame(net, aired, ms(10.0), common::auth(0, 1));
+    hear_frame(net, aired, ms(12.0), common::assoc(common::SSID, None));
+    hear_frame(
+        net,
+        aired,
+        ms(30.0),
+        sta_tcp(sport, port, isn, 0, TCP_SYN, &[]),
+    );
+    run_net(net, aired, ms(50.0));
+    let synack = tcp_to_station(aired, sport)
+        .into_iter()
+        .find(|seg| seg.flags & TCP_SYN != 0)?;
+    let srv = synack.seq.wrapping_add(1);
+    hear_frame(
+        net,
+        aired,
+        ms(55.0),
+        sta_tcp(sport, port, isn + 1, srv, TCP_ACK, &[]),
+    );
+    Some(srv)
+}
+
+fn tcp_bytes(frames: &[AirFrame], sport: u16) -> Vec<u8> {
+    tcp_to_station(frames, sport)
+        .into_iter()
+        .flat_map(|seg| seg.payload)
+        .collect()
 }
 
 fn mqtt_handshake(mut net: Network, port: u16) -> Vec<u8> {

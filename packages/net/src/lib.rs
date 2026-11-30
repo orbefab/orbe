@@ -585,7 +585,9 @@ impl Network {
         } else {
             !self.config.http.has_plain_hosts()
         };
-        if opens && self.config.listener_taken(port) {
+        // `tcp_listen` opens a port on the live stack without recording it on the config, so
+        // the config check alone would let this host take that port.
+        if opens && (self.config.listener_taken(port) || self.state.subnet.tcp.is_listening(port)) {
             return false;
         }
         let config = Arc::make_mut(&mut self.config);
