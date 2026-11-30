@@ -1,5 +1,5 @@
-//! Deterministic HTTP/1.1 responder on top of a reliable byte stream (TCP port 80, and
-//! later TLS on port 443).
+//! Deterministic HTTP/1.1 responder on top of a reliable byte stream: TCP port 80, and the TLS
+//! 1.2 server on port 443.
 //!
 //! Buffers request headers and `Content-Length` bodies across arbitrary segment boundaries,
 //! accepts origin-form and absolute-form request targets (RFC 9112 3.2.1–3.2.2), routes by
@@ -9,7 +9,7 @@
 //! requests with `408 Request Timeout` (RFC 9110 15.5.9) and closes idle keep-alive
 //! connections, returns `404` on an unknown host or path and `405` (with `Allow`) on a known
 //! path with another method, and answers malformed or unsupported requests with `400`, `417`,
-//! or `501` and closes the connection. Chunked request bodies, gzip/deflate encodings and
+//! or `501` and closes the connection, and resets a plain request that names an HTTPS-only host. Chunked request bodies, gzip/deflate encodings and
 //! HTTP/2 are excluded.
 
 use std::borrow::Cow;
@@ -290,6 +290,14 @@ impl HttpTable {
         self.hosts.values().any(|h| h.tls)
     }
 
+    /// Configured TLS hostnames in sorted order.
+    pub(crate) fn tls_hostnames(&self) -> impl Iterator<Item = &str> {
+        self.hosts
+            .values()
+            .filter(|h| h.tls)
+            .map(|h| h.hostname.as_str())
+    }
+
     /// Configured hostnames in deterministic sorted order.
     pub fn hostnames(&self) -> impl Iterator<Item = &str> {
         self.hosts.keys().map(String::as_str)
@@ -352,6 +360,8 @@ pub(crate) struct HttpOutput {
     pub(crate) records: Vec<HttpRecord>,
     pub(crate) events: Vec<Event>,
     pub(crate) close: bool,
+    /// Reset the connection at once: a plain request named a host that serves HTTPS only.
+    pub(crate) abort: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -472,6 +482,17 @@ impl HttpConn {
                             mut head,
                             header_end,
                         } => {
+                            // A host with `tls` serves port 443 only, so a plain request for
+                            // it on port 80 gets a reset.
+                            if self.scheme == HttpScheme::Http
+                                && table.get(&head.host).is_some_and(HttpHost::is_tls)
+                            {
+                                self.phase = ConnPhase::Closing;
+                                self.timer = HttpTimer::None;
+                                self.buf.clear();
+                                out.abort = true;
+                                break;
+                            }
                             self.buf.drain(..header_end);
                             if head.expect_100 && self.buf.len() < head.content_length {
                                 match table.lookup(

@@ -552,7 +552,7 @@ fn connection_close_and_http10_close_after_response() {
 
 #[test]
 fn host_routing_404_405_and_tls_only_host_isolation() {
-    // 1. Mixed plain + TLS hosts: port 80 serves plain hosts only; TLS host gets 404 on port 80.
+    // 1. Mixed plain + TLS hosts: port 80 serves plain hosts only; TLS host gets a reset there.
     let (mut net, mut air) = associated_open_net(base_http_config(Security::Open));
     let mut cli = ClientStream::open(&mut net, &mut air, 40020, 25.0);
 
@@ -572,14 +572,6 @@ fn host_routing_404_405_and_tls_only_host_isolation() {
     );
     assert!(cli.take_rx().starts_with("HTTP/1.1 404 Not Found\r\n"));
 
-    // TLS-only host on port 80 -> 404 (not served on plain HTTP).
-    cli.send(
-        &mut net,
-        &mut air,
-        b"POST /readings HTTP/1.1\r\nHost: api.orbe.test\r\nContent-Length: 2\r\n\r\nhi",
-    );
-    assert!(cli.take_rx().starts_with("HTTP/1.1 404 Not Found\r\n"));
-
     // Known path with wrong method -> 405 with deterministic Allow header.
     cli.send(
         &mut net,
@@ -592,6 +584,18 @@ fn host_routing_404_405_and_tls_only_host_isolation() {
         "{r405}"
     );
     assert!(r405.contains("Allow: GET, HEAD\r\n"), "{r405}");
+
+    // A TLS-only host on port 80 is served on port 443 alone, so its request gets a reset as
+    // soon as its headers name it, with no answer and no record.
+    let records = net.http_requests().len();
+    cli.send(
+        &mut net,
+        &mut air,
+        b"POST /readings HTTP/1.1\r\nHost: api.orbe.test\r\nContent-Length: 2\r\n\r\nhi",
+    );
+    assert!(cli.srv_rst);
+    assert!(cli.take_rx().is_empty());
+    assert_eq!(net.http_requests().len(), records);
 
     // 2. TLS-only config (no plain hosts at all): port 80 is closed and refuses SYN with RST+ACK.
     let tls_only = Config::new(common::SSID, BSSID, common::channel(), Security::Open)

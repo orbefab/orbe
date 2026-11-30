@@ -57,7 +57,11 @@ pub use http::{
     REQUEST_TIMEOUT_PS,
 };
 pub use row::{By, Event, MqttDisconnReason, Row};
-pub use subnet::{MQTT_PORT, MqttClientInfo, MqttConfig, MqttPublishError, Subnet, TcpId, TcpPeer};
+pub use subnet::{
+    HANDSHAKE_TIMEOUT_PS, MQTT_PORT, MqttClientInfo, MqttConfig, MqttPublishError, Subnet, TcpId,
+    TcpPeer,
+};
+pub use tls::{AlertLevel, TlsAlert};
 
 use frame::Header;
 use rsn::Ptk;
@@ -242,10 +246,15 @@ impl Config {
     }
 
     /// Registers a declarative HTTP/HTTPS virtual host and adds its hostname to the subnet's DNS
-    /// names. Non-TLS hosts are served automatically on TCP port 80.
+    /// names. Non-TLS hosts are served on TCP port 80. A TLS host is served on port 443 alone,
+    /// behind the leaf certificate this builds for it, and a plain request for it on port 80
+    /// gets a reset.
     pub fn with_http_host(mut self, host: HttpHost) -> Config {
         if !host.hostname().is_empty() {
             push_dns_name(&mut self.subnet.names, host.hostname());
+        }
+        if host.is_tls() {
+            self.tls_certs.insert(host.hostname());
         }
         self.http.insert(host);
         self
@@ -288,10 +297,12 @@ impl Config {
         self.mqtt.as_ref()
     }
 
-    /// Pre-builds and caches X.509 v3 DER leaf certificates for `hosts` behind `Arc`, so cloning
-    /// the [`Config`] or [`Network`] never rebuilds them.
+    /// Pre-builds and caches X.509 v3 DER leaf certificates for `hosts` behind `Arc`, besides
+    /// those of its TLS hosts, so cloning the [`Config`] or [`Network`] never rebuilds them.
     pub fn with_tls_hosts<'a>(mut self, hosts: impl IntoIterator<Item = &'a str>) -> Config {
-        self.tls_certs = tls::LeafCerts::new(hosts);
+        for host in hosts {
+            self.tls_certs.insert(host);
+        }
         self
     }
 
@@ -492,6 +503,7 @@ impl Network {
         let subnet = subnet::SubnetState::new(
             &config.tcp_ports,
             config.http.has_plain_hosts(),
+            config.http.has_tls_hosts(),
             config.mqtt.as_ref(),
         );
         Network {
@@ -517,17 +529,24 @@ impl Network {
     }
 
     /// Registers a declarative HTTP/HTTPS virtual host on this network, adding its hostname to
-    /// DNS and opening TCP port 80 when the host is plain HTTP.
+    /// DNS and opening TCP port 80 when the host is plain HTTP, or building its leaf certificate
+    /// and opening port 443 when it is TLS.
     pub fn add_http_host(&mut self, host: HttpHost) {
-        let open_port_80 = !host.is_tls();
+        let tls = host.is_tls();
         let config = Arc::make_mut(&mut self.config);
         if !host.hostname().is_empty() {
             push_dns_name(&mut config.subnet.names, host.hostname());
         }
-        config.http.insert(host);
-        if open_port_80 {
-            self.state.subnet.tcp.listen(http::HTTP_PORT);
+        if tls {
+            config.tls_certs.insert(host.hostname());
         }
+        config.http.insert(host);
+        let port = if tls {
+            http::HTTPS_PORT
+        } else {
+            http::HTTP_PORT
+        };
+        self.state.subnet.tcp.listen(port);
     }
 
     /// Completed HTTP exchanges recorded by the router's HTTP responder, in chronological order.
@@ -1560,6 +1579,7 @@ impl Network {
         let outcome = subnet::answer(
             &config.subnet,
             &config.http,
+            &config.tls_certs,
             &mut self.state.subnet,
             config.bssid,
             at,

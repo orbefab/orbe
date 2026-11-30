@@ -1595,6 +1595,132 @@ fn the_stock_httpclient_runs_get_and_post_over_reused_and_separate_connections()
     );
 }
 
+/// The stock HTTPS app on a network with a plain host and a TLS host, run to `stop_ms`, in
+/// steps of `step` ps from 1840 ms when given. Returns what UART0 printed, the network's rows
+/// and the frames on the air from 1840 ms.
+fn https_session(stop_ms: u64, step: Option<u64>) -> (String, Vec<orbe_net::Row>, Vec<AirFrame>) {
+    let netlist = stock_wifi("esp32s3-stock-https", NETWORK, stop_ms);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session
+        .with_network(|net, _| {
+            net.add_http_host(orbe_net::HttpHost::new("plain.orbe.test").route(
+                orbe_net::HttpMethod::Get,
+                "/config",
+                orbe_net::HttpRoute::ok_json(r#"{"plain":true}"#),
+            ));
+            net.add_http_host(
+                orbe_net::HttpHost::tls("api.orbe.test")
+                    .route(
+                        orbe_net::HttpMethod::Post,
+                        "/readings",
+                        orbe_net::HttpRoute::text(201, "ok"),
+                    )
+                    .route(
+                        orbe_net::HttpMethod::Get,
+                        "/config",
+                        orbe_net::HttpRoute::ok_json(r#"{"interval_s":5}"#),
+                    ),
+            );
+        })
+        .expect("network present");
+    let from = 1_840 * MS;
+    if let Some(step) = step {
+        let mut at = from;
+        while at < stop_ms * MS {
+            assert_eq!(session.advance_to(Time::from_ps(at)), Status::Running);
+            at += step;
+        }
+    }
+    let status = session.advance_to(Time::from_ps(stop_ms * MS));
+    runs_to_its_stop(&session, status);
+    let mut aired: Vec<AirFrame> = Vec::new();
+    for (_, frame) in session.actives.aired() {
+        if frame.start.as_ps() >= from && !aired.iter().any(|f| f.end == frame.end) {
+            aired.push(frame.clone());
+        }
+    }
+    (printed(&session), session.network_rows().to_vec(), aired)
+}
+
+/// A stock `WiFiClientSecure` and `HTTPClient` sketch makes HTTPS requests to the router's TLS
+/// 1.2 server, pinned to the Orbe test CA and with `setInsecure()`, and fails as a real board
+/// does with a wrong CA and a host name the leaf does not name, each failure the client's own
+/// alert in a `tls_alert` row, and with plain HTTP to an HTTPS-only host, which gets a reset.
+#[test]
+fn the_stock_wificlientsecure_makes_https_requests_and_refuses_a_wrong_ca_or_host() {
+    let (text, rows, _) = https_session(3_000, None);
+    for expected in [
+        "ip 192.168.1.100\n",
+        "s1 201 ok err ",
+        "s2 200 {\"interval_s\":5} err ",
+        "s3 200 {\"interval_s\":5} err ",
+        // MBEDTLS_ERR_X509_CERT_VERIFY_FAILED, -0x2700.
+        "s4 -1  err -9984\n",
+        "s5 -1  err -9984\n",
+        "s6 404 Not Found err ",
+        // HTTPC_ERROR_CONNECTION_LOST: the reset after its headers.
+        "s7 -5  err 0\n",
+        "done\r\n",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+    }
+    let sta = Mac(STA);
+    let https = |method: &str, host: &str, status: u16, body: &str| Event::Http {
+        sta,
+        scheme: orbe_net::HttpScheme::Https,
+        method: method.into(),
+        host: host.into(),
+        path: if host == "api.orbe.test" && method == "POST" {
+            "/readings".into()
+        } else {
+            "/config".into()
+        },
+        status,
+        body: body.into(),
+    };
+    let alert = |host: &str, alert| Event::TlsAlert {
+        sta,
+        host: host.into(),
+        by: orbe_net::By::Station,
+        level: orbe_net::AlertLevel::Fatal,
+        alert,
+    };
+    let seen: Vec<Event> = rows
+        .iter()
+        .filter(|row| matches!(row.event, Event::Http { .. } | Event::TlsAlert { .. }))
+        .map(|row| row.event.clone())
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            https("POST", "api.orbe.test", 201, r#"{"temp":25.0}"#),
+            https("GET", "api.orbe.test", 200, ""),
+            https("GET", "api.orbe.test", 200, ""),
+            alert("api.orbe.test", orbe_net::TlsAlert::UNKNOWN_CA),
+            alert("plain.orbe.test", orbe_net::TlsAlert::BAD_CERTIFICATE),
+            https("GET", "192.168.1.1", 404, ""),
+        ]
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|r| matches!(r.event, Event::Lost { .. } | Event::Dropped { .. })),
+        "no lost or dropped air frames: {rows:?}"
+    );
+}
+
+/// The stock HTTPS app's handshakes run the same in odd steps as straight, so a checkpoint and
+/// rewind of the network mid-handshake and mid-record replays the same bytes.
+#[test]
+fn the_stock_https_handshakes_run_the_same_however_the_run_splits() {
+    let straight = https_session(2_320, None);
+    assert!(straight.0.contains("s5 -1"), "{}", straight.0);
+    assert!(
+        https_session(2_320, Some(1_013_000_000)) == straight,
+        "in steps"
+    );
+}
+
 /// The `esp32s3-stock-adc2wifi` fixture wired with 1.65 V on GPIO6 (ADC1 CH5) and 1.10 V on
 /// GPIO12 (ADC2 CH1), run for `stop_ms`, with `network` after the parts.
 fn adc2wifi(network: &str, stop_ms: u64) -> Netlist {

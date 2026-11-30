@@ -20,6 +20,8 @@ replay = []
 [dev-dependencies]
 orbe-net = { path = ".", features = ["replay"] }
 orbe-crypto.workspace = true
+orbe-model.workspace = true
+rustls.workspace = true
 
 [lints]
 workspace = true
