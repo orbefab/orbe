@@ -6,6 +6,8 @@ Load this when someone watches the 3D page, or a knob turns.
 
 `orbe open --headed` opens the scene and a page in the default browser. A person watches it in 3D and clicks its buttons. When a viewer is already connected, it prints the address and opens no browser. `orbe show` opens the page on a session that already runs. `orbe show --no-browser` only prints the address.
 
+`orbe open` again on a running session loads the new scene and firmware into every open page at the same address. `orbe close` ends the session and its address, so the next `orbe open` and `orbe show` give a new one.
+
 Only this machine can open the page. From another, `ssh -L <port>:127.0.0.1:<port>` and open `http://127.0.0.1:<port>/` with the same `#t=` key. The address holds the session's key. Give it only to the user.
 
 Several pages can watch one session. `orbe close` ends them. A click is `press`. Letting go is `release`. While paused, a click changes no pin. The firmware runs only as time moves.

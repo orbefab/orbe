@@ -27,7 +27,7 @@ orbe test
 4. Run `orbe check scene.jsonc` and `orbe lint scene.jsonc` after every edit. With no path, both read `scene.jsonc`. Do what each hint says. A `part_missing` hint is the `orbe add` to run. `orbe nets` lists each net and its pins, and marks `(floating)` on a net with no DC path to ground.
 5. Build the firmware and name the file in the scene. For a Nano or an Uno, load `orbe skills get arduino` first.
 6. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. After a firmware fix, rebuild and `orbe open` again. Save what works as `tests/<name>.test` and run `orbe test`.
-7. When the user wants to watch, run `orbe open --headed` and `orbe play`. Load `orbe skills get page` for the page.
+7. After a layout change, run `orbe open --headed` on the session you drive, unless the user said they don't want the page. It opens the page once and updates it in place after that, so check the layout if you can see the page. When the user wants to watch it run, run `orbe play`, and load `orbe skills get page` for the page.
 8. `orbe close` when the live work is done. A `no_session` error means nothing was open. `orbe test` leaves no session to close.
 
 ## Worked example
