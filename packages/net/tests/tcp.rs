@@ -3041,3 +3041,291 @@ fn fin_wait_2_timeout_reclaims_silently_and_is_deterministic_across_splits_and_r
         );
     }
 }
+
+/// Peer ACKs part of an in-flight burst and shrinks its window to 0, then answers every
+/// retransmission. RFC 9293 MUST-34/35 and SHLD-17: that is a zero-window probe, and the
+/// connection stays up. The gap between probes backs off to the 4 s cap.
+#[test]
+fn window_shrinks_to_zero_with_data_in_flight_keeps_probing() {
+    prove(
+        47090,
+        40_000,
+        8_000,
+        Some(1436),
+        &[130, 630, 16_000],
+        |lab, id, srv, cli| {
+            let stream = vec![7u8; 3_000];
+            lab.run_to(100);
+            assert_eq!(lab.net.tcp_write(t_ms(100), id, &stream).unwrap(), 3_000);
+            lab.run_to(120);
+            let ack = srv.wrapping_add(1_436);
+            lab.deliver(130, cli, ack, TCP_ACK, 0, &[]);
+            let mut seen = payloads(&lab.air).len();
+            let mut cursor = 200u64;
+            while cursor <= 22_000 {
+                lab.run_to(cursor);
+                let n = payloads(&lab.air).len();
+                if n > seen {
+                    lab.deliver(cursor, cli, ack, TCP_ACK, 0, &[]);
+                    seen = n;
+                }
+                assert!(
+                    lab.net.tcp_is_open(id) && lab.net.tcp_peer(id).is_some(),
+                    "aborted at {cursor} ms while the peer answered every zero-window retransmission: {}",
+                    timeline(&lab.air)
+                );
+                cursor += 100;
+            }
+            let times: Vec<u64> = payloads(&lab.air)
+                .into_iter()
+                .map(|(t, _, _)| ms_of(t))
+                .filter(|t| *t > 200)
+                .collect();
+            assert!(
+                times.len() > 6,
+                "expected probes past the six-loss abort, got {times:?}: {}",
+                timeline(&lab.air)
+            );
+            let gaps: Vec<u64> = times.windows(2).map(|w| w[1] - w[0]).collect();
+            assert!(
+                gaps.iter().any(|gap| (3_800..4_200).contains(gap)),
+                "probe backoff never reached the 4 s cap: {gaps:?}"
+            );
+            for (_, seg) in sent_tcp(&lab.air) {
+                if seg.payload.is_empty() || seg.flags & TCP_SYN != 0 {
+                    continue;
+                }
+                let off = seg.seq.wrapping_sub(srv) as usize;
+                assert!(
+                    off + seg.payload.len() <= stream.len(),
+                    "segment at {off} runs past the stream"
+                );
+                assert_eq!(&seg.payload[..], &stream[off..off + seg.payload.len()]);
+            }
+        },
+    );
+}
+
+/// Data and FIN are already in flight. The peer ACKs the data, leaves the FIN, and advertises
+/// window 0, answering every FIN retransmission. The FIN stays a probe; the connection stays up.
+#[test]
+fn peer_acks_data_not_fin_on_a_zero_window_keeps_probing() {
+    prove(
+        47091,
+        41_000,
+        8_000,
+        Some(1436),
+        &[130, 630, 16_000],
+        |lab, id, srv, cli| {
+            lab.run_to(100);
+            lab.net.tcp_write(t_ms(100), id, b"hello").unwrap();
+            lab.net.tcp_close(t_ms(100), id).unwrap();
+            lab.run_to(120);
+            let ack = srv.wrapping_add(5);
+            lab.deliver(130, cli, ack, TCP_ACK, 0, &[]);
+            let mut seen = payloads(&lab.air).len();
+            let mut cursor = 200u64;
+            while cursor <= 22_000 {
+                lab.run_to(cursor);
+                let n = payloads(&lab.air).len();
+                if n > seen {
+                    lab.deliver(cursor, cli, ack, TCP_ACK, 0, &[]);
+                    seen = n;
+                }
+                assert!(
+                    lab.net.tcp_peer(id).is_some(),
+                    "aborted at {cursor} ms while the peer answered every FIN probe: {}",
+                    timeline(&lab.air)
+                );
+                cursor += 100;
+            }
+            let fins: Vec<u64> = payloads(&lab.air)
+                .into_iter()
+                .filter(|(_, _, flags)| flags & TCP_FIN != 0)
+                .map(|(t, _, _)| ms_of(t))
+                .collect();
+            assert!(
+                fins.len() > 7,
+                "FIN probes stopped at the loss limit: {fins:?} {}",
+                timeline(&lab.air)
+            );
+            let gaps: Vec<u64> = fins.windows(2).map(|w| w[1] - w[0]).collect();
+            assert!(
+                gaps.iter().any(|gap| (3_800..4_200).contains(gap)),
+                "FIN probe backoff never reached the 4 s cap: {gaps:?}"
+            );
+        },
+    );
+}
+
+/// After three answered probes the window opens. The unacknowledged tail is sent once, in
+/// order, and a prompt ACK produces no second copy.
+#[test]
+fn zero_window_data_in_flight_is_sent_once_when_the_window_opens() {
+    prove(
+        47092,
+        42_000,
+        8_000,
+        Some(1436),
+        &[130, 700, 3_700],
+        |lab, id, srv, cli| {
+            let stream = vec![9u8; 2_000];
+            lab.run_to(100);
+            lab.net.tcp_write(t_ms(100), id, &stream).unwrap();
+            lab.run_to(120);
+            let ack = srv.wrapping_add(1_436);
+            lab.deliver(130, cli, ack, TCP_ACK, 0, &[]);
+            let base = payloads(&lab.air).len();
+            let mut extra = 0usize;
+            let mut cursor = 200u64;
+            while extra < 3 {
+                cursor += 100;
+                lab.run_to(cursor);
+                let n = payloads(&lab.air).len() - base;
+                if n > extra {
+                    lab.deliver(cursor, cli, ack, TCP_ACK, 0, &[]);
+                    extra = n;
+                }
+                assert!(
+                    cursor < 20_000 && lab.net.tcp_is_open(id),
+                    "did not see 3 answered probes: {}",
+                    timeline(&lab.air)
+                );
+            }
+            let open_at = cursor + 50;
+            lab.deliver(open_at, cli, ack, TCP_ACK, 8_000, &[]);
+            lab.run_to(open_at + 20);
+            let fresh: Vec<_> = sent_tcp(&lab.air)
+                .into_iter()
+                .filter(|(t, seg)| ms_of(*t) + 5 >= open_at && !seg.payload.is_empty())
+                .collect();
+            let bytes: Vec<u8> = fresh
+                .iter()
+                .flat_map(|(_, seg)| seg.payload.clone())
+                .collect();
+            assert_eq!(
+                bytes,
+                stream[1_436..],
+                "window open did not deliver the tail once: {}",
+                timeline(&lab.air)
+            );
+            assert_eq!(
+                fresh[0].1.seq, ack,
+                "tail did not resume at the first unacked byte"
+            );
+            for pair in fresh.windows(2) {
+                let prev = pair[0].1.seq.wrapping_add(pair[0].1.payload.len() as u32);
+                assert_eq!(pair[1].1.seq, prev, "tail segments were not in order");
+            }
+            lab.deliver(
+                open_at + 30,
+                cli,
+                srv.wrapping_add(stream.len() as u32),
+                TCP_ACK,
+                8_000,
+                &[],
+            );
+            lab.run_to(open_at + 2_000);
+            let later = sent_tcp(&lab.air)
+                .into_iter()
+                .filter(|(t, seg)| ms_of(*t) > open_at + 30 && !seg.payload.is_empty())
+                .count();
+            assert_eq!(
+                later,
+                0,
+                "ACK of the tail was followed by another copy: {}",
+                timeline(&lab.air)
+            );
+            assert!(lab.net.tcp_is_open(id));
+        },
+    );
+}
+
+/// A peer that shrinks the window to 0 and then goes silent is aborted on the same six-timeout
+/// schedule as a silent peer: probes at 500 ms, 1 s, 2 s, 4 s, and abort one capped gap later.
+#[test]
+fn silent_peer_during_a_zero_window_aborts_on_the_retransmit_schedule() {
+    prove(
+        47093,
+        43_000,
+        8_000,
+        Some(1436),
+        &[130, 630, 19_600],
+        |lab, id, srv, cli| {
+            let stream = vec![7u8; 3_000];
+            lab.run_to(100);
+            lab.net.tcp_write(t_ms(100), id, &stream).unwrap();
+            lab.run_to(120);
+            lab.deliver(130, cli, srv.wrapping_add(1_436), TCP_ACK, 0, &[]);
+            lab.run_to(19_600);
+            assert!(
+                lab.net.tcp_is_open(id),
+                "aborted before a silent peer would: {}",
+                timeline(&lab.air)
+            );
+            let got: Vec<Time> = payloads(&lab.air)
+                .into_iter()
+                .map(|(t, _, _)| t)
+                .filter(|t| ms_of(*t) > 200)
+                .collect();
+            let want = persist_fires(130, 15_630);
+            assert_eq!(
+                got.len(),
+                want.len(),
+                "silent zero-window retransmits {}: {}",
+                got.len(),
+                timeline(&lab.air)
+            );
+            for (g, w) in got.iter().zip(&want) {
+                assert_near(*g, *w, "silent zero-window retransmission");
+            }
+            lab.run_to(19_660);
+            assert!(
+                !lab.net.tcp_is_open(id) && lab.net.tcp_peer(id).is_none(),
+                "a silent peer past the sixth timeout left the connection up: {}",
+                timeline(&lab.air)
+            );
+        },
+    );
+    prove(
+        47094,
+        44_000,
+        8_000,
+        Some(1436),
+        &[130, 19_600],
+        |lab, id, srv, cli| {
+            lab.run_to(100);
+            lab.net.tcp_write(t_ms(100), id, b"hello").unwrap();
+            lab.net.tcp_close(t_ms(100), id).unwrap();
+            lab.run_to(120);
+            lab.deliver(130, cli, srv.wrapping_add(5), TCP_ACK, 0, &[]);
+            lab.run_to(19_600);
+            assert!(
+                lab.net.tcp_is_open(id),
+                "FIN on a silent zero window aborted early: {}",
+                timeline(&lab.air)
+            );
+            let got: Vec<Time> = payloads(&lab.air)
+                .into_iter()
+                .filter(|(_, _, flags)| flags & TCP_FIN != 0)
+                .map(|(t, _, _)| t)
+                .filter(|t| ms_of(*t) > 200)
+                .collect();
+            let want = persist_fires(130, 15_630);
+            assert_eq!(
+                got.len(),
+                want.len(),
+                "silent FIN probes: {}",
+                timeline(&lab.air)
+            );
+            for (g, w) in got.iter().zip(&want) {
+                assert_near(*g, *w, "silent FIN probe");
+            }
+            lab.run_to(19_660);
+            assert!(
+                !lab.net.tcp_is_open(id) && lab.net.tcp_peer(id).is_none(),
+                "a silent FIN probe past the sixth timeout left the connection up"
+            );
+        },
+    );
+}
