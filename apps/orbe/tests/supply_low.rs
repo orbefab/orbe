@@ -828,7 +828,7 @@ fn sk6812_warns_below_3v7_and_devkitc_accepts_only_its_onboard_led() {
     );
 }
 
-/// Pins the four PR 309 meter-parity behaviors:
+/// Pins the four meter-parity behaviors:
 /// 1. A slow rise that never reaches minimum tracks the rising rail instead of where it started.
 /// 2. A staircase reports each active plateau on snapshot and the dip's depth after recovery.
 /// 3. An oscillating rail prints identical numbers on the step line and the snapshot.
