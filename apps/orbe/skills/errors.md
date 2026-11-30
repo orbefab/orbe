@@ -29,4 +29,4 @@ With `--json` a command prints one object, `{"ok": true, "data": {...}}` or `{"o
 | `cancelled` | Ctrl-C stopped a `step`. The session stays. Step again. `orbe close` during a `step` ends the session. The message says it was closed, and the hint says how to open it. |
 | `faulted` | The engine stopped the session. The message names why. Fix it and run `orbe open`. |
 
-A chip error such as `chip.unsupported_setting` names the peripheral and the setting. Load `orbe skills get arduino`.
+A chip error such as `chip.unsupported_setting` names the peripheral and the setting. Load `orbe skills get arduino`. `chip.supply_cycling` means a chip's supply turned it on and off in under 10 us, sixteen times in a row. Add capacitance on the supply or make the supply stiffer.

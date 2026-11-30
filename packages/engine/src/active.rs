@@ -678,6 +678,140 @@ pub(crate) enum GateSwitch {
     Powered(orbe_model::Levels),
 }
 
+/// Closes in a row, each shorter than [`SUPPLY_CYCLE_PS`], that end the run.
+const SUPPLY_CYCLE_LIMIT: u32 = 16;
+
+/// A close shorter than this counts toward [`SUPPLY_CYCLE_LIMIT`].
+const SUPPLY_CYCLE_PS: u64 = 10_000_000;
+
+/// One supply gate's closes. `off_at` is the previous close, or t = 0 before the first.
+/// `open` is set when the gate turns on and cleared when it turns off. `short` is how many
+/// closes in a row were shorter than [`SUPPLY_CYCLE_PS`].
+#[derive(Clone, Copy, Debug)]
+struct GateRun {
+    off_at: Time,
+    open: bool,
+    short: u32,
+}
+
+/// Supply-gate cycles, one per active slot. A cycle is an off-to-on-to-off round trip. It
+/// closes at the accepted step where the gate turns off, and its period runs from the previous
+/// close, or from t = 0 when the gate has not closed. Sixteen closes in a row, each shorter
+/// than 10 us, end the run. A longer close clears the count. The count stays on the accepted
+/// step. A rejected step leaves it, and a rewind continues from the count that step holds.
+#[derive(Clone, Debug)]
+pub(crate) struct SupplyCycles {
+    runs: Vec<GateRun>,
+}
+
+impl SupplyCycles {
+    pub(crate) fn new(chips: usize) -> Self {
+        Self {
+            runs: vec![
+                GateRun {
+                    off_at: Time::ZERO,
+                    open: false,
+                    short: 0,
+                };
+                chips
+            ],
+        }
+    }
+
+    /// `before` is the chip state the step started from. `first` then `second` are the gate
+    /// switches at `at`, in the order they were applied. `settled` is the chip state after both.
+    /// `Powered` while the gate is already on is a re-apply and counts as no edge.
+    pub(crate) fn note(
+        &mut self,
+        circuit: &Circuit,
+        at: Time,
+        before: &[crate::chip::State],
+        first: &[(usize, GateSwitch)],
+        second: &[(usize, GateSwitch)],
+        settled: &[crate::chip::State],
+    ) -> Option<Diagnostic> {
+        if first.is_empty() && second.is_empty() {
+            return None;
+        }
+        let mut on: Vec<bool> = circuit
+            .gate_states()
+            .iter()
+            .map(|slot| {
+                slot.is_some_and(|index| {
+                    matches!(before[index], crate::chip::State::Supply(Powered::On))
+                })
+            })
+            .collect();
+        for &(k, switch) in first.iter().chain(second.iter()) {
+            let gated = circuit
+                .gate_states()
+                .get(k)
+                .and_then(|slot| *slot)
+                .is_some();
+            debug_assert!(gated, "a supply switch names a gated chip");
+            if !gated || k >= self.runs.len() {
+                continue;
+            }
+            let run = &mut self.runs[k];
+            match switch {
+                GateSwitch::Released => {
+                    let period = at.as_ps().saturating_sub(run.off_at.as_ps());
+                    let closing = on[k] && run.open;
+                    if closing {
+                        run.short = if period < SUPPLY_CYCLE_PS {
+                            run.short + 1
+                        } else {
+                            0
+                        };
+                    }
+                    run.open = false;
+                    run.off_at = at;
+                    on[k] = false;
+                    if closing && run.short >= SUPPLY_CYCLE_LIMIT {
+                        return Some(supply_cycling(circuit, k, at, period));
+                    }
+                }
+                GateSwitch::Powered(_) => {
+                    if !on[k] {
+                        on[k] = true;
+                        run.open = true;
+                    }
+                }
+            }
+        }
+        debug_assert!(
+            circuit.gate_states().iter().enumerate().all(|(k, slot)| {
+                let Some(index) = *slot else {
+                    return true;
+                };
+                let powered = matches!(settled[index], crate::chip::State::Supply(Powered::On));
+                powered == on[k]
+            }),
+            "supply cycle shadow diverged from the settled gates"
+        );
+        None
+    }
+}
+
+fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diagnostic {
+    let chip = &circuit.actives[k];
+    let part_id = chip.part.expect("a gated chip is a part");
+    let part = Ref::Part(circuit.netlist.part(part_id).name.clone());
+    let vcc = chip
+        .outputs
+        .first()
+        .map(|output| output.vcc)
+        .or_else(|| chip.draw.map(|(vcc, _)| vcc))
+        .expect("a gated chip has a supply");
+    let net = Ref::Net(circuit.netlist.net_name(vcc).clone());
+    Diagnostic::ChipSupplyCycling {
+        part,
+        net,
+        at,
+        period_ps,
+    }
+}
+
 /// The watch whose level is [`Powered`] for a chip with outputs or a draw and a minimum supply,
 /// from its rails' `V(VCC) - V(GND)`: high once that rises to the minimum, low once it falls
 /// below the release supply. `None` for a chip that drives at any supply.

@@ -403,6 +403,14 @@ The message is `the chips kept changing state for {rounds} solves at {t_ps} ps`.
 
 `data` holds `rounds`, which is 8. At one time the run solves, lets every chip react to the levels on that solve, and solves again while any state changed. A chip whose output drives its own inputs with nothing to slow it never agrees with its levels. An NE555 with OUT wired to TRIG and THRES is one: low sets the latch and high resets it. So are two NE555s, each OUT on the other's TRIG, that reset at one time. So is a relay whose `nc` feeds its own coil, when that coil is powered at t = 0. Open, the coil current is above pull-in. Closed, it is below drop-out. When the coil is powered later, it holds its current across each move and the contact buzzes. So is a supply-gated chip whose outputs or post-reset device draw, once powered, pull its own supply below its release supply while releasing lets it rise past its minimum, at t = 0 or at a later edge with no capacitance on that supply. At t = 0 `observations.json` is `{}`.
 
+## chip.supply_cycling
+
+Severity `error`. Refs are the chip, then its supply net. `t_ps` is the accepted step that closes the cycle.
+
+The message is `{part} supply {net} cycled with a {period_ps} ps period; add capacitance on the supply or make the supply stiffer`.
+
+`data` holds `period_ps`, the period of that cycle. A cycle is one off-to-on-to-off round trip. It closes when the gate turns off, and its period runs from the previous close, or from t = 0 when the gate has not closed before. Sixteen closes in a row, each shorter than 10 us, end the run at the step that closes the last one. A longer close clears the count. [engine.md](engine.md#active-chips) describes the gate. The observations and the trace end at that step.
+
 ## chip.protocol
 
 Severity `warning`. Refs are the chip. `t_ps` is the first time that rule fired. A dropped SPI transaction uses the end of that transaction.

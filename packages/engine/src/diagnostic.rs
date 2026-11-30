@@ -432,6 +432,14 @@ pub enum Diagnostic {
         chips: Vec<Ref>,
         rounds: u32,
     },
+    /// `part`'s supply gate closed sixteen cycles in a row, each shorter than 10 us.
+    /// `period_ps` is the last of those cycles. `net` is that supply. It ends the run.
+    ChipSupplyCycling {
+        part: Ref,
+        net: Ref,
+        at: Time,
+        period_ps: u64,
+    },
     /// A chip saw `rule` broken, first at `at`.
     ChipProtocol {
         part: Ref,
@@ -813,6 +821,7 @@ impl Diagnostic {
             Diagnostic::SolverStepWork { .. } => "solver.step_work",
             Diagnostic::SolverConvergence { .. } => "solver.convergence",
             Diagnostic::ChipUnsettled { .. } => "chip.unsettled",
+            Diagnostic::ChipSupplyCycling { .. } => "chip.supply_cycling",
             Diagnostic::ChipProtocol { .. } => "chip.protocol",
             Diagnostic::ChipLinkMiswired { .. } => "chip.link_miswired",
             Diagnostic::ChipLinkUnsupported { .. } => "chip.link_unsupported",
@@ -882,6 +891,7 @@ impl Diagnostic {
             | Diagnostic::SolverStepWork { .. }
             | Diagnostic::SolverConvergence { .. }
             | Diagnostic::ChipUnsettled { .. }
+            | Diagnostic::ChipSupplyCycling { .. }
             | Diagnostic::ChipLinkUnsupported { .. }
             | Diagnostic::ChipUnsupportedInstruction { .. }
             | Diagnostic::ChipUnmappedFetch { .. }
@@ -907,6 +917,7 @@ impl Diagnostic {
             | Diagnostic::SolverStepWork { at, .. }
             | Diagnostic::SolverConvergence { at, .. }
             | Diagnostic::ChipUnsettled { at, .. }
+            | Diagnostic::ChipSupplyCycling { at, .. }
             | Diagnostic::ChipProtocol { at, .. }
             | Diagnostic::ChipLinkMiswired { at, .. }
             | Diagnostic::ChipLinkUnsupported { at, .. }
@@ -981,6 +992,9 @@ impl Diagnostic {
             | Diagnostic::SolverNonFinite { unknown, .. }
             | Diagnostic::SolverConvergence { unknown, .. } => vec![unknown.clone()],
             Diagnostic::ChipUnsettled { chips, .. } => chips.clone(),
+            Diagnostic::ChipSupplyCycling { part, net, .. } => {
+                vec![part.clone(), net.clone()]
+            }
             Diagnostic::ChipProtocol { part, .. }
             | Diagnostic::ChipLinkMiswired { part, .. }
             | Diagnostic::ChipUnsupportedInstruction { part, .. }
@@ -1445,6 +1459,18 @@ impl Diagnostic {
                 "the chips kept changing state for {rounds} solves at {} ps",
                 at.as_ps()
             ),
+            Diagnostic::ChipSupplyCycling {
+                part,
+                net,
+                period_ps,
+                ..
+            } => {
+                let part = namer(part);
+                let net = namer(net);
+                format!(
+                    "{part} supply {net} cycled with a {period_ps} ps period; add capacitance on the supply or make the supply stiffer"
+                )
+            }
             Diagnostic::ChipProtocol {
                 part,
                 at,
@@ -2201,6 +2227,9 @@ impl Diagnostic {
                 data
             }
             Diagnostic::ChipUnsettled { rounds, .. } => serde_json::json!({ "rounds": rounds }),
+            Diagnostic::ChipSupplyCycling { period_ps, .. } => {
+                serde_json::json!({ "period_ps": period_ps })
+            }
             Diagnostic::ChipProtocol { rule, .. } => serde_json::json!({ "rule": rule }),
             Diagnostic::ChipLinkMiswired { sender, .. } => {
                 serde_json::json!({ "sender": sender.as_str() })
