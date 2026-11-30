@@ -793,6 +793,9 @@ impl Esp32s3 {
                     self.soc
                         .uart
                         .after_edge(usize::from(edge.port), edge.at, &self.soc.gpio, apb);
+                    self.soc
+                        .uart
+                        .note_moved_start(usize::from(edge.port), edge.at);
                     bound = edge.at;
                     moved = true;
                     break;
