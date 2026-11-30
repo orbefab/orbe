@@ -2,6 +2,14 @@
 
 Follow these steps in order for every release tag `vX.Y.Z`.
 
+A release is a patch when, since the last release tag, nothing under `packages/` changed and `Cargo.lock` did not change. A patch bumps only the last number of the version. It skips steps 3, 4 and 5, because CI runs the engine, viewer and site checks on every pull request and those three steps only catch engine or viewer changes. It also skips step 9 when no part or Block changed since the last tag. Every other step still runs, including the draft's Linux check, the Mac check, the release draft, publishing and the newcomer install.
+
+The release is a patch when this exits 0, run before step 6. `vPREV` is the last release tag.
+
+```sh
+git diff --quiet vPREV origin/main -- packages/ Cargo.lock
+```
+
 ## Before the tag
 
 1. Read what the tag will ship. Every new part, Block and skill has to work end to end, and work that is not ready stays unwired, with no scene key, Block, skill or README line.
@@ -24,11 +32,15 @@ df -h /
 scripts/check.sh full
 ```
 
+A patch skips this step.
+
 4. Run the ESP32-S3 differential check on Linux. `scripts/diff-esp32s3.sh` runs the first of `python3.13`, `python3.12` and `python3` that has `tarfile.data_filter` (Python 3.12 or later, or a patch release at or after 3.8.17, 3.9.17, 3.10.12 or 3.11.4).
 
 ```sh
 scripts/diff-esp32s3.sh
 ```
+
+A patch skips this step.
 
 5. On a machine whose rustc host is `x86_64-unknown-linux-gnu`, build a Linux release archive, check it, and delete the output.
 
@@ -37,6 +49,8 @@ scripts/release-build.sh x86_64-unknown-linux-gnu --out .scratch/release
 scripts/check-release.sh .scratch/release/orbe-*.tar.gz
 rm -rf .scratch/release
 ```
+
+A patch skips this step.
 
 6. Set the workspace version in `Cargo.toml`, update the `engine_version` example and the current-version sentence in `docs/engine/run-folder.md`, and merge that pull request before the tag. `cargo update --workspace --offline` should change only the workspace crates' `version` lines in `Cargo.lock`.
 
@@ -65,6 +79,14 @@ pnpm install --frozen-lockfile
 scripts/site.sh
 pnpm --filter @orbe/site pictures
 ```
+
+A patch skips this step when no part or Block changed since the last tag.
+
+```sh
+git diff --quiet vPREV origin/main -- parts blocks
+```
+
+That exits 0 when the patch skips this step.
 
 10. Download the draft's Linux archive and run the release check on it. The check reads the `.sha256` file beside the archive.
 
