@@ -24,7 +24,7 @@ df -h /
 scripts/check.sh full
 ```
 
-4. Run the ESP32-S3 differential check on Linux. `scripts/diff_esp32s3.py` passes `filter="data"` to `tarfile.extractall`, which needs Python 3.12 or later, or a patch release at or after 3.8.17, 3.9.17, 3.10.12 or 3.11.4.
+4. Run the ESP32-S3 differential check on Linux. `scripts/diff-esp32s3.sh` runs the first of `python3.13`, `python3.12` and `python3` that has `tarfile.data_filter` (Python 3.12 or later, or a patch release at or after 3.8.17, 3.9.17, 3.10.12 or 3.11.4).
 
 ```sh
 scripts/diff-esp32s3.sh

@@ -5,6 +5,8 @@
 #
 # Usage: scripts/diff-esp32s3.sh [--app NAME ...] [--list] [--cache DIR] [--orbe-run PATH]
 #
+# Runs the first of python3.13, python3.12 and python3 that has tarfile.data_filter.
+#
 # Builds `orbe-run` when ORBE_RUN is unset and no --orbe-run flag is given.
 # Fetches the pinned Espressif QEMU release and Arduino-ESP32 3.3.12 bootloaders
 # into ${ORBE_DIFF_SIM_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/orbe-diff-sim}
@@ -31,4 +33,16 @@ if ((need_build)); then
   cargo build -q -p orbe-engine --features runner --bin orbe-run --locked
 fi
 
-exec python3 scripts/diff_esp32s3.py "$@"
+python=""
+for candidate in python3.13 python3.12 python3; do
+  if command -v "$candidate" >/dev/null 2>&1 \
+    && "$candidate" -c 'import tarfile; tarfile.data_filter' >/dev/null 2>&1; then
+    python=$candidate
+    break
+  fi
+done
+if [[ -z $python ]]; then
+  echo "scripts/diff-esp32s3.sh: needs Python with tarfile.data_filter: 3.12 or later, or a patch release at or after 3.8.17, 3.9.17, 3.10.12 or 3.11.4" >&2
+  exit 1
+fi
+exec "$python" scripts/diff_esp32s3.py "$@"
