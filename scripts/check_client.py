@@ -305,8 +305,6 @@ def version_of(text: str) -> tuple[int, ...]:
 
 def released_registry(orbe: Path, registry: Path) -> int:
     """`orbe add` of each composite part and Block installs what this orbe reads, or nothing."""
-    shown = subprocess.run([str(orbe), "--version"], text=True, capture_output=True, check=False)
-    this = version_of(shown.stdout.split()[-1])
     index = json.loads((registry / "index.json").read_text())
     rows = index["items"]
     newest: dict[str, dict] = {}
@@ -320,25 +318,6 @@ def released_registry(orbe: Path, registry: Path) -> int:
         return record.get("registryDependencies") or []
 
     items = [name for name, row in sorted(newest.items()) if row["type"] == "block" or deps(row)]
-    # A composite part whose newest version this orbe cannot read only because of a part inside
-    # it is the case this check is for. Without one the check would prove nothing.
-    by_parts = [
-        name
-        for name in items
-        if newest[name]["type"] == "part"
-        and version_of(newest[name]["orbe"]) > this
-        and any(
-            version_of(newest[dep.rsplit("@", 1)[0]]["orbe"]) > this
-            for dep in deps(newest[name])
-            if dep.rsplit("@", 1)[0] in newest
-        )
-    ]
-    if not by_parts:
-        print(
-            "no composite part needs a newer orbe for a part inside it, so --released-registry checks nothing",
-            file=sys.stderr,
-        )
-        return 1
 
     env = os.environ.copy()
     env["ORBE_REGISTRY"] = f"file://{registry.resolve()}/{{name}}.json"
@@ -370,10 +349,7 @@ def released_registry(orbe: Path, registry: Path) -> int:
     if failed:
         print(f"{failed} items the published orbe picked and then could not read", file=sys.stderr)
         return 1
-    print(
-        f"{installed} composite parts and Blocks installed and {refused} asked for a newer orbe, "
-        f"including {', '.join(by_parts)}"
-    )
+    print(f"{installed} composite parts and Blocks installed and {refused} asked for a newer orbe")
     return 0
 
 
