@@ -72,6 +72,7 @@ if (manifest.license !== 'MIT OR Apache-2.0') {
 const files = [
   'LICENSE-APACHE',
   'LICENSE-MIT',
+  'THIRD_PARTY_LICENSES',
   'package.json',
   'orbe_wasm.d.ts',
   'orbe_wasm.js',

@@ -10,7 +10,7 @@ The CLI and the Worker share one implementation of what a viewer sees. `orbe_ses
 scripts/wasm.sh [OUT_DIR]
 ```
 
-It builds the package into `OUT_DIR`, by default `.scratch/wasm/pkg` in the repo. The folder holds `orbe_wasm.js`, `orbe_wasm_bg.wasm`, `orbe_wasm.d.ts`, `orbe_wasm_bg.wasm.d.ts`, `worker.js`, `package.json`, `LICENSE-MIT` and `LICENSE-APACHE`. It needs bash 4.2 or later and rustup with the `wasm32-unknown-unknown` target, which `rust-toolchain.toml` lists.
+It builds the package into `OUT_DIR`, by default `.scratch/wasm/pkg` in the repo. The folder holds `orbe_wasm.js`, `orbe_wasm_bg.wasm`, `orbe_wasm.d.ts`, `orbe_wasm_bg.wasm.d.ts`, `worker.js`, `package.json`, `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD_PARTY_LICENSES`. It needs bash 4.2 or later and rustup with the `wasm32-unknown-unknown` target, which `rust-toolchain.toml` lists.
 
 It also needs the `wasm-bindgen` CLI at the version `Cargo.lock` holds for the `wasm-bindgen` crate, 0.2.129 today. `Cargo.toml` pins the crate with `=`, so a `cargo update` cannot move it away from the CLI. The script uses `WASM_TOOLS_DIR/wasm-bindgen-<version>/bin/wasm-bindgen` when it is there, then a `wasm-bindgen` on `PATH` at that version, and ignores a `PATH` copy at another version with a line that says so. `WASM_TOOLS_DIR` defaults to `.scratch/wasm/tools` in the repo. The script installs nothing. Without the CLI it exits 2 and prints the command that installs it where the script looks:
 
@@ -32,7 +32,7 @@ The build takes no extra rustflags. The script puts only the remap flags in `CAR
 
 ### `package.json`
 
-`package.json` names the package `orbe-wasm`. The version is `[workspace.package] version` in the root `Cargo.toml`. `private` is true, so nothing can publish the folder by accident, and `license` is `MIT OR Apache-2.0`. `type` is `module`. `main`, `module` and `exports["."]` point at `orbe_wasm.js` and its types. `exports` also maps `./orbe_wasm_bg.wasm` and `./worker.js`. `files` lists the eight files. `orbe.commit` is `git rev-parse HEAD` when the directory is that checkout, with `-dirty` when `git status --porcelain --untracked-files=normal` lists a change. `ORBE_COMMIT`, when set, is the stamp instead, and must be 40 lowercase hex digits with an optional `-dirty`. Outside a checkout with no `ORBE_COMMIT`, `orbe.commit` is null and the script prints one warning. A consumer that vendors the package should refuse a null commit.
+`package.json` names the package `orbe-wasm`. The version is `[workspace.package] version` in the root `Cargo.toml`. `private` is true, so nothing can publish the folder by accident, and `license` is `MIT OR Apache-2.0`. `type` is `module`. `main`, `module` and `exports["."]` point at `orbe_wasm.js` and its types. `exports` also maps `./orbe_wasm_bg.wasm` and `./worker.js`. `files` lists the nine files. `orbe.commit` is `git rev-parse HEAD` when the directory is that checkout, with `-dirty` when `git status --porcelain --untracked-files=normal` lists a change. `ORBE_COMMIT`, when set, is the stamp instead, and must be 40 lowercase hex digits with an optional `-dirty`. Outside a checkout with no `ORBE_COMMIT`, `orbe.commit` is null and the script prints one warning. A consumer that vendors the package should refuse a null commit.
 
 ## Load it in a Worker
 

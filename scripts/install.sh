@@ -1,7 +1,9 @@
 #!/bin/sh
 # Installs a prebuilt orbe, with the viewer built in, into a directory on this machine.
 # It picks the archive for this OS and arch, downloads it from a GitHub release, checks
-# the sha256, and copies the orbe binary. It never edits shell rc files.
+# the sha256, and copies the orbe binary. When the archive also holds
+# THIRD_PARTY_LICENSES, that file is copied beside the binary. It never edits
+# shell rc files.
 #
 # Usage:
 #   install.sh [--dir DIR] [--version VERSION] [--base URL] [--tarball FILE]
@@ -238,6 +240,9 @@ mkdir -p "$dir" || die "could not create $dir"
 [ -d "$dir" ] || die "$dir is not a directory"
 cp "$work/root/orbe" "$dir/orbe" || die "could not copy orbe into $dir"
 chmod 755 "$dir/orbe" || die "could not mark $dir/orbe executable"
+if [ -f "$work/root/THIRD_PARTY_LICENSES" ]; then
+  cp "$work/root/THIRD_PARTY_LICENSES" "$dir/THIRD_PARTY_LICENSES" || die "could not copy the license notices into $dir"
+fi
 
 here=$PWD
 cd "$dir" || die "could not open $dir"

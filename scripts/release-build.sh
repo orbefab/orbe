@@ -7,8 +7,9 @@
 #
 # <target> is x86_64-unknown-linux-gnu or aarch64-apple-darwin, and it must be
 # this machine's rustc host. The tarball is orbe-<version>-<target>.tar.gz and
-# holds the orbe binary at its top. The sha256 file sits beside it, in the
-# form sha256sum writes. The default output directory is .scratch/release.
+# holds the orbe binary and THIRD_PARTY_LICENSES at its top. The sha256 file
+# sits beside the tarball, in the form sha256sum writes. The default output
+# directory is .scratch/release.
 # Needs the repo's Node dependencies (pnpm install --frozen-lockfile), Node 24,
 # pnpm, cargo and rustc. A tag build refuses a tag that is not v<version>.
 # Outside CI, scripts/check-lock.sh takes the shared per-user check lock.
@@ -126,9 +127,10 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp "$bin" "$stage/orbe"
 chmod 755 "$stage/orbe"
+python3 scripts/third-party-licenses.py --target "$target" --package orbe --out "$stage/THIRD_PARTY_LICENSES"
 mkdir -p "$out"
 archive=$out/$name.tar.gz
-tar -czf "$archive" -C "$stage" orbe
+tar -czf "$archive" -C "$stage" orbe THIRD_PARTY_LICENSES
 
 if command -v sha256sum >/dev/null 2>&1; then
   hash=$(sha256sum "$archive" | awk 'NR==1 { print $1 }')
