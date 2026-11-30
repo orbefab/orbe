@@ -127,7 +127,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp "$bin" "$stage/orbe"
 chmod 755 "$stage/orbe"
-python3 scripts/third-party-licenses.py --target "$target" --package orbe --out "$stage/THIRD_PARTY_LICENSES"
+python3 scripts/third-party-licenses.py --target "$target" --package orbe --js "@orbe/viewer-page" --out "$stage/THIRD_PARTY_LICENSES"
 mkdir -p "$out"
 archive=$out/$name.tar.gz
 tar -czf "$archive" -C "$stage" orbe THIRD_PARTY_LICENSES

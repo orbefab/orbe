@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Write THIRD_PARTY_LICENSES for one shipped orbe binary.
 
-scripts/third-party-licenses.py --target TRIPLE --out PATH [--package NAME]
+scripts/third-party-licenses.py --target TRIPLE --out PATH [--package NAME] [--js NAME]
 
 cargo tree lists the normal dependencies compiled in. Workspace crates, whose
 source is a local path, are left out. --package defaults to orbe-wasm on
-wasm32-unknown-unknown and to orbe otherwise.
+wasm32-unknown-unknown and to orbe otherwise. --js appends the production
+dependencies of that package and of the workspace packages it depends on.
 """
 
 import argparse
@@ -32,10 +33,83 @@ def cargo(args: list[str]) -> str:
     return proc.stdout
 
 
+def append_notices(
+    chunks: list[str],
+    seen: dict[str, tuple[str, str]],
+    packages: list[tuple[str, str, str, Path]],
+) -> None:
+    for name, version, spdx, directory in packages:
+        chunks.append(f"{name} {version} {spdx or 'none'}\n")
+        files = [item for item in directory.iterdir() if item.is_file() and item.name.lower().startswith(PREFIXES)]
+        files.sort(key=lambda item: item.name.lower())
+        if not files:
+            chunks.append("no license file\n")
+        for path in files:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                text = path.read_text(encoding="latin-1")
+            prior = seen.get(text)
+            if prior is not None and prior != (name, version):
+                chunks.append(f"{path.name}: same text as {prior[0]} {prior[1]}\n")
+                continue
+            seen.setdefault(text, (name, version))
+            if not text.endswith("\n"):
+                text += "\n"
+            chunks.append(f"{path.name}\n{text}")
+        chunks.append("\n")
+
+
+def js_packages(name: str) -> list[tuple[str, str, str, Path]]:
+    """Production dependencies of name and of the workspace packages it depends on."""
+    cmd = ["pnpm", "--filter", f"{name}...", "licenses", "list", "--prod", "--json"]
+    try:
+        proc = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=False)
+    except FileNotFoundError:
+        die("pnpm is not on PATH")
+    if proc.returncode != 0:
+        sys.stderr.write(proc.stderr)
+        die(f"pnpm licenses list failed for {name}")
+    try:
+        listed = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        die(f"pnpm licenses list for {name} did not print JSON")
+    if not isinstance(listed, dict):
+        die(f"pnpm licenses list for {name} did not print JSON")
+    found: dict[tuple[str, str], tuple[str, Path]] = {}
+    for group, items in listed.items():
+        if not isinstance(items, list):
+            die(f"pnpm licenses list for {name} did not print JSON")
+        for item in items:
+            pkg = str(item.get("name") or "")
+            versions = item.get("versions") or []
+            paths = item.get("paths") or []
+            if (
+                not pkg
+                or not isinstance(versions, list)
+                or not isinstance(paths, list)
+                or not versions
+                or len(versions) != len(paths)
+            ):
+                die(f"could not read pnpm license entry for {name}")
+            spdx = str(item.get("license") or group or "")
+            for version, path in zip(versions, paths, strict=True):
+                directory = Path(str(path))
+                if not directory.is_dir():
+                    die(f"no package source for {pkg} {version}")
+                if "node_modules" not in directory.resolve().parts:
+                    continue
+                found.setdefault((pkg, str(version)), (spdx, directory))
+    if not found:
+        die(f"no third-party JavaScript packages for {name}")
+    return [(pkg, version, spdx, directory) for (pkg, version), (spdx, directory) in sorted(found.items())]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Write THIRD_PARTY_LICENSES for one shipped orbe binary.")
     parser.add_argument("--target", required=True)
     parser.add_argument("--package")
+    parser.add_argument("--js")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     target = args.target
@@ -76,29 +150,17 @@ def main() -> None:
         die("no crate source for " + ", ".join(missing))
     seen: dict[str, tuple[str, str]] = {}
     chunks = [f"Third-party license notices\nTarget: {target}\nPackage: {package}\n{len(crates)} crates.\n\n"]
-    for name, version, spdx, directory in crates:
-        chunks.append(f"{name} {version} {spdx or 'none'}\n")
-        files = [item for item in directory.iterdir() if item.is_file() and item.name.lower().startswith(PREFIXES)]
-        files.sort(key=lambda item: item.name.lower())
-        if not files:
-            chunks.append("no license file\n")
-        for path in files:
-            try:
-                text = path.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                text = path.read_text(encoding="latin-1")
-            prior = seen.get(text)
-            if prior is not None and prior != (name, version):
-                chunks.append(f"{path.name}: same text as {prior[0]} {prior[1]}\n")
-                continue
-            seen.setdefault(text, (name, version))
-            if not text.endswith("\n"):
-                text += "\n"
-            chunks.append(f"{path.name}\n{text}")
-        chunks.append("\n")
+    append_notices(chunks, seen, crates)
+    javascript: list[tuple[str, str, str, Path]] = []
+    if args.js:
+        javascript = js_packages(args.js)
+        chunks.append(f"JavaScript packages\nPackage: {args.js}\n{len(javascript)} packages.\n\n")
+        append_notices(chunks, seen, javascript)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text("".join(chunks), encoding="utf-8")
     print(f"scripts/third-party-licenses.py: {len(crates)} crates for {package} on {target}", file=sys.stderr)
+    if args.js:
+        print(f"scripts/third-party-licenses.py: {len(javascript)} JavaScript packages for {args.js}", file=sys.stderr)
 
 
 if __name__ == "__main__":
