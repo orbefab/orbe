@@ -14,6 +14,7 @@ With `--json` a command prints one object, `{"ok": true, "data": {...}}` or `{"o
 | `net.short` | A wire joins the two ends of a supply. Remove it. A load across that supply needs a part that limits the current, such as a resistor. |
 | `scene.unknown_pin`, `scene.param`, `scene.syntax` | A typo or a wrong value at that line and column. The hint names what is valid. |
 | `scene.world` | A `world` quantity that does not exist, a value outside its range, or a step at 0, too close to the one before it, or that does not change the value. |
+| `scene.network` | A `network` key that is wrong, a second access point, or `network` in a format 1 scene. Load `orbe skills get wifi`. |
 | `no_session` | No session runs under this name. Run the `orbe open` in the hint. |
 | `session_crashed` | The session's process died. Run `orbe open` again. It names `<runtime>/orbe/<name>/<pid>.crashed` when that process left output. A crash that wrote nothing does not name an older crash file, and that file stays. Exit 4. |
 | `version_mismatch` | Another version of orbe started this session. Run `orbe close`. |

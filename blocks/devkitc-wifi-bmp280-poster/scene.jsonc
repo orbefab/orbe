@@ -1,0 +1,50 @@
+// An ESP32-S3-DevKitC-1 reads a GY-BMP280-3.3 over I2C, joins the WPA2 network "orbe-lab", and
+// POSTs each reading over HTTPS to api.orbe.test, which the network serves with a certificate
+// the Orbe test CA signed. It first reads its posting interval, 5 s, from plain.orbe.test over
+// HTTP. The board and the module sit as in the devkitc-gy-bmp280 Block: the DevKitC-1 spans
+// columns 1 to 22 with J1 in row h, and the module sits rotated 180 degrees in h25 to h30 (SDO,
+// CSB, SDA, SCL, GND, VCC), so its I2C address is 0x76.
+{
+  "format": 2,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "build/poster.ino.bin",
+      "partitions": "build/poster.ino.partitions.bin",
+    },
+    "mod": { "type": "gy-bmp280" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "mod": { "on": { "VCC": "bb.h30" }, "rotate": [0, 0, 180] },
+  },
+  "nets": { "GND": "board.GND" },
+  "wires": [
+    ["bb.j22", "bb.j30", { "color": "#d12b2b" }], // 3V3 to VCC
+    ["bb.j1", "bb.j29", { "color": "#161616" }], // GND to GND
+    ["bb.j8", "bb.j28"], // GPIO9 (SCL) to SCL
+    ["bb.j11", "bb.j27"], // GPIO8 (SDA) to SDA
+  ],
+  "world": { "temperature": 25, "pressure": 101325 },
+  "network": {
+    "time": "2026-03-14T09:26:00Z",
+    "aps": {
+      "home": { "ssid": "orbe-lab", "password": "breadboard" },
+    },
+    "hosts": {
+      "plain.orbe.test": {
+        "routes": {
+          "GET /config": { "json": { "interval_s": 5 } },
+        },
+      },
+      "api.orbe.test": {
+        "tls": true,
+        "routes": {
+          "POST /readings": { "status": 201, "body": "ok" },
+        },
+      },
+    },
+  },
+}

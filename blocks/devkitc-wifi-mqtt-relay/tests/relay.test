@@ -1,0 +1,22 @@
+# The broker holds a retained "off" on cmd/relay, so the sketch gets it as soon as it
+# subscribes and reports the relay open on state/relay.
+open
+step --until network.mqtt state/relay off --timeout 10s
+expect network contains "mqtt board connected as devkitc-relay"
+expect network contains "mqtt board sub cmd/relay"
+expect @relay open
+expect @led1 off
+# A message on cmd/relay closes the contact, and the LED on NO lights.
+set network.mqtt.publish cmd/relay on
+step --until network.mqtt state/relay on --timeout 1s
+step 20ms
+expect @relay closed
+expect @led1 lit
+expect serial contains "relay on"
+set network.mqtt.publish cmd/relay off
+step --until network.mqtt state/relay off --timeout 1s
+# Brightness is the mean over 20 ms, so wait past that.
+step 50ms
+expect @relay open
+expect @led1 off
+expect no diagnostics

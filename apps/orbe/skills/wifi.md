@@ -1,0 +1,72 @@
+# orbe: wifi
+
+An `esp32s3-devkitc-1` sketch joins Wi-Fi when the scene has `network`. Without it, the sketch's first Wi-Fi call stops the run with `error[chip.unsupported_setting]` and a hint to add one.
+
+## The scene
+
+`network` needs `"format": 2` at the top of the scene.
+
+```jsonc
+"network": {
+  "time": "2026-03-14T09:26:00Z",
+  "aps": {
+    "home": { "ssid": "orbe-lab", "password": "breadboard" },
+  },
+  "hosts": {
+    "plain.orbe.test": { "routes": { "GET /config": { "json": { "interval_s": 5 } } } },
+    "api.orbe.test": {
+      "tls": true,
+      "routes": { "POST /readings": { "status": 201, "body": "ok" } },
+    },
+  },
+  "mqtt": { "host": "mqtt.orbe.test", "retained": { "cmd/relay": "off" } },
+},
+```
+
+- `time` is the UTC clock at t = 0, 2026-01-01T00:00:00Z without it. SNTP answers from it.
+- `aps` holds one access point. `ssid` is 1 to 32 bytes. `password` is WPA2, 8 to 63 characters; leave it out for an open network. `channel` is 1 to 13 (6). `rssi` is the signal every board hears, -100 to -20 dBm (-50). `up` is true by default. `"aps": {}` is a room with no Wi-Fi.
+- The sketch keeps its own SSID and password. A wrong password fails to join, as on the bench, and warns `network.join`.
+- The router is 192.168.1.1: gateway, DNS and SNTP server. DHCP gives 192.168.1.100, then .101, in the order boards ask.
+- DNS answers `pool.ntp.org` and the other common time servers, each name in `hosts`, and the `mqtt` host. Any other name is not found and warns `network.dns`.
+
+## Hosts and the broker
+
+- A route key is `METHOD /path`. `status` is 200 by default. The body is `body`, text, or `json`, any JSON value.
+- A plain host serves port 80 only. A `tls` host serves HTTPS on 443 only, with TLS 1.2, and resets port 80.
+- Use `.test` names. A `.local` name is refused: mDNS is not served.
+- A `tls` host's certificate chains to the Orbe test CA. Copy `ORBE_TEST_CA` from the Block `devkitc-wifi-bmp280-poster`'s sketch and pass it to `setCACert`. Its private key is public, so it is for the simulation only: never trust it on a real machine or board.
+- `mqtt` runs an MQTT 3.1.1 broker on port 1883. `retained` gives a topic's payload to each new subscriber. Use the `esp-mqtt` client the core carries (`#include <mqtt_client.h>`); it needs no library.
+
+## While it runs
+
+- `orbe get network` prints the time, the access point and each board's address.
+- `orbe get network.aps.home.up`, `network.http`, `network.http.last.body` and `network.mqtt` read one key. `orbe get network.mqtt state/relay` prints a topic's last payload.
+- `orbe get @board.wifi` prints `connected home 192.168.1.100 -50 dBm` or `disconnected`. Connected means joined with keys and an address.
+- `orbe set network.aps.home.up false` takes the access point down and drops every board. `true` brings it back. `orbe set network.aps.home.rssi -80` weakens the signal. `ssid`, `password`, `channel` and `time` are fixed.
+- `orbe set network.mqtt.publish cmd/relay on` publishes as the broker. The topic has no `+` or `#`.
+- `step` prints network events with the pin edges, such as `network board joined home`. A recorded run writes them to `traces/network.jsonl`.
+
+## Tests
+
+```text
+open
+step --until @board.wifi connected --timeout 5s
+expect @board.wifi.ip 192.168.1.100
+step --until network contains "sntp board" --timeout 5s
+expect network contains "dns board pool.ntp.org"
+step --until network.http.count >= 1 --timeout 5s
+expect network.http.last.body contains "temp"
+expect network.mqtt state/relay off
+```
+
+`network.mqtt <topic> contains <text>` matches part of the last payload.
+
+The lines `network contains` searches are `board joined home`, `board left home reason 8`, `home dropped board reason 15` (a wrong password), `home up`, `home down`, `dhcp board 192.168.1.100`, `dns board <name> <address>` or `unknown`, `sntp board <time>`, `http board POST https://api.orbe.test/readings 201`, `tls board sent alert <alert> for <host>`, `mqtt board connected as <id>`, `mqtt board sub <topic>`, `mqtt board pub <topic> <payload>` and `mqtt broker pub <topic> <payload>`.
+
+A join takes about 1 s of simulated time, and an HTTPS request about 1 s more.
+
+## Blocks
+
+- `orbe add devkitc-wifi-ntp-clock` sets its clock over SNTP and shows the time on an OLED.
+- `orbe add devkitc-wifi-bmp280-poster` POSTs BMP280 readings over HTTPS.
+- `orbe add devkitc-wifi-mqtt-relay` switches a relay from `cmd/relay` and reports on `state/relay`.

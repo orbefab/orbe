@@ -6,6 +6,8 @@ orbe runs real firmware on simulated Arduino boards, so your agent can test a ci
 
 It runs the Arduino Nano, the Arduino Uno and the ESP32-S3 DevKitC-1.
 
+The ESP32-S3 joins Wi-Fi on a network the scene describes: an access point, DHCP, DNS, SNTP time, HTTP and HTTPS servers, and an MQTT broker. `orbe add devkitc-wifi-mqtt-relay` switches a relay from MQTT, and `orbe skills get wifi` says how.
+
 ## Install
 
 ```sh

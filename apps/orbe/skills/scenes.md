@@ -4,7 +4,7 @@ Load this when writing a scene key, a part name, a param or `world`. `orbe skill
 
 A scene is JSONC: JSON plus `//` comments and trailing commas.
 
-- `format` is always `1`.
+- `format` is `1`, or `2` for a scene with `network`.
 - `parts` names each instance. `type` is a part id or a `./` path to a part folder of your own. Other keys are that part's params. `"not_simulated": "<why>"` keeps a part for drawing only. Nothing may be wired to it. A wire to one of its pins is `error[not_simulated]` and the message gives `<why>`.
 - `wires` pairs pins, as `["nano.D2", "btn1.a"]`. Wired pins join into nets.
 - `nets` (optional) names a net by one of its pins, `"GND": "nano.GND"`. The ground net is named `GND` when `nets` does not give that name to another net. A hole never names a net. Every other net takes its smallest pin, with `.` written `__`.
@@ -12,6 +12,7 @@ A scene is JSONC: JSON plus `//` comments and trailing commas.
 - `ground` (optional) is a pin on the ground net, as `"ground": "bb.X1"`, when no board names one. The net is still `GND` when that name is free.
 - `sim` (optional) is `{ "max_step": "1ms" }`. The engine's largest step is 10 ms when you omit it.
 - `world` (optional) is the room, the same for every part. Each quantity is a number, or `{ "initial": 25, "steps": [{ "at": "2s", "to": 30 }] }`.
+- `network` (optional, format 2) is the Wi-Fi access point and the servers behind it. Load `orbe skills get wifi`.
 
 | Quantity | Unit | Range | Default |
 | --- | --- | --- | --- |

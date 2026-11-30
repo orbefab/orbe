@@ -1,0 +1,25 @@
+# The scene's network starts its clock at 2026-03-14T09:26:00Z. The sketch joins home, asks
+# pool.ntp.org for the time over SNTP and draws the date and HH:MM in UTC.
+open
+step --until network contains "sntp board" --timeout 5s
+expect network contains "board joined home"
+expect network contains "dhcp board 192.168.1.100"
+expect network contains "dns board pool.ntp.org"
+expect @board.wifi connected
+expect @board.wifi.ip 192.168.1.100
+# One frame is 1 KB over I2C, about 25 ms on the bus.
+step 100ms
+expect serial contains "2026-03-14 09:26"
+expect @oled.display.screen shows tests/clock.screen
+# The access point goes down. The network drops the board at once, and the sketch sees the
+# link go when the beacons stop, some seconds later. The clock keeps its time.
+set network.aps.home.up false
+step 1ms
+expect @board.wifi disconnected
+step --until serial contains "left" --timeout 10s
+# It comes back, and the board joins again by itself.
+set network.aps.home.up true
+step --until @board.wifi connected --timeout 15s
+expect network contains "home up"
+expect @oled.display.screen shows tests/clock.screen
+expect no diagnostics

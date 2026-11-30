@@ -311,12 +311,18 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-md-parola" => Some("LGPL-2.1-or-later"),
         "LICENSE-neopixel" => Some("LGPL-3.0-or-later"),
         "LICENSE-keypad" => Some("GPL-3.0-only"),
-        "LICENSE-libc" | "LICENSE-tlsf" | "LICENSE-ssd1306" => Some("BSD-3-Clause"),
+        "LICENSE-libc"
+        | "LICENSE-tlsf"
+        | "LICENSE-ssd1306"
+        | "LICENSE-lwip"
+        | "LICENSE-wpa-supplicant" => Some("BSD-3-Clause"),
         "LICENSE-ubsan" | "LICENSE-gfx" => Some("BSD-2-Clause"),
         "LICENSE-apache" | "LICENSE-sensor" => Some("Apache-2.0"),
         "LICENSE-freertos"
         | "LICENSE-bmp280"
         | "LICENSE-busio"
+        | "LICENSE-cjson"
+        | "LICENSE-http-parser"
         | "LICENSE-ledcontrol"
         | "LICENSE-liquidcrystal-i2c"
         | "LICENSE-xtensa" => Some("MIT"),

@@ -24,6 +24,7 @@ Each `step` has a 120 s wall-time limit (`step_timeout`); pass `orbe test --step
 - `@matrix` on a MAX7219 module (`max7219-matrix-8x8` or `max7219-matrix-4in1`): `orbe get @matrix` prints the 8 x 8 or 32 x 8 `#`/`.` bitmap (`--json` adds per-dot `brightness` in A). Expect `@matrix lit`, `@matrix off`, `@matrix shows tests/matrix.screen`, or `@matrix.brightness > 2mA`.
 - `@led1.i > 5mA`, `@nano.D2 < 1V`, `@bz.hz > 400Hz`, `@servo.angle > 60deg`, with `<`, `<=`, `>` or `>=`. `@bz.hz` is 0 when the buzzer is quiet. In a shell, `orbe expect @led1.i '>' 5mA`. A test line accepts a quoted comparison the same way a shell does, as `'>'` or `"<="`. `orbe get @servo` and `orbe get @servo.angle` read a servo's angle in `deg`.
 - `serial contains "text"`, the serial kept since `open`, the last 64 KiB. A failed expect says when earlier output was trimmed. A BMP280 reads within 1 °C and 1 hPa of the world. `snapshot` shows the last 10 lines, joined with `\n`.
+- `@board.wifi connected`, `network contains "sntp board"` and the other Wi-Fi conditions: load `orbe skills get wifi`.
 - `no diagnostics`, or `diagnostics contains "text"`. A chip warning can show up to one engine step (`sim.max_step`, 10 ms by default) late, so step that far past its cause first.
 
 A failure prints the line, what was expected and what it saw, then `0 passed, 1 failed`.

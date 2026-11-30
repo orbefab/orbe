@@ -23,6 +23,11 @@ pub const SKILLS: &[Skill] = &[
         text: include_str!("../skills/esp32.md"),
     },
     Skill {
+        name: "wifi",
+        about: "Load when an ESP32-S3 sketch joins Wi-Fi, or a scene needs `network`.",
+        text: include_str!("../skills/wifi.md"),
+    },
+    Skill {
         name: "boards",
         about: "Load for exact board pinouts, pin functions, supply limits, and breadboard holes.",
         text: include_str!("../skills/boards.md"),
@@ -356,6 +361,7 @@ mod tests {
             Scene::EngineModel,
             Scene::Io,
             Scene::World,
+            Scene::Network,
         ];
         let added = [
             "not_a_project",

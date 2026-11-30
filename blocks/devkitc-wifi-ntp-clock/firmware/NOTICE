@@ -1,0 +1,76 @@
+`build/clock.ino.bin` and `build/clock.ino.partitions.bin` are built from
+`firmware/clock/clock.ino` with Arduino CLI 1.5.1 and esp32:esp32 3.3.12, fqbn
+`esp32:esp32:esp32s3`. That is the ESP32S3 Dev Module defaults: USB CDC on boot disabled, PSRAM
+disabled, 4MB flash, the default partition table, QIO 80MHz, and the sketch on core 1. The
+sketch is copied into an empty temporary directory with the three Adafruit libraries unpacked
+into `$work/libs`, and compiled from there, with `SOURCE_DATE_EPOCH=1767225600` and
+`-ffile-prefix-map=$work=/src -ffile-prefix-map=$build=/build -ffile-prefix-map=$HOME/.arduino15=/arduino15 -ffile-prefix-map=$work/libs=/arduino`
+on the C, C++ and assembler flags. `$work` is that directory, `$sketch` is `$work/clock`,
+`$build` is the build directory and `$out` is the output directory. The command, run with
+`$work` as the working directory, is
+`SOURCE_DATE_EPOCH=1767225600 arduino-cli compile --clean --fqbn esp32:esp32:esp32s3 --jobs 2 --libraries "$work/libs" --build-path "$build" --output-dir "$out" --build-property "compiler.c.extra_flags=$map" --build-property "compiler.cpp.extra_flags=$map" --build-property "compiler.S.extra_flags=$map" "$sketch"`.
+Two such builds in different directories are the same bytes. The app is 938592 bytes,
+00ec487ab9acb6e0ead816c8cc47236bc0e4a87398e5aab581fc87b993b605f1. The ELF is 13237512 bytes,
+7a7f37269d68fc4547fd8289ea1b10000fb9fbfc349dea2bc672646fd7cc3bec. The partition table is 3072
+bytes, 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1. The chip starts where
+the bootloader leaves the app, so the image needs neither the bootloader nor the merged binary.
+
+The sketch links the Arduino-ESP32 core, with its WiFi and Network libraries. The core is free
+software under the GNU Lesser General Public License, version 2.1 or any later version, whose
+text is in LICENSE-runtime. Its package is the one Arduino publishes as esp32:esp32 3.3.12. The
+sketch is under MIT or Apache-2.0, and those terms permit modifying the image and reverse
+engineering it to debug such modifications.
+
+The image also links Adafruit SSD1306 2.5.17, under the BSD 3-clause license (BSD-3-Clause),
+whose notice is in LICENSE-ssd1306. Its source is the archive at
+https://github.com/adafruit/Adafruit_SSD1306/archive/refs/tags/2.5.17.tar.gz with SHA-256
+5228d4d2e915f6a4aa15b681bcd27a9f848627f7542283dd3cb3b76445a32ef9.
+
+The image also links Adafruit GFX 1.13.0, under the BSD 2-clause license (BSD-2-Clause), whose
+notice is in LICENSE-gfx. Its source is the archive at
+https://github.com/adafruit/Adafruit-GFX-Library/archive/refs/tags/1.13.0.tar.gz with SHA-256
+8ab038fb445d99f320feb9d463c7afe4cd91475fd8ea9c4047be444aacbb3b29.
+
+Adafruit_GFX.h includes the headers of Adafruit BusIO 1.17.4 (MIT) during compilation, and the
+image holds none of its code. Its source is the archive at
+https://github.com/adafruit/Adafruit_BusIO/archive/refs/tags/1.17.4.tar.gz with SHA-256
+59efa3acd5466e381c1b0313d5f0e824832db1bb24e4e328667e12b7d235d56d.
+
+The image also links ESP-IDF's components, the ones that core builds with, and Espressif's Wi-Fi
+and PHY libraries. They are under the Apache License 2.0, whose text is in LICENSE-apache, apart
+from the files whose headers name other terms. Among those, the FreeRTOS kernel is under the MIT
+License, reproduced with its notice in LICENSE-freertos, and the Xtensa core HAL under the
+notice reproduced in LICENSE-xtensa. The FreeRTOS Xtensa port and the Xtensa interrupt, context
+and vector files are under that same notice, with the line Copyright (c) 2015-2019 Cadence
+Design Systems, Inc. The TLSF heap allocator is under the BSD-3-Clause License, reproduced with
+its notice in LICENSE-tlsf, and the undefined behaviour sanitizer hooks under the BSD-2-Clause
+terms reproduced with their notice in LICENSE-ubsan. The lwIP TCP/IP stack is under the
+BSD-3-Clause terms reproduced with its notice in LICENSE-lwip. The Wi-Fi supplicant, from
+hostap's wpa_supplicant, is used under the BSD-3-Clause terms of LICENSE-wpa-supplicant, one of
+the two licences its headers offer. cJSON is under the MIT License, reproduced with its notice
+in LICENSE-cjson. The image also holds routines of the toolchain's C library, newlib, under the
+notices of LICENSE-newlib, and of GCC's runtime libraries (`libgcc` and `libstdc++`), under
+GPL-3.0-or-later with the GCC Runtime Library Exception 3.1, whose text is in
+LICENSE-gcc-exception. That exception lets the compiled runtime ship inside the program under
+the program's own terms.
+
+The image also links parts of Mbed TLS, Copyright The Mbed TLS Contributors, which ESP-IDF
+carries under Apache-2.0 OR GPL-2.0-or-later, used here under the Apache License 2.0. The Wi-Fi
+supplicant uses its crypto.
+
+These files and their licences:
+
+`block.jsonc`, `README.md`, `scene.jsonc`, `firmware/NOTICE`, `firmware/clock/clock.ino` and
+`tests/clock.test` and `tests/clock.screen` are under MIT OR Apache-2.0.
+
+`build/clock.ino.bin`, `build/clock.ino.partitions.bin` and `firmware/LICENSE-runtime` are under
+LGPL-2.1-or-later.
+
+`firmware/LICENSE-apache` is under Apache-2.0. `firmware/LICENSE-freertos` and
+`firmware/LICENSE-cjson` are under MIT. `firmware/LICENSE-ssd1306`, `firmware/LICENSE-tlsf`,
+`firmware/LICENSE-lwip` and `firmware/LICENSE-wpa-supplicant` are under BSD-3-Clause.
+`firmware/LICENSE-gfx` and `firmware/LICENSE-ubsan` are under BSD-2-Clause.
+`firmware/LICENSE-newlib` holds newlib's notices. `firmware/LICENSE-xtensa` is under the notice
+in that file. `firmware/LICENSE-gcc-exception` holds the GCC Runtime Library Exception 3.1
+(GPL-3.0-or-later WITH GCC-exception-3.1). In `block.jsonc`, `LicenseRef-newlib` names
+`firmware/LICENSE-newlib`.
