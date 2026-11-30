@@ -2,33 +2,12 @@
 
 Follow these steps in order for every release tag `vX.Y.Z`.
 
-A release is a patch when, since the last release tag, nothing under `packages/` changed and no dependency in `Cargo.lock` changed. The workspace crates' own `version` lines from step 6 do not count. A patch bumps only the last number of the version. It skips steps 3, 4 and 5, because CI runs the engine, viewer and site checks on every pull request and those three steps only catch engine or viewer changes. It also skips step 9 when no part or Block changed since the last tag. Every other step still runs, including the draft's Linux check, the Mac check, the release draft, publishing and the newcomer install.
+A release is a patch when, since the last release tag, nothing under `packages/` changed and `Cargo.lock` did not change. A patch bumps only the last number of the version. It skips steps 3, 4 and 5, because CI runs the engine, viewer and site checks on every pull request and those three steps only catch engine or viewer changes. It also skips step 9 when no part or Block changed since the last tag. Every other step still runs, including the draft's Linux check, the Mac check, the release draft, publishing and the newcomer install.
 
-The release is a patch when this exits 0. `vPREV` is the last release tag.
+The release is a patch when this exits 0, run before step 6. `vPREV` is the last release tag.
 
 ```sh
-last=vPREV
-strip_lock() {
-  # A package with no source line is a workspace crate. Drop only its version line.
-  git show "$1:Cargo.lock" | awk '
-    function flush() {
-      if (n == 0) return
-      src = 0
-      pkg = (line[1] ~ /^\[\[package\]\]/)
-      for (i = 1; i <= n; i++) if (line[i] ~ /^source = /) src = 1
-      for (i = 1; i <= n; i++) {
-        if (pkg && !src && line[i] ~ /^version = /) continue
-        print line[i]
-      }
-      n = 0
-    }
-    /^\[\[package\]\]/ { flush(); line[++n] = $0; next }
-    { line[++n] = $0 }
-    END { flush() }
-  '
-}
-git diff --quiet "$last" origin/main -- packages/ &&
-  diff -q <(strip_lock "$last") <(strip_lock origin/main)
+git diff --quiet vPREV origin/main -- packages/ Cargo.lock
 ```
 
 ## Before the tag
@@ -55,7 +34,7 @@ scripts/check.sh full
 
 A patch skips this step.
 
-4. Run the ESP32-S3 differential check on Linux. `scripts/diff_esp32s3.py` passes `filter="data"` to `tarfile.extractall`, which needs Python 3.12 or later, or a patch release at or after 3.8.17, 3.9.17, 3.10.12 or 3.11.4.
+4. Run the ESP32-S3 differential check on Linux. `scripts/diff-esp32s3.sh` runs the first of `python3.13`, `python3.12` and `python3` that has `tarfile.data_filter` (Python 3.12 or later, or a patch release at or after 3.8.17, 3.9.17, 3.10.12 or 3.11.4).
 
 ```sh
 scripts/diff-esp32s3.sh
