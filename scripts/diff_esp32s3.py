@@ -446,6 +446,7 @@ EXCLUDED_APPS: dict[str, str] = {
     "packages/scene/tests/fixtures/esp32s3-stock-tcp": "Wi-Fi radio and AP are unmodeled in QEMU (-nic none)",
     "packages/scene/tests/fixtures/esp32s3-stock-http": "Wi-Fi radio and AP are unmodeled in QEMU (-nic none)",
     "packages/scene/tests/fixtures/esp32s3-stock-mqtt": "Wi-Fi radio and AP are unmodeled in QEMU (-nic none)",
+    "packages/scene/tests/fixtures/esp32s3-stock-https": "Wi-Fi radio and AP are unmodeled in QEMU (-nic none)",
 }
 
 

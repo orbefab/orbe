@@ -5,6 +5,7 @@ use std::net::Ipv4Addr;
 
 use orbe_model::Time;
 
+use crate::tls::{AlertLevel, TlsAlert};
 use crate::{HttpScheme, Mac};
 
 /// One thing the network did, at a time.
@@ -165,6 +166,16 @@ pub enum Event {
         status: u16,
         body: String,
     },
+    /// A TLS alert on the router's HTTPS port, sent by the station or by the router (`by` is
+    /// the access point), for `host`, the name the station's `server_name` asked for, or empty.
+    /// A `close_notify` makes no row.
+    TlsAlert {
+        sta: Mac,
+        host: String,
+        by: By,
+        level: AlertLevel,
+        alert: TlsAlert,
+    },
 }
 
 impl Row {
@@ -307,6 +318,25 @@ impl Row {
                 json_text(path),
                 json_text(body),
             ),
+            Event::TlsAlert {
+                sta,
+                host,
+                by: side,
+                level,
+                alert,
+            } => {
+                let _ = write!(
+                    out,
+                    "\"tls_alert\",\"sta\":\"{sta}\",\"host\":\"{}\",\"by\":\"{}\",\"level\":\"{}\",\"alert\":",
+                    json_text(host),
+                    by(*side),
+                    level.as_str(),
+                );
+                match alert.name() {
+                    Some(name) => write!(out, "\"{name}\""),
+                    None => write!(out, "{}", alert.0),
+                }
+            }
         };
         out.push('}');
         out

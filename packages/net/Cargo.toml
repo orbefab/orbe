@@ -20,6 +20,12 @@ replay = []
 [dev-dependencies]
 orbe-net = { path = ".", features = ["replay"] }
 orbe-crypto.workspace = true
+orbe-model.workspace = true
+
+# rustls's ring provider compiles C for the target, which the Linux host's compiler cannot do
+# when clippy checks the macOS build. The tests run on Linux, so only Linux takes rustls.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustls.workspace = true
 
 [lints]
 workspace = true

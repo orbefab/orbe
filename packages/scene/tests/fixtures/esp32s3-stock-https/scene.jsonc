@@ -1,0 +1,16 @@
+// Joins a WPA2 access point and makes HTTPS requests with WiFiClientSecure and HTTPClient: with
+// the Orbe test CA, with setInsecure, with a wrong CA, to a wrong host name and to the router's
+// address, and a plain request to an HTTPS-only host. The app is the stock sketch
+// packages/engine/tests/firmware/esp32s3/arduino/stock/https.
+{
+  "format": 1,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    }
+  },
+  "wires": [],
+  "ground": "board.GND"
+}

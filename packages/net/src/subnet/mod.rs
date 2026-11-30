@@ -1,10 +1,12 @@
 //! The subnet behind the access point. A station's MSDUs come in after IEEE 802.2 LLC/SNAP
 //! (RFC 1042), and the router answers ARP for its address (RFC 826), leases addresses over
 //! DHCP (RFC 2131), answers pings (RFC 792), serves DNS (RFC 1035) and SNTP (RFC 4330), and
-//! terminates server-side TCP (RFC 9293) on configured listening ports. Anything else is dropped.
+//! terminates server-side TCP (RFC 9293) on configured listening ports, HTTP on port 80 and
+//! HTTPS on port 443. Anything else is dropped.
 
 mod dhcp;
 mod dns;
+mod https;
 pub(crate) mod mqtt;
 mod sntp;
 pub(crate) mod tcp;
@@ -15,8 +17,11 @@ use orbe_model::Time;
 
 use crate::http::{self, HttpConn, HttpRecord, HttpScheme, HttpTable};
 use crate::rsn::LLC_SNAP;
+use crate::tls::LeafCerts;
+use crate::tls::server::TlsCtx;
 use crate::{Event, Mac};
 
+pub use https::HANDSHAKE_TIMEOUT_PS;
 pub use mqtt::{MQTT_PORT, MqttClientInfo, MqttConfig, MqttPublishError};
 pub use tcp::{TcpId, TcpPeer};
 
@@ -136,6 +141,10 @@ pub(crate) struct SubnetState {
     pub(crate) tcp: tcp::Tcp,
     /// Active plain-HTTP connections on port 80.
     pub(crate) http_conns: Vec<(TcpId, HttpConn)>,
+    /// Active HTTPS connections on port 443.
+    pub(crate) https_conns: Vec<(TcpId, https::HttpsConn)>,
+    /// How many HTTPS connections it has accepted. Each one's random values hash its number.
+    pub(crate) https_accepted: u64,
     /// Completed HTTP exchanges, in chronological order.
     pub(crate) http_log: Vec<HttpRecord>,
     pub(crate) mqtt: Option<mqtt::Broker>,
@@ -146,6 +155,7 @@ pub(crate) struct SubnetState {
 enum Timer {
     Tcp,
     Http,
+    Https,
     Mqtt,
 }
 
@@ -166,6 +176,7 @@ impl SubnetState {
     pub(crate) fn new(
         tcp_ports: &[u16],
         listen_http: bool,
+        listen_https: bool,
         mqtt: Option<&MqttConfig>,
     ) -> SubnetState {
         let mut state = SubnetState::default();
@@ -174,6 +185,9 @@ impl SubnetState {
         }
         if listen_http {
             state.tcp.listen(http::HTTP_PORT);
+        }
+        if listen_https {
+            state.tcp.listen(http::HTTPS_PORT);
         }
         if let Some(cfg) = mqtt
             && cfg.port != 0
@@ -188,8 +202,17 @@ impl SubnetState {
     pub(crate) fn next_deadline(&self) -> Option<Time> {
         let tcp = self.tcp.next_deadline();
         let http = self.next_http_deadline();
+        let https = self.next_https_deadline();
         let mqtt = self.mqtt.as_ref().and_then(mqtt::Broker::next_deadline);
-        [tcp, http, mqtt].into_iter().flatten().min()
+        [tcp, http, https, mqtt].into_iter().flatten().min()
+    }
+
+    /// The earliest deadline among the open HTTPS connections.
+    fn next_https_deadline(&self) -> Option<Time> {
+        self.https_conns
+            .iter()
+            .filter_map(|(_, c)| c.deadline())
+            .min()
     }
 
     /// The earliest deadline among the open plain-HTTP connections.
@@ -203,11 +226,12 @@ impl SubnetState {
     pub(crate) fn on_timeout(&mut self, at: Time, subnet: &Subnet) -> Outcome {
         let mut segs = Vec::new();
         let mut rows = Vec::new();
-        // One call fires exactly one deadline: the earliest at or before `at` among TCP, HTTP
-        // and MQTT, with ties going to TCP, then HTTP, then MQTT.
+        // One call fires exactly one deadline: the earliest at or before `at` among TCP, HTTP,
+        // HTTPS and MQTT, with ties going to TCP, then HTTP, then HTTPS, then MQTT.
         let fire = [
             (self.tcp.next_deadline(), Timer::Tcp),
             (self.next_http_deadline(), Timer::Http),
+            (self.next_https_deadline(), Timer::Https),
             (
                 self.mqtt.as_ref().and_then(mqtt::Broker::next_deadline),
                 Timer::Mqtt,
@@ -221,6 +245,7 @@ impl SubnetState {
             Some(Timer::Tcp) => {
                 self.tcp.on_timeout(at, subnet.router, &mut segs);
                 self.http_conns.retain(|(id, _)| self.tcp.is_open(*id));
+                self.https_conns.retain(|(id, _)| self.tcp.is_open(*id));
                 if let Some(broker) = &mut self.mqtt {
                     broker.poll(at, subnet.router, &mut self.tcp, &mut segs, &mut rows);
                 }
@@ -251,6 +276,22 @@ impl SubnetState {
                     }
                 }
             }
+            Some(Timer::Https) => {
+                if let Some(idx) = self
+                    .https_conns
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, (_, c))| c.deadline().map(|d| (d, i)))
+                    .min_by_key(|&(d, _)| d)
+                    .filter(|&(d, _)| d <= at)
+                    .map(|(_, i)| i)
+                {
+                    let (id, conn) = &mut self.https_conns[idx];
+                    let id = *id;
+                    let out = conn.on_timeout();
+                    self.https_output(at, subnet.router, id, out, &mut segs, &mut rows);
+                }
+            }
             Some(Timer::Mqtt) => {
                 if let Some(broker) = &mut self.mqtt {
                     broker.on_timeout(at, subnet.router, &mut self.tcp, &mut segs, &mut rows);
@@ -259,6 +300,8 @@ impl SubnetState {
             None => {}
         }
         self.http_conns
+            .retain(|(id, conn)| self.tcp.is_open(*id) && !conn.is_closing());
+        self.https_conns
             .retain(|(id, conn)| self.tcp.is_open(*id) && !conn.is_closing());
         let mut outcome = wrap_tcp_segments(subnet.router, segs);
         outcome.rows = rows;
@@ -313,11 +356,17 @@ impl SubnetState {
             let incoming = self.tcp.read(at, router, *id, segs);
             if !incoming.is_empty() {
                 let out = conn.feed(at, http, &incoming);
+                // Requests answered before the one that triggers a reset keep their answers
+                // and records, so the reset follows them as it would on a split stream.
                 if !out.bytes.is_empty() {
                     let _ = self.tcp.write(at, router, *id, &out.bytes, segs);
                 }
                 self.http_log.extend(out.records);
                 rows.extend(out.events);
+                if out.abort {
+                    self.tcp.abort(router, *id, segs);
+                    continue;
+                }
                 if out.close {
                     self.tcp.close(at, router, *id, segs);
                 }
@@ -336,6 +385,70 @@ impl SubnetState {
         }
         self.http_conns
             .retain(|(id, conn)| self.tcp.is_open(*id) && !conn.is_closing());
+    }
+
+    /// Accepts new connections on port 443 and runs every open HTTPS connection on what its
+    /// stream has brought.
+    #[allow(clippy::too_many_arguments)]
+    fn drive_https(
+        &mut self,
+        at: Time,
+        router: Ipv4Addr,
+        http: &HttpTable,
+        certs: &LeafCerts,
+        segs: &mut Vec<tcp::SegmentOut>,
+        rows: &mut Vec<Event>,
+    ) {
+        if http.has_tls_hosts() {
+            while let Some(id) = self.tcp.accept(http::HTTPS_PORT) {
+                if let Some(peer) = self.tcp.peer(id) {
+                    let counter = self.https_accepted;
+                    self.https_accepted += 1;
+                    self.https_conns
+                        .push((id, https::HttpsConn::new(peer.sta, at, counter)));
+                }
+            }
+        }
+        let ctx = TlsCtx {
+            certs,
+            default_host: http.tls_hostnames().next(),
+        };
+        for i in 0..self.https_conns.len() {
+            let id = self.https_conns[i].0;
+            let incoming = self.tcp.read(at, router, id, segs);
+            if !incoming.is_empty() {
+                let out = self.https_conns[i].1.feed(at, &ctx, http, &incoming);
+                self.https_output(at, router, id, out, segs, rows);
+            }
+            let conn = &mut self.https_conns[i].1;
+            if !conn.is_closing() && self.tcp.peer_closed(id) {
+                let out = conn.on_eof();
+                self.https_output(at, router, id, out, segs, rows);
+            }
+        }
+        self.https_conns
+            .retain(|(id, conn)| self.tcp.is_open(*id) && !conn.is_closing());
+    }
+
+    /// Writes an HTTPS connection's bytes to its stream, logs its exchanges and rows, and
+    /// closes the stream when it is done.
+    fn https_output(
+        &mut self,
+        at: Time,
+        router: Ipv4Addr,
+        id: TcpId,
+        out: https::HttpsOutput,
+        segs: &mut Vec<tcp::SegmentOut>,
+        rows: &mut Vec<Event>,
+    ) {
+        if !out.bytes.is_empty() {
+            let _ = self.tcp.write(at, router, id, &out.bytes, segs);
+        }
+        self.http_log.extend(out.records);
+        rows.extend(out.events);
+        if out.close {
+            self.tcp.close(at, router, id, segs);
+        }
     }
 
     pub(crate) fn tcp_read(&mut self, at: Time, subnet: &Subnet, id: TcpId) -> (Vec<u8>, Outcome) {
@@ -397,6 +510,7 @@ fn wrap_tcp_segments(router: Ipv4Addr, segs: Vec<tcp::SegmentOut>) -> Outcome {
 pub(crate) fn answer(
     subnet: &Subnet,
     http: &HttpTable,
+    certs: &LeafCerts,
     state: &mut SubnetState,
     router: Mac,
     at: Time,
@@ -424,7 +538,7 @@ pub(crate) fn answer(
             },
             None => Outcome::default(),
         },
-        IPV4 => ipv4(subnet, http, state, at, sta, body),
+        IPV4 => ipv4(subnet, http, certs, state, at, sta, body),
         _ => Outcome::default(),
     }
 }
@@ -498,6 +612,7 @@ fn datagram(src: Ipv4Addr, dst: Ipv4Addr, protocol: u8, payload: &[u8]) -> Vec<u
 fn ipv4(
     subnet: &Subnet,
     http: &HttpTable,
+    certs: &LeafCerts,
     state: &mut SubnetState,
     at: Time,
     sta: Mac,
@@ -527,6 +642,9 @@ fn ipv4(
                 .receive(at, subnet.router, sta, ip.src, ip.payload, &mut segs);
             if http.has_plain_hosts() || !state.http_conns.is_empty() {
                 state.drive_http(at, subnet.router, http, &mut segs, &mut rows);
+            }
+            if http.has_tls_hosts() || !state.https_conns.is_empty() {
+                state.drive_https(at, subnet.router, http, certs, &mut segs, &mut rows);
             }
             if let Some(broker) = &mut state.mqtt {
                 broker.poll(at, subnet.router, &mut state.tcp, &mut segs, &mut rows);
@@ -746,6 +864,7 @@ pub(crate) mod tests {
         let mut outcome = answer(
             subnet,
             &http,
+            &LeafCerts::default(),
             &mut state,
             ROUTER,
             Time::ZERO,
@@ -846,7 +965,15 @@ pub(crate) mod tests {
         let http = HttpTable::new();
         let mut state = SubnetState::default();
         let outcome = answer(
-            &subnet, &http, &mut state, ROUTER, late, STA, ROUTER, &request,
+            &subnet,
+            &http,
+            &LeafCerts::default(),
+            &mut state,
+            ROUTER,
+            late,
+            STA,
+            ROUTER,
+            &request,
         );
         let row = crate::Row {
             at: late,
@@ -911,6 +1038,7 @@ pub(crate) mod tests {
             answer(
                 &subnet,
                 &http,
+                &LeafCerts::default(),
                 &mut state,
                 ROUTER,
                 Time::ZERO,
@@ -1001,12 +1129,13 @@ pub(crate) mod tests {
             requests.push(msdu(IPV4, &datagram(sta, subnet.router, tcp::TCP, &seg)));
         }
         let http = HttpTable::new();
-        let mut state = SubnetState::new(&[7000], false, None);
+        let mut state = SubnetState::new(&[7000], false, false, None);
         for request in &requests {
             assert!(
                 !answer(
                     &subnet,
                     &http,
+                    &LeafCerts::default(),
                     &mut state,
                     ROUTER,
                     Time::ZERO,
@@ -1022,6 +1151,7 @@ pub(crate) mod tests {
                 let _ = answer(
                     &subnet,
                     &http,
+                    &LeafCerts::default(),
                     &mut state,
                     ROUTER,
                     Time::ZERO,
@@ -1044,6 +1174,7 @@ pub(crate) mod tests {
             let _ = answer(
                 &subnet,
                 &http,
+                &LeafCerts::default(),
                 &mut state,
                 ROUTER,
                 Time::ZERO,
@@ -1080,6 +1211,7 @@ pub(crate) mod tests {
                 let _ = answer(
                     &subnet,
                     &http,
+                    &LeafCerts::default(),
                     &mut state,
                     ROUTER,
                     Time::ZERO,

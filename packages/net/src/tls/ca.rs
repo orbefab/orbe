@@ -343,6 +343,15 @@ impl LeafCerts {
         }
     }
 
+    /// Builds and caches the leaf certificate for `host` (lowercased) if it has none yet.
+    pub fn insert(&mut self, host: &str) {
+        let key = host.to_ascii_lowercase();
+        if !self.certs.contains_key(&key) {
+            let cert = Arc::<[u8]>::from(leaf_cert_der(&key));
+            Arc::make_mut(&mut self.certs).insert(key, cert);
+        }
+    }
+
     /// Returns the cached DER leaf certificate for `host` (ASCII case-insensitive), if present.
     pub fn get(&self, host: &str) -> Option<&Arc<[u8]>> {
         self.certs.get(&host.to_ascii_lowercase())

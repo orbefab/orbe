@@ -46,6 +46,8 @@ serde_path_to_error = "0.1"
 schemars = "1"
 # Tests only, and without its HTTP and file resolvers, so it never fetches a schema.
 jsonschema = { version = "0.61", default-features = false }
+# Tests only: an independent TLS 1.2 client that orbe-net's server is checked against.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 httparse = "1"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 aes = { version = "0.8", default-features = false }
