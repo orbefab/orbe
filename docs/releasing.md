@@ -98,10 +98,13 @@ gh release edit vX.Y.Z --draft=true --title "orbe X.Y.Z" --notes-file RELEASE_NO
 gh release edit vX.Y.Z --draft=false --latest
 ```
 
-14. Install the published release the way a newcomer does, into an empty directory. `"$dir/orbe" --version` prints `X.Y.Z`, a new Block at `https://orbefab.com/orbe/r/<block>.json` returns 200, and `"$dir/orbe" search` finds a new part.
+14. Install the published release the way a newcomer does, into an empty directory. `"$dir/orbe" --version` prints `X.Y.Z`, `"$dir/orbe" search` finds a new part, and a new Block installs from the live catalog and passes its tests.
 
 ```sh
 dir=$(mktemp -d)
 curl -fsSL https://orbefab.com/orbe/install.sh | sh -s -- --dir "$dir"
 "$dir/orbe" --version
+"$dir/orbe" search <new part>
+mkdir "$dir/project" && cd "$dir/project"
+"$dir/orbe" add <new Block> && "$dir/orbe" test
 ```
