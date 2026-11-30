@@ -1,6 +1,6 @@
 //! The skills `orbe skills` prints, held to this binary. The core skill's worked example runs
 //! from an empty folder and prints what the skill shows, each topic's examples run too, and
-//! core stays within 9 KB and every other skill within 6 KB.
+//! core stays within 8 KB and every other skill within 6 KB.
 
 #![cfg(target_os = "linux")]
 
@@ -74,7 +74,7 @@ fn each_skill_stays_within_its_budget() {
     let list = runtime.orbe(Path::new("."), &["skills", "list"]).ok();
     for name in list.stdout.lines().map(|l| l.split(' ').next().unwrap()) {
         let size = skill(name).len();
-        let limit = if name == "core" { 9 * 1024 } else { 6 * 1024 };
+        let limit = if name == "core" { 8 * 1024 } else { 6 * 1024 };
         assert!(
             size <= limit,
             "`orbe skills get {name}` prints {size} bytes, over {limit}"
