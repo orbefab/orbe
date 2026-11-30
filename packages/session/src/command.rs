@@ -24,6 +24,22 @@ pub enum Command {
     Get(Ref),
     /// A world quantity the scene declares, such as `light`, read by `get light` or `get @world.light`.
     GetWorld(Quantity),
+    /// `get network`, or a path below it such as `network.http.count`. `topic` is the topic
+    /// `get network.mqtt "<topic>"` names.
+    GetNetwork {
+        path: String,
+        topic: Option<String>,
+    },
+    /// `set network.aps.<name>.up false` or `set network.aps.<name>.rssi -80`.
+    SetNetwork {
+        path: String,
+        value: String,
+    },
+    /// `set network.mqtt.publish <topic> <payload>`: the broker publishes it now.
+    Publish {
+        topic: String,
+        payload: String,
+    },
     Step(Step),
     Play,
     Pause,
@@ -103,14 +119,14 @@ pub const COMMANDS: &[Spec] = &[
     },
     Spec {
         name: "set",
-        usage: "set <quantity> <value> | set <ref> <value>",
-        about: "Sets a world quantity the scene declares, from now on: temperature in degC, humidity in %RH, light in lx or pressure in Pa, such as `set light 50`. Or turns a part's live param, such as a potentiometer's position, as in `set @pot1.position 0.8`. A param takes the same quantity text a scene does, such as `9V` or `10k`.",
+        usage: "set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload>",
+        about: "Sets a world quantity the scene declares, from now on: temperature in degC, humidity in %RH, light in lx or pressure in Pa, such as `set light 50`. Or turns a part's live param, such as a potentiometer's position, as in `set @pot1.position 0.8`. A param takes the same quantity text a scene does, such as `9V` or `10k`. Or takes the access point down or up, or sets its signal, as in `set network.aps.home.up false`, or has the broker publish, as in `set network.mqtt.publish cmd/relay on`.",
         parse: |args, _| parse_set(args),
     },
     Spec {
         name: "get",
-        usage: "get <ref> | get <quantity>",
-        about: "Reads one part, pin or quantity now.",
+        usage: "get <ref> | get <quantity> | get network[.<path>] | get network.mqtt <topic>",
+        about: "Reads one part, pin or quantity now, or the network, such as `get network.http.last.body`.",
         parse: |args, _| parse_get(args),
     },
     Spec {
@@ -185,6 +201,14 @@ fn none(args: &[String], command: Command) -> Result<Command, String> {
 
 fn parse_get(args: &[String]) -> Result<Command, String> {
     match args {
+        [path, topic] if path == "network.mqtt" => Ok(Command::GetNetwork {
+            path: path.clone(),
+            topic: Some(topic.clone()),
+        }),
+        [one] if one == "network" || one.starts_with("network.") => Ok(Command::GetNetwork {
+            path: one.clone(),
+            topic: None,
+        }),
         [one] => {
             if let Some(quantity) = Quantity::parse(one) {
                 return Ok(Command::GetWorld(quantity));
@@ -212,6 +236,34 @@ fn parse_set(args: &[String]) -> Result<Command, String> {
         let names: Vec<&str> = Quantity::ALL.iter().map(|q| q.name()).collect();
         names.join(", ")
     };
+    if let [name, topic, payload] = args
+        && name == "network.mqtt.publish"
+    {
+        if topic.is_empty() || topic.contains(['+', '#']) {
+            return Err(format!(
+                "`{topic}` is not a topic to publish on; a topic is not empty and has no `+` or `#`"
+            ));
+        }
+        return Ok(Command::Publish {
+            topic: topic.clone(),
+            payload: payload.clone(),
+        });
+    }
+    if let [name, ..] = args
+        && name == "network.mqtt.publish"
+    {
+        return Err(
+            "takes a topic and a payload, such as `network.mqtt.publish cmd/relay on`".into(),
+        );
+    }
+    if let [name, value] = args
+        && name.starts_with("network.")
+    {
+        return Ok(Command::SetNetwork {
+            path: name.clone(),
+            value: value.clone(),
+        });
+    }
     let [name, value] = args else {
         return Err(
             "takes a quantity and a value, such as `light 50`, or a part's param and a value, such as `@pot1.position 0.8`"

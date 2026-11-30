@@ -190,7 +190,13 @@ fn ahead(lines: &[Result<Option<Command>, String>], now_ps: u64) -> Vec<(Command
                 | Command::SetParam(_)),
             )) => planned.push((command.clone(), Simulated::from_ps(at))),
             Ok(Some(
-                Command::Get(_) | Command::GetWorld(_) | Command::Snapshot | Command::Expect(_),
+                Command::Get(_)
+                | Command::GetWorld(_)
+                | Command::GetNetwork { .. }
+                | Command::SetNetwork { .. }
+                | Command::Publish { .. }
+                | Command::Snapshot
+                | Command::Expect(_),
             )) => {}
             Ok(Some(
                 Command::Open(_)

@@ -31,6 +31,23 @@ pub enum Condition {
     DiagnosticContains(Needle),
     /// `no diagnostics`.
     NoDiagnostics,
+    /// `@board.wifi connected`, or `disconnected`.
+    Wifi(Ref, bool),
+    /// `@board.wifi.ip 192.168.1.100`.
+    WifiIp(Ref, String),
+    /// `network contains "board joined home"`: a line of the network's log contains it.
+    NetworkContains(Needle),
+    /// `network.http.count >= 2`.
+    HttpCount(Op, u64),
+    /// `network.http.last.body contains "temp"`.
+    HttpBodyContains(Needle),
+    /// `network.mqtt "state/relay" "on"`: the latest payload on the topic is that text, or
+    /// contains it when `contains` is set.
+    Mqtt {
+        topic: String,
+        want: String,
+        contains: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,9 +227,7 @@ pub struct Needle(String);
 impl Needle {
     pub fn parse(text: &str) -> Result<Needle, String> {
         if text.is_empty() {
-            return Err(
-                "`serial contains` needs text, because `\"\"` is in any serial".to_string(),
-            );
+            return Err("`contains` needs text, because `\"\"` is in any text".to_string());
         }
         Ok(Needle(text.to_string()))
     }
@@ -311,6 +326,34 @@ impl Condition {
                 Ok(Condition::DiagnosticContains(Needle::parse(text)?))
             }
             ["serial", "contains", text] => Ok(Condition::SerialContains(Needle::parse(text)?)),
+            ["network", "contains", text] => Ok(Condition::NetworkContains(Needle::parse(text)?)),
+            ["network.http.count", op, count] => {
+                let op = Op::parse(op)
+                    .ok_or_else(|| format!("`{op}` is not a comparison; use <, <=, > or >="))?;
+                let count = count
+                    .parse()
+                    .map_err(|_| format!("`{count}` is not a count; write a whole number"))?;
+                Ok(Condition::HttpCount(op, count))
+            }
+            ["network.http.last.body", "contains", text] => {
+                Ok(Condition::HttpBodyContains(Needle::parse(text)?))
+            }
+            ["network.mqtt", topic, "contains", text] => Ok(Condition::Mqtt {
+                topic: (*topic).to_string(),
+                want: Needle::parse(text)?.0,
+                contains: true,
+            }),
+            ["network.mqtt", topic, payload] => Ok(Condition::Mqtt {
+                topic: (*topic).to_string(),
+                want: (*payload).to_string(),
+                contains: false,
+            }),
+            [r, word @ ("connected" | "disconnected")] if r.starts_with('@') => {
+                Ok(Condition::Wifi(Ref::parse(r)?, *word == "connected"))
+            }
+            [r, ip] if r.starts_with('@') && r.ends_with(".wifi.ip") => {
+                Ok(Condition::WifiIp(Ref::parse(r)?, (*ip).to_string()))
+            }
             [r, first, ..] if r.starts_with('@') && first.starts_with("rgb(") => {
                 let colour = words[1..].concat();
                 Ok(Condition::Color(Ref::parse(r)?, Rgb::parse(&colour)?))
@@ -391,6 +434,28 @@ impl fmt::Display for Condition {
                 write!(f, "diagnostics contains {:?}", text.as_str())
             }
             Condition::NoDiagnostics => f.write_str("no diagnostics"),
+            Condition::Wifi(r, true) => write!(f, "{r} connected"),
+            Condition::Wifi(r, false) => write!(f, "{r} disconnected"),
+            Condition::WifiIp(r, ip) => write!(f, "{r} {ip}"),
+            Condition::NetworkContains(text) => {
+                write!(f, "network contains {:?}", text.as_str())
+            }
+            Condition::HttpCount(op, count) => {
+                write!(f, "network.http.count {} {count}", op.as_str())
+            }
+            Condition::HttpBodyContains(text) => {
+                write!(f, "network.http.last.body contains {:?}", text.as_str())
+            }
+            Condition::Mqtt {
+                topic,
+                want,
+                contains: false,
+            } => write!(f, "network.mqtt {topic:?} {want:?}"),
+            Condition::Mqtt {
+                topic,
+                want,
+                contains: true,
+            } => write!(f, "network.mqtt {topic:?} contains {want:?}"),
         }
     }
 }

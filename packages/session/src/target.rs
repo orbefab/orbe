@@ -128,6 +128,13 @@ pub enum Target {
     Hertz { path: String },
     /// The digit a 7-segment part shows, from its `digit` reading.
     Digit { path: String },
+    /// A board's Wi-Fi link, `@board.wifi`, or its address, `@board.wifi.ip`. `engine` is the
+    /// one radio chip at `path` or among its descendants.
+    Wifi {
+        path: String,
+        engine: String,
+        ip: bool,
+    },
 }
 
 /// The part states a `digit` reading of its lit segments.
@@ -206,6 +213,25 @@ pub(crate) fn lcd_engine(map: &RefMap, path: &str) -> Result<String, Error> {
     }
 }
 
+/// The one Wi-Fi chip (`esp32s3`) at `path` or among its descendants.
+pub(crate) fn radio_engine(map: &RefMap, path: &str) -> Result<String, Error> {
+    let mut found = Vec::new();
+    collect_kind(map, path, "esp32s3", &mut found);
+    match found.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err(Error::new(
+            Code::NoReading,
+            format!("`{path}` has no Wi-Fi chip"),
+            "read `wifi` on a board with an ESP32-S3, such as `@board.wifi`".to_string(),
+        )),
+        many => Err(Error::new(
+            Code::NoReading,
+            format!("`{path}` holds {} Wi-Fi chips", many.len()),
+            "name the part that holds one".to_string(),
+        )),
+    }
+}
+
 /// Every screen engine part at `path` or among its descendants, as `(descendant_path, engine_name)`.
 pub(crate) fn screen_engines(map: &RefMap, path: &str) -> Vec<(String, String)> {
     fn collect(map: &RefMap, path: &str, out: &mut Vec<(String, String)>) {
@@ -277,6 +303,22 @@ pub fn resolve(
     for (i, seg) in r.below.iter().enumerate() {
         let part = &map.parts[&path];
         let last = i + 1 == r.below.len();
+        if seg == "wifi" && !part.children.contains(seg) {
+            let rest = &r.below[i + 1..];
+            let ip = match rest {
+                [] => false,
+                [one] if one == "ip" => true,
+                _ => {
+                    return Err(unknown(
+                        r,
+                        format!("`{path}.wifi` has only `ip` below it"),
+                        format!("read `@{path}.wifi` or `@{path}.wifi.ip`"),
+                    ));
+                }
+            };
+            let engine = radio_engine(map, &path)?;
+            return Ok(Target::Wifi { path, engine, ip });
+        }
         if part.children.contains(seg) {
             path = format!("{path}.{seg}");
             continue;
