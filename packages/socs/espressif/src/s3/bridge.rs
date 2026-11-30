@@ -524,9 +524,15 @@ impl Mcu for Bridge {
             });
         }
         while let Some(byte) = self.chip.take_uart(through) {
-            // A UART edge is a `Moved` halt, so the logic trace shows it 1 ps after the tick.
-            // The row is that edge. Received and sent copies of one byte share the start.
-            let start = Time::from_ps(self.tick_time(byte.start).as_ps() + 1);
+            // A start bit left queued moves a netted pad at a `Moved` halt, so the trace shows
+            // that edge 1 ps after the tick. A start driven from an idle line changes the pad
+            // on the tick. The row is that edge. A received copy shares it.
+            let start = self.tick_time(byte.start);
+            let start = if byte.start_moved {
+                Time::from_ps(start.as_ps() + 1)
+            } else {
+                start
+            };
             sent(Frame {
                 usart: byte.port + 1,
                 byte: byte.byte,

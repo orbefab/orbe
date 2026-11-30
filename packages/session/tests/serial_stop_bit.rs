@@ -325,3 +325,92 @@ fn a_byte_that_ends_on_a_declared_input_is_in_that_step() {
         "{stamps:?}"
     );
 }
+
+/// The first byte of a print, a byte that starts again after the line has been idle, and a
+/// byte that follows the previous one immediately are each stamped on the TX falling edge
+/// the session recorded. The times come from that session, not from constants.
+#[test]
+fn a_uart_start_matches_the_falling_edge_the_session_recorded() {
+    let root = block(DEVKITC.block);
+    let netlist = orbe_scene::read(&Files::disk(), &root.join("scene.jsonc"))
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    let mut session = orbe_engine::Session::open_json(netlist.json.as_bytes(), &netlist.blobs)
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    // Far enough for `BMP280 test` and the next print, which starts after the line is idle.
+    let status = session.advance_to(orbe_model::Time::from_ps(160_000_000_000));
+    assert_eq!(status, orbe_engine::Status::Running, "{status:?}");
+
+    let tx = session
+        .signals()
+        .iter()
+        .position(|signal| {
+            matches!(signal, orbe_engine::name::Ref::Logic(_, name) if name.as_str() == "GPIO43")
+        })
+        .expect("GPIO43");
+    let (edges, _) = session
+        .edges_since(orbe_engine::EdgeCursor::default())
+        .expect("edges");
+    let mut falls: Vec<u64> = edges
+        .iter()
+        .filter(|edge| edge.signal == tx && edge.level == orbe_engine::logic::Level::Low)
+        .map(|edge| edge.at.as_ps())
+        .collect();
+    falls.sort_unstable();
+    falls.dedup();
+
+    let uart0 = session
+        .usarts()
+        .iter()
+        .position(|(_, name)| *name == "UART0")
+        .expect("UART0");
+    let (bytes, _) = session
+        .serial_since(orbe_engine::SerialCursor::default())
+        .expect("serial");
+    let uart: Vec<(u64, u8)> = bytes
+        .iter()
+        .filter(|byte| usize::from(byte.usart) == uart0)
+        .map(|byte| (byte.at.as_ps(), byte.byte))
+        .collect();
+    let text: String = uart
+        .iter()
+        .map(|&(_, byte)| {
+            if byte.is_ascii_graphic() || byte == b' ' {
+                byte as char
+            } else {
+                '.'
+            }
+        })
+        .collect();
+
+    let mut missed = Vec::new();
+    for &(at, byte) in &uart {
+        if falls.binary_search(&at).is_err() {
+            let near = falls
+                .iter()
+                .copied()
+                .filter(|fall| fall.abs_diff(at) <= 2)
+                .collect::<Vec<_>>();
+            missed.push((at, byte, near));
+        }
+    }
+    assert!(
+        missed.is_empty(),
+        "UART0 rows off their GPIO43 fall in {text:?}: {missed:?}"
+    );
+
+    let deltas: Vec<u64> = uart.windows(2).map(|pair| pair[1].0 - pair[0].0).collect();
+    let frame = deltas.iter().copied().min().expect("two UART0 bytes");
+    assert!(
+        uart.windows(2).any(|pair| pair[1].0 - pair[0].0 == frame),
+        "a back-to-back byte in {text:?}"
+    );
+    assert!(
+        uart.windows(2)
+            .any(|pair| pair[1].0 - pair[0].0 > frame * 2),
+        "a byte after a gap in {text:?}, deltas {deltas:?}"
+    );
+    assert!(
+        falls.binary_search(&uart[0].0).is_ok(),
+        "the first byte, after an idle line, in {text:?}"
+    );
+}
