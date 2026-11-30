@@ -637,6 +637,16 @@ pub enum Diagnostic {
     RatingTemperature(TemperatureExcursion),
     /// A MOSFET was reverse-biased past its body diode's forward voltage, which the model omits.
     MosfetBodyDiode(BodyDiodeExcursion),
+    /// An HTTP request got 404 or 405. Once per method, host and path.
+    NetworkHttp {
+        at: Time,
+        method: String,
+        host: String,
+        path: String,
+        status: u16,
+    },
+    /// A station sent a TLS alert. Once per host.
+    NetworkTls { at: Time, host: String },
 }
 
 /// Which record kind [`Diagnostic::ChipLinkUnsupported`] could not route faithfully.
@@ -848,6 +858,8 @@ impl Diagnostic {
             Diagnostic::RegulatorCurrentLimit(_) => "regulator.current_limit",
             Diagnostic::RatingTemperature(_) => "rating.temperature",
             Diagnostic::MosfetBodyDiode(_) => "mosfet.body_diode",
+            Diagnostic::NetworkHttp { .. } => "network.http",
+            Diagnostic::NetworkTls { .. } => "network.tls",
         }
     }
 
@@ -866,7 +878,9 @@ impl Diagnostic {
             | Diagnostic::RatingSupplyLow(_)
             | Diagnostic::RegulatorCurrentLimit(_)
             | Diagnostic::RatingTemperature(_)
-            | Diagnostic::MosfetBodyDiode(_) => Severity::Warning,
+            | Diagnostic::MosfetBodyDiode(_)
+            | Diagnostic::NetworkHttp { .. }
+            | Diagnostic::NetworkTls { .. } => Severity::Warning,
             Diagnostic::NetlistSyntax { .. }
             | Diagnostic::NetlistVersion { .. }
             | Diagnostic::NetlistName { .. }
@@ -945,6 +959,7 @@ impl Diagnostic {
             Diagnostic::RegulatorCurrentLimit(excursion) => Some(excursion.first),
             Diagnostic::RatingTemperature(excursion) => Some(excursion.first),
             Diagnostic::MosfetBodyDiode(excursion) => Some(excursion.first),
+            Diagnostic::NetworkHttp { at, .. } | Diagnostic::NetworkTls { at, .. } => Some(*at),
             Diagnostic::NetlistSyntax { .. }
             | Diagnostic::NetlistVersion { .. }
             | Diagnostic::NetlistName { .. }
@@ -1023,6 +1038,7 @@ impl Diagnostic {
             Diagnostic::RegulatorCurrentLimit(excursion) => vec![excursion.pin.clone()],
             Diagnostic::RatingTemperature(excursion) => vec![excursion.part.clone()],
             Diagnostic::MosfetBodyDiode(excursion) => vec![excursion.part.clone()],
+            Diagnostic::NetworkHttp { .. } | Diagnostic::NetworkTls { .. } => Vec::new(),
         }
     }
 
@@ -2088,6 +2104,20 @@ impl Diagnostic {
             Diagnostic::RegulatorCurrentLimit(excursion) => regulator_limit(excursion, namer),
             Diagnostic::RatingTemperature(excursion) => outside_temperature(excursion, namer),
             Diagnostic::MosfetBodyDiode(excursion) => mosfet_body_diode(excursion, namer),
+            Diagnostic::NetworkHttp {
+                at,
+                method,
+                host,
+                path,
+                status,
+            } => format!(
+                "{method} {host}{path} got {status}, breaking rule unmatched_route at {} ps, the first time",
+                at.as_ps()
+            ),
+            Diagnostic::NetworkTls { at, host } => format!(
+                "{host} sent a TLS alert at {} ps, breaking rule client_alert, the first time; pin the Orbe test CA or call setInsecure()",
+                at.as_ps()
+            ),
         }
     }
 
@@ -2395,6 +2425,23 @@ impl Diagnostic {
                     "peak_ps": excursion.peak_at,
                 })
             }
+            Diagnostic::NetworkHttp {
+                method,
+                host,
+                path,
+                status,
+                ..
+            } => serde_json::json!({
+                "host": host,
+                "method": method,
+                "path": path,
+                "rule": "unmatched_route",
+                "status": status,
+            }),
+            Diagnostic::NetworkTls { host, .. } => serde_json::json!({
+                "host": host,
+                "rule": "client_alert",
+            }),
         }
     }
 }

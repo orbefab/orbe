@@ -296,7 +296,7 @@ impl Session {
 
     /// Solves the held step again from the accepted one. The breakpoints are already the
     /// schedule's.
-    fn resettle(&mut self, at: Time) -> Applied {
+    pub(super) fn resettle(&mut self, at: Time) -> Applied {
         let status = self.resolve();
         Applied { at, status }
     }

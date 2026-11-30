@@ -32,11 +32,13 @@ fn config() -> Config {
             "/config",
             HttpRoute::ok_json(r#"{"interval_s":5}"#),
         ))
+        .unwrap()
         .with_http_host(
             HttpHost::tls("api.orbe.test")
                 .route(HttpMethod::Post, "/readings", HttpRoute::text(201, "ok"))
                 .route(HttpMethod::Get, "/big", HttpRoute::ok("b".repeat(20_000))),
         )
+        .unwrap()
 }
 
 /// One thing the station's side did, so a run can be replayed.

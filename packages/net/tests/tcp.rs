@@ -15,7 +15,7 @@ use orbe_net::{Config, Network, Security, TcpId, TcpPeer};
 fn open_net(ports: &[u16]) -> Network {
     let mut cfg = Config::new(common::SSID, BSSID, common::channel(), Security::Open).unwrap();
     for &p in ports {
-        cfg = cfg.with_tcp_port(p);
+        cfg = cfg.with_tcp_port(p).unwrap();
     }
     Network::new(cfg)
 }
@@ -1400,6 +1400,7 @@ fn tcp_ports_and_tls_leaf_certs_coexist_on_network_config() {
     let cfg = Config::new(common::SSID, BSSID, common::channel(), Security::Open)
         .unwrap()
         .with_tcp_port(7000)
+        .unwrap()
         .with_tls_hosts(["lan.orbe.test"]);
     assert!(cfg.tls_certs().get("lan.orbe.test").is_some());
     assert_eq!(cfg.tls_certs().len(), 1);

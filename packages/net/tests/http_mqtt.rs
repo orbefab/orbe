@@ -50,7 +50,9 @@ fn config() -> Config {
             "/config",
             HttpRoute::ok_json(r#"{"interval_s":5}"#),
         ))
+        .unwrap()
         .with_mqtt(MqttConfig::new().with_host("mqtt.orbe.test"))
+        .unwrap()
 }
 
 fn sta_tcp(sport: u16, dport: u16, seq: u32, ack: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
@@ -391,4 +393,96 @@ fn http_and_mqtt_on_one_subnet_split_and_rewind_identically() {
         assert_eq!(re_net.http_requests(), want_net.http_requests());
         assert_eq!(re_net.mqtt_clients(), want_net.mqtt_clients());
     }
+}
+
+/// MQTT on port 80 used to be swallowed by the HTTP acceptor, which answered CONNECT with 400.
+/// The builders refuse the shared port instead, in either order, and the same for 443 and a
+/// TCP listener.
+#[test]
+fn mqtt_on_port_80_is_not_swallowed_by_the_http_acceptor() {
+    let base = Config::new(common::SSID, BSSID, common::channel(), Security::Open).unwrap();
+    let plain = HttpHost::new("plain.orbe.test").route(HttpMethod::Get, "/ok", HttpRoute::ok("ok"));
+    let tls = HttpHost::tls("api.orbe.test").route(HttpMethod::Get, "/ok", HttpRoute::ok("ok"));
+    let on = |port: u16| {
+        MqttConfig::new()
+            .with_port(port)
+            .with_host("mqtt.orbe.test")
+    };
+
+    assert!(
+        base.clone()
+            .with_http_host(plain.clone())
+            .unwrap()
+            .with_mqtt(on(HTTP_PORT))
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_mqtt(on(HTTP_PORT))
+            .unwrap()
+            .with_http_host(plain.clone())
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_http_host(tls.clone())
+            .unwrap()
+            .with_mqtt(on(443))
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_mqtt(on(443))
+            .unwrap()
+            .with_http_host(tls)
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_tcp_port(7000)
+            .unwrap()
+            .with_mqtt(on(7000))
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_mqtt(on(7000))
+            .unwrap()
+            .with_tcp_port(7000)
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_http_host(plain.clone())
+            .unwrap()
+            .with_tcp_port(HTTP_PORT)
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_tcp_port(HTTP_PORT)
+            .unwrap()
+            .with_http_host(plain.clone())
+            .is_none()
+    );
+    assert!(
+        base.clone()
+            .with_http_host(plain.clone())
+            .unwrap()
+            .with_mqtt(MqttConfig::new().with_host("mqtt.orbe.test"))
+            .is_some()
+    );
+    assert!(
+        base.clone()
+            .with_http_host(plain)
+            .unwrap()
+            .with_http_host(HttpHost::new("other.orbe.test"))
+            .is_some()
+    );
+    assert!(
+        base.with_http_host(HttpHost::tls("api.orbe.test"))
+            .unwrap()
+            .with_mqtt(on(HTTP_PORT))
+            .is_some()
+    );
 }

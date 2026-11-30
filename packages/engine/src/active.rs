@@ -1761,7 +1761,6 @@ impl Actives {
 
     /// Runs `f` on both committed and ahead copies of the network after syncing them at
     /// `accepted`. Callers must resettle any unaccepted landing afterwards.
-    #[cfg(test)]
     pub(crate) fn with_network_twin<R>(
         &mut self,
         world: &World,
@@ -2038,6 +2037,29 @@ impl Actives {
     /// Every network row staged since the last call, in the order the network made them.
     pub(crate) fn net_rows(&mut self) -> Vec<orbe_net::Row> {
         std::mem::take(&mut self.staged.net)
+    }
+
+    /// The committed network, after the last accepted step.
+    pub(crate) fn network(&self) -> Option<&orbe_net::Network> {
+        self.committed.iter().find_map(|core| match core {
+            Core::Net(net) => Some(net.network()),
+            _ => None,
+        })
+    }
+
+    /// Each named script station's MAC and part name. A radio script has no part name.
+    #[cfg(test)]
+    pub(crate) fn script_stations(&self) -> Vec<([u8; 6], String)> {
+        self.committed
+            .iter()
+            .filter_map(|core| match core {
+                Core::Script(script) => {
+                    let mac = script.station()?.mac;
+                    Some((mac, script.part_name()?.to_string()))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Every display row staged since the last call, ordered by time, then by part name, then

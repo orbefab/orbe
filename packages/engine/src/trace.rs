@@ -15,6 +15,7 @@
 //!   display-<part>.<format>
 //!   display-<part>.png
 //!   leds.csv      when the netlist has a ws2812 part, see `leds`
+//!   network.jsonl when the netlist has a network, see `network`
 //! ```
 
 use orbe_model::Time;
@@ -59,6 +60,8 @@ pub struct Trace {
     link: Option<Link>,
     displays: Option<Displays>,
     leds: Option<Leds>,
+    /// `traces/network.jsonl` when the netlist has a `network`, including when it did nothing.
+    network: Option<Vec<u8>>,
 }
 
 /// Running minimum and maximum of the interval open since the last row, one pair per column.
@@ -120,6 +123,7 @@ impl Trace {
             link: None,
             displays: None,
             leds: None,
+            network: None,
         }
     }
 
@@ -165,6 +169,13 @@ impl Trace {
     pub fn attach_leds(&mut self, leds: Leds) {
         assert!(self.leds.is_none(), "leds are attached once");
         self.leds = Some(leds);
+    }
+
+    /// What the network did over the run, one JSON object per line, attached once at its end,
+    /// after an error too. A netlist with a `network` attaches it even when the log is empty.
+    pub fn attach_network(&mut self, network: Vec<u8>) {
+        assert!(self.network.is_none(), "network is attached once");
+        self.network = Some(network);
     }
 
     /// Folds a non-row accepted step into the interval open since the last row. The engine
@@ -289,6 +300,9 @@ impl Trace {
         if let Some(leds) = &self.leds {
             files.push((LEDS, leds.csv()));
         }
+        if let Some(network) = &self.network {
+            files.push((NETWORK, network.clone()));
+        }
         files
     }
 
@@ -359,6 +373,7 @@ const I2C: &str = "i2c.csv";
 const LINK: &str = "link.csv";
 const DISPLAY: &str = "display.csv";
 const LEDS: &str = "leds.csv";
+const NETWORK: &str = "network.jsonl";
 
 fn unit(reference: &Ref) -> &'static str {
     match reference {

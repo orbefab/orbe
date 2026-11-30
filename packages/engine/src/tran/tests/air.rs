@@ -341,8 +341,9 @@ fn station_slot(session: &Session) -> usize {
 
 /// A network beside chips that send records, which stop at the beacons' landings with `record`
 /// set and no records of their own, runs every one to its stop. Its run folder is the same in
-/// one call and in seeded chunks. It is the folder the circuit writes without the network,
-/// but for the analog traces: a beacon's landing is a step, so they differ by rounding.
+/// one call and in seeded chunks. Beside the circuit without the network it adds
+/// `traces/network.jsonl`, and the other files match but for the analog traces: a beacon's
+/// landing is a step, so they differ by rounding.
 #[test]
 fn a_network_beside_a_sender_leaves_its_run_as_it_was() {
     let values = |bytes: &[u8]| -> Vec<f64> {
@@ -382,11 +383,32 @@ fn a_network_beside_a_sender_leaves_its_run_as_it_was() {
         let mut session = open(&plain, Vec::new(), BUDGET);
         session.advance_to(Time::from_ps(stop));
         let without = folder(&input, &plain, session);
-        let files = |folder: &[(String, Vec<u8>)]| -> Vec<String> {
+        let names = |folder: &[(String, Vec<u8>)]| -> Vec<String> {
             folder.iter().map(|(file, _)| file.clone()).collect()
         };
-        assert_eq!(files(&want), files(&without), "{name}");
-        for ((file, got), (_, want)) in want.iter().zip(&without) {
+        let mut aired = names(&want);
+        let plain = names(&without);
+        assert_eq!(
+            aired
+                .iter()
+                .filter(|file| file.as_str() == "traces/network.jsonl")
+                .count(),
+            1,
+            "{name}"
+        );
+        assert!(
+            !plain
+                .iter()
+                .any(|file| file.as_str() == "traces/network.jsonl"),
+            "{name}"
+        );
+        aired.retain(|file| file.as_str() != "traces/network.jsonl");
+        assert_eq!(aired, plain, "{name}");
+        let rest: Vec<_> = want
+            .iter()
+            .filter(|pair| pair.0.as_str() != "traces/network.jsonl")
+            .collect();
+        for ((file, got), (_, want)) in rest.into_iter().zip(&without) {
             if !file.ends_with(".f64") {
                 assert!(got == want, "{name}: the air changed {file}");
                 continue;

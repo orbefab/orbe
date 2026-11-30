@@ -1,6 +1,6 @@
 # Run folder
 
-`orbe-run run <netlist.json> --out <dir>` writes four files. A rejected netlist writes the same four files. A transient run adds `traces/`, and `traces/logic.vcd` when a chip in the netlist has logic signals. An NE555 has them, and so do an ATmega328P and an ESP32-S3. It adds `traces/serial.csv` when a chip has a USART, as an ATmega328P does, or a console, as an ESP32-S3 does, `traces/i2c.csv` when a chip has a TWI, as an ATmega328P does, `traces/link.csv` when a chip can send records of its own, as an SPI replay and an ESP32-S3 do, `traces/display.csv`, one `traces/display-<part>.<format>` and one `traces/display-<part>.png` for each display part, an `st77916` or an `ssd1306`, and `traces/leds.csv` when a `ws2812` is in the netlist.
+`orbe-run run <netlist.json> --out <dir>` writes four files. A rejected netlist writes the same four files. A transient run adds `traces/`, and `traces/logic.vcd` when a chip in the netlist has logic signals. An NE555 has them, and so do an ATmega328P and an ESP32-S3. It adds `traces/serial.csv` when a chip has a USART, as an ATmega328P does, or a console, as an ESP32-S3 does, `traces/i2c.csv` when a chip has a TWI, as an ATmega328P does, `traces/link.csv` when a chip can send records of its own, as an SPI replay and an ESP32-S3 do, `traces/display.csv`, one `traces/display-<part>.<format>` and one `traces/display-<part>.png` for each display part, an `st77916` or an `ssd1306`, `traces/leds.csv` when a `ws2812` is in the netlist, and `traces/network.jsonl` when the netlist has a `network`.
 
 ```text
 <dir>/
@@ -21,6 +21,7 @@
     display-<part>.<format>
     display-<part>.png
     leds.csv
+    network.jsonl
 ```
 
 Each JSON file is pretty JSON with a two-space indent and a trailing newline. `manifest.json` uses the field order in the example below. Keys inside a diagnostic `data` object are alphabetical. Observation keys follow ref order.
@@ -387,6 +388,15 @@ import csv, collections
 text = collections.defaultdict(bytearray)
 for r in csv.DictReader(open("run/traces/serial.csv")): text[r["part"], r["usart"]].append(int(r["byte"]))
 print({key: bytes(data) for key, data in text.items()})  # {('u1', 'USART0'): b'512\r\n512\r\n512\r\n'}
+```
+
+A netlist with a `network` adds `network.jsonl`. A netlist without one does not, and the rest of its folder is the folder it had before. The file holds every row the network made at or before the last accepted step, one JSON object per line, in the order it made them. `index.json` has no key for it. A netlist with a `network` writes the file even when the network did nothing, so a reader can tell a circuit with no network from a network that was quiet. After an error the file keeps the rows made by `end_ps`.
+
+Each line is the row's JSON. `t_ps` is the picoseconds from t = 0 at which it happened. `event` is `ap_up`, `ap_down`, `auth`, `assoc`, `deauth`, `disassoc`, `handshake`, `addba_declined`, `doze`, `wake`, `lost`, `dropped`, `dhcp_ack`, `dhcp_nak`, `dns`, `nxdomain`, `sntp`, `mqtt_conn`, `mqtt_sub`, `mqtt_unsub`, `mqtt_pub`, `mqtt_ping`, `mqtt_disconn`, `http` or `tls_alert`, then that event's fields. `part`, when the row names a station, is the part name of the chip with that station MAC. A row with no station, such as `ap_up` or a publish the broker itself made, has no `part`. Two chips with one MAC leave `part` off, because the row does not say which.
+
+```text
+{"t_ps":0,"event":"ap_up"}
+{"t_ps":1840000000000,"event":"http","sta":"02:00:00:00:00:01","scheme":"http","method":"GET","host":"plain.orbe.test","path":"/config","status":200,"body":"","part":"u1"}
 ```
 
 A netlist with a chip that has a TWI adds `i2c.csv`. An ATmega328P has one. The file holds every phase the TWI master saw on the bus, one row per phase, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/atmega-i2c-scan` probes addresses 1 to 126 with nothing on the bus, and its file starts:

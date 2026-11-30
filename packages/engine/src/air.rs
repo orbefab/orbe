@@ -70,11 +70,14 @@ impl Net {
         self.network.send_msdu(at, sta, msdu)
     }
 
-    #[cfg(test)]
     pub(crate) fn with_network<R>(&mut self, f: impl FnOnce(&mut Network) -> R) -> R {
         let out = f(&mut self.network);
         self.take_rows();
         out
+    }
+
+    pub(crate) fn network(&self) -> &Network {
+        &self.network
     }
 
     /// Hands over and drops each row it made at or before `through`, in order.

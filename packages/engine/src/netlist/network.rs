@@ -1,10 +1,14 @@
 //! The netlist's `network`: one access point on the air and the subnet behind it, as
 //! `orbe-net` runs them.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 use orbe_model::air::Channel;
-use orbe_net::{Config, Mac, Security, Subnet};
+use orbe_net::{
+    Config, HttpBody, HttpHost, HttpMethod, HttpRoute, Mac, MqttConfig, Security, Subnet,
+};
 
 /// The top-level `network`. A field out of its range is `netlist.syntax` at `network`.
 #[derive(Deserialize)]
@@ -21,6 +25,44 @@ struct WireNetworkFields {
     passphrase: Option<String>,
     #[serde(default)]
     epoch_s: Option<u64>,
+    /// Hostname to the routes that host serves. Absent means no HTTP or HTTPS listener.
+    #[serde(default)]
+    hosts: BTreeMap<String, WireHost>,
+    /// The MQTT broker. Absent means no broker.
+    #[serde(default)]
+    mqtt: Option<WireMqtt>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireHost {
+    /// Plain HTTP on port 80 when false, HTTPS on port 443 alone when true.
+    #[serde(default)]
+    tls: bool,
+    routes: BTreeMap<String, WireRoute>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireRoute {
+    #[serde(default = "status_ok")]
+    status: u16,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    json: Option<serde_json::Value>,
+}
+
+fn status_ok() -> u16 {
+    200
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireMqtt {
+    host: String,
+    #[serde(default)]
+    retained: BTreeMap<String, String>,
 }
 
 impl TryFrom<WireNetworkFields> for WireNetwork {
@@ -42,11 +84,123 @@ impl TryFrom<WireNetworkFields> for WireNetwork {
         if let Some(epoch) = wire.epoch_s {
             subnet.epoch = epoch;
         }
-        let config = config
+        let mut config = config
             .with_subnet(subnet)
             .ok_or("`epoch_s` is at most 253383854055")?;
+        config = hosts(config, &wire.hosts)?;
+        if let Some(mqtt) = &wire.mqtt {
+            config = broker(config, mqtt)?;
+        }
         Ok(WireNetwork(config))
     }
+}
+
+fn hosts(mut config: Config, hosts: &BTreeMap<String, WireHost>) -> Result<Config, String> {
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for name in hosts.keys() {
+        hostname(name, "`hosts`")?;
+        let lower = name.to_ascii_lowercase();
+        if let Some((_, first)) = seen.iter().find(|(lowered, _)| lowered == &lower) {
+            return Err(format!(
+                "`hosts` names `{first}` and `{name}` are the same host"
+            ));
+        }
+        seen.push((lower, name.clone()));
+    }
+    for (name, host) in hosts {
+        let mut built = if host.tls {
+            HttpHost::tls(name)
+        } else {
+            HttpHost::new(name)
+        };
+        for (key, route) in &host.routes {
+            let (method, path) = route_key(key)?;
+            if !(100..=599).contains(&route.status) {
+                return Err("`status` is 100 to 599".to_string());
+            }
+            let body = route_body(route)?;
+            built = built.route(method, path, HttpRoute::new(route.status, body));
+        }
+        config = config.with_http_host(built).ok_or_else(|| {
+            "a plain host listens on port 80 and a TLS host on port 443, and that port is free"
+                .to_string()
+        })?;
+    }
+    Ok(config)
+}
+
+/// `name` is an RFC 1035 hostname. A `.local` name is refused: mDNS is not served.
+fn hostname(name: &str, field: &str) -> Result<(), String> {
+    let lower = name.to_ascii_lowercase();
+    if lower == "local" || lower.ends_with(".local") {
+        return Err(format!(
+            "{field} name `{name}` is a `.local` name and mDNS is not served; use `.test`"
+        ));
+    }
+    let ok = !name.is_empty()
+        && name.len() <= 253
+        && !name.ends_with('.')
+        && name.split('.').all(rfc1035_label);
+    ok.then_some(()).ok_or_else(|| {
+        format!(
+            "{field} name `{name}` is not an RFC 1035 name; each label starts with a letter, then letters, digits or `-`, and ends with a letter or digit"
+        )
+    })
+}
+
+fn rfc1035_label(label: &str) -> bool {
+    let bytes = label.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 63
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+}
+
+const ROUTE: &str = "a route is `METHOD /path` with method GET, POST, PUT, PATCH, DELETE or HEAD, and a path that starts with `/` and has no `?`";
+
+fn route_key(key: &str) -> Result<(HttpMethod, &str), String> {
+    let Some((method, path)) = key.split_once(' ') else {
+        return Err(format!("`{key}` is not a route; {ROUTE}"));
+    };
+    let Some(method) = HttpMethod::parse(method) else {
+        return Err(format!("`{key}` is not a route; {ROUTE}"));
+    };
+    if !path.starts_with('/') || path.contains('?') {
+        return Err(format!("`{key}` is not a route; {ROUTE}"));
+    }
+    Ok((method, path))
+}
+
+fn route_body(route: &WireRoute) -> Result<HttpBody, String> {
+    match (&route.body, &route.json) {
+        (Some(_), Some(_)) => Err("a route has `body` or `json`, not both".to_string()),
+        (Some(text), None) => Ok(HttpBody::Text(text.clone())),
+        (None, Some(value)) => Ok(HttpBody::Json(
+            serde_json::to_string(value).expect("a JSON value serializes"),
+        )),
+        (None, None) => Ok(HttpBody::Text(String::new())),
+    }
+}
+
+fn broker(config: Config, mqtt: &WireMqtt) -> Result<Config, String> {
+    hostname(&mqtt.host, "`mqtt.host`")?;
+    let mut built = MqttConfig::new().with_host(&mqtt.host);
+    for (topic, payload) in &mqtt.retained {
+        if topic.is_empty() || topic.contains('+') || topic.contains('#') {
+            return Err(format!(
+                "`{topic}` is not a retained topic; a retained topic is non-empty and has no `+` or `#`"
+            ));
+        }
+        built
+            .retained
+            .insert(topic.clone(), payload.as_bytes().to_vec());
+    }
+    config
+        .with_mqtt(built)
+        .ok_or_else(|| "the MQTT broker listens on port 1883, and that port is free".to_string())
 }
 
 /// `aa:bb:cc:dd:ee:ff`, in either case.

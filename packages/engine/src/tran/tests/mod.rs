@@ -10,6 +10,7 @@ mod fixtures;
 mod inputs;
 mod limits;
 mod link;
+mod network;
 mod predict;
 mod pulse;
 mod radio;

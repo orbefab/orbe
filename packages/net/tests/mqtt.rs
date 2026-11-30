@@ -16,7 +16,8 @@ use orbe_net::{Config, MQTT_PORT, MqttConfig, MqttPublishError, Network, Securit
 fn mqtt_net(mqtt: MqttConfig) -> Network {
     let cfg = Config::new(common::SSID, BSSID, common::channel(), Security::Open)
         .unwrap()
-        .with_mqtt(mqtt);
+        .with_mqtt(mqtt)
+        .unwrap();
     Network::new(cfg)
 }
 
@@ -1161,7 +1162,8 @@ fn split_and_clone_rewind_determinism_byte_for_byte() {
             MqttConfig::new()
                 .with_host("mqtt.orbe.test")
                 .with_retained("cmd/relay", b"off"),
-        );
+        )
+        .unwrap();
         let mut net = Network::new(cfg);
         let sta = Supplicant::new(PASSPHRASE);
         let mut pn = 1u64;
@@ -1352,6 +1354,7 @@ fn multi_segment_large_publish_and_broker_hostname_dns() {
     let cfg = Config::new(common::SSID, BSSID, common::channel(), Security::Open)
         .unwrap()
         .with_mqtt(MqttConfig::new().with_host("mqtt.orbe.test"))
+        .unwrap()
         .with_subnet(orbe_net::Subnet::default())
         .unwrap();
     let mut net = Network::new(cfg);

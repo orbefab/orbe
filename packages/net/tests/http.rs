@@ -30,16 +30,19 @@ fn base_http_config(security: Security) -> Config {
                 .route(HttpMethod::Head, "/config", HttpRoute::ok("head-sized"))
                 .route(HttpMethod::Post, "/readings", HttpRoute::text(201, "ok")),
         )
+        .unwrap()
         .with_http_host(HttpHost::new("other.orbe.test").route(
             HttpMethod::Post,
             "/echo",
             HttpRoute::ok("accepted"),
         ))
+        .unwrap()
         .with_http_host(HttpHost::tls("api.orbe.test").route(
             HttpMethod::Post,
             "/readings",
             HttpRoute::text(201, "tls-ok"),
         ))
+        .unwrap()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -293,7 +296,9 @@ fn dynamic_hostnames_resolve_via_dns_regardless_of_with_subnet_order() {
             "/",
             HttpRoute::ok("hi"),
         ))
+        .unwrap()
         .with_http_host(HttpHost::tls("Api.Orbe.Test"))
+        .unwrap()
         .with_subnet(custom_subnet)
         .unwrap();
 
@@ -604,7 +609,8 @@ fn host_routing_404_405_and_tls_only_host_isolation() {
             HttpMethod::Get,
             "/",
             HttpRoute::ok("tls"),
-        ));
+        ))
+        .unwrap();
     let (mut tls_net, mut tls_air) = associated_open_net(tls_only);
     deliver_at(
         &mut tls_net,
@@ -1079,16 +1085,19 @@ fn extended_http_config() -> Config {
                     HttpRoute::text(200, "patched"),
                 ),
         )
+        .unwrap()
         .with_http_host(HttpHost::new("192.168.4.1").route(
             HttpMethod::Get,
             "/ip",
             HttpRoute::ok("ip-ok"),
         ))
+        .unwrap()
         .with_http_host(HttpHost::tls("api.orbe.test").route(
             HttpMethod::Get,
             "/",
             HttpRoute::ok("tls"),
         ))
+        .unwrap()
 }
 
 fn associated_extended() -> (Network, Air) {

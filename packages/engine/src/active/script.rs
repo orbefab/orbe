@@ -300,6 +300,12 @@ impl Core {
         Name::new(self.name.expect("a named script")).expect("a script's name is a name")
     }
 
+    /// The part name, when the script was given one. A radio script has none.
+    #[cfg(test)]
+    pub(crate) fn part_name(&self) -> Option<&'static str> {
+        self.name
+    }
+
     pub(crate) fn records(&self) -> &[Record] {
         &self.records
     }

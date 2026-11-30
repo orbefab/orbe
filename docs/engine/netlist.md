@@ -153,11 +153,37 @@ Each curve is monotonic in `w` over the range of a quantity it may read, except 
   "bssid": "02:6f:72:62:65:01",
   "channel": 6,
   "passphrase": "breadboard",
-  "epoch_s": 1773480360
+  "epoch_s": 1773480360,
+  "hosts": {
+    "plain.orbe.test": {
+      "routes": {
+        "GET /config": { "json": { "interval_s": 5 } },
+        "POST /readings": { "status": 201, "body": "ok" }
+      }
+    },
+    "api.orbe.test": {
+      "tls": true,
+      "routes": {
+        "POST /readings": { "status": 201, "body": "ok" }
+      }
+    }
+  },
+  "mqtt": {
+    "host": "mqtt.orbe.test",
+    "retained": { "cmd/relay": "off" }
+  }
 }
 ```
 
-`ssid` is 1 to 32 bytes. `bssid` is six hex octets joined by `:`, an individual address. `channel` is a 2.4 GHz channel, 1 to 14. With `passphrase`, 8 to 63 characters from space to `~`, the access point asks for WPA2-PSK with CCMP-128. Without it the network is open. `epoch_s` is the seconds from 1970-01-01T00:00:00Z that the network's clock reads at t = 0, at most 253383854055, and 1767225600, 2026-01-01T00:00:00Z, without it. The subnet is `192.168.1.0/24`, with the router at `.1` and leases from `.100`. A field out of its range, a missing field and an unknown field are `netlist.syntax` at `network`.
+`ssid` is 1 to 32 bytes. `bssid` is six hex octets joined by `:`, an individual address. `channel` is a 2.4 GHz channel, 1 to 14. With `passphrase`, 8 to 63 characters from space to `~`, the access point asks for WPA2-PSK with CCMP-128. Without it the network is open. `epoch_s` is the seconds from 1970-01-01T00:00:00Z that the network's clock reads at t = 0, at most 253383854055, and 1767225600, 2026-01-01T00:00:00Z, without it. The subnet is `192.168.1.0/24`, with the router at `.1` and leases from `.100`.
+
+`hosts` maps a hostname to the routes that host serves. Without it the router serves no HTTP. `tls` is false when omitted: the host is plain HTTP on port 80 and nothing on 443. `tls` true serves HTTPS on port 443 and nothing on 80. There is no port field and no response-header field. A route key is `METHOD /path`. The method is `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `HEAD`. The path starts with `/` and has no `?`. `status` is 100 to 599, and 200 when omitted. The body is `body`, a string, or `json`, any JSON value stored as its compact text. A route has one of them. Neither leaves the body empty. Every host name resolves to the router.
+
+A hostname is an RFC 1035 name: each label starts with a letter, then letters, digits or `-`, and ends with a letter or digit. A `.local` name is refused, because mDNS is not served; use `.test`. The same host twice, compared without case, is refused.
+
+`mqtt` is the broker. Without it there is no broker. `host` is its hostname, which resolves to the router, and the broker listens on port 1883. `retained` maps a topic to the payload a later subscriber is given. A retained topic is non-empty and has no `+` or `#`. Without `retained` nothing is retained.
+
+A field out of its range, a missing field and an unknown field are `netlist.syntax` at `network`. The message says what that field allows.
 
 ## Names
 
