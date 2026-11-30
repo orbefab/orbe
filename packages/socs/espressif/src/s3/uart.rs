@@ -107,6 +107,9 @@ pub(crate) struct Sent {
     pub byte: u8,
     pub start: Tick,
     pub end: Tick,
+    /// The start bit's falling edge waited for a `Moved` halt. The trace shows that edge one
+    /// picosecond after `start`. An idle line's start bit changes the pad on `start` itself.
+    pub start_moved: bool,
 }
 
 /// A TXD change still to drive.
@@ -122,6 +125,8 @@ struct Tx {
     byte: u8,
     start: Tick,
     end: Tick,
+    /// The start bit's falling edge waited for a `Moved` halt.
+    start_moved: bool,
     /// Wire levels that differ from the level already driven, in time order.
     edges: VecDeque<(Tick, bool)>,
 }
@@ -129,6 +134,8 @@ struct Tx {
 #[derive(Clone, Debug)]
 struct Rx {
     start: Tick,
+    /// The start bit's falling edge waited for a `Moved` halt.
+    start_moved: bool,
     end: Tick,
     /// The byte assembled so far, low bit first.
     byte: u8,
@@ -179,6 +186,9 @@ struct Port {
     /// A frame that would run on a clock or divider the model does not shift.
     refused: Option<(&'static str, Tick)>,
     sent: VecDeque<Sent>,
+    /// Recent start ticks whose falling edge waited for a `Moved` halt. A receive that starts
+    /// on one, including after the host feeds the pad back, shares that edge with the sent byte.
+    moved_starts: VecDeque<Tick>,
     /// The module clock is on and no reset bit holds the port. While this is clear a FIFO
     /// write completes and the byte does not enter the shifter.
     runs: bool,
@@ -233,6 +243,7 @@ impl Port {
             rx_stale: false,
             refused: None,
             sent: VecDeque::new(),
+            moved_starts: VecDeque::new(),
             runs: true,
             mem_clk: true,
         }
@@ -490,6 +501,7 @@ impl Port {
             byte,
             start: at,
             end: Tick(t),
+            start_moved: false,
             edges,
         }
     }
@@ -506,6 +518,27 @@ impl Port {
         let (at, level) = tx.edges.pop_front()?;
         self.wire = level;
         Some(Edge { at, port: 0, level })
+    }
+
+    /// `at` is a start bit whose falling edge waited for a `Moved` halt. The sent frame and a
+    /// receive that starts on that tick, now or when the host feeds the pad back, share it.
+    fn note_moved_start(&mut self, at: Tick) {
+        if self.tx.as_ref().is_none_or(|tx| tx.start != at) {
+            return;
+        }
+        self.tx.as_mut().expect("the frame").start_moved = true;
+        if let Some(rx) = self.rx.as_mut()
+            && rx.start == at
+        {
+            rx.start_moved = true;
+        }
+        if self.moved_starts.contains(&at) {
+            return;
+        }
+        self.moved_starts.push_back(at);
+        if self.moved_starts.len() > 8 {
+            self.moved_starts.pop_front();
+        }
     }
 
     /// Advances frames, samples and the timeout through `now`. Pin edges are applied by the
@@ -544,6 +577,7 @@ impl Port {
                 byte: tx.byte,
                 start: tx.start,
                 end: tx.end,
+                start_moved: tx.start_moved,
             });
             self.wire = true ^ self.txd_inv();
             if self.tx_fifo.is_empty() {
@@ -619,6 +653,7 @@ impl Port {
         }
         self.rx = Some(Rx {
             start: at,
+            start_moved: self.moved_starts.contains(&at),
             end: Tick(t),
             byte: 0,
             samples,
@@ -651,6 +686,7 @@ impl Port {
             rx.low &= !logical;
             let data_bits = rx.data_bits;
             let start = rx.start;
+            let start_moved = rx.start_moved;
             let end = rx.end;
             if bit == 0 {
                 if logical {
@@ -694,6 +730,7 @@ impl Port {
                 byte,
                 start,
                 end,
+                start_moved,
             });
             if keep {
                 self.push_rx(byte);
@@ -1092,6 +1129,11 @@ impl Uarts {
 
     pub(crate) fn after_edge(&mut self, index: usize, at: Tick, gpio: &Gpio, apb: u64) {
         self.note(index, at, gpio, apb);
+    }
+
+    /// `at` is a start bit whose falling edge waited for a `Moved` halt.
+    pub(crate) fn note_moved_start(&mut self, index: usize, at: Tick) {
+        self.ports[index].note_moved_start(at);
     }
 
     pub(crate) fn settle(&mut self, now: Tick, gpio: &Gpio, apb: u64) {

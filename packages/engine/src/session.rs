@@ -754,7 +754,8 @@ impl Session {
     /// that input lands at `to`. A running session
     /// then stands at `to`, and a time at or before `now` does nothing. A fault ends the session
     /// at its last accepted step. Then the log holds every byte whose stop bit ended by the last
-    /// accepted step, and no other.
+    /// accepted step, and a byte whose stop bit ends at `to` when the call waits there for a
+    /// declared input.
     pub fn advance_to(&mut self, to: Time) -> Status {
         let to = to.min(self.transient.stop);
         let mut state = std::mem::replace(&mut self.state, State::TAKEN);
@@ -772,8 +773,8 @@ impl Session {
             *now = (*now).max(to);
         }
         self.state = state;
-        let accepted = self.accepted();
-        self.serial.extend(self.actives.deliver(accepted));
+        let through = self.serial_through();
+        self.serial.extend(self.actives.deliver(through));
         let records = self.actives.records();
         let rows = self.actives.rows();
         let network = self.actives.net_rows();
@@ -786,6 +787,20 @@ impl Session {
             self.actives.phases().for_each(drop);
         }
         self.status()
+    }
+
+    /// Where this call delivers serial. A declared input holds the landing at `now`, and a byte
+    /// whose stop bit ends there is already queued. Delivering it before the input lands puts
+    /// it in the step that is waiting. The accept then finds it delivered.
+    fn serial_through(&self) -> Time {
+        match &self.state {
+            State::Running {
+                accepted,
+                now,
+                next,
+            } if *now > accepted.at && next.at == *now && self.declared.contains_key(now) => *now,
+            _ => self.accepted(),
+        }
     }
 
     /// What the network did at or before the last accepted step, in the order it did it, on a
@@ -931,9 +946,9 @@ impl Session {
     /// Every byte a USART sent after the ones `cursor` has read, up to the last whose stop bit
     /// ended at or before the last accepted step, and the cursor past them. The end of a stop bit
     /// is a stop of its core, so a byte appears once a call reaches the end of its stop bit,
-    /// unless that call waits there for a declared input, and once the session has ended every
-    /// byte that ended by `now` is here. The bytes are in the order their stop bits ended, then
-    /// by part name, USART index and send order. On one USART that is the order they started.
+    /// including a call that waits there for a declared input, and once the session has ended
+    /// every byte that ended by `now` is here. The bytes are in the order their stop bits ended,
+    /// then by part name, USART index and send order. On one USART that is the order they started.
     /// Solves nothing. A cursor past the end, from another session or a count the caller made,
     /// reads nothing and stays.
     /// `None` when `cursor` is before a byte `forget_serial` dropped.

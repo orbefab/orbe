@@ -571,10 +571,19 @@ impl Mcu for Bridge {
             });
         }
         while let Some(byte) = self.chip.take_uart(through) {
+            // A start bit left queued moves a netted pad at a `Moved` halt, so the trace shows
+            // that edge 1 ps after the tick. A start driven from an idle line changes the pad
+            // on the tick. The row is that edge. A received copy shares it.
+            let start = self.tick_time(byte.start);
+            let start = if byte.start_moved {
+                Time::from_ps(start.as_ps() + 1)
+            } else {
+                start
+            };
             sent(Frame {
                 usart: byte.port + 1,
                 byte: byte.byte,
-                start: self.tick_time(byte.start),
+                start,
                 end: self.tick_time(byte.end),
             });
         }
