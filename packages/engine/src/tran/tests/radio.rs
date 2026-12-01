@@ -1167,7 +1167,9 @@ fn the_stock_wificlient_exchanges_multi_segment_tcp_data_closes_and_gets_refused
     let netlist = stock_wifi("esp32s3-stock-tcp", NETWORK, stop_ms);
     let mut session = open(&netlist, Vec::new(), BUDGET);
     session
-        .with_network(|net, _| net.tcp_listen(7000))
+        .with_network(|net, _| {
+            assert!(net.tcp_listen(7000), "port 7000 is free");
+        })
         .expect("network present");
 
     let mut conn: Option<orbe_net::TcpId> = None;

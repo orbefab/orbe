@@ -181,7 +181,7 @@ impl SubnetState {
     ) -> SubnetState {
         let mut state = SubnetState::default();
         for &port in tcp_ports {
-            state.tcp.listen(port);
+            state.tcp.listen_app(port);
         }
         if listen_http {
             state.tcp.listen(http::HTTP_PORT);

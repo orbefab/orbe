@@ -32,6 +32,11 @@ const MS: u64 = 1_000_000_000;
 /// Initial retransmission timeout (500 ms).
 pub const INITIAL_RTO_PS: u64 = 500 * MS;
 /// Maximum retransmission timeout after exponential backoff (4 s).
+///
+/// Linux doubles this same timer and clamps it at `TCP_RTO_MAX` (120 s), including when a
+/// retransmission is a zero-window probe. This stack clamps every retransmission and persist
+/// probe at 4 s, so a peer that stops answering still aborts after six of those gaps. A 120 s
+/// cap would move that abort.
 pub const MAX_RTO_PS: u64 = 4_000 * MS;
 /// Maximum consecutive retransmission timeouts before aborting a connection.
 pub const MAX_RETRIES: u8 = 6;
@@ -195,6 +200,12 @@ enum ConnState {
 enum ConnTimer {
     Idle,
     /// Retransmission timer for SYN+ACK, in-flight data, or FIN.
+    ///
+    /// `retries` counts unanswered firings. While the peer window is 0, a firing is a probe
+    /// (RFC 9293 MUST-35): a valid ACK clears `retries` and leaves the deadline and `rto_ps`
+    /// alone, so the interval keeps backing off up to [`MAX_RTO_PS`] instead of aborting after
+    /// [`MAX_RETRIES`] (MUST-37, SHLD-17). A peer that stops answering still reaches
+    /// [`MAX_RETRIES`] on this timer.
     Retransmit {
         deadline: Time,
         rto_ps: u64,
@@ -372,11 +383,13 @@ impl Connection {
         );
     }
 
+    /// RFC 9293 3.10.7.4. Take `SEG.WND` when `SND.WL1 < SEG.SEQ`, or when `SND.WL1 = SEG.SEQ`
+    /// and `SND.WL2 <= SEG.ACK`. A duplicate ACK is the second case, so it may shrink the
+    /// window, including down to zero. A zero window then probes instead of counting toward
+    /// the retransmission abort.
     fn update_peer_window(&mut self, seg: &Segment<'_>) {
         if seq_lt(self.snd_wl1, seg.seq)
-            || (self.snd_wl1 == seg.seq
-                && (seq_lt(self.snd_wl2, seg.ack)
-                    || (self.snd_wl2 == seg.ack && seg.window >= self.peer_wnd)))
+            || (self.snd_wl1 == seg.seq && seq_le(self.snd_wl2, seg.ack))
         {
             self.peer_wnd = seg.window;
             self.snd_wl1 = seg.seq;
@@ -589,6 +602,59 @@ impl Connection {
         false
     }
 
+    /// Sends another copy of in-flight data, and of a FIN already on the wire, that fits in the
+    /// peer window. `snd_nxt` stays put: the peer is being offered bytes it has not acknowledged.
+    fn retransmit_in_window(&mut self, router: Ipv4Addr, out: &mut Vec<SegmentOut>) {
+        let data = self.sent_data_bytes();
+        let mss = usize::from(self.peer_mss).max(1);
+        let mut room = usize::from(self.peer_wnd);
+        let mut off = 0usize;
+        while off < data && room > 0 {
+            let chunk = (data - off).min(mss).min(room);
+            let mut buf = Vec::with_capacity(chunk);
+            for i in off..off + chunk {
+                buf.push(self.tx[i]);
+            }
+            let seq = self.snd_una.wrapping_add(off as u32);
+            off += chunk;
+            room -= chunk;
+            let mut flags = ACK;
+            if off == self.tx.len() {
+                flags |= PSH;
+            }
+            if self.fin_sent && off == data && room > 0 {
+                flags |= FIN;
+                room = 0;
+            }
+            self.ack_needed = false;
+            self.emit_segment(
+                router,
+                OutSeg {
+                    seq,
+                    ack: self.rcv_nxt,
+                    flags,
+                    mss: None,
+                    payload: &buf,
+                },
+                out,
+            );
+        }
+        if self.fin_sent && off == data && room > 0 {
+            self.ack_needed = false;
+            self.emit_segment(
+                router,
+                OutSeg {
+                    seq: self.snd_una.wrapping_add(data as u32),
+                    ack: self.rcv_nxt,
+                    flags: FIN | ACK,
+                    mss: None,
+                    payload: &[],
+                },
+                out,
+            );
+        }
+    }
+
     /// Handles a fired [`ConnTimer::Persist`] timeout. Returns true if the connection should be
     /// aborted and removed after [`MAX_UNANSWERED_PROBES`] consecutive unanswered probes.
     fn on_persist_timeout(
@@ -639,6 +705,9 @@ impl Connection {
 pub(crate) struct Tcp {
     /// Listening ports, kept sorted and deduplicated.
     listeners: Vec<u16>,
+    /// Ports the application opened. HTTP and the broker listen on ports that are absent
+    /// here, so releasing an application port leaves those listeners up.
+    app_ports: Vec<u16>,
     next_id: u64,
     isn: u32,
     conns: Vec<Connection>,
@@ -656,6 +725,7 @@ impl Tcp {
         let isn = u32::from_be_bytes([SEED[0], SEED[1], SEED[2], SEED[3]]);
         Tcp {
             listeners: Vec::new(),
+            app_ports: Vec::new(),
             next_id: 1,
             isn,
             conns: Vec::new(),
@@ -678,8 +748,33 @@ impl Tcp {
         }
     }
 
+    /// Opens `port` for the application. Port 0 is ignored. Opening it twice is one listener.
+    pub(crate) fn listen_app(&mut self, port: u16) {
+        if port == 0 {
+            return;
+        }
+        self.listen(port);
+        if let Err(pos) = self.app_ports.binary_search(&port) {
+            self.app_ports.insert(pos, port);
+        }
+    }
+
+    /// Closes `port` when the application opened it. A host or broker port stays listening.
+    pub(crate) fn unlisten_app(&mut self, port: u16) -> bool {
+        let Ok(pos) = self.app_ports.binary_search(&port) else {
+            return false;
+        };
+        self.app_ports.remove(pos);
+        self.unlisten(port);
+        true
+    }
+
     pub(crate) fn is_listening(&self, port: u16) -> bool {
         self.listeners.binary_search(&port).is_ok()
+    }
+
+    pub(crate) fn is_app_port(&self, port: u16) -> bool {
+        self.app_ports.binary_search(&port).is_ok()
     }
 
     pub(crate) fn accept(&mut self, port: u16) -> Option<TcpId> {
@@ -1046,11 +1141,24 @@ impl Tcp {
                 }
             }
             if seq_ge(seg.ack, conn.snd_una) {
+                let prev_wnd = conn.peer_wnd;
                 conn.update_peer_window(seg);
                 if conn.peer_wnd == 0 {
+                    // An answer to a zero window clears the failure count and keeps the
+                    // backoff. Retransmissions of data still in flight are probes too.
                     if let ConnTimer::Persist { unanswered, .. } = &mut conn.timer {
                         *unanswered = 0;
                     }
+                    if conn.snd_una != conn.snd_nxt
+                        && let ConnTimer::Retransmit { retries, .. } = &mut conn.timer
+                    {
+                        *retries = 0;
+                    }
+                } else if prev_wnd == 0 && conn.snd_una != conn.snd_nxt {
+                    // The window just opened over bytes the peer has not accepted.
+                    // One copy now; a lost copy uses a fresh retransmission timeout.
+                    conn.retransmit_in_window(router, out);
+                    conn.timer = ConnTimer::arm_retransmit(at);
                 } else if matches!(conn.timer, ConnTimer::Persist { .. }) {
                     conn.timer = ConnTimer::Idle;
                 }
