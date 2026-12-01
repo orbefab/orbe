@@ -46,8 +46,9 @@ fn setup() -> [(u32, u32); 8] {
 }
 
 /// GPIO15, GPIO16 and GPIO21 out. [`setup`], with GPIO16 raised before the start's store. Then
-/// the poll of `MEAS1_DONE_SAR`, and GPIO21 raised if the code's bit 11 is set, else GPIO15.
-fn one_read() -> Program {
+/// `nops` NOPs, the poll of `MEAS1_DONE_SAR`, and GPIO21 raised if the code's bit 11 is set,
+/// else GPIO15.
+fn one_read(nops: usize) -> Program {
     let pairs = setup();
     let mut literals: Vec<u32> = pairs.iter().flat_map(|&(a, v)| [a, v]).collect();
     let more = literals.len();
@@ -61,6 +62,10 @@ fn one_read() -> Program {
             program.l32r(6, more + 2).s32i(6, 5, 0x08);
         }
         program.l32r(2, 2 * k).l32r(3, 2 * k + 1).s32i(3, 2, 0);
+    }
+    // `nop`, 3 bytes, so four of them keep the poll's alignment.
+    for _ in 0..nops {
+        program.raw(&[0xf0, 0x20, 0x00]);
     }
     let poll = program.pc();
     program.l32i(3, 2, 0);
@@ -76,8 +81,8 @@ fn one_read() -> Program {
 
 /// A 3.3 V ESP32-S3 running [`one_read`] for 40 us, with GPIO6 on a source that steps from
 /// 0.5 V to 2.5 V at `step_ps`.
-fn run(step_ps: u64) -> Trace {
-    let elf = one_read().elf();
+fn run(step_ps: u64, nops: usize) -> Trace {
+    let elf = one_read(nops).elf();
     let mut blobs = Blobs::new();
     let bytes = elf.len();
     let sha256 = blobs.add(Arc::from(elf));
@@ -131,8 +136,8 @@ fn rises(trace: &Trace, pin: &str) -> Option<u64> {
 }
 
 /// Whether the read saw 2.5 V, and when its code landed.
-fn read(step_ps: u64) -> (bool, u64) {
-    let trace = run(step_ps);
+fn read(step_ps: u64, nops: usize) -> (bool, u64) {
+    let trace = run(step_ps, nops);
     match (rises(&trace, "GPIO21"), rises(&trace, "GPIO15")) {
         (Some(at), None) => (true, at),
         (None, Some(at)) => (false, at),
@@ -145,15 +150,15 @@ fn read(step_ps: u64) -> (bool, u64) {
 /// sample point is not in the code, though the code is not out until long after.
 #[test]
 fn an_adc1_read_samples_the_pad_at_its_start_and_lands_the_code_25_sar_cycles_later() {
-    let still = run(40 * US);
+    let still = run(40 * US, 0);
     let mark = rises(&still, "GPIO16").expect("GPIO16 rises before the start");
-    let (high, landed) = read(40 * US);
+    let (high, landed) = read(40 * US, 0);
     assert!(!high);
     let (mut early, mut late) = (1, landed);
-    assert!(read(early).0);
+    assert!(read(early, 0).0);
     while late - early > 1 {
         let mid = early + (late - early) / 2;
-        if read(mid).0 {
+        if read(mid, 0).0 {
             early = mid;
         } else {
             late = mid;
@@ -165,13 +170,20 @@ fn an_adc1_read_samples_the_pad_at_its_start_and_lands_the_code_25_sar_cycles_la
         "the pad is sampled {} ps after GPIO16 rises",
         sample - mark
     );
-    // The poll, the branch and the store that raises the pin take a few more 25 ns cycles.
+    // The poll loop takes 125 ns, so a run sees the code up to 125 ns after it is done. Four
+    // NOPs keep the loop's alignment and move it 100 ns, so 0 to 16 of them in fours try each
+    // 25 ns CPU cycle of it, and the earliest landing is within a cycle of the code being done:
+    // 25 SAR cycles, 1.25 us, then about 150 ns for the poll's read, the branch and the store.
+    let earliest = [4, 8, 12, 16]
+        .into_iter()
+        .map(|nops| read(40 * US, nops).1)
+        .fold(landed, u64::min);
     assert!(
-        (1_250 * NS..1_500 * NS).contains(&(landed - sample)),
+        (1_375 * NS..1_425 * NS).contains(&(earliest - sample)),
         "the code lands {} ps after the sample",
-        landed - sample
+        earliest - sample
     );
-    let (after, at) = read(sample + 1);
+    let (after, at) = read(sample + 1, 0);
     assert!(!after);
     assert_eq!(at, landed, "the step moves no time");
 }

@@ -551,9 +551,10 @@ fn sample_point(k: usize, mut early: u64, mut late: u64) -> u64 {
 /// then converts twice at /128, so one ADC clock is 128 cycles, 8 us at 16 MHz. The first
 /// conversion after ADEN rises is the 25-clock one and samples 13.5 ADC clocks after its start
 /// edge. The second samples 1.5 ADC clocks after its own, which is the next ADC clock edge
-/// after ADSC is written. Both start edges are on the one prescaler grid, so the two sample
-/// points are a whole number of ADC clocks apart. A step after a sample point shows on the
-/// next conversion and not on that one.
+/// after ADSC is written. The program writes ADSC a few cycles after the first ends, so the
+/// second starts on the ADC clock edge after the first's 25 clocks. Its sample is 14 ADC clocks
+/// after the first's: 11.5 to the first's end, 1 to the next edge, then 1.5. A step after a
+/// sample point shows on the next conversion and not on that one.
 #[test]
 fn an_adc_conversion_keeps_the_voltage_at_its_sample_point() {
     const CYCLE: u64 = 62_500;
@@ -575,10 +576,9 @@ fn an_adc_conversion_keeps_the_voltage_at_its_sample_point() {
         (3 * CLOCK / 2..=5 * CLOCK / 2 + 2 * CYCLE).contains(&after_second),
         "the second sample is {after_second} ps after its ADSC"
     );
-    let off_grid = (two - one + CYCLE) % CLOCK;
     assert!(
-        off_grid <= 2 * CYCLE,
-        "the sample points are {} ps apart, not whole ADC clocks",
+        (14 * CLOCK - CYCLE..=14 * CLOCK + CYCLE).contains(&(two - one)),
+        "the sample points are {} ps apart, not 14 ADC clocks",
         two - one
     );
     assert_eq!(
