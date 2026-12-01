@@ -125,3 +125,43 @@ impl Kind for CurrentSource {
         self.current.serial_mut()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use orbe_model::Time;
+
+    use crate::name::Ref;
+    use crate::session::Session;
+
+    /// 0 A to 1 mA at 2 us, from `p` into 1 kohm to `gnd`. An ideal source moves its current at
+    /// the step's picosecond, so 1 ps before it `out` reads 0 V and 1 ps after it 1 V.
+    #[test]
+    fn a_current_step_lands_at_its_time() {
+        let json = r#"{
+          "version": 1,
+          "seed": 0,
+          "analysis": { "transient": { "stop_ps": 10000000, "max_step_ps": 1000000, "grid_ps": 1000000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "out"],
+          "parts": [
+            { "name": "i1", "kind": "current_source", "pins": { "p": "out", "n": "gnd" },
+              "current": { "kind": "steps", "initial": { "value": 0.0, "unit": "A" },
+                           "events": [{ "t_ps": 2000000, "level": { "value": 0.001, "unit": "A" } }] } },
+            { "name": "r1", "kind": "resistor", "pins": { "a": "out", "b": "gnd" },
+              "resistance": { "value": 1000.0, "unit": "ohm" }, "ratings": { "power": null } }
+          ]
+        }"#;
+        let mut session = Session::open(crate::netlist::parse(json.as_bytes()).unwrap()).unwrap();
+        let out: Ref = "#net.out".parse().unwrap();
+        let read = |session: &Session| session.probe().get(&out).unwrap().get();
+        session.advance_to(Time::from_ps(2_000_000 - 1));
+        assert!(read(&session).abs() < 1e-9, "{}", read(&session));
+        session.advance_to(Time::from_ps(2_000_000 + 1));
+        assert!((read(&session) - 1.0).abs() < 1e-9, "{}", read(&session));
+        assert!(
+            session.diagnostics().is_empty(),
+            "{:?}",
+            session.diagnostics()
+        );
+    }
+}

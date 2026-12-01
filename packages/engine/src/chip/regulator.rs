@@ -983,6 +983,82 @@ mod tests {
             .collect();
         assert_eq!(limits.len(), 1, "{limits:?}");
     }
+
+    /// `parts` on `nets` beside a source `v1` on `vin` that steps from 0 V to `volts` at 2 us,
+    /// run in a session. `net` 1 ps before the step and 1 ps after it, then in the operating
+    /// point with `volts` held.
+    fn across_a_step(nets: &str, parts: &str, net: &str, volts: f64) -> [f64; 3] {
+        use crate::name::Ref;
+        use crate::session::Session;
+        use orbe_model::Time;
+        let json = |analysis: &str, voltage: &str| {
+            format!(
+                r#"{{
+                  "version": 1,
+                  "seed": 0,
+                  "analysis": {analysis},
+                  "ground": "gnd",
+                  "nets": ["gnd", "vin", {nets}],
+                  "parts": [
+                    {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "vin", "n": "gnd" }},
+                      "voltage": {voltage} }},
+                    {parts}
+                  ]
+                }}"#
+            )
+        };
+        let at = 2_000_000;
+        let stepped = json(
+            r#"{ "transient": { "stop_ps": 10000000, "max_step_ps": 1000000, "grid_ps": 1000000 } }"#,
+            &format!(
+                r#"{{ "kind": "steps", "initial": {{ "value": 0.0, "unit": "V" }},
+                     "events": [{{ "t_ps": {at}, "level": {{ "value": {volts:?}, "unit": "V" }} }}] }}"#
+            ),
+        );
+        let held = json(
+            r#"{ "op": {} }"#,
+            &format!(r#"{{ "value": {volts:?}, "unit": "V" }}"#),
+        );
+        let reference: Ref = format!("#net.{net}").parse().unwrap();
+        let mut session =
+            Session::open(crate::netlist::parse(stepped.as_bytes()).unwrap()).unwrap();
+        let read = |session: &Session| session.probe().get(&reference).unwrap().get();
+        session.advance_to(Time::from_ps(at - 1));
+        let before = read(&session);
+        session.advance_to(Time::from_ps(at + 1));
+        let after = read(&session);
+        assert!(
+            session.diagnostics().is_empty(),
+            "{:?}",
+            session.diagnostics()
+        );
+        let results = crate::simulate(&crate::netlist::parse(held.as_bytes()).unwrap());
+        assert!(
+            results.diagnostics().is_empty(),
+            "{:?}",
+            results.diagnostics()
+        );
+        let op = results.observations().op().unwrap().values[&reference].get();
+        [before, after, op]
+    }
+
+    /// The input steps from 0 V to 5 V at 2 us with 330 ohm on the output and no capacitor. 1 ps
+    /// later the output is already the 3.3 V the regulator holds from a steady 5 V.
+    #[test]
+    fn the_output_follows_an_input_step_in_that_step() {
+        let parts = [
+            resistor("rl", "vout", "gnd", 330.0),
+            regulator("vin", "vout", "gnd", 0.0),
+        ]
+        .join(",");
+        let [before, after, op] = across_a_step(r#""vout""#, &parts, "vout", 5.0);
+        assert!(before.abs() < 1e-6, "{before} V before the step");
+        assert!((op - 3.3).abs() < 0.01, "{op} V held");
+        assert!(
+            (after - op).abs() < 1e-6 * op,
+            "{after} V 1 ps after the step, {op} V held"
+        );
+    }
 }
 
 /// A static linear regulator. The pass branch's voltage falls with its own current.

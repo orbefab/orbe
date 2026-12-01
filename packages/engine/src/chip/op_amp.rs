@@ -403,3 +403,126 @@ impl Kind for OpAmp {
         Conduction::Other
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::name::Ref;
+
+    const NS: u64 = 1_000;
+    const US: u64 = 1_000 * NS;
+    /// The follower's gain-bandwidth, Hz, and slew rate, V/s.
+    const GBW: f64 = 1e6;
+    const SLEW: f64 = 1e6;
+
+    /// An op-amp follower on 5 V with no load, `inp` stepping from 2.5 V to `to` at 1 us. Each
+    /// grid row's time and `out`, over 20 us on a 10 ns grid.
+    fn follower(to: f64) -> Vec<(u64, f64)> {
+        let value = |v: f64, unit: &str| format!(r#"{{ "value": {v:?}, "unit": "{unit}" }}"#);
+        let json = format!(
+            r#"{{
+              "version": 1,
+              "seed": 0,
+              "analysis": {{ "transient": {{ "stop_ps": {}, "max_step_ps": {}, "grid_ps": {} }} }},
+              "ground": "gnd",
+              "nets": ["gnd", "vcc", "inp", "out"],
+              "parts": [
+                {{ "name": "vs", "kind": "voltage_source", "pins": {{ "p": "vcc", "n": "gnd" }},
+                  "voltage": {} }},
+                {{ "name": "vp", "kind": "voltage_source", "pins": {{ "p": "inp", "n": "gnd" }},
+                  "voltage": {{ "kind": "steps", "initial": {},
+                               "events": [{{ "t_ps": {}, "level": {} }}] }} }},
+                {{ "name": "u1", "kind": "op_amp", "input_headroom": {},
+                  "pins": {{ "in_p": "inp", "in_n": "out", "out": "out", "vcc": "vcc", "gnd": "gnd" }},
+                  "gain_bandwidth": {}, "slew_rate": {}, "open_loop_gain": {},
+                  "input_bias_current": {}, "swing_high": {}, "swing_low": {},
+                  "output_resistance": {}, "short_circuit_current": {}, "supply_current": {} }}
+              ]
+            }}"#,
+            20 * US,
+            10 * NS,
+            10 * NS,
+            value(5.0, "V"),
+            value(2.5, "V"),
+            US,
+            value(to, "V"),
+            value(0.0, "V"),
+            value(GBW, "Hz"),
+            value(SLEW, "V/s"),
+            value(1e5, "1"),
+            value(1.5e-8, "A"),
+            value(0.0025, "V"),
+            value(0.051, "V"),
+            value(30.0, "ohm"),
+            value(0.04, "A"),
+            value(1.05e-4, "A"),
+        );
+        let netlist = crate::netlist::parse(json.as_bytes()).expect("the netlist parses");
+        let results = crate::simulate(&netlist);
+        assert!(
+            results.diagnostics().is_empty(),
+            "{:?}",
+            results.diagnostics()
+        );
+        let trace = results.trace().unwrap();
+        let out: Ref = "#net.out".parse().unwrap();
+        let index = trace.columns().iter().position(|r| *r == out).unwrap();
+        trace
+            .time()
+            .iter()
+            .map(|t| t.as_ps())
+            .zip(trace.column(index).iter().copied())
+            .collect()
+    }
+
+    /// A 10 mV step is far inside the slew limit, so the follower's output closes on it as one
+    /// pole at the gain-bandwidth: tau = 1 / (2 pi GBW), 159 ns, and 63 % of the step there.
+    #[test]
+    fn a_small_step_follows_one_pole_at_the_gain_bandwidth() {
+        let rows = follower(2.51);
+        let tau_ps = 1e12 / (2.0 * core::f64::consts::PI * GBW);
+        let start = rows.iter().find(|&&(t, _)| t == US).unwrap().1;
+        assert!((start - 2.5).abs() < 1e-3, "{start}");
+        let mut checked = 0;
+        for &(t, v) in rows
+            .iter()
+            .filter(|&&(t, _)| t > US && t <= US + 1_000 * NS)
+        {
+            let share = (v - start) / (2.51 - start);
+            let want = 1.0 - libm::exp(-((t - US) as f64) / tau_ps);
+            assert!(
+                (share - want).abs() < 0.02,
+                "{} ns after the step: {share} of it, one pole gives {want}",
+                (t - US) / NS
+            );
+            checked += 1;
+        }
+        assert!(checked >= 50, "{checked}");
+    }
+
+    /// A 0.5 V to 4 V step asks for far more than the slew rate allows. The output ramps at
+    /// 1 V/us, never faster, and reaches 4 V about 3.5 us after the step.
+    #[test]
+    fn a_large_step_moves_no_faster_than_the_slew_rate() {
+        let rows = follower(4.0);
+        let mut fastest: f64 = 0.0;
+        for pair in rows.windows(2) {
+            let ((t0, v0), (t1, v1)) = (pair[0], pair[1]);
+            let rate = (v1 - v0) / ((t1 - t0) as f64 * 1e-12);
+            fastest = fastest.max(rate);
+        }
+        assert!(
+            fastest <= SLEW * 1.01,
+            "the output moved at {fastest} V/s, the slew rate is {SLEW} V/s"
+        );
+        let crossing =
+            |level: f64| rows.iter().find(|&&(t, v)| t > US && v >= level).unwrap().0 as f64;
+        let (low, high) = (2.5 + 0.2 * 1.5, 2.5 + 0.8 * 1.5);
+        let rate = (high - low) / ((crossing(high) - crossing(low)) * 1e-12);
+        assert!(
+            (rate - SLEW).abs() < 0.02 * SLEW,
+            "20 % to 80 % at {rate} V/s, the slew rate is {SLEW} V/s"
+        );
+        let settled = rows.iter().find(|&&(t, _)| t == 6 * US).unwrap().1;
+        assert!((settled - 4.0).abs() < 1e-3, "{settled}");
+    }
+}

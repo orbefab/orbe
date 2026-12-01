@@ -349,3 +349,58 @@ mod max_voltage {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use orbe_model::Time;
+
+    use crate::finite::Finite;
+    use crate::name::{Name, Ref};
+    use crate::session::{Input, Session, Setting};
+
+    const US: u64 = 1_000_000;
+
+    /// 5 V across a 10 kohm potentiometer from `a` to `b`, at 0.5, so the wiper sits at 2.5 V.
+    /// A set of 0.2 at 3 us moves it to 4 V at that picosecond and not before.
+    #[test]
+    fn a_position_set_moves_the_wiper_at_its_time() {
+        let json = r#"{
+          "version": 1,
+          "seed": 0,
+          "analysis": { "transient": { "stop_ps": 10000000, "max_step_ps": 1000000, "grid_ps": 1000000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "vcc", "w"],
+          "parts": [
+            { "name": "v1", "kind": "voltage_source", "pins": { "p": "vcc", "n": "gnd" },
+              "voltage": { "value": 5.0, "unit": "V" } },
+            { "name": "rv1", "kind": "potentiometer",
+              "pins": { "a": "vcc", "wiper": "w", "b": "gnd" },
+              "resistance": { "value": 10000.0, "unit": "ohm" },
+              "position": { "value": 0.5, "unit": "1" } }
+          ]
+        }"#;
+        let netlist = crate::netlist::parse(json.as_bytes()).unwrap();
+        let mut session = Session::open(netlist).unwrap();
+        let wiper: Ref = "#net.w".parse().unwrap();
+        let read = |session: &Session| session.probe().get(&wiper).unwrap().get();
+        session.advance_to(Time::from_ps(2 * US));
+        assert!((read(&session) - 2.5).abs() < 1e-6, "{}", read(&session));
+        let applied = session
+            .apply(&Input {
+                part: Name::new("rv1").unwrap(),
+                at: Time::from_ps(3 * US),
+                setting: Setting::Level(Finite::new(0.2).unwrap()),
+            })
+            .unwrap();
+        assert_eq!(applied.at, Time::from_ps(3 * US));
+        session.advance_to(Time::from_ps(3 * US - 1));
+        assert!((read(&session) - 2.5).abs() < 1e-6, "{}", read(&session));
+        session.advance_to(Time::from_ps(3 * US + 1));
+        assert!((read(&session) - 4.0).abs() < 1e-6, "{}", read(&session));
+        assert!(
+            session.diagnostics().is_empty(),
+            "{:?}",
+            session.diagnostics()
+        );
+    }
+}

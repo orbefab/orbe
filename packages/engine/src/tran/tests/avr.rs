@@ -26,6 +26,7 @@ const TOGGLE: &str = include_str!("../../../tests/firmware/toggle.hex");
 const PULL: &str = include_str!("../../../tests/firmware/pullup.hex");
 const ECHO: &str = include_str!("../../../tests/firmware/echo.hex");
 const ADC: &str = include_str!("../../../tests/firmware/adc.hex");
+const ADC_TWICE: &str = include_str!("../../../tests/firmware/adc_twice.hex");
 const CLKPR: &str = include_str!("../../../tests/firmware/clkpr.hex");
 const SPEED_UP: &str = include_str!("../../../tests/firmware/speedup.hex");
 const PORTS: &str = include_str!("../../../tests/firmware/ports.hex");
@@ -483,6 +484,111 @@ fn an_adc_sample_reads_a_known_divider() {
         })
         .sum();
     assert_eq!(code, 0b1010_1100);
+}
+
+/// `adc_twice.S` with ADC0 on a source that steps from 1 V to 4 V at `step_ps`, run to 400 us.
+fn adc_twice(step_ps: u64) -> Trace {
+    let source = format!(
+        r#"{{ "name": "vs", "kind": "voltage_source", "pins": {{ "p": "pc0", "n": "gnd" }},
+          "voltage": {{ "kind": "step", "initial": {{ "value": 1.0, "unit": "V" }},
+                       "final": {{ "value": 4.0, "unit": "V" }}, "at_ps": {step_ps} }} }}"#
+    );
+    let netlist = board(
+        400 * US,
+        &[],
+        &[source],
+        atmega("vcc", ADC_TWICE, MHZ_16, FUSES),
+    );
+    let (trace, diagnostics) = run(&netlist);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    trace
+}
+
+/// The byte on PD7 to PD0 at `at_ps`.
+fn port_d(trace: &Trace, at_ps: u64) -> u8 {
+    (0..8)
+        .map(|bit| {
+            let pin = format!("PD{bit}");
+            let initial = trace.logic().unwrap().initial()[signal(trace, &pin)] == Level::High;
+            let high = edges(trace, &pin)
+                .into_iter()
+                .take_while(|&(t, _)| t <= at_ps)
+                .last()
+                .map_or(initial, |(_, high)| high);
+            u8::from(high) << bit
+        })
+        .sum()
+}
+
+/// The two codes' top eight bits: the first as the second conversion starts, the second at
+/// the end.
+fn adc_twice_codes(trace: &Trace) -> [u8; 2] {
+    let second = edges(trace, "PB1")[0].0;
+    [port_d(trace, second), port_d(trace, 400 * US)]
+}
+
+/// 1 V and 4 V against AVCC at 5 V, codes 204 and 819, top eight bits.
+const ONE_VOLT: u8 = 204 >> 2;
+const FOUR_VOLTS: u8 = (819 >> 2) as u8;
+
+/// The latest step time that conversion `k` reads as 4 V, to 1 ns, between `early`, which
+/// it does, and `late`, which it does not.
+fn sample_point(k: usize, mut early: u64, mut late: u64) -> u64 {
+    assert_eq!(adc_twice_codes(&adc_twice(early))[k], FOUR_VOLTS);
+    assert_eq!(adc_twice_codes(&adc_twice(late))[k], ONE_VOLT);
+    while late - early > NS {
+        let mid = early + (late - early) / 2;
+        if adc_twice_codes(&adc_twice(mid))[k] == FOUR_VOLTS {
+            early = mid;
+        } else {
+            late = mid;
+        }
+    }
+    early
+}
+
+/// A conversion keeps the voltage ADC0 has at its sample point. `adc_twice.S` sets ADEN and
+/// then converts twice at /128, so one ADC clock is 128 cycles, 8 us at 16 MHz. The first
+/// conversion after ADEN rises is the 25-clock one and samples 13.5 ADC clocks after its start
+/// edge. The second samples 1.5 ADC clocks after its own, which is the next ADC clock edge
+/// after ADSC is written. Both start edges are on the one prescaler grid, so the two sample
+/// points are a whole number of ADC clocks apart. A step after a sample point shows on the
+/// next conversion and not on that one.
+#[test]
+fn an_adc_conversion_keeps_the_voltage_at_its_sample_point() {
+    const CYCLE: u64 = 62_500;
+    const CLOCK: u64 = 128 * CYCLE;
+    let still = adc_twice(400 * US);
+    assert_eq!(adc_twice_codes(&still), [ONE_VOLT, ONE_VOLT]);
+    let first = edges(&still, "PB0")[0].0;
+    let second = edges(&still, "PB1")[0].0;
+    let one = sample_point(0, first, second);
+    let two = sample_point(1, second, 400 * US);
+    // ADSC lands 2 cycles after PB0 rises, and the start edge is at most 1 ADC clock later.
+    let after_first = one - first;
+    assert!(
+        (27 * CLOCK / 2..=29 * CLOCK / 2 + 2 * CYCLE).contains(&after_first),
+        "the first sample is {after_first} ps after its ADSC"
+    );
+    let after_second = two - second;
+    assert!(
+        (3 * CLOCK / 2..=5 * CLOCK / 2 + 2 * CYCLE).contains(&after_second),
+        "the second sample is {after_second} ps after its ADSC"
+    );
+    let off_grid = (two - one + CYCLE) % CLOCK;
+    assert!(
+        off_grid <= 2 * CYCLE,
+        "the sample points are {} ps apart, not whole ADC clocks",
+        two - one
+    );
+    assert_eq!(
+        adc_twice_codes(&adc_twice(one - US)),
+        [FOUR_VOLTS, FOUR_VOLTS]
+    );
+    assert_eq!(
+        adc_twice_codes(&adc_twice(one + US)),
+        [ONE_VOLT, FOUR_VOLTS]
+    );
 }
 
 /// `clone_from` over an earlier state of the same run, and back, leaves the state `clone` does.
