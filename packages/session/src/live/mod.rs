@@ -1139,7 +1139,10 @@ impl Open {
                             Some(hole) if self.holed(&path) => {
                                 format!("read one of its holes, such as `{path}.{hole}`")
                             }
-                            _ => format!("read one of its {}", names(&self.refs.parts[&path], &[])),
+                            _ => format!(
+                                "read one of its {}",
+                                names(Some(&self.refs), &path, &self.refs.parts[&path], &[])
+                            ),
                         },
                     )
                 })?;

@@ -80,6 +80,12 @@ fn a_part_prints_where_to_buy_it_and_a_part_without_buy_says_none() {
         ),
         "{stdout}"
     );
+    assert!(
+        stdout.contains(
+            "\nread with `orbe get` `@led-5mm` (lit, dim or off), `@led-5mm.brightness`, `@led-5mm.i`, `@led-5mm.v`, `@led-5mm.p`, `@led-5mm.anode`, `@led-5mm.cathode`\n"
+        ),
+        "{stdout}"
+    );
     let (code, stdout, stderr) = orbe(&["part", "led-5mm", "--json"]);
     assert_eq!(code, 0, "{stderr}");
     let data = card_json(&stdout);

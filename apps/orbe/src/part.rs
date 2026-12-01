@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use orbe_scene::{BlockCard, Card, holes_text, param_sentence, si_amount, strip_text};
 use orbe_session::BRIGHTNESS_WINDOW;
 
-pub fn text(card: &Card, breadboard: Option<&str>) -> String {
+pub fn text(card: &Card, breadboard: Option<&str>, read: &str) -> String {
     let mut lines = Vec::new();
     lines.push(format!("{}  {}", card.name, card.version));
     lines.push(card.title.clone());
@@ -23,6 +23,10 @@ pub fn text(card: &Card, breadboard: Option<&str>) -> String {
     }
     if let Some(categories) = &card.categories {
         lines.push(format!("categories  {}", categories.join(", ")));
+    }
+    if !read.is_empty() {
+        lines.push(String::new());
+        lines.push(read.to_string());
     }
     lines.push(String::new());
     lines.push("pins".into());
