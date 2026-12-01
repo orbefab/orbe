@@ -7,7 +7,7 @@ expect network contains "dhcp board 192.168.1.100"
 expect network contains "dns board pool.ntp.org"
 expect @board.wifi connected
 expect @board.wifi.ip 192.168.1.100
-# One frame is 1 KB over I2C, about 25 ms on the bus.
+# The first frame is a whole one, 1 KB over I2C, about 25 ms on the bus.
 step 100ms
 expect serial contains "2026-03-14 09:26"
 expect @oled.display.screen shows tests/clock.screen

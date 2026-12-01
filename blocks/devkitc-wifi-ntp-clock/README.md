@@ -4,7 +4,7 @@ The sketch joins the Wi-Fi network `orbe-lab`, asks `pool.ntp.org` for the time 
 
 The scene's `network` key runs the access point and the time server. Its clock starts at 2026-03-14T09:26:00Z, so the screen shows 09:26 once SNTP answers, about 3 s after power-on. The board gets 192.168.1.100 over DHCP.
 
-The screen redraws only when the minute changes. Each frame is 1 KB over I2C, and the simulation runs much slower than real time while one is on the bus.
+A whole frame is 1 KB over I2C, and the simulation runs much slower than real time while the bus is busy. So the panel stays dark until the sketch knows the time, then gets one whole frame, and after that only the characters that change when the minute changes.
 
 `orbe set network.aps.home.up false` takes the access point down. The board leaves, and the clock keeps its time. `orbe set network.aps.home.up true` brings it back, and the board joins again. `orbe skills get wifi` says what else the network does.
 

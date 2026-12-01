@@ -9,9 +9,9 @@ on the C, C++ and assembler flags. `$work` is that directory, `$sketch` is `$wor
 `$build` is the build directory and `$out` is the output directory. The command, run with
 `$work` as the working directory, is
 `SOURCE_DATE_EPOCH=1767225600 arduino-cli compile --clean --fqbn esp32:esp32:esp32s3 --jobs 2 --libraries "$work/libs" --build-path "$build" --output-dir "$out" --build-property "compiler.c.extra_flags=$map" --build-property "compiler.cpp.extra_flags=$map" --build-property "compiler.S.extra_flags=$map" "$sketch"`.
-Two such builds in different directories are the same bytes. The app is 938592 bytes,
-00ec487ab9acb6e0ead816c8cc47236bc0e4a87398e5aab581fc87b993b605f1. The ELF is 13237512 bytes,
-7a7f37269d68fc4547fd8289ea1b10000fb9fbfc349dea2bc672646fd7cc3bec. The partition table is 3072
+Two such builds in different directories are the same bytes. The app is 939328 bytes,
+44b5601653852f00ba9eba070c5eb5fac2e8e50fcd424cc77ba41e4560caa00a. The ELF is 13242108 bytes,
+b6fe7e9af77c6f9087fc0ba37811d036d6955217b0f6c9b4a6153b4d3bfa7af2. The partition table is 3072
 bytes, 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1. The chip starts where
 the bootloader leaves the app, so the image needs neither the bootloader nor the merged binary.
 
