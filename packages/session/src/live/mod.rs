@@ -722,22 +722,36 @@ impl Open {
         let mut diagnostic = Diagnostic::new(d);
         if diagnostic.json["message"].is_string() {
             let names = &self.pin_names;
-            diagnostic.json["message"] = d
-                .message_with(&|r| {
-                    // A part's quantity is named by the part's ref, as `#uno__usb__host` for
-                    // `#uno__usb__host.i`.
-                    let named = match r {
-                        EngineRef::Quantity(part, _) => EngineRef::Part(part.clone()).to_string(),
-                        _ => r.to_string(),
-                    };
-                    match names.get(&named) {
-                        Some(scene) => format!("{r} ({scene})"),
-                        None => r.to_string(),
-                    }
-                })
-                .into();
+            let message = d.message_with(&|r| {
+                // A part's quantity is named by the part's ref, as `#uno__usb__host` for
+                // `#uno__usb__host.i`.
+                let named = match r {
+                    EngineRef::Quantity(part, _) => EngineRef::Part(part.clone()).to_string(),
+                    _ => r.to_string(),
+                };
+                match names.get(&named) {
+                    Some(scene) => format!("{r} ({scene})"),
+                    None => r.to_string(),
+                }
+            });
+            diagnostic.json["message"] = if self.radio_without_network(d) {
+                message.replace(
+                    "which the model does not simulate",
+                    "which runs only when the scene has `network`",
+                )
+            } else {
+                message
+            }
+            .into();
         }
         diagnostic
+    }
+
+    /// Whether `d` is a sketch starting the Wi-Fi radio in a scene with no `network`.
+    fn radio_without_network(&self, d: &EngineDiagnostic) -> bool {
+        self.refs.network.is_none()
+            && d.code() == "chip.unsupported_setting"
+            && d.message_with(&|r| r.to_string()).contains("Wi-Fi")
     }
 
     fn declare(&mut self, planned: &[(Command, Duration)]) {
@@ -986,11 +1000,11 @@ impl Open {
 
     fn faulted(&self) -> Error {
         let code = self.engine.fault().map_or("unknown", |d| d.code());
-        let radio = self.engine.fault().is_some_and(|d| {
-            d.code() == "chip.unsupported_setting"
-                && d.message_with(&|r| r.to_string()).contains("Wi-Fi")
-        });
-        let hint = if radio && self.refs.network.is_none() {
+        let hint = if self
+            .engine
+            .fault()
+            .is_some_and(|d| self.radio_without_network(d))
+        {
             "the sketch started the radio and the scene has no `network`; add `network` to scene.jsonc with \"format\": 2, as `orbe skills get wifi` shows"
         } else {
             "run `snapshot` to see the diagnostics, fix the scene or firmware, then `open` again"

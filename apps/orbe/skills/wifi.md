@@ -61,7 +61,7 @@ expect network.mqtt state/relay off
 
 `network.mqtt <topic> contains <text>` matches part of the last payload.
 
-The lines `network contains` searches are `board joined home`, `board left home reason 8`, `home dropped board reason 15` (a wrong password), `home up`, `home down`, `dhcp board 192.168.1.100`, `dns board <name> <address>` or `unknown`, `sntp board <time>`, `http board POST https://api.orbe.test/readings 201`, `tls board sent alert <alert> for <host>`, `mqtt board connected as <id>`, `mqtt board sub <topic>`, `mqtt board pub <topic> <payload>` and `mqtt broker pub <topic> <payload>`.
+The lines `network contains` searches are `board joined home`, `board left home reason 15` (a wrong password), `home down`, `home dropped every station reason 3`, `home up`, `dhcp board 192.168.1.100`, `dns board <name> <address>` or `unknown`, `sntp board <time>`, `http board POST https://api.orbe.test/readings 201`, `tls board sent alert <alert> for <host>`, `mqtt board connected as <id>`, `mqtt board sub <topic>`, `mqtt board pub <topic> <payload>` and `mqtt broker pub <topic> <payload>`.
 
 A join takes about 1 s of simulated time, and an HTTPS request about 1 s more.
 

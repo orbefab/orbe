@@ -506,7 +506,7 @@ fn severity_refs_and_time_follow_the_variant() {
     let join = serde_json::to_string(by_code(&found, "network.join")).unwrap();
     assert_eq!(
         join,
-        r##"{"code":"network.join","severity":"warning","refs":[],"t_ps":14000,"message":"a station failed the WPA2 handshake at 14000 ps, breaking rule password, the first time; the password it sent is not the access point's","data":{"part":null,"rule":"password"}}"##
+        r##"{"code":"network.join","severity":"warning","refs":[],"t_ps":14000,"message":"a station failed the WPA2 handshake with reason 15 at 14000 ps, breaking rule password, the first time; the password the sketch passes to WiFi.begin is not the access point's","data":{"part":null,"rule":"password"}}"##
     );
 }
 

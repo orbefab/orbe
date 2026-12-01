@@ -114,8 +114,10 @@ pub enum MqttPublishReject {
     Broker(orbe_net::MqttPublishError),
 }
 
-/// IEEE 802.11-2020 Table 9-49 reason 15, the 4-way handshake timed out. The access point
-/// sends it after its last message 1 or 3 got no answer with a good MIC.
+/// IEEE 802.11-2020 Table 9-49 reason 15, the 4-way handshake timed out. A station sends it
+/// when message 3 does not come, and the access point when its last message 1 or 3 got no
+/// answer with a good MIC. Either way, the station's answers carried no MIC under the
+/// network's passphrase.
 const FOURWAY_HANDSHAKE_TIMEOUT: u16 = 15;
 
 const STEP_BUDGET: u32 = 50;
@@ -1108,7 +1110,12 @@ impl Session {
                 orbe_net::Event::Deauth {
                     sta,
                     reason: FOURWAY_HANDSHAKE_TIMEOUT,
-                    by: orbe_net::By::Ap,
+                    ..
+                }
+                | orbe_net::Event::Disassoc {
+                    sta,
+                    reason: FOURWAY_HANDSHAKE_TIMEOUT,
+                    ..
                 } if self.unjoined.insert(sta.0) => {
                     let part = self.station_ref(*sta);
                     self.warnings

@@ -654,8 +654,8 @@ pub enum Diagnostic {
         part: Option<Ref>,
         name: String,
     },
-    /// The access point gave up the WPA2 handshake with a station, because no answer carried a
-    /// MIC under the scene's passphrase. Once per station.
+    /// A station or the access point gave up the WPA2 handshake with reason 15, because no
+    /// answer of the station's carried a MIC under the network's passphrase. Once per station.
     NetworkJoin { at: Time, part: Option<Ref> },
 }
 
@@ -2144,7 +2144,7 @@ impl Diagnostic {
                 at.as_ps()
             ),
             Diagnostic::NetworkJoin { at, part } => format!(
-                "{} failed the WPA2 handshake at {} ps, breaking rule password, the first time; the password it sent is not the access point's",
+                "{} failed the WPA2 handshake with reason 15 at {} ps, breaking rule password, the first time; the password the sketch passes to WiFi.begin is not the access point's",
                 part.as_ref().map_or("a station".to_string(), namer),
                 at.as_ps()
             ),

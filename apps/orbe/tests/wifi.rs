@@ -1,6 +1,6 @@
 //! A scene's `network` as the commands see it: the MQTT relay Block reads the network, publishes
 //! as the broker and changes the access point, and a Wi-Fi sketch in a scene without `network`
-//! stops with a hint to add one.
+//! stops with a hint to add one, and a wrong password warns `network.join`.
 
 #![cfg(target_os = "linux")]
 
@@ -156,6 +156,62 @@ fn a_wifi_sketch_in_a_scene_without_network_stops_with_a_hint_to_add_one() {
         "{}{}",
         run.stdout,
         run.stderr
+    );
+    let run = runtime.orbe(&root, &["step", "2s"]);
+    assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        said(&run).contains("the sketch started the radio and the scene has no `network`; add `network` to scene.jsonc"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+    let run = runtime.orbe(&root, &["snapshot"]).ok();
+    assert!(
+        run.stdout.contains("the Wi-Fi and Bluetooth radio, at 0x")
+            && run
+                .stdout
+                .contains("which runs only when the scene has `network`"),
+        "{}",
+        run.stdout
+    );
+    runtime.orbe(&root, &["close"]).ok();
+}
+
+#[test]
+fn a_wrong_password_leaves_with_reason_15_and_warns_network_join() {
+    let dir = relay("open\nexpect no diagnostics\n");
+    let root = dir.path().join("blocks").join(RELAY);
+    let scene = fs::read_to_string(root.join("scene.jsonc")).unwrap();
+    let wrong = scene.replace(
+        "\"password\": \"breadboard\"",
+        "\"password\": \"wrongpass\"",
+    );
+    assert_ne!(scene, wrong);
+    fs::write(root.join("scene.jsonc"), wrong).unwrap();
+    let runtime = Runtime::new();
+    runtime.orbe(&root, &["open"]).ok();
+    runtime
+        .orbe(
+            &root,
+            &[
+                "step",
+                "--until",
+                "network contains \"board left home reason 15\"",
+                "--timeout",
+                "10s",
+            ],
+        )
+        .ok();
+    let run = runtime.orbe(&root, &["get", "@board.wifi"]).ok();
+    assert!(run.stdout.contains("disconnected"), "{}", run.stdout);
+    let run = runtime.orbe(&root, &["snapshot"]).ok();
+    assert!(
+        run.stdout.contains("warning[network.join]")
+            && run
+                .stdout
+                .contains("the password the sketch passes to WiFi.begin is not the access point's"),
+        "{}",
+        run.stdout
     );
     runtime.orbe(&root, &["close"]).ok();
 }
