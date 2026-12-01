@@ -4,15 +4,17 @@ Load this when someone watches the 3D page, or a knob turns.
 
 ## Watching
 
-`orbe open --headed` opens the scene and a page in the default browser. A person watches it in 3D and clicks its buttons. When a viewer is already connected, it prints the address and opens no browser. `orbe show` opens the page on a session that already runs. `orbe show --no-browser` only prints the address.
+`orbe open --headed` opens the scene and a page in the default browser. A person watches it in 3D and clicks its buttons. When a viewer is already connected, it prints the address and opens no browser. `orbe show` opens the page on a session that already runs. `--no-browser` prints the address and opens no browser. It is for a script or a remote shell.
 
-`orbe open` again on a running session loads the new scene and firmware into every open page at the same address. `orbe close` ends the session and its address, so the next `orbe open` and `orbe show` give a new one.
+`orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address, including while you debug a page someone watches. Never `orbe close` and reopen to refresh or to restart. `orbe close` ends the session and its address. Close only when no one watches the page.
 
-Only this machine can open the page. From another, `ssh -L <port>:127.0.0.1:<port>` and open `http://127.0.0.1:<port>/` with the same `#t=` key. The address holds the session's key. Give it only to the user.
+Only this machine can open the page. From another, `ssh -L <port>:127.0.0.1:<port>` and open `http://127.0.0.1:<port>/` with the same `#t=` key. The address holds the session's key. Paste it in your reply. Give it only to the user of this machine, and do not share it beyond this machine.
 
 Several pages can watch one session. `orbe close` ends them. A click is `press`. Letting go is `release`. While paused, a click changes no pin. The firmware runs only as time moves.
 
 A session opens paused. Run `orbe play` before you hand over the page. Time then runs at real speed until `orbe pause`, a `step` that runs, the 2-hour stop or a fault. It uses the CPU while it runs. `play` reports nothing as time runs. `orbe pause`, or the next `orbe step`, lists what changed while playing, including what the user did on the page.
+
+Tell the user the page plays for 2 hours, then stops, and the session ends an hour later. `orbe close` ends it sooner.
 
 `show` failing with "this orbe was built without the viewer page" means this `orbe` has no page. Tell the user to rebuild `orbe`.
 

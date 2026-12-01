@@ -4,6 +4,8 @@ Load this for scene layout, seating a part, naming a hole, or breadboard errors.
 
 ## Layout
 
+Write a first layout, run `orbe check` and `orbe lint`, and fix what they report, rather than planning every hole first.
+
 Place every part in `layout` so `orbe lint` reports no `scene.unplaced`, `scene.overlap` or `scene.covered_hole`:
 
 - Board at one edge: seat a Nano across columns 1 to 15 (`"D13": "bb.d1"`), a DevKitC-1 at one end, or an Uno beside the breadboard (`"at": [-90, 0, 0]`).
