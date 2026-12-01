@@ -49,7 +49,7 @@
     "rotor": { "node": "rotor", "turn": [0, 1, 0], "range": { "value": 60, "unit": "deg" }, "by": "position" },
   },
   "not_simulated": [
-    { "what": "power and low-supply ratings", "why": "Supply voltage past 5 V warns `rating.voltage`; the 3.3 V lower bound needs the low-supply warning, and track power is not modelled." },
-    { "what": "spring return to center", "why": "The axis holds the last position set via `set` or the viewer slider instead of springing back to 0.5." },
+    { "what": "power and low-supply ratings", "why": "A real joystick pot has a power limit and a 3.3 V minimum supply, and the simulation checks neither, only a supply above 5 V." },
+    { "what": "spring return to center", "why": "A real stick springs back to the center, and the simulated axis holds the last position set until it is set again." },
   ],
 }

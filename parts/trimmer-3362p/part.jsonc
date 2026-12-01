@@ -21,7 +21,7 @@
     "rotor": { "node": "rotor", "turn": [0, 0, -1], "range": { "value": 260, "unit": "deg" }, "by": "position" },
   },
   "not_simulated": [
-    { "what": "power rating", "why": "The sheet rates 0.5 W at 70 C, falling to 0 W at 125 C. The engine's potentiometer has no rating, so it never warns." },
-    { "what": "tolerance and end resistance", "why": "The value is exact, where the sheet allows 10 %, and the track reaches its ends, where the sheet leaves 1 % or 2 Ω, whichever is greater." },
+    { "what": "power rating", "why": "A real trimmer can burn out past 0.5 W, and the simulated one has no power limit, so it never warns." },
+    { "what": "tolerance and end resistance", "why": "A real 3362P strays up to 10% from its value and keeps some resistance at its ends, and the simulated one is exact end to end." },
   ],
 }

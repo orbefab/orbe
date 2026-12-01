@@ -129,9 +129,9 @@
     "RXD0": [36], "TXD0": [37], "IO2": [38], "IO1": [39]
   },
   "not_simulated": [
-    { "what": "EN", "pins": ["EN"], "why": "EN is the chip's CHIP_PU, Table 2-1 pin 4 of the ESP32-S3 Series Datasheet v2.2. The esp32s3 kind has no reset pin, so this pin does not reset the model." },
-    { "what": "IO35, IO36 and IO37", "pins": ["IO35", "IO36", "IO37"], "why": "Table 3-1 note b: on a module with octal SPI PSRAM, pins IO35, IO36 and IO37 are connected to that PSRAM and are not available for other uses. The kind has no pad for GPIO33 to GPIO37." },
-    { "what": "GPIOs the module does not bring out", "why": "Table 3-1 does not bring out GPIO26 to GPIO32, which Figure 8-1 ties to the quad flash, or GPIO33 and GPIO34, which are not castellations. The kind models the 16 MB flash and the in-package PSRAM, so those chip pins have no net." },
-    { "what": "crystal, flash, PSRAM and RF passives", "why": "The features list includes a 40 MHz crystal oscillator. Figure 8-1 labels Y1 40 MHz, ±10 ppm, and says C1 and C4 vary with the crystal. It does not name the crystal package, so none is placed. The kind's clock is that 40 MHz. Table 1-1 gives this ordering 16 MB quad flash and 8 MB octal PSRAM, and note 4 says the PSRAM is in the chip package. C13 (0.1 uF) and C14 (1 uF) on VDD_SPI, the RF matching network (L2, L3, C5, C11, C12), L1 (2.0 nH) in the VDD3P3 feed, R3 (499 ohm), R4 and D1 are not placed; C9 sits directly on 3V3." }
+    { "what": "EN", "pins": ["EN"], "why": "Pulling EN low resets the real module, and the simulated chip has no reset pin, so this pin does nothing." },
+    { "what": "IO35, IO36 and IO37", "pins": ["IO35", "IO36", "IO37"], "why": "On the real N16R8 these pins belong to the octal PSRAM, and the simulation leaves them unconnected." },
+    { "what": "GPIOs the module does not bring out", "why": "The real module keeps some chip pins inside for its flash and PSRAM, and the simulation leaves those pins unconnected." },
+    { "what": "crystal, flash, PSRAM and RF passives", "why": "The real module carries a crystal, RF matching parts and supply filters, and the simulated module runs from a fixed 40 MHz clock without them." }
   ]
 }

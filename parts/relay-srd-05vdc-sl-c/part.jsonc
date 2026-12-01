@@ -205,19 +205,19 @@
   "not_simulated": [
     {
       "what": "where a real coil pulls in",
-      "why": "The sheet's pull-in is a maximum: the relay must have operated by 75% of nominal, and it may operate sooner. Drop-out is a minimum: it must still be open at 10%, and it may release higher. This model switches at those two bounds."
+      "why": "A real relay pulls in somewhere below 75% of its coil voltage and drops out above 10%, and the simulated one switches exactly at those bounds."
     },
     {
       "what": "armature travel and bounce",
-      "why": "The contact moves when the coil current crosses a threshold. The sheet's 10 ms and 5 ms include the armature. The 70 mH coil puts both crossings inside those times, and there is no separate travel and no bounce."
+      "why": "A real relay's contacts travel and bounce as they switch, and the simulated contact moves at once with no bounce."
     },
     {
       "what": "contact current and voltage",
-      "why": "The engine watches the coil. A contact past 7 A or 28 V DC is not a warning. The contacts still open and close."
+      "why": "A real relay's contacts can arc or weld past 7 A or 28 V DC, and the simulation does not check the contact current or voltage."
     },
     {
       "what": "the ±10% coil resistance and temperature",
-      "why": "Every coil is the 70 ohm nominal at 20 C."
+      "why": "A real coil varies by 10% and with temperature, and every simulated coil is the 70 ohm nominal."
     }
   ]
 }

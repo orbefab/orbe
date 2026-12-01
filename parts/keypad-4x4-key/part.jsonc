@@ -117,6 +117,6 @@
     },
   },
   "not_simulated": [
-    { "what": "operating force", "why": "Adafruit 3844 specifies 160 to 180 g actuation force; a press is a contact change and force is not modelled." },
+    { "what": "operating force", "why": "A real key needs a firm press, and the simulated press is only a contact change." },
   ],
 }

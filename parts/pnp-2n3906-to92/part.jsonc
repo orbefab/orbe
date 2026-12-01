@@ -28,9 +28,9 @@
     },
   },
   "not_simulated": [
-    { "what": "beta roll-off", "why": "Beta does not fall at high or low current, so near 100 mA the model needs less base current than a real part." },
-    { "what": "switching times", "why": "The capacitances are constant and there is no transit time, so a saturated switch has no storage time. The datasheet's storage time is 225 ns at most." },
-    { "what": "breakdown", "why": "The junctions do not break down. VCEO (40 V) and VEBO (5 V) are not checked." },
-    { "what": "temperature", "why": "The fit is at 25 C and the engine has no temperature." },
+    { "what": "beta roll-off", "why": "A real 2N3906's gain falls near 100 mA, and the simulated one keeps its gain, so it needs less base current there." },
+    { "what": "switching times", "why": "A real saturated 2N3906 takes up to about 225 ns to turn off, and the simulated one has no storage time." },
+    { "what": "breakdown", "why": "A real 2N3906 breaks down past 40 V collector-emitter or 5 V emitter-base, and the simulation does not check those limits." },
+    { "what": "temperature", "why": "A real 2N3906 changes with temperature, and the simulated one keeps its 25 C fit." },
   ],
 }

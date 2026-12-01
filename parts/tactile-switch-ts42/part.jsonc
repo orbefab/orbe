@@ -24,5 +24,5 @@
   "joints": {
     "plunger": { "node": "button", "slide": [0, 0, -1], "range": { "value": 0.2, "unit": "mm", "source": { "closed_form": { "note": "A guess. No sheet for TS42031-160R-TR-7260 was found, so the travel is 0.2 mm until one is." } } } },
   },
-  "not_simulated": [{ "what": "fifth pad", "pins": ["tab"], "why": "No sheet for the part was found, so what the fifth pad joins is unknown." }],
+  "not_simulated": [{ "what": "fifth pad", "pins": ["tab"], "why": "What the real switch's fifth pad connects to is unknown, so the simulation leaves it unconnected." }],
 }

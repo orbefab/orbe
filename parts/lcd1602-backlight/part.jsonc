@@ -59,15 +59,15 @@
   "not_simulated": [
     {
       "what": "the forward curve",
-      "why": "Vishay gives one point, 4.2 V typical at 20 mA, and 4.6 V maximum. The rest of the curve is the Kingbright white LED's shape through that point, so below and above 20 mA it is that shape, not this backlight's.",
+      "why": "The real backlight's curve away from 20 mA is unpublished, and the simulation borrows a white LED's shape through the sheet's 20 mA point.",
     },
     {
       "what": "light",
-      "why": "The engine reports current, not luminance. The panel reads the backlight lit from A - K at the 2 mA point of this fit, and its glass shows characters only then.",
+      "why": "A real backlight glows with a brightness, and the simulation gives only its current and counts it lit from about 2 mA.",
     },
     {
       "what": "temperature and reverse breakdown",
-      "why": "The fit is at 25 C and the engine's LED has no breakdown voltage. The sheet rates no reverse voltage.",
+      "why": "A real backlight shifts with temperature and can break down in reverse, and the simulated one keeps its 25 C curve and never conducts in reverse.",
     },
   ],
 }

@@ -77,15 +77,15 @@
   "not_simulated": [
     {
       "what": "multiplex scan ripple and segment slew",
-      "why": "The MAX7219 scans active digits at 500 to 1300 Hz (800 Hz typ, p. 2). The model reports the time-averaged current per lit dot (ISEG * duty / scan_digits) and draws the matching steady supply current rather than switching at 800 Hz."
+      "why": "A real MAX7219 scans its digits at about 800 Hz, and the simulation gives each lit dot its average current instead of switching."
     },
     {
       "what": "setup and hold timing violations",
-      "why": "Serial shifts sample DIN on every CLK rising edge and update DOUT 25 ns (tDO, p. 3) after CLK falling edge. Setup, hold and minimum pulse width checks (tDS, tDH, tCH, tCL) are not enforced."
+      "why": "A real MAX7219 needs setup, hold and pulse-width times on its serial pins, and the simulation does not check them."
     },
     {
       "what": "undefined register addresses",
-      "why": "Writes to register addresses 0xD and 0xE warn chip.protocol rule command and are ignored."
+      "why": "The real MAX7219 leaves registers 0xD and 0xE undefined, so the simulation warns on a write to them and ignores it."
     },
   ],
 }

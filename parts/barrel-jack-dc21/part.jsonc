@@ -22,7 +22,7 @@
     {
       "what": "sleeve switch",
       "pins": ["switch"],
-      "why": "The sleeve switch opens when a plug is inserted. Nothing senses a plug, so the switch pin stays open."
+      "why": "The real sleeve switch opens when a plug goes in, and the simulation senses no plug, so this pin stays open."
     }
   ]
 }

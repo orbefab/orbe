@@ -26,6 +26,6 @@
     "pins": { "in": "VIN", "out": "VOUT", "gnd": "VSS" },
   },
   "not_simulated": [
-    { "what": "foldback", "why": "p5 gives a short-circuit current of 100 mA typical: past its limit the output current folds back. The engine's current limit is flat at 200 mA." },
+    { "what": "foldback", "why": "A real XC6206 folds its current back to about 100 mA into a short, and the simulated limit stays flat at 200 mA." },
   ],
 }

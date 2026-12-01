@@ -15,7 +15,7 @@
   "part": "gy-bmp280",
   "version": "0.1.3",
   "title": "GY-BMP280-3.3 pressure module",
-  "summary": "BMP280 pressure and temperature breakout for 3.3 V, with I2C pull-ups and a 6-pin header on 2.54 mm. It answers at I2C address 0x76.",
+  "summary": "BMP280 pressure and temperature breakout for 3.3 V, with I2C pull-ups and a 6-pin header on 2.54 mm but no regulator or level shifter. It answers at I2C address 0x76.",
   "tags": ["bmp280", "gy-bmp280", "temperature", "thermometer", "pressure", "barometer", "altimeter", "sensor", "i2c", "breakout"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -87,15 +87,15 @@
   "not_simulated": [
     {
       "what": "the regulator and the level shifters",
-      "why": "This GY-BMP280-3.3 has neither. VCC is the BMP280 supply, 1.71 V to 3.6 V, so wire it straight to a 3.3 V board's 3V3 and GPIOs, or power it from a 5 V board's 3.3 V pin with a level shifter such as bss138-level-shifter on SDA and SCL. Wired straight to 5 V it still answers and rating.voltage warns."
+      "why": "Some breakouts add a regulator and level shifters, and this 3.3 V board has neither, so 5 V on its pins warns while the sensor keeps answering."
     },
     {
       "what": "SPI",
-      "why": "CSB is pulled up, so the module sits in I2C. Pulling CSB low selects SPI, which the BMP280 model refuses by name."
+      "why": "The real module switches to SPI when CSB is pulled low, and the simulated BMP280 talks only I2C and flags any SPI use."
     },
     {
       "what": "accuracy",
-      "why": "With the IIR filter off, a compensated read is the world's value, clamped to -40 to 85 °C and 300 to 1100 hPa, then quantized by the 20-bit sample and the integer formulas. Once the filter holds a reading, each new sample moves part of the way toward the new value. At x16 a step reaches 75 % on the 22nd sample. The sheet allows ±1 °C from 0 to 65 °C and ±1 hPa absolute."
+      "why": "A real BMP280 reads within about 1 C and 1 hPa of the truth, and the simulated one reads the scene's exact value, limited only by its resolution."
     }
   ]
 }

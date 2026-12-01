@@ -13,5 +13,5 @@
       "pins": { "p": "VBUS", "n": "GND" },
     },
   },
-  "not_simulated": [{ "what": "USB data", "pins": ["DM", "DP", "ID"], "why": "The host's 5 V stands in for a plugged cable. USB data is not modeled." }],
+  "not_simulated": [{ "what": "USB data", "pins": ["DM", "DP", "ID"], "why": "The real socket carries USB data, and the simulation gives only the host's 5 V, so this pin does nothing." }],
 }

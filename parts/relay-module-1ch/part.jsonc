@@ -119,11 +119,11 @@
   "not_simulated": [
     {
       "what": "the silkscreen and the screw heads",
-      "why": "The drawing is the 34 x 27 mm outline with its four holes, the header, the terminal, the relay and the parts that drive it. The screws do not turn."
+      "why": "The real module has silkscreen and screw terminals that turn, and the 3D model draws its outline and parts with fixed screws."
     },
     {
       "what": "a coil below its supply",
-      "why": "With VCC off the coil and the LED stay off. IN can still source the base current. A coil voltage between 0.5 V and 3.75 V leaves the contact where it was. That is not a fault."
+      "why": "A coil voltage between drop-out and pull-in leaves the contact where it was, on the real relay and in the simulation, and is not a fault."
     }
   ]
 }

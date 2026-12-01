@@ -119,11 +119,11 @@
     "pins": { "drain": "D", "gate": "G", "source": "S" },
   },
   "not_simulated": [
-    { "what": "body diode", "why": "The engine's pmos has none, so the part does not conduct from drain to source when the drain rises above the source. The datasheet's VSD is -0.7 V typical. Add a diode from drain to source if a circuit needs that path." },
-    { "what": "drain and source resistance", "why": "The square law folds them in. At VGS = -2.5 V and ID = -1.7 A the model gives about 0.138 ohm, against the table's 82 mΩ typical." },
-    { "what": "subthreshold conduction", "why": "Below 0.8 V of |Vgs| the drain passes only the engine's 1e-12 S leakage." },
-    { "what": "voltage-dependent capacitances", "why": "The capacitances are the typical values at VDS = -10 V, held constant, so gate charge is approximate." },
-    { "what": "breakdown", "why": "VDS beyond 20 V and VGS beyond 8 V are not checked." },
-    { "what": "temperature", "why": "The fit is at 25 C and the engine has no temperature." },
+    { "what": "body diode", "why": "A real FDN340P has a body diode from drain to source, and the simulated one has none, so add a diode if a circuit needs that path." },
+    { "what": "drain and source resistance", "why": "A real FDN340P's on-resistance is about 82 mohm, and the simulated one is higher, about 0.14 ohm, at a 2.5 V gate." },
+    { "what": "subthreshold conduction", "why": "A real FDN340P leaks a little current just below its threshold, and the simulated one passes almost nothing below 0.8 V of gate drive." },
+    { "what": "voltage-dependent capacitances", "why": "A real FDN340P's capacitances change with voltage, and the simulated ones are fixed, so gate charge is approximate." },
+    { "what": "breakdown", "why": "A real FDN340P breaks down past 20 V drain or 8 V gate, and the simulation does not check those limits." },
+    { "what": "temperature", "why": "A real FDN340P changes with temperature, and the simulated one keeps its 25 C fit." },
   ],
 }

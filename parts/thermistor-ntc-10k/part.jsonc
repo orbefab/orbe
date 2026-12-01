@@ -128,19 +128,19 @@
   "not_simulated": [
     {
       "what": "self-heating",
-      "why": "Resistance follows world temperature only. The sheet's 7 mW/K dissipation factor is not modelled; above the 5 mW zero-power condition (max 1 % of the 500 mW max at 55 C), self-heating moves the real reading off the R/T table, so rating.power warns past 5 mW as beyond the load the sheet characterizes.",
+      "why": "A real thermistor warms itself with the current through it, which moves its reading, and the simulated one warns past 5 mW instead.",
     },
     {
       "what": "response time",
-      "why": "Resistance follows temperature steps immediately. The sheet gives about 1.2 s response time in oil and a 15 s thermal time constant (for information only).",
+      "why": "A real thermistor takes seconds to follow a temperature change, and the simulated one follows at once.",
     },
     {
       "what": "tolerance",
-      "why": "Every part uses the nominal R/T curve. The JB0 ordering code allows +/- 5 % on R25 and +/- 0.75 % on B25/85.",
+      "why": "Real thermistors vary by up to 5% at 25 C, and every simulated one follows the nominal curve.",
     },
     {
       "what": "power derating curve",
-      "why": "The 5 mW threshold is the sheet's zero-power condition for the -40 to 125 C R/T table, not a damage limit. Vishay 29049 p1 gives 500 mW maximum power at 55 C (p2 derates from 100 % across 0 to 55 C to 0 % at -40 C and 85 C), so loads above 5 mW keep running and warn that unmodelled self-heating moves the real reading off the table.",
+      "why": "A real thermistor's power limit falls with temperature, and the simulation warns past the 5 mW where self-heating starts to skew the reading.",
     },
   ],
 }

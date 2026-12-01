@@ -123,33 +123,33 @@
     {
       "what": "contrast between crisp and gone",
       "pins": ["V0"],
-      "why": "The glass draws text at full contrast while VDD - V0 is at least 3.0 V (VLCD1, p. 51) and none below it, where the display on warns chip.protocol rule contrast. A real glass fades between the two, and darkens its unlit dots as V0 nears VSS.",
+      "why": "Real glass fades gradually as V0 changes, and the simulated glass shows text fully while VDD minus V0 is at least 3 V and not at all below.",
     },
     {
       "what": "blue transmissive visibility",
       "pins": ["A", "K"],
-      "why": "On a blue negative transmissive 1602 LCD, characters are only visible when both the display and the backlight are on. `text` returns two 16-space blank lines while A - K is under the backlight's lit voltage.",
+      "why": "Text on real blue transmissive glass needs the backlight, so the simulated text reading is blank while the backlight is dark.",
     },
     {
       "what": "enable rise and fall time",
       "pins": ["E"],
-      "why": "The sheet's tEr and tEf, 20 ns maximum at 4.5 to 5.5 V (p. 52), are not checked. Cycle time, pulse width, set-up and hold are, from p. 52 at 4.5 V and above and p. 49 below.",
+      "why": "The real controller needs E to rise and fall within 20 ns, and the simulation does not check those edges.",
     },
     {
       "what": "input levels below 4.5 V",
-      "why": "The inputs switch at 0.6 V and 2.2 V of a 5 V supply, as fractions of VDD. At 2.7 to 4.5 V the sheet's VIH1 is 0.7 VCC and VIL1 0.55 V (p. 48).",
+      "why": "A real HD44780's input levels change below 4.5 V, and the simulated inputs keep their 5 V levels as fractions of the supply.",
     },
     {
       "what": "a busy flag held through a read",
-      "why": "A read drives the busy flag and address as they stand tDDR after E rises, and holds them until E falls. The real busy flag can clear while E stays high.",
+      "why": "A real HD44780 can clear its busy flag while E stays high, and the simulated read holds the flag until E falls.",
     },
     {
       "what": "oscillator tolerance",
-      "why": "The controller runs at its typical 270 kHz. The sheet gives 190 to 350 kHz with Rf = 91 kohm at 5 V (p. 52), and the busy times and the blink scale with it. The blinking character switches every 379.3 ms, the sheet's 409.6 ms at 250 kHz (p. 26) at 270 kHz, on multiples of that from power-on.",
+      "why": "A real HD44780's clock varies from part to part, which moves its busy times and blink rate, and the simulated controller runs at the typical 270 kHz.",
     },
     {
       "what": "5x10 font",
-      "why": "A Function Set that selects one line of the 5x10 font (N = 0, F = 1) warns chip.protocol rule font. With two lines F is don't care (Table 8, p. 29). The glass always draws the 5x8 font, as a 16 x 2 glass has 8 rows to a character.",
+      "why": "The controller offers a 5x10 font, and a 16 x 2 glass has only 8 rows per character, so the simulation warns and draws the 5x8 font.",
     },
   ],
 }

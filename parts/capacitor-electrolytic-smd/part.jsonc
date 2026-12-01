@@ -45,6 +45,6 @@
     }
   },
   "not_simulated": [
-    { "what": "ESR versus frequency", "why": "The series resistance is tan δ at 120 Hz, held at every frequency." },
+    { "what": "ESR versus frequency", "why": "A real electrolytic's series resistance changes with frequency, and the simulated one holds its 120 Hz figure at every frequency." },
   ],
 }

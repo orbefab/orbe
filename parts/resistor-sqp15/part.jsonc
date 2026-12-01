@@ -22,8 +22,8 @@
     },
   },
   "not_simulated": [
-    { "what": "tolerance", "why": "The value is exact. The series is sold at ±5 %, and wirewound values also at ±1 %." },
-    { "what": "temperature coefficient", "why": "The engine has no temperature. The sheet gives ±300 ppm/°C, or ±100 ppm/°C for some wirewound values, and the 15 W rating is at 25 °C." },
-    { "what": "wirewound inductance", "why": "The model is a resistance. A wirewound body has inductance the engine leaves out." },
+    { "what": "tolerance", "why": "A real SQP15 strays from its value by up to 5%, and the simulated one is exact." },
+    { "what": "temperature coefficient", "why": "A real SQP15's value drifts with temperature and its power limit falls when hot, and the simulated one keeps its value and its 15 W limit." },
+    { "what": "wirewound inductance", "why": "A real wirewound body has inductance, and the simulated resistor is a pure resistance." },
   ],
 }

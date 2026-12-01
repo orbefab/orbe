@@ -5,5 +5,5 @@
   "docs": { "ECS HC-49USX": "https://www.ecsxtal.com/store/pdf/hc-49usx.pdf" },
   "real": { "generic": true, "maker": null, "number": null, "datasheet": "ECS HC-49USX" },
   "pins": { "1": [1], "2": [2] },
-  "not_simulated": [{ "what": "crystal", "pins": ["1", "2"], "why": "The engine's chips take their clock as a value." }],
+  "not_simulated": [{ "what": "crystal", "pins": ["1", "2"], "why": "A real crystal sets a chip's clock, and the simulated chips run from a fixed clock value, so this pin carries no signal." }],
 }

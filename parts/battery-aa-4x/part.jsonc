@@ -56,15 +56,15 @@
   "not_simulated": [
     {
       "what": "capacity and depletion",
-      "why": "The EMF stays at 6.0 V and the internal resistance stays at 0.9 ohm. Energizer E91 plots continuous discharge bars to 0.8 V/cell at 25, 100, 250 and 500 mA (with no data table), and voltage falls while internal resistance rises as the pack discharges.",
+      "why": "Real AA cells sag and gain resistance as they discharge, and the simulated pack holds 6.0 V and 0.9 ohm for the whole run.",
     },
     {
       "what": "temperature and holder spring contact resistance",
-      "why": "Internal resistance is a fixed 0.9 ohm at 21 C, with no cold-temperature rise and no extra spring-contact resistance.",
+      "why": "Real cells gain resistance in the cold and a holder's springs add contact resistance, and the simulated pack keeps a fixed 0.9 ohm.",
     },
     {
       "what": "self-heating and venting",
-      "why": "Energizer E91 states no absolute maximum current; loads past its 500 mA continuous bar and direct shorts (~6.7 A) warn rating.current as beyond the sheet's characterized loads and keep running instead of heating or venting the cells.",
+      "why": "Real AA cells heat or vent under a short, and the simulated pack keeps supplying current while its current rating warns.",
     },
   ],
 }

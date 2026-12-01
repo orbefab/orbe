@@ -117,7 +117,7 @@
   "not_simulated": [
     {
       "what": "board silkscreen and header pin order variants",
-      "why": "This module uses the common FC-16 / kit pin order (VCC, GND, DIN/DOUT, CS, CLK) with IN on the right and OUT on the left. Generic breakout boards exist in other rotations (such as GENERIC_HW); check the silkscreen on the board in hand."
+      "why": "Real 8x8 modules come with other header orders and rotations, and this model has the common FC-16 order, so check the board in hand."
     },
   ],
 }

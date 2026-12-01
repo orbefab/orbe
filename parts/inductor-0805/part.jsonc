@@ -10,5 +10,5 @@
     "series_resistance": { "unit": "ohm", "required": true, "example": 1, "min_exclusive": 0, "sets": "/series_resistance" },
   },
   "model": { "kind": "inductor", "pins": { "a": "1", "b": "2" } },
-  "not_simulated": [{ "what": "ferrite loss", "why": "The engine's inductor is ideal past its series resistance, so a ferrite bead's loss at high frequency is left out." }],
+  "not_simulated": [{ "what": "ferrite loss", "why": "A real ferrite inductor loses energy at high frequency, and the simulated one is ideal apart from its series resistance." }],
 }

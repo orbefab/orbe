@@ -119,15 +119,15 @@
   "not_simulated": [
     {
       "what": "dropout shape",
-      "why": "The sheet's dropout is VIN minus VOUT when VOUT has fallen by 1 percent, one typical: 1.1 V at 0.8 A. The model holds that drop. The description says it decreases at lower load currents, and Note 4 says it is higher above 0.8 A. The sheet gives no second current, so the model does neither."
+      "why": "A real AMS1117's dropout shrinks at light load and grows above 0.8 A, and the simulated one holds a fixed 1.1 V drop."
     },
     {
       "what": "ground current shape",
-      "why": "Ground current stays at the 5 mA typical. The quiescent-current row has no load term."
+      "why": "A real AMS1117's ground current varies with load and input, and the simulated one draws a fixed 5 mA."
     },
     {
       "what": "thermal shutdown and the input diode",
-      "why": "The sheet shuts the regulator down on overtemperature, and an internal diode from the output to the input handles a short surge. The model has no shutdown and blocks reverse current. The power rating warns instead."
+      "why": "A real AMS1117 shuts down when it overheats and passes reverse current through an internal diode, and the simulated one does neither."
     }
   ]
 }

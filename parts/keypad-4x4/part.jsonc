@@ -100,19 +100,19 @@
   "not_simulated": [
     {
       "what": "operating force and tactile snap",
-      "why": "Adafruit 3844 specifies 160 to 180 g actuation force; a press is a contact change and force is not modelled.",
+      "why": "A real key needs a firm press and snaps, and the simulated press is only a contact change.",
     },
     {
       "what": "contact bounce by default",
-      "why": "Handson Technology 4x4 Matrix Membrane Keypad Data Specs (p1) specifies <= 5 ms contact bounce; `bounce` is unset by default and can be set (for example `\"bounce\": \"5ms\"`) to simulate contact chatter.",
+      "why": "Real membrane keys bounce for up to 5 ms, and the simulated keys do not bounce unless the bounce param is set.",
     },
     {
       "what": "contact resistance variation",
-      "why": "Every closed key uses the 100 ohm maximum from Adafruit 3844 rather than varying with finger pressure or membrane trace length.",
+      "why": "A real key's contact resistance varies with pressure and trace length, and every simulated closed key is a fixed 100 ohm.",
     },
     {
       "what": "ribbon cable length",
-      "why": "Parallax #27899 specifies an 88 mm flexible ribbon cable; the 3D model draws a shorter rigid tail ending in a 1x8 2.54 mm header so it sits cleanly beside a breadboard.",
+      "why": "The real keypad has a long flexible ribbon cable, and the 3D model draws a short rigid tail with a header.",
     },
   ],
 }

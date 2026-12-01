@@ -16,5 +16,5 @@
   // The MF-MSMF050 row, page 1, holds 0.50 A and trips by 1.00 A at 23 C, within 0.15 s at 8.0 A.
   // The USB source in series rates its current at the same 0.5 A, so a board run past it warns
   // there, on both boards, and the fuse carries no current rating of its own.
-  "not_simulated": [{ "what": "trip", "why": "The resistance never rises with current, so the fuse never trips. Its hold current is 0.5 A, the USB source's current rating, so a load that would trip it warns `rating.current` on that source." }],
+  "not_simulated": [{ "what": "trip", "why": "A real PTC fuse trips and cuts the current when overloaded, and the simulated fuse never trips, though the USB source's current rating warns." }],
 }

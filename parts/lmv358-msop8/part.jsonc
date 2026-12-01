@@ -48,6 +48,6 @@
     },
   },
   "not_simulated": [
-    { "what": "common-mode failure", "why": "The input stage keeps comparing above input_headroom, and the run warns rating.voltage. TI SLOS263Y section 6.8 states the common-mode range at VCC 5 V, a typical upper end of 4.2 V and a guaranteed upper end of 4 V, and states no law for the output once an input leaves it." },
+    { "what": "common-mode failure", "why": "A real LMV358's output is unspecified once an input leaves the common-mode range, and the simulated one keeps comparing and warns." },
   ],
 }

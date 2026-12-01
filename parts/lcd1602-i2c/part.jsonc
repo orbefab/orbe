@@ -92,15 +92,15 @@
   "not_simulated": [
     {
       "what": "contrast pot effect on glass",
-      "why": "The 10 kohm contrast trimmer loads VCC to GND and its rotor turns in 3D, while the glass renders at fixed readable contrast.",
+      "why": "On the real module the contrast trimmer sets how dark the text looks, and the simulated glass always draws at a fixed readable contrast.",
     },
     {
       "what": "blue transmissive visibility",
-      "why": "On a blue negative transmissive 1602 LCD, characters are only visible when both the display and the backlight are on. `@<lcd>.text` is blank when either is off.",
+      "why": "Text on real blue transmissive glass needs the backlight, so the simulated text reading is blank while the display or backlight is off.",
     },
     {
       "what": "backpack power LED",
-      "why": "The small red power indicator LED on the back of the PCF8574 backpack is omitted.",
+      "why": "The real backpack has a small red power LED, and the simulated module leaves it out.",
     },
   ],
 }

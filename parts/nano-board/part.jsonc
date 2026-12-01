@@ -42,24 +42,24 @@
     "resonator": { "type": "resonator-cstce" },
     "r_l": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "RN2A, 1K", "basis": "nominal" } } } },
     "r_pwr": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "RN4D, 1K", "basis": "nominal" } } } },
-    "r_tx": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "It feeds the TX LED, which follows the CH340G." },
-    "r_rx": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "It feeds the RX LED, which follows the CH340G." },
+    "r_tx": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "It feeds the TX LED, which blinks with USB serial traffic on the real board." },
+    "r_rx": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "It feeds the RX LED, which blinks with USB serial traffic on the real board." },
     "led_l": { "type": "led-0603", "color": "yellow" },
     "led_pwr": { "type": "led-0603", "color": "red" },
-    "led_tx": { "type": "led-0603", "color": "green", "not_simulated": "The CH340G drives it, and its model covers only TXD and DTR." },
-    "led_rx": { "type": "led-0603", "color": "red", "not_simulated": "The CH340G drives it, and its model covers only TXD and DTR." },
+    "led_tx": { "type": "led-0603", "color": "green", "not_simulated": "The real CH340G blinks it with USB serial traffic, and the simulated CH340G drives only TXD and DTR." },
+    "led_rx": { "type": "led-0603", "color": "red", "not_simulated": "The real CH340G blinks it with USB serial traffic, and the simulated CH340G drives only TXD and DTR." },
     "crystal": { "type": "crystal-3215" },
     "diode": { "type": "diode-sod123" }, // D1, MBR0520 in Arduino Nano schematic revision 3.0, "+5V AUTO SELECTOR"
     // The CH340G's V3 decoupling capacitor, which the sheet asks for at a 5 V supply.
     "c_usb_a": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "section 4, pin V3: at a 5 V supply, an external 0.1 uF decoupling capacitor", "basis": "nominal" } } } },
-    "c_usb_b": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "The clone's schematic is not cited, so its value and net are unknown." },
-    "c_bulk_usb": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "not_simulated": "A rail capacitor. The engine's board example leaves rail capacitors out." },
+    "c_usb_b": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "No schematic for this clone is cited, so its value and net on the real board are unknown." },
+    "c_bulk_usb": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
     "r_txd": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "RN4B, 1K", "basis": "nominal" } } } },
-    "r_rxd": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "Its far end is the CH340G's RXD, which its model does not cover." },
-    "c_reset": { "type": "capacitor-0603", "not_simulated": "It carries the CH340G's DTR pulse to RESET for an upload, and upload is not simulated, so DTR never moves. Left in, it would only settle RESET by microvolts after each move of the 5V rail.", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "C5, 100 nF", "basis": "nominal" } } } },
+    "r_rxd": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "Its far end is the CH340G's RXD, and the simulated CH340G does not read RXD." },
+    "c_reset": { "type": "capacitor-0603", "not_simulated": "It carries the DTR pulse that resets the real board for an upload, and the simulation runs no upload.", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "C5, 100 nF", "basis": "nominal" } } } },
     "r_reset": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "RN1D, 10K", "basis": "nominal" } } } },
-    "c_bulk_reg": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "not_simulated": "A rail capacitor. The engine's board example leaves rail capacitors out." },
-    "c_reg": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "A rail capacitor. The engine's board example leaves rail capacitors out." },
+    "c_bulk_reg": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_reg": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
   },
   // Every wire is copper on the board, so each is a trace, which the viewer does not draw.
   "wires": [
@@ -179,7 +179,7 @@
   // designed.
   "open": ["AREF", "A6", "A7"],
   "not_simulated": [
-    { "what": "a measured USB rail", "pins": ["5V"], "why": "The 5V pin sits one MBR0520 drop under the host's ideal 5.0 V, about 4.76 V at the board's own 26 mA. The drop is a fit to the diode's typical datasheet curve and the draw is the chips' datasheet typicals, not a reading off a real board. A USB port may give 4.75 V to 5.25 V and a clone may fit another Schottky, so a real board's 5V pin can read anywhere from about 4.5 V to 5.0 V." },
-    { "what": "the regulator's input diode", "pins": ["VIN"], "why": "The AMS1117 has an internal diode from OUT to IN. The model blocks reverse current, so with USB only VIN reads about 0 V and a load from VIN to GND gets nothing. A real board shows about 4 V there, one diode drop under the 5V rail, and VIN can source a little current from USB." },
+    { "what": "a measured USB rail", "pins": ["5V"], "why": "A real Nano's 5V pin reads about 4.5 V to 5 V with the USB port and diode, and the simulated pin sits one typical diode drop under 5 V." },
+    { "what": "the regulator's input diode", "pins": ["VIN"], "why": "A real Nano shows about 4 V on VIN from USB through the regulator's internal diode, and the simulated VIN reads about 0 V with USB only." },
   ],
 }

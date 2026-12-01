@@ -70,27 +70,27 @@
   "not_simulated": [
     {
       "what": "spread between parts",
-      "why": "The fit is Fig. 2's typical curve, about 0.94 V at 1 A. The table's maximum instantaneous forward voltage is 1.1 V at 1.0 A and 25 C."
+      "why": "Real M7 diodes vary between parts up to 1.1 V at 1 A, and the simulated diode follows the sheet's typical curve."
     },
     {
       "what": "reverse breakdown",
-      "why": "The engine's diode has no breakdown voltage. The CGRA4007-G is rated to 1000 V reverse, so a circuit below that sees the same blocking."
+      "why": "A real M7 breaks down past 1000 V reverse, and the simulated diode never does."
     },
     {
       "what": "reverse leakage",
-      "why": "The engine's reverse current levels off near the fit's saturation current. The sheet's maximum is 5 uA at 25 C and 50 uA at 100 C, at the rated DC blocking voltage."
+      "why": "A real M7 leaks up to a few microamps in reverse, more when hot, and the simulated diode leaks only its fitted saturation current."
     },
     {
       "what": "junction capacitance and reverse recovery",
-      "why": "The engine's diode has no charge storage, so it turns off at once. The sheet's typical junction capacitance is 10 pF."
+      "why": "A real M7 stores charge and has about 10 pF of capacitance, and the simulated diode has none and turns off at once."
     },
     {
       "what": "temperature",
-      "why": "The fit is at 25 C and the engine has no temperature."
+      "why": "A real diode's forward drop falls as it warms, and the simulated diode keeps its 25 C curve."
     },
     {
       "what": "power rating",
-      "why": "The datasheet rates the average current, not a power, so only the current warns. The typical junction-to-case thermal resistance is 70 C/W."
+      "why": "The real M7 is rated by average current rather than power, so the simulation checks only its current."
     }
   ]
 }

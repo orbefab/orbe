@@ -116,27 +116,27 @@
   "not_simulated": [
     {
       "what": "body diode",
-      "why": "The engine's pmos has none, so the part does not conduct from drain to source when the drain rises above the source. The datasheet's VSD is -1.6 V maximum at -11 A. Add a diode from drain to source if a circuit needs that path."
+      "why": "A real IRF9540N has a body diode from drain to source, and the simulated one has none, so add a diode if a circuit needs that path."
     },
     {
       "what": "drain and source resistance",
-      "why": "The square law folds them in. The model matches the 0.117 ohm maximum at VGS = -10 V and ID = -11 A. The sheet has no typical. At a lighter current and the same gate, the vds/2 term makes the resistance a little lower, about 0.107 ohm near 1 A."
+      "why": "A real IRF9540N's on-resistance varies from part to part up to 0.117 ohm, and the simulated one sits at that maximum near 11 A."
     },
     {
       "what": "subthreshold conduction",
-      "why": "Below 3.0 V of |Vgs| the drain passes only the engine's 1e-12 S leakage. 3.0 V is the middle of a blank typical, from -2.0 V to -4.0 V, not a measured typical."
+      "why": "A real IRF9540N leaks a little current just below its threshold, and the simulated one passes almost nothing below 3 V of gate drive."
     },
     {
       "what": "voltage-dependent capacitances",
-      "why": "The capacitances are the typical values at VDS = -25 V, held constant, so gate charge is approximate."
+      "why": "A real IRF9540N's capacitances change with voltage, and the simulated ones are fixed, so gate charge is approximate."
     },
     {
       "what": "breakdown",
-      "why": "VDS beyond 100 V and VGS beyond 20 V are not checked."
+      "why": "A real IRF9540N breaks down past 100 V drain or 20 V gate, and the simulation does not check those limits."
     },
     {
       "what": "temperature",
-      "why": "The fit is at 25 C and the engine has no temperature."
+      "why": "A real IRF9540N changes with temperature, and the simulated one keeps its 25 C fit."
     }
   ]
 }
