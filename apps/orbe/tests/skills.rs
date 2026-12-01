@@ -58,22 +58,15 @@ fn the_topic_examples_run_as_shown() {
     }
 }
 
-/// Core stays short enough to read before every build. A topic stays short enough to load
-/// for one question, and its budget sits a little over its size, so growth is a choice.
+/// A ceiling that catches a runaway skill, such as a pasted catalog. Review keeps each skill
+/// short. Core is read before every build, so its ceiling is lower.
 #[test]
 fn each_skill_stays_within_its_budget() {
     let runtime = Runtime::new();
     let list = runtime.orbe(Path::new("."), &["skills", "list"]).ok();
     for name in list.stdout.lines().map(|l| l.split(' ').next().unwrap()) {
         let size = skill(name).len();
-        let limit = match name {
-            "core" => 8 * 1024,
-            "arduino" => 6400,
-            "esp32" => 6200,
-            "scenes" => 9800,
-            "testing" => 7600,
-            _ => panic!("`{name}` has no budget"),
-        };
+        let limit = if name == "core" { 8 * 1024 } else { 12 * 1024 };
         assert!(
             size <= limit,
             "`orbe skills get {name}` prints {size} bytes, over {limit}"

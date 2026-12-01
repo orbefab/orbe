@@ -9,7 +9,7 @@ pub struct Skill {
 pub const SKILLS: &[Skill] = &[
     Skill {
         name: "core",
-        about: "Read first: the rules, the loop, one example, troubleshooting, and which topic to load.",
+        about: "Read first: the rules, the check loop, one example, troubleshooting, and which topic to load.",
         text: include_str!("../skills/core.md"),
     },
     Skill {

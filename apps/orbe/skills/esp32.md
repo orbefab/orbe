@@ -71,7 +71,7 @@ expect @led1 off
 - Functions: digital I/O and interrupts on every simulated GPIO. ADC1 on GPIO1 to GPIO10 and ADC2 on GPIO11 to GPIO20. Any peripheral routes to any simulated GPIO.
 - Arduino default pins: `Wire` on GPIO8 (SDA) and GPIO9 (SCL). `SPI` on GPIO10 (SS), GPIO11 (MOSI), GPIO12 (SCK) and GPIO13 (MISO). `Serial` on GPIO43 and GPIO44. `Serial1` TX on GPIO16 and RX on GPIO15. `Serial2` TX on GPIO20 and RX on GPIO19.
 - Strapping pins GPIO0, 3, 45 and 46 act as normal GPIOs, since orbe skips the boot ROM. GPIO39 to GPIO42 are normal GPIOs once configured. GPIO26 to GPIO32 are the flash and stop the run with `chip.flash_command`.
-- Supplies: 5V is USB VBUS, rated 500 mA peak. 3V3 is an SGM2212 LDO. The chip is 3.3 V logic with a 3.6 V maximum, and a pin's current is unrated. Use a level shifter for 5 V.
+- Supplies: 5V is USB VBUS, rated 500 mA peak. 3V3 is an SGM2212 LDO. The chip is 3.3 V logic with a 3.6 V maximum, and a pin's current is unrated.
 - Not simulated: `RST`, `GPIO35`, `GPIO36` and `GPIO37`, which `orbe part` explains. Also the second USB port's 5 V, the power LED and the clamp diodes.
 
 ## The chip
@@ -83,7 +83,7 @@ expect @led1 off
 - `temperatureRead()` reads `world` temperature. Chip self-heating is not simulated.
 - Hardware SHA, AES and RSA run through mbedTLS and GDMA.
 - `ledcAttach`, `ledcWrite`, `ledcFade`, `analogWrite`, `tone` and `noTone` drive the pin's PWM edges. `analogWrite` is 1 kHz at 8 bits, and `ledcAttach(pin, 50, 14)` is a 50 Hz servo signal. Each edge costs a circuit solve, so a kHz PWM runs several times slower than real time.
-- `SPI` runs on SPI2 and `SPIClass(HSPI)` on SPI3. `transfer` returns what an SPI part answers, and `0xFF` when none does. `Wire` runs on I2C0 and `Wire1` on I2C1.
+- `SPI` runs on SPI2 and `SPIClass(HSPI)` on SPI3. `transfer` returns what an SPI part answers, and `0xFF` when none does. `Wire` runs on I2C0 and `Wire1` on I2C1. Hardware SPI runs only into a part that takes SPI directly. Any other part on that net makes the run fault, so use `shiftOut` or bit-banged SPI for it.
 - `Adafruit_NeoPixel` and `rmtWrite` send each frame over RMT. Wire DIN straight to the pin, since the frame does not cross a series resistor.
 - A stock sketch's boot touches some registers the model does not keep, quietly, so `expect no diagnostics` passes. Another register the model does not keep, in a peripheral it runs, is `warning[chip.unmodeled_register]`.
 - Keep PSRAM off, the FQBN's default. With `PSRAM=opi` the run stops at boot with `error[chip.flash_command]`.

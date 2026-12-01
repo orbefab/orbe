@@ -54,7 +54,7 @@ The firmware is `build/<sketch>.ino.hex`. orbe runs a stock library, such as `"D
 
 Paths start at the scene's folder. Compile and `orbe open` again after each sketch change. `cpu=atmega328old` changes only the upload bootloader, and the `.hex` stays the same.
 
-A Block's sketch is `firmware/<name>/<name>.ino`, and its scene names `build/<name>.ino.hex`. `<name>` is the folder, such as `fade` for `nano-led-fade`. Update a Block's tests when the timing or the pins change.
+A Block's sketch is `firmware/<name>/<name>.ino`, and its scene names `build/<name>.ino.hex`. `<name>` is the folder, such as `fade` for `nano-led-fade`.
 
 ```sh
 arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/fade
@@ -84,10 +84,10 @@ arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/fade
 - `millis()`, `delay()` and the timers use simulated time. `delay(1000)` takes `step 1s`. The sketch starts about 66 ms after t = 0, once the fuses' reset delay ends and Optiboot jumps to it. Step past that before a first `expect`.
 - Pressing `@nano.sw_reset` or `@uno.sw_reset` runs Optiboot's wait for an upload. L flashes three times and the sketch starts again about 1.5 s after the release. A byte on RX during that wait ends the run with `chip.unsupported_setting`.
 - D0 to D13 and A0 to A5 take `INPUT`, `INPUT_PULLUP` and `OUTPUT`. A Nano's A6 and A7 are analog only.
-- An undriven input keeps its last level. Once the sketch reads it floating, `step` warns `chip.floating_input` and names the pin. Use a pull-down, as in core, or `INPUT_PULLUP` to GND. `digitalRead` loads the whole port, so another `INPUT` pin on that port warns too when a part is on it and nothing holds it.
+- An undriven input keeps its last level. Once the sketch reads it floating, `step` warns `chip.floating_input` and names the pin. `digitalRead` loads the whole port, so another `INPUT` pin on that port warns too when a part is on it and nothing holds it.
 - `INPUT_PULLUP` on D13 pulls the pin to about 1.45 V through the L LED, so it reads low. Use another pin for a pull-up input.
 - After `Serial.begin(115200)` and `Serial.println("ready")`, `expect serial contains "ready"` passes. Each byte arrives when its stop bit ends. `Serial.read()` never gets a byte.
-- A pin is rated 40 mA, and VCC and GND 200 mA, each as a 10 ms RMS. The output is about 25 ohm from its rail, so keep a pin at 20 mA or less when its level matters, and drive a larger load through a transistor.
+- A pin is rated 40 mA, and VCC and GND 200 mA, each as a 10 ms RMS. The output stage is about 25 ohm from its rail, so a pin's voltage droops past 20 mA.
 - `SPI.transfer` returns what MISO (D12) reads. GND returns 0, 5V returns 255, and MOSI (D11) returns the byte sent.
 - The temperature sensor reads `world` temperature. Set `ADMUX = 0xC8`, start a conversion and read `ADC`.
 - An unmodelled setting stops the run with `error[chip.unsupported_setting]` and names the peripheral. Earlier rows stand. These stop it. `ACSR` while the comparator is on, other than `ACSR |= _BV(ACD)` to turn it off. Timer2 on a 32 kHz crystal (`ASSR`). `SPMCSR`. `IVSEL`. A synchronous or reserved USART mode. A reserved ADC reference, channel or sleep mode. A flash word that is no instruction.

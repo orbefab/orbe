@@ -1,6 +1,6 @@
 # orbe: scenes
 
-Load this to write a scene, lay it out on a breadboard, keep parts in `parts/`, read a rating warning, or find what orbe does not simulate. `orbe skills get core` has the loop and one scene that works. `orbe part <id>` prints a part's pins, params, ratings, seating and what it leaves out.
+Load this to write a scene, lay it out on a breadboard, keep parts in `parts/`, read a rating warning, or find what orbe does not simulate. `orbe skills get core` has the check loop and one scene that works. `orbe part <id>` prints a part's pins, params, ratings, seating and what it leaves out.
 
 ## Keys
 
@@ -9,7 +9,7 @@ A scene is JSONC, which is JSON plus `//` comments and trailing commas.
 - `format` is always `1`.
 - `parts` names each instance. `type` is a part id or a `./` path to a part folder of your own. Other keys are that part's params. `"not_simulated": "<why>"` keeps a part for drawing only, and a wire to it is `error[not_simulated]`.
 - `wires` pairs pins, as `["nano.D2", "btn1.a"]`. Wired pins join into nets.
-- `nets` (optional) names a net by one of its pins, as `"GND": "nano.GND"`. The ground net is `GND` unless `nets` gives that name to another net. Every other net takes its smallest pin, with `.` written `__`.
+- `nets` (optional) names a net by one of its pins, as `"GND": "nano.GND"`. The ground net is `GND` unless `nets` gives that name to another net. Every other net takes its smallest pin that is not a breadboard hole, with `.` written `__`.
 - `layout` (optional) seats and places parts, as below.
 - `ground` (optional) is a pin on the ground net, as `"ground": "bb.X1"`, when no board names one.
 - `sim` (optional) is `{ "max_step": "1ms" }`. The engine's largest step is 10 ms by default.
@@ -30,20 +30,17 @@ A param is a number with an optional prefix and a unit, such as `"10k"`, `"100n"
 
 ## Parts and Blocks
 
-`orbe add <id>…` writes the latest version of each part into `parts/<id>/`, with the parts it uses inside it. Commit `parts/` with the scene. The copy is the project's, so edit it. `check`, `open` and `test` read it as it is and never use the network. A part of your own is a folder named as `"type": "./my-part"`.
+`orbe add <id>…` writes the latest version of each part into `parts/<id>/`, with the parts it uses inside it. The copy is the project's, so edit it. `check`, `open` and `test` read it as it is and never use the network. A part of your own is a folder named as `"type": "./my-part"`.
 
 `orbe add <block>` writes the Block's parts, `scene.jsonc`, `firmware/`, `tests/` and `README.md`. `orbe add` writes nothing when a folder, a scene or a different file is already there, and the hint says what to remove. `orbe add`, `orbe part` and `orbe search` need curl and the network. Each error they print has a hint.
 
 ## Layout
 
-Write a first layout, then run `orbe check` and `orbe lint` and fix what they report. Place every part so `orbe lint` reports no `scene.unplaced`, `scene.overlap` or `scene.covered_hole`.
+Place every part in `layout` so `orbe lint` reports no `scene.unplaced`, `scene.overlap` or `scene.covered_hole`. On a bad seating, `orbe check` hints a hole and a rotation that fit. `orbe lint` does not check wire paths over part bodies, so keep wires off them.
 
-- Put the board at one edge. A board that plugs in straddles the channel, as the Nano does over columns 1 to 15 in the example below.
-- Place each part near the pins it uses, working outward, with space between parts.
-- Put power and ground on the rails, with red `#d12b2b` and black `#161616` jumpers. Bridge the sides when needed.
-- Keep wires short and off part bodies.
-- Place a module with no leads for the board, or one that runs hot, beside it with `at` and `rotate`, its header facing the board. Jumper a hole to each of its pins.
-- Copy a Block's layout. `nano-relay-led` bridges the rails and puts a module beside the board. `uno-button-led` puts a board beside a breadboard. `devkitc-gy-bmp280` seats a sensor next to a DevKitC-1.
+A wire takes a colour as a third item, as `["bb.a12", "bb.W11", { "color": "#d12b2b" }]`. Use red `#d12b2b` to the + rails and black `#161616` to the - rails.
+
+Copy a Block's layout. `nano-relay-led` bridges the rails and puts a module beside the board. `uno-button-led` puts a board beside a breadboard. `devkitc-gy-bmp280` seats a sensor next to a DevKitC-1.
 
 A hole is a pin, as `bb.c12`, and `orbe part <breadboard>` prints its holes and strips. Rows `a` to `e` sit on one side of the channel and `f` to `j` on the other. `W` and `Y` are the + rails and `X` and `Z` the - rails. Read a hole with `orbe get @bb.a12`.
 
@@ -96,9 +93,9 @@ breadboard.jsonc: ok, 6 scene parts, expanding to 22 engine parts, 36 nets, grou
 
 ## Ratings
 
-`orbe part <id>` prints each rating and its datasheet basis. A peak warns on any sample over it. A sustained rating warns when its RMS or mean filter passes it. A load switched on far over a sustained rating is listed at once as over now, with how long it may hold, and `--json` marks it `data.now`. A lasting warning ends with how long it lasted. `expect no diagnostics` fails on any of them.
+`orbe part <id>` prints each rating and its datasheet basis. A peak warns on any sample over it. A sustained rating warns when its RMS or mean filter passes it. A load switched on far over a sustained rating is listed at once as over now, with how long it may hold. Over now uses a 2 ms average, so a PWM load under the rating on average stays quiet. `--json` marks it `data.now`. A lasting warning ends with how long it lasted. `expect no diagnostics` fails on any of them.
 
-An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down. `orbe lint` warns `scene.led_no_resistor` first. Put a resistor in series, such as 220 ohm from 5 V.
+An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down. `orbe lint` warns `scene.led_no_resistor` first.
 
 A board's USB supply is rated 500 mA peak, and a load past that warns on the USB source. A wire from 5V to GND is `net.short`.
 
@@ -121,7 +118,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | `scene.covered_hole` | A wire end or a lead sits in a hole another part's body covers. Use a clear hole in that strip. |
 | `scene.overlap` | Two placed parts overlap. Move one so their bodies clear. |
 
-A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's forward voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance. Fix each one.
+A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's forward voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
 
 ## Not simulated
 

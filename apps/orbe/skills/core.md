@@ -1,35 +1,26 @@
 # orbe
 
-orbe simulates a circuit and the firmware on its microcontroller. This text is from the `orbe` you have installed. `orbe <command> --help` shows one command. `orbe blocks`, `orbe search <words>` and `orbe part <id>` show Blocks and parts. Do not paste their output into a scene by hand, and do not search the disk or the `orbe` binary for a part.
+orbe simulates a circuit and the firmware on its microcontroller. This text is from the `orbe` you have installed. `orbe <command> --help` shows one command. `orbe blocks`, `orbe search <words>` and `orbe part <id>` browse Blocks and parts.
 
 ## Rules
 
-- Run one `orbe skills get <name>` per command. Do not chain it after another command.
 - For a part, run `orbe part <id>`. It prints the pins, params, ratings and what it does not simulate.
-- When orbe can't show or check something the user asked for, stop and say what it can't show and why. Don't fake a test, such as one that checks only text the firmware prints about itself.
-- Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. Never `orbe close` and reopen to refresh or to restart. At hand-back, if you opened a page, run `orbe play`, leave the page running and paste its address in your reply.
+- If orbe cannot simulate or check what was asked, stop and say what is not simulated and why. A test that checks only text the firmware prints about itself does not prove the circuit works. Expect a pin, an LED or another output.
+- Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. Never `orbe close` and reopen to refresh or to restart. The address holds a local key, so give it only to this machine's user.
 - Quote only numbers orbe printed. Never invent a count, a current or a reading.
 
-## The loop
+## Commands and the check loop
 
-```bash
-# list Blocks, or find a part or a Block
-orbe blocks
-orbe search <words>
-# a close Block, in an empty folder, when the user did not ask to build from parts
-orbe add <block>
-orbe check scene.jsonc
-orbe test
-```
+`orbe search <words>` and `orbe part <id>` find a part, and `orbe add <id>…` installs it. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that already work. Start from one only when it is close and the user did not ask to build from parts, and say which Block you changed. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`.
 
-1. Start from a Block only when one is close to the circuit and the user did not ask to build it from parts. `orbe add <block>` in an empty folder writes a scene, firmware and a test that already work. Check and test, then change it. Tell the user which Block you started from and what you changed.
-2. Otherwise find each part with `orbe search <words>`, read it with `orbe part <id>`, and add it with `orbe add <id>…`.
-3. Write `scene.jsonc` with a `layout`. Load `orbe skills get scenes` for layout and seating.
-4. Run `orbe check scene.jsonc` and `orbe lint scene.jsonc` after every edit. With no path, both read `scene.jsonc`. Do what each hint says. A `part_missing` hint is the `orbe add` to run. `orbe nets` lists each net and its pins, and marks `(floating)` on a net with no DC path to ground.
-5. Build the firmware and name the file in the scene. Load `orbe skills get arduino` for a Nano or an Uno, and `orbe skills get esp32` for an ESP32-S3 board, first.
-6. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. After a firmware fix, rebuild and `orbe open` again. Save what works as `tests/<name>.test` and run `orbe test`.
-7. After a layout change, run `orbe open --headed` unless the user does not want the page. Paste the address in your reply. Add `--no-browser` only in a script or a remote shell. Check the layout if you can see it.
-8. Before you hand back, `orbe play` if you opened a page, or `orbe close`, and leave no background loop running.
+| Change | Check with | What a clean check does not establish |
+| --- | --- | --- |
+| Scene or layout | `orbe check`, then `orbe lint`. `orbe nets` lists each net and its pins. | Wire paths over part bodies, or what the firmware does |
+| Firmware | Rebuild, `orbe open`, then `step`, `get` and `expect`, or `orbe test` | The layout, or a pin or peripheral listed as not simulated |
+| Live demo | `orbe open --headed`. Add `--no-browser` only in a script or a remote shell. | The layout, unless you can see the page |
+
+After layout work, run `orbe open --headed` once unless the user does not want the page. Later edits reload in place with `orbe open`.
+Before hand-back, run `orbe play` and paste the address if a page is open, else run `orbe close`. Leave no background loop running.
 
 ## Worked example
 
