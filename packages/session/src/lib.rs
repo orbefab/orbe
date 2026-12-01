@@ -35,4 +35,4 @@ pub use reply::{
     Change, Check, Code, Colors, Data, Diagnostic, Error, Finding, Got, LedRead, Level, Light, Met,
     PartState, Reading, Reply, Screen, Snapshot, State, Stepped,
 };
-pub use target::{Reads, Ref, Target, model_reports, read_line, reads, resolve};
+pub use target::{Reads, Ref, Target, model_reports, read_line, read_refs, reads, resolve};

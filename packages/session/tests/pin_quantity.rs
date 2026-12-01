@@ -1,0 +1,125 @@
+//! A quantity on a pin is read on a part. The hint names parts that report that quantity.
+
+use std::path::{Path, PathBuf};
+
+use orbe_scene::Files;
+use orbe_session::{Code, Command, Files as SessionFiles, Live, Ref, model_reports, resolve};
+
+fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn hint(block: &str, reference: &str) -> String {
+    let scene = repo().join("blocks").join(block).join("scene.jsonc");
+    let net = orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|found| {
+        panic!(
+            "{block} did not read: {}",
+            found
+                .iter()
+                .map(|d| d.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    });
+    let reported = model_reports(&net.json, &net.blobs);
+    let reports = |engine: &str| reported.get(engine).cloned().unwrap_or_default();
+    let parsed = Ref::parse(reference).unwrap();
+    match resolve(&net.refs, &parsed, &reports) {
+        Ok(target) => panic!("{reference} resolved: {target:?}"),
+        Err(error) => {
+            assert_eq!(error.code, Code::UnknownRef, "{error:?}");
+            error.hint
+        }
+    }
+}
+
+fn listed(hint: &str) -> Vec<&str> {
+    hint.split("; ")
+        .filter(|entry| entry.starts_with('`'))
+        .collect()
+}
+
+fn reports(entry: &str, quantity: &str) -> bool {
+    let Some(rest) = entry.split("reports ").nth(1) else {
+        return false;
+    };
+    rest.replace(" and ", ", ")
+        .split(',')
+        .any(|word| word.trim() == quantity)
+}
+
+#[test]
+fn a_pin_quantity_names_only_parts_that_report_it_and_caps_the_list() {
+    let ib = hint("nano-shift-leds", "@nano.D9.ib");
+    assert_eq!(ib, "no part in this scene reports `ib`");
+
+    let iout = hint("nano-shift-leds", "@nano.D9.iout");
+    let parts = listed(&iout);
+    assert!(!parts.is_empty(), "{iout}");
+    assert!(parts.len() <= 5, "{iout}");
+    assert!(parts.iter().all(|entry| reports(entry, "iout")), "{iout}");
+    assert!(iout.contains("`nano.regulator`"), "{iout}");
+    assert!(!iout.contains("`led1`"), "{iout}");
+    assert!(!iout.contains("`r1`"), "{iout}");
+
+    let current = hint("nano-shift-leds", "@nano.D9.i");
+    let parts = listed(&current);
+    assert_eq!(parts.len(), 5, "{current}");
+    assert!(parts.iter().all(|entry| reports(entry, "i")), "{current}");
+    assert!(current.contains("and "), "{current}");
+    assert!(current.ends_with(" more"), "{current}");
+    assert!(!current.contains("reports ib"), "{current}");
+}
+
+#[test]
+fn a_pin_quantity_includes_a_nested_part_and_lists_the_pins_part_first() {
+    let current = hint("nano-keypad", "@nano.D9.i");
+    assert_ne!(current, "no part in this scene reports a quantity");
+    assert!(current.contains("`nano.led_l` reports"), "{current}");
+    assert!(listed(&current).len() <= 5, "{current}");
+    assert!(
+        listed(&current).iter().all(|entry| reports(entry, "i")),
+        "{current}"
+    );
+
+    let owned = hint("nano-keypad", "@nano.led_l.anode.i");
+    assert!(owned.starts_with("`nano.led_l` reports"), "{owned}");
+    assert!(reports(listed(&owned)[0], "i"), "{owned}");
+
+    let fade = hint("nano-led-fade", "@nano.D9.i");
+    assert!(listed(&fade).len() <= 5, "{fade}");
+    assert!(
+        listed(&fade).iter().all(|entry| reports(entry, "i")),
+        "{fade}"
+    );
+    assert!(fade.contains("`led1`") || fade.contains("more"), "{fade}");
+}
+
+#[test]
+fn an_rgb_led_hint_omits_brightness_that_get_cannot_read() {
+    let hint = hint("nano-rgb-led", "@rgb.foo");
+    assert!(!hint.contains("brightness"), "{hint}");
+    assert!(hint.contains("blue"), "{hint}");
+
+    let dir = repo().join("blocks/nano-rgb-led");
+    let mut live = Live::new("rgb-hint", SessionFiles::disk());
+    let opened = live.run(&Command::parse("open", &dir).unwrap().unwrap());
+    assert!(opened.ok(), "{}", opened.text());
+    let brightness = live.run(
+        &Command::parse("get @rgb.brightness", Path::new(""))
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(!brightness.ok(), "{}", brightness.text());
+    assert!(
+        brightness.text().contains("is 3 engine parts"),
+        "{}",
+        brightness.text()
+    );
+    let die = live.run(
+        &Command::parse("get @rgb.blue.i", Path::new(""))
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(die.ok(), "{}", die.text());
+}

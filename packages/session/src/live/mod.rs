@@ -1141,7 +1141,15 @@ impl Open {
                             }
                             _ => format!(
                                 "read one of its {}",
-                                names(Some(&self.refs), &path, &self.refs.parts[&path], &[])
+                                names(
+                                    Some(&self.refs),
+                                    &path,
+                                    &self.refs.parts[&path],
+                                    &[],
+                                    &|engine| {
+                                        self.reports.get(engine).cloned().unwrap_or_default()
+                                    },
+                                )
                             ),
                         },
                     )

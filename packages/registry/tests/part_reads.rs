@@ -6,7 +6,7 @@ mod common;
 use std::path::Path;
 
 use common::repo;
-use orbe_session::{Command, Live, Ref, read_line, reads, resolve};
+use orbe_session::{Command, Live, Ref, read_line, read_refs, reads, resolve};
 
 #[test]
 fn every_listed_ref_resolves_through_get() {
@@ -26,14 +26,23 @@ fn every_listed_ref_resolves_through_get() {
         let reported = orbe_session::model_reports(&net.json, &net.blobs);
         let reports = |engine: &str| reported.get(engine).cloned().unwrap_or_default();
         let listed = reads(&net.refs, "r1", &reports);
-        let line = read_line(&card.name, &listed);
+        let line = read_line(&listed);
+        if line.is_empty() {
+            assert!(read_refs(&listed).is_empty(), "{}", card.name);
+        } else {
+            assert!(
+                line.contains("with <name> the part's name in your scene"),
+                "{}: {line}",
+                card.name
+            );
+        }
         let refs = refs_in(&line);
-        assert_eq!(refs, expected_refs(&card.name, &listed), "{}", card.name);
+        assert_eq!(refs, read_refs(&listed), "{}", card.name);
         let mut live = Live::new("t", files);
         let opened = live.run(&Command::Open(Path::new("scene.jsonc").to_path_buf()));
         assert!(opened.ok(), "{}: {}", card.name, opened.text());
         for shown in &refs {
-            let instance = on_instance(&card.name, shown);
+            let instance = on_instance(shown);
             let parsed = Ref::parse(&instance).unwrap_or_else(|error| {
                 panic!("{} lists {shown}, which does not parse: {error}", card.name)
             });
@@ -59,20 +68,6 @@ fn every_listed_ref_resolves_through_get() {
     }
 }
 
-fn expected_refs(id: &str, listed: &orbe_session::Reads) -> Vec<String> {
-    let mut refs = Vec::new();
-    if listed.state.is_some() {
-        refs.push(format!("@{id}"));
-    }
-    for seg in &listed.segments {
-        refs.push(format!("@{id}.{seg}"));
-    }
-    if let Some(pin) = &listed.hole {
-        refs.push(format!("@{id}.{pin}"));
-    }
-    refs
-}
-
 fn refs_in(line: &str) -> Vec<String> {
     let mut refs = Vec::new();
     let mut rest = line;
@@ -85,12 +80,6 @@ fn refs_in(line: &str) -> Vec<String> {
     refs
 }
 
-fn on_instance(id: &str, shown: &str) -> String {
-    let body = shown
-        .strip_prefix('@')
-        .unwrap_or_else(|| panic!("{shown} is not a ref"));
-    let rest = body
-        .strip_prefix(id)
-        .unwrap_or_else(|| panic!("{shown} does not start with {id}"));
-    format!("@r1{rest}")
+fn on_instance(shown: &str) -> String {
+    shown.replace("<name>", "r1")
 }
