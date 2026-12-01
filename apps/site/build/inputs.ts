@@ -4,9 +4,17 @@
 // copies under /orbe/, and gives the server side the catalog as `virtual:orbe-site`.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Plugin } from "vite";
+import {
+  discoveryEntries,
+  discoveryPaths,
+  llmsFullTxt,
+  llmsTxt,
+  parseSkillsRs,
+  type SkillEntry,
+} from "../src/llms.ts";
 import { BASE } from "../src/paths.ts";
 import type { SiteData } from "../src/records.ts";
 import { blockScenes, type Catalog, partViews, readCatalog, siteData } from "./catalog.ts";
@@ -45,15 +53,19 @@ function xmlText(text: string): string {
 
 /** Absolute page URLs for https://orbefab.com/orbe/sitemap.xml. Embed routes stay out. */
 export function sitemapXml(catalog: Catalog): string {
-  const paths = [
-    "/orbe/",
-    "/orbe/blocks/",
-    "/orbe/parts/",
-    ...catalog.blocks.map((item) => item.record.name).sort().map((id) => `/orbe/blocks/${id}/`),
-    ...catalog.parts.map((item) => item.record.name).sort().map((id) => `/orbe/parts/${id}/`),
-  ];
-  const body = paths.map((path) => `  <url><loc>${xmlText(`https://orbefab.com${path}`)}</loc></url>`).join("\n");
+  const body = discoveryPaths(catalog)
+    .map((path) => `  <url><loc>${xmlText(`https://orbefab.com${path}`)}</loc></url>`)
+    .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`;
+}
+
+function readSkills(skillsFile: string): SkillEntry[] {
+  const baseDir = dirname(skillsFile);
+  return parseSkillsRs(readFileSync(skillsFile, "utf8"), skillsFile).map((skill) => ({
+    name: skill.name,
+    about: skill.about,
+    text: readFileSync(resolve(baseDir, skill.path), "utf8"),
+  }));
 }
 
 async function assemble(install: boolean): Promise<SiteData> {
@@ -112,6 +124,10 @@ async function assemble(install: boolean): Promise<SiteData> {
   if (install) cpSync(join(REPO, "scripts/install.sh"), join(PUBLIC, "install.sh"));
   writeFileSync(join(PUBLIC, "_headers"), HEADERS);
   writeFileSync(join(PUBLIC, "sitemap.xml"), sitemapXml(catalog));
+  const entries = discoveryEntries(catalog);
+  const skills = readSkills(join(REPO, "apps/orbe/src/skills.rs"));
+  writeFileSync(join(PUBLIC, "llms.txt"), llmsTxt(entries, skills, install));
+  writeFileSync(join(PUBLIC, "llms-full.txt"), llmsFullTxt(entries, skills, install));
 
   const commit = engine.orbe?.commit ?? null;
   console.log(`site: ${catalog.parts.length} parts and ${catalog.blocks.length} Blocks from ${catalog.name}, sources ${readdirSync(sources).join(", ")}`);
