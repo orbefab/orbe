@@ -7,7 +7,7 @@ orbe simulates a circuit and the firmware on its microcontroller. You describe t
 - Run one `orbe skills get <name>` per command. Do not chain it after another command.
 - For a part, run `orbe part <id>`. It prints the pins, params, ratings and what it does not simulate.
 - When orbe can't show or check something the user asked for, stop and say what it can't show and why. Don't fake a test, such as one that checks only text the firmware prints about itself.
-- Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. Never `orbe close` and reopen to refresh or to restart. Close only when no one watches the page. At hand-back, leave a watched page running and paste its address in your reply.
+- Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. Never `orbe close` and reopen to refresh or to restart. At hand-back, leave a watched page running and paste its address in your reply.
 - Quote only numbers orbe printed. Never invent a count, a current or a reading.
 
 ## The loop
@@ -28,8 +28,8 @@ orbe test
 4. Run `orbe check scene.jsonc` and `orbe lint scene.jsonc` after every edit. With no path, both read `scene.jsonc`. Do what each hint says. A `part_missing` hint is the `orbe add` to run. `orbe nets` lists each net and its pins, and marks `(floating)` on a net with no DC path to ground.
 5. Build the firmware and name the file in the scene. For a Nano or an Uno, load `orbe skills get arduino` first.
 6. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. After a firmware fix, rebuild and `orbe open` again. Save what works as `tests/<name>.test` and run `orbe test`.
-7. After a layout change, run `orbe open --headed` unless the user does not want the page. It updates the page in place. Paste the address in your reply. Do not add `--no-browser`. Check the layout if you can see it. Load `orbe skills get page` for the page.
-8. `orbe close` only when no page is open.
+7. After a layout change, run `orbe open --headed` unless the user does not want the page. Paste the address in your reply. Do not add `--no-browser`. Check the layout if you can see it. Load `orbe skills get page` for the page.
+8. Before you hand back, `orbe close` unless a page watches the session, and leave no background loop running.
 
 ## Worked example
 
