@@ -535,9 +535,17 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
             require_same(&url, &part.head.name, &part.head.version, row)?;
             let card = card_of(*part)?;
             let breadboard = breadboard(client, index, &card)?;
-            let data = serde_json::to_value(&card).expect("a card serializes");
+            let reads = part_reads(client, index, &card.name)?;
+            let read = reads
+                .as_ref()
+                .map(orbe_session::read_line)
+                .unwrap_or_default();
+            let mut data = serde_json::to_value(&card).expect("a card serializes");
+            if let Some(reads) = reads.as_ref() {
+                attach_reads(&mut data, reads);
+            }
             Ok(Done {
-                text: part::text(&card, breadboard.as_deref()),
+                text: part::text(&card, breadboard.as_deref(), &read),
                 json: json!({ "ok": true, "data": data }),
             })
         }
@@ -551,6 +559,90 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
             })
         }
     }
+}
+
+/// The refs `orbe get` accepts on `id`, from the same segments `resolve` accepts.
+/// The part and the parts it uses are fetched, placed in the scene a registry build uses,
+/// and read. `None` when the record is not a part card.
+fn part_reads(
+    client: &mut Client,
+    index: &Index,
+    id: &str,
+) -> Result<Option<orbe_session::Reads>, Fail> {
+    let mut folders = BTreeMap::new();
+    let mut queue = vec![id.to_string()];
+    let mut seen = BTreeSet::new();
+    let rows = highest(index)?;
+    while let Some(next) = queue.pop() {
+        if !seen.insert(next.clone()) {
+            continue;
+        }
+        let Some(row) = rows.get(&next).copied() else {
+            continue;
+        };
+        if row.kind != Kind::Part {
+            continue;
+        }
+        let (url, item) = client.record(row)?;
+        let Item::Part(part) = item else {
+            continue;
+        };
+        let folder = client.folder(&url, &part.head)?;
+        if let Some(bytes) = folder.get("part.jsonc") {
+            let text = String::from_utf8_lossy(bytes);
+            queue.extend(orbe_scene::catalog_part_ids(&text));
+        }
+        for dep in &part.head.registry_dependencies {
+            queue.push(dep.id.clone());
+        }
+        folders.insert(next, folder);
+    }
+    let cards = orbe_scene::cards(&folders).map_err(|detail| {
+        fail(
+            "registry",
+            format!("`{id}` did not read: {detail}"),
+            "",
+            FAILED,
+        )
+    })?;
+    let Some(card) = cards.iter().find(|card| card.name == id) else {
+        return Ok(None);
+    };
+    let files = orbe_registry::place_part(&folders, &cards, card);
+    let net = orbe_scene::read(&files, Path::new("scene.jsonc")).map_err(|found| {
+        let text = found
+            .iter()
+            .map(|d| d.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        fail(
+            "registry",
+            format!("`{id}` did not read:\n{text}"),
+            "",
+            FAILED,
+        )
+    })?;
+    let reports = orbe_session::model_reports(&net.json, &net.blobs);
+    let reads = orbe_session::reads(&net.refs, "r1", &|engine| {
+        reports.get(engine).cloned().unwrap_or_default()
+    });
+    Ok(Some(reads))
+}
+
+/// `reads` on a part card's JSON: the ref strings, and the bare ref's note when it has one.
+fn attach_reads(data: &mut Value, reads: &orbe_session::Reads) {
+    let refs = orbe_session::read_refs(reads);
+    if refs.is_empty() {
+        return;
+    }
+    let Some(object) = data.as_object_mut() else {
+        return;
+    };
+    let mut field = json!({ "refs": refs });
+    if let Some(note) = &reads.state {
+        field["note"] = json!(note);
+    }
+    object.insert("reads".to_string(), field);
 }
 
 fn breadboard(client: &mut Client, index: &Index, card: &Card) -> Result<Option<String>, Fail> {

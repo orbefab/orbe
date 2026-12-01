@@ -1031,6 +1031,7 @@ dependencies = [
  "jsonc-parser",
  "jsonschema",
  "orbe-scene",
+ "orbe-session",
  "schemars",
  "serde",
  "serde_json",

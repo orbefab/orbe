@@ -34,6 +34,8 @@ fn without_volatile(mut value: Value) -> Value {
     };
     object.remove("hash");
     object.remove("used_by");
+    // Derived from the placed part when `orbe part` runs, not stored on the card.
+    object.remove("reads");
     if let Some(files) = object.get_mut("files").and_then(Value::as_array_mut) {
         for file in files {
             if let Some(file) = file.as_object_mut() {
@@ -80,6 +82,12 @@ fn a_part_prints_where_to_buy_it_and_a_part_without_buy_says_none() {
         ),
         "{stdout}"
     );
+    assert!(
+        stdout.contains(
+            "\nread with `orbe get`, with <name> the part's name in your scene: `@<name>` (lit, dim or off), `@<name>.brightness`, `@<name>.i`, `@<name>.v`, `@<name>.p`, `@<name>.anode`, `@<name>.cathode`\n"
+        ),
+        "{stdout}"
+    );
     let (code, stdout, stderr) = orbe(&["part", "led-5mm", "--json"]);
     assert_eq!(code, 0, "{stderr}");
     let data = card_json(&stdout);
@@ -96,6 +104,19 @@ fn a_part_prints_where_to_buy_it_and_a_part_without_buy_says_none() {
             }
         ])
     );
+    assert_eq!(data["reads"]["note"], "lit, dim or off");
+    assert_eq!(
+        data["reads"]["refs"],
+        serde_json::json!([
+            "@<name>",
+            "@<name>.brightness",
+            "@<name>.i",
+            "@<name>.v",
+            "@<name>.p",
+            "@<name>.anode",
+            "@<name>.cathode"
+        ])
+    );
 
     let (code, stdout, stderr) = orbe(&["part", "atmega328p-dip28"]);
     assert_eq!(code, 0, "{stderr}");
@@ -103,6 +124,42 @@ fn a_part_prints_where_to_buy_it_and_a_part_without_buy_says_none() {
     let (code, stdout, stderr) = orbe(&["part", "atmega328p-dip28", "--json"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(card_json(&stdout).get("buy").is_none());
+}
+
+#[test]
+fn a_screen_names_the_bare_ref_and_a_board_does_not() {
+    let line = |id: &str| {
+        let (code, stdout, stderr) = orbe(&["part", id]);
+        assert_eq!(code, 0, "{stderr}{stdout}");
+        let start = stdout
+            .find("read with `orbe get`")
+            .unwrap_or_else(|| panic!("{id} has no read line:\n{stdout}"));
+        stdout[start..].lines().next().unwrap().to_string()
+    };
+    for id in ["oled-ssd1306-128x64", "max7219-matrix-8x8"] {
+        let text = line(id);
+        assert!(
+            text.contains("with <name> the part's name in your scene"),
+            "{id}: {text}"
+        );
+        assert!(text.contains("`@<name>`"), "{id}: {text}");
+        assert!(!text.contains(&format!("`@{id}`")), "{id}: {text}");
+        assert!(!text.contains(".display"), "{id}: {text}");
+        assert!(!text.contains(".led_l"), "{id}: {text}");
+    }
+    let board = line("nano-board");
+    assert!(
+        !board.contains("`@<name>`"),
+        "get @nano has no reading of its own: {board}"
+    );
+    assert!(board.contains("`@<name>."), "{board}");
+
+    let (code, stdout, stderr) = orbe(&["part", "oled-ssd1306-128x64", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let data = card_json(&stdout);
+    let refs = data["reads"]["refs"].as_array().unwrap();
+    assert_eq!(refs[0], "@<name>");
+    assert!(data["reads"].get("note").is_none(), "{}", data["reads"]);
 }
 
 #[test]

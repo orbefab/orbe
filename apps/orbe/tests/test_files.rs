@@ -306,6 +306,20 @@ fn a_ref_with_nothing_to_read_says_what_can_be_read() {
     assert_eq!(error["code"], "no_reading", "{error}");
     assert_eq!(error["hint"], "`led1` reports i, v and p");
 
+    let (error, _) = failed("open\nget @nano.D9.i\n");
+    assert_eq!(error["code"], "unknown_ref", "{error}");
+    assert_eq!(
+        error["message"],
+        "@nano.D9.i: `nano.D9` is a pin; it reads its level and voltage as `@nano.D9`, and a quantity such as current is read on a part"
+    );
+    let hint = error["hint"].as_str().unwrap();
+    assert!(
+        hint.starts_with("`btn1` reports i, v and p; `r2` reports i, v and p; `r1` reports i, v and p; `led1` reports i, v and p; `nano."),
+        "{hint}"
+    );
+    assert!(hint.contains("and ") && hint.contains(" more"), "{hint}");
+    assert_eq!(hint.matches('`').count(), 10, "{hint}");
+
     let (error, _) = failed("open\nget @nano.mcu.i\n");
     assert_eq!(
         error["hint"],

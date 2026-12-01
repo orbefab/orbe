@@ -1,7 +1,9 @@
 //! Refs as written, `@btn1` or `@nano.D13`, and what they name in the reader's map.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use orbe_engine::blob::Blobs;
 use orbe_engine::name::Quantity;
 use orbe_scene::{MapParam, MapPart, RefMap};
 use serde::{Deserialize, Serialize};
@@ -177,14 +179,6 @@ pub(crate) fn text_reading(part: &MapPart) -> Option<&str> {
         .map(|(name, _)| name.as_str())
 }
 
-/// The name of the part's reading `"of": "backlight"`, whether its LCD backlight is lit.
-pub(crate) fn backlight_reading(part: &MapPart) -> Option<&str> {
-    part.readings
-        .iter()
-        .find(|(_, reading)| reading.of == "backlight")
-        .map(|(name, _)| name.as_str())
-}
-
 /// The one character-LCD engine part (`hd44780` or `hd44780_i2c`) at `path` or among its
 /// descendants.
 pub(crate) fn lcd_engine(map: &RefMap, path: &str) -> Result<String, Error> {
@@ -258,8 +252,242 @@ pub(crate) const QUANTITIES: [Quantity; 8] = [
     Quantity::Iout,
 ];
 
-/// Walks one instance per segment from the scene. The last segment may also be a pin or a
-/// quantity. `reports` lists the quantities the engine reports for an engine part.
+/// Where a [`ROWS`] entry matches. A new reading is one more row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// The segment is the last one.
+    Last,
+    /// The segment may have names under it. Checked before a child of the same name.
+    /// A row that finds such a child returns nothing, so the child wins. A radio's `wifi`,
+    /// then `ip`, is one `Ahead` row.
+    Ahead,
+}
+
+/// One kind of reading [`ROWS`] names. `resolve` and [`reads`] both walk this list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// `brightness` when the part states `lit`.
+    Brightness,
+    /// `brightness` when a MAX7219 sits here or below, and the part states no `lit`.
+    MatrixBrightness,
+    /// `digit` when the part states a digit of its segments.
+    Digit,
+    /// The name of the reading whose `of` is this.
+    Of(&'static str),
+    /// A quantity the part's one engine reports.
+    Quantity,
+    /// A param `set` changes while a session runs.
+    Param,
+}
+
+struct Row {
+    place: Place,
+    kind: Kind,
+}
+
+/// The readings a ref can name, in the order `resolve` tries them.
+const ROWS: &[Row] = &[
+    Row {
+        place: Place::Last,
+        kind: Kind::Brightness,
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::MatrixBrightness,
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Digit,
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Of("rgb"),
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Of("hz"),
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Of("angle"),
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Of("screen"),
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Of("text"),
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Of("backlight"),
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Quantity,
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Param,
+    },
+];
+
+/// What `orbe get` can read on one part. The printed line writes `<name>` for the part's
+/// name in a scene, so a pasted catalog id is not a ref.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reads {
+    /// Words after the bare ref, such as `lit, dim or off`. Absent when that ref has none.
+    pub state: Option<String>,
+    /// `get @<name>` itself prints a reading.
+    pub bare: bool,
+    /// Segments that resolve under the part. Hole pins are left out.
+    pub segments: Vec<String>,
+    /// One hole pin. The other holes read the same way. Absent when the part has no holes.
+    pub hole: Option<String>,
+}
+
+/// The placeholder a part card uses for the name a scene gives the part.
+const SCENE_NAME: &str = "<name>";
+
+/// How many parts a pin's quantity hint names before it counts the rest.
+const HINT_PARTS: usize = 5;
+
+/// The segments [`ROWS`] offers on `path`, then its pins, holes aside.
+pub fn reads(map: &RefMap, path: &str, reports: &dyn Fn(&str) -> Vec<Quantity>) -> Reads {
+    let part = &map.parts[path];
+    let mut segments = Vec::new();
+    for row in ROWS.iter().filter(|row| row.place == Place::Last) {
+        for name in offer(row.kind, Some(map), path, part, reports) {
+            // `resolve` accepts every declared param, so `get` can say a fixed one is fixed
+            // for the run. The card names only the params `set` changes. It names `brightness`
+            // only for the one lamp `get` averages; a part of several LEDs reads each one.
+            if row.kind == Kind::Param && !part.params.get(&name).is_some_and(|spec| spec.live) {
+                continue;
+            }
+            if row.kind == Kind::Brightness && !lamp(path, part, reports) {
+                continue;
+            }
+            segments.push(name);
+        }
+    }
+    let holes: BTreeSet<&str> = part.holes.iter().map(String::as_str).collect();
+    for pin in part.pins.keys() {
+        if !holes.contains(pin.as_str()) {
+            segments.push(pin.clone());
+        }
+    }
+    let (bare, state) = own_reading(map, path, part, reports);
+    Reads {
+        state,
+        bare,
+        segments,
+        hole: part.holes.first().cloned(),
+    }
+}
+
+/// Whether `get` on the part itself prints a reading, and the words in parentheses when it
+/// has them. A module whose screen sits on a part inside it still prints that screen.
+fn own_reading(
+    map: &RefMap,
+    path: &str,
+    part: &MapPart,
+    reports: &dyn Fn(&str) -> Vec<Quantity>,
+) -> (bool, Option<String>) {
+    if lamp(path, part, reports) {
+        return (true, Some("lit, dim or off".to_string()));
+    }
+    if part
+        .readings
+        .values()
+        .any(|reading| reading.of == "contact")
+    {
+        return (true, Some("closed or open".to_string()));
+    }
+    let bare = digit_ready(map, path)
+        || (text_reading(part).is_some() && lcd_engine(map, path).is_ok())
+        || !screen_engines(map, path).is_empty()
+        || (rgb_reading(part).is_some() && one_engine(path, part, Code::NoReading).is_ok())
+        || (angle_reading(part).is_some() && one_engine(path, part, Code::NoReading).is_ok())
+        || hz_ready(path, part, reports)
+        || one_engine(path, part, Code::NoReading).is_ok_and(|engine| !reports(&engine).is_empty());
+    (bare, None)
+}
+
+/// The seven segment lamps `get` reads for a digit. Absent when the part states no digit.
+fn digit_ready(map: &RefMap, path: &str) -> bool {
+    digit_reading(&map.parts[path])
+        && crate::digit::LETTERS.iter().all(|letter| {
+            map.parts
+                .contains_key(&format!("{path}.{}", crate::digit::segment(letter)))
+        })
+}
+
+/// A frequency reading `get` can average: one engine, and it reports voltage.
+fn hz_ready(path: &str, part: &MapPart, reports: &dyn Fn(&str) -> Vec<Quantity>) -> bool {
+    hz_reading(part).is_some()
+        && one_engine(path, part, Code::NoReading)
+            .is_ok_and(|engine| reports(&engine).contains(&Quantity::V))
+}
+
+/// The refs [`reads`] names, with `<name>` standing in for the part's name in a scene.
+pub fn read_refs(reads: &Reads) -> Vec<String> {
+    let mut refs = Vec::new();
+    if reads.bare {
+        refs.push(format!("@{SCENE_NAME}"));
+    }
+    for seg in &reads.segments {
+        refs.push(format!("@{SCENE_NAME}.{seg}"));
+    }
+    if let Some(pin) = &reads.hole {
+        refs.push(format!("@{SCENE_NAME}.{pin}"));
+    }
+    refs
+}
+
+/// One short line of the refs [`reads`] named. Empty when the part has nothing to read.
+pub fn read_line(reads: &Reads) -> String {
+    let mut shown = Vec::new();
+    if reads.bare {
+        match &reads.state {
+            Some(state) => shown.push(format!("`@{SCENE_NAME}` ({state})")),
+            None => shown.push(format!("`@{SCENE_NAME}`")),
+        }
+    }
+    for seg in &reads.segments {
+        shown.push(format!("`@{SCENE_NAME}.{seg}`"));
+    }
+    if let Some(pin) = &reads.hole {
+        shown.push(format!("`@{SCENE_NAME}.{pin}` and its other holes"));
+    }
+    if shown.is_empty() {
+        return String::new();
+    }
+    format!(
+        "read with `orbe get`, with {SCENE_NAME} the part's name in your scene: {}",
+        shown.join(", ")
+    )
+}
+
+/// Quantities each engine part reports, from the model, keyed by the engine part's name.
+/// This is the set a probe lists for that model.
+pub fn model_reports(json: &str, blobs: &Blobs) -> BTreeMap<String, Vec<Quantity>> {
+    let Ok(net) = orbe_engine::netlist::parse_with(json.as_bytes(), blobs) else {
+        return BTreeMap::new();
+    };
+    net.parts()
+        .map(|(_, part)| {
+            (
+                part.name.as_str().to_string(),
+                part.model.quantities().to_vec(),
+            )
+        })
+        .collect()
+}
+
+/// Walks one instance per segment from the scene. The last segment may also be a pin, a
+/// reading from [`ROWS`], or a param. `reports` lists the quantities the engine reports for
+/// an engine part.
 pub fn resolve(
     map: &RefMap,
     r: &Ref,
@@ -277,70 +505,160 @@ pub fn resolve(
     for (i, seg) in r.below.iter().enumerate() {
         let part = &map.parts[&path];
         let last = i + 1 == r.below.len();
+        let rest = &r.below[i + 1..];
+        if let Some(hit) = match_ahead(map, &path, part, seg, rest, reports) {
+            return hit;
+        }
         if part.children.contains(seg) {
             path = format!("{path}.{seg}");
             continue;
         }
-        if last && let Some(net) = part.pins.get(seg) {
-            return Ok(Target::Pin {
-                path,
-                pin: seg.clone(),
-                net: net.clone(),
-            });
+        if part.pins.contains_key(seg) {
+            if last {
+                return Ok(Target::Pin {
+                    path,
+                    pin: seg.clone(),
+                    net: part.pins.get(seg).cloned().flatten(),
+                });
+            }
+            let asked = rest.first().map(String::as_str).unwrap_or("");
+            let quantity = QUANTITIES.iter().copied().find(|q| q.as_str() == asked);
+            return Err(unknown(
+                r,
+                format!(
+                    "`{path}.{seg}` is a pin; it reads its level and voltage as `@{path}.{seg}`, and a quantity such as current is read on a part"
+                ),
+                scene_reports(map, reports, &path, quantity, asked),
+            ));
         }
-        if last && seg == "brightness" && part.readings.contains_key("lit") {
-            return Ok(Target::Brightness { path });
+        if last {
+            for row in ROWS.iter().filter(|row| row.place == Place::Last) {
+                let offered = offer(row.kind, Some(map), &path, part, reports);
+                if offered.iter().any(|name| name == seg) {
+                    return resolve_kind(row.kind, map, path, part, seg, reports);
+                }
+                if row.kind == Kind::Quantity && QUANTITIES.iter().any(|q| q.as_str() == seg) {
+                    return resolve_kind(Kind::Quantity, map, path, part, seg, reports);
+                }
+            }
         }
-        if last && seg == "brightness" && has_max7219(map, &path) {
-            return Ok(Target::MatrixBrightness { path });
+        let reported = one_engine(&path, part, Code::NoReading)
+            .map(|engine| reports(&engine))
+            .unwrap_or_default();
+        return Err(unknown(
+            r,
+            format!("`{path}` has no pin or part named `{seg}`"),
+            names(Some(map), &path, part, &reported, reports),
+        ));
+    }
+    Ok(Target::Part(path))
+}
+
+/// A [`Place::Ahead`] row, before a child of the same name. None of [`ROWS`] is `Ahead`.
+fn match_ahead(
+    map: &RefMap,
+    path: &str,
+    part: &MapPart,
+    seg: &str,
+    rest: &[String],
+    reports: &dyn Fn(&str) -> Vec<Quantity>,
+) -> Option<Result<Target, Error>> {
+    for row in ROWS.iter().filter(|row| row.place == Place::Ahead) {
+        if part.children.iter().any(|name| name == seg) {
+            return None;
         }
-        if last && seg == "digit" && digit_reading(part) {
-            return Ok(Target::Digit { path });
+        if let Some(hit) = ahead_target(row.kind, map, path, part, seg, rest, reports) {
+            return Some(hit);
         }
-        if last && rgb_reading(part) == Some(seg.as_str()) {
+    }
+    None
+}
+
+/// What a [`Place::Ahead`] kind resolves to. Each current kind is [`Place::Last`], so this
+/// is the arm a later `Ahead` row fills in.
+fn ahead_target(
+    kind: Kind,
+    _map: &RefMap,
+    _path: &str,
+    _part: &MapPart,
+    _seg: &str,
+    _rest: &[String],
+    _reports: &dyn Fn(&str) -> Vec<Quantity>,
+) -> Option<Result<Target, Error>> {
+    match kind {
+        Kind::Brightness
+        | Kind::MatrixBrightness
+        | Kind::Digit
+        | Kind::Of(_)
+        | Kind::Quantity
+        | Kind::Param => None,
+    }
+}
+
+fn resolve_kind(
+    kind: Kind,
+    map: &RefMap,
+    path: String,
+    part: &MapPart,
+    seg: &str,
+    reports: &dyn Fn(&str) -> Vec<Quantity>,
+) -> Result<Target, Error> {
+    match kind {
+        Kind::Brightness => Ok(Target::Brightness { path }),
+        Kind::MatrixBrightness => Ok(Target::MatrixBrightness { path }),
+        Kind::Digit => Ok(Target::Digit { path }),
+        Kind::Of("rgb") => {
             let engine = one_engine(&path, part, Code::NoReading)?;
-            return Ok(Target::Color {
+            Ok(Target::Color {
                 path,
-                reading: seg.clone(),
+                reading: seg.to_string(),
                 engine,
-            });
+            })
         }
-        if last && hz_reading(part) == Some(seg.as_str()) {
-            return Ok(Target::Hertz { path });
-        }
-        if last && angle_reading(part) == Some(seg.as_str()) {
+        Kind::Of("hz") => Ok(Target::Hertz { path }),
+        Kind::Of("angle") => {
             let engine = one_engine(&path, part, Code::NoReading)?;
-            return Ok(Target::Angle {
+            Ok(Target::Angle {
                 path,
-                reading: seg.clone(),
+                reading: seg.to_string(),
                 engine,
-            });
+            })
         }
-        if last && screen_reading(part) == Some(seg.as_str()) {
+        Kind::Of("screen") => {
             let engine = one_engine(&path, part, Code::NoReading)?;
-            return Ok(Target::Screen {
+            Ok(Target::Screen {
                 path,
-                reading: seg.clone(),
+                reading: seg.to_string(),
                 engine,
-            });
+            })
         }
-        if last && text_reading(part) == Some(seg.as_str()) {
+        Kind::Of("text") => {
             let engine = lcd_engine(map, &path)?;
-            return Ok(Target::Text {
+            Ok(Target::Text {
                 path,
-                reading: seg.clone(),
+                reading: seg.to_string(),
                 engine,
-            });
+            })
         }
-        if last && backlight_reading(part) == Some(seg.as_str()) {
+        Kind::Of("backlight") => {
             let engine = lcd_engine(map, &path)?;
-            return Ok(Target::Backlight {
+            Ok(Target::Backlight {
                 path,
-                reading: seg.clone(),
+                reading: seg.to_string(),
                 engine,
-            });
+            })
         }
-        if last && let Some(&quantity) = QUANTITIES.iter().find(|q| q.as_str() == seg) {
+        Kind::Of(_) => Err(Error::new(
+            Code::NoReading,
+            format!("`{path}.{seg}` is not a reading this orbe reads"),
+            "report this with the part".to_string(),
+        )),
+        Kind::Quantity => {
+            let quantity = QUANTITIES
+                .iter()
+                .copied()
+                .find(|q| q.as_str() == seg)
+                .expect("the segment is a quantity name");
             let engine = one_engine(&path, part, Code::NoReading)?;
             let reported = reports(&engine);
             if !reported.contains(&quantity) {
@@ -350,29 +668,95 @@ pub fn resolve(
                     reports_hint(&path, &reported),
                 ));
             }
-            return Ok(Target::Quantity {
+            Ok(Target::Quantity {
                 path,
                 engine,
                 quantity,
-            });
+            })
         }
-        if last && let Some(spec) = part.params.get(seg) {
-            return Ok(Target::Param {
+        Kind::Param => {
+            let spec = part
+                .params
+                .get(seg)
+                .cloned()
+                .expect("offer listed a param the part declares");
+            Ok(Target::Param {
                 path,
-                param: seg.clone(),
-                spec: spec.clone(),
-            });
+                param: seg.to_string(),
+                spec,
+            })
         }
-        let reported = one_engine(&path, part, Code::NoReading)
-            .map(|engine| reports(&engine))
-            .unwrap_or_default();
-        return Err(unknown(
-            r,
-            format!("`{path}` has no pin or part named `{seg}`"),
-            names(part, &reported),
-        ));
     }
-    Ok(Target::Part(path))
+}
+
+/// The part is the one lamp `get` reads as lit, dim or off: `lit` and `dim` are current in
+/// amperes, and its one engine reports `i`.
+///
+/// This does not call [`one_engine`]. That builds its hint through [`names`], and [`names`]
+/// asks [`lamp`] whether `brightness` resolves.
+fn lamp(_path: &str, part: &MapPart, reports: &dyn Fn(&str) -> Vec<Quantity>) -> bool {
+    let amperes = |name: &str| {
+        part.readings.get(name).is_some_and(|reading| {
+            reading.of == "i"
+                && reading
+                    .above
+                    .as_ref()
+                    .is_some_and(|above| above.unit == "A")
+        })
+    };
+    if !(amperes("lit") && amperes("dim")) {
+        return false;
+    }
+    let [one] = part.engine.as_slice() else {
+        return false;
+    };
+    reports(&one.name).contains(&Quantity::I)
+}
+
+/// The segment names `kind` contributes on this part. Empty when it does not apply.
+fn offer(
+    kind: Kind,
+    map: Option<&RefMap>,
+    path: &str,
+    part: &MapPart,
+    reports: &dyn Fn(&str) -> Vec<Quantity>,
+) -> Vec<String> {
+    match kind {
+        Kind::Brightness if part.readings.contains_key("lit") => vec!["brightness".to_string()],
+        Kind::Brightness => Vec::new(),
+        Kind::MatrixBrightness
+            if !part.readings.contains_key("lit")
+                && map.is_some_and(|map| has_max7219(map, path)) =>
+        {
+            vec!["brightness".to_string()]
+        }
+        Kind::MatrixBrightness => Vec::new(),
+        Kind::Digit if digit_reading(part) => vec!["digit".to_string()],
+        Kind::Digit => Vec::new(),
+        Kind::Of(of) => reading_named(part, of)
+            .map(|name| vec![name.to_string()])
+            .unwrap_or_default(),
+        Kind::Quantity => {
+            let Ok(engine) = one_engine(path, part, Code::NoReading) else {
+                return Vec::new();
+            };
+            let reported = reports(&engine);
+            QUANTITIES
+                .iter()
+                .filter(|q| reported.contains(q))
+                .map(|q| q.as_str().to_string())
+                .collect()
+        }
+        Kind::Param => part.params.keys().cloned().collect(),
+    }
+}
+
+/// The name of the part's reading whose `of` is `of`.
+fn reading_named<'a>(part: &'a MapPart, of: &str) -> Option<&'a str> {
+    part.readings
+        .iter()
+        .find(|(_, reading)| reading.of == of)
+        .map(|(name, _)| name.as_str())
 }
 
 /// The flat name of the one engine part a part's own model writes. `code` is the caller's:
@@ -394,7 +778,7 @@ pub fn one_engine(path: &str, part: &MapPart, code: Code) -> Result<String, Erro
             format!("`{path}` is {} engine parts", many.len()),
             format!(
                 "a quantity or an input names one engine part; read one of its {}",
-                names(part, &[])
+                names(None, path, part, &[], &|_| Vec::new())
             ),
         )),
     }
@@ -413,8 +797,79 @@ fn unknown(r: &Ref, message: String, hint: String) -> Error {
     Error::new(Code::UnknownRef, format!("{r}: {message}"), hint)
 }
 
-/// What a ref can name inside `part`: its pins, its parts and the quantities it reports.
-pub(crate) fn names(part: &MapPart, reported: &[Quantity]) -> String {
+/// Parts `get` can name, one level at a time. The scene's top-level parts come first, in
+/// scene order, then each deeper level, so a part is listed before the parts inside it.
+fn part_paths(map: &RefMap) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut level = map.top.clone();
+    while !level.is_empty() {
+        let mut next = Vec::new();
+        for path in &level {
+            let Some(part) = map.parts.get(path) else {
+                continue;
+            };
+            out.push(path.clone());
+            for child in &part.children {
+                next.push(format!("{path}.{child}"));
+            }
+        }
+        level = next;
+    }
+    out
+}
+
+/// Parts in this scene that report `quantity`, by the ref `get` accepts. `own` is the part
+/// the pin belongs to, and it comes first when it reports that quantity. At most
+/// [`HINT_PARTS`] are named.
+fn scene_reports(
+    map: &RefMap,
+    reports: &dyn Fn(&str) -> Vec<Quantity>,
+    own: &str,
+    quantity: Option<Quantity>,
+    asked: &str,
+) -> String {
+    let mut matched = Vec::new();
+    for name in part_paths(map) {
+        let Some(part) = map.parts.get(&name) else {
+            continue;
+        };
+        let Ok(engine) = one_engine(&name, part, Code::NoReading) else {
+            continue;
+        };
+        let reported = reports(&engine);
+        let hit = quantity.is_some_and(|q| reported.contains(&q));
+        if hit {
+            matched.push((name, reported));
+        }
+    }
+    if let Some(index) = matched.iter().position(|(name, _)| name == own) {
+        let found = matched.remove(index);
+        matched.insert(0, found);
+    }
+    if matched.is_empty() {
+        return format!("no part in this scene reports `{asked}`");
+    }
+    let shown = matched.len().min(HINT_PARTS);
+    let mut lines: Vec<String> = matched[..shown]
+        .iter()
+        .map(|(name, reported)| reports_hint(name, reported))
+        .collect();
+    let more = matched.len() - shown;
+    if more > 0 {
+        lines.push(format!("and {more} more"));
+    }
+    lines.join("; ")
+}
+
+/// What a ref can name inside `part`: its pins, its parts, the quantities it reports, and the
+/// readings [`ROWS`] offers. `reported` is the caller's list, which may be empty.
+pub(crate) fn names(
+    map: Option<&RefMap>,
+    path: &str,
+    part: &MapPart,
+    reported: &[Quantity],
+    reports: &dyn Fn(&str) -> Vec<Quantity>,
+) -> String {
     let mut found = Vec::new();
     if !part.pins.is_empty() {
         found.push(format!(
@@ -429,29 +884,16 @@ pub(crate) fn names(part: &MapPart, reported: &[Quantity]) -> String {
         let names: Vec<&str> = reported.iter().map(|q| q.as_str()).collect();
         found.push(format!("quantities: {}", names.join(", ")));
     }
-    if part.readings.contains_key("lit") {
-        found.push("brightness".to_string());
-    }
-    if digit_reading(part) {
-        found.push("digit".to_string());
-    }
-    if let Some(reading) = rgb_reading(part) {
-        found.push(reading.to_string());
-    }
-    if let Some(reading) = hz_reading(part) {
-        found.push(reading.to_string());
-    }
-    if let Some(reading) = angle_reading(part) {
-        found.push(reading.to_string());
-    }
-    if let Some(reading) = screen_reading(part) {
-        found.push(reading.to_string());
-    }
-    if let Some(reading) = text_reading(part) {
-        found.push(reading.to_string());
-    }
-    if let Some(reading) = backlight_reading(part) {
-        found.push(reading.to_string());
+    for row in ROWS.iter().filter(|row| row.place == Place::Last) {
+        if matches!(row.kind, Kind::Quantity | Kind::Param) {
+            continue;
+        }
+        // A `lit` reading offers `brightness`, and `get` reads it only for the one lamp.
+        // An RGB LED states `lit` and is three engine parts, so that ref does not resolve.
+        if row.kind == Kind::Brightness && !lamp(path, part, reports) {
+            continue;
+        }
+        found.extend(offer(row.kind, map, path, part, reports));
     }
     let live = live_params(part);
     if !live.is_empty() {
