@@ -1,0 +1,134 @@
+import { at } from "./paths.ts";
+
+export const ORIGIN = "https://orbefab.com";
+
+export const HOME_DESCRIPTION =
+  "orbe runs real firmware on simulated Arduino boards, so your agent can test a circuit before you build it.";
+
+export const BLOCKS_DESCRIPTION =
+  "Small circuits that work. Play each one live in your browser.";
+
+export const partsDescription = (count: number) =>
+  `The ${count} parts of the catalog, each with its pins, ratings, 3D model and files.`;
+
+export interface DiscoveryCatalog {
+  readonly blocks: readonly { readonly record: { readonly name: string } }[];
+  readonly parts: readonly { readonly record: { readonly name: string } }[];
+}
+
+export interface PageCatalog {
+  readonly blocks: readonly {
+    readonly record: { readonly name: string; readonly title: string; readonly description?: string };
+  }[];
+  readonly parts: readonly {
+    readonly listed?: boolean;
+    readonly record: { readonly name: string; readonly title: string; readonly description?: string };
+  }[];
+}
+
+export interface PageEntry {
+  readonly path: string;
+  readonly title: string;
+  readonly description?: string;
+}
+
+function flatten(text: string | undefined): string {
+  return (text ?? "").replace(/\s+/g, " ").trim();
+}
+
+function escapeLinkText(text: string): string {
+  return flatten(text).replaceAll("]", "\\]");
+}
+
+function absoluteUrl(path: string): string {
+  return path.startsWith("https://") || path.startsWith("http://") ? path : `${ORIGIN}${path}`;
+}
+
+function partitionEntries(entries: readonly PageEntry[]) {
+  const site: PageEntry[] = [];
+  const blocks: PageEntry[] = [];
+  const parts: PageEntry[] = [];
+  for (const entry of entries) {
+    if (entry.path === at.home || entry.path === at.blocks || entry.path === at.parts) {
+      site.push(entry);
+    } else if (entry.path.startsWith(at.blocks)) {
+      blocks.push(entry);
+    } else if (entry.path.startsWith(at.parts)) {
+      parts.push(entry);
+    } else {
+      site.push(entry);
+    }
+  }
+  return { site, blocks, parts };
+}
+
+function homeDescriptionOf(site: readonly PageEntry[]): string {
+  const home = site.find((entry) => entry.path === at.home);
+  return flatten(home?.description ?? HOME_DESCRIPTION);
+}
+
+function pageBullet(entry: PageEntry): string {
+  const title = escapeLinkText(entry.title);
+  const url = absoluteUrl(entry.path);
+  const description = flatten(entry.description);
+  return description === "" ? `- [${title}](${url})` : `- [${title}](${url}): ${description}`;
+}
+
+function section(heading: string, parts: readonly string[]): string {
+  const nonEmpty = parts.filter((part) => part !== "");
+  return nonEmpty.length === 0 ? `## ${heading}` : `## ${heading}\n\n${nonEmpty.join("\n\n")}`;
+}
+
+function fullPageBlock(entry: PageEntry): string {
+  const lines = [`### ${flatten(entry.title)}`, "", `URL: ${absoluteUrl(entry.path)}`];
+  const description = flatten(entry.description);
+  if (description !== "") lines.push("", description);
+  return lines.join("\n");
+}
+
+export function discoveryPaths(catalog: DiscoveryCatalog): string[] {
+  return [
+    at.home,
+    at.blocks,
+    at.parts,
+    ...catalog.blocks.map((item) => item.record.name).sort().map(at.block),
+    ...catalog.parts.map((item) => item.record.name).sort().map(at.part),
+  ];
+}
+
+export function discoveryEntries(catalog: PageCatalog): PageEntry[] {
+  const blocks = new Map(catalog.blocks.map((item) => [at.block(item.record.name), item.record]));
+  const parts = new Map(catalog.parts.map((item) => [at.part(item.record.name), item.record]));
+  const listedPartsCount = catalog.parts.filter((item) => item.listed !== false).length;
+
+  return discoveryPaths(catalog).map((path) => {
+    if (path === at.home) return { path, title: "Get orbe", description: HOME_DESCRIPTION };
+    if (path === at.blocks) return { path, title: "Blocks", description: BLOCKS_DESCRIPTION };
+    if (path === at.parts) return { path, title: "Parts", description: partsDescription(listedPartsCount) };
+    const record = blocks.get(path) ?? parts.get(path);
+    if (record === undefined) throw new Error(`missing catalog record for ${path}`);
+    return { path, title: record.title, description: record.description };
+  });
+}
+
+export function llmsTxt(entries: readonly PageEntry[]): string {
+  const { site, blocks, parts } = partitionEntries(entries);
+  return `${[
+    "# Orbe",
+    `> ${homeDescriptionOf(site)}`,
+    section("Site", [site.map(pageBullet).join("\n")]),
+    section("Blocks", [blocks.map(pageBullet).join("\n")]),
+    section("Parts", [parts.map(pageBullet).join("\n")]),
+  ].join("\n\n")}\n`;
+}
+
+export function llmsFullTxt(entries: readonly PageEntry[]): string {
+  const { site, blocks, parts } = partitionEntries(entries);
+  return `${[
+    "# Orbe",
+    `> ${homeDescriptionOf(site)}`,
+    section("Site", site.map(fullPageBlock)),
+    section("Blocks", blocks.map(fullPageBlock)),
+    section("Parts", parts.map(fullPageBlock)),
+  ].join("\n\n")}\n`;
+}
