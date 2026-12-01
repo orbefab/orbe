@@ -797,20 +797,23 @@ fn unknown(r: &Ref, message: String, hint: String) -> Error {
     Error::new(Code::UnknownRef, format!("{r}: {message}"), hint)
 }
 
-/// Parts `get` can name, top-level parts first and each part before the parts inside it.
+/// Parts `get` can name, one level at a time. The scene's top-level parts come first, in
+/// scene order, then each deeper level, so a part is listed before the parts inside it.
 fn part_paths(map: &RefMap) -> Vec<String> {
-    fn walk(map: &RefMap, path: &str, out: &mut Vec<String>) {
-        if !map.parts.contains_key(path) {
-            return;
-        }
-        out.push(path.to_string());
-        for child in &map.parts[path].children {
-            walk(map, &format!("{path}.{child}"), out);
-        }
-    }
     let mut out = Vec::new();
-    for name in &map.top {
-        walk(map, name, &mut out);
+    let mut level = map.top.clone();
+    while !level.is_empty() {
+        let mut next = Vec::new();
+        for path in &level {
+            let Some(part) = map.parts.get(path) else {
+                continue;
+            };
+            out.push(path.clone());
+            for child in &part.children {
+                next.push(format!("{path}.{child}"));
+            }
+        }
+        level = next;
     }
     out
 }

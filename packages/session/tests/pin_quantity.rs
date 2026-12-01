@@ -87,12 +87,25 @@ fn a_pin_quantity_includes_a_nested_part_and_lists_the_pins_part_first() {
     assert!(reports(listed(&owned)[0], "i"), "{owned}");
 
     let fade = hint("nano-led-fade", "@nano.D9.i");
-    assert!(listed(&fade).len() <= 5, "{fade}");
+    let shown = listed(&fade);
+    assert!(shown.len() <= 5, "{fade}");
+    assert!(shown.iter().all(|entry| reports(entry, "i")), "{fade}");
+    let names: Vec<&str> = shown
+        .iter()
+        .map(|entry| entry.split('`').nth(1).unwrap_or(""))
+        .collect();
+    let at = |part: &str| names.iter().position(|name| *name == part);
+    let nested = names.iter().position(|name| name.starts_with("nano."));
     assert!(
-        listed(&fade).iter().all(|entry| reports(entry, "i")),
+        matches!(
+            (at("r1"), at("led1"), nested),
+            (Some(r1), Some(led1), Some(nested)) if r1 < nested && led1 < nested
+        ),
         "{fade}"
     );
-    assert!(fade.contains("`led1`") || fade.contains("more"), "{fade}");
+
+    let fade_led = hint("nano-led-fade", "@nano.led_l.anode.i");
+    assert!(fade_led.starts_with("`nano.led_l` reports"), "{fade_led}");
 }
 
 #[test]
