@@ -1664,11 +1664,21 @@ test.describe("cache", () => {
     expect(built.status === 200 && /max-age=31536000, immutable/.test(built.cache), JSON.stringify({ asset, built })).toBe(true);
   });
 
-  test("a path with @ answers the record", async ({ host }) => {
+  test("a name@version.json record revalidates like the index", async ({ host }) => {
+    const indexHit = await head(host.base, "/orbe/r/index.json");
     const index = await (await fetch(`${host.base}/orbe/r/index.json`)).json();
     const row = index.items.find((item: { url: string }) => item.url.includes("@"));
     const at = await head(host.base, `/orbe/r/${row.url}`);
-    expect(at.status === 200 && /max-age=31536000, immutable/.test(at.cache), JSON.stringify(at)).toBe(true);
+    const again = await head(host.base, `/orbe/r/${row.url}`, { "If-None-Match": at.etag ?? "" });
+    expect(
+      at.status === 200 &&
+        at.etag !== null &&
+        !/immutable/.test(at.cache) &&
+        !/max-age=31536000/.test(at.cache) &&
+        at.cache === indexHit.cache &&
+        again.status === 304,
+      JSON.stringify({ at, again, indexHit }),
+    ).toBe(true);
   });
 
   test("a path that only starts with /orbe is not this site's", async ({ host }) => {
