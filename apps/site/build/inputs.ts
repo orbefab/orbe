@@ -21,9 +21,10 @@ export const PUBLIC = join(INPUT, "public");
 const MODULE = "virtual:orbe-site";
 
 /** Workers static assets read `_headers` at the top of the assets folder, with public URL paths.
- * Hashed build files keep for a year. Hashed registry files keep for a year too, set on the
- * 200 by the Worker, since a rule here would also reach a 404 at the same path. The index and
- * the schemas keep their default, a revalidation each use against their ETag. */
+ * Hashed build files keep for a year. A file at r/files/<sha256> keeps for a year too, set on
+ * the 200 by the Worker, since a rule here would also reach a 404 at the same path. A
+ * name@version.json record revalidates like the index and the schemas, against its ETag. A
+ * rebuild can replace those bytes at the same URL, so the record is not immutable. */
 const HEADERS = `${BASE}*
   X-Content-Type-Options: nosniff
 ${BASE}assets/*

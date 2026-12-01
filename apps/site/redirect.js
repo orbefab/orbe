@@ -1,8 +1,11 @@
 // orbe 0.2.0 fetches /embedded/r/, and the install line fetches /embedded/install.sh.
 // Response.redirect drops a trailing slash, so /embedded/ would send people to /orbe.
-// A hashed registry file never changes. Those 200s keep for a year. A path with @ is
-// fetched already percent-encoded, so the asset server's 307 to %40 never happens.
-const IMMUTABLE = /^\/orbe\/r\/(?:files\/[0-9a-f]{64}|[a-z][a-z0-9-]{0,63}@[0-9]+\.[0-9]+\.[0-9]+\.json)$/;
+// Only r/files/<sha256> is named by its bytes, so only those 200s keep for a year.
+// A name@version.json record is rebuilt in place when the renderer changes, so it
+// revalidates like the index. A year-long immutable cache kept the old bytes, and
+// the Block page refused them. A path with @ is fetched already percent-encoded, so
+// the asset server's 307 to %40 never happens.
+const IMMUTABLE = /^\/orbe\/r\/files\/[0-9a-f]{64}$/;
 
 export default {
   async fetch(request, env) {
