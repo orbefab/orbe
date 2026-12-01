@@ -522,13 +522,21 @@ pub fn resolve(
                 });
             }
             let asked = rest.first().map(String::as_str).unwrap_or("");
-            let quantity = QUANTITIES.iter().copied().find(|q| q.as_str() == asked);
+            if let Some(quantity) = QUANTITIES.iter().copied().find(|q| q.as_str() == asked) {
+                return Err(unknown(
+                    r,
+                    format!(
+                        "`{path}.{seg}` is a pin; it reads its level and voltage as `@{path}.{seg}`, and a quantity such as current is read on a part"
+                    ),
+                    scene_reports(map, reports, &path, Some(quantity), asked),
+                ));
+            }
             return Err(unknown(
                 r,
                 format!(
-                    "`{path}.{seg}` is a pin; it reads its level and voltage as `@{path}.{seg}`, and a quantity such as current is read on a part"
+                    "`{path}.{seg}` is a pin. A pin reads its level and voltage as `@{path}.{seg}`. `{asked}` is not something orbe reads."
                 ),
-                scene_reports(map, reports, &path, quantity, asked),
+                String::new(),
             ));
         }
         if last {

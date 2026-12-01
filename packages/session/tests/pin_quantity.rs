@@ -3,13 +3,15 @@
 use std::path::{Path, PathBuf};
 
 use orbe_scene::Files;
-use orbe_session::{Code, Command, Files as SessionFiles, Live, Ref, model_reports, resolve};
+use orbe_session::{
+    Code, Command, Error, Files as SessionFiles, Live, Ref, model_reports, resolve,
+};
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn hint(block: &str, reference: &str) -> String {
+fn refusal(block: &str, reference: &str) -> Error {
     let scene = repo().join("blocks").join(block).join("scene.jsonc");
     let net = orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|found| {
         panic!(
@@ -28,9 +30,13 @@ fn hint(block: &str, reference: &str) -> String {
         Ok(target) => panic!("{reference} resolved: {target:?}"),
         Err(error) => {
             assert_eq!(error.code, Code::UnknownRef, "{error:?}");
-            error.hint
+            error
         }
     }
+}
+
+fn hint(block: &str, reference: &str) -> String {
+    refusal(block, reference).hint
 }
 
 fn listed(hint: &str) -> Vec<&str> {
@@ -135,4 +141,31 @@ fn an_rgb_led_hint_omits_brightness_that_get_cannot_read() {
             .unwrap(),
     );
     assert!(die.ok(), "{}", die.text());
+}
+
+/// A known quantity after a pin keeps the scene hint. A word orbe does not read does not
+/// point at parts, including when a known quantity has another word after it.
+#[test]
+fn a_word_after_a_pin_is_a_quantity_only_when_orbe_reads_it() {
+    let current = refusal("nano-led-fade", "@nano.D9.i");
+    assert_eq!(
+        current.message,
+        "@nano.D9.i: `nano.D9` is a pin; it reads its level and voltage as `@nano.D9`, and a quantity such as current is read on a part"
+    );
+    assert!(current.hint.contains("reports i"), "{current:?}");
+
+    let deeper = refusal("nano-led-fade", "@nano.D9.i.x");
+    assert_eq!(
+        deeper.message,
+        "@nano.D9.i.x: `nano.D9` is a pin; it reads its level and voltage as `@nano.D9`, and a quantity such as current is read on a part"
+    );
+    assert_eq!(deeper.hint, current.hint);
+
+    let unknown = refusal("nano-led-fade", "@nano.D9.foo");
+    assert_eq!(
+        unknown.message,
+        "@nano.D9.foo: `nano.D9` is a pin. A pin reads its level and voltage as `@nano.D9`. `foo` is not something orbe reads."
+    );
+    assert!(unknown.hint.is_empty(), "{unknown:?}");
+    assert!(!unknown.message.contains("reports"), "{unknown:?}");
 }

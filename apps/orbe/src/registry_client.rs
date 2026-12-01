@@ -24,7 +24,7 @@ use std::thread;
 
 use orbe_registry::{Index, Item, Kind, Row};
 use orbe_scene::{
-    BlockCard, Card, CardFile, Code, PlugPart, Version, breadboard_line, is_id, shell_word,
+    BlockCard, Card, CardFile, Code, PlugPart, Rating, Version, breadboard_line, is_id, shell_word,
 };
 use serde_json::{Value, json};
 
@@ -535,17 +535,18 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
             require_same(&url, &part.head.name, &part.head.version, row)?;
             let card = card_of(*part)?;
             let breadboard = breadboard(client, index, &card)?;
-            let reads = part_reads(client, index, &card.name)?;
-            let read = reads
+            let facts = part_reads(client, index, &card.name)?;
+            let read = facts
+                .reads
                 .as_ref()
                 .map(orbe_session::read_line)
                 .unwrap_or_default();
             let mut data = serde_json::to_value(&card).expect("a card serializes");
-            if let Some(reads) = reads.as_ref() {
+            if let Some(reads) = facts.reads.as_ref() {
                 attach_reads(&mut data, reads);
             }
             Ok(Done {
-                text: part::text(&card, breadboard.as_deref(), &read),
+                text: part::text(&card, breadboard.as_deref(), &read, &facts.child_ratings),
                 json: json!({ "ok": true, "data": data }),
             })
         }
@@ -561,14 +562,20 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
     }
 }
 
+/// The read line, and the ratings of this part's direct dependencies.
+struct PartFacts {
+    reads: Option<orbe_session::Reads>,
+    /// One entry per direct dependency that states a rating with a number. A part id used
+    /// many times is one entry. A rating with no number is left off, and so is a child that
+    /// then has none. `orbe part` on that child still prints an unrated line.
+    child_ratings: Vec<(String, Vec<Rating>)>,
+}
+
 /// The refs `orbe get` accepts on `id`, from the same segments `resolve` accepts.
 /// The part and the parts it uses are fetched, placed in the scene a registry build uses,
-/// and read. `None` when the record is not a part card.
-fn part_reads(
-    client: &mut Client,
-    index: &Index,
-    id: &str,
-) -> Result<Option<orbe_session::Reads>, Fail> {
+/// and read. `reads` is absent when the record is not a part card. `child_ratings` comes
+/// from those same cards: each direct dependency's own ratings, not a field of the record.
+fn part_reads(client: &mut Client, index: &Index, id: &str) -> Result<PartFacts, Fail> {
     let mut folders = BTreeMap::new();
     let mut queue = vec![id.to_string()];
     let mut seen = BTreeSet::new();
@@ -606,8 +613,12 @@ fn part_reads(
         )
     })?;
     let Some(card) = cards.iter().find(|card| card.name == id) else {
-        return Ok(None);
+        return Ok(PartFacts {
+            reads: None,
+            child_ratings: Vec::new(),
+        });
     };
+    let child_ratings = ratings_from_children(card, &cards);
     let files = orbe_registry::place_part(&folders, &cards, card);
     let net = orbe_scene::read(&files, Path::new("scene.jsonc")).map_err(|found| {
         let text = found
@@ -626,7 +637,28 @@ fn part_reads(
     let reads = orbe_session::reads(&net.refs, "r1", &|engine| {
         reports.get(engine).cloned().unwrap_or_default()
     });
-    Ok(Some(reads))
+    Ok(PartFacts {
+        reads: Some(reads),
+        child_ratings,
+    })
+}
+
+/// Ratings with a number on each direct dependency, the part id once, in id order.
+fn ratings_from_children(parent: &Card, cards: &[Card]) -> Vec<(String, Vec<Rating>)> {
+    parent
+        .uses
+        .keys()
+        .filter_map(|id| {
+            let child = cards.iter().find(|card| &card.name == id)?;
+            let ratings: Vec<Rating> = child
+                .ratings
+                .iter()
+                .filter(|rating| rating.value.is_some())
+                .cloned()
+                .collect();
+            (!ratings.is_empty()).then_some((id.clone(), ratings))
+        })
+        .collect()
 }
 
 /// `reads` on a part card's JSON: the ref strings, and the bare ref's note when it has one.

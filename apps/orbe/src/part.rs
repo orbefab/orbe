@@ -2,10 +2,16 @@
 
 use std::collections::BTreeMap;
 
-use orbe_scene::{BlockCard, Card, holes_text, param_sentence, si_amount, strip_text};
+use orbe_scene::{BlockCard, Card, Rating, holes_text, param_sentence, si_amount, strip_text};
 use orbe_session::BRIGHTNESS_WINDOW;
 
-pub fn text(card: &Card, breadboard: Option<&str>, read: &str) -> String {
+/// When `card` lists no ratings, `from_children` is printed in their place, each part id once.
+pub fn text(
+    card: &Card,
+    breadboard: Option<&str>,
+    read: &str,
+    from_children: &[(String, Vec<Rating>)],
+) -> String {
     let mut lines = Vec::new();
     lines.push(format!("{}  {}", card.name, card.version));
     lines.push(card.title.clone());
@@ -16,7 +22,6 @@ pub fn text(card: &Card, breadboard: Option<&str>, read: &str) -> String {
         lines.push(format!("datasheet  {datasheet}"));
     }
     lines.push(format!("license  {}", card.license));
-    lines.push(format!("hash  {}", card.hash));
     if let Some(description) = &card.description {
         lines.push(String::new());
         lines.push(description.clone());
@@ -95,19 +100,19 @@ pub fn text(card: &Card, breadboard: Option<&str>, read: &str) -> String {
     }
     lines.push(String::new());
     lines.push("ratings".into());
-    push_or_none(&mut lines, card.ratings.is_empty());
-    for rating in &card.ratings {
-        let shown = match (rating.value, rating.unit.as_deref()) {
-            (Some(value), Some(unit)) => si_amount(value, unit),
-            _ => "unrated".to_string(),
-        };
-        let basis = rating.basis.as_ref().map(basis_text).unwrap_or_default();
-        let note = if rating.characterized {
-            " (characterized load)"
-        } else {
-            ""
-        };
-        lines.push(format!("  {}  {shown}{basis}{note}", rating.name));
+    if !card.ratings.is_empty() {
+        for rating in &card.ratings {
+            lines.push(rating_line(rating, "  "));
+        }
+    } else if !from_children.is_empty() {
+        for (id, ratings) in from_children {
+            lines.push(format!("  {id}"));
+            for rating in ratings {
+                lines.push(rating_line(rating, "    "));
+            }
+        }
+    } else {
+        lines.push("  none".into());
     }
     lines.push(String::new());
     lines.push("not simulated".into());
@@ -120,30 +125,12 @@ pub fn text(card: &Card, breadboard: Option<&str>, read: &str) -> String {
             .unwrap_or_default();
         lines.push(format!("  {}{pins}: {}", gap.what, gap.why));
     }
-    if let Some(docs) = &card.docs {
-        lines.push(String::new());
-        lines.push("docs".into());
-        for doc in docs {
-            match &doc.url {
-                Some(url) => lines.push(format!("  {}  {url}", doc.name)),
-                None => lines.push(format!("  {}", doc.name)),
-            }
-        }
-    }
     lines.push(String::new());
     lines.push("buy".into());
     let links = card.buy.as_deref().unwrap_or_default();
     push_or_none(&mut lines, links.is_empty());
     for link in links {
         lines.push(format!("  {}  {}  {}", link.seller, link.url, link.checked));
-    }
-    lines.push(String::new());
-    lines.push("files".into());
-    for file in &card.files {
-        lines.push(format!(
-            "  {}  {} bytes  {}  {}",
-            file.path, file.bytes, file.sha256, file.license
-        ));
     }
     if !card.uses.is_empty() {
         lines.push(String::new());
@@ -300,6 +287,20 @@ fn maker_line(card: &Card) -> Option<String> {
         }
     }
     Some(line)
+}
+
+fn rating_line(rating: &Rating, indent: &str) -> String {
+    let shown = match (rating.value, rating.unit.as_deref()) {
+        (Some(value), Some(unit)) => si_amount(value, unit),
+        _ => "unrated".to_string(),
+    };
+    let basis = rating.basis.as_ref().map(basis_text).unwrap_or_default();
+    let note = if rating.characterized {
+        " (characterized load)"
+    } else {
+        ""
+    };
+    format!("{indent}{}  {shown}{basis}{note}", rating.name)
 }
 
 fn push_or_none(lines: &mut Vec<String>, empty: bool) {
