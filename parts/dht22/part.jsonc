@@ -5,7 +5,7 @@
 {
   "format": 7,
   "part": "dht22",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "DHT22 (AM2302) temperature and humidity sensor",
   "summary": "Digital temperature and humidity sensor that reports -40 to 80 °C and relative humidity, each to 0.1, over one data line, at most once every 2 s.",
   "tags": ["dht22", "am2302", "temperature", "thermometer", "humidity", "hygrometer", "sensor", "one-wire", "single-wire", "digital", "through-hole"],
@@ -46,7 +46,7 @@
   },
   "not_simulated": [
     { "what": "accuracy", "why": "A read is the world's value rounded to 0.1. The sheet allows ±2 %RH (±5 at most) and ±0.5 °C." },
-    { "what": "response time", "why": "A measurement reads the world at its time. The sheet takes about 5 s to follow a humidity step and 10 s for temperature, to 63 %." },
+    { "what": "response time", "why": "A read sends the measurement taken at the end of the read before. A set shows one read later. A read sooner than 2 s after the last answered read gets no answer. A read sooner than 2 s after power-on gets no answer. The sheet takes about 5 s to follow a humidity step and 10 s for temperature, to 63 %." },
     { "what": "range", "why": "Temperature reads -40 to 80 °C, the sheet's measuring range (table 3); the scene's temperature past it reads the nearer end and warns rating.temperature. The sheet does not say what the part reads out there, or whether it is damaged." },
     { "what": "supply", "why": "The sensor answers at any supply. The sheet asks for 3.3 to 5.5 V, and the levels and pull-up above are its 5 V values." },
     { "what": "timing spread", "why": "Every reply has the sheet's typical times: 80 us response low and high, 50 us bit lows, 26 us and 70 us highs, 50 us last low, 30 us after the start." },
