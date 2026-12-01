@@ -1,7 +1,7 @@
 {
   "format": 1,
   "part": "tactile-switch-ntc013",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "Tactile switch, NTC013, 4.2 x 3.2",
   "summary": "N&H Technology NTC013 SMT tact switch, 4.2 x 3.2 x 2.5 mm, with a 160 gf press.",
   "tags": ["switch", "button", "tactile", "smt"],
@@ -65,6 +65,6 @@
   },
   "not_simulated": [{
     "what": "contact rating",
-    "why": "The drawing rates the contact at DC 16 V and 50 mA maximum. A switch has no ratings object, so that limit is not checked. The 160 ± 50 gf row is 100,000 cycles and the 260 ± 70 gf row is 50,000 cycles."
+    "why": "The real switch's contact is rated for 16 V and 50 mA, and the simulation does not check that limit."
   }]
 }

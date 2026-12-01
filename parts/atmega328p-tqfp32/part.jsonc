@@ -2,7 +2,7 @@
 // packages/engine/tests/circuits/atmega-board-button/netlist.json, part `mcu`. The ratings
 // cite DS40002061B §29.1 directly, and `active_current` and `reset_current` cite its pages.
 {
-  "format": 7, "part": "atmega328p-tqfp32", "version": "0.2.3", "title": "ATmega328P, TQFP-32", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "atmega328p-tqfp32", "version": "0.2.4", "title": "ATmega328P, TQFP-32", "license": "MIT OR Apache-2.0",
   "summary": "ATmega328P-AU in a 7 x 7 mm TQFP-32: an 8-bit AVR microcontroller with 32 KB of flash. The dot marks the lead-1 corner.",
   "tags": ["microcontroller", "avr", "tqfp"],
   "docs": {
@@ -71,8 +71,8 @@
     },
   },
   "not_simulated": [
-    { "what": "output saturation", "why": "Each output stage is linear, 25 ohm from its rail, read at 20 mA. A real driver saturates far past that, so a pin shorted to the other rail reads 200 mA at 5 V, about twice a real pin's current. `rating.current` reads the model's current." },
-    { "what": "clamp diodes", "why": "No protection diode conducts, so a pin driven past VCC or below GND draws no clamp current. `rating.voltage` reports the pin." },
-    { "what": "supply current", "why": "The core's own draw is a conductance from VCC to GND that draws the sheet's typical 11.4 mA at 5 V and 16 MHz while it runs, and its typical 2.0 mA while RESET or a brown-out holds it in reset, so each scales with VCC. A real chip's draw moves with the sketch, sleep modes, the clock and the part, and the sheet's typical curves are not tested limits. The ratings sum this draw with the pins' currents through VCC and GND." },
+    { "what": "output saturation", "why": "A real pin driver saturates at high current, and the simulated pin stays a 25 ohm resistance, so a shorted pin reads about twice a real pin's current." },
+    { "what": "clamp diodes", "why": "A real pin's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current." },
+    { "what": "supply current", "why": "A real chip's supply current moves with the sketch, sleep modes and clock, and the simulated chip draws the sheet's typical while it runs or sits in reset." },
   ],
 }

@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "npn-l8050-sot23",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "NPN transistor, L8050 (SOT-23)",
   "summary": "Leshan L8050QLT1G NPN transistor in SOT-23, marked 1YC, for up to 800 mA.",
   "tags": ["transistor", "bjt", "npn", "switch", "sot-23"],
@@ -132,9 +132,9 @@
     }
   },
   "not_simulated": [
-    { "what": "beta roll-off", "why": "Beta does not fall at high or low current. hFE is specified at 100 mA, and the board uses this transistor at well under 1 mA." },
-    { "what": "switching times", "why": "The capacitances are constant and there is no transit time, so a saturated switch has no storage time." },
-    { "what": "breakdown", "why": "The junctions do not break down. VCEO (25 V), VCBO (40 V) and VEBO (5 V) are not checked." },
-    { "what": "temperature", "why": "The fit is the 25 C traces. The sheet also draws 150 C traces, and the engine has no temperature." }
+    { "what": "beta roll-off", "why": "A real L8050's gain falls at high and low current, and the simulated one keeps a fixed gain." },
+    { "what": "switching times", "why": "A real saturated transistor takes time to turn off, and the simulated one has no storage time." },
+    { "what": "breakdown", "why": "A real L8050 breaks down past 25 V collector-emitter, 40 V collector-base or 5 V emitter-base, and the simulation does not check those limits." },
+    { "what": "temperature", "why": "A real L8050 changes with temperature, and the simulated one keeps its 25 C fit." }
   ]
 }

@@ -2,7 +2,7 @@
 // Values are from Torex ETR0305_004b: the p5 Electrical Characteristics Chart row for 3.3 V,
 // the p4 table, and the p3 absolute maximum ratings.
 {
-  "format": 5, "part": "xc6206-sot23", "version": "0.1.1", "title": "XC6206 3.3 V regulator, SOT-23", "license": "MIT OR Apache-2.0",
+  "format": 5, "part": "xc6206-sot23", "version": "0.1.2", "title": "XC6206 3.3 V regulator, SOT-23", "license": "MIT OR Apache-2.0",
   "summary": "Torex XC6206P332MR, a fixed 3.3 V low-dropout regulator in SOT-23 for loads up to 200 mA from up to 6 V in.",
   "tags": ["regulator", "ldo", "sot-23", "power", "662k"],
   "docs": { "Torex XC6206 ETR0305_004b": "https://media.githubusercontent.com/media/eiten/EWS/main/doc/datasheets/XC6206P332MR-G.pdf" },
@@ -26,6 +26,6 @@
     "pins": { "in": "VIN", "out": "VOUT", "gnd": "VSS" },
   },
   "not_simulated": [
-    { "what": "foldback", "why": "p5 gives a short-circuit current of 100 mA typical: past its limit the output current folds back. The engine's current limit is flat at 200 mA." },
+    { "what": "foldback", "why": "A real XC6206 folds its current back to about 100 mA into a short, and the simulated limit stays flat at 200 mA." },
   ],
 }

@@ -19,7 +19,7 @@ Exact pins, on-board wiring, simulated functions, supplies and unsimulated pins 
 - On-board: D13 (PB5) drives yellow `led_l` (`@uno.led_l`) directly via `r_l` (1 kohm, unbuffered, unlike official Uno R3); green `led_on` on 5V via 1 kohm; RESET has `sw_reset`, 10 kohm `r_reset`, `d_reset`, 100 nF `c_reset`; D0 joins CH340G TXD via 1 kohm `r_txd`; D1 UART0 TX; 100 nF `c_aref` on AREF.
 - Functions and roles: same ATmega328P functions/roles as `nano-board`, with 6 ADC pins (A0-A5; no A6/A7). `INPUT_PULLUP` on D13 reads low (~1.45 V, unbuffered `led_l`).
 - Supplies: 5V/IOREF from USB 5 V (500 mA peak) via 0.15 ohm PTC, FDN340P PMOS (2 A / 0.5 W). 3V3 from `reg_3v3` (LP2985-33, 150 mA / 0.49 W, limit 350 mA). MCU ratings match Nano.
-- Not simulated: `VIN` (The barrel jack feeds it. The board runs from USB. Wire to it is `not_simulated`), barrel jack, 5 V regulator, USB/VIN switchover, PTC trip, USB data, `Serial.read()`, `led_tx`/`led_rx`, rail caps, Nano's ATmega328P gaps.
+- Not simulated: `VIN` (The real Uno feeds VIN from its barrel jack, and the simulated board runs from USB, so this pin is unpowered. Wire to it is `not_simulated`), barrel jack, 5 V regulator, USB/VIN switchover, PTC trip, USB data, `Serial.read()`, `led_tx`/`led_rx`, rail caps, Nano's ATmega328P gaps.
 
 ### `esp32s3-devkitc-1`
 

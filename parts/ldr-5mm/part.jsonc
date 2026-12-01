@@ -5,7 +5,7 @@
 {
   "format": 5,
   "part": "ldr-5mm",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "Photoresistor, 5 mm CdS (GL5528)",
   "summary": "5 mm cadmium-sulphide light-dependent resistor. Its resistance falls as light rises, from 1 MΩ in the dark to 10 to 20 kΩ at 10 lx.",
   "tags": ["ldr", "photoresistor", "photocell", "cds", "light sensor", "light", "brightness", "sensor", "voltage divider", "analog", "through-hole"],
@@ -34,10 +34,10 @@
     },
   },
   "not_simulated": [
-    { "what": "response time", "why": "The resistance follows the light at once. The sheet gives 20 ms to rise and 30 ms to fall, and longer in the dark: the dark resistance is the one ten seconds after the light goes off." },
-    { "what": "spread between cells", "why": "Every cell is the center of the sheet's 10 to 20 kΩ at 10 lx, so a real one can read up to a third higher or lower." },
-    { "what": "light history and color", "why": "The fit is the sheet's test: light source A at 2856 K, after two hours at 400 to 600 lx. The cell peaks at 540 nm, and the engine's `light` is lux with no color." },
-    { "what": "temperature", "why": "The fit is at 25 C. The sheet's p3 curve moves the resistance by about 20 % between -20 C and 40 C." },
-    { "what": "maximum voltage", "why": "The sheet allows 150 V in the dark. The engine checks only the power rating." },
+    { "what": "response time", "why": "A real LDR takes tens of milliseconds to follow light and much longer in the dark, and the simulated one follows at once." },
+    { "what": "spread between cells", "why": "Real LDRs vary by up to a third at 10 lx, and every simulated cell sits at the middle of the sheet's range." },
+    { "what": "light history and color", "why": "A real LDR's resistance depends on the light's color and its recent history, and the simulated one reads only the scene's lux." },
+    { "what": "temperature", "why": "A real LDR's resistance drifts with temperature, and the simulated one keeps its 25 C curve." },
+    { "what": "maximum voltage", "why": "A real LDR can fail above 150 V, and the simulation checks only its power." },
   ],
 }

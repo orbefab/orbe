@@ -4,7 +4,7 @@
 {
   "format": 7,
   "part": "keypad-4x4-key",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "4x4 membrane keypad key (internal)",
   "summary": "Unlisted momentary membrane dome switch forming one key of a 4x4 matrix keypad. Clicking the key cap on the page or running `press` closes contacts a and b.",
   "tags": ["switch", "button", "keypad", "membrane", "internal"],
@@ -117,6 +117,6 @@
     },
   },
   "not_simulated": [
-    { "what": "operating force", "why": "Adafruit 3844 specifies 160 to 180 g actuation force; a press is a contact change and force is not modelled." },
+    { "what": "operating force", "why": "A real key needs a firm press, and the simulated press is only a contact change." },
   ],
 }

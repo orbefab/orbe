@@ -10,7 +10,7 @@
 {
   "format": 6,
   "part": "lcd1602",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "LCD display module, 16 x 2 blue, HD44780, parallel",
   "summary": "Blue 16 x 2 character LCD module with an HD44780U on a 4-bit or 8-bit parallel bus and a 16-pin header. LiquidCrystal drives it.",
   "tags": ["lcd", "1602", "16x2", "hd44780", "parallel", "liquidcrystal", "display", "screen", "character-lcd"],
@@ -26,8 +26,8 @@
     "datasheet": "Vishay LCD-016N002B, Document Number 37295",
   },
   "uses": {
-    "hd44780-1602": "0.1.0",
-    "lcd1602-backlight": "0.1.0",
+    "hd44780-1602": "0.1.1",
+    "lcd1602-backlight": "0.1.1",
     "pin-header-1x16": "0.1.0",
     "resistor-0603": "0.2.0",
   },
@@ -87,17 +87,17 @@
     {
       "what": "the bias ladder's resistance",
       "pins": ["V0"],
-      "why": "The controller makes its LCD levels on a ladder of five equal resistors from VDD to V0 (Hitachi Figure 21, p. 37), so an open V0 sits at VDD and the glass is blank. Neither sheet gives the ladder's value, so 10 kohm stands in for it, and a contrast pot's wiper on V0 reads a little higher than the pot alone would give.",
+      "why": "The real controller's internal ladder from VDD to V0 has an unpublished value, and the simulation uses 10 kohm, so a contrast wiper reads slightly high.",
     },
     {
       "what": "the module's supply range",
       "pins": ["VDD"],
-      "why": "Vishay rates the module 4.7 V to 5.3 V (p. 1). The controller powers up once VDD rises to 2.7 V and keeps running until VDD falls below 2.4 V (Hitachi gives no falling threshold, so 2.4 V is an estimate), and the glass needs VDD - V0 of at least 3.0 V. A bus cycle while powered with VDD below 4.7 V runs and warns chip.protocol rule low_supply. A supply between 5.3 V and 7.0 V does not warn, and over 7.0 V warns rating.voltage.",
+      "why": "The real module is rated for 4.7 V to 5.3 V, and the simulated one keeps running outside that, warning below 4.7 V and above 7 V.",
     },
     {
       "what": "blue transmissive visibility",
       "pins": ["A", "K"],
-      "why": "On a blue negative transmissive 1602 LCD, characters are only visible while the backlight is lit. `@<lcd>.text` is blank while the display is off, the backlight is dark, or VDD - V0 is under 3.0 V.",
+      "why": "Text on real blue transmissive glass needs the backlight, so the simulated text reading is blank while the backlight is dark or the contrast is too low.",
     },
   ],
 }

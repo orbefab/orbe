@@ -23,7 +23,7 @@
 {
   "format": 7,
   "part": "esp32s3-devkitc-1",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "ESP32-S3-DevKitC-1 v1.1",
   "summary": "ESP32-S3-DevKitC-1 v1.1 with the N16R8 module. Two 1x22 headers, USB-UART on U0RXD, and the addressable RGB LED on GPIO38.",
   "tags": ["board", "microcontroller", "esp32-s3", "usb", "esp32", "esp32s3", "devkit"],
@@ -35,10 +35,10 @@
   },
   "real": { "maker": "Espressif", "number": "ESP32-S3-DevKitC-1-N16R8", "datasheet": "ESP32-S3-DevKitC-1 v1.1 User Guide" },
   "uses": {
-    "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.2", "esp32s3-wroom-1-n16r8": "0.2.3",
-    "lesd5d5-sod523": "0.2.1", "npn-l8050-sot23": "0.2.2", "pin-header-1x22": "0.2.0",
-    "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.2", "sk68xxmini-hs": "0.2.3",
-    "tactile-switch-ntc013": "0.2.1", "usb-micro-b": "0.2.1"
+    "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.3", "esp32s3-wroom-1-n16r8": "0.2.4",
+    "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.3", "pin-header-1x22": "0.2.0",
+    "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.3", "sk68xxmini-hs": "0.2.4",
+    "tactile-switch-ntc013": "0.2.2", "usb-micro-b": "0.2.2"
   },
   "params": { "app": {}, "partitions": {} },
   "ground": "j2.GND",
@@ -270,9 +270,9 @@
     }
   ],
   "not_simulated": [
-    { "what": "RST", "pins": ["RST"], "why": "J1 pin 3 is EN, the chip's CHIP_PU. The esp32s3 kind has no reset pin. The sheet's truth table for DTR and RTS still wires Q1 and Q2, and the model does not reset when EN moves." },
-    { "what": "GPIO35, GPIO36 and GPIO37", "pins": ["GPIO35", "GPIO36", "GPIO37"], "why": "The user guide says that on an octal-SPI WROOM module these three pins are used inside the module and are not available. J3 still brings them out, as the header table lists them." },
-    { "what": "the second USB 5 V", "why": "J2 and J4 are each an ideal 5 V host. The sheet diode-ORs them onto VCC_5V through 1N5819HW-7-F parts D1 and D7. That diode is not the catalog diode, so only J2's VBUS feeds the regulator and the 5V pin. J4's VBUS stays on its own net. J4 D- and D+ still go to GPIO19 and GPIO20." },
-    { "what": "parts the sheet shows and this board does not place", "why": "R11 5.1k and D5, the red power LED. C6 1 uF on CHIP_PU (the reset delay capacitor), C12 1 uF with R19 22.1k and R18 47.5k on the bridge VBUS pin, R16 1k from the bridge RSTb to 3.3 V, and the parts marked NC (R14 10k, C13 0.1 uF, C14 0.1 uF, C15 10 uF). The bridge model does not read RSTb or VBUS. R7, R8, R9, R13, R17 and R24 are 0 ohm links and are wires." }
+    { "what": "RST", "pins": ["RST"], "why": "On the real board RST resets the ESP32-S3, and the simulated chip has no reset pin, so this pin does nothing." },
+    { "what": "GPIO35, GPIO36 and GPIO37", "pins": ["GPIO35", "GPIO36", "GPIO37"], "why": "On the real octal-PSRAM module these pins belong to the PSRAM, so the simulation leaves them unconnected though the header brings them out." },
+    { "what": "the second USB 5 V", "why": "The real board feeds 5 V from either USB port through diodes, and the simulated board feeds it from the UART port only." },
+    { "what": "parts the sheet shows and this board does not place", "why": "The real board also carries a red power LED, a reset delay capacitor and a few bridge parts, and the simulated board leaves them out." }
   ]
 }

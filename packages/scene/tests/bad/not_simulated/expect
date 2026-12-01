@@ -1,1 +1,1 @@
-not_simulated scene.jsonc:16:6 | nano.crystal.1: The engine's chips take their clock as a value.
+not_simulated scene.jsonc:16:6 | nano.crystal.1: A real crystal sets a chip's clock, and the simulated chips run from a fixed clock value, so this pin carries no signal.

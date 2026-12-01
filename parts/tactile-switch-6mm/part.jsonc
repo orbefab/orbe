@@ -1,7 +1,7 @@
 {
   "format": 1,
   "part": "tactile-switch-6mm",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "Push button, 6 mm",
   "summary": "Momentary 6 x 6 mm tact switch with four legs. Legs 1-2 are joined, legs 3-4 are joined, and pressing joins the two pairs.",
   "tags": ["button", "switch", "input", "momentary", "through-hole", "pushbutton", "tact", "tactile"],
@@ -33,6 +33,6 @@
     "pretravel": { "value": 0.25, "unit": "mm", "source": { "datasheet": { "doc": "Omron B3F", "at": "Operating Characteristics, 6 x 6 mm, pretravel", "basis": "nominal" } } },
   },
   "not_simulated": [
-    { "what": "operating force", "why": "A press is a contact change. Force and travel are drawing facts only." },
+    { "what": "operating force", "why": "A real switch needs a push of some force and travel, and the simulated press is only a contact change." },
   ],
 }

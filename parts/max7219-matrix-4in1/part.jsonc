@@ -7,7 +7,7 @@
 {
   "format": 7,
   "part": "max7219-matrix-4in1",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "MAX7219 4-in-1 32 x 8 LED dot matrix module (FC-16)",
   "summary": "Four chained 8 x 8 red LED dot matrices (32 x 8, FC-16) with MAX7219 drivers, 10 kΩ RSET and 5-pin IN/OUT headers. Works with MD_Parola.",
   "tags": ["max7219", "led", "matrix", "dot", "dot-matrix", "8x8", "32x8", "4-in-1", "fc-16", "parola", "1088as", "display", "screen", "spi"],
@@ -24,8 +24,8 @@
   },
   "uses": {
     "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.2",
-    "max7219-8x8": "0.1.0",
+    "capacitor-tantalum-3216": "0.2.3",
+    "max7219-8x8": "0.1.1",
     "pin-header-1x5": "0.1.0",
     "resistor-0603": "0.2.0",
   },
@@ -134,7 +134,7 @@
   "not_simulated": [
     {
       "what": "external 5 V supply budget at full brightness",
-      "why": "With all 256 LEDs lit at maximum intensity and 10 kohm RSET, four chained MAX7219 ICs can draw over 1 A. Powering a 4-in-1 module from an Arduino 5V pin works at moderate intensity or sparse text, as on a bench, while full-screen high-intensity patterns can overload a USB 5V rail."
+      "why": "All 256 LEDs at full brightness draw over 1 A, more than a USB 5 V pin can give, so a full bright screen needs its own 5 V supply."
     },
   ],
 }

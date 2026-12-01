@@ -10,9 +10,9 @@
 {
   "format": 7,
   "part": "servo-sg90",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "title": "SG90 micro servo",
-  "summary": "Tower Pro SG90, a 9 g 180° micro servo, 0.12 s per 60° at 4.8 V. Its 3-pin female lead is brown GND, red VCC, orange SIGNAL.",
+  "summary": "Tower Pro SG90, a 9 g 180° micro servo, 0.12 s per 60° at 4.8 V, starting at 90°. Pulses of 0.5 to 2.4 ms span 0° to 180°.",
   "tags": ["servo", "sg90", "motor", "pwm", "hobby", "starter"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -48,9 +48,9 @@
     "horn": { "node": "horn", "turn": [0, 0, -1], "range": { "value": 180, "unit": "deg" }, "by": "angle" }
   },
   "not_simulated": [
-    { "what": "load and stall", "why": "Nothing pushes on the shaft, so the 1.8 kg·cm stall torque and the 520 mA stall current from the sheets are not states. The current is 140 mA while the shaft is moving and 5 mA while it holds." },
-    { "what": "pulse width", "why": "The angle is the straight line from 0.5 ms at 0° to 2.4 ms at 180°. A pulse outside that range clamps at the nearer stop. The shaft powers on at 90°. When the signal stays low for 22 ms, the shaft stays where it is." },
-    { "what": "speed off the two cited points", "why": "Tower Pro and Luxorparts state 0.12 s per 60° at 4.8 V. Luxorparts states 0.10 s per 60° at 6 V. Between 4.8 V and 6 V the speed is the straight line through those two figures. Below 4.8 V, down to 3.0 V, no slower figure is cited, so the speed is the 4.8 V figure times the supply over 4.8 V. Below 4.5 V the part warns supply. 4.5 V is the low end of the range the Nano's 5 V pin can read, so that pin does not warn. At 6 V and above it holds the 6 V speed." },
-    { "what": "supply below 3.0 V", "why": "The AA51880 sheet lists no operating supply range, no UVLO and no restart level. Its 2.3 V is VREG minimum, the regulator output at Vcc 4.8 V. 4tronix lists an SG90 operating voltage of 3.0 V to 7.2 V, the lowest such minimum among the cited sheets. Below 3.0 V the shaft stays put and the draw is none. Above 3.0 V it follows, including after a dip below 3.0 V. When the 140 mA moving draw itself pulls the supply under 3.0 V, the shaft holds and the part warns that the supply sags under the moving draw. A real SG90 browns out and jitters there, because the controller resets and tries again. The model holds the shaft instead of buzzing, and the draw returns to the 5 mA hold as soon as the rail recovers." }
+    { "what": "load and stall", "why": "A real SG90 slows and stalls under load, and nothing pushes on the simulated shaft, so it never stalls." },
+    { "what": "pulse width", "why": "Real SG90s differ in the pulse widths that reach each end, and the simulated one uses one fixed measured range." },
+    { "what": "speed off the two cited points", "why": "A real SG90's speed depends on its supply and load, and the simulated one follows the sheets' speeds at 4.8 V and 6 V and slows below that." },
+    { "what": "supply below 3.0 V", "why": "A real SG90 browns out, resets and jitters when its supply sags below about 3 V, and the simulated servo holds its shaft still." }
   ]
 }

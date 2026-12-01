@@ -1,7 +1,7 @@
 {
   "format": 1,
   "part": "capacitor-ceramic-disc",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "Capacitor, ceramic disc",
   "summary": "Small unpolarized ceramic disc capacitor with two leads on 5 mm, for decoupling, filtering and debouncing. Set its capacitance.",
   "tags": ["capacitor", "ceramic", "passive", "decoupling", "filter", "debounce", "through-hole"],
@@ -15,8 +15,8 @@
   },
   "model": { "kind": "capacitor" },
   "not_simulated": [
-    { "what": "voltage rating", "why": "The engine's capacitor has no rating, so a voltage past the disc's rating never warns." },
-    { "what": "DC bias and temperature", "why": "The capacitance is constant. A real X7R or Y5V disc loses capacitance with DC voltage and temperature." },
-    { "what": "tolerance, ESR and leakage", "why": "The capacitor is ideal." },
+    { "what": "voltage rating", "why": "A real disc capacitor can fail past its voltage rating, and the simulated capacitor has none, so it never warns." },
+    { "what": "DC bias and temperature", "why": "A real X7R or Y5V disc loses capacitance with DC voltage and temperature, and the simulated one keeps its value." },
+    { "what": "tolerance, ESR and leakage", "why": "A real disc has tolerance, series resistance and leakage, and the simulated capacitor is ideal." },
   ],
 }

@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "nmos-irf520-to220",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "N-channel MOSFET, IRF520 (TO-220)",
   "summary": "100 V, 9.2 A N-channel power MOSFET in TO-220. It is not logic-level: it turns fully on with a 10 V gate.",
   "tags": ["transistor", "mosfet", "nmos", "switch", "power", "motor", "through-hole"],
@@ -24,11 +24,11 @@
     },
   },
   "not_simulated": [
-    { "what": "body diode", "why": "The engine's nmos has none, so the part does not conduct from source to drain. Add a diode there if a circuit needs that path." },
-    { "what": "drain and source resistance", "why": "The square law folds them in. RDS(on) at a 10 V gate is 0.12 ohm here, against the table's 0.27 ohm maximum." },
-    { "what": "subthreshold conduction", "why": "Below 3.18 V on the gate the drain passes only the engine's 1e-12 S leakage." },
-    { "what": "voltage-dependent capacitances", "why": "The capacitances are the typical values at VDS = 25 V, held constant, so gate charge is approximate." },
-    { "what": "breakdown and avalanche", "why": "VDS above 100 V and VGS beyond 20 V are not checked." },
-    { "what": "temperature", "why": "The fit is at 25 C and the engine has no temperature." },
+    { "what": "body diode", "why": "A real IRF520 has a body diode from source to drain, and the simulated one has none, so add a diode if a circuit needs that path." },
+    { "what": "drain and source resistance", "why": "A real IRF520's on-resistance is up to 0.27 ohm, and the simulated one is lower, about 0.12 ohm, at a 10 V gate." },
+    { "what": "subthreshold conduction", "why": "A real IRF520 leaks a little current just below its threshold, and the simulated one passes almost nothing below about 3.2 V on the gate." },
+    { "what": "voltage-dependent capacitances", "why": "A real IRF520's capacitances change with voltage, and the simulated ones are fixed, so gate charge is approximate." },
+    { "what": "breakdown and avalanche", "why": "A real IRF520 breaks down or avalanches past 100 V drain or 20 V gate, and the simulation does not check those limits." },
+    { "what": "temperature", "why": "A real IRF520 changes with temperature, and the simulated one keeps its 25 C fit." },
   ],
 }

@@ -9,7 +9,7 @@
 {
   "format": 7,
   "part": "oled-ssd1306-128x64",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "OLED display module, 0.96 inch 128 x 64, SSD1306, I2C",
   "summary": "0.96 inch 128 x 64 white OLED module with an SSD1306 on I2C at address 0x3C, for 3.3 V or 5 V. Adafruit SSD1306 and U8g2 drive it.",
   "tags": ["oled", "display", "screen", "ssd1306", "128x64", "i2c", "0.96"],
@@ -27,7 +27,7 @@
   },
   "uses": {
     "capacitor-0603": "0.2.0", "pin-header-1x4": "0.1.0", "resistor-0603": "0.2.0",
-    "ssd1306-oled-128x64": "0.1.2", "xc6206-sot23": "0.1.1",
+    "ssd1306-oled-128x64": "0.1.3", "xc6206-sot23": "0.1.2",
   },
   "parts": {
     "j": { "type": "pin-header-1x4" },
@@ -97,19 +97,19 @@
   "not_simulated": [
     {
       "what": "the panel's own parts",
-      "why": "The schematic's charge-pump capacitors C1 and C2, VCOMH C4, VCC C5 and the 910 kohm IREF resistor R4 serve pins of the panel the model has no law for, so they are not on this module. The model lights the glass while the SSD1306's charge pump is on."
+      "why": "The real module carries charge-pump and panel drive parts, and the simulation leaves them out and lights the glass while the charge pump is on."
     },
     {
       "what": "the reset diode",
-      "why": "The schematic puts an SS14 Schottky diode D2 across R3, which empties C3 into the 3.3 V rail when the supply falls. Without it C3 drains through R3, with a 47 ms time constant, so a supply that comes back sooner gives RES# a shorter low pulse. The controller resets as its VDD rises over 1.65 V all the same."
+      "why": "The real module's diode empties the reset capacitor at power-off, and without it a quick power cycle gives a shorter reset pulse, though the panel still resets."
     },
     {
       "what": "the supply jumper and the header order",
-      "why": "The schematic's note says J1 is open for 5 V in and shorted for 3.3 V in, bypassing U1. This module keeps it open, so U1 always regulates. The MC096 drawing's silkscreen reads VCC, GND, SCL, SDA. Boards with GND first, as this module is, are sold as often. Check the board in hand."
+      "why": "Real modules also come with VCC first on the header, and this model has GND first and always uses its 3.3 V regulator, so check the board in hand."
     },
     {
       "what": "clamp diodes",
-      "why": "R1 and R2 pull SCL and SDA to the 3.3 V regulator. On a 5 V board with only weak internal pull-ups (as Wire enables on a Nano), the divider stays near 3.46 V, inside the SSD1306's VDD + 0.3 V input limit in Table 11-1. A 5 V bus with stronger pull-ups pulls SCL and SDA past VDD + 0.3 V; the model has no clamp diodes, so the pins stay where the circuit drives them, the run warns `rating.voltage`, and the controller keeps answering."
+      "why": "Real input clamp diodes conduct when a 5 V bus pulls SCL or SDA too high, and the simulated pins draw no clamp current while the voltage rating warns."
     },
   ],
 }

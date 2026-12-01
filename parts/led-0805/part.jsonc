@@ -1,7 +1,7 @@
 // Every color uses the red WP7113ID fit, the engine's values from
 // packages/engine/tests/circuits/led-5v/netlist.json, as the engine's board example does for its L and ON LEDs.
 {
-  "format": 7, "part": "led-0805", "version": "0.2.2", "title": "LED, 0805 chip", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "led-0805", "version": "0.2.3", "title": "LED, 0805 chip", "license": "MIT OR Apache-2.0",
   "summary": "0805 chip LED, 2.0 x 1.25 mm. Lead 1 is the anode and lead 2 the cathode. Pick its color.",
   "tags": ["led", "light", "indicator", "smd"],
   "docs": {
@@ -57,7 +57,7 @@
   },
   "view": { "glow": [{ "node": "body", "by": "brightness" }], "tint": [{ "node": "body", "by": "color" }] },
   "not_simulated": [
-    { "what": "yellow and green", "why": "They use the red WP7113ID fit until a fit of their own exists. That fit runs from 2 mA to 20 mA. Below 2 mA and above 20 mA the current is that curve extended. lit and dim follow that stand-in." },
-    { "what": "light", "why": "The engine reports current, not luminous intensity. The drawing scales current by 10 mA. A threshold at 1 mA would sit outside the fit. Luminous intensity versus forward current is drawn as a straight line from 0 mA, so the extended current still glows in proportion." }
+    { "what": "yellow and green", "why": "Real yellow and green LEDs have their own forward curves, and the simulation uses the red LED's curve for them." },
+    { "what": "light", "why": "A real LED glows with a brightness in candela, and the simulation gives its current and draws the glow in proportion to it." }
   ],
 }

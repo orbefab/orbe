@@ -1,7 +1,7 @@
 // The model's values and sources are the engine's LP2985-33, the legacy standard grade of
 // TI SLVS522S, from packages/engine/tests/circuits/atmega-board-button/netlist.json, part `reg_3v3`.
 {
-  "format": 5, "part": "lp2985-sot23-5", "version": "0.2.2", "title": "LP2985 3.3 V regulator, SOT-23-5", "license": "MIT OR Apache-2.0",
+  "format": 5, "part": "lp2985-sot23-5", "version": "0.2.3", "title": "LP2985 3.3 V regulator, SOT-23-5", "license": "MIT OR Apache-2.0",
   "summary": "TI LP2985-33, a fixed 3.3 V low-dropout regulator in SOT-23-5 for loads up to 150 mA.",
   "tags": ["regulator", "ldo", "sot-23", "power"],
   "docs": { "TI SLVS522S": "https://www.ti.com/lit/ds/symlink/lp2985.pdf" },
@@ -24,5 +24,5 @@
     },
     "pins": { "in": "IN", "out": "OUT", "gnd": "GND" },
   },
-  "not_simulated": [{ "what": "enable and noise bypass", "pins": ["ON_OFF", "BYPASS"], "why": "The engine's linear regulator has no enable or bypass pin, so it is always on." }],
+  "not_simulated": [{ "what": "enable and noise bypass", "pins": ["ON_OFF", "BYPASS"], "why": "The real LP2985 uses this pin to switch off or to filter its noise, and the simulated regulator is always on and has neither pin." }],
 }

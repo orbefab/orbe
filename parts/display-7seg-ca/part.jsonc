@@ -2,9 +2,9 @@
 {
   "format": 5,
   "part": "display-7seg-ca",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "0.56 in 7-segment display, common anode",
-  "summary": "One-digit 0.56 inch seven-segment LED display with a decimal point, common anode, 10 pins on 2.54 mm: the TOPLITE A-5161BS.",
+  "summary": "One-digit 0.56 inch seven-segment LED display with a decimal point, common anode, 10 pins on 2.54 mm: the TOPLITE A-5161BS. Its digit reading holds at 100 Hz multiplexing or faster.",
   "tags": ["display", "7-segment", "5161bs", "through-hole"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -112,9 +112,9 @@
     "glow": [{ "node": "seg-a", "by": "seg_a" }, { "node": "seg-b", "by": "seg_b" }, { "node": "seg-c", "by": "seg_c" }, { "node": "seg-d", "by": "seg_d" }, { "node": "seg-e", "by": "seg_e" }, { "node": "seg-f", "by": "seg_f" }, { "node": "seg-g", "by": "seg_g" }, { "node": "seg-dp", "by": "seg_dp" }]
   },
   "not_simulated": [
-    { "what": "light", "why": "The engine reports each segment's current, not luminous intensity. The drawing scales current by 10 mA, the current where Iv is rated, so a segment's glow is 1 at 10 mA and blooms above that. The candela at that current is not modeled. The forward curve is the figure's, fitted from 2 mA to 20 mA as its source names. The electrical table lists 2.1 V typical at 20 mA; the figure reads about 1.94 V there, and the fit follows the figure. Below 2 mA and above 20 mA the current is that curve extended." },
-    { "what": "temperature", "why": "The fits are at 25 C and the engine has no temperature." },
-    { "what": "reverse breakdown", "why": "The engine's LED has no breakdown voltage. The sheet rates 5 V reverse per segment." },
-    { "what": "the digit", "why": "digit reads the segments a to g a viewer sees glow, each above 0.2 mA. It is 0 to 9 when that pattern is one digit, also 6 without its top bar, 9 without its bottom bar and 7 with f, blank when none of them glows, and otherwise the glowing letters. The decimal point does not change the digit. A pattern starts when the drive changes to one not seen in the last 20 ms, so a new digit reads within 1 ms and the old one never mixes in. PWM or multiplexing at 100 Hz or faster repeats its patterns within 20 ms, so its digit holds through each dark part of the cycle. Below about 100 Hz a real digit flickers, and the reading can show the dark part." }
+    { "what": "light", "why": "Real segments glow with a brightness in candela, and the simulation gives each segment's current and draws its glow from that." },
+    { "what": "temperature", "why": "Real segments shift their forward voltage and brightness with temperature, and the simulated segments keep their 25 C curves." },
+    { "what": "reverse breakdown", "why": "A real segment conducts in reverse once it breaks down past about 5 V, and the simulated segment never does." },
+    { "what": "the digit", "why": "A real digit flickers when multiplexed below about 100 Hz, and the simulated digit reading can show its dark part then." }
   ]
 }

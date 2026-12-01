@@ -1,5 +1,5 @@
 {
-  "format": 7, "part": "ch340g", "version": "0.2.2", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "ch340g", "version": "0.2.3", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
   "summary": "WCH CH340G USB-to-serial bridge in SOIC-16. V3 holds about 3.3 V while VCC is up. The dot marks lead 1.",
   "tags": ["usb", "uart", "bridge", "soic"],
   "docs": {
@@ -66,10 +66,10 @@
   "not_simulated": [{
     "what": "USB to serial",
     "pins": ["RXD", "UDP", "UDM", "XI", "XO", "CTS", "DSR", "RI", "DCD", "RTS", "R232"],
-    "why": "The engine has no USB-serial chip. A serial source from VCC stands in for TXD and a steps source from VCC for DTR, each idle high at VCC behind 300 ohm from section 6.2 VOH min (VCC - 0.6 V at 2 mA; low-side VOL max 0.5 V at 6 mA, about 83 ohm, is stronger and not modeled separately), and a regulator from VCC stands in for V3.",
+    "why": "The real CH340G bridges USB to serial, and the simulation keeps only its TX, DTR and 3.3 V outputs, so this pin does nothing.",
   }, {
     "what": "supply current",
     "pins": ["VCC"],
-    "why": "A resistance draws the sheet's typical 12 mA at 5 V, so the draw scales with VCC. The real draw depends on USB traffic and is up to 30 mA, and 0.15 mA while the host suspends USB.",
+    "why": "The real CH340G's draw moves with USB traffic and suspend, and the simulated chip draws a fixed typical 12 mA at 5 V.",
   }],
 }

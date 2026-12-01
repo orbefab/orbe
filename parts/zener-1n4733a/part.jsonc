@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "zener-1n4733a",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "Zener diode, 1N4733A, 5.1 V",
   "summary": "5.1 V, 1 W zener diode in DO-41, with its leads bent to 10.16 mm (0.4 inch) for a breadboard. The band marks the cathode.",
   "tags": ["diode", "zener", "5.1v", "clamp", "shunt", "through-hole"],
@@ -28,9 +28,9 @@
     },
   },
   "not_simulated": [
-    { "what": "temperature and the zener voltage's temperature coefficient", "why": "The fit is at 25 C and the engine has no temperature." },
-    { "what": "junction capacitance", "why": "The engine's zener has no charge storage, so the voltage changes at once." },
-    { "what": "the forward-voltage maximum", "why": "The forward drop follows the fitted curve. At 200 mA it is 0.93 V, under the 1.2 V maximum, and the current rating warns above 196 mA." },
-    { "what": "the reverse curve below 1 mA", "why": "No point under 1 mA was fitted, so a circuit biased below the knee draws less current than the figure." },
+    { "what": "temperature and the zener voltage's temperature coefficient", "why": "A real zener's voltage shifts with temperature, and the simulated one keeps its 25 C curve." },
+    { "what": "junction capacitance", "why": "A real zener has junction capacitance, and the simulated one has none, so its voltage changes at once." },
+    { "what": "the forward-voltage maximum", "why": "A real 1N4733A can drop up to 1.2 V forward at 200 mA, and the simulated one follows the typical curve, about 0.93 V there." },
+    { "what": "the reverse curve below 1 mA", "why": "A real zener draws a little current below its knee, and the simulated one draws less there, since its fit starts at 1 mA." },
   ],
 }

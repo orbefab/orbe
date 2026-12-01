@@ -1,5 +1,5 @@
 {
-  "format": 4, "part": "capacitor-tantalum-3216", "version": "0.2.2", "title": "Capacitor, 3216 tantalum", "license": "MIT OR Apache-2.0",
+  "format": 4, "part": "capacitor-tantalum-3216", "version": "0.2.3", "title": "Capacitor, 3216 tantalum", "license": "MIT OR Apache-2.0",
   "summary": "Polarized 3216 (3.2 x 1.6 mm) tantalum chip capacitor, with a stripe marking the anode. Set its capacitance.",
   "tags": ["capacitor", "tantalum", "polarized", "smd"],
   "docs": { "KEMET T491, case A": null },
@@ -38,7 +38,7 @@
     }
   },
   "not_simulated": [
-    { "what": "held reverse voltage", "why": "The sheet allows its reverse figure for short periods only. A reverse voltage held under 2.4 V does not warn." },
-    { "what": "ESR versus capacitance", "why": "The series resistance is the 10 µF 16 V case A figure at 100 kHz. It does not fall when the capacitance param is set lower." },
+    { "what": "held reverse voltage", "why": "A real tantalum tolerates reverse voltage only briefly, and the simulation does not warn on a small reverse voltage held for long." },
+    { "what": "ESR versus capacitance", "why": "A real tantalum's series resistance depends on its value, and the simulated one keeps the 10 uF figure at any capacitance." },
   ],
 }

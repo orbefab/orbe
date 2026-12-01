@@ -1,7 +1,7 @@
 {
   "format": 4,
   "part": "potentiometer-wh148",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "Potentiometer, 16 mm rotary (WH148)",
   "summary": "Linear rotary potentiometer with a knob and three pins on 5 mm. Set its resistance, the value printed on the can (B10K is 10k).",
   "tags": ["potentiometer", "pot", "knob", "dial", "rotary", "variable resistor", "voltage divider", "input", "analog", "through-hole"],
@@ -18,7 +18,7 @@
     "knob": { "node": "shaft", "turn": [0, 0, -1], "range": { "value": 300, "unit": "deg" }, "by": "position" },
   },
   "not_simulated": [
-    { "what": "power rating", "why": "The engine's potentiometer has no rating, so it never warns." },
-    { "what": "tolerance and end resistance", "why": "The value is exact, and the track reaches its ends." },
+    { "what": "power rating", "why": "A real potentiometer can burn out past its power limit, and the simulated one has none, so it never warns." },
+    { "what": "tolerance and end resistance", "why": "A real potentiometer strays from its marked value and keeps some resistance at its ends, and the simulated one is exact end to end." },
   ],
 }

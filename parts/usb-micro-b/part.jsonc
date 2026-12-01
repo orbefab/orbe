@@ -1,5 +1,5 @@
 {
-  "format": 5, "part": "usb-micro-b", "version": "0.2.1", "title": "USB micro-B socket", "license": "MIT OR Apache-2.0",
+  "format": 5, "part": "usb-micro-b", "version": "0.2.2", "title": "USB micro-B socket", "license": "MIT OR Apache-2.0",
   "summary": "Right-angle USB micro-B receptacle. Five contacts on 0.65 mm and four shell feet. The shell feet are GND with pin 5.",
   "tags": ["usb", "connector", "socket", "surface-mount"],
   "docs": { "USB 2.0 specification": null },
@@ -13,5 +13,5 @@
       "pins": { "p": "VBUS", "n": "GND" },
     },
   },
-  "not_simulated": [{ "what": "USB data", "pins": ["DM", "DP", "ID"], "why": "The host's 5 V stands in for a plugged cable. USB data is not modeled." }],
+  "not_simulated": [{ "what": "USB data", "pins": ["DM", "DP", "ID"], "why": "The real socket carries USB data, and the simulation gives only the host's 5 V, so this pin does nothing." }],
 }

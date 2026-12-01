@@ -5,7 +5,7 @@
 {
   "format": 4,
   "part": "joystick-ky023",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Thumb joystick module, 2-axis with button (KY-023)",
   "summary": "KY-023 2-axis thumb joystick with two 10 kohm pots (VRX, VRY) and push button (SW to GND). Drive @<id>.x.position, @<id>.y.position, @<id>.sw.",
   "tags": ["joystick", "thumbstick", "thumb-joystick", "ky-023", "ky023", "analog", "potentiometer", "button", "switch", "2-axis", "input", "module"],
@@ -21,8 +21,8 @@
     "datasheet": "Joy-IT COM-KY023JM Joystick Module Datasheet",
   },
   "uses": {
-    "joystick-ky023-pot": "0.1.0",
-    "joystick-ky023-switch": "0.1.0",
+    "joystick-ky023-pot": "0.1.1",
+    "joystick-ky023-switch": "0.1.1",
   },
   "params": {
     "x": { "default": 0.5 },
@@ -52,15 +52,15 @@
   "not_simulated": [
     {
       "what": "under-voltage and power ratings",
-      "why": "Joy-IT COM-KY023JM p1 specifies 3.3 V to 5 V operating voltage. VCC past 5 V warns `rating.voltage` across the axis potentiometers; the 3.3 V low-supply floor needs the low-supply warning (not yet in this engine), and track power and switch contact ratings are not modelled.",
+      "why": "The real module needs 3.3 V to 5 V and its pots and switch have power limits, and the simulation warns only on a supply above 5 V.",
     },
     {
       "what": "spring return and stick tilt",
-      "why": "Both axes hold the position set via `@<id>.x.position` and `@<id>.y.position` (or the viewer sliders) and turn the side potentiometer rotors; the thumbstick cap itself slides down when pressed (`@<id>.sw`) rather than tilting in 2D.",
+      "why": "A real stick springs back to the center and tilts as it is pushed, and the simulated stick holds its set position and slides straight down when pressed.",
     },
     {
       "what": "deadband and wiper end resistance",
-      "why": "Each 10 kohm potentiometer track is exact linear from 0 to 1, whereas a physical thumbstick has mechanical deadband near center and small end resistance near the stops.",
+      "why": "A real thumbstick has a dead zone near the center and some resistance at the ends, and the simulated pots are exactly linear end to end.",
     },
   ],
 }

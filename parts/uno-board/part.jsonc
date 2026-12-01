@@ -14,7 +14,7 @@
 {
   "format": 7,
   "part": "uno-board",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "Uno R3 compatible board",
   "summary": "Uno R3 compatible board: an ATmega328P in a DIP-28 socket at 16 MHz and a CH340G USB-serial chip on 68.6 x 53.3 mm, with female headers in the Uno positions.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "ch340g", "arduino", "uno", "r3"],
@@ -32,12 +32,12 @@
   // dimensions, is the representative for the circuit and the interface.
   "real": { "generic": true, "maker": "RobotDyn", "number": "UNO R3 CH340G", "datasheet": "RobotDyn UNO R3 CH340G schematic" },
   "uses": {
-    "ams1117-sot223": "0.2.2", "atmega328p-dip28": "0.2.3", "barrel-jack-dc21": "0.2.3", "capacitor-0603": "0.2.0",
-    "capacitor-electrolytic-smd": "0.2.2", "ch340g": "0.2.2", "crystal-hc49us": "0.2.0", "diode-cd1206": "0.2.1",
-    "diode-m7-sma": "0.2.1", "dip-socket-28": "0.2.0", "led-0805": "0.2.2", "lp2985-sot23-5": "0.2.2",
-    "pin-header-2x3": "0.2.0", "pmos-fdn340p-sot23": "0.2.2", "ptc-fuse-1812": "0.2.0", "resistor-0603": "0.2.0",
+    "ams1117-sot223": "0.2.3", "atmega328p-dip28": "0.2.4", "barrel-jack-dc21": "0.2.4", "capacitor-0603": "0.2.0",
+    "capacitor-electrolytic-smd": "0.2.3", "ch340g": "0.2.3", "crystal-hc49us": "0.2.1", "diode-cd1206": "0.2.1",
+    "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.0", "led-0805": "0.2.3", "lp2985-sot23-5": "0.2.3",
+    "pin-header-2x3": "0.2.0", "pmos-fdn340p-sot23": "0.2.3", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
     "socket-strip-1x10": "0.2.0", "socket-strip-1x6": "0.2.0", "socket-strip-1x8": "0.2.1",
-    "tactile-switch-ts42": "0.2.0", "usb-b-socket": "0.2.1",
+    "tactile-switch-ts42": "0.2.1", "usb-b-socket": "0.2.2",
   },
   "params": {
     "firmware": {}, // the scene must set it, as `"firmware": "build/button.ino.hex"`
@@ -53,59 +53,59 @@
     // switches it off.
     "r_vin": { "type": "resistor-0603", "resistance": "10k" },
     "r_gate": { "type": "resistor-0603", "resistance": "10k" },
-    "jack": { "type": "barrel-jack-dc21", "voltage": 9, "not_simulated": "The board runs from USB. This jack stays out, so VIN stays unpowered." },
-    "d1": { "type": "diode-m7-sma", "not_simulated": "It guards VIN from the barrel jack. This instance stays out, so the jack does not feed VIN." }, // D1, M7
-    "c_vin": { "type": "capacitor-electrolytic-smd", "capacitance": "47u", "not_simulated": "It sits on VIN, which is not simulated." },
-    "regulator": { "type": "ams1117-sot223", "not_simulated": "It makes 5 V from VIN. This instance stays out, so the board runs from USB." }, // IC1, AMS1117-5.0
-    "c_5v": { "type": "capacitor-electrolytic-smd", "capacitance": "47u", "not_simulated": "A rail capacitor. The engine's board example leaves rail capacitors out." },
-    "c_reg": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "A rail capacitor. The engine's board example leaves rail capacitors out." },
+    "jack": { "type": "barrel-jack-dc21", "voltage": 9, "not_simulated": "It powers the real board, and the simulated board runs from USB with this jack left out." },
+    "d1": { "type": "diode-m7-sma", "not_simulated": "It protects VIN on the real board, and the simulated board leaves the jack and VIN unpowered." }, // D1, M7
+    "c_vin": { "type": "capacitor-electrolytic-smd", "capacitance": "47u", "not_simulated": "It smooths VIN on the real board, and VIN is not simulated." },
+    "regulator": { "type": "ams1117-sot223", "not_simulated": "It makes 5 V from VIN on the real board, and the simulated board runs from USB instead." }, // IC1, AMS1117-5.0
+    "c_5v": { "type": "capacitor-electrolytic-smd", "capacitance": "47u", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_reg": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
     "reg_3v3": { "type": "lp2985-sot23-5" }, // U2, LP2985-33DBVR
-    "c_3v3": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "A rail capacitor. The engine's board example leaves rail capacitors out." },
+    "c_3v3": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
     "usb_serial": { "type": "ch340g" }, // U3
     // R9 and R10 sit in the USB data lines. The schematic prints no values. 22 ohm is a placeholder.
     // WCH's application connects UD+ and UD- directly, and mischianti draws no series resistors there.
-    "r_dm": { "type": "resistor-0603", "resistance": "22", "not_simulated": "It is in the USB D- line, which is not simulated." }, // R9
-    "r_dp": { "type": "resistor-0603", "resistance": "22", "not_simulated": "It is in the USB D+ line, which is not simulated." }, // R10
+    "r_dm": { "type": "resistor-0603", "resistance": "22", "not_simulated": "It sits in the USB D- line, and USB data is not simulated." }, // R9
+    "r_dp": { "type": "resistor-0603", "resistance": "22", "not_simulated": "It sits in the USB D+ line, and USB data is not simulated." }, // R10
     // X2, the CH340G's 12 MHz crystal, in the same HC-49/US can as the 328P's.
     // 12 MHz: the WCH CH340 datasheet asks for a 12 MHz crystal between XI and XO.
     "crystal_usb": {
       "type": "crystal-hc49us",
-      "not_simulated": "The engine's chips take their clock as a value.",
+      "not_simulated": "It clocks the real CH340G, and the simulated chips run from a fixed clock value.",
     },
     // R12 is across X2. The schematic prints no value. 1M is the role value mischianti prints across its 16 MHz crystal.
-    "r_x2": { "type": "resistor-0603", "resistance": "1M", "not_simulated": "It sits across the CH340G's crystal, which is not simulated." },
+    "r_x2": { "type": "resistor-0603", "resistance": "1M", "not_simulated": "It sits across the CH340G's crystal, and that crystal is not simulated." },
     "c_xi": {
       "type": "capacitor-0603",
       "capacitance": { "value": 2.2e-11, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Application, C6 and C7 22pF", "basis": "nominal" } } },
-      "not_simulated": "It loads the CH340G's crystal, which is not simulated.",
+      "not_simulated": "It loads the CH340G's crystal, and that crystal is not simulated.",
     },
     "c_xo": {
       "type": "capacitor-0603",
       "capacitance": { "value": 2.2e-11, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Application, C6 and C7 22pF", "basis": "nominal" } } },
-      "not_simulated": "It loads the CH340G's crystal, which is not simulated.",
+      "not_simulated": "It loads the CH340G's crystal, and that crystal is not simulated.",
     },
     "c_v3": {
       "type": "capacitor-0603",
       "capacitance": { "value": 1e-08, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Pins, V3: 0.01uF decoupling at 5 V", "basis": "nominal" } } },
-      "not_simulated": "A rail capacitor on the CH340G's V3. The engine's board example leaves rail capacitors out.",
+      "not_simulated": "It smooths the CH340G's V3 pin on the real board, and the simulation leaves rail capacitors out.",
     },
     "c_usb_serial": {
       "type": "capacitor-0603",
       "capacitance": { "value": 1e-07, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Pins, VCC: an external 0.1uF", "basis": "nominal" } } },
-      "not_simulated": "A rail capacitor. The engine's board example leaves rail capacitors out.",
+      "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out.",
     },
     "r_txd": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "R8 and R9, 1k, in the serial lines", "basis": "nominal" } } } },
-    "r_rxd": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "Its far end is the CH340G's RXD, which its model does not cover." },
-    "led_tx": { "type": "led-0805", "color": "green", "not_simulated": "It hangs on the CH340G's RXD, which its model does not cover." },
+    "r_rxd": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "Its far end is the CH340G's RXD, and the simulated CH340G does not read RXD." },
+    "led_tx": { "type": "led-0805", "color": "green", "not_simulated": "It blinks with USB serial traffic on the real board, and the simulated CH340G does not cover RXD." },
     "r_tx": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "It feeds the TX LED, which is not simulated." },
-    "led_rx": { "type": "led-0805", "color": "green", "not_simulated": "It follows the CH340G's TXD, and the run does not watch it." },
+    "led_rx": { "type": "led-0805", "color": "green", "not_simulated": "It follows the CH340G's TXD on the real board, and the simulation does not watch it." },
     "r_rx": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "It feeds the RX LED, which is not simulated." },
     "mcu_socket": { "type": "dip-socket-28" },
     "mcu": { "type": "atmega328p-dip28", "firmware": { "param": "firmware" }, "bootloader": "uno" }, // U4, the board's firmware reaches the 328P
     // 16 MHz: the can by the 328P in the clone's top photo is marked 16.000.
     "crystal": {
       "type": "crystal-hc49us",
-      "not_simulated": "The engine's chips take their clock as a value.",
+      "not_simulated": "It clocks the real ATmega328P, and the simulated chips run from a fixed clock value.",
     }, // Y1
     // The engine's chips take their clock as a value, so the crystal is not simulated. Its load
     // capacitors are, held at 0 V as the resonator part holds its own, so each clock pin has a DC
@@ -114,7 +114,7 @@
     "c_x2": { "type": "capacitor-0603", "capacitance": "22p", "initial": "0" },
     // c_aref has no held voltage. A 0 V hold would pull a rail wired to AREF to 0 V at t = 0.
     "c_aref": { "type": "capacitor-0603", "capacitance": { "value": 1e-07, "unit": "F", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "C16, 100n on AREF", "basis": "nominal" } } } },
-    "c_vcc": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "A rail capacitor. The engine's board example leaves rail capacitors out." },
+    "c_vcc": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
     "sw_reset": { "type": "tactile-switch-ts42" }, // S1
     "r_reset": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "R13, 10k, RESET to +5V", "basis": "nominal" } } } },
     "d_reset": { "type": "diode-cd1206" }, // clamps RESET to 5V, beside R13
@@ -122,10 +122,10 @@
     "c_reset": { "type": "capacitor-0603", "capacitance": "100n" },
     // R11 ties DTR to ground. The schematic prints no value, so 10k is a placeholder.
     // It is not simulated: a guessed resistor on the DTR source would be a fiction in the netlist.
-    "r_dtr": { "type": "resistor-0603", "resistance": "10k", "not_simulated": "It ties DTR to ground. The schematic prints no value." },
+    "r_dtr": { "type": "resistor-0603", "resistance": "10k", "not_simulated": "It ties DTR to ground on the real board, and its schematic prints no value." },
     // C14 ties RESET to ground. The schematic prints no value, so 100n is a placeholder.
     // It is not simulated: a guessed capacitor on RESET would change the reset edge.
-    "c_reset_gnd": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It ties RESET to ground. The schematic prints no value." },
+    "c_reset_gnd": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It ties RESET to ground on the real board, and its schematic prints no value." },
     "led_l": { "type": "led-0805", "color": "yellow" },
     "r_l": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "R16, 1k, to the L LED", "basis": "nominal" } } } },
     "led_on": { "type": "led-0805", "color": "green" },
@@ -348,5 +348,5 @@
   },
   // Nothing on the board drives AREF. A scene that leaves the pin open is the board as designed.
   "open": ["AREF"],
-  "not_simulated": [{ "what": "VIN", "pins": ["VIN"], "why": "The barrel jack feeds it. The board runs from USB." }],
+  "not_simulated": [{ "what": "VIN", "pins": ["VIN"], "why": "The real Uno feeds VIN from its barrel jack, and the simulated board runs from USB, so this pin is unpowered." }],
 }

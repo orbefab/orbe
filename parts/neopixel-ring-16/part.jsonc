@@ -5,7 +5,7 @@
 {
   "format": 6,
   "part": "neopixel-ring-16",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "NeoPixel ring, 16 RGB LED (WS2812B)",
   "summary": "16 chained WS2812B-V5 5050 RGB LEDs on a 44.5 mm ring with a 4-pin header (GND, 5V, DIN, DOUT). Draws ~586 mA at full white.",
   "tags": ["led", "rgb", "neopixel", "ws2812", "ws2812b", "ring", "addressable", "16", "pixel"],
@@ -24,7 +24,7 @@
   "buy": [
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/1463", "checked": "2026-11-26" },
   ],
-  "uses": { "ws2812b-5050": "0.1.0" },
+  "uses": { "ws2812b-5050": "0.1.1" },
   "parts": {
     "px1": { "type": "ws2812b-5050" },
     "px2": { "type": "ws2812b-5050" },
@@ -117,15 +117,15 @@
   "not_simulated": [
     {
       "what": "the board's solder pads",
-      "why": "Product 1463 brings out 5V (twice), GND (twice), IN and OUT on six through-hole solder pads spaced around the ring. This module groups GND, 5V, DIN and DOUT onto a 1x4 right-angle header on the -X edge so jumper wires connect cleanly beside a breadboard.",
+      "why": "The real ring has six solder pads around its edge, and this model groups them on a 4-pin header so jumper wires reach a breadboard.",
     },
     {
       "what": "the series resistor and decoupling capacitors",
-      "why": "The rev C Eagle board places a series resistor on DIN and five 0603 decoupling capacitors across 5V and GND. Those passives are omitted here; a scene puts its own series resistor on DIN.",
+      "why": "The real ring carries a DIN series resistor and decoupling capacitors, and this model leaves them out, so a scene adds its own DIN resistor.",
     },
     {
       "what": "full-white supply current",
-      "why": "Each WS2812B-V5 draws 0.6 mA idle and 12 mA per channel (36.6 mA at rgb(255,255,255), p3). All 16 pixels at full white draw about 586 mA, which exceeds a Nano's 500 mA USB supply and warns unless powered from an external 5 V supply.",
+      "why": "All 16 pixels at full white draw about 586 mA, more than a Nano's 500 mA USB supply, so a bright ring needs its own 5 V supply.",
     },
   ],
 }
