@@ -2,7 +2,7 @@
 {
   "format": 5,
   "part": "display-7seg-ca",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "0.56 in 7-segment display, common anode",
   "summary": "One-digit 0.56 inch seven-segment LED display with a decimal point, common anode, 10 pins on 2.54 mm: the TOPLITE A-5161BS. Its digit reading holds at 100 Hz multiplexing or faster.",
   "tags": ["display", "7-segment", "5161bs", "through-hole"],

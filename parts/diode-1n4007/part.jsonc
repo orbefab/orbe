@@ -2,7 +2,7 @@
 {
   "format": 5,
   "part": "diode-1n4007",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "Rectifier diode, 1N4007",
   "summary": "1 A, 1000 V rectifier in DO-41, with its leads bent to 10.16 mm (0.4 inch) for a breadboard. The band marks the cathode.",
   "tags": ["diode", "rectifier", "flyback", "reverse protection", "through-hole"],

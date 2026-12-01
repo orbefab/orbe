@@ -1,5 +1,5 @@
 {
-  "format": 1, "part": "lesd5d5-sod523", "version": "0.2.1", "listed": false, "title": "LESD5D5.0CT1G TVS diode, SOD-523", "license": "MIT OR Apache-2.0",
+  "format": 1, "part": "lesd5d5-sod523", "version": "0.2.2", "listed": false, "title": "LESD5D5.0CT1G TVS diode, SOD-523", "license": "MIT OR Apache-2.0",
   "summary": "Leshan LESD5D5.0CT1G bidirectional 5 V ESD protection diode in SOD-523, breaking down between 5.6 V and 7.8 V.",
   "tags": ["tvs", "esd", "diode", "sod-523"],
   "docs": {

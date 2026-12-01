@@ -1,7 +1,7 @@
 {
   "format": 4,
   "part": "potentiometer-wh148",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "Potentiometer, 16 mm rotary (WH148)",
   "summary": "Linear rotary potentiometer with a knob and three pins on 5 mm. Set its resistance, the value printed on the can (B10K is 10k).",
   "tags": ["potentiometer", "pot", "knob", "dial", "rotary", "variable resistor", "voltage divider", "input", "analog", "through-hole"],

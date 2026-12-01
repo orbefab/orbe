@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "capacitor-electrolytic-radial",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "Capacitor, radial electrolytic",
   "summary": "Polarized aluminum electrolytic capacitor, 6.3 mm across, with leads on 2.5 mm; the longer lead is positive and the stripe marks negative. Set its capacitance.",
   "tags": ["capacitor", "electrolytic", "polarized", "passive", "bulk", "filter", "timing", "through-hole"],

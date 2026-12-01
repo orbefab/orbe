@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "sk68xxmini-hs",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "SK68XXMINI-HS addressable RGB LED",
   "summary": "SK68XXMINI-HS addressable RGB LED in a 3.7 x 3.5 mm package. It takes a 24-bit colour on DIN and passes the rest of the chain on to DOUT.",
   "tags": ["led", "rgb", "addressable", "ws2812"],

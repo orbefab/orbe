@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "npn-2n2222-to92",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "NPN transistor, 2N2222A (TO-92)",
   "summary": "General-purpose NPN transistor for switching up to 600 mA, in plastic TO-92, with its leads formed to 2.54 mm (0.1 inch) for a breadboard.",
   "tags": ["transistor", "bjt", "npn", "switch", "amplifier", "through-hole"],

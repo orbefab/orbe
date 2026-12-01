@@ -5,7 +5,7 @@
 {
   "format": 7,
   "part": "dht22",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "DHT22 (AM2302) temperature and humidity sensor",
   "summary": "Temperature and humidity sensor, -40 to 80 °C, each to 0.1, on one data line at most every 2 s. Each read returns the values measured at the read before.",
   "tags": ["dht22", "am2302", "temperature", "thermometer", "humidity", "hygrometer", "sensor", "one-wire", "single-wire", "digital", "through-hole"],

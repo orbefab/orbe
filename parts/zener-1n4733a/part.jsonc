@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "zener-1n4733a",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "Zener diode, 1N4733A, 5.1 V",
   "summary": "5.1 V, 1 W zener diode in DO-41, with its leads bent to 10.16 mm (0.4 inch) for a breadboard. The band marks the cathode.",
   "tags": ["diode", "zener", "5.1v", "clamp", "shunt", "through-hole"],

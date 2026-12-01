@@ -5,7 +5,7 @@
 {
   "format": 4,
   "part": "joystick-ky023",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Thumb joystick module, 2-axis with button (KY-023)",
   "summary": "KY-023 2-axis thumb joystick with two 10 kohm pots (VRX, VRY) and push button (SW to GND). Drive @<id>.x.position, @<id>.y.position, @<id>.sw.",
   "tags": ["joystick", "thumbstick", "thumb-joystick", "ky-023", "ky023", "analog", "potentiometer", "button", "switch", "2-axis", "input", "module"],
@@ -21,8 +21,8 @@
     "datasheet": "Joy-IT COM-KY023JM Joystick Module Datasheet",
   },
   "uses": {
-    "joystick-ky023-pot": "0.1.0",
-    "joystick-ky023-switch": "0.1.0",
+    "joystick-ky023-pot": "0.1.1",
+    "joystick-ky023-switch": "0.1.1",
   },
   "params": {
     "x": { "default": 0.5 },

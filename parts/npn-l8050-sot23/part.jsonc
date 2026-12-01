@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "npn-l8050-sot23",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "NPN transistor, L8050 (SOT-23)",
   "summary": "Leshan L8050QLT1G NPN transistor in SOT-23, marked 1YC, for up to 800 mA.",
   "tags": ["transistor", "bjt", "npn", "switch", "sot-23"],

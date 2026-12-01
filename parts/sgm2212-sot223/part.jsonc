@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "sgm2212-sot223",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "SGM2212 3.3 V regulator, SOT-223",
   "summary": "SG Micro SGM2212-3.3, a fixed 3.3 V low-dropout regulator in SOT-223-3 for loads up to 800 mA.",
   "tags": ["regulator", "ldo", "sot-223", "power"],

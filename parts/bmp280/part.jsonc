@@ -6,7 +6,7 @@
 {
   "format": 7,
   "part": "bmp280",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "BMP280 temperature and pressure sensor",
   "summary": "Bosch BMP280 barometric pressure and temperature sensor in an 8-pad 2.0 x 2.5 mm LGA. It talks I2C: SDO low is 0x76, SDO high is 0x77.",
   "tags": ["bmp280", "temperature", "thermometer", "pressure", "barometer", "altimeter", "sensor", "i2c", "lga"],

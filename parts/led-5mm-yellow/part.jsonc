@@ -2,7 +2,7 @@
 {
   "format": 7,
   "part": "led-5mm-yellow",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "5 mm LED, yellow",
   "summary": "Round 5 mm through-hole LED, yellow and diffused, two leads on 2.54 mm. The longer lead is the anode.",
   "tags": ["led", "light", "indicator", "through-hole", "yellow"],

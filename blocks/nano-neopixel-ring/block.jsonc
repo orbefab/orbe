@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-neopixel-ring",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Rainbow on a 16-pixel NeoPixel ring",
   "summary": "An Arduino Nano drives a 16-pixel WS2812B NeoPixel ring through a 470 ohm resistor on DIN. The sketch cycles a rainbow around the ring.",
   "board": "nano-board",

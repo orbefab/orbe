@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "pmos-fdn340p-sot23",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "FDN340P P-channel MOSFET, SOT-23",
   "license": "MIT OR Apache-2.0",
   "summary": "onsemi FDN340P P-channel MOSFET in SOT-23. Lead 1 is the gate, lead 2 the source and lead 3 the drain. The dot marks lead 1.",

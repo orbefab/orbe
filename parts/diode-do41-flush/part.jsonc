@@ -4,7 +4,7 @@
 {
   "format": 5,
   "part": "diode-do41-flush",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Rectifier diode, 1N4007, trimmed leads",
   "summary": "1 A, 1000 V rectifier in DO-41. The leads bend to 10.16 mm and stop 1.6 mm under the body, trimmed flush with the underside of a 1.6 mm board. The band marks the cathode.",
   "tags": ["diode", "rectifier", "flyback", "reverse protection", "through-hole"],

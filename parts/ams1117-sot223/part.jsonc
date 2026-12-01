@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "ams1117-sot223",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "AMS1117 regulator, SOT-223",
   "summary": "AMS1117-5.0, a fixed 5 V low-dropout regulator in SOT-223 for loads up to 1 A.",
   "tags": ["regulator", "ldo", "sot-223", "power"],

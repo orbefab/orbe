@@ -5,7 +5,7 @@
 {
   "format": 7,
   "part": "led-5mm-rgb-cc",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "5 mm RGB LED, common cathode",
   "summary": "5 mm 4-pin white diffused common-cathode RGB LED on 2.54 mm pitch (R, COM, B, G from flat). Read colours as @<id>.red, @<id>.green, @<id>.blue.",
   "tags": ["led", "rgb", "rgb-led", "4-pin", "color", "colour", "tri-color", "common-cathode", "common cathode", "pwm", "light", "indicator", "through-hole"],

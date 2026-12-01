@@ -1,5 +1,5 @@
 {
-  "format": 7, "part": "ch340g", "version": "0.2.2", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "ch340g", "version": "0.2.3", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
   "summary": "WCH CH340G USB-to-serial bridge in SOIC-16. V3 holds about 3.3 V while VCC is up. The dot marks lead 1.",
   "tags": ["usb", "uart", "bridge", "soic"],
   "docs": {

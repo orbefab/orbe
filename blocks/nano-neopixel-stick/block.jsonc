@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-neopixel-stick",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "Rainbow on a NeoPixel stick",
   "summary": "An Arduino Nano drives an 8-pixel NeoPixel stick through a 470 ohm resistor on DIN. The sketch cycles a rainbow along the stick.",
   "board": "nano-board",

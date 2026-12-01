@@ -2026,7 +2026,7 @@ fn detach_devkit_usb_host(project_dir: &Path) {
     fs::write(
         &usb_path,
         r#"{
-  "format": 5, "part": "usb-micro-b", "version": "0.2.1", "title": "USB micro-B socket", "license": "MIT OR Apache-2.0",
+  "format": 5, "part": "usb-micro-b", "version": "0.2.2", "title": "USB micro-B socket", "license": "MIT OR Apache-2.0",
   "summary": "Unpowered USB micro-B receptacle for external supply tests.",
   "tags": ["usb", "connector", "socket", "surface-mount"],
   "docs": { "USB 2.0 specification": null },

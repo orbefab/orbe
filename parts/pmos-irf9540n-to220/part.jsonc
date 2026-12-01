@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "pmos-irf9540n-to220",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "P-channel MOSFET, IRF9540N (TO-220)",
   "summary": "100 V, 23 A P-channel power MOSFET in TO-220. It is not logic-level: it turns fully on with the gate 10 V below the source.",
   "tags": ["transistor", "mosfet", "pmos", "switch", "power", "through-hole"],

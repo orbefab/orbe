@@ -1,7 +1,7 @@
 {
   "format": 1,
   "part": "capacitor-ceramic-disc",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "Capacitor, ceramic disc",
   "summary": "Small unpolarized ceramic disc capacitor with two leads on 5 mm, for decoupling, filtering and debouncing. Set its capacitance.",
   "tags": ["capacitor", "ceramic", "passive", "decoupling", "filter", "debounce", "through-hole"],

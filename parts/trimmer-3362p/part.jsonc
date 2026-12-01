@@ -1,7 +1,7 @@
 {
   "format": 4,
   "part": "trimmer-3362p",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "Trimmer potentiometer, 1/4 inch square (3362P)",
   "summary": "Single-turn cermet trimmer potentiometer with three pins in a triangle, set once with a screwdriver. Set its resistance, the value printed on top (103 is 10k).",
   "tags": ["potentiometer", "trimmer", "trimpot", "variable resistor", "voltage divider", "threshold", "analog", "through-hole"],

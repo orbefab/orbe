@@ -4,7 +4,7 @@
 {
   "format": 5,
   "part": "relay-srd-05vdc-sl-c",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Relay, Songle SRD-05VDC-SL-C",
   "summary": "Songle SRD-05VDC-SL-C, a 5 V SPDT relay with a 70 ohm coil. Its form C contacts are rated 7 A at 28 V DC.",
   "tags": ["relay", "songle", "coil", "spdt", "5v"],

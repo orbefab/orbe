@@ -4,7 +4,7 @@
 // input_headroom is the VCM maximum, (V+) - 1.5 V at 25 °C. The bias current still turns off
 // at a fixed 0.8 V below vcc. The stage keeps comparing above the headroom, and the run warns.
 {
-  "format": 7, "part": "lm358-dip8", "version": "0.2.3", "title": "LM358 dual op-amp, DIP-8", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "lm358-dip8", "version": "0.2.4", "title": "LM358 dual op-amp, DIP-8", "license": "MIT OR Apache-2.0",
   "summary": "TI LM358P dual op-amp in PDIP-8, with two amplifiers sharing one supply. The notch marks lead 1.",
   "tags": ["op-amp", "opamp", "amplifier", "comparator", "through-hole"],
   "docs": { "TI SLOS068AB": "https://www.ti.com/lit/ds/symlink/lm358.pdf" },

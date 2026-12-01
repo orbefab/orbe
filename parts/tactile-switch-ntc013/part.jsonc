@@ -1,7 +1,7 @@
 {
   "format": 1,
   "part": "tactile-switch-ntc013",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "Tactile switch, NTC013, 4.2 x 3.2",
   "summary": "N&H Technology NTC013 SMT tact switch, 4.2 x 3.2 x 2.5 mm, with a 160 gf press.",
   "tags": ["switch", "button", "tactile", "smt"],

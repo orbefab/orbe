@@ -48,14 +48,14 @@
         "5V"
       ],
       "what": "a measured USB rail",
-      "why": "The 5V pin sits one MBR0520 drop under the host's ideal 5.0 V, about 4.76 V at the board's own 26 mA. The drop is a fit to the diode's typical datasheet curve and the draw is the chips' datasheet typicals, not a reading off a real board. A USB port may give 4.75 V to 5.25 V and a clone may fit another Schottky, so a real board's 5V pin can read anywhere from about 4.5 V to 5.0 V."
+      "why": "A real Nano's 5V pin reads about 4.5 V to 5 V with the USB port and diode, and the simulated pin sits one typical diode drop under 5 V."
     },
     {
       "pins": [
         "VIN"
       ],
       "what": "the regulator's input diode",
-      "why": "The AMS1117 has an internal diode from OUT to IN. The model blocks reverse current, so with USB only VIN reads about 0 V and a load from VIN to GND gets nothing. A real board shows about 4 V there, one diode drop under the 5V rail, and VIN can source a little current from USB."
+      "why": "A real Nano shows about 4 V on VIN from USB through the regulator's internal diode, and the simulated VIN reads about 0 V with USB only."
     }
   ],
   "params": [
@@ -247,20 +247,20 @@
   },
   "title": "Nano (CH340 clone)",
   "uses": {
-    "ams1117-sot223": "0.2.2",
-    "atmega328p-tqfp32": "0.2.3",
+    "ams1117-sot223": "0.2.3",
+    "atmega328p-tqfp32": "0.2.4",
     "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.2",
-    "ch340g": "0.2.2",
-    "crystal-3215": "0.2.0",
-    "diode-sod123": "0.2.1",
-    "led-0603": "0.2.2",
+    "capacitor-tantalum-3216": "0.2.3",
+    "ch340g": "0.2.3",
+    "crystal-3215": "0.2.1",
+    "diode-sod123": "0.2.2",
+    "led-0603": "0.2.3",
     "pin-header-1x15": "0.2.0",
     "pin-header-2x3": "0.2.0",
     "resistor-0603": "0.2.0",
-    "resonator-cstce": "0.2.0",
+    "resonator-cstce": "0.2.1",
     "tactile-switch-smd": "0.2.0",
-    "usb-mini-b": "0.2.1"
+    "usb-mini-b": "0.2.2"
   },
-  "version": "0.2.4"
+  "version": "0.2.5"
 }

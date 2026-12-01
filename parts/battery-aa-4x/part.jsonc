@@ -7,7 +7,7 @@
 {
   "format": 5,
   "part": "battery-aa-4x",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "4xAA 6 V alkaline battery pack (Energizer E91)",
   "summary": "Four AA alkaline cells (LR6) in series in a flat holder with 2-pin lead. Models 6.0 V EMF, 0.9 Ω fresh DC internal resistance and 500 mA characterized load.",
   "tags": ["battery", "aa", "double a", "4xaa", "6v", "6 volt", "pack", "holder", "power", "supply", "cell", "alkaline"],

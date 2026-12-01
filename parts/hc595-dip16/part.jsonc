@@ -3,7 +3,7 @@
 {
   "format": 7,
   "part": "hc595-dip16",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "74HC595 8-bit shift register (DIP-16)",
   "summary": "8-bit serial-in, parallel-out shift register in a DIP-16. Three pins from a microcontroller drive eight outputs, and it chains to more registers.",
   "tags": ["74hc595", "595", "shift-register", "sipo", "latch", "serial", "output", "through-hole", "dip"],

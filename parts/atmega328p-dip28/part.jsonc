@@ -1,6 +1,6 @@
 // The model is atmega328p-tqfp32's, the engine's ATmega328P values. A test keeps the two equal.
 {
-  "format": 7, "part": "atmega328p-dip28", "version": "0.2.3", "title": "ATmega328P, PDIP-28", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "atmega328p-dip28", "version": "0.2.4", "title": "ATmega328P, PDIP-28", "license": "MIT OR Apache-2.0",
   "summary": "ATmega328P-PU in a 300 mil PDIP-28: an 8-bit AVR microcontroller with 32 KB of flash. The notch marks the lead-1 end.",
   "tags": ["microcontroller", "avr", "dip"],
   "docs": {

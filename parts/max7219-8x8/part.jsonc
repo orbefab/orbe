@@ -8,7 +8,7 @@
 {
   "format": 7,
   "part": "max7219-8x8",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "MAX7219 8 x 8 red LED matrix tile",
   "summary": "MAX7219 serially interfaced LED display driver paired with a 32 x 32 mm 8 x 8 red dot matrix (1088AS / BL-M12A881D-11 footprint). Internal leaf part for MAX7219 matrix modules.",
   "tags": ["max7219", "led", "matrix", "dot", "8x8", "display", "screen", "spi", "1088as"],

@@ -5,7 +5,7 @@
 {
   "format": 5,
   "part": "ldr-5mm",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "Photoresistor, 5 mm CdS (GL5528)",
   "summary": "5 mm cadmium-sulphide light-dependent resistor. Its resistance falls as light rises, from 1 MΩ in the dark to 10 to 20 kΩ at 10 lx.",
   "tags": ["ldr", "photoresistor", "photocell", "cds", "light sensor", "light", "brightness", "sensor", "voltage divider", "analog", "through-hole"],

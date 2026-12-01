@@ -4,7 +4,7 @@
 {
   "format": 7,
   "part": "thermistor-ntc-10k",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "NTC thermistor, 10 kΩ (NTCLE100E3103JB0)",
   "summary": "10 kΩ NTC thermistor (25 °C, B25/85 3977 K, 50 V DC). Above 5 mW, unmodelled 7 mW/K self-heating moves the real reading off the R/T table.",
   "tags": ["thermistor", "ntc", "10k", "b3977", "temperature", "thermometer", "sensor", "analog", "resistor", "through-hole"],

@@ -1,7 +1,7 @@
 // The Nano's USB diode. Arduino's Nano 3.0 schematic names an MBR0520 between VUSB and +5V, and
 // the CH340 clones keep that layout. A clone may fit another SOD-123 Schottky.
 {
-  "format": 5, "part": "diode-sod123", "version": "0.2.1", "title": "Schottky diode, MBR0520, SOD-123", "license": "MIT OR Apache-2.0",
+  "format": 5, "part": "diode-sod123", "version": "0.2.2", "title": "Schottky diode, MBR0520, SOD-123", "license": "MIT OR Apache-2.0",
   "summary": "Schottky diode in SOD-123, the MBR0520. The band marks the cathode, lead 1.",
   "tags": ["diode", "schottky", "smd"],
   "docs": { "onsemi MBR0520LT1/D, Rev. 7, October 2024": "https://www.onsemi.com/download/data-sheet/pdf/mbr0520lt1-d.pdf" },

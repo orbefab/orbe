@@ -2,7 +2,7 @@
 {
   "format": 7,
   "part": "led-3mm-green",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "3 mm LED, green",
   "summary": "Round 3 mm (T-1) through-hole LED, green and diffused, two leads on 2.54 mm. The longer lead is the anode, and the flat on the rim marks the cathode.",
   "tags": ["led", "light", "indicator", "through-hole", "green"],

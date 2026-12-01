@@ -18,7 +18,7 @@
 {
   "format": 7,
   "part": "esp32s3-wroom-1-n16r8",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "ESP32-S3-WROOM-1-N16R8",
   "summary": "Espressif ESP32-S3-WROOM-1-N16R8 module, 18 x 25.5 mm: an ESP32-S3 with 16 MB of flash, 8 MB of octal PSRAM and a PCB antenna.",
   "tags": ["microcontroller", "esp32-s3", "module"],
@@ -28,7 +28,7 @@
     "ESP32-S3 Series Datasheet v2.2": "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf"
   },
   "real": { "maker": "Espressif", "number": "ESP32-S3-WROOM-1-N16R8", "datasheet": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8" },
-  "uses": { "capacitor-0603": "0.2.0", "esp32s3-qfn56": "0.2.3" },
+  "uses": { "capacitor-0603": "0.2.0", "esp32s3-qfn56": "0.2.4" },
   "params": {
     "app": {},
     "partitions": {}

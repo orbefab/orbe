@@ -10,7 +10,7 @@
 {
   "format": 4,
   "part": "keypad-4x4",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "4x4 membrane matrix keypad",
   "summary": "16-key 4x4 membrane keypad (0-9, A-D, *, #) on a 1x8 header (R1..R4, C1..C4). Press keys as @<id>.k1..k9, k0, ka..kd, kstar, khash or click in 3D.",
   "tags": ["keypad", "matrix", "4x4", "keyboard", "membrane", "buttons", "button", "switch", "switches", "input"],
@@ -31,7 +31,7 @@
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/3844", "checked": "2026-11-26" },
   ],
   "uses": {
-    "keypad-4x4-key": "0.1.0",
+    "keypad-4x4-key": "0.1.1",
   },
   "params": {
     "bounce": { "default": null },

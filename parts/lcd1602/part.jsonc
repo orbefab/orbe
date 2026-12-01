@@ -10,7 +10,7 @@
 {
   "format": 6,
   "part": "lcd1602",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "LCD display module, 16 x 2 blue, HD44780, parallel",
   "summary": "Blue 16 x 2 character LCD module with an HD44780U on a 4-bit or 8-bit parallel bus and a 16-pin header. LiquidCrystal drives it.",
   "tags": ["lcd", "1602", "16x2", "hd44780", "parallel", "liquidcrystal", "display", "screen", "character-lcd"],
@@ -26,8 +26,8 @@
     "datasheet": "Vishay LCD-016N002B, Document Number 37295",
   },
   "uses": {
-    "hd44780-1602": "0.1.0",
-    "lcd1602-backlight": "0.1.0",
+    "hd44780-1602": "0.1.1",
+    "lcd1602-backlight": "0.1.1",
     "pin-header-1x16": "0.1.0",
     "resistor-0603": "0.2.0",
   },

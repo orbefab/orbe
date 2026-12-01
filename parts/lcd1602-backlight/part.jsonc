@@ -5,7 +5,7 @@
 {
   "format": 6,
   "part": "lcd1602-backlight",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "LED backlight, 16 x 2 character LCD",
   "summary": "The LED backlight inside the lcd1602 module, from A to K: 4.2 V typical at 20 mA, 40 mA maximum.",
   "tags": ["lcd", "1602", "backlight", "led"],

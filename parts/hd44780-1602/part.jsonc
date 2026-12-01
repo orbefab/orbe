@@ -5,7 +5,7 @@
 {
   "format": 7,
   "part": "hd44780-1602",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Character LCD panel, 16 x 2, HD44780, parallel",
   "summary": "Blue 16 x 2 character LCD with an HD44780U controller on its own 4-bit or 8-bit parallel bus: the panel inside the lcd1602 module.",
   "tags": ["lcd", "1602", "16x2", "hd44780", "parallel", "display", "screen"],

@@ -1,7 +1,7 @@
 // The resistance is the engine's F1, from packages/engine/tests/circuits/atmega-board-button/netlist.json,
 // part `usb_fuse`.
 {
-  "format": 1, "part": "ptc-fuse-1812", "version": "0.2.0", "title": "Resettable fuse, 500 mA, 1812", "license": "MIT OR Apache-2.0",
+  "format": 1, "part": "ptc-fuse-1812", "version": "0.2.1", "title": "Resettable fuse, 500 mA, 1812", "license": "MIT OR Apache-2.0",
   "summary": "Bourns MF-MSMF050-2 resettable PTC fuse in 1812, 500 mA hold. Not polarized.",
   "tags": ["fuse", "ptc", "protection", "smd"],
   "docs": { "Bourns MF-MSMF Series": "https://www.bourns.com/docs/Product-Datasheets/mf-msmf.pdf" },

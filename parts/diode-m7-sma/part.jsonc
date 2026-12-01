@@ -2,7 +2,7 @@
 {
   "format": 5,
   "part": "diode-m7-sma",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "Rectifier diode, M7 (1N4007), SMA",
   "summary": "M7 (1N4007) rectifier in SMA (DO-214AC). The band marks the cathode, lead 1.",
   "tags": ["diode", "rectifier", "smd"],

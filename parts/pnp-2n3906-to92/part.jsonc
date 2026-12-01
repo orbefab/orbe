@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "pnp-2n3906-to92",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "PNP transistor, 2N3906 (TO-92)",
   "summary": "General-purpose PNP transistor for switching up to 200 mA, in plastic TO-92, with its leads formed to 2.54 mm (0.1 inch) for a breadboard.",
   "tags": ["transistor", "bjt", "pnp", "2n3906", "switch", "amplifier", "through-hole"],
