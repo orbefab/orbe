@@ -14,6 +14,8 @@ Several pages can watch one session. `orbe close` ends them. A click is `press`.
 
 A session opens paused. Run `orbe play` before you hand over the page. Time then runs at real speed until `orbe pause`, a `step` that runs, the 2-hour stop or a fault. It uses the CPU while it runs. `play` reports nothing as time runs. `orbe pause`, or the next `orbe step`, lists what changed while playing, including what the user did on the page.
 
+Tell the user the page plays for 2 hours, then stops, and the session ends an hour later. `orbe close` ends it sooner.
+
 `show` failing with "this orbe was built without the viewer page" means this `orbe` has no page. Tell the user to rebuild `orbe`.
 
 The page's glow is the mean current since the last frame, so a PWM-dimmed LED glows at its average. With no `layout`, the page puts the parts in a row. Load `orbe skills get breadboards` to seat them.

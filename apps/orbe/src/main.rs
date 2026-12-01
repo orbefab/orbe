@@ -130,7 +130,7 @@ enum Command {
         /// The session, instead of ORBE_SESSION or the project's default name.
         #[arg(long, value_name = "NAME")]
         session: Option<String>,
-        /// Print the URL, and open no browser.
+        /// Print the URL, and open no browser. For a script or a remote shell.
         #[arg(long)]
         no_browser: bool,
         /// Print one JSON envelope instead of text.
@@ -238,6 +238,7 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
     }
     if spec.name == "open" {
         command = command
+            .after_help("Give the address to the user of this machine, and do not share it beyond this machine.")
             .arg(
                 Arg::new("headed")
                     .long("headed")

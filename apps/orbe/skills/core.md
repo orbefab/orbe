@@ -1,13 +1,13 @@
 # orbe
 
-orbe simulates a circuit and the firmware on its microcontroller. You describe the circuit in a scene, build the firmware, then drive the simulation from the shell. This text is from the `orbe` you have installed. `orbe <command> --help` shows one command. `orbe blocks`, `orbe search <words>` and `orbe part <id>` show Blocks and parts. Do not paste their output into a scene by hand, and do not search the disk or the `orbe` binary for a part.
+orbe simulates a circuit and the firmware on its microcontroller. This text is from the `orbe` you have installed. `orbe <command> --help` shows one command. `orbe blocks`, `orbe search <words>` and `orbe part <id>` show Blocks and parts. Do not paste their output into a scene by hand, and do not search the disk or the `orbe` binary for a part.
 
 ## Rules
 
 - Run one `orbe skills get <name>` per command. Do not chain it after another command.
 - For a part, run `orbe part <id>`. It prints the pins, params, ratings and what it does not simulate.
 - When orbe can't show or check something the user asked for, stop and say what it can't show and why. Don't fake a test, such as one that checks only text the firmware prints about itself.
-- Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. Never `orbe close` and reopen to refresh or to restart. At hand-back, leave a watched page running and paste its address in your reply.
+- Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. Never `orbe close` and reopen to refresh or to restart. At hand-back, if you opened a page, run `orbe play`, leave the page running and paste its address in your reply.
 - Quote only numbers orbe printed. Never invent a count, a current or a reading.
 
 ## The loop
@@ -23,13 +23,13 @@ orbe test
 ```
 
 1. Start from a Block only when one is close to the circuit and the user did not ask to build it from parts. `orbe add <block>` in an empty folder writes a scene, firmware and a test that already work. Check and test, then change it. Tell the user which Block you started from and what you changed.
-2. Otherwise find each part with `orbe search <words>`, read it with `orbe part <id>`, and add it with `orbe add <id>…`. Loads: `resistor-sqp15`. Supplies: `barrel-jack-dc21`, `battery-9v`, `battery-aa-4x`.
+2. Otherwise find each part with `orbe search <words>`, read it with `orbe part <id>`, and add it with `orbe add <id>…`.
 3. Write `scene.jsonc` with a `layout`. Load `orbe skills get breadboards` for layout and seating, and `orbe skills get boards` for board pinouts.
 4. Run `orbe check scene.jsonc` and `orbe lint scene.jsonc` after every edit. With no path, both read `scene.jsonc`. Do what each hint says. A `part_missing` hint is the `orbe add` to run. `orbe nets` lists each net and its pins, and marks `(floating)` on a net with no DC path to ground.
 5. Build the firmware and name the file in the scene. For a Nano or an Uno, load `orbe skills get arduino` first.
 6. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. After a firmware fix, rebuild and `orbe open` again. Save what works as `tests/<name>.test` and run `orbe test`.
-7. After a layout change, run `orbe open --headed` unless the user does not want the page. Paste the address in your reply. Do not add `--no-browser`. Check the layout if you can see it. Load `orbe skills get page` for the page.
-8. Before you hand back, `orbe close` unless a page watches the session, and leave no background loop running.
+7. After a layout change, run `orbe open --headed` unless the user does not want the page. Paste the address in your reply. Add `--no-browser` only in a script or a remote shell. Check the layout if you can see it. Load `orbe skills get page` for the page.
+8. Before you hand back, `orbe play` if you opened a page, or `orbe close`, and leave no background loop running.
 
 ## Worked example
 
@@ -104,7 +104,7 @@ closed at t=104ms
 
 The warning is `scene.unplaced`: this example has no `layout`.
 
-A ref starts with `@`. `@led1` is a part (`lit`, `dim` or `off`, plus `i`, `v` and `p`). `@nano.D13` is a pin (`high` or `low` only when a chip pin is on that net, plus the voltage). `@nano.mcu.PB5` is the chip pin; on a Nano or Uno the chip is `mcu`. Quote `<` and `>` in a shell, as `orbe expect @led1.i '>' 5mA`. Time moves only in `step` or `play`. A read is from just before that time, so step after an input. `step --until` waits 10s unless you pass `--timeout`.
+A ref starts with `@`. `@led1` is a part (`lit`, `dim` or `off`, plus `i`, `v` and `p`). `@led1.i` is one quantity of a part, the `<ref>.<quantity>` form. `@nano.D13` is a pin (`high` or `low` only when a chip pin is on that net, plus the voltage). A ref can name a part inside a part, as `@nano.mcu.PB5` (the chip pin; on a Nano or Uno the chip is `mcu`). Quote `<` and `>` in a shell, as `orbe expect @led1.i '>' 5mA`. Time moves only in `step` or `play`. A read is from just before that time, so step after an input. `step --until` waits 10s unless you pass `--timeout`.
 
 ## Troubleshooting
 

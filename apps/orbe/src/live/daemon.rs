@@ -36,8 +36,8 @@ use super::place::{Name, Place};
 use super::viewer::{self, Models, Out, Viewer};
 use super::{Ask, Request, read_line};
 
-/// The process ends after this long with no command, while it is not playing and no viewer
-/// watches. The hour does not run during `play`. A tick can be late when the machine is busy,
+/// The process ends after this long with no command while it is not playing, page or not.
+/// The hour does not run during `play`. A tick can be late when the machine is busy,
 /// and that lateness is not an idle hour.
 const IDLE: Duration = Duration::from_secs(60 * 60);
 
@@ -615,7 +615,7 @@ fn remove_state_if_empty(state: &Path) {
 }
 
 /// Runs jobs, viewers' commands and `play`'s ticks in order until a `close` closes the scene,
-/// or nothing comes for `idle` while it is not playing and no viewer watches. Before the first
+/// or nothing comes for `idle` while it is not playing, even with a page connected. Before the first
 /// scene opens, every command but `open` gets `no_session` and changes nothing, and the process
 /// ends `UNOPENED` after it started. An `open` that fails while no scene is open ends it at
 /// once, and the socket is removed before the client reads the refusal, so a retry starts
