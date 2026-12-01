@@ -1,6 +1,6 @@
 # orbe: esp32
 
-orbe never compiles. Build an `esp32s3-devkitc-1` sketch with arduino-cli and name its app and its partition table in the scene.
+Load this to build `esp32s3-devkitc-1` firmware, to read the board, or for a chip error. orbe never compiles. Build with arduino-cli and name the app and its partition table in the scene.
 
 ## Install
 
@@ -37,9 +37,7 @@ void loop() {
 arduino-cli compile --fqbn esp32:esp32:esp32s3 --output-dir build blink
 ```
 
-`build/` holds `blink.ino.bin`, the app, and `blink.ino.partitions.bin`, the partition table. The chip starts where the bootloader leaves the app, so it needs neither `blink.ino.bootloader.bin` nor `blink.ino.merged.bin`.
-
-## Which files
+`build/blink.ino.bin` is the app, and `build/blink.ino.partitions.bin` is the partition table. orbe starts the chip where the bootloader leaves the app, so it needs neither the bootloader nor the merged image.
 
 ```jsonc
 "board": {
@@ -63,24 +61,32 @@ expect @led1 off
 
 ## The board
 
-Load `orbe skills get boards` for `esp32s3-devkitc-1` pinouts, pin functions, supply limits, and unsimulated pins (`RST` and `GPIO35` to `GPIO37`). On this v1.1 board, `@board.led` is on `GPIO38`, not `LED_BUILTIN` (`48`): call `rgbLedWrite(38, 0, 40, 0)` (its 0-bit high is 400 ns, the SK68xx sheet's maximum, and the chain takes it).
+`orbe search devkitc` lists the Blocks for this board.
+
+### `esp32s3-devkitc-1`
+
+- ESP32-S3-DevKitC-1 v1.1 on an ESP32-S3-WROOM-1-N16R8, with 16 MB flash and 8 MB octal PSRAM. `orbe part esp32s3-devkitc-1` prints its two 1x22 headers. Name a GPIO `GPIO<n>`, and seat the board by one pin, such as `GPIO8`.
+- The RGB LED `@board.led` is on `GPIO38`. Arduino-ESP32 sets `LED_BUILTIN` and `RGB_BUILTIN` to GPIO48, the v1.0 pin, so stock Blink lights nothing. Use `rgbLedWrite(38, 0, 40, 0)` or `Adafruit_NeoPixel` on 38.
+- On-board: GPIO0 joins `sw_boot` to GND. TX/GPIO43 and RX/GPIO44 join the CP2102N, whose TXD idles at 3.3 V. GPIO19 and GPIO20 join the USB port.
+- Functions: digital I/O and interrupts on every simulated GPIO. ADC1 on GPIO1 to GPIO10 and ADC2 on GPIO11 to GPIO20. Any peripheral routes to any simulated GPIO.
+- Arduino default pins: `Wire` on GPIO8 (SDA) and GPIO9 (SCL). `SPI` on GPIO10 (SS), GPIO11 (MOSI), GPIO12 (SCK) and GPIO13 (MISO). `Serial` on GPIO43 and GPIO44. `Serial1` TX on GPIO16 and RX on GPIO15. `Serial2` TX on GPIO20 and RX on GPIO19.
+- Strapping pins GPIO0, 3, 45 and 46 act as normal GPIOs, since orbe skips the boot ROM. GPIO39 to GPIO42 are normal GPIOs once configured. GPIO26 to GPIO32 are the flash and stop the run with `chip.flash_command`.
+- Supplies: 5V is USB VBUS, rated 500 mA peak. 3V3 is an SGM2212 LDO. The chip is 3.3 V logic with a 3.6 V maximum, and a pin's current is unrated. Use a level shifter for 5 V.
+- Not simulated: `RST`, `GPIO35`, `GPIO36` and `GPIO37`, which `orbe part` explains. Also the second USB port's 5 V, the power LED and the clamp diodes.
 
 ## The chip
 
-- `setup()` starts about 9 ms after t = 0. `millis()`, `delay()` and the timers use simulated time. A `loop()` that polls `millis()` without sleeping keeps the CPU busy and runs slower than real time; end it with `delay(1)` when 1 ms of jitter is fine.
-- `Serial` reaches `serial`, on UART0 by default or over USB Serial/JTAG with `CDCOnBoot=cdc` in the FQBN (arduino-esp32 3.3.x and 4.0.x). USB Serial/JTAG claims GPIO19 and GPIO20 and pulls GPIO20 up through its D+ pull-up until `pinMode` or `gpio_config` clears `USB_PAD_ENABLE`, which also detaches the USB console.
-- The model runs the pins, the one-shot ADC, the internal temperature sensor, PCNT, LEDC, RMT channel 0, SPI2, SPI3, I2C0 and I2C1 as masters, UART0 to UART2, the timers and both cores.
-- `driver/pulse_cnt.h` and `ESP32Encoder` run on all four PCNT units (two channels each) from real pin edges through the GPIO matrix, including quadrature counting, the APB glitch filter, limits, thresholds and interrupts.
-- `temperatureRead()` reads the scene's ambient `world.temperature` (25 degC by default; chip self-heating is not simulated) within the configured TRM range (-40 to 125 degC).
-- Hardware SHA (SHA-1/224/256/384/512 and SHA-512/t), AES-128/256 (ECB, CBC, OFB, CTR, CFB and mbedTLS AES-GCM) and RSA big-number math (up to 4096-bit) run through mbedTLS and GDMA.
-- `ledcAttach`, `ledcDetach`, `ledcWrite`, `ledcFade`, `ledcFadeWithInterrupt`, `analogWrite`, `tone` and `noTone` drive the pin's PWM edges. `analogWrite` is 1 kHz at 8 bits, and `ledcAttach(pin, 50, 14)` is a 50 Hz servo signal. `step --until @board.GPIO18 high` lands on an edge. Each edge costs a circuit solve, so a kHz PWM runs several times slower than real time.
-- `SPI` runs on SPI2 and `SPIClass(HSPI)` runs on SPI3. `transfer` returns what an SPI part answers, and `0xFF` when none does. `Wire` runs on I2C0 and `Wire1` runs on I2C1.
-- `Adafruit_NeoPixel` and `rmtWrite` send each frame over RMT, and every pixel of a chained stick or strip takes its colour. Wire DIN straight to the pin: the frame does not cross a series resistor.
-- A stock sketch's boot clears the radio's force-up bits and turns on the APP CPU's debug trace, and `gpio_config` on an RTC pad reads the pad word and leaves it on digital GPIO. It also resets the system timer, the timer groups and the RTC watchdog, and the model runs those. Those accesses are quiet, so `expect no diagnostics` passes. Another register the model does not keep, in a peripheral it runs, is `warning[chip.unmodeled_register]`.
-- `orbe add devkitc-button-led` is the DevKitC-1. A button on GPIO4 cycles `@board.led`, and each colour is printed on `serial`.
-- `orbe add devkitc-gy-bmp280` reads a `gy-bmp280` over I2C at 3.3 V on Wire's default pins (GPIO8 SDA, GPIO9 SCL) and prints temperature and pressure on `serial`.
+- `setup()` starts about 9 ms after t = 0. `millis()`, `delay()` and the timers use simulated time. A `loop()` that polls `millis()` without sleeping runs slower than real time. End it with `delay(1)` when 1 ms of jitter is fine.
+- `Serial` reaches `serial` on UART0, or over USB Serial/JTAG with `CDCOnBoot=cdc` in the FQBN. USB Serial/JTAG claims GPIO19 and GPIO20 and pulls GPIO20 up until `pinMode` or `gpio_config` clears `USB_PAD_ENABLE`. That also detaches the USB console.
+- These run: the pins, the one-shot ADC, the temperature sensor, PCNT, LEDC, RMT channel 0, SPI2, SPI3, I2C0 and I2C1 as masters, UART0 to UART2, the timers and both cores.
+- PCNT runs all four units from real pin edges, with quadrature counting, the glitch filter, limits, thresholds and interrupts. `ESP32Encoder` works.
+- `temperatureRead()` reads `world` temperature. Chip self-heating is not simulated.
+- Hardware SHA, AES and RSA run through mbedTLS and GDMA.
+- `ledcAttach`, `ledcWrite`, `ledcFade`, `analogWrite`, `tone` and `noTone` drive the pin's PWM edges. `analogWrite` is 1 kHz at 8 bits, and `ledcAttach(pin, 50, 14)` is a 50 Hz servo signal. Each edge costs a circuit solve, so a kHz PWM runs several times slower than real time.
+- `SPI` runs on SPI2 and `SPIClass(HSPI)` on SPI3. `transfer` returns what an SPI part answers, and `0xFF` when none does. `Wire` runs on I2C0 and `Wire1` on I2C1.
+- `Adafruit_NeoPixel` and `rmtWrite` send each frame over RMT. Wire DIN straight to the pin, since the frame does not cross a series resistor.
+- A stock sketch's boot touches some registers the model does not keep, quietly, so `expect no diagnostics` passes. Another register the model does not keep, in a peripheral it runs, is `warning[chip.unmodeled_register]`.
 - Keep PSRAM off, the FQBN's default. With `PSRAM=opi` the run stops at boot with `error[chip.flash_command]`.
-- A peripheral the model does not run stops the run at its first access with `error[chip.unsupported_setting]` that names it, as in `used MCPWM0, the motor-control PWM that ESP32Servo drives servos with`: Wi-Fi and Bluetooth, MCPWM (ESP32Servo; drive a servo with `ledcAttach` instead), I2S, TWAI and USB OTG. `touchRead` returns before it reaches the touch sensor, so nothing flags it.
-- Flash writes work on the 16 MB SPI flash with typical program and erase times, so `Preferences`, `EEPROM`, `nvs_flash_init` and `LittleFS` save and read back data. Status register writes still stop the run with `error[chip.flash_command]`.
-- An unmodelled setting stops the run with `error[chip.unsupported_setting]` and names the peripheral and the setting.
-- Dropping `3V3` to 2.44 V or below stops the chip and releases its pins; when it rises back to 3.0 V the run stops with `error[chip.power_on_restart]` because power-on restart is not simulated yet.
+- A peripheral the model does not run stops the run at its first access with `error[chip.unsupported_setting]` that names it. These are Wi-Fi, Bluetooth, MCPWM, I2S, TWAI and USB OTG. ESP32Servo uses MCPWM, so drive a servo with `ledcAttach`. `touchRead` returns before it reaches the touch sensor, so nothing flags it.
+- Flash writes work, so `Preferences`, `EEPROM`, `nvs_flash_init` and `LittleFS` save and read back data. A status register write stops the run with `error[chip.flash_command]`.
+- `3V3` at 2.44 V or below stops the chip and releases its pins. When it rises back to 3.0 V, the run stops with `error[chip.power_on_restart]`, since power-on restart is not simulated yet.
