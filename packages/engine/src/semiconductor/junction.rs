@@ -424,6 +424,109 @@ mod tests {
             "{err:?}"
         );
     }
+
+    /// `parts` on `nets` beside a source `v1` on `vin` that steps from 0 V to `volts` at 2 us,
+    /// run in a session. `net` 1 ps before the step and 1 ps after it, then in the operating
+    /// point with `volts` held.
+    fn across_a_step(nets: &str, parts: &str, net: &str, volts: f64) -> [f64; 3] {
+        use crate::name::Ref;
+        use crate::session::Session;
+        use orbe_model::Time;
+        let json = |analysis: &str, voltage: &str| {
+            format!(
+                r#"{{
+                  "version": 1,
+                  "seed": 0,
+                  "analysis": {analysis},
+                  "ground": "gnd",
+                  "nets": ["gnd", "vin", {nets}],
+                  "parts": [
+                    {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "vin", "n": "gnd" }},
+                      "voltage": {voltage} }},
+                    {parts}
+                  ]
+                }}"#
+            )
+        };
+        let at = 2_000_000;
+        let stepped = json(
+            r#"{ "transient": { "stop_ps": 10000000, "max_step_ps": 1000000, "grid_ps": 1000000 } }"#,
+            &format!(
+                r#"{{ "kind": "steps", "initial": {{ "value": 0.0, "unit": "V" }},
+                     "events": [{{ "t_ps": {at}, "level": {{ "value": {volts:?}, "unit": "V" }} }}] }}"#
+            ),
+        );
+        let held = json(
+            r#"{ "op": {} }"#,
+            &format!(r#"{{ "value": {volts:?}, "unit": "V" }}"#),
+        );
+        let reference: Ref = format!("#net.{net}").parse().unwrap();
+        let mut session =
+            Session::open(crate::netlist::parse(stepped.as_bytes()).unwrap()).unwrap();
+        let read = |session: &Session| session.probe().get(&reference).unwrap().get();
+        session.advance_to(Time::from_ps(at - 1));
+        let before = read(&session);
+        session.advance_to(Time::from_ps(at + 1));
+        let after = read(&session);
+        assert!(
+            session.diagnostics().is_empty(),
+            "{:?}",
+            session.diagnostics()
+        );
+        let results = crate::simulate(&crate::netlist::parse(held.as_bytes()).unwrap());
+        assert!(
+            results.diagnostics().is_empty(),
+            "{:?}",
+            results.diagnostics()
+        );
+        let op = results.observations().op().unwrap().values[&reference].get();
+        [before, after, op]
+    }
+
+    /// A diode, an LED and a zener in breakdown, each behind a resistor from a source that steps
+    /// at 2 us. A junction holds no charge, so 1 ps after the step it already sits at the
+    /// operating point of the new supply.
+    #[test]
+    fn a_junction_follows_a_source_step_in_that_step() {
+        let diode = r#"{ "name": "r1", "kind": "resistor", "pins": { "a": "vin", "b": "a" },
+              "resistance": { "value": 1000.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "d1", "kind": "diode", "pins": { "anode": "a", "cathode": "gnd" },
+              "saturation_current": { "value": 1e-14, "unit": "A" },
+              "emission_coefficient": { "value": 1.0, "unit": "1" },
+              "series_resistance": { "value": 1.0, "unit": "ohm" },
+              "ratings": { "current": null, "power": null } }"#;
+        let led = r#"{ "name": "r1", "kind": "resistor", "pins": { "a": "vin", "b": "a" },
+              "resistance": { "value": 220.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "led1", "kind": "led", "pins": { "anode": "a", "cathode": "gnd" },
+              "saturation_current": { "value": 6.711e-10, "unit": "A" },
+              "emission_coefficient": { "value": 4.427, "unit": "1" },
+              "series_resistance": { "value": 2.115, "unit": "ohm" },
+              "ratings": { "current": null, "power": null } }"#;
+        let zener = r#"{ "name": "r1", "kind": "resistor", "pins": { "a": "vin", "b": "a" },
+              "resistance": { "value": 100.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "dz1", "kind": "zener", "pins": { "anode": "gnd", "cathode": "a" },
+              "saturation_current": { "value": 2.908e-13, "unit": "A" },
+              "emission_coefficient": { "value": 1.2315, "unit": "1" },
+              "series_resistance": { "value": 0.3513, "unit": "ohm" },
+              "zener_voltage": { "value": 5.1, "unit": "V" },
+              "zener_current": { "value": 0.049, "unit": "A" },
+              "zener_impedance": { "value": 7.0, "unit": "ohm" },
+              "breakdown_resistance": { "value": 4.518, "unit": "ohm" },
+              "ratings": { "current": null, "power": null } }"#;
+        for (kind, parts, volts) in [
+            ("diode", diode, 5.0),
+            ("led", led, 5.0),
+            ("zener", zener, 9.0),
+        ] {
+            let [before, after, op] = across_a_step(r#""a""#, parts, "a", volts);
+            assert!(before.abs() < 1e-6, "{kind}: {before} V before the step");
+            assert!(op > 0.5, "{kind}: {op} V held");
+            assert!(
+                (after - op).abs() < 1e-6 * op,
+                "{kind}: {after} V 1 ps after the step, {op} V held"
+            );
+        }
+    }
 }
 
 /// A Shockley junction in series with a resistance, at 298.15 K with no temperature scaling.

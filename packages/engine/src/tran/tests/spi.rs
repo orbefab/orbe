@@ -220,24 +220,32 @@ pub(super) struct Program {
 }
 
 impl Program {
-    fn pc(&self) -> u32 {
+    /// No code yet, after `literals`.
+    pub(super) fn new(literals: Vec<u32>) -> Program {
+        Program {
+            literals,
+            code: Vec::new(),
+        }
+    }
+
+    pub(super) fn pc(&self) -> u32 {
         IRAM + 4 * self.literals.len() as u32 + self.code.len() as u32
     }
 
-    fn l32r(&mut self, t: u8, literal: usize) -> &mut Program {
+    pub(super) fn l32r(&mut self, t: u8, literal: usize) -> &mut Program {
         let target = IRAM + 4 * literal as u32;
         let imm = (target.wrapping_sub((self.pc() + 3) & !3) as i32 >> 2) as u16;
         self.code.extend([t << 4 | 1, imm as u8, (imm >> 8) as u8]);
         self
     }
 
-    fn s32i(&mut self, t: u8, s: u8, offset: u16) -> &mut Program {
+    pub(super) fn s32i(&mut self, t: u8, s: u8, offset: u16) -> &mut Program {
         self.code
             .extend([t << 4 | 2, 6 << 4 | s, (offset / 4) as u8]);
         self
     }
 
-    fn l32i(&mut self, t: u8, s: u8, offset: u16) -> &mut Program {
+    pub(super) fn l32i(&mut self, t: u8, s: u8, offset: u16) -> &mut Program {
         self.code
             .extend([t << 4 | 2, 2 << 4 | s, (offset / 4) as u8]);
         self
@@ -264,6 +272,12 @@ impl Program {
     /// `bne as, at` over the next `skip` bytes.
     fn bne_over(&mut self, s: u8, t: u8, skip: u8) -> &mut Program {
         self.code.extend([t << 4 | 7, 9 << 4 | s, skip - 1]);
+        self
+    }
+
+    /// Code bytes as they are.
+    pub(super) fn raw(&mut self, bytes: &[u8]) -> &mut Program {
+        self.code.extend(bytes);
         self
     }
 

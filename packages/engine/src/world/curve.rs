@@ -191,3 +191,86 @@ impl Curve {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use orbe_model::Time;
+
+    use crate::finite::Finite;
+    use crate::name::Ref;
+    use crate::session::{Session, WorldChange};
+    use crate::world::Quantity;
+
+    const US: u64 = 1_000_000;
+
+    /// 1 kohm from 5 V over a resistor on a world curve, 1 kohm at 0 °C to 2 kohm at 100 °C, at
+    /// 25 °C to start. A set of 75 °C at 3 us moves the resistance from 1.25 kohm to 1.75 kohm
+    /// at that picosecond, and the divider with it, with no lag.
+    #[test]
+    fn a_world_set_moves_a_driven_resistance_at_its_time() {
+        let json = r#"{
+          "version": 1,
+          "seed": 0,
+          "analysis": { "transient": { "stop_ps": 10000000, "max_step_ps": 1000000, "grid_ps": 1000000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "vcc", "mid"],
+          "world": { "temperature": { "value": 25.0, "unit": "degC" } },
+          "parts": [
+            { "name": "v1", "kind": "voltage_source", "pins": { "p": "vcc", "n": "gnd" },
+              "voltage": { "value": 5.0, "unit": "V" } },
+            { "name": "r1", "kind": "resistor", "pins": { "a": "vcc", "b": "mid" },
+              "resistance": { "value": 1000.0, "unit": "ohm" },
+              "ratings": { "power": null } },
+            { "name": "rt", "kind": "resistor", "pins": { "a": "mid", "b": "gnd" },
+              "resistance": {
+                "kind": "world",
+                "quantity": "temperature",
+                "curve": {
+                  "kind": "linear",
+                  "x0": { "value": 0.0, "unit": "degC" },
+                  "y0": { "value": 1000.0, "unit": "ohm" },
+                  "x1": { "value": 100.0, "unit": "degC" },
+                  "y1": { "value": 2000.0, "unit": "ohm" }
+                }
+              },
+              "ratings": { "power": null } }
+          ]
+        }"#;
+        let netlist = crate::netlist::parse(json.as_bytes()).unwrap();
+        let mut session = Session::open(netlist).unwrap();
+        let mid: Ref = "#net.mid".parse().unwrap();
+        let read = |session: &Session| session.probe().get(&mid).unwrap().get();
+        let divider = |ohm: f64| 5.0 * ohm / (1000.0 + ohm);
+        session.advance_to(Time::from_ps(2 * US));
+        assert!(
+            (read(&session) - divider(1250.0)).abs() < 1e-6,
+            "{}",
+            read(&session)
+        );
+        let applied = session
+            .set(&WorldChange {
+                quantity: Quantity::Temperature,
+                at: Time::from_ps(3 * US),
+                value: Finite::new(75.0).unwrap(),
+            })
+            .unwrap();
+        assert_eq!(applied.at, Time::from_ps(3 * US));
+        session.advance_to(Time::from_ps(3 * US - 1));
+        assert!(
+            (read(&session) - divider(1250.0)).abs() < 1e-6,
+            "{}",
+            read(&session)
+        );
+        session.advance_to(Time::from_ps(3 * US + 1));
+        assert!(
+            (read(&session) - divider(1750.0)).abs() < 1e-6,
+            "{}",
+            read(&session)
+        );
+        assert!(
+            session.diagnostics().is_empty(),
+            "{:?}",
+            session.diagnostics()
+        );
+    }
+}

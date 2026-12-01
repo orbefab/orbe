@@ -99,24 +99,63 @@ fn widths(netlist: &Netlist, records: bool) -> active::Chip {
 
 /// `TRAIN` as one record from a `pulses_replay` whose `OUT` rests high.
 fn replayed() -> Netlist {
+    circuit(STOP, &["line"], &[replayed_part()])
+}
+
+/// The `pulses_replay` part of [`replayed`], on `line`.
+fn replayed_part() -> String {
     let pulses: Vec<String> = TRAIN
         .iter()
         .map(|&(level, ps)| format!(r#"{{ "level": {level}, "ps": {ps} }}"#))
         .collect();
     let ohm = r#"{ "value": 25.0, "unit": "ohm" }"#;
     let volt = r#"{ "value": 0.0, "unit": "V" }"#;
-    circuit(
+    format!(
+        r#"{{ "name": "rp1", "kind": "pulses_replay",
+          "pins": {{ "VCC": "vcc", "GND": "gnd", "OUT": "line" }}, "idle": true,
+          "output": {{ "high_drop": {volt}, "high_resistance": {ohm},
+                      "low_drop": {volt}, "low_resistance": {ohm} }},
+          "events": [{{ "t_ps": {START}, "pulses": [{}] }}] }}"#,
+        pulses.join(", ")
+    )
+}
+
+/// A `pulses_replay` holds `OUT` at its idle level for the whole run: against 1 kohm to `gnd`
+/// every row of the line reads the high stage's divider, through the train too. The train
+/// reaches a linked pulse target as one record at the train's end, not before, with each level
+/// at its recorded picosecond.
+#[test]
+fn a_replay_holds_its_idle_level_and_sends_each_train_at_its_end() {
+    let netlist = circuit(
         STOP,
         &["line"],
-        &[format!(
-            r#"{{ "name": "rp1", "kind": "pulses_replay",
-              "pins": {{ "VCC": "vcc", "GND": "gnd", "OUT": "line" }}, "idle": true,
-              "output": {{ "high_drop": {volt}, "high_resistance": {ohm},
-                          "low_drop": {volt}, "low_resistance": {ohm} }},
-              "events": [{{ "t_ps": {START}, "pulses": [{}] }}] }}"#,
-            pulses.join(", ")
-        )],
-    )
+        &[replayed_part(), resistor("rd", "line", "gnd", 1000.0)],
+    );
+    let end = START + TRAIN.iter().map(|&(_, ps)| ps).sum::<u64>();
+    let (trace, diagnostics) = run_active(&netlist, vec![widths(&netlist, true)]);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let high = 5.0 * 1000.0 / 1025.0;
+    for (t, v) in volts(&trace, "line") {
+        assert!((v - high).abs() < 1e-6, "{v} V at {t} ps");
+    }
+    let mut session = open(&netlist, vec![widths(&netlist, true)], BUDGET);
+    session.advance_to(Time::from_ps(end - 1));
+    assert_eq!(
+        device(&session).len,
+        0,
+        "nothing arrives before the train ends"
+    );
+    session.advance_to(Time::from_ps(end));
+    let seen = device(&session);
+    assert_eq!(
+        &seen.pulses[..seen.len],
+        &[
+            (START, true, START),
+            (START + 2 * US, false, 2 * US),
+            (START + 3 * US, true, US),
+            (end, false, 3 * US),
+        ]
+    );
 }
 
 /// `TRAIN` as the steps of a source on the line, which rests high.

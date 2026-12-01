@@ -16,6 +16,7 @@ mod pulse;
 mod radio;
 mod replay;
 mod route;
+mod sar;
 mod serial;
 mod session;
 mod spi;

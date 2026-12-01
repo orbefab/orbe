@@ -355,6 +355,36 @@ fn a_write_inside_the_reset_busy_time_is_dropped_and_warns_init_busy() {
     assert!(!bench.dev.is_four_bit());
 }
 
+/// One 8-bit data write: the byte on the bus, then a 1 us `E` pulse that latches it on its fall,
+/// with no settle after it.
+fn quick_data(bench: &mut Bench, byte: u8) {
+    bench.bus(true, byte);
+    bench.wait(US);
+    bench.set(WATCH_E, true);
+    bench.wait(US);
+    bench.set(WATCH_E, false);
+}
+
+#[test]
+fn a_write_inside_the_37_us_busy_time_is_dropped() {
+    let mut bench = Bench::new();
+    bench.begin(true);
+    quick_data(&mut bench, b'A');
+    // The glass shows the RAM as soon as `E` falls.
+    assert_eq!(bench.lines()[0], line0("A"));
+    // 3 us after the first write latched, inside its 37 us busy time.
+    bench.wait(US);
+    quick_data(&mut bench, b'B');
+    assert_eq!(bench.lines()[0], line0("A"));
+    // 40 us after the first write, past its busy time.
+    bench.wait(34 * US);
+    quick_data(&mut bench, b'C');
+    assert_eq!(bench.lines()[0], line0("AC"));
+    assert_eq!(&bench.dev.ddram()[..3], b"AC ");
+    // The dropped write warns nothing.
+    assert_eq!(bench.broke, Vec::<&str>::new());
+}
+
 #[test]
 fn a_write_after_the_busy_time_inside_the_wait_runs_and_warns_init_wait() {
     let mut bench = Bench::new();
