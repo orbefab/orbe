@@ -558,7 +558,7 @@ fn clone_mid_connection_gives_identical_results_from_both_copies() {
     // `clone_from` rewind and random `run_until` splits.
     let run_scenario = |split_seed: Option<u64>, clone_at: Option<Time>| -> (Vec<Seen>, Network) {
         let mut net = keyed_network();
-        net.tcp_listen(7000);
+        assert!(net.tcp_listen(7000), "port 7000 is free");
         let sta = Supplicant::new(PASSPHRASE);
         let mut pn = 1u64;
         let mut seal = |msdu: &[u8]| {
@@ -2720,7 +2720,10 @@ fn time_wait_reuse_and_connection_limit() {
 }
 
 #[test]
-fn shrink_on_a_duplicate_ack_is_ignored() {
+fn duplicate_ack_may_shrink_the_send_window() {
+    // RFC 9293 3.10.7.4: SND.WL1 == SEG.SEQ and SND.WL2 == SEG.ACK still updates SND.WND,
+    // so a duplicate ACK can shrink the window to 0. Queued bytes stay put, and a probe
+    // follows once nothing is in flight.
     prove(
         47070,
         33_000,
@@ -2729,9 +2732,8 @@ fn shrink_on_a_duplicate_ack_is_ignored() {
         &[150],
         |lab, id, srv, cli| {
             lab.run_to(100);
-            lab.net.tcp_write(t_ms(100), id, b"abcdefghij").unwrap(); // 10 bytes
+            lab.net.tcp_write(t_ms(100), id, b"abcdefghij").unwrap();
             lab.run_to(110);
-            // Duplicate ACK (nothing new acknowledged) trying to shrink the window to 0.
             lab.deliver(120, cli, srv, TCP_ACK, 0, &[]);
             lab.run_to(130);
             lab.net.tcp_write(t_ms(130), id, b"KLMNO").unwrap();
@@ -2739,31 +2741,481 @@ fn shrink_on_a_duplicate_ack_is_ignored() {
             let sent: Vec<Vec<u8>> = payloads(&lab.air).into_iter().map(|(_, p, _)| p).collect();
             assert_eq!(
                 sent,
-                vec![b"abcdefghij".to_vec(), b"KLMNO".to_vec()],
-                "duplicate ACK shrunk the window: {}",
+                vec![b"abcdefghij".to_vec()],
+                "duplicate ACK did not shrink the window: {}",
                 timeline(&lab.air)
             );
-            // A new acknowledgement may shrink it. The rest then persists.
-            lab.deliver(150, cli, srv.wrapping_add(15), TCP_ACK, 0, &[]);
-            lab.run_to(160);
-            lab.net.tcp_write(t_ms(160), id, b"XYZ").unwrap();
+            lab.deliver(150, cli, srv.wrapping_add(10), TCP_ACK, 0, &[]);
             lab.run_to(200);
             let sent: Vec<Vec<u8>> = payloads(&lab.air).into_iter().map(|(_, p, _)| p).collect();
             assert_eq!(
-                sent.len(),
-                2,
-                "data left after a real window shrink: {}",
+                sent,
+                vec![b"abcdefghij".to_vec()],
+                "data left after the window shrank: {}",
                 timeline(&lab.air)
             );
             lab.run_to(680);
-            let probe_seq = srv.wrapping_add(15).wrapping_sub(1);
+            let probe_seq = srv.wrapping_add(10).wrapping_sub(1);
             assert_eq!(
                 probes(&lab.air, probe_seq).len(),
                 1,
-                "no probe after a legitimate shrink: {}",
+                "no probe after the shrink: {}",
                 timeline(&lab.air)
             );
         },
+    );
+}
+
+#[test]
+fn pure_window_update_sends_within_a_millisecond_and_a_lost_one_waits_for_the_probe() {
+    prove(
+        47095,
+        45_000,
+        0,
+        Some(1436),
+        &[100, 400],
+        |lab, id, srv, cli| {
+            let data = b"immediate-window";
+            lab.run_to(100);
+            lab.net.tcp_write(t_ms(100), id, data).unwrap();
+            lab.run_to(200);
+            assert!(
+                payloads(&lab.air).is_empty(),
+                "data left into a zero window: {}",
+                timeline(&lab.air)
+            );
+            lab.deliver(400, cli, srv, TCP_ACK, 8_000, &[]);
+            lab.run_to(401);
+            let sent = payloads(&lab.air);
+            assert_eq!(
+                sent.len(),
+                1,
+                "pure window update released nothing: {}",
+                timeline(&lab.air)
+            );
+            assert_eq!(sent[0].1, data);
+            assert!(
+                ms_of(sent[0].0).abs_diff(400) <= 1,
+                "pure window update sent at {} ms",
+                ms_of(sent[0].0)
+            );
+        },
+    );
+    prove(
+        47096,
+        46_000,
+        0,
+        Some(1436),
+        &[100, 650],
+        |lab, id, srv, cli| {
+            let data = b"lost-window-update";
+            lab.run_to(100);
+            lab.net.tcp_write(t_ms(100), id, data).unwrap();
+            // The update at 400 ms is lost. The probe armed with the write is the next news.
+            lab.run_to(620);
+            assert!(
+                payloads(&lab.air).is_empty(),
+                "lost update still released data: {}",
+                timeline(&lab.air)
+            );
+            let fired = probes(&lab.air, srv.wrapping_sub(1));
+            assert_eq!(
+                fired.len(),
+                1,
+                "persist probe did not fire: {}",
+                timeline(&lab.air)
+            );
+            assert_near(fired[0], 600, "first probe");
+            lab.deliver(650, cli, srv, TCP_ACK, 8_000, &[]);
+            lab.run_to(651);
+            let sent = payloads(&lab.air);
+            assert_eq!(
+                sent.len(),
+                1,
+                "the probe's window did not release the bytes: {}",
+                timeline(&lab.air)
+            );
+            assert_eq!(sent[0].1, data);
+            assert!(
+                ms_of(sent[0].0).abs_diff(650) <= 1,
+                "probe answer sent at {} ms",
+                ms_of(sent[0].0)
+            );
+        },
+    );
+}
+
+#[test]
+fn duplicate_ack_retracts_to_zero_and_probing_continues() {
+    // The peer accepts the first segment, reopens with a pure window update, then retracts
+    // to 0 on a duplicate ACK and answers every copy. That is a zero-window probe, not six
+    // retransmissions and an abort. The accepted prefix is not sent again. Reopening sends
+    // the tail once, within 1 ms.
+    prove(
+        47097,
+        47_000,
+        8_000,
+        Some(1436),
+        &[210, 800],
+        |lab, id, srv, cli| {
+            let data: Vec<u8> = (0..1_600).map(|i| (i % 251) as u8).collect();
+            lab.run_to(100);
+            lab.net.tcp_write(t_ms(100), id, &data).unwrap();
+            lab.net.tcp_close(t_ms(100), id).unwrap();
+            lab.run_to(110);
+            let acked = 1_436u32;
+            lab.deliver(120, cli, srv.wrapping_add(acked), TCP_ACK, 0, &[]);
+            lab.run_to(180);
+            let mid = sent_tcp(&lab.air).len();
+            lab.deliver(200, cli, srv.wrapping_add(acked), TCP_ACK, 8_000, &[]);
+            lab.run_to(201);
+            let resent: Vec<_> = sent_tcp(&lab.air)[mid..]
+                .iter()
+                .filter(|(_, s)| !s.payload.is_empty() || s.flags & TCP_FIN != 0)
+                .cloned()
+                .collect();
+            assert!(
+                !resent.is_empty(),
+                "window update sent nothing: {}",
+                timeline(&lab.air)
+            );
+            assert!(
+                resent.iter().all(|(t, _)| ms_of(*t).abs_diff(200) <= 1),
+                "window update did not send within 1 ms: {}",
+                timeline(&lab.air)
+            );
+            lab.deliver(210, cli, srv.wrapping_add(acked), TCP_ACK, 0, &[]);
+            let mut seen = sent_tcp(&lab.air).len();
+            let mut cursor = 400u64;
+            while cursor <= 21_000 {
+                lab.run_to(cursor);
+                let n = sent_tcp(&lab.air).len();
+                if n > seen {
+                    lab.deliver(cursor, cli, srv.wrapping_add(acked), TCP_ACK, 0, &[]);
+                    seen = sent_tcp(&lab.air).len();
+                }
+                assert!(
+                    lab.net.tcp_is_open(id) && lab.net.tcp_peer(id).is_some(),
+                    "aborted at {cursor} ms while the peer answered the retracted window: {}",
+                    timeline(&lab.air)
+                );
+                cursor += 200;
+            }
+            for (t, seg) in sent_tcp(&lab.air) {
+                if seg.payload.is_empty() {
+                    continue;
+                }
+                let off = seg.seq.wrapping_sub(srv) as usize;
+                assert!(
+                    off + seg.payload.len() <= data.len(),
+                    "segment at {off} runs past the stream"
+                );
+                assert_eq!(&seg.payload[..], &data[off..off + seg.payload.len()]);
+                assert!(
+                    ms_of(t) <= 150 || off >= acked as usize,
+                    "resent accepted bytes at offset {off} ({} ms)",
+                    ms_of(t)
+                );
+            }
+            let times: Vec<u64> = sent_tcp(&lab.air)
+                .into_iter()
+                .filter(|(_, s)| !s.payload.is_empty() && s.seq.wrapping_sub(srv) >= acked)
+                .map(|(t, _)| ms_of(t))
+                .filter(|t| *t >= 200)
+                .collect();
+            let gaps: Vec<u64> = times.windows(2).map(|w| w[1] - w[0]).collect();
+            assert!(
+                gaps.iter().any(|gap| (3_800..4_200).contains(gap)),
+                "probe backoff never reached the 4 s cap: {gaps:?}"
+            );
+            let before = sent_tcp(&lab.air).len();
+            lab.deliver(21_200, cli, srv.wrapping_add(acked), TCP_ACK, 8_000, &[]);
+            lab.run_to(21_201);
+            let tail: Vec<_> = sent_tcp(&lab.air)[before..]
+                .iter()
+                .filter(|(_, s)| !s.payload.is_empty())
+                .cloned()
+                .collect();
+            assert!(
+                !tail.is_empty(),
+                "reopen sent no tail: {}",
+                timeline(&lab.air)
+            );
+            assert!(
+                tail.iter().all(|(t, _)| ms_of(*t).abs_diff(21_200) <= 1),
+                "reopen did not send within 1 ms: {}",
+                timeline(&lab.air)
+            );
+            let mut bytes = Vec::new();
+            for (_, seg) in &tail {
+                let off = seg.seq.wrapping_sub(srv) as usize;
+                assert!(off >= acked as usize, "reopen resent offset {off}");
+                bytes.extend_from_slice(&seg.payload);
+            }
+            assert_eq!(bytes, data[acked as usize..]);
+            lab.deliver(
+                21_220,
+                cli,
+                srv.wrapping_add(data.len() as u32).wrapping_add(1),
+                TCP_ACK,
+                8_000,
+                &[],
+            );
+            lab.run_to(21_400);
+            let later = sent_tcp(&lab.air)
+                .into_iter()
+                .filter(|(t, s)| ms_of(*t) > 21_220 && !s.payload.is_empty())
+                .count();
+            assert_eq!(
+                later,
+                0,
+                "acked tail was sent again: {}",
+                timeline(&lab.air)
+            );
+            assert!(lab.net.tcp_is_open(id));
+        },
+    );
+}
+
+#[test]
+fn window_reopens_partway_without_a_second_copy() {
+    prove(
+        47098,
+        48_000,
+        0,
+        Some(1436),
+        &[200, 400],
+        |lab, id, srv, cli| {
+            let data: Vec<u8> = (0..2_000).map(|i| (i % 251) as u8).collect();
+            lab.run_to(100);
+            lab.net.tcp_write(t_ms(100), id, &data).unwrap();
+            lab.run_to(150);
+            assert!(
+                payloads(&lab.air).is_empty(),
+                "data left into a zero window: {}",
+                timeline(&lab.air)
+            );
+            let mut expect = 0usize;
+            let mut t = 200u64;
+            lab.deliver(t, cli, srv, TCP_ACK, 500, &[]);
+            while expect < data.len() {
+                t += 10;
+                lab.run_to(t);
+                let got: Vec<u8> = payloads(&lab.air)
+                    .into_iter()
+                    .flat_map(|(_, p, _)| p)
+                    .collect();
+                assert!(
+                    got.len() >= expect && got.len() <= data.len(),
+                    "sent {} bytes of {}",
+                    got.len(),
+                    data.len()
+                );
+                assert_eq!(&got[..], &data[..got.len()]);
+                if got.len() > expect {
+                    expect = got.len();
+                    lab.deliver(t, cli, srv.wrapping_add(expect as u32), TCP_ACK, 500, &[]);
+                }
+                assert!(
+                    t < 10_000,
+                    "partial window did not finish: {}",
+                    timeline(&lab.air)
+                );
+            }
+            lab.run_to(t + 500);
+            let got: Vec<u8> = payloads(&lab.air)
+                .into_iter()
+                .flat_map(|(_, p, _)| p)
+                .collect();
+            assert_eq!(got, data, "partial reopen duplicated or dropped bytes");
+        },
+    );
+}
+
+#[test]
+fn shrink_below_in_flight_does_not_resend_acknowledged_bytes() {
+    prove(
+        47099,
+        49_000,
+        8_000,
+        Some(1436),
+        &[130],
+        |lab, id, srv, cli| {
+            let data: Vec<u8> = (0..3_000).map(|i| (i % 251) as u8).collect();
+            lab.run_to(100);
+            lab.net.tcp_write(t_ms(100), id, &data).unwrap();
+            lab.run_to(120);
+            lab.deliver(130, cli, srv.wrapping_add(1_436), TCP_ACK, 300, &[]);
+            lab.run_to(400);
+            for (t, seg) in sent_tcp(&lab.air) {
+                if seg.payload.is_empty() {
+                    continue;
+                }
+                let off = seg.seq.wrapping_sub(srv) as usize;
+                assert!(off + seg.payload.len() <= data.len());
+                assert_eq!(&seg.payload[..], &data[off..off + seg.payload.len()]);
+                assert!(
+                    ms_of(t) <= 150 || off >= 1_436,
+                    "resent accepted bytes at offset {off}"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn fin_wait_1_advances_through_a_one_byte_window() {
+    prove(47100, 50_000, 1, Some(1436), &[100], |lab, id, srv, cli| {
+        let data: Vec<u8> = (0..40).map(|i| i as u8).collect();
+        lab.run_to(100);
+        lab.net.tcp_write(t_ms(100), id, &data).unwrap();
+        lab.net.tcp_close(t_ms(100), id).unwrap();
+        let mut got = Vec::new();
+        let mut t = 110u64;
+        while got.len() < data.len() {
+            lab.run_to(t);
+            got = payloads(&lab.air)
+                .into_iter()
+                .flat_map(|(_, p, _)| p)
+                .collect();
+            assert_eq!(&got[..], &data[..got.len()]);
+            if !got.is_empty() {
+                lab.deliver(t, cli, srv.wrapping_add(got.len() as u32), TCP_ACK, 1, &[]);
+            }
+            t += 10;
+            assert!(
+                t < 5_000,
+                "1-byte window stalled at {} bytes: {}",
+                got.len(),
+                timeline(&lab.air)
+            );
+        }
+        lab.run_to(t);
+        assert!(
+            sent_tcp(&lab.air)
+                .iter()
+                .any(|(_, s)| s.flags & TCP_FIN != 0),
+            "FIN did not follow the last byte: {}",
+            timeline(&lab.air)
+        );
+        lab.deliver(
+            t,
+            cli,
+            srv.wrapping_add(data.len() as u32).wrapping_add(1),
+            TCP_ACK,
+            1,
+            &[],
+        );
+        lab.run_to(t + 20);
+        assert!(lab.net.tcp_is_open(id));
+        assert!(lab.net.tcp_peer(id).is_some());
+    });
+}
+
+#[test]
+fn close_wait_then_last_ack_survives_a_zero_window() {
+    prove(
+        47101,
+        51_000,
+        8_000,
+        Some(1436),
+        &[100, 800],
+        |lab, id, srv, cli| {
+            lab.deliver(60, cli, srv, TCP_ACK | TCP_FIN, 8_000, &[]);
+            let cli = cli.wrapping_add(1);
+            lab.run_to(70);
+            assert!(lab.net.tcp_peer_closed(id));
+            let data: Vec<u8> = (0..400).map(|i| (i % 251) as u8).collect();
+            lab.run_to(80);
+            lab.net.tcp_write(t_ms(80), id, &data).unwrap();
+            lab.net.tcp_close(t_ms(80), id).unwrap();
+            lab.run_to(90);
+            lab.deliver(100, cli, srv.wrapping_add(100), TCP_ACK, 0, &[]);
+            lab.run_to(200);
+            lab.deliver(800, cli, srv.wrapping_add(100), TCP_ACK, 8_000, &[]);
+            lab.run_to(820);
+            let got: Vec<u8> = payloads(&lab.air)
+                .into_iter()
+                .flat_map(|(_, p, _)| p)
+                .collect();
+            assert!(
+                got.windows(data.len()).any(|w| w == data.as_slice()) || got == data,
+                "close-wait did not deliver the bytes once: {} bytes, {}",
+                got.len(),
+                timeline(&lab.air)
+            );
+            for (_, seg) in sent_tcp(&lab.air) {
+                if seg.payload.is_empty() {
+                    continue;
+                }
+                let off = seg.seq.wrapping_sub(srv) as usize;
+                if off < data.len() {
+                    let n = seg.payload.len().min(data.len() - off);
+                    assert_eq!(&seg.payload[..n], &data[off..off + n]);
+                }
+            }
+            assert!(
+                sent_tcp(&lab.air)
+                    .iter()
+                    .any(|(_, s)| s.flags & TCP_FIN != 0),
+                "LAST-ACK never sent FIN: {}",
+                timeline(&lab.air)
+            );
+            lab.deliver(
+                830,
+                cli,
+                srv.wrapping_add(data.len() as u32).wrapping_add(1),
+                TCP_ACK,
+                8_000,
+                &[],
+            );
+            lab.run_to(850);
+            assert!(
+                lab.net.tcp_peer(id).is_none(),
+                "LAST-ACK stayed up after the FIN was acked"
+            );
+        },
+    );
+}
+
+#[test]
+fn tcp_unlisten_closes_only_an_app_port() {
+    let mut lab = Lab::new(0, None);
+    let (id, _, _) = lab.handshake(47102, 52_000, 8_000, Some(1436), 30);
+    lab.net.tcp_unlisten(7000);
+    lab.run_to(100);
+    lab.net.tcp_write(t_ms(100), id, b"still-open").unwrap();
+    lab.run_to(120);
+    let sent: Vec<Vec<u8>> = payloads(&lab.air).into_iter().map(|(_, p, _)| p).collect();
+    assert_eq!(sent, vec![b"still-open".to_vec()]);
+    assert!(lab.net.tcp_is_open(id));
+    let before = sent_tcp(&lab.air).len();
+    lab.deliver_bytes(
+        140,
+        sta_tcp(47103, 7000, 9_000, 0, TCP_SYN, 8_000, Some(1436), &[]),
+    );
+    lab.run_to(150);
+    assert_eq!(
+        sent_tcp(&lab.air)[before].1.flags,
+        TCP_RST | TCP_ACK,
+        "unlistened app port still accepted: {}",
+        timeline(&lab.air)
+    );
+    assert!(
+        lab.net.tcp_listen(7000),
+        "port 7000 was not free after unlisten"
+    );
+    let before = sent_tcp(&lab.air).len();
+    lab.deliver_bytes(
+        160,
+        sta_tcp(47104, 7000, 9_100, 0, TCP_SYN, 8_000, Some(1436), &[]),
+    );
+    lab.run_to(170);
+    assert_eq!(
+        sent_tcp(&lab.air)[before].1.flags & (TCP_SYN | TCP_ACK),
+        TCP_SYN | TCP_ACK,
+        "listen after unlisten did not answer: {}",
+        timeline(&lab.air)
     );
 }
 

@@ -739,14 +739,35 @@ impl Network {
         Ok(())
     }
 
-    /// Opens TCP `port` on the router for passive connections. Port 0 is ignored.
-    pub fn tcp_listen(&mut self, port: u16) {
-        self.state.subnet.tcp.listen(port);
+    /// Opens TCP `port` on the router for passive connections from the application. Port 0 is
+    /// ignored. The same port twice is one listener. Returns `false` when an HTTP host, an
+    /// HTTPS host, or the MQTT broker already listens there: the network is unchanged, as with
+    /// [`Config::with_tcp_port`]. Returns `true` when the application is listening on `port`.
+    pub fn tcp_listen(&mut self, port: u16) -> bool {
+        if port == 0 || self.state.subnet.tcp.is_app_port(port) {
+            return true;
+        }
+        if self.state.subnet.tcp.is_listening(port) {
+            return false;
+        }
+        self.state.subnet.tcp.listen_app(port);
+        true
     }
 
-    /// Stops listening for new TCP connections on `port`. Existing connections stay open.
+    /// Stops listening for new TCP connections on a port the application opened with
+    /// [`tcp_listen`](Self::tcp_listen) or [`Config::with_tcp_port`]. Existing connections stay
+    /// open. A port held by an HTTP host, an HTTPS host, or the MQTT broker keeps listening.
     pub fn tcp_unlisten(&mut self, port: u16) {
-        self.state.subnet.tcp.unlisten(port);
+        if !self.state.subnet.tcp.unlisten_app(port) {
+            return;
+        }
+        if self.config.tcp_ports.binary_search(&port).is_err() {
+            return;
+        }
+        let config = Arc::make_mut(&mut self.config);
+        if let Ok(pos) = config.tcp_ports.binary_search(&port) {
+            config.tcp_ports.remove(pos);
+        }
     }
 
     /// Returns the next accepted TCP connection on `port`, in acceptance order.

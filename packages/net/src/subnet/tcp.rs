@@ -383,11 +383,13 @@ impl Connection {
         );
     }
 
+    /// RFC 9293 3.10.7.4. Take `SEG.WND` when `SND.WL1 < SEG.SEQ`, or when `SND.WL1 = SEG.SEQ`
+    /// and `SND.WL2 <= SEG.ACK`. A duplicate ACK is the second case, so it may shrink the
+    /// window, including down to zero. A zero window then probes instead of counting toward
+    /// the retransmission abort.
     fn update_peer_window(&mut self, seg: &Segment<'_>) {
         if seq_lt(self.snd_wl1, seg.seq)
-            || (self.snd_wl1 == seg.seq
-                && (seq_lt(self.snd_wl2, seg.ack)
-                    || (self.snd_wl2 == seg.ack && seg.window >= self.peer_wnd)))
+            || (self.snd_wl1 == seg.seq && seq_le(self.snd_wl2, seg.ack))
         {
             self.peer_wnd = seg.window;
             self.snd_wl1 = seg.seq;
@@ -703,6 +705,9 @@ impl Connection {
 pub(crate) struct Tcp {
     /// Listening ports, kept sorted and deduplicated.
     listeners: Vec<u16>,
+    /// Ports the application opened. HTTP and the broker listen on ports that are absent
+    /// here, so releasing an application port leaves those listeners up.
+    app_ports: Vec<u16>,
     next_id: u64,
     isn: u32,
     conns: Vec<Connection>,
@@ -720,6 +725,7 @@ impl Tcp {
         let isn = u32::from_be_bytes([SEED[0], SEED[1], SEED[2], SEED[3]]);
         Tcp {
             listeners: Vec::new(),
+            app_ports: Vec::new(),
             next_id: 1,
             isn,
             conns: Vec::new(),
@@ -742,8 +748,33 @@ impl Tcp {
         }
     }
 
+    /// Opens `port` for the application. Port 0 is ignored. Opening it twice is one listener.
+    pub(crate) fn listen_app(&mut self, port: u16) {
+        if port == 0 {
+            return;
+        }
+        self.listen(port);
+        if let Err(pos) = self.app_ports.binary_search(&port) {
+            self.app_ports.insert(pos, port);
+        }
+    }
+
+    /// Closes `port` when the application opened it. A host or broker port stays listening.
+    pub(crate) fn unlisten_app(&mut self, port: u16) -> bool {
+        let Ok(pos) = self.app_ports.binary_search(&port) else {
+            return false;
+        };
+        self.app_ports.remove(pos);
+        self.unlisten(port);
+        true
+    }
+
     pub(crate) fn is_listening(&self, port: u16) -> bool {
         self.listeners.binary_search(&port).is_ok()
+    }
+
+    pub(crate) fn is_app_port(&self, port: u16) -> bool {
+        self.app_ports.binary_search(&port).is_ok()
     }
 
     pub(crate) fn accept(&mut self, port: u16) -> Option<TcpId> {

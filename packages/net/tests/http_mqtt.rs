@@ -57,12 +57,24 @@ fn config() -> Config {
 }
 
 fn sta_tcp(sport: u16, dport: u16, seq: u32, ack: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
+    sta_tcp_wnd(sport, dport, seq, ack, flags, 5760, payload)
+}
+
+fn sta_tcp_wnd(
+    sport: u16,
+    dport: u16,
+    seq: u32,
+    ack: u32,
+    flags: u8,
+    wnd: u16,
+    payload: &[u8],
+) -> Vec<u8> {
     let mss = (flags == TCP_SYN).then_some(1436);
     clear(
         STA,
         BSSID,
         &lan::tcp(
-            LEASE, sport, ROUTER, dport, seq, ack, flags, 5760, mss, payload,
+            LEASE, sport, ROUTER, dport, seq, ack, flags, wnd, mss, payload,
         ),
     )
 }
@@ -543,7 +555,7 @@ fn http_host_and_tcp_listen_do_not_take_each_others_port() {
     let tls = HttpHost::tls("api.orbe.test").route(HttpMethod::Get, "/ok", HttpRoute::ok("pong"));
 
     let mut app = Network::new(base.clone());
-    app.tcp_listen(HTTP_PORT);
+    assert!(app.tcp_listen(HTTP_PORT), "port 80 is free");
     assert!(
         !app.add_http_host(plain.clone()),
         "plain host took a port opened with tcp_listen"
@@ -571,7 +583,7 @@ fn http_host_and_tcp_listen_do_not_take_each_others_port() {
     assert_eq!(got, req, "app did not receive the request bytes");
 
     let mut https_app = Network::new(base.clone());
-    https_app.tcp_listen(HTTPS_PORT);
+    assert!(https_app.tcp_listen(HTTPS_PORT), "port 443 is free");
     assert!(
         !https_app.add_http_host(tls.clone()),
         "TLS host took a port opened with tcp_listen"
@@ -585,7 +597,10 @@ fn http_host_and_tcp_listen_do_not_take_each_others_port() {
 
     let mut host = Network::new(base.clone());
     assert!(host.add_http_host(plain));
-    host.tcp_listen(HTTP_PORT);
+    assert!(
+        !host.tcp_listen(HTTP_PORT),
+        "tcp_listen took a port the plain host holds"
+    );
     let mut aired = Vec::new();
     let srv = connect_tcp(&mut host, &mut aired, 41013, HTTP_PORT, 0x2300).expect("SYN+ACK");
     hear_frame(
@@ -608,13 +623,406 @@ fn http_host_and_tcp_listen_do_not_take_each_others_port() {
 
     let mut tls_host = Network::new(base);
     assert!(tls_host.add_http_host(tls));
-    tls_host.tcp_listen(HTTPS_PORT);
+    assert!(
+        !tls_host.tcp_listen(HTTPS_PORT),
+        "tcp_listen took a port the TLS host holds"
+    );
     let mut aired = Vec::new();
     connect_tcp(&mut tls_host, &mut aired, 41014, HTTPS_PORT, 0x2400).expect("SYN+ACK");
     assert!(
         tls_host.tcp_accept(HTTPS_PORT).is_none(),
         "tcp_listen took an accepted connection from the HTTPS host"
     );
+}
+
+#[test]
+fn tcp_unlisten_leaves_a_host_and_the_broker_listening() {
+    let base = Config::new(common::SSID, BSSID, common::channel(), Security::Open).unwrap();
+    let plain =
+        HttpHost::new("plain.orbe.test").route(HttpMethod::Get, "/ok", HttpRoute::ok("pong"));
+    let tls = HttpHost::tls("api.orbe.test").route(HttpMethod::Get, "/ok", HttpRoute::ok("pong"));
+    let get = b"GET /ok HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n";
+
+    let mut host = Network::new(base.clone());
+    assert!(host.add_http_host(plain.clone()));
+    assert!(!host.tcp_listen(HTTP_PORT));
+    host.tcp_unlisten(HTTP_PORT);
+    let mut aired = Vec::new();
+    join(&mut host, &mut aired);
+    let srv = connect_at(&mut host, &mut aired, 30.0, 42010, HTTP_PORT, 0x3100).expect("SYN+ACK");
+    hear_frame(
+        &mut host,
+        &mut aired,
+        ms(50.0),
+        sta_tcp(42010, HTTP_PORT, 0x3101, srv, TCP_PSH | TCP_ACK, get),
+    );
+    run_net(&mut host, &mut aired, ms(80.0));
+    let back = tcp_bytes(&aired, 42010);
+    assert!(
+        back.windows(b"pong".len()).any(|window| window == b"pong"),
+        "HTTP host stopped answering after tcp_unlisten: {}",
+        String::from_utf8_lossy(&back)
+    );
+    assert!(host.tcp_accept(HTTP_PORT).is_none());
+
+    let mut tls_host = Network::new(base.clone());
+    assert!(tls_host.add_http_host(tls));
+    assert!(!tls_host.tcp_listen(HTTPS_PORT));
+    tls_host.tcp_unlisten(HTTPS_PORT);
+    let mut aired = Vec::new();
+    join(&mut tls_host, &mut aired);
+    connect_at(&mut tls_host, &mut aired, 30.0, 42011, HTTPS_PORT, 0x3200).expect("SYN+ACK");
+    assert!(
+        tcp_to_station(&aired, 42011)
+            .iter()
+            .all(|seg| seg.flags & lan::TCP_RST == 0),
+        "TLS host was reset after tcp_unlisten"
+    );
+    assert!(tls_host.tcp_accept(HTTPS_PORT).is_none());
+
+    for port in [MQTT_PORT, 7000] {
+        let mut broker = Network::new(
+            base.clone()
+                .with_mqtt(MqttConfig::new().with_port(port))
+                .unwrap(),
+        );
+        assert!(
+            !broker.tcp_listen(port),
+            "tcp_listen took the broker port {port}"
+        );
+        broker.tcp_unlisten(port);
+        let back = broker_connack(&mut broker, port);
+        assert!(
+            back.windows(CONNACK.len()).any(|window| window == CONNACK),
+            "broker on {port} stopped answering after tcp_unlisten: {}",
+            String::from_utf8_lossy(&back)
+        );
+        assert!(broker.tcp_accept(port).is_none());
+    }
+
+    let mut app = Network::new(base.clone());
+    assert!(app.tcp_listen(8080));
+    assert!(app.tcp_listen(8080), "a second listen is the same listener");
+    app.tcp_unlisten(8080);
+    let mut aired = Vec::new();
+    join(&mut app, &mut aired);
+    assert!(
+        connect_at(&mut app, &mut aired, 30.0, 42012, 8080, 0x3300).is_none(),
+        "unlistened app port still completed a handshake"
+    );
+    assert!(
+        tcp_to_station(&aired, 42012)
+            .iter()
+            .any(|seg| seg.flags & lan::TCP_RST != 0),
+        "unlistened app port did not reset the SYN"
+    );
+    assert!(app.tcp_listen(8080));
+    connect_at(&mut app, &mut aired, 80.0, 42013, 8080, 0x3400).expect("SYN+ACK after listen");
+
+    let mut released = Network::new(base.clone().with_tcp_port(HTTP_PORT).unwrap());
+    released.tcp_unlisten(HTTP_PORT);
+    assert!(
+        released.add_http_host(plain.clone()),
+        "a closed application port still blocked the host"
+    );
+    let mut aired = Vec::new();
+    join(&mut released, &mut aired);
+    let srv =
+        connect_at(&mut released, &mut aired, 30.0, 42014, HTTP_PORT, 0x3500).expect("SYN+ACK");
+    hear_frame(
+        &mut released,
+        &mut aired,
+        ms(50.0),
+        sta_tcp(42014, HTTP_PORT, 0x3501, srv, TCP_PSH | TCP_ACK, get),
+    );
+    run_net(&mut released, &mut aired, ms(80.0));
+    let back = tcp_bytes(&aired, 42014);
+    assert!(
+        back.windows(b"pong".len()).any(|window| window == b"pong"),
+        "host on a released port did not answer: {}",
+        String::from_utf8_lossy(&back)
+    );
+
+    let mut runtime = Network::new(base);
+    assert!(runtime.tcp_listen(HTTP_PORT));
+    runtime.tcp_unlisten(HTTP_PORT);
+    assert!(runtime.add_http_host(plain));
+}
+
+/// One station that accepts in-order bytes up to the window it advertises at each time.
+struct WindowDrive<F> {
+    sport: u16,
+    dport: u16,
+    cli: u32,
+    rcv: u32,
+    from: u64,
+    to: u64,
+    step: u64,
+    wnd: F,
+}
+
+/// Accepts in-order bytes up to the advertised window and answers every segment.
+fn drive_window(
+    net: &mut Network,
+    aired: &mut Vec<AirFrame>,
+    drive: WindowDrive<impl Fn(u64) -> u16>,
+) -> (Vec<u8>, bool, usize) {
+    let WindowDrive {
+        sport,
+        dport,
+        cli,
+        mut rcv,
+        from,
+        to,
+        step,
+        wnd,
+    } = drive;
+    let mut got = Vec::new();
+    let mut seen = tcp_to_station(aired, sport).len();
+    let mut rst = false;
+    let mut dup = 0usize;
+    let mut last_adv = 8_000u16;
+    let mut t = from;
+    while t <= to {
+        run_net(net, aired, ms(t as f64));
+        let segs = tcp_to_station(aired, sport);
+        let new = segs[seen..].to_vec();
+        seen = segs.len();
+        let mut room = u32::from(wnd(t));
+        let mut reply = false;
+        for seg in new {
+            if seg.flags & lan::TCP_RST != 0 {
+                rst = true;
+                continue;
+            }
+            if seg.flags & TCP_SYN != 0 {
+                continue;
+            }
+            let behind = rcv.wrapping_sub(seg.seq);
+            if !seg.payload.is_empty() && (behind as i32) > 0 {
+                dup += (behind as usize).min(seg.payload.len());
+            }
+            if !seg.payload.is_empty()
+                && (behind as i32) >= 0
+                && (behind as usize) < seg.payload.len()
+            {
+                let fresh = &seg.payload[behind as usize..];
+                let take = fresh.len().min(room as usize);
+                room = room.saturating_sub(take as u32);
+                got.extend_from_slice(&fresh[..take]);
+                rcv = rcv.wrapping_add(take as u32);
+            }
+            reply = true;
+        }
+        let adv = u16::try_from(room).unwrap_or(u16::MAX);
+        if adv > last_adv && (last_adv == 0 || u32::from(adv - last_adv) >= 536) {
+            reply = true;
+        }
+        if reply {
+            hear_frame(
+                net,
+                aired,
+                ms(t as f64),
+                sta_tcp_wnd(sport, dport, cli, rcv, TCP_ACK, adv, &[]),
+            );
+            last_adv = adv;
+        }
+        t += step;
+    }
+    (got, rst, dup)
+}
+
+#[test]
+fn http_response_reaches_a_station_that_closes_its_window() {
+    let body: String = (0..6_000)
+        .map(|i| char::from(b'a' + (i % 26) as u8))
+        .collect();
+    let cfg = Config::new(common::SSID, BSSID, common::channel(), Security::Open)
+        .unwrap()
+        .with_http_host(HttpHost::new("plain.orbe.test").route(
+            HttpMethod::Get,
+            "/big",
+            HttpRoute::ok(body.clone()),
+        ))
+        .unwrap();
+    let mut net = Network::new(cfg);
+    let mut aired = Vec::new();
+    join(&mut net, &mut aired);
+    let sport = 43000u16;
+    let srv = connect_at(&mut net, &mut aired, 30.0, sport, HTTP_PORT, 0x7000).expect("SYN+ACK");
+    let get = b"GET /big HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n";
+    hear_frame(
+        &mut net,
+        &mut aired,
+        ms(50.0),
+        sta_tcp(sport, HTTP_PORT, 0x7001, srv, TCP_PSH | TCP_ACK, get),
+    );
+    let cli = 0x7001 + get.len() as u32;
+    let (got, rst, dup) = drive_window(
+        &mut net,
+        &mut aired,
+        WindowDrive {
+            sport,
+            dport: HTTP_PORT,
+            cli,
+            rcv: srv,
+            from: 60,
+            to: 24_000,
+            step: 200,
+            wnd: |t| {
+                if t < 200 {
+                    1436
+                } else if t < 22_000 {
+                    0
+                } else {
+                    8_000
+                }
+            },
+        },
+    );
+    let text = String::from_utf8_lossy(&got);
+    assert!(!rst, "HTTP response was reset");
+    assert_eq!(dup, 0, "HTTP response repeated accepted bytes");
+    assert!(
+        text.ends_with(&body),
+        "HTTP body incomplete: {} bytes",
+        got.len()
+    );
+}
+
+#[test]
+fn mqtt_publish_reaches_a_subscriber_that_closes_its_window() {
+    let cfg = Config::new(common::SSID, BSSID, common::channel(), Security::Open)
+        .unwrap()
+        .with_mqtt(MqttConfig::new().with_host("mqtt.orbe.test"))
+        .unwrap();
+    let mut net = Network::new(cfg);
+    let mut aired = Vec::new();
+    join(&mut net, &mut aired);
+    let sport = 43001u16;
+    let isn = 0x9000u32;
+    let srv = connect_at(&mut net, &mut aired, 30.0, sport, MQTT_PORT, isn).expect("SYN+ACK");
+    let mut flight = Vec::new();
+    let mut body = vec![0, 4];
+    body.extend(b"MQTT");
+    body.extend([4, 2]);
+    body.extend(0u16.to_be_bytes());
+    body.extend(5u16.to_be_bytes());
+    body.extend(b"cport");
+    flight.extend(packet(0x10, &body));
+    let mut sub = vec![0x00, 0x01];
+    str_field(&mut sub, b"cmd/#");
+    sub.push(0);
+    flight.extend(packet(0x82, &sub));
+    hear_frame(
+        &mut net,
+        &mut aired,
+        ms(50.0),
+        sta_tcp(sport, MQTT_PORT, isn + 1, srv, TCP_PSH | TCP_ACK, &flight),
+    );
+    let cli = isn + 1 + flight.len() as u32;
+    run_net(&mut net, &mut aired, ms(70.0));
+    let pre = tcp_bytes(&aired, sport);
+    let srv = srv.wrapping_add(pre.len() as u32);
+    hear_frame(
+        &mut net,
+        &mut aired,
+        ms(80.0),
+        sta_tcp_wnd(sport, MQTT_PORT, cli, srv, TCP_ACK, 8_000, &[]),
+    );
+    let payload: Vec<u8> = (0..6_000).map(|i| (i % 251) as u8).collect();
+    run_net(&mut net, &mut aired, ms(100.0));
+    net.mqtt_publish(ms(100.0), "cmd/x", &payload, false)
+        .unwrap();
+    let (got, rst, dup) = drive_window(
+        &mut net,
+        &mut aired,
+        WindowDrive {
+            sport,
+            dport: MQTT_PORT,
+            cli,
+            rcv: srv,
+            from: 100,
+            to: 24_000,
+            step: 200,
+            wnd: |t| {
+                if t < 200 {
+                    1436
+                } else if t < 22_000 {
+                    0
+                } else {
+                    8_000
+                }
+            },
+        },
+    );
+    assert!(!rst, "MQTT publish was reset");
+    assert_eq!(dup, 0, "MQTT publish repeated accepted bytes");
+    assert!(
+        got.windows(payload.len()).any(|window| window == payload),
+        "MQTT payload incomplete: {} bytes, clients {:?}",
+        got.len(),
+        net.mqtt_clients().len()
+    );
+}
+
+fn join(net: &mut Network, aired: &mut Vec<AirFrame>) {
+    hear_frame(net, aired, ms(10.0), common::auth(0, 1));
+    hear_frame(net, aired, ms(12.0), common::assoc(common::SSID, None));
+}
+
+fn connect_at(
+    net: &mut Network,
+    aired: &mut Vec<AirFrame>,
+    at: f64,
+    sport: u16,
+    port: u16,
+    isn: u32,
+) -> Option<u32> {
+    hear_frame(
+        net,
+        aired,
+        ms(at),
+        sta_tcp(sport, port, isn, 0, TCP_SYN, &[]),
+    );
+    run_net(net, aired, ms(at + 10.0));
+    let synack = tcp_to_station(aired, sport)
+        .into_iter()
+        .find(|seg| seg.flags & TCP_SYN != 0)?;
+    if synack.flags & lan::TCP_RST != 0 {
+        return None;
+    }
+    let srv = synack.seq.wrapping_add(1);
+    hear_frame(
+        net,
+        aired,
+        ms(at + 12.0),
+        sta_tcp(sport, port, isn + 1, srv, TCP_ACK, &[]),
+    );
+    Some(srv)
+}
+
+fn broker_connack(net: &mut Network, port: u16) -> Vec<u8> {
+    let mut aired = Vec::new();
+    join(net, &mut aired);
+    let sport = 41020u16;
+    let isn = 0x3600u32;
+    let srv = connect_at(net, &mut aired, 30.0, sport, port, isn).unwrap_or(0);
+    let mut body = vec![0, 4];
+    body.extend(b"MQTT");
+    body.extend([4, 2]);
+    body.extend(0u16.to_be_bytes());
+    body.extend(5u16.to_be_bytes());
+    body.extend(b"cport");
+    let connect = packet(0x10, &body);
+    hear_frame(
+        net,
+        &mut aired,
+        ms(50.0),
+        sta_tcp(sport, port, isn + 1, srv, TCP_PSH | TCP_ACK, &connect),
+    );
+    run_net(net, &mut aired, ms(80.0));
+    tcp_bytes(&aired, sport)
 }
 
 fn connect_tcp(
