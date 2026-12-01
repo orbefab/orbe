@@ -7,7 +7,8 @@ orbe simulates a circuit and the firmware on its microcontroller. You describe t
 - Run one `orbe skills get <name>` per command. Do not chain it after another command.
 - For a part, run `orbe part <id>`. It prints the pins, params, ratings and what it does not simulate.
 - When orbe can't show or check something the user asked for, stop and say what it can't show and why. Don't fake a test, such as one that checks only text the firmware prints about itself.
-- Close every session with `orbe close` before you hand back, and leave no background loop running. When the user watches in 3D, leave the session open and tell them to run `orbe close`.
+- Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. Never `orbe close` and reopen to refresh or to restart. Close only when no one watches the page. At hand-back, leave a watched page running and paste its address in your reply.
+- Quote only numbers orbe printed. Never invent a count, a current or a reading.
 
 ## The loop
 
@@ -27,8 +28,8 @@ orbe test
 4. Run `orbe check scene.jsonc` and `orbe lint scene.jsonc` after every edit. With no path, both read `scene.jsonc`. Do what each hint says. A `part_missing` hint is the `orbe add` to run. `orbe nets` lists each net and its pins, and marks `(floating)` on a net with no DC path to ground.
 5. Build the firmware and name the file in the scene. For a Nano or an Uno, load `orbe skills get arduino` first.
 6. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. After a firmware fix, rebuild and `orbe open` again. Save what works as `tests/<name>.test` and run `orbe test`.
-7. After a layout change, run `orbe open --headed` unless the user does not want the page. It opens one page, then updates it in place. Check the layout if you can see it. Load `orbe skills get page` for the page.
-8. `orbe close` when the live work is done.
+7. After a layout change, run `orbe open --headed` unless the user does not want the page. It updates the page in place. Paste the address in your reply. Do not add `--no-browser`. Check the layout if you can see it. Load `orbe skills get page` for the page.
+8. `orbe close` only when no page is open.
 
 ## Worked example
 
@@ -94,16 +95,16 @@ pressed btn1 at t=100ms; reads show it after t=100ms
 $ orbe step --until @led1 lit --timeout 50ms
 t=104ms (from 100ms), @led1 lit by 104ms
 ...
-$ orbe close
-closed at t=104ms
 $ orbe test
 PASS tests/button.test (scene.jsonc)
 1 passed, 0 failed
+$ orbe close
+closed at t=104ms
 ```
 
-The lint warning is `scene.unplaced` because this minimal example omits `layout`. Give real scenes a `layout`; load `orbe skills get breadboards`.
+The warning is `scene.unplaced`: this example has no `layout`.
 
-A ref starts with `@`. `@led1` is a part, and `get` prints `lit`, `dim` or `off`, plus `i`, `v` and `p`. `@nano.D13` is a pin, and `get` prints `high` or `low` only when a chip pin is on that net, plus the voltage. `@led1.i` is one quantity. `@nano.mcu.PB5` names a part inside a part; on the Nano and the Uno the chip is `mcu`. Quote `<` and `>` in a shell, as `orbe expect @led1.i '>' 5mA`. Time moves only in `step`, or while `play` runs. A read shows the circuit just before anything at that time, so step after an input before you read its effect. `step --until` waits 10s unless you pass `--timeout`.
+A ref starts with `@`. `@led1` is a part (`lit`, `dim` or `off`, plus `i`, `v` and `p`). `@nano.D13` is a pin (`high` or `low` only when a chip pin is on that net, plus the voltage). `@nano.mcu.PB5` is the chip pin; on a Nano or Uno the chip is `mcu`. Quote `<` and `>` in a shell, as `orbe expect @led1.i '>' 5mA`. Time moves only in `step` or `play`. A read is from just before that time, so step after an input. `step --until` waits 10s unless you pass `--timeout`.
 
 ## Troubleshooting
 
