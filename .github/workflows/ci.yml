@@ -1,8 +1,9 @@
 # What CI runs, and when. This header is where that is written down.
 # scripts/check.sh says what each command runs.
-# Lint (`check.sh lint`), the Rust tests (`check.sh rust`), the viewer checks
-# and the site suite on wrangler run in parallel on every pull request and on
-# every push to main. The viewer fixture is two shards of one Playwright run;
+# Lint (`check.sh lint`), the Rust tests (`check.sh rust`, two nextest
+# `--partition hash:N/2` shards), the viewer checks and the site suite on
+# wrangler run in parallel on every pull request and on every push to main.
+# The viewer fixture is two shards of one Playwright run;
 # `scripts/check-viewer.sh` runs in shard 1/2 only. The browser Block suite is
 # two shards too; `scripts/check-headed.sh` runs in shard 2/2 only.
 # Each shard plays the page with no session, which runs a Block, so those jobs
@@ -110,9 +111,13 @@ jobs:
           cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
 
   rust-tests:
-    name: rust-tests
+    name: rust-tests ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,7 +131,7 @@ jobs:
           cache-save: ${{ env.CACHE_SAVE }}
 
       - name: Rust tests
-        run: scripts/check.sh rust
+        run: scripts/check.sh rust --partition "hash:${{ matrix.shard }}"
 
   viewer:
     name: viewer ${{ matrix.shard }}
