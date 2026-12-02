@@ -77,12 +77,15 @@ export interface PartView {
 
 /** A joint of `part.jsonc`. The node slides along `slide`, a unit vector in the part frame, by
  * `range` mm when the joint is fully driven, or turns about `turn`, a unit vector in the part
- * frame through the node's origin, right-handed, by `range` degrees. */
+ * frame through the node's origin, right-handed, by `range` degrees. When `continuous` is true,
+ * `range` is degrees per unit of `by.param` (such as 18 deg per encoder detent) and the node turns
+ * without wrapping errors across full revolutions. */
 export interface Joint {
   readonly node: string;
   readonly slide?: Vec3;
   readonly turn?: Vec3;
   readonly range: number;
+  readonly continuous?: boolean;
   /** The param that poses the joint. At the middle of `min` to `max` the node sits where the
    * model draws it, and it moves half of `range` toward each end, `+` toward `max`. */
   readonly by?: { readonly param: string; readonly min: number; readonly max: number };

@@ -27,7 +27,7 @@ test.describe("knob", () => {
   let env: NodeJS.ProcessEnv = process.env;
   let session = { ok: false, url: null as string | null, error: null as unknown, runtime: "" };
   /** Every `set` the page sent, in order. */
-  const sets: { ref?: string; value?: number }[] = [];
+  const sets: { ref?: string; value?: number | string }[] = [];
 
   const orbe = (...args: string[]): OrbeEnvelope => orbeJson(process.env.ORBE ?? "", args, env);
 
@@ -60,7 +60,7 @@ test.describe("knob", () => {
     logs = collectLogs(page, "all");
     page.on("websocket", (socket) =>
       socket.on("framesent", ({ payload }) => {
-        const message = JSON.parse(String(payload)) as { cmd?: string; ref?: string; value?: number };
+        const message = JSON.parse(String(payload)) as { cmd?: string; ref?: string; value?: number | string };
         if (message.cmd === "set") sets.push({ ref: message.ref, value: message.value });
       }),
     );
@@ -102,7 +102,7 @@ test.describe("knob", () => {
     const turned = await shown(0.8);
     await waitGlow(page, true);
     expect({ sent: sets.slice(from), ...turned, cli: value(orbe("get", "@pot1.position")) }).toEqual({
-      sent: [{ ref: "@pot1.position", value: 0.8 }],
+      sent: [{ ref: "@pot1.position", value: "0.8" }],
       field: "0.8",
       knob: 90,
       cli: 0.8,
@@ -141,7 +141,7 @@ test.describe("knob", () => {
     expect({ sent: sets.slice(from), ...turned }).toEqual({ sent: [{ ref: "@pot1.position", value: 0.35 }], field: "0.35", knob: -45 });
   });
 
-  test("a position out of range sends nothing and says why, as orbe set does", async () => {
+  test("a position out of range goes to the session and shows its exact reply, as orbe set does", async () => {
     const from = sets.length;
     const field = page.locator(FIELD);
     await field.click();
@@ -152,7 +152,7 @@ test.describe("knob", () => {
     await field.press("Escape");
     expect({ why, sent: sets.slice(from), code: cli.error?.code, message: cli.error?.message }).toEqual({
       why: "pot1.position is above 0 and below 1, not 1.5",
-      sent: [],
+      sent: [{ ref: "@pot1.position", value: "1.5" }],
       code: "value",
       message: "pot1.position is above 0 and below 1, not 1.5",
     });
