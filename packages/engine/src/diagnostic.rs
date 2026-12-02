@@ -89,6 +89,7 @@ impl ValueRule {
             ValueRule::Finite => "finite",
             ValueRule::Distinct => "distinct",
             ValueRule::Serial => "serial",
+            ValueRule::Detents => "detents",
         }
     }
 }
