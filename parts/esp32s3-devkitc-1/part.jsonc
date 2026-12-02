@@ -23,7 +23,7 @@
 {
   "format": 7,
   "part": "esp32s3-devkitc-1",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "ESP32-S3-DevKitC-1 v1.1",
   "summary": "ESP32-S3-DevKitC-1 v1.1 with the N16R8 module. Two 1x22 headers, USB-UART on U0RXD, and the addressable RGB LED on GPIO38.",
   "tags": ["board", "microcontroller", "esp32-s3", "usb", "esp32", "esp32s3", "devkit"],
@@ -266,7 +266,7 @@
     {
       "code": "rating.supply_low",
       "pin": "led.VDD",
-      "why": "The ESP32-S3-DevKitC-1 schematic (SCH_ESP32-S3-DevKitC-1_V1.1_20221130) powers the onboard SK68XXMINI-HS RGB LED from the 3.3 V SGM2212 regulator, below the LED datasheet's 3.7 V VDD minimum."
+      "why": "The ESP32-S3-DevKitC-1 schematic feeds the onboard SK68XXMINI-HS from the 3.3 V SGM2212 regulator, below the LED datasheet's 3.7 V VDD minimum."
     }
   ],
   "not_simulated": [
