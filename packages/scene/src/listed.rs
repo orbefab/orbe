@@ -31,6 +31,9 @@ pub struct WrittenValue {
     /// A file param's path, as written. The file need not be present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// A boolean param, as written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flag: Option<bool>,
 }
 
 /// One part a scene places, in the scene's order.
@@ -192,7 +195,7 @@ fn written(
     }
     match &decl.kind {
         ParamKind::Number { unit, range } => {
-            let value = params::number(*unit, *range, node)
+            let value = params::number(*unit, *range, decl.format, node)
                 .map_err(|(_, message, hint)| (node.span, message, hint))?;
             let amount = value["value"]
                 .as_f64()
@@ -212,6 +215,24 @@ fn written(
                 unit: Some(unit_text.to_string()),
                 text: None,
                 file: None,
+                flag: None,
+            }))
+        }
+        ParamKind::Bool => {
+            let Some(value) = node.bool() else {
+                return Err((
+                    node.span,
+                    format!("expected true or false, found {}", node.what()),
+                    "write true or false".into(),
+                ));
+            };
+            Ok(Some(WrittenValue {
+                name: name.to_string(),
+                amount: None,
+                unit: None,
+                text: None,
+                file: None,
+                flag: Some(value),
             }))
         }
         ParamKind::Choice(choices) => {
@@ -236,6 +257,7 @@ fn written(
                 unit: None,
                 text: Some(text.to_string()),
                 file: None,
+                flag: None,
             }))
         }
         ParamKind::File(_) => {
@@ -252,6 +274,7 @@ fn written(
                 unit: None,
                 text: None,
                 file: Some(path.to_string()),
+                flag: None,
             }))
         }
         ParamKind::Through => {
@@ -268,6 +291,7 @@ fn written(
                 unit: None,
                 text: Some(text.to_string()),
                 file: None,
+                flag: None,
             }))
         }
     }

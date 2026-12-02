@@ -207,6 +207,7 @@ fn scene_params(parts: &BTreeMap<String, Folder>, card: &Card) -> Map<String, Va
                 Value::String(nested_example(parts, &card.name, &param.name, name))
             }
             Literal::Name(name) => Value::String(name.clone()),
+            Literal::Bool(value) => Value::Bool(*value),
         };
         params.insert(param.name.clone(), value);
     }

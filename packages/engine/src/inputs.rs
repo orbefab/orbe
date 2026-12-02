@@ -109,7 +109,7 @@ impl Inputs {
                     | Chip::Sg90(_) => {
                         debug_assert!(is_active(id));
                     }
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-live"))]
                     Chip::TestLive(_) => {
                         debug_assert!(is_active(id));
                     }

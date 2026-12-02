@@ -182,6 +182,7 @@ fn instance(root: &Path, card: &orbe_scene::Card) -> Map<String, Value> {
                 Value::String(flat_example(root, &card.name, &param.name, name))
             }
             Literal::Name(name) => Value::String(name.clone()),
+            Literal::Bool(value) => Value::Bool(*value),
         };
         object.insert(param.name.clone(), value);
     }
@@ -221,7 +222,10 @@ fn owns_param(part: &Value, name: &str) -> bool {
     else {
         return true;
     };
-    decl.contains_key("file") || decl.contains_key("unit") || decl.contains_key("choices")
+    decl.contains_key("file")
+        || decl.contains_key("unit")
+        || decl.contains_key("choices")
+        || decl.contains_key("bool")
 }
 
 fn passed_to(part: &Value, name: &str) -> Option<(String, String)> {

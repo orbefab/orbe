@@ -37,6 +37,15 @@ enum FromSession<'a> {
     Reply(ReplyMessage<'a>),
 }
 
+/// The value a viewer sends in `set` for a part's live param: a number in the param's unit, or
+/// a boolean for a `bool` param.
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+enum ParamValue {
+    Number(f64),
+    Bool(bool),
+}
+
 /// A command the viewer sends. The session reads it through the CLI's own table, as
 /// `orbe press @btn1` would be.
 #[derive(Serialize, JsonSchema)]
@@ -58,7 +67,7 @@ enum Command {
     #[serde(rename = "set")]
     SetParam {
         r#ref: Ref,
-        value: f64,
+        value: ParamValue,
     },
 }
 
@@ -352,9 +361,16 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
         (
             Command::SetParam {
                 r#ref: Ref::parse("@pot1.position").unwrap(),
-                value: 0.8,
+                value: ParamValue::Number(0.8),
             },
             "set @pot1.position 0.8",
+        ),
+        (
+            Command::SetParam {
+                r#ref: Ref::parse("@pir1.motion").unwrap(),
+                value: ParamValue::Bool(true),
+            },
+            "set @pir1.motion true",
         ),
     ];
     let mut names: Vec<&str> = commands

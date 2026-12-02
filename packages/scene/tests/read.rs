@@ -867,12 +867,16 @@ fn required_args(part: &orbe_scene::Card) -> String {
             serde_json::to_string(&choices[0].name).unwrap()
         } else if param.file.is_some() {
             "\"build/button.ino.hex\"".to_string()
+        } else if param.is_bool {
+            "false".to_string()
         } else {
             let number_of = |bound: &Option<orbe_scene::Literal>| match bound {
                 Some(orbe_scene::Literal::Number(raw)) => Some(raw.parse::<f64>().unwrap()),
-                Some(orbe_scene::Literal::Name(_)) | None => None,
+                Some(orbe_scene::Literal::Name(_) | orbe_scene::Literal::Bool(_)) | None => None,
             };
-            let number = match (number_of(&param.above), number_of(&param.below)) {
+            let lo = number_of(&param.min).or_else(|| number_of(&param.above));
+            let hi = number_of(&param.max).or_else(|| number_of(&param.below));
+            let number = match (lo, hi) {
                 (Some(lo), Some(hi)) => (lo + hi) / 2.0,
                 (Some(lo), None) => lo + 1.0,
                 (None, Some(hi)) => hi - 1.0,

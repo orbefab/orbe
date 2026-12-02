@@ -23,6 +23,9 @@ object.workspace = true
 [features]
 # Tests only: `simulate_steps`, a row at every accepted step.
 step-rows = []
+# Tests only: expose the `test_live` dummy device as a wire kind so downstream crates can test
+# live inputs end to end without wiring any production part.
+test-live = []
 # The `orbe-run` binary and the run report it prints. `orbe` and `orbe-wasm` leave this off, so
 # they build neither.
 runner = ["dep:clap"]
