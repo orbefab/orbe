@@ -239,7 +239,7 @@ export function headedSession(): { ok: boolean; url: string | null; error: unkno
   return JSON.parse(readFileSync(HEADED_SESSION, "utf8"));
 }
 
-export type BlockKind = "battery" | "button" | "digit" | "ds18b20" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone";
+export type BlockKind = "battery" | "button" | "digit" | "ds18b20" | "encoder" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone";
 
 export interface RepoBlock {
   id: string;
@@ -273,6 +273,7 @@ export function blockKind(scene: string, id: string): BlockKind {
   if (/"type"\s*:\s*"neopixel-ring-16"/.test(code)) return "ring";
   if (/"type"\s*:\s*"neopixel-stick-8"/.test(code)) return "pixels";
   if (/"type"\s*:\s*"joystick-ky023"/.test(code)) return "joystick";
+  if (/"type"\s*:\s*"ky-040"/.test(code)) return "encoder";
   if (/"type"\s*:\s*"keypad-4x4"/.test(code)) return "keypad";
   if (/"type"\s*:\s*"led-5mm-rgb-cc"/.test(code) || /"type"\s*:\s*"led-5mm-rgb-ca"/.test(code)) return "rgbled";
   if (/"type"\s*:\s*"oled-ssd1306-128x64"/.test(code)) return "screen";
@@ -287,7 +288,7 @@ export function blockKind(scene: string, id: string): BlockKind {
   if (/"type"\s*:\s*"buzzer-12mm"/.test(code)) return "tone";
   if (/"led1"\s*:/.test(code)) return "fade";
   throw new Error(
-    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo, no serial sensor and no DS18B20`,
+    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo, no serial sensor, no DS18B20 and no rotary encoder`,
   );
 }
 
@@ -296,6 +297,7 @@ const READY_NODES: Record<BlockKind, readonly (readonly [string, string?])[]> = 
   button: [["@led1", "body"], ["@btn1", "stem"]],
   digit: [["@disp", "seg-a"]],
   ds18b20: [["@s1"], ["@s2"]],
+  encoder: [["@enc.encoder", "shaft"], ["@enc.sw", "plunger"]],
   fade: [["@led1", "body"]],
   joystick: [["@joy.sw", "plunger"], ["@joy.x", "rotor"]],
   keypad: [["@pad.k1", "cap"], ["@pad.k5", "cap"], ["@pad.khash", "cap"]],
@@ -607,6 +609,61 @@ async function showServo(page: Page, block: RepoBlock, start: number): Promise<v
   expect((span?.max ?? 0) - (span?.min ?? 0), `${block.id} horn turned ${span?.min}° to ${span?.max}° from centre`).toBeGreaterThan(SWEEP_SPAN_DEG);
 }
 
+/** Detents the encoder check turns, and the shaft's degrees for each: 30 detents a turn. */
+const ENCODER_DETENTS = 3;
+const ENCODER_DEG = 12;
+
+/** The encoder shaft's turn about its joint axis, -Z, in degrees. */
+function encoderTurn(page: Page): Promise<number | null> {
+  return page.evaluate(() => {
+    const q = window.orbeViewer.get().scene.getObjectByName("@enc.encoder")?.getObjectByName("shaft")?.quaternion;
+    if (q === undefined) return null;
+    const sign = q.w < 0 ? -1 : 1;
+    return (2 * Math.atan2(-q.z * sign, q.w * sign) * 180) / Math.PI;
+  });
+}
+
+/**
+ * A KY-040 Block: the stepper's + turns the knob one detent a click. The shaft turns 12° a
+ * detent in the page, the sketch counts each detent over Serial, and pressing the body closes SW.
+ */
+async function showEncoder(page: Page, block: RepoBlock, canvas: boolean, shotName: string | null): Promise<void> {
+  const strip = page.locator(SERIAL);
+  // The Nano sketch prints its first line on its first loop and the S3 sketch prints `ready`.
+  await expect(strip, `${block.id} started`).toContainText(/count=0 btn=0|ready/, { timeout: 60_000 });
+  expect(await encoderTurn(page), `${block.id} shaft at rest`).toBeCloseTo(0, 3);
+  const value = page.locator('[data-testid="param-enc-detents-value"]');
+  const inc = page.locator('[data-testid="param-enc-detents-inc"]');
+  await inc.scrollIntoViewIfNeeded();
+  for (let k = 1; k <= ENCODER_DETENTS; k += 1) {
+    await inc.click();
+    // Each click steps from the value the last frame showed, so wait for that frame first.
+    await expect(value, `${block.id} detents`).toHaveAttribute("data-frame", String(k), { timeout: 30_000 });
+  }
+  await expect(strip, `${block.id} counted`).toContainText(new RegExp(`count=${ENCODER_DETENTS} btn=0`), { timeout: 30_000 });
+  await page.waitForFunction(
+    (want) => {
+      const q = window.orbeViewer.get().scene.getObjectByName("@enc.encoder")?.getObjectByName("shaft")?.quaternion;
+      if (q === undefined) return false;
+      const sign = q.w < 0 ? -1 : 1;
+      return Math.abs((2 * Math.atan2(-q.z * sign, q.w * sign) * 180) / Math.PI - want) < 0.5;
+    },
+    ENCODER_DETENTS * ENCODER_DEG,
+    { timeout: 30_000 },
+  );
+  expect(await encoderTurn(page), `${block.id} shaft turned`).toBeCloseTo(ENCODER_DETENTS * ENCODER_DEG, 1);
+  const body = await pointOn(page, "@enc.sw", "", canvas);
+  await page.mouse.move(body.x, body.y);
+  await page.mouse.down();
+  await expect(strip, `${block.id} pressed`).toContainText(/count=0 btn=1/, { timeout: 30_000 });
+  if (shotName !== null) {
+    await page.locator("canvas").scrollIntoViewIfNeeded();
+    await shot(page, shotName);
+  }
+  await page.mouse.up();
+  await expect(strip, `${block.id} released`).toContainText(/count=0 btn=0\s*$/, { timeout: 30_000 });
+}
+
 /** Play, require simulated time to move, and check the behaviour the scene declares. */
 export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, shotName: string | null): Promise<void> {
   await page.locator("canvas").scrollIntoViewIfNeeded();
@@ -739,6 +796,10 @@ export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, s
       await page.locator("canvas").scrollIntoViewIfNeeded();
       await shot(page, shotName);
     }
+    return;
+  }
+  if (block.kind === "encoder") {
+    await showEncoder(page, block, canvas, shotName);
     return;
   }
   if (block.kind === "joystick") {
