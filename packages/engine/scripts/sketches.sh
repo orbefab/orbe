@@ -272,7 +272,8 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
   fi
   if grep -q '^#include <MD_MAX72xx.h>' "$dir/$name.ino"; then
     md_flags=(-DARDUINO=10806 -I"$md_max72xx" -I"$spi")
-    for src in "$md_max72xx"/*.cpp; do
+    mapfile -t md_sources < <(printf '%s\n' "$md_max72xx"/*.cpp | LC_ALL=C sort)
+    for src in "${md_sources[@]}"; do
       obj=$work/$name-mdmax-$(basename "$src").o
       "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${md_flags[@]}" "$src" -o "$obj"
       archives+=("$obj")
@@ -284,7 +285,8 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
   fi
   if grep -q '^#include <MD_Parola.h>' "$dir/$name.ino"; then
     parola_flags=(-DARDUINO=10806 -I"$md_parola" -I"$md_max72xx" -I"$spi")
-    for src in "$md_parola"/*.cpp; do
+    mapfile -t parola_sources < <(printf '%s\n' "$md_parola"/*.cpp | LC_ALL=C sort)
+    for src in "${parola_sources[@]}"; do
       obj=$work/$name-parola-$(basename "$src").o
       "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${parola_flags[@]}" "$src" -o "$obj"
       archives+=("$obj")
