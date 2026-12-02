@@ -285,7 +285,7 @@ pub trait I2cTarget: Device {
 /// drives presence pulses and read-0 slots, and samples write slots. The device sees resets and
 /// logical bits.
 pub trait OneWireTarget: Device {
-    /// The master held `DQ` low for a reset pulse (`>= 480 us`) and released it at `at`. Returns
+    /// The master held `DQ` low for a reset pulse (`>= 300 us`) and released it at `at`. Returns
     /// whether this target answers with a presence pulse.
     fn reset(&mut self, cx: &mut Cx, at: Time) -> bool;
     /// What this target expects on the next time slot.

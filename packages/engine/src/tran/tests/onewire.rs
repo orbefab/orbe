@@ -36,10 +36,12 @@ const VIL_V: f64 = 0.8;
 const VIH_V: f64 = 2.2;
 
 /// `OneWire.cpp` v2.3.8 write/read timings, all inside DS18B20 p. 15-17, 20 limits:
-/// - Reset low: 480 us (`tRSTL >= 480 us`, p. 20)
+/// - Reset low: 480 us (`tRSTL >= 480 us`, p. 20; stock `OneWire` 2.3.8 on 16 MHz AVR drives
+///   479.25 us when no timer0 ISR lands inside `delayMicroseconds(480)`)
 /// - Write-1 low: 10 us (`tLOW1` 1-15 us, p. 20), slot 65 us (`tSLOT >= 60 us`)
 /// - Write-0 low: 65 us (`tLOW0` 60-120 us, p. 20), slot 70 us
 /// - Read init low: 2 us (`tINIT >= 1 us`, p. 16-17, 20), sample at 13 us (`tRDV <= 15 us`), slot 66 us
+const MASTER_RESET_LOW: u64 = 480 * US;
 const WRITE_1_LOW: u64 = 10 * US;
 const WRITE_1_SLOT: u64 = 65 * US;
 const WRITE_0_LOW: u64 = 65 * US;
@@ -402,15 +404,25 @@ fn dq_at(trace: &[(u64, f64)], t_ps: u64) -> f64 {
     trace[idx - 1].1
 }
 
-/// Reset and presence pulse timing (DS18B20 Rev 042208, p. 15 Fig. 13, p. 20):
-/// - A 450 us low (`< tRSTL = 480 us`) produces no reset and no presence pulse.
-/// - A 480 us low (`>= tRSTL`) produces a presence pulse starting `tPDHIGH = 30 us` after release
-///   and holding low for `tPDLOW = 120 us`, sampled low at `OneWire::reset`'s 70 us point.
+/// Reset threshold and presence pulse timing (DS18B20 Rev 042208, p. 15 Fig. 13, p. 20):
+/// - Lows at `tLOW0` max (120 us), just over it (125 us), and just under `RESET_MIN_PS` (299.5 us
+///   driven, ~299.77 us on 4.7 kohm / 100 pF) produce no reset and no presence pulse.
+/// - Lows just over `RESET_MIN_PS` (300.5 us), stock `OneWire` 2.3.8's 479.25 us driven low, the
+///   479.515 us wire low on 4.7 kohm / 100 pF, and a 480 us `tRSTL` low all produce a presence
+///   pulse starting `tPDHIGH = 30 us` after release and holding low for `tPDLOW = 120 us`,
+///   sampled low at `OneWire::reset`'s 70 us point.
 #[test]
 fn reset_and_presence_pulse_timing() {
     let mut master = MasterScript::new(20 * US);
-    let short_rel = master.reset(450 * US, 250 * US);
-    let reset_rel = master.reset(RESET_MIN_PS, 480 * US);
+    let non_reset_widths = [120 * US, 125 * US, 299_500 * NS];
+    let non_reset_rels: Vec<(u64, u64)> = non_reset_widths
+        .iter()
+        .map(|&w| (w, master.reset(w, 250 * US)))
+        .collect();
+    let just_over_rel = master.reset(RESET_MIN_PS + 500 * NS, 300 * US);
+    let lib_reset_rel = master.reset(479_250 * NS, 300 * US);
+    let wire_reset_rel = master.reset(479_515 * NS, 300 * US);
+    let reset_rel = master.reset(MASTER_RESET_LOW, 480 * US);
     let stop = master.t + 50 * US;
 
     let netlist = onewire_netlist(stop, US, &[], &[]);
@@ -425,11 +437,32 @@ fn reset_and_presence_pulse_timing() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let dq = volts(&trace, "dq");
 
-    // After the short 450 us pulse, DQ stays high across the whole presence window.
-    for offset in [30 * US, 70 * US, 120 * US, 200 * US] {
+    // Non-reset lows (120 us, 125 us, 299.5 us) leave DQ high across the whole presence window.
+    for &(width, rel) in &non_reset_rels {
+        for offset in [30 * US, 70 * US, 120 * US, 200 * US] {
+            assert!(
+                dq_at(&dq, rel + offset) > 4.5,
+                "short {width} ps pulse must not elicit presence at +{offset} ps"
+            );
+        }
+    }
+
+    // Just over threshold (300.5 us), OneWire 2.3.8's 479.25 us driven low, and the 479.515 us
+    // wire low all elicit a presence pulse low at the 70 us sample point and released afterwards.
+    let expected_low = 5.0 * DRAIN_OHM / (PULL_UP_OHM + DRAIN_OHM);
+    for (label, rel) in [
+        ("300.5 us (just over threshold)", just_over_rel),
+        ("479.25 us (OneWire 2.3.8 driven)", lib_reset_rel),
+        ("479.515 us (OneWire 2.3.8 on wire)", wire_reset_rel),
+    ] {
+        let v = dq_at(&dq, rel + 70 * US);
         assert!(
-            dq_at(&dq, short_rel + offset) > 4.5,
-            "short 450 us pulse must not elicit presence at +{offset} ps"
+            (v - expected_low).abs() < 0.05,
+            "{label}: presence pulse at +70 us got {v} V, expected ~{expected_low} V"
+        );
+        assert!(
+            dq_at(&dq, rel + PRESENCE_DELAY_PS + PRESENCE_LOW_PS + 10 * US) > 4.5,
+            "{label}: DQ should return high after tPDLOW"
         );
     }
 
@@ -444,7 +477,6 @@ fn reset_and_presence_pulse_timing() {
         "DQ should stay high until tPDHIGH (30 us)"
     );
     // - Pulled low by slave open drain across tPDLOW (60-240 us, model 120 us).
-    let expected_low = 5.0 * DRAIN_OHM / (PULL_UP_OHM + DRAIN_OHM);
     for offset in [
         PRESENCE_DELAY_PS + 5 * US,
         70 * US, // OneWire::reset() sample point
@@ -468,11 +500,69 @@ fn reset_and_presence_pulse_timing() {
     let mut session = open(&netlist, chips(), BUDGET);
     session.advance_to(Time::from_ps(stop));
     let [slave] = slaves(&session).try_into().unwrap();
-    assert_eq!(slave.resets, 1);
+    assert_eq!(slave.resets, 4);
     assert!(
         slave.last_reset_ps >= reset_rel && slave.last_reset_ps < reset_rel + 2 * US,
         "reset landed on the rising edge after release"
     );
+}
+
+/// Write-0 at the datasheet maximum (`tLOW0 = 120 us`, p. 20) and just over it (`125 us`) still
+/// decode as `0` bits rather than resets, and a write-slot low just under `RESET_MIN_PS`
+/// (`299.5 us`) still decodes as `0` while one just over (`300.5 us`) fires a reset without
+/// injecting a bogus `0` bit.
+#[test]
+fn longest_write_zero_and_threshold_edges_during_write() {
+    let mut master = MasterScript::new(20 * US);
+    master.reset(MASTER_RESET_LOW, 300 * US);
+    // Write 0b1010_0101 using custom low widths for the zero bits:
+    // bit 0: 1 (10 us)
+    // bit 1: 0 at tLOW0 max (120 us)
+    // bit 2: 1 (10 us)
+    // bit 3: 0 just over tLOW0 max (125 us)
+    // bit 4: 0 just under RESET_MIN_PS (299.5 us driven -> ~299.77 us on wire)
+    // bit 5: 1 (10 us)
+    // bit 6: 0 at nominal 65 us
+    // bit 7: 1 (10 us)
+    let custom_low = |m: &mut MasterScript, low_ps: u64| {
+        m.ops.push((m.t, Op::Drive(Drive::Low)));
+        m.ops.push((m.t + low_ps, Op::Drive(Drive::Off)));
+        m.t += low_ps + 15 * US;
+    };
+    master.write_bit(true);
+    custom_low(&mut master, 120 * US);
+    master.write_bit(true);
+    custom_low(&mut master, 125 * US);
+    custom_low(&mut master, 299_500 * NS);
+    master.write_bit(true);
+    master.write_bit(false);
+    master.write_bit(true);
+    // Now expecting another Write slot: send a low just over RESET_MIN_PS (300.5 us) -> reset.
+    let threshold_reset = master.reset(RESET_MIN_PS + 500 * NS, 300 * US);
+    let stop = master.t + 50 * US;
+
+    let netlist = onewire_netlist(stop, US, &[], &[]);
+    let chips = || {
+        vec![
+            scripted(&netlist, "dq", "dq", &master.ops, None),
+            slave_chip(&netlist, "vcc", TestSlave::with(0, 0)),
+        ]
+    };
+
+    let (trace, diagnostics) = run_active(&netlist, chips());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let dq = volts(&trace, "dq");
+    assert!(
+        dq_at(&dq, threshold_reset + 70 * US) < VIL_V,
+        "300.5 us low during Write slot must elicit a presence pulse"
+    );
+
+    let mut session = open(&netlist, chips(), BUDGET);
+    session.advance_to(Time::from_ps(stop));
+    let [slave] = slaves(&session).try_into().unwrap();
+    assert_eq!(slave.resets, 2);
+    assert_eq!(slave.written_bytes(), &[0b1010_0101]);
+    assert_eq!(slave.written_bits, 8);
 }
 
 /// Write-0 (`tLOW0 = 65 us`) and Write-1 (`tLOW1 = 10 us`) slots deliver exact LSB-first bytes,
@@ -481,11 +571,11 @@ fn reset_and_presence_pulse_timing() {
 #[test]
 fn write_zero_and_write_one_slots() {
     let mut master = MasterScript::new(20 * US);
-    master.reset(RESET_MIN_PS, 300 * US);
+    master.reset(MASTER_RESET_LOW, 300 * US);
     master.write_byte(0xC5); // 0b1100_0101: mixes 0s, 1s, consecutive 0s and 1s
     master.write_byte(0x3A); // 0b0011_1010
     // Now device expects Slot::Write; send a 480 us reset instead of a bit.
-    let second_reset = master.reset(RESET_MIN_PS, 300 * US);
+    let second_reset = master.reset(MASTER_RESET_LOW, 300 * US);
     master.write_byte(0x96);
     let stop = master.t + 50 * US;
 
@@ -524,7 +614,7 @@ fn write_zero_and_write_one_slots() {
 fn read_slots_pull_low_before_master_release_and_hold_past_15_us() {
     let want: u8 = 0xA5; // 0b1010_0101
     let mut master = MasterScript::new(20 * US);
-    master.reset(RESET_MIN_PS, 300 * US);
+    master.reset(MASTER_RESET_LOW, 300 * US);
     master.write_byte(CMD_READ_REPLY);
     let falls = master.read_byte();
     let stop = master.t + 50 * US;
@@ -615,7 +705,7 @@ fn two_devices_wired_and_rom_search() {
     let mut master = MasterScript::new(20 * US);
     let mut pass_slots = [[(0u64, 0u64); 8]; 2];
     for (pass, &target_rom) in [rom_a, rom_b].iter().enumerate() {
-        master.reset(RESET_MIN_PS, 300 * US);
+        master.reset(MASTER_RESET_LOW, 300 * US);
         master.write_byte(CMD_SEARCH_ROM);
         for (bit, slot) in pass_slots[pass].iter_mut().enumerate() {
             let b_fall = master.read_bit();
@@ -694,7 +784,7 @@ fn two_devices_wired_and_rom_search() {
 fn reset_in_the_middle_of_a_read_zero() {
     let mut master = MasterScript::new(20 * US);
     // Setup 1: enter ReadReply with bit 0 = 0 (reply = 0x00).
-    master.reset(RESET_MIN_PS, 300 * US);
+    master.reset(MASTER_RESET_LOW, 300 * US);
     master.write_byte(CMD_READ_REPLY);
     // Variant A: start read slot (2 us low), release, then pull low at +10 us for a 480 us reset.
     let read_start = master.t;
@@ -705,13 +795,13 @@ fn reset_in_the_middle_of_a_read_zero() {
     master
         .ops
         .push((read_start + 10 * US, Op::Drive(Drive::Low)));
-    let rel_a = read_start + 10 * US + RESET_MIN_PS;
+    let rel_a = read_start + 10 * US + MASTER_RESET_LOW;
     master.ops.push((rel_a, Op::Drive(Drive::Off)));
     master.t = rel_a + 300 * US;
 
     // Setup 2: write CMD_READ_REPLY again, then send a continuous 480 us reset immediately.
     master.write_byte(CMD_READ_REPLY);
-    let rel_b = master.reset(RESET_MIN_PS, 300 * US);
+    let rel_b = master.reset(MASTER_RESET_LOW, 300 * US);
 
     // Follow-up command after recovery proves the bus is back in normal state.
     master.write_byte(0x5A);
@@ -759,18 +849,18 @@ fn reset_in_the_middle_of_a_read_zero() {
 #[test]
 fn supply_released_mid_transfer() {
     let mut master = MasterScript::new(20 * US);
-    master.reset(RESET_MIN_PS, 300 * US);
+    master.reset(MASTER_RESET_LOW, 300 * US);
     master.write_byte(CMD_READ_REPLY);
     // Start a read-0 slot; VDD will drop at +10 us (well before the 30 us read-0 release).
     let read_fall = master.read_bit();
     let drop_at = read_fall + 10 * US;
     // While unpowered, send a reset pulse: slave must not answer with a presence pulse.
     master.t = read_fall + 100 * US;
-    let unpowered_rel = master.reset(RESET_MIN_PS, 300 * US);
+    let unpowered_rel = master.reset(MASTER_RESET_LOW, 300 * US);
     // Power returns before the next reset.
     let restore_at = master.t;
     master.t += 50 * US;
-    let recovered_rel = master.reset(RESET_MIN_PS, 300 * US);
+    let recovered_rel = master.reset(MASTER_RESET_LOW, 300 * US);
     master.write_byte(0x42);
     let stop = master.t + 50 * US;
 
@@ -838,7 +928,7 @@ fn supply_released_mid_transfer() {
 fn split_step_sizes_and_rewind_give_identical_results() {
     let want: u8 = 0x6D; // 0b0110_1101
     let mut master = MasterScript::new(20 * US);
-    let reset_rel = master.reset(RESET_MIN_PS, 300 * US);
+    let reset_rel = master.reset(MASTER_RESET_LOW, 300 * US);
     master.write_byte(CMD_READ_REPLY);
     let read_falls = master.read_byte();
     let stop = master.t + 50 * US;
@@ -986,7 +1076,7 @@ fn split_step_sizes_and_rewind_give_identical_results() {
 fn core_checkpoint_rewind_matches_straight_run() {
     let want: u8 = 0x55;
     let mut master = MasterScript::new(20 * US);
-    master.reset(RESET_MIN_PS, 300 * US);
+    master.reset(MASTER_RESET_LOW, 300 * US);
     master.write_byte(CMD_READ_REPLY);
     let falls = master.read_byte();
     let stop = master.t + 50 * US;

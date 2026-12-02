@@ -14,9 +14,14 @@ use orbe_model::{Drive, OneWireTarget, Slot, Time};
 use super::native::{Hosting, Port};
 use crate::world::World;
 
-/// 480 us, minimum master reset pulse low time `tRSTL`
-/// (Maxim DS18B20 Rev 042208, p. 15 Fig. 13, p. 20).
-pub(crate) const RESET_MIN_PS: u64 = 480_000_000;
+/// 300 us, reset detection threshold on `DQ`. The datasheet specifies no slave-side threshold,
+/// only the master-side bounds `tLOW0 <= 120 us` (longest legal Write-0) and `tRSTL >= 480 us`
+/// (minimum master reset, Maxim DS18B20 Rev 042208, p. 15 Fig. 13, p. 20; also `tPDLOW <= 240 us`
+/// max presence pulse). Stock `OneWire` 2.3.8 on a 16 MHz ATmega328P drives 479.25 us (479.515 us
+/// measured on 4.7 kohm / 100 pF) when no timer0 ISR lands inside `delayMicroseconds(480)`. The
+/// midpoint `(120 + 480) / 2 = 300 us` leaves 180 us of margin above `tLOW0` max (and 60 us above
+/// `tPDLOW` max) and ~179 us below `OneWire`'s real reset.
+pub(crate) const RESET_MIN_PS: u64 = 300_000_000;
 
 /// 30 us, typical write-slot sample point inside the 15-60 us sampling window
 /// (Maxim DS18B20 Rev 042208, p. 16 Fig. 14). Write-1 releases within `tLOW1` (1-15 us, p. 20)
@@ -52,7 +57,7 @@ pub(crate) struct Bus {
 /// What the engine calls for resets and bit slots: a device's [`OneWireTarget`], or a test's
 /// recorder.
 pub(crate) trait Target {
-    /// A reset pulse (`>= 480 us` low) ended at `at`. Returns whether to drive a presence pulse.
+    /// A reset pulse (`>= 300 us` low) ended at `at`. Returns whether to drive a presence pulse.
     fn reset(&mut self, at: Time) -> bool;
     /// What the target expects on the next time slot.
     fn next_slot(&mut self) -> Slot;
@@ -508,16 +513,21 @@ mod tests {
         let mut dev = Dev::new(true);
         let mut wire = Wire::power(&mut dev, true);
 
-        // 479 us < tRSTL (480 us, DS18B20 p. 20): no reset.
-        wire.advance(&mut dev, 10 * US);
-        wire.set_master(&mut dev, true);
-        wire.advance(&mut dev, 489 * US);
-        wire.set_master(&mut dev, false);
-        assert!(dev.events.is_empty());
-        assert_eq!(wire.engine.due_at(), None);
+        // Lows at tLOW0 max (120 us), just over it (125 us), and just under RESET_MIN_PS (300 us)
+        // must not trigger a reset or presence pulse.
+        let mut t = 10 * US;
+        for width in [120 * US, 125 * US, 299 * US, RESET_MIN_PS - 1] {
+            wire.advance(&mut dev, t);
+            wire.set_master(&mut dev, true);
+            wire.advance(&mut dev, t + width);
+            wire.set_master(&mut dev, false);
+            assert!(dev.events.is_empty(), "width {width} ps must not reset");
+            assert_eq!(wire.engine.due_at(), None);
+            t += width + 50 * US;
+        }
 
-        // 480 us == tRSTL (DS18B20 p. 15, 20): reset fires and presence pulse is 30..150 us after.
-        let fall = 500 * US;
+        // Exactly at RESET_MIN_PS (300 us): reset fires and presence pulse is 30..150 us after.
+        let fall = t;
         let rise = fall + RESET_MIN_PS;
         wire.advance(&mut dev, fall);
         wire.set_master(&mut dev, true);
@@ -544,12 +554,41 @@ mod tests {
             "presence pulse released after tPDLOW (120 us)"
         );
         assert_eq!(wire.engine.due_at(), None);
+
+        // Just over threshold (RESET_MIN_PS + 1), OneWire 2.3.8's 479.25 us driven low, and the
+        // 479.515 us wire low on 4.7 kohm / 100 pF all fire a reset and schedule presence.
+        let mut expected = vec![Ev::Reset(rise)];
+        t = rise + PRESENCE_DELAY_PS + PRESENCE_LOW_PS + 50 * US;
+        for width in [RESET_MIN_PS + 1, 479_250 * NS, 479_515 * NS] {
+            let fall = t;
+            let rise = fall + width;
+            wire.advance(&mut dev, fall);
+            wire.set_master(&mut dev, true);
+            wire.advance(&mut dev, rise);
+            wire.set_master(&mut dev, false);
+            expected.push(Ev::Reset(rise));
+            assert_eq!(dev.events, expected, "width {width} ps must reset");
+            assert_eq!(
+                wire.engine.due_at(),
+                Some(Time::from_ps(rise + PRESENCE_DELAY_PS))
+            );
+            wire.advance(&mut dev, rise + PRESENCE_DELAY_PS + PRESENCE_LOW_PS);
+            assert!(!wire.slave_low);
+            t = rise + PRESENCE_DELAY_PS + PRESENCE_LOW_PS + 50 * US;
+        }
     }
 
     #[test]
     fn write_slot_boundaries_and_reset_during_write() {
         let mut dev = Dev::new(true);
-        dev.slots.extend([Slot::Write, Slot::Write, Slot::Write]);
+        dev.slots.extend([
+            Slot::Write,
+            Slot::Write,
+            Slot::Write,
+            Slot::Write,
+            Slot::Write,
+            Slot::Write,
+        ]);
         let mut wire = Wire::power(&mut dev, true);
 
         // 29 us < 30 us -> Write-1 (DS18B20 p. 16 Fig. 14).
@@ -564,15 +603,40 @@ mod tests {
         wire.advance(&mut dev, 130 * US);
         wire.set_master(&mut dev, false);
 
-        // 480 us while expecting Write -> Reset without injecting a bogus 0 bit.
+        // 120 us (longest legal tLOW0, p. 20) -> Write-0, not reset.
         wire.advance(&mut dev, 200 * US);
         wire.set_master(&mut dev, true);
-        wire.advance(&mut dev, 680 * US);
+        wire.advance(&mut dev, 320 * US);
+        wire.set_master(&mut dev, false);
+
+        // 125 us (just over tLOW0 max) -> still Write-0, not reset.
+        wire.advance(&mut dev, 400 * US);
+        wire.set_master(&mut dev, true);
+        wire.advance(&mut dev, 525 * US);
+        wire.set_master(&mut dev, false);
+
+        // Just under RESET_MIN_PS (299.999999 us) -> still Write-0, not reset.
+        wire.advance(&mut dev, 600 * US);
+        wire.set_master(&mut dev, true);
+        wire.advance(&mut dev, 600 * US + RESET_MIN_PS - 1);
+        wire.set_master(&mut dev, false);
+
+        // 480 us while expecting Write -> Reset without injecting a bogus 0 bit.
+        wire.advance(&mut dev, 1_000 * US);
+        wire.set_master(&mut dev, true);
+        wire.advance(&mut dev, 1_480 * US);
         wire.set_master(&mut dev, false);
 
         assert_eq!(
             dev.events,
-            vec![Ev::Write(true), Ev::Write(false), Ev::Reset(680 * US)]
+            vec![
+                Ev::Write(true),
+                Ev::Write(false),
+                Ev::Write(false),
+                Ev::Write(false),
+                Ev::Write(false),
+                Ev::Reset(1_480 * US),
+            ]
         );
     }
 
@@ -676,7 +740,7 @@ mod tests {
         assert_eq!(dev.events, vec![Ev::Reset(rise)]);
 
         // Presence pulse begins at rise + 30 us; master pulls DQ low during presence and holds
-        // past 480 us from the presence fall.
+        // past RESET_MIN_PS from the presence fall.
         let pd_start = rise + PRESENCE_DELAY_PS;
         wire.advance(&mut dev, pd_start);
         assert!(wire.slave_low);
