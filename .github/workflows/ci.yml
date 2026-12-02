@@ -1,10 +1,19 @@
 # What CI runs, and when. This header is where that is written down.
 # scripts/check.sh says what each command runs.
 # Lint (`check.sh lint`), the Rust tests (`check.sh rust`, two nextest
-# `--partition hash:N/2` shards), the viewer checks and the site suite on
-# wrangler run in parallel on every pull request and on every push to main.
+# `--partition hash:N/2` shards) and the released-client check run in parallel
+# on every pull request, push to main and nightly.
 # wiki.wireshark.org refuses GitHub's runners, so orbe-net's WPA2-PSK replay test
 # skips here and the release runs it.
+# The viewer checks, the Block browser suite and the engine checks (`check.sh
+# engine-chips`, `engine-circuits` and `engine-wasm`) run on main and nightly,
+# and on a pull request when scripts/ci-scope.sh prints engine=true. The site
+# build and wrangler suite run on main and nightly, and on a pull request when
+# scripts/ci-scope.sh prints site=true. A pull request that changes only
+# contributor skills, docs (outside the three docs/engine/ files read by Rust
+# tests), README.md, AGENTS.md or non-CI .github/ files skips all of those slow
+# jobs; an apps/site/-only pull request skips the engine and viewer jobs while
+# still running the site build and wrangler suite.
 # The viewer fixture is two shards of one Playwright run;
 # `scripts/check-viewer.sh` runs in shard 1/2 only. The browser Block suite is
 # two shards too; `scripts/check-headed.sh` runs in shard 2/2 only.
@@ -19,10 +28,7 @@
 # and runs the `@vite-smoke` subset of `site.spec.ts` on `vite preview`. The
 # Firefox and WebKit smoke also downloads the build. Those two
 # jobs run on main and nightly. ci-ok requires every job. A job this run did
-# not ask for is skipped, and any other result fails ci-ok. The engine checks
-# (`check.sh engine-chips`, `engine-circuits` and `engine-wasm`) run in parallel
-# on main and nightly, and on a pull request when scripts/ci-engine-changed.sh
-# prints run=true. The released-client job
+# not ask for is skipped, and any other result fails ci-ok. The released-client job
 # downloads the newest published Linux binary and requires that it read every
 # part and Block, or refuse the item because the format is newer than that
 # binary reads, and that it run `orbe add` for every composite part and Block
@@ -61,23 +67,24 @@ env:
 
 jobs:
   scope:
-    name: engine paths
+    name: scope
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      engine: ${{ steps.paths.outputs.run }}
+      engine: ${{ steps.paths.outputs.engine }}
+      site: ${{ steps.paths.outputs.site }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Engine paths
+      - name: Scope paths
         id: paths
         run: |
           git fetch --no-tags origin "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
-          scripts/ci-engine-changed.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" | tee -a "$GITHUB_OUTPUT"
+          scripts/ci-scope.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" | tee -a "$GITHUB_OUTPUT"
 
   lint:
     name: lint
@@ -137,6 +144,11 @@ jobs:
 
   viewer:
     name: viewer ${{ matrix.shard }}
+    needs: scope
+    if: >-
+      always() && !cancelled() &&
+      (needs.scope.result == 'success' || needs.scope.result == 'skipped') &&
+      (github.event_name != 'pull_request' || needs.scope.outputs.engine == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -166,6 +178,11 @@ jobs:
 
   viewer-blocks:
     name: block, headed, world ${{ matrix.shard }}
+    needs: scope
+    if: >-
+      always() && !cancelled() &&
+      (needs.scope.result == 'success' || needs.scope.result == 'skipped') &&
+      (github.event_name != 'pull_request' || needs.scope.outputs.engine == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -195,6 +212,11 @@ jobs:
 
   site-build:
     name: site build
+    needs: scope
+    if: >-
+      always() && !cancelled() &&
+      (needs.scope.result == 'success' || needs.scope.result == 'skipped') &&
+      (github.event_name != 'pull_request' || needs.scope.outputs.site == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
