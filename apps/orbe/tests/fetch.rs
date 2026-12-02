@@ -590,7 +590,16 @@ fn a_record_whose_size_or_hash_disagrees_names_the_url() {
 
 #[test]
 fn a_registry_that_returns_an_error_names_the_url() {
-    for status in [403, 404] {
+    for (status, hint) in [
+        (
+            403,
+            "a proxy or sandbox may be blocking the registry; check, open and test work offline once parts are installed",
+        ),
+        (
+            404,
+            "the registry has no file there; check ORBE_REGISTRY if it is set",
+        ),
+    ] {
         let server = Server::bind(PathBuf::new(), Mode::Status(status));
         let dir = tempfile::tempdir().unwrap();
         let trust = server.trust();
@@ -603,7 +612,7 @@ fn a_registry_that_returns_an_error_names_the_url() {
         assert_eq!(code, 1, "{status}: {stdout}{stderr}");
         assert!(
             stderr.contains(&format!(
-                "error[registry]: https://127.0.0.1:{}/index.json returned HTTP {status}\n  hint: a proxy or sandbox may be blocking the registry; check, open and test work offline once parts are installed\n",
+                "error[registry]: https://127.0.0.1:{}/index.json returned HTTP {status}\n  hint: {hint}\n",
                 server.port
             )),
             "{status}: {stderr}"

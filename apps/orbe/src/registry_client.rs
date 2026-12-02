@@ -32,7 +32,8 @@ use crate::part;
 
 use orbe_session::{EXIT_FAILED as FAILED, EXIT_IO as IO, EXIT_USAGE as USAGE};
 const NETWORK: &str = "check the network and run the command again";
-const HTTP_ERROR: &str = "a proxy or sandbox may be blocking the registry; check, open and test work offline once parts are installed";
+const BLOCKED: &str = "a proxy or sandbox may be blocking the registry; check, open and test work offline once parts are installed";
+const MISSING: &str = "the registry has no file there; check ORBE_REGISTRY if it is set";
 const MISMATCH: &str = "the file does not match its record";
 const TEMPLATE: &str = "https://orbefab.com/orbe/r/{name}.json";
 /// A response larger than this is refused before it is kept. The largest part file is well under it.
@@ -2326,7 +2327,12 @@ fn read_limited(reader: &mut impl Read, size: u64) -> io::Result<(Vec<u8>, bool)
 
 fn curl_failed(url: &str, stderr: &str) -> Fail {
     if let Some(code) = http_status(stderr) {
-        return registry(url, &format!("returned HTTP {code}"), HTTP_ERROR);
+        let hint = match code {
+            403 | 407 => BLOCKED,
+            404 => MISSING,
+            _ => "",
+        };
+        return registry(url, &format!("returned HTTP {code}"), hint);
     }
     if stderr.contains("redirects followed") {
         return registry(
@@ -2533,11 +2539,11 @@ fn write_cache(sha: &str, bytes: &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{HTTP_ERROR, curl_failed, resolve};
+    use super::{BLOCKED, MISSING, curl_failed, resolve};
 
     #[test]
-    fn http_errors_hint_at_proxy_or_sandbox_and_offline_commands() {
-        for code in [403, 407, 404] {
+    fn an_http_error_hints_at_its_likely_cause() {
+        for (code, hint) in [(403, BLOCKED), (407, BLOCKED), (404, MISSING), (503, "")] {
             let fail = curl_failed(
                 "https://orbefab.com/orbe/r/index.json",
                 &format!("curl: (22) The requested URL returned error: {code}\n"),
@@ -2547,7 +2553,7 @@ mod tests {
                 fail.message,
                 format!("https://orbefab.com/orbe/r/index.json returned HTTP {code}")
             );
-            assert_eq!(fail.hint, HTTP_ERROR);
+            assert_eq!(fail.hint, hint, "{code}");
         }
     }
 
