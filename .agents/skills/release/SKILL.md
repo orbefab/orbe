@@ -34,11 +34,13 @@ rm -rf .scratch/site apps/site/dist
 df -h /
 ```
 
-3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged, and run the speed check alone on a quiet machine. `CI` on `main` covers every other check in `scripts/check.sh full`. After step 5 merges, confirm `CI` on `main` is green on that commit too before tagging. If the speed check misses and the load average it prints at the start is above about 4, run `scripts/check-speed.sh` again once the machine is quiet.
+3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged, then run the WPA2-PSK replay test and, alone on a quiet machine, the speed check. `CI` on `main` covers every other check in `scripts/check.sh full`; the replay test's capture host refuses CI runners. After step 5 merges, confirm `CI` on `main` is green on that commit too before tagging. If the speed check misses and the load average it prints at the start is above about 4, run `scripts/check-speed.sh` again once the machine is quiet.
 
 ```sh
 git fetch origin
 gh run list --workflow ci.yml --branch main --commit "$(git rev-parse origin/main)" --limit 1
+packages/engine/scripts/blobs.sh --induction >/dev/null
+cargo nextest run -p orbe-net --test induction
 scripts/check-speed.sh
 ```
 
