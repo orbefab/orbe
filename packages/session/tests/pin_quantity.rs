@@ -42,13 +42,13 @@ fn refusal(block: &str, reference: &str) -> Error {
 /// The message a quantity after a pin keeps.
 fn quantity_message(reference: &str) -> String {
     format!(
-        "{reference}: `nano.D9` is a pin; it reads its level and voltage as `@nano.D9`, and a quantity such as current is read on a part"
+        "{reference}: `nano.D9` is a pin, read as `@nano.D9`, and a quantity such as current is read on a part"
     )
 }
 
 /// `level` and `voltage`, in any case. The text after the ref is the same for each.
 fn pin_read(reference: &str, pin: &str) -> String {
-    format!("{reference}: `{pin}` is a pin. A pin reads its level and voltage as `@{pin}`.")
+    format!("{reference}: `{pin}` is a pin, read as `@{pin}`.")
 }
 
 /// Every other word. The same text for each, so it says nothing about the word that was asked.
@@ -68,6 +68,8 @@ fn assert_never_unread(error: &Error) {
         !error.hint.contains("not something orbe reads"),
         "{error:?}"
     );
+    assert!(!error.message.contains("reads its level"), "{error:?}");
+    assert!(!error.hint.contains("reads its level"), "{error:?}");
 }
 
 fn hint(block: &str, reference: &str) -> String {
@@ -178,8 +180,9 @@ fn an_rgb_led_hint_omits_brightness_that_get_cannot_read() {
     assert!(die.ok(), "{}", die.text());
 }
 
-/// A quantity after a pin keeps the scene hint. `level` and `voltage` are read on the pin
-/// ref, in any case. Every other word names the pin and `orbe part`, and nothing else.
+/// A quantity after a pin keeps the scene hint. `level` and `voltage` name the pin, in any
+/// case. Every other word names the pin and `orbe part`, and nothing else. A pin with no
+/// level says the same, and no message claims the pin reads a level.
 #[test]
 fn a_word_after_a_pin_is_a_quantity_a_pin_word_or_a_part_pointer() {
     let current = refusal("nano-led-fade", "@nano.D9.i");
@@ -285,4 +288,15 @@ fn a_word_after_a_pin_is_a_quantity_a_pin_word_or_a_part_pointer() {
         assert!(error.hint.is_empty(), "{error:?}");
         assert_never_unread(&error);
     }
+
+    // `@nano.GND` prints a voltage and no level. The reply still only names the pin.
+    let gnd_level = refusal("nano-led-fade", "@nano.GND.level");
+    assert_eq!(gnd_level.message, pin_read("@nano.GND.level", "nano.GND"));
+    assert!(gnd_level.hint.is_empty(), "{gnd_level:?}");
+    assert_never_unread(&gnd_level);
+
+    let gnd_foo = refusal("nano-led-fade", "@nano.GND.foo");
+    assert_eq!(gnd_foo.message, pin_only("@nano.GND.foo", "nano.GND"));
+    assert!(gnd_foo.hint.is_empty(), "{gnd_foo:?}");
+    assert_never_unread(&gnd_foo);
 }

@@ -815,8 +815,9 @@ fn part_paths(map: &RefMap) -> Vec<String> {
     out
 }
 
-/// A word after a pin. [`PIN_WORDS`] match in any case and are read on the pin ref. A quantity
-/// keeps the scene hint. Anything else names the pin and `orbe part` only.
+/// A word after a pin. [`PIN_WORDS`] match in any case and name the pin. A quantity keeps the
+/// scene hint. Anything else names the pin and `orbe part` only. A pin ref does not always
+/// print a level, so none of these says that it does.
 fn refused_pin_tail(
     map: &RefMap,
     reports: &dyn Fn(&str) -> Vec<Quantity>,
@@ -826,18 +827,12 @@ fn refused_pin_tail(
     rest: &[String],
 ) -> Error {
     let asked = rest.first().map(String::as_str).unwrap_or("");
+    let pin = format!("`{path}.{seg}` is a pin, read as `@{path}.{seg}`");
     if PIN_WORDS
         .iter()
         .any(|word| word.eq_ignore_ascii_case(asked))
     {
-        return unknown(
-            r,
-            format!(
-                "`{path}.{seg}` is a pin. A pin reads its {} and {} as `@{path}.{seg}`.",
-                PIN_WORDS[0], PIN_WORDS[1]
-            ),
-            String::new(),
-        );
+        return unknown(r, format!("{pin}."), String::new());
     }
     // `I` is the quantity `i`. The tables store the lower-case name.
     if let Some(quantity) = QUANTITIES
@@ -847,17 +842,13 @@ fn refused_pin_tail(
     {
         return unknown(
             r,
-            format!(
-                "`{path}.{seg}` is a pin; it reads its level and voltage as `@{path}.{seg}`, and a quantity such as current is read on a part"
-            ),
+            format!("{pin}, and a quantity such as current is read on a part"),
             scene_reports(map, reports, path, quantity, asked),
         );
     }
     unknown(
         r,
-        format!(
-            "`{path}.{seg}` is a pin. A pin reads its level and voltage as `@{path}.{seg}`. `orbe part <ID>` lists what a part reads."
-        ),
+        format!("{pin}. `orbe part <ID>` lists what a part reads."),
         String::new(),
     )
 }
