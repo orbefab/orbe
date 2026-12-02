@@ -116,7 +116,8 @@ function childJointNodes(part, models) {
   for (const path of part.childJointNodes) {
     const [role, node, ...rest] = path.split('/');
     const type = part.children.get(role);
-    if (rest.length || !type) throw new CheckFailed('names', `joint node \`${path}\` names no child \`${role}\` of this part`);
+    if (rest.length) throw new CheckFailed('names', `joint node \`${path}\` must be \`<child>/<node>\``);
+    if (!type) throw new CheckFailed('names', `joint node \`${path}\` names no child \`${role}\` of this part`);
     const times = models.get(type)?.nodes.filter((n) => n.name === node).length ?? 0;
     if (times !== 1) throw new CheckFailed('names', `joint node \`${path}\` is in ${type}'s GLB ${times} times, not once`);
   }

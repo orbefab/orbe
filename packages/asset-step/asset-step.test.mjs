@@ -222,12 +222,13 @@ test("a joint on a child's node needs a node the child's GLB keeps", async (t) =
     const spec = board(id, { k: 'knob' }, { k: { at: [0, 0, 0] } });
     return { ...spec, part: { ...spec.part, joints: { tilt: { node, turn: [0, 1, 0], range: { value: 46, unit: 'deg' } } } } };
   };
-  const fx = await fixture(t, { knob, good: holder('good', 'k/cap'), lid: holder('lid', 'k/lid'), lost: holder('lost', 'z/cap') });
-  const out = run(fx, ['knob', 'good', 'lid', 'lost']);
+  const fx = await fixture(t, { knob, good: holder('good', 'k/cap'), lid: holder('lid', 'k/lid'), lost: holder('lost', 'z/cap'), deep: holder('deep', 'k/cap/top') });
+  const out = run(fx, ['knob', 'good', 'lid', 'lost', 'deep']);
   assert.match(out.line('good'), /^ok/);
   assert.deepEqual(asset(fx, 'good').kept_nodes, []);
   assert.match(out.line('lid'), /^FAIL {2}lid {2}names: joint node `k\/lid` is in knob's GLB 0 times, not once$/);
   assert.match(out.line('lost'), /^FAIL {2}lost {2}names: joint node `z\/cap` names no child `z` of this part$/);
+  assert.match(out.line('deep'), /^FAIL {2}deep {2}names: joint node `k\/cap\/top` must be `<child>\/<node>`$/);
 });
 
 test('a part that holds itself fails composition', async (t) => {
