@@ -202,6 +202,12 @@ impl Core {
             && Arc::ptr_eq(&self.spins, &other.spins)
     }
 
+    /// Number of `delay()` spins recognized in the loaded image.
+    #[doc(hidden)]
+    pub fn spin_count(&self) -> usize {
+        self.spins.len()
+    }
+
     pub fn spm_notes(&self) -> &[SpmNote] {
         &self.spm
     }
