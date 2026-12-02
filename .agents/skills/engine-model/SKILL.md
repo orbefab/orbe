@@ -1,8 +1,8 @@
 ---
 name: engine-model
-description: How to change orbe's engine and check the change. Load it before adding or changing an analog kind, a device model, a CPU core, a chip, the network or the solver in packages/engine, packages/model, packages/mcu, packages/cores, packages/socs or packages/net, and before any work meant to make the engine faster.
+description: Change and check orbe's engine in packages/engine, packages/cores, packages/socs or packages/net, including speed work. Use before adding a circuit kind, device, core, chip or solver change. Not for a part's part.jsonc (write-part) or a Block (write-block).
 metadata:
-  internal: true
+  internal: "true"
 ---
 
 # Engine models
@@ -20,7 +20,7 @@ Users read the engine's voltages, currents, pins and screens as if they came fro
 | Access point, router or broker | `packages/net` | `docs/engine/README.md#crates` |
 | Stepping, error control or accuracy | `packages/engine/src` | `docs/engine/engine.md` |
 
-A core never names a vendor's registers, and a chip crate never decodes a CPU's instructions. A chip crate never depends on the engine. `scripts/core-deps.sh` fails on a crate edge that breaks this.
+A core never names a vendor's registers, and a chip crate never decodes a CPU's instructions, so a new chip on an existing core adds only a chip crate. A chip crate never depends on the engine, so it builds and tests alone. `scripts/core-deps.sh` fails on a crate edge that breaks this.
 
 The contracts in `docs/engine/model.md` and `docs/engine/mcu.md` hold `run_until` split at any limit to the same run. A device or chip that changes its drives from a call the contract forbids panics in every build.
 
@@ -31,13 +31,13 @@ A run folder is the same on x86-64 and `wasm32-wasip1`, byte for byte, `created_
 - Every crate takes the workspace lint `unsafe_code = "forbid"`.
 - `packages/engine/scripts/wasi-check.sh` compares every example's folder from both targets in `scripts/check.sh full`.
 
-A feature that takes more than one PR lands its engine code unwired, where no part, Block or skill reaches it. Its parts, Blocks, skill text and README lines land together in one launch PR, as `AGENTS.md` says.
+A feature that takes more than one PR lands its engine code unwired, where no part, Block or skill reaches it, because a release tag ships everything on main and the catalog keeps a published part for good. Its parts, Blocks, skill text and README lines land together in one launch PR, as `AGENTS.md` says.
 
 ## Behave like the bench or fail loudly
 
 - A mode or setting the model does not run is refused out loud. A chip ends the run with `chip.unsupported_setting`. A device calls `cx.broke(rule, at)`, which is a `chip.protocol` warning, as the BMP280 does for SPI. A register a chip does not keep warns `chip.unmodeled_register` at its first access. A quiet zero is a wrong answer the user cannot see.
-- A part outside its ratings keeps working and warns with a `rating.*` diagnostic.
-- An unpowered part does nothing. It drives nothing, draws nothing and keeps no state the sheet says it loses. `MIN_SUPPLY_V`, `supply_released` and `supply_powered` in `docs/engine/model.md` carry this.
+- A part outside its ratings keeps working and warns with a `rating.*` diagnostic. A real part past its sheet often still runs for a while, and the warning is how the user learns it is at risk.
+- An unpowered part does nothing, as on the bench. It drives nothing, draws nothing and keeps no state the sheet says it loses. `MIN_SUPPLY_V`, `supply_released` and `supply_powered` in `docs/engine/model.md` carry this.
 - Every number cites its datasheet beside it, with the revision and the table or section, as `packages/engine/src/device/bmp280/model.rs` does. Past models pasted a default from another part and invented ratings, and only a reader with the sheet open caught them.
 
 ## Test the power and time edge cases
@@ -76,7 +76,7 @@ diff -u /tmp/hashes-base /tmp/hashes-branch
 git worktree remove /tmp/orbe-base
 ```
 
-Every changed line is explained in the PR. A refactor or a speed change should move none. A line that moves is an accuracy change, and the PR says which reading changed, by how much, and why the new one is closer to the sheet or to ngspice. A new example adds its own lines and changes no others.
+Every changed line is explained in the PR, because each line is a reading a user can see change. A refactor or a speed change should move none. A line that moves is an accuracy change, and the PR says which reading changed, by how much, and why the new one is closer to the sheet or to ngspice. A new example adds its own lines and changes no others.
 
 What a clean run does not prove.
 
@@ -92,5 +92,5 @@ Speed comes from fewer solves, never from a looser error bound. Skip idle work, 
 - Every fast path keeps a debug check that it matches the exact path. `Ratings::through` in `packages/engine/src/ratings.rs` samples a skipped probe anyway in a debug build and asserts it found nothing. The `port-skip-check` and `poll-skip-check` features check that a skipped store changes no pin and a skipped poll moves no interrupt line.
 - Measure on a quiet machine with nothing else building, at a 1-minute load under 2. The browser check has missed its bar under load and passed on a quiet rerun. `scripts/compare-throughput.sh` refuses to time above that load.
 - Run `scripts/check-speed.sh` on the merge base and the branch and compare the medians. `docs/wasm.md#speed` says how it measures. `--profile BLOCK` names the hot functions, and `scripts/run-hashes.sh --time` times each native circuit.
-- Run `scripts/check.sh full` on any change meant to make the engine faster.
-- A Block added to `EXEMPT` in `packages/wasm/tests/speed.mjs` is not a speed fix. Its entry names the measured rate, as the others do.
+- Run `scripts/check.sh full` on any change meant to make the engine faster. It adds the browser speed check and the wasm parity check that `fast` skips.
+- A Block added to `EXEMPT` in `packages/wasm/tests/speed.mjs` is not a speed fix, because the check stops holding it to the bar. Its entry names the measured rate, as the others do.
