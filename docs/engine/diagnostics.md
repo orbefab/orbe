@@ -129,7 +129,7 @@ The message for `unsupported` is `{ref} {field} is {byte}; the model does not ru
 
 The message for `span` is `{ref} {field} is {value}; it must be from 0 to 4095`.
 
-The message for `range` is `{ref} {field} is {value} {unit}; {quantity} must be from {min} to {max} {unit}`, with the quantity's row of the [world table](netlist.md#world), for example `#world.light value is 200000.0 lx; light must be from 0.0 to 100000.0 lx`. A B equation's `x` names the temperature row.
+The message for `range` names the field's own bounds. A world value, and a `beta` or `step` curve's `x`, is `{ref} {field} is {value} {unit}; {quantity} must be from {min} to {max} {unit}`, with the quantity's row of the [world table](netlist.md#world), for example `#world.light value is 200000.0 lx; light must be from 0.0 to 100000.0 lx`. A time field in picoseconds, such as an `hc_sr501` `warmup` or `delay`, prints the value and its ends in seconds, for example `#pir delay is 4 s; it must be from 5 s to 300 s, in whole picoseconds`. A 0-or-1 live input, such as `motion`, is `{ref} {field} is {value}; it must be 0 or 1`.
 
 The message for `finite` is `{ref} {field} is {value}; it must be finite`.
 

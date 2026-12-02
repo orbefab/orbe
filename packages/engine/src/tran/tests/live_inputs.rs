@@ -11,7 +11,7 @@ use crate::active::native::{Env, Hosted, Native, Quiet};
 use crate::active::{self, Core};
 use crate::device::test_live::{ANGLE, DISTANCE, MOTION, TestLive, TestLiveDevice};
 use crate::device::{LiveInputs, resolve_live_input};
-use crate::diagnostic::{Diagnostic, ValueRule};
+use crate::diagnostic::{Bounds, Diagnostic, ValueRule};
 use crate::finite::Finite;
 use crate::name::{Name, Ref};
 use crate::netlist::json::waveform::WirePosition;
@@ -157,15 +157,15 @@ fn one_set_is_read_at_the_right_time_and_validation_rejects_bad_inputs() {
     );
     assert_eq!(
         session.apply(&level("u1", "distance", 3 * US, 0.01)),
-        Err(Rejected::Value(ValueRule::Range))
+        Err(Rejected::Value(ValueRule::Range(DISTANCE.bounds())))
     );
     assert_eq!(
         session.apply(&level("u1", "distance", 3 * US, 4.5)),
-        Err(Rejected::Value(ValueRule::Range))
+        Err(Rejected::Value(ValueRule::Range(DISTANCE.bounds())))
     );
     assert_eq!(
         session.apply(&level("u1", "motion", 3 * US, 0.5)),
-        Err(Rejected::Value(ValueRule::Range))
+        Err(Rejected::Value(ValueRule::Range(MOTION.bounds())))
     );
     assert_eq!(
         session.apply(&level("u1", "angle", 3 * US, -10.0)),
@@ -455,28 +455,37 @@ fn wire_format_matches_potentiometer_and_validates_bool_and_ranges() {
     assert_eq!(schedule.before(Time::from_ps(10_001)).si.get(), 1.0);
     assert_eq!(schedule.before(Time::from_ps(20_001)).si.get(), 0.0);
 
-    // Non-bool value on a bool live input is rejected with `ValueRule::Range`.
+    // Non-bool value on a bool live input is rejected with `ValueRule::Range`, and says 0 or 1.
     let wire: WirePosition = serde_json::from_str(r#"{ "value": 0.5, "unit": "1" }"#).unwrap();
     assert!(resolve_live_input(&part, &MOTION, wire, &mut diag).is_none());
     assert!(matches!(
         diag.as_slice(),
         [Diagnostic::NetlistValue {
-            rule: ValueRule::Range,
+            rule: ValueRule::Range(Bounds::Bool),
             ..
         }]
     ));
+    assert_eq!(
+        diag[0].message_with(&|r| r.to_string()),
+        "#u1 motion is 0.5; it must be 0 or 1"
+    );
 
-    // Out-of-range value on a ranged live input is rejected with `ValueRule::Range`.
+    // Out-of-range value on a ranged live input is rejected with `ValueRule::Range`, and names
+    // the input's own unit and ends.
     diag.clear();
     let wire: WirePosition = serde_json::from_str(r#"{ "value": 200.0, "unit": "deg" }"#).unwrap();
     assert!(resolve_live_input(&part, &ANGLE, wire, &mut diag).is_none());
     assert!(matches!(
         diag.as_slice(),
         [Diagnostic::NetlistValue {
-            rule: ValueRule::Range,
+            rule: ValueRule::Range(Bounds::Span { unit: "deg", .. }),
             ..
         }]
     ));
+    assert_eq!(
+        diag[0].message_with(&|r| r.to_string()),
+        "#u1 angle is 200.0 deg; it must be from -180.0 to 180.0 deg"
+    );
 
     // Wrong unit is rejected with `NetlistUnit`.
     diag.clear();
