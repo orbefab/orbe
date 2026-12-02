@@ -1,6 +1,6 @@
 ---
 name: write-part
-description: Add or change a catalog part in parts/, with its part.jsonc values, ratings and text, its 3D model.py, its version and its site listing. Use before editing parts/, registry.jsonc unlisted or apps/site/src/sections.ts. Not for Blocks (write-block) or engine kinds and chip models (engine-model).
+description: Add or fix a catalog part in parts/: its part.jsonc values, ratings and text such as summary and not_simulated notes, its model.py, version and site listing. Use before editing parts/, registry.jsonc or apps/site/src/sections.ts. Not for Blocks (write-block) or engine kinds and chip models (engine-model).
 metadata:
   internal: "true"
 ---
@@ -41,7 +41,7 @@ scripts/model.sh <id>                            # after any change to model.py
 cargo nextest run -p orbe-scene -p orbe-registry # the reader, the cards, the models, the repo registry
 orbe test blocks/<block>                         # each Block that places the part, from the repo root
 orbe registry build . <out>
-ORBE_REGISTRY=file://<out>/{name}.json orbe part <id>   # the card an agent reads
+ORBE_REGISTRY=file://$PWD/<out>/{name}.json orbe part <id>   # the card; the path must be absolute
 scripts/registry.sh target/debug/orbe <out2>     # a published part changed without a new version
 scripts/check.sh fast                            # once, before the branch merges
 ```
@@ -74,7 +74,7 @@ A clean run does not prove these things.
 - Once a release tag has published a version, any change to the folder takes a new version, because the site keeps serving the published bytes at that version. So does every part whose `uses` names it, and every Block whose scene places it or a board that holds it. `orbe registry build` fails when a `uses` names a version the tree lacks. `scripts/registry.sh` prints `` `<id>` <version> has other files than v<tag> published at that version `` (or `other dependencies` for a parent or a Block), names the file to raise, and exits 1.
 - Raise `format` only for a key an older orbe cannot read. A part's format sets the oldest orbe that installs that version, so a needless raise keeps users of an older orbe on the version before.
 - A part people pick goes in `PART_SECTION_BY_ID` in `apps/site/src/sections.ts`. `pnpm --filter @orbe/site test` fails on a listed part with no section. A part that only sits inside a board, such as an SMD chip or a 0603 resistor, goes in `unlisted` in `registry.jsonc` instead, so search does not offer a part nobody places alone. Hiding or showing a part needs no new version.
-- Leave `apps/site/pictures` alone. Its keys follow the catalog the release tags publish, and [docs/releasing.md](../../../docs/releasing.md) draws the pictures after the tag.
+- Leave `apps/site/pictures` alone. Its keys follow the catalog the release tags publish, and the [release skill](../release/SKILL.md) draws the pictures after the tag.
 
 ## The 3D model
 

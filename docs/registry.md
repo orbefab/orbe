@@ -205,7 +205,7 @@ A part's `format` covers its `model`, its params and its readings. A change an e
 
 ## A part's 3D model
 
-A part's body model is `<id>.glb`, built from `model.py` in its folder by the asset step, which `scripts/model.sh` runs. Users never run it, and it stays off CI. The step runs `model.py` into a temporary folder, then reads that raw GLB and its anchors with `--raw`. It does not read the GLB already in the part folder. With no ids, it runs every part that has `model.py`. For each part that passes every check, it writes:
+A part's body model is `<id>.glb`, built from `model.py` in its folder. Users never build it, and it stays off CI. `scripts/model.sh <id>` runs each named part's `model.py` into a temporary folder, then runs the asset step, `packages/asset-step/asset-step.mjs`, on those parts. The script needs ids, or `--all` for every part that has `model.py`. The asset step does not run `model.py`. With `--raw`, it reads the GLB and anchors that `model.py` wrote there, and not the GLB already in the part folder. Given no ids, it checks every part that has `model.py`. For each part that passes every check, the asset step writes:
 
 - `<id>.glb`, the merged model. The merge keeps the names of the nodes that leg and socket anchors name, and merges pads into the body to save draw calls.
 - `<id>.anchors.json`, copied unchanged. A part with no leads of its own, such as `nano-board`, has none.
