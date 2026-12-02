@@ -43,7 +43,6 @@ orbe test blocks/<block>                         # each Block that places the pa
 orbe registry build . <out>
 ORBE_REGISTRY=file://$PWD/<out>/{name}.json orbe part <id>   # the card; the path must be absolute
 scripts/registry.sh target/debug/orbe <out2>     # a published part changed without a new version
-scripts/check.sh fast                            # once, before the branch merges
 ```
 
 Find the Blocks with `grep -l '"<id>"' parts/*/part.jsonc blocks/*/scene.jsonc`, then the same for each board it finds.

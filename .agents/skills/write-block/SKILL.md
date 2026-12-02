@@ -62,7 +62,7 @@ ORBE_REGISTRY="file://$repo/.scratch/registry/{name}.json" $orbe add <id>
 $orbe check scene.jsonc && $orbe lint scene.jsonc && $orbe test
 ```
 
-`cargo nextest run -p orbe --test block` installs every Block the same way. After a firmware change, run `sketches.sh` again and check that `git status` shows no other image changed. Then run `scripts/check.sh fast` once, as AGENTS.md says. CI also plays every Block in the browser with `scripts/check-block.sh`.
+`cargo nextest run -p orbe --test block` installs every Block the same way. After a firmware change, run `sketches.sh` again and check that `git status` shows no other image changed. CI also plays every Block in the browser with `scripts/check-block.sh`.
 
 A clean run does not prove
 
