@@ -12,6 +12,7 @@ use crate::netlist::{NetId, PartId};
 pub(crate) mod duty;
 pub(crate) mod i2c;
 pub(crate) mod native;
+pub(crate) mod onewire;
 pub(crate) mod pulse;
 pub(crate) mod replay;
 mod route;

@@ -11,6 +11,7 @@ mod inputs;
 mod limits;
 mod link;
 mod network;
+mod onewire;
 mod predict;
 mod pulse;
 mod radio;
