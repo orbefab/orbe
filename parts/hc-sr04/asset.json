@@ -1,0 +1,44 @@
+{
+  "part": "hc-sr04",
+  "source": {
+    "script": "model.py",
+    "sha256": "99bb6f79e64b42e972c242c5b341f6f05e1b291c7cf85dfda976b2e91efda005",
+    "bytes": 6737
+  },
+  "files": {
+    "hc-sr04.glb": {
+      "sha256": "58732626ba5c2a312d4330e80bc9417d23c13deb2db0cba6ca37a67998689e52",
+      "bytes": 147920
+    },
+    "hc-sr04.anchors.json": {
+      "sha256": "3cfbf2c0b4c8f701d9dd837d099872517f036b8eed94b62b97ee169d981bbcd6",
+      "bytes": 558
+    }
+  },
+  "box": {
+    "min": [-22.500001, -12.8, -8],
+    "max": [22.500001, 2.2, 22.539999]
+  },
+  "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "lead-1", "lead-2", "lead-3", "lead-4"],
+  "draw_calls": 14,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 21,
+      "primitives_out": 14
+    }
+  }
+}

@@ -445,6 +445,7 @@ pub fn engine_kinds() -> &'static [(&'static str, &'static [&'static str], usize
 pub fn live_fields(kind: &str) -> &'static [&'static str] {
     match kind {
         "potentiometer" => &[crate::passive::Potentiometer::LEVEL],
+        "hc_sr04" => <crate::device::hc_sr04::model::HcSr04 as orbe_model::Device>::INPUTS,
         #[cfg(feature = "test-live")]
         "test_live" => <crate::device::test_live::TestLiveDevice as orbe_model::Device>::INPUTS,
         _ => &[],
@@ -454,8 +455,8 @@ pub fn live_fields(kind: &str) -> &'static [&'static str] {
 fn chip_pin_names(chip: &Chip) -> &[&'static str] {
     use crate::chip::Ne555;
     use crate::device::{
-        Bmp280, Cst816, Dht22, Ds18b20, Hc595, Hd44780, Hd44780I2c, Max7219, PulsesReplay, Sg90,
-        SpiReplay, Ssd1306, St77916, Ws2812,
+        Bmp280, Cst816, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c, Max7219, PulsesReplay,
+        Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
     };
 
     match chip {
@@ -471,6 +472,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Ds18b20(_) => &Ds18b20::PINS,
         Chip::Bmp280(_) => &Bmp280::PINS,
         Chip::Hc595(_) => &Hc595::PINS,
+        Chip::HcSr04(_) => &HcSr04::PINS,
         Chip::Max7219(_) => &Max7219::PINS,
         Chip::Esp32s3(mcu) => &mcu.names,
         Chip::Ws2812(part) => &Ws2812::PINS[..part.pins.len()],
@@ -495,6 +497,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Ds18b20(part) => &part.pins,
         Chip::Bmp280(part) => &part.pins,
         Chip::Hc595(part) => &part.pins,
+        Chip::HcSr04(part) => &part.pins,
         Chip::Max7219(part) => &part.pins,
         Chip::Ws2812(part) => &part.pins,
         Chip::PulsesReplay(part) => &part.pins,
@@ -632,6 +635,9 @@ define_kinds! {
         Sg90, "sg90",
             crate::device::sg90::WireSg90, crate::device::sg90::resolve_sg90,
             &crate::device::Sg90::PINS;
+        HcSr04, "hc_sr04",
+            crate::device::hc_sr04::WireHcSr04, crate::device::hc_sr04::resolve_hc_sr04,
+            &crate::device::HcSr04::PINS;
         #[cfg(feature = "test-live")]
         TestLive, "test_live",
             crate::device::test_live::WireTestLive, crate::device::test_live::resolve_test_live,

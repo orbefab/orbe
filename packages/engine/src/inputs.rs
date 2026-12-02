@@ -103,6 +103,7 @@ impl Inputs {
                     | Chip::Ds18b20(_)
                     | Chip::Bmp280(_)
                     | Chip::Hc595(_)
+                    | Chip::HcSr04(_)
                     | Chip::Ws2812(_)
                     | Chip::PulsesReplay(_)
                     | Chip::Esp32s3(_)
