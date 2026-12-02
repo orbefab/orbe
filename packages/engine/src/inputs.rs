@@ -109,6 +109,10 @@ impl Inputs {
                     | Chip::Sg90(_) => {
                         debug_assert!(is_active(id));
                     }
+                    #[cfg(test)]
+                    Chip::TestLive(_) => {
+                        debug_assert!(is_active(id));
+                    }
                     Chip::Ne555(_) => {
                         debug_assert!(!is_active(id));
                         unite_dc_paths(&mut joined, &part.model);

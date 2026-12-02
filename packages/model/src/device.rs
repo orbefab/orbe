@@ -32,6 +32,9 @@ pub trait Device: State {
     /// The world quantities it reads with [`Cx::world`]. A scene with a part of this device
     /// declares each one. None, unless it says otherwise.
     const WORLD: &'static [Quantity] = &[];
+    /// The live inputs it reads with [`Cx::input`], in index order. None, unless it says
+    /// otherwise. At most [`Inputs::MAX`].
+    const INPUTS: &'static [&'static str] = &[];
     /// Volt. The host stamps every output and [`Device::draw`] once the supply rises to this,
     /// and stamps every output off and [`Device::released_draw`] once it falls below
     /// [`RELEASE_SUPPLY_V`](Self::RELEASE_SUPPLY_V), until it rises to this again.
@@ -381,6 +384,53 @@ pub enum Slot {
     Ignore,
 }
 
+/// The value of each live input a device reads at one call's time, in [`Device::INPUTS`] order.
+/// The host fills one for every call on a device whose [`Device::INPUTS`] is non-empty, up to
+/// [`Inputs::MAX`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Inputs {
+    values: [f64; Inputs::MAX],
+    mask: u8,
+}
+
+impl Inputs {
+    /// The most live inputs a device declares.
+    pub const MAX: usize = 8;
+
+    /// No live input read.
+    pub const NONE: Inputs = Inputs {
+        values: [0.0; Inputs::MAX],
+        mask: 0,
+    };
+
+    /// These inputs, and input `index` at `value`. Panics when `index` is at least
+    /// [`MAX`](Self::MAX).
+    pub const fn with(mut self, index: usize, value: f64) -> Inputs {
+        assert!(
+            index < Inputs::MAX,
+            "a device declares at most 8 live inputs"
+        );
+        self.values[index] = value;
+        self.mask |= 1 << index;
+        self
+    }
+
+    /// The value at `index`, when set.
+    pub const fn get(&self, index: usize) -> Option<f64> {
+        if index < Inputs::MAX && (self.mask & (1 << index)) != 0 {
+            Some(self.values[index])
+        } else {
+            None
+        }
+    }
+}
+
+impl Default for Inputs {
+    fn default() -> Self {
+        Inputs::NONE
+    }
+}
+
 /// What a device may do during a call besides change its own state, and what it reads of the
 /// world. The host fills it before every call and reads it after.
 ///
@@ -392,6 +442,7 @@ pub enum Slot {
 #[derive(Clone, Debug, Default)]
 pub struct Cx {
     world: Readings,
+    inputs: Inputs,
     broken: Option<(&'static str, Time)>,
     shown: bool,
     drawn: Option<Drawn>,
@@ -407,6 +458,12 @@ impl Cx {
             world,
             ..Cx::default()
         }
+    }
+
+    /// This call, with `inputs` as the device's live inputs at the call's time.
+    pub fn with_inputs(mut self, inputs: Inputs) -> Cx {
+        self.inputs = inputs;
+        self
     }
 
     /// This call, marked as one that replays a level a `Pulses` record carried. The host marks
@@ -433,6 +490,17 @@ impl Cx {
                 "a device reads only a quantity it declares, not {}",
                 quantity.name()
             )
+        })
+    }
+
+    /// The value of declared live input `index` (in [`Device::INPUTS`] order), in its SI unit,
+    /// at the call's time: after every change strictly before it. A bool input reads `0.0` or
+    /// `1.0`. In `run_until`, the value holds from the time the device reached to the limit,
+    /// since a change of any of its live inputs stops every run there. Panics on an index the
+    /// device does not declare in [`Device::INPUTS`].
+    pub fn input(&self, index: usize) -> f64 {
+        self.inputs.get(index).unwrap_or_else(|| {
+            panic!("a device reads only a live input it declares, not index {index}")
         })
     }
 
@@ -623,5 +691,29 @@ mod tests {
             );
             assert!(up >= down, "at {volts} V");
         }
+    }
+
+    #[test]
+    fn live_inputs_read_back_by_index_and_default_to_none() {
+        assert_eq!(Inputs::default(), Inputs::NONE);
+        for k in 0..Inputs::MAX {
+            assert_eq!(Inputs::NONE.get(k), None);
+        }
+        assert_eq!(Inputs::NONE.get(Inputs::MAX), None);
+        let inputs = Inputs::NONE.with(0, 1.25).with(2, 1.0).with(7, -4.5);
+        assert_eq!(inputs.get(0), Some(1.25));
+        assert_eq!(inputs.get(1), None);
+        assert_eq!(inputs.get(2), Some(1.0));
+        assert_eq!(inputs.get(7), Some(-4.5));
+        let cx = Cx::default().with_inputs(inputs);
+        assert_eq!(cx.input(0), 1.25);
+        assert_eq!(cx.input(2), 1.0);
+        assert_eq!(cx.input(7), -4.5);
+    }
+
+    #[test]
+    #[should_panic(expected = "live input")]
+    fn reading_an_undeclared_live_input_panics() {
+        let _ = Cx::default().input(0);
     }
 }

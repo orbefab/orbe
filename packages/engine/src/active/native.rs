@@ -6,18 +6,41 @@ use std::fmt;
 use std::sync::Arc;
 
 use orbe_model::{
-    Cx, Device, Draw, Drawn, Drive, Drives, Event, Levels, Pulses, Quantity, Shows, Stop, Time,
-    View,
+    Cx, Device, Draw, Drawn, Drive, Drives, Event, Inputs, Levels, Pulses, Quantity, Readings,
+    Shows, Stop, Time, View,
 };
 
+use crate::device::{LiveInputs, NO_INPUTS};
 use crate::diagnostic::ProtocolRule;
 use crate::link::{Answers, LinkRow, Record};
 use crate::world::World;
 
+/// What a device reads from the netlist during one call: the room's world and this part's own
+/// live-input schedules.
+#[derive(Clone, Copy)]
+pub(crate) struct Env<'a> {
+    pub(crate) world: &'a World,
+    pub(crate) inputs: &'a LiveInputs,
+}
+
+impl<'a> Env<'a> {
+    pub(crate) const fn new(world: &'a World, inputs: &'a LiveInputs) -> Env<'a> {
+        Env { world, inputs }
+    }
+
+    pub(crate) const fn world_only(world: &'a World) -> Env<'a> {
+        Env {
+            world,
+            inputs: &NO_INPUTS,
+        }
+    }
+}
+
 /// A device's core, with the contract every `Core` keeps. Each call that reaches the device
-/// takes the world, and the device reads the quantities it declares in it at the call's time.
+/// takes `env`, and the device reads the world quantities and live inputs it declares at the
+/// call's time.
 pub(crate) trait Hosted: Send + fmt::Debug {
-    fn run_until(&mut self, world: &World, limit: Time) -> Option<Stop>;
+    fn run_until(&mut self, env: Env<'_>, limit: Time) -> Option<Stop>;
     fn drive(&self) -> &[Drive];
     /// [`orbe_model::Device::MIN_SUPPLY_V`] for this device.
     fn min_supply_v(&self) -> Option<f64>;
@@ -31,17 +54,19 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     fn supply_released(&mut self);
     /// Initializes the device and its cached image as part of a supply-gate power-up.
     fn supply_powered(&mut self, levels: Levels);
-    fn sample(&mut self, world: &World, at: Time, volts: &[f64]);
-    fn input(&mut self, world: &World, at: Time, levels: &[bool]);
-    fn event(&mut self, world: &World, at: Time, event: Event<'_>);
+    fn sample(&mut self, env: Env<'_>, at: Time, volts: &[f64]);
+    fn input(&mut self, env: Env<'_>, at: Time, levels: &[bool]);
+    fn event(&mut self, env: Env<'_>, at: Time, event: Event<'_>);
     /// One call per landing. The port walks each record on the concrete device, and drives
     /// each byte the device answers into `answers`.
-    fn take(&mut self, world: &World, at: Time, records: &[LinkRow], answers: &mut Answers);
+    fn take(&mut self, env: Env<'_>, at: Time, records: &[LinkRow], answers: &mut Answers);
     /// The part of one record sent by `at`, where the run ends inside it, and the part of the
     /// record its port relays on from it that is sent by `at`.
-    fn cut(&mut self, world: &World, at: Time, record: &Record) -> Option<Record>;
+    fn cut(&mut self, env: Env<'_>, at: Time, record: &Record) -> Option<Record>;
     /// The world quantities the device reads.
     fn reads(&self) -> &'static [Quantity];
+    /// The live inputs the device reads, in index order.
+    fn inputs(&self) -> &'static [&'static str];
     /// The records its port sent that it still holds, in the order it sent them.
     fn records(&self) -> &[Record];
     /// Hands over and drops each record it holds that ended at or before `through`.
@@ -206,6 +231,12 @@ impl<D: Device> Clone for Hosting<D> {
 
 impl<D: Device> Hosting<D> {
     fn new(device: D) -> Hosting<D> {
+        const {
+            assert!(
+                D::INPUTS.len() <= Inputs::MAX,
+                "a device declares at most 8 live inputs"
+            );
+        }
         Hosting {
             device,
             broke: [None; ProtocolRule::ALL.len()],
@@ -218,13 +249,29 @@ impl<D: Device> Hosting<D> {
         }
     }
 
-    /// A context in which the device reads what it declares of `world` at `at`.
+    /// A context in which the device reads what it declares of `env.world` and `env.inputs` at
+    /// `at`.
     #[inline]
-    fn cx(world: &World, at: Time) -> Cx {
-        if D::WORLD.is_empty() {
+    fn cx(env: Env<'_>, at: Time) -> Cx {
+        if D::WORLD.is_empty() && D::INPUTS.is_empty() {
             Cx::default()
         } else {
-            Cx::new(world.readings(D::WORLD, at))
+            let world = if D::WORLD.is_empty() {
+                Readings::NONE
+            } else {
+                env.world.readings(D::WORLD, at)
+            };
+            let inputs = if D::INPUTS.is_empty() {
+                Inputs::NONE
+            } else {
+                debug_assert_eq!(
+                    env.inputs.schedules().len(),
+                    D::INPUTS.len(),
+                    "a device's netlist part provides one schedule per declared live input"
+                );
+                env.inputs.before(at)
+            };
+            Cx::new(world).with_inputs(inputs)
         }
     }
 
@@ -232,11 +279,11 @@ impl<D: Device> Hosting<D> {
     #[inline]
     pub(crate) fn call<R>(
         &mut self,
-        world: &World,
+        env: Env<'_>,
         at: Time,
         call: impl FnOnce(&mut D, &mut Cx) -> R,
     ) -> R {
-        let mut cx = Self::cx(world, at);
+        let mut cx = Self::cx(env, at);
         let out = call(&mut self.device, &mut cx);
         self.read(at, cx);
         out
@@ -246,21 +293,21 @@ impl<D: Device> Hosting<D> {
     #[inline]
     pub(crate) fn replay<R>(
         &mut self,
-        world: &World,
+        env: Env<'_>,
         at: Time,
         call: impl FnOnce(&mut D, &mut Cx) -> R,
     ) -> R {
-        let mut cx = Self::cx(world, at).replaying();
+        let mut cx = Self::cx(env, at).replaying();
         let out = call(&mut self.device, &mut cx);
         self.read(at, cx);
         out
     }
 
     /// The device's next stop up to `limit`. What it left in its `Cx` is at that stop, or at
-    /// `limit` with none. It reads the world at `limit`: a change of a quantity it reads lands
-    /// it, so no run crosses one.
-    fn run_until(&mut self, world: &World, limit: Time) -> Option<Stop> {
-        let mut cx = Self::cx(world, limit);
+    /// `limit` with none. It reads the world and its live inputs at `limit`: a change of any
+    /// quantity or live input it reads lands it, so no run crosses one.
+    fn run_until(&mut self, env: Env<'_>, limit: Time) -> Option<Stop> {
+        let mut cx = Self::cx(env, limit);
         let stop = self.device.run_until(&mut cx, limit);
         self.read(stop.map_or(limit, |stop| stop.at), cx);
         stop
@@ -354,11 +401,11 @@ impl<D: Device> Port<D> for Quiet {
         None
     }
 
-    fn take_due(&mut self, _dev: &mut Hosting<D>, _world: &World, _at: Time) -> bool {
+    fn take_due(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time) -> bool {
         false
     }
 
-    fn input(&mut self, _dev: &mut Hosting<D>, _world: &World, _at: Time, _levels: &[bool]) {}
+    fn input(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time, _levels: &[bool]) {}
 }
 
 /// The host engine of the bus a device declares. It drives that bus's pins, ahead of the
@@ -372,9 +419,9 @@ pub(crate) trait Port<D>: Clone + Send + 'static {
     fn due_at(&self) -> Option<Time>;
     /// Applies what is due at `at`: a drive, a call on the device, or a record's end. Returns
     /// whether a record it sent ends there.
-    fn take_due(&mut self, dev: &mut Hosting<D>, world: &World, at: Time) -> bool;
+    fn take_due(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time) -> bool;
     /// The chip's watch levels from `at`. The port reads them before the device does.
-    fn input(&mut self, dev: &mut Hosting<D>, world: &World, at: Time, levels: &[bool]);
+    fn input(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, levels: &[bool]);
     /// Resets the port as part of a supply-gate release.
     fn supply_released(&mut self, _dev: &mut Hosting<D>) {}
     /// Takes the train a call on the device queued at `at`. Only a port that plays trains
@@ -387,7 +434,7 @@ pub(crate) trait Port<D>: Clone + Send + 'static {
     fn take_records(
         &mut self,
         _dev: &mut Hosting<D>,
-        _world: &World,
+        _env: Env<'_>,
         _at: Time,
         _records: &[LinkRow],
         _answers: &mut Answers,
@@ -398,7 +445,7 @@ pub(crate) trait Port<D>: Clone + Send + 'static {
     fn cut_record(
         &mut self,
         _dev: &mut Hosting<D>,
-        _world: &World,
+        _env: Env<'_>,
         _at: Time,
         _record: &Record,
     ) -> Option<Record> {
@@ -438,15 +485,15 @@ impl<D, A: Port<D>, B: Port<D>> Port<D> for (A, B) {
         }
     }
 
-    fn take_due(&mut self, dev: &mut Hosting<D>, world: &World, at: Time) -> bool {
-        let a = self.0.due_at() == Some(at) && self.0.take_due(dev, world, at);
-        let b = self.1.due_at() == Some(at) && self.1.take_due(dev, world, at);
+    fn take_due(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time) -> bool {
+        let a = self.0.due_at() == Some(at) && self.0.take_due(dev, env, at);
+        let b = self.1.due_at() == Some(at) && self.1.take_due(dev, env, at);
         a || b
     }
 
-    fn input(&mut self, dev: &mut Hosting<D>, world: &World, at: Time, levels: &[bool]) {
-        self.0.input(dev, world, at, levels);
-        self.1.input(dev, world, at, levels);
+    fn input(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, levels: &[bool]) {
+        self.0.input(dev, env, at, levels);
+        self.1.input(dev, env, at, levels);
     }
 
     fn supply_released(&mut self, dev: &mut Hosting<D>) {
@@ -467,24 +514,24 @@ impl<D, A: Port<D>, B: Port<D>> Port<D> for (A, B) {
     fn take_records(
         &mut self,
         dev: &mut Hosting<D>,
-        world: &World,
+        env: Env<'_>,
         at: Time,
         records: &[LinkRow],
         answers: &mut Answers,
     ) {
-        self.0.take_records(dev, world, at, records, answers);
-        self.1.take_records(dev, world, at, records, answers);
+        self.0.take_records(dev, env, at, records, answers);
+        self.1.take_records(dev, env, at, records, answers);
     }
 
     fn cut_record(
         &mut self,
         dev: &mut Hosting<D>,
-        world: &World,
+        env: Env<'_>,
         at: Time,
         record: &Record,
     ) -> Option<Record> {
-        let a = self.0.cut_record(dev, world, at, record);
-        let b = self.1.cut_record(dev, world, at, record);
+        let a = self.0.cut_record(dev, env, at, record);
+        let b = self.1.cut_record(dev, env, at, record);
         debug_assert!(a.is_none() || b.is_none(), "one bus of a device sends");
         a.or(b)
     }
@@ -600,9 +647,9 @@ impl<D: Device, P: Port<D>> Native<D, P> {
 
     /// What the port has due at `at`, and whether a record it sent ends there. A call it makes
     /// there leaves the device's drives alone.
-    fn take_due(&mut self, world: &World, at: Time) -> bool {
+    fn take_due(&mut self, env: Env<'_>, at: Time) -> bool {
         let drives = self.dev.device.drive();
-        let record = self.port.take_due(&mut self.dev, world, at);
+        let record = self.port.take_due(&mut self.dev, env, at);
         assert!(
             self.dev.device.drive() == drives,
             "a call the port makes never changes the drives"
@@ -614,15 +661,15 @@ impl<D: Device, P: Port<D>> Native<D, P> {
 impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
     /// The device's next stop and its port's next due time, whichever comes first. One that
     /// falls at the same time as the other is the same stop.
-    fn run_until(&mut self, world: &World, limit: Time) -> Option<Stop> {
+    fn run_until(&mut self, env: Env<'_>, limit: Time) -> Option<Stop> {
         let due = self.port.due_at().filter(|&due| due <= limit);
         let redraw = self.redraw.filter(|&redraw| redraw <= limit);
         let bound = due.into_iter().chain(redraw).min();
-        let stop = self.dev.run_until(world, bound.unwrap_or(limit));
+        let stop = self.dev.run_until(env, bound.unwrap_or(limit));
         self.claim(stop.map_or(bound.unwrap_or(limit), |stop| stop.at));
         let at = stop.map_or(bound, |stop| Some(stop.at));
         let at = at?;
-        let record = due == Some(at) && self.take_due(world, at);
+        let record = due == Some(at) && self.take_due(env, at);
         let stop = Stop {
             at,
             sample: stop.is_some_and(|stop| stop.sample),
@@ -663,21 +710,21 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
         self.refresh();
     }
 
-    fn sample(&mut self, world: &World, at: Time, volts: &[f64]) {
+    fn sample(&mut self, env: Env<'_>, at: Time, volts: &[f64]) {
         self.dev
-            .call(world, at, |device, cx| device.sample(cx, at, volts));
+            .call(env, at, |device, cx| device.sample(cx, at, volts));
         self.claim(at);
         assert!(self.held(), "a sample never changes the drives");
         self.follow_draw(at);
     }
 
-    fn input(&mut self, world: &World, at: Time, levels: &[bool]) {
+    fn input(&mut self, env: Env<'_>, at: Time, levels: &[bool]) {
         debug_assert!(
             self.port.due_at().is_none_or(|due| due > at),
             "a landing skipped a drive"
         );
-        self.port.input(&mut self.dev, world, at, levels);
-        self.dev.call(world, at, |device, cx| {
+        self.port.input(&mut self.dev, env, at, levels);
+        self.dev.call(env, at, |device, cx| {
             device.input(cx, at, Levels::from_slice(levels));
         });
         self.claim(at);
@@ -685,24 +732,24 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
         self.follow_draw(at);
     }
 
-    fn event(&mut self, world: &World, at: Time, event: Event<'_>) {
+    fn event(&mut self, env: Env<'_>, at: Time, event: Event<'_>) {
         self.dev
-            .call(world, at, |device, cx| device.event(cx, at, event));
+            .call(env, at, |device, cx| device.event(cx, at, event));
         self.claim(at);
         assert!(self.held(), "an event never changes the drives");
         self.follow_draw(at);
     }
 
-    fn take(&mut self, world: &World, at: Time, records: &[LinkRow], answers: &mut Answers) {
+    fn take(&mut self, env: Env<'_>, at: Time, records: &[LinkRow], answers: &mut Answers) {
         self.port
-            .take_records(&mut self.dev, world, at, records, answers);
+            .take_records(&mut self.dev, env, at, records, answers);
         self.claim(at);
         assert!(self.held(), "a record never changes the drives");
         self.follow_draw(at);
     }
 
-    fn cut(&mut self, world: &World, at: Time, record: &Record) -> Option<Record> {
-        let relayed = self.port.cut_record(&mut self.dev, world, at, record);
+    fn cut(&mut self, env: Env<'_>, at: Time, record: &Record) -> Option<Record> {
+        let relayed = self.port.cut_record(&mut self.dev, env, at, record);
         self.claim(at);
         assert!(self.held(), "a record never changes the drives");
         self.follow_draw(at);
@@ -711,6 +758,10 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
 
     fn reads(&self) -> &'static [Quantity] {
         D::WORLD
+    }
+
+    fn inputs(&self) -> &'static [&'static str] {
+        D::INPUTS
     }
 
     fn records(&self) -> &[Record] {

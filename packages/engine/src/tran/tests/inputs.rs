@@ -327,11 +327,24 @@ pub(super) fn set(part: &str, at: u64, to: Contact) -> Input {
     }
 }
 
+fn level_field_for_part(part: &str) -> &'static str {
+    if part.starts_with("rv") || part.starts_with('p') {
+        "position"
+    } else if part.starts_with('i') {
+        "current"
+    } else {
+        "voltage"
+    }
+}
+
 pub(super) fn level(part: &str, at: u64, si: f64) -> Input {
     Input {
         part: Name::new(part).unwrap(),
         at: Time::from_ps(at),
-        setting: Setting::Level(Finite::new(si).unwrap()),
+        setting: Setting::Level {
+            field: level_field_for_part(part).to_string(),
+            value: Finite::new(si).unwrap(),
+        },
     }
 }
 
@@ -442,14 +455,15 @@ fn random_at(session: &Session, rng: &mut Rng) -> Time {
     Time::from_ps(at)
 }
 
-fn level_now(session: &Session, name: &str) -> f64 {
+fn level_now(session: &Session, name: &str) -> (&'static str, f64) {
     let netlist = netlist_of(session);
     let id = netlist.part_id(&Name::new(name).unwrap()).unwrap();
     let at = session.now();
-    let Some(level) = netlist.part(id).model.level() else {
-        panic!("{name} takes no level");
+    let field = level_field_for_part(name);
+    let Some(level) = netlist.part(id).model.level(field) else {
+        panic!("{name} takes no level `{field}`");
     };
-    level.schedule.after(at).si.get()
+    (level.field, level.schedule.after(at).si.get())
 }
 
 fn draw_level(rng: &mut Rng, low: f64, high: f64, in_force: f64) -> f64 {
@@ -482,8 +496,12 @@ fn random_spec(session: &Session, specs: &[PartSpec], rng: &mut Rng) -> Input {
             Setting::Contact(to)
         }
         Draw::Level { low, high } => {
-            let si = draw_level(rng, low, high, level_now(session, spec.name));
-            Setting::Level(Finite::new(si).unwrap())
+            let (field, in_force) = level_now(session, spec.name);
+            let si = draw_level(rng, low, high, in_force);
+            Setting::Level {
+                field: field.to_string(),
+                value: Finite::new(si).unwrap(),
+            }
         }
         Draw::Serial => {
             let bauds = [500_000_000, 333_333_333, 100_000_000, 499_999_999];
@@ -526,17 +544,20 @@ fn ruling(session: &Session, input: &Input) -> Result<Time, Rejected> {
                 landing(switch.earliest(from), stop)
             }
         }
-        (Model::Switch(_), Setting::Level(_)) => Err(Rejected::WrongSetting),
-        (Model::Potentiometer(pot), Setting::Level(level)) => {
-            if let Some(rule) = position_rule(level.get(), pot.resistance.si.get()).first() {
+        (Model::Switch(_), Setting::Level { .. }) => Err(Rejected::WrongSetting),
+        (Model::Potentiometer(pot), Setting::Level { field, value }) => {
+            if field != crate::passive::Potentiometer::LEVEL {
+                return Err(Rejected::WrongSetting);
+            }
+            if let Some(rule) = position_rule(value.get(), pot.resistance.si.get()).first() {
                 return Err(Rejected::Value(rule));
             }
-            level_ruling(&pot.position, *level, from, stop)
+            level_ruling(&pot.position, *value, from, stop)
         }
         (Model::Potentiometer(_), Setting::Contact(_)) => Err(Rejected::WrongSetting),
         (_, Setting::Event(event)) => {
-            match model.device().filter(|(row, _)| !row.events.is_empty()) {
-                Some((row, events)) => {
+            match model.device().filter(|(row, _, _)| !row.events.is_empty()) {
+                Some((row, events, _)) => {
                     let spec = row.events.iter().find(|spec| spec.name == event.name);
                     match spec.map(|spec| spec.declared(&event.fields)) {
                         None | Some(Err(Mismatch::Shape)) => Err(Rejected::WrongSetting),
@@ -546,7 +567,7 @@ fn ruling(session: &Session, input: &Input) -> Result<Time, Rejected> {
                 }
                 None => Err(
                     if matches!(model, Model::Switch(_) | Model::Potentiometer(_))
-                        || model.level().is_some()
+                        || model.has_level()
                         || model.serial().is_some()
                     {
                         Rejected::WrongSetting
@@ -558,20 +579,21 @@ fn ruling(session: &Session, input: &Input) -> Result<Time, Rejected> {
         }
         (_, Setting::Serial(send)) => serial_ruling(model, send, from, stop),
         (_, Setting::Contact(_)) => {
-            if model.serial().is_some() || model.level().is_some() {
+            if model.serial().is_some() || model.has_level() {
                 Err(Rejected::WrongSetting)
             } else {
                 Err(Rejected::NotSettable)
             }
         }
-        (_, Setting::Level(level)) => {
-            if model.serial().is_some() {
-                return Err(Rejected::WrongSetting);
+        (_, Setting::Level { field, value }) => {
+            if let Some(level) = model.level(field) {
+                return level_ruling(level.schedule, *value, from, stop);
             }
-            let Some(field) = model.level() else {
-                return Err(Rejected::NotSettable);
-            };
-            level_ruling(field.schedule, *level, from, stop)
+            if model.serial().is_some() || model.has_level() {
+                Err(Rejected::WrongSetting)
+            } else {
+                Err(Rejected::NotSettable)
+            }
         }
     }
 }
@@ -579,9 +601,7 @@ fn ruling(session: &Session, input: &Input) -> Result<Time, Rejected> {
 fn serial_ruling(model: &Model, send: &Serial, from: Time, stop: Time) -> Result<Time, Rejected> {
     let Some(field) = model.serial() else {
         return Err(
-            if matches!(model, Model::Switch(_) | Model::Potentiometer(_))
-                || model.level().is_some()
-            {
+            if matches!(model, Model::Switch(_) | Model::Potentiometer(_)) || model.has_level() {
                 Rejected::WrongSetting
             } else {
                 Rejected::NotSettable
@@ -686,14 +706,17 @@ fn land(landings: &mut Netlist, input: &Input, at: Time) {
     let id = landings.part_id(&input.part).unwrap();
     let to = match &input.setting {
         Setting::Contact(to) => Appended::Contact(*to),
-        Setting::Level(level) => Appended::Level(*level),
+        Setting::Level { field, value } => Appended::Level {
+            field: field.clone(),
+            value: *value,
+        },
         Setting::Serial(send) => Appended::Serial(SerialSend {
             baud: send.baud,
             frame: send.frame,
             bytes: send.bytes.clone(),
         }),
         Setting::Event(event) => {
-            let (row, _) = landings.part(id).model.device().unwrap();
+            let (row, _, _) = landings.part(id).model.device().unwrap();
             let spec = row.events.iter().find(|spec| spec.name == event.name);
             Appended::Event(spec.unwrap().declared(&event.fields).unwrap())
         }

@@ -10,18 +10,24 @@ use std::fs;
 use live::{common, failed, orbe, project, replies, replies_in};
 
 /// Every Block's tests pass where it sits in the repo, reading the `parts/` beside `blocks/`.
-#[test]
-fn each_block_passes() {
-    for id in common::block_ids() {
-        let block = format!("blocks/{id}");
-        let run = orbe(&common::repo(), &["test", &block]);
-        assert!(
-            run.stdout.ends_with("1 passed, 0 failed\n"),
-            "{id}: {}{}",
-            run.stdout,
-            run.stderr
-        );
-        assert_eq!(run.code, 0, "{id}: {}", run.stderr);
+fn block_passes(id: &str) {
+    let block = format!("blocks/{id}");
+    let run = orbe(&common::repo(), &["test", &block]);
+    assert!(
+        run.stdout.ends_with("1 passed, 0 failed\n"),
+        "{id}: {}{}",
+        run.stdout,
+        run.stderr
+    );
+    assert_eq!(run.code, 0, "{id}: {}", run.stderr);
+}
+
+mod each_block_passes {
+    include!(concat!(env!("OUT_DIR"), "/block_tests.rs"));
+
+    #[test]
+    fn covers_every_block() {
+        assert_eq!(GENERATED_BLOCKS, super::common::block_ids().as_slice());
     }
 }
 

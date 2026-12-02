@@ -1557,24 +1557,46 @@ fn check_live(part: &Part, out: &mut Findings) {
             ))
         } else {
             match part.bodies.as_slice() {
-                [body] if body.name.is_none() => match orbe_engine::netlist::live_field(&body.kind)
-                {
-                    None => Some((
-                        format!(
-                            "the engine changes no field of a `{}` while a session runs",
-                            body.kind
-                        ),
-                        "remove \"live\": true".to_string(),
-                    )),
-                    Some(field) if decl.sets.as_deref() != Some(&format!("/{field}")) => Some((
-                        format!(
-                            "the engine changes only `/{field}` of a `{}` while a session runs",
-                            body.kind
-                        ),
-                        format!("point `sets` at \"/{field}\", or remove \"live\": true"),
-                    )),
-                    Some(_) => None,
-                },
+                [body] if body.name.is_none() => {
+                    match orbe_engine::netlist::live_fields(&body.kind) {
+                        [] => Some((
+                            format!(
+                                "the engine changes no field of a `{}` while a session runs",
+                                body.kind
+                            ),
+                            "remove \"live\": true".to_string(),
+                        )),
+                        fields
+                            if fields.iter().any(|field| {
+                                decl.sets.as_deref() == Some(&format!("/{field}"))
+                            }) =>
+                        {
+                            None
+                        }
+                        [field] => Some((
+                            format!(
+                                "the engine changes only `/{field}` of a `{}` while a session runs",
+                                body.kind
+                            ),
+                            format!("point `sets` at \"/{field}\", or remove \"live\": true"),
+                        )),
+                        fields => {
+                            let list = fields
+                                .iter()
+                                .map(|field| format!("`/{field}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            Some((
+                                format!(
+                                    "the engine changes only {list} of a `{}` while a session runs",
+                                    body.kind
+                                ),
+                                "point `sets` at one of those fields, or remove \"live\": true"
+                                    .to_string(),
+                            ))
+                        }
+                    }
+                }
                 _ => Some((
                     "a live param sets a field of a part whose `model` is one engine part"
                         .to_string(),

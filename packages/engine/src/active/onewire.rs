@@ -9,8 +9,7 @@
 
 use orbe_model::{Drive, OneWireTarget, Slot, Time};
 
-use super::native::{Hosting, Port};
-use crate::world::World;
+use super::native::{Env, Hosting, Port};
 
 /// 300 us, reset detection threshold on `DQ`. The datasheet specifies no slave-side threshold,
 /// only the master-side bounds `tLOW0 <= 120 us` (longest legal Write-0) and `tRSTL >= 480 us`
@@ -65,31 +64,31 @@ pub(crate) trait Target {
     fn read_done(&mut self, at: Time);
 }
 
-/// A device's calls in one landing, in the world they read.
+/// A device's calls in one landing, in the environment they read.
 struct Calls<'a, D> {
     dev: &'a mut Hosting<D>,
-    world: &'a World,
+    env: Env<'a>,
 }
 
 impl<D: OneWireTarget> Target for Calls<'_, D> {
     fn reset(&mut self, at: Time) -> bool {
         self.dev
-            .call(self.world, at, |device, cx| device.reset(cx, at))
+            .call(self.env, at, |device, cx| device.reset(cx, at))
     }
 
     fn next_slot(&mut self) -> Slot {
         self.dev
-            .call(self.world, Time::ZERO, |device, _cx| device.next_slot())
+            .call(self.env, Time::ZERO, |device, _cx| device.next_slot())
     }
 
     fn write_bit(&mut self, at: Time, bit: bool) {
         self.dev
-            .call(self.world, at, |device, cx| device.write_bit(cx, at, bit));
+            .call(self.env, at, |device, cx| device.write_bit(cx, at, bit));
     }
 
     fn read_done(&mut self, at: Time) {
         self.dev
-            .call(self.world, at, |device, cx| device.read_done(cx, at));
+            .call(self.env, at, |device, cx| device.read_done(cx, at));
     }
 }
 
@@ -384,13 +383,13 @@ impl<D: OneWireTarget> Port<D> for Engine {
         Engine::due_at(*self)
     }
 
-    fn take_due(&mut self, _dev: &mut Hosting<D>, _world: &World, at: Time) -> bool {
+    fn take_due(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, at: Time) -> bool {
         Engine::take_due(self, at);
         false
     }
 
-    fn input(&mut self, dev: &mut Hosting<D>, world: &World, at: Time, levels: &[bool]) {
-        self.edge(at, levels[self.bus.dq], &mut Calls { dev, world });
+    fn input(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, levels: &[bool]) {
+        self.edge(at, levels[self.bus.dq], &mut Calls { dev, env });
     }
 
     fn supply_released(&mut self, _dev: &mut Hosting<D>) {

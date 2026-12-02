@@ -27,7 +27,7 @@ use crate::device::{
     spi_replay, ssd1306, st77916, ws2812,
 };
 use crate::mcu::{self, Mcu, atmega328p, esp32s3};
-use native::Hosted;
+use native::{Env, Hosted};
 
 use crate::device::Declared;
 use crate::diagnostic::Diagnostic;
@@ -243,9 +243,9 @@ impl Clone for Core {
 }
 
 impl Core {
-    fn run_until(&mut self, world: &World, limit: Time) -> Option<Stop> {
+    fn run_until(&mut self, env: Env<'_>, limit: Time) -> Option<Stop> {
         match *self {
-            Core::Device(ref mut core) => core.run_until(world, limit),
+            Core::Device(ref mut core) => core.run_until(env, limit),
             Core::Mcu(ref mut mcu) => mcu.run_until(limit),
             Core::Net(ref mut net) => net.run_until(limit),
             #[cfg(test)]
@@ -407,10 +407,10 @@ impl Core {
     }
 
     /// The volts of each of its samples at its stop at `at`.
-    fn sample(&mut self, world: &World, at: Time, volts: &[f64]) {
+    fn sample(&mut self, env: Env<'_>, at: Time, volts: &[f64]) {
         match *self {
-            Core::Device(ref mut core) => core.sample(world, at, volts),
-            Core::Mcu(ref mut mcu) => mcu.sample(world, at, volts),
+            Core::Device(ref mut core) => core.sample(env, at, volts),
+            Core::Mcu(ref mut mcu) => mcu.sample(env.world, at, volts),
             Core::Net(_) => unreachable!("the network samples nothing"),
             #[cfg(test)]
             Core::Script(ref mut core) => core.sample(at, volts),
@@ -418,9 +418,9 @@ impl Core {
     }
 
     /// Its watches' levels from `at` on.
-    fn input(&mut self, world: &World, at: Time, levels: &[bool]) {
+    fn input(&mut self, env: Env<'_>, at: Time, levels: &[bool]) {
         match *self {
-            Core::Device(ref mut core) => core.input(world, at, levels),
+            Core::Device(ref mut core) => core.input(env, at, levels),
             Core::Mcu(ref mut mcu) => mcu.input(at, levels),
             Core::Net(_) => debug_assert!(levels.is_empty(), "the network watches nothing"),
             #[cfg(test)]
@@ -473,9 +473,9 @@ impl Core {
 
     /// Takes the records that end at `at` on its record pins, ordered by end, then by sender name,
     /// then by sequence.
-    fn take(&mut self, world: &World, at: Time, records: &[LinkRow], answers: &mut Answers) {
+    fn take(&mut self, env: Env<'_>, at: Time, records: &[LinkRow], answers: &mut Answers) {
         match *self {
-            Core::Device(ref mut core) => core.take(world, at, records, answers),
+            Core::Device(ref mut core) => core.take(env, at, records, answers),
             Core::Mcu(_) | Core::Net(_) => {
                 unreachable!(
                     "a chip with no record pins took {} records at {at:?}",
@@ -510,9 +510,9 @@ impl Core {
 
     /// The part of one `Pulses` record sent by `at`, where the run ends inside it, and the
     /// part sent by `at` of the record it relays on from it.
-    fn cut(&mut self, world: &World, at: Time, record: &Record) -> Option<Record> {
+    fn cut(&mut self, env: Env<'_>, at: Time, record: &Record) -> Option<Record> {
         match self {
-            Core::Device(core) => core.cut(world, at, record),
+            Core::Device(core) => core.cut(env, at, record),
             Core::Mcu(_) | Core::Net(_) => None,
             #[cfg(test)]
             Core::Script(_) => None,
@@ -559,10 +559,20 @@ impl Core {
         }
     }
 
-    /// An event its device declares, at `at`. The image stays as it is.
-    fn event(&mut self, world: &World, at: Time, event: Event<'_>) {
+    /// The live inputs its device reads. A chip reads none.
+    pub(crate) fn inputs(&self) -> &'static [&'static str] {
         match self {
-            Core::Device(core) => core.event(world, at, event),
+            Core::Device(core) => core.inputs(),
+            Core::Mcu(_) | Core::Net(_) => &[],
+            #[cfg(test)]
+            Core::Script(_) => &[],
+        }
+    }
+
+    /// An event its device declares, at `at`. The image stays as it is.
+    fn event(&mut self, env: Env<'_>, at: Time, event: Event<'_>) {
+        match self {
+            Core::Device(core) => core.event(env, at, event),
             Core::Mcu(_) | Core::Net(_) => unreachable!("only a device takes an event"),
             #[cfg(test)]
             Core::Script(_) => unreachable!("only a device takes an event"),
@@ -658,6 +668,8 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool) -> Chip {
         Active::Esp32s3(mcu) => esp32s3::chip(part, mcu, radio),
         Active::Ws2812(chain) => ws2812::chip(part, chain),
         Active::Sg90(dev) => sg90::chip(part, dev),
+        #[cfg(test)]
+        Active::TestLive(dev) => crate::device::test_live::chip(part, dev),
     }
 }
 
@@ -1144,14 +1156,14 @@ enum Reach {
 impl Ahead {
     /// Puts the copy at `at` with everything there done but the stop's sample and inputs. A
     /// copy that ran past `at` runs again from the committed core.
-    fn rewind(&mut self, world: &World, committed: &Core, at: Time) {
+    fn rewind(&mut self, env: Env<'_>, committed: &Core, at: Time) {
         let reached = match self.reach {
             Reach::Done(reached) | Reach::Twin(reached) => reached,
             Reach::Stopped(stop) => stop.at,
         };
         if reached > at {
             self.core.clone_from(committed);
-            let early = self.core.run_until(world, at);
+            let early = self.core.run_until(env, at);
             assert_eq!(early, None, "a core stopped where its copy did not");
         }
         self.reach = Reach::Done(at);
@@ -1174,15 +1186,15 @@ impl Ahead {
     /// the committed core takes them on both cores, which leaves the state a fresh copy would.
     fn input(
         &mut self,
-        world: &World,
+        env: Env<'_>,
         committed: &mut Core,
         at: Time,
         levels: &[bool],
         staged: &mut Staging,
     ) {
         if !matches!(self.reach, Reach::Twin(twin) if twin == at) {
-            self.rewind(world, committed, at);
-            self.core.input(world, at, levels);
+            self.rewind(env, committed, at);
+            self.core.input(env, at, levels);
             assert_eq!(
                 (
                     self.core.drive(),
@@ -1199,7 +1211,7 @@ impl Ahead {
             self.commit(committed, staged);
             return;
         }
-        committed.input(world, at, levels);
+        committed.input(env, at, levels);
         assert_eq!(
             (
                 committed.drive(),
@@ -1213,7 +1225,7 @@ impl Ahead {
             ),
             "an input on the held solve never changes an image"
         );
-        self.core.input(world, at, levels);
+        self.core.input(env, at, levels);
     }
 
     /// Whether the copy has done everything up to `at`. A copy stopped at `at` has already
@@ -1244,7 +1256,7 @@ impl Actives {
                 let pulled_down = core.pulled_down().to_vec();
                 let strong_pull_up = core.strong_pull_up().to_vec();
                 core.input(
-                    circuit.netlist.world(),
+                    env(circuit, k),
                     Time::ZERO,
                     levels.of(circuit.active_watches(k)),
                 );
@@ -1500,14 +1512,15 @@ impl Actives {
 
     /// The first stop of any core up to `limit`, or `limit`. A step from the accepted time to
     /// here solves with every image constant. Runs a core only past where it has reached.
-    /// `limit` is never past the next change of a world quantity, so no run crosses one.
-    pub(crate) fn horizon(&mut self, world: &World, limit: Time) -> Time {
+    /// `limit` is never past the next change of a world quantity or a device live input, so no
+    /// run crosses one.
+    pub(crate) fn horizon(&mut self, circuit: &Circuit, limit: Time) -> Time {
         let mut horizon = limit;
-        for ahead in &mut self.ahead {
+        for (k, ahead) in self.ahead.iter_mut().enumerate() {
             if let Reach::Done(reached) | Reach::Twin(reached) = ahead.reach
                 && reached < limit
             {
-                ahead.reach = match ahead.core.run_until(world, limit) {
+                ahead.reach = match ahead.core.run_until(env(circuit, k), limit) {
                     Some(stop) => {
                         assert!(
                             stop.at > reached,
@@ -1528,9 +1541,9 @@ impl Actives {
     /// A step landed at `at`, no later than the last `horizon`, with `after` read on `x` and
     /// `before` in force until then. Each core that stops at `at` takes its sample from `x`,
     /// each core whose watches flipped takes them, and each core with a record pin on a record
-    /// that ends at `at` takes it. So does each core whose device reads a world quantity that
-    /// changes at `at`, so a run from its commit never crosses a change. Each such core, and
-    /// each sender, is committed at `at`. With
+    /// that ends at `at` takes it. So does each core whose device reads a world quantity or a
+    /// live input that changes at `at`, so a run from its commit never crosses a change. Each
+    /// such core, and each sender, is committed at `at`. With
     /// `keep`, so is every other core, and a later rewind runs again from `at` at the earliest.
     /// A copy that ran past `at`, as a retry shorter than its first try leaves it, runs again
     /// from its last commit to `at` first. Returns whether an image changed, and how many cores
@@ -1561,6 +1574,12 @@ impl Actives {
         let mut changed = false;
         let mut stops = 0u64;
         for (k, (committed, ahead)) in self.committed.iter_mut().zip(&mut self.ahead).enumerate() {
+            let env = env(circuit, k);
+            debug_assert_eq!(
+                committed.inputs().len(),
+                env.inputs.schedules().len(),
+                "a device's netlist part provides one schedule per declared live input"
+            );
             let heard = on_air && self.air.as_ref().is_some_and(|air| air.is_station(k));
             let watched = circuit.active_watches(k);
             let levels = after.of(watched.clone());
@@ -1580,6 +1599,7 @@ impl Actives {
                 && !keep
                 && !tracks
                 && !world.changes_at(committed.reads(), at)
+                && !env.inputs.changes_at(at)
             {
                 continue;
             }
@@ -1588,7 +1608,7 @@ impl Actives {
             }
             // A sender stopped at `at` has reached `at`, so this leaves its copy and the
             // records the first pass read in place.
-            ahead.rewind(world, committed, at);
+            ahead.rewind(env, committed, at);
             let image = ahead.core.drive().to_vec();
             let pulled_down = ahead.core.pulled_down().to_vec();
             let strong_pull_up = ahead.core.strong_pull_up().to_vec();
@@ -1607,16 +1627,16 @@ impl Actives {
                     .iter()
                     .map(|signal| signal.at(x))
                     .collect();
-                ahead.core.sample(world, at, &volts);
+                ahead.core.sample(env, at, &volts);
             }
             if flipped {
-                ahead.core.input(world, at, levels);
+                ahead.core.input(env, at, levels);
             }
             if !records.is_empty() {
-                ahead.core.take(world, at, &records, &mut answers);
+                ahead.core.take(env, at, &records, &mut answers);
             }
             if let Some(event) = event {
-                ahead.core.event(world, at, event.event());
+                ahead.core.event(env, at, event.event());
             }
             assert_eq!(
                 (
@@ -1688,7 +1708,7 @@ impl Actives {
             let ahead = &mut self.ahead[slot];
             // A copy stopped at `at` is there, and keeps its stop for the second pass.
             if !matches!(ahead.reach, Reach::Stopped(stop) if stop.at == at) {
-                ahead.rewind(world, &self.committed[slot], at);
+                ahead.rewind(Env::world_only(world), &self.committed[slot], at);
             }
             let Some(channel) = ahead.core.tuned() else {
                 continue;
@@ -1752,7 +1772,7 @@ impl Actives {
             return Err(crate::session::NetworkSendRejected::NoNetwork);
         };
         if !matches!(self.ahead[slot].reach, Reach::Twin(twin) if twin == accepted) {
-            self.ahead[slot].rewind(world, &self.committed[slot], accepted);
+            self.ahead[slot].rewind(Env::world_only(world), &self.committed[slot], accepted);
             self.ahead[slot].commit(&mut self.committed[slot], &mut self.staged);
         }
         match &mut self.committed[slot] {
@@ -1783,7 +1803,7 @@ impl Actives {
             .iter()
             .position(|core| matches!(core, Core::Net(_)))?;
         if !matches!(self.ahead[slot].reach, Reach::Twin(twin) if twin == accepted) {
-            self.ahead[slot].rewind(world, &self.committed[slot], accepted);
+            self.ahead[slot].rewind(Env::world_only(world), &self.committed[slot], accepted);
             self.ahead[slot].commit(&mut self.committed[slot], &mut self.staged);
         }
         let result = match &mut self.committed[slot] {
@@ -1841,7 +1861,7 @@ impl Actives {
         let world = World::default();
         let mut at = from;
         while at <= until {
-            let _ = core.run_until(&world, at);
+            let _ = core.run_until(Env::world_only(&world), at);
             if core.tuned().is_some() {
                 return Some(at);
             }
@@ -1877,10 +1897,11 @@ impl Actives {
             .collect();
         while !flying.is_empty() {
             let mut relayed = Vec::new();
-            for (core, chip) in self.committed.iter_mut().zip(&circuit.actives) {
+            for (k, (core, chip)) in self.committed.iter_mut().zip(&circuit.actives).enumerate() {
                 if chip.takes.pulses.is_some() {
+                    let env = env(circuit, k);
                     for record in flying.iter().filter(|record| chip.takes.record(record)) {
-                        relayed.extend(core.cut(circuit.netlist.world(), at, record));
+                        relayed.extend(core.cut(env, at, record));
                     }
                 }
             }
@@ -1891,7 +1912,7 @@ impl Actives {
     /// The event whose time is this landing, on the device in this slot.
     fn due_event(circuit: &Circuit, slot: usize, at: Time) -> Option<&Declared> {
         let part = circuit.actives[slot].part?;
-        let (_, events) = circuit.netlist.part(part).model.device()?;
+        let (_, events, _) = circuit.netlist.part(part).model.device()?;
         events.at(at)
     }
 
@@ -1985,11 +2006,10 @@ impl Actives {
         at: Time,
         switches: &[(usize, GateSwitch)],
     ) {
-        let world = circuit.netlist.world();
         for &(k, switch) in switches {
             let (committed, ahead) = (&mut self.committed[k], &mut self.ahead[k]);
             if !matches!(ahead.reach, Reach::Twin(twin) if twin == at) {
-                ahead.rewind(world, committed, at);
+                ahead.rewind(env(circuit, k), committed, at);
                 ahead.commit(committed, &mut self.staged);
             }
             committed.apply_gate_switch(switch);
@@ -2018,13 +2038,7 @@ impl Actives {
             {
                 continue;
             }
-            ahead.input(
-                circuit.netlist.world(),
-                committed,
-                at,
-                levels,
-                &mut self.staged,
-            );
+            ahead.input(env(circuit, k), committed, at, levels, &mut self.staged);
         }
     }
 
@@ -2105,6 +2119,16 @@ impl Actives {
         });
         rows
     }
+}
+
+/// The world and live-input schedules visible to active chip `slot`.
+fn env(circuit: &Circuit, slot: usize) -> Env<'_> {
+    let world = circuit.netlist.world();
+    let inputs = circuit.actives[slot]
+        .part
+        .and_then(|part| circuit.netlist.part(part).model.device())
+        .map_or(&crate::device::NO_INPUTS, |(_, _, inputs)| inputs);
+    Env::new(world, inputs)
 }
 
 /// The netlist chip of a microcontroller's part.

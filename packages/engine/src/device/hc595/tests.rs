@@ -5,7 +5,7 @@ use orbe_model::{Device, Drive, Fields, Levels, Time};
 
 use super::Quiet;
 use super::model::{self, DISABLE_PS, ENABLE_PS, Hc595 as DeviceHc595, LATCH_PS, SHIFT_PS};
-use crate::active::native::{Hosted, Native};
+use crate::active::native::{Env, Hosted, Native};
 use crate::world::World;
 
 type Core = Native<DeviceHc595, Quiet>;
@@ -46,7 +46,7 @@ impl Host {
         );
         let pins = levels(false, false, false, true, false);
         core.supply_powered(Levels::from_slice(&pins));
-        core.input(&world, Time::ZERO, &pins);
+        core.input(Env::world_only(&world), Time::ZERO, &pins);
         Host {
             core,
             world,
@@ -58,7 +58,7 @@ impl Host {
     fn run(&mut self, to: u64) {
         while self
             .core
-            .run_until(&self.world, Time::from_ps(to))
+            .run_until(Env::world_only(&self.world), Time::from_ps(to))
             .is_some()
         {}
         self.now = to;
@@ -67,7 +67,8 @@ impl Host {
     fn set(&mut self, at: u64, pins: [bool; 6]) {
         assert!(at >= self.now, "time moves forward");
         self.run(at);
-        self.core.input(&self.world, Time::from_ps(at), &pins);
+        self.core
+            .input(Env::world_only(&self.world), Time::from_ps(at), &pins);
         self.pins = pins;
         self.now = at;
     }

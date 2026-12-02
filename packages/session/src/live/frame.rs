@@ -222,19 +222,22 @@ impl Live {
             .channels
             .params
             .iter()
-            .map(|(r, engine, spec)| LiveParam {
-                r#ref: r.clone(),
-                unit: spec.unit.clone(),
-                above: spec.above.expect("a live param has both bounds"),
-                below: spec.below.expect("a live param has both bounds"),
-                start: open
-                    .engine
-                    .part_level(&super::engine_name(engine))
-                    .expect("a live param's part has a level")
-                    .schedule
-                    .initial()
-                    .si
-                    .get(),
+            .map(|(r, engine, spec)| {
+                let field = spec.field.as_deref().expect("a live param names its field");
+                LiveParam {
+                    r#ref: r.clone(),
+                    unit: spec.unit.clone(),
+                    above: spec.above.expect("a live param has both bounds"),
+                    below: spec.below.expect("a live param has both bounds"),
+                    start: open
+                        .engine
+                        .part_level(&super::engine_name(engine), field)
+                        .expect("a live param's part has a level")
+                        .schedule
+                        .initial()
+                        .si
+                        .get(),
+                }
             })
             .collect();
         Some(viewer::scene_message(
@@ -376,12 +379,14 @@ impl Open {
             let Ok(engine) = one_engine(path, part, Code::NotSettable) else {
                 continue;
             };
-            let settable = self
-                .engine
-                .part_level(&super::engine_name(&engine))
-                .is_some();
+            let engine_name = super::engine_name(&engine);
             for (param, spec) in &part.params {
-                if spec.live && settable && spec.above.is_some() && spec.below.is_some() {
+                if spec.live
+                    && let Some(field) = spec.field.as_deref()
+                    && self.engine.part_level(&engine_name, field).is_some()
+                    && spec.above.is_some()
+                    && spec.below.is_some()
+                {
                     bound
                         .params
                         .push((format!("@{path}.{param}"), engine.clone(), spec.clone()));
@@ -477,11 +482,15 @@ impl Open {
             params: bound
                 .params
                 .iter()
-                .map(|(_, engine, _)| {
+                .map(|(_, engine, spec)| {
+                    let field = spec.field.as_deref().expect("a live param names its field");
                     let now = self.engine.now();
-                    let from = self.param_sets.get(engine).map_or(now, |&at| at.max(now));
+                    let from = self
+                        .param_sets
+                        .get(&(engine.clone(), field.to_string()))
+                        .map_or(now, |&at| at.max(now));
                     self.engine
-                        .part_level(&super::engine_name(engine))
+                        .part_level(&super::engine_name(engine), field)
                         .expect("a live param's part has a level")
                         .schedule
                         .after(from)

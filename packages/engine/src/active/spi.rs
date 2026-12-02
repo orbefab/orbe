@@ -8,10 +8,9 @@
 
 use orbe_model::{Drive, Miso, Spi, SpiTarget, Time};
 
-use super::native::{Hosting, Port};
+use super::native::{Env, Hosting, Port};
 use crate::link::{Answers, LinkRow, RecordKind, SpiNets};
 use crate::netlist::NetId;
-use crate::world::World;
 
 /// A target's data pins and its reset watch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,18 +64,18 @@ impl<D: SpiTarget> Port<D> for Engine {
         None
     }
 
-    fn take_due(&mut self, _dev: &mut Hosting<D>, _world: &World, _at: Time) -> bool {
+    fn take_due(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time) -> bool {
         unreachable!("the SPI engine has nothing due")
     }
 
-    fn input(&mut self, _dev: &mut Hosting<D>, _world: &World, _at: Time, levels: &[bool]) {
+    fn input(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time, levels: &[bool]) {
         self.reset = self.bus.reset.is_some_and(|watch| !levels[watch]);
     }
 
     fn take_records(
         &mut self,
         dev: &mut Hosting<D>,
-        world: &World,
+        env: Env<'_>,
         at: Time,
         records: &[LinkRow],
         answers: &mut Answers,
@@ -99,14 +98,14 @@ impl<D: SpiTarget> Port<D> for Engine {
             for read in 0..spi.reads() {
                 let index = before + read;
                 let data = &spi.data[..index.min(spi.data.len())];
-                let byte = dev.call(world, at, |device, cx| {
+                let byte = dev.call(env, at, |device, cx| {
                     device.answer(cx, at, &spi.phases, data, index)
                 });
                 if let Some(byte) = byte {
                     answers.drive(row, read, byte);
                 }
             }
-            dev.call(world, at, |device, cx| device.transaction(cx, at, spi));
+            dev.call(env, at, |device, cx| device.transaction(cx, at, spi));
         }
     }
 

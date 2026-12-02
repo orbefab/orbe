@@ -57,6 +57,8 @@ pub struct MapParam {
     pub below: Option<f64>,
     /// `"live": true`: `set` changes it while the session runs, as a person turns a knob.
     pub live: bool,
+    /// The engine part field `sets` targets (without its leading `/`), when present.
+    pub field: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -106,6 +108,11 @@ impl Circuit<'_> {
                             above: range.above,
                             below: range.below,
                             live: decl.live.is_some(),
+                            field: decl
+                                .sets
+                                .as_deref()
+                                .and_then(|sets| sets.strip_prefix('/'))
+                                .map(str::to_string),
                         },
                         ParamKind::Choice(_) | ParamKind::File(_) => MapParam::default(),
                         ParamKind::Through => continue,

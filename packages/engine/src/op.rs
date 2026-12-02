@@ -513,7 +513,10 @@ mod tests {
                 circuit.netlist.append(
                     v1,
                     Time::from_ps(14_950_000_000),
-                    Appended::Level(Finite::new(3.0).unwrap()),
+                    Appended::Level {
+                        field: "voltage".to_string(),
+                        value: Finite::new(3.0).unwrap(),
+                    },
                 );
             }
             let at = Time::from_ps(k * h_ps);

@@ -281,15 +281,18 @@ impl Kind for Potentiometer {
     fn next_change_after(&self, at: Time) -> Option<Time> {
         self.position.next_change_after(at)
     }
-    fn level(&self) -> Option<LevelField<'_>> {
-        Some(LevelField {
+    fn level(&self, field: &str) -> Option<LevelField<'_>> {
+        (field == Self::LEVEL).then_some(LevelField {
             schedule: &self.position,
             field: Self::LEVEL,
             unit: FRACTION_UNIT,
         })
     }
-    fn level_mut(&mut self) -> Option<&mut Schedule<Value>> {
-        Some(&mut self.position)
+    fn level_mut(&mut self, field: &str) -> Option<&mut Schedule<Value>> {
+        (field == Self::LEVEL).then_some(&mut self.position)
+    }
+    fn has_level(&self) -> bool {
+        true
     }
 }
 
@@ -389,7 +392,10 @@ mod tests {
             .apply(&Input {
                 part: Name::new("rv1").unwrap(),
                 at: Time::from_ps(3 * US),
-                setting: Setting::Level(Finite::new(0.2).unwrap()),
+                setting: Setting::Level {
+                    field: "position".to_string(),
+                    value: Finite::new(0.2).unwrap(),
+                },
             })
             .unwrap();
         assert_eq!(applied.at, Time::from_ps(3 * US));

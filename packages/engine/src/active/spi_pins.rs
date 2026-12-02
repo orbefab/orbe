@@ -7,8 +7,7 @@ use std::sync::Arc;
 
 use orbe_model::{Cs, Drive, Lanes, Miso, Spi, SpiTarget, Time};
 
-use super::native::{Hosting, Port};
-use crate::world::World;
+use super::native::{Env, Hosting, Port};
 
 /// 10 ns from an SCLK fall, or from CS falling, to the next MISO bit, this model's choice. It is
 /// under the 25 ns half period of the fastest SCLK an ATmega328P makes, at 20 MHz over 2.
@@ -100,15 +99,15 @@ impl Pins {
     }
 
     /// Asks for the byte that goes out beside data byte `data.len()`, and puts out its first bit.
-    fn next_byte<D: SpiTarget>(&mut self, dev: &mut Hosting<D>, world: &World, at: Time) {
+    fn next_byte<D: SpiTarget>(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time) {
         let (data, index) = (&self.data, self.data.len());
-        self.out = dev.call(world, at, |device, cx| {
+        self.out = dev.call(env, at, |device, cx| {
             device.answer(cx, at, &[], data, index)
         });
         self.shift(at, 0);
     }
 
-    fn end<D: SpiTarget>(&mut self, dev: &mut Hosting<D>, world: &World, at: Time) {
+    fn end<D: SpiTarget>(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time) {
         self.selected = false;
         self.due = Some((Time::from_ps(at.as_ps() + MISO_DELAY_PS), Drive::Off));
         let data = std::mem::take(&mut self.data);
@@ -130,7 +129,7 @@ impl Pins {
             cs: Cs::Released,
             miso: Miso::Duplex,
         };
-        dev.call(world, at, |device, cx| device.transaction(cx, at, &spi));
+        dev.call(env, at, |device, cx| device.transaction(cx, at, &spi));
     }
 }
 
@@ -145,14 +144,14 @@ impl<D: SpiTarget> Port<D> for Pins {
         self.due.map(|(at, _)| at)
     }
 
-    fn take_due(&mut self, _dev: &mut Hosting<D>, _world: &World, at: Time) -> bool {
+    fn take_due(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, at: Time) -> bool {
         let (due, drive) = self.due.take().expect("a drive is due");
         debug_assert_eq!(due, at);
         self.miso = drive;
         false
     }
 
-    fn input(&mut self, dev: &mut Hosting<D>, world: &World, at: Time, levels: &[bool]) {
+    fn input(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, levels: &[bool]) {
         let (cs, sclk) = (levels[self.lines.cs], levels[self.lines.sclk]);
         let (cs_fell, cs_rose) = (!cs && self.cs, cs && !self.cs);
         let edge = sclk != self.sclk;
@@ -161,7 +160,7 @@ impl<D: SpiTarget> Port<D> for Pins {
         self.cs = cs;
         self.sclk = sclk;
         if cs_rose && self.selected {
-            self.end(dev, world, at);
+            self.end(dev, env, at);
         } else if cs_fell {
             self.selected = true;
             self.bits = 0;
@@ -169,7 +168,7 @@ impl<D: SpiTarget> Port<D> for Pins {
             if self.mode.cpha {
                 self.out = None;
             } else {
-                self.next_byte(dev, world, at);
+                self.next_byte(dev, env, at);
             }
         } else if self.selected && edge && sample {
             let bit = u8::from(levels[self.lines.mosi]);
@@ -188,7 +187,7 @@ impl<D: SpiTarget> Port<D> for Pins {
             }
         } else if self.selected && edge {
             if self.bits == 0 {
-                self.next_byte(dev, world, at);
+                self.next_byte(dev, env, at);
             } else {
                 self.shift(at, self.bits);
             }
