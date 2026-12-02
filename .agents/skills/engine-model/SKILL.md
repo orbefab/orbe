@@ -55,18 +55,19 @@ The engine copies a device or chip on every landing and rewind. Write `State::co
 
 ## The check loop
 
-Run these before each commit.
+Run only the checks your change touches before each commit.
 
 ```sh
-cargo nextest run -p orbe-engine          # or the crate you touched
-cargo nextest run -p orbe-engine --test circuit --run-ignored only   # the full-tier circuit tests
-uv run packages/engine/scripts/ngspice_refs.py --check               # needs ngspice-42
-scripts/core-deps.sh
+cargo nextest run -p orbe-engine                                           # or the crate you touched
+cargo nextest run -p orbe-engine --test circuit --run-ignored only <name>  # or another touched test target
+uv run packages/engine/scripts/ngspice_refs.py --check [path ...]          # only for an analog kind, ne555, or a checked circuit (needs ngspice-42)
 ```
+
+Limit `--run-ignored only` to the test targets the change touches, not every target, because CI's `engine-circuits` job runs the full ignored circuit suite. Run `ngspice_refs.py --check` only when the change touches an analog kind, `ne555`, or a checked circuit under `packages/engine/tests/circuits/`, `packages/engine/tests/circuit/fixtures/` or `packages/engine/tests/circuit/catalog/`. Leave `scripts/core-deps.sh` to CI, which runs it in `lint`.
 
 A new analog kind commits its `deck.cir` and `ngspice.json`, or says why it has none under Skips in `docs/engine/reference.md`. `scripts/check.sh engine-chips` runs the chips' skip-check builds after a change to a chip or a core.
 
-Diff the run manifest against the merge base.
+Diff the run manifest against the merge base once per PR in an independent check, not by the writer. Run it only when the change reaches circuits or Blocks that already run. An unwired change, which nothing a user runs reaches, skips it.
 
 ```sh
 git worktree add /tmp/orbe-base "$(git merge-base origin/main HEAD)"
