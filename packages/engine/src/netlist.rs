@@ -329,6 +329,7 @@ impl Model {
             | Chip::Cst816(_)
             | Chip::Dht22(_)
             | Chip::Ds18b20(_)
+            | Chip::HcSr501(_)
             | Chip::Bmp280(_)
             | Chip::Hc595(_)
             | Chip::Max7219(_)
@@ -352,6 +353,7 @@ impl Model {
             Chip::Cst816(dev) => Some((&crate::device::cst816::ROW, &dev.events, no_inputs)),
             Chip::Dht22(_) => Some((&crate::device::dht22::ROW, no_events, no_inputs)),
             Chip::Ds18b20(_) => Some((&crate::device::ds18b20::ROW, no_events, no_inputs)),
+            Chip::HcSr501(dev) => Some((&crate::device::hc_sr501::ROW, no_events, &dev.inputs)),
             Chip::Bmp280(_) => Some((&crate::device::bmp280::ROW, no_events, no_inputs)),
             Chip::Hc595(_) => Some((&crate::device::hc595::ROW, no_events, no_inputs)),
             Chip::Max7219(_) => Some((&crate::device::max7219::ROW, no_events, no_inputs)),
@@ -387,6 +389,7 @@ impl Model {
             | Chip::Hd44780(_)
             | Chip::Dht22(_)
             | Chip::Ds18b20(_)
+            | Chip::HcSr501(_)
             | Chip::Bmp280(_)
             | Chip::Hc595(_)
             | Chip::Max7219(_)
@@ -407,6 +410,7 @@ impl Model {
         match chip {
             #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(dev) => Some((&crate::device::test_live::ROW, &mut dev.inputs)),
+            Chip::HcSr501(dev) => Some((&crate::device::hc_sr501::ROW, &mut dev.inputs)),
             Chip::Ne555(_)
             | Chip::Atmega328p(_)
             | Chip::Ds18b20(_)
@@ -618,6 +622,7 @@ pub enum Chip {
     Cst816(Box<Cst816>),
     Dht22(Box<Dht22>),
     Ds18b20(Box<Ds18b20>),
+    HcSr501(Box<crate::device::HcSr501>),
     Bmp280(Box<Bmp280>),
     Hc595(Box<crate::device::Hc595>),
     Max7219(Box<Max7219>),
