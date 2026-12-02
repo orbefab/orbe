@@ -2,12 +2,12 @@
   "part": "hc-sr04",
   "source": {
     "script": "model.py",
-    "sha256": "99bb6f79e64b42e972c242c5b341f6f05e1b291c7cf85dfda976b2e91efda005",
-    "bytes": 6737
+    "sha256": "ec49bc2cbda8cc37089a8135c536262fd035c1bc4b760f4b1abeec304ce86937",
+    "bytes": 6707
   },
   "files": {
     "hc-sr04.glb": {
-      "sha256": "58732626ba5c2a312d4330e80bc9417d23c13deb2db0cba6ca37a67998689e52",
+      "sha256": "afb694da86c28f8b02ed12d4ff332323effe2c4ca0dbc05e186edd80574335d8",
       "bytes": 147920
     },
     "hc-sr04.anchors.json": {
