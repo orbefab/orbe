@@ -3,7 +3,8 @@
 # Lint (`check.sh lint`), the Rust tests (`check.sh rust`), the viewer checks
 # and the site suite on wrangler run in parallel on every pull request and on
 # every push to main. The viewer fixture is two shards of one Playwright run;
-# `scripts/check-viewer.sh` runs in shard 1/2 only.
+# `scripts/check-viewer.sh` runs in shard 1/2 only. The browser Block suite is
+# two shards too; `scripts/check-headed.sh` runs in shard 2/2 only.
 # Each shard plays the page with no session, which runs a Block, so those jobs
 # install Rust and wasm-bindgen. The page build itself does not. The site is
 # built once, which also runs the asset-step tests, and that build is shared,
@@ -157,9 +158,13 @@ jobs:
         run: scripts/check-viewer-e2e.sh --shard "${{ matrix.shard }}"
 
   viewer-blocks:
-    name: block, headed, world
+    name: block, headed, world ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,10 +179,12 @@ jobs:
           wasm-bindgen: true
           cache-save: ${{ env.CACHE_SAVE }}
 
-      - name: Block, headed and world
-        run: |
-          scripts/check-block.sh
-          scripts/check-headed.sh
+      - name: Block
+        run: scripts/check-block.sh --shard "${{ matrix.shard }}"
+
+      - name: Headed and world
+        if: matrix.shard == '2/2'
+        run: scripts/check-headed.sh
 
   site-build:
     name: site build
