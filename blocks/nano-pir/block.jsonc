@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add nano-pir` installs it into a project.
+{
+  "format": 1,
+  "block": "nano-pir",
+  "version": "0.1.0",
+  "title": "PIR motion sensor and LED on a Nano",
+  "summary": "An HC-SR501 PIR sensor on D2 lights an LED on D13 of an Arduino Nano while it sees motion. The scene shortens its one-minute warm-up to 2 s.",
+  "board": "nano-board",
+  "tags": ["pir", "motion", "hc-sr501", "sensor", "led", "digital input", "nano"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

@@ -1405,6 +1405,27 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 A `ds18b20`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VDD`, `supply_voltage`, the ceiling on `VDD` and `DQ` over `GND`, `pin_margin`, how far they may sit below `GND`, and a `temperature` range. `parts/ds18b20` carries the sheet's 3.0 V to 5.5 V supply, its -0.5 V to 6.0 V absolute maximum on any pin, and its -55 to 125 degC operating range (p. 19). A supply above `supply_max` and below `supply_voltage` keeps the part running and warns `rating.voltage`. A `ds18b20` has no `i`, `v`, or `p`. Its logic signal is `DQ`.
 
+### HC-SR501
+
+`kind` is `hc_sr501`, an HC-SR501 PIR motion sensor module: a BISS0001 PIR controller behind an HT7133-1 3.3 V regulator. It is an active chip with no clock of its own. Pins are `VCC`, `OUT` and `GND`. Every pin is required. `OUT` drives `output_high` over `GND` when high and `GND` when low, behind `output_resistance` either way, since the regulator's rail sets the level and not `VCC`. Its current comes from `GND`, where on the board it comes from `VCC` through the regulator. `VCC` draws 50 uA while the module runs, the sheet's quiescent maximum.
+
+`motion` is a live input: whether the lens sees a body move. It is `0` or `1` in unit `1`, a value or a `steps` waveform as a potentiometer's `position` is, described in [Source waveforms](#source-waveforms), and a session moves it as it moves `position`. Another level is `netlist.value` with rule `range` on `motion`, `motion.initial` or `motion.events[k].level`.
+
+Every timing is the HC-SR501 product description's, the makers' sheet with no revision. The module runs once `VCC` reaches 4.5 V, its minimum supply (p. 1, p. 3), and is off below 4.05 V, where it holds `OUT` low and forgets its state. For `warmup` after it powers up it takes no motion, and motion that holds past the warm-up triggers at its end. The sheet gives about a minute (p. 1 and p. 3), and a real module may pulse `OUT` up to three times in that minute, which the model leaves out. A trigger drives `OUT` high 1 ps after `motion` rises. With `retrigger`, the sheet's H jumper setting and its default (p. 3), `OUT` stays high while motion lasts and falls `delay` after the last motion ends, so motion again inside the delay holds it high. Without it, `OUT` falls `delay` after the trigger, whatever the motion does. After `OUT` falls the module ignores motion for 2.5 s, its block time (p. 3), and then triggers at once if motion still holds. Page 1 gives the block time as 0.2 s, and the board's own parts, R33 1 Mohm and CY2 100 nF in the BISS0001 sheet's `Ti = 24 x R9 x C7`, give 2.4 s, so the model takes 2.5 s.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `output_high` | `V` | the resistor's |
+| `output_resistance` | `ohm` | the resistor's |
+| `warmup` | `ps` | a whole number from 0 to 60 s, else rule `range` |
+| `delay` | `ps` | a whole number from 5 s to 300 s, else rule `range` |
+| `retrigger` | bool | |
+| `motion` | `1` | 0 or 1, else rule `range` |
+
+A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` with the same field. `parts/hc-sr501` carries the sheet's 3.3 V output, R14's 1 kohm from the schematic (p. 2), a 60 s warm-up, the shortest 5 s delay and the retriggering jumper. Its `warmup` and `delay` params set the last two.
+
+An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC`. `parts/hc-sr501` carries the sheet's 4.5 V to 20 V supply (p. 1, p. 3). A supply above `supply_max` keeps the part running and warns `rating.voltage`. An `hc_sr501` has no `i`, `v`, or `p`. Its logic signal is `OUT`.
+
 ### BMP280
 
 `kind` is `bmp280`, a Bosch BMP280 temperature and pressure sensor, BST-BMP280-DS001-26. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VDDIO`, `GND`, `CSB`, `SDI`, `SCK` and `SDO`. Every pin is required. `SDI` is open drain into `GND` behind `low_resistance`. `SCK`, `CSB` and `SDO` are inputs. The part reads those four through `input_threshold`, fractions of `VDDIO`. It does not hold `SCK`. `SDO` low selects address 0x76 and `SDO` high selects 0x77. `CSB` low is SPI mode: the part does not answer on I2C, and the first time is `chip.protocol` rule `spi`. A `1` written to `spi3w_en` is rule `spi3w`. 3-wire SPI and every SPI transfer are not modelled.
@@ -1593,7 +1614,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280`), `temperature` on `dht22` and `bmp280`, and every `ds18b20` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dht22`, `sg90`, `ne555`, `cst816`, `st77916`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280`), `temperature` on `dht22` and `bmp280`, and every `ds18b20` and `hc_sr501` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dht22`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1620,6 +1641,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `max7219` | `rail_margin`, `supply_voltage`, `input_voltage`, `supply_current`, optional `supply_min` | the current through `VCC` and `GND`, `VCC`, `DIN`, `CLK` and `LOAD` voltage over `GND`, and `DOUT` and `ISET` within `rail_margin` of the rails, each named `#<part>.pin.<pin>` |
 | `dht22` | optional `supply_min`, `temperature` | `VCC` over `GND`, named `#<part>.pin.VCC`, and the world's temperature, named `#<part>` |
 | `ds18b20` | optional `supply_min`, `supply_max`, `supply_voltage`, `pin_margin`, `temperature` | `VDD` and `DQ` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `hc_sr501` | optional `supply_min`, `supply_max` | `VCC` voltage over `GND`, named `#<part>.pin.VCC` |
 | `sg90`, `cst816`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |
 | `current_source`, `inductor`, `relay`, `spi_replay`, `pulses_replay` | none | |
