@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 
 use orbe_scene::Files;
 use orbe_session::{
-    Code, Command, Error, Files as SessionFiles, Live, Ref, model_reports, resolve,
+    Code, Command, Error, Files as SessionFiles, Live, Ref, Target, model_reports, resolve,
 };
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn refusal(block: &str, reference: &str) -> Error {
+fn decide(block: &str, reference: &str) -> Result<Target, Error> {
     let scene = repo().join("blocks").join(block).join("scene.jsonc");
     let net = orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|found| {
         panic!(
@@ -26,13 +26,24 @@ fn refusal(block: &str, reference: &str) -> Error {
     let reported = model_reports(&net.json, &net.blobs);
     let reports = |engine: &str| reported.get(engine).cloned().unwrap_or_default();
     let parsed = Ref::parse(reference).unwrap();
-    match resolve(&net.refs, &parsed, &reports) {
+    resolve(&net.refs, &parsed, &reports)
+}
+
+fn refusal(block: &str, reference: &str) -> Error {
+    match decide(block, reference) {
         Ok(target) => panic!("{reference} resolved: {target:?}"),
         Err(error) => {
             assert_eq!(error.code, Code::UnknownRef, "{error:?}");
             error
         }
     }
+}
+
+/// The message a quantity after a pin keeps, and that a reading or a state keeps too.
+fn quantity_message(reference: &str) -> String {
+    format!(
+        "{reference}: `nano.D9` is a pin; it reads its level and voltage as `@nano.D9`, and a quantity such as current is read on a part"
+    )
 }
 
 fn hint(block: &str, reference: &str) -> String {
@@ -143,23 +154,59 @@ fn an_rgb_led_hint_omits_brightness_that_get_cannot_read() {
     assert!(die.ok(), "{}", die.text());
 }
 
-/// A known quantity after a pin keeps the scene hint. A word orbe does not read does not
-/// point at parts, including when a known quantity has another word after it.
+/// A quantity, a reading, or a state after a pin keeps the scene hint. A word orbe does not
+/// read does not point at parts. `level` and `voltage` are read on the pin ref.
 #[test]
 fn a_word_after_a_pin_is_a_quantity_only_when_orbe_reads_it() {
     let current = refusal("nano-led-fade", "@nano.D9.i");
+    assert_eq!(current.message, quantity_message("@nano.D9.i"));
     assert_eq!(
-        current.message,
-        "@nano.D9.i: `nano.D9` is a pin; it reads its level and voltage as `@nano.D9`, and a quantity such as current is read on a part"
+        current.hint,
+        "`r1` reports i, v and p; `led1` reports i, v and p; `nano.c_usb_a` reports i, v and p; `nano.diode` reports i, v and p; `nano.led_l` reports i, v and p; and 7 more"
     );
-    assert!(current.hint.contains("reports i"), "{current:?}");
 
     let deeper = refusal("nano-led-fade", "@nano.D9.i.x");
-    assert_eq!(
-        deeper.message,
-        "@nano.D9.i.x: `nano.D9` is a pin; it reads its level and voltage as `@nano.D9`, and a quantity such as current is read on a part"
-    );
+    assert_eq!(deeper.message, quantity_message("@nano.D9.i.x"));
     assert_eq!(deeper.hint, current.hint);
+
+    // `I` is the quantity `i`, so the hint names the same parts.
+    let upper = refusal("nano-led-fade", "@nano.D9.I");
+    assert_eq!(upper.message, quantity_message("@nano.D9.I"));
+    assert_eq!(upper.hint, current.hint);
+
+    let hints = [
+        ("ib", "no part in this scene reports `ib`"),
+        ("iout", "`nano.regulator` reports iin, iout and p"),
+        (
+            "p",
+            "`r1` reports i, v and p; `led1` reports i, v and p; `nano.c_usb_a` reports i, v and p; `nano.diode` reports i, v and p; `nano.led_l` reports i, v and p; and 8 more",
+        ),
+        (
+            "v",
+            "`r1` reports i, v and p; `led1` reports i, v and p; `nano.c_usb_a` reports i, v and p; `nano.diode` reports i, v and p; `nano.led_l` reports i, v and p; and 7 more",
+        ),
+    ];
+    for (word, hint) in hints {
+        let error = refusal("nano-led-fade", &format!("@nano.D9.{word}"));
+        assert_eq!(error.message, quantity_message(&format!("@nano.D9.{word}")));
+        assert_eq!(error.hint, hint, "{word}");
+    }
+
+    let pin = decide("nano-led-fade", "@nano.D9").expect("@nano.D9 is a pin");
+    assert!(
+        matches!(pin, Target::Pin { ref pin, .. } if pin == "D9"),
+        "{pin:?}"
+    );
+
+    let part = refusal("nano-led-fade", "@led1.foo");
+    assert_eq!(
+        part.message,
+        "@led1.foo: `led1` has no pin or part named `foo`"
+    );
+    assert_eq!(
+        part.hint,
+        "pins: anode, cathode; quantities: i, v, p; brightness"
+    );
 
     let unknown = refusal("nano-led-fade", "@nano.D9.foo");
     assert_eq!(
@@ -167,5 +214,39 @@ fn a_word_after_a_pin_is_a_quantity_only_when_orbe_reads_it() {
         "@nano.D9.foo: `nano.D9` is a pin. A pin reads its level and voltage as `@nano.D9`. `foo` is not something orbe reads."
     );
     assert!(unknown.hint.is_empty(), "{unknown:?}");
-    assert!(!unknown.message.contains("reports"), "{unknown:?}");
+
+    // A reading or a state orbe reads on some part, whether or not this scene has that part.
+    for word in ["brightness", "lit", "high", "digit", "hz"] {
+        let error = refusal("nano-led-fade", &format!("@nano.D9.{word}"));
+        assert_eq!(
+            error.message,
+            quantity_message(&format!("@nano.D9.{word}")),
+            "{word}"
+        );
+        assert!(
+            !error.message.contains("is not something orbe reads"),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.hint,
+            format!("no part in this scene reports `{word}`"),
+            "{word} is not an engine quantity, so the hint names no part"
+        );
+    }
+
+    for word in ["voltage", "level"] {
+        let error = refusal("nano-led-fade", &format!("@nano.D9.{word}"));
+        assert_eq!(
+            error.message,
+            format!(
+                "@nano.D9.{word}: `nano.D9` is a pin. A pin reads its level and voltage as `@nano.D9`."
+            ),
+            "{word}"
+        );
+        assert!(error.hint.is_empty(), "{error:?}");
+        assert!(
+            !error.message.contains("is not something orbe reads"),
+            "{error:?}"
+        );
+    }
 }

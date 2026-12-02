@@ -80,6 +80,11 @@ impl State {
         .into_iter()
         .find(|s| s.as_str() == word)
     }
+
+    /// Whether `word` is one of the states `expect` reads, such as `lit` or `high`.
+    pub(crate) fn named(word: &str) -> bool {
+        Self::parse(word).is_some()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

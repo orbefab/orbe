@@ -353,6 +353,10 @@ const SCENE_NAME: &str = "<name>";
 /// How many parts a pin's quantity hint names before it counts the rest.
 const HINT_PARTS: usize = 5;
 
+/// Words `get` reads on the pin ref itself, in the order the refusal names them.
+/// A further segment such as `@nano.D9.voltage` is not how a pin is read.
+const PIN_WORDS: [&str; 2] = ["level", "voltage"];
+
 /// The segments [`ROWS`] offers on `path`, then its pins, holes aside.
 pub fn reads(map: &RefMap, path: &str, reports: &dyn Fn(&str) -> Vec<Quantity>) -> Reads {
     let part = &map.parts[path];
@@ -521,23 +525,7 @@ pub fn resolve(
                     net: part.pins.get(seg).cloned().flatten(),
                 });
             }
-            let asked = rest.first().map(String::as_str).unwrap_or("");
-            if let Some(quantity) = QUANTITIES.iter().copied().find(|q| q.as_str() == asked) {
-                return Err(unknown(
-                    r,
-                    format!(
-                        "`{path}.{seg}` is a pin; it reads its level and voltage as `@{path}.{seg}`, and a quantity such as current is read on a part"
-                    ),
-                    scene_reports(map, reports, &path, Some(quantity), asked),
-                ));
-            }
-            return Err(unknown(
-                r,
-                format!(
-                    "`{path}.{seg}` is a pin. A pin reads its level and voltage as `@{path}.{seg}`. `{asked}` is not something orbe reads."
-                ),
-                String::new(),
-            ));
+            return Err(refused_pin_tail(map, reports, r, &path, seg, rest));
         }
         if last {
             for row in ROWS.iter().filter(|row| row.place == Place::Last) {
@@ -730,16 +718,16 @@ fn offer(
     reports: &dyn Fn(&str) -> Vec<Quantity>,
 ) -> Vec<String> {
     match kind {
-        Kind::Brightness if part.readings.contains_key("lit") => vec!["brightness".to_string()],
+        Kind::Brightness if part.readings.contains_key("lit") => word_vec(Kind::Brightness),
         Kind::Brightness => Vec::new(),
         Kind::MatrixBrightness
             if !part.readings.contains_key("lit")
                 && map.is_some_and(|map| has_max7219(map, path)) =>
         {
-            vec!["brightness".to_string()]
+            word_vec(Kind::MatrixBrightness)
         }
         Kind::MatrixBrightness => Vec::new(),
-        Kind::Digit if digit_reading(part) => vec!["digit".to_string()],
+        Kind::Digit if digit_reading(part) => word_vec(Kind::Digit),
         Kind::Digit => Vec::new(),
         Kind::Of(of) => reading_named(part, of)
             .map(|name| vec![name.to_string()])
@@ -824,6 +812,90 @@ fn part_paths(map: &RefMap) -> Vec<String> {
         level = next;
     }
     out
+}
+
+/// A word after a pin. A quantity keeps the scene hint, and so does a reading or a state orbe
+/// reads on some part. [`PIN_WORDS`] are read on the pin ref. Anything else is not a reading.
+fn refused_pin_tail(
+    map: &RefMap,
+    reports: &dyn Fn(&str) -> Vec<Quantity>,
+    r: &Ref,
+    path: &str,
+    seg: &str,
+    rest: &[String],
+) -> Error {
+    let asked = rest.first().map(String::as_str).unwrap_or("");
+    if PIN_WORDS.contains(&asked) {
+        return unknown(
+            r,
+            format!(
+                "`{path}.{seg}` is a pin. A pin reads its {} and {} as `@{path}.{seg}`.",
+                PIN_WORDS[0], PIN_WORDS[1]
+            ),
+            String::new(),
+        );
+    }
+    // `I` is the quantity `i`. The tables store the lower-case name.
+    let quantity = QUANTITIES
+        .iter()
+        .copied()
+        .find(|q| q.as_str().eq_ignore_ascii_case(asked));
+    if quantity.is_some() || orbe_reads(map, asked) {
+        return unknown(
+            r,
+            format!(
+                "`{path}.{seg}` is a pin; it reads its level and voltage as `@{path}.{seg}`, and a quantity such as current is read on a part"
+            ),
+            scene_reports(map, reports, path, quantity, asked),
+        );
+    }
+    unknown(
+        r,
+        format!(
+            "`{path}.{seg}` is a pin. A pin reads its level and voltage as `@{path}.{seg}`. `{asked}` is not something orbe reads."
+        ),
+        String::new(),
+    )
+}
+
+/// Whether `word` is a reading [`ROWS`] names, a name [`offer`] gives some part in this scene,
+/// or a condition state. A quantity is matched separately, so `I` can find `i`.
+fn orbe_reads(map: &RefMap, word: &str) -> bool {
+    if ROWS.iter().any(|row| fixed_word(row.kind) == Some(word)) {
+        return true;
+    }
+    if crate::condition::State::named(word) {
+        return true;
+    }
+    part_paths(map).iter().any(|path| {
+        let Some(part) = map.parts.get(path) else {
+            return false;
+        };
+        ROWS.iter()
+            .filter(|row| !matches!(row.kind, Kind::Quantity | Kind::Param))
+            .any(|row| {
+                offer(row.kind, Some(map), path, part, &|_| Vec::new())
+                    .iter()
+                    .any(|name| name == word)
+            })
+    })
+}
+
+/// The segment a [`ROWS`] kind names when that segment does not depend on the part.
+/// [`offer`] uses this for `brightness` and `digit`. A [`Kind::Of`] row's word is its `of`.
+fn fixed_word(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Brightness | Kind::MatrixBrightness => Some("brightness"),
+        Kind::Digit => Some("digit"),
+        Kind::Of(of) => Some(of),
+        Kind::Quantity | Kind::Param => None,
+    }
+}
+
+fn word_vec(kind: Kind) -> Vec<String> {
+    fixed_word(kind)
+        .map(|word| vec![word.to_string()])
+        .unwrap_or_default()
 }
 
 /// Parts in this scene that report `quantity`, by the ref `get` accepts. `own` is the part
