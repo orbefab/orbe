@@ -416,7 +416,10 @@ fn refuse_each(session: &mut Session, refusals: &[(&str, Option<Time>, Setting, 
 #[ignore = "full tier"]
 #[test]
 fn refused_inputs_leave_what_a_session_reads_as_a_batch_run_of_its_bytes() {
-    let level = |value| Setting::Level(Finite::new(value).unwrap());
+    let level = |field: &str, value| Setting::Level {
+        field: field.to_string(),
+        value: Finite::new(value).unwrap(),
+    };
     let json = fs::read(common::repo(
         "packages/engine/tests/circuits/v-steps/netlist.json",
     ))
@@ -424,16 +427,16 @@ fn refused_inputs_leave_what_a_session_reads_as_a_batch_run_of_its_bytes() {
     let stop = Some(Time::from_ps(stop_ps(&json)));
     let closed = Setting::Contact(Contact::Closed);
     let v_steps = [
-        ("v1", None, level(1.0), Rejected::NoChange),
-        ("v9", None, level(1.0), Rejected::UnknownPart),
-        ("v1", stop, level(2.0), Rejected::PastStop),
+        ("v1", None, level("voltage", 1.0), Rejected::NoChange),
+        ("v9", None, level("voltage", 1.0), Rejected::UnknownPart),
+        ("v1", stop, level("voltage", 2.0), Rejected::PastStop),
         ("v1", None, closed, Rejected::WrongSetting),
-        ("r1", None, level(1.0), Rejected::NotSettable),
+        ("r1", None, level("voltage", 1.0), Rejected::NotSettable),
     ];
     let pot = [(
         "rv1",
         None,
-        level(2.0),
+        level("position", 2.0),
         Rejected::Value(ValueRule::Fraction),
     )];
     std::thread::scope(|scope| {
@@ -460,7 +463,10 @@ fn an_input_after_the_end_is_refused() {
     .unwrap();
     let mut session = Session::open_json(&json, &Blobs::new()).unwrap();
     assert_eq!(session.advance_to(END), Status::Stopped);
-    let level = Setting::Level(Finite::new(2.0).unwrap());
+    let level = Setting::Level {
+        field: "voltage".to_string(),
+        value: Finite::new(2.0).unwrap(),
+    };
     refuse_each(&mut session, &[("v1", None, level, Rejected::Ended)]);
 }
 
@@ -505,7 +511,10 @@ fn apply_seeded(
         }
         Seed::Level => {
             let volts = Finite::new(rng.below(11) as f64 / 2.0).unwrap();
-            settings.push(Setting::Level(volts));
+            settings.push(Setting::Level {
+                field: "voltage".to_string(),
+                value: volts,
+            });
         }
         Seed::Serial => settings.push(Setting::Serial(Serial {
             baud: Baud::new(9600).unwrap(),
@@ -535,7 +544,7 @@ fn apply_seeded(
 fn appended(setting: Setting) -> Appended {
     match setting {
         Setting::Contact(contact) => Appended::Contact(contact),
-        Setting::Level(level) => Appended::Level(level),
+        Setting::Level { field, value } => Appended::Level { field, value },
         Setting::Serial(Serial { baud, frame, bytes }) => {
             Appended::Serial(SerialSend { baud, frame, bytes })
         }

@@ -13,10 +13,9 @@ use std::sync::Arc;
 
 use orbe_model::{Device, Drive, PulseTarget, Pulses, Time};
 
-use super::native::{Hosting, Port};
+use super::native::{Env, Hosting, Port};
 use crate::link::{Answers, LinkRow, Record, RecordKind};
 use crate::netlist::NetId;
-use crate::world::World;
 
 /// Where the line is, against the level it rests at. `Fresh` is before the first level, so a
 /// line that rests from power-on arms no idle.
@@ -255,7 +254,7 @@ impl<D: PulseTarget> Pulse<D> {
     /// `undo` keeps the device and the line from before this idle. A record that lands later,
     /// and that started during the rest, restores them. An idle inside a record does not: that
     /// record is the one that made it.
-    fn fire(&mut self, dev: &mut Hosting<D>, world: &World, at: Time, undo: bool) {
+    fn fire(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, undo: bool) {
         if self.idle_at != Some(at) {
             return;
         }
@@ -269,7 +268,7 @@ impl<D: PulseTarget> Pulse<D> {
         });
         self.idle_at = None;
         let level = D::IDLE.level;
-        dev.call(world, at, |device, cx| device.idle(cx, at, level));
+        dev.call(env, at, |device, cx| device.idle(cx, at, level));
         if let Some(spare) = spare {
             self.undo = Some(spare);
         }
@@ -293,15 +292,15 @@ impl<D: PulseTarget> Pulse<D> {
     }
 
     /// The line at `level` from `at`. `replay` is a level a record carried, and its call says so.
-    fn feed(&mut self, dev: &mut Hosting<D>, world: &World, level: bool, at: Time, replay: bool) {
+    fn feed(&mut self, dev: &mut Hosting<D>, env: Env<'_>, level: bool, at: Time, replay: bool) {
         let rest = D::IDLE.level;
         let call = |dev: &mut Hosting<D>, level: bool, width: u64| {
             let pulse =
                 |device: &mut D, cx: &mut orbe_model::Cx| device.pulse(cx, at, level, width);
             if replay {
-                dev.replay(world, at, pulse);
+                dev.replay(env, at, pulse);
             } else {
-                dev.call(world, at, pulse);
+                dev.call(env, at, pulse);
             }
         };
         match self.line {
@@ -342,7 +341,7 @@ impl<D: PulseTarget> Pulse<D> {
     fn walk(
         &mut self,
         dev: &mut Hosting<D>,
-        world: &World,
+        env: Env<'_>,
         start: Time,
         idle: bool,
         pulses: &[(bool, u64)],
@@ -350,7 +349,7 @@ impl<D: PulseTarget> Pulse<D> {
     ) {
         self.restore(dev, start);
         if self.line == Line::Fresh {
-            self.feed(dev, world, idle, start, true);
+            self.feed(dev, env, idle, start, true);
         }
         if self.line == Line::Held {
             match pulses.first() {
@@ -364,21 +363,21 @@ impl<D: PulseTarget> Pulse<D> {
             if t > until_ps {
                 break;
             }
-            self.feed(dev, world, level, Time::from_ps(t), true);
+            self.feed(dev, env, level, Time::from_ps(t), true);
             t = t.saturating_add(ps);
             if let Some(idle_at) = self.idle_at
                 && idle_at.as_ps() <= t.min(until_ps)
             {
-                self.fire(dev, world, idle_at, false);
+                self.fire(dev, env, idle_at, false);
             }
         }
     }
 
     /// The line back at `idle`, the record's own idle level, at its end. A level a pulse began
     /// keeps its start.
-    fn rest(&mut self, dev: &mut Hosting<D>, world: &World, idle: bool, at: Time) {
+    fn rest(&mut self, dev: &mut Hosting<D>, env: Env<'_>, idle: bool, at: Time) {
         let leaves = idle != D::IDLE.level && matches!(self.line, Line::Rest { .. });
-        self.feed(dev, world, idle, at, true);
+        self.feed(dev, env, idle, at, true);
         if leaves {
             self.line = Line::Held;
         }
@@ -387,7 +386,7 @@ impl<D: PulseTarget> Pulse<D> {
     fn land(
         &mut self,
         dev: &mut Hosting<D>,
-        world: &World,
+        env: Env<'_>,
         start: Time,
         idle: bool,
         pulses: &[(bool, u64)],
@@ -399,8 +398,8 @@ impl<D: PulseTarget> Pulse<D> {
             self.undo = None;
             return;
         }
-        self.walk(dev, world, start, idle, pulses, end);
-        self.rest(dev, world, idle, end);
+        self.walk(dev, env, start, idle, pulses, end);
+        self.rest(dev, env, idle, end);
         self.relay(Time::from_ps(end.as_ps() + 1));
     }
 }
@@ -430,9 +429,9 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
         .min()
     }
 
-    fn take_due(&mut self, dev: &mut Hosting<D>, world: &World, at: Time) -> bool {
+    fn take_due(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time) -> bool {
         self.play(at);
-        self.fire(dev, world, at, true);
+        self.fire(dev, env, at, true);
         let Some(relay) = &mut self.relay else {
             return false;
         };
@@ -445,7 +444,7 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
         ended
     }
 
-    fn input(&mut self, dev: &mut Hosting<D>, world: &World, at: Time, levels: &[bool]) {
+    fn input(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, levels: &[bool]) {
         let watches = if self.supply.is_some() { 2 } else { 1 };
         assert_eq!(levels.len(), watches, "a pulse target watches one line");
         self.undo = None;
@@ -468,7 +467,7 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
                 self.idle_at = None;
             }
         }
-        self.feed(dev, world, levels[0], at, false);
+        self.feed(dev, env, levels[0], at, false);
     }
 
     fn supply_released(&mut self, dev: &mut Hosting<D>) {
@@ -509,7 +508,7 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
     fn take_records(
         &mut self,
         dev: &mut Hosting<D>,
-        world: &World,
+        env: Env<'_>,
         at: Time,
         records: &[LinkRow],
         _answers: &mut Answers,
@@ -526,21 +525,14 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
                 continue;
             };
             debug_assert_eq!(row.record.end, at);
-            self.land(
-                dev,
-                world,
-                row.record.start,
-                pulses.idle,
-                &pulses.pulses,
-                at,
-            );
+            self.land(dev, env, row.record.start, pulses.idle, &pulses.pulses, at);
         }
     }
 
     fn cut_record(
         &mut self,
         dev: &mut Hosting<D>,
-        world: &World,
+        env: Env<'_>,
         at: Time,
         record: &Record,
     ) -> Option<Record> {
@@ -557,7 +549,7 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
             self.undo = None;
             return None;
         }
-        self.walk(dev, world, record.start, pulses.idle, &pulses.pulses, at);
+        self.walk(dev, env, record.start, pulses.idle, &pulses.pulses, at);
         let end = Time::from_ps(at.as_ps() + 1);
         let relay = self.relay.as_mut()?;
         relay.record(end).filter(|passed| passed.start <= at)

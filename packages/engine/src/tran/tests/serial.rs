@@ -173,7 +173,7 @@ fn each_stop_bit_end_is_a_landing_that_delivers_its_byte() {
     let mut actives = Actives::new(&circuit, Actives::power_on(&circuit), levels);
     let (mut at, mut stops) = (Time::ZERO, Vec::new());
     while at < stop {
-        at = actives.horizon(circuit.netlist.world(), stop);
+        at = actives.horizon(&circuit, stop);
         let (_, landed) = actives.land(&circuit, at, x, levels, levels, false);
         if landed == 0 {
             continue;
@@ -300,7 +300,10 @@ fn a_fault_on_a_re_solve_keeps_the_log() {
     let input = Input {
         part: Name::new("rv1").unwrap(),
         at: session.now(),
-        setting: Setting::Level(Finite::new(0.25).unwrap()),
+        setting: Setting::Level {
+            field: "position".to_string(),
+            value: Finite::new(0.25).unwrap(),
+        },
     };
     assert_eq!(session.apply(&input).unwrap().status, Status::Faulted);
     assert_eq!(session.now(), accepted);

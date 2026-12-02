@@ -9,7 +9,7 @@ pub(crate) mod waveform;
 mod catalog;
 
 pub(crate) use catalog::Kind;
-pub use catalog::{Conduction, Model, engine_kinds, live_field};
+pub use catalog::{Conduction, Model, engine_kinds, live_fields};
 
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -23,8 +23,8 @@ use crate::world::{Quantity, World};
 
 use crate::chip::Ne555;
 use crate::device::{
-    Bmp280, Cst816, Declared, Dht22, Events, Hd44780, Hd44780I2c, Max7219, PulsesReplay, Row, Sg90,
-    SpiReplay, Ssd1306, St77916, Ws2812,
+    Bmp280, Cst816, Declared, Dht22, Events, Hd44780, Hd44780I2c, LiveInputs, Max7219,
+    PulsesReplay, Row, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
 
@@ -105,6 +105,17 @@ impl Netlist {
         }
     }
 
+    /// Inserts a test-only part in canonical name order.
+    #[cfg(test)]
+    pub(crate) fn add_part(&mut self, part: Part) -> PartId {
+        let index = self
+            .parts
+            .binary_search_by(|existing| existing.name.cmp(&part.name))
+            .expect_err("a test part has a fresh name");
+        self.parts.insert(index, part);
+        PartId(index as u32)
+    }
+
     /// Appends a change of declared quantity `quantity` to `level` at `at`, a time
     /// `Schedule::earliest` returned for it, and moves every part field that reads it.
     pub fn append_world(&mut self, quantity: Quantity, at: Time, level: Finite) {
@@ -178,7 +189,7 @@ impl Netlist {
     pub fn append(&mut self, id: PartId, at: Time, to: Appended) {
         match to {
             Appended::Contact(to) => self.append_contact(id, at, to),
-            Appended::Level(level) => self.append_level(id, at, level),
+            Appended::Level { field, value } => self.append_level(id, at, &field, value),
             Appended::Serial(send) => self.append_serial(id, at, send),
             Appended::Event(event) => self.append_event(id, at, event),
         }
@@ -200,10 +211,10 @@ impl Netlist {
         switch.schedule.events.extend(edges);
     }
 
-    fn append_level(&mut self, id: PartId, at: Time, level: Finite) {
+    fn append_level(&mut self, id: PartId, at: Time, field: &str, level: Finite) {
         let part = &mut self.parts[id.index()];
-        let Some(schedule) = part.model.level_mut() else {
-            panic!("{} takes no level", part.name.as_str());
+        let Some(schedule) = part.model.level_mut(field) else {
+            panic!("{} takes no level `{field}`", part.name.as_str());
         };
         schedule.append_level(at, level);
     }
@@ -323,36 +334,37 @@ impl Model {
             | Chip::Ws2812(_)
             | Chip::PulsesReplay(_)
             | Chip::Sg90(_) => Vec::new(),
+            #[cfg(test)]
+            Chip::TestLive(_) => Vec::new(),
         }
     }
 
-    /// The kind's row and the part's events, for a device on the `orbe-model` contract. This
-    /// is the device table: a new device kind adds its arm here.
-    pub(crate) fn device(&self) -> Option<(&'static Row, &Events)> {
+    /// The kind's row, the part's events and the part's live inputs, for a device on the
+    /// `orbe-model` contract. This is the device table: a new device kind adds its arm here.
+    pub(crate) fn device(&self) -> Option<(&'static Row, &Events, &LiveInputs)> {
         let Model::Chip(chip) = self else {
             return None;
         };
+        let no_events = &crate::device::NO_EVENTS;
+        let no_inputs = &crate::device::NO_INPUTS;
         match chip {
-            Chip::Cst816(dev) => Some((&crate::device::cst816::ROW, &dev.events)),
-            Chip::Dht22(_) => Some((&crate::device::dht22::ROW, &crate::device::NO_EVENTS)),
-            Chip::Bmp280(_) => Some((&crate::device::bmp280::ROW, &crate::device::NO_EVENTS)),
-            Chip::Hc595(_) => Some((&crate::device::hc595::ROW, &crate::device::NO_EVENTS)),
-            Chip::Max7219(_) => Some((&crate::device::max7219::ROW, &crate::device::NO_EVENTS)),
-            Chip::Ws2812(_) => Some((&crate::device::ws2812::ROW, &crate::device::NO_EVENTS)),
-            Chip::St77916(_) => Some((&crate::device::st77916::ROW, &crate::device::NO_EVENTS)),
-            Chip::Ssd1306(_) => Some((&crate::device::ssd1306::ROW, &crate::device::NO_EVENTS)),
-            Chip::Hd44780I2c(_) => {
-                Some((&crate::device::hd44780_i2c::ROW, &crate::device::NO_EVENTS))
+            Chip::Cst816(dev) => Some((&crate::device::cst816::ROW, &dev.events, no_inputs)),
+            Chip::Dht22(_) => Some((&crate::device::dht22::ROW, no_events, no_inputs)),
+            Chip::Bmp280(_) => Some((&crate::device::bmp280::ROW, no_events, no_inputs)),
+            Chip::Hc595(_) => Some((&crate::device::hc595::ROW, no_events, no_inputs)),
+            Chip::Max7219(_) => Some((&crate::device::max7219::ROW, no_events, no_inputs)),
+            Chip::Ws2812(_) => Some((&crate::device::ws2812::ROW, no_events, no_inputs)),
+            Chip::St77916(_) => Some((&crate::device::st77916::ROW, no_events, no_inputs)),
+            Chip::Ssd1306(_) => Some((&crate::device::ssd1306::ROW, no_events, no_inputs)),
+            Chip::Hd44780I2c(_) => Some((&crate::device::hd44780_i2c::ROW, no_events, no_inputs)),
+            Chip::Hd44780(_) => Some((&crate::device::hd44780::ROW, no_events, no_inputs)),
+            Chip::SpiReplay(_) => Some((&crate::device::spi_replay::ROW, no_events, no_inputs)),
+            Chip::PulsesReplay(_) => {
+                Some((&crate::device::pulses_replay::ROW, no_events, no_inputs))
             }
-            Chip::Hd44780(_) => Some((&crate::device::hd44780::ROW, &crate::device::NO_EVENTS)),
-            Chip::SpiReplay(_) => {
-                Some((&crate::device::spi_replay::ROW, &crate::device::NO_EVENTS))
-            }
-            Chip::PulsesReplay(_) => Some((
-                &crate::device::pulses_replay::ROW,
-                &crate::device::NO_EVENTS,
-            )),
-            Chip::Sg90(_) => Some((&crate::device::sg90::ROW, &crate::device::NO_EVENTS)),
+            Chip::Sg90(_) => Some((&crate::device::sg90::ROW, no_events, no_inputs)),
+            #[cfg(test)]
+            Chip::TestLive(dev) => Some((&crate::device::test_live::ROW, no_events, &dev.inputs)),
             Chip::Ne555(_) | Chip::Atmega328p(_) | Chip::Esp32s3(_) => None,
         }
     }
@@ -371,6 +383,35 @@ impl Model {
             | Chip::Ssd1306(_)
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
+            | Chip::Dht22(_)
+            | Chip::Bmp280(_)
+            | Chip::Hc595(_)
+            | Chip::Max7219(_)
+            | Chip::Ws2812(_)
+            | Chip::PulsesReplay(_)
+            | Chip::Esp32s3(_)
+            | Chip::Sg90(_) => None,
+            #[cfg(test)]
+            Chip::TestLive(_) => None,
+        }
+    }
+
+    /// [`device`](Self::device)'s row and live inputs, for appending one level change.
+    pub(crate) fn live_inputs_mut(&mut self) -> Option<(&'static Row, &mut LiveInputs)> {
+        let Model::Chip(chip) = self else {
+            return None;
+        };
+        match chip {
+            #[cfg(test)]
+            Chip::TestLive(dev) => Some((&crate::device::test_live::ROW, &mut dev.inputs)),
+            Chip::Ne555(_)
+            | Chip::Atmega328p(_)
+            | Chip::SpiReplay(_)
+            | Chip::St77916(_)
+            | Chip::Ssd1306(_)
+            | Chip::Hd44780I2c(_)
+            | Chip::Hd44780(_)
+            | Chip::Cst816(_)
             | Chip::Dht22(_)
             | Chip::Bmp280(_)
             | Chip::Hc595(_)
@@ -441,8 +482,9 @@ pub type Edge = Event<Contact>;
 pub enum Appended {
     /// A switch contact.
     Contact(Contact),
-    /// A source level or a potentiometer position, in the field's SI unit.
-    Level(Finite),
+    /// A source level, a potentiometer position, or a device's live input, in the field's SI
+    /// unit. A bool input stores `0.0` or `1.0`.
+    Level { field: String, value: Finite },
     /// Bytes a `serial` source sends from the appended time.
     Serial(SerialSend),
     /// An event a device declares, such as a touch on a `cst816`.
@@ -578,6 +620,8 @@ pub enum Chip {
     PulsesReplay(Box<PulsesReplay>),
     Esp32s3(Box<Esp32s3>),
     Sg90(Box<Sg90>),
+    #[cfg(test)]
+    TestLive(Box<crate::device::test_live::TestLive>),
 }
 
 /// A part's operating temperature range, from its sheet, in degC. `min` is below `max`. The

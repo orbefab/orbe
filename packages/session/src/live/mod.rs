@@ -110,7 +110,7 @@ struct Open {
     /// value from there on, so a `set` shows while the session is paused.
     world_sets: BTreeMap<orbe_engine::world::Quantity, Time>,
     /// Where each live param's last `set` landed, by engine part, as `world_sets` holds it.
-    param_sets: BTreeMap<String, Time>,
+    param_sets: BTreeMap<(String, String), Time>,
     /// Each LED's forward-current integral, sampled as time advances, for its brightness.
     light: light::Log,
     /// The drive frequency of each part whose reading is `"of": "hz"`.
@@ -392,6 +392,7 @@ fn refused(dir: &Path, scene: &str, found: Vec<orbe_scene::Diagnostic>) -> Box<F
 struct ParamInput {
     label: String,
     engine: String,
+    field: String,
     unit: String,
     value: f64,
 }
@@ -832,14 +833,19 @@ impl Open {
     fn param_input(&self, set: &ParamSet, at: Time) -> Result<(ParamInput, Input), Error> {
         let (label, engine, spec) = self.live_param(&set.target, Code::NotSettable)?;
         let value = self.param_value(set, &label, &spec)?;
+        let field = spec.field.expect("a live param names its field");
         let input = Input {
             part: engine_name(&engine),
             at,
-            setting: Setting::Level(Finite::new(value).expect("the command's value is finite")),
+            setting: Setting::Level {
+                field: field.clone(),
+                value: Finite::new(value).expect("the command's value is finite"),
+            },
         };
         let param = ParamInput {
             label,
             engine,
+            field,
             unit: spec.unit,
             value,
         };
@@ -885,6 +891,7 @@ impl Open {
         let ParamInput {
             label,
             engine,
+            field,
             unit,
             value,
         } = param;
@@ -900,7 +907,7 @@ impl Open {
             Err(Rejected::NoChange) => {
                 let landed_ps = self
                     .engine
-                    .part_level(&name)
+                    .part_level(&name, &field)
                     .and_then(|level| level.schedule.events().last())
                     .map_or(0, |event| event.at.as_ps());
                 return Ok(data(landed_ps, true));
@@ -908,7 +915,7 @@ impl Open {
             Err(error) => return Err(fail(rejected(error, &label))),
             Ok(applied) => applied,
         };
-        self.param_sets.insert(engine, applied.at);
+        self.param_sets.insert((engine, field), applied.at);
         let data = data(applied.at.as_ps(), false);
         match applied.status {
             Status::Faulted => Err(failed(self.faulted(), data)),
@@ -1111,9 +1118,10 @@ impl Open {
             ),
             Target::Param { .. } => {
                 let (label, engine, spec) = self.live_param(r, Code::NoReading)?;
+                let field = spec.field.as_deref().expect("a live param names its field");
                 let level = self
                     .engine
-                    .part_level(&engine_name(&engine))
+                    .part_level(&engine_name(&engine), field)
                     .expect("a live param's part has a level");
                 let value = level.schedule.before(self.engine.now()).si.get();
                 (

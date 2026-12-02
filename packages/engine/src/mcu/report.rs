@@ -28,6 +28,8 @@ pub(crate) fn symbolize(chip: &Chip, pc: u32) -> Option<String> {
         | Chip::Ws2812(_)
         | Chip::PulsesReplay(_)
         | Chip::Sg90(_) => None,
+        #[cfg(test)]
+        Chip::TestLive(_) => None,
     }
 }
 

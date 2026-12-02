@@ -5,7 +5,7 @@
 use orbe_model::{Device, Drive, Fields, Time};
 
 use super::model::{self, Dht22};
-use crate::active::native::{Hosted, Native};
+use crate::active::native::{Env, Hosted, Native};
 use crate::active::pulse::Pulse;
 use crate::diagnostic::ProtocolRule;
 use crate::world::World;
@@ -60,7 +60,7 @@ struct Host {
 impl Host {
     fn new(world: World) -> Host {
         let mut core = Native::new(Dht22::new(&Fields::NONE).unwrap(), Pulse::new(), 0);
-        core.input(&world, Time::ZERO, &[true]);
+        core.input(Env::world_only(&world), Time::ZERO, &[true]);
         Host {
             core,
             world,
@@ -70,7 +70,10 @@ impl Host {
 
     /// Runs the core to `limit`, landing each stop.
     fn run(&mut self, limit: u64) {
-        while let Some(stop) = self.core.run_until(&self.world, Time::from_ps(limit)) {
+        while let Some(stop) = self
+            .core
+            .run_until(Env::world_only(&self.world), Time::from_ps(limit))
+        {
             self.edges
                 .push((stop.at.as_ps(), self.core.drive()[0] == Drive::Low));
         }
@@ -79,10 +82,14 @@ impl Host {
     /// The host pulls `DATA` low at `at` for `low` ps and releases it.
     fn start(&mut self, at: u64, low: u64) {
         self.run(at);
-        self.core.input(&self.world, Time::from_ps(at), &[false]);
-        self.run(at + low);
         self.core
-            .input(&self.world, Time::from_ps(at + low), &[true]);
+            .input(Env::world_only(&self.world), Time::from_ps(at), &[false]);
+        self.run(at + low);
+        self.core.input(
+            Env::world_only(&self.world),
+            Time::from_ps(at + low),
+            &[true],
+        );
     }
 
     fn broke(&self) -> Vec<(ProtocolRule, u64)> {

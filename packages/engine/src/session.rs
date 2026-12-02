@@ -681,11 +681,15 @@ impl Session {
         self.circuit.netlist.world()
     }
 
-    /// The settable level of part `part`, such as a potentiometer's `position`, with each input
-    /// `apply` appended. `None` when no part has that name or the part has no level.
-    pub fn part_level(&self, part: &crate::name::Name) -> Option<crate::netlist::LevelField<'_>> {
+    /// The settable level `field` of part `part`, such as a potentiometer's `position`, with each
+    /// input `apply` appended. `None` when no part has that name or the part has no such level.
+    pub fn part_level(
+        &self,
+        part: &crate::name::Name,
+        field: &str,
+    ) -> Option<crate::netlist::LevelField<'_>> {
         let netlist = &self.circuit.netlist;
-        netlist.part(netlist.part_id(part)?).model.level()
+        netlist.part(netlist.part_id(part)?).model.level(field)
     }
 
     /// The time the step after the last accepted one lands, which a call accepts once it
@@ -1322,10 +1326,9 @@ impl Session {
                 .next()
                 .map_or(breakpoint, |(&at, _)| at.min(breakpoint));
             let clipped = plan.clip(accepted.at, declared);
-            let at = self.actives.horizon(
-                circuit.netlist.world(),
-                Time::from_ps(accepted.at.as_ps() + clipped),
-            );
+            let at = self
+                .actives
+                .horizon(circuit, Time::from_ps(accepted.at.as_ps() + clipped));
             reach = reach.max(at);
             assert!(
                 at > accepted.at,

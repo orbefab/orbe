@@ -8,7 +8,7 @@ use super::model::{
     CASET, COLMOD, DISPON, MADCTL, MV, MX, MY, OUTPUTS, RAMWR, RAMWRC, RASET, St77916, WATCH_RST,
     WIDTH, place,
 };
-use crate::active::native::{Hosted, Native};
+use crate::active::native::{Env, Hosted, Native};
 use crate::active::{duty, spi};
 use crate::diagnostic::ProtocolRule;
 use crate::link::{Answers, LinkRow, Record, RecordKind, SpiNets};
@@ -60,12 +60,17 @@ impl Core {
     }
 
     fn input(&mut self, at: Time, levels: &[bool]) {
-        self.native.input(&World::default(), at, levels);
+        self.native
+            .input(Env::world_only(&World::default()), at, levels);
     }
 
     fn take(&mut self, at: Time, records: &[LinkRow]) {
-        self.native
-            .take(&World::default(), at, records, &mut Answers::default());
+        self.native.take(
+            Env::world_only(&World::default()),
+            at,
+            records,
+            &mut Answers::default(),
+        );
         let closed = &mut self.closed;
         self.native.drain_rows(&mut |at, drawn: Drawn| {
             closed.push(Closed {
