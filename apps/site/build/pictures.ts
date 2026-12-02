@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { dependencyId } from "../src/records.ts";
+import { dependencyId, type FileEntry } from "../src/records.ts";
 import type { Catalog } from "./catalog.ts";
 
 export const PICTURES = resolve(import.meta.dirname, "../pictures");
@@ -82,15 +82,94 @@ export function pictureKey(catalog: Catalog, id: string): string | null {
   return createHash("sha256").update(sorted.join("\n")).digest("hex");
 }
 
-/** The key a picture of Block `id` is rendered from: the version the site shows, which pins its
- * files and the version of each part it runs, the hash of those files the registry records, and
- * its moment, such as `0.3.2 sha256:… at 1000 ms holding @btn1`. The engine is not in the key, so
- * a change that makes a Block run differently redraws with `-- --all`. */
+/** A Block file that does not change how the Block runs or looks: its README, block.jsonc, its
+ * tests, and firmware/, which holds the sketch's sources and licences. The binary the scene runs
+ * is under build/. Any other file, such as scene.jsonc, is in the key. */
+const notShownByBlock = (path: string) =>
+  path === "README.md" || path === "block.jsonc" || path.startsWith("tests/") || path.startsWith("firmware/");
+
+/** A part file that does not change how the part runs or looks: a licence or a notice. */
+const notShownByPart = (path: string) => path === "REUSE.toml" || /(^|\/)(LICENSE|NOTICE)[^/]*$/.test(path);
+
+/** The fields of part.jsonc that are its card's and its page's text, and no input of a scene. `uses`
+ * pins the versions of the parts inside it, whose own files are already in the key. */
+const PART_PROSE = ["version", "title", "summary", "tags", "license", "docs", "real", "buy", "not_simulated", "listed", "uses"];
+
+/** JSONC as orbe reads it: JSON with `//` and block comments and trailing commas. */
+export function parseJsonc(text: string): unknown {
+  let out = "";
+  let comma = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] as string;
+    if (ch === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      if (end < 0) throw new Error("a block comment does not end");
+      i = end + 1;
+      continue;
+    }
+    if (/\s/.test(ch)) continue;
+    if (comma && ch !== "}" && ch !== "]") out += ",";
+    comma = false;
+    if (ch === ",") {
+      comma = true;
+      continue;
+    }
+    if (ch !== '"') {
+      out += ch;
+      continue;
+    }
+    const start = i;
+    for (i += 1; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+    out += text.slice(start, i + 1);
+  }
+  return JSON.parse(out) as unknown;
+}
+
+const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
+
+/** A part file's hash in a Block picture's key. part.jsonc counts without its prose fields and
+ * comments, so a reworded summary or a new buy link keeps the picture. */
+function partFileHash(catalog: Catalog, part: string, file: FileEntry): string {
+  if (file.path !== "part.jsonc") return file.sha256;
+  const text = new TextDecoder().decode(catalog.bytes(file.sha256));
+  let fields: Record<string, unknown>;
+  try {
+    fields = parseJsonc(text) as Record<string, unknown>;
+  } catch (error) {
+    throw new Error(`${part}'s part.jsonc does not read: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  for (const key of PART_PROSE) delete fields[key];
+  return sha256(JSON.stringify(fields));
+}
+
+/** The key a picture of Block `id` is rendered from: the SHA-256 of what the Block page's player
+ * loads and the picture can show, and the Block's moment, such as `sha256:… at 1000 ms holding
+ * @btn1`. What it loads is the Block's files and every file of each part at the version the Block
+ * pins, at the paths the Worker opens them at, one `<sha256>  <path>` line each, sorted. The
+ * Block's README, block.jsonc, tests and firmware/ sources are left out, and so are each part's
+ * licences and the prose fields of its part.jsonc, so a new Block or part version that changes
+ * only those keeps the picture. The engine is not in the key, so a change that makes a Block run
+ * differently redraws with `-- --all`. */
 export function blockPictureKey(catalog: Catalog, id: string): string {
   const item = catalog.blocks.find((each) => each.record.name === id);
   if (item === undefined) throw new Error(`the registry has no Block ${id}`);
+  const lines: string[] = [];
+  for (const file of item.record.files) if (!notShownByBlock(file.path)) lines.push(`${file.sha256}  ${file.path}`);
+  for (const dependency of item.record.registryDependencies) {
+    const name = dependencyId(dependency);
+    const version = dependency.slice(name.length + 1);
+    const part = catalog.record(name, version);
+    if (part === undefined) throw new Error(`Block ${id} runs ${dependency}, which the registry does not have`);
+    for (const file of part.files) {
+      if (!notShownByPart(file.path)) lines.push(`${partFileHash(catalog, name, file)}  parts/${name}/${file.path}`);
+    }
+  }
   const { atMs, press } = momentOf(id);
-  return `${item.record.version} ${item.record.hash} at ${atMs} ms${press === null ? "" : ` holding ${press}`}`;
+  return `sha256:${sha256(lines.sort().join("\n"))} at ${atMs} ms${press === null ? "" : ` holding ${press}`}`;
 }
 
 /** Every picture the site wants, parts first, each in id order. A part with no model has none. */
