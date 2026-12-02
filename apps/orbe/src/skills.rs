@@ -9,68 +9,28 @@ pub struct Skill {
 pub const SKILLS: &[Skill] = &[
     Skill {
         name: "core",
-        about: "Read first: the rules, the loop, one example, troubleshooting, and which topic to load.",
+        about: "Read first: the rules, the check loop, one example, troubleshooting, and which topic to load.",
         text: include_str!("../skills/core.md"),
     },
     Skill {
         name: "arduino",
-        about: "Load when building Nano or Uno firmware, or when a chip warning names a pin.",
+        about: "Load for Nano or Uno firmware, the board, or its chip's warnings.",
         text: include_str!("../skills/arduino.md"),
     },
     Skill {
         name: "esp32",
-        about: "Load when building ESP32-S3 firmware for an esp32s3-devkitc-1.",
+        about: "Load for ESP32-S3 firmware on an esp32s3-devkitc-1, the board, or its chip's errors.",
         text: include_str!("../skills/esp32.md"),
     },
     Skill {
-        name: "boards",
-        about: "Load for exact board pinouts, pin functions, supply limits, and breadboard holes.",
-        text: include_str!("../skills/boards.md"),
-    },
-    Skill {
-        name: "parts",
-        about: "Load when keeping a part copy, a version, a Block, a buy link, or an addressable LED.",
-        text: include_str!("../skills/parts.md"),
-    },
-    Skill {
         name: "scenes",
-        about: "Load when writing a scene key, a part name, a param, or world.",
+        about: "Load for a scene key, world, layout and seating, parts/, a rating warning, or what is not simulated.",
         text: include_str!("../skills/scenes.md"),
     },
     Skill {
-        name: "breadboards",
-        about: "Load when laying out a scene, seating a part on a breadboard, or a hole or a strip is wrong.",
-        text: include_str!("../skills/breadboards.md"),
-    },
-    Skill {
-        name: "sessions-and-time",
-        about: "Load when a step, a set or a bounce lands, or a session's name or stop matters.",
-        text: include_str!("../skills/sessions-and-time.md"),
-    },
-    Skill {
-        name: "tests",
-        about: "Load when a test file does more than the example in core.",
-        text: include_str!("../skills/tests.md"),
-    },
-    Skill {
-        name: "ratings",
-        about: "Load when a warning names a rating, or an LED is lit, dim or off.",
-        text: include_str!("../skills/ratings.md"),
-    },
-    Skill {
-        name: "errors",
-        about: "Load when an error code is not in core's troubleshooting.",
-        text: include_str!("../skills/errors.md"),
-    },
-    Skill {
-        name: "page",
-        about: "Load when someone watches the 3D page, or a knob turns.",
-        text: include_str!("../skills/page.md"),
-    },
-    Skill {
-        name: "not-simulated",
-        about: "Load when a pin or a feature does nothing, or a wire is not_simulated.",
-        text: include_str!("../skills/not-simulated.md"),
+        name: "testing",
+        about: "Load for a test file, when a step or a set lands, a session, the page, or a session error.",
+        text: include_str!("../skills/testing.md"),
     },
 ];
 
@@ -391,7 +351,7 @@ mod tests {
                 }
             }
         }
-        assert!(tables >= 2, "expected the parts table and the errors table");
+        assert_eq!(tables, 1, "expected the testing skill's errors table");
     }
 
     /// Each row of the world table in the scenes skill is one `orbe set` reads: its default and
@@ -453,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ratings_warnings_table_has_one_row_for_each_lint_rule() {
+    fn the_scenes_warnings_table_has_one_row_for_each_lint_rule() {
         use orbe_scene::{Code, Lint};
         // The match stops the build when a rule is added, until it is listed here.
         let code = |lint: Lint| match lint {
@@ -478,8 +438,8 @@ mod tests {
         ]
         .map(code)
         .into();
-        let ratings = find("ratings").unwrap().text().unwrap();
-        let listed: Vec<&str> = table_in(&ratings, "## Warnings")
+        let scenes = find("scenes").unwrap().text().unwrap();
+        let listed: Vec<&str> = table_in(&scenes, "## Warnings")
             .into_iter()
             .filter_map(|row| row.split('`').nth(1))
             .collect();
@@ -492,27 +452,19 @@ mod tests {
         );
     }
 
-    /// Each board pin the reader leaves unsimulated is named in that board's section of the
-    /// boards skill, along with its chip or module catalog number and on-board LEDs.
+    /// Each board pin the reader leaves unsimulated is named in a `Not simulated` line of that
+    /// board's section of its skill, along with its chip or module catalog number. `orbe part`
+    /// prints why.
     #[test]
-    fn the_boards_skill_names_every_pin_a_board_leaves_unsimulated() {
-        let skill = find("boards").unwrap();
-        let text = skill.text().unwrap();
-        let avr_ids = ["nano-board", "uno-board"];
-        for id in avr_ids {
+    fn each_board_skill_names_every_pin_its_board_leaves_unsimulated() {
+        for (skill, id, chip) in [
+            ("arduino", "nano-board", "atmega328p"),
+            ("arduino", "uno-board", "atmega328p"),
+            ("esp32", "esp32s3-devkitc-1", "esp32s3-wroom"),
+        ] {
+            let text = find(skill).unwrap().text().unwrap();
             let block = section(&text, id);
             let bullets = bullet_list(block);
-            assert!(
-                bullets.iter().any(|line| line.contains("These pins work")),
-                "{id} list:\n{}",
-                bullets.join("\n")
-            );
-            assert!(
-                bullets
-                    .iter()
-                    .any(|line| line.contains("`led_l`") && line.contains("`r_l`")),
-                "{id} omits the L LED from its list"
-            );
             let view = drawn(id);
             let pins: Vec<_> = view
                 .not_simulated
@@ -524,70 +476,32 @@ mod tests {
             } else {
                 assert!(!pins.is_empty(), "{id} reports no unsimulated pin");
             }
-            let missing: Vec<String> = pins
+            let missing: Vec<&str> = pins
                 .iter()
-                .filter(|pin| {
-                    let name = pin.r#ref.rsplit('.').next().unwrap();
-                    !bullets
-                        .iter()
-                        .any(|line| line.contains(&format!("`{name}`")) && line.contains(&pin.why))
+                .map(|pin| pin.r#ref.rsplit('.').next().unwrap())
+                .filter(|name| {
+                    !bullets.iter().any(|line| {
+                        line.starts_with("- Not simulated") && line.contains(&format!("`{name}`"))
+                    })
                 })
-                .map(|pin| format!("{}: {}", pin.r#ref, pin.why))
                 .collect();
-            assert!(missing.is_empty(), "{id} omits {missing:#?}");
+            assert!(missing.is_empty(), "{skill} omits {id}'s {missing:?}");
             let parts = repo_parts();
             let board = orbe_scene::card(&parts, id).unwrap();
-            let chip = board
+            let used = board
                 .uses
                 .keys()
-                .find(|used| used.starts_with("atmega328p"))
+                .find(|used| used.starts_with(chip))
                 .unwrap();
-            let number = orbe_scene::card(&parts, chip).unwrap().real.number.unwrap();
+            let number = orbe_scene::card(&parts, used).unwrap().real.number.unwrap();
             assert!(block.contains(&number), "{id} omits {number}");
         }
-
-        let id = "esp32s3-devkitc-1";
-        let block = section(&text, id);
-        let bullets = bullet_list(block);
-        assert!(
-            bullets.iter().any(|line| line.contains("These pins work")),
-            "{id} omits working pin list"
-        );
+        let esp32 = find("esp32").unwrap().text().unwrap();
+        let block = section(&esp32, "esp32s3-devkitc-1");
         assert!(
             block.contains("`GPIO38`") && block.contains("`LED_BUILTIN`"),
-            "{id} must state the GPIO38 versus LED_BUILTIN difference"
+            "esp32 must state the GPIO38 versus LED_BUILTIN difference"
         );
-        let view = drawn(id);
-        let pins: Vec<_> = view
-            .not_simulated
-            .iter()
-            .filter(|pin| pin.r#ref.chars().filter(|c| *c == '.').count() == 1)
-            .collect();
-        assert!(!pins.is_empty(), "{id} reports no unsimulated pin");
-        let missing: Vec<String> = pins
-            .iter()
-            .filter(|pin| {
-                let name = pin.r#ref.rsplit('.').next().unwrap();
-                !bullets.iter().any(|line| {
-                    line.contains("Not simulated") && line.contains(&format!("`{name}`"))
-                })
-            })
-            .map(|pin| pin.r#ref.clone())
-            .collect();
-        assert!(missing.is_empty(), "{id} omits {missing:#?}");
-        let parts = repo_parts();
-        let board = orbe_scene::card(&parts, id).unwrap();
-        let module = board
-            .uses
-            .keys()
-            .find(|used| used.starts_with("esp32s3-wroom"))
-            .unwrap();
-        let number = orbe_scene::card(&parts, module)
-            .unwrap()
-            .real
-            .number
-            .unwrap();
-        assert!(block.contains(&number), "{id} omits {number}");
     }
 
     fn repo_parts() -> std::path::PathBuf {
@@ -600,10 +514,12 @@ mod tests {
             .find(&head)
             .unwrap_or_else(|| panic!("{id} has no section"));
         let from = &text[start..];
-        let end = from[head.len()..]
-            .find("\n### ")
-            .map(|at| head.len() + at)
-            .unwrap_or(from.len());
+        let rest = &from[head.len()..];
+        let end = ["\n### ", "\n## "]
+            .iter()
+            .filter_map(|next| rest.find(next))
+            .min()
+            .map_or(from.len(), |at| head.len() + at);
         &from[..end]
     }
 
