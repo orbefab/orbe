@@ -13,6 +13,7 @@ pub(crate) mod hc_sr501;
 pub mod hd44780;
 pub mod hd44780_i2c;
 pub mod max7219;
+pub(crate) mod mpu6050;
 pub(crate) mod pulses_replay;
 pub(crate) mod sg90;
 pub(crate) mod spi_replay;
@@ -31,6 +32,7 @@ pub use hc595::Hc595;
 pub use hd44780::Hd44780;
 pub use hd44780_i2c::Hd44780I2c;
 pub use max7219::Max7219;
+pub use mpu6050::Mpu6050;
 pub use pulses_replay::{PulseTrain, PulsesReplay};
 pub use sg90::Sg90;
 pub use spi_replay::{SpiEvent, SpiReplay};
@@ -55,6 +57,7 @@ pub fn reads(kind: &str) -> &'static [Quantity] {
         "bmp280" => bmp280::model::Bmp280::WORLD,
         "dht22" => dht22::model::Dht22::WORLD,
         "ds18b20" => ds18b20::model::Ds18b20::WORLD,
+        "mpu6050" => mpu6050::model::Mpu6050::WORLD,
         _ => &[],
     }
 }

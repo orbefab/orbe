@@ -1,0 +1,9 @@
+{
+  "format": 1, "part": "pin-header-1x8", "version": "0.1.0", "title": "Pin header, 1 x 8, 2.54 mm", "license": "MIT OR Apache-2.0",
+  "summary": "One row of 8 square pins on 2.54 mm, in one plastic bar. Lead 1 is the pin at one end.",
+  "tags": ["header", "connector", "through-hole"],
+  "joins_only": true,
+  "docs": { "2.54 mm pin header": null },
+  "real": { "generic": true, "maker": null, "number": null, "datasheet": "2.54 mm pin header" },
+  "pins": { "1": [1], "2": [2], "3": [3], "4": [4], "5": [5], "6": [6], "7": [7], "8": [8] },
+}

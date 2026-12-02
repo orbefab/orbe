@@ -248,10 +248,27 @@ pub enum ProtocolRule {
     /// A 1-Wire temperature sensor answered `Read Scratchpad [BEh]` with stale data while a
     /// `Convert T [44h]` conversion was still running.
     Converting,
+    /// An `mpu6050` took a write that turns on its FIFO, which is not modelled.
+    Fifo,
+    /// An `mpu6050` took a write that turns on or loads its digital motion processor, which is not
+    /// modelled.
+    Dmp,
+    /// An `mpu6050` took a write that turns on its auxiliary I2C master or bypass, which is not
+    /// modelled.
+    AuxI2c,
+    /// An `mpu6050` took a write that turns on an interrupt or FSYNC, which is not modelled. Its
+    /// INT pin stays undriven.
+    Interrupt,
+    /// An `mpu6050` took a write that turns on low-power cycling or puts an axis in standby, which
+    /// is not modelled. Every axis keeps sampling.
+    LowPower,
+    /// An `mpu6050` took a write that turns on a self-test, which is not modelled. The axes read
+    /// their inputs.
+    SelfTest,
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 25] = [
+    pub(crate) const ALL: [ProtocolRule; 31] = [
         ProtocolRule::Command,
         ProtocolRule::PixelFormat,
         ProtocolRule::SdaWhileSclHigh,
@@ -277,6 +294,12 @@ impl ProtocolRule {
         ProtocolRule::LowSupply,
         ProtocolRule::ParasitePower,
         ProtocolRule::Converting,
+        ProtocolRule::Fifo,
+        ProtocolRule::Dmp,
+        ProtocolRule::AuxI2c,
+        ProtocolRule::Interrupt,
+        ProtocolRule::LowPower,
+        ProtocolRule::SelfTest,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -312,6 +335,12 @@ impl ProtocolRule {
             "low_supply" => Some(ProtocolRule::LowSupply),
             "parasite_power" => Some(ProtocolRule::ParasitePower),
             "converting" => Some(ProtocolRule::Converting),
+            "fifo" => Some(ProtocolRule::Fifo),
+            "dmp" => Some(ProtocolRule::Dmp),
+            "aux_i2c" => Some(ProtocolRule::AuxI2c),
+            "interrupt" => Some(ProtocolRule::Interrupt),
+            "low_power" => Some(ProtocolRule::LowPower),
+            "self_test" => Some(ProtocolRule::SelfTest),
             _ => None,
         }
     }
@@ -1759,6 +1788,78 @@ impl Diagnostic {
                 format!(
                     "{part} answered Read Scratchpad with stale data while a temperature conversion was in progress, breaking rule {} at {} ps, the first time",
                     rule_text(&ProtocolRule::Converting),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::Fifo,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register write that turns on its FIFO, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::Dmp,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register write that turns on its digital motion processor, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::AuxI2c,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register write that turns on its auxiliary I2C master or bypass, which is not modelled, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::Interrupt,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register write that turns on an interrupt or FSYNC, which is not modelled, so INT stays undriven; poll the data registers instead, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::LowPower,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register write that turns on low-power cycling or axis standby, which is not modelled, so every axis keeps sampling, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::SelfTest,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register write that turns on a self-test, which is not modelled, so the axes read their inputs without the self-test response, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
                     at.as_ps()
                 )
             }

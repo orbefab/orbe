@@ -1,0 +1,46 @@
+{
+  "part": "gy-521",
+  "source": {
+    "script": "model.py",
+    "sha256": "8802ff31d5cb197b01ff5e4f7c9a12aaf7594bba2de4f006b0c1bd6603301de2",
+    "bytes": 1955
+  },
+  "files": {
+    "gy-521.glb": {
+      "sha256": "c9eb0c010ed6616321fe4a25f35faf106a16d4210dd45024dbb01e2d3faa2eab",
+      "bytes": 33092
+    }
+  },
+  "box": {
+    "min": [-10.5, -8, 2.54],
+    "max": [10.5, 8, 4.18]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 2,
+      "primitives_out": 2
+    },
+    "composition": {
+      "children": 13,
+      "lowest_node": "pcb",
+      "z_mm": 2.54,
+      "draw_calls": 47
+    }
+  }
+}
