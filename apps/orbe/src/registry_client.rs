@@ -32,6 +32,7 @@ use crate::part;
 
 use orbe_session::{EXIT_FAILED as FAILED, EXIT_IO as IO, EXIT_USAGE as USAGE};
 const NETWORK: &str = "check the network and run the command again";
+const HTTP_ERROR: &str = "a proxy or sandbox may be blocking the registry; check, open and test work offline once parts are installed";
 const MISMATCH: &str = "the file does not match its record";
 const TEMPLATE: &str = "https://orbefab.com/orbe/r/{name}.json";
 /// A response larger than this is refused before it is kept. The largest part file is well under it.
@@ -2325,7 +2326,7 @@ fn read_limited(reader: &mut impl Read, size: u64) -> io::Result<(Vec<u8>, bool)
 
 fn curl_failed(url: &str, stderr: &str) -> Fail {
     if let Some(code) = http_status(stderr) {
-        return registry(url, &format!("returned HTTP {code}"), "");
+        return registry(url, &format!("returned HTTP {code}"), HTTP_ERROR);
     }
     if stderr.contains("redirects followed") {
         return registry(
@@ -2532,7 +2533,23 @@ fn write_cache(sha: &str, bytes: &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve;
+    use super::{HTTP_ERROR, curl_failed, resolve};
+
+    #[test]
+    fn http_errors_hint_at_proxy_or_sandbox_and_offline_commands() {
+        for code in [403, 407, 404] {
+            let fail = curl_failed(
+                "https://orbefab.com/orbe/r/index.json",
+                &format!("curl: (22) The requested URL returned error: {code}\n"),
+            );
+            assert_eq!(fail.code, "registry");
+            assert_eq!(
+                fail.message,
+                format!("https://orbefab.com/orbe/r/index.json returned HTTP {code}")
+            );
+            assert_eq!(fail.hint, HTTP_ERROR);
+        }
+    }
 
     #[test]
     fn a_file_url_resolves_against_the_record() {

@@ -6,7 +6,7 @@ orbe simulates a circuit and the firmware on its microcontroller. This text is f
 
 - For a part, run `orbe part <id>`. It prints the pins, params, ratings and what it does not simulate.
 - If orbe cannot simulate or check what was asked, stop and say what is not simulated and why. A test that checks only text the firmware prints about itself does not prove the circuit works. Expect a pin, an LED or another output.
-- Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. Never `orbe close` and reopen to refresh or to restart. The address holds a local key, so give it only to this machine's user.
+- Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. It starts a fresh chip with EEPROM erased to 0xFF, while a reset or power cut inside the session keeps EEPROM. Never `orbe close` and reopen to refresh or to restart. The address holds a local key, so give it only to this machine's user.
 - Quote only numbers orbe printed. Never invent a count, a current or a reading.
 
 ## Commands and the check loop
@@ -17,7 +17,7 @@ orbe simulates a circuit and the firmware on its microcontroller. This text is f
 | --- | --- | --- |
 | Scene or layout | `orbe check`, then `orbe lint`. `orbe nets` lists each net and its pins. | Wire paths over part bodies, or what the firmware does |
 | Firmware | Rebuild, `orbe open`, then `step`, `get` and `expect`, or `orbe test` | The layout, or a pin or peripheral listed as not simulated |
-| Live demo | `orbe open --headed`. Add `--no-browser` only in a script or a remote shell. | The layout, unless you can see the page |
+| Live demo | `orbe open --headed`. Add `--no-browser` only in a script, a remote shell or an app with its own viewer. | The layout, unless you can see the page |
 
 After layout work, run `orbe open --headed` once unless the user does not want the page. Later edits reload in place with `orbe open`.
 Before hand-back, run `orbe play` and paste the address if a page is open, else run `orbe close`. Leave no background loop running.

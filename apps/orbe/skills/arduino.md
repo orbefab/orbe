@@ -83,6 +83,7 @@ arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/fade
 
 - `millis()`, `delay()` and the timers use simulated time. `delay(1000)` takes `step 1s`. The sketch starts about 66 ms after t = 0, once the fuses' reset delay ends and Optiboot jumps to it. Step past that before a first `expect`.
 - Pressing `@nano.sw_reset` or `@uno.sw_reset` runs Optiboot's wait for an upload. L flashes three times and the sketch starts again about 1.5 s after the release. A byte on RX during that wait ends the run with `chip.unsupported_setting`.
+- `orbe open` starts a fresh chip with EEPROM erased to 0xFF, while a reset or power cut inside a session keeps EEPROM.
 - D0 to D13 and A0 to A5 take `INPUT`, `INPUT_PULLUP` and `OUTPUT`. A Nano's A6 and A7 are analog only.
 - An undriven input keeps its last level. Once the sketch reads it floating, `step` warns `chip.floating_input` and names the pin. `digitalRead` loads the whole port, so another `INPUT` pin on that port warns too when a part is on it and nothing holds it.
 - `INPUT_PULLUP` on D13 pulls the pin to about 1.45 V through the L LED, so it reads low. Use another pin for a pull-up input.

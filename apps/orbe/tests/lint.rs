@@ -202,6 +202,38 @@ fn a_board_net_with_no_scene_wire_is_quiet_and_a_wire_to_it_still_warns() {
     assert!(!run.stdout.contains("net.floating"), "{}", run.stdout);
 }
 
+/// Relay contacts left unwired are quiet on both the module and the bare relay, while wiring a
+/// contact to a floating load still warns `net.floating`.
+#[test]
+fn unwired_relay_contacts_are_quiet_and_a_floating_load_still_warns() {
+    let nano = r#""type": "nano-board", "firmware": "build/button.ino.hex""#;
+    let module = project(&format!(
+        "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"relay\": {{ \"type\": \"relay-module-1ch\" }} }}, \"wires\": [[\"nano.D2\", \"relay.IN\"], [\"nano.5V\", \"relay.VCC\"], [\"nano.GND\", \"relay.GND\"]] }}\n"
+    ));
+    let run = orbe(module.path(), &["lint", "scene.jsonc"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(!run.stdout.contains("net.floating"), "{}", run.stdout);
+
+    let bare = project(&format!(
+        "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"k\": {{ \"type\": \"relay-srd-05vdc-sl-c\" }} }}, \"wires\": [[\"nano.5V\", \"k.coil_a\"], [\"nano.GND\", \"k.coil_b\"]] }}\n"
+    ));
+    let run = orbe(bare.path(), &["lint", "scene.jsonc"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(!run.stdout.contains("net.floating"), "{}", run.stdout);
+
+    let floating_load = project(&format!(
+        "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"relay\": {{ \"type\": \"relay-module-1ch\" }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"1k\" }} }}, \"wires\": [[\"nano.D2\", \"relay.IN\"], [\"nano.5V\", \"relay.VCC\"], [\"nano.GND\", \"relay.GND\"], [\"relay.COM\", \"r.a\"]] }}\n"
+    ));
+    let run = orbe(floating_load.path(), &["lint", "scene.jsonc"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout
+            .contains("warning[net.floating]: #net.relay__COM has no DC path to ground"),
+        "{}",
+        run.stdout
+    );
+}
+
 /// The ground net is named `GND` when `nets` leaves that name free. A scene net that already
 /// has `GND` keeps the flattened name. AREF stays quiet either way.
 #[test]
