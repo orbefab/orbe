@@ -93,7 +93,7 @@ pub(crate) enum Active<'n> {
     Ws2812(&'n Ws2812),
     PulsesReplay(&'n PulsesReplay),
     Sg90(&'n Sg90),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-live"))]
     TestLive(&'n crate::device::test_live::TestLive),
 }
 
@@ -116,7 +116,7 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Ws2812(chain) => Kind::Active(Active::Ws2812(chain)),
         Chip::PulsesReplay(replay) => Kind::Active(Active::PulsesReplay(replay)),
         Chip::Sg90(dev) => Kind::Active(Active::Sg90(dev)),
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(dev) => Kind::Active(Active::TestLive(dev)),
     }
 }
@@ -157,7 +157,7 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::Ws2812(_)
         | Chip::PulsesReplay(_)
         | Chip::Sg90(_) => Unknowns::default(),
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(_) => Unknowns::default(),
     }
 }
@@ -183,7 +183,7 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Ws2812(_)
         | Chip::PulsesReplay(_)
         | Chip::Sg90(_) => false,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(_) => false,
     }
 }
@@ -273,7 +273,7 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Ws2812(chain) => crate::device::ws2812::dc_paths(chain),
         Chip::PulsesReplay(_) => &crate::device::pulses_replay::DC_PATHS,
         Chip::Sg90(_) => &crate::device::sg90::DC_PATHS,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(_) => &crate::device::test_live::DC_PATHS,
     }
 }
@@ -301,7 +301,7 @@ pub(crate) fn temperature_rating(
         | Chip::Ne555(_)
         | Chip::SpiReplay(_)
         | Chip::PulsesReplay(_) => None,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(_) => None,
     }
 }
@@ -325,7 +325,7 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::St77916(panel) => crate::device::st77916::pin_ratings(panel),
         Chip::Ne555(chip) => ne555::pin_ratings(chip),
         Chip::SpiReplay(_) | Chip::PulsesReplay(_) => None,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(_) => None,
     }
 }

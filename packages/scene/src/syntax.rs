@@ -289,6 +289,13 @@ impl Node {
         matches!(self.json, Json::Null)
     }
 
+    pub(crate) fn bool(&self) -> Option<bool> {
+        match self.json {
+            Json::Bool(b) => Some(b),
+            _ => None,
+        }
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<&Node> {
         self.props()?
             .iter()

@@ -138,6 +138,7 @@ macro_rules! define_kinds {
         }
         chip {
             $(
+                $(#[$chip_meta:meta])*
                 $chip:ident $(required $required:expr)?, $chip_name:literal, $chip_wire:ty,
                 $chip_resolve:path, $chip_pins:expr;
             )*
@@ -158,7 +159,10 @@ macro_rules! define_kinds {
 
         const KINDS: &[(&str, &[&str], usize)] = &[
             $(($name, $pins, required!($pins)),)*
-            $(($chip_name, $chip_pins, required!($chip_pins $(, $required)?)),)*
+            $(
+                $(#[$chip_meta])*
+                ($chip_name, $chip_pins, required!($chip_pins $(, $required)?)),
+            )*
         ];
 
         /// The wire format of one part. The variant order is the order serde lists the kinds in
@@ -171,6 +175,7 @@ macro_rules! define_kinds {
                 $variant(Box<$wire>),
             )*
             $(
+                $(#[$chip_meta])*
                 #[serde(rename = $chip_name)]
                 $chip(Box<$chip_wire>),
             )*
@@ -180,7 +185,10 @@ macro_rules! define_kinds {
             pub(crate) fn name(&self) -> &String {
                 match self {
                     $(WirePart::$variant(wire) => &wire.name,)*
-                    $(WirePart::$chip(wire) => &wire.name,)*
+                    $(
+                        $(#[$chip_meta])*
+                        WirePart::$chip(wire) => &wire.name,
+                    )*
                 }
             }
 
@@ -190,9 +198,12 @@ macro_rules! define_kinds {
                         let resolve: fn(ParseCtx<'_>, $wire) -> Option<$ty> = $resolve;
                         resolve(ctx, *wire).map(Model::$variant)
                     })*
-                    $(WirePart::$chip(wire) => {
-                        $chip_resolve(ctx, *wire).map(|part| Model::Chip(Chip::$chip(Box::new(part))))
-                    })*
+                    $(
+                        $(#[$chip_meta])*
+                        WirePart::$chip(wire) => {
+                            $chip_resolve(ctx, *wire).map(|part| Model::Chip(Chip::$chip(Box::new(part))))
+                        }
+                    )*
                 }
             }
         }
@@ -434,6 +445,8 @@ pub fn engine_kinds() -> &'static [(&'static str, &'static [&'static str], usize
 pub fn live_fields(kind: &str) -> &'static [&'static str] {
     match kind {
         "potentiometer" => &[crate::passive::Potentiometer::LEVEL],
+        #[cfg(feature = "test-live")]
+        "test_live" => <crate::device::test_live::TestLiveDevice as orbe_model::Device>::INPUTS,
         _ => &[],
     }
 }
@@ -463,7 +476,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Ws2812(part) => &Ws2812::PINS[..part.pins.len()],
         Chip::PulsesReplay(_) => &PulsesReplay::PINS,
         Chip::Sg90(_) => &Sg90::PINS,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(_) => &crate::device::test_live::TestLive::PINS,
     }
 }
@@ -487,7 +500,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::PulsesReplay(part) => &part.pins,
         Chip::Esp32s3(part) => &part.pins,
         Chip::Sg90(part) => &part.pins,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(part) => &part.pins,
     }
 }
@@ -619,6 +632,10 @@ define_kinds! {
         Sg90, "sg90",
             crate::device::sg90::WireSg90, crate::device::sg90::resolve_sg90,
             &crate::device::Sg90::PINS;
+        #[cfg(feature = "test-live")]
+        TestLive, "test_live",
+            crate::device::test_live::WireTestLive, crate::device::test_live::resolve_test_live,
+            &crate::device::test_live::TestLive::PINS;
     }
 }
 

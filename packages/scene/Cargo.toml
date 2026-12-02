@@ -24,6 +24,7 @@ orbe-engine.workspace = true
 orbe-model.workspace = true
 
 [dev-dependencies]
+orbe-engine = { workspace = true, features = ["test-live"] }
 sha2.workspace = true
 tempfile.workspace = true
 orbe-scratch.workspace = true

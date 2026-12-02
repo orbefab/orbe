@@ -81,25 +81,65 @@ export function worldControl(quantity: WorldQuantity): Control {
   };
 }
 
-/** The values a live param's thumb steps through: a hundredth of its range, rounded down to a
- * power of ten, from one step inside each bound, and the value the scene starts it at. */
+/** The values a live param's thumb steps through: `0` and `1` for a bool param, its `step` when
+ * declared, or a hundredth of its range rounded down to a power of ten, plus the value the scene
+ * starts it at. */
 export function paramStops(param: LiveParam): number[] {
-  const { above, below, start } = param;
-  const step = 10 ** Math.floor(Math.log10((below - above) / 100));
-  const values = [start];
-  for (let value = clean(above + step); value < below; value = clean(value + step)) values.push(value);
-  return [...new Set(values.filter((value) => value > above && value < below))].sort((a, b) => a - b);
+  if (param.bool) return [0, 1];
+  const lo = param.min ?? param.above ?? 0;
+  const hi = param.max ?? param.below ?? 1;
+  const step = param.step ?? 10 ** Math.floor(Math.log10((hi - lo) / 100));
+  const inside = (value: number) =>
+    (param.min === undefined || value >= param.min) &&
+    (param.above === undefined || value > param.above) &&
+    (param.max === undefined || value <= param.max) &&
+    (param.below === undefined || value < param.below);
+  const values = [param.start];
+  const first = param.min !== undefined ? lo : clean(lo + step);
+  const count = Math.floor((hi - first) / step + 1e-9);
+  for (let k = 0; k <= count; k += 1) values.push(clean(first + k * step));
+  return [...new Set(values.filter(inside))].sort((a, b) => a - b);
 }
 
 /** A typed value for a live param, checked as `orbe set @part.param` checks it. */
 export function parseParam(param: LiveParam, text: string): Parsed {
   const typed = text.trim();
+  const label = param.ref.slice(1);
+  if (param.bool) {
+    if (typed === "true") return { ok: true, value: 1 };
+    if (typed === "false") return { ok: true, value: 0 };
+    return { ok: false, why: `${label} takes true or false, not \`${typed}\`` };
+  }
   const value = typed === "" ? Number.NaN : Number(typed);
   if (!Number.isFinite(value)) {
     return { ok: false, why: `\`${typed}\` is not a number; write the param's value, such as ${formatValue(param.start)}` };
   }
-  if (!(value > param.above && value < param.below)) {
-    return { ok: false, why: `${param.ref.slice(1)} is above ${param.above} and below ${param.below}, not ${typed}` };
+  const inside =
+    (param.min === undefined || value >= param.min) &&
+    (param.above === undefined || value > param.above) &&
+    (param.max === undefined || value <= param.max) &&
+    (param.below === undefined || value < param.below);
+  if (!inside) {
+    if (param.min === undefined && param.max === undefined && param.above !== undefined && param.below !== undefined) {
+      return { ok: false, why: `${label} is above ${param.above} and below ${param.below}, not ${typed}` };
+    }
+    const fmt = (n: number) => (param.unit === "" || param.unit === "1" ? String(n) : `${n} ${param.unit}`);
+    const parts: string[] = [];
+    if (param.min !== undefined) parts.push(`at least ${fmt(param.min)}`);
+    if (param.above !== undefined) parts.push(`above ${fmt(param.above)}`);
+    if (param.max !== undefined) parts.push(`at most ${fmt(param.max)}`);
+    if (param.below !== undefined) parts.push(`below ${fmt(param.below)}`);
+    return { ok: false, why: `${label} is ${parts.join(" and ")}, not ${typed}` };
+  }
+  if (param.step !== undefined) {
+    const anchor = param.min ?? param.above ?? 0;
+    const steps = (value - anchor) / param.step;
+    const nearestStep = Math.round(steps);
+    const tol = Math.min(1e-9 * Math.max(1, Math.abs(nearestStep)), 1e-4);
+    if (Math.abs(steps - nearestStep) > tol) {
+      const fmt = (n: number) => (param.unit === "" || param.unit === "1" ? String(n) : `${n} ${param.unit}`);
+      return { ok: false, why: `${label} moves in steps of ${fmt(param.step)}, not ${typed}` };
+    }
   }
   return { ok: true, value };
 }
@@ -109,11 +149,11 @@ export function paramControl(param: LiveParam): Control {
   return {
     id: `param-${label.replaceAll(".", "-")}`,
     label,
-    unit: param.unit === "1" ? "" : param.unit,
+    unit: param.bool || param.unit === "1" ? "" : param.unit,
     start: param.start,
     stops: paramStops(param),
     parse: (text) => parseParam(param, text),
-    command: (value) => ({ cmd: "set", ref: param.ref, value }),
+    command: (value) => ({ cmd: "set", ref: param.ref, value: param.bool ? value !== 0 : value }),
   };
 }
 

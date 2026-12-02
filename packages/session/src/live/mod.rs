@@ -394,6 +394,7 @@ struct ParamInput {
     engine: String,
     field: String,
     unit: String,
+    is_bool: bool,
     value: f64,
 }
 
@@ -403,6 +404,31 @@ fn world_change(set: &WorldSet, at: Time) -> WorldChange {
         at,
         value: Finite::new(set.value).expect("the command's value is finite"),
     }
+}
+
+fn param_bounds(spec: &MapParam) -> String {
+    if spec.min.is_none() && spec.max.is_none() {
+        return match (spec.above, spec.below) {
+            (Some(above), Some(below)) => format!("above {above} and below {below}"),
+            (Some(above), None) => format!("above {above}"),
+            (None, Some(below)) => format!("below {below}"),
+            (None, None) => unreachable!("an unbounded value is inside"),
+        };
+    }
+    let fmt = |v: f64| match spec.unit.as_str() {
+        "" | "1" => v.to_string(),
+        u => format!("{v} {u}"),
+    };
+    [
+        spec.min.map(|min| format!("at least {}", fmt(min))),
+        spec.above.map(|above| format!("above {}", fmt(above))),
+        spec.max.map(|max| format!("at most {}", fmt(max))),
+        spec.below.map(|below| format!("below {}", fmt(below))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" and ")
 }
 
 fn engine_name(name: &str) -> Name {
@@ -847,14 +873,26 @@ impl Open {
             engine,
             field,
             unit: spec.unit,
+            is_bool: spec.is_bool,
             value,
         };
         Ok((param, input))
     }
 
-    /// The value `set` gives its param, in the param's unit, inside its range.
+    /// The value `set` gives its param, in the param's unit, inside its range and on its step.
     fn param_value(&self, set: &ParamSet, label: &str, spec: &MapParam) -> Result<f64, Error> {
-        let value = match orbe_scene::parse_quantity(&set.text, &spec.unit) {
+        if spec.is_bool {
+            return match set.text.trim() {
+                "true" => Ok(1.0),
+                "false" => Ok(0.0),
+                _ => Err(Error::new(
+                    Code::Usage,
+                    format!("{label} takes true or false, not `{}`", set.text),
+                    format!("set {label} to true or false"),
+                )),
+            };
+        }
+        let value = match orbe_scene::parse_quantity(&set.text, &spec.unit, spec.format) {
             Ok(value) if value.is_finite() => value,
             Ok(_) => return Err(number_error(label, &set.text, &spec.unit)),
             Err(reason) => {
@@ -865,21 +903,36 @@ impl Open {
                 ));
             }
         };
-        let (above, below) = (spec.above, spec.below);
-        let inside =
-            above.is_none_or(|above| value > above) && below.is_none_or(|below| value < below);
+        let inside = spec.min.is_none_or(|min| value >= min)
+            && spec.max.is_none_or(|max| value <= max)
+            && spec.above.is_none_or(|above| value > above)
+            && spec.below.is_none_or(|below| value < below);
         if !inside {
-            let bounds = match (above, below) {
-                (Some(above), Some(below)) => format!("above {above} and below {below}"),
-                (Some(above), None) => format!("above {above}"),
-                (None, Some(below)) => format!("below {below}"),
-                (None, None) => unreachable!("an unbounded value is inside"),
-            };
+            let bounds = param_bounds(spec);
             return Err(Error::new(
                 Code::Value,
                 format!("{label} is {bounds}, not {value}"),
                 format!("set {label} to a value {bounds}"),
             ));
+        }
+        if let Some(step) = spec.step {
+            let lower = spec.min.or(spec.above);
+            let anchor = lower.unwrap_or(0.0);
+            if !orbe_scene::on_step(value, anchor, step) {
+                let fmt = |v: f64| match spec.unit.as_str() {
+                    "" | "1" => v.to_string(),
+                    u => format!("{v} {u}"),
+                };
+                let step_text = fmt(step);
+                let from = lower
+                    .map(|lo| format!(" from {}", fmt(lo)))
+                    .unwrap_or_default();
+                return Err(Error::new(
+                    Code::Value,
+                    format!("{label} moves in steps of {step_text}{from}, not {value}"),
+                    format!("set {label} to a multiple of {step_text}{from}"),
+                ));
+            }
         }
         Ok(value)
     }
@@ -893,6 +946,7 @@ impl Open {
             engine,
             field,
             unit,
+            is_bool,
             value,
         } = param;
         let name = input.part.clone();
@@ -900,6 +954,7 @@ impl Open {
             target: label.clone(),
             value,
             unit: unit.clone(),
+            is_bool,
             landed_ps,
             already,
         };
@@ -966,7 +1021,10 @@ impl Open {
                 hint,
             ));
         }
-        let engine = one_engine(&path, part, code)?;
+        let engine = match &spec.engine {
+            Some(engine) => engine.clone(),
+            None => one_engine(&path, part, code)?,
+        };
         Ok((label, engine, spec))
     }
 
@@ -1129,6 +1187,7 @@ impl Open {
                     Reading::Param {
                         unit: spec.unit,
                         value,
+                        is_bool: spec.is_bool,
                     },
                 )
             }

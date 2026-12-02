@@ -277,6 +277,8 @@ pub enum Data {
         target: String,
         value: f64,
         unit: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        is_bool: bool,
         landed_ps: u64,
         #[serde(default, skip_serializing_if = "is_false")]
         already: bool,
@@ -421,6 +423,8 @@ pub enum Reading {
     Param {
         unit: String,
         value: f64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        is_bool: bool,
     },
     /// What a 7-segment part shows: `0` to `9`, `blank`, or `segments a,b`.
     Shown(String),
@@ -1050,7 +1054,13 @@ impl Reading {
             Reading::Text(lcd) => lcd.json(),
             Reading::Backlight(on) => json!({ "state": if *on { "lit" } else { "off" }, "on": on }),
             Reading::Shown(text) => json!({ "shown": text }),
-            Reading::Param { value, .. } => json!(value),
+            Reading::Param { value, is_bool, .. } => {
+                if *is_bool {
+                    json!(*value != 0.0)
+                } else {
+                    json!(value)
+                }
+            }
             Reading::Part {
                 state,
                 brightness,
@@ -1151,7 +1161,17 @@ impl Reading {
             Reading::Text(lcd) => lcd.text(),
             Reading::Backlight(on) => if *on { "lit" } else { "off" }.to_string(),
             Reading::Shown(text) => text.clone(),
-            Reading::Param { unit, value } => with_unit(*value, unit),
+            Reading::Param {
+                unit,
+                value,
+                is_bool,
+            } => {
+                if *is_bool {
+                    if *value != 0.0 { "true" } else { "false" }.to_string()
+                } else {
+                    with_unit(*value, unit)
+                }
+            }
             Reading::Part {
                 state,
                 brightness,
@@ -1332,15 +1352,24 @@ impl Data {
                 target,
                 value,
                 unit,
+                is_bool,
                 landed_ps,
                 already,
             } => {
-                let mut body = json!({
-                    "ref": format!("@{target}"),
-                    "value": value,
-                    "unit": unit,
-                    "landed_ps": landed_ps,
-                });
+                let mut body = if *is_bool {
+                    json!({
+                        "ref": format!("@{target}"),
+                        "value": *value != 0.0,
+                        "landed_ps": landed_ps,
+                    })
+                } else {
+                    json!({
+                        "ref": format!("@{target}"),
+                        "value": value,
+                        "unit": unit,
+                        "landed_ps": landed_ps,
+                    })
+                };
                 if *already {
                     body["already"] = json!(true);
                 }
@@ -1469,10 +1498,15 @@ impl Data {
                 target,
                 value,
                 unit,
+                is_bool,
                 landed_ps,
                 already,
             } => {
-                let shown = with_unit(*value, unit);
+                let shown = if *is_bool {
+                    if *value != 0.0 { "true" } else { "false" }.to_string()
+                } else {
+                    with_unit(*value, unit)
+                };
                 if *already {
                     let _ = write!(out, "{target} is already {shown}");
                 } else {

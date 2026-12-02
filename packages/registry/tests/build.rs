@@ -637,6 +637,71 @@ fn a_required_param_with_no_example_is_refused_at_that_param() {
 }
 
 #[test]
+fn step_that_does_not_divide_range_is_refused_at_registry_build() {
+    for step in ["0.3", "2"] {
+        let part = format!(
+            r#"{{
+  "format": 8,
+  "part": "lamp",
+  "version": "1.2.0",
+  "title": "Lamp",
+  "license": "MIT",
+  "pins": {{ "a": [1], "b": [2] }},
+  "params": {{
+    "resistance": {{ "unit": "ohm", "min": 0.1, "max": 0.9, "step": {step}, "default": 0.1, "sets": "/resistance" }}
+  }},
+  "model": {{
+    "kind": "resistor",
+    "resistance": {{ "value": 0.1, "unit": "ohm", "source": "user" }},
+    "ratings": {{ "power": null }}
+  }}
+}}
+"#
+        );
+        let src = third_party();
+        put(src.path(), "parts/lamp/part.jsonc", &part);
+        fs::remove_dir_all(src.path().join("blocks")).unwrap();
+        let found = match build(src.path()) {
+            Err(Error::Check(found)) => found,
+            Err(other) => panic!("step {step}: {other}"),
+            Ok(_) => panic!("step {step}: the build accepted a step that does not divide 0.1..0.9"),
+        };
+        assert!(
+            found.iter().any(|d| d.code == Code::Param
+                && d.file == "parts/lamp/part.jsonc"
+                && d.message.contains("resistance")
+                && d.message.contains("0.1")
+                && d.message.contains("0.9")
+                && d.message.contains(step)),
+            "step {step}: {found:#?}"
+        );
+    }
+
+    // A step that divides the range (0.02..4 step 0.01) still builds cleanly.
+    let valid = r#"{
+  "format": 8,
+  "part": "lamp",
+  "version": "1.2.0",
+  "title": "Lamp",
+  "license": "MIT",
+  "pins": { "a": [1], "b": [2] },
+  "params": {
+    "resistance": { "unit": "ohm", "min": 0.02, "max": 4, "step": 0.01, "default": 0.5, "sets": "/resistance" }
+  },
+  "model": {
+    "kind": "resistor",
+    "resistance": { "value": 0.5, "unit": "ohm", "source": "user" },
+    "ratings": { "power": null }
+  }
+}
+"#;
+    let src = third_party();
+    put(src.path(), "parts/lamp/part.jsonc", valid);
+    fs::remove_dir_all(src.path().join("blocks")).unwrap();
+    build(src.path()).expect("0.02..4 step 0.01 must build cleanly");
+}
+
+#[test]
 fn every_item_is_a_part_or_a_block_of_the_repo() {
     let registry = build(&repo()).unwrap();
     // A file beside the folders, such as blocks/README.md, is not an item.
