@@ -310,7 +310,7 @@ fn a_ref_with_nothing_to_read_says_what_can_be_read() {
     assert_eq!(error["code"], "unknown_ref", "{error}");
     assert_eq!(
         error["message"],
-        "@nano.D9.i: `nano.D9` is a pin; it reads its level and voltage as `@nano.D9`, and a quantity such as current is read on a part"
+        "@nano.D9.i: `nano.D9` is a pin, read as `@nano.D9`, and a quantity such as current is read on a part"
     );
     let hint = error["hint"].as_str().unwrap();
     assert!(

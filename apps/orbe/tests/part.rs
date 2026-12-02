@@ -173,13 +173,23 @@ fn a_chip_prints_its_summary_categories_and_datasheet_url() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega48A-PA-88A-PA-168A-PA-328-P-DS-DS40002061B.pdf"),
-        "{stdout}"
+        !stdout.contains("https://"),
+        "doc links stay in --json:\n{stdout}"
     );
     assert!(
         stdout.contains("categories  microcontroller, avr, dip"),
         "{stdout}"
     );
+    let (code, stdout, stderr) = orbe(&["part", "atmega328p-dip28", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let data = card_json(&stdout);
+    let docs = data["docs"].as_array().unwrap();
+    assert!(docs.iter().any(|doc| {
+        doc["url"].as_str()
+            == Some(
+                "https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega48A-PA-88A-PA-168A-PA-328-P-DS-DS40002061B.pdf",
+            )
+    }));
 }
 
 #[test]
@@ -419,6 +429,9 @@ fn search_finds_a_block_and_part_describes_it() {
         stdout.contains("a Block. install it with `orbe add nano-led-fade` in an empty folder\n"),
         "{stdout}"
     );
+    assert!(!stdout.contains("\nhash  "), "{stdout}");
+    assert!(!stdout.contains("\ndocs\n"), "{stdout}");
+    assert!(!stdout.contains("\nfiles\n"), "{stdout}");
     let (code, stdout, stderr) = orbe(&["part", "fade"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.starts_with("nano-led-fade  "), "{stdout}");
@@ -508,7 +521,9 @@ fn a_unique_id_segment_prints_that_part_and_several_list_like_an_unknown_id() {
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.starts_with("diode-1n4007  "), "{stdout}");
     assert!(stdout.contains("license  MIT OR Apache-2.0\n"), "{stdout}");
-    assert!(stdout.contains("\nhash  sha256:"), "{stdout}");
+    assert!(!stdout.contains("\nhash  "), "{stdout}");
+    assert!(!stdout.contains("\ndocs\n"), "{stdout}");
+    assert!(!stdout.contains("\nfiles\n"), "{stdout}");
     assert!(stdout.contains("power  unrated\n"), "{stdout}");
 
     let (code, stdout, stderr) = orbe(&["part", "1N4007", "--json"]);
@@ -598,6 +613,94 @@ fn unknown_id_suggestions_skip_unlisted_parts() {
     let (code, stdout, stderr) = orbe(&["part", "esp32s3-qfn56"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.starts_with("esp32s3-qfn56  "), "{stdout}");
+}
+
+fn ratings_of(text: &str) -> &str {
+    let rest = text
+        .split_once("\nratings\n")
+        .unwrap_or_else(|| panic!("no ratings section:\n{text}"))
+        .1;
+    rest.split_once("\n\n").unwrap_or((rest, "")).0
+}
+
+/// A board has no ratings of its own. The text lists each direct dependency that states a
+/// number, once, under that part's id. A leaf part keeps its own ratings.
+#[test]
+fn a_board_prints_ratings_from_its_chips() {
+    let (code, stdout, stderr) = orbe(&["part", "led-5mm"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        ratings_of(&stdout),
+        "  current  30 mA, mean with a 1 ms time constant, peak 160 mA\n  power  75 mW, mean with a 10.2 ms time constant\n  reverse_voltage  5 V"
+    );
+    assert!(
+        stdout.contains("datasheet  Kingbright WP7113ID"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("\nhash  "), "{stdout}");
+    assert!(!stdout.contains("\ndocs\n"), "{stdout}");
+    assert!(!stdout.contains("\nfiles\n"), "{stdout}");
+    assert!(stdout.contains("\nbuy\n"), "{stdout}");
+
+    let (code, stdout, stderr) = orbe(&["part", "nano-board"]);
+    assert_eq!(code, 0, "{stderr}");
+    let ratings = ratings_of(&stdout);
+    assert!(
+        ratings.contains("  atmega328p-tqfp32\n    pin_current  40 mA"),
+        "{ratings}"
+    );
+    assert!(
+        ratings.contains("  ams1117-sot223\n    current  1 A, peak"),
+        "{ratings}"
+    );
+    assert!(
+        ratings.contains("  ch340g\n    rail.current  30 mA, peak"),
+        "{ratings}"
+    );
+    assert_eq!(ratings.matches("led-0603").count(), 1, "{ratings}");
+    assert!(!ratings.contains("capacitor-0603"), "{ratings}");
+    assert!(!ratings.contains("resistor-0603"), "{ratings}");
+    assert!(!ratings.contains("unrated"), "{ratings}");
+
+    let (code, stdout, stderr) = orbe(&["part", "uno-board"]);
+    assert_eq!(code, 0, "{stderr}");
+    let ratings = ratings_of(&stdout);
+    assert!(
+        ratings.contains("  atmega328p-dip28\n    pin_current  40 mA"),
+        "{ratings}"
+    );
+    assert!(
+        ratings.contains("  ams1117-sot223\n    current  1 A, peak"),
+        "{ratings}"
+    );
+    assert!(!ratings.contains("capacitor-0603"), "{ratings}");
+
+    let (code, stdout, stderr) = orbe(&["part", "esp32s3-devkitc-1"]);
+    assert_eq!(code, 0, "{stderr}");
+    let ratings = ratings_of(&stdout);
+    assert!(ratings.contains("  esp32s3-wroom-1-n16r8\n"), "{ratings}");
+    assert!(ratings.contains("    supply_voltage  3.6 V"), "{ratings}");
+    assert!(
+        ratings.contains("  sgm2212-sot223\n    current  800 mA, peak"),
+        "{ratings}"
+    );
+    assert!(!ratings.contains("capacitor-0603"), "{ratings}");
+
+    for id in ["led-5mm", "nano-board", "uno-board", "esp32s3-devkitc-1"] {
+        let (code, stdout, stderr) = orbe(&["part", id, "--json"]);
+        assert_eq!(code, 0, "{id} {stderr}");
+        let data = card_json(&stdout);
+        assert!(
+            data["hash"].as_str().unwrap().starts_with("sha256:"),
+            "{id}"
+        );
+        assert!(data.get("docs").is_some(), "{id}");
+        let files = data["files"].as_array().unwrap();
+        assert!(!files.is_empty(), "{id}");
+        assert!(files.iter().all(|file| {
+            file["sha256"].as_str().unwrap().len() == 64 && file["bytes"].is_u64()
+        }));
+    }
 }
 
 #[test]
