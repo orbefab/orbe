@@ -2,7 +2,7 @@
 
 The engine reads a resolved netlist and writes a deterministic run folder. `orbe-scene` turns a scene into that netlist, and `orbe-session` runs it live.
 
-The input is JSON. The folder holds `manifest.json`, `netlist.json`, `diagnostics.json`, and `observations.json`, and a transient run adds `traces/`. The engine solves resistors, voltage and current sources, diodes, LEDs, transistors, op-amps, capacitors, inductors, relays and timed switches at one operating point or over time, runs ATmega328P and ESP32-S3 firmware instruction by instruction, models devices (`bmp280`, `cst816`, `dht22`, `ds18b20`, `hc595`, `hc_sr04`, `hd44780`, `hd44780_i2c`, `max7219`, `sg90`, `ssd1306`, `st77916`, `ws2812`, plus `pulses_replay` and `spi_replay` test drivers), and reports parts run past their ratings.
+The input is JSON. The folder holds `manifest.json`, `netlist.json`, `diagnostics.json`, and `observations.json`, and a transient run adds `traces/`. The engine solves resistors, voltage and current sources, diodes, LEDs, transistors, op-amps, capacitors, inductors, relays and timed switches at one operating point or over time, runs ATmega328P and ESP32-S3 firmware instruction by instruction, models devices (`bmp280`, `cst816`, `dht22`, `ds18b20`, `hc595`, `hc_sr04`, `hc_sr501`, `hd44780`, `hd44780_i2c`, `max7219`, `sg90`, `ssd1306`, `st77916`, `ws2812`, plus `pulses_replay` and `spi_replay` test drivers), and reports parts run past their ratings.
 
 ## Crates
 

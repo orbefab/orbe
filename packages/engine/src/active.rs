@@ -662,6 +662,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool) -> Chip {
         Active::Cst816(dev) => cst816::chip(part, dev),
         Active::Dht22(dev) => dht22::chip(part, dev),
         Active::Ds18b20(dev) => ds18b20::chip(part, dev),
+        Active::HcSr501(dev) => crate::device::hc_sr501::chip(part, dev),
         Active::Bmp280(dev) => bmp280::chip(part, dev),
         Active::Hc595(dev) => hc595::chip(part, dev),
         Active::HcSr04(dev) => hc_sr04::chip(part, dev),
@@ -812,12 +813,7 @@ fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diag
     let chip = &circuit.actives[k];
     let part_id = chip.part.expect("a gated chip is a part");
     let part = Ref::Part(circuit.netlist.part(part_id).name.clone());
-    let vcc = chip
-        .outputs
-        .first()
-        .map(|output| output.vcc)
-        .or_else(|| chip.draw.map(|(vcc, _)| vcc))
-        .expect("a gated chip has a supply");
+    let (vcc, _) = rails(chip).expect("a gated chip has a supply");
     let net = Ref::Net(circuit.netlist.net_name(vcc).clone());
     Diagnostic::ChipSupplyCycling {
         part,
@@ -827,26 +823,28 @@ fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diag
     }
 }
 
+/// A chip's supply rails: its draw's, or else its first output's. Every output shares them, or
+/// drives from a level of its own over their ground alone, as a module's regulated output does:
+/// an output whose `vcc` is its `gnd`.
+fn rails(chip: &Chip) -> Option<(NetId, NetId)> {
+    let (vcc, gnd) = chip
+        .draw
+        .or_else(|| chip.outputs.first().map(|output| (output.vcc, output.gnd)))?;
+    debug_assert!(
+        chip.outputs.iter().all(|other| {
+            (other.vcc, other.gnd) == (vcc, gnd) || (other.vcc == gnd && other.gnd == gnd)
+        }),
+        "a chip's outputs share its rails, or sit over its ground alone"
+    );
+    Some((vcc, gnd))
+}
+
 /// The watch whose level is [`Powered`] for a chip with outputs or a draw and a minimum supply,
 /// from its rails' `V(VCC) - V(GND)`: high once that rises to the minimum, low once it falls
 /// below the release supply. `None` for a chip that drives at any supply.
 pub(crate) fn supply_watch(chip: &Chip) -> Option<Watch> {
     let min = chip.core.min_supply_v()?;
-    let (vcc, gnd) = chip
-        .outputs
-        .first()
-        .map(|output| (output.vcc, output.gnd))
-        .or(chip.draw)?;
-    debug_assert!(
-        chip.outputs
-            .iter()
-            .all(|other| (other.vcc, other.gnd) == (vcc, gnd)),
-        "a chip's outputs share its rails"
-    );
-    debug_assert!(
-        chip.draw.is_none_or(|draw| draw == (vcc, gnd)),
-        "a chip's draw shares its rails"
-    );
+    let (vcc, gnd) = rails(chip)?;
     let release = chip.core.release_supply_v().unwrap_or(min);
     debug_assert!(release <= min, "a chip releases at or below its minimum");
     let margin = SUPPLY_BOUND_INSIDE_V.min(0.25 * release);

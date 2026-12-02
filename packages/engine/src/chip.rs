@@ -86,6 +86,7 @@ pub(crate) enum Active<'n> {
     Cst816(&'n Cst816),
     Dht22(&'n Dht22),
     Ds18b20(&'n Ds18b20),
+    HcSr501(&'n crate::device::HcSr501),
     Bmp280(&'n Bmp280),
     Hc595(&'n Hc595),
     HcSr04(&'n HcSr04),
@@ -110,6 +111,7 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Cst816(dev) => Kind::Active(Active::Cst816(dev)),
         Chip::Dht22(dev) => Kind::Active(Active::Dht22(dev)),
         Chip::Ds18b20(dev) => Kind::Active(Active::Ds18b20(dev)),
+        Chip::HcSr501(dev) => Kind::Active(Active::HcSr501(dev)),
         Chip::Bmp280(dev) => Kind::Active(Active::Bmp280(dev)),
         Chip::Hc595(dev) => Kind::Active(Active::Hc595(dev)),
         Chip::HcSr04(dev) => Kind::Active(Active::HcSr04(dev)),
@@ -152,6 +154,7 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::Cst816(_)
         | Chip::Dht22(_)
         | Chip::Ds18b20(_)
+        | Chip::HcSr501(_)
         | Chip::Bmp280(_)
         | Chip::Hc595(_)
         | Chip::HcSr04(_)
@@ -179,6 +182,7 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Cst816(_)
         | Chip::Dht22(_)
         | Chip::Ds18b20(_)
+        | Chip::HcSr501(_)
         | Chip::Bmp280(_)
         | Chip::Hc595(_)
         | Chip::HcSr04(_)
@@ -270,6 +274,7 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Cst816(_) => &crate::device::cst816::DC_PATHS,
         Chip::Dht22(_) => &crate::device::dht22::DC_PATHS,
         Chip::Ds18b20(_) => &crate::device::ds18b20::DC_PATHS,
+        Chip::HcSr501(_) => &crate::device::hc_sr501::DC_PATHS,
         Chip::Bmp280(_) => &crate::device::bmp280::DC_PATHS,
         Chip::Hc595(_) => &crate::device::hc595::DC_PATHS,
         Chip::HcSr04(_) => &crate::device::hc_sr04::DC_PATHS,
@@ -294,6 +299,7 @@ pub(crate) fn temperature_rating(
         Chip::Bmp280(dev) => Some((dev.ratings.temperature.as_ref()?, dev.supplies())),
         Chip::Atmega328p(_)
         | Chip::Esp32s3(_)
+        | Chip::HcSr501(_)
         | Chip::Hc595(_)
         | Chip::HcSr04(_)
         | Chip::Max7219(_)
@@ -327,6 +333,7 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::Ws2812(chain) => crate::device::ws2812::pin_ratings(chain),
         Chip::Dht22(dev) => crate::device::dht22::pin_ratings(dev),
         Chip::Ds18b20(dev) => crate::device::ds18b20::pin_ratings(dev),
+        Chip::HcSr501(dev) => crate::device::hc_sr501::pin_ratings(dev),
         Chip::Sg90(dev) => crate::device::sg90::pin_ratings(dev),
         Chip::Cst816(dev) => crate::device::cst816::pin_ratings(dev),
         Chip::St77916(panel) => crate::device::st77916::pin_ratings(panel),
