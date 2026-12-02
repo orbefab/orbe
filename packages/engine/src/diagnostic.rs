@@ -348,10 +348,12 @@ pub enum ProtocolRule {
     /// A 1-Wire temperature sensor answered `Read Scratchpad [BEh]` with stale data while a
     /// `Convert T [44h]` conversion was still running.
     Converting,
+    /// An ultrasonic sensor saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it.
+    TriggerWidth,
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 25] = [
+    pub(crate) const ALL: [ProtocolRule; 26] = [
         ProtocolRule::Command,
         ProtocolRule::PixelFormat,
         ProtocolRule::SdaWhileSclHigh,
@@ -377,6 +379,7 @@ impl ProtocolRule {
         ProtocolRule::LowSupply,
         ProtocolRule::ParasitePower,
         ProtocolRule::Converting,
+        ProtocolRule::TriggerWidth,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -412,6 +415,7 @@ impl ProtocolRule {
             "low_supply" => Some(ProtocolRule::LowSupply),
             "parasite_power" => Some(ProtocolRule::ParasitePower),
             "converting" => Some(ProtocolRule::Converting),
+            "trigger_width" => Some(ProtocolRule::TriggerWidth),
             _ => None,
         }
     }
@@ -1848,6 +1852,18 @@ impl Diagnostic {
                 format!(
                     "{part} answered Read Scratchpad with stale data while a temperature conversion was in progress, breaking rule {} at {} ps, the first time",
                     rule_text(&ProtocolRule::Converting),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::TriggerWidth,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} ignored a TRIG pulse shorter than 10 us, breaking rule {} at {} ps, the first time",
+                    rule_text(&ProtocolRule::TriggerWidth),
                     at.as_ps()
                 )
             }
