@@ -1,0 +1,48 @@
+// The sensor is the engine's ds18b20 device on a 1-Wire bus. DQ is open drain, so the bus needs a
+// pull-up, about 4.7 kohm to VDD. Each sensor answers the bus's ROM search with its own 64-bit
+// ROM: family 0x28, a 48-bit serial and a CRC. The serial comes from the part's name in the
+// scene unless the `serial` param sets it, so two sensors on one bus differ by default.
+{
+  "format": 7,
+  "part": "ds18b20",
+  "version": "0.1.0",
+  "title": "DS18B20 1-Wire digital thermometer (TO-92)",
+  "summary": "1-Wire digital thermometer, -55 to 125 °C, 9 to 12 bits. DQ needs a pull-up. A read returns the last finished conversion, and a 12-bit one takes 750 ms.",
+  "tags": ["ds18b20", "temperature", "thermometer", "sensor", "1-wire", "one-wire", "onewire", "dallas", "digital", "to-92", "through-hole"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Maxim Integrated DS18B20 datasheet, REV 042208": "https://cdn-shop.adafruit.com/datasheets/DS18B20.pdf",
+  },
+  "real": { "maker": "Maxim Integrated", "number": "DS18B20+", "datasheet": "Maxim Integrated DS18B20 datasheet, REV 042208" },
+  "pins": { "GND": [1], "DQ": [2], "VDD": [3] },
+  "params": {
+    "serial": { "unit": "1", "default": null, "min_exclusive": -1, "max_exclusive": 281474976710656, "sets": "/serial" },
+  },
+  "model": {
+    "kind": "ds18b20",
+    "pins": { "GND": "GND", "DQ": "DQ", "VDD": "VDD" },
+    "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 9 Figure 10, the DQ pin's pull-down drawn as a 100 ohm MOSFET; p. 19 sink current IL at least 4.0 mA at VI/O = 0.4 V agrees, 0.4 V / 4 mA = 100 ohm", "basis": "typical" } } },
+    "input_threshold": {
+      "low": { "value": 0.8, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 DC Electrical Characteristics, input logic-low VIL at most +0.8 V", "basis": "max" } } },
+      "high": { "value": 2.2, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 DC Electrical Characteristics, input logic-high VIH at least +2.2 V on local power", "basis": "min" } } },
+    },
+    "ratings": {
+      "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 DC Electrical Characteristics, supply voltage VDD on local power +3.0 V to +5.5 V", "basis": "min" } } },
+      "supply_max": { "value": 5.5, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 DC Electrical Characteristics, supply voltage VDD on local power +3.0 V to +5.5 V", "basis": "max" } } },
+      "supply_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 Absolute Maximum Ratings, voltage range on any pin relative to ground -0.5 V to +6.0 V", "basis": "absolute_max" } } },
+      "pin_margin": { "value": 0.5, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 Absolute Maximum Ratings, voltage range on any pin relative to ground -0.5 V to +6.0 V", "basis": "absolute_max" } } },
+      "temperature": {
+        "min": { "value": -55.0, "unit": "degC", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 Absolute Maximum Ratings, operating temperature range -55 °C to +125 °C", "basis": "min" } } },
+        "max": { "value": 125.0, "unit": "degC", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 Absolute Maximum Ratings, operating temperature range -55 °C to +125 °C", "basis": "max" } } },
+      },
+    },
+  },
+  "not_simulated": [
+    { "what": "parasite power", "why": "A real DS18B20 can run from DQ with VDD grounded, and the simulated one does not answer that way and warns." },
+    { "what": "accuracy and drift", "why": "A real DS18B20 reads within 0.5 C from -10 to 85 C and 2 C elsewhere, and the simulated one reads the world's value exactly." },
+    { "what": "-55 to -40 C", "why": "A real DS18B20 measures down to -55 C, and the simulated world's temperature stops at -40 C." },
+    { "what": "thermal lag and self-heating", "why": "A real DS18B20 takes seconds to follow the air and warms itself a little, and the simulated one reads the world at each conversion's end." },
+    { "what": "timing spread", "why": "A real DS18B20's conversion and slot timing vary from part to part, and the simulated one converts in the sheet's maximum time every time." },
+    { "what": "EEPROM between runs", "why": "A real DS18B20 keeps TH, TL and its resolution in EEPROM through 50k writes, and the simulated one keeps them only within one run." },
+  ],
+}

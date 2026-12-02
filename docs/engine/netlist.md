@@ -1384,6 +1384,27 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 A `dht22`'s `ratings` object is optional, with an optional `supply_min` on `VCC` and an optional `temperature` range. `parts/dht22` carries -40 to 80 degC, the measuring range of the AM2302 Technical Manual's table 3 (page 2), whose note 1 limits the working scope to the same range. The sheet gives no narrower range for its accuracy, only figure 3's error curve over it. Past either end the part reads that end, which the sheet does not specify, and warns [`rating.temperature`](diagnostics.md#ratingtemperature). A `dht22` has no `i`, `v`, or `p`. Its logic signal is `DATA`. It joins `DATA` to `GND` through the stage its drive stamps. `VCC` draws no current, so it needs another DC path.
 
+### DS18B20
+
+`kind` is `ds18b20`, a Maxim DS18B20 1-Wire digital thermometer. It is an active chip with no clock of its own and a 1-Wire target. Pins are `GND`, `DQ` and `VDD`. Every pin is required. `DQ` is open drain into `GND` behind `low_resistance`, and the part reads `DQ` through `input_threshold`, fixed volts over `GND`. The bus needs a pull-up, which is not part of this kind. It reads the netlist's `temperature`, which the netlist's `world` must declare.
+
+Every value is the Maxim DS18B20 datasheet's, REV 042208. A low on `DQ` of at least 300 us is a reset. 30 us after `DQ` rises the part pulls it low for 120 us, its presence pulse (`tPDHIGH`, `tPDLOW`, p. 15 and p. 20). A shorter low is a time slot: a write slot reads as 1 when the line rises within 30 us and as 0 otherwise, and in a read slot the part sends a 0 by holding `DQ` low from 100 ns to 30 us after the fall. Parts on one bus share it as a wired AND, so a ROM search finds each of them.
+
+The ROM is family code `0x28`, the 48-bit `serial` least significant byte first, and a CRC-8. Without `serial` the serial is the first 6 bytes of the SHA-256 of the part's name, so two parts on one bus differ. The ROM commands are Search ROM, Read ROM, Match ROM, Skip ROM and Alarm Search, and the function commands are Convert T, Write, Read and Copy Scratchpad, Recall E2 and Read Power Supply, which reads 1, external power. Convert T takes the sheet's maximum time for the resolution, 93.75, 187.5, 375 or 750 ms from 9 to 12 bits (p. 8 Table 2), and read slots during it read 0 and then 1. At its end the part reads the world, clamps it to -55 to 125 degC, and stores it in 1/16 degC steps, rounded to the resolution, with the low bits that resolution leaves undefined set to 0. The scratchpad powers up at 85 degC and 12 bits. `TH`, `TL` and the resolution live in an EEPROM that Copy Scratchpad writes in 2 ms, kept for one run only. The alarm flag is set when the whole degrees of a reading are at or above `TH` or at or below `TL`.
+
+A reset with `VDD` at or below 0.1 V over `GND` gets no presence pulse and is `chip.protocol` rule `parasite_power` the first time, since parasite power is not modelled. A Read Scratchpad during a conversion answers the last finished reading and is rule `converting` the first time. The conversion runs on. Read slots right after Convert T are the way to wait, and break no rule. The part runs once `VDD` reaches 3.0 V and is off below 2.7 V: it leaves `DQ` released, ends any conversion and powers up again at 85 degC. `VDD` draws 1 mA while it converts or writes the EEPROM and 750 nA otherwise (p. 19).
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `low_resistance` | `ohm` | the resistor's |
+| `input_threshold.low` | `V` | at least 0, else rule `non_negative` |
+| `input_threshold.high` | `V` | the resistor's |
+| `serial` | `1` | an integer from 0 to 2^48 - 1, else rule `serial`; optional |
+
+A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.unit` with the same field. `input_threshold.low` must be at most `input_threshold.high`. Above it is rule `above_high` on `low`.
+
+A `ds18b20`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VDD`, `supply_voltage`, the ceiling on `VDD` and `DQ` over `GND`, `pin_margin`, how far they may sit below `GND`, and a `temperature` range. `parts/ds18b20` carries the sheet's 3.0 V to 5.5 V supply, its -0.5 V to 6.0 V absolute maximum on any pin, and its -55 to 125 degC operating range (p. 19). A supply above `supply_max` and below `supply_voltage` keeps the part running and warns `rating.voltage`. A `ds18b20` has no `i`, `v`, or `p`. Its logic signal is `DQ`.
+
 ### BMP280
 
 `kind` is `bmp280`, a Bosch BMP280 temperature and pressure sensor, BST-BMP280-DS001-26. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VDDIO`, `GND`, `CSB`, `SDI`, `SCK` and `SDO`. Every pin is required. `SDI` is open drain into `GND` behind `low_resistance`. `SCK`, `CSB` and `SDO` are inputs. The part reads those four through `input_threshold`, fractions of `VDDIO`. It does not hold `SCK`. `SDO` low selects address 0x76 and `SDO` high selects 0x77. `CSB` low is SPI mode: the part does not answer on I2C, and the first time is `chip.protocol` rule `spi`. A `1` written to `spi3w_en` is rule `spi3w`. 3-wire SPI and every SPI transfer are not modelled.
@@ -1572,7 +1593,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280`), and `temperature` on `dht22` and `bmp280`, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dht22`, `sg90`, `ne555`, `cst816`, `st77916`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280`), `temperature` on `dht22` and `bmp280`, and every `ds18b20` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dht22`, `sg90`, `ne555`, `cst816`, `st77916`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1598,6 +1619,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `hc595` | `pin_current`, `supply_current`, `input_margin`, `output_margin`, optional `supply_min` | each of `QA`–`QH` and `QHp`, the current through `VCC` and `GND`, and each input and output voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `max7219` | `rail_margin`, `supply_voltage`, `input_voltage`, `supply_current`, optional `supply_min` | the current through `VCC` and `GND`, `VCC`, `DIN`, `CLK` and `LOAD` voltage over `GND`, and `DOUT` and `ISET` within `rail_margin` of the rails, each named `#<part>.pin.<pin>` |
 | `dht22` | optional `supply_min`, `temperature` | `VCC` over `GND`, named `#<part>.pin.VCC`, and the world's temperature, named `#<part>` |
+| `ds18b20` | optional `supply_min`, `supply_max`, `supply_voltage`, `pin_margin`, `temperature` | `VDD` and `DQ` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `sg90`, `cst816`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |
 | `current_source`, `inductor`, `relay`, `spi_replay`, `pulses_replay` | none | |

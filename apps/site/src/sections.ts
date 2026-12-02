@@ -38,6 +38,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   // Sensors
   bmp280: "Sensors",
   dht22: "Sensors",
+  ds18b20: "Sensors",
   "gy-bmp280": "Sensors",
   "ldr-5mm": "Sensors",
   "thermistor-ntc-10k": "Sensors",
