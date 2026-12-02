@@ -438,6 +438,9 @@ EXCLUDED_APPS: dict[str, str] = {
     ),
     "blocks/devkitc-gy-bmp280": "requires external GY-BMP280 sensor on I2C0 (unmodeled in QEMU)",
     "blocks/devkitc-ds18b20": "reads external DS18B20 1-Wire sensors on a GPIO (no such device in QEMU)",
+    "blocks/devkitc-rotary-encoder": (
+        "counts external KY-040 encoder contacts with PCNT (no such device in QEMU, which holds the pins still)"
+    ),
     # External GPIO input / IO_MUX pull-ups
     "packages/scene/tests/fixtures/esp32s3-stock-button": (
         "IO_MUX is unimplemented in QEMU; INPUT_PULLUP reads LOW ('down' instead of 'open')"

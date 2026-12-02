@@ -317,7 +317,7 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
         : (value) => ((value - by.min) / (by.max - by.min) - 0.5) * radians,
       channel: horn ? hornChannel : paramChannel,
       horn,
-      value: horn ? 90 : typeof own === "number" ? own : joint.continuous ? 0 : (by.min + by.max) / 2,
+      value: joint.continuous ? (horn || typeof own !== "number" ? 0 : own) : horn ? 90 : typeof own === "number" ? own : (by.min + by.max) / 2,
     };
     // A composite part may turn a child's node, which the child draws after this body.
     const slash = joint.node.indexOf("/");

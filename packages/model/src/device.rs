@@ -174,7 +174,8 @@ pub enum View<'a> {
         frame: &'a [u8],
         panel: Panel,
     },
-    /// The shaft angle in millidegrees. 0 is one end of the travel and 180_000 the other.
+    /// The shaft angle in millidegrees. On a servo 0 is one end of the travel and 180_000 the
+    /// other. On an encoder it is unbounded, positive clockwise from where the shaft started.
     Degrees(i32),
 }
 

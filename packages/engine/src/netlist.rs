@@ -24,7 +24,8 @@ use crate::world::{Quantity, World};
 use crate::chip::Ne555;
 use crate::device::{
     Bmp280, Cst816, Declared, Dht22, Ds18b20, Events, HcSr04, Hd44780, Hd44780I2c, LiveInputs,
-    Max7219, Mpu6050, PulsesReplay, Row, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
+    Max7219, Mpu6050, PulsesReplay, QuadratureEncoder, Row, Sg90, SpiReplay, Ssd1306, St77916,
+    Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
 
@@ -337,7 +338,8 @@ impl Model {
             | Chip::Max7219(_)
             | Chip::Ws2812(_)
             | Chip::PulsesReplay(_)
-            | Chip::Sg90(_) => Vec::new(),
+            | Chip::Sg90(_)
+            | Chip::QuadratureEncoder(_) => Vec::new(),
             #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(_) => Vec::new(),
         }
@@ -371,6 +373,11 @@ impl Model {
                 Some((&crate::device::pulses_replay::ROW, no_events, no_inputs))
             }
             Chip::Sg90(_) => Some((&crate::device::sg90::ROW, no_events, no_inputs)),
+            Chip::QuadratureEncoder(dev) => Some((
+                &crate::device::quadrature_encoder::ROW,
+                no_events,
+                &dev.inputs,
+            )),
             #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(dev) => Some((&crate::device::test_live::ROW, no_events, &dev.inputs)),
             Chip::Ne555(_) | Chip::Atmega328p(_) | Chip::Esp32s3(_) => None,
@@ -402,7 +409,8 @@ impl Model {
             | Chip::Ws2812(_)
             | Chip::PulsesReplay(_)
             | Chip::Esp32s3(_)
-            | Chip::Sg90(_) => None,
+            | Chip::Sg90(_)
+            | Chip::QuadratureEncoder(_) => None,
             #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(_) => None,
         }
@@ -414,6 +422,9 @@ impl Model {
             return None;
         };
         match chip {
+            Chip::QuadratureEncoder(dev) => {
+                Some((&crate::device::quadrature_encoder::ROW, &mut dev.inputs))
+            }
             Chip::HcSr04(dev) => Some((&crate::device::hc_sr04::ROW, &mut dev.inputs)),
             #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(dev) => Some((&crate::device::test_live::ROW, &mut dev.inputs)),
@@ -640,6 +651,7 @@ pub enum Chip {
     PulsesReplay(Box<PulsesReplay>),
     Esp32s3(Box<Esp32s3>),
     Sg90(Box<Sg90>),
+    QuadratureEncoder(Box<QuadratureEncoder>),
     #[cfg(any(test, feature = "test-live"))]
     TestLive(Box<crate::device::test_live::TestLive>),
 }

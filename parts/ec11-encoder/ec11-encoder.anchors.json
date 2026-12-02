@@ -1,0 +1,9 @@
+{
+  "part": "ec11-encoder",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "lead-A", "also": [], "at": [-2.5, -7.5, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 2, "node": "lead-C", "also": [], "at": [0.0, -7.5, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 3, "node": "lead-B", "also": [], "at": [2.5, -7.5, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"}
+  ]
+}

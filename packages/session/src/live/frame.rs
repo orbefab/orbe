@@ -406,10 +406,17 @@ impl Open {
                 if !spec.live {
                     continue;
                 }
+                // A page draws a toggle, a slider over both bounds, or a stepper for a stepped
+                // count with no bounds, such as an encoder's detents.
                 let bounded = spec.is_bool
                     || ((spec.min.is_some() || spec.above.is_some())
                         && (spec.max.is_some() || spec.below.is_some()));
-                if !bounded {
+                let stepped = spec.step.is_some()
+                    && spec.min.is_none()
+                    && spec.above.is_none()
+                    && spec.max.is_none()
+                    && spec.below.is_none();
+                if !bounded && !stepped {
                     continue;
                 }
                 let Some(field) = spec.field.as_deref() else {

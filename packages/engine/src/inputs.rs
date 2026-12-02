@@ -109,7 +109,8 @@ impl Inputs {
                     | Chip::Ws2812(_)
                     | Chip::PulsesReplay(_)
                     | Chip::Esp32s3(_)
-                    | Chip::Sg90(_) => {
+                    | Chip::Sg90(_)
+                    | Chip::QuadratureEncoder(_) => {
                         debug_assert!(is_active(id));
                     }
                     #[cfg(any(test, feature = "test-live"))]

@@ -169,3 +169,29 @@ fn a_joint_follows_only_a_bounded_param_of_a_child_the_part_holds() {
         assert!(found.iter().any(|m| m == want), "{want}\n{found:#?}");
     }
 }
+
+#[test]
+fn a_continuous_joint_follows_a_childs_param_with_no_bounds() {
+    let joints = r#"{
+      "spin": { "node": "sw/cap", "turn": [0, 0, 1], "range": { "value": 18, "unit": "deg", "source": "user" }, "by": "sw.bounce", "continuous": true }
+    }"#;
+    let view = orbe_scene::view(&files(&stick(8, joints)), Path::new("scene.jsonc"))
+        .unwrap_or_else(|found| panic!("{found:#?}"));
+    let view = serde_json::to_value(&view).unwrap();
+    let (_, part) = view["parts"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, part)| !part["joints"].as_object().unwrap().is_empty())
+        .expect("a part with joints");
+    assert_eq!(
+        part["joints"]["spin"],
+        json!({
+            "node": "sw/cap",
+            "turn": [0.0, 0.0, 1.0],
+            "range": 18.0,
+            "by": { "param": "sw.bounce", "min": 0.0, "max": 0.0 },
+            "continuous": true
+        })
+    );
+}

@@ -1,0 +1,66 @@
+// KY-040 rotary encoder module. An EC11-type encoder with a push switch sits on a small board
+// with a 5-pin right-angle header: GND, + (VCC), SW, DT and CLK. CLK is encoder contact A and
+// DT contact B, each with a 10 kohm pull-up to VCC (R2 and R3 on the Handsontec schematic),
+// and encoder common C is GND. Pushing the shaft closes SW to GND. The schematic draws no
+// pull-up on SW, so the sketch turns on its own (INPUT_PULLUP).
+// Turn the shaft with `@<id>.detents`, a count from where it started, clockwise positive, and
+// press `@<id>.sw`. Each detent is one change of CLK and one of DT; clockwise, CLK changes
+// first. Read the shaft angle with `@<id>.encoder.angle`.
+{
+  "format": 8,
+  "part": "ky-040",
+  "version": "0.1.0",
+  "title": "Rotary encoder module with push button (KY-040)",
+  "summary": "KY-040 rotary encoder: 30 detents a turn, each one CLK and DT change, CLK first clockwise. 10k pull-ups on CLK and DT, none on SW. Set @<id>.detents; press @<id>.sw.",
+  "tags": ["encoder", "rotary-encoder", "rotary", "quadrature", "ky-040", "ky040", "ec11", "knob", "detent", "button", "switch", "input", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Handsontec Rotary Encoder for Arduino/Raspberry, data specs": "https://www.handsontec.com/dataspecs/module/Rotary%20Encoder.pdf",
+    "Joy-IT COM-KY040RE Rotary Encoder Datasheet": "https://www.joy-it.net/files/files/Produkte/COM-KY040RE/COM-KY040RE-Datasheet20201026.pdf",
+    "Alps Alpine EC11E Series catalog, update 2510": "https://tech.alpsalpine.com/cms.media/product_catalog_ec_01_ec11e_en_611f078659.pdf",
+  },
+  "real": {
+    "generic": true,
+    "maker": "Joy-IT",
+    "number": "COM-KY040RE",
+    "datasheet": "Handsontec Rotary Encoder for Arduino/Raspberry, data specs",
+  },
+  "uses": {
+    "ec11-encoder": "0.1.0",
+    "ec11-switch": "0.1.0",
+    "resistor-0603": "0.2.0",
+  },
+  "params": {
+    "detents": { "default": 0 },
+    "detent_time": { "default": "20ms" },
+  },
+  "parts": {
+    "encoder": { "type": "ec11-encoder", "detents": { "param": "detents" }, "detent_time": { "param": "detent_time" } },
+    "sw": { "type": "ec11-switch" },
+    "r2": { "type": "resistor-0603", "resistance": "10k" }, // CLK pull-up
+    "r3": { "type": "resistor-0603", "resistance": "10k" }, // DT pull-up
+  },
+  "wires": [
+    ["CLK", "encoder.A", { "kind": "trace" }],
+    ["DT", "encoder.B", { "kind": "trace" }],
+    ["GND", "encoder.C", { "kind": "trace" }],
+    ["SW", "sw.D", { "kind": "trace" }],
+    ["GND", "sw.E", { "kind": "trace" }],
+    ["VCC", "r2.a", { "kind": "trace" }],
+    ["CLK", "r2.b", { "kind": "trace" }],
+    ["VCC", "r3.a", { "kind": "trace" }],
+    ["DT", "r3.b", { "kind": "trace" }],
+  ],
+  "layout": {
+    "encoder": { "at": [-3.6, 1.5, 1.6], "rotate": [0, 0, -90] },
+    "sw": { "at": [-3.6, 1.5, 1.6], "rotate": [0, 0, -90] },
+    "r2": { "at": [6.6, 5.6, 1.6], "rotate": [0, 0, 90] },
+    "r3": { "at": [6.6, 2.8, 1.6], "rotate": [0, 0, 90] },
+  },
+  "pins": { "GND": [1], "VCC": [2], "SW": [3], "DT": [4], "CLK": [5] },
+  "not_simulated": [
+    { "what": "contact bounce", "why": "A real KY-040 bounces for a few ms at each CLK and DT change, and the simulated contacts change cleanly." },
+    { "what": "supply range", "why": "A real KY-040 is sold for 3.3 V to 5 V, and the simulated board warns only past the encoder's 5 V contact rating." },
+    { "what": "a fitted SW pull-up", "why": "Some KY-040 boards fit a 10 kohm pull-up on SW at R1, and this one leaves R1 empty, as the schematic draws it." },
+  ],
+}

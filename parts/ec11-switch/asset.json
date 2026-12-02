@@ -1,0 +1,44 @@
+{
+  "part": "ec11-switch",
+  "source": {
+    "script": "model.py",
+    "sha256": "c5e7ef00628ee219dcf76b38b76354ae9d0409b452de0b344b363e0d55aa7d55",
+    "bytes": 3464
+  },
+  "files": {
+    "ec11-switch.glb": {
+      "sha256": "3bf83b9f3aff87ca489c4c7e4a4d19c37a5222be9c6c73235d713837af5472a0",
+      "bytes": 23200
+    },
+    "ec11-switch.anchors.json": {
+      "sha256": "fd34dae0544cf7c04096d58068da13271902dd617fae40bfcc96aa1f6cc65304",
+      "bytes": 289
+    }
+  },
+  "box": {
+    "min": [-6.45, -6, -3.5],
+    "max": [6.45, 7.15, 13.5]
+  },
+  "kept_nodes": ["lead-D", "lead-E", "plunger"],
+  "draw_calls": 6,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "frame",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": ["plunger"]
+    },
+    "merge": {
+      "primitives_in": 6,
+      "primitives_out": 6
+    }
+  }
+}

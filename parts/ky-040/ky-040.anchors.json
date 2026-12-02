@@ -1,0 +1,11 @@
+{
+  "part": "ky-040",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "pin-1", "also": ["housing-1"], "at": [17.8, -3.18, 2.87], "axis": [1.0, 0.0, 0.0], "kind": "leg"},
+    {"lead": 2, "node": "pin-2", "also": ["housing-2"], "at": [17.8, -0.64, 2.87], "axis": [1.0, 0.0, 0.0], "kind": "leg"},
+    {"lead": 3, "node": "pin-3", "also": ["housing-3"], "at": [17.8, 1.9, 2.87], "axis": [1.0, 0.0, 0.0], "kind": "leg"},
+    {"lead": 4, "node": "pin-4", "also": ["housing-4"], "at": [17.8, 4.44, 2.87], "axis": [1.0, 0.0, 0.0], "kind": "leg"},
+    {"lead": 5, "node": "pin-5", "also": ["housing-5"], "at": [17.8, 6.98, 2.87], "axis": [1.0, 0.0, 0.0], "kind": "leg"}
+  ]
+}
