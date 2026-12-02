@@ -97,7 +97,7 @@
     {
       "what": "blue transmissive visibility",
       "pins": ["A", "K"],
-      "why": "Text on real blue transmissive glass needs the backlight, so the simulated text reading is blank while the backlight is dark or V0 is within 3 V of VDD.",
+      "why": "Text on real blue transmissive glass needs the backlight, so the simulated text reading is blank while the backlight is dark or the contrast is too low.",
     },
     {
       "what": "CGRAM custom characters in text readings",
