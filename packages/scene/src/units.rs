@@ -96,17 +96,17 @@ impl Unit {
     }
 }
 
-const PREFIXES: &[(&str, i32)] = &[
-    ("p", -12),
-    ("n", -9),
-    ("u", -6),
-    ("µ", -6),
-    ("μ", -6),
-    ("m", -3),
-    ("c", -2),
-    ("k", 3),
-    ("M", 6),
-    ("G", 9),
+const PREFIXES: &[(&str, i32, u32)] = &[
+    ("p", -12, 1),
+    ("n", -9, 1),
+    ("u", -6, 1),
+    ("µ", -6, 1),
+    ("μ", -6, 1),
+    ("m", -3, 1),
+    ("c", -2, crate::model::LIVE_FORMAT),
+    ("k", 3, 1),
+    ("M", 6, 1),
+    ("G", 9, 1),
 ];
 
 /// Whether `text` writes a quantity with the `c` (centi) SI prefix.
@@ -125,8 +125,9 @@ pub(crate) fn uses_centi_prefix(text: &str, unit: Unit) -> bool {
 }
 
 /// The value of `text` in `unit`, with `shift` added to its decimal exponent, so a duration can
-/// come back in picoseconds with no rounding from a multiplication.
-pub(crate) fn parse(text: &str, unit: Unit, shift: i32) -> Result<f64, String> {
+/// come back in picoseconds with no rounding from a multiplication. `format` is the declaring
+/// part's `format`, which gates prefixes added in newer formats (such as `c` in format 8).
+pub(crate) fn parse(text: &str, unit: Unit, shift: i32, format: u32) -> Result<f64, String> {
     let text = text.trim();
     let digits = number_prefix(text);
     if digits.is_empty() {
@@ -138,11 +139,13 @@ pub(crate) fn parse(text: &str, unit: Unit, shift: i32) -> Result<f64, String> {
     } else {
         PREFIXES
             .iter()
-            .find(|(p, _)| {
-                rest.strip_prefix(p)
-                    .is_some_and(|tail| tail.is_empty() || unit.written().contains(&tail))
+            .find(|(p, _, min_format)| {
+                format >= *min_format
+                    && rest
+                        .strip_prefix(p)
+                        .is_some_and(|tail| tail.is_empty() || unit.written().contains(&tail))
             })
-            .map(|(_, e)| *e)
+            .map(|(_, e, _)| *e)
             .ok_or_else(|| format!("`{rest}` is not a prefix or unit of {}", unit.as_str()))?
     };
     let (mantissa, written_exponent) = match digits.find(['e', 'E']) {
@@ -194,25 +197,37 @@ mod tests {
 
     #[test]
     fn grammar() {
-        assert_eq!(parse("220", Unit::Ohm, 0), Ok(220.0));
-        assert_eq!(parse("10k", Unit::Ohm, 0), Ok(10_000.0));
-        assert_eq!(parse("10kohm", Unit::Ohm, 0), Ok(10_000.0));
-        assert_eq!(parse("4.7 kΩ", Unit::Ohm, 0), Ok(4_700.0));
-        assert_eq!(parse("100n", Unit::Farad, 0), Ok(1e-7));
-        assert_eq!(parse("1ms", Unit::Second, 12), Ok(1e9));
-        assert_eq!(parse("2.5e3", Unit::Ohm, 0), Ok(2_500.0));
-        assert_eq!(parse("2m", Unit::Meter, 0), Ok(2.0));
-        assert_eq!(parse("50cm", Unit::Meter, 0), Ok(0.5));
-        assert_eq!(parse("20mm", Unit::Meter, 0), Ok(0.02));
-        assert_eq!(parse("1g", Unit::G, 0), Ok(1.0));
-        assert_eq!(parse("500mg", Unit::G, 0), Ok(0.5));
-        assert_eq!(parse("-45deg/s", Unit::DegPerSec, 0), Ok(-45.0));
-        assert_eq!(parse("500mdeg/s", Unit::DegPerSec, 0), Ok(0.5));
+        assert_eq!(parse("220", Unit::Ohm, 0, 1), Ok(220.0));
+        assert_eq!(parse("10k", Unit::Ohm, 0, 1), Ok(10_000.0));
+        assert_eq!(parse("10kohm", Unit::Ohm, 0, 1), Ok(10_000.0));
+        assert_eq!(parse("4.7 kΩ", Unit::Ohm, 0, 1), Ok(4_700.0));
+        assert_eq!(parse("100n", Unit::Farad, 0, 1), Ok(1e-7));
+        assert_eq!(parse("1ms", Unit::Second, 12, 1), Ok(1e9));
+        assert_eq!(parse("2.5e3", Unit::Ohm, 0, 1), Ok(2_500.0));
+        assert_eq!(parse("2m", Unit::Meter, 0, 8), Ok(2.0));
+        assert_eq!(parse("50cm", Unit::Meter, 0, 8), Ok(0.5));
+        assert_eq!(parse("20mm", Unit::Meter, 0, 8), Ok(0.02));
+        assert_eq!(parse("1g", Unit::G, 0, 8), Ok(1.0));
+        assert_eq!(parse("500mg", Unit::G, 0, 8), Ok(0.5));
+        assert_eq!(parse("-45deg/s", Unit::DegPerSec, 0, 8), Ok(-45.0));
+        assert_eq!(parse("500mdeg/s", Unit::DegPerSec, 0, 8), Ok(0.5));
+        assert_eq!(
+            parse("90c", Unit::One, 0, 4),
+            Err("`c` is not a prefix or unit of 1".to_string())
+        );
+        assert_eq!(
+            parse("1000000cohm", Unit::Ohm, 0, 7),
+            Err("`cohm` is not a prefix or unit of ohm".to_string())
+        );
+        assert_eq!(
+            parse("50cm", Unit::Meter, 0, 7),
+            Err("`cm` is not a prefix or unit of m".to_string())
+        );
         assert!(uses_centi_prefix("50cm", Unit::Meter));
         assert!(uses_centi_prefix("50c", Unit::Meter));
         assert!(!uses_centi_prefix("50mm", Unit::Meter));
         assert!(!uses_centi_prefix("2m", Unit::Meter));
-        assert!(parse("10kV", Unit::Ohm, 0).is_err());
-        assert!(parse("k10", Unit::Ohm, 0).is_err());
+        assert!(parse("10kV", Unit::Ohm, 0, 1).is_err());
+        assert!(parse("k10", Unit::Ohm, 0, 1).is_err());
     }
 }

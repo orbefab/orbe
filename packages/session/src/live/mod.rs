@@ -892,7 +892,7 @@ impl Open {
                 )),
             };
         }
-        let value = match orbe_scene::parse_quantity(&set.text, &spec.unit) {
+        let value = match orbe_scene::parse_quantity(&set.text, &spec.unit, spec.format) {
             Ok(value) if value.is_finite() => value,
             Ok(_) => return Err(number_error(label, &set.text, &spec.unit)),
             Err(reason) => {

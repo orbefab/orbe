@@ -362,3 +362,170 @@ fn card_and_param_sentence_show_range_step_unit_and_bool() {
         "a value in deg/s from -250 to 250 deg/s, step 0.5 deg/s, 0 deg/s by default"
     );
 }
+
+#[test]
+fn centi_prefix_is_refused_on_pre_format_8_parts_in_scenes() {
+    let pot7 = r#"{
+      "format": 7,
+      "part": "pot7",
+      "version": "0.1.0",
+      "title": "Format 7 pot",
+      "license": "MIT",
+      "pins": { "a": [1], "wiper": [2], "b": [3] },
+      "params": {
+        "resistance": { "unit": "ohm", "default": 10000, "min_exclusive": 0, "sets": "/resistance" },
+        "position": { "unit": "1", "default": 0.5, "min_exclusive": 0, "max_exclusive": 1, "sets": "/position", "live": true }
+      },
+      "model": {
+        "kind": "potentiometer",
+        "pins": { "a": "a", "wiper": "wiper", "b": "b" },
+        "resistance": { "value": 10000, "unit": "ohm", "source": "user" },
+        "position": { "value": 0.5, "unit": "1", "source": "user" }
+      }
+    }"#;
+    let scene = r#"{
+      "format": 1,
+      "sim": { "max_step": "10cs" },
+      "parts": {
+        "vcc": { "type": "./supply.jsonc" },
+        "pot": { "type": "./pot7.jsonc", "resistance": "1000000cohm", "position": "50c" },
+        "sensor": { "type": "./leaf.jsonc", "distance": "50cm" }
+      },
+      "wires": [
+        ["vcc.pos", "pot.a"], ["vcc.neg", "pot.b"],
+        ["vcc.pos", "sensor.VCC"], ["vcc.neg", "sensor.GND"], ["vcc.neg", "sensor.IN"]
+      ],
+      "ground": "vcc.neg"
+    }"#;
+    let files = Files::memory([
+        ("scene.jsonc", scene.as_bytes().to_vec()),
+        ("supply.jsonc", SUPPLY_PART.as_bytes().to_vec()),
+        ("pot7.jsonc", pot7.as_bytes().to_vec()),
+        ("leaf.jsonc", TEST_LIVE_LEAF.as_bytes().to_vec()),
+    ]);
+
+    let errs = match orbe_scene::read(&files, Path::new("scene.jsonc")) {
+        Ok(_) => panic!("expected `c` prefix on format-7 part and sim.max_step to fail"),
+        Err(errs) => errs,
+    };
+    let messages: Vec<&str> = errs.iter().map(|d| d.message.as_str()).collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("`cohm` is not a prefix or unit of ohm")),
+        "expected refusal of `cohm` on format-7 part, got {messages:#?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("`c` is not a prefix or unit of 1")),
+        "expected refusal of `c` on format-7 part, got {messages:#?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("`cs` is not a prefix or unit of s")),
+        "expected refusal of `cs` on sim.max_step, got {messages:#?}"
+    );
+    assert!(
+        !messages.iter().any(|m| m.contains("sensor.distance")),
+        "format-8 part's `50cm` must still be accepted, got {messages:#?}"
+    );
+
+    // `scene_parts` (used by viewers/listing) applies the same format gate.
+    let listed_scene = r#"{
+      "format": 1,
+      "parts": {
+        "pot": { "type": "./pot7.jsonc", "resistance": "1000000cohm", "position": "50c" },
+        "sensor": { "type": "./leaf.jsonc", "distance": "50cm" }
+      }
+    }"#;
+    let listed_files = Files::memory([
+        ("scene.jsonc", listed_scene.as_bytes().to_vec()),
+        ("pot7.jsonc", pot7.as_bytes().to_vec()),
+        ("leaf.jsonc", TEST_LIVE_LEAF.as_bytes().to_vec()),
+    ]);
+    let listed_errs = orbe_scene::scene_parts(&listed_files, Path::new("scene.jsonc"))
+        .expect_err("scene_parts must refuse `c` on format-7 part");
+    let listed_msgs: Vec<&str> = listed_errs.iter().map(|d| d.message.as_str()).collect();
+    assert!(
+        listed_msgs
+            .iter()
+            .any(|m| m.contains("`cohm` is not a prefix or unit of ohm")),
+        "{listed_msgs:#?}"
+    );
+    assert!(
+        listed_msgs
+            .iter()
+            .any(|m| m.contains("`c` is not a prefix or unit of 1")),
+        "{listed_msgs:#?}"
+    );
+}
+
+#[test]
+fn gate1_refuses_step_that_does_not_divide_range() {
+    let sensor = |param: &str, min: &str, max: &str, step: &str, default: &str| {
+        format!(
+            r#"{{
+  "format": 8,
+  "part": "step-sensor",
+  "version": "0.1.0",
+  "title": "Step sensor",
+  "license": "MIT",
+  "pins": {{ "VCC": [1], "GND": [2], "OUT0": [3], "OUT1": [4], "IN": [5] }},
+  "params": {{
+    "{param}": {{ "unit": "m", "min": {min}, "max": {max}, "step": {step}, "default": {default}, "sets": "/distance", "live": true }}
+  }},
+  "model": {{
+    "kind": "test_live",
+    "pins": {{ "VCC": "VCC", "GND": "GND", "OUT0": "OUT0", "OUT1": "OUT1", "IN": "IN" }},
+    "distance": {{ "value": 0.5, "unit": "m", "source": "user" }},
+    "motion": {{ "value": 0, "unit": "1", "source": "user" }}
+  }}
+}}"#
+        )
+    };
+
+    for (param, step) in [
+        ("indivisible", "0.3"),
+        ("oversized", "2"),
+        ("huge", "10000000000"),
+    ] {
+        let found = part_findings(&sensor(param, "0.1", "0.9", step, "0.1"));
+        assert_eq!(found.len(), 1, "step {step}: {found:#?}");
+        let diag = &found[0];
+        assert_eq!(diag.code, Code::Param);
+        assert!(
+            diag.message.contains(&format!("param `{param}`"))
+                && diag.message.contains("0.1")
+                && diag.message.contains("0.9")
+                && diag.message.contains(step),
+            "expected refusal naming `{param}`, min 0.1, max 0.9, step {step}; got {}",
+            diag.message
+        );
+    }
+
+    let ok = part_findings(&sensor("distance", "0.02", "4", "0.01", "0.5"));
+    assert!(ok.is_empty(), "0.02..4 step 0.01 must stay valid: {ok:#?}");
+
+    // Every one of the 798 on-grid values of 0.02..4 step 0.01 (399 in m, 399 in cm) passes.
+    let mut accepted = 0usize;
+    for cm in 2..=400 {
+        let meters = format!("{:.2}", f64::from(cm) / 100.0);
+        let value_m = orbe_scene::parse_quantity(&meters, "m", 8).unwrap();
+        assert!(
+            orbe_scene::on_step(value_m, 0.02, 0.01),
+            "{meters}m off step"
+        );
+        accepted += 1;
+
+        let centis = format!("{cm}cm");
+        let value_cm = orbe_scene::parse_quantity(&centis, "m", 8).unwrap();
+        assert!(
+            orbe_scene::on_step(value_cm, 0.02, 0.01),
+            "{centis} off step"
+        );
+        accepted += 1;
+    }
+    assert_eq!(accepted, 798);
+}

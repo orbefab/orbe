@@ -51,7 +51,7 @@ pub(crate) fn convert(files: &Files, decl: &ParamDecl, arg: &Arg, blobs: &mut Bl
                     ))
                 };
             }
-            number(*unit, *range, node).map(|v| vec![(pointer, v)])
+            number(*unit, *range, decl.format, node).map(|v| vec![(pointer, v)])
         }
         ParamKind::Bool => {
             let Some(value) = node.bool() else {
@@ -161,6 +161,7 @@ pub(crate) fn catalog_rel(rel: &str) -> Option<String> {
 pub(crate) fn number(
     unit: Unit,
     range: Range,
+    format: u32,
     node: &Node,
 ) -> Result<Value, (Code, String, String)> {
     let example = || {
@@ -187,7 +188,7 @@ pub(crate) fn number(
         }
     };
     let shift = if unit == Unit::Second { 12 } else { 0 };
-    let value = units::parse(&text, unit, shift).map_err(|reason| {
+    let value = units::parse(&text, unit, shift, format).map_err(|reason| {
         fail(
             format!(
                 "{reason}; expected a number in {}, such as {}",

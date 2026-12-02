@@ -56,11 +56,13 @@ pub use project::{
 pub use published::is_published;
 /// The SI value of `text` in `unit`, using the grammar a scene param uses: `220`, `10k`,
 /// `10kohm`, `4.7 kΩ`, `3.3V`. `unit` is the part file's unit, such as `V`, `ohm` or `1`.
-pub fn parse_quantity(text: &str, unit: &str) -> Result<f64, String> {
+/// `format` is the declaring part's `format`, which gates newer prefixes such as `c` (centi,
+/// format 8).
+pub fn parse_quantity(text: &str, unit: &str, format: u32) -> Result<f64, String> {
     let Some(unit) = units::Unit::parse(unit) else {
         return Err(format!("`{unit}` is not a unit"));
     };
-    units::parse(text, unit, 0)
+    units::parse(text, unit, 0, format)
 }
 
 /// An example of [`parse_quantity`]'s grammar for `unit`, for an error message.

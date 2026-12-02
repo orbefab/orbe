@@ -51,6 +51,8 @@ pub struct MapParam {
     /// A number param's unit, as the part file writes it, such as `1` or `ohm`. Empty for a
     /// choice, bool or a file.
     pub unit: String,
+    /// The declaring part's `format`, which gates format-specific prefixes such as `c` (format 8).
+    pub format: u32,
     /// A boolean param (`"bool": true`).
     pub is_bool: bool,
     /// The value is at least this, from `min`.
@@ -171,6 +173,7 @@ impl Circuit<'_> {
                     let param = match &decl.kind {
                         ParamKind::Number { unit, range } => MapParam {
                             unit: unit.as_str().to_string(),
+                            format: decl.format,
                             is_bool: false,
                             min: range.min,
                             max: range.max,
@@ -184,6 +187,7 @@ impl Circuit<'_> {
                         },
                         ParamKind::Bool => MapParam {
                             unit: String::new(),
+                            format: decl.format,
                             is_bool: true,
                             min: None,
                             max: None,

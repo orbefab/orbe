@@ -194,6 +194,8 @@ pub(crate) struct ParamDecl {
     pub(crate) name: String,
     /// The param's key in the part file.
     pub(crate) span: Span,
+    /// The declaring part's `format`, which gates format-specific syntax such as the `c` prefix.
+    pub(crate) format: u32,
     pub(crate) kind: ParamKind,
     /// `None` when the param is required.
     pub(crate) default: Option<Node>,
@@ -1216,8 +1218,10 @@ fn decode_sim(node: &Node, scene: &mut Scene, out: &mut Findings) {
             },
             "max_step" => {
                 let ps = match (value.str(), value.number()) {
-                    (Some(text), _) => units::parse(text, Unit::Second, 12),
-                    (None, Some(seconds)) => units::parse(&seconds.to_string(), Unit::Second, 12),
+                    (Some(text), _) => units::parse(text, Unit::Second, 12, 1),
+                    (None, Some(seconds)) => {
+                        units::parse(&seconds.to_string(), Unit::Second, 12, 1)
+                    }
                     _ => Err(format!("found {}", value.what())),
                 };
                 match ps {
@@ -1393,7 +1397,7 @@ fn decode_steps(quantity: Quantity, node: &Node, out: &mut Findings) -> Option<V
 /// A step's time: a duration after t = 0 and before the 2-hour stop, in whole picoseconds.
 fn step_time(node: &Node, out: &mut Findings) -> Option<u64> {
     let ps = match node.str() {
-        Some(text) => units::parse(text, Unit::Second, 12),
+        Some(text) => units::parse(text, Unit::Second, 12, 1),
         None => Err(format!("found {}", node.what())),
     };
     match ps {
@@ -2256,6 +2260,48 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                         );
                     }
                 }
+                if range_ok && let Some(s) = range.step {
+                    if let (Some(lo), Some(hi)) = (range.lower(), range.upper()) {
+                        let min_steps = if hi == lo {
+                            0.0
+                        } else if range.above.is_some() && range.below.is_some() {
+                            2.0
+                        } else {
+                            1.0
+                        };
+                        let divides = crate::params::on_step(hi, lo, s)
+                            && libm::round((hi - lo) / s) >= min_steps;
+                        if !divides {
+                            range_ok = false;
+                            let span = field("step").map_or(prop.key_span, |n| n.span);
+                            out.push(
+                                Code::Param,
+                                span,
+                                format!(
+                                    "param `{}`: `step` {s} does not divide the range from {lo} to {hi}",
+                                    prop.key
+                                ),
+                                format!(
+                                    "choose a `step` that divides {hi} - {lo}, or adjust the bounds so {hi} sits on the step grid from {lo}"
+                                ),
+                            );
+                        }
+                    } else if let (None, Some(hi)) = (range.lower(), range.max)
+                        && !crate::params::on_step(hi, 0.0, s)
+                    {
+                        range_ok = false;
+                        let span = field("step").map_or(prop.key_span, |n| n.span);
+                        out.push(
+                            Code::Param,
+                            span,
+                            format!(
+                                "param `{}`: `step` {s} does not divide `max` {hi} from 0",
+                                prop.key
+                            ),
+                            format!("choose a `step` that divides {hi}, or adjust `max`"),
+                        );
+                    }
+                }
                 ParamKind::Number {
                     unit: parsed,
                     range,
@@ -2299,6 +2345,7 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
         if let Some((message, hint)) = nowhere {
             out.push(Code::Param, prop.key_span, message, hint);
         }
+        let mut default_refused = false;
         if format < LIVE_FORMAT
             && let ParamKind::Number { unit, .. } = kind
         {
@@ -2307,6 +2354,9 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                     && let Some(text) = node.str()
                     && units::uses_centi_prefix(text, unit)
                 {
+                    if key == "default" {
+                        default_refused = true;
+                    }
                     out.push(
                         Code::Param,
                         node.span,
@@ -2319,7 +2369,6 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                 }
             }
         }
-        let mut default_refused = false;
         if let Some(default_node) = &default {
             match &kind {
                 ParamKind::Number { unit, range } => {
@@ -2337,9 +2386,10 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                                     .into(),
                             );
                         }
-                    } else if range_ok
+                    } else if !default_refused
+                        && range_ok
                         && let Err((_, message, hint)) =
-                            crate::params::number(*unit, *range, default_node)
+                            crate::params::number(*unit, *range, format, default_node)
                     {
                         default_refused = true;
                         out.push(
@@ -2381,7 +2431,7 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
         if let Some(example) = field("example")
             && default.is_none()
             && !matches!(kind, ParamKind::Through)
-            && let Err((message, hint)) = example_value(&prop.key, &kind, example)
+            && let Err((message, hint)) = example_value(&prop.key, &kind, format, example)
         {
             out.push(
                 Code::Param,
@@ -2393,6 +2443,7 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
         params.push(ParamDecl {
             name: prop.key.clone(),
             span: prop.key_span,
+            format,
             kind,
             default,
             default_refused,
@@ -2406,10 +2457,15 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
 
 /// Why `example` is not a value this param can show. A number is a JSON number, in the
 /// param's unit. A scene may still set that number as a string.
-fn example_value(name: &str, kind: &ParamKind, node: &Node) -> Result<(), (String, String)> {
+fn example_value(
+    name: &str,
+    kind: &ParamKind,
+    format: u32,
+    node: &Node,
+) -> Result<(), (String, String)> {
     match kind {
         ParamKind::Number { unit, range } => match node.number() {
-            Some(_) => crate::params::number(*unit, *range, node)
+            Some(_) => crate::params::number(*unit, *range, format, node)
                 .map(|_| ())
                 .map_err(|(_, message, hint)| (message, hint)),
             None => Err((

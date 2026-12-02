@@ -195,7 +195,7 @@ fn written(
     }
     match &decl.kind {
         ParamKind::Number { unit, range } => {
-            let value = params::number(*unit, *range, node)
+            let value = params::number(*unit, *range, decl.format, node)
                 .map_err(|(_, message, hint)| (node.span, message, hint))?;
             let amount = value["value"]
                 .as_f64()
