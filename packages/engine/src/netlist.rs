@@ -23,8 +23,8 @@ use crate::world::{Quantity, World};
 
 use crate::chip::Ne555;
 use crate::device::{
-    Bmp280, Cst816, Declared, Dht22, Events, Hd44780, Hd44780I2c, Max7219, PulsesReplay, Row, Sg90,
-    SpiReplay, Ssd1306, St77916, Ws2812,
+    Bmp280, Cst816, Declared, Dht22, Ds18b20, Events, Hd44780, Hd44780I2c, Max7219, PulsesReplay,
+    Row, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
 
@@ -317,6 +317,7 @@ impl Model {
             | Chip::Hd44780(_)
             | Chip::Cst816(_)
             | Chip::Dht22(_)
+            | Chip::Ds18b20(_)
             | Chip::Bmp280(_)
             | Chip::Hc595(_)
             | Chip::Max7219(_)
@@ -335,6 +336,7 @@ impl Model {
         match chip {
             Chip::Cst816(dev) => Some((&crate::device::cst816::ROW, &dev.events)),
             Chip::Dht22(_) => Some((&crate::device::dht22::ROW, &crate::device::NO_EVENTS)),
+            Chip::Ds18b20(_) => Some((&crate::device::ds18b20::ROW, &crate::device::NO_EVENTS)),
             Chip::Bmp280(_) => Some((&crate::device::bmp280::ROW, &crate::device::NO_EVENTS)),
             Chip::Hc595(_) => Some((&crate::device::hc595::ROW, &crate::device::NO_EVENTS)),
             Chip::Max7219(_) => Some((&crate::device::max7219::ROW, &crate::device::NO_EVENTS)),
@@ -372,6 +374,7 @@ impl Model {
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
             | Chip::Dht22(_)
+            | Chip::Ds18b20(_)
             | Chip::Bmp280(_)
             | Chip::Hc595(_)
             | Chip::Max7219(_)
@@ -571,6 +574,7 @@ pub enum Chip {
     Hd44780(Box<Hd44780>),
     Cst816(Box<Cst816>),
     Dht22(Box<Dht22>),
+    Ds18b20(Box<Ds18b20>),
     Bmp280(Box<Bmp280>),
     Hc595(Box<crate::device::Hc595>),
     Max7219(Box<Max7219>),

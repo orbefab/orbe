@@ -182,6 +182,7 @@ pub(crate) fn pin_ratings(dev: &Ssd1306) -> Option<PinRatings> {
         gnd: (Ssd1306::PINS[VSS], dev.pins[VSS]),
         windows,
         supply_mins,
+        supply_max: None,
     })
 }
 

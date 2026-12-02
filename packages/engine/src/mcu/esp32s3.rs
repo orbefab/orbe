@@ -194,6 +194,7 @@ pub(crate) fn pin_ratings(mcu: &Esp32s3) -> Option<PinRatings> {
         gnd: (Esp32s3::PINS[1], mcu.pins[1]),
         windows,
         supply_mins,
+        supply_max: None,
     })
 }
 

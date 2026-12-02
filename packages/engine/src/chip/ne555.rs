@@ -293,6 +293,7 @@ pub(crate) fn pin_ratings(chip: &Ne555) -> Option<PinRatings> {
             min,
             clock_hz: None,
         }],
+        supply_max: None,
     })
 }
 

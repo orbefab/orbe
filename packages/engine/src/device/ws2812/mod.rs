@@ -233,6 +233,7 @@ pub(crate) fn pin_ratings(chain: &Ws2812) -> Option<PinRatings> {
         gnd: (Ws2812::PINS[GND], chain.pins[GND]),
         windows,
         supply_mins,
+        supply_max: None,
     })
 }
 

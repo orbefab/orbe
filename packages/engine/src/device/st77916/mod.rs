@@ -132,6 +132,7 @@ pub(crate) fn pin_ratings(panel: &St77916) -> Option<PinRatings> {
             min,
             clock_hz: None,
         }],
+        supply_max: None,
     })
 }
 

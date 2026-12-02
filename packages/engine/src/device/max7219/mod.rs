@@ -222,6 +222,7 @@ pub(crate) fn pin_ratings(dev: &Max7219) -> Option<PinRatings> {
         gnd: (Max7219::PINS[GND], dev.pins[GND]),
         windows,
         supply_mins,
+        supply_max: None,
     })
 }
 
