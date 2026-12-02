@@ -62,6 +62,9 @@ const EXEMPT = {
   "nano-max7219-scroll": {
     rate: "MD_Parola scrolling over hardware SPI runs about 36 simulated ms per wall second natively, about 28x slower than real time",
   },
+  "nano-mpu6050": {
+    rate: "each I2C read moves the GY-521's regulated 3.3 V rail and its capacitors at every bus edge, and runs about 0.09x real time in the Worker, about 11x slower than real time",
+  },
   "nano-neopixel-ring": {
     rate: "bit-banging 16 WS2812B pixels at 800 kHz runs about 0.88x real time in the Worker and 0.22x on the main thread at 4x throttle",
   },
