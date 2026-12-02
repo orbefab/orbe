@@ -55,7 +55,7 @@ The engine copies a device or chip on every landing and rewind. Write `State::co
 
 ## The check loop
 
-Run these before each commit, then `scripts/check.sh fast` once on the finished branch.
+Run these before each commit.
 
 ```sh
 cargo nextest run -p orbe-engine          # or the crate you touched
