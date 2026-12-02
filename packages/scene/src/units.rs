@@ -10,6 +10,9 @@ pub(crate) enum Unit {
     Second,
     Hertz,
     Watt,
+    Meter,
+    G,
+    DegPerSec,
     One,
 }
 
@@ -24,6 +27,9 @@ impl Unit {
             "s" => Unit::Second,
             "Hz" => Unit::Hertz,
             "W" => Unit::Watt,
+            "m" => Unit::Meter,
+            "g" => Unit::G,
+            "deg/s" => Unit::DegPerSec,
             "1" => Unit::One,
             _ => return None,
         })
@@ -39,7 +45,18 @@ impl Unit {
             Unit::Second => "s",
             Unit::Hertz => "Hz",
             Unit::Watt => "W",
+            Unit::Meter => "m",
+            Unit::G => "g",
+            Unit::DegPerSec => "deg/s",
             Unit::One => "1",
+        }
+    }
+
+    /// The oldest part format that accepts this unit.
+    pub(crate) fn min_format(self) -> u32 {
+        match self {
+            Unit::Meter | Unit::G | Unit::DegPerSec => crate::model::LIVE_FORMAT,
+            _ => 1,
         }
     }
 
@@ -53,6 +70,9 @@ impl Unit {
             Unit::Second => &["s"],
             Unit::Hertz => &["Hz"],
             Unit::Watt => &["W"],
+            Unit::Meter => &["m"],
+            Unit::G => &["g"],
+            Unit::DegPerSec => &["deg/s"],
             Unit::One => &[],
         }
     }
@@ -68,6 +88,9 @@ impl Unit {
             Unit::Second => "\"1ms\"",
             Unit::Hertz => "\"16M\"",
             Unit::Watt => "\"0.25\"",
+            Unit::Meter => "\"0.5\" or \"50cm\"",
+            Unit::G => "\"1\" or \"0.5g\"",
+            Unit::DegPerSec => "\"90\" or \"45deg/s\"",
             Unit::One => "3",
         }
     }
@@ -80,10 +103,26 @@ const PREFIXES: &[(&str, i32)] = &[
     ("µ", -6),
     ("μ", -6),
     ("m", -3),
+    ("c", -2),
     ("k", 3),
     ("M", 6),
     ("G", 9),
 ];
+
+/// Whether `text` writes a quantity with the `c` (centi) SI prefix.
+pub(crate) fn uses_centi_prefix(text: &str, unit: Unit) -> bool {
+    let text = text.trim();
+    let digits = number_prefix(text);
+    if digits.is_empty() {
+        return false;
+    }
+    let rest = text[digits.len()..].trim_start();
+    if rest.is_empty() || unit.written().contains(&rest) {
+        return false;
+    }
+    rest.strip_prefix('c')
+        .is_some_and(|tail| tail.is_empty() || unit.written().contains(&tail))
+}
 
 /// The value of `text` in `unit`, with `shift` added to its decimal exponent, so a duration can
 /// come back in picoseconds with no rounding from a multiplication.
@@ -162,6 +201,17 @@ mod tests {
         assert_eq!(parse("100n", Unit::Farad, 0), Ok(1e-7));
         assert_eq!(parse("1ms", Unit::Second, 12), Ok(1e9));
         assert_eq!(parse("2.5e3", Unit::Ohm, 0), Ok(2_500.0));
+        assert_eq!(parse("2m", Unit::Meter, 0), Ok(2.0));
+        assert_eq!(parse("50cm", Unit::Meter, 0), Ok(0.5));
+        assert_eq!(parse("20mm", Unit::Meter, 0), Ok(0.02));
+        assert_eq!(parse("1g", Unit::G, 0), Ok(1.0));
+        assert_eq!(parse("500mg", Unit::G, 0), Ok(0.5));
+        assert_eq!(parse("-45deg/s", Unit::DegPerSec, 0), Ok(-45.0));
+        assert_eq!(parse("500mdeg/s", Unit::DegPerSec, 0), Ok(0.5));
+        assert!(uses_centi_prefix("50cm", Unit::Meter));
+        assert!(uses_centi_prefix("50c", Unit::Meter));
+        assert!(!uses_centi_prefix("50mm", Unit::Meter));
+        assert!(!uses_centi_prefix("2m", Unit::Meter));
         assert!(parse("10kV", Unit::Ohm, 0).is_err());
         assert!(parse("k10", Unit::Ohm, 0).is_err());
     }

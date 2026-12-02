@@ -744,7 +744,20 @@ fn offer(
                 .map(|q| q.as_str().to_string())
                 .collect()
         }
-        Kind::Param => part.params.keys().cloned().collect(),
+        Kind::Param => {
+            let mut params: Vec<(&str, usize)> = part
+                .params
+                .iter()
+                .map(|(name, spec)| (name.as_str(), spec.input_index.unwrap_or(usize::MAX)))
+                .collect();
+            params.sort_by(|(a_name, a_idx), (b_name, b_idx)| {
+                a_idx.cmp(b_idx).then_with(|| a_name.cmp(b_name))
+            });
+            params
+                .into_iter()
+                .map(|(name, _)| name.to_string())
+                .collect()
+        }
     }
 }
 
@@ -953,11 +966,17 @@ pub(crate) fn names(
     found.join("; ")
 }
 
-/// The params of `part` that `set` changes while a session runs, by name.
+/// The params of `part` that `set` changes while a session runs, in `Device::INPUTS` order then
+/// by name.
 pub(crate) fn live_params(part: &MapPart) -> Vec<&str> {
-    part.params
+    let mut params: Vec<(&str, usize)> = part
+        .params
         .iter()
         .filter(|(_, spec)| spec.live)
-        .map(|(name, _)| name.as_str())
-        .collect()
+        .map(|(name, spec)| (name.as_str(), spec.input_index.unwrap_or(usize::MAX)))
+        .collect();
+    params.sort_by(|(a_name, a_idx), (b_name, b_idx)| {
+        a_idx.cmp(b_idx).then_with(|| a_name.cmp(b_name))
+    });
+    params.into_iter().map(|(name, _)| name).collect()
 }

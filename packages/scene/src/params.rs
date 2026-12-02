@@ -53,6 +53,20 @@ pub(crate) fn convert(files: &Files, decl: &ParamDecl, arg: &Arg, blobs: &mut Bl
             }
             number(*unit, *range, node).map(|v| vec![(pointer, v)])
         }
+        ParamKind::Bool => {
+            let Some(value) = node.bool() else {
+                return Err(fail(
+                    format!("expected true or false, found {}", node.what()),
+                    "write true or false",
+                ));
+            };
+            let wire = if decl.live.is_some() {
+                json!({ "value": if value { 1.0 } else { 0.0 }, "unit": "1" })
+            } else {
+                Value::Bool(value)
+            };
+            Ok(vec![(pointer, wire)])
+        }
         ParamKind::Choice(choices) => {
             let names: Vec<&str> = choices.iter().map(|(n, _)| n.as_str()).collect();
             let chosen = node
@@ -284,20 +298,56 @@ fn bounded(
     Ok(json!({ "value": value, "unit": unit_text }))
 }
 
-fn in_range(range: Range, unit: Unit, text: &str, si: f64) -> Result<(), (Code, String, String)> {
-    if inside(range, si) {
-        return Ok(());
+/// Whether `value` sits on a `step` grid anchored at `anchor` (`anchor + k * step` for an
+/// integer `k`), allowing for IEEE-754 decimal rounding.
+pub fn on_step(value: f64, anchor: f64, step: f64) -> bool {
+    if !value.is_finite() || !anchor.is_finite() || !step.is_finite() || step <= 0.0 {
+        return false;
     }
-    let bounds = bounds(range, unit);
-    Err(fail(
-        format!("{text} is out of range; it must be {bounds}"),
-        format!("write a value {bounds}"),
-    ))
+    let steps = (value - anchor) / step;
+    if !steps.is_finite() {
+        return false;
+    }
+    let nearest = libm::round(steps);
+    let tol = (1e-9 * libm::fabs(nearest).max(1.0)).min(1e-4);
+    libm::fabs(steps - nearest) <= tol
+}
+
+fn in_range(range: Range, unit: Unit, text: &str, si: f64) -> Result<(), (Code, String, String)> {
+    if !inside(range, si) {
+        let bounds = bounds(range, unit);
+        return Err(fail(
+            format!("{text} is out of range; it must be {bounds}"),
+            format!("write a value {bounds}"),
+        ));
+    }
+    if let Some(step) = range.step {
+        let anchor = range.lower().unwrap_or(0.0);
+        if !on_step(si, anchor, step) {
+            let amount = |value: f64| match unit {
+                Unit::One => value.to_string(),
+                unit => format!("{value} {}", unit.as_str()),
+            };
+            let step_text = amount(step);
+            let from = match range.lower() {
+                Some(lower) => format!(" from {}", amount(lower)),
+                None => String::new(),
+            };
+            return Err(fail(
+                format!("{text} is not a step of {step_text}{from}"),
+                format!("write a multiple of {step_text}{from}"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The test [`number`] puts a value through, in SI units.
 fn inside(range: Range, si: f64) -> bool {
-    range.above.is_none_or(|above| si > above) && range.below.is_none_or(|below| si < below)
+    range.min.is_none_or(|min| si >= min)
+        && range.max.is_none_or(|max| si <= max)
+        && range.above.is_none_or(|above| si > above)
+        && range.below.is_none_or(|below| si < below)
 }
 
 /// The bounds as a value must meet them, such as `greater than 0 ohm and less than 5 ohm`.
@@ -307,9 +357,11 @@ fn bounds(range: Range, unit: Unit) -> String {
         unit => format!("{bound} {}", unit.as_str()),
     };
     [
+        range.min.map(|min| format!("at least {}", amount(min))),
         range
             .above
             .map(|above| format!("greater than {}", amount(above))),
+        range.max.map(|max| format!("at most {}", amount(max))),
         range
             .below
             .map(|below| format!("less than {}", amount(below))),

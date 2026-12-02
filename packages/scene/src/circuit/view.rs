@@ -241,6 +241,7 @@ impl Circuit<'_> {
                             ParamKind::Number { unit, range } => {
                                 si(&number(*unit, *range, &arg.node).ok()?)?.into()
                             }
+                            ParamKind::Bool => Value::Bool(arg.node.bool()?),
                             ParamKind::Choice(_) => Value::String(arg.node.str()?.to_string()),
                             ParamKind::File(_) | ParamKind::Through => return None,
                         };
@@ -460,8 +461,12 @@ fn joint(written: &Value, params: &Value, readings: &Value) -> Option<Joint> {
             let param = by.as_str()?;
             let (min, max) = if params.get(param).is_some() {
                 (
-                    params[param]["min_exclusive"].as_f64()?,
-                    params[param]["max_exclusive"].as_f64()?,
+                    params[param]["min"]
+                        .as_f64()
+                        .or_else(|| params[param]["min_exclusive"].as_f64())?,
+                    params[param]["max"]
+                        .as_f64()
+                        .or_else(|| params[param]["max_exclusive"].as_f64())?,
                 )
             } else if readings[param]["of"].as_str() == Some("angle") {
                 (0.0, 180.0)

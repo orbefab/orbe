@@ -334,3 +334,46 @@ fn basis_text(basis: &serde_json::Value) -> String {
         si_amount(seconds, "s")
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use orbe_scene::cards;
+
+    use super::text;
+
+    #[test]
+    fn part_card_text_shows_live_range_step_unit_and_bool() {
+        let part_json = r#"{
+          "format": 8,
+          "part": "test-sensor",
+          "version": "0.1.0",
+          "title": "Test live sensor",
+          "license": "MIT",
+          "pins": { "VCC": [1], "GND": [2], "OUT0": [3] },
+          "params": {
+            "distance": { "unit": "m", "min": 0.02, "max": 4, "step": 0.01, "default": 0.5, "sets": "/distance", "live": true },
+            "motion": { "bool": true, "default": false, "sets": "/motion", "live": true }
+          }
+        }"#;
+        let parts = BTreeMap::from([(
+            "test-sensor".to_string(),
+            BTreeMap::from([("part.jsonc".to_string(), part_json.as_bytes().to_vec())]),
+        )]);
+        let built = cards(&parts).expect("cards built");
+        let c = built
+            .iter()
+            .find(|c| c.name == "test-sensor")
+            .expect("card built");
+        let rendered = text(c, None, "", &[]);
+        assert!(
+            rendered.contains("  distance: a value in m from 0.02 to 4 m, step 0.01 m, 0.5 m by default, and `set` changes it while a session runs\n"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("  motion: true or false, false by default, and `set` changes it while a session runs\n"),
+            "{rendered}"
+        );
+    }
+}

@@ -142,4 +142,24 @@ describe("a live param", () => {
       { cmd: "set", ref: "@pot1.position", value: 0.8 },
     ]);
   });
+
+  test("handles inclusive min/max with step and bool params", () => {
+    const distance: LiveParam = { ref: "@us1.distance", unit: "m", min: 0.02, max: 4, step: 0.01, start: 0.5 };
+    const stops = paramStops(distance);
+    expect([stops[0], stops.at(-1), stops.length]).toEqual([0.02, 4, 399]);
+    expect([parseParam(distance, "0.02"), parseParam(distance, "4"), parseParam(distance, "0.025")]).toEqual([
+      { ok: true, value: 0.02 },
+      { ok: true, value: 4 },
+      { ok: false, why: "us1.distance moves in steps of 0.01 m, not 0.025" },
+    ]);
+
+    const motion: LiveParam = { ref: "@pir1.motion", unit: "", bool: true, start: 0 };
+    expect(paramStops(motion)).toEqual([0, 1]);
+    expect([parseParam(motion, "true"), parseParam(motion, "false"), parseParam(motion, "1")]).toEqual([
+      { ok: true, value: 1 },
+      { ok: true, value: 0 },
+      { ok: false, why: "pir1.motion takes true or false, not `1`" },
+    ]);
+    expect(paramControl(motion).command(1)).toEqual({ cmd: "set", ref: "@pir1.motion", value: true });
+  });
 });

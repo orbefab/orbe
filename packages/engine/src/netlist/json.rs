@@ -225,6 +225,8 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             | WirePart::Hc595(_)
             | WirePart::Max7219(_)
             | WirePart::Sg90(_) => Vec::new(),
+            #[cfg(feature = "test-live")]
+            WirePart::TestLive(_) => Vec::new(),
         })
         .collect()
 }

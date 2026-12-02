@@ -35,7 +35,9 @@ const SCENE_KEYS: &[&str] = &[
 /// `ratings.supply_min` (and `bmp280`'s `ratings.io_supply_min` and `ratings.temperature`), a
 /// composite part's `accepted_warnings`, `start` and `bootloader` on `atmega328p`,
 /// `body_diode_forward_voltage` on `nmos` and `pmos`, and `series_resistance` on `voltage_source`.
-pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7];
+/// Format 8 is format 7 plus inclusive `min`/`max`, `step`, `bool` params, the `c` prefix,
+/// units `m`, `g` and `deg/s`, and multi-body `live` params.
+pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8];
 /// Scene `format` values this binary reads.
 pub const SCENE_FORMATS: &[u32] = &[1];
 /// The oldest part format whose file params take `"as": "blob"`.
@@ -59,6 +61,9 @@ const VOLTAGE_FORMAT: u32 = 6;
 /// `atmega328p` `start` and `bootloader`, `nmos`/`pmos` `body_diode_forward_voltage`, and
 /// `voltage_source` `series_resistance` (refused by orbe 0.3.1).
 const RATINGS_FORMAT: u32 = 7;
+/// The oldest part format that carries inclusive `min`/`max`, `step`, `bool` params, the `c`
+/// prefix, units `m`, `g` and `deg/s`, and multi-body `live` params.
+pub(crate) const LIVE_FORMAT: u32 = 8;
 /// The oldest part format whose readings take `"of": "angle"`.
 const ANGLE_FORMAT: u32 = 6;
 /// The oldest part format whose readings take `"of": "screen"` and whose view takes `screen`.
@@ -142,6 +147,7 @@ pub(crate) enum ParamKind {
         unit: Unit,
         range: Range,
     },
+    Bool,
     Choice(Vec<(String, Vec<(String, Node)>)>),
     File(FileAs),
     /// No `sets`: a part with children hands it to a child with `{ "param": "<name>" }`.
@@ -157,10 +163,31 @@ pub(crate) enum FileAs {
     Blob,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Range {
+    pub(crate) min: Option<f64>,
+    pub(crate) max: Option<f64>,
     pub(crate) above: Option<f64>,
     pub(crate) below: Option<f64>,
+    pub(crate) step: Option<f64>,
+}
+
+impl Range {
+    pub(crate) fn has_lower(self) -> bool {
+        self.min.is_some() || self.above.is_some()
+    }
+
+    pub(crate) fn has_upper(self) -> bool {
+        self.max.is_some() || self.below.is_some()
+    }
+
+    pub(crate) fn lower(self) -> Option<f64> {
+        self.min.or(self.above)
+    }
+
+    pub(crate) fn upper(self) -> Option<f64> {
+        self.max.or(self.below)
+    }
 }
 
 pub(crate) struct ParamDecl {
@@ -170,6 +197,8 @@ pub(crate) struct ParamDecl {
     pub(crate) kind: ParamKind,
     /// `None` when the param is required.
     pub(crate) default: Option<Node>,
+    /// The part file's own check refused `default`, so instances do not report it again.
+    pub(crate) default_refused: bool,
     pub(crate) sets: Option<String>,
     /// The part file's own check refused a pointer of this param, so its values never land.
     pub(crate) sets_refused: bool,
@@ -631,7 +660,7 @@ pub(crate) fn decode_part(
         part.bodies = decode_bodies(&model, &part, format, out);
         check_sets(&mut part, &model, out);
     }
-    check_live(&part, out);
+    check_live(&part, format, out);
     if let Some(joints) = root.get("joints") {
         check_joints(joints, &part, format, out);
     }
@@ -1541,68 +1570,29 @@ fn check_own_names(root: &Node, out: &mut Findings) {
     }
 }
 
-/// A live param is a number param with both bounds, which a page's slider spans, that sets the
-/// one field the engine changes while a session runs on the part's one engine part, such as a
-/// potentiometer's `/position`.
-fn check_live(part: &Part, out: &mut Findings) {
+/// A live param is a bounded number param or a bool param that sets a field the engine changes
+/// while a session runs on an engine part in `model`, such as a potentiometer's `/position` or
+/// a multi-body part's `/u1/distance`.
+fn check_live(part: &Part, format: u32, out: &mut Findings) {
     for decl in &part.params {
         let Some(span) = decl.live else { continue };
-        let ParamKind::Number { range, .. } = &decl.kind else {
-            continue;
+        let missing_bounds = match &decl.kind {
+            ParamKind::Number { range, .. } => !range.has_lower() || !range.has_upper(),
+            ParamKind::Bool => false,
+            _ => continue,
         };
-        let problem = if range.above.is_none() || range.below.is_none() {
+        let problem = if missing_bounds {
+            let msg = if format < LIVE_FORMAT {
+                "a live param needs `min_exclusive` and `max_exclusive`, the range `set` and a page's slider take"
+            } else {
+                "a live param needs both a lower bound (`min` or `min_exclusive`) and an upper bound (`max` or `max_exclusive`), the range `set` and a page's slider take"
+            };
             Some((
-                "a live param needs `min_exclusive` and `max_exclusive`, the range `set` and a page's slider take".to_string(),
+                msg.to_string(),
                 "add both bounds, or remove \"live\": true".to_string(),
             ))
         } else {
-            match part.bodies.as_slice() {
-                [body] if body.name.is_none() => {
-                    match orbe_engine::netlist::live_fields(&body.kind) {
-                        [] => Some((
-                            format!(
-                                "the engine changes no field of a `{}` while a session runs",
-                                body.kind
-                            ),
-                            "remove \"live\": true".to_string(),
-                        )),
-                        fields
-                            if fields.iter().any(|field| {
-                                decl.sets.as_deref() == Some(&format!("/{field}"))
-                            }) =>
-                        {
-                            None
-                        }
-                        [field] => Some((
-                            format!(
-                                "the engine changes only `/{field}` of a `{}` while a session runs",
-                                body.kind
-                            ),
-                            format!("point `sets` at \"/{field}\", or remove \"live\": true"),
-                        )),
-                        fields => {
-                            let list = fields
-                                .iter()
-                                .map(|field| format!("`/{field}`"))
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            Some((
-                                format!(
-                                    "the engine changes only {list} of a `{}` while a session runs",
-                                    body.kind
-                                ),
-                                "point `sets` at one of those fields, or remove \"live\": true"
-                                    .to_string(),
-                            ))
-                        }
-                    }
-                }
-                _ => Some((
-                    "a live param sets a field of a part whose `model` is one engine part"
-                        .to_string(),
-                    "remove \"live\": true".to_string(),
-                )),
-            }
+            check_live_target(part, decl, format)
         };
         if let Some((message, hint)) = problem {
             out.push(
@@ -1612,6 +1602,85 @@ fn check_live(part: &Part, out: &mut Findings) {
                 hint,
             );
         }
+    }
+}
+
+fn check_live_target(part: &Part, decl: &ParamDecl, format: u32) -> Option<(String, String)> {
+    let check_fields = |kind: &str,
+                        prefix: &str,
+                        field: Option<&str>|
+     -> Option<(String, String)> {
+        match orbe_engine::netlist::live_fields(kind) {
+            [] => Some((
+                format!("the engine changes no field of a `{kind}` while a session runs"),
+                "remove \"live\": true".to_string(),
+            )),
+            fields if field.is_some_and(|f| fields.contains(&f)) => None,
+            [only] => Some((
+                format!(
+                    "the engine changes only `{prefix}/{only}` of a `{kind}` while a session runs"
+                ),
+                format!("point `sets` at \"{prefix}/{only}\", or remove \"live\": true"),
+            )),
+            fields => {
+                let list = fields
+                    .iter()
+                    .map(|f| format!("`{prefix}/{f}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Some((
+                    format!("the engine changes only {list} of a `{kind}` while a session runs"),
+                    "point `sets` at one of those fields, or remove \"live\": true".to_string(),
+                ))
+            }
+        }
+    };
+    match part.bodies.as_slice() {
+        [body] if body.name.is_none() => {
+            let field = decl
+                .sets
+                .as_deref()
+                .and_then(|s| tokens(s).ok())
+                .filter(|t| t.len() == 1)
+                .map(|t| t[0]);
+            check_fields(&body.kind, "", field)
+        }
+        bodies if !bodies.is_empty() && bodies.iter().all(|b| b.name.is_some()) => {
+            if format < LIVE_FORMAT {
+                return Some((
+                    format!(
+                        "a live param on a multi-part `model` is allowed only in part format {LIVE_FORMAT}; this file is format {format}"
+                    ),
+                    format!("set \"format\": {LIVE_FORMAT} in this part file"),
+                ));
+            }
+            let parsed = decl
+                .sets
+                .as_deref()
+                .and_then(|s| tokens(s).ok())
+                .filter(|t| t.len() == 2);
+            let Some(segs) = parsed else {
+                return Some((
+                    "a live param on a multi-part `model` must point `sets` at \"/<body>/<field>\""
+                        .to_string(),
+                    "point `sets` at a live field of one of this part's model entries, or remove \"live\": true"
+                        .to_string(),
+                ));
+            };
+            let (body_name, field) = (segs[0], segs[1]);
+            let Some(body) = bodies.iter().find(|b| b.name.as_deref() == Some(body_name)) else {
+                return Some((
+                    format!("`model` has no entry named `{body_name}`"),
+                    "point `sets` at \"/<body>/<field>\" for one of this part's model entries, or remove \"live\": true"
+                        .to_string(),
+                ));
+            };
+            check_fields(&body.kind, &format!("/{body_name}"), Some(field))
+        }
+        _ => Some((
+            "a live param sets a field of a part whose `model` is one engine part".to_string(),
+            "remove \"live\": true".to_string(),
+        )),
     }
 }
 
@@ -1641,22 +1710,24 @@ fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) {
         {
             let bounded = matches!(
                 decl.kind,
-                ParamKind::Number {
-                    range: Range {
-                        above: Some(_),
-                        below: Some(_)
-                    },
-                    ..
-                }
+                ParamKind::Number { range, .. } if range.has_lower() && range.has_upper()
             );
             if !bounded {
-                out.push(
-                    Code::Param,
-                    by.span,
+                let message = if format < LIVE_FORMAT {
                     format!(
                         "joint `{}` follows param `{name}`, which is not a number with `min_exclusive` and `max_exclusive`",
                         joint.key
-                    ),
+                    )
+                } else {
+                    format!(
+                        "joint `{}` follows param `{name}`, which is not a bounded number",
+                        joint.key
+                    )
+                };
+                out.push(
+                    Code::Param,
+                    by.span,
+                    message,
                     format!("give `{name}` both bounds, or remove `by`"),
                 );
             }
@@ -2027,8 +2098,29 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                 format!("set \"format\": {FIELD_FORMAT} in this part file"),
             );
         }
+        if format < LIVE_FORMAT
+            && let Some(entries) = prop.value.props()
+        {
+            for entry in entries {
+                if matches!(entry.key.as_str(), "min" | "max" | "step" | "bool") {
+                    out.push(
+                        Code::Param,
+                        entry.key_span,
+                        format!(
+                            "param `{}` takes \"{}\" only in part format {LIVE_FORMAT}; this file is format {format}",
+                            prop.key, entry.key
+                        ),
+                        format!("set \"format\": {LIVE_FORMAT} in this part file"),
+                    );
+                }
+            }
+        }
         let field = |key: &str| prop.value.get(key);
+        let live = field("live")
+            .filter(|node| matches!(node.json, Json::Bool(true)))
+            .map(|node| node.span);
         let shape = shape::param_shape(&prop.value, out);
+        let mut range_ok = true;
         let kind = match shape {
             ParamShape::Choice => {
                 ParamKind::Choice(field("choices").map(decode_choices).unwrap_or_default())
@@ -2058,6 +2150,19 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                     continue;
                 }
             },
+            ParamShape::Bool => {
+                if let Some(node) = field("bool")
+                    && node.bool() == Some(false)
+                {
+                    out.push(
+                        Code::Param,
+                        node.span,
+                        format!("param `{}`: `bool` must be true", prop.key),
+                        "write \"bool\": true, or remove `bool`".into(),
+                    );
+                }
+                ParamKind::Bool
+            }
             ParamShape::Number => {
                 let Some(unit) = field("unit") else { continue };
                 let Some(text) = unit.str() else { continue };
@@ -2065,23 +2170,101 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                     out.push(
                         Code::Param,
                         unit.span,
-                        "a param's unit is one of ohm, F, H, V, A, s, Hz, W and 1",
-                        "use one of ohm, F, H, V, A, s, Hz, W or 1".into(),
+                        "a param's unit is one of ohm, F, H, V, A, s, Hz, W, m, g, deg/s and 1",
+                        "use one of ohm, F, H, V, A, s, Hz, W, m, g, deg/s or 1".into(),
                     );
                     continue;
                 };
+                if format < parsed.min_format() {
+                    out.push(
+                        Code::Param,
+                        unit.span,
+                        format!(
+                            "param `{}` takes unit \"{text}\" only in part format {}; this file is format {format}",
+                            prop.key,
+                            parsed.min_format()
+                        ),
+                        format!("set \"format\": {} in this part file", parsed.min_format()),
+                    );
+                }
+                let min = field("min").and_then(Node::number);
+                let max = field("max").and_then(Node::number);
+                let above = field("min_exclusive").and_then(Node::number);
+                let below = field("max_exclusive").and_then(Node::number);
+                let mut step = field("step").and_then(Node::number);
+                if min.is_some() && above.is_some() {
+                    range_ok = false;
+                    let span = field("min").map_or(prop.key_span, |n| n.span);
+                    out.push(
+                        Code::Param,
+                        span,
+                        format!(
+                            "param `{}` cannot set both `min` and `min_exclusive`",
+                            prop.key
+                        ),
+                        "keep either `min` or `min_exclusive`".into(),
+                    );
+                }
+                if max.is_some() && below.is_some() {
+                    range_ok = false;
+                    let span = field("max").map_or(prop.key_span, |n| n.span);
+                    out.push(
+                        Code::Param,
+                        span,
+                        format!(
+                            "param `{}` cannot set both `max` and `max_exclusive`",
+                            prop.key
+                        ),
+                        "keep either `max` or `max_exclusive`".into(),
+                    );
+                }
+                if let Some(s) = step
+                    && (!s.is_finite() || s <= 0.0)
+                {
+                    let span = field("step").map_or(prop.key_span, |n| n.span);
+                    out.push(
+                        Code::Param,
+                        span,
+                        format!("param `{}`: `step` must be greater than 0", prop.key),
+                        "write a positive step, such as 0.01".into(),
+                    );
+                    step = None;
+                }
+                let range = Range {
+                    min,
+                    max,
+                    above,
+                    below,
+                    step,
+                };
+                if range_ok && let (Some(lo), Some(hi)) = (range.lower(), range.upper()) {
+                    let bad = if range.above.is_some() || range.below.is_some() || live.is_some() {
+                        lo >= hi
+                    } else {
+                        lo > hi
+                    };
+                    if bad {
+                        range_ok = false;
+                        out.push(
+                            Code::Param,
+                            prop.key_span,
+                            format!(
+                                "param `{}`: lower bound {lo} must be less than upper bound {hi}",
+                                prop.key
+                            ),
+                            "set the lower bound below the upper bound".into(),
+                        );
+                    }
+                }
                 ParamKind::Number {
                     unit: parsed,
-                    range: Range {
-                        above: field("min_exclusive").and_then(Node::number),
-                        below: field("max_exclusive").and_then(Node::number),
-                    },
+                    range,
                 }
             }
             ParamShape::Through => ParamKind::Through,
         };
         let sets = match kind {
-            ParamKind::Number { .. } | ParamKind::File(_) => {
+            ParamKind::Number { .. } | ParamKind::Bool | ParamKind::File(_) => {
                 field("sets").and_then(Node::str).map(str::to_string)
             }
             ParamKind::Choice(_) | ParamKind::Through => None,
@@ -2116,6 +2299,84 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
         if let Some((message, hint)) = nowhere {
             out.push(Code::Param, prop.key_span, message, hint);
         }
+        if format < LIVE_FORMAT
+            && let ParamKind::Number { unit, .. } = kind
+        {
+            for key in ["default", "example"] {
+                if let Some(node) = field(key)
+                    && let Some(text) = node.str()
+                    && units::uses_centi_prefix(text, unit)
+                {
+                    out.push(
+                        Code::Param,
+                        node.span,
+                        format!(
+                            "param `{}` uses the `c` prefix only in part format {LIVE_FORMAT}; this file is format {format}",
+                            prop.key
+                        ),
+                        format!("set \"format\": {LIVE_FORMAT} in this part file"),
+                    );
+                }
+            }
+        }
+        let mut default_refused = false;
+        if let Some(default_node) = &default {
+            match &kind {
+                ParamKind::Number { unit, range } => {
+                    if default_node.is_null() {
+                        if live.is_some() {
+                            default_refused = true;
+                            out.push(
+                                Code::Param,
+                                default_node.span,
+                                format!(
+                                    "param `{}`: a live param cannot have \"default\": null",
+                                    prop.key
+                                ),
+                                "give it a default value inside its range, or remove \"live\": true"
+                                    .into(),
+                            );
+                        }
+                    } else if range_ok
+                        && let Err((_, message, hint)) =
+                            crate::params::number(*unit, *range, default_node)
+                    {
+                        default_refused = true;
+                        out.push(
+                            Code::Param,
+                            default_node.span,
+                            format!("param `{}` default: {message}", prop.key),
+                            hint,
+                        );
+                    }
+                }
+                ParamKind::Bool => {
+                    if default_node.bool().is_none() {
+                        default_refused = true;
+                        let (message, hint) = if default_node.is_null() && live.is_some() {
+                            (
+                                format!(
+                                    "param `{}`: a live param cannot have \"default\": null",
+                                    prop.key
+                                ),
+                                "write \"default\": false or \"default\": true".to_string(),
+                            )
+                        } else {
+                            (
+                                format!(
+                                    "param `{}` default: expected true or false, found {}",
+                                    prop.key,
+                                    default_node.what()
+                                ),
+                                "write true or false".to_string(),
+                            )
+                        };
+                        out.push(Code::Param, default_node.span, message, hint);
+                    }
+                }
+                ParamKind::Choice(_) | ParamKind::File(_) | ParamKind::Through => {}
+            }
+        }
         // A `default` already reported the syntax error. A through-param does not read `example`.
         if let Some(example) = field("example")
             && default.is_none()
@@ -2129,14 +2390,12 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                 hint,
             );
         }
-        let live = field("live")
-            .filter(|node| matches!(node.json, Json::Bool(true)))
-            .map(|node| node.span);
         params.push(ParamDecl {
             name: prop.key.clone(),
             span: prop.key_span,
             kind,
             default,
+            default_refused,
             sets,
             sets_refused: false,
             live,
@@ -2156,6 +2415,13 @@ fn example_value(name: &str, kind: &ParamKind, node: &Node) -> Result<(), (Strin
             None => Err((
                 format!("expected a JSON number, found {}", node.what()),
                 "write a JSON number, in this param's unit".into(),
+            )),
+        },
+        ParamKind::Bool => match node.bool() {
+            Some(_) => Ok(()),
+            None => Err((
+                format!("expected true or false, found {}", node.what()),
+                "write true or false".into(),
             )),
         },
         ParamKind::Choice(choices) => {

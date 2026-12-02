@@ -16,7 +16,7 @@ pub(crate) mod sg90;
 pub(crate) mod spi_replay;
 pub mod ssd1306;
 pub mod st77916;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-live"))]
 pub(crate) mod test_live;
 pub(crate) mod ws2812;
 

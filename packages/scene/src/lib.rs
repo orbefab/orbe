@@ -48,6 +48,7 @@ pub use name::did_you_mean;
 pub use outline::{
     catalog_part_ids, declares_param, names_ground, owns_param, param_key_at, passed_to,
 };
+pub use params::on_step;
 pub use project::{
     BLOCK, REGISTRY, folder_hash, hash_files, hex, is_registry_name, part_file, shell_join,
     shell_word,

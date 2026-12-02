@@ -334,7 +334,7 @@ impl Model {
             | Chip::Ws2812(_)
             | Chip::PulsesReplay(_)
             | Chip::Sg90(_) => Vec::new(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(_) => Vec::new(),
         }
     }
@@ -363,7 +363,7 @@ impl Model {
                 Some((&crate::device::pulses_replay::ROW, no_events, no_inputs))
             }
             Chip::Sg90(_) => Some((&crate::device::sg90::ROW, no_events, no_inputs)),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(dev) => Some((&crate::device::test_live::ROW, no_events, &dev.inputs)),
             Chip::Ne555(_) | Chip::Atmega328p(_) | Chip::Esp32s3(_) => None,
         }
@@ -391,7 +391,7 @@ impl Model {
             | Chip::PulsesReplay(_)
             | Chip::Esp32s3(_)
             | Chip::Sg90(_) => None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(_) => None,
         }
     }
@@ -402,7 +402,7 @@ impl Model {
             return None;
         };
         match chip {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(dev) => Some((&crate::device::test_live::ROW, &mut dev.inputs)),
             Chip::Ne555(_)
             | Chip::Atmega328p(_)
@@ -620,7 +620,7 @@ pub enum Chip {
     PulsesReplay(Box<PulsesReplay>),
     Esp32s3(Box<Esp32s3>),
     Sg90(Box<Sg90>),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-live"))]
     TestLive(Box<crate::device::test_live::TestLive>),
 }
 
