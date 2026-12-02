@@ -4,6 +4,12 @@
 //! - ElecFreaks, "Ultrasonic Ranging Module HC - SR04" (3 pp.),
 //! - Cytron Technologies, "Product User's Manual - HC-SR04 Ultrasonic Sensor", V1.0 (May 2013),
 //! - Handson Technology, "HC-SR04 Ultrasonic Sensor Module User Guide", V2.0 (SKU MDU-1014).
+//!   This sheet describes a later 3.3–5 V revision; only its speed-of-sound figure and its
+//!   idle-current bound are used here, and both agree with the 5 V module.
+//!
+//! No sheet states these; they are assumptions: the 200 us from `TRIG` falling to `ECHO` rising
+//! (worked out from the 8-cycle 40 kHz burst), the clamp below 2 cm, the step to the 38 ms
+//! timeout just past 4.00 m, and the 4.05 V supply release.
 //!
 //! Operation:
 //! 1. While powered (`VCC - GND >= 4.5 V`), `ECHO` drives low and the module draws 2 mA typical.
@@ -49,7 +55,8 @@ pub const WORKING_CURRENT_A: f64 = 15.0e-3;
 pub const TRIGGER_MIN_PS: u64 = 10 * US;
 
 /// Duration of the 8-cycle 40 kHz ultrasonic transmit burst before `ECHO` rises:
-/// `8 / 40 kHz = 200 us` (ElecFreaks p. 1–2 timing diagram; Cytron V1.0, §5.0 p. 7 timing diagram).
+/// `8 / 40 kHz = 200 us`. The 8 cycles are in ElecFreaks p. 1–2 and Cytron V1.0 §5.0 p. 7; the
+/// delay itself is worked out from them, not stated.
 pub const BURST_PS: u64 = 200 * US;
 
 /// Speed of sound in dry air at 20 °C: `343.0 m/s` (Handson Technology V2.0, §5.3 p. 9:
@@ -66,8 +73,8 @@ pub const MIN_RANGE_M: f64 = 0.02;
 pub const MAX_RANGE_M: f64 = 4.0;
 
 /// `ECHO` high pulse duration when no obstacle is within `MAX_RANGE_M`: `38 ms` (Cytron V1.0,
-/// §5.0 p. 7 timing diagram: "38ms if no obstacle"; Handson Technology V2.0, §5.2–5.3 p. 8–9:
-/// `duration >= 38000` us out of range).
+/// §5.0 p. 7 timing diagram: "38ms if no obstacle"). Handson V2.0's timing figure shows about
+/// 36 ms for its later revision.
 pub const TIMEOUT_PS: u64 = 38 * MS;
 
 /// Computes the `ECHO` high-pulse duration in picoseconds for a target at `distance_m` meters.
