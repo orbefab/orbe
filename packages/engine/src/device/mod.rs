@@ -9,10 +9,12 @@ pub(crate) mod cst816;
 pub(crate) mod dht22;
 pub(crate) mod ds18b20;
 pub(crate) mod hc595;
+pub(crate) mod hc_sr04;
 pub(crate) mod hc_sr501;
 pub mod hd44780;
 pub mod hd44780_i2c;
 pub mod max7219;
+pub(crate) mod mpu6050;
 pub(crate) mod pulses_replay;
 pub(crate) mod quadrature_encoder;
 pub(crate) mod sg90;
@@ -27,11 +29,13 @@ pub use bmp280::Bmp280;
 pub use cst816::Cst816;
 pub use dht22::Dht22;
 pub use ds18b20::Ds18b20;
+pub use hc_sr04::HcSr04;
 pub use hc_sr501::HcSr501;
 pub use hc595::Hc595;
 pub use hd44780::Hd44780;
 pub use hd44780_i2c::Hd44780I2c;
 pub use max7219::Max7219;
+pub use mpu6050::Mpu6050;
 pub use pulses_replay::{PulseTrain, PulsesReplay};
 pub use quadrature_encoder::QuadratureEncoder;
 pub use sg90::Sg90;
@@ -57,6 +61,7 @@ pub fn reads(kind: &str) -> &'static [Quantity] {
         "bmp280" => bmp280::model::Bmp280::WORLD,
         "dht22" => dht22::model::Dht22::WORLD,
         "ds18b20" => ds18b20::model::Ds18b20::WORLD,
+        "mpu6050" => mpu6050::model::Mpu6050::WORLD,
         _ => &[],
     }
 }

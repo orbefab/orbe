@@ -1,0 +1,51 @@
+// HC-SR04 ultrasonic distance sensor (5 V). Pulse TRIG high for at least 10 us; after an
+// 8-cycle 40 kHz burst (200 us), ECHO goes high for the acoustic round-trip time at 343 m/s
+// (20 °C dry air), clamping below 2 cm and holding for 38 ms when the target is past 4 m.
+// Set `@<ref>.distance` in a scene, test, `orbe set`, or the viewer slider.
+{
+  "format": 8,
+  "part": "hc-sr04",
+  "version": "0.1.0",
+  "title": "HC-SR04 ultrasonic distance sensor",
+  "summary": "5 V ultrasonic rangefinder, 2–400 cm. Pulse TRIG high >=10 us; after 200 us, ECHO stays high for the round-trip time (38 ms past 4 m).",
+  "tags": ["hc-sr04", "hcsr04", "ultrasonic", "sonar", "distance", "rangefinder", "sensor", "5v", "digital", "through-hole"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "ElecFreaks HC-SR04 datasheet": "https://cdn.sparkfun.com/datasheets/Sensors/Proximity/HCSR04.pdf",
+    "Cytron HC-SR04 User's Manual V1.0 (May 2013)": "https://web.eece.maine.edu/~zhu/book/lab/HC-SR04%20User%20Manual.pdf",
+    "Handson Technology HC-SR04 User Guide V2.0": "https://www.handsontec.com/dataspecs/HC-SR04-Ultrasonic.pdf",
+  },
+  "real": { "generic": true, "maker": null, "number": "HC-SR04", "datasheet": "ElecFreaks HC-SR04 datasheet" },
+  "buy": [
+    { "seller": "Adafruit", "url": "https://www.adafruit.com/product/3942", "checked": "2026-12-02" },
+    { "seller": "SparkFun", "url": "https://www.sparkfun.com/ultrasonic-distance-sensor-hc-sr04.html", "checked": "2026-12-02" },
+  ],
+  "pins": { "VCC": [1], "TRIG": [2], "ECHO": [3], "GND": [4] },
+  "params": {
+    "distance": { "unit": "m", "default": 1, "min": 0, "max": 10, "step": 0.01, "sets": "/distance", "live": true },
+  },
+  "model": {
+    "kind": "hc_sr04",
+    "pins": { "VCC": "VCC", "TRIG": "TRIG", "ECHO": "ECHO", "GND": "GND" },
+    "output": {
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "ElecFreaks p. 1 and Cytron V1.0 p. 7 state a 5 V TTL push-pull ECHO output with no VOH drop specified; rail-to-rail CMOS output stage." } } },
+      "high_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "Neither datasheet gives ECHO drive resistance; 100 ohm is a standard CMOS MCU GPIO stage that matches resistive 5 V to 3.3 V dividers and limits a shorted pin near 50 mA at 5 V." } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "Rail-to-rail CMOS output stage; no VOL offset specified on the HC-SR04 datasheets." } } },
+      "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "Symmetric with high_resistance; 100 ohm CMOS MCU GPIO sink resistance." } } },
+    },
+    "input_threshold": {
+      "low": { "value": 0.8, "unit": "V", "source": { "closed_form": { "note": "ElecFreaks p. 1 specifies a 10 us TTL pulse on TRIG; standard 5 V TTL VIL maximum is 0.8 V." } } },
+      "high": { "value": 2.0, "unit": "V", "source": { "closed_form": { "note": "ElecFreaks p. 1 specifies a 10 us TTL pulse on TRIG; standard 5 V TTL VIH minimum is 2.0 V." } } },
+    },
+    "ratings": {
+      "supply_min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "Cytron HC-SR04 User's Manual V1.0 (May 2013)", "at": "§4.0 Product Specification and Limitations, p. 6, Operating Voltage 4.50 V min", "basis": "min" } } },
+      "supply_max": { "value": 5.5, "unit": "V", "source": { "datasheet": { "doc": "Cytron HC-SR04 User's Manual V1.0 (May 2013)", "at": "§4.0 Product Specification and Limitations, p. 6, Operating Voltage 5.5 V max", "basis": "max" } } },
+    },
+  },
+  "not_simulated": [
+    { "what": "temperature and speed of sound", "why": "Real sound speed shifts about 0.6 m/s per °C; the simulated sensor uses a fixed 343 m/s (20 °C dry air) and does not read world temperature." },
+    { "what": "beam angle and target surface", "why": "A real HC-SR04 has a 15° beam cone and misses small, angled or soft surfaces; the simulated sensor always sees the set distance." },
+    { "what": "acoustic reverberation", "why": "Real measurements faster than the recommended 60 ms cycle can catch stray echoes; the simulated sensor answers cleanly after ECHO falls." },
+    { "what": "resolution and noise", "why": "A real HC-SR04 jitters by up to 3 mm; the simulated sensor outputs the exact round-trip pulse width for the set distance." },
+  ],
+}

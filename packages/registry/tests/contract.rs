@@ -314,6 +314,7 @@ const HIDDEN: &[&str] = &[
     "lesd5d5-sod523",
     "lmv358-msop8",
     "lp2985-sot23-5",
+    "mpu6050",
     "max7219-8x8",
     "npn-l8050-sot23",
     "nmos-bss138-sot23",

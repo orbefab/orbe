@@ -1,0 +1,28 @@
+// An HC-SR04 ultrasonic distance sensor wired to a Nano: TRIG on D9 and ECHO on D10.
+// The Nano straddles columns 1 to 15 (D13 at d1), so D10 is h3, D9 is h4, GND is h12 on the
+// f to j side, and 5V is d12 on the a to e side. The HC-SR04 sits in row f with its transducers
+// facing forward (-Y) over empty columns 17 to 30: VCC in f24, TRIG in f25, ECHO in f26 and
+// GND in f27, leaving rows g to j behind the board free for jumpers.
+{
+  "format": 1,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/ultrasonic.ino.hex" },
+    "us": { "type": "hc-sr04" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "us": { "on": { "VCC": "bb.f24" } }, // TRIG in f25, ECHO in f26, GND in f27
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail beside a
+    ["bb.W16", "bb.Y16", { "color": "#d12b2b" }], // bridge + rail beside a to + rail beside j
+    ["bb.j12", "bb.Z11", { "color": "#161616" }], // GND to the - rail beside j
+    ["bb.j24", "bb.Y23", { "color": "#d12b2b" }], // us.VCC to +5V rail
+    ["bb.j27", "bb.Z27", { "color": "#161616" }], // us.GND to GND rail
+    ["bb.i4", "bb.i25", { "color": "#e07b24" }], // D9 to us.TRIG
+    ["bb.j3", "bb.j26", { "color": "#2563eb" }], // D10 to us.ECHO
+  ],
+}
