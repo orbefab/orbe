@@ -1,15 +1,16 @@
 # What CI runs, and when. This header is where that is written down.
 # scripts/check.sh says what each command runs.
 # Lint (`check.sh lint`), the Rust tests (`check.sh rust`, two nextest
-# `--partition hash:N/2` shards), the viewer checks and the site suite on
+# `--partition hash:N/2` shards, with `packages/engine/scripts/blobs.sh --induction`),
+# the viewer checks and the site suite on
 # wrangler run in parallel on every pull request and on every push to main.
 # The viewer fixture is two shards of one Playwright run;
 # `scripts/check-viewer.sh` runs in shard 1/2 only. The browser Block suite is
 # two shards too; `scripts/check-headed.sh` runs in shard 2/2 only.
 # Each shard plays the page with no session, which runs a Block, so those jobs
 # install Rust and wasm-bindgen. The page build itself does not. The site is
-# built once, which also runs the asset-step tests, and that build is shared,
-# including the wrangler deploy pointer.
+# built once, which also runs `scripts/site-port.test.sh` and the asset-step
+# tests, and that build is shared, including the wrangler deploy pointer.
 # Every job that downloads the site puts that pointer back before `wrangler` or
 # `vite preview` starts; neither server starts without it. The wrangler suite is
 # three shards that download it and run the full site suite. The vite preview
@@ -130,6 +131,9 @@ jobs:
           uv: true
           cache-save: ${{ env.CACHE_SAVE }}
 
+      - name: Fetch the WPA2-PSK capture
+        run: packages/engine/scripts/blobs.sh --induction >/dev/null
+
       - name: Rust tests
         run: scripts/check.sh rust --partition "hash:${{ matrix.shard }}"
 
@@ -207,6 +211,9 @@ jobs:
           cargo-cache-key: web
           wasm-bindgen: true
           cache-save: ${{ env.CACHE_SAVE }}
+
+      - name: Site port retry test
+        run: scripts/site-port.test.sh
 
       - name: Build the site
         run: scripts/check-site.sh --servers wrangler --no-playwright

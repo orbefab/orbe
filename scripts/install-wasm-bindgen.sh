@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the prebuilt wasm-bindgen CLI at the version Cargo.lock holds, where
-# scripts/wasm.sh looks: .scratch/wasm/tools/wasm-bindgen-<version>/bin/wasm-bindgen.
+# scripts/wasm.sh looks: ${WASM_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/orbe/wasm-tools}/wasm-bindgen-<version>/bin/wasm-bindgen.
 # It does nothing when that binary is already the right version. WASM_TOOLS_DIR
 # overrides the tools directory, as it does for scripts/wasm.sh.
 # With --version it prints that version and installs nothing. This is the one place
@@ -24,7 +24,7 @@ if [[ $# -eq 1 ]]; then
   exit 0
 fi
 
-tools=${WASM_TOOLS_DIR:-$PWD/.scratch/wasm/tools}
+tools=${WASM_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/orbe/wasm-tools}
 [[ $tools == /* ]] || tools=$PWD/$tools
 root=$tools/wasm-bindgen-$version
 bindgen=$root/bin/wasm-bindgen
