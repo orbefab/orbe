@@ -9,7 +9,7 @@
   "part": "neopixel-stick-8",
   "version": "0.1.4",
   "title": "NeoPixel stick, 8 RGB LED",
-  "summary": "Eight addressable RGB LEDs in a row on a 50.8 x 10.2 mm board, chained on one data line, with a 3-pin header (GND, 5V, DIN) for a breadboard.",
+  "summary": "Eight addressable RGB LEDs on a 50.8 x 10.2 mm board, chained on one data line, with a 3-pin header (GND, 5V, DIN). Draws ~296 mA at full white.",
   "tags": ["led", "rgb", "neopixel", "ws2812", "ws2812b", "sk6812", "strip", "addressable", "pixel", "rgb-led"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -82,7 +82,7 @@
     },
     {
       "what": "the series resistor and the supply capacitors",
-      "why": "The real stick carries a DIN resistor and supply capacitors, and this model leaves them out, so a scene adds its own DIN resistor."
+      "why": "The real stick has a DIN resistor and supply capacitors this model omits; Nano scenes can add one, while ESP32-S3 must wire DIN straight to the pin."
     },
     {
       "what": "the LED package",

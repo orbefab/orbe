@@ -2,8 +2,8 @@
   "part": "battery-aa-4x",
   "source": {
     "script": "model.py",
-    "sha256": "1fdaa35a3e59283f3bf5ebe04bf4ff48bd32d97c34dd67f6a585d6ab9509faf1",
-    "bytes": 5604
+    "sha256": "e601332bd3a187b16e6c65e0b50488334b2bf75280c4bc89e0f20618b5112481",
+    "bytes": 5618
   },
   "files": {
     "battery-aa-4x.glb": {
