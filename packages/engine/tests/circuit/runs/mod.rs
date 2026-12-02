@@ -16,6 +16,7 @@ mod esp32s3;
 mod fade;
 mod floating_input;
 mod hc595;
+mod hc_sr501;
 mod i2c;
 mod knob;
 mod link;

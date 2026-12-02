@@ -1,0 +1,50 @@
+// The module is the engine's hc_sr501 device: a BISS0001 PIR controller behind an HT7133-1 3.3 V
+// regulator, whose output reaches OUT through R14, 1 kohm (the product description's schematic,
+// page 2). What the lens sees is the live param `motion`: set it while a session runs, or in a
+// test, as `set @<id>.motion true`. The jumper is `retrigger` (H is true, the factory setting) and
+// the delay pot is `delay`. `warmup` shortens the minute the module takes after power-up, for a
+// test or a demo. A real module always takes about a minute.
+{
+  "format": 8,
+  "part": "hc-sr501",
+  "version": "0.1.0",
+  "title": "HC-SR501 PIR motion sensor module",
+  "summary": "PIR motion sensor module, 4.5 to 20 V. OUT goes to 3.3 V on motion, holds for the delay, then blocks 2.5 s. Warms up 60 s after power-up.",
+  "tags": ["hc-sr501", "pir", "motion", "presence", "infrared", "passive-infrared", "biss0001", "sensor", "module", "digital"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "HC-SR501 PIR Motion Detector product description": "https://www.makerguides.com/wp-content/uploads/2019/07/HC-SR501-Datasheet.pdf",
+    "BISS0001 Micro Power PIR Motion Detector IC": "https://www.makerguides.com/wp-content/uploads/2019/07/BISS0001-Datasheet.pdf",
+  },
+  "real": { "generic": true, "maker": null, "number": "HC-SR501", "datasheet": "HC-SR501 PIR Motion Detector product description" },
+  "pins": { "VCC": [1], "OUT": [2], "GND": [3] },
+  "params": {
+    "motion": { "bool": true, "default": false, "sets": "/motion", "live": true },
+    "retrigger": { "bool": true, "default": true, "sets": "/retrigger" },
+    "delay": { "unit": "s", "min": 5, "max": 300, "default": 5, "sets": "/delay" },
+    "warmup": { "unit": "s", "min": 0, "max": 60, "default": 60, "sets": "/warmup" },
+  },
+  "model": {
+    "kind": "hc_sr501",
+    "pins": { "VCC": "VCC", "OUT": "OUT", "GND": "GND" },
+    "output_high": { "value": 3.3, "unit": "V", "source": { "datasheet": { "doc": "HC-SR501 PIR Motion Detector product description", "at": "page 1, Specification, TTL output 3.3V, 0V; page 3, Level output High 3.3 V / Low 0V", "basis": "nominal" } } },
+    "output_resistance": { "value": 1000.0, "unit": "ohm", "source": { "datasheet": { "doc": "HC-SR501 PIR Motion Detector product description", "at": "page 2 schematic, R14 1K from the BISS0001's OUT pin 2 to the output. The BISS0001 sheet gives no output resistance of its own", "basis": "nominal" } } },
+    "warmup": { "value": 60000000000000, "unit": "ps", "source": { "datasheet": { "doc": "HC-SR501 PIR Motion Detector product description", "at": "page 1, Instructions for use, the module is powered up after a minute; page 3, needs a minute or so to initialize", "basis": "typical" } } },
+    "delay": { "value": 5000000000000, "unit": "ps", "source": { "datasheet": { "doc": "HC-SR501 PIR Motion Detector product description", "at": "page 1, Adjustment, the delay pot turned counter-clockwise shortens the delay to 5S; page 3, Delay time 5-300S", "basis": "min" } } },
+    // The jumper's factory setting, H: page 3, Trigger, "Default repeated trigger".
+    "retrigger": true,
+    "motion": { "value": 0, "unit": "1", "source": "user" },
+    "ratings": {
+      "supply_min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "HC-SR501 PIR Motion Detector product description", "at": "page 1, Features, wide operating voltage range DC4.5V-20V; page 3, working voltage range DC 4.5-20V", "basis": "min" } } },
+      "supply_max": { "value": 20.0, "unit": "V", "source": { "datasheet": { "doc": "HC-SR501 PIR Motion Detector product description", "at": "page 1, Features, wide operating voltage range DC4.5V-20V; page 3, working voltage range DC 4.5-20V", "basis": "max" } } },
+    },
+  },
+  "not_simulated": [
+    { "what": "the lens and the room", "why": "A real HC-SR501 sees warm bodies cross its 110 degree view up to 7 m away, and the simulated one follows the motion param." },
+    { "what": "sensitivity pot", "why": "The real module's sensitivity pot sets a 3 to 7 m range, and the simulated one has no distance to set." },
+    { "what": "warm-up pulses", "why": "A real HC-SR501 may pulse OUT up to three times in its first minute, and the simulated one holds OUT low until the warm-up ends." },
+    { "what": "response time", "why": "A real HC-SR501 answers motion once its amplifier settles, and the simulated one switches OUT 1 ps after motion changes." },
+    { "what": "low supply", "why": "A real module's 3.3 V rail sags as VCC nears 4 V, and the simulated one drives a full 3.3 V until VCC falls below 4.05 V." },
+    { "what": "OUT current path", "why": "On the real board OUT's current comes from VCC through the regulator, and the simulated OUT draws it from GND." },
+  ],
+}

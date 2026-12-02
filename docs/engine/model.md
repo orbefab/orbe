@@ -48,6 +48,12 @@ Only `run_until`, `supply_released` and `supply_powered` change the drives. Any 
 
 `cx.world(quantity)` is that quantity's value at the call's time: the value after every change strictly before that time, the rule the trace and `World::before` use. A call at a change's own time reads the value before it. For `run_until` the time is `limit`. The engine lands every core whose device reads a quantity at each change of that quantity, so a run from a commit never crosses a change and reads one value for its whole span. A quantity the device did not declare in `WORLD` panics. A device that reads nothing gets an empty `Cx`, and its calls cost what they cost before the world existed.
 
+## Live inputs
+
+`INPUTS` names the live inputs a device reads, such as the HC-SR501's `motion`, at most 8. It is empty by default. Each is a field of the part's netlist entry, a value or a `steps` waveform in the unit its row gives, and a session moves it as it moves a potentiometer's `position`. A bool input holds 0 or 1.
+
+`cx.input(index)` is that input's value at the call's time, by the rule `cx.world` uses: the value after every change strictly before it. The engine lands the device at every change of any of its inputs, so a run never crosses one and reads one value for its whole span. The earliest a device acts on a change is 1 ps after it, at a stop, since a stop comes after the time the device reached. An index the device did not declare panics.
+
 ## I2C targets
 
 An `I2cTarget` is a device on an I2C bus. The engine runs the bus: it watches `SCL` and `SDA`, matches the address, drives `SDA` for each ACK and read bit, and holds `SDA`'s timing. The device sees transfers and bytes.

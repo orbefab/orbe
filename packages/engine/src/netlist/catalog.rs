@@ -445,6 +445,7 @@ pub fn engine_kinds() -> &'static [(&'static str, &'static [&'static str], usize
 pub fn live_fields(kind: &str) -> &'static [&'static str] {
     match kind {
         "potentiometer" => &[crate::passive::Potentiometer::LEVEL],
+        "hc_sr501" => <crate::device::hc_sr501::model::HcSr501 as orbe_model::Device>::INPUTS,
         #[cfg(feature = "test-live")]
         "test_live" => <crate::device::test_live::TestLiveDevice as orbe_model::Device>::INPUTS,
         _ => &[],
@@ -469,6 +470,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Cst816(_) => &Cst816::PINS,
         Chip::Dht22(_) => &Dht22::PINS,
         Chip::Ds18b20(_) => &Ds18b20::PINS,
+        Chip::HcSr501(_) => &crate::device::HcSr501::PINS,
         Chip::Bmp280(_) => &Bmp280::PINS,
         Chip::Hc595(_) => &Hc595::PINS,
         Chip::Max7219(_) => &Max7219::PINS,
@@ -493,6 +495,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Cst816(part) => &part.pins,
         Chip::Dht22(part) => &part.pins,
         Chip::Ds18b20(part) => &part.pins,
+        Chip::HcSr501(part) => &part.pins,
         Chip::Bmp280(part) => &part.pins,
         Chip::Hc595(part) => &part.pins,
         Chip::Max7219(part) => &part.pins,
@@ -610,6 +613,9 @@ define_kinds! {
         Ds18b20, "ds18b20",
             crate::device::ds18b20::WireDs18b20, crate::device::ds18b20::resolve_ds18b20,
             &crate::device::Ds18b20::PINS;
+        HcSr501, "hc_sr501",
+            crate::device::hc_sr501::WireHcSr501, crate::device::hc_sr501::resolve_hc_sr501,
+            &crate::device::HcSr501::PINS;
         Bmp280, "bmp280",
             crate::device::bmp280::WireBmp280, crate::device::bmp280::resolve_bmp280,
             &crate::device::Bmp280::PINS;
