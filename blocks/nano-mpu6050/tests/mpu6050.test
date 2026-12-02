@@ -1,0 +1,22 @@
+# The sketch wakes the MPU-6050 and prints its axes every 200 ms at +-2 g and +-250 deg/s.
+# At rest it reads 1 g up the Z axis. Each set lands on the next burst read.
+open
+step --until serial contains " C" --timeout 1s
+expect serial contains "ax=0.00 ay=0.00 az=1.00 g gx=0.0 gy=0.0 gz=0.0 deg/s t=25.00 C"
+expect @imu.VCC >= 4.5V
+expect @imu.SDA > 3V
+expect @imu.u.VDD > 3.2V
+set @imu.accel_x 0.5
+set @imu.accel_y -0.25
+set @imu.accel_z 0.87
+set @imu.gyro_x 12
+set @imu.gyro_y -45
+set @imu.gyro_z 90
+step --until serial contains "gz=90.0 deg/s t=25.00 C" --timeout 1s
+expect serial contains "ax=0.50 ay=-0.25 az=0.87 g gx=12.0 gy=-45.0 gz=90.0 deg/s t=25.00 C"
+# Past the default +-2 g range the reading saturates at the register's top.
+set @imu.accel_x 3
+set temperature 30
+step --until serial contains "t=30.00 C" --timeout 1s
+expect serial contains "ax=2.00 ay=-0.25 az=0.87 g"
+expect no diagnostics

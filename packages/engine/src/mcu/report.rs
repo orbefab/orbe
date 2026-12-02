@@ -25,6 +25,7 @@ pub(crate) fn symbolize(chip: &Chip, pc: u32) -> Option<String> {
         | Chip::Ds18b20(_)
         | Chip::HcSr501(_)
         | Chip::Bmp280(_)
+        | Chip::Mpu6050(_)
         | Chip::Hc595(_)
         | Chip::HcSr04(_)
         | Chip::Max7219(_)
