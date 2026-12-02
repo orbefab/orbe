@@ -28,7 +28,7 @@ export type Command =
   | { readonly cmd: "release"; readonly ref: Ref }
   | { readonly cmd: "play" }
   | { readonly cmd: "pause" }
-  | { readonly cmd: "set"; readonly quantity: WorldName; readonly value: number }
+  | { readonly cmd: "set"; readonly quantity: WorldName; readonly value: WorldValue }
   /** A part's live param, such as `@pot1.position`, as `orbe set @pot1.position 0.8`. */
   | { readonly cmd: "set"; readonly ref: Ref; readonly value: ParamValue };
 
@@ -112,9 +112,10 @@ export interface LiveParam {
   readonly unit: string;
 }
 
-/** The value a viewer sends in `set` for a part's live param: a number in the param's unit, or a
- * boolean for a `bool` param. */
-export type ParamValue = number | boolean;
+/** The value a viewer sends in `set` for a part's live param: a number in the param's unit, a
+ * boolean for a `bool` param, or the text a person typed for the session to parse as `orbe set`
+ * does. */
+export type ParamValue = number | boolean | string;
 
 /** `@` and a dotted scene name, such as `@btn1` or `@nano.D13`. */
 export type Ref = `@${string}`;
@@ -222,3 +223,7 @@ export interface WorldQuantity {
   /** The unit of `min`, `max`, `start` and a frame's values, as the CLI writes it, such as `lx`. */
   readonly unit: string;
 }
+
+/** The value a viewer sends in `set` for a world quantity: a number in the quantity's unit, or
+ * the text a person typed for the session to parse as `orbe set` does. */
+export type WorldValue = number | string;

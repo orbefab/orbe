@@ -36,21 +36,6 @@ export function nearest(stops: readonly number[], value: number): number {
 /** `value` as the page prints it, to six significant digits. */
 export const formatValue = (value: number) => String(Number(value.toPrecision(6)));
 
-export type Parsed = { readonly ok: true; readonly value: number } | { readonly ok: false; readonly why: string };
-
-/** A typed value, checked as `orbe set` checks it. */
-export function parseValue(quantity: WorldQuantity, text: string): Parsed {
-  const typed = text.trim();
-  const value = typed === "" ? Number.NaN : Number(typed);
-  if (!Number.isFinite(value)) {
-    return { ok: false, why: `\`${typed}\` is not a number; write ${quantity.name} in ${quantity.unit}, such as ${formatValue(quantity.start)}` };
-  }
-  if (value < quantity.min || value > quantity.max) {
-    return { ok: false, why: `${quantity.name} is from ${quantity.min} to ${quantity.max} ${quantity.unit}, not ${typed}` };
-  }
-  return { ok: true, value };
-}
-
 /** How a page renders one control: a slider over stops, a boolean toggle, or `-`/`+` stepper
  * buttons for cumulative integer detents (such as an encoder knob) or unbounded numeric inputs. */
 export type ControlKind = "slider" | "toggle" | "stepper";
@@ -84,10 +69,10 @@ export interface Control {
   readonly above?: number;
   /** Exclusive upper bound, when declared. */
   readonly below?: number;
-  /** A typed value, checked as `orbe set` checks it. */
-  readonly parse: (text: string) => Parsed;
-  /** The command that sets `value`. */
+  /** The command that sets `value` from a slider, stepper or toggle. */
   readonly command: (value: number) => Command;
+  /** The command that sends typed text verbatim for the session's `set` to parse. */
+  readonly commandText: (text: string) => Command;
 }
 
 export function worldControl(quantity: WorldQuantity): Control {
@@ -102,8 +87,8 @@ export function worldControl(quantity: WorldQuantity): Control {
     stops: stops(quantity),
     min: quantity.min,
     max: quantity.max,
-    parse: (text) => parseValue(quantity, text),
     command: (value) => ({ cmd: "set", quantity: quantity.name, value }),
+    commandText: (text) => ({ cmd: "set", quantity: quantity.name, value: text }),
   };
 }
 
@@ -158,51 +143,6 @@ export function paramStops(param: LiveParam): number[] {
   return [...new Set(values.filter(inside))].sort((a, b) => a - b);
 }
 
-/** A typed value for a live param, checked as `orbe set @part.param` checks it. */
-export function parseParam(param: LiveParam, text: string): Parsed {
-  const typed = text.trim();
-  const label = param.ref.slice(1);
-  if (param.bool) {
-    if (typed === "true") return { ok: true, value: 1 };
-    if (typed === "false") return { ok: true, value: 0 };
-    return { ok: false, why: `${label} takes true or false, not \`${typed}\`` };
-  }
-  const value = typed === "" ? Number.NaN : Number(typed);
-  if (!Number.isFinite(value)) {
-    return { ok: false, why: `\`${typed}\` is not a number; write the param's value, such as ${formatValue(param.start)}` };
-  }
-  const inside =
-    (param.min === undefined || value >= param.min) &&
-    (param.above === undefined || value > param.above) &&
-    (param.max === undefined || value <= param.max) &&
-    (param.below === undefined || value < param.below);
-  if (!inside) {
-    if (param.min === undefined && param.max === undefined && param.above !== undefined && param.below !== undefined) {
-      return { ok: false, why: `${label} is above ${param.above} and below ${param.below}, not ${typed}` };
-    }
-    const fmt = (n: number) => (param.unit === "" || param.unit === "1" ? String(n) : `${n} ${param.unit}`);
-    const parts: string[] = [];
-    if (param.min !== undefined) parts.push(`at least ${fmt(param.min)}`);
-    if (param.above !== undefined) parts.push(`above ${fmt(param.above)}`);
-    if (param.max !== undefined) parts.push(`at most ${fmt(param.max)}`);
-    if (param.below !== undefined) parts.push(`below ${fmt(param.below)}`);
-    return { ok: false, why: `${label} is ${parts.join(" and ")}, not ${typed}` };
-  }
-  if (param.step !== undefined) {
-    const lower = param.min ?? param.above;
-    const anchor = lower ?? 0;
-    const steps = (value - anchor) / param.step;
-    const nearestStep = Math.round(steps);
-    const tol = Math.min(1e-9 * Math.max(1, Math.abs(nearestStep)), 1e-4);
-    if (Math.abs(steps - nearestStep) > tol) {
-      const fmt = (n: number) => (param.unit === "" || param.unit === "1" ? String(n) : `${n} ${param.unit}`);
-      const from = lower !== undefined ? ` from ${fmt(lower)}` : "";
-      return { ok: false, why: `${label} moves in steps of ${fmt(param.step)}${from}, not ${typed}` };
-    }
-  }
-  return { ok: true, value };
-}
-
 export function paramControl(param: LiveParam): Control {
   const label = param.ref.slice(1);
   const dot = label.lastIndexOf(".");
@@ -223,8 +163,8 @@ export function paramControl(param: LiveParam): Control {
     max: param.max,
     above: param.above,
     below: param.below,
-    parse: (text) => parseParam(param, text),
     command: (value) => ({ cmd: "set", ref: param.ref, value: param.bool ? value !== 0 : value }),
+    commandText: (text) => ({ cmd: "set", ref: param.ref, value: text }),
   };
 }
 
@@ -272,12 +212,14 @@ export type Thumb =
   | { readonly kind: "landing"; readonly value: number };
 
 /** What happens to a slider. `frame` is the value the latest frame shows. `settle` is the
- * person letting go of the thumb, and `send` a typed value. */
+ * person letting go of the thumb, `send` a toggle or stepper click, and `land` an accepted typed
+ * value returned by the session before the next frame arrives. */
 export type ThumbEvent =
   | { readonly type: "move"; readonly value: number }
   | { readonly type: "settle"; readonly frame: number }
   | { readonly type: "send"; readonly value: number; readonly frame: number }
   | { readonly type: "replied"; readonly value: number; readonly ok: boolean; readonly frame: number }
+  | { readonly type: "land"; readonly value: number; readonly frame: number }
   | { readonly type: "frame" };
 
 export const IDLE: Thumb = { kind: "idle" };
@@ -298,6 +240,9 @@ export function nextThumb(thumb: Thumb, event: ThumbEvent): Thumb {
     case "replied":
       if (thumb.kind !== "sending" || thumb.value !== event.value) return thumb;
       return !event.ok || event.frame === event.value ? IDLE : { kind: "landing", value: event.value };
+    case "land":
+      if (thumb.kind === "moving" || thumb.kind === "sending") return thumb;
+      return event.frame === event.value ? IDLE : { kind: "landing", value: event.value };
     case "frame":
       return thumb.kind === "landing" ? IDLE : thumb;
   }

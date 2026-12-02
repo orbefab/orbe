@@ -196,23 +196,77 @@ function useThumb(control: Control, frame: number, send: (command: Command) => P
   return { thumb, live, apply };
 }
 
+/** Reads the accepted numeric value from an ok `set` reply, when `data.value` is present. */
+function acceptedValue(reply: Reply): number | null {
+  if (!reply.ok || typeof reply.data !== "object" || reply.data === null || !("value" in reply.data)) return null;
+  const value = (reply.data as { value?: unknown }).value;
+  if (typeof value === "number") return value;
+  if (typeof value === "boolean") return value ? 1 : 0;
+  return null;
+}
+
+/** Sends typed text verbatim to the session's `set` and shows its reply: either the accepted value
+ * or the session's own error message. */
+function useTypedInput(
+  control: Control,
+  thumbLive: { readonly current: { readonly frame: number } },
+  apply: (event: ThumbEvent) => void,
+  sendText: (command: Command) => Promise<Reply | null>
+) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const [why, setWhy] = useState<string | null>(null);
+  const seq = useRef(0);
+
+  const reset = useCallback(() => {
+    seq.current += 1;
+    setTyped(null);
+    setWhy(null);
+  }, []);
+
+  const change = useCallback((value: string) => {
+    seq.current += 1;
+    setTyped(value);
+    setWhy(null);
+  }, []);
+
+  const submit = useCallback(() => {
+    if (typed === null) return;
+    const text = typed;
+    const id = ++seq.current;
+    setWhy(null);
+    void sendText(control.commandText(text)).then((reply) => {
+      if (reply === null || seq.current !== id) return;
+      if (!reply.ok) {
+        setWhy(reply.error.message);
+        return;
+      }
+      setTyped(null);
+      setWhy(null);
+      const accepted = acceptedValue(reply);
+      if (accepted !== null) apply({ type: "land", value: accepted, frame: thumbLive.current.frame });
+    });
+  }, [apply, control, sendText, thumbLive, typed]);
+
+  return { typed, why, reset, change, submit };
+}
+
 interface ControlRowProps {
   readonly control: Control;
   readonly caption?: string;
   readonly frame: number;
   readonly off: boolean;
   readonly send: (command: Command) => Promise<boolean>;
+  readonly sendText: (command: Command) => Promise<Reply | null>;
 }
 
 /** One control's thumb and its number, for a world quantity or a part's live param. A pointer
  * sends `set` when it lets go, the keyboard once no key is down for {@link SETTLE_MS}, and the
- * number when Enter is pressed. From then until the session answers and a frame follows, the
- * thumb holds the sent value. */
-function Slider({ control, caption, frame, off, send }: ControlRowProps) {
+ * number sends the typed text to the session when Enter is pressed. From then until the session
+ * answers and a frame follows, the thumb holds the sent or accepted value. */
+function Slider({ control, caption, frame, off, send, sendText }: ControlRowProps) {
   const values = control.stops;
   const { thumb, live: thumbLive, apply } = useThumb(control, frame, send);
-  const [typed, setTyped] = useState<string | null>(null);
-  const [why, setWhy] = useState<string | null>(null);
+  const { typed, why, reset, change, submit } = useTypedInput(control, thumbLive, apply, sendText);
   const gesture = useRef({ pointer: false, keys: false, timer: 0 });
   useEffect(() => () => window.clearTimeout(gesture.current.timer), []);
 
@@ -249,6 +303,7 @@ function Slider({ control, caption, frame, off, send }: ControlRowProps) {
         onChange={(event) => {
           const value = values[Number(event.currentTarget.value)];
           if (value === undefined) return;
+          reset();
           apply({ type: "move", value });
           if (!gesture.current.pointer && !gesture.current.keys) settleLater();
         }}
@@ -278,28 +333,12 @@ function Slider({ control, caption, frame, off, send }: ControlRowProps) {
         disabled={off}
         value={typed ?? formatValue(shown)}
         onFocus={(event) => event.currentTarget.select()}
-        onChange={(event) => {
-          setTyped(event.currentTarget.value);
-          setWhy(null);
-        }}
+        onChange={(event) => change(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            setTyped(null);
-            setWhy(null);
-          }
-          if (event.key !== "Enter" || typed === null) return;
-          const parsed = control.parse(typed);
-          if (!parsed.ok) {
-            setWhy(parsed.why);
-            return;
-          }
-          setTyped(null);
-          apply({ type: "send", value: parsed.value, frame: thumbLive.current.frame });
+          if (event.key === "Escape") reset();
+          if (event.key === "Enter") submit();
         }}
-        onBlur={() => {
-          setTyped(null);
-          setWhy(null);
-        }}
+        onBlur={reset}
         style={{ ...field, width: 64, textAlign: "right", outline: why === null ? undefined : "1px solid #ff8a80" }}
       />
       {unit === "" ? null : <span>{unit}</span>}
@@ -365,10 +404,9 @@ function Toggle({ control, caption, frame, off, send }: ControlRowProps) {
 
 /** `-` / `+` stepper buttons and an editable count for cumulative detent inputs (such as an
  * encoder knob). */
-function Stepper({ control, caption, frame, off, send }: ControlRowProps) {
+function Stepper({ control, caption, frame, off, send, sendText }: ControlRowProps) {
   const { thumb, live: thumbLive, apply } = useThumb(control, frame, send);
-  const [typed, setTyped] = useState<string | null>(null);
-  const [why, setWhy] = useState<string | null>(null);
+  const { typed, why, reset, change, submit } = useTypedInput(control, thumbLive, apply, sendText);
   const shown = shownValue(thumb, frame);
   const dec = stepValue(control, shown, -1);
   const inc = stepValue(control, shown, 1);
@@ -385,8 +423,7 @@ function Stepper({ control, caption, frame, off, send }: ControlRowProps) {
         disabled={off || dec === undefined}
         onClick={() => {
           if (dec === undefined) return;
-          setTyped(null);
-          setWhy(null);
+          reset();
           apply({ type: "send", value: dec, frame: thumbLive.current.frame });
         }}
         style={{ ...buttonStyle, cursor: off || dec === undefined ? "default" : "pointer", opacity: off || dec === undefined ? 0.5 : 1 }}
@@ -402,28 +439,12 @@ function Stepper({ control, caption, frame, off, send }: ControlRowProps) {
         disabled={off}
         value={typed ?? formatValue(shown)}
         onFocus={(event) => event.currentTarget.select()}
-        onChange={(event) => {
-          setTyped(event.currentTarget.value);
-          setWhy(null);
-        }}
+        onChange={(event) => change(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            setTyped(null);
-            setWhy(null);
-          }
-          if (event.key !== "Enter" || typed === null) return;
-          const parsed = control.parse(typed);
-          if (!parsed.ok) {
-            setWhy(parsed.why);
-            return;
-          }
-          setTyped(null);
-          apply({ type: "send", value: parsed.value, frame: thumbLive.current.frame });
+          if (event.key === "Escape") reset();
+          if (event.key === "Enter") submit();
         }}
-        onBlur={() => {
-          setTyped(null);
-          setWhy(null);
-        }}
+        onBlur={reset}
         style={{ ...field, width: 64, textAlign: "right", outline: why === null ? undefined : "1px solid #ff8a80" }}
       />
       <button
@@ -433,8 +454,7 @@ function Stepper({ control, caption, frame, off, send }: ControlRowProps) {
         disabled={off || inc === undefined}
         onClick={() => {
           if (inc === undefined) return;
-          setTyped(null);
-          setWhy(null);
+          reset();
           apply({ type: "send", value: inc, frame: thumbLive.current.frame });
         }}
         style={{ ...buttonStyle, cursor: off || inc === undefined ? "default" : "pointer", opacity: off || inc === undefined ? 0.5 : 1 }}
@@ -468,11 +488,13 @@ function CollapsiblePartGroup({
   values,
   off,
   send,
+  sendText,
 }: {
   group: ParamGroup;
   values: readonly number[];
   off: boolean;
   send: (command: Command) => Promise<boolean>;
+  sendText: (command: Command) => Promise<Reply | null>;
 }) {
   const [open, setOpen] = useState(false);
   const slug = group.part.replaceAll(".", "-");
@@ -510,6 +532,7 @@ function CollapsiblePartGroup({
               frame={values[index] ?? control.start}
               off={off}
               send={send}
+              sendText={sendText}
             />
           ))}
         </div>
@@ -542,7 +565,7 @@ function SliderPanel({
   still: string;
   groupByPart?: boolean;
   source: SessionSource;
-  send: (command: Command) => Promise<Reply | null>;
+  send: (command: Command, reportRefusal?: boolean) => Promise<Reply | null>;
 }) {
   const [now, setNow] = useState<{ values: readonly number[]; state: FrameState } | null>(null);
   const groups = useMemo(() => (groupByPart ? groupParamControls(controls) : null), [controls, groupByPart]);
@@ -560,6 +583,7 @@ function SliderPanel({
     [source, valuesOf]
   );
   const set = useCallback((command: Command) => send(command).then((reply) => reply?.ok === true), [send]);
+  const setText = useCallback((command: Command) => send(command, false), [send]);
   if (now === null) return null;
   const off = now.state === "stopped" || now.state === "faulted";
   return (
@@ -580,14 +604,14 @@ function SliderPanel({
     >
       {groups === null
         ? controls.map((control, index) => (
-            <ControlRow key={control.id} control={control} frame={now.values[index] ?? control.start} off={off} send={set} />
+            <ControlRow key={control.id} control={control} frame={now.values[index] ?? control.start} off={off} send={set} sendText={setText} />
           ))
         : groups.map((group) =>
             group.collapsible ? (
-              <CollapsiblePartGroup key={group.part} group={group} values={now.values} off={off} send={set} />
+              <CollapsiblePartGroup key={group.part} group={group} values={now.values} off={off} send={set} sendText={setText} />
             ) : (
               group.items.map(({ control, index }) => (
-                <ControlRow key={control.id} control={control} frame={now.values[index] ?? control.start} off={off} send={set} />
+                <ControlRow key={control.id} control={control} frame={now.values[index] ?? control.start} off={off} send={set} sendText={setText} />
               ))
             )
           )}
@@ -726,7 +750,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
   const worldControls = useMemo(() => (scene?.world ?? []).map(worldControl), [scene]);
   const paramControls = useMemo(() => (scene?.params ?? []).map(paramControl), [scene]);
   const send = useCallback(
-    (command: Command): Promise<Reply | null> => {
+    (command: Command, reportRefusal = true): Promise<Reply | null> => {
       const fail = (why: string) => {
         const line = `${commandLine(command)}: ${why}`;
         console.error(line);
@@ -734,7 +758,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
       };
       return source.send(command).then(
         (reply) => {
-          if (!reply.ok) fail(errorText(reply.error));
+          if (!reply.ok && reportRefusal) fail(errorText(reply.error));
           return reply;
         },
         (error: unknown) => {

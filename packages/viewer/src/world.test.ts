@@ -8,13 +8,12 @@ import {
   paramControl,
   paramKind,
   paramStops,
-  parseParam,
-  parseValue,
   shownValue,
   stepValue,
   stops,
   type Thumb,
   type ThumbEvent,
+  worldControl,
 } from "./world";
 
 const light: WorldQuantity = { name: "light", unit: "lx", min: 0, max: 100_000, start: 300, scale: { kind: "log" } };
@@ -50,22 +49,21 @@ describe("stops", () => {
   });
 });
 
-describe("parseValue", () => {
-  test("takes a number in range and refuses others as orbe set does", () => {
+describe("worldControl", () => {
+  test("sends numbers from the slider and typed text verbatim for the session to parse", () => {
+    const control = worldControl(light);
     expect([
-      parseValue(light, " 300 "),
-      parseValue(light, "0"),
-      parseValue(light, "200000"),
-      parseValue(light, "dark"),
-      parseValue(light, ""),
-      parseValue(temperature, "-41"),
+      control.command(300),
+      control.commandText("300"),
+      control.commandText("200000"),
+      control.commandText("dark"),
+      control.commandText(""),
     ]).toEqual([
-      { ok: true, value: 300 },
-      { ok: true, value: 0 },
-      { ok: false, why: "light is from 0 to 100000 lx, not 200000" },
-      { ok: false, why: "`dark` is not a number; write light in lx, such as 300" },
-      { ok: false, why: "`` is not a number; write light in lx, such as 300" },
-      { ok: false, why: "temperature is from -40 to 125 degC, not -41" },
+      { cmd: "set", quantity: "light", value: 300 },
+      { cmd: "set", quantity: "light", value: "300" },
+      { cmd: "set", quantity: "light", value: "200000" },
+      { cmd: "set", quantity: "light", value: "dark" },
+      { cmd: "set", quantity: "light", value: "" },
     ]);
   });
 });
@@ -120,6 +118,17 @@ describe("nextThumb", () => {
     ]);
     expect(thumb).toEqual({ kind: "sending", value: 0 });
   });
+
+  test("an accepted typed value lands until the next frame, unless the frame already matches or a gesture is active", () => {
+    expect(run([{ type: "land", value: 0.5, frame: 1.5 }])).toEqual({ kind: "landing", value: 0.5 });
+    expect(run([{ type: "land", value: 0.5, frame: 1.5 }, { type: "frame" }])).toEqual(IDLE);
+    expect(run([{ type: "land", value: 0.5, frame: 0.5 }])).toEqual(IDLE);
+    expect(run([{ type: "move", value: 2 }, { type: "land", value: 0.5, frame: 1.5 }])).toEqual({ kind: "moving", value: 2 });
+    expect(run([{ type: "send", value: 2, frame: 1.5 }, { type: "land", value: 0.5, frame: 1.5 }])).toEqual({
+      kind: "sending",
+      value: 2,
+    });
+  });
 });
 
 describe("a live param", () => {
@@ -135,17 +144,19 @@ describe("a live param", () => {
     expect(paramStops({ ...position, start: 0.333 })).toContain(0.333);
   });
 
-  test("takes a number inside its bounds and refuses others as orbe set does", () => {
-    expect([parseParam(position, " 0.8 "), parseParam(position, "1"), parseParam(position, "half")]).toEqual([
-      { ok: true, value: 0.8 },
-      { ok: false, why: "pot1.position is above 0 and below 1, not 1" },
-      { ok: false, why: "`half` is not a number; write the param's value, such as 0.5" },
-    ]);
-  });
-
-  test("sends set with its ref and shows no unit for a fraction", () => {
+  test("sends set with its ref, numbers from the slider, and typed text verbatim", () => {
     const control = paramControl(position);
-    expect([control.id, control.kind, control.label, control.part, control.name, control.unit, control.command(0.8)]).toEqual([
+    expect([
+      control.id,
+      control.kind,
+      control.label,
+      control.part,
+      control.name,
+      control.unit,
+      control.command(0.8),
+      control.commandText("0.8"),
+      control.commandText("half"),
+    ]).toEqual([
       "param-pot1-position",
       "slider",
       "pot1.position",
@@ -153,10 +164,12 @@ describe("a live param", () => {
       "position",
       "",
       { cmd: "set", ref: "@pot1.position", value: 0.8 },
+      { cmd: "set", ref: "@pot1.position", value: "0.8" },
+      { cmd: "set", ref: "@pot1.position", value: "half" },
     ]);
   });
 
-  test("handles inclusive min/max with step snapping and CLI-matching errors", () => {
+  test("handles inclusive min/max with step snapping and sends raw typed text to the session", () => {
     const distance: LiveParam = { ref: "@us1.distance", unit: "m", min: 0.02, max: 4, step: 0.01, start: 0.5 };
     const control = paramControl(distance);
     expect([control.kind, control.unit, control.stops[0], control.stops.at(-1), control.stops.length]).toEqual([
@@ -166,19 +179,10 @@ describe("a live param", () => {
       4,
       399,
     ]);
-    expect([
-      parseParam(distance, "0.02"),
-      parseParam(distance, "4"),
-      parseParam(distance, "0.01"),
-      parseParam(distance, "5"),
-      parseParam(distance, "0.025"),
-    ]).toEqual([
-      { ok: true, value: 0.02 },
-      { ok: true, value: 4 },
-      { ok: false, why: "us1.distance is at least 0.02 m and at most 4 m, not 0.01" },
-      { ok: false, why: "us1.distance is at least 0.02 m and at most 4 m, not 5" },
-      { ok: false, why: "us1.distance moves in steps of 0.01 m from 0.02 m, not 0.025" },
-    ]);
+    const typed = ["0.0250", "5.0", "2.5e-2", "50cm", "+1", ".5", "1.", "0x10", "abc"];
+    expect(typed.map((text) => control.commandText(text))).toEqual(
+      typed.map((value) => ({ cmd: "set", ref: "@us1.distance", value }))
+    );
 
     // An inclusive slider without an explicit step still reaches its inclusive max.
     const uneven: LiveParam = { ref: "@s1.gain", unit: "g", min: 0, max: 0.3335, start: 0.1 };
@@ -196,11 +200,6 @@ describe("a live param", () => {
       { cmd: "set", ref: "@pir1.motion", value: false },
     ]);
     expect(paramStops(motion)).toEqual([0, 1]);
-    expect([parseParam(motion, "true"), parseParam(motion, "false"), parseParam(motion, "1")]).toEqual([
-      { ok: true, value: 1 },
-      { ok: true, value: 0 },
-      { ok: false, why: "pir1.motion takes true or false, not `1`" },
-    ]);
   });
 
   test("picks stepper for cumulative detent inputs and clamps at bounds", () => {
