@@ -23,7 +23,7 @@ use crate::world::{Quantity, World};
 
 use crate::chip::Ne555;
 use crate::device::{
-    Bmp280, Cst816, Declared, Dht22, Events, Hd44780, Hd44780I2c, LiveInputs, Max7219,
+    Bmp280, Cst816, Declared, Dht22, Ds18b20, Events, Hd44780, Hd44780I2c, LiveInputs, Max7219,
     PulsesReplay, Row, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
@@ -328,6 +328,7 @@ impl Model {
             | Chip::Hd44780(_)
             | Chip::Cst816(_)
             | Chip::Dht22(_)
+            | Chip::Ds18b20(_)
             | Chip::Bmp280(_)
             | Chip::Hc595(_)
             | Chip::Max7219(_)
@@ -350,6 +351,7 @@ impl Model {
         match chip {
             Chip::Cst816(dev) => Some((&crate::device::cst816::ROW, &dev.events, no_inputs)),
             Chip::Dht22(_) => Some((&crate::device::dht22::ROW, no_events, no_inputs)),
+            Chip::Ds18b20(_) => Some((&crate::device::ds18b20::ROW, no_events, no_inputs)),
             Chip::Bmp280(_) => Some((&crate::device::bmp280::ROW, no_events, no_inputs)),
             Chip::Hc595(_) => Some((&crate::device::hc595::ROW, no_events, no_inputs)),
             Chip::Max7219(_) => Some((&crate::device::max7219::ROW, no_events, no_inputs)),
@@ -384,6 +386,7 @@ impl Model {
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
             | Chip::Dht22(_)
+            | Chip::Ds18b20(_)
             | Chip::Bmp280(_)
             | Chip::Hc595(_)
             | Chip::Max7219(_)
@@ -406,6 +409,7 @@ impl Model {
             Chip::TestLive(dev) => Some((&crate::device::test_live::ROW, &mut dev.inputs)),
             Chip::Ne555(_)
             | Chip::Atmega328p(_)
+            | Chip::Ds18b20(_)
             | Chip::SpiReplay(_)
             | Chip::St77916(_)
             | Chip::Ssd1306(_)
@@ -613,6 +617,7 @@ pub enum Chip {
     Hd44780(Box<Hd44780>),
     Cst816(Box<Cst816>),
     Dht22(Box<Dht22>),
+    Ds18b20(Box<Ds18b20>),
     Bmp280(Box<Bmp280>),
     Hc595(Box<crate::device::Hc595>),
     Max7219(Box<Max7219>),

@@ -376,6 +376,9 @@ EXCLUDED_APPS: dict[str, str] = {
     "packages/engine/tests/circuits/esp32s3-touch": (
         "waits for 'g' over USB-Serial-JTAG and reads external I2C0 CST816S touch controller"
     ),
+    "packages/engine/tests/circuits/esp32s3-ds18b20": (
+        "reads external DS18B20 1-Wire sensors on a GPIO (no such device in QEMU)"
+    ),
     "packages/engine/tests/circuits/esp32s3-adc": (
         "waits for 'g' over USB-Serial-JTAG and reads SAR ADC (unmodeled in QEMU)"
     ),

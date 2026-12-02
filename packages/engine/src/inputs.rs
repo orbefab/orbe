@@ -100,6 +100,7 @@ impl Inputs {
                     | Chip::Hd44780(_)
                     | Chip::Cst816(_)
                     | Chip::Dht22(_)
+                    | Chip::Ds18b20(_)
                     | Chip::Bmp280(_)
                     | Chip::Hc595(_)
                     | Chip::Ws2812(_)

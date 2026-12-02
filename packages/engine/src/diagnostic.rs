@@ -60,6 +60,8 @@ pub enum ValueRule {
     Finite,
     /// A linear curve's two points share their world value.
     Distinct,
+    /// A 1-Wire ROM serial number is past 48 bits (`2^48 - 1`).
+    Serial,
 }
 
 /// Which rule a world quantity's name broke.
@@ -240,10 +242,16 @@ pub enum ProtocolRule {
     /// An HD44780 module ran a bus cycle with its supply under the module's minimum operating
     /// voltage.
     LowSupply,
+    /// A 1-Wire sensor saw a bus reset with `VDD` at or below 0.1 V (parasite power), which is
+    /// not modelled, and did not answer.
+    ParasitePower,
+    /// A 1-Wire temperature sensor answered `Read Scratchpad [BEh]` with stale data while a
+    /// `Convert T [44h]` conversion was still running.
+    Converting,
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 23] = [
+    pub(crate) const ALL: [ProtocolRule; 25] = [
         ProtocolRule::Command,
         ProtocolRule::PixelFormat,
         ProtocolRule::SdaWhileSclHigh,
@@ -267,6 +275,8 @@ impl ProtocolRule {
         ProtocolRule::Contrast,
         ProtocolRule::InitBusy,
         ProtocolRule::LowSupply,
+        ProtocolRule::ParasitePower,
+        ProtocolRule::Converting,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -300,6 +310,8 @@ impl ProtocolRule {
             "contrast" => Some(ProtocolRule::Contrast),
             "init_busy" => Some(ProtocolRule::InitBusy),
             "low_supply" => Some(ProtocolRule::LowSupply),
+            "parasite_power" => Some(ProtocolRule::ParasitePower),
+            "converting" => Some(ProtocolRule::Converting),
             _ => None,
         }
     }
@@ -1204,6 +1216,11 @@ impl Diagnostic {
                     ValueRule::Distinct => {
                         format!("{part} {field} is {value}; it must differ from x0")
                     }
+                    ValueRule::Serial => {
+                        format!(
+                            "{part} {field} is {value}; it must be a 48-bit integer from 0 to 281474976710655"
+                        )
+                    }
                 }
             }
             Diagnostic::NetlistFirmware { part, line, rule } => {
@@ -1718,6 +1735,30 @@ impl Diagnostic {
                 format!(
                     "{part} has its display on with VDD - V0 under the HD44780U LCD voltage floor, so its glass shows no characters; wire V0 to a contrast pot's wiper turned toward VSS, breaking rule {} at {} ps, the first time",
                     rule_text(&ProtocolRule::Contrast),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::ParasitePower,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} saw a 1-Wire reset with VDD at or below 0.1 V and did not answer; parasite power is not modelled, breaking rule {} at {} ps, the first time",
+                    rule_text(&ProtocolRule::ParasitePower),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::Converting,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} answered Read Scratchpad with stale data while a temperature conversion was in progress, breaking rule {} at {} ps, the first time",
+                    rule_text(&ProtocolRule::Converting),
                     at.as_ps()
                 )
             }

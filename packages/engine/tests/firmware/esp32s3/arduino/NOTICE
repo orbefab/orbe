@@ -29,3 +29,11 @@ libraries/knobpanel is a QSPI IO and an ST77916 panel after Espressif's esp_lcd_
 which is under the Apache License 2.0, Copyright 2023-2024 Espressif Systems (Shanghai) CO
 LTD. The build includes packages/engine/tests/firmware/esp32s3/idf/screen/main/vendor_init.inc beside the port.
 That file holds the panel maker's init sequence.
+
+The ds18b20 sketch compiles with Arduino CLI 1.5.1, esp32:esp32 3.3.12 (plain fqbn
+esp32:esp32:esp32s3), OneWire 2.3.8 and DallasTemperature 4.0.4, both under the MIT license
+whose notices are in packages/engine/tests/firmware/sketch/LICENSE-onewire and
+LICENSE-dallastemperature, pinned by SHA-256 in packages/engine/scripts/sketches.sh. Its built
+app (301776 bytes, b37dcac75742a92f908ad649fb538468b86a6ec663929236bd6f122d719d5fce) and default
+4MB partition table (3072 bytes, 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1)
+sit in packages/engine/tests/circuits/esp32s3-ds18b20/blobs.

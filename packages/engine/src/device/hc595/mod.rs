@@ -195,6 +195,7 @@ pub(crate) fn pin_ratings(part: &Hc595) -> Option<PinRatings> {
         gnd: (Hc595::PINS[GND], part.pins[GND]),
         windows,
         supply_mins,
+        supply_max: None,
     })
 }
 

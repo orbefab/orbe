@@ -238,6 +238,7 @@ pub(crate) fn pin_ratings(mcu: &Atmega328p) -> Option<PinRatings> {
         gnd: (Atmega328p::PINS[GND_8], mcu.pins[GND_8]),
         windows,
         supply_mins,
+        supply_max: None,
     })
 }
 

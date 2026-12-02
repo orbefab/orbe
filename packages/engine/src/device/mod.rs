@@ -7,6 +7,7 @@
 pub(crate) mod bmp280;
 pub(crate) mod cst816;
 pub(crate) mod dht22;
+pub(crate) mod ds18b20;
 pub(crate) mod hc595;
 pub mod hd44780;
 pub mod hd44780_i2c;
@@ -23,6 +24,7 @@ pub(crate) mod ws2812;
 pub use bmp280::Bmp280;
 pub use cst816::Cst816;
 pub use dht22::Dht22;
+pub use ds18b20::Ds18b20;
 pub use hc595::Hc595;
 pub use hd44780::Hd44780;
 pub use hd44780_i2c::Hd44780I2c;
@@ -50,6 +52,7 @@ pub fn reads(kind: &str) -> &'static [Quantity] {
     match kind {
         "bmp280" => bmp280::model::Bmp280::WORLD,
         "dht22" => dht22::model::Dht22::WORLD,
+        "ds18b20" => ds18b20::model::Ds18b20::WORLD,
         _ => &[],
     }
 }

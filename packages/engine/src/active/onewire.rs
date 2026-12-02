@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "unwired until DS18B20 lands")]
-
 //! The host's 1-Wire target engine on one open-drain `DQ` pin. It watches `DQ`, detects master
 //! reset pulses, drives presence pulses and read-0 time slots, and samples write time slots. The
 //! device sees resets and logical bits, through [`Target`].
