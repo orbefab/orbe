@@ -799,7 +799,8 @@ fn keypad_and_search_aliases_show_ratings_and_normalize_separators() {
     );
 }
 
-// `why` on a `not_simulated` entry. The catalog prints that sentence.
+// `why` on a `not_simulated` entry and on an `accepted_warnings` entry.
+// The catalog prints both under "not simulated".
 const NOTE_MAX: usize = 160;
 // A Block README body, with its title line and fenced code left out.
 // The longest body today is 574 characters, so the cap sits a little above that.
@@ -854,10 +855,43 @@ fn note_lengths(path: &Path) -> Vec<(String, usize)> {
     notes
 }
 
+fn warning_lengths(path: &Path) -> Vec<(String, String, usize)> {
+    let text = fs::read_to_string(path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    let parsed = parse_to_value(&text, &ParseOptions::default())
+        .unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+        .unwrap_or_else(|| panic!("{} is empty", path.display()));
+    let JsonValue::Object(part) = parsed else {
+        panic!("{} is not an object", path.display());
+    };
+    let Some(entries) = part.get_array("accepted_warnings") else {
+        return Vec::new();
+    };
+    let mut warnings = Vec::new();
+    for entry in entries.iter() {
+        let JsonValue::Object(entry) = entry else {
+            continue;
+        };
+        let Some(why) = entry.get_string("why") else {
+            continue;
+        };
+        let code = entry
+            .get_string("code")
+            .map(|text| text.to_string())
+            .unwrap_or_else(|| "missing code".to_string());
+        let pin = entry
+            .get_string("pin")
+            .map(|text| text.to_string())
+            .unwrap_or_else(|| "missing pin".to_string());
+        warnings.push((code, pin, why.chars().count()));
+    }
+    warnings
+}
+
 #[test]
 fn part_notes_and_block_readmes_stay_short() {
     let mut long = Vec::new();
     let mut notes = 0usize;
+    let mut warnings = 0usize;
     let mut parts: Vec<_> = fs::read_dir(parts_dir())
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -866,14 +900,24 @@ fn part_notes_and_block_readmes_stay_short() {
     parts.sort();
     for dir in parts {
         let id = dir.file_name().unwrap().to_str().unwrap();
-        for (what, n) in note_lengths(&dir.join("part.jsonc")) {
+        let file = dir.join("part.jsonc");
+        for (what, n) in note_lengths(&file) {
             notes += 1;
             if n > NOTE_MAX {
                 long.push(format!("parts/{id}/part.jsonc: `{what}` is {n} characters"));
             }
         }
+        for (code, pin, n) in warning_lengths(&file) {
+            warnings += 1;
+            if n > NOTE_MAX {
+                long.push(format!(
+                    "parts/{id}/part.jsonc: `{code}` on `{pin}` is {n} characters"
+                ));
+            }
+        }
     }
     assert!(notes > 0, "no not_simulated notes");
+    assert!(warnings > 0, "no accepted_warnings reasons");
 
     let mut readmes = 0usize;
     let mut blocks: Vec<_> = fs::read_dir(blocks_dir())
@@ -896,7 +940,7 @@ fn part_notes_and_block_readmes_stay_short() {
     assert!(readmes > 0, "no Block READMEs");
     assert!(
         long.is_empty(),
-        "part notes stay within {NOTE_MAX} characters and Block README bodies within {README_MAX}:\n{}",
+        "part notes and accepted warning reasons stay within {NOTE_MAX} characters and Block README bodies within {README_MAX}:\n{}",
         long.join("\n")
     );
 }
