@@ -8,12 +8,12 @@
 // to VCC, and SDO pulls down to GND, so the I2C address is 0x76 unless SDO is tied high. The
 // module has no regulator and no level shifter: VCC is the BMP280's VDD and VDDIO, 1.71 V to
 // 3.6 V, and the pull-ups hold SDA and SCL at VCC. The two supply capacitors are 100 nF, the
-// value Bosch recommends for C1 and C2; the module diagram shows two capacitors and does not
-// print the value.
+// value Bosch recommends for C1 and C2 (drawn and left unwired, as the boards' rail capacitors
+// are); the module diagram shows two capacitors and does not print the value.
 {
   "format": 7,
   "part": "gy-bmp280",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "GY-BMP280-3.3 pressure module",
   "summary": "BMP280 pressure and temperature breakout for 3.3 V, with I2C pull-ups and a 6-pin header on 2.54 mm but no regulator or level shifter. It answers at I2C address 0x76.",
   "tags": ["bmp280", "gy-bmp280", "temperature", "thermometer", "pressure", "barometer", "altimeter", "sensor", "i2c", "breakout"],
@@ -42,8 +42,8 @@
     "r_sda": { "type": "resistor-0603", "resistance": "10k" },
     "r_csb": { "type": "resistor-0603", "resistance": "10k" },
     "r_sdo": { "type": "resistor-0603", "resistance": "10k" },
-    "c_vdd": { "type": "capacitor-0603", "capacitance": "100n" },
-    "c_io": { "type": "capacitor-0603", "capacitance": "100n" }
+    "c_vdd": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_io": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." }
   },
   "wires": [
     ["j.1", "u.VDD", { "kind": "trace" }],
@@ -51,12 +51,8 @@
     ["j.1", "r_scl.a", { "kind": "trace" }],
     ["j.1", "r_sda.a", { "kind": "trace" }],
     ["j.1", "r_csb.a", { "kind": "trace" }],
-    ["j.1", "c_vdd.a", { "kind": "trace" }],
-    ["j.1", "c_io.a", { "kind": "trace" }],
     ["j.2", "u.GND", { "kind": "trace" }],
     ["j.2", "r_sdo.a", { "kind": "trace" }],
-    ["j.2", "c_vdd.b", { "kind": "trace" }],
-    ["j.2", "c_io.b", { "kind": "trace" }],
     ["j.3", "u.SCK", { "kind": "trace" }],
     ["r_scl.b", "u.SCK", { "kind": "trace" }],
     ["j.4", "u.SDI", { "kind": "trace" }],
@@ -88,6 +84,10 @@
     {
       "what": "the regulator and the level shifters",
       "why": "Some breakouts add a regulator and level shifters, and this 3.3 V board has neither, so 5 V on its pins warns while the sensor keeps answering."
+    },
+    {
+      "what": "the rail capacitors",
+      "why": "They smooth the real board's supply, and the simulation leaves rail capacitors out."
     },
     {
       "what": "SPI",
