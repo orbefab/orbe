@@ -2,8 +2,8 @@
   "part": "battery-9v",
   "source": {
     "script": "model.py",
-    "sha256": "5dff0b3bb0ccc67d7365fc6f4911a754e35b0b071a2f2664efdb2951b5a0bd1c",
-    "bytes": 4936
+    "sha256": "589bc29d0981d59eaf55c967d0df94087f282fbecd29b0ff4e40db59a40922eb",
+    "bytes": 4950
   },
   "files": {
     "battery-9v.glb": {

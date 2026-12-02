@@ -25,7 +25,7 @@ import build123d as bd
 
 from cad import glb, paint
 from cad.color import plastic
-from cad.geom import box, cyl_z
+from cad.geom import box, cyl_z, fillet_polyline
 
 CASE = (22.2, 11.8, 22.7)  # long, wide, tall to the top of the case  # verify the height
 SHAFT_FROM_END = 5.9  # the shaft over the centre of the gear tower, tangent to the end
@@ -120,7 +120,7 @@ def _wire_path(lead):
         (BACK_X + 3.0, y_plug, SOCKET_Z),
         (BACK_X + 0.5, y_plug, SOCKET_Z),
     ]
-    return bd.FilletPolyline(*points, radius=1.2)
+    return fillet_polyline(points, radius=1.2)
 
 
 def _wire(lead):
