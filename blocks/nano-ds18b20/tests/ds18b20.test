@@ -1,0 +1,18 @@
+# Two DS18B20s on one bus: the ROM search finds both, each ROM starts with the family code 0x28,
+# and each reading is the world's temperature at the end of a 12-bit conversion (1/16 C steps,
+# 750 ms). A change lands by the next conversion, so each wait allows two 3 s loops.
+open
+step --until serial contains "Sensor 1: 25.00 C" --timeout 7s
+expect serial contains "Found 2 sensors"
+expect serial contains "Sensor 0 ROM 28"
+expect serial contains "Sensor 1 ROM 28"
+expect serial contains "Sensor 0: 25.00 C"
+expect @s1.VDD >= 4.5V
+expect @s2.VDD >= 4.5V
+set temperature 37.5
+step --until serial contains "Sensor 1: 37.50 C" --timeout 7s
+expect serial contains "Sensor 0: 37.50 C"
+set temperature -10.0625
+step --until serial contains "Sensor 1: -10.06 C" --timeout 7s
+expect serial contains "Sensor 0: -10.06 C"
+expect no diagnostics

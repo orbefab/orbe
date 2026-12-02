@@ -239,7 +239,7 @@ export function headedSession(): { ok: boolean; url: string | null; error: unkno
   return JSON.parse(readFileSync(HEADED_SESSION, "utf8"));
 }
 
-export type BlockKind = "battery" | "button" | "digit" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone";
+export type BlockKind = "battery" | "button" | "digit" | "ds18b20" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone";
 
 export interface RepoBlock {
   id: string;
@@ -280,13 +280,14 @@ export function blockKind(scene: string, id: string): BlockKind {
   if (/"type"\s*:\s*"max7219-matrix-8x8"/.test(code) || /"type"\s*:\s*"max7219-matrix-4in1"/.test(code)) return "matrix";
   if (/"type"\s*:\s*"hc595-dip16"/.test(code)) return "shift";
   if (/"type"\s*:\s*"gy-bmp280"/.test(code)) return "serial";
+  if (/"type"\s*:\s*"ds18b20"/.test(code)) return "ds18b20";
   if (/"type"\s*:\s*"esp32s3-devkitc-1"/.test(code)) return "rgb";
   if (/"world"\s*:\s*\{[^}]*"light"\s*:/.test(code)) return "light";
   if (/"btn1"\s*:/.test(code)) return "button";
   if (/"type"\s*:\s*"buzzer-12mm"/.test(code)) return "tone";
   if (/"led1"\s*:/.test(code)) return "fade";
   throw new Error(
-    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo and no serial sensor`,
+    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo, no serial sensor and no DS18B20`,
   );
 }
 
@@ -294,6 +295,7 @@ const READY_NODES: Record<BlockKind, readonly (readonly [string, string?])[]> = 
   battery: [["@led1", "body"], ["@btn1", "stem"]],
   button: [["@led1", "body"], ["@btn1", "stem"]],
   digit: [["@disp", "seg-a"]],
+  ds18b20: [["@s1"], ["@s2"]],
   fade: [["@led1", "body"]],
   joystick: [["@joy.sw", "plunger"], ["@joy.x", "rotor"]],
   keypad: [["@pad.k1", "cap"], ["@pad.k5", "cap"], ["@pad.khash", "cap"]],
@@ -692,6 +694,16 @@ export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, s
     const strip = page.locator(SERIAL);
     await expect(strip, `${block.id} ambient temp`).toContainText(/temp=25\.0 C/, { timeout: 30_000 });
     await waitGlow(page, false);
+    if (shotName !== null) {
+      await page.locator("canvas").scrollIntoViewIfNeeded();
+      await shot(page, shotName);
+    }
+    return;
+  }
+  if (block.kind === "ds18b20") {
+    const strip = page.locator(SERIAL);
+    await expect(strip, `${block.id} both sensors`).toContainText(/Sensor 1: 25\.00 C/, { timeout: 60_000 });
+    await expect(strip, `${block.id} first sensor`).toContainText(/Sensor 0: 25\.00 C/);
     if (shotName !== null) {
       await page.locator("canvas").scrollIntoViewIfNeeded();
       await shot(page, shotName);
