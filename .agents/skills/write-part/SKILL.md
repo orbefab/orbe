@@ -1,6 +1,6 @@
 ---
 name: write-part
-description: Add or fix a catalog part in parts/: its part.jsonc values, ratings and text such as summary and not_simulated notes, its model.py, version and site listing. Use before editing parts/, registry.jsonc or apps/site/src/sections.ts. Not for Blocks (write-block) or engine kinds and chip models (engine-model).
+description: Add or fix a catalog part in parts/, with its part.jsonc values, ratings and text such as summary and not_simulated notes, its model.py, version and site listing. Use before editing parts/, registry.jsonc or apps/site/src/sections.ts. Not for Blocks (write-block) or engine kinds and chip models (engine-model).
 metadata:
   internal: "true"
 ---

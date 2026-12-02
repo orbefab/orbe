@@ -174,6 +174,83 @@ fn the_stub_follows_the_agent_skills_format_and_its_commands_work() {
     }
 }
 
+/// Each contributor skill in `.agents/skills/<name>` names its folder, says when to load it
+/// in one plain YAML line and carries the string flag that hides it from `npx skills add`,
+/// and `.claude/skills/<name>` links to it. The stub is the only other `SKILL.md`, so a user installs only `orbe`.
+#[test]
+fn contributor_skills_are_hidden_and_linked() {
+    let repo = common::repo();
+    let names = |dir: &str| -> BTreeSet<String> {
+        fs::read_dir(repo.join(dir))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect()
+    };
+    let skills = names(".agents/skills");
+    assert!(skills.contains("write-skill"), "{skills:?}");
+    for name in &skills {
+        let text = fs::read_to_string(repo.join(format!(".agents/skills/{name}/SKILL.md")))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let front = text
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split_once("\n---\n"))
+            .unwrap_or_else(|| panic!("{name} opens with no frontmatter"))
+            .0;
+        let lines: Vec<&str> = front.lines().collect();
+        let field = |key: &str| {
+            lines
+                .iter()
+                .find_map(|l| l.strip_prefix(&format!("{key}: ")))
+                .unwrap_or_else(|| panic!("{name}: no `{key}`"))
+        };
+        assert_eq!(field("name"), name);
+        assert!(
+            name.len() <= 64
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+            "{name}: a name is lowercase letters, digits and hyphens, at most 64"
+        );
+        let description = field("description");
+        assert!(
+            (1..=1024).contains(&description.len())
+                && !description.starts_with(['|', '>', '"', '\''])
+                && !description.contains(['<', '>'])
+                && !description.contains(": ")
+                && !description.contains(" #"),
+            "{name}: a description is one plain YAML line of at most 1024 characters, no < or >"
+        );
+        let metadata = lines.iter().skip_while(|l| **l != "metadata:").skip(1);
+        assert!(
+            metadata
+                .take_while(|l| l.starts_with("  "))
+                .any(|l| *l == "  internal: \"true\""),
+            "{name}: metadata.internal"
+        );
+        let link = repo.join(format!(".claude/skills/{name}"));
+        assert_eq!(
+            fs::read_link(&link).ok(),
+            Some(format!("../../.agents/skills/{name}").into()),
+            "{name}: .claude/skills link"
+        );
+    }
+    assert_eq!(names(".claude/skills"), skills, ".claude/skills");
+
+    let listed = std::process::Command::new("git")
+        .args(["ls-files", "-z", "--", "SKILL.md", "*/SKILL.md"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(listed.status.success());
+    let stray: Vec<&str> = std::str::from_utf8(&listed.stdout)
+        .unwrap()
+        .split('\0')
+        .filter(|path| !path.is_empty() && *path != "skills/orbe/SKILL.md")
+        .filter(|path| !path.starts_with(".agents/skills/"))
+        .collect();
+    assert!(stray.is_empty(), "a user could install {stray:?}");
+}
+
 #[test]
 fn skills_list_and_get_print_text_and_json_and_name_the_skills_on_a_typo() {
     let runtime = Runtime::new();
