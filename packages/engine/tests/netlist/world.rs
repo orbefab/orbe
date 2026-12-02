@@ -228,6 +228,28 @@ fn a_step_curve_switches_above_x_and_rejects_out_of_range_x() {
     assert_eq!(one(&bad).0, "netlist.value");
 }
 
+/// A step curve's `x` on a quantity other than temperature names that quantity's own row.
+#[test]
+fn a_step_curve_x_outside_its_quantity_names_that_quantity() {
+    let out_of_range = format!(
+        r#"{{ "kind": "step", "x": {}, "below": {}, "above": {} }}"#,
+        value(200_000.0, "lx"),
+        value(60.0, "ohm"),
+        value(250.0, "ohm")
+    );
+    let bad = document(
+        &format!(r#"{{ "light": {} }}"#, value(300.0, "lx")),
+        &resistor(&driven("light", &out_of_range)),
+    );
+    assert_eq!(
+        one(&bad),
+        (
+            "netlist.value".into(),
+            "#r1 resistance.curve.x is 200000.0 lx; light must be from 0.0 to 100000.0 lx".into()
+        )
+    );
+}
+
 fn si(value: f64) -> orbe_engine::netlist::Value {
     orbe_engine::netlist::Value {
         si: orbe_engine::finite::Finite::new(value).unwrap(),
@@ -242,6 +264,22 @@ fn a_value_outside_its_quantity_s_range_is_netlist_value_range() {
         (
             "netlist.value".into(),
             "#world.light value is 200000.0 lx; light must be from 0.0 to 100000.0 lx".into()
+        )
+    );
+}
+
+#[test]
+fn a_temperature_outside_its_range_keeps_the_temperature_row_text() {
+    let json = document(
+        &format!(r#"{{ "temperature": {} }}"#, value(130.0, "degC")),
+        "",
+    );
+    assert_eq!(
+        one(&json),
+        (
+            "netlist.value".into(),
+            "#world.temperature value is 130.0 degC; temperature must be from -40.0 to 125.0 degC"
+                .into()
         )
     );
 }
