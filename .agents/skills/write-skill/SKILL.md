@@ -96,3 +96,4 @@ A new skill or a major rewrite gets two more checks before merge, in a fresh ses
 
 - Give 3 to 5 realistic prompts, 1 or 2 of them near misses. The skill loads for each one it should and stays quiet for the rest.
 - Do one real task with the skill and once without it. Keep the skill only if the run with it does better.
+
