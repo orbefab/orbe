@@ -299,7 +299,7 @@ fn netlist_parse_accepts_valid_and_rejects_bad_fields() {
         d,
         Diagnostic::NetlistValue {
             field,
-            rule: ValueRule::Range,
+            rule: ValueRule::Range(_),
             ..
         } if field == "distance"
     )));
