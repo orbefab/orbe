@@ -1,0 +1,33 @@
+// An HC-SR501 PIR sensor's OUT on D2 lights an LED on D13 of a Nano, on a half-size breadboard.
+// The Nano straddles the center channel over columns 1 to 15, so D2 is column 11 on the f to j
+// side. The sensor's header stands in row j, GND, OUT and VCC in columns 20 to 22, with its lens
+// over the edge of the board beyond the rails. Its OUT is 3.3 V high, which D2 reads as high.
+{
+  "format": 1,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/pir.ino.hex" },
+    // A real module takes about a minute to warm up after power-up. This one takes 2 s, so the
+    // demo and its test start sooner. `orbe set @pir.motion true` is someone walking past.
+    "pir": { "type": "hc-sr501", "warmup": "2s" },
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "pir": { "on": { "VCC": "bb.j22" }, "rotate": [0, 0, 180] }, // OUT in j21, GND in j20
+    "r1": { "on": { "a": "bb.d25" } }, // b in column 29
+    "led1": { "on": { "anode": "bb.c29" } }, // cathode in column 30
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the - rail
+    ["bb.f22", "bb.W22", { "color": "#d12b2b" }], // pir.VCC to 5V
+    ["bb.f20", "bb.X20", { "color": "#161616" }], // pir.GND
+    ["bb.f21", "bb.j11", { "color": "#e0c224" }], // pir.OUT to D2, in front of the sensor's board
+    ["bb.c1", "bb.c25"], // D13 to r1.a
+    ["bb.a30", "bb.X29", { "color": "#161616" }], // led1.cathode to GND
+  ],
+}

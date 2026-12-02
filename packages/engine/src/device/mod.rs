@@ -9,6 +9,7 @@ pub(crate) mod cst816;
 pub(crate) mod dht22;
 pub(crate) mod ds18b20;
 pub(crate) mod hc595;
+pub(crate) mod hc_sr501;
 pub mod hd44780;
 pub mod hd44780_i2c;
 pub mod max7219;
@@ -26,6 +27,7 @@ pub use bmp280::Bmp280;
 pub use cst816::Cst816;
 pub use dht22::Dht22;
 pub use ds18b20::Ds18b20;
+pub use hc_sr501::HcSr501;
 pub use hc595::Hc595;
 pub use hd44780::Hd44780;
 pub use hd44780_i2c::Hd44780I2c;
@@ -285,7 +287,6 @@ pub(crate) enum InputKind {
     /// Any finite number in `[min, max]`, inclusive. `None` leaves an end open.
     Range { min: Option<f64>, max: Option<f64> },
     /// A boolean stored as `0.0` (false) or `1.0` (true).
-    #[allow(dead_code, reason = "unwired until a bool live-input sensor lands")]
     Bool,
 }
 
