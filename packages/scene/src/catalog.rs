@@ -300,7 +300,35 @@ mod tests {
             .chain(recoloured)
             .chain(joints)
             .map(|node| node.as_str().unwrap())
+            .filter(|node| !node.contains('/'))
             .collect()
+    }
+
+    /// A composite part's joint that names a child's node, as `"sw/plunger"`, names one the
+    /// child's GLB keeps, exactly once.
+    #[test]
+    fn a_joint_on_a_childs_node_names_a_node_the_child_keeps() {
+        for id in part_ids() {
+            let part = jsonc(&id, &load_folder(&id), "part.jsonc")
+                .unwrap()
+                .to_value();
+            let joints = part["joints"].as_object().into_iter().flatten();
+            for (name, joint) in joints {
+                let Some((child, node)) = joint["node"].as_str().and_then(|n| n.split_once('/'))
+                else {
+                    continue;
+                };
+                let ty = part["parts"][child]["type"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{id}: joint `{name}` names no child `{child}`"));
+                let in_glb = glb_node_names(ty, &load_folder(ty)[&format!("{ty}.glb")]);
+                let times = in_glb.iter().filter(|kept| *kept == node).count();
+                assert_eq!(
+                    times, 1,
+                    "{id}: joint `{name}`'s node `{node}` in {ty}'s GLB"
+                );
+            }
+        }
     }
 
     /// A GLB's named nodes, sorted, read from its JSON chunk: bytes 20 to 20 + the u32 at
