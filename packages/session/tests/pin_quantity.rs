@@ -300,3 +300,37 @@ fn a_word_after_a_pin_is_a_quantity_a_pin_word_or_a_part_pointer() {
     assert!(gnd_foo.hint.is_empty(), "{gnd_foo:?}");
     assert_never_unread(&gnd_foo);
 }
+
+#[test]
+fn a_missing_quantity_lists_the_parts_own_readings_and_children() {
+    let dir = repo().join("blocks/nano-servo-sweep");
+    let mut live = Live::new("servo-qty-hint", SessionFiles::disk());
+    let opened = live.run(&Command::parse("open", &dir).unwrap().unwrap());
+    assert!(opened.ok(), "{}", opened.text());
+
+    for line in ["get @servo.i", "expect @servo.i > 1mA"] {
+        let reply = live.run(&Command::parse(line, Path::new("")).unwrap().unwrap());
+        assert!(!reply.ok(), "{line}: {}", reply.text());
+        assert_eq!(
+            reply.text(),
+            "error[no_reading]: the engine reports no `servo.i`\n  hint: `servo` reports no quantity; read one of its pins: GND, SIGNAL, VCC; angle",
+            "{line}"
+        );
+    }
+
+    // A part that reports other quantities also lists its own readings (and children, if any).
+    let fade = repo().join("blocks/nano-led-fade");
+    let mut live = Live::new("led-qty-hint", SessionFiles::disk());
+    let opened = live.run(&Command::parse("open", &fade).unwrap().unwrap());
+    assert!(opened.ok(), "{}", opened.text());
+    let reply = live.run(
+        &Command::parse("get @led1.ib", Path::new(""))
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(!reply.ok(), "{}", reply.text());
+    assert_eq!(
+        reply.text(),
+        "error[no_reading]: the engine reports no `led1.ib`\n  hint: `led1` reports i, v and p; readings: brightness"
+    );
+}

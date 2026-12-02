@@ -36,8 +36,8 @@ use crate::reply::{
     Screen, Snapshot, State, Stepped,
 };
 use crate::target::{
-    Ref, Target, angle_reading, digit_reading, hz_reading, lcd_engine, live_params, names,
-    one_engine, reports_hint, resolve, rgb_reading, text_reading,
+    Ref, Target, angle_reading, digit_reading, hz_reading, lcd_engine, live_params,
+    missing_quantity_hint, names, one_engine, reports_hint, resolve, rgb_reading, text_reading,
 };
 
 mod bound;
@@ -1174,10 +1174,16 @@ impl Open {
         if reported.contains(&q) {
             return Ok(quantity(engine, q));
         }
+        let hint = match self.refs.parts.get(path) {
+            Some(part) => missing_quantity_hint(Some(&self.refs), path, part, reported, &|name| {
+                self.reports.get(name).cloned().unwrap_or_default()
+            }),
+            None => reports_hint(path, reported),
+        };
         Err(Error::new(
             Code::NoReading,
             format!("the engine reports no `{path}.{}`", q.as_str()),
-            reports_hint(path, reported),
+            hint,
         ))
     }
 

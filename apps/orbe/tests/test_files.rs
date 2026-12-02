@@ -304,7 +304,10 @@ fn a_ref_with_nothing_to_read_says_what_can_be_read() {
 
     let (error, _) = failed("open\nget @led1.ib\n");
     assert_eq!(error["code"], "no_reading", "{error}");
-    assert_eq!(error["hint"], "`led1` reports i, v and p");
+    assert_eq!(
+        error["hint"],
+        "`led1` reports i, v and p; readings: brightness"
+    );
 
     let (error, _) = failed("open\nget @nano.D9.i\n");
     assert_eq!(error["code"], "unknown_ref", "{error}");
@@ -321,10 +324,12 @@ fn a_ref_with_nothing_to_read_says_what_can_be_read() {
     assert_eq!(hint.matches('`').count(), 10, "{hint}");
 
     let (error, _) = failed("open\nget @nano.mcu.i\n");
-    assert_eq!(
-        error["hint"],
-        "`nano.mcu` reports no quantity; read one of its pins"
+    let hint = error["hint"].as_str().unwrap();
+    assert!(
+        hint.starts_with("`nano.mcu` reports no quantity; read one of its pins: "),
+        "{hint}"
     );
+    assert!(hint.contains("PB5"), "{hint}");
 
     let (error, _) = failed("open two-buttons.jsonc\nget @btn1.i\n");
     assert_eq!(error["code"], "no_reading", "{error}");
