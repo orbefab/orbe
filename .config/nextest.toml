@@ -13,5 +13,5 @@ filter = 'test(printed_add_hints_leave_a_check_that_is_clean_or_only_newer) or t
 priority = 100
 
 [[profile.ci.overrides]]
-filter = 'test(every_bad_fixture) or test(the_dualcore_probe_runs_the_same_however_the_run_splits) or test(arithmetic_flags_match) or test(tran::tests::limits::) or test(counted_runs::)'
+filter = 'test(every_bad_fixture) or test(the_dualcore_probe_runs_the_same_however_the_run_splits) or test(arithmetic_flags_match) or test(tran::tests::limits::) or test(counted_runs::) or test(each_block_passes::) or test(a_stock_wire_and_wire1_sketch_reads_bmp280_and_draws_on_oled) or test(a_stock_adafruit_ssd1306_sketch_draws_on_the_oled) or test(begin_through_a_level_shifter_turns_the_display_on) or test(a_devkitc_print_ends_when_its_last_stop_bit_does)'
 priority = 50

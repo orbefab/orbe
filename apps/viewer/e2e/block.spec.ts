@@ -3,8 +3,13 @@ import { collectLogs, expect, repoBlocks, shot, showBlock, test, textOf, waitBlo
 
 const VIEW = { width: 1280, height: 720 };
 
+// Parallel, so CI can shard single Blocks. Each describe shares one page and stays in default
+// mode, so its tests stay together on one shard.
+test.describe.configure({ mode: "parallel" });
+
 for (const block of repoBlocks()) {
   test.describe(block.id, () => {
+    test.describe.configure({ mode: "default" });
     let context: BrowserContext;
     let page: Page;
     let logs: string[] = [];
@@ -38,6 +43,7 @@ for (const block of repoBlocks()) {
 }
 
 test.describe("missing block", () => {
+  test.describe.configure({ mode: "default" });
   let context: BrowserContext;
   let page: Page;
   let logs: string[] = [];
