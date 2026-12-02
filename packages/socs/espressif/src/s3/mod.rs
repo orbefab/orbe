@@ -302,8 +302,8 @@ pub struct Esp32s3 {
     reported_trains: usize,
     /// The tick through which every UART stop bit's end and USB packet's read was reported.
     reported_serial: Tick,
-    /// The LEDC signal changes that move a pad's drive and are not reported yet: each one's tick,
-    /// signal and level.
+    /// The LEDC and UART signal changes that move a pad's drive and are not reported yet: each
+    /// one's tick, signal and level, kept in tick order.
     moves: Vec<(Tick, u16, bool)>,
     /// The fault that ends the run, not reported yet.
     fault: Option<(Tick, Fault)>,
@@ -548,11 +548,7 @@ impl Esp32s3 {
                 .filter_map(|port| self.soc.spi[port].end(self.reported[port]))
                 .min();
             let rmt = self.soc.rmt.upcoming().map(|at| Tick(at.0 + 1));
-            let uart = self
-                .soc
-                .uart
-                .next_event(self.now())
-                .map(|at| Tick(at.0 + 1));
+            let uart = self.soc.uart.upcoming().map(|at| Tick(at.0 + 1));
             let train = self
                 .trains
                 .get(self.reported_trains)
@@ -677,6 +673,13 @@ impl Esp32s3 {
         }
     }
 
+    /// Inserts a pending pad-drive move in tick order so `self.moves.first()` is always the
+    /// earliest move.
+    fn queue_move(&mut self, at: Tick, signal: u16, level: bool) {
+        let index = self.moves.partition_point(|m| m.0 <= at);
+        self.moves.insert(index, (at, signal, level));
+    }
+
     /// Lets every LEDC update take effect and every PWM edge pass that is due at a tick whose
     /// instructions have all run, before any fault. An edge that moves a pad's drive waits for
     /// its `Moved` halt to change the signal, and so does every later edge of that signal, so
@@ -705,8 +708,7 @@ impl Esp32s3 {
                 None => self.soc.gpio.moves(signal, edge.level),
             };
             if moves {
-                let at = self.moves.partition_point(|m| m.0 <= edge.at);
-                self.moves.insert(at, (edge.at, signal, edge.level));
+                self.queue_move(edge.at, signal, edge.level);
             } else if queued.is_none() {
                 self.soc.gpio.set_signal(signal, edge.level);
                 self.soc.note_pcnt_pins(edge.at);
@@ -773,9 +775,11 @@ impl Esp32s3 {
 
     /// Drives each UART TXD edge due at a tick whose instructions have all run. An edge that
     /// moves a netted pad waits for its `Moved` halt, and the others change the pad at once.
-    /// A frame that ends here queues the next byte's start bit, and that edge is driven before
-    /// the cores run on. A frame that meets a divider or a clock the model does not shift ends
-    /// the run, naming the PC after the last UART store.
+    /// Once a moving edge clamps `bound` to its tick, every other port's edge at that same tick
+    /// — including a start bit queued by a frame or idle gap ending there — is collected into
+    /// the same `Moved` halt, while edges at later ticks wait for the host's input from it.
+    /// A frame that meets a divider or a clock the model does not shift ends the run, naming
+    /// the PC after the last UART store.
     fn settle_uart(&mut self) {
         let Some(through) = self.now().0.checked_sub(1) else {
             return;
@@ -783,13 +787,20 @@ impl Esp32s3 {
         let mut bound = Tick(through);
         let apb = self.soc.clock.source.apb();
         loop {
-            let mut moved = false;
             while let Some(edge) = self.soc.uart.next_edge(bound) {
+                if let Some(end) = self.soc.uart.tx_end_before(edge.at) {
+                    self.soc.uart.settle(end, &self.soc.gpio, apb);
+                    continue;
+                }
                 let signal = uart::SIGNAL[usize::from(edge.port)];
-                let moves = self.soc.gpio.moves(signal, edge.level);
+                let queued = self.moves.iter().rev().find(|m| m.1 == signal);
+                let moves = match queued {
+                    Some(&(_, _, level)) => level != edge.level,
+                    None => self.soc.gpio.moves(signal, edge.level),
+                };
                 self.soc.uart.take_edge(usize::from(edge.port));
                 if moves {
-                    self.moves.push((edge.at, signal, edge.level));
+                    self.queue_move(edge.at, signal, edge.level);
                     self.soc
                         .uart
                         .after_edge(usize::from(edge.port), edge.at, &self.soc.gpio, apb);
@@ -797,17 +808,18 @@ impl Esp32s3 {
                         .uart
                         .note_moved_start(usize::from(edge.port), edge.at);
                     bound = edge.at;
-                    moved = true;
-                    break;
+                    continue;
                 }
-                self.soc.gpio.set_signal(signal, edge.level);
-                self.soc.note_pcnt_pins(edge.at);
+                if queued.is_none() {
+                    self.soc.gpio.set_signal(signal, edge.level);
+                    self.soc.note_pcnt_pins(edge.at);
+                }
                 self.soc
                     .uart
                     .after_edge(usize::from(edge.port), edge.at, &self.soc.gpio, apb);
             }
             self.soc.uart.settle(bound, &self.soc.gpio, apb);
-            if moved || self.soc.uart.next_edge(bound).is_none() {
+            if self.soc.uart.next_edge(bound).is_none() {
                 break;
             }
         }
@@ -903,6 +915,11 @@ impl Esp32s3 {
             };
             (at, 0, halt)
         });
+        debug_assert!(
+            self.moves.is_sorted_by_key(|m| m.0),
+            "pending moves out of tick order: {:?}",
+            self.moves
+        );
         let moved = [
             self.moves.first().map(|&(at, ..)| at),
             self.soc.i2c[0].moved().map(|(at, ..)| at),

@@ -801,16 +801,25 @@ impl Port {
             | u32::from(self.wire) << 31
     }
 
-    fn next_event(&self, now: Tick) -> Option<Tick> {
+    fn events(&self) -> [Option<Tick>; 5] {
         let edge = self
             .tx
             .as_ref()
             .and_then(|tx| tx.edges.front().map(|&(at, _)| at));
         let end = self.tx.as_ref().map(|tx| tx.end);
         let sample = self.rx.as_ref().and_then(|rx| rx.samples.front().copied());
-        let idle = (self.tx.is_none() && !self.tx_fifo.is_empty() && self.idle_until > now)
-            .then_some(self.idle_until);
+        let idle = (self.tx.is_none() && !self.tx_fifo.is_empty()).then_some(self.idle_until);
         [edge, end, sample, self.tout_at, idle]
+    }
+
+    /// The earliest unsettled event, including one at the chip's current tick.
+    fn upcoming(&self) -> Option<Tick> {
+        self.events().into_iter().flatten().min()
+    }
+
+    /// The earliest unsettled event strictly after `now`, as `Bus::next_event` requires.
+    fn next_event(&self, now: Tick) -> Option<Tick> {
+        self.events()
             .into_iter()
             .flatten()
             .filter(|&at| at > now)
@@ -1032,6 +1041,11 @@ impl Uarts {
             .min()
     }
 
+    /// The earliest unsettled event on any port, including one at the chip's current tick.
+    pub(crate) fn upcoming(&self) -> Option<Tick> {
+        self.ports.iter().filter_map(Port::upcoming).min()
+    }
+
     pub(crate) fn set_runs(&mut self, index: usize, runs: bool) {
         self.ports[index].runs = runs;
     }
@@ -1117,6 +1131,15 @@ impl Uarts {
                 })
             })
             .min_by_key(|edge| (edge.at, edge.port))
+    }
+
+    /// The earliest frame end strictly before `before`, if any port's shifter finishes then.
+    pub(crate) fn tx_end_before(&self, before: Tick) -> Option<Tick> {
+        self.ports
+            .iter()
+            .filter_map(|port| port.tx.as_ref().map(|tx| tx.end))
+            .filter(|&end| end < before)
+            .min()
     }
 
     pub(crate) fn take_edge(&mut self, port: usize) -> Option<Edge> {
