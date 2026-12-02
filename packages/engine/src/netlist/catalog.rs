@@ -445,6 +445,9 @@ pub fn engine_kinds() -> &'static [(&'static str, &'static [&'static str], usize
 pub fn live_fields(kind: &str) -> &'static [&'static str] {
     match kind {
         "potentiometer" => &[crate::passive::Potentiometer::LEVEL],
+        "quadrature_encoder" => {
+            <crate::device::quadrature_encoder::model::QuadratureEncoder as orbe_model::Device>::INPUTS
+        }
         #[cfg(feature = "test-live")]
         "test_live" => <crate::device::test_live::TestLiveDevice as orbe_model::Device>::INPUTS,
         _ => &[],
@@ -454,8 +457,8 @@ pub fn live_fields(kind: &str) -> &'static [&'static str] {
 fn chip_pin_names(chip: &Chip) -> &[&'static str] {
     use crate::chip::Ne555;
     use crate::device::{
-        Bmp280, Cst816, Dht22, Ds18b20, Hc595, Hd44780, Hd44780I2c, Max7219, PulsesReplay, Sg90,
-        SpiReplay, Ssd1306, St77916, Ws2812,
+        Bmp280, Cst816, Dht22, Ds18b20, Hc595, Hd44780, Hd44780I2c, Max7219, PulsesReplay,
+        QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
     };
 
     match chip {
@@ -476,6 +479,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Ws2812(part) => &Ws2812::PINS[..part.pins.len()],
         Chip::PulsesReplay(_) => &PulsesReplay::PINS,
         Chip::Sg90(_) => &Sg90::PINS,
+        Chip::QuadratureEncoder(_) => &QuadratureEncoder::PINS,
         #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(_) => &crate::device::test_live::TestLive::PINS,
     }
@@ -500,6 +504,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::PulsesReplay(part) => &part.pins,
         Chip::Esp32s3(part) => &part.pins,
         Chip::Sg90(part) => &part.pins,
+        Chip::QuadratureEncoder(part) => &part.pins,
         #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(part) => &part.pins,
     }
@@ -632,6 +637,10 @@ define_kinds! {
         Sg90, "sg90",
             crate::device::sg90::WireSg90, crate::device::sg90::resolve_sg90,
             &crate::device::Sg90::PINS;
+        QuadratureEncoder, "quadrature_encoder",
+            crate::device::quadrature_encoder::WireQuadratureEncoder,
+            crate::device::quadrature_encoder::resolve_quadrature_encoder,
+            &crate::device::QuadratureEncoder::PINS;
         #[cfg(feature = "test-live")]
         TestLive, "test_live",
             crate::device::test_live::WireTestLive, crate::device::test_live::resolve_test_live,

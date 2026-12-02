@@ -1574,27 +1574,35 @@ fn check_own_names(root: &Node, out: &mut Findings) {
     }
 }
 
-/// A live param is a bounded number param or a bool param that sets a field the engine changes
-/// while a session runs on an engine part in `model`, such as a potentiometer's `/position` or
-/// a multi-body part's `/u1/distance`.
+/// A live param is a bounded number param, a number param with a `step` and no bounds, such as
+/// an encoder's detent count that a page steps with `-` and `+`, or a bool param, that sets a
+/// field the engine changes while a session runs on an engine part in `model`, such as a
+/// potentiometer's `/position` or a multi-body part's `/u1/distance`.
 fn check_live(part: &Part, format: u32, out: &mut Findings) {
     for decl in &part.params {
         let Some(span) = decl.live else { continue };
         let missing_bounds = match &decl.kind {
-            ParamKind::Number { range, .. } => !range.has_lower() || !range.has_upper(),
+            ParamKind::Number { range, .. } => {
+                let unbounded = !range.has_lower() && !range.has_upper();
+                let stepped = format >= LIVE_FORMAT && range.step.is_some() && unbounded;
+                !stepped && (!range.has_lower() || !range.has_upper())
+            }
             ParamKind::Bool => false,
             _ => continue,
         };
         let problem = if missing_bounds {
-            let msg = if format < LIVE_FORMAT {
-                "a live param needs `min_exclusive` and `max_exclusive`, the range `set` and a page's slider take"
+            let (msg, hint) = if format < LIVE_FORMAT {
+                (
+                    "a live param needs `min_exclusive` and `max_exclusive`, the range `set` and a page's slider take",
+                    "add both bounds, or remove \"live\": true",
+                )
             } else {
-                "a live param needs both a lower bound (`min` or `min_exclusive`) and an upper bound (`max` or `max_exclusive`), the range `set` and a page's slider take"
+                (
+                    "a live param needs both a lower bound (`min` or `min_exclusive`) and an upper bound (`max` or `max_exclusive`), the range `set` and a page's slider take, or a `step` and neither bound, which a page steps with - and +",
+                    "add both bounds, give it a `step` and no bounds, or remove \"live\": true",
+                )
             };
-            Some((
-                msg.to_string(),
-                "add both bounds, or remove \"live\": true".to_string(),
-            ))
+            Some((msg.to_string(), hint.to_string()))
         } else {
             check_live_target(part, decl, format)
         };
@@ -1689,9 +1697,33 @@ fn check_live_target(part: &Part, decl: &ParamDecl, format: u32) -> Option<(Stri
 }
 
 /// A joint `by` a param follows that param across its range, so the param is a number with both
-/// bounds. A joint that turns has its `range` in degrees.
+/// bounds. A `continuous` joint turns `range` degrees for each unit of its param or reading,
+/// with no ends, so its param needs no bounds, and it is a part format 8 key on a joint that
+/// turns. A joint that turns has its `range` in degrees.
 fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) {
     for joint in joints.props().unwrap_or_default() {
+        let continuous = joint.value.get("continuous");
+        if let Some(flag) = continuous {
+            if format < LIVE_FORMAT {
+                out.push(
+                    Code::Param,
+                    flag.span,
+                    format!(
+                        "joint `{}` takes \"continuous\" only in part format {LIVE_FORMAT}; this file is format {format}",
+                        joint.key
+                    ),
+                    format!("set \"format\": {LIVE_FORMAT} in this part file"),
+                );
+            } else if joint.value.get("turn").is_none() {
+                out.push(
+                    Code::Param,
+                    flag.span,
+                    format!("joint `{}` is continuous, so it turns", joint.key),
+                    "give it a \"turn\" axis, or remove \"continuous\"".into(),
+                );
+            }
+        }
+        let continuous = continuous.and_then(Node::bool) == Some(true);
         if format < FIELD_FORMAT
             && let Some(by) = joint
                 .value
@@ -1714,7 +1746,7 @@ fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) {
         {
             let bounded = matches!(
                 decl.kind,
-                ParamKind::Number { range, .. } if range.has_lower() && range.has_upper()
+                ParamKind::Number { range, .. } if continuous || (range.has_lower() && range.has_upper())
             );
             if !bounded {
                 let message = if format < LIVE_FORMAT {
@@ -1768,10 +1800,14 @@ fn check_angle(readings: &Node, format: u32, out: &mut Findings) {
     }
 }
 
-/// Only a servo has a shaft angle, so `"of": "angle"` needs a model of kind `sg90`.
+/// The engine kinds that show a shaft angle, which a reading `"of": "angle"` reads.
+const ANGLE_KINDS: [&str; 2] = ["sg90", "quadrature_encoder"];
+
+/// Only a servo or an encoder has a shaft angle, so `"of": "angle"` needs a model of one of
+/// [`ANGLE_KINDS`].
 fn check_angle_kind(readings: &Node, model: Option<&Node>, out: &mut Findings) {
     let kind = model.and_then(|m| m.get("kind")).and_then(Node::str);
-    if kind == Some("sg90") {
+    if kind.is_some_and(|kind| ANGLE_KINDS.contains(&kind)) {
         return;
     }
     for prop in readings.props().unwrap_or_default() {
@@ -1780,10 +1816,10 @@ fn check_angle_kind(readings: &Node, model: Option<&Node>, out: &mut Findings) {
                 Code::Syntax,
                 of.span,
                 format!(
-                    "reading `{}` takes \"of\": \"angle\" only on a part whose model is `sg90`",
+                    "reading `{}` takes \"of\": \"angle\" only on a part whose model is `sg90` or `quadrature_encoder`",
                     prop.key
                 ),
-                "read an angle only from a servo, whose \"model\" has \"kind\": \"sg90\""
+                "read an angle only from a servo or an encoder, whose \"model\" has \"kind\": \"sg90\" or \"quadrature_encoder\""
                     .to_string(),
             );
         }

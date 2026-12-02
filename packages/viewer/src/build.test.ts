@@ -380,6 +380,29 @@ describe("poseFrame turns", () => {
     expect(atNeg1.rotated.y).toBeCloseTo(-at1.rotated.y);
   });
 
+  test("a continuous joint by a shown angle starts at 0 and turns by the frame's degrees", () => {
+    const encoderPart = partData("ec11.glb", {
+      joints: { shaft: { node: "shaft", turn: [0, 0, -1], range: 1, continuous: true, by: { param: "angle", min: 0, max: 180 } } },
+    });
+    const built = buildScene(
+      scene([{ name: "enc1", part: "ec11", params: {}, placement: at, children: [] }], {
+        parts: { ...parts, ec11: encoderPart },
+        channels: { pins: [], leds: [], switches: [], pixels: [], horns: ["@enc1"] },
+      }),
+      new Map([...models, ["ec11.glb", body("shaft")]])
+    );
+    expect(built.errors).toEqual([]);
+    const [turn] = built.turns;
+    expect([turn?.horn, turn?.channel, turn?.value]).toEqual([true, 0, 0]);
+    const shaft = built.root.getObjectByName("@enc1")?.getObjectByName("shaft");
+    if (shaft === undefined) throw new Error("no shaft");
+    poseFrame(built, { ...frame([]), horn_deg: [-372] }, [], []);
+    // -372 deg about -Z is +12 deg about +Z, one turn and a 30-detent encoder's detent.
+    const tip = new Vector3(1, 0, 0).applyQuaternion(shaft.quaternion);
+    expect(tip.x).toBeCloseTo(Math.cos(Math.PI / 15));
+    expect(tip.y).toBeCloseTo(Math.sin(Math.PI / 15));
+  });
+
   test("multiple turn joints on one node compose both axes without clobbering", () => {
     const gimbalPart = partData("gimbal.glb", {
       joints: {

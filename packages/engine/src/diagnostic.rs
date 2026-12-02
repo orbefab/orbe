@@ -62,6 +62,9 @@ pub enum ValueRule {
     Distinct,
     /// A 1-Wire ROM serial number is past 48 bits (`2^48 - 1`).
     Serial,
+    /// A quadrature encoder's `detents_per_turn` does not divide 4 times its `pulses_per_turn`,
+    /// so a detent is no whole number of quarter steps.
+    Detents,
 }
 
 /// Which rule a world quantity's name broke.
@@ -1219,6 +1222,11 @@ impl Diagnostic {
                     ValueRule::Serial => {
                         format!(
                             "{part} {field} is {value}; it must be a 48-bit integer from 0 to 281474976710655"
+                        )
+                    }
+                    ValueRule::Detents => {
+                        format!(
+                            "{part} {field} is {value}; it must divide 4 times pulses_per_turn, so a detent is a whole number of quarter steps"
                         )
                     }
                 }

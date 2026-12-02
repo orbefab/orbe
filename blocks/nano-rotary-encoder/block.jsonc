@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add nano-rotary-encoder` installs it into a project.
+{
+  "format": 1,
+  "block": "nano-rotary-encoder",
+  "version": "0.1.0",
+  "title": "KY-040 rotary encoder on a Nano",
+  "summary": "Turn the knob with the stepper or press it. The Nano reads CLK on D2, DT on D3 and SW on D4 (INPUT_PULLUP), counts one per detent, clockwise up, prints the count over Serial, and zeroes it on a press.",
+  "board": "nano-board",
+  "tags": ["encoder", "rotary-encoder", "quadrature", "ky-040", "knob", "button", "input", "nano"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

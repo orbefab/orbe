@@ -300,6 +300,8 @@ const HIDDEN: &[&str] = &[
     "diode-do41-flush",
     "diode-m7-sma",
     "diode-sod123",
+    "ec11-encoder",
+    "ec11-switch",
     "esp32s3-qfn56",
     "esp32s3-wroom-1-n16r8",
     "inductor-0805",

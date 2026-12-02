@@ -13,6 +13,7 @@ pub mod hd44780;
 pub mod hd44780_i2c;
 pub mod max7219;
 pub(crate) mod pulses_replay;
+pub(crate) mod quadrature_encoder;
 pub(crate) mod sg90;
 pub(crate) mod spi_replay;
 pub mod ssd1306;
@@ -30,6 +31,7 @@ pub use hd44780::Hd44780;
 pub use hd44780_i2c::Hd44780I2c;
 pub use max7219::Max7219;
 pub use pulses_replay::{PulseTrain, PulsesReplay};
+pub use quadrature_encoder::QuadratureEncoder;
 pub use sg90::Sg90;
 pub use spi_replay::{SpiEvent, SpiReplay};
 pub use ssd1306::Ssd1306;
@@ -146,7 +148,6 @@ impl Row {
 
     /// Asserts at compile time that this row's live inputs match a device's `Device::INPUTS` in
     /// order.
-    #[allow(dead_code, reason = "unwired until live-input sensors land")]
     pub(crate) const fn check_inputs(&self, declared: &'static [&'static str]) {
         assert!(
             self.inputs.len() == declared.len(),
@@ -270,7 +271,6 @@ pub(crate) static NO_INPUTS: LiveInputs = LiveInputs::EMPTY;
 /// A live input a device declares: the name in `Device::INPUTS` and the netlist field that
 /// schedules it, its unit, and the rule its values must satisfy.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code, reason = "unwired until live-input sensors land")]
 pub(crate) struct InputSpec {
     pub(crate) name: &'static str,
     pub(crate) initial_field: &'static str,
@@ -281,11 +281,11 @@ pub(crate) struct InputSpec {
 
 /// What values one live input accepts.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code, reason = "unwired until live-input sensors land")]
 pub(crate) enum InputKind {
     /// Any finite number in `[min, max]`, inclusive. `None` leaves an end open.
     Range { min: Option<f64>, max: Option<f64> },
     /// A boolean stored as `0.0` (false) or `1.0` (true).
+    #[allow(dead_code, reason = "unwired until a bool live-input sensor lands")]
     Bool,
 }
 
@@ -308,7 +308,6 @@ pub struct LiveInputs(Vec<Schedule<NetValue>>);
 impl LiveInputs {
     pub(crate) const EMPTY: LiveInputs = LiveInputs(Vec::new());
 
-    #[allow(dead_code, reason = "unwired until live-input sensors land")]
     pub(crate) fn new(schedules: Vec<Schedule<NetValue>>) -> LiveInputs {
         assert!(
             schedules.len() <= Inputs::MAX,
@@ -366,7 +365,6 @@ impl LiveInputs {
 
 /// Resolves one live input's wire value (a value object or a `steps` waveform, the same wire
 /// format as `Potentiometer::position`) against `spec`.
-#[allow(dead_code, reason = "unwired until live-input sensors land")]
 pub(crate) fn resolve_live_input(
     part: &Ref,
     spec: &InputSpec,
@@ -394,7 +392,6 @@ pub(crate) fn resolve_live_input(
     }
 }
 
-#[allow(dead_code, reason = "unwired until live-input sensors land")]
 fn check_live_value(
     part: &Ref,
     field: Cow<'static, str>,

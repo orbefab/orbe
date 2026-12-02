@@ -46,6 +46,7 @@ EXCLUSIONS = {
     "bmp280": "digital I2C/SPI sensor behavioral model, not an analog SPICE device",
     "ds18b20": "digital 1-Wire sensor behavioral model, not an analog SPICE device",
     "dht22": "digital single-wire sensor behavioral model, not an analog SPICE device",
+    "ec11-encoder": "quadrature encoder contacts stepping on a live input, which a SPICE deck cannot",
     "hc595-dip16": "digital shift-register behavioral model, not an analog SPICE device",
     "hd44780-1602": "digital LCD controller behavioral model, not an analog SPICE device",
     "hd44780-1602-i2c": "digital I2C LCD controller behavioral model, not an analog SPICE device",

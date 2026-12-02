@@ -668,6 +668,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool) -> Chip {
         Active::Esp32s3(mcu) => esp32s3::chip(part, mcu, radio),
         Active::Ws2812(chain) => ws2812::chip(part, chain),
         Active::Sg90(dev) => sg90::chip(part, dev),
+        Active::QuadratureEncoder(dev) => crate::device::quadrature_encoder::chip(part, dev),
         #[cfg(any(test, feature = "test-live"))]
         Active::TestLive(dev) => crate::device::test_live::chip(part, dev),
     }
