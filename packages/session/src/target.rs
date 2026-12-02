@@ -355,6 +355,7 @@ const HINT_PARTS: usize = 5;
 
 /// Words `get` reads on the pin ref itself, in the order the refusal names them.
 /// A further segment such as `@nano.D9.voltage` is not how a pin is read.
+/// The match ignores case, so `Level` is `level`.
 const PIN_WORDS: [&str; 2] = ["level", "voltage"];
 
 /// The segments [`ROWS`] offers on `path`, then its pins, holes aside.
@@ -814,8 +815,8 @@ fn part_paths(map: &RefMap) -> Vec<String> {
     out
 }
 
-/// A word after a pin. A quantity keeps the scene hint, and so does a reading or a state orbe
-/// reads on some part. [`PIN_WORDS`] are read on the pin ref. Anything else is not a reading.
+/// A word after a pin. [`PIN_WORDS`] match in any case and are read on the pin ref. A quantity
+/// keeps the scene hint. Anything else names the pin and `orbe part` only.
 fn refused_pin_tail(
     map: &RefMap,
     reports: &dyn Fn(&str) -> Vec<Quantity>,
@@ -825,7 +826,10 @@ fn refused_pin_tail(
     rest: &[String],
 ) -> Error {
     let asked = rest.first().map(String::as_str).unwrap_or("");
-    if PIN_WORDS.contains(&asked) {
+    if PIN_WORDS
+        .iter()
+        .any(|word| word.eq_ignore_ascii_case(asked))
+    {
         return unknown(
             r,
             format!(
@@ -836,11 +840,11 @@ fn refused_pin_tail(
         );
     }
     // `I` is the quantity `i`. The tables store the lower-case name.
-    let quantity = QUANTITIES
+    if let Some(quantity) = QUANTITIES
         .iter()
         .copied()
-        .find(|q| q.as_str().eq_ignore_ascii_case(asked));
-    if quantity.is_some() || orbe_reads(map, asked) {
+        .find(|q| q.as_str().eq_ignore_ascii_case(asked))
+    {
         return unknown(
             r,
             format!(
@@ -852,33 +856,10 @@ fn refused_pin_tail(
     unknown(
         r,
         format!(
-            "`{path}.{seg}` is a pin. A pin reads its level and voltage as `@{path}.{seg}`. `{asked}` is not something orbe reads."
+            "`{path}.{seg}` is a pin. A pin reads its level and voltage as `@{path}.{seg}`. `orbe part <ID>` lists what a part reads."
         ),
         String::new(),
     )
-}
-
-/// Whether `word` is a reading [`ROWS`] names, a name [`offer`] gives some part in this scene,
-/// or a condition state. A quantity is matched separately, so `I` can find `i`.
-fn orbe_reads(map: &RefMap, word: &str) -> bool {
-    if ROWS.iter().any(|row| fixed_word(row.kind) == Some(word)) {
-        return true;
-    }
-    if crate::condition::State::named(word) {
-        return true;
-    }
-    part_paths(map).iter().any(|path| {
-        let Some(part) = map.parts.get(path) else {
-            return false;
-        };
-        ROWS.iter()
-            .filter(|row| !matches!(row.kind, Kind::Quantity | Kind::Param))
-            .any(|row| {
-                offer(row.kind, Some(map), path, part, &|_| Vec::new())
-                    .iter()
-                    .any(|name| name == word)
-            })
-    })
 }
 
 /// The segment a [`ROWS`] kind names when that segment does not depend on the part.
@@ -905,7 +886,7 @@ fn scene_reports(
     map: &RefMap,
     reports: &dyn Fn(&str) -> Vec<Quantity>,
     own: &str,
-    quantity: Option<Quantity>,
+    quantity: Quantity,
     asked: &str,
 ) -> String {
     let mut matched = Vec::new();
@@ -917,8 +898,7 @@ fn scene_reports(
             continue;
         };
         let reported = reports(&engine);
-        let hit = quantity.is_some_and(|q| reported.contains(&q));
-        if hit {
+        if reported.contains(&quantity) {
             matched.push((name, reported));
         }
     }

@@ -39,11 +39,35 @@ fn refusal(block: &str, reference: &str) -> Error {
     }
 }
 
-/// The message a quantity after a pin keeps, and that a reading or a state keeps too.
+/// The message a quantity after a pin keeps.
 fn quantity_message(reference: &str) -> String {
     format!(
         "{reference}: `nano.D9` is a pin; it reads its level and voltage as `@nano.D9`, and a quantity such as current is read on a part"
     )
+}
+
+/// `level` and `voltage`, in any case. The text after the ref is the same for each.
+fn pin_read(reference: &str, pin: &str) -> String {
+    format!("{reference}: `{pin}` is a pin. A pin reads its level and voltage as `@{pin}`.")
+}
+
+/// Every other word. The same text for each, so it says nothing about the word that was asked.
+fn pin_only(reference: &str, pin: &str) -> String {
+    format!(
+        "{} `orbe part <ID>` lists what a part reads.",
+        pin_read(reference, pin)
+    )
+}
+
+fn assert_never_unread(error: &Error) {
+    assert!(
+        !error.message.contains("not something orbe reads"),
+        "{error:?}"
+    );
+    assert!(
+        !error.hint.contains("not something orbe reads"),
+        "{error:?}"
+    );
 }
 
 fn hint(block: &str, reference: &str) -> String {
@@ -154,25 +178,29 @@ fn an_rgb_led_hint_omits_brightness_that_get_cannot_read() {
     assert!(die.ok(), "{}", die.text());
 }
 
-/// A quantity, a reading, or a state after a pin keeps the scene hint. A word orbe does not
-/// read does not point at parts. `level` and `voltage` are read on the pin ref.
+/// A quantity after a pin keeps the scene hint. `level` and `voltage` are read on the pin
+/// ref, in any case. Every other word names the pin and `orbe part`, and nothing else.
 #[test]
-fn a_word_after_a_pin_is_a_quantity_only_when_orbe_reads_it() {
+fn a_word_after_a_pin_is_a_quantity_a_pin_word_or_a_part_pointer() {
     let current = refusal("nano-led-fade", "@nano.D9.i");
     assert_eq!(current.message, quantity_message("@nano.D9.i"));
     assert_eq!(
         current.hint,
         "`r1` reports i, v and p; `led1` reports i, v and p; `nano.c_usb_a` reports i, v and p; `nano.diode` reports i, v and p; `nano.led_l` reports i, v and p; and 7 more"
     );
+    assert_never_unread(&current);
 
     let deeper = refusal("nano-led-fade", "@nano.D9.i.x");
     assert_eq!(deeper.message, quantity_message("@nano.D9.i.x"));
     assert_eq!(deeper.hint, current.hint);
+    assert_never_unread(&deeper);
 
     // `I` is the quantity `i`, so the hint names the same parts.
     let upper = refusal("nano-led-fade", "@nano.D9.I");
     assert_eq!(upper.message, quantity_message("@nano.D9.I"));
     assert_eq!(upper.hint, current.hint);
+    assert!(upper.hint.contains("reports i"), "{upper:?}");
+    assert_never_unread(&upper);
 
     let hints = [
         ("ib", "no part in this scene reports `ib`"),
@@ -190,6 +218,7 @@ fn a_word_after_a_pin_is_a_quantity_only_when_orbe_reads_it() {
         let error = refusal("nano-led-fade", &format!("@nano.D9.{word}"));
         assert_eq!(error.message, quantity_message(&format!("@nano.D9.{word}")));
         assert_eq!(error.hint, hint, "{word}");
+        assert_never_unread(&error);
     }
 
     let pin = decide("nano-led-fade", "@nano.D9").expect("@nano.D9 is a pin");
@@ -207,46 +236,53 @@ fn a_word_after_a_pin_is_a_quantity_only_when_orbe_reads_it() {
         part.hint,
         "pins: anode, cathode; quantities: i, v, p; brightness"
     );
+    assert_never_unread(&part);
 
-    let unknown = refusal("nano-led-fade", "@nano.D9.foo");
-    assert_eq!(
-        unknown.message,
-        "@nano.D9.foo: `nano.D9` is a pin. A pin reads its level and voltage as `@nano.D9`. `foo` is not something orbe reads."
-    );
-    assert!(unknown.hint.is_empty(), "{unknown:?}");
-
-    // A reading or a state orbe reads on some part, whether or not this scene has that part.
-    for word in ["brightness", "lit", "high", "digit", "hz"] {
-        let error = refusal("nano-led-fade", &format!("@nano.D9.{word}"));
-        assert_eq!(
-            error.message,
-            quantity_message(&format!("@nano.D9.{word}")),
-            "{word}"
-        );
-        assert!(
-            !error.message.contains("is not something orbe reads"),
-            "{error:?}"
-        );
-        assert_eq!(
-            error.hint,
-            format!("no part in this scene reports `{word}`"),
-            "{word} is not an engine quantity, so the hint names no part"
-        );
+    for word in [
+        "brightness",
+        "Brightness",
+        "lit",
+        "LIT",
+        "high",
+        "digit",
+        "hz",
+        "color",
+        "foo",
+    ] {
+        let reference = format!("@nano.D9.{word}");
+        let error = refusal("nano-led-fade", &reference);
+        assert_eq!(error.message, pin_only(&reference, "nano.D9"), "{word}");
+        assert!(error.hint.is_empty(), "{word}: {error:?}");
+        assert_never_unread(&error);
     }
 
-    for word in ["voltage", "level"] {
-        let error = refusal("nano-led-fade", &format!("@nano.D9.{word}"));
-        assert_eq!(
-            error.message,
-            format!(
-                "@nano.D9.{word}: `nano.D9` is a pin. A pin reads its level and voltage as `@nano.D9`."
-            ),
-            "{word}"
-        );
+    let nested = refusal("nano-led-fade", "@nano.D9.foo.bar");
+    assert_eq!(nested.message, pin_only("@nano.D9.foo.bar", "nano.D9"));
+    assert!(nested.hint.is_empty(), "{nested:?}");
+    assert_never_unread(&nested);
+
+    let position = refusal("nano-joystick", "@nano.A0.position");
+    assert_eq!(position.message, pin_only("@nano.A0.position", "nano.A0"));
+    assert!(position.hint.is_empty(), "{position:?}");
+    assert_never_unread(&position);
+
+    let level = refusal("nano-led-fade", "@nano.D9.level");
+    let level_case = refusal("nano-led-fade", "@nano.D9.Level");
+    assert_eq!(level.message, pin_read("@nano.D9.level", "nano.D9"));
+    assert_eq!(level_case.message, pin_read("@nano.D9.Level", "nano.D9"));
+    assert_eq!(
+        level.message.trim_start_matches("@nano.D9.level"),
+        level_case.message.trim_start_matches("@nano.D9.Level"),
+    );
+    assert!(level.hint.is_empty() && level_case.hint.is_empty());
+    assert_never_unread(&level);
+    assert_never_unread(&level_case);
+
+    for word in ["voltage", "Voltage"] {
+        let reference = format!("@nano.D9.{word}");
+        let error = refusal("nano-led-fade", &reference);
+        assert_eq!(error.message, pin_read(&reference, "nano.D9"), "{word}");
         assert!(error.hint.is_empty(), "{error:?}");
-        assert!(
-            !error.message.contains("is not something orbe reads"),
-            "{error:?}"
-        );
+        assert_never_unread(&error);
     }
 }
