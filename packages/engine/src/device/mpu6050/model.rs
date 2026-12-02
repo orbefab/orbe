@@ -185,7 +185,10 @@ impl Mpu6050 {
                 saturate(cx.input(ACCEL_X + usize::from(axis)) * accel_lsb),
             );
             let at = REG_GYRO_XOUT_H + 2 * axis;
-            self.put(at, saturate(cx.input(GYRO_X + usize::from(axis)) * gyro_lsb));
+            self.put(
+                at,
+                saturate(cx.input(GYRO_X + usize::from(axis)) * gyro_lsb),
+            );
         }
         if self.reg(REG_PWR_MGMT_1) & TEMP_DIS == 0 {
             let celsius = cx.world(Quantity::Temperature);
@@ -280,7 +283,10 @@ impl Mpu6050 {
             REG_FIFO_R_W => cx.broke("fifo", at),
             // The status, data, FIFO count and identity registers are read-only.
             // SIGNAL_PATH_RESET resets the analog paths and keeps the sensor registers (RM §4.26).
-            REG_INT_STATUS..=0x60 | REG_SIGNAL_PATH_RESET | REG_FIFO_COUNT_H | REG_FIFO_COUNT_L
+            REG_INT_STATUS..=0x60
+            | REG_SIGNAL_PATH_RESET
+            | REG_FIFO_COUNT_H
+            | REG_FIFO_COUNT_L
             | REG_WHO_AM_I => {}
             // Configuration the model keeps without running it, such as the sample rate divider,
             // the low-pass filter and the auxiliary master's slave registers.
@@ -291,13 +297,16 @@ impl Mpu6050 {
 
 /// Rounded to the nearest count, and held to the register's `i16` range.
 fn saturate(counts: f64) -> i16 {
-    counts.round().clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
+    counts
+        .round()
+        .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
 }
 
 impl Device for Mpu6050 {
     const WORLD: &'static [Quantity] = &[Quantity::Temperature];
-    const INPUTS: &'static [&'static str] =
-        &["accel_x", "accel_y", "accel_z", "gyro_x", "gyro_y", "gyro_z"];
+    const INPUTS: &'static [&'static str] = &[
+        "accel_x", "accel_y", "accel_z", "gyro_x", "gyro_y", "gyro_z",
+    ];
 
     fn new(_params: &Params<'_>) -> Result<Mpu6050, Error> {
         Ok(Mpu6050::power_on())

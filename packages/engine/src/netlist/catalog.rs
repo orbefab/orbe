@@ -456,8 +456,8 @@ pub fn live_fields(kind: &str) -> &'static [&'static str] {
 fn chip_pin_names(chip: &Chip) -> &[&'static str] {
     use crate::chip::Ne555;
     use crate::device::{
-        Bmp280, Cst816, Dht22, Ds18b20, Hc595, Hd44780, Hd44780I2c, Max7219, Mpu6050, PulsesReplay, Sg90,
-        SpiReplay, Ssd1306, St77916, Ws2812,
+        Bmp280, Cst816, Dht22, Ds18b20, Hc595, Hd44780, Hd44780I2c, Max7219, Mpu6050, PulsesReplay,
+        Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
     };
 
     match chip {

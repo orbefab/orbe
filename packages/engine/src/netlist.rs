@@ -24,8 +24,7 @@ use crate::world::{Quantity, World};
 use crate::chip::Ne555;
 use crate::device::{
     Bmp280, Cst816, Declared, Dht22, Ds18b20, Events, Hd44780, Hd44780I2c, LiveInputs, Max7219,
-    Mpu6050,
-    PulsesReplay, Row, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
+    Mpu6050, PulsesReplay, Row, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
 

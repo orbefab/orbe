@@ -366,35 +366,10 @@ pub(crate) fn resolve_mpu6050(ctx: ParseCtx<'_>, wire: WireMpu6050) -> Option<Mp
         supply_voltage,
         out,
     );
-    let pin_margin = resolve_value(
-        part_ref,
-        "ratings.pin_margin",
-        "V",
-        true,
-        pin_margin,
-        out,
-    );
-    let supply_min = resolve_limit(
-        part_ref,
-        "ratings.supply_min",
-        "V",
-        supply_min,
-        out,
-    );
-    let io_supply_min = resolve_limit(
-        part_ref,
-        "ratings.io_supply_min",
-        "V",
-        io_supply_min,
-        out,
-    );
-    let supply_max = resolve_limit(
-        part_ref,
-        "ratings.supply_max",
-        "V",
-        supply_max,
-        out,
-    );
+    let pin_margin = resolve_value(part_ref, "ratings.pin_margin", "V", true, pin_margin, out);
+    let supply_min = resolve_limit(part_ref, "ratings.supply_min", "V", supply_min, out);
+    let io_supply_min = resolve_limit(part_ref, "ratings.io_supply_min", "V", io_supply_min, out);
+    let supply_max = resolve_limit(part_ref, "ratings.supply_max", "V", supply_max, out);
     let temperature = resolve_temperature_range(part_ref, temperature, out);
     let mut declared = true;
     for &quantity in model::Mpu6050::WORLD {

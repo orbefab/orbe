@@ -23,8 +23,8 @@ pub(crate) mod spi;
 pub(crate) mod spi_pins;
 
 use crate::device::{
-    bmp280, cst816, dht22, ds18b20, hc595, hd44780, hd44780_i2c, max7219, mpu6050, pulses_replay, sg90,
-    spi_replay, ssd1306, st77916, ws2812,
+    bmp280, cst816, dht22, ds18b20, hc595, hd44780, hd44780_i2c, max7219, mpu6050, pulses_replay,
+    sg90, spi_replay, ssd1306, st77916, ws2812,
 };
 use crate::mcu::{self, Mcu, atmega328p, esp32s3};
 use native::{Env, Hosted};

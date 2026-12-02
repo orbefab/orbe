@@ -12,8 +12,8 @@
 //! The relay answers `unknowns` and `dc_paths` as an element.
 
 use crate::device::{
-    Bmp280, Cst816, Dht22, Ds18b20, Hc595, Hd44780, Hd44780I2c, Max7219, Mpu6050, PulsesReplay, Sg90,
-    SpiReplay, Ssd1306, St77916, Ws2812,
+    Bmp280, Cst816, Dht22, Ds18b20, Hc595, Hd44780, Hd44780I2c, Max7219, Mpu6050, PulsesReplay,
+    Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
 use crate::netlist::{NetId, PartId};

@@ -109,10 +109,7 @@ fn clearing_sleep_wakes_it_and_the_axes_read_at_the_default_ranges() {
     bench.axes = [0.5, -0.25, 1.0, 10.0, -250.0, 0.5];
     bench.celsius = 25.0;
     // ±2 g is 16384 LSB/g and ±250 °/s is 131 LSB/(°/s). 25 °C is (25 - 36.53) * 340.
-    assert_eq!(
-        bench.words(),
-        [8192, -4096, 16384, -3920, 1310, -32750, 66]
-    );
+    assert_eq!(bench.words(), [8192, -4096, 16384, -3920, 1310, -32750, 66]);
     assert_eq!(bench.read(0x3A) & 1, 1, "DATA_RDY_INT while sampling");
     assert_eq!(bench.dev.draw().amps, MEASURING_A);
 }
@@ -247,7 +244,11 @@ fn each_unmodelled_feature_warns_its_rule() {
     ];
     for (reg, byte, rule) in cases {
         let mut bench = Bench::new();
-        assert_eq!(bench.write(reg, byte), Some(rule), "{reg:#04x} = {byte:#04x}");
+        assert_eq!(
+            bench.write(reg, byte),
+            Some(rule),
+            "{reg:#04x} = {byte:#04x}"
+        );
     }
 }
 
@@ -279,7 +280,9 @@ fn the_configuration_sketches_write_stays_silent() {
 fn the_live_inputs_are_six_axes_in_order() {
     assert_eq!(
         <Mpu6050 as Device>::INPUTS,
-        &["accel_x", "accel_y", "accel_z", "gyro_x", "gyro_y", "gyro_z"]
+        &[
+            "accel_x", "accel_y", "accel_z", "gyro_x", "gyro_y", "gyro_z"
+        ]
     );
     assert_eq!(
         crate::netlist::live_fields("mpu6050"),

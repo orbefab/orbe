@@ -29,8 +29,7 @@ fn mpu(name: &str, ad0: &str) -> serde_json::Value {
 
 fn scan(sensor_v: f64) -> (String, serde_json::Value) {
     let path = repo("packages/engine/tests/circuits/atmega-i2c-scan/netlist.json");
-    let mut net: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut net: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let nets = net["nets"].as_array_mut().unwrap();
     nets.push("v33".into());
     nets.push("vmpu".into());
