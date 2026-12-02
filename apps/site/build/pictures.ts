@@ -91,8 +91,9 @@ const notShownByBlock = (path: string) =>
 /** A part file that does not change how the part runs or looks: a licence or a notice. */
 const notShownByPart = (path: string) => path === "REUSE.toml" || /(^|\/)(LICENSE|NOTICE)[^/]*$/.test(path);
 
-/** The fields of part.jsonc that are its card's and its page's text, and no input of a scene. */
-const PART_PROSE = ["version", "title", "summary", "tags", "license", "docs", "real", "buy", "not_simulated", "listed"];
+/** The fields of part.jsonc that are its card's and its page's text, and no input of a scene. `uses`
+ * pins the versions of the parts inside it, whose own files are already in the key. */
+const PART_PROSE = ["version", "title", "summary", "tags", "license", "docs", "real", "buy", "not_simulated", "listed", "uses"];
 
 /** JSONC as orbe reads it: JSON with `//` and block comments and trailing commas. */
 export function parseJsonc(text: string): unknown {

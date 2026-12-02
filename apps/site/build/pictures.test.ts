@@ -24,6 +24,7 @@ const LED = `// A red LED.
   "summary": "Round 5 mm through-hole LED.",
   "buy": [{ "seller": "DigiKey", "url": "https://example.com/led", "checked": "2026-11-08" },],
   "pins": { "anode": [1], "cathode": [2] },
+  "uses": { "led-die": "0.1.0" },
   "model": { "kind": "led", "series_resistance": { "value": 2.115, "unit": "ohm" } },
   "view": { "glow": [{ "node": "body", "by": "brightness" }] }, /* drawn by current */
 }
@@ -104,8 +105,8 @@ describe("blockPictureKey", () => {
     expect(blockPictureKey(catalog({ block: { "build/demo.ino.hex": ":0100000000FF\n" } }), "demo")).not.toBe(base);
   });
 
-  it("keeps the key when a part it runs changes only its text, licence or comments", () => {
-    const reworded = LED.replace("Round 5 mm through-hole LED.", "A round red LED.").replace('"0.3.3"', '"0.3.4"').replace("// A red LED.", "");
+  it("keeps the key when a part it runs changes only its text, its inner parts' versions, licence or comments", () => {
+    const reworded = LED.replace("Round 5 mm through-hole LED.", "A round red LED.").replace('"0.3.3"', '"0.3.4"').replace("// A red LED.", "").replace('"0.1.0"', '"0.1.1"');
     expect(blockPictureKey(catalog({ partVersion: "0.3.4", part: { "part.jsonc": reworded } }), "demo")).toBe(base);
     expect(blockPictureKey(catalog({ part: { "LICENSE-model": "Apache-2.0\n" } }), "demo")).toBe(base);
   });
