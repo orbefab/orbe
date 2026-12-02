@@ -96,7 +96,8 @@ pub fn runs_a_core(netlist: &Netlist) -> bool {
             | Chip::Hc595(_)
             | Chip::HcSr04(_)
             | Chip::Max7219(_)
-            | Chip::Sg90(_) => true,
+            | Chip::Sg90(_)
+            | Chip::QuadratureEncoder(_) => true,
             #[cfg(feature = "test-live")]
             Chip::TestLive(_) => true,
         },

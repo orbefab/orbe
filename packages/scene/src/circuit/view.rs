@@ -87,17 +87,22 @@ pub struct Joint {
     /// The param that poses the joint. Absent on a joint a control drives, such as a press.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<JointBy>,
+    /// The node turns `range` degrees for each unit of `by`, with no ends, such as an encoder
+    /// shaft that follows its angle in degrees.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub continuous: bool,
 }
 
 /// A param that poses a joint. At the middle of the param's range the node sits where the
-/// model draws it, and it moves half of `range` toward each end, `+` toward `max`.
+/// model draws it, and it moves half of `range` toward each end, `+` toward `max`. A
+/// continuous joint has no ends and reads neither bound.
 #[derive(Clone, Debug, Serialize)]
 pub struct JointBy {
     /// The part's own param, or a child's as `"<child>.<param>"`.
     pub param: String,
-    /// The param's `min_exclusive`.
+    /// The param's `min` or `min_exclusive`, 0 on a continuous joint's unbounded param.
     pub min: f64,
-    /// The param's `max_exclusive`.
+    /// The param's `max` or `max_exclusive`, 0 on a continuous joint's unbounded param.
     pub max: f64,
 }
 
@@ -474,6 +479,7 @@ fn joint<'v>(
         ("deg", None, Some(_)) => value,
         _ => return None,
     };
+    let continuous = written["continuous"].as_bool() == Some(true);
     let by = match written.get("by") {
         None => None,
         Some(by) => {
@@ -482,14 +488,20 @@ fn joint<'v>(
                 Some((child, name)) => (child_params(child)?, name),
                 None => (params, param),
             };
+            let bound = |inclusive: &str, exclusive: &str| {
+                let bound = params[own][inclusive]
+                    .as_f64()
+                    .or_else(|| params[own][exclusive].as_f64());
+                if continuous {
+                    Some(bound.unwrap_or(0.0))
+                } else {
+                    bound
+                }
+            };
             let (min, max) = if params.get(own).is_some() {
                 (
-                    params[own]["min"]
-                        .as_f64()
-                        .or_else(|| params[own]["min_exclusive"].as_f64())?,
-                    params[own]["max"]
-                        .as_f64()
-                        .or_else(|| params[own]["max_exclusive"].as_f64())?,
+                    bound("min", "min_exclusive")?,
+                    bound("max", "max_exclusive")?,
                 )
             } else if readings[param]["of"].as_str() == Some("angle") {
                 (0.0, 180.0)
@@ -509,6 +521,7 @@ fn joint<'v>(
         turn,
         range,
         by,
+        continuous,
     })
 }
 

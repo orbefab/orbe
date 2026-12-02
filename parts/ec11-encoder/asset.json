@@ -1,0 +1,44 @@
+{
+  "part": "ec11-encoder",
+  "source": {
+    "script": "model.py",
+    "sha256": "08c1626a739157348ed0c086d74758fe8282a5e2cdf9ffeaf7d2bec4126a4d27",
+    "bytes": 2849
+  },
+  "files": {
+    "ec11-encoder.glb": {
+      "sha256": "39b50d7e907d4d1a76fe127a6bf8b908f51232c5c4ffa2531d3a47a59287f4aa",
+      "bytes": 8000
+    },
+    "ec11-encoder.anchors.json": {
+      "sha256": "cff796b8beb604ece1ba6c5f12c2dc52216884186629d1fcb0af46d5f0d8682d",
+      "bytes": 405
+    }
+  },
+  "box": {
+    "min": [-3, -7.65, -3.5],
+    "max": [3, 2.991611, 26.5]
+  },
+  "kept_nodes": ["lead-A", "lead-B", "lead-C", "shaft"],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "shaft",
+      "z_mm": 5.5
+    },
+    "names": {
+      "nodes": ["shaft"]
+    },
+    "merge": {
+      "primitives_in": 4,
+      "primitives_out": 4
+    }
+  }
+}

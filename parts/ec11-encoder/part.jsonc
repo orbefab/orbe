@@ -1,0 +1,78 @@
+// The contacts and shaft of an Alps EC11E encoder, inside the ky-040 module. Contacts A and B
+// close to C in 2-bit Gray code as the shaft turns: 15 pulses and 30 detents a turn, so one
+// detent is two contact changes, and a detent rests with both open or both closed. Clockwise,
+// A changes first. `detents` is the shaft's place in detents from where it started, and the
+// shaft slews there one detent each `detent_time`.
+{
+  "format": 8,
+  "part": "ec11-encoder",
+  "version": "0.1.0",
+  "title": "EC11 rotary encoder contacts and shaft, 30 detents (internal)",
+  "summary": "Unlisted contacts and shaft of an Alps EC11E15244G1-type encoder inside the KY-040 module. Set `detents` to turn the shaft; A and B close to C in 2-bit Gray code.",
+  "tags": ["encoder", "rotary", "quadrature", "ec11", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Alps Alpine EC11E Series catalog, update 2510": "https://tech.alpsalpine.com/cms.media/product_catalog_ec_01_ec11e_en_611f078659.pdf",
+    "Alps Alpine EC11E15244G1 product page": "https://tech.alpsalpine.com/e/products/detail/EC11E15244G1/",
+  },
+  "real": {
+    "generic": true,
+    "maker": "Alps Alpine",
+    "number": "EC11E15244G1",
+    "datasheet": "Alps Alpine EC11E Series catalog, update 2510",
+  },
+  "pins": { "A": [1], "C": [2], "B": [3] },
+  "params": {
+    "detents": { "unit": "1", "default": 0, "step": 1, "sets": "/detents", "live": true },
+    "detent_time": { "unit": "s", "default": "20ms", "min_exclusive": 0, "sets": "/detent_time" },
+  },
+  "model": {
+    "kind": "quadrature_encoder",
+    "pins": { "A": "A", "B": "B", "C": "C" },
+    "detents": { "value": 0, "unit": "1", "source": "user" },
+    "detents_per_turn": {
+      "value": 30,
+      "unit": "1",
+      "source": { "datasheet": { "doc": "Alps Alpine EC11E Series catalog, update 2510", "at": "p. 1 Product List, EC11E15244G1: number of detent 30", "basis": "typical" } },
+    },
+    "pulses_per_turn": {
+      "value": 15,
+      "unit": "1",
+      "source": { "datasheet": { "doc": "Alps Alpine EC11E Series catalog, update 2510", "at": "p. 1 Product List, EC11E15244G1: number of pulse 15", "basis": "typical" } },
+    },
+    "detent_time": {
+      "value": 20000000000,
+      "unit": "ps",
+      "source": { "closed_form": { "note": "How fast a hand turns the shaft, not a sheet value: 20 ms a detent is 30 detents in 0.6 s, a brisk turn." } },
+    },
+    "on_resistance": {
+      "value": 0.2,
+      "unit": "ohm",
+      "source": { "closed_form": { "note": "Alps gives no contact resistance for the encoder contacts. This takes the 200 mohm end-of-life maximum its product page gives the push switch, far below any pull-up." } },
+    },
+    "ratings": {
+      "current": {
+        "value": 0.01,
+        "unit": "A",
+        "basis": "peak",
+        "source": { "datasheet": { "doc": "Alps Alpine EC11E15244G1 product page", "at": "Specifications, Rating 10mA 5V DC; maximum operating current 10 mA", "basis": "max" } },
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V",
+        "source": { "datasheet": { "doc": "Alps Alpine EC11E15244G1 product page", "at": "Specifications, Rating 10mA 5V DC", "basis": "max" } },
+      },
+    },
+  },
+  "readings": {
+    "angle": { "of": "angle" },
+  },
+  "joints": {
+    "shaft": { "node": "shaft", "turn": [0, 0, -1], "range": { "value": 1, "unit": "deg" }, "by": "angle", "continuous": true },
+  },
+  "not_simulated": [
+    { "what": "contact bounce", "why": "A real EC11 contact chatters up to 3 ms and bounces up to 2 ms at each change, and the simulated contacts change cleanly." },
+    { "what": "turning by hand", "why": "A real shaft turns at the hand's pace and can rest between detents, and the simulated one turns one detent each detent_time." },
+    { "what": "1 mA minimum current", "why": "A real EC11 is rated for 1 mA to 10 mA through a contact, and the simulated contacts work at any current and warn only above 10 mA." },
+  ],
+}

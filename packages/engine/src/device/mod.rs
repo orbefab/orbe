@@ -16,6 +16,7 @@ pub mod hd44780_i2c;
 pub mod max7219;
 pub(crate) mod mpu6050;
 pub(crate) mod pulses_replay;
+pub(crate) mod quadrature_encoder;
 pub(crate) mod sg90;
 pub(crate) mod spi_replay;
 pub mod ssd1306;
@@ -36,6 +37,7 @@ pub use hd44780_i2c::Hd44780I2c;
 pub use max7219::Max7219;
 pub use mpu6050::Mpu6050;
 pub use pulses_replay::{PulseTrain, PulsesReplay};
+pub use quadrature_encoder::QuadratureEncoder;
 pub use sg90::Sg90;
 pub use spi_replay::{SpiEvent, SpiReplay};
 pub use ssd1306::Ssd1306;
@@ -288,7 +290,6 @@ pub(crate) struct InputSpec {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum InputKind {
     /// Any finite number in `[min, max]`, inclusive. `None` leaves an end open.
-    #[allow(dead_code, reason = "no built-in device takes a ranged live input yet")]
     Range { min: Option<f64>, max: Option<f64> },
     /// A boolean stored as `0.0` (false) or `1.0` (true).
     Bool,

@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add devkitc-rotary-encoder` installs it into a project.
+{
+  "format": 1,
+  "block": "devkitc-rotary-encoder",
+  "version": "0.1.0",
+  "title": "KY-040 rotary encoder on a DevKitC-1",
+  "summary": "Turn the knob with the stepper or press it. The ESP32-S3's pulse counter decodes CLK on GPIO4 and DT on GPIO5, one count per detent, clockwise up, and the sketch prints the count over Serial and zeroes it when SW on GPIO6 is pressed.",
+  "board": "esp32s3-devkitc-1",
+  "tags": ["encoder", "rotary-encoder", "quadrature", "ky-040", "pcnt", "pulse-counter", "knob", "button", "input", "esp32-s3"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

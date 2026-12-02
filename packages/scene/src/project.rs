@@ -521,8 +521,8 @@ impl Loader<'_> {
         Some(id)
     }
 
-    /// Each joint that follows a child's param follows a number with both bounds, as one that
-    /// follows the part's own param does.
+    /// Each joint that follows a child's param follows a number with both bounds, or any number
+    /// for a continuous joint, as one that follows the part's own param does.
     fn check_child_joints(&mut self, id: usize) {
         let part = &self.parts[id];
         let mut found = Vec::new();
@@ -550,7 +550,8 @@ impl Loader<'_> {
                 Some(decl)
                     if matches!(
                         decl.kind,
-                        ParamKind::Number { range, .. } if range.has_lower() && range.has_upper()
+                        ParamKind::Number { range, .. }
+                            if joint.continuous || (range.has_lower() && range.has_upper())
                     ) =>
                 {
                     continue;

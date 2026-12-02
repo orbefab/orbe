@@ -209,12 +209,14 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let switches = search(&parts_dir(), "switch");
     let names: Vec<&str> = switches.iter().map(|card| card.name.as_str()).collect();
     assert_eq!(
-        &names[..13],
+        &names[..15],
         [
+            "ec11-switch",
             "joystick-ky023",
             "joystick-ky023-switch",
             "keypad-4x4",
             "keypad-4x4-key",
+            "ky-040",
             "nmos-irf520-to220",
             "npn-2n2222-to92",
             "npn-l8050-sot23",
@@ -389,6 +391,7 @@ fn one_id_segment_names_that_part_and_several_stay_a_list() {
     assert_eq!(
         ids_with_segment("switch", &parts_dir(), &blocks_dir()),
         owned(&[
+            "ec11-switch",
             "joystick-ky023-switch",
             "tactile-switch-6mm",
             "tactile-switch-ntc013",
@@ -768,6 +771,9 @@ fn keypad_and_search_aliases_show_ratings_and_normalize_separators() {
         ("7seg", "display-7seg-cc"),
         ("7-seg", "display-7seg-cc"),
         ("ky023", "joystick-ky023"),
+        ("ky040", "ky-040"),
+        ("rotary encoder", "ky-040"),
+        ("quadrature", "ky-040"),
         ("esp32", "esp32s3-devkitc-1"),
         ("esp32s3", "esp32s3-devkitc-1"),
         ("board", "esp32s3-devkitc-1"),

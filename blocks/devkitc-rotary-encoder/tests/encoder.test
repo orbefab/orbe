@@ -1,0 +1,41 @@
+# The S3's pulse counter decodes KY-040 detents on GPIO4 (CLK) and GPIO5 (DT), clockwise up, and
+# the sketch prints the count over Serial and zeroes it while SW on GPIO6 is pressed.
+open
+step --until serial contains "ready" --timeout 2s
+step 20ms
+# At rest both contacts are open, so the module's pull-ups hold CLK and DT high.
+expect @board.GPIO4 high
+expect @board.GPIO5 high
+# Three detents clockwise take 60 ms, one every 20 ms, 12 degrees each.
+set @enc.detents 3
+step 100ms
+expect serial contains "count=1 btn=0"
+expect serial contains "count=3 btn=0"
+expect @enc.encoder.angle >= 36deg
+expect @enc.encoder.angle <= 36deg
+# Three detents from rest is an odd count, so both contacts rest closed.
+expect @board.GPIO4 low
+expect @board.GPIO5 low
+# Back five detents, to two counterclockwise of the start.
+set @enc.detents -2
+step 150ms
+expect serial contains "count=-2 btn=0"
+expect @enc.encoder.angle <= -24deg
+expect @enc.encoder.angle >= -24deg
+expect @board.GPIO4 high
+expect @board.GPIO5 high
+press @enc.sw
+step 20ms
+expect @board.GPIO6 low
+expect serial contains "count=0 btn=1"
+release @enc.sw
+step 20ms
+expect @board.GPIO6 high
+expect serial contains "count=0 btn=0"
+# Four detents clockwise from the zeroed count print a count no earlier line did.
+set @enc.detents 2
+step 100ms
+expect serial contains "count=4 btn=0"
+expect @enc.encoder.angle >= 24deg
+expect @enc.encoder.angle <= 24deg
+expect no diagnostics

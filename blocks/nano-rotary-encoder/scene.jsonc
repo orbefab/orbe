@@ -1,0 +1,28 @@
+// A Nano counts the detents of a KY-040 rotary encoder: CLK on D2, DT on D3 and SW on D4
+// (INPUT_PULLUP). The Nano straddles columns 1 to 15 (D4 is j9, D3 is j10, D2 is j11, GND is
+// j12, 5V is a12). The module sits past the board's j edge with its header facing it, so its
+// GND, VCC, SW, DT and CLK pins line up with columns 7 to 11 and every jumper runs straight.
+{
+  "format": 1,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/encoder.ino.hex" },
+    "enc": { "type": "ky-040" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "enc": { "at": [-18.41, 52, 0], "rotate": [0, 0, -90] }, // header pins point -Y, toward the board
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the W + rail
+    ["bb.W25", "bb.Y25", { "color": "#d12b2b" }], // bridge + rail to the Y side
+    ["bb.j12", "bb.Z13", { "color": "#161616" }], // GND to the Z - rail
+    ["bb.Z7", "enc.GND", { "color": "#161616" }],
+    ["bb.Y8", "enc.VCC", { "color": "#d12b2b" }],
+    ["bb.j9", "enc.SW", { "color": "#2563eb" }], // D4
+    ["bb.j10", "enc.DT", { "color": "#e07b24" }], // D3
+    ["bb.j11", "enc.CLK", { "color": "#2e8b57" }], // D2
+  ],
+}

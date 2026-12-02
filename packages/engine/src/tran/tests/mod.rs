@@ -15,6 +15,7 @@ mod network;
 mod onewire;
 mod predict;
 mod pulse;
+mod quadrature_encoder;
 mod radio;
 mod replay;
 mod route;

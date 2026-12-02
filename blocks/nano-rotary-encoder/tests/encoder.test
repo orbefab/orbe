@@ -1,0 +1,45 @@
+# The Nano counts KY-040 detents on D2 (CLK) and D3 (DT), clockwise up, prints the count over
+# Serial, and zeroes it while SW on D4 is pressed.
+open
+# The sketch starts 66 ms after power-on, when the start from reset the fuses set is over.
+step 100ms
+# At rest both contacts are open, so the module's pull-ups hold CLK and DT high.
+expect @nano.D2 high
+expect @nano.D3 high
+expect @enc.encoder.angle >= 0deg
+expect @enc.encoder.angle <= 0deg
+# Three detents clockwise take 60 ms, one every 20 ms, 12 degrees each.
+set @enc.detents 3
+step 100ms
+expect serial contains "count=1 btn=0"
+expect serial contains "count=3 btn=0"
+expect @enc.encoder.angle >= 36deg
+expect @enc.encoder.angle <= 36deg
+# Three detents from rest is an odd count, so both contacts rest closed.
+expect @nano.D2 low
+expect @nano.D3 low
+# Back five detents, to two counterclockwise of the start.
+set @enc.detents -2
+step 150ms
+expect serial contains "count=-2 btn=0"
+expect @enc.encoder.angle <= -24deg
+expect @enc.encoder.angle >= -24deg
+expect @nano.D2 high
+expect @nano.D3 high
+press @enc.sw
+step 20ms
+expect @nano.D4 low
+expect serial contains "count=0 btn=1"
+expect @nano.led_l lit
+release @enc.sw
+step 50ms
+expect @nano.D4 high
+expect serial contains "count=0 btn=0"
+expect @nano.led_l off
+# Four detents clockwise from the zeroed count print a count no earlier line did.
+set @enc.detents 2
+step 100ms
+expect serial contains "count=4 btn=0"
+expect @enc.encoder.angle >= 24deg
+expect @enc.encoder.angle <= 24deg
+expect no diagnostics
