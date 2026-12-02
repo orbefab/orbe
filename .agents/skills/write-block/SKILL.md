@@ -19,7 +19,7 @@ A Block is a starter project that `orbe add <id>` installs into an empty folder.
 | `build/` | The image, at the path `arduino-cli compile --output-dir build` writes, so a user's own rebuild overwrites it in place. A Nano or Uno runs `build/<name>.ino.hex` through `firmware`. An ESP32-S3 DevKitC-1 runs `build/<name>.ino.bin` through `app` and `build/<name>.ino.partitions.bin` through `partitions`. |
 | `firmware/LICENSE-*` | One file per licence the image carries. |
 | `firmware/NOTICE` | How the image was built, each library with its version, source archive and SHA-256, which `LICENSE-*` file holds which licence, and the licence of every Block file. |
-| `tests/<name>.test` | One test file, since the Block tests expect `orbe test` to report `1 passed`. `orbe skills get tests` gives its syntax. |
+| `tests/<name>.test` | One test file, since the Block tests expect `orbe test` to report `1 passed`. `orbe skills get testing` gives its syntax. |
 | `README.md` | A title, then 2 to 4 sentences on the wiring, the sketch and its libraries. It lands in the user's project, and the details belong in scene comments and `NOTICE`. |
 
 A Block has no `parts/` folder. It reads the `parts/` beside `blocks/`, so it always runs the parts of its own commit, and the scene reader refuses a Block that holds `parts`.
@@ -44,7 +44,7 @@ The test drives the circuit and asserts what a user would see, because a test th
 
 ## Versions
 
-A Block whose files change, its image included, or whose scene runs a part at a new version, needs a `version` no tag has published. A record names its parts' versions, and `scripts/registry.sh`, which the site build runs in CI, refuses a published version with other files or other part versions. A Block already raised since the last tag keeps its new version. The keys in `apps/site/pictures/manifest.json` move only at a release, when the pictures are drawn from the tag ([docs/releasing.md](../../../docs/releasing.md)), so a Block change leaves `apps/site/pictures` alone.
+A Block whose files change, its image included, or whose scene runs a part at a new version, needs a `version` no tag has published. A record names its parts' versions, and `scripts/registry.sh`, which the site build runs in CI, refuses a published version with other files or other part versions. A Block already raised since the last tag keeps its new version. The keys in `apps/site/pictures/manifest.json` move only at a release, when the pictures are drawn from the tag (the [release](../release/SKILL.md) skill), so a Block change leaves `apps/site/pictures` alone.
 
 ## Check loop
 
