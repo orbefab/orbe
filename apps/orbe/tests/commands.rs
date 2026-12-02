@@ -706,10 +706,10 @@ fn only_a_flag_moves_ahead_of_the_command() {
 /// press last and a release last.
 #[test]
 fn a_bouncing_switch_lands_after_the_previous_window() {
-    let (_, diff) = blocks(&skill("sessions-and-time"))
+    let (_, diff) = blocks(&skill("testing"))
         .into_iter()
         .find(|(info, _)| info == "diff scene.jsonc")
-        .expect("sessions-and-time shows its bounce change");
+        .expect("testing shows its bounce change");
     let project = worked_example();
     let dir = project.path();
     let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
@@ -1196,7 +1196,7 @@ fn expect_no_diagnostics_names_how_late_a_chip_warning_can_show() {
 
 /// The worked example with every lint rule broken once: D13 straight to the LED, a part of its
 /// own with no model, a turn past 180 degrees, and the resistor left over plugged into one strip of
-/// a breadboard. Each code `orbe lint` prints is in the ratings skill's warnings table, the table
+/// a breadboard. Each code `orbe lint` prints is in the scenes skill's warnings table, the table
 /// names no other, and `orbe open` shows only `net.floating`.
 #[test]
 fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_only_the_engines() {
@@ -1229,8 +1229,8 @@ fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_only_the_engine
         Some(rest.split(']').next()?.to_string())
     };
     let printed: BTreeSet<String> = lint.lines().filter_map(code).collect();
-    let ratings = skill("ratings");
-    let table: BTreeSet<String> = ratings
+    let scenes = skill("scenes");
+    let table: BTreeSet<String> = scenes
         .split("## Warnings")
         .nth(1)
         .and_then(|rest| rest.split("\n## ").next())

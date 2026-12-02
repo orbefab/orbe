@@ -1,3 +1,11 @@
+---
+name: release
+description: Release orbe. Cut, check, tag and publish a vX.Y.Z release, including the patch-release path, card pictures, draft archive checks and newcomer install. Use when explicitly preparing, tagging, checking or publishing an orbe release.
+disable-model-invocation: true
+metadata:
+  internal: "true"
+---
+
 # Releasing
 
 Follow these steps in order for every release tag `vX.Y.Z`.
@@ -34,7 +42,7 @@ scripts/check.sh full
 
 A patch skips this step.
 
-4. Run the ESP32-S3 differential check on Linux. `scripts/diff-esp32s3.sh` runs the first of `python3.13`, `python3.12` and `python3` that has `tarfile.data_filter` (Python 3.12 or later, or a patch release at or after 3.8.17, 3.9.17, 3.10.12 or 3.11.4).
+4. Run the ESP32-S3 differential check on Linux.
 
 ```sh
 scripts/diff-esp32s3.sh
@@ -88,7 +96,7 @@ git diff --quiet vPREV origin/main -- parts blocks
 
 That exits 0 when the patch skips this step.
 
-10. Download the draft's Linux archive and run the release check on it. The check reads the `.sha256` file beside the archive.
+10. Download the draft's Linux archive and run the release check on it.
 
 ```sh
 gh release download vX.Y.Z --dir .scratch/release-linux \

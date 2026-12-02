@@ -13,7 +13,7 @@ A CLI skill is for a user's agent that builds a circuit with orbe.
 
 - `apps/orbe/skills/<name>.md` is compiled into the binary, and `orbe skills get <name>` prints it. So the text always matches the installed version.
 - `apps/orbe/src/skills.rs` lists the skills in order, each with its one-line `about`. A new skill needs a row there.
-- The five skills are `core`, `arduino`, `esp32`, `scenes` and `testing`. `core` is read before every build, so it holds only the rules, the build loop, one worked example, troubleshooting and the routing table. A new feature goes in its topic skill, with a routing row when it needs one. Each fact lives in one skill.
+- The five skills are `core`, `arduino`, `esp32`, `scenes` and `testing`. `core` is read before every build, so it holds only the rules, the check loop, one worked example, troubleshooting and the routing table. A new feature goes in its topic skill, with a routing row when it needs one. Each fact lives in one skill.
 - `skills/orbe/SKILL.md` is the stub `npx skills add orbefab/orbe` installs. It points to `orbe skills get core` and holds no usage of its own. It stays the only skill a user can install, and a test fails on any other `SKILL.md` outside `.agents/skills/`.
 
 A contributor skill is for an agent working on orbe itself.
