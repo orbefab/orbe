@@ -15,7 +15,9 @@
 # and compiles against Adafruit BusIO's headers, which Adafruit_GFX.h includes. A sketch that
 # includes Adafruit_BMP280.h also links that library, Adafruit BusIO, Adafruit Unified Sensor
 # and the runtime's SPI library. A sketch that includes LiquidCrystal.h or LiquidCrystal_I2C.h
-# also links that library, pinned below. A clock other than 16 MHz gets its own core and Wire archives.
+# also links that library, pinned below. A sketch that includes OneWire.h also links OneWire,
+# and one that includes DallasTemperature.h also links DallasTemperature, both pinned below.
+# A clock other than 16 MHz gets its own core and Wire archives.
 # A build of the engine reads only the committed hex.
 #
 # Usage: packages/engine/scripts/sketches.sh TOOLS_DIR [DOWNLOAD_DIR]
