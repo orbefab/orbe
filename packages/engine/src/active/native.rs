@@ -231,6 +231,12 @@ impl<D: Device> Clone for Hosting<D> {
 
 impl<D: Device> Hosting<D> {
     fn new(device: D) -> Hosting<D> {
+        const {
+            assert!(
+                D::INPUTS.len() <= Inputs::MAX,
+                "a device declares at most 8 live inputs"
+            );
+        }
         Hosting {
             device,
             broke: [None; ProtocolRule::ALL.len()],
