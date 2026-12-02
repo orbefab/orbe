@@ -10,7 +10,7 @@
 # wasm-bindgen CLI at the version Cargo.lock holds for the crate. It installs neither. It uses
 # WASM_TOOLS_DIR/wasm-bindgen-<version>/bin/wasm-bindgen when it is there, then a wasm-bindgen on
 # PATH at that version. Otherwise it exits 2 and says to run scripts/install-wasm-bindgen.sh,
-# which puts it in WASM_TOOLS_DIR, which defaults to .scratch/wasm/tools in the repo.
+# which puts it in WASM_TOOLS_DIR, which defaults to ${XDG_CACHE_HOME:-$HOME/.cache}/orbe/wasm-tools.
 #
 # OUT_DIR defaults to .scratch/wasm/pkg in the repo. CARGO_TARGET_DIR and CARGO_BUILD_JOBS
 # are honored.
@@ -249,7 +249,7 @@ fi
 orbe_wasm_refuse_other_rustflags || exit 1
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 out=${1:-$repo/.scratch/wasm/pkg}
-tools_dir=${WASM_TOOLS_DIR:-$repo/.scratch/wasm/tools}
+tools_dir=${WASM_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/orbe/wasm-tools}
 [[ $out == /* ]] || out=$PWD/$out
 [[ $tools_dir == /* ]] || tools_dir=$PWD/$tools_dir
 
