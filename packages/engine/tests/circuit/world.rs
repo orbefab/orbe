@@ -1,5 +1,6 @@
 use orbe_model::Time;
 
+use orbe_engine::diagnostic::{Bounds, ValueRule};
 use orbe_engine::finite::Finite;
 use orbe_engine::name::Ref;
 use orbe_engine::netlist;
@@ -124,7 +125,9 @@ fn a_set_the_session_cannot_take_is_refused() {
     let mut session = Session::open(netlist::parse(json.as_bytes()).unwrap()).unwrap();
     assert_eq!(
         session.set(&light(100_001.0)),
-        Err(Rejected::Value(orbe_engine::diagnostic::ValueRule::Range))
+        Err(Rejected::Value(ValueRule::Range(Bounds::World(
+            Quantity::Light
+        ))))
     );
     assert_eq!(session.set(&light(300.0)), Err(Rejected::NoChange));
     let temperature = WorldChange {
@@ -163,7 +166,9 @@ fn a_set_drops_later_steps_and_leaves_the_other_quantity() {
     session.advance_to(asked);
     assert_eq!(
         session.set(&light(100_001.0)),
-        Err(Rejected::Value(orbe_engine::diagnostic::ValueRule::Range)),
+        Err(Rejected::Value(ValueRule::Range(Bounds::World(
+            Quantity::Light
+        )))),
         "a refused set drops nothing"
     );
     assert_eq!(event_times(&session, Quantity::Light).len(), 3);

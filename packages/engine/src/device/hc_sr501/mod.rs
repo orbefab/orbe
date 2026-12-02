@@ -19,7 +19,7 @@ use orbe_model::{Device, Fields, Value as FieldValue};
 use super::{InputKind, InputSpec, LiveInputs, Row};
 use crate::active::native::{Native, Quiet};
 use crate::active::{Chip, Core, Output, Stage, Takes};
-use crate::diagnostic::{Diagnostic, ValueRule};
+use crate::diagnostic::{Bounds, Diagnostic, ValueRule};
 use crate::mna::Node;
 use crate::netlist::json::waveform::WirePosition;
 use crate::netlist::json::{
@@ -212,7 +212,10 @@ fn resolve_ps(
             part: ctx.part.clone(),
             field: field.into(),
             value: number,
-            rule: ValueRule::Range,
+            rule: ValueRule::Range(Bounds::Time {
+                min_ps: min,
+                max_ps: max,
+            }),
         });
         return None;
     }

@@ -1,0 +1,10 @@
+{
+  "part": "hc-sr04",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "lead-1", "also": ["housing-1"], "at": [-3.81, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 2, "node": "lead-2", "also": ["housing-2"], "at": [-1.27, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 3, "node": "lead-3", "also": ["housing-3"], "at": [1.27, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 4, "node": "lead-4", "also": ["housing-4"], "at": [3.81, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"}
+  ]
+}

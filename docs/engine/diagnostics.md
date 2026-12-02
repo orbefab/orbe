@@ -129,7 +129,7 @@ The message for `unsupported` is `{ref} {field} is {byte}; the model does not ru
 
 The message for `span` is `{ref} {field} is {value}; it must be from 0 to 4095`.
 
-The message for `range` is `{ref} {field} is {value} {unit}; {quantity} must be from {min} to {max} {unit}`, with the quantity's row of the [world table](netlist.md#world), for example `#world.light value is 200000.0 lx; light must be from 0.0 to 100000.0 lx`. A B equation's `x` names the temperature row.
+The message for `range` names the field's own bounds. A world value, and a `beta` or `step` curve's `x`, is `{ref} {field} is {value} {unit}; {quantity} must be from {min} to {max} {unit}`, with the quantity's row of the [world table](netlist.md#world), for example `#world.light value is 200000.0 lx; light must be from 0.0 to 100000.0 lx`. A time field in picoseconds, such as an `hc_sr501` `warmup` or `delay`, prints the value and its ends in seconds, for example `#pir delay is 4 s; it must be from 5 s to 300 s, in whole picoseconds`. A 0-or-1 live input, such as `motion`, is `{ref} {field} is {value}; it must be 0 or 1`.
 
 The message for `finite` is `{ref} {field} is {value}; it must be finite`.
 
@@ -474,6 +474,7 @@ The message for a dropped transfer is `{part} dropped a transfer that broke rule
 | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
 | `low_supply` | An `hd44780` started a bus cycle, an `E` rise, with `V(VDD) - V(VSS)` under its `operating_voltage`, the module's minimum operating supply, and at or above the controller's 2.7 V. The cycle still runs as the controller runs at that supply. Its time is the first such rise. |
 | `input_level` | A `max7219` driven logic input (`DIN`, `CLK`, or `LOAD`) stayed between its `VIL` (0.8 V) and `VIH` (3.5 V) thresholds longer than a normal edge transition (500 ns) while powered, where the datasheet does not guarantee the logic level (for example, 3.3 V logic driving a 5 V MAX7219 without a level shifter). Undriven high-Z pins during MCU boot are not flagged. |
+| `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it. Its message is `{part} ignored a TRIG pulse shorter than 10 us, breaking rule trigger_width at {t_ps} ps, the first time`. |
 
 ## chip.link_miswired
 

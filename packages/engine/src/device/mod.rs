@@ -9,6 +9,7 @@ pub(crate) mod cst816;
 pub(crate) mod dht22;
 pub(crate) mod ds18b20;
 pub(crate) mod hc595;
+pub(crate) mod hc_sr04;
 pub(crate) mod hc_sr501;
 pub mod hd44780;
 pub mod hd44780_i2c;
@@ -26,6 +27,7 @@ pub use bmp280::Bmp280;
 pub use cst816::Cst816;
 pub use dht22::Dht22;
 pub use ds18b20::Ds18b20;
+pub use hc_sr04::HcSr04;
 pub use hc_sr501::HcSr501;
 pub use hc595::Hc595;
 pub use hd44780::Hd44780;
@@ -42,7 +44,7 @@ use std::borrow::Cow;
 
 use orbe_model::{Device, Event as ModelEvent, Fields, Inputs, Quantity, Time, Value};
 
-use crate::diagnostic::{Diagnostic, ScheduleRule, ValueRule};
+use crate::diagnostic::{Bounds, Diagnostic, ScheduleRule, ValueRule};
 use crate::name::Ref;
 use crate::netlist::json::waveform::WirePosition;
 use crate::netlist::json::{WireValue, resolve_schedule, resolve_value};
@@ -299,6 +301,18 @@ impl InputSpec {
             InputKind::Bool => value == 0.0 || value == 1.0,
         }
     }
+
+    /// What [`InputSpec::holds`] accepts, as a range refusal names it.
+    pub(crate) fn bounds(&self) -> Bounds {
+        match self.kind {
+            InputKind::Range { min, max } => Bounds::Span {
+                unit: self.unit,
+                min,
+                max,
+            },
+            InputKind::Bool => Bounds::Bool,
+        }
+    }
 }
 
 /// A device part's live-input schedules, in [`orbe_model::Device::INPUTS`] order.
@@ -410,7 +424,7 @@ fn check_live_value(
             part: part.clone(),
             field,
             value: number,
-            rule: ValueRule::Range,
+            rule: ValueRule::Range(spec.bounds()),
         });
     }
     (ok, value)

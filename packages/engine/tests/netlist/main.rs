@@ -5,6 +5,7 @@ mod atmega328p;
 mod cst816;
 mod diagnostic;
 mod hc595;
+mod hc_sr501;
 mod hd44780_i2c;
 mod inductor;
 mod max7219;
