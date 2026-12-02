@@ -23,8 +23,8 @@ use crate::world::{Quantity, World};
 
 use crate::chip::Ne555;
 use crate::device::{
-    Bmp280, Cst816, Declared, Dht22, Ds18b20, Events, Hd44780, Hd44780I2c, LiveInputs, Max7219,
-    Mpu6050, PulsesReplay, Row, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
+    Bmp280, Cst816, Declared, Dht22, Ds18b20, Events, HcSr04, Hd44780, Hd44780I2c, LiveInputs,
+    Max7219, Mpu6050, PulsesReplay, Row, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
 
@@ -333,6 +333,7 @@ impl Model {
             | Chip::Bmp280(_)
             | Chip::Mpu6050(_)
             | Chip::Hc595(_)
+            | Chip::HcSr04(_)
             | Chip::Max7219(_)
             | Chip::Ws2812(_)
             | Chip::PulsesReplay(_)
@@ -358,6 +359,7 @@ impl Model {
             Chip::Bmp280(_) => Some((&crate::device::bmp280::ROW, no_events, no_inputs)),
             Chip::Mpu6050(dev) => Some((&crate::device::mpu6050::ROW, no_events, &dev.inputs)),
             Chip::Hc595(_) => Some((&crate::device::hc595::ROW, no_events, no_inputs)),
+            Chip::HcSr04(dev) => Some((&crate::device::hc_sr04::ROW, no_events, &dev.inputs)),
             Chip::Max7219(_) => Some((&crate::device::max7219::ROW, no_events, no_inputs)),
             Chip::Ws2812(_) => Some((&crate::device::ws2812::ROW, no_events, no_inputs)),
             Chip::St77916(_) => Some((&crate::device::st77916::ROW, no_events, no_inputs)),
@@ -395,6 +397,7 @@ impl Model {
             | Chip::Bmp280(_)
             | Chip::Mpu6050(_)
             | Chip::Hc595(_)
+            | Chip::HcSr04(_)
             | Chip::Max7219(_)
             | Chip::Ws2812(_)
             | Chip::PulsesReplay(_)
@@ -411,6 +414,7 @@ impl Model {
             return None;
         };
         match chip {
+            Chip::HcSr04(dev) => Some((&crate::device::hc_sr04::ROW, &mut dev.inputs)),
             #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(dev) => Some((&crate::device::test_live::ROW, &mut dev.inputs)),
             Chip::HcSr501(dev) => Some((&crate::device::hc_sr501::ROW, &mut dev.inputs)),
@@ -630,6 +634,7 @@ pub enum Chip {
     Bmp280(Box<Bmp280>),
     Mpu6050(Box<Mpu6050>),
     Hc595(Box<crate::device::Hc595>),
+    HcSr04(Box<HcSr04>),
     Max7219(Box<Max7219>),
     Ws2812(Box<Ws2812>),
     PulsesReplay(Box<PulsesReplay>),

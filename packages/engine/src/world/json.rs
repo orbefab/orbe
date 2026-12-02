@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer};
 
 use super::{Curve, Driven, Param, Quantity, World};
-use crate::diagnostic::{Diagnostic, ValueRule, WorldRule};
+use crate::diagnostic::{Bounds, Diagnostic, ValueRule, WorldRule};
 use crate::finite::Finite;
 use crate::name::Ref;
 use crate::netlist::json::waveform::{ObjectVisitor, WirePosition};
@@ -163,7 +163,7 @@ fn level(
             part: at.clone(),
             field,
             value: si.get(),
-            rule: ValueRule::Range,
+            rule: ValueRule::Range(Bounds::World(quantity)),
         });
     }
     let ok = resolved.is_some() && in_range;
@@ -326,7 +326,7 @@ fn resolve_curve(
                     part: part.clone(),
                     field: at("x"),
                     value: x_number,
-                    rule: ValueRule::Range,
+                    rule: ValueRule::Range(Bounds::World(quantity)),
                 });
                 return None;
             }
@@ -392,7 +392,7 @@ fn resolve_curve(
                     part: part.clone(),
                     field: at("x"),
                     value: x_number,
-                    rule: ValueRule::Range,
+                    rule: ValueRule::Range(Bounds::World(quantity)),
                 });
                 return None;
             }

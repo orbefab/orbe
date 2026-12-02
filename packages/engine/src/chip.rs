@@ -12,8 +12,8 @@
 //! The relay answers `unknowns` and `dc_paths` as an element.
 
 use crate::device::{
-    Bmp280, Cst816, Dht22, Ds18b20, Hc595, Hd44780, Hd44780I2c, Max7219, Mpu6050, PulsesReplay,
-    Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
+    Bmp280, Cst816, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c, Max7219, Mpu6050,
+    PulsesReplay, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
 use crate::netlist::{NetId, PartId};
@@ -90,6 +90,7 @@ pub(crate) enum Active<'n> {
     Bmp280(&'n Bmp280),
     Mpu6050(&'n Mpu6050),
     Hc595(&'n Hc595),
+    HcSr04(&'n HcSr04),
     Max7219(&'n Max7219),
     Esp32s3(&'n Esp32s3),
     Ws2812(&'n Ws2812),
@@ -115,6 +116,7 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Bmp280(dev) => Kind::Active(Active::Bmp280(dev)),
         Chip::Mpu6050(dev) => Kind::Active(Active::Mpu6050(dev)),
         Chip::Hc595(dev) => Kind::Active(Active::Hc595(dev)),
+        Chip::HcSr04(dev) => Kind::Active(Active::HcSr04(dev)),
         Chip::Max7219(dev) => Kind::Active(Active::Max7219(dev)),
         Chip::Esp32s3(mcu) => Kind::Active(Active::Esp32s3(mcu)),
         Chip::Ws2812(chain) => Kind::Active(Active::Ws2812(chain)),
@@ -158,6 +160,7 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::Bmp280(_)
         | Chip::Mpu6050(_)
         | Chip::Hc595(_)
+        | Chip::HcSr04(_)
         | Chip::Max7219(_)
         | Chip::Esp32s3(_)
         | Chip::Ws2812(_)
@@ -186,6 +189,7 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Bmp280(_)
         | Chip::Mpu6050(_)
         | Chip::Hc595(_)
+        | Chip::HcSr04(_)
         | Chip::Max7219(_)
         | Chip::Esp32s3(_)
         | Chip::Ws2812(_)
@@ -278,6 +282,7 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Bmp280(_) => &crate::device::bmp280::DC_PATHS,
         Chip::Mpu6050(_) => &crate::device::mpu6050::DC_PATHS,
         Chip::Hc595(_) => &crate::device::hc595::DC_PATHS,
+        Chip::HcSr04(_) => &crate::device::hc_sr04::DC_PATHS,
         Chip::Max7219(_) => &crate::device::max7219::DC_PATHS,
         Chip::Esp32s3(mcu) => crate::mcu::esp32s3::dc_paths(mcu),
         Chip::Ws2812(chain) => crate::device::ws2812::dc_paths(chain),
@@ -302,6 +307,7 @@ pub(crate) fn temperature_rating(
         | Chip::Esp32s3(_)
         | Chip::HcSr501(_)
         | Chip::Hc595(_)
+        | Chip::HcSr04(_)
         | Chip::Max7219(_)
         | Chip::Ssd1306(_)
         | Chip::Hd44780I2c(_)
@@ -326,6 +332,7 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::Bmp280(dev) => crate::device::bmp280::pin_ratings(dev),
         Chip::Mpu6050(dev) => crate::device::mpu6050::pin_ratings(dev),
         Chip::Hc595(dev) => crate::device::hc595::pin_ratings(dev),
+        Chip::HcSr04(dev) => crate::device::hc_sr04::pin_ratings(dev),
         Chip::Max7219(dev) => crate::device::max7219::pin_ratings(dev),
         Chip::Ssd1306(dev) => crate::device::ssd1306::pin_ratings(dev),
         Chip::Hd44780I2c(dev) => crate::device::hd44780_i2c::pin_ratings(dev),

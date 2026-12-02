@@ -1,0 +1,19 @@
+# HC-SR04 on a Nano: starts at its default 1 m (~100 cm), then steers through 50 cm, 2.5 m,
+# the 2 cm blanking floor (1 cm), and past 4 m (out of range, 38 ms timeout).
+# Note: AVR pulseIn() counts CPU loops while Timer0 overflows every 1.024 ms (~0.5% under-count).
+open
+step --until serial contains "Distance: " --timeout 1s
+expect @us.VCC >= 4.5V
+expect serial contains "Distance: 99.5 cm"
+set @us.distance 50cm
+step 300ms
+expect serial contains "Distance: 49."
+set @us.distance 2.5m
+step 300ms
+expect serial contains "Distance: 248."
+set @us.distance 1cm
+step 300ms
+expect serial contains "Distance: 2."
+set @us.distance 5m
+step --until serial contains "Out of range" --timeout 1s
+expect no diagnostics

@@ -1405,6 +1405,23 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 A `ds18b20`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VDD`, `supply_voltage`, the ceiling on `VDD` and `DQ` over `GND`, `pin_margin`, how far they may sit below `GND`, and a `temperature` range. `parts/ds18b20` carries the sheet's 3.0 V to 5.5 V supply, its -0.5 V to 6.0 V absolute maximum on any pin, and its -55 to 125 degC operating range (p. 19). A supply above `supply_max` and below `supply_voltage` keeps the part running and warns `rating.voltage`. A `ds18b20` has no `i`, `v`, or `p`. Its logic signal is `DQ`.
 
+### HC-SR04
+
+`kind` is `hc_sr04`, an HC-SR04 ultrasonic distance sensor. It is an active chip with no clock of its own and one live input, `distance`, in `m`. Pins are `VCC`, `TRIG`, `ECHO` and `GND`. Every pin is required. `TRIG` is read through `input_threshold`, fixed volts over `GND`, and `ECHO` drives push-pull between `VCC` and `GND` through `output`.
+
+The part runs once `VCC` reaches 4.5 V and turns off below 4.05 V (Cytron HC-SR04 User's Manual V1.0, §4.0 p. 6; 10 % release hysteresis). While powered and idle, `ECHO` drives low and `VCC` draws 2 mA typical; during a burst and echo pulse it draws 15 mA typical (ElecFreaks HC-SR04 datasheet p. 1; Cytron V1.0 §4.0 p. 6). A `TRIG` high pulse of at least 10 us starts a measurement on its falling edge: after an 8-cycle 40 kHz burst (200 us), the sensor samples `distance` and drives `ECHO` high for the round-trip time at 343 m/s (20 °C dry air, Handson Technology V2.0 §5.3 p. 9; no temperature compensation). Distances below 2 cm clamp to 2 cm (blanking floor), and distances strictly above 4 m hold `ECHO` high for the 38 ms no-obstacle timeout (Cytron V1.0 §5.0 p. 7). A `TRIG` high pulse shorter than 10 us is ignored and raises `chip.protocol` rule `trigger_width` the first time.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `output` | `V`, `ohm` | push-pull stage (`high_drop`, `low_drop` >= 0; `high_resistance`, `low_resistance` > 0) |
+| `input_threshold.low` | `V` | at least 0, else rule `non_negative` |
+| `input_threshold.high` | `V` | the resistor's |
+| `distance` | `m` | value object or `steps` waveform, at least 0, else rule `range` |
+
+A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.unit` with the same field. `input_threshold.low` must be at most `input_threshold.high`. Above it is rule `above_high` on `input_threshold.low`.
+
+An `hc_sr04`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC` over `GND` (`supply_min` below `supply_max`). `parts/hc-sr04` carries Cytron V1.0's 4.5 V to 5.5 V operating supply range. An `hc_sr04` has no `i`, `v`, or `p`. Its logic signal is `TRIG`.
+
 ### HC-SR501
 
 `kind` is `hc_sr501`, an HC-SR501 PIR motion sensor module: a BISS0001 PIR controller behind an HT7133-1 3.3 V regulator. It is an active chip with no clock of its own. Pins are `VCC`, `OUT` and `GND`. Every pin is required. `OUT` drives `output_high` over `GND` when high and `GND` when low, behind `output_resistance` either way, since the regulator's rail sets the level and not `VCC`. Its current comes from `GND`, where on the board it comes from `VCC` through the regulator. `VCC` draws 50 uA while the module runs, the sheet's quiescent maximum.
@@ -1638,7 +1655,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280` and `mpu6050`), `temperature` on `dht22`, `bmp280` and `mpu6050`, `supply_max` on `mpu6050`, and every `ds18b20` and `hc_sr501` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dht22`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280` and `mpu6050`), `temperature` on `dht22`, `bmp280` and `mpu6050`, `supply_max` on `mpu6050`, and every `ds18b20`, `hc_sr04` and `hc_sr501` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1666,6 +1683,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `max7219` | `rail_margin`, `supply_voltage`, `input_voltage`, `supply_current`, optional `supply_min` | the current through `VCC` and `GND`, `VCC`, `DIN`, `CLK` and `LOAD` voltage over `GND`, and `DOUT` and `ISET` within `rail_margin` of the rails, each named `#<part>.pin.<pin>` |
 | `dht22` | optional `supply_min`, `temperature` | `VCC` over `GND`, named `#<part>.pin.VCC`, and the world's temperature, named `#<part>` |
 | `ds18b20` | optional `supply_min`, `supply_max`, `supply_voltage`, `pin_margin`, `temperature` | `VDD` and `DQ` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `hc_sr04` | optional `supply_min`, `supply_max` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `hc_sr501` | optional `supply_min`, `supply_max` | `VCC` voltage over `GND`, named `#<part>.pin.VCC` |
 | `sg90`, `cst816`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |

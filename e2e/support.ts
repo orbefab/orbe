@@ -239,7 +239,7 @@ export function headedSession(): { ok: boolean; url: string | null; error: unkno
   return JSON.parse(readFileSync(HEADED_SESSION, "utf8"));
 }
 
-export type BlockKind = "battery" | "button" | "digit" | "ds18b20" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "mpu6050" | "pir" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone";
+export type BlockKind = "battery" | "button" | "digit" | "ds18b20" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "mpu6050" | "pir" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone" | "ultrasonic";
 
 export interface RepoBlock {
   id: string;
@@ -282,6 +282,7 @@ export function blockKind(scene: string, id: string): BlockKind {
   if (/"type"\s*:\s*"gy-bmp280"/.test(code)) return "serial";
   if (/"type"\s*:\s*"gy-521"/.test(code)) return "mpu6050";
   if (/"type"\s*:\s*"ds18b20"/.test(code)) return "ds18b20";
+  if (/"type"\s*:\s*"hc-sr04"/.test(code)) return "ultrasonic";
   if (/"type"\s*:\s*"hc-sr501"/.test(code)) return "pir";
   if (/"type"\s*:\s*"esp32s3-devkitc-1"/.test(code)) return "rgb";
   if (/"world"\s*:\s*\{[^}]*"light"\s*:/.test(code)) return "light";
@@ -289,7 +290,7 @@ export function blockKind(scene: string, id: string): BlockKind {
   if (/"type"\s*:\s*"buzzer-12mm"/.test(code)) return "tone";
   if (/"led1"\s*:/.test(code)) return "fade";
   throw new Error(
-    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo, no serial sensor, no DS18B20, no PIR sensor and no GY-521`,
+    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo, no serial sensor, no DS18B20, no HC-SR04, no PIR sensor and no GY-521`,
   );
 }
 
@@ -318,6 +319,7 @@ const READY_NODES: Record<BlockKind, readonly (readonly [string, string?])[]> = 
   temperature: [["@led1", "body"]],
   tmp36: [["@tmp"]],
   tone: [["@bz1"]],
+  ultrasonic: [["@us"]],
 };
 
 /** Waits until the viewer has built the 3D nodes this Block kind drives. */
@@ -749,6 +751,21 @@ export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, s
   if (block.kind === "tmp36") {
     const strip = page.locator(SERIAL);
     await expect(strip, `${block.id} ambient temp`).toContainText(/voltage=0\.7[45] V, temp=2[45]\.\d C/, { timeout: 30_000 });
+    if (shotName !== null) {
+      await page.locator("canvas").scrollIntoViewIfNeeded();
+      await shot(page, shotName);
+    }
+    return;
+  }
+  if (block.kind === "ultrasonic") {
+    const strip = page.locator(SERIAL);
+    await expect(strip, `${block.id} default distance`).toContainText(/Distance: 99\.\d cm/, { timeout: 30_000 });
+    const slider = page.locator('[data-testid="param-us-distance"]');
+    await expect(slider).toHaveAttribute("type", "range");
+    await slider.scrollIntoViewIfNeeded();
+    await slider.fill("50");
+    await expect(slider).toHaveAttribute("aria-valuetext", "0.5 m");
+    await expect(strip, `${block.id} moved distance`).toContainText(/Distance: 49\.\d cm/, { timeout: 30_000 });
     if (shotName !== null) {
       await page.locator("canvas").scrollIntoViewIfNeeded();
       await shot(page, shotName);
