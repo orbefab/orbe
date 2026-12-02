@@ -139,9 +139,7 @@ def _header():
         )
         pin_h = PIN_PAD_TOP + PIN_BELOW
         pin_cz = (PIN_PAD_TOP - PIN_BELOW) / 2.0
-        children.append(
-            paint(box(x, 0, pin_cz, header.PIN, header.PIN, pin_h), f"lead-{lead}", _TIN)
-        )
+        children.append(paint(box(x, 0, pin_cz, header.PIN, header.PIN, pin_h), f"lead-{lead}", _TIN))
     return children
 
 
@@ -167,8 +165,7 @@ def _markings():
 
 def hc_sr04_anchors():
     return [
-        glb.Anchor(lead, f"lead-{lead}", (_x(lead), 0.0, -PIN_BELOW), also=(f"housing-{lead}",))
-        for lead in range(1, 5)
+        glb.Anchor(lead, f"lead-{lead}", (_x(lead), 0.0, -PIN_BELOW), also=(f"housing-{lead}",)) for lead in range(1, 5)
     ]
 
 
