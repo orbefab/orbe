@@ -183,8 +183,8 @@ fn the_stub_follows_the_agent_skills_format_and_its_commands_work() {
 }
 
 /// Each contributor skill in `.agents/skills/<name>` names its folder, says when to load it
-/// and carries the flag that hides it from `npx skills add`, and `.claude/skills/<name>` links
-/// to it. The stub is the only other `SKILL.md`, so a user installs only `orbe`.
+/// in one plain YAML line and carries the string flag that hides it from `npx skills add`,
+/// and `.claude/skills/<name>` links to it. The stub is the only other `SKILL.md`, so a user installs only `orbe`.
 #[test]
 fn contributor_skills_are_hidden_and_linked() {
     let repo = common::repo();
@@ -205,21 +205,34 @@ fn contributor_skills_are_hidden_and_linked() {
             .unwrap_or_else(|| panic!("{name} opens with no frontmatter"))
             .0;
         let lines: Vec<&str> = front.lines().collect();
-        assert!(
-            lines.contains(&format!("name: {name}").as_str()),
-            "{name}: name"
-        );
-        assert!(
+        let field = |key: &str| {
             lines
                 .iter()
-                .any(|l| l.len() > "description: ".len() && l.starts_with("description: ")),
-            "{name}: description"
+                .find_map(|l| l.strip_prefix(&format!("{key}: ")))
+                .unwrap_or_else(|| panic!("{name}: no `{key}`"))
+        };
+        assert_eq!(field("name"), name);
+        assert!(
+            name.len() <= 64
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+            "{name}: a name is lowercase letters, digits and hyphens, at most 64"
+        );
+        let description = field("description");
+        assert!(
+            (1..=1024).contains(&description.len())
+                && !description.starts_with(['|', '>', '"', '\''])
+                && !description.contains(['<', '>'])
+                && !description.contains(": ")
+                && !description.contains(" #"),
+            "{name}: a description is one plain YAML line of at most 1024 characters, no < or >"
         );
         let metadata = lines.iter().skip_while(|l| **l != "metadata:").skip(1);
         assert!(
             metadata
                 .take_while(|l| l.starts_with("  "))
-                .any(|l| *l == "  internal: true"),
+                .any(|l| *l == "  internal: \"true\""),
             "{name}: metadata.internal"
         );
         let link = repo.join(format!(".claude/skills/{name}"));
