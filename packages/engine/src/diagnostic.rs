@@ -350,10 +350,11 @@ pub enum ProtocolRule {
     Converting,
     /// An ultrasonic sensor saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it.
     TriggerWidth,
-    /// An `mpu6050` took a write that turns on its FIFO, which is not modelled.
-    Fifo,
-    /// An `mpu6050` took a write that turns on or loads its digital motion processor, which is not
+    /// An `mpu6050` took a register access that turns on or reads its FIFO, which is not
     /// modelled.
+    Fifo,
+    /// An `mpu6050` took a register access that turns on, loads or reads its digital motion
+    /// processor, which is not modelled.
     Dmp,
     /// An `mpu6050` took a write that turns on its auxiliary I2C master or bypass, which is not
     /// modelled.
@@ -1891,7 +1892,7 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} took a register write that turns on its FIFO, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {} ps, the first time",
+                    "{part} took a register access that turns on or reads its FIFO, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {} ps, the first time",
                     rule_text(rule),
                     at.as_ps()
                 )
@@ -1903,7 +1904,7 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} took a register write that turns on its digital motion processor, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {} ps, the first time",
+                    "{part} took a register access that turns on, loads or reads its digital motion processor, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {} ps, the first time",
                     rule_text(rule),
                     at.as_ps()
                 )

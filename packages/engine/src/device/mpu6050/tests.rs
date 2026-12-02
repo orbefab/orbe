@@ -253,6 +253,25 @@ fn each_unmodelled_feature_warns_its_rule() {
 }
 
 #[test]
+fn a_read_of_the_fifo_or_the_dmp_memory_warns_its_rule() {
+    for (reg, rule) in [(0x74, "fifo"), (0x6D, "dmp"), (0x6F, "dmp")] {
+        let mut bench = Bench::new();
+        let mut cx = bench.cx();
+        let at = Time::ZERO;
+        bench.dev.start(&mut cx, at, Dir::Write);
+        bench.dev.write(&mut cx, at, reg);
+        bench.dev.start(&mut cx, at, Dir::Read);
+        bench.dev.read(&mut cx, at);
+        bench.dev.stop(&mut cx, at);
+        assert_eq!(
+            cx.broken().map(|(rule, _)| rule),
+            Some(rule),
+            "read of {reg:#04x}"
+        );
+    }
+}
+
+#[test]
 fn the_configuration_sketches_write_stays_silent() {
     let mut bench = Bench::new();
     // Wake on the X gyro's PLL, a 1 kHz sample rate with the 44 Hz filter, ±4 g and ±500 °/s,
