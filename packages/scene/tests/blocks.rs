@@ -317,8 +317,10 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         "LICENSE-freertos"
         | "LICENSE-bmp280"
         | "LICENSE-busio"
+        | "LICENSE-dallastemperature"
         | "LICENSE-ledcontrol"
         | "LICENSE-liquidcrystal-i2c"
+        | "LICENSE-onewire"
         | "LICENSE-xtensa" => Some("MIT"),
         "LICENSE-newlib" => Some("LicenseRef-newlib"),
         "LICENSE-gcc-exception" => Some("GPL-3.0-or-later WITH GCC-exception-3.1"),

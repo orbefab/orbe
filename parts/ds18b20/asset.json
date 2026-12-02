@@ -1,0 +1,44 @@
+{
+  "part": "ds18b20",
+  "source": {
+    "script": "model.py",
+    "sha256": "ed124136b00c786d04e4a92f9a722b96a0b55eb568dc6bbbb7286439f3ffbff1",
+    "bytes": 2063
+  },
+  "files": {
+    "ds18b20.glb": {
+      "sha256": "28f90520228937b60bb467b98d6154616039ce803bb981cccac05787b4b8b118",
+      "bytes": 114052
+    },
+    "ds18b20.anchors.json": {
+      "sha256": "408cd1739805a7559fcd6c096074f59dd745c3cdd379b3952eb3982d57270b6d",
+      "bytes": 405
+    }
+  },
+  "box": {
+    "min": [-2.77, -1.33, -12.7],
+    "max": [2.77, 2.29, 7.12]
+  },
+  "kept_nodes": ["lead-1", "lead-2", "lead-3"],
+  "draw_calls": 5,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 6,
+      "primitives_out": 5
+    }
+  }
+}

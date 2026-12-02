@@ -81,6 +81,7 @@ pub(crate) fn pin_ratings(dev: &Sg90) -> Option<PinRatings> {
             min,
             clock_hz: None,
         }],
+        supply_max: None,
     })
 }
 

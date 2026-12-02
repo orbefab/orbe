@@ -138,6 +138,7 @@ macro_rules! define_kinds {
         }
         chip {
             $(
+                $(#[$chip_meta:meta])*
                 $chip:ident $(required $required:expr)?, $chip_name:literal, $chip_wire:ty,
                 $chip_resolve:path, $chip_pins:expr;
             )*
@@ -158,7 +159,10 @@ macro_rules! define_kinds {
 
         const KINDS: &[(&str, &[&str], usize)] = &[
             $(($name, $pins, required!($pins)),)*
-            $(($chip_name, $chip_pins, required!($chip_pins $(, $required)?)),)*
+            $(
+                $(#[$chip_meta])*
+                ($chip_name, $chip_pins, required!($chip_pins $(, $required)?)),
+            )*
         ];
 
         /// The wire format of one part. The variant order is the order serde lists the kinds in
@@ -171,6 +175,7 @@ macro_rules! define_kinds {
                 $variant(Box<$wire>),
             )*
             $(
+                $(#[$chip_meta])*
                 #[serde(rename = $chip_name)]
                 $chip(Box<$chip_wire>),
             )*
@@ -180,7 +185,10 @@ macro_rules! define_kinds {
             pub(crate) fn name(&self) -> &String {
                 match self {
                     $(WirePart::$variant(wire) => &wire.name,)*
-                    $(WirePart::$chip(wire) => &wire.name,)*
+                    $(
+                        $(#[$chip_meta])*
+                        WirePart::$chip(wire) => &wire.name,
+                    )*
                 }
             }
 
@@ -190,9 +198,12 @@ macro_rules! define_kinds {
                         let resolve: fn(ParseCtx<'_>, $wire) -> Option<$ty> = $resolve;
                         resolve(ctx, *wire).map(Model::$variant)
                     })*
-                    $(WirePart::$chip(wire) => {
-                        $chip_resolve(ctx, *wire).map(|part| Model::Chip(Chip::$chip(Box::new(part))))
-                    })*
+                    $(
+                        $(#[$chip_meta])*
+                        WirePart::$chip(wire) => {
+                            $chip_resolve(ctx, *wire).map(|part| Model::Chip(Chip::$chip(Box::new(part))))
+                        }
+                    )*
                 }
             }
         }
@@ -434,6 +445,11 @@ pub fn engine_kinds() -> &'static [(&'static str, &'static [&'static str], usize
 pub fn live_fields(kind: &str) -> &'static [&'static str] {
     match kind {
         "potentiometer" => &[crate::passive::Potentiometer::LEVEL],
+        "hc_sr04" => <crate::device::hc_sr04::model::HcSr04 as orbe_model::Device>::INPUTS,
+        "hc_sr501" => <crate::device::hc_sr501::model::HcSr501 as orbe_model::Device>::INPUTS,
+        "mpu6050" => <crate::device::mpu6050::model::Mpu6050 as orbe_model::Device>::INPUTS,
+        #[cfg(feature = "test-live")]
+        "test_live" => <crate::device::test_live::TestLiveDevice as orbe_model::Device>::INPUTS,
         _ => &[],
     }
 }
@@ -441,8 +457,8 @@ pub fn live_fields(kind: &str) -> &'static [&'static str] {
 fn chip_pin_names(chip: &Chip) -> &[&'static str] {
     use crate::chip::Ne555;
     use crate::device::{
-        Bmp280, Cst816, Dht22, Hc595, Hd44780, Hd44780I2c, Max7219, PulsesReplay, Sg90, SpiReplay,
-        Ssd1306, St77916, Ws2812,
+        Bmp280, Cst816, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c, Max7219, Mpu6050,
+        PulsesReplay, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
     };
 
     match chip {
@@ -455,14 +471,18 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Hd44780(_) => &Hd44780::PINS,
         Chip::Cst816(_) => &Cst816::PINS,
         Chip::Dht22(_) => &Dht22::PINS,
+        Chip::Ds18b20(_) => &Ds18b20::PINS,
+        Chip::HcSr501(_) => &crate::device::HcSr501::PINS,
         Chip::Bmp280(_) => &Bmp280::PINS,
+        Chip::Mpu6050(_) => &Mpu6050::PINS,
         Chip::Hc595(_) => &Hc595::PINS,
+        Chip::HcSr04(_) => &HcSr04::PINS,
         Chip::Max7219(_) => &Max7219::PINS,
         Chip::Esp32s3(mcu) => &mcu.names,
         Chip::Ws2812(part) => &Ws2812::PINS[..part.pins.len()],
         Chip::PulsesReplay(_) => &PulsesReplay::PINS,
         Chip::Sg90(_) => &Sg90::PINS,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(_) => &crate::device::test_live::TestLive::PINS,
     }
 }
@@ -478,14 +498,18 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Hd44780(part) => &part.pins,
         Chip::Cst816(part) => &part.pins,
         Chip::Dht22(part) => &part.pins,
+        Chip::Ds18b20(part) => &part.pins,
+        Chip::HcSr501(part) => &part.pins,
         Chip::Bmp280(part) => &part.pins,
+        Chip::Mpu6050(part) => &part.pins,
         Chip::Hc595(part) => &part.pins,
+        Chip::HcSr04(part) => &part.pins,
         Chip::Max7219(part) => &part.pins,
         Chip::Ws2812(part) => &part.pins,
         Chip::PulsesReplay(part) => &part.pins,
         Chip::Esp32s3(part) => &part.pins,
         Chip::Sg90(part) => &part.pins,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(part) => &part.pins,
     }
 }
@@ -592,9 +616,18 @@ define_kinds! {
         Dht22, "dht22",
             crate::device::dht22::WireDht22, crate::device::dht22::resolve_dht22,
             &crate::device::Dht22::PINS;
+        Ds18b20, "ds18b20",
+            crate::device::ds18b20::WireDs18b20, crate::device::ds18b20::resolve_ds18b20,
+            &crate::device::Ds18b20::PINS;
+        HcSr501, "hc_sr501",
+            crate::device::hc_sr501::WireHcSr501, crate::device::hc_sr501::resolve_hc_sr501,
+            &crate::device::HcSr501::PINS;
         Bmp280, "bmp280",
             crate::device::bmp280::WireBmp280, crate::device::bmp280::resolve_bmp280,
             &crate::device::Bmp280::PINS;
+        Mpu6050, "mpu6050",
+            crate::device::mpu6050::WireMpu6050, crate::device::mpu6050::resolve_mpu6050,
+            &crate::device::Mpu6050::PINS;
         Esp32s3 required crate::mcu::Esp32s3::REQUIRED, "esp32s3",
             crate::mcu::esp32s3::WireEsp32s3, crate::mcu::esp32s3::resolve_esp32s3,
             &crate::mcu::Esp32s3::PINS;
@@ -614,6 +647,13 @@ define_kinds! {
         Sg90, "sg90",
             crate::device::sg90::WireSg90, crate::device::sg90::resolve_sg90,
             &crate::device::Sg90::PINS;
+        HcSr04, "hc_sr04",
+            crate::device::hc_sr04::WireHcSr04, crate::device::hc_sr04::resolve_hc_sr04,
+            &crate::device::HcSr04::PINS;
+        #[cfg(feature = "test-live")]
+        TestLive, "test_live",
+            crate::device::test_live::WireTestLive, crate::device::test_live::resolve_test_live,
+            &crate::device::test_live::TestLive::PINS;
     }
 }
 

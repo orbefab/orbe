@@ -1,0 +1,44 @@
+{
+  "part": "pin-header-1x8",
+  "source": {
+    "script": "model.py",
+    "sha256": "e8a9d53f7a52eeebbae6c426fcbd9c1e6ade2b65a78ec204057a186600976ad4",
+    "bytes": 658
+  },
+  "files": {
+    "pin-header-1x8.glb": {
+      "sha256": "2d2b61134d1289a02f3d7bbd96fc072381d5304a53d1e715c678850e55df0afd",
+      "bytes": 3752
+    },
+    "pin-header-1x8.anchors.json": {
+      "sha256": "1808f33bd158fbb35065cb61eacf80d643b9428b1e1a67beba7f8d697d16e694",
+      "bytes": 1055
+    }
+  },
+  "box": {
+    "min": [-10.16, -1.27, -8],
+    "max": [10.16, 1.27, 5.54]
+  },
+  "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "housing-5", "housing-6", "housing-7", "housing-8", "pin-1", "pin-2", "pin-3", "pin-4", "pin-5", "pin-6", "pin-7", "pin-8"],
+  "draw_calls": 16,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 8,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": null,
+      "z_mm": null
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 16,
+      "primitives_out": 16
+    }
+  }
+}

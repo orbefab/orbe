@@ -430,7 +430,14 @@ fn delay_images_run_as_stepped_at_dense_boundaries() {
     images.sort();
     assert!(images.len() >= 4, "every Block's firmware is there");
     let sketch = root.join("packages/engine/tests/firmware/sketch");
-    for name in ["blink", "tone", "dht22", "analog_read_serial", "cst816"] {
+    for name in [
+        "blink",
+        "tone",
+        "dht22",
+        "analog_read_serial",
+        "cst816",
+        "two_delays",
+    ] {
         images.push(sketch.join(format!("{name}.hex")));
     }
     for name in ["split", "pulse"] {
@@ -456,6 +463,109 @@ fn delay_images_run_as_stepped_at_dense_boundaries() {
             &boundaries,
             &path.display().to_string(),
         );
+    }
+}
+
+/// A Nano sketch calling `delay()` from two sites (plus `delay(0)`) compiles to an out-of-line
+/// `delay(unsigned long)` whose `brcs` jumps back to the five-word `ms != 0` guard before
+/// `call micros`. Verifies the spin recogniser marks both `two_delays.hex` and `nano-ds18b20`'s
+/// image, and that a single fast-forwarded run and a split run match instruction-by-instruction
+/// stepping on cycle count, pin edges, serial bytes with timestamps, registers, `SREG` and SRAM.
+#[test]
+fn out_of_line_two_site_delay_matches_stepping_and_split_runs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+
+    let ds18b20 = parse_hex(
+        &std::fs::read_to_string(root.join("blocks/nano-ds18b20/build/ds18b20.ino.hex")).unwrap(),
+    )
+    .unwrap();
+    let mut ds_cpu = Cpu::new();
+    ds_cpu.load_flash(&ds18b20);
+    assert_eq!(
+        ds_cpu.spin_count(),
+        1,
+        "nano-ds18b20 out-of-line delay() spin must be recognized"
+    );
+
+    let image = parse_hex(
+        &std::fs::read_to_string(root.join("packages/engine/tests/firmware/sketch/two_delays.hex"))
+            .unwrap(),
+    )
+    .unwrap();
+
+    // 180 ms at 16 MHz runs setup() (delay(0), delay(25), "boot\r\n") and two loop() passes
+    // (delay(40), delay(25), "tick\r\n"), exercising both call sites, pin toggles, and UART.
+    const TOTAL: u64 = 180 * 16_000;
+
+    let mut stepped = Cpu::new();
+    stepped.load_flash(&image);
+    assert_eq!(
+        stepped.spin_count(),
+        1,
+        "two_delays.hex out-of-line delay() spin must be recognized"
+    );
+    step_until(&mut stepped, TOTAL);
+    let want = seen(&mut stepped);
+
+    let serial_text: String = want.serial.iter().map(|&(b, _)| char::from(b)).collect();
+    assert!(
+        serial_text.starts_with("boot\r\ntick\r\ntick\r\n"),
+        "expected boot + two ticks, got {serial_text:?}"
+    );
+    let led_edges = want.pins.iter().filter(|p| p.pin == 5).count();
+    assert!(
+        led_edges >= 6,
+        "expected LED_BUILTIN toggles across both delay sites, got {led_edges}"
+    );
+
+    // Single batch run through both runners must match stepping bit for bit.
+    for runner in [Runner::Until, Runner::ToNews] {
+        let mut batch = Cpu::new();
+        batch.load_flash(&image);
+        runner.run(&mut batch, TOTAL);
+        let got = seen(&mut batch);
+        assert_eq!(got.cycles, want.cycles, "batch {runner:?} cycles");
+        assert_eq!(got.pins, want.pins, "batch {runner:?} pins");
+        assert_eq!(got.serial, want.serial, "batch {runner:?} serial");
+        assert_eq!(got.sent, want.sent, "batch {runner:?} sent");
+        assert_eq!(got, want, "batch {runner:?} full state");
+    }
+
+    // Split run with prime gaps that land inside micros(), sub..brcs, and the ms != 0 guard.
+    let gaps = [17_389u64, 151, 397, 29_989, 7, 1_009, 61_991, 89, 2_003];
+    let mut splits: Vec<u64> = gaps
+        .iter()
+        .cycle()
+        .scan(0u64, |at, &gap| {
+            *at += gap;
+            Some(*at)
+        })
+        .take_while(|&at| at < TOTAL)
+        .collect();
+    splits.push(TOTAL);
+
+    for runner in [Runner::Until, Runner::ToNews] {
+        let mut split = Cpu::new();
+        split.load_flash(&image);
+        let mut pins = Vec::new();
+        let mut serial = Vec::new();
+        let mut sent = Vec::new();
+        for &limit in &splits {
+            runner.run(&mut split, limit);
+            pins.extend(std::iter::from_fn(|| split.take_pin()));
+            let mut copy = split.clone();
+            sent.extend(std::iter::from_fn(|| copy.take_sent(u64::MAX)));
+            serial.extend(std::iter::from_fn(|| split.take(Channel::Usart0)));
+        }
+        assert_eq!(split.cycles(), want.cycles, "split {runner:?} cycles");
+        assert_eq!(pins, want.pins, "split {runner:?} pins");
+        assert_eq!(serial, want.serial, "split {runner:?} serial");
+        assert_eq!(sent, want.sent, "split {runner:?} sent");
+        let end = seen(&mut split);
+        assert_eq!(end.pc, want.pc, "split {runner:?} pc");
+        assert_eq!(end.sreg, want.sreg, "split {runner:?} sreg");
+        assert_eq!(end.regs, want.regs, "split {runner:?} regs");
+        assert_eq!(end.data, want.data, "split {runner:?} data");
     }
 }
 

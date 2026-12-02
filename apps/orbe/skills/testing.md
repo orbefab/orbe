@@ -31,7 +31,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 - `orbe step <duration>` takes `ps`, `ns`, `us`, `ms` or `s`. It lists up to 20 pin edges, LED changes and diagnostics, then `and N more`, then every LED's `brightness`.
 - An input lands at the session's time or later, and the reply gives that time. A live session can land it up to one engine step late. In `orbe test`, each `press`, `release` and `set` lands at the time its line runs, unless it follows a `step --until`.
 - A world `set` drops that quantity's later scheduled steps, even when its value is already in force. The reply then says `already` and how many steps it dropped.
-- `step --until` reads the condition now and takes no time when it holds. A pin condition stops 1 ps after the edge. An LED state follows its 20 ms average. Other conditions are read every 1 ms, so the reply says `by 104ms`.
+- `step --until` reads the condition now and takes no time when it holds. A pin condition stops 1 ps after the edge. `@led lit` and `@led off` follow a 20 ms average, so a timing-sensitive test waits on the driving pin instead. Other conditions are read every 1 ms, so the reply says `by 104ms`.
 - A serial byte reaches the session when its stop bit ends.
 - A session stops at 2 hours. Reads still work, and inputs and steps fail with `ended` or `past_stop`.
 
@@ -79,7 +79,7 @@ With `--json`, a command prints `{"ok": true, "data": {...}}` or `{"ok": false, 
 
 ## The page
 
-`orbe open --headed` opens the scene and a 3D page in the default browser. When a viewer is already connected, it prints the address and opens no other tab. `orbe show` opens the page on a session that runs. A person watches it and clicks its buttons. A click is `press`, and letting go is `release`. While paused, a click changes no pin.
+`orbe open --headed` opens the scene and a 3D page in the default browser. When a viewer is already connected, it prints the address and opens no other tab. `orbe show` opens the page on a session that runs. `--no-browser` prints the address and opens no browser, for a script, a remote shell or an app with its own viewer. A person watches it and clicks its buttons. A click is `press`, and letting go is `release`. While paused, a click changes no pin.
 
 Only this machine can open the page. From another, run `ssh -L <port>:127.0.0.1:<port>` and open `http://127.0.0.1:<port>/` with the same `#t=` key.
 

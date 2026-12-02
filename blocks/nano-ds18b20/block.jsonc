@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add nano-ds18b20` installs it into a project.
+{
+  "format": 1,
+  "block": "nano-ds18b20",
+  "version": "0.1.0",
+  "title": "Two DS18B20 thermometers on a Nano",
+  "summary": "Move the temperature slider. Two DS18B20 sensors share one 1-Wire bus on D2 with a 4.7k pull-up, and the Nano finds both with OneWire and DallasTemperature and prints each reading every 3 seconds.",
+  "board": "nano-board",
+  "tags": ["ds18b20", "temperature", "thermometer", "sensor", "1-wire", "onewire", "dallastemperature", "nano"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND MIT AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

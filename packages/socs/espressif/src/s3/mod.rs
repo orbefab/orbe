@@ -1056,6 +1056,12 @@ impl Esp32s3 {
         self.shown[usize::from(gpio)]
     }
 
+    /// The first tick the firmware read netted pad `gpio` as a digital input since its drive
+    /// last turned off, as far as the chip has run.
+    pub fn pin_read_at(&self, gpio: u8) -> Option<Tick> {
+        self.soc.gpio.off_read(usize::from(gpio))
+    }
+
     /// The levels of netted pads from tick `at` on, each a GPIO and its level. The chip has run
     /// through `at`. A core in `WAITI` polls on the first cycle after `at`, so a pad edge reaches
     /// it at the same cycle however the run splits.

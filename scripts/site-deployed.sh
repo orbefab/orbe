@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks the site that was just deployed. scripts/check-site.sh has already checked the build.
+# Checks the site that was just deployed. CI has run scripts/check-site.sh on this commit.
 # This asks the live host the questions in docs/site.md, Deploy, and exits 1 when an answer
 # is wrong. ORBE_SITE_INSTALL=1 expects the install line and /orbe/install.sh. Unset, it
 # expects the CLI-coming line and no install script. /embedded redirects to the same path

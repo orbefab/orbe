@@ -1110,7 +1110,7 @@ impl Soc {
         }
         let (base, offset) = (addr & !(BLOCK - 1), addr & (BLOCK - 1));
         let value = match base {
-            GPIO => self.gpio.read(offset),
+            GPIO => self.gpio.read_at(now, offset),
             IO_MUX => self.gpio.read_io_mux(offset),
             RTC_CNTL if offset == sar::SENS + tsens::CTRL || offset == sar::SENS + tsens::CTRL2 => {
                 self.tsens.read(offset - sar::SENS)
@@ -1197,13 +1197,16 @@ impl Soc {
         }
         let (base, offset) = (addr & !(BLOCK - 1), addr & (BLOCK - 1));
         let done = match base {
-            GPIO => self.gpio.write(offset, value).unwrap_or_else(|setting| {
-                self.ending = Some(Ending::Refused(Refused::Register("GPIO", setting)));
-                true
-            }),
+            GPIO => self
+                .gpio
+                .write_at(now, offset, value)
+                .unwrap_or_else(|setting| {
+                    self.ending = Some(Ending::Refused(Refused::Register("GPIO", setting)));
+                    true
+                }),
             IO_MUX => self
                 .gpio
-                .write_io_mux(offset, value)
+                .write_io_mux_at(now, offset, value)
                 .unwrap_or_else(|setting| {
                     self.ending = Some(Ending::Refused(Refused::Register("IO_MUX", setting)));
                     true
@@ -1287,6 +1290,7 @@ impl Soc {
                     if offset == usb::CONF0 {
                         self.gpio
                             .set_usb_pads(self.usb.pad_enabled(), self.usb.dp_pullup_on());
+                        self.gpio.sync_off_drives(now);
                     }
                     done
                 }

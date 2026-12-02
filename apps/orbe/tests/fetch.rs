@@ -508,7 +508,7 @@ fn a_format_5_part_named_for_a_newer_orbe_is_not_written() {
 #[test]
 fn a_part_in_a_newer_format_is_not_written() {
     let (_kept, reg) = cloned_registry();
-    raise_part_format(&reg, "resistor-axial", 8);
+    raise_part_format(&reg, "resistor-axial", 9);
     let dir = tempfile::tempdir().unwrap();
     let (code, stdout, stderr) = run(dir.path(), &["add", "resistor-axial"], &file_template(&reg));
     assert_eq!(code, 1, "{stdout}{stderr}");
@@ -516,7 +516,7 @@ fn a_part_in_a_newer_format_is_not_written() {
     assert!(stderr.starts_with("error[part_format]:"), "{stderr}");
     assert!(
         stderr.contains(
-            "resistor-axial: format 8 is newer than this binary reads; this project needs a newer orbe. nothing was written\n"
+            "resistor-axial: format 9 is newer than this binary reads; this project needs a newer orbe. nothing was written\n"
         ),
         "{stderr}"
     );
@@ -530,7 +530,7 @@ fn a_part_in_a_newer_format_is_not_written() {
 #[test]
 fn a_block_whose_part_needs_a_newer_orbe_is_not_written() {
     let (_kept, reg) = cloned_registry();
-    raise_part_format(&reg, "trimmer-3362p", 8);
+    raise_part_format(&reg, "trimmer-3362p", 9);
     let dir = tempfile::tempdir().unwrap();
     let (code, stdout, stderr) = run(
         dir.path(),
@@ -541,7 +541,7 @@ fn a_block_whose_part_needs_a_newer_orbe_is_not_written() {
     assert!(stdout.is_empty(), "{stdout}");
     assert!(stderr.starts_with("error[part_format]:"), "{stderr}");
     assert!(
-        stderr.contains("trimmer-3362p: format 8 is newer than this binary reads"),
+        stderr.contains("trimmer-3362p: format 9 is newer than this binary reads"),
         "{stderr}"
     );
     assert!(stderr.contains("nothing was written"), "{stderr}");
@@ -590,23 +590,34 @@ fn a_record_whose_size_or_hash_disagrees_names_the_url() {
 
 #[test]
 fn a_registry_that_returns_an_error_names_the_url() {
-    let server = Server::bind(PathBuf::new(), Mode::Status(404));
-    let dir = tempfile::tempdir().unwrap();
-    let trust = server.trust();
-    let env: Vec<(&str, &str)> = trust
-        .iter()
-        .map(|(key, value)| (*key, value.as_str()))
-        .collect();
-    let (code, stdout, stderr) = run_env(dir.path(), &["add", "led-5mm"], &server.template(), &env);
-    assert_eq!(code, 1, "{stdout}{stderr}");
-    assert!(
-        stderr.contains(&format!(
-            "error[registry]: https://127.0.0.1:{}/index.json returned HTTP 404\n",
-            server.port
-        )),
-        "{stderr}"
-    );
-    assert!(!stderr.contains("hint:"), "{stderr}");
+    for (status, hint) in [
+        (
+            403,
+            "a proxy or sandbox may be blocking the registry; check, open and test work offline once parts are installed",
+        ),
+        (
+            404,
+            "the registry has no file there; check ORBE_REGISTRY if it is set",
+        ),
+    ] {
+        let server = Server::bind(PathBuf::new(), Mode::Status(status));
+        let dir = tempfile::tempdir().unwrap();
+        let trust = server.trust();
+        let env: Vec<(&str, &str)> = trust
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        let (code, stdout, stderr) =
+            run_env(dir.path(), &["add", "led-5mm"], &server.template(), &env);
+        assert_eq!(code, 1, "{status}: {stdout}{stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "error[registry]: https://127.0.0.1:{}/index.json returned HTTP {status}\n  hint: {hint}\n",
+                server.port
+            )),
+            "{status}: {stderr}"
+        );
+    }
 }
 
 #[test]

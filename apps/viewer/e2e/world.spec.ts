@@ -35,7 +35,7 @@ test.describe("light divider", () => {
   let env: NodeJS.ProcessEnv = process.env;
   let session = { ok: false, url: null as string | null, error: null as unknown, runtime: "" };
   /** The value of every `set` the page sent, in order. */
-  const sets: number[] = [];
+  const sets: (number | string)[] = [];
 
   const orbe = (...args: string[]): OrbeEnvelope => orbeJson(process.env.ORBE ?? "", args, env);
 
@@ -70,7 +70,7 @@ test.describe("light divider", () => {
     logs = collectLogs(page, "all");
     page.on("websocket", (socket) =>
       socket.on("framesent", ({ payload }) => {
-        const message = JSON.parse(String(payload)) as { cmd?: string; value?: number };
+        const message = JSON.parse(String(payload)) as { cmd?: string; value?: number | string };
         if (message.cmd === "set" && message.value !== undefined) sets.push(message.value);
       }),
     );
@@ -143,23 +143,25 @@ test.describe("light divider", () => {
     await page.mouse.up();
     await page.waitForTimeout(800);
     const sent = sets.slice(from);
-    const value = sent[0] ?? Number.NaN;
+    const value = typeof sent[0] === "number" ? sent[0] : Number.NaN;
     const after = await landed(from, value);
     expect({ whileHeld, high: ROUND_LUX.includes(value) && value >= 20_000, ...after }).toEqual({ whileHeld: 0, high: true, sent: [value], ...shown(String(value)) });
   });
 
-  test("typing 300 and Enter sends 300 lx once, and an out-of-range value sends nothing and says why", async () => {
+  test("typing 300 and Enter sends 300 lx once, and an out-of-range value shows the session's reply", async () => {
     const from = sets.length;
     const field = page.locator(FIELD);
     await field.click();
     await field.fill("200000");
     await field.press("Enter");
     const why = await page.locator('[data-testid="world-light-error"]').textContent();
+    const cli = orbe("set", "light", "200000");
     await field.fill("300");
     await field.press("Enter");
-    expect({ why, ...(await landed(from, 300)) }).toEqual({
-      why: "light is from 0 to 100000 lx, not 200000",
-      sent: [300],
+    expect({ why, cli: cli.error?.message, ...(await landed(from, 300)) }).toEqual({
+      why: "light is from 0 to 100000 lx, not 200000; usage: set <quantity> <value> | set <ref> <value>",
+      cli: "light is from 0 to 100000 lx, not 200000; usage: set <quantity> <value> | set <ref> <value>",
+      sent: ["200000", "300"],
       ...shown("300"),
     });
     await shot(page, "world-300");

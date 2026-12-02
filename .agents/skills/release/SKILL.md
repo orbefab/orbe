@@ -10,9 +10,9 @@ metadata:
 
 Follow these steps in order for every release tag `vX.Y.Z`.
 
-A release is a patch when, since the last release tag, nothing under `packages/` changed and `Cargo.lock` did not change. A patch bumps only the last number of the version. It skips steps 3, 4 and 5, because CI runs the engine, viewer and site checks on every pull request and those three steps only catch engine or viewer changes. It also skips step 9 when no part or Block changed since the last tag. Every other step still runs, including the draft's Linux check, the Mac check, the release draft, publishing and the newcomer install.
+A release is a patch when, since the last release tag, nothing under `packages/` changed and `Cargo.lock` did not change. A patch bumps only the last number of the version. It skips the speed check in step 3 and step 4, because CI runs the engine, viewer and site checks on main and those two checks only catch engine or viewer changes. It also skips step 8 when no part or Block changed since the last tag. Every other step still runs, including main CI, the draft's Linux check, the Mac check, the release draft, publishing and the newcomer install.
 
-The release is a patch when this exits 0, run before step 6. `vPREV` is the last release tag.
+The release is a patch when this exits 0, run before step 5. `vPREV` is the last release tag.
 
 ```sh
 git diff --quiet vPREV origin/main -- packages/ Cargo.lock
@@ -34,13 +34,17 @@ rm -rf .scratch/site apps/site/dist
 df -h /
 ```
 
-3. Run the full check on a quiet machine. If the speed check misses and the load average it prints at the start is above about 4, run `scripts/check-speed.sh` alone, and run `scripts/check.sh web` as well when `full` stopped before `web`.
+3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged, then run the WPA2-PSK replay test and, alone on a quiet machine, the speed check. `CI` on `main` covers every other check in `scripts/check.sh full`; the replay test's capture host refuses CI runners. After step 5 merges, confirm `CI` on `main` is green on that commit too before tagging. If the speed check misses and the load average it prints at the start is above about 4, run `scripts/check-speed.sh` again once the machine is quiet.
 
 ```sh
-scripts/check.sh full
+git fetch origin
+gh run list --workflow ci.yml --branch main --commit "$(git rev-parse origin/main)" --limit 1
+packages/engine/scripts/blobs.sh --induction >/dev/null
+cargo nextest run -p orbe-net --test induction
+scripts/check-speed.sh
 ```
 
-A patch skips this step.
+A patch skips `scripts/check-speed.sh` and still confirms that `CI` on `main` is green.
 
 4. Run the ESP32-S3 differential check on Linux.
 
@@ -50,27 +54,17 @@ scripts/diff-esp32s3.sh
 
 A patch skips this step.
 
-5. On a machine whose rustc host is `x86_64-unknown-linux-gnu`, build a Linux release archive, check it, and delete the output.
+5. Bump the workspace version with `scripts/bump-version.sh`, and merge that pull request before the tag. The script updates `Cargo.toml`, `docs/engine/run-folder.md` and `Cargo.lock`, and fails if `Cargo.lock` changes anything other than workspace crate `version` lines.
 
 ```sh
-scripts/release-build.sh x86_64-unknown-linux-gnu --out .scratch/release
-scripts/check-release.sh .scratch/release/orbe-*.tar.gz
-rm -rf .scratch/release
-```
-
-A patch skips this step.
-
-6. Set the workspace version in `Cargo.toml`, update the `engine_version` example and the current-version sentence in `docs/engine/run-folder.md`, and merge that pull request before the tag. `cargo update --workspace --offline` should change only the workspace crates' `version` lines in `Cargo.lock`.
-
-```sh
-cargo update --workspace --offline
+scripts/bump-version.sh X.Y.Z
 ```
 
 ## Tag
 
-7. Hold merges to main from here until publishing. Each push to main deploys the site when `SITE_DEPLOY` is `1`, and that deploy builds the catalog from tags, so a merge before the new card pictures are on main fails the site check and leaves the live catalog behind the release.
+6. Hold merges to main from here until publishing. Each push to main deploys the site when `SITE_DEPLOY` is `1`, and that deploy builds the catalog from tags, so a merge before the new card pictures are on main fails the site check and leaves the live catalog behind the release.
 
-8. Tag the current `origin/main` and push the tag, then wait until the Release workflow passes. It builds Linux x86_64 and macOS arm64 into a draft and does not publish.
+7. Tag the current `origin/main` and push the tag, then wait until the Release workflow passes. It builds Linux x86_64 and macOS arm64 into a draft and does not publish.
 
 ```sh
 git fetch origin
@@ -80,7 +74,7 @@ git push origin vX.Y.Z
 
 ## Between the tag and publishing
 
-9. In a checkout of the tag, draw the card pictures, look at a few new ones, commit `apps/site/pictures`, and open the pull request. The pictures read the catalog built from tags, so they can be drawn only after the tag exists, and the pull request waits for CI and stays unmerged until publishing.
+8. In a checkout of the tag, draw the card pictures, look at a few new ones, commit `apps/site/pictures`, and open the pull request. The pictures read the catalog built from tags, so they can be drawn only after the tag exists, and the pull request waits for CI and stays unmerged until publishing.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -96,7 +90,7 @@ git diff --quiet vPREV origin/main -- parts blocks
 
 That exits 0 when the patch skips this step.
 
-10. Download the draft's Linux archive and run the release check on it.
+9. Download the draft's Linux archive and run the release check on it.
 
 ```sh
 gh release download vX.Y.Z --dir .scratch/release-linux \
@@ -105,7 +99,7 @@ gh release download vX.Y.Z --dir .scratch/release-linux \
 scripts/check-release.sh .scratch/release-linux/orbe-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz
 ```
 
-11. On an Apple silicon Mac, run `scripts/check-release.sh` on the draft's `aarch64-apple-darwin` archive.
+10. On an Apple silicon Mac, run `scripts/check-release.sh` on the draft's `aarch64-apple-darwin` archive.
 
 ```sh
 gh release download vX.Y.Z --dir .scratch/release-mac \
@@ -114,7 +108,7 @@ gh release download vX.Y.Z --dir .scratch/release-mac \
 scripts/check-release.sh .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz
 ```
 
-12. Write the draft notes for someone installing this release, check each line against the code or a skill, and leave unwired work out. Keep the release a draft, with the title `orbe X.Y.Z`.
+11. Write the draft notes for someone installing this release, check each line against the code or a skill, and leave unwired work out. Keep the release a draft, with the title `orbe X.Y.Z`.
 
 ```sh
 gh release edit vX.Y.Z --draft=true --title "orbe X.Y.Z" --notes-file RELEASE_NOTES.md
@@ -122,13 +116,13 @@ gh release edit vX.Y.Z --draft=true --title "orbe X.Y.Z" --notes-file RELEASE_NO
 
 ## Publish
 
-13. Publish the release and then merge the pictures pull request, so the push that deploys the site carries the new card pictures. Watch the Site workflow until it passes.
+12. Publish the release and then merge the pictures pull request, so the push that deploys the site carries the new card pictures. Watch the Site workflow until it passes.
 
 ```sh
 gh release edit vX.Y.Z --draft=false --latest
 ```
 
-14. Install the published release the way a newcomer does, into an empty directory. `"$dir/orbe" --version` prints `X.Y.Z`, `"$dir/orbe" search` finds a new part, and a new Block installs from the live catalog and passes its tests.
+13. Install the published release the way a newcomer does, into an empty directory. `"$dir/orbe" --version` prints `X.Y.Z`, `"$dir/orbe" search` finds a new part, and a new Block installs from the live catalog and passes its tests.
 
 ```sh
 dir=$(mktemp -d)

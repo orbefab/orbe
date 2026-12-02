@@ -28,9 +28,9 @@ export type Command =
   | { readonly cmd: "release"; readonly ref: Ref }
   | { readonly cmd: "play" }
   | { readonly cmd: "pause" }
-  | { readonly cmd: "set"; readonly quantity: WorldName; readonly value: number }
+  | { readonly cmd: "set"; readonly quantity: WorldName; readonly value: WorldValue }
   /** A part's live param, such as `@pot1.position`, as `orbe set @pot1.position 0.8`. */
-  | { readonly cmd: "set"; readonly ref: Ref; readonly value: number };
+  | { readonly cmd: "set"; readonly ref: Ref; readonly value: ParamValue };
 
 /** A command as the viewer sends it on a session's WebSocket. `id` is the viewer's own and comes
  * back on its reply. */
@@ -88,20 +88,34 @@ export type FrameState = "paused" | "playing" | "stopped" | "faulted" | "steppin
 /** Everything a session's WebSocket sends. */
 export type FromSession = ToViewer | ReplyMessage;
 
-/** A part's live param, as a page shows it: a slider, and the joint the param poses. */
+/** A part's live param, as a page shows it: a slider or toggle, and the joint the param poses. */
 export interface LiveParam {
   /** The value stays above this, the param's `min_exclusive`. */
-  readonly above: number;
+  readonly above?: number;
   /** The value stays below this, the param's `max_exclusive`. */
-  readonly below: number;
+  readonly below?: number;
+  /** True for a boolean param (`0` or `1` in frames; `set` takes `true` or `false`). Absent when
+   * false. */
+  readonly bool?: boolean;
+  /** The value stays at or below this, the param's `max`. */
+  readonly max?: number;
+  /** The value stays at or above this, the param's `min`. */
+  readonly min?: number;
   /** The param, such as `@pot1.position`, as `orbe set` names it. */
   readonly ref: Ref;
-  /** The value the scene gives it at t = 0. */
+  /** The value the scene gives it at t = 0 (`0` or `1` for a bool param). */
   readonly start: number;
-  /** The unit of `above`, `below`, `start` and a frame's values, as the part file writes it,
-   * such as `1`. */
+  /** Allowed increment from the lower bound, the param's `step`. */
+  readonly step?: number;
+  /** The unit of the bounds, `step`, `start` and a frame's values, as the part file writes it,
+   * such as `1` or `m`. Empty for a bool param. */
   readonly unit: string;
 }
+
+/** The value a viewer sends in `set` for a part's live param: a number in the param's unit, a
+ * boolean for a `bool` param, or the text a person typed for the session to parse as `orbe set`
+ * does. */
+export type ParamValue = number | boolean | string;
 
 /** `@` and a dotted scene name, such as `@btn1` or `@nano.D13`. */
 export type Ref = `@${string}`;
@@ -209,3 +223,7 @@ export interface WorldQuantity {
   /** The unit of `min`, `max`, `start` and a frame's values, as the CLI writes it, such as `lx`. */
   readonly unit: string;
 }
+
+/** The value a viewer sends in `set` for a world quantity: a number in the quantity's unit, or
+ * the text a person typed for the session to parse as `orbe set` does. */
+export type WorldValue = number | string;

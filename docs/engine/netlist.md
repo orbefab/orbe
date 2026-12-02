@@ -1384,6 +1384,65 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 A `dht22`'s `ratings` object is optional, with an optional `supply_min` on `VCC` and an optional `temperature` range. `parts/dht22` carries -40 to 80 degC, the measuring range of the AM2302 Technical Manual's table 3 (page 2), whose note 1 limits the working scope to the same range. The sheet gives no narrower range for its accuracy, only figure 3's error curve over it. Past either end the part reads that end, which the sheet does not specify, and warns [`rating.temperature`](diagnostics.md#ratingtemperature). A `dht22` has no `i`, `v`, or `p`. Its logic signal is `DATA`. It joins `DATA` to `GND` through the stage its drive stamps. `VCC` draws no current, so it needs another DC path.
 
+### DS18B20
+
+`kind` is `ds18b20`, a Maxim DS18B20 1-Wire digital thermometer. It is an active chip with no clock of its own and a 1-Wire target. Pins are `GND`, `DQ` and `VDD`. Every pin is required. `DQ` is open drain into `GND` behind `low_resistance`, and the part reads `DQ` through `input_threshold`, fixed volts over `GND`. The bus needs a pull-up, which is not part of this kind. It reads the netlist's `temperature`, which the netlist's `world` must declare.
+
+Every value is the Maxim DS18B20 datasheet's, REV 042208. A low on `DQ` of at least 300 us is a reset. 30 us after `DQ` rises the part pulls it low for 120 us, its presence pulse (`tPDHIGH`, `tPDLOW`, p. 15 and p. 20). A shorter low is a time slot: a write slot reads as 1 when the line rises within 30 us and as 0 otherwise, and in a read slot the part sends a 0 by holding `DQ` low from 100 ns to 30 us after the fall. Parts on one bus share it as a wired AND, so a ROM search finds each of them.
+
+The ROM is family code `0x28`, the 48-bit `serial` least significant byte first, and a CRC-8. Without `serial` the serial is the first 6 bytes of the SHA-256 of the part's name, so two parts on one bus differ. The ROM commands are Search ROM, Read ROM, Match ROM, Skip ROM and Alarm Search, and the function commands are Convert T, Write, Read and Copy Scratchpad, Recall E2 and Read Power Supply, which reads 1, external power. Convert T takes the sheet's maximum time for the resolution, 93.75, 187.5, 375 or 750 ms from 9 to 12 bits (p. 8 Table 2), and read slots during it read 0 and then 1. At its end the part reads the world, clamps it to -55 to 125 degC, and stores it in 1/16 degC steps, rounded to the resolution, with the low bits that resolution leaves undefined set to 0. The scratchpad powers up at 85 degC and 12 bits. `TH`, `TL` and the resolution live in an EEPROM that Copy Scratchpad writes in 2 ms, kept for one run only. The alarm flag is set when the whole degrees of a reading are at or above `TH` or at or below `TL`.
+
+A reset with `VDD` at or below 0.1 V over `GND` gets no presence pulse and is `chip.protocol` rule `parasite_power` the first time, since parasite power is not modelled. A Read Scratchpad during a conversion answers the last finished reading and is rule `converting` the first time. The conversion runs on. Read slots right after Convert T are the way to wait, and break no rule. The part runs once `VDD` reaches 3.0 V and is off below 2.7 V: it leaves `DQ` released, ends any conversion and powers up again at 85 degC. `VDD` draws 1 mA while it converts or writes the EEPROM and 750 nA otherwise (p. 19).
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `low_resistance` | `ohm` | the resistor's |
+| `input_threshold.low` | `V` | at least 0, else rule `non_negative` |
+| `input_threshold.high` | `V` | the resistor's |
+| `serial` | `1` | an integer from 0 to 2^48 - 1, else rule `serial`; optional |
+
+A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.unit` with the same field. `input_threshold.low` must be at most `input_threshold.high`. Above it is rule `above_high` on `low`.
+
+A `ds18b20`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VDD`, `supply_voltage`, the ceiling on `VDD` and `DQ` over `GND`, `pin_margin`, how far they may sit below `GND`, and a `temperature` range. `parts/ds18b20` carries the sheet's 3.0 V to 5.5 V supply, its -0.5 V to 6.0 V absolute maximum on any pin, and its -55 to 125 degC operating range (p. 19). A supply above `supply_max` and below `supply_voltage` keeps the part running and warns `rating.voltage`. A `ds18b20` has no `i`, `v`, or `p`. Its logic signal is `DQ`.
+
+### HC-SR04
+
+`kind` is `hc_sr04`, an HC-SR04 ultrasonic distance sensor. It is an active chip with no clock of its own and one live input, `distance`, in `m`. Pins are `VCC`, `TRIG`, `ECHO` and `GND`. Every pin is required. `TRIG` is read through `input_threshold`, fixed volts over `GND`, and `ECHO` drives push-pull between `VCC` and `GND` through `output`.
+
+The part runs once `VCC` reaches 4.5 V and turns off below 4.05 V (Cytron HC-SR04 User's Manual V1.0, §4.0 p. 6; 10 % release hysteresis). While powered and idle, `ECHO` drives low and `VCC` draws 2 mA typical; during a burst and echo pulse it draws 15 mA typical (ElecFreaks HC-SR04 datasheet p. 1; Cytron V1.0 §4.0 p. 6). A `TRIG` high pulse of at least 10 us starts a measurement on its falling edge: after an 8-cycle 40 kHz burst (200 us), the sensor samples `distance` and drives `ECHO` high for the round-trip time at 343 m/s (20 °C dry air, Handson Technology V2.0 §5.3 p. 9; no temperature compensation). Distances below 2 cm clamp to 2 cm (blanking floor), and distances strictly above 4 m hold `ECHO` high for the 38 ms no-obstacle timeout (Cytron V1.0 §5.0 p. 7). A `TRIG` high pulse shorter than 10 us is ignored and raises `chip.protocol` rule `trigger_width` the first time.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `output` | `V`, `ohm` | push-pull stage (`high_drop`, `low_drop` >= 0; `high_resistance`, `low_resistance` > 0) |
+| `input_threshold.low` | `V` | at least 0, else rule `non_negative` |
+| `input_threshold.high` | `V` | the resistor's |
+| `distance` | `m` | value object or `steps` waveform, at least 0, else rule `range` |
+
+A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.unit` with the same field. `input_threshold.low` must be at most `input_threshold.high`. Above it is rule `above_high` on `input_threshold.low`.
+
+An `hc_sr04`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC` over `GND` (`supply_min` below `supply_max`). `parts/hc-sr04` carries Cytron V1.0's 4.5 V to 5.5 V operating supply range. An `hc_sr04` has no `i`, `v`, or `p`. Its logic signal is `TRIG`.
+
+### HC-SR501
+
+`kind` is `hc_sr501`, an HC-SR501 PIR motion sensor module: a BISS0001 PIR controller behind an HT7133-1 3.3 V regulator. It is an active chip with no clock of its own. Pins are `VCC`, `OUT` and `GND`. Every pin is required. `OUT` drives `output_high` over `GND` when high and `GND` when low, behind `output_resistance` either way, since the regulator's rail sets the level and not `VCC`. Its current comes from `GND`, where on the board it comes from `VCC` through the regulator. `VCC` draws 50 uA while the module runs, the sheet's quiescent maximum.
+
+`motion` is a live input: whether the lens sees a body move. It is `0` or `1` in unit `1`, a value or a `steps` waveform as a potentiometer's `position` is, described in [Source waveforms](#source-waveforms), and a session moves it as it moves `position`. Another level is `netlist.value` with rule `range` on `motion`, `motion.initial` or `motion.events[k].level`.
+
+Every timing is the HC-SR501 product description's, the makers' sheet with no revision. The module runs once `VCC` reaches 4.5 V, its minimum supply (p. 1, p. 3), and is off below 4.05 V, where it holds `OUT` low and forgets its state. For `warmup` after it powers up it takes no motion, and motion that holds past the warm-up triggers at its end. The sheet gives about a minute (p. 1 and p. 3), and a real module may pulse `OUT` up to three times in that minute, which the model leaves out. A trigger drives `OUT` high 1 ps after `motion` rises. With `retrigger`, the sheet's H jumper setting and its default (p. 3), `OUT` stays high while motion lasts and falls `delay` after the last motion ends, so motion again inside the delay holds it high. Without it, `OUT` falls `delay` after the trigger, whatever the motion does. After `OUT` falls the module ignores motion for 2.5 s, its block time (p. 3), and then triggers at once if motion still holds. Page 1 gives the block time as 0.2 s, and the board's own parts, R33 1 Mohm and CY2 100 nF in the BISS0001 sheet's `Ti = 24 x R9 x C7`, give 2.4 s, so the model takes 2.5 s.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `output_high` | `V` | the resistor's |
+| `output_resistance` | `ohm` | the resistor's |
+| `warmup` | `ps` | a whole number from 0 to 60 s, else rule `range` |
+| `delay` | `ps` | a whole number from 5 s to 300 s, else rule `range` |
+| `retrigger` | bool | |
+| `motion` | `1` | 0 or 1, else rule `range` |
+
+A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` with the same field. `parts/hc-sr501` carries the sheet's 3.3 V output, R14's 1 kohm from the schematic (p. 2), a 60 s warm-up, the shortest 5 s delay and the retriggering jumper. Its `warmup` and `delay` params set the last two.
+
+An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC`. `parts/hc-sr501` carries the sheet's 4.5 V to 20 V supply (p. 1, p. 3). A supply above `supply_max` keeps the part running and warns `rating.voltage`. An `hc_sr501` has no `i`, `v`, or `p`. Its logic signal is `OUT`.
+
 ### BMP280
 
 `kind` is `bmp280`, a Bosch BMP280 temperature and pressure sensor, BST-BMP280-DS001-26. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VDDIO`, `GND`, `CSB`, `SDI`, `SCK` and `SDO`. Every pin is required. `SDI` is open drain into `GND` behind `low_resistance`. `SCK`, `CSB` and `SDO` are inputs. The part reads those four through `input_threshold`, fractions of `VDDIO`. It does not hold `SCK`. `SDO` low selects address 0x76 and `SDO` high selects 0x77. `CSB` low is SPI mode: the part does not answer on I2C, and the first time is `chip.protocol` rule `spi`. A `1` written to `spi3w_en` is rule `spi3w`. 3-wire SPI and every SPI transfer are not modelled.
@@ -1403,6 +1462,30 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 `ratings.temperature` is the operating range the world's temperature is read against. `parts/bmp280` carries Table 2's operational range, -40 to 85 °C (page 7). Table 2's full accuracy range is 0 to 65 °C, and the sheet's minimums and maximums hold over it. The model reads the world exactly inside the whole operational range. Past it the part keeps answering, reads the nearer end, which the sheet does not specify, and warns [`rating.temperature`](diagnostics.md#ratingtemperature).
 
 `VDD` draws the Table 2 typical into `GND`: 0.1 µA asleep, 0.2 µA in the standby of normal mode, 325 µA while temperature is measured and 720 µA while pressure is measured. The part runs while `VDD` is at or above 1.71 V and `VDDIO` at or above 1.2 V, the Table 2 minimums. Below either it is off: it draws nothing, leaves `SDI` released, and starts from reset when the supply comes back. Above the 3.6 V operating maximum, and with `CSB`, `SDI`, `SCK` or `SDO` past `VDDIO` + 0.3 V, it keeps answering, as a real part mostly does, and the ratings warn. A `bmp280` has no `i`, `v`, or `p`. Its logic signals are `SCK`, `SDI`, `CSB` and `SDO`. It joins `SDI` to `GND` through the stage its drive stamps. `VDDIO` draws no current of its own, so it needs another DC path. The draw on `VDD` is a current, so a net reached only through it still floats.
+
+### MPU-6050
+
+`kind` is `mpu6050`, an InvenSense MPU-6050 accelerometer, gyroscope and thermometer, PS-MPU-6000A-00 Rev 3.4 and RM-MPU-6000A-00 Rev 4.2. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VLOGIC`, `GND`, `SCL`, `SDA` and `AD0`. Every pin is required. `SDA` is open drain into `GND` behind `low_resistance`. The part reads `SCL`, `SDA` and `AD0` through `input_threshold`, fractions of `VLOGIC`. It does not hold `SCL`. `AD0` low selects address 0x68 and `AD0` high selects 0x69 (PS §9.2). `WHO_AM_I` (0x75) reads 0x68 at either address.
+
+It reads the netlist's `temperature`, which the netlist's `world` must declare, and six live inputs: `accel_x`, `accel_y` and `accel_z` in `g`, from -16 to 16, and `gyro_x`, `gyro_y` and `gyro_z` in `deg/s`, from -2000 to 2000. Each is a value object or a `steps` waveform, as a potentiometer's `position` is, and a session's `set` moves it while the run goes on. Without one an input is 0, but `accel_z`, which is 1, level and still.
+
+Every register resets to 0x00 but `PWR_MGMT_1` (0x6B), which resets to 0x40, so the part powers up asleep (RM §3). Asleep, the data registers keep what they hold, zeros after a reset. Out of sleep the part copies its inputs into the data registers as each transfer starts, the instant the serial interface leaves idle (RM §4.17), so a burst read of `ACCEL_XOUT_H` (0x3B) to `GYRO_ZOUT_L` (0x48) reads one sample. Each axis scales by the range `ACCEL_CONFIG` and `GYRO_CONFIG` select, 16384, 8192, 4096 or 2048 counts per g and 131, 65.5, 32.8 or 16.4 counts per deg/s (PS §6.1 and §6.2), rounds to the nearest count and holds at -32768 and 32767. `TEMP_OUT` is `(temperature - 36.53) * 340` (RM §4.18), held while `TEMP_DIS` is set. `CLKSEL` 7 stops the sampling as sleep does. `INT_STATUS` reads `DATA_RDY_INT` set while the part samples. `DEVICE_RESET` and `SIG_COND_RESET` act as RM §4.27 and §4.28 say. The FIFO stays empty.
+
+The sample rate, the low-pass filter, the FIFO, the DMP, the auxiliary I2C master and bypass, the `INT` pin, FSYNC, low-power cycling, axis standby and self-test are not modelled. A write that turns one on is a `chip.protocol` warning the first time: rule `fifo`, `dmp`, `aux_i2c`, `interrupt`, `low_power` or `self_test`, in [diagnostics.md](diagnostics.md#chipprotocol).
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `low_resistance` | `ohm` | the resistor's |
+| `input_threshold.low`, `input_threshold.high` | `1` | inside (0, 1), else rule `fraction` |
+| `accel_x`, `accel_y`, `accel_z` | `g` | from -16 to 16, else rule `range`; optional |
+| `gyro_x`, `gyro_y`, `gyro_z` | `deg/s` | from -2000 to 2000, else rule `range`; optional |
+| `ratings.supply_voltage`, `ratings.pin_margin` | `V` | greater than 0, else rule `positive` |
+
+A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.unit` with the same field. A `steps` level that breaks its input's range uses that level's field, such as `accel_x.events[0].level`. `input_threshold.low` must be at most `input_threshold.high`. Above it is rule `above_high` on `low`.
+
+`ratings.supply_voltage` is the ceiling on `VDD` over `GND`. `ratings.pin_margin` is how far any pin but `GND` may sit below `GND`, and how far `VLOGIC`, `SCL`, `SDA` and `AD0` may sit above `VDD`. `parts/mpu6050` carries PS §6.9's 6 V and 0.5 V. The optional `supply_min`, `supply_max` and `io_supply_min` are PS §6.3's 2.375 V and 3.46 V on `VDD` and 1.71 V on `VLOGIC`, and the optional `temperature` range is §6.9's -40 to 105 degC.
+
+`VDD` draws PS §6.3's typicals into `GND`, 3.8 mA while it samples and 5 µA asleep. The part runs while `VDD` is at or above 2.375 V and `VLOGIC` at or above 1.71 V. Below either it is off: it draws nothing, leaves `SDA` released, and starts from reset, asleep, when the supply comes back. An `mpu6050` has no `i`, `v`, or `p`. Its logic signals are `SCL`, `SDA` and `AD0`. It joins `SDA` to `GND` through the stage its drive stamps. `VLOGIC` draws no current of its own.
 
 ### 74HC595
 
@@ -1572,7 +1655,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280`), and `temperature` on `dht22` and `bmp280`, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dht22`, `sg90`, `ne555`, `cst816`, `st77916`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280` and `mpu6050`), `temperature` on `dht22`, `bmp280` and `mpu6050`, `supply_max` on `mpu6050`, and every `ds18b20`, `hc_sr04` and `hc_sr501` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1591,6 +1674,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `atmega328p` | `pin_current`, `supply_current`, `rail_margin`, `reset_voltage`, `supply_voltage`, optional `supply_min` | each port pin's current, the current through `VCC` and `GND_8`, and each pin's voltage over `GND_8`, each named `#<part>.pin.<pin>` |
 | `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC` and each wired GPIO's voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `bmp280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |
 | `hd44780` | `rail_margin`, `supply_voltage` | `VDD`, `RS`, `RW`, `E` and `D0` to `D7` voltage over `VSS`, each named `#<part>.pin.<pin>` |
 | `hd44780_i2c` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC`, `SCL` and `SDA` voltage over `GND`, each named `#<part>.pin.<pin>` |
@@ -1598,6 +1682,9 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `hc595` | `pin_current`, `supply_current`, `input_margin`, `output_margin`, optional `supply_min` | each of `QA`–`QH` and `QHp`, the current through `VCC` and `GND`, and each input and output voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `max7219` | `rail_margin`, `supply_voltage`, `input_voltage`, `supply_current`, optional `supply_min` | the current through `VCC` and `GND`, `VCC`, `DIN`, `CLK` and `LOAD` voltage over `GND`, and `DOUT` and `ISET` within `rail_margin` of the rails, each named `#<part>.pin.<pin>` |
 | `dht22` | optional `supply_min`, `temperature` | `VCC` over `GND`, named `#<part>.pin.VCC`, and the world's temperature, named `#<part>` |
+| `ds18b20` | optional `supply_min`, `supply_max`, `supply_voltage`, `pin_margin`, `temperature` | `VDD` and `DQ` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
+| `hc_sr04` | optional `supply_min`, `supply_max` | `VCC` over `GND`, named `#<part>.pin.VCC` |
+| `hc_sr501` | optional `supply_min`, `supply_max` | `VCC` voltage over `GND`, named `#<part>.pin.VCC` |
 | `sg90`, `cst816`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |
 | `current_source`, `inductor`, `relay`, `spi_replay`, `pulses_replay` | none | |
@@ -1622,7 +1709,7 @@ A resistor may also carry `voltage`, either as a single positive value object in
 "voltage": { "min": { "value": 3.0, "unit": "V" }, "max": { "value": 5.0, "unit": "V" } }
 ```
 
-The run compares the magnitude of each rated quantity with its rating, each rated pin's voltage with its window, and each chip's supply pin with its `supply_min` (and `bmp280`'s `VDDIO` with `io_supply_min`). A supply at or below 0.1 V over ground is treated as unpowered and stays silent; strictly above 0.1 V and below the minimum warns `rating.supply_low`. A peak rating is compared with each sample. A sustained rating is compared through its filter, which steps exactly over each held sample, `y = x + (y - x) e^(-dt / tau)`. A pulse much shorter than `tau` counts by its share of it, a PWM load by its period's average once the filter settles, and a load held over the rating crosses after `tau ln(x / (x - rating))` for `mean`. Each filter starts at 0 and takes the first step after t = 0, and the operating point at t = 0 is no sample. A value and its rating are compared rounded to 3 significant digits. Going over is a warning, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low` or `rating.temperature`, in [diagnostics.md](diagnostics.md). A sustained rating with no `peak` whose latest value is over it before its filter crosses is listed as [over now](diagnostics.md#over-now).
+The run compares the magnitude of each rated quantity with its rating, each rated pin's voltage with its window, and each chip's supply pin with its `supply_min` (and `bmp280`'s `VDDIO` and `mpu6050`'s `VLOGIC` with `io_supply_min`). A supply at or below 0.1 V over ground is treated as unpowered and stays silent; strictly above 0.1 V and below the minimum warns `rating.supply_low`. A peak rating is compared with each sample. A sustained rating is compared through its filter, which steps exactly over each held sample, `y = x + (y - x) e^(-dt / tau)`. A pulse much shorter than `tau` counts by its share of it, a PWM load by its period's average once the filter settles, and a load held over the rating crosses after `tau ln(x / (x - rating))` for `mean`. Each filter starts at 0 and takes the first step after t = 0, and the operating point at t = 0 is no sample. A value and its rating are compared rounded to 3 significant digits. Going over is a warning, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low` or `rating.temperature`, in [diagnostics.md](diagnostics.md). A sustained rating with no `peak` whose latest value is over it before its filter crosses is listed as [over now](diagnostics.md#over-now).
 
 ## Sign rules
 

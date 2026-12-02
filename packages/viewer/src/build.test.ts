@@ -1,8 +1,9 @@
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from "three";
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { buildScene, fromGltf, tagOf } from "./build";
-import type { Instance, PartData, SceneMessage } from "./protocol";
+import { poseFrame, wrapAngle } from "./pose";
+import type { FrameMessage, Instance, PartData, SceneMessage } from "./protocol";
 
 const GLB_COLOUR = "#123456";
 
@@ -292,5 +293,200 @@ describe("fromGltf", () => {
     expect([degrees(0), degrees(0.5), degrees(1)].map((d) => Math.round(d))).toEqual([-150, 0, 150]);
     expect(second?.axis.toArray().map((v) => Math.round(v))).toEqual([0, 0, -1]);
     expect(second?.node.name).toBe("shaft");
+  });
+});
+
+function frame(params: readonly number[]): FrameMessage {
+  return {
+    type: "frame",
+    seq: 1,
+    t_ps: 0,
+    state: "paused",
+    pins: [],
+    led_a: [],
+    switches: [],
+    pixel_rgb: [],
+    params,
+    diagnostics: 0,
+  };
+}
+
+describe("poseFrame turns", () => {
+  test("wrapAngle normalizes full revolutions into (-pi, pi]", () => {
+    const deg = (rad: number) => (rad * 180) / Math.PI;
+    expect(deg(wrapAngle(0))).toBeCloseTo(0);
+    expect(deg(wrapAngle(Math.PI))).toBeCloseTo(180);
+    expect(deg(wrapAngle(-Math.PI))).toBeCloseTo(180);
+    expect(deg(wrapAngle(2 * Math.PI))).toBeCloseTo(0);
+    expect(deg(wrapAngle(-2 * Math.PI))).toBeCloseTo(0);
+    expect(deg(wrapAngle((198 * Math.PI) / 180))).toBeCloseTo(-162);
+    expect(deg(wrapAngle((378 * Math.PI) / 180))).toBeCloseTo(18);
+    expect(deg(wrapAngle((-378 * Math.PI) / 180))).toBeCloseTo(-18);
+  });
+
+  test("continuous turn joints turn across full revolutions without wrapping wrong or flipping w", () => {
+    const encoderPart = partData("encoder.glb", {
+      joints: {
+        knob: { node: "shaft", turn: [0, 0, -1], range: 18, continuous: true, by: { param: "detents", min: -1000, max: 1000 } },
+      },
+    });
+    const built = buildScene(
+      scene([{ name: "enc1", part: "encoder", params: { detents: 0 }, placement: at, children: [] }], {
+        parts: { ...parts, encoder: encoderPart },
+        params: [{ ref: "@enc1.detents", unit: "1", min: -1000, max: 1000, step: 1, start: 0 }],
+      }),
+      new Map([...models, ["encoder.glb", body("shaft")]])
+    );
+    expect(built.errors).toEqual([]);
+    const shaft = built.root.getObjectByName("@enc1")?.getObjectByName("shaft");
+    if (shaft === undefined) throw new Error("no shaft");
+
+    const poseAt = (detents: number) => {
+      poseFrame(built, frame([detents]), [], []);
+      const q = shaft.quaternion.clone();
+      const rotated = new Vector3(1, 0, 0).applyQuaternion(q);
+      return { q, rotated };
+    };
+
+    const at0 = poseAt(0);
+    const at1 = poseAt(1);
+    const at11 = poseAt(11);
+    const at20 = poseAt(20);
+    const at21 = poseAt(21);
+    const atNeg1 = poseAt(-1);
+    const atNeg20 = poseAt(-20);
+    const at1000 = poseAt(1000);
+
+    // Every full revolution (0, 20, -20, 1000 detents) returns to canonical identity (w = +1).
+    for (const full of [at0, at20, atNeg20, at1000]) {
+      expect(full.q.w).toBeCloseTo(1);
+      expect(full.rotated.x).toBeCloseTo(1);
+      expect(full.rotated.y).toBeCloseTo(0);
+    }
+    // 21 detents matches 1 detent (+18 deg about -Z), with w > 0.
+    expect(at21.q.w).toBeGreaterThan(0);
+    expect(at21.q.x).toBeCloseTo(at1.q.x);
+    expect(at21.q.y).toBeCloseTo(at1.q.y);
+    expect(at21.q.z).toBeCloseTo(at1.q.z);
+    expect(at21.q.w).toBeCloseTo(at1.q.w);
+
+    // Crossing 180 deg (11 detents = 198 deg about -Z) lands at cos(198), -sin(198) with w > 0.
+    const rad198 = (198 * Math.PI) / 180;
+    expect(at11.q.w).toBeGreaterThan(0);
+    expect(at11.rotated.x).toBeCloseTo(Math.cos(rad198));
+    expect(at11.rotated.y).toBeCloseTo(-Math.sin(rad198));
+
+    // Negative direction (-1 detent = -18 deg about -Z) rotates opposite to +1 detent.
+    expect(atNeg1.rotated.y).toBeCloseTo(-at1.rotated.y);
+  });
+
+  test("multiple turn joints on one node compose both axes without clobbering", () => {
+    const gimbalPart = partData("gimbal.glb", {
+      joints: {
+        tilt_x: { node: "stick", turn: [0, 1, 0], range: 60, by: { param: "x", min: 0, max: 1 } },
+        tilt_y: { node: "stick", turn: [1, 0, 0], range: 60, by: { param: "y", min: 0, max: 1 } },
+      },
+    });
+    const built = buildScene(
+      scene([{ name: "stick1", part: "gimbal", params: { x: 0.5, y: 0.5 }, placement: at, children: [] }], {
+        parts: { ...parts, gimbal: gimbalPart },
+        params: [
+          { ref: "@stick1.x", unit: "1", above: 0, below: 1, start: 0.5 },
+          { ref: "@stick1.y", unit: "1", above: 0, below: 1, start: 0.5 },
+        ],
+      }),
+      new Map([...models, ["gimbal.glb", body("stick")]])
+    );
+    expect(built.errors).toEqual([]);
+    const stick = built.root.getObjectByName("@stick1")?.getObjectByName("stick");
+    if (stick === undefined) throw new Error("no stick");
+
+    poseFrame(built, frame([1, 1]), [], []);
+    const tip = new Vector3(0, 0, 1).applyQuaternion(stick.quaternion);
+    // Turning +30 deg about +Y moves +Z tip toward +X (sin 30 = 0.5), then +30 deg about +X moves
+    // it toward -Y (cos 30 * -sin 30 = -sqrt(3)/4), proving both axes composed.
+    expect(tip.x).toBeCloseTo(0.5);
+    expect(tip.y).toBeCloseTo(-Math.cos(Math.PI / 6) * 0.5);
+    expect(tip.z).toBeCloseTo(Math.cos(Math.PI / 6) * Math.cos(Math.PI / 6));
+
+    // Returning Y to center keeps X tilted at +30 deg.
+    poseFrame(built, frame([1, 0.5]), [], []);
+    const xOnly = new Vector3(0, 0, 1).applyQuaternion(stick.quaternion);
+    expect(xOnly.x).toBeCloseTo(0.5);
+    expect(xOnly.y).toBeCloseTo(0);
+    expect(xOnly.z).toBeCloseTo(Math.cos(Math.PI / 6));
+  });
+
+  test("a composite part's joints turn a child's node by its children's params", () => {
+    const stickPart = partData("module.glb", {
+      joints: {
+        tilt_x: { node: "sw/cap", turn: [0, 1, 0], range: 60, by: { param: "x.position", min: 0, max: 1 } },
+        tilt_y: { node: "sw/cap", turn: [-1, 0, 0], range: 60, by: { param: "y.position", min: 0, max: 1 } },
+      },
+    });
+    const child = (name: string, part: string, params: Record<string, number> = {}) => ({ name, part, params, placement: at, children: [] });
+    const built = buildScene(
+      scene(
+        [
+          {
+            name: "joy",
+            part: "stick",
+            params: {},
+            placement: at,
+            children: [child("x", "pot", { position: 0.9 }), child("y", "pot", { position: 0.5 }), child("sw", "switch")],
+          },
+        ],
+        {
+          parts: { ...parts, stick: stickPart, switch: partData("switch.glb") },
+          params: [
+            { ref: "@joy.x.position", unit: "1", above: 0, below: 1, start: 0.9 },
+            { ref: "@joy.y.position", unit: "1", above: 0, below: 1, start: 0.5 },
+          ],
+        }
+      ),
+      new Map([...models, ["module.glb", body("pcb")], ["switch.glb", body("cap")]])
+    );
+    expect(built.errors).toEqual([]);
+    const cap = built.root.getObjectByName("@joy.sw")?.getObjectByName("cap");
+    if (cap === undefined) throw new Error("no cap");
+    const capTurns = built.turns.filter((turn) => turn.node === cap);
+    // The children's own values pose the cap when no frame says more, on the children's channels.
+    expect(capTurns.map((turn) => [turn.channel, turn.value])).toEqual([
+      [0, 0.9],
+      [1, 0.5],
+    ]);
+
+    poseFrame(built, null, [], []);
+    const still = new Vector3(0, 0, 1).applyQuaternion(cap.quaternion);
+    expect(still.x).toBeCloseTo(Math.sin((24 * Math.PI) / 180));
+
+    // A frame turns the cap about both axes: x at 1 is +30 deg about +Y, toward +X, and y at 0
+    // is -30 deg about -X, toward -Y.
+    poseFrame(built, frame([1, 0]), [], []);
+    const tip = new Vector3(0, 0, 1).applyQuaternion(cap.quaternion);
+    expect(tip.x).toBeCloseTo(0.5);
+    expect(tip.y).toBeCloseTo(-Math.cos(Math.PI / 6) * 0.5);
+  });
+
+  test("a composite part's joint on a child's node the child lacks is an error on the part", () => {
+    const stickPart = partData("module.glb", {
+      joints: { tilt_x: { node: "sw/cap", turn: [0, 1, 0], range: 60, by: { param: "x.position", min: 0, max: 1 } } },
+    });
+    const built = buildScene(
+      scene(
+        [
+          {
+            name: "joy",
+            part: "stick",
+            params: {},
+            placement: at,
+            children: [{ name: "sw", part: "switch", params: {}, placement: at, children: [] }],
+          },
+        ],
+        { parts: { ...parts, stick: stickPart, switch: partData("switch.glb") } }
+      ),
+      new Map([...models, ["module.glb", body("pcb")], ["switch.glb", body("lid")]])
+    );
+    expect(built.errors).toEqual(['@joy: the child joy.sw drew no node "cap" to turn']);
   });
 });

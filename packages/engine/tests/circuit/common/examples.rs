@@ -88,11 +88,17 @@ pub fn runs_a_core(netlist: &Netlist) -> bool {
             | Chip::Esp32s3(_)
             | Chip::Ws2812(_)
             | Chip::Dht22(_)
+            | Chip::Ds18b20(_)
+            | Chip::HcSr501(_)
             | Chip::Bmp280(_)
+            | Chip::Mpu6050(_)
             | Chip::PulsesReplay(_)
             | Chip::Hc595(_)
+            | Chip::HcSr04(_)
             | Chip::Max7219(_)
             | Chip::Sg90(_) => true,
+            #[cfg(feature = "test-live")]
+            Chip::TestLive(_) => true,
         },
         _ => false,
     })

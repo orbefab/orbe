@@ -101,6 +101,7 @@ pub(crate) fn pin_ratings(dev: &Dht22) -> Option<PinRatings> {
             min,
             clock_hz: None,
         }],
+        supply_max: None,
     })
 }
 

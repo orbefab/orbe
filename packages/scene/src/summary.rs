@@ -86,12 +86,23 @@ pub struct Param {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub unit: Option<String>,
+    #[serde(default, rename = "bool", skip_serializing_if = "skip_false")]
+    pub is_bool: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Literal"))]
+    pub min: Option<Literal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Literal"))]
+    pub max: Option<Literal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Literal"))]
     pub above: Option<Literal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Literal"))]
     pub below: Option<Literal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Literal"))]
+    pub step: Option<Literal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub file: Option<String>,
@@ -119,6 +130,7 @@ pub struct Param {
 pub enum Literal {
     Number(String),
     Name(String),
+    Bool(bool),
 }
 
 impl Literal {
@@ -129,6 +141,7 @@ impl Literal {
                 Some(unit) => format!("{raw} {unit}"),
             },
             Literal::Name(name) => format!("\"{name}\""),
+            Literal::Bool(value) => value.to_string(),
         }
     }
 }
@@ -139,7 +152,10 @@ impl<'de> Deserialize<'de> for Literal {
         match value {
             Value::Number(number) => Ok(Literal::Number(number.to_string())),
             Value::String(name) => Ok(Literal::Name(name)),
-            _ => Err(serde::de::Error::custom("a number or a choice name")),
+            Value::Bool(value) => Ok(Literal::Bool(value)),
+            _ => Err(serde::de::Error::custom(
+                "a number, a boolean or a choice name",
+            )),
         }
     }
 }
@@ -152,6 +168,7 @@ impl Serialize for Literal {
                 value.serialize(serializer)
             }
             Literal::Name(name) => serializer.serialize_str(name),
+            Literal::Bool(value) => serializer.serialize_bool(*value),
         }
     }
 }
@@ -164,8 +181,8 @@ impl schemars::JsonSchema for Literal {
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
-            "description": "A number as the part file wrote it, or the name of a choice.",
-            "type": ["number", "string"]
+            "description": "A number as the part file wrote it, a boolean, or the name of a choice.",
+            "type": ["number", "string", "boolean"]
         })
     }
 }
@@ -624,17 +641,50 @@ pub fn param_sentence(param: &Param) -> String {
         } else {
             format!("the path of a `.{ext}` file")
         }
+    } else if param.is_bool {
+        "true or false".to_string()
     } else {
         let mut text = match param.unit.as_deref() {
             Some("1") | None => "a number".to_string(),
             Some(unit) => format!("a value in {unit}"),
         };
+        match (&param.min, &param.max) {
+            (Some(min), Some(max)) => {
+                text.push_str(&format!(
+                    " from {} to {}",
+                    min.sentence(None),
+                    max.sentence(param.unit.as_deref())
+                ));
+            }
+            (Some(min), None) => {
+                text.push_str(&format!(
+                    " at least {}",
+                    min.sentence(param.unit.as_deref())
+                ));
+            }
+            (None, Some(max)) => {
+                text.push_str(&format!(" at most {}", max.sentence(param.unit.as_deref())));
+            }
+            (None, None) => {}
+        }
         if let Some(above) = &param.above {
-            text.push_str(&format!(" above {}", above.sentence(None)));
+            let joint = if param.min.is_some() || param.max.is_some() {
+                " and"
+            } else {
+                ""
+            };
+            text.push_str(&format!("{joint} above {}", above.sentence(None)));
         }
         if let Some(below) = &param.below {
-            let joint = if param.above.is_some() { " and" } else { "" };
+            let joint = if param.min.is_some() || param.max.is_some() || param.above.is_some() {
+                " and"
+            } else {
+                ""
+            };
             text.push_str(&format!("{joint} below {}", below.sentence(None)));
+        }
+        if let Some(step) = &param.step {
+            text.push_str(&format!(", step {}", step.sentence(param.unit.as_deref())));
         }
         text
     };
@@ -659,7 +709,8 @@ pub fn param_sentence(param: &Param) -> String {
     text
 }
 
-/// How `orbe part` prints an example: a number in its SI prefix, or a choice or file name.
+/// How `orbe part` prints an example: a number in its SI prefix, a boolean, or a choice or file
+/// name.
 fn example_phrase(param: &Param) -> Option<String> {
     let example = param.example.as_ref()?;
     Some(match example {
@@ -671,6 +722,7 @@ fn example_phrase(param: &Param) -> Option<String> {
             _ => raw.clone(),
         },
         Literal::Name(name) => name.clone(),
+        Literal::Bool(value) => value.to_string(),
     })
 }
 
@@ -966,8 +1018,12 @@ fn param<'t>(
         let mut param = Param {
             name: name.to_string(),
             unit: None,
+            is_bool: false,
+            min: None,
+            max: None,
             above: None,
             below: None,
+            step: None,
             file: None,
             choices: Some(
                 choices
@@ -1000,8 +1056,12 @@ fn param<'t>(
         let mut param = Param {
             name: name.to_string(),
             unit: None,
+            is_bool: false,
+            min: None,
+            max: None,
             above: None,
             below: None,
+            step: None,
             file: Some(
                 decl.get("file")
                     .and_then(Node::str)
@@ -1017,12 +1077,41 @@ fn param<'t>(
         apply_default(&mut param, own);
         return Some(param);
     }
+    if decl
+        .get("bool")
+        .is_some_and(|node| node.bool() == Some(true))
+    {
+        let mut param = Param {
+            name: name.to_string(),
+            unit: None,
+            is_bool: true,
+            min: None,
+            max: None,
+            above: None,
+            below: None,
+            step: None,
+            file: None,
+            choices: None,
+            required: false,
+            default: None,
+            example: example_of(decl),
+            live: decl
+                .get("live")
+                .is_some_and(|live| live.bool() == Some(true)),
+        };
+        apply_default(&mut param, own);
+        return Some(param);
+    }
     if let Some(unit) = unit {
         let mut param = Param {
             name: name.to_string(),
             unit: Some(unit.to_string()),
+            is_bool: false,
+            min: decl.get("min").and_then(literal_or_none),
+            max: decl.get("max").and_then(literal_or_none),
             above: decl.get("min_exclusive").and_then(literal_or_none),
             below: decl.get("max_exclusive").and_then(literal_or_none),
+            step: decl.get("step").and_then(literal_or_none),
             file: None,
             choices: None,
             required: false,
@@ -1081,6 +1170,9 @@ fn literal(node: &Node) -> Literal {
 fn literal_or_none(node: &Node) -> Option<Literal> {
     if let Some(raw) = node.raw_number() {
         return Some(Literal::Number(raw.to_string()));
+    }
+    if let Some(value) = node.bool() {
+        return Some(Literal::Bool(value));
     }
     node.str().map(|text| Literal::Name(text.to_string()))
 }

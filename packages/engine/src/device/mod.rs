@@ -7,26 +7,34 @@
 pub(crate) mod bmp280;
 pub(crate) mod cst816;
 pub(crate) mod dht22;
+pub(crate) mod ds18b20;
 pub(crate) mod hc595;
+pub(crate) mod hc_sr04;
+pub(crate) mod hc_sr501;
 pub mod hd44780;
 pub mod hd44780_i2c;
 pub mod max7219;
+pub(crate) mod mpu6050;
 pub(crate) mod pulses_replay;
 pub(crate) mod sg90;
 pub(crate) mod spi_replay;
 pub mod ssd1306;
 pub mod st77916;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-live"))]
 pub(crate) mod test_live;
 pub(crate) mod ws2812;
 
 pub use bmp280::Bmp280;
 pub use cst816::Cst816;
 pub use dht22::Dht22;
+pub use ds18b20::Ds18b20;
+pub use hc_sr04::HcSr04;
+pub use hc_sr501::HcSr501;
 pub use hc595::Hc595;
 pub use hd44780::Hd44780;
 pub use hd44780_i2c::Hd44780I2c;
 pub use max7219::Max7219;
+pub use mpu6050::Mpu6050;
 pub use pulses_replay::{PulseTrain, PulsesReplay};
 pub use sg90::Sg90;
 pub use spi_replay::{SpiEvent, SpiReplay};
@@ -38,7 +46,7 @@ use std::borrow::Cow;
 
 use orbe_model::{Device, Event as ModelEvent, Fields, Inputs, Quantity, Time, Value};
 
-use crate::diagnostic::{Diagnostic, ScheduleRule, ValueRule};
+use crate::diagnostic::{Bounds, Diagnostic, ScheduleRule, ValueRule};
 use crate::name::Ref;
 use crate::netlist::json::waveform::WirePosition;
 use crate::netlist::json::{WireValue, resolve_schedule, resolve_value};
@@ -50,6 +58,8 @@ pub fn reads(kind: &str) -> &'static [Quantity] {
     match kind {
         "bmp280" => bmp280::model::Bmp280::WORLD,
         "dht22" => dht22::model::Dht22::WORLD,
+        "ds18b20" => ds18b20::model::Ds18b20::WORLD,
+        "mpu6050" => mpu6050::model::Mpu6050::WORLD,
         _ => &[],
     }
 }
@@ -143,7 +153,6 @@ impl Row {
 
     /// Asserts at compile time that this row's live inputs match a device's `Device::INPUTS` in
     /// order.
-    #[allow(dead_code, reason = "unwired until live-input sensors land")]
     pub(crate) const fn check_inputs(&self, declared: &'static [&'static str]) {
         assert!(
             self.inputs.len() == declared.len(),
@@ -267,7 +276,6 @@ pub(crate) static NO_INPUTS: LiveInputs = LiveInputs::EMPTY;
 /// A live input a device declares: the name in `Device::INPUTS` and the netlist field that
 /// schedules it, its unit, and the rule its values must satisfy.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code, reason = "unwired until live-input sensors land")]
 pub(crate) struct InputSpec {
     pub(crate) name: &'static str,
     pub(crate) initial_field: &'static str,
@@ -278,9 +286,9 @@ pub(crate) struct InputSpec {
 
 /// What values one live input accepts.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code, reason = "unwired until live-input sensors land")]
 pub(crate) enum InputKind {
     /// Any finite number in `[min, max]`, inclusive. `None` leaves an end open.
+    #[allow(dead_code, reason = "no built-in device takes a ranged live input yet")]
     Range { min: Option<f64>, max: Option<f64> },
     /// A boolean stored as `0.0` (false) or `1.0` (true).
     Bool,
@@ -296,6 +304,18 @@ impl InputSpec {
             InputKind::Bool => value == 0.0 || value == 1.0,
         }
     }
+
+    /// What [`InputSpec::holds`] accepts, as a range refusal names it.
+    pub(crate) fn bounds(&self) -> Bounds {
+        match self.kind {
+            InputKind::Range { min, max } => Bounds::Span {
+                unit: self.unit,
+                min,
+                max,
+            },
+            InputKind::Bool => Bounds::Bool,
+        }
+    }
 }
 
 /// A device part's live-input schedules, in [`orbe_model::Device::INPUTS`] order.
@@ -305,7 +325,6 @@ pub struct LiveInputs(Vec<Schedule<NetValue>>);
 impl LiveInputs {
     pub(crate) const EMPTY: LiveInputs = LiveInputs(Vec::new());
 
-    #[allow(dead_code, reason = "unwired until live-input sensors land")]
     pub(crate) fn new(schedules: Vec<Schedule<NetValue>>) -> LiveInputs {
         assert!(
             schedules.len() <= Inputs::MAX,
@@ -363,7 +382,6 @@ impl LiveInputs {
 
 /// Resolves one live input's wire value (a value object or a `steps` waveform, the same wire
 /// format as `Potentiometer::position`) against `spec`.
-#[allow(dead_code, reason = "unwired until live-input sensors land")]
 pub(crate) fn resolve_live_input(
     part: &Ref,
     spec: &InputSpec,
@@ -391,7 +409,6 @@ pub(crate) fn resolve_live_input(
     }
 }
 
-#[allow(dead_code, reason = "unwired until live-input sensors land")]
 fn check_live_value(
     part: &Ref,
     field: Cow<'static, str>,
@@ -410,7 +427,7 @@ fn check_live_value(
             part: part.clone(),
             field,
             value: number,
-            rule: ValueRule::Range,
+            rule: ValueRule::Range(spec.bounds()),
         });
     }
     (ok, value)

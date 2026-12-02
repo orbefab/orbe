@@ -68,6 +68,7 @@ const FIXTURE_CATALOG: Catalog = {
     partItem("led-5mm", "LED 5mm"),
   ],
   bytes: () => new Uint8Array(),
+  record: () => undefined,
 };
 
 function extractLinks(markdown: string): string[] {

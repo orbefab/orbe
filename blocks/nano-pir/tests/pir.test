@@ -1,0 +1,21 @@
+# The PIR ignores motion through its 2 s warm-up, then lights the LED while it sees motion and for
+# its 5 s delay after the motion ends.
+open
+set @pir.motion true
+step 1s
+expect @pir.OUT low
+expect @led1 off
+step --until @pir.OUT high --timeout 2s
+step 50ms
+expect @nano.D13 high
+expect @led1 lit
+expect @pir.OUT > 3.2V
+expect serial contains "Motion detected!"
+set @pir.motion false
+step 4900ms
+expect @led1 lit
+step --until @pir.OUT low --timeout 200ms
+step 50ms
+expect @led1 off
+expect serial contains "Motion ended!"
+expect no diagnostics

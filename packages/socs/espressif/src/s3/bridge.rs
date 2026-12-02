@@ -761,6 +761,17 @@ impl Mcu for Bridge {
         Some((at, fault))
     }
 
+    fn read(&self, output: usize) -> Option<Time> {
+        if !matches!(
+            self.power,
+            Power::On { .. } | Power::Lost { .. } | Power::Restarted { .. }
+        ) {
+            return None;
+        }
+        let gpio = *self.gpios.get(output)?;
+        self.chip.pin_read_at(gpio).map(|tick| self.tick_time(tick))
+    }
+
     /// Each unmodeled register first touched at or before `through`, then the restart, when
     /// the firmware reset the chip by then.
     fn notes(&self, through: Time) -> Vec<(Time, Note)> {

@@ -23,6 +23,8 @@ export interface Catalog {
   readonly blocks: readonly Item<BlockRecord>[];
   /** Each file's bytes, by SHA-256, from the registry's `files/`. */
   readonly bytes: (sha256: string) => Uint8Array;
+  /** The record of `name` at `version`, any version the index lists, or undefined. */
+  readonly record: (name: string, version: string) => ItemRecord | undefined;
 }
 
 /** The catalog in a registry folder `orbe registry build` wrote. */
@@ -46,7 +48,12 @@ export function readCatalog(dir: string): Catalog {
     if (record.type === "part") parts.push({ record, listed });
     else blocks.push({ record, listed });
   }
-  return { name: index.name, parts, blocks, bytes: (sha256) => readFileSync(join(dir, "files", sha256)) };
+  const urls = new Map(index.items.map((row) => [`${row.name}@${row.version}`, row.url]));
+  const record = (name: string, version: string) => {
+    const url = urls.get(`${name}@${version}`);
+    return url === undefined ? undefined : (read(url) as ItemRecord);
+  };
+  return { name: index.name, parts, blocks, bytes: (sha256) => readFileSync(join(dir, "files", sha256)), record };
 }
 
 /** A Block file a page can show as text: the scene, the tests, the firmware's sources and the

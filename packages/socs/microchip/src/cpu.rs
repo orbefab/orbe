@@ -541,6 +541,12 @@ impl Cpu {
         self.core.flash_word(addr)
     }
 
+    /// Number of `delay()` spins recognized in the loaded image.
+    #[doc(hidden)]
+    pub fn spin_count(&self) -> usize {
+        self.core.spin_count()
+    }
+
     /// Every timer clock calls `step` instead of projecting `TCNT`.
     #[cfg(test)]
     pub(crate) fn arm_stepped_timers(&mut self) {

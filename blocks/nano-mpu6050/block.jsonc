@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add nano-mpu6050` installs it into a project.
+{
+  "format": 1,
+  "block": "nano-mpu6050",
+  "version": "0.1.0",
+  "title": "GY-521 MPU-6050 motion sensor on a Nano",
+  "summary": "Move the axis sliders. A GY-521 module talks I2C on A4 and A5, and the Nano wakes its MPU-6050 with Wire and prints three accelerations, three rotation rates and the temperature every 200 ms.",
+  "board": "nano-board",
+  "tags": ["mpu6050", "gy-521", "imu", "accelerometer", "gyroscope", "motion", "i2c", "wire", "nano"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

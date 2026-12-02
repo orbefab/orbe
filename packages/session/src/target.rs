@@ -662,7 +662,7 @@ fn resolve_kind(
                 return Err(Error::new(
                     Code::NoReading,
                     format!("the engine reports no `{path}.{seg}`"),
-                    reports_hint(&path, &reported),
+                    missing_quantity_hint(Some(map), &path, part, &reported, reports),
                 ));
             }
             Ok(Target::Quantity {
@@ -744,7 +744,20 @@ fn offer(
                 .map(|q| q.as_str().to_string())
                 .collect()
         }
-        Kind::Param => part.params.keys().cloned().collect(),
+        Kind::Param => {
+            let mut params: Vec<(&str, usize)> = part
+                .params
+                .iter()
+                .map(|(name, spec)| (name.as_str(), spec.input_index.unwrap_or(usize::MAX)))
+                .collect();
+            params.sort_by(|(a_name, a_idx), (b_name, b_idx)| {
+                a_idx.cmp(b_idx).then_with(|| a_name.cmp(b_name))
+            });
+            params
+                .into_iter()
+                .map(|(name, _)| name.to_string())
+                .collect()
+        }
     }
 }
 
@@ -788,6 +801,33 @@ pub(crate) fn reports_hint(path: &str, reported: &[Quantity]) -> String {
         [one] => format!("`{path}` reports {one}"),
         [rest @ .., last] => format!("`{path}` reports {} and {last}", rest.join(", ")),
     }
+}
+
+/// Hint for a part whose one engine does not report the asked quantity: what it does report,
+/// plus its own readings and child parts (or its pins and readings when it reports no quantity).
+pub(crate) fn missing_quantity_hint(
+    map: Option<&RefMap>,
+    path: &str,
+    part: &MapPart,
+    reported: &[Quantity],
+    reports: &dyn Fn(&str) -> Vec<Quantity>,
+) -> String {
+    if reported.is_empty() {
+        let offered = names(map, path, part, &[], reports);
+        if offered.is_empty() {
+            return format!("`{path}` reports no quantity");
+        }
+        return format!("`{path}` reports no quantity; read one of its {offered}");
+    }
+    let mut out = vec![reports_hint(path, reported)];
+    if !part.children.is_empty() {
+        out.push(format!("parts: {}", part.children.join(", ")));
+    }
+    let readings = part_readings(map, path, part, reports);
+    if !readings.is_empty() {
+        out.push(format!("readings: {}", readings.join(", ")));
+    }
+    out.join("; ")
 }
 
 fn unknown(r: &Ref, message: String, hint: String) -> Error {
@@ -935,6 +975,22 @@ pub(crate) fn names(
         let names: Vec<&str> = reported.iter().map(|q| q.as_str()).collect();
         found.push(format!("quantities: {}", names.join(", ")));
     }
+    found.extend(part_readings(map, path, part, reports));
+    let live = live_params(part);
+    if !live.is_empty() {
+        found.push(format!("live params: {}", live.join(", ")));
+    }
+    found.join("; ")
+}
+
+/// The non-quantity readings [`ROWS`] offers on `part`.
+fn part_readings(
+    map: Option<&RefMap>,
+    path: &str,
+    part: &MapPart,
+    reports: &dyn Fn(&str) -> Vec<Quantity>,
+) -> Vec<String> {
+    let mut found = Vec::new();
     for row in ROWS.iter().filter(|row| row.place == Place::Last) {
         if matches!(row.kind, Kind::Quantity | Kind::Param) {
             continue;
@@ -946,18 +1002,72 @@ pub(crate) fn names(
         }
         found.extend(offer(row.kind, map, path, part, reports));
     }
-    let live = live_params(part);
-    if !live.is_empty() {
-        found.push(format!("live params: {}", live.join(", ")));
-    }
-    found.join("; ")
+    found
 }
 
-/// The params of `part` that `set` changes while a session runs, by name.
+/// The params of `part` that `set` changes while a session runs, in `Device::INPUTS` order then
+/// by name.
 pub(crate) fn live_params(part: &MapPart) -> Vec<&str> {
-    part.params
+    let mut params: Vec<(&str, usize)> = part
+        .params
         .iter()
         .filter(|(_, spec)| spec.live)
-        .map(|(name, _)| name.as_str())
-        .collect()
+        .map(|(name, spec)| (name.as_str(), spec.input_index.unwrap_or(usize::MAX)))
+        .collect();
+    params.sort_by(|(a_name, a_idx), (b_name, b_idx)| {
+        a_idx.cmp(b_idx).then_with(|| a_name.cmp(b_name))
+    });
+    params.into_iter().map(|(name, _)| name).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use orbe_engine::name::Quantity;
+    use orbe_scene::{MapPart, Reading};
+
+    use super::missing_quantity_hint;
+
+    fn sample_part(children: &[&str], readings: &[(&str, &str)]) -> MapPart {
+        MapPart {
+            pins: BTreeMap::from([
+                ("GND".to_string(), Some("GND".to_string())),
+                ("SIG".to_string(), Some("n1".to_string())),
+            ]),
+            children: children.iter().map(|s| (*s).to_string()).collect(),
+            readings: readings
+                .iter()
+                .map(|(name, of)| {
+                    (
+                        (*name).to_string(),
+                        Reading {
+                            of: (*of).to_string(),
+                            above: None,
+                        },
+                    )
+                })
+                .collect(),
+            ..MapPart::default()
+        }
+    }
+
+    #[test]
+    fn missing_quantity_hint_lists_readings_and_children() {
+        let part = sample_part(&["sub_a", "sub_b"], &[("angle", "angle")]);
+        assert_eq!(
+            missing_quantity_hint(None, "dev", &part, &[], &|_| Vec::new()),
+            "`dev` reports no quantity; read one of its pins: GND, SIG; parts: sub_a, sub_b; angle"
+        );
+        assert_eq!(
+            missing_quantity_hint(
+                None,
+                "dev",
+                &part,
+                &[Quantity::I, Quantity::V, Quantity::P],
+                &|_| Vec::new()
+            ),
+            "`dev` reports i, v and p; parts: sub_a, sub_b; readings: angle"
+        );
+    }
 }

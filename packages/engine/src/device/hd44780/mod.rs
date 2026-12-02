@@ -209,6 +209,7 @@ pub(crate) fn pin_ratings(dev: &Hd44780) -> Option<PinRatings> {
         // `operating_voltage` already warns `low_supply` on a bus cycle under the module's
         // minimum, so the part carries no `supply_min`.
         supply_mins: Vec::new(),
+        supply_max: None,
     })
 }
 

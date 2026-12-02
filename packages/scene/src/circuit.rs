@@ -1641,13 +1641,18 @@ impl<'p> Circuit<'p> {
             }
             let arg = match (self.insts[inst].args.get(&decl.name), &decl.default) {
                 (Some(arg), _) => arg.clone(),
-                (None, Some(default)) => Arg {
-                    node: default.clone(),
-                    site: format!("{}.{}", self.insts[inst].dotted(), decl.name),
-                    dir: dir.clone(),
-                    catalog: catalog_id(self.project, part),
-                    explicit: false,
-                },
+                (None, Some(default)) => {
+                    if decl.default_refused {
+                        continue;
+                    }
+                    Arg {
+                        node: default.clone(),
+                        site: format!("{}.{}", self.insts[inst].dotted(), decl.name),
+                        dir: dir.clone(),
+                        catalog: catalog_id(self.project, part),
+                        explicit: false,
+                    }
+                }
                 (None, None) => continue,
             };
             // `convert` takes null only for a param whose default is null, so a null set by an
@@ -1885,6 +1890,9 @@ impl Head {
 fn shown(node: &Node) -> String {
     if let Some(text) = node.str().or(node.raw_number()) {
         return text.to_string();
+    }
+    if let Some(value) = node.bool() {
+        return value.to_string();
     }
     match (
         node.get("value").and_then(Node::raw_number),

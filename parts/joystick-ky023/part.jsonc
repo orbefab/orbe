@@ -2,10 +2,12 @@
 // Two 10 kohm linear potentiometers (x, y) share VCC and GND and drive VRX and VRY;
 // pressing the thumbstick cap (sw) shorts SW to GND (use INPUT_PULLUP on the MCU pin).
 // Drive axes live as `@<id>.x.position` and `@<id>.y.position`, and press `@<id>.sw`.
+// The stick tilts with x and y about the gimbal pivot, 23 degrees each way, like the ALPS RKJXV
+// thumbstick the module copies.
 {
-  "format": 4,
+  "format": 8,
   "part": "joystick-ky023",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "title": "Thumb joystick module, 2-axis with button (KY-023)",
   "summary": "KY-023 2-axis thumb joystick with two 10 kohm pots (VRX, VRY) and push button (SW to GND). Drive @<id>.x.position, @<id>.y.position, @<id>.sw.",
   "tags": ["joystick", "thumbstick", "thumb-joystick", "ky-023", "ky023", "analog", "potentiometer", "button", "switch", "2-axis", "input", "module"],
@@ -13,6 +15,7 @@
   "docs": {
     "Joy-IT COM-KY023JM Joystick Module Datasheet": "https://www.joy-it.net/files/files/Produkte/COM-KY023JM/COM-KY023JM-Datasheet20201026.pdf",
     "Joy-IT COM-KY023JM Manual": "https://www.joy-it.net/files/files/Produkte/COM-KY023JM/COM-KY023JM_Manual_2024-05-07.pdf",
+    "ALPS Alpine RKJXV Series catalog, Update 2510": "https://tech.alpsalpine.com/cms.media/product_catalog_mu_01_rkjxv_en_05974b8a16.pdf",
   },
   "real": {
     "generic": true,
@@ -21,8 +24,8 @@
     "datasheet": "Joy-IT COM-KY023JM Joystick Module Datasheet",
   },
   "uses": {
-    "joystick-ky023-pot": "0.1.1",
-    "joystick-ky023-switch": "0.1.1",
+    "joystick-ky023-pot": "0.1.2",
+    "joystick-ky023-switch": "0.1.2",
   },
   "params": {
     "x": { "default": 0.5 },
@@ -49,14 +52,30 @@
     "sw": { "at": [3.0, 0.0, 1.6] },
   },
   "pins": { "GND": [1], "VCC": [2], "VRX": [3], "VRY": [4], "SW": [5] },
+  // The stick tilts about each pot's own axis, toward +X as x rises and toward -Y as y rises, as
+  // the pots' rotors turn. Joy-IT publishes no travel angle, so it is the RKJXV's.
+  "joints": {
+    "tilt_x": {
+      "node": "sw/plunger",
+      "turn": [0, 1, 0],
+      "range": { "value": 46, "unit": "deg", "source": { "datasheet": { "doc": "ALPS Alpine RKJXV Series catalog, Update 2510", "at": "Product List, RKJXV122400R, Operating angle: Each direction 23° max.", "basis": "max" } } },
+      "by": "x.position",
+    },
+    "tilt_y": {
+      "node": "sw/plunger",
+      "turn": [1, 0, 0],
+      "range": { "value": 46, "unit": "deg", "source": { "datasheet": { "doc": "ALPS Alpine RKJXV Series catalog, Update 2510", "at": "Product List, RKJXV122400R, Operating angle: Each direction 23° max.", "basis": "max" } } },
+      "by": "y.position",
+    },
+  },
   "not_simulated": [
     {
       "what": "under-voltage and power ratings",
       "why": "The real module needs 3.3 V to 5 V and its pots and switch have power limits, and the simulation warns only on a supply above 5 V.",
     },
     {
-      "what": "spring return and stick tilt",
-      "why": "A real stick springs back to the center and tilts as it is pushed, and the simulated stick holds its set position and slides straight down when pressed.",
+      "what": "spring return",
+      "why": "A real stick springs back to the center, and the simulated stick holds the position set until it is set again.",
     },
     {
       "what": "deadband and wiper end resistance",

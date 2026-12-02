@@ -704,21 +704,21 @@ impl Open {
                 (matched, actual)
             }
             Bound::NoDiagnostics => {
-                let found: Vec<Diagnostic> = self
+                let found: Vec<String> = self
                     .diagnostics(&self.engine.probe())
                     .into_iter()
                     .filter(Diagnostic::runtime)
+                    .map(|d| d.text())
                     .collect();
-                let codes: Vec<&str> = found.iter().map(|d| d.code.as_str()).collect();
                 (
                     found.is_empty(),
-                    if codes.is_empty() {
+                    if found.is_empty() {
                         format!(
                             "no diagnostics; a chip warning can show up to {} late",
                             t(self.max_step_ps)
                         )
                     } else {
-                        codes.join(", ")
+                        found.join("; ")
                     },
                 )
             }

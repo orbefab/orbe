@@ -23,8 +23,8 @@ pub(crate) mod spi;
 pub(crate) mod spi_pins;
 
 use crate::device::{
-    bmp280, cst816, dht22, hc595, hd44780, hd44780_i2c, max7219, pulses_replay, sg90, spi_replay,
-    ssd1306, st77916, ws2812,
+    bmp280, cst816, dht22, ds18b20, hc_sr04, hc595, hd44780, hd44780_i2c, max7219, mpu6050,
+    pulses_replay, sg90, spi_replay, ssd1306, st77916, ws2812,
 };
 use crate::mcu::{self, Mcu, atmega328p, esp32s3};
 use native::{Env, Hosted};
@@ -661,13 +661,17 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool) -> Chip {
         Active::Hd44780(panel) => hd44780::chip(part, panel),
         Active::Cst816(dev) => cst816::chip(part, dev),
         Active::Dht22(dev) => dht22::chip(part, dev),
+        Active::Ds18b20(dev) => ds18b20::chip(part, dev),
+        Active::HcSr501(dev) => crate::device::hc_sr501::chip(part, dev),
         Active::Bmp280(dev) => bmp280::chip(part, dev),
+        Active::Mpu6050(dev) => mpu6050::chip(part, dev),
         Active::Hc595(dev) => hc595::chip(part, dev),
+        Active::HcSr04(dev) => hc_sr04::chip(part, dev),
         Active::Max7219(dev) => max7219::chip(part, dev),
         Active::Esp32s3(mcu) => esp32s3::chip(part, mcu, radio),
         Active::Ws2812(chain) => ws2812::chip(part, chain),
         Active::Sg90(dev) => sg90::chip(part, dev),
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-live"))]
         Active::TestLive(dev) => crate::device::test_live::chip(part, dev),
     }
 }
@@ -810,12 +814,7 @@ fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diag
     let chip = &circuit.actives[k];
     let part_id = chip.part.expect("a gated chip is a part");
     let part = Ref::Part(circuit.netlist.part(part_id).name.clone());
-    let vcc = chip
-        .outputs
-        .first()
-        .map(|output| output.vcc)
-        .or_else(|| chip.draw.map(|(vcc, _)| vcc))
-        .expect("a gated chip has a supply");
+    let (vcc, _) = rails(chip).expect("a gated chip has a supply");
     let net = Ref::Net(circuit.netlist.net_name(vcc).clone());
     Diagnostic::ChipSupplyCycling {
         part,
@@ -825,26 +824,28 @@ fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diag
     }
 }
 
+/// A chip's supply rails: its draw's, or else its first output's. Every output shares them, or
+/// drives from a level of its own over their ground alone, as a module's regulated output does:
+/// an output whose `vcc` is its `gnd`.
+fn rails(chip: &Chip) -> Option<(NetId, NetId)> {
+    let (vcc, gnd) = chip
+        .draw
+        .or_else(|| chip.outputs.first().map(|output| (output.vcc, output.gnd)))?;
+    debug_assert!(
+        chip.outputs.iter().all(|other| {
+            (other.vcc, other.gnd) == (vcc, gnd) || (other.vcc == gnd && other.gnd == gnd)
+        }),
+        "a chip's outputs share its rails, or sit over its ground alone"
+    );
+    Some((vcc, gnd))
+}
+
 /// The watch whose level is [`Powered`] for a chip with outputs or a draw and a minimum supply,
 /// from its rails' `V(VCC) - V(GND)`: high once that rises to the minimum, low once it falls
 /// below the release supply. `None` for a chip that drives at any supply.
 pub(crate) fn supply_watch(chip: &Chip) -> Option<Watch> {
     let min = chip.core.min_supply_v()?;
-    let (vcc, gnd) = chip
-        .outputs
-        .first()
-        .map(|output| (output.vcc, output.gnd))
-        .or(chip.draw)?;
-    debug_assert!(
-        chip.outputs
-            .iter()
-            .all(|other| (other.vcc, other.gnd) == (vcc, gnd)),
-        "a chip's outputs share its rails"
-    );
-    debug_assert!(
-        chip.draw.is_none_or(|draw| draw == (vcc, gnd)),
-        "a chip's draw shares its rails"
-    );
+    let (vcc, gnd) = rails(chip)?;
     let release = chip.core.release_supply_v().unwrap_or(min);
     debug_assert!(release <= min, "a chip releases at or below its minimum");
     let margin = SUPPLY_BOUND_INSIDE_V.min(0.25 * release);

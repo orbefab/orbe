@@ -9,6 +9,11 @@
 # The site environment, limited to main, holds the two deploy secrets. That is what
 # keeps them from other branches and from pull requests. ORBE_SITE_INSTALL=1 shows
 # install lines on the build that is uploaded. docs/site.md says what the secrets allow.
+#
+# CI has already run scripts/check-site.sh and its Playwright suites on this commit, so the
+# job builds the site once, checks the install lines and the card pictures on that build, and
+# uploads it. The pictures check reads the registry this build wrote, which includes a tag
+# pushed since that CI run.
 name: Site
 
 on:
@@ -67,20 +72,20 @@ jobs:
         uses: ./.github/actions/setup
         with:
           node: "true"
-          playwright: chromium
           rust: "true"
           wasm-bindgen: "true"
 
-      - name: Check the site
-        run: scripts/check-site.sh
-
-      - name: Rebuild with install lines
-        if: vars.ORBE_SITE_INSTALL == '1'
-        run: ORBE_SITE_INSTALL=1 scripts/site.sh
+      - name: Build the site
+        env:
+          ORBE_SITE_INSTALL: ${{ vars.ORBE_SITE_INSTALL }}
+        run: scripts/site.sh
 
       - name: Check the install lines
         if: vars.ORBE_SITE_INSTALL == '1'
         run: scripts/site-install.sh
+
+      - name: Check the card pictures
+        run: node apps/site/scripts/pictures.ts check
 
       - name: Deploy
         if: vars.SITE_DEPLOY == '1' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.deploy == true)

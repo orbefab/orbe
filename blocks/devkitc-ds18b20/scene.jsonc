@@ -1,0 +1,39 @@
+// Two DS18B20 thermometers share one 1-Wire bus on GPIO4 of an ESP32-S3-DevKitC-1, with a
+// 4.7 kohm pull-up to 3V3. Both sensors run from 3V3 too, so the bus never rises past the
+// S3's 3.3 V pins. The DevKitC-1 spans columns 1 to 22 with J1 in row h (GND in h1, GPIO4 in
+// h19, 3V3 in h21 and h22). The sensors stand in row g with their flat faces forward: s1 in
+// columns 25 to 27 and s2 in 28 to 30, GND, DQ and VDD from left to right. The pull-up joins
+// s1's DQ (column 26) to s2's VDD (column 30) along row i.
+{
+  "format": 1,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "build/ds18b20.ino.bin",
+      "partitions": "build/ds18b20.ino.partitions.bin",
+    },
+    "s1": { "type": "ds18b20" },
+    "s2": { "type": "ds18b20" },
+    "r1": { "type": "resistor-axial", "resistance": "4.7k" }, // the bus pull-up
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "s1": { "on": { "GND": "bb.g25" } }, // DQ in g26, VDD in g27
+    "s2": { "on": { "GND": "bb.g28" } }, // DQ in g29, VDD in g30
+    "r1": { "on": { "a": "bb.i26" } }, // b lands in i30
+  },
+  "nets": { "GND": "board.GND" },
+  "world": { "temperature": 25 },
+  "wires": [
+    ["bb.j1", "bb.Z1", { "color": "#161616" }], // GND to the - rail beside j
+    ["bb.j22", "bb.Y22", { "color": "#d12b2b" }], // 3V3 to the + rail beside j
+    ["bb.j19", "bb.j26", { "color": "#e07b24" }], // GPIO4 to s1.DQ along row j
+    ["bb.h26", "bb.h29", { "color": "#e07b24" }], // s1.DQ to s2.DQ
+    ["bb.j25", "bb.Z25", { "color": "#161616" }], // s1.GND
+    ["bb.j27", "bb.Y27", { "color": "#d12b2b" }], // s1.VDD
+    ["bb.j28", "bb.Z28", { "color": "#161616" }], // s2.GND
+    ["bb.j30", "bb.Y29", { "color": "#d12b2b" }], // s2.VDD
+  ],
+}

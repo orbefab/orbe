@@ -68,7 +68,9 @@ impl TestLive {
 pub(crate) struct TestLiveDevice {
     reached: Time,
     applied: [f64; 3],
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) changes: Vec<(Time, [f64; 3])>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) watch_reads: Vec<(Time, bool, [f64; 3])>,
 }
 
@@ -184,4 +186,58 @@ pub(crate) fn chip(part: PartId, dev: &TestLive) -> Chip {
             2,
         ))),
     }
+}
+
+#[cfg(feature = "test-live")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireTestLive {
+    pub(crate) name: String,
+    pins: crate::netlist::json::PinMap,
+    #[serde(default)]
+    distance: Option<crate::netlist::json::waveform::WirePosition>,
+    #[serde(default)]
+    motion: Option<crate::netlist::json::waveform::WirePosition>,
+    #[serde(default)]
+    angle: Option<crate::netlist::json::waveform::WirePosition>,
+}
+
+#[cfg(feature = "test-live")]
+fn default_schedule(si: f64) -> crate::netlist::Schedule<crate::netlist::Value> {
+    crate::netlist::Schedule {
+        initial: crate::netlist::Value {
+            si: crate::finite::Finite::new(si).expect("finite default"),
+        },
+        events: Vec::new(),
+    }
+}
+
+#[cfg(feature = "test-live")]
+pub(crate) fn resolve_test_live(
+    ctx: crate::netlist::json::ParseCtx<'_>,
+    wire: WireTestLive,
+) -> Option<TestLive> {
+    let pins = crate::netlist::json::resolve_pins(
+        ctx.name,
+        TestLive::PINS,
+        &wire.pins.0,
+        ctx.nets,
+        ctx.out,
+    );
+    let distance = match wire.distance {
+        Some(wire) => super::resolve_live_input(ctx.part, &DISTANCE, wire, ctx.out),
+        None => Some(default_schedule(0.5)),
+    };
+    let motion = match wire.motion {
+        Some(wire) => super::resolve_live_input(ctx.part, &MOTION, wire, ctx.out),
+        None => Some(default_schedule(0.0)),
+    };
+    let angle = match wire.angle {
+        Some(wire) => super::resolve_live_input(ctx.part, &ANGLE, wire, ctx.out),
+        None => Some(default_schedule(0.0)),
+    };
+    Some(TestLive {
+        pins: pins?,
+        inputs: LiveInputs::new(vec![distance?, motion?, angle?]),
+    })
 }

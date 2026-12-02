@@ -1,0 +1,206 @@
+// InvenSense MPU-6050, PS-MPU-6000A-00 Rev 3.4 and RM-MPU-6000A-00 Rev 4.2. The QFN-24 pin
+// order is PS section 7.1 and the 4 x 4 x 0.9 mm package section 11.2. The exposed die pad has
+// no electrical connection (section 11.4.2), so it is no pin here. The engine kind answers on
+// I2C, reads its six axes from live params and its temperature from the scene's world.
+{
+  "format": 8,
+  "part": "mpu6050",
+  "version": "0.1.0",
+  "title": "MPU-6050 six-axis accelerometer and gyroscope",
+  "summary": "InvenSense MPU-6050 accelerometer, gyroscope and thermometer in a 4 x 4 mm QFN-24. It powers up asleep. It talks I2C: AD0 low is 0x68, AD0 high is 0x69.",
+  "tags": ["mpu6050", "mpu-6050", "imu", "accelerometer", "gyroscope", "gyro", "motion", "tilt", "temperature", "sensor", "i2c", "qfn"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "PS-MPU-6000A-00 Rev 3.4": "https://web.archive.org/web/20240206112811/https://invensense.tdk.com/wp-content/uploads/2015/02/MPU-6000-Datasheet1.pdf",
+    "RM-MPU-6000A-00 Rev 4.2": "https://web.archive.org/web/20231224021243/https://invensense.tdk.com/wp-content/uploads/2015/02/MPU-6000-Register-Map1.pdf"
+  },
+  "real": {
+    "maker": "InvenSense",
+    "number": "MPU-6050",
+    "datasheet": "PS-MPU-6000A-00 Rev 3.4"
+  },
+  "pins": {
+    "CLKIN": [1],
+    "NC": [2, 3, 4, 5, 14, 15, 16, 17],
+    "AUX_DA": [6],
+    "AUX_CL": [7],
+    "VLOGIC": [8],
+    "AD0": [9],
+    "REGOUT": [10],
+    "FSYNC": [11],
+    "INT": [12],
+    "VDD": [13],
+    "GND": [18],
+    "RESV": [19, 21, 22],
+    "CPOUT": [20],
+    "SCL": [23],
+    "SDA": [24]
+  },
+  "params": {
+    "accel_x": { "unit": "g", "default": 0, "min": -16, "max": 16, "step": 0.01, "sets": "/accel_x", "live": true },
+    "accel_y": { "unit": "g", "default": 0, "min": -16, "max": 16, "step": 0.01, "sets": "/accel_y", "live": true },
+    "accel_z": { "unit": "g", "default": 1, "min": -16, "max": 16, "step": 0.01, "sets": "/accel_z", "live": true },
+    "gyro_x": { "unit": "deg/s", "default": 0, "min": -2000, "max": 2000, "step": 1, "sets": "/gyro_x", "live": true },
+    "gyro_y": { "unit": "deg/s", "default": 0, "min": -2000, "max": 2000, "step": 1, "sets": "/gyro_y", "live": true },
+    "gyro_z": { "unit": "deg/s", "default": 0, "min": -2000, "max": 2000, "step": 1, "sets": "/gyro_z", "live": true }
+  },
+  "model": {
+    "kind": "mpu6050",
+    "pins": {
+      "VDD": "VDD",
+      "VLOGIC": "VLOGIC",
+      "GND": "GND",
+      "SCL": "SCL",
+      "SDA": "SDA",
+      "AD0": "AD0"
+    },
+    "accel_x": { "value": 0, "unit": "g", "source": "user" },
+    "accel_y": { "value": 0, "unit": "g", "source": "user" },
+    "accel_z": { "value": 1, "unit": "g", "source": "user" },
+    "gyro_x": { "value": 0, "unit": "deg/s", "source": "user" },
+    "gyro_y": { "value": 0, "unit": "deg/s", "source": "user" },
+    "gyro_z": { "value": 0, "unit": "deg/s", "source": "user" },
+    "low_resistance": {
+      "value": 133.0,
+      "unit": "ohm",
+      "source": {
+        "closed_form": {
+          "note": "PS-MPU-6000A-00 Rev 3.4 section 6.5 (p. 16), VOL1 at most 0.4 V at a 3 mA sink. 0.4 V / 3 mA. The sheet gives no typical, so the open drain is that maximum."
+        }
+      }
+    },
+    "input_threshold": {
+      "low": {
+        "value": 0.3,
+        "unit": "1",
+        "source": {
+          "datasheet": {
+            "doc": "PS-MPU-6000A-00 Rev 3.4",
+            "at": "section 6.4 (p. 15), MPU-6050 VIL at most 0.3 * VLOGIC",
+            "basis": "max"
+          }
+        }
+      },
+      "high": {
+        "value": 0.7,
+        "unit": "1",
+        "source": {
+          "datasheet": {
+            "doc": "PS-MPU-6000A-00 Rev 3.4",
+            "at": "section 6.4 (p. 15), MPU-6050 VIH at least 0.7 * VLOGIC",
+            "basis": "min"
+          }
+        }
+      }
+    },
+    "ratings": {
+      "supply_voltage": {
+        "value": 6.0,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "PS-MPU-6000A-00 Rev 3.4",
+            "at": "section 6.9 (p. 20), supply voltage VDD -0.5 V to +6 V",
+            "basis": "absolute_max"
+          }
+        }
+      },
+      "pin_margin": {
+        "value": 0.5,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "PS-MPU-6000A-00 Rev 3.4",
+            "at": "section 6.9 (p. 20), VLOGIC and the input pins AD0, SCL and SDA -0.5 V to VDD + 0.5 V",
+            "basis": "absolute_max"
+          }
+        }
+      },
+      "supply_min": {
+        "value": 2.375,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "PS-MPU-6000A-00 Rev 3.4",
+            "at": "section 6.3 (p. 14), VDD operating voltages 2.375 V to 3.46 V",
+            "basis": "min"
+          }
+        }
+      },
+      "supply_max": {
+        "value": 3.46,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "PS-MPU-6000A-00 Rev 3.4",
+            "at": "section 6.3 (p. 14), VDD operating voltages 2.375 V to 3.46 V",
+            "basis": "max"
+          }
+        }
+      },
+      "io_supply_min": {
+        "value": 1.71,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "PS-MPU-6000A-00 Rev 3.4",
+            "at": "section 6.3 (p. 14), MPU-6050 VLOGIC voltage range 1.71 V to VDD",
+            "basis": "min"
+          }
+        }
+      },
+      "temperature": {
+        "min": {
+          "value": -40.0,
+          "unit": "degC",
+          "source": {
+            "datasheet": {
+              "doc": "PS-MPU-6000A-00 Rev 3.4",
+              "at": "section 6.9 (p. 20), operating temperature range -40 °C to +105 °C",
+              "basis": "absolute_max"
+            }
+          }
+        },
+        "max": {
+          "value": 105.0,
+          "unit": "degC",
+          "source": {
+            "datasheet": {
+              "doc": "PS-MPU-6000A-00 Rev 3.4",
+              "at": "section 6.9 (p. 20), operating temperature range -40 °C to +105 °C",
+              "basis": "absolute_max"
+            }
+          }
+        }
+      }
+    }
+  },
+  "not_simulated": [
+    {
+      "what": "the FIFO, the DMP, the auxiliary I2C bus, interrupts and FSYNC",
+      "pins": ["AUX_DA", "AUX_CL", "INT", "FSYNC"],
+      "why": "The real MPU-6050 runs these, and the simulated one leaves INT undriven and warns when a sketch turns one on."
+    },
+    {
+      "what": "the clock input and the internal regulators",
+      "pins": ["CLKIN", "REGOUT", "CPOUT"],
+      "why": "The real MPU-6050 takes an outside clock and needs caps on REGOUT and CPOUT, and the simulated one runs without them."
+    },
+    {
+      "what": "sample rate, low-pass filter and start-up time",
+      "why": "A real MPU-6050 samples at its set rate through its filter after a 30 ms gyro start-up, and the simulated one reads the set value at each transfer."
+    },
+    {
+      "what": "low-power cycling, axis standby and self-test",
+      "why": "The real MPU-6050 runs these, and the simulated one keeps every axis sampling and warns when a sketch turns one on."
+    },
+    {
+      "what": "noise, offsets and cross-axis error",
+      "why": "A real MPU-6050 reads with noise, a zero offset up to 80 mg and 20 deg/s, and 3% scale error, and the simulated one reads the set values exactly."
+    },
+    {
+      "what": "the current of each mode",
+      "why": "A real MPU-6050 draws less with an axis off, and the simulated one draws 3.8 mA awake and 5 uA asleep from VDD only."
+    }
+  ]
+}

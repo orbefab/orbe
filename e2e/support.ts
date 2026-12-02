@@ -239,7 +239,7 @@ export function headedSession(): { ok: boolean; url: string | null; error: unkno
   return JSON.parse(readFileSync(HEADED_SESSION, "utf8"));
 }
 
-export type BlockKind = "battery" | "button" | "digit" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone";
+export type BlockKind = "battery" | "button" | "digit" | "ds18b20" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "mpu6050" | "pir" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone" | "ultrasonic";
 
 export interface RepoBlock {
   id: string;
@@ -280,13 +280,17 @@ export function blockKind(scene: string, id: string): BlockKind {
   if (/"type"\s*:\s*"max7219-matrix-8x8"/.test(code) || /"type"\s*:\s*"max7219-matrix-4in1"/.test(code)) return "matrix";
   if (/"type"\s*:\s*"hc595-dip16"/.test(code)) return "shift";
   if (/"type"\s*:\s*"gy-bmp280"/.test(code)) return "serial";
+  if (/"type"\s*:\s*"gy-521"/.test(code)) return "mpu6050";
+  if (/"type"\s*:\s*"ds18b20"/.test(code)) return "ds18b20";
+  if (/"type"\s*:\s*"hc-sr04"/.test(code)) return "ultrasonic";
+  if (/"type"\s*:\s*"hc-sr501"/.test(code)) return "pir";
   if (/"type"\s*:\s*"esp32s3-devkitc-1"/.test(code)) return "rgb";
   if (/"world"\s*:\s*\{[^}]*"light"\s*:/.test(code)) return "light";
   if (/"btn1"\s*:/.test(code)) return "button";
   if (/"type"\s*:\s*"buzzer-12mm"/.test(code)) return "tone";
   if (/"led1"\s*:/.test(code)) return "fade";
   throw new Error(
-    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo and no serial sensor`,
+    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo, no serial sensor, no DS18B20, no HC-SR04, no PIR sensor and no GY-521`,
   );
 }
 
@@ -294,12 +298,15 @@ const READY_NODES: Record<BlockKind, readonly (readonly [string, string?])[]> = 
   battery: [["@led1", "body"], ["@btn1", "stem"]],
   button: [["@led1", "body"], ["@btn1", "stem"]],
   digit: [["@disp", "seg-a"]],
+  ds18b20: [["@s1"], ["@s2"]],
   fade: [["@led1", "body"]],
   joystick: [["@joy.sw", "plunger"], ["@joy.x", "rotor"]],
   keypad: [["@pad.k1", "cap"], ["@pad.k5", "cap"], ["@pad.khash", "cap"]],
   lcd: [["@lcd.display", "glass"]],
   light: [["@led1", "body"]],
   matrix: [["@matrix", "glass"]],
+  mpu6050: [["@imu.led", "body"]],
+  pir: [["@led1", "body"]],
   pixels: [["@stick.px1", "lens"]],
   relay: [["@relay.led", "body"], ["@led1", "body"]],
   rgb: [["@board.led", "lens"], ["@btn1", "stem"]],
@@ -312,6 +319,7 @@ const READY_NODES: Record<BlockKind, readonly (readonly [string, string?])[]> = 
   temperature: [["@led1", "body"]],
   tmp36: [["@tmp"]],
   tone: [["@bz1"]],
+  ultrasonic: [["@us"]],
 };
 
 /** Waits until the viewer has built the 3D nodes this Block kind drives. */
@@ -605,6 +613,34 @@ async function showServo(page: Page, block: RepoBlock, start: number): Promise<v
   expect((span?.max ?? 0) - (span?.min ?? 0), `${block.id} horn turned ${span?.min}° to ${span?.max}° from centre`).toBeGreaterThan(SWEEP_SPAN_DEG);
 }
 
+/** The scene's shortened warm-up, in simulated seconds, with a margin. */
+const PIR_WARMUP_S = 2.2;
+
+/**
+ * The PIR Block: once the sensor's warm-up is over, the page's motion toggle sends
+ * `set @pir.motion true`, the LED lights and the serial says so. Turning it off lets the LED go
+ * dark after the sensor's 5 s delay.
+ */
+async function showPir(page: Page, block: RepoBlock, shotName: string | null): Promise<void> {
+  await waitSimulatedPast(page, PIR_WARMUP_S);
+  expect(await ledGlow(page), `${block.id} LED before motion`).toBeLessThan(0.05);
+  const motion = page.locator('[data-testid="param-pir-motion"]');
+  const shown = page.locator('[data-testid="param-pir-motion-value"]');
+  const strip = page.locator(SERIAL);
+  await motion.click();
+  await expect(shown, `${block.id} motion on`).toHaveText("true");
+  await waitGlow(page, true);
+  await expect(strip, `${block.id} motion detected`).toContainText("Motion detected!", { timeout: 30_000 });
+  if (shotName !== null) {
+    await page.locator("canvas").scrollIntoViewIfNeeded();
+    await shot(page, shotName);
+  }
+  await motion.click();
+  await expect(shown, `${block.id} motion off`).toHaveText("false");
+  await expect(strip, `${block.id} motion ended`).toContainText("Motion ended!", { timeout: 30_000 });
+  await waitGlow(page, false);
+}
+
 /** Play, require simulated time to move, and check the behaviour the scene declares. */
 export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, shotName: string | null): Promise<void> {
   await page.locator("canvas").scrollIntoViewIfNeeded();
@@ -698,9 +734,38 @@ export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, s
     }
     return;
   }
+  if (block.kind === "pir") {
+    await showPir(page, block, shotName);
+    return;
+  }
+  if (block.kind === "ds18b20") {
+    const strip = page.locator(SERIAL);
+    await expect(strip, `${block.id} both sensors`).toContainText(/Sensor 1: 25\.00 C/, { timeout: 60_000 });
+    await expect(strip, `${block.id} first sensor`).toContainText(/Sensor 0: 25\.00 C/);
+    if (shotName !== null) {
+      await page.locator("canvas").scrollIntoViewIfNeeded();
+      await shot(page, shotName);
+    }
+    return;
+  }
   if (block.kind === "tmp36") {
     const strip = page.locator(SERIAL);
     await expect(strip, `${block.id} ambient temp`).toContainText(/voltage=0\.7[45] V, temp=2[45]\.\d C/, { timeout: 30_000 });
+    if (shotName !== null) {
+      await page.locator("canvas").scrollIntoViewIfNeeded();
+      await shot(page, shotName);
+    }
+    return;
+  }
+  if (block.kind === "ultrasonic") {
+    const strip = page.locator(SERIAL);
+    await expect(strip, `${block.id} default distance`).toContainText(/Distance: 99\.\d cm/, { timeout: 30_000 });
+    const slider = page.locator('[data-testid="param-us-distance"]');
+    await expect(slider).toHaveAttribute("type", "range");
+    await slider.scrollIntoViewIfNeeded();
+    await slider.fill("50");
+    await expect(slider).toHaveAttribute("aria-valuetext", "0.5 m");
+    await expect(strip, `${block.id} moved distance`).toContainText(/Distance: 49\.\d cm/, { timeout: 30_000 });
     if (shotName !== null) {
       await page.locator("canvas").scrollIntoViewIfNeeded();
       await shot(page, shotName);
@@ -747,6 +812,25 @@ export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, s
     }
     await page.mouse.up();
     await expect(strip, `${block.id} released`).toContainText(/x=921 y=51[12] btn=0\s*$/, { timeout: 30_000 });
+    return;
+  }
+  if (block.kind === "mpu6050") {
+    const strip = page.locator(SERIAL);
+    await expect(strip, `${block.id} at rest`).toContainText(/ax=0\.00 ay=0\.00 az=1\.00 g gx=0\.0 gy=0\.0 gz=0\.0 deg\/s t=25\.00 C/, { timeout: 30_000 });
+    const group = page.locator('[data-testid="param-group-imu-toggle"]');
+    await group.scrollIntoViewIfNeeded();
+    await group.click();
+    const ax = page.locator('[data-testid="param-imu-accel_x-value"]');
+    await ax.fill("0.5");
+    await ax.press("Enter");
+    const gz = page.locator('[data-testid="param-imu-gyro_z-value"]');
+    await gz.fill("90");
+    await gz.press("Enter");
+    await expect(strip, `${block.id} moved`).toContainText(/ax=0\.50 ay=0\.00 az=1\.00 g gx=0\.0 gy=0\.0 gz=90\.0 deg\/s/, { timeout: 30_000 });
+    if (shotName !== null) {
+      await page.locator("canvas").scrollIntoViewIfNeeded();
+      await shot(page, shotName);
+    }
     return;
   }
   if (block.kind === "keypad") {
