@@ -4,8 +4,8 @@
 // picture to what it was drawn from (build/pictures.ts says how).
 //
 // Run it after scripts/site.sh, whenever a release tag adds a part or a Block, changes a part's
-// model or publishes a Block's new version, which is when `scripts/check-site.sh` says a picture
-// is missing or stale:
+// model, or changes a Block's scene, its firmware or a part it runs, which is when
+// `scripts/check-site.sh` says a picture is missing or stale:
 //
 //   scripts/site.sh
 //   pnpm --filter @orbe/site pictures            # draws each missing or stale picture

@@ -2,7 +2,7 @@
 # The install-on assertions for a site build already in apps/site/dist/client. It also checks
 # that the build has a page for every part and Block the registry lists.
 # scripts/check-site.sh runs this after it builds with ORBE_SITE_INSTALL=1. The site
-# workflow runs it after rebuilding with that flag, which is the build that is uploaded.
+# workflow runs it on its one build with that flag, which is the build that is uploaded.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
