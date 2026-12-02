@@ -281,6 +281,21 @@ pub trait I2cTarget: Device {
     fn stop(&mut self, _cx: &mut Cx, _at: Time) {}
 }
 
+/// A device on a 1-Wire bus. The host runs the open-drain `DQ` line: it detects reset pulses,
+/// drives presence pulses and read-0 slots, and samples write slots. The device sees resets and
+/// logical bits.
+pub trait OneWireTarget: Device {
+    /// The master held `DQ` low for a reset pulse (`>= 300 us`) and released it at `at`. Returns
+    /// whether this target answers with a presence pulse.
+    fn reset(&mut self, cx: &mut Cx, at: Time) -> bool;
+    /// What this target expects on the next time slot.
+    fn next_slot(&self) -> Slot;
+    /// A write time slot delivered `bit` at `at`.
+    fn write_bit(&mut self, cx: &mut Cx, at: Time, bit: bool);
+    /// The read time slot whose bit [`next_slot`](Self::next_slot) supplied ended at `at`.
+    fn read_done(&mut self, cx: &mut Cx, at: Time);
+}
+
 /// A device on a pulsed line. The host watches the line, times each level, and calls the device
 /// when a level ends. The device sees the level and how long it held.
 ///
@@ -350,6 +365,20 @@ pub enum Dir {
 pub enum Ack {
     Yes,
     No,
+}
+
+/// What a [`OneWireTarget`] expects on the next 1-Wire time slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    /// A write time slot from the master: the host delivers the bit to
+    /// [`OneWireTarget::write_bit`].
+    Write,
+    /// A read time slot from the master: the host answers with the given bit (pulling `DQ` low
+    /// for `false`, leaving `DQ` released for `true`) and calls [`OneWireTarget::read_done`]
+    /// when the slot ends.
+    Read(bool),
+    /// The target is idle or deselected and ignores time slots until the next bus reset.
+    Ignore,
 }
 
 /// What a device may do during a call besides change its own state, and what it reads of the
