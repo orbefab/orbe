@@ -8,7 +8,7 @@ use crate::netlist::{
 };
 use crate::passive::position_rule;
 
-use crate::diagnostic::ValueRule;
+use crate::diagnostic::{Bounds, ValueRule};
 use crate::finite::Finite;
 use crate::name::Name;
 
@@ -114,7 +114,7 @@ pub struct WorldApplied {
 }
 
 /// Why `apply` changed nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Rejected {
     /// The session has stopped or faulted.
     Ended,
@@ -389,7 +389,9 @@ fn world_landing(
         .schedule(change.quantity)
         .ok_or(Rejected::Undeclared)?;
     if !change.quantity.holds(change.value.get()) {
-        return Err(Rejected::Value(ValueRule::Range));
+        return Err(Rejected::Value(ValueRule::Range(Bounds::World(
+            change.quantity,
+        ))));
     }
     let pending = schedule.after(from).si;
     let kept = schedule.before(from).si;
@@ -487,7 +489,7 @@ fn decision(
                     && let Some(spec) = row.inputs.iter().find(|spec| spec.name == field)
                     && !spec.holds(value.get())
                 {
-                    return Err(Rejected::Value(ValueRule::Range));
+                    return Err(Rejected::Value(ValueRule::Range(spec.bounds())));
                 }
                 return Ok(level_decision(level.schedule, field, *value, from));
             }
