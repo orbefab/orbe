@@ -1523,7 +1523,9 @@ impl Actives {
                     Some(stop) => {
                         assert!(
                             stop.at > reached,
-                            "a core stops only after where it reached"
+                            "a core stops only after where it reached: stop {:?} <= reached {:?}",
+                            stop.at,
+                            reached
                         );
                         Reach::Stopped(stop)
                     }
