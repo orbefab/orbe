@@ -439,4 +439,77 @@ describe("poseFrame turns", () => {
     expect(xOnly.y).toBeCloseTo(0);
     expect(xOnly.z).toBeCloseTo(Math.cos(Math.PI / 6));
   });
+
+  test("a composite part's joints turn a child's node by its children's params", () => {
+    const stickPart = partData("module.glb", {
+      joints: {
+        tilt_x: { node: "sw/cap", turn: [0, 1, 0], range: 60, by: { param: "x.position", min: 0, max: 1 } },
+        tilt_y: { node: "sw/cap", turn: [-1, 0, 0], range: 60, by: { param: "y.position", min: 0, max: 1 } },
+      },
+    });
+    const child = (name: string, part: string, params: Record<string, number> = {}) => ({ name, part, params, placement: at, children: [] });
+    const built = buildScene(
+      scene(
+        [
+          {
+            name: "joy",
+            part: "stick",
+            params: {},
+            placement: at,
+            children: [child("x", "pot", { position: 0.9 }), child("y", "pot", { position: 0.5 }), child("sw", "switch")],
+          },
+        ],
+        {
+          parts: { ...parts, stick: stickPart, switch: partData("switch.glb") },
+          params: [
+            { ref: "@joy.x.position", unit: "1", above: 0, below: 1, start: 0.9 },
+            { ref: "@joy.y.position", unit: "1", above: 0, below: 1, start: 0.5 },
+          ],
+        }
+      ),
+      new Map([...models, ["module.glb", body("pcb")], ["switch.glb", body("cap")]])
+    );
+    expect(built.errors).toEqual([]);
+    const cap = built.root.getObjectByName("@joy.sw")?.getObjectByName("cap");
+    if (cap === undefined) throw new Error("no cap");
+    const capTurns = built.turns.filter((turn) => turn.node === cap);
+    // The children's own values pose the cap when no frame says more, on the children's channels.
+    expect(capTurns.map((turn) => [turn.channel, turn.value])).toEqual([
+      [0, 0.9],
+      [1, 0.5],
+    ]);
+
+    poseFrame(built, null, [], []);
+    const still = new Vector3(0, 0, 1).applyQuaternion(cap.quaternion);
+    expect(still.x).toBeCloseTo(Math.sin((24 * Math.PI) / 180));
+
+    // A frame turns the cap about both axes: x at 1 is +30 deg about +Y, toward +X, and y at 0
+    // is -30 deg about -X, toward -Y.
+    poseFrame(built, frame([1, 0]), [], []);
+    const tip = new Vector3(0, 0, 1).applyQuaternion(cap.quaternion);
+    expect(tip.x).toBeCloseTo(0.5);
+    expect(tip.y).toBeCloseTo(-Math.cos(Math.PI / 6) * 0.5);
+  });
+
+  test("a composite part's joint on a child's node the child lacks is an error on the part", () => {
+    const stickPart = partData("module.glb", {
+      joints: { tilt_x: { node: "sw/cap", turn: [0, 1, 0], range: 60, by: { param: "x.position", min: 0, max: 1 } } },
+    });
+    const built = buildScene(
+      scene(
+        [
+          {
+            name: "joy",
+            part: "stick",
+            params: {},
+            placement: at,
+            children: [{ name: "sw", part: "switch", params: {}, placement: at, children: [] }],
+          },
+        ],
+        { parts: { ...parts, stick: stickPart, switch: partData("switch.glb") } }
+      ),
+      new Map([...models, ["module.glb", body("pcb")], ["switch.glb", body("lid")]])
+    );
+    expect(built.errors).toEqual(['@joy: the child joy.sw drew no node "cap" to turn']);
+  });
 });

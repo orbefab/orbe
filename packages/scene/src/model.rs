@@ -276,6 +276,17 @@ pub(crate) struct AcceptedWarning {
     pub(crate) span: Span,
 }
 
+/// A joint of a composite part that follows a child's param, as `"by": "x.position"`. The
+/// loader checks the param once it has read the child.
+pub(crate) struct ChildJoint {
+    pub(crate) joint: String,
+    pub(crate) child: String,
+    pub(crate) param: String,
+    /// A continuous joint's param needs no bounds.
+    pub(crate) continuous: bool,
+    pub(crate) span: Span,
+}
+
 pub(crate) struct Part {
     pub(crate) file: FileId,
     /// The id, or the path a scene names it by, for messages.
@@ -289,6 +300,8 @@ pub(crate) struct Part {
     pub(crate) not_simulated: Vec<(String, Vec<String>)>,
     /// Warnings accepted by design on one pin of a child part.
     pub(crate) accepted_warnings: Vec<AcceptedWarning>,
+    /// Each joint that follows a child's param.
+    pub(crate) child_joints: Vec<ChildJoint>,
     pub(crate) joins_only: bool,
     /// Pins the design leaves open. `net.floating` leaves a net of one out while nothing
     /// outside this part reaches it.
@@ -576,6 +589,7 @@ pub(crate) fn decode_part(
         params: Vec::new(),
         not_simulated: Vec::new(),
         accepted_warnings: Vec::new(),
+        child_joints: Vec::new(),
         joins_only: false,
         open: Vec::new(),
         holes: None,
@@ -664,7 +678,7 @@ pub(crate) fn decode_part(
     }
     check_live(&part, format, out);
     if let Some(joints) = root.get("joints") {
-        check_joints(joints, &part, format, out);
+        part.child_joints = check_joints(joints, &part, format, out);
     }
     if let Some(layout) = root.get("layout") {
         decode_layout(layout, &part.comp, false, out);
@@ -1518,6 +1532,10 @@ fn check_own_names(root: &Node, out: &mut Findings) {
             .filter_map(|joint| joint.value.get("by"))
             .filter_map(|by| {
                 let name = by.str()?;
+                // A child's param, as "x.position", is checked once the child is read.
+                if name.contains('.') {
+                    return None;
+                }
                 let readings = root
                     .get("readings")
                     .and_then(Node::props)
@@ -1699,8 +1717,11 @@ fn check_live_target(part: &Part, decl: &ParamDecl, format: u32) -> Option<(Stri
 /// A joint `by` a param follows that param across its range, so the param is a number with both
 /// bounds. A `continuous` joint turns `range` degrees for each unit of its param or reading,
 /// with no ends, so its param needs no bounds, and it is a part format 8 key on a joint that
-/// turns. A joint that turns has its `range` in degrees.
-fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) {
+/// turns. A joint that turns has its `range` in degrees. From part format 8 a composite part's
+/// joint may follow a child's param and move a child's node. Returns those joints that follow a
+/// child's param, whose bounds the loader checks once it has read the child.
+fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) -> Vec<ChildJoint> {
+    let mut child_joints = Vec::new();
     for joint in joints.props().unwrap_or_default() {
         let continuous = joint.value.get("continuous");
         if let Some(flag) = continuous {
@@ -1724,6 +1745,60 @@ fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) {
             }
         }
         let continuous = continuous.and_then(Node::bool) == Some(true);
+        let by = joint.value.get("by");
+        let node = joint.value.get("node");
+        // A composite part's joint may follow a child's param, as "x.position", and turn or
+        // slide a child's node, as "sw/plunger", one level down.
+        let named = [
+            by.and_then(|by| Some((by, by.str()?.split_once('.')?, "param", '.'))),
+            node.and_then(|node| Some((node, node.str()?.split_once('/')?, "node", '/'))),
+        ];
+        let mut child_ok = true;
+        for (written, (child, inner), what, sep) in named.into_iter().flatten() {
+            let problem = if format < LIVE_FORMAT {
+                Some((
+                    format!(
+                        "joint `{}` names a child's {what} only in part format {LIVE_FORMAT}; this file is format {format}",
+                        joint.key
+                    ),
+                    format!("set \"format\": {LIVE_FORMAT} in this part file"),
+                ))
+            } else if inner.is_empty() || inner.contains(['.', '/']) {
+                Some((
+                    format!(
+                        "joint `{}` names a {what} of a child one level down, as \"<child>{sep}<{what}>\"",
+                        joint.key
+                    ),
+                    format!("name one child of this part and its {what}"),
+                ))
+            } else if !part.comp.parts.iter().any(|inst| inst.name == child) {
+                Some((
+                    format!(
+                        "joint `{}` names `{child}`, which is not one of this part's `parts`",
+                        joint.key
+                    ),
+                    "name a child this part's `parts` holds".to_string(),
+                ))
+            } else {
+                None
+            };
+            if let Some((message, hint)) = problem {
+                child_ok = false;
+                out.push(Code::Param, written.span, message, hint);
+            }
+        }
+        if child_ok
+            && let Some(by) = by
+            && let Some((child, param)) = by.str().and_then(|name| name.split_once('.'))
+        {
+            child_joints.push(ChildJoint {
+                joint: joint.key.clone(),
+                child: child.to_string(),
+                param: param.to_string(),
+                continuous,
+                span: by.span,
+            });
+        }
         if format < FIELD_FORMAT
             && let Some(by) = joint
                 .value
@@ -1781,6 +1856,7 @@ fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) {
             );
         }
     }
+    child_joints
 }
 
 /// A reading `"of": "angle"` is a part format 6 reading.

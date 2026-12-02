@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::diagnostic::{Code, Diagnostic, Findings};
 use crate::files::{Files, Kind};
-use crate::model::{Comp, Part, Scene, TypeRef, decode_part, decode_scene};
+use crate::model::{Comp, ParamKind, Part, Scene, TypeRef, decode_part, decode_scene};
 use crate::source::{FileId, Sources, Span, display};
 use crate::syntax;
 
@@ -517,7 +517,58 @@ impl Loader<'_> {
         self.stack.push(path.to_path_buf());
         self.resolve(Owner::Part(id), path, catalog, types);
         self.stack.pop();
+        self.check_child_joints(id);
         Some(id)
+    }
+
+    /// Each joint that follows a child's param follows a number with both bounds, or any number
+    /// for a continuous joint, as one that follows the part's own param does.
+    fn check_child_joints(&mut self, id: usize) {
+        let part = &self.parts[id];
+        let mut found = Vec::new();
+        for joint in &part.child_joints {
+            let Some(index) = part.comp.parts.iter().position(|i| i.name == joint.child) else {
+                continue;
+            };
+            let Some(&child) = self.types.get(&(Owner::Part(id), index)) else {
+                continue;
+            };
+            let child = &self.parts[child];
+            let (message, hint) = match child.param(&joint.param) {
+                None => (
+                    format!(
+                        "joint `{}` follows `{}.{}`, and `{}` is a {} with no param `{}`",
+                        joint.joint,
+                        joint.child,
+                        joint.param,
+                        joint.child,
+                        child.label,
+                        joint.param
+                    ),
+                    "name a param the child declares".to_string(),
+                ),
+                Some(decl)
+                    if matches!(
+                        decl.kind,
+                        ParamKind::Number { range, .. }
+                            if joint.continuous || (range.has_lower() && range.has_upper())
+                    ) =>
+                {
+                    continue;
+                }
+                Some(_) => (
+                    format!(
+                        "joint `{}` follows `{}.{}`, which is not a bounded number",
+                        joint.joint, joint.child, joint.param
+                    ),
+                    "follow a child's param with both bounds, or remove `by`".to_string(),
+                ),
+            };
+            found.push((joint.span, message, hint));
+        }
+        for (span, message, hint) in found {
+            self.out.push(Code::Param, span, message, hint);
+        }
     }
 
     /// Where an id is read, first choice first. A scene's ids are `parts/<id>/`. A part's

@@ -12,6 +12,7 @@ use super::{Circuit, ROOT};
 use crate::diagnostic::Findings;
 use crate::model::{ParamKind, PinDef};
 use crate::params::number;
+use crate::project::Owner;
 use crate::project::{hash_files, hex};
 use crate::source::{FileId, display};
 use crate::syntax;
@@ -72,6 +73,7 @@ pub struct PartData {
 /// A node of the part's model that moves: it slides along `slide` or turns about `turn`.
 #[derive(Clone, Debug, Serialize)]
 pub struct Joint {
+    /// A node of the part's own model, or of a child's as `"<child>/<node>"`.
     pub node: String,
     /// A unit vector in the part frame the node slides along, by `range` mm.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,6 +98,7 @@ pub struct Joint {
 /// continuous joint has no ends and reads neither bound.
 #[derive(Clone, Debug, Serialize)]
 pub struct JointBy {
+    /// The part's own param, or a child's as `"<child>.<param>"`.
     pub param: String,
     /// The param's `min` or `min_exclusive`, 0 on a continuous joint's unbounded param.
     pub min: f64,
@@ -155,10 +158,11 @@ impl Circuit<'_> {
         let parents = self.parents();
         let mut parts = BTreeMap::new();
         for inst in 1..self.insts.len() {
-            if let Some(part) = self.part(inst) {
+            if let Some(index) = self.insts[inst].part {
+                let part = &self.project.parts[index];
                 parts
                     .entry(part.label.clone())
-                    .or_insert_with(|| self.part_data(part, &trees[&part.file]));
+                    .or_insert_with(|| self.part_data(index, &trees));
             }
         }
         let mut wires = written_wires(&trees[&self.project.scene.file], "");
@@ -266,7 +270,16 @@ impl Circuit<'_> {
             .collect()
     }
 
-    fn part_data(&self, part: &crate::model::Part, tree: &Value) -> PartData {
+    /// `index` is the part's in the project, and `trees` holds every file the reader read.
+    fn part_data(&self, index: usize, trees: &BTreeMap<FileId, Value>) -> PartData {
+        let part = &self.project.parts[index];
+        let tree = &trees[&part.file];
+        // A child's own params, by its name in this part's `parts`.
+        let child_params = |child: &str| -> Option<&Value> {
+            let at = part.comp.parts.iter().position(|i| i.name == child)?;
+            let child = *self.project.types.get(&(Owner::Part(index), at))?;
+            Some(&trees[&self.project.parts[child].file]["params"])
+        };
         let model = self.model_url(part);
         let anchors = self.anchors_of(part);
         let mut leads = BTreeMap::new();
@@ -296,7 +309,7 @@ impl Circuit<'_> {
             .filter_map(|(name, joint)| {
                 Some((
                     name.clone(),
-                    self::joint(joint, &tree["params"], &tree["readings"])?,
+                    self::joint(joint, &tree["params"], &tree["readings"], &child_params)?,
                 ))
             })
             .collect();
@@ -438,10 +451,15 @@ pub(super) fn placement(written: &Value) -> Option<Placement> {
     Some(Placement { at, rotate })
 }
 
-/// A sliding joint, with `range` read as mm. A turning joint the viewer does not draw yet.
 /// A joint as the viewer reads it. `params` is the part file's, for the bounds of the param a
-/// joint follows.
-fn joint(written: &Value, params: &Value, readings: &Value) -> Option<Joint> {
+/// joint follows, and `child_params` gives a child's, for a joint that follows a child's param
+/// as `"x.position"`.
+fn joint<'v>(
+    written: &Value,
+    params: &'v Value,
+    readings: &Value,
+    child_params: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Option<Joint> {
     let axis = |key: &str| -> Option<Option<[f64; 3]>> {
         let Some(list) = written.get(key) else {
             return Some(None);
@@ -466,17 +484,21 @@ fn joint(written: &Value, params: &Value, readings: &Value) -> Option<Joint> {
         None => None,
         Some(by) => {
             let param = by.as_str()?;
+            let (params, own) = match param.split_once('.') {
+                Some((child, name)) => (child_params(child)?, name),
+                None => (params, param),
+            };
             let bound = |inclusive: &str, exclusive: &str| {
-                let bound = params[param][inclusive]
+                let bound = params[own][inclusive]
                     .as_f64()
-                    .or_else(|| params[param][exclusive].as_f64());
+                    .or_else(|| params[own][exclusive].as_f64());
                 if continuous {
                     Some(bound.unwrap_or(0.0))
                 } else {
                     bound
                 }
             };
-            let (min, max) = if params.get(param).is_some() {
+            let (min, max) = if params.get(own).is_some() {
                 (
                     bound("min", "min_exclusive")?,
                     bound("max", "max_exclusive")?,

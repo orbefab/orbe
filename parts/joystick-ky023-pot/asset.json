@@ -2,8 +2,8 @@
   "part": "joystick-ky023-pot",
   "source": {
     "script": "model.py",
-    "sha256": "c30efb20193c1e3b99029b356505b5e7d771659bcd22e63a1293d37f57a6bfa4",
-    "bytes": 1839
+    "sha256": "73f550d3ea33aa2e0e7030b7081d0440ebb0284eb82ecd0ba5b0c63a1af4b4df",
+    "bytes": 1871
   },
   "files": {
     "joystick-ky023-pot.glb": {
