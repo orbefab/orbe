@@ -72,13 +72,17 @@ pub(crate) trait Kind {
     fn next_change_after(&self, _at: Time) -> Option<Time> {
         None
     }
-    /// The settable level schedule, with the document field that holds it and that field's unit.
-    fn level(&self) -> Option<LevelField<'_>> {
+    /// The settable level schedule named `field`, with its unit.
+    fn level(&self, _field: &str) -> Option<LevelField<'_>> {
         None
     }
     /// [`level`](Self::level)'s schedule, for appending one event.
-    fn level_mut(&mut self) -> Option<&mut Schedule<Value>> {
+    fn level_mut(&mut self, _field: &str) -> Option<&mut Schedule<Value>> {
         None
+    }
+    /// Whether this part has any settable level schedule.
+    fn has_level(&self) -> bool {
+        false
     }
     /// The serial waveform, with the document field that holds it.
     fn serial(&self) -> Option<SerialField<'_>> {
@@ -242,11 +246,14 @@ macro_rules! define_kinds {
                 }
             }
 
-            /// The next contact edge, source jump, potentiometer move, or device event strictly
-            /// after `at`.
+            /// The next contact edge, source jump, potentiometer move, device event, or device
+            /// live-input change strictly after `at`.
             pub fn next_change_after(&self, at: Time) -> Option<Time> {
-                if let Some((_, events)) = self.device() {
-                    return events.next_after(at);
+                if let Some((_, events, inputs)) = self.device() {
+                    return match (events.next_after(at), inputs.next_after(at)) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
                 }
                 match self {
                     $(Model::$variant(part) => <$ty as Kind>::next_change_after(part, at),)*
@@ -254,21 +261,42 @@ macro_rules! define_kinds {
                 }
             }
 
-            /// The settable level schedule, with the document field that holds it and that field's
-            /// unit. A `steps` voltage, a `steps` current, or a potentiometer position. A `step`,
-            /// `pulse`, or `serial` source has none.
-            pub fn level(&self) -> Option<LevelField<'_>> {
+            /// The settable level schedule named `field`, with its unit: a `steps` voltage
+            /// (`voltage`), a `steps` current (`current`), a potentiometer (`position`), or a
+            /// device's live input. A `step`, `pulse`, or `serial` source has none.
+            pub fn level(&self, field: &str) -> Option<LevelField<'_>> {
                 match self {
-                    $(Model::$variant(part) => <$ty as Kind>::level(part),)*
-                    Model::Chip(_) => None,
+                    $(Model::$variant(part) => <$ty as Kind>::level(part, field),)*
+                    Model::Chip(_) => {
+                        let (row, _, inputs) = self.device()?;
+                        let index = row.inputs.iter().position(|spec| spec.name == field)?;
+                        let spec = &row.inputs[index];
+                        Some(LevelField {
+                            schedule: inputs.schedule(index),
+                            field: spec.name,
+                            unit: spec.unit,
+                        })
+                    }
                 }
             }
 
             /// [`level`](Self::level)'s schedule, for appending one event.
-            pub fn level_mut(&mut self) -> Option<&mut Schedule<Value>> {
+            pub fn level_mut(&mut self, field: &str) -> Option<&mut Schedule<Value>> {
                 match self {
-                    $(Model::$variant(part) => <$ty as Kind>::level_mut(part),)*
-                    Model::Chip(_) => None,
+                    $(Model::$variant(part) => <$ty as Kind>::level_mut(part, field),)*
+                    Model::Chip(_) => {
+                        let (row, inputs) = self.live_inputs_mut()?;
+                        let index = row.inputs.iter().position(|spec| spec.name == field)?;
+                        Some(inputs.schedule_mut(index))
+                    }
+                }
+            }
+
+            /// Whether this part has at least one settable level field.
+            pub(crate) fn has_level(&self) -> bool {
+                match self {
+                    $(Model::$variant(part) => <$ty as Kind>::has_level(part),)*
+                    Model::Chip(_) => self.device().is_some_and(|(row, _, _)| !row.inputs.is_empty()),
                 }
             }
 
@@ -399,13 +427,14 @@ pub fn engine_kinds() -> &'static [(&'static str, &'static [&'static str], usize
     KINDS
 }
 
-/// The field of every part of `kind` that a session's input changes while it runs, the one
-/// [`Model::level`] holds: a potentiometer's `position`. A source has a settable level only on a
-/// `steps` waveform, so it has none here. `None` for a kind no input changes this way.
-pub fn live_field(kind: &str) -> Option<&'static str> {
+/// The fields of every part of `kind` that a session's input changes while it runs, the ones
+/// [`Model::level`] holds: a potentiometer's `position`, and any live inputs a device kind
+/// declares. A source has a settable level only on a `steps` waveform, so it has none here.
+/// Empty for a kind no input changes this way.
+pub fn live_fields(kind: &str) -> &'static [&'static str] {
     match kind {
-        "potentiometer" => Some(crate::passive::Potentiometer::LEVEL),
-        _ => None,
+        "potentiometer" => &[crate::passive::Potentiometer::LEVEL],
+        _ => &[],
     }
 }
 
@@ -433,6 +462,8 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Ws2812(part) => &Ws2812::PINS[..part.pins.len()],
         Chip::PulsesReplay(_) => &PulsesReplay::PINS,
         Chip::Sg90(_) => &Sg90::PINS,
+        #[cfg(test)]
+        Chip::TestLive(_) => &crate::device::test_live::TestLive::PINS,
     }
 }
 
@@ -454,6 +485,8 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::PulsesReplay(part) => &part.pins,
         Chip::Esp32s3(part) => &part.pins,
         Chip::Sg90(part) => &part.pins,
+        #[cfg(test)]
+        Chip::TestLive(part) => &part.pins,
     }
 }
 

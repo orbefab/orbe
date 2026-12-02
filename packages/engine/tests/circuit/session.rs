@@ -194,7 +194,10 @@ fn a_live_potentiometer_sets_the_divider_voltage() {
         .apply(&Input {
             part: Name::new("rv1").unwrap(),
             at: Time::ZERO,
-            setting: Setting::Level(Finite::new(0.75).unwrap()),
+            setting: Setting::Level {
+                field: "position".to_string(),
+                value: Finite::new(0.75).unwrap(),
+            },
         })
         .unwrap();
     assert_eq!(applied.at, Time::from_ps(1));
@@ -209,18 +212,21 @@ fn a_potentiometer_s_position_moves_in_place_and_reads_back() {
     let mut session = opened(POT_DIVIDER);
     let rv1 = Name::new("rv1").unwrap();
     let level = |session: &Session, at: u64| {
-        let field = session.part_level(&rv1).unwrap();
+        let field = session.part_level(&rv1, "position").unwrap();
         assert_eq!((field.field, field.unit), ("position", "1"));
         field.schedule.before(Time::from_ps(at)).si.get()
     };
     assert_eq!(level(&session, 0), 0.25);
-    assert_eq!(netlist::live_field("potentiometer"), Some("position"));
-    assert_eq!(netlist::live_field("resistor"), None);
+    assert_eq!(netlist::live_fields("potentiometer"), &["position"]);
+    assert_eq!(netlist::live_fields("resistor"), &[] as &[&str]);
     let applied = session
         .apply(&Input {
             part: rv1.clone(),
             at: Time::ZERO,
-            setting: Setting::Level(Finite::new(0.8).unwrap()),
+            setting: Setting::Level {
+                field: "position".to_string(),
+                value: Finite::new(0.8).unwrap(),
+            },
         })
         .unwrap();
     assert_eq!(level(&session, applied.at.as_ps()), 0.25);
@@ -233,13 +239,20 @@ fn a_potentiometer_s_position_moves_in_place_and_reads_back() {
         session.apply(&Input {
             part: rv1.clone(),
             at: Time::ZERO,
-            setting: Setting::Level(Finite::new(1.0).unwrap()),
+            setting: Setting::Level {
+                field: "position".to_string(),
+                value: Finite::new(1.0).unwrap(),
+            },
         }),
         Err(orbe_engine::Rejected::Value(
             orbe_engine::diagnostic::ValueRule::Fraction
         ))
     );
-    assert!(session.part_level(&Name::new("rv2").unwrap()).is_none());
+    assert!(
+        session
+            .part_level(&Name::new("rv2").unwrap(), "position")
+            .is_none()
+    );
 }
 
 /// The session leaves the scope that parsed its netlist, so a session that borrowed it would
@@ -677,14 +690,24 @@ fn an_open_edge_log_matches_a_batch_run_with_the_input() {
     let input = Input {
         part: Name::new("rv1").unwrap(),
         at: Time::from_ps(input_at),
-        setting: Setting::Level(Finite::new(0.2).unwrap()),
+        setting: Setting::Level {
+            field: "position".to_string(),
+            value: Finite::new(0.2).unwrap(),
+        },
     };
     let open_landed = opened.apply(&input).unwrap().at;
     advance_at(&mut opened, &[3_000_000_000, 9_000_000_000, stop]);
     assert_eq!(opened.status(), Status::Stopped);
     let mut landed = netlist;
     let rv1 = landed.part_id(&input.part).unwrap();
-    landed.append(rv1, open_landed, Appended::Level(Finite::new(0.2).unwrap()));
+    landed.append(
+        rv1,
+        open_landed,
+        Appended::Level {
+            field: "position".to_string(),
+            value: Finite::new(0.2).unwrap(),
+        },
+    );
     let results = orbe_engine::simulate(&landed);
     let batch_edges = results.trace().unwrap().logic().unwrap().changes();
     let opened_edges = edge_list(&opened);
@@ -1268,7 +1291,10 @@ fn an_input_keeps_a_rating_and_its_first_time() {
         .apply(&Input {
             part: Name::new("v1").unwrap(),
             at: session.now(),
-            setting: Setting::Level(Finite::new(0.0).unwrap()),
+            setting: Setting::Level {
+                field: "voltage".to_string(),
+                value: Finite::new(0.0).unwrap(),
+            },
         })
         .unwrap();
     let landed = session.diagnostics();

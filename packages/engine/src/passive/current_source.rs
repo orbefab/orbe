@@ -103,7 +103,10 @@ impl Kind for CurrentSource {
     fn next_change_after(&self, at: Time) -> Option<Time> {
         self.current.next_change_after(at)
     }
-    fn level(&self) -> Option<LevelField<'_>> {
+    fn level(&self, field: &str) -> Option<LevelField<'_>> {
+        if field != "current" {
+            return None;
+        }
         let schedule = self.current.as_steps()?;
         Some(LevelField {
             schedule,
@@ -111,8 +114,13 @@ impl Kind for CurrentSource {
             unit: AMPERE,
         })
     }
-    fn level_mut(&mut self) -> Option<&mut Schedule<Value>> {
-        self.current.steps_mut()
+    fn level_mut(&mut self, field: &str) -> Option<&mut Schedule<Value>> {
+        (field == "current")
+            .then(|| self.current.steps_mut())
+            .flatten()
+    }
+    fn has_level(&self) -> bool {
+        self.current.as_steps().is_some()
     }
     fn serial(&self) -> Option<SerialField<'_>> {
         let waveform = self.current.as_serial()?;

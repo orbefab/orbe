@@ -3,9 +3,8 @@
 
 use orbe_model::{Drive, DutyTarget, Time};
 
-use super::native::{Hosting, Port};
+use super::native::{Env, Hosting, Port};
 use crate::link::{Answers, LinkRow, RecordKind};
-use crate::world::World;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Pin;
@@ -19,23 +18,23 @@ impl<D: DutyTarget> Port<D> for Pin {
         None
     }
 
-    fn take_due(&mut self, _dev: &mut Hosting<D>, _world: &World, _at: Time) -> bool {
+    fn take_due(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time) -> bool {
         unreachable!("a PWM pin has nothing due")
     }
 
-    fn input(&mut self, _dev: &mut Hosting<D>, _world: &World, _at: Time, _levels: &[bool]) {}
+    fn input(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time, _levels: &[bool]) {}
 
     fn take_records(
         &mut self,
         dev: &mut Hosting<D>,
-        world: &World,
+        env: Env<'_>,
         at: Time,
         records: &[LinkRow],
         _answers: &mut Answers,
     ) {
         for row in records {
             if let RecordKind::Duty { duty, .. } = &row.record.kind {
-                dev.call(world, at, |device, cx| device.duty(cx, at, *duty));
+                dev.call(env, at, |device, cx| device.duty(cx, at, *duty));
             }
         }
     }

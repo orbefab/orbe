@@ -15,7 +15,7 @@ mod time;
 mod world;
 
 pub use device::{
-    Ack, Cx, Device, Dir, Draw, Drawn, DutyTarget, Error, Event, Fields, I2cTarget, Idle,
+    Ack, Cx, Device, Dir, Draw, Drawn, DutyTarget, Error, Event, Fields, I2cTarget, Idle, Inputs,
     OneWireTarget, Panel, Params, PulseTarget, Settings, Shows, Slot, SpiTarget, State, Value,
     View,
 };

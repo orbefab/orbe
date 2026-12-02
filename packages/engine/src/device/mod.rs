@@ -16,6 +16,8 @@ pub(crate) mod sg90;
 pub(crate) mod spi_replay;
 pub mod ssd1306;
 pub mod st77916;
+#[cfg(test)]
+pub(crate) mod test_live;
 pub(crate) mod ws2812;
 
 pub use bmp280::Bmp280;
@@ -32,11 +34,15 @@ pub use ssd1306::Ssd1306;
 pub use st77916::St77916;
 pub use ws2812::Ws2812;
 
-use orbe_model::{Device, Event as ModelEvent, Fields, Quantity, Time, Value};
+use std::borrow::Cow;
+
+use orbe_model::{Device, Event as ModelEvent, Fields, Inputs, Quantity, Time, Value};
 
 use crate::diagnostic::{Diagnostic, ScheduleRule, ValueRule};
 use crate::name::Ref;
-use crate::netlist::{Event, MIN_GAP_PS};
+use crate::netlist::json::waveform::WirePosition;
+use crate::netlist::json::{WireValue, resolve_schedule, resolve_value};
+use crate::netlist::{Event, MIN_GAP_PS, Schedule, Value as NetValue};
 
 /// The world quantities a part of the device kind `kind` reads, by its netlist name. A scene
 /// declares each one for every such part. None for a kind that is no device, or reads none.
@@ -53,12 +59,29 @@ pub fn reads(kind: &str) -> &'static [Quantity] {
 pub(crate) struct Row {
     /// The events a part of this kind takes, from its netlist and from a session.
     pub(crate) events: &'static [EventSpec],
+    /// The live inputs a part of this kind takes, in [`orbe_model::Device::INPUTS`] order.
+    pub(crate) inputs: &'static [InputSpec],
 }
 
 impl Row {
-    /// A row whose events each have their own name and netlist field, and whose fields each
-    /// have their own name other than `t_ps`. A row that breaks this does not compile.
+    /// A row with no live inputs whose events each have their own name and netlist field, and
+    /// whose fields each have their own name other than `t_ps`. A row that breaks this does not
+    /// compile.
     pub(crate) const fn new(events: &'static [EventSpec]) -> Row {
+        Row::with_inputs(events, &[])
+    }
+
+    /// A row with both events and live inputs. Live-input names are unique, distinct from every
+    /// event field and from `t_ps`, and at most [`Inputs::MAX`]. A row that breaks this does not
+    /// compile.
+    pub(crate) const fn with_inputs(
+        events: &'static [EventSpec],
+        inputs: &'static [InputSpec],
+    ) -> Row {
+        assert!(
+            inputs.len() <= Inputs::MAX,
+            "a device declares at most 8 live inputs"
+        );
         let mut k = 0;
         while k < events.len() {
             let event = &events[k];
@@ -86,7 +109,54 @@ impl Row {
             }
             k += 1;
         }
-        Row { events }
+        let mut i = 0;
+        while i < inputs.len() {
+            let name = inputs[i].name;
+            assert!(!same(name, "t_ps"), "t_ps is reserved");
+            let mut j = 0;
+            while j < i {
+                assert!(
+                    !same(inputs[j].name, name),
+                    "each live input has its own name"
+                );
+                j += 1;
+            }
+            let mut e = 0;
+            while e < events.len() {
+                assert!(
+                    !same(events[e].field, name),
+                    "a live input shares no field with an event"
+                );
+                e += 1;
+            }
+            if let InputKind::Range {
+                min: Some(min),
+                max: Some(max),
+            } = inputs[i].kind
+            {
+                assert!(min <= max, "a live input range has min <= max");
+            }
+            i += 1;
+        }
+        Row { events, inputs }
+    }
+
+    /// Asserts at compile time that this row's live inputs match a device's `Device::INPUTS` in
+    /// order.
+    #[allow(dead_code, reason = "unwired until live-input sensors land")]
+    pub(crate) const fn check_inputs(&self, declared: &'static [&'static str]) {
+        assert!(
+            self.inputs.len() == declared.len(),
+            "Row::inputs length must match Device::INPUTS"
+        );
+        let mut k = 0;
+        while k < declared.len() {
+            assert!(
+                same(self.inputs[k].name, declared[k]),
+                "Row::inputs names must match Device::INPUTS in order"
+            );
+            k += 1;
+        }
     }
 }
 
@@ -190,6 +260,161 @@ impl Declared {
 
 /// No events, for a device kind whose row is empty.
 pub(crate) static NO_EVENTS: Events = Events::EMPTY;
+
+/// No live inputs, for a device kind whose row declares none.
+pub(crate) static NO_INPUTS: LiveInputs = LiveInputs::EMPTY;
+
+/// A live input a device declares: the name in `Device::INPUTS` and the netlist field that
+/// schedules it, its unit, and the rule its values must satisfy.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code, reason = "unwired until live-input sensors land")]
+pub(crate) struct InputSpec {
+    pub(crate) name: &'static str,
+    pub(crate) initial_field: &'static str,
+    pub(crate) events_field: &'static str,
+    pub(crate) unit: &'static str,
+    pub(crate) kind: InputKind,
+}
+
+/// What values one live input accepts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code, reason = "unwired until live-input sensors land")]
+pub(crate) enum InputKind {
+    /// Any finite number in `[min, max]`, inclusive. `None` leaves an end open.
+    Range { min: Option<f64>, max: Option<f64> },
+    /// A boolean stored as `0.0` (false) or `1.0` (true).
+    Bool,
+}
+
+impl InputSpec {
+    /// Whether `value` satisfies this input's rule.
+    pub(crate) fn holds(&self, value: f64) -> bool {
+        match self.kind {
+            InputKind::Range { min, max } => {
+                min.is_none_or(|min| value >= min) && max.is_none_or(|max| value <= max)
+            }
+            InputKind::Bool => value == 0.0 || value == 1.0,
+        }
+    }
+}
+
+/// A device part's live-input schedules, in [`orbe_model::Device::INPUTS`] order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LiveInputs(Vec<Schedule<NetValue>>);
+
+impl LiveInputs {
+    pub(crate) const EMPTY: LiveInputs = LiveInputs(Vec::new());
+
+    #[allow(dead_code, reason = "unwired until live-input sensors land")]
+    pub(crate) fn new(schedules: Vec<Schedule<NetValue>>) -> LiveInputs {
+        assert!(
+            schedules.len() <= Inputs::MAX,
+            "a device declares at most 8 live inputs"
+        );
+        LiveInputs(schedules)
+    }
+
+    pub(crate) fn schedules(&self) -> &[Schedule<NetValue>] {
+        &self.0
+    }
+
+    pub(crate) fn schedule(&self, index: usize) -> &Schedule<NetValue> {
+        &self.0[index]
+    }
+
+    pub(crate) fn schedule_mut(&mut self, index: usize) -> &mut Schedule<NetValue> {
+        &mut self.0[index]
+    }
+
+    /// The earliest change across all live-input schedules strictly after `at`.
+    pub(crate) fn next_after(&self, at: Time) -> Option<Time> {
+        self.0
+            .iter()
+            .filter_map(|schedule| schedule.next_change_after(at))
+            .min()
+    }
+
+    /// Whether any live-input schedule changes at `at`.
+    pub(crate) fn changes_at(&self, at: Time) -> bool {
+        if self.0.is_empty() {
+            return false;
+        }
+        let Some(just_before) = at.as_ps().checked_sub(1) else {
+            return false;
+        };
+        let just_before = Time::from_ps(just_before);
+        self.0
+            .iter()
+            .any(|schedule| schedule.next_change_after(just_before) == Some(at))
+    }
+
+    /// Reads every schedule with `Side::Before` at `at` into stack [`Inputs`].
+    pub(crate) fn before(&self, at: Time) -> Inputs {
+        if self.0.is_empty() {
+            return Inputs::NONE;
+        }
+        let mut out = Inputs::NONE;
+        for (k, schedule) in self.0.iter().enumerate() {
+            out = out.with(k, schedule.before(at).si.get());
+        }
+        out
+    }
+}
+
+/// Resolves one live input's wire value (a value object or a `steps` waveform, the same wire
+/// format as `Potentiometer::position`) against `spec`.
+#[allow(dead_code, reason = "unwired until live-input sensors land")]
+pub(crate) fn resolve_live_input(
+    part: &Ref,
+    spec: &InputSpec,
+    wire: WirePosition,
+    out: &mut Vec<Diagnostic>,
+) -> Option<Schedule<NetValue>> {
+    match wire {
+        WirePosition::Value(value) => {
+            let (ok, value) = check_live_value(part, Cow::Borrowed(spec.name), spec, value, out);
+            ok.then_some(Schedule {
+                initial: value,
+                events: Vec::new(),
+            })
+        }
+        WirePosition::Steps(steps) => resolve_schedule(
+            part,
+            spec.events_field,
+            spec.initial_field,
+            steps.initial,
+            steps.events,
+            |field, wire, out| check_live_value(part, field, spec, wire, out),
+            out,
+        )
+        .map(|(initial, events)| Schedule { initial, events }),
+    }
+}
+
+#[allow(dead_code, reason = "unwired until live-input sensors land")]
+fn check_live_value(
+    part: &Ref,
+    field: Cow<'static, str>,
+    spec: &InputSpec,
+    wire: WireValue,
+    out: &mut Vec<Diagnostic>,
+) -> (bool, NetValue) {
+    let si = wire.value;
+    let number = si.get();
+    let resolved = resolve_value(part, field.clone(), spec.unit, false, wire, out);
+    let mut ok = resolved.is_some();
+    let value = resolved.unwrap_or(NetValue { si });
+    if !spec.holds(number) {
+        ok = false;
+        out.push(Diagnostic::NetlistValue {
+            part: part.clone(),
+            field,
+            value: number,
+            rule: ValueRule::Range,
+        });
+    }
+    (ok, value)
+}
 
 /// A device part's events in time order. Only parse and `Netlist::append` build one, so each is
 /// after t = 0 and at least [`MIN_GAP_PS`] after the one before.

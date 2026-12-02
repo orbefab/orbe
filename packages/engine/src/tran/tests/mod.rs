@@ -10,6 +10,7 @@ mod fixtures;
 mod inputs;
 mod limits;
 mod link;
+mod live_inputs;
 mod network;
 mod onewire;
 mod predict;

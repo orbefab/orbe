@@ -353,15 +353,20 @@ impl Breakpoints {
         edge.min(ramp_end)
     }
 
-    /// `changer`'s edge at `at`, appended after every change it had, which is before `stop`. A
-    /// changer with an entry waits on an earlier change, and its walk reaches `at` in turn.
+    /// `changer`'s edge at `at`, which is before `stop`. A changer with an earlier entry waits on
+    /// that earlier change, and its walk reaches `at` in turn. A changer whose existing entry is
+    /// later moves forward to `at`, as when a second live input on the same part lands before
+    /// another field's scheduled change.
     pub(crate) fn arm(&mut self, changer: Changer, at: Time) {
-        if !self
+        let earlier = self
             .edges
             .iter()
-            .any(|&Reverse((_, other))| other == changer)
-        {
-            self.edges.push(Reverse((at, changer)));
+            .find(|&&Reverse((_, other))| other == changer)
+            .map(|&Reverse((time, _))| time);
+        match earlier {
+            None => self.edges.push(Reverse((at, changer))),
+            Some(time) if at < time => self.retarget(changer, Some(at)),
+            Some(_) => {}
         }
     }
 
