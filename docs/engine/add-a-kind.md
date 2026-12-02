@@ -47,14 +47,14 @@ The compiler makes each kind answer every method. It cannot tell whether the ans
 - `conduction` says how the part carries a steady current. `orbe check` follows it to find an LED with nothing in series to limit its current.
 - `dc_paths` lists the pin pairs that conduct at DC. A pair left out makes `net.floating` report a net that is driven.
 - `quantities` and `observe` must agree in order and count.
-- `charges` returns an `OwnedCapacitor` per capacitor the part owns. Set `sized_by_kind` to `true` on one whose value is a constant of the kind's law, such as the op-amp's integrator, and `false` on one a netlist field sets. A debug run warns when a capacitor marked `true` is small enough that Newton's current floor reads as step error.
+- `charges` returns an `OwnedCapacitor` per capacitor the part owns. A capacitor whose value is a constant of the kind's law, such as the op-amp's integrator `C_INT`, must be large enough that Newton's current floor stays far below its truncation tolerance.
 - A setting from a session goes through `level` or `serial`. A switch's contact is the one setting with its own arm, in `packages/engine/src/session/input.rs`.
 
 ## Add the tests
 
 - Add `packages/engine/tests/netlist/<kind>.rs` and its `mod` line in `main.rs`. Parse a part with every field and check the fields, `pin_names`, `quantities` and `ratings`. Break each field and check its diagnostic.
 - Add an example under `packages/engine/tests/circuits/<name>/` that runs the kind. When ngspice has a model for it, add the kind's deck line and pins to `packages/engine/scripts/ngspice_refs.py` and commit `deck.cir` and `ngspice.json`. [reference.md](reference.md) says how. When it does not, the script skips the example on its own. Say why under that page's skips, and add a branch for the kind to `matches_its_reference` in `packages/engine/tests/circuit/runs/ngspice.rs`, which otherwise fails on an example with no `ngspice.json`. Add the example's name to that file's list of examples too.
-- The catalog's tests need no edit. They check that every row has a unique name and unique pins, and that `orbe check` lists every wire kind except `esp32s3`.
+- The catalog's tests need no edit. They check that every row has a unique name and unique pins, and that `orbe check` lists every wire kind.
 
 ## Write the docs
 
