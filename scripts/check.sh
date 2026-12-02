@@ -4,8 +4,8 @@
 # `lint` runs shellcheck on every tracked shell script, ruff on every tracked
 # Python file, `scripts/core-deps.sh`, rustfmt, clippy, and clippy on orbe-model, orbe-scene,
 # orbe-session and orbe-wasm for wasm32.
-# `fast` runs `lint`, then `rust`, except when `scripts/ci-engine-changed.sh --worktree origin/main`
-# says no engine paths changed (including uncommitted and untracked edits), in which case it skips
+# `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
+# prints `engine=false` (including uncommitted and untracked edits), in which case it skips
 # Rust lint and tests and runs shellcheck and ruff only. `ORBE_CHECK_ALL=1` forces everything.
 # `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`.
 # `orbe-avr` and `orbe-microchip` are in that workspace run. Pass `--partition <spec>` (such as
@@ -106,10 +106,10 @@ engine_changed() {
   if [[ -n ${ORBE_CHECK_ALL:-} && ${ORBE_CHECK_ALL} != 0 ]]; then
     return 0
   fi
-  if ! out=$(scripts/ci-engine-changed.sh --worktree origin/main 2>/dev/null); then
+  if ! out=$(scripts/ci-scope.sh --worktree origin/main 2>/dev/null); then
     return 0
   fi
-  [[ $out != "run=false" ]]
+  ! printf '%s\n' "$out" | grep -qx 'engine=false'
 }
 
 fast_all() {
