@@ -49,7 +49,7 @@ The firmware is `build/<sketch>.ino.hex`. orbe runs a stock library, such as `"D
 ```
 
 - Not `button.ino.eep`. With no EEPROM data it has no data record, and `orbe check` reports `error[scene.param]`.
-- Not `.elf` or `.bin`. `orbe check` refuses them as "not text".
+- Not `.elf` or `.bin`. `orbe check` refuses them because line 1 is not an Intel HEX record.
 - Not `button.ino.with_bootloader.hex`. It runs, but it carries the bootloader too.
 
 Paths start at the scene's folder. Compile and `orbe open` again after each sketch change. `cpu=atmega328old` changes only the upload bootloader, and the `.hex` stays the same.
