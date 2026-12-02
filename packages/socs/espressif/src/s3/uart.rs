@@ -1133,6 +1133,15 @@ impl Uarts {
             .min_by_key(|edge| (edge.at, edge.port))
     }
 
+    /// The earliest frame end strictly before `before`, if any port's shifter finishes then.
+    pub(crate) fn tx_end_before(&self, before: Tick) -> Option<Tick> {
+        self.ports
+            .iter()
+            .filter_map(|port| port.tx.as_ref().map(|tx| tx.end))
+            .filter(|&end| end < before)
+            .min()
+    }
+
     pub(crate) fn take_edge(&mut self, port: usize) -> Option<Edge> {
         let edge = self.ports[port].take_edge()?;
         Some(Edge {

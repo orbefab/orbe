@@ -775,9 +775,11 @@ impl Esp32s3 {
 
     /// Drives each UART TXD edge due at a tick whose instructions have all run. An edge that
     /// moves a netted pad waits for its `Moved` halt, and the others change the pad at once.
-    /// A frame that ends here queues the next byte's start bit, and that edge is driven before
-    /// the cores run on. A frame that meets a divider or a clock the model does not shift ends
-    /// the run, naming the PC after the last UART store.
+    /// Once a moving edge clamps `bound` to its tick, every other port's edge at that same tick
+    /// — including a start bit queued by a frame or idle gap ending there — is collected into
+    /// the same `Moved` halt, while edges at later ticks wait for the host's input from it.
+    /// A frame that meets a divider or a clock the model does not shift ends the run, naming
+    /// the PC after the last UART store.
     fn settle_uart(&mut self) {
         let Some(through) = self.now().0.checked_sub(1) else {
             return;
@@ -785,8 +787,11 @@ impl Esp32s3 {
         let mut bound = Tick(through);
         let apb = self.soc.clock.source.apb();
         loop {
-            let mut moved = false;
             while let Some(edge) = self.soc.uart.next_edge(bound) {
+                if let Some(end) = self.soc.uart.tx_end_before(edge.at) {
+                    self.soc.uart.settle(end, &self.soc.gpio, apb);
+                    continue;
+                }
                 let signal = uart::SIGNAL[usize::from(edge.port)];
                 let queued = self.moves.iter().rev().find(|m| m.1 == signal);
                 let moves = match queued {
@@ -803,8 +808,7 @@ impl Esp32s3 {
                         .uart
                         .note_moved_start(usize::from(edge.port), edge.at);
                     bound = edge.at;
-                    moved = true;
-                    break;
+                    continue;
                 }
                 if queued.is_none() {
                     self.soc.gpio.set_signal(signal, edge.level);
@@ -815,7 +819,7 @@ impl Esp32s3 {
                     .after_edge(usize::from(edge.port), edge.at, &self.soc.gpio, apb);
             }
             self.soc.uart.settle(bound, &self.soc.gpio, apb);
-            if moved || self.soc.uart.next_edge(bound).is_none() {
+            if self.soc.uart.next_edge(bound).is_none() {
                 break;
             }
         }
