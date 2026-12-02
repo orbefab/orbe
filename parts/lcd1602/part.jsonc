@@ -12,7 +12,7 @@
   "part": "lcd1602",
   "version": "0.1.1",
   "title": "LCD display module, 16 x 2 blue, HD44780, parallel",
-  "summary": "Blue 16 x 2 character LCD module with an HD44780U on a 4-bit or 8-bit parallel bus and a 16-pin header. LiquidCrystal drives it.",
+  "summary": "Blue 16 x 2 HD44780U character LCD (4- or 8-bit parallel, 16-pin header); LiquidCrystal drives it. Glass reads blank when V0 is within 3 V of VDD.",
   "tags": ["lcd", "1602", "16x2", "hd44780", "parallel", "liquidcrystal", "display", "screen", "character-lcd"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -97,7 +97,11 @@
     {
       "what": "blue transmissive visibility",
       "pins": ["A", "K"],
-      "why": "Text on real blue transmissive glass needs the backlight, so the simulated text reading is blank while the backlight is dark or the contrast is too low.",
+      "why": "Text on real blue transmissive glass needs the backlight, so the simulated text reading is blank while the backlight is dark or V0 is within 3 V of VDD.",
+    },
+    {
+      "what": "CGRAM custom characters in text readings",
+      "why": "The glass draws custom 5x8 CGRAM glyphs, and the text reading returns each custom character (0x00 to 0x0f) as a box (□).",
     },
   ],
 }

@@ -19,7 +19,7 @@
   "part": "relay-module-1ch",
   "version": "0.2.2",
   "title": "Relay module, 1 channel, 5 V",
-  "summary": "Keyes KY-019 style active-high 5 V relay module with a Songle SRD-05VDC-SL-C, S8050, 1N4007 and indicator LED. Its SPDT contacts are rated 7 A at 28 V DC.",
+  "summary": "Keyes KY-019 active-high SPDT relay module (SRD-05VDC-SL-C, 7 A/28 V DC). Its 70 ohm coil draws ~70 mA at 5 V (~67 mA at 4.7 V); read @<id>.k.i.",
   "tags": ["relay", "module", "songle", "5v", "ky-019"],
   "license": "MIT OR Apache-2.0",
   "docs": {

@@ -102,5 +102,9 @@
       "what": "backpack power LED",
       "why": "The real backpack has a small red power LED, and the simulated module leaves it out.",
     },
+    {
+      "what": "CGRAM custom characters in text readings",
+      "why": "The glass draws custom 5x8 CGRAM glyphs, and the text reading returns each custom character (0x00 to 0x0f) as a box (□).",
+    },
   ],
 }
