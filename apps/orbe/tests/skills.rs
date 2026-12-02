@@ -1,6 +1,6 @@
 //! The skills `orbe skills` prints, held to this binary. The core skill's worked example runs
 //! from an empty folder and prints what the skill shows, each topic's examples run too, and
-//! core stays within 8 KB and every other skill within 6 KB.
+//! each skill stays within its budget.
 
 #![cfg(target_os = "linux")]
 
@@ -36,8 +36,7 @@ fn the_core_examples_run_from_an_empty_folder_as_shown() {
     assert!(sessions[0].contains("\n$ orbe test\n"));
 }
 
-/// Each topic's console examples run as shown. `parts` starts from an empty folder. The
-/// others start from the core skill's worked example.
+/// Each topic's console examples run as shown, from the core skill's worked example.
 #[test]
 fn the_topic_examples_run_as_shown() {
     let runtime = Runtime::new();
@@ -51,30 +50,23 @@ fn the_topic_examples_run_as_shown() {
         .collect();
     assert!(names.len() > 3, "{names:?}");
     for name in &names {
-        let owned;
-        let dir = if name == "parts" {
-            owned = tempfile::tempdir().unwrap();
-            owned.path()
-        } else {
-            owned = worked_example();
-            owned.path()
-        };
-        let sessions = run_blocks(&skill(name), dir);
-        if matches!(name.as_str(), "parts" | "breadboards" | "sessions-and-time") {
+        let project = worked_example();
+        let sessions = run_blocks(&skill(name), project.path());
+        if matches!(name.as_str(), "scenes" | "testing") {
             assert!(!sessions.is_empty(), "{name} shows no console example");
         }
     }
 }
 
-/// Core stays short enough to read before every build. A topic stays short enough to load
-/// for one question.
+/// A ceiling that catches a runaway skill, such as a pasted catalog. Review keeps each skill
+/// short. Core is read before every build, so its ceiling is lower.
 #[test]
 fn each_skill_stays_within_its_budget() {
     let runtime = Runtime::new();
     let list = runtime.orbe(Path::new("."), &["skills", "list"]).ok();
     for name in list.stdout.lines().map(|l| l.split(' ').next().unwrap()) {
         let size = skill(name).len();
-        let limit = if name == "core" { 8 * 1024 } else { 6 * 1024 };
+        let limit = if name == "core" { 8 * 1024 } else { 12 * 1024 };
         assert!(
             size <= limit,
             "`orbe skills get {name}` prints {size} bytes, over {limit}"
@@ -192,24 +184,7 @@ fn skills_list_and_get_print_text_and_json_and_name_the_skills_on_a_typo() {
         .lines()
         .map(|l| l.split(' ').next().unwrap())
         .collect();
-    assert_eq!(
-        names,
-        [
-            "core",
-            "arduino",
-            "esp32",
-            "boards",
-            "parts",
-            "scenes",
-            "breadboards",
-            "sessions-and-time",
-            "tests",
-            "ratings",
-            "errors",
-            "page",
-            "not-simulated",
-        ]
-    );
+    assert_eq!(names, ["core", "arduino", "esp32", "scenes", "testing"]);
 
     let json = runtime
         .orbe(here, &["skills", "list", "--json"])
@@ -229,7 +204,15 @@ fn skills_list_and_get_print_text_and_json_and_name_the_skills_on_a_typo() {
     assert_eq!(typo.code, 2);
     assert_eq!(
         typo.stderr,
-        "error[usage]: no skill named `cor`\n  hint: the skills are core, arduino, esp32, boards, parts, scenes, breadboards, sessions-and-time, tests, ratings, errors, page, not-simulated\n"
+        "error[usage]: no skill named `cor`\n  hint: the skills are core, arduino, esp32, scenes, testing\n"
+    );
+    let old = runtime.orbe(here, &["skills", "get", "breadboards"]);
+    assert_eq!(old.code, 2);
+    assert!(
+        old.stderr
+            .starts_with("error[usage]: no skill named `breadboards`\n"),
+        "{}",
+        old.stderr
     );
     let typo = runtime
         .orbe(here, &["skills", "get", "cor", "--json"])
