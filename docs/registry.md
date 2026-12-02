@@ -203,6 +203,37 @@ A part's `format` covers its `model`, its params and its readings. A change an e
 
 `orbe add <id>` downloads the latest version of that part or Block from `@orbefab` and writes the published files into the project. A part goes to `parts/<id>/`, and the parts it is built from go to `parts/<id>/parts/<dep>/`. `model.py` and `asset.json` are not in that copy. The GLB is. A Block writes its scene, firmware, tests and README, and the parts its scene names, the same way. The project owns those copies. `orbe` reads them as they are and does not compare them to the registry. `@<registry>/<id>` is refused: this orbe reads `@orbefab` only. `orbe check`, `orbe open`, `orbe test` and `orbe show` never use the network.
 
+## A part's 3D model
+
+A part's body model is `<id>.glb`, built from `model.py` in its folder by the asset step, which `scripts/model.sh` runs. Users never run it, and it stays off CI. The step runs `model.py` into a temporary folder, then reads that raw GLB and its anchors with `--raw`. It does not read the GLB already in the part folder. With no ids, it runs every part that has `model.py`. For each part that passes every check, it writes:
+
+- `<id>.glb`, the merged model. The merge keeps the names of the nodes that leg and socket anchors name, and merges pads into the body to save draw calls.
+- `<id>.anchors.json`, copied unchanged. A part with no leads of its own, such as `nano-board`, has none.
+- `asset.json`, with the source, the SHA-256 and size of each file written, the box in mm, the kept nodes, the draw calls and what each check measured. `source.script` is `model.py`, and `source.sha256` is that file's SHA-256.
+
+A part that fails a check gets no files. The step prints the check and the reason, goes on to the next part, and exits 1 at the end. Files from an earlier run stay as they were. An input the step cannot read, such as an anchors file with no `also` list, fails its part the same way. The same bytes on every run are proven on Linux x86_64.
+
+### The checks
+
+Lengths are in the part frame, in mm with +Z up and the seating plane at z = 0.
+
+A lead is the mesh of the node an anchor names. The anchors check takes a lead's tip from that node's own vertices, so a node whose mesh sits on a child node fails. Seating and composition exempt the nodes the anchors name in `node` and `also`, and not the nodes under them. A vertex whose coordinates are not finite numbers fails on any node, the exempt nodes included. On a lead's own node the anchors check, which runs first, fails it; elsewhere seating and composition do.
+
+| Check | Passes when |
+| --- | --- |
+| frame | The scene has one root node, and it carries only glTF's -90 degree turn about X. |
+| anchors | Each anchor has an integer `lead`, a `node` name, an `also` list of names, an `at` and a unit `axis` of three numbers each, and a `kind` of leg, socket or pad. Each lead in `pins` has exactly one anchor, and each anchor's lead is in `pins`. Each anchor's `node` and every node in its `also` exist once. `node` has vertices of its own. Its tip, the centroid of its vertices within 0.001 mm of the furthest along `axis`, is within 0.01 mm of `at`. A socket cut into the body, such as a breadboard's hole, has `"node": null`, and some vertex of the model is within 1 mm of its `at`. |
+| seating | No node reaches more than 0.01 mm below z = 0, except the nodes an anchor names. |
+| names | Each node that `view` and `joints` name exists once. |
+| merge | The merge keeps the nodes that `view` and `joints` name, and the `node` and `also` of each anchor. A socket with no node keeps none. Every other node loses its name and joins one mesh per material, and identical meshes are shared. Each kept node exists once afterwards, and the scene still has nodes to draw. |
+| composition | Only for a part with children. The part's model, each child's model and each model below those, placed by each parent's `layout` with its full rotation, stay within 0.01 mm of z = 0 or above, except at the nodes their anchors name. An `at` of two numbers sits at z = 0. A child is the merged GLB in its folder, where pads have no names, so a pad of such a child that reaches below z = 0 fails composition by name. A part that holds itself fails. |
+
+Composition needs each child's `asset.json`. A part with children and no body of its own has none, so a part that holds one fails composition, and the children below it are not placed. `part.jsonc` does not say whether a part has a body, so the step cannot tell such a part from one whose model has not been brought in yet.
+
+### What cargo test checks
+
+`cargo test` checks every catalog part, without Node. Every part must have `model.py`, `<id>.glb` and `asset.json`. The hashes and sizes in `asset.json` must match the files, and `model.py`'s SHA-256 must equal `source.sha256`, with a mismatch telling you to run `scripts/model.sh <id>`. The anchors' leads must equal the leads in `pins`, and each anchor's `at` must sit inside the box `asset.json` records, with a unit `axis`. The test reads the node names from the GLB's JSON chunk. They must equal `kept_nodes`, and `kept_nodes` must equal what the merge keeps by `part.jsonc` and the anchors, with each anchor's `node` and `also` in the GLB once. The test reads no vertices, so the geometry checks stay with the asset step and `scripts/check-assets.sh`.
+
 ## Not in this version
 
 - Running a Block's tests during the build. `orbe test` checks those. The build runs the same check as `orbe check` on every Block scene, and on every part at its examples, as [What the build checks](#what-the-build-checks) says.

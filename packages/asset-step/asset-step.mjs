@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The asset step: checks a part's body model and writes the merged GLB and asset.json.
-// scripts/model.sh builds a part from model.py and runs this step. See docs/asset-step.md.
+// scripts/model.sh builds a part from model.py and runs this step. See docs/registry.md, "A part's 3D model".
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
