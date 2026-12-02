@@ -1,3 +1,11 @@
+---
+name: release
+description: "Release orbe: cut, check, tag and publish a vX.Y.Z release, including the patch-release path, card pictures, draft archive checks and newcomer install. Use when explicitly preparing, tagging, checking or publishing an orbe release."
+disable-model-invocation: true
+metadata:
+  internal: "true"
+---
+
 # Releasing
 
 Follow these steps in order for every release tag `vX.Y.Z`.
