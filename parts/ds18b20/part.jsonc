@@ -3,7 +3,7 @@
 // ROM: family 0x28, a 48-bit serial and a CRC. The serial comes from the part's name in the
 // scene unless the `serial` param sets it, so two sensors on one bus differ by default.
 {
-  "format": 7,
+  "format": 8,
   "part": "ds18b20",
   "version": "0.1.0",
   "title": "DS18B20 1-Wire digital thermometer (TO-92)",
