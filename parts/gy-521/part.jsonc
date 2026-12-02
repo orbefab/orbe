@@ -1,0 +1,139 @@
+// GY-521 MPU-6050 module. The circuit is the MPU6050-V1-SCH schematic on the Arduino
+// Playground: a 5-pin 3.3 V LDO (pins I, GND, en, by, O) from VCC, 4.7 kohm pull-ups from
+// SCL and SDA to 3.3 V, a 4.7 kohm pull-down on AD0, a power LED through 1 kohm, CLKIN and
+// FSYNC grounded, and VLOGIC on 3.3 V. The catalog's LP2985-33 has that LDO's pinout and
+// stands in for it. The schematic's capacitors are 4.7 uF on VCC, 10 uF and 100 nF on 3.3 V,
+// 100 nF on VDD and 10 nF on VLOGIC. They are drawn and left unwired, as the boards' rail
+// capacitors are. Its 100 nF on REGOUT and 2.2 nF on CPOUT sit on pins the engine does not model
+// and are left out. Pin order is the board's silkscreen. The 21 x 16 mm
+// outline is the ProtoSupplies listing. Part positions follow the board photos.
+{
+  "format": 8,
+  "part": "gy-521",
+  "version": "0.1.0",
+  "title": "GY-521 MPU-6050 accelerometer and gyro module",
+  "summary": "MPU-6050 six-axis motion module with a 3.3 V regulator, I2C pull-ups and an 8-pin header. VCC takes 5 V. It boots asleep at address 0x68, or 0x69 with AD0 high.",
+  "tags": ["gy-521", "mpu6050", "mpu-6050", "imu", "accelerometer", "gyroscope", "gyro", "motion", "tilt", "sensor", "i2c", "breakout", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "PS-MPU-6000A-00 Rev 3.4": "https://web.archive.org/web/20240206112811/https://invensense.tdk.com/wp-content/uploads/2015/02/MPU-6000-Datasheet1.pdf",
+    "RM-MPU-6000A-00 Rev 4.2": "https://web.archive.org/web/20231224021243/https://invensense.tdk.com/wp-content/uploads/2015/02/MPU-6000-Register-Map1.pdf",
+    "MPU6050-V1-SCH (GY-521 schematic)": "https://playground.arduino.cc/uploads/Main/MPU6050-V1-SCH/index.jpg",
+    "GY-521 module listing": "https://protosupplies.com/product/mpu-6050-gy-521-3-axis-accel-gryo-sensor-module/"
+  },
+  "real": {
+    "generic": true,
+    "maker": null,
+    "number": "GY-521",
+    "datasheet": "PS-MPU-6000A-00 Rev 3.4"
+  },
+  "uses": {
+    "mpu6050": "0.1.0",
+    "pin-header-1x8": "0.1.0",
+    "lp2985-sot23-5": "0.2.3",
+    "resistor-0603": "0.2.0",
+    "capacitor-0603": "0.2.0",
+    "capacitor-tantalum-3216": "0.2.3",
+    "led-0603": "0.2.3"
+  },
+  "params": {
+    "accel_x": { "default": 0 },
+    "accel_y": { "default": 0 },
+    "accel_z": { "default": 1 },
+    "gyro_x": { "default": 0 },
+    "gyro_y": { "default": 0 },
+    "gyro_z": { "default": 0 }
+  },
+  "parts": {
+    "j": { "type": "pin-header-1x8" },
+    "u": {
+      "type": "mpu6050",
+      "accel_x": { "param": "accel_x" },
+      "accel_y": { "param": "accel_y" },
+      "accel_z": { "param": "accel_z" },
+      "gyro_x": { "param": "gyro_x" },
+      "gyro_y": { "param": "gyro_y" },
+      "gyro_z": { "param": "gyro_z" }
+    },
+    "reg": { "type": "lp2985-sot23-5" },
+    "c_in": { "type": "capacitor-0603", "capacitance": "4.7u", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_out": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_3v3": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_vdd": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_io": { "type": "capacitor-0603", "capacitance": "10n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "r_scl": { "type": "resistor-0603", "resistance": "4.7k" },
+    "r_sda": { "type": "resistor-0603", "resistance": "4.7k" },
+    "r_ad0": { "type": "resistor-0603", "resistance": "4.7k" },
+    "r_led": { "type": "resistor-0603", "resistance": "1k" },
+    "led": { "type": "led-0603", "color": "red" }
+  },
+  "wires": [
+    ["j.1", "reg.IN", { "kind": "trace" }],
+    ["j.1", "reg.ON_OFF", { "kind": "trace" }],
+    ["j.2", "reg.GND", { "kind": "trace" }],
+    ["j.2", "u.GND", { "kind": "trace" }],
+    ["j.2", "u.CLKIN", { "kind": "trace" }],
+    ["j.2", "u.FSYNC", { "kind": "trace" }],
+    ["j.2", "r_ad0.b", { "kind": "trace" }],
+    ["j.2", "led.cathode", { "kind": "trace" }],
+    ["reg.OUT", "u.VDD", { "kind": "trace" }],
+    ["reg.OUT", "u.VLOGIC", { "kind": "trace" }],
+    ["reg.OUT", "r_scl.a", { "kind": "trace" }],
+    ["reg.OUT", "r_sda.a", { "kind": "trace" }],
+    ["reg.OUT", "r_led.a", { "kind": "trace" }],
+    ["r_led.b", "led.anode", { "kind": "trace" }],
+    ["j.3", "u.SCL", { "kind": "trace" }],
+    ["j.3", "r_scl.b", { "kind": "trace" }],
+    ["j.4", "u.SDA", { "kind": "trace" }],
+    ["j.4", "r_sda.b", { "kind": "trace" }],
+    ["j.5", "u.AUX_DA", { "kind": "trace" }],
+    ["j.6", "u.AUX_CL", { "kind": "trace" }],
+    ["j.7", "u.AD0", { "kind": "trace" }],
+    ["j.7", "r_ad0.a", { "kind": "trace" }],
+    ["j.8", "u.INT", { "kind": "trace" }]
+  ],
+  "layout": {
+    "j": { "at": [0, -6.73, 0] },
+    "u": { "at": [0, 1.0, 4.14] },
+    "reg": { "at": [-6.5, -2.0, 4.14], "rotate": [0, 0, 90] },
+    "c_in": { "at": [-9.3, -2.0, 4.14], "rotate": [0, 0, 90] },
+    "c_out": { "at": [-4.0, -3.6, 4.14] },
+    "c_3v3": { "at": [-4.0, 1.0, 4.14], "rotate": [0, 0, 90] },
+    "c_io": { "at": [-3.0, 3.2, 4.14] },
+    "c_vdd": { "at": [3.0, 3.2, 4.14] },
+    "r_scl": { "at": [2.0, -3.6, 4.14], "rotate": [0, 0, 90] },
+    "r_sda": { "at": [3.5, -3.6, 4.14], "rotate": [0, 0, 90] },
+    "r_ad0": { "at": [5.0, -3.6, 4.14], "rotate": [0, 0, 90] },
+    "led": { "at": [7.0, 0.0, 4.14], "rotate": [0, 0, 90] },
+    "r_led": { "at": [8.6, 0.0, 4.14], "rotate": [0, 0, 90] }
+  },
+  "pins": {
+    "VCC": "j.1",
+    "GND": "j.2",
+    "SCL": "j.3",
+    "SDA": "j.4",
+    "XDA": "j.5",
+    "XCL": "j.6",
+    "AD0": "j.7",
+    "INT": "j.8"
+  },
+  "not_simulated": [
+    {
+      "what": "the auxiliary bus and the interrupt pin",
+      "pins": ["XDA", "XCL", "INT"],
+      "why": "The real module brings out the MPU-6050's second I2C bus and INT, and the simulated chip leaves them undriven and warns when a sketch turns them on."
+    },
+    {
+      "what": "noise, offsets and the sample rate",
+      "why": "A real GY-521 reads with noise and offsets and updates at its sample rate, and the simulated one reads the values set on it at each transfer."
+    },
+    {
+      "what": "the rail capacitors",
+      "why": "They smooth the real board's supply, and the simulation leaves rail capacitors out."
+    },
+    {
+      "what": "motion of the board",
+      "why": "Turning a real GY-521 changes its readings, and the simulated one does not move: set its axes to the motion you want to test."
+    }
+  ]
+}

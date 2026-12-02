@@ -24,7 +24,7 @@ use crate::world::{Quantity, World};
 use crate::chip::Ne555;
 use crate::device::{
     Bmp280, Cst816, Declared, Dht22, Ds18b20, Events, HcSr04, Hd44780, Hd44780I2c, LiveInputs,
-    Max7219, PulsesReplay, Row, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
+    Max7219, Mpu6050, PulsesReplay, Row, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
 
@@ -331,6 +331,7 @@ impl Model {
             | Chip::Ds18b20(_)
             | Chip::HcSr501(_)
             | Chip::Bmp280(_)
+            | Chip::Mpu6050(_)
             | Chip::Hc595(_)
             | Chip::HcSr04(_)
             | Chip::Max7219(_)
@@ -356,6 +357,7 @@ impl Model {
             Chip::Ds18b20(_) => Some((&crate::device::ds18b20::ROW, no_events, no_inputs)),
             Chip::HcSr501(dev) => Some((&crate::device::hc_sr501::ROW, no_events, &dev.inputs)),
             Chip::Bmp280(_) => Some((&crate::device::bmp280::ROW, no_events, no_inputs)),
+            Chip::Mpu6050(dev) => Some((&crate::device::mpu6050::ROW, no_events, &dev.inputs)),
             Chip::Hc595(_) => Some((&crate::device::hc595::ROW, no_events, no_inputs)),
             Chip::HcSr04(dev) => Some((&crate::device::hc_sr04::ROW, no_events, &dev.inputs)),
             Chip::Max7219(_) => Some((&crate::device::max7219::ROW, no_events, no_inputs)),
@@ -393,6 +395,7 @@ impl Model {
             | Chip::Ds18b20(_)
             | Chip::HcSr501(_)
             | Chip::Bmp280(_)
+            | Chip::Mpu6050(_)
             | Chip::Hc595(_)
             | Chip::HcSr04(_)
             | Chip::Max7219(_)
@@ -415,6 +418,7 @@ impl Model {
             #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(dev) => Some((&crate::device::test_live::ROW, &mut dev.inputs)),
             Chip::HcSr501(dev) => Some((&crate::device::hc_sr501::ROW, &mut dev.inputs)),
+            Chip::Mpu6050(dev) => Some((&crate::device::mpu6050::ROW, &mut dev.inputs)),
             Chip::Ne555(_)
             | Chip::Atmega328p(_)
             | Chip::Ds18b20(_)
@@ -628,6 +632,7 @@ pub enum Chip {
     Ds18b20(Box<Ds18b20>),
     HcSr501(Box<crate::device::HcSr501>),
     Bmp280(Box<Bmp280>),
+    Mpu6050(Box<Mpu6050>),
     Hc595(Box<crate::device::Hc595>),
     HcSr04(Box<HcSr04>),
     Max7219(Box<Max7219>),

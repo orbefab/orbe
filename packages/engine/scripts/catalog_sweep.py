@@ -45,6 +45,7 @@ EXCLUSIONS = {
     "esp32s3-qfn56": "esp32s3 runs firmware, which a SPICE deck cannot",
     "bmp280": "digital I2C/SPI sensor behavioral model, not an analog SPICE device",
     "ds18b20": "digital 1-Wire sensor behavioral model, not an analog SPICE device",
+    "mpu6050": "digital I2C motion sensor behavioral model, not an analog SPICE device",
     "dht22": "digital single-wire sensor behavioral model, not an analog SPICE device",
     "hc-sr501": "digital PIR module behavioral model, not an analog SPICE device",
     "hc595-dip16": "digital shift-register behavioral model, not an analog SPICE device",
