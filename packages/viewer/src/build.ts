@@ -291,10 +291,12 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
       node: namedNode(body, joint.node, instance.part),
       owner: group,
       axis: turn,
-      angle: (value) => ((value - by.min) / (by.max - by.min) - 0.5) * radians,
+      angle: joint.continuous
+        ? (value) => value * radians
+        : (value) => ((value - by.min) / (by.max - by.min) - 0.5) * radians,
       channel: horn ? hornChannel : paramChannel,
       horn,
-      value: horn ? 90 : typeof own === "number" ? own : (by.min + by.max) / 2,
+      value: horn ? 90 : typeof own === "number" ? own : joint.continuous ? 0 : (by.min + by.max) / 2,
     });
   }
   group.add(body);

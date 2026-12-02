@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Tests only: expose `orbe-engine/test-live` for headed viewer checks on a format-8 test fixture.
+test-live = ["orbe-session/test-live"]
+
 [dependencies]
 orbe-registry.workspace = true
 orbe-scene.workspace = true

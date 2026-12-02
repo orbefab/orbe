@@ -25,11 +25,14 @@ import { speedText } from "./speed";
 import {
   type Control,
   formatValue,
+  groupParamControls,
   IDLE,
   nearest,
   nextThumb,
   paramControl,
+  type ParamGroup,
   shownValue,
+  stepValue,
   type Thumb,
   type ThumbEvent,
   worldControl,
@@ -162,26 +165,18 @@ const field = {
   padding: "1px 4px",
 } as const;
 
-/** One control's thumb and its number, for a world quantity or a part's live param. A pointer
- * sends `set` when it lets go, the keyboard once no key is down for {@link SETTLE_MS}, and the
- * number when Enter is pressed. From then until the session answers and a frame follows, the
- * thumb holds the sent value. */
-function Slider({
-  control,
-  frame,
-  off,
-  send,
-}: {
-  control: Control;
-  frame: number;
-  off: boolean;
-  send: (command: Command) => Promise<boolean>;
-}) {
-  const values = control.stops;
+const buttonStyle = {
+  font: "inherit",
+  color: "inherit",
+  background: "var(--stage-field, #2a2f37)",
+  border: "1px solid var(--stage-field-border, #4a5058)",
+  borderRadius: "var(--radius, 4px)",
+  padding: "1px 7px",
+} as const;
+
+function useThumb(control: Control, frame: number, send: (command: Command) => Promise<boolean>) {
   const [thumb, setThumb] = useState<Thumb>(IDLE);
-  const [typed, setTyped] = useState<string | null>(null);
-  const [why, setWhy] = useState<string | null>(null);
-  const live = useRef({ thumb, frame, pointer: false, keys: false, timer: 0 });
+  const live = useRef({ thumb, frame });
   live.current.frame = frame;
 
   const apply = useCallback(
@@ -198,18 +193,39 @@ function Slider({
     [control, send]
   );
   useEffect(() => apply({ type: "frame" }), [apply, frame]);
-  useEffect(() => () => window.clearTimeout(live.current.timer), []);
+  return { thumb, live, apply };
+}
+
+interface ControlRowProps {
+  readonly control: Control;
+  readonly caption?: string;
+  readonly frame: number;
+  readonly off: boolean;
+  readonly send: (command: Command) => Promise<boolean>;
+}
+
+/** One control's thumb and its number, for a world quantity or a part's live param. A pointer
+ * sends `set` when it lets go, the keyboard once no key is down for {@link SETTLE_MS}, and the
+ * number when Enter is pressed. From then until the session answers and a frame follows, the
+ * thumb holds the sent value. */
+function Slider({ control, caption, frame, off, send }: ControlRowProps) {
+  const values = control.stops;
+  const { thumb, live: thumbLive, apply } = useThumb(control, frame, send);
+  const [typed, setTyped] = useState<string | null>(null);
+  const [why, setWhy] = useState<string | null>(null);
+  const gesture = useRef({ pointer: false, keys: false, timer: 0 });
+  useEffect(() => () => window.clearTimeout(gesture.current.timer), []);
 
   const settle = () => {
-    window.clearTimeout(live.current.timer);
-    apply({ type: "settle", frame: live.current.frame });
+    window.clearTimeout(gesture.current.timer);
+    apply({ type: "settle", frame: thumbLive.current.frame });
   };
   const settleLater = () => {
-    window.clearTimeout(live.current.timer);
-    live.current.timer = window.setTimeout(settle, SETTLE_MS);
+    window.clearTimeout(gesture.current.timer);
+    gesture.current.timer = window.setTimeout(settle, SETTLE_MS);
   };
   const letGo = () => {
-    live.current.pointer = false;
+    gesture.current.pointer = false;
     settle();
   };
 
@@ -218,7 +234,7 @@ function Slider({
   return (
     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
       <label htmlFor={id} style={{ minWidth: 84 }}>
-        {label}
+        {caption ?? label}
       </label>
       <input
         id={id}
@@ -234,21 +250,21 @@ function Slider({
           const value = values[Number(event.currentTarget.value)];
           if (value === undefined) return;
           apply({ type: "move", value });
-          if (!live.current.pointer && !live.current.keys) settleLater();
+          if (!gesture.current.pointer && !gesture.current.keys) settleLater();
         }}
         onPointerDown={(event) => {
-          live.current.pointer = true;
-          window.clearTimeout(live.current.timer);
+          gesture.current.pointer = true;
+          window.clearTimeout(gesture.current.timer);
           event.currentTarget.setPointerCapture(event.pointerId);
         }}
         onPointerUp={letGo}
         onPointerCancel={letGo}
         onKeyDown={() => {
-          live.current.keys = true;
-          window.clearTimeout(live.current.timer);
+          gesture.current.keys = true;
+          window.clearTimeout(gesture.current.timer);
         }}
         onKeyUp={() => {
-          live.current.keys = false;
+          gesture.current.keys = false;
           settleLater();
         }}
         onBlur={settle}
@@ -278,7 +294,7 @@ function Slider({
             return;
           }
           setTyped(null);
-          apply({ type: "send", value: parsed.value, frame: live.current.frame });
+          apply({ type: "send", value: parsed.value, frame: thumbLive.current.frame });
         }}
         onBlur={() => {
           setTyped(null);
@@ -296,19 +312,227 @@ function Slider({
   );
 }
 
+/** A toggle switch for a `bool` live param, sending `true` or `false` through `set`. */
+function Toggle({ control, caption, frame, off, send }: ControlRowProps) {
+  const { thumb, live: thumbLive, apply } = useThumb(control, frame, send);
+  const shown = shownValue(thumb, frame);
+  const on = shown !== 0;
+  const { id, label } = control;
+  return (
+    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      <label htmlFor={id} style={{ minWidth: 84 }}>
+        {caption ?? label}
+      </label>
+      <button
+        id={id}
+        data-testid={id}
+        type="button"
+        role="switch"
+        aria-checked={on}
+        disabled={off}
+        onClick={() => apply({ type: "send", value: on ? 0 : 1, frame: thumbLive.current.frame })}
+        style={{
+          position: "relative",
+          width: 34,
+          height: 18,
+          padding: 0,
+          borderRadius: 9,
+          border: `1px solid ${on ? "#e85d04" : "var(--stage-field-border, #4a5058)"}`,
+          background: on ? "#e85d04" : "var(--stage-field, #2a2f37)",
+          cursor: off ? "default" : "pointer",
+          opacity: off ? 0.5 : 1,
+        }}
+      >
+        <span
+          style={{
+            position: "absolute",
+            top: 1,
+            left: on ? 17 : 1,
+            width: 14,
+            height: 14,
+            borderRadius: "50%",
+            background: "#e6ebf2",
+            transition: "left 100ms ease",
+          }}
+        />
+      </button>
+      <span data-testid={`${id}-value`} data-frame={String(frame)}>
+        {on ? "true" : "false"}
+      </span>
+    </div>
+  );
+}
+
+/** `-` / `+` stepper buttons and an editable count for cumulative detent inputs (such as an
+ * encoder knob). */
+function Stepper({ control, caption, frame, off, send }: ControlRowProps) {
+  const { thumb, live: thumbLive, apply } = useThumb(control, frame, send);
+  const [typed, setTyped] = useState<string | null>(null);
+  const [why, setWhy] = useState<string | null>(null);
+  const shown = shownValue(thumb, frame);
+  const dec = stepValue(control, shown, -1);
+  const inc = stepValue(control, shown, 1);
+  const { id, label, unit } = control;
+  return (
+    <div data-testid={id} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+      <label htmlFor={`${id}-value`} style={{ minWidth: 84 }}>
+        {caption ?? label}
+      </label>
+      <button
+        type="button"
+        data-testid={`${id}-dec`}
+        aria-label={`Decrease ${label}`}
+        disabled={off || dec === undefined}
+        onClick={() => {
+          if (dec === undefined) return;
+          setTyped(null);
+          setWhy(null);
+          apply({ type: "send", value: dec, frame: thumbLive.current.frame });
+        }}
+        style={{ ...buttonStyle, cursor: off || dec === undefined ? "default" : "pointer", opacity: off || dec === undefined ? 0.5 : 1 }}
+      >
+        -
+      </button>
+      <input
+        id={`${id}-value`}
+        data-testid={`${id}-value`}
+        data-frame={String(frame)}
+        aria-label={unit === "" ? label : `${label} in ${unit}`}
+        inputMode="numeric"
+        disabled={off}
+        value={typed ?? formatValue(shown)}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => {
+          setTyped(event.currentTarget.value);
+          setWhy(null);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            setTyped(null);
+            setWhy(null);
+          }
+          if (event.key !== "Enter" || typed === null) return;
+          const parsed = control.parse(typed);
+          if (!parsed.ok) {
+            setWhy(parsed.why);
+            return;
+          }
+          setTyped(null);
+          apply({ type: "send", value: parsed.value, frame: thumbLive.current.frame });
+        }}
+        onBlur={() => {
+          setTyped(null);
+          setWhy(null);
+        }}
+        style={{ ...field, width: 64, textAlign: "right", outline: why === null ? undefined : "1px solid #ff8a80" }}
+      />
+      <button
+        type="button"
+        data-testid={`${id}-inc`}
+        aria-label={`Increase ${label}`}
+        disabled={off || inc === undefined}
+        onClick={() => {
+          if (inc === undefined) return;
+          setTyped(null);
+          setWhy(null);
+          apply({ type: "send", value: inc, frame: thumbLive.current.frame });
+        }}
+        style={{ ...buttonStyle, cursor: off || inc === undefined ? "default" : "pointer", opacity: off || inc === undefined ? 0.5 : 1 }}
+      >
+        +
+      </button>
+      {unit === "" ? null : <span>{unit}</span>}
+      {why === null ? null : (
+        <div data-testid={`${id}-error`} style={{ flexBasis: "100%", color: "#ff8a80" }}>
+          {why}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ControlRow(props: ControlRowProps) {
+  switch (props.control.kind) {
+    case "toggle":
+      return <Toggle {...props} />;
+    case "stepper":
+      return <Stepper {...props} />;
+    case "slider":
+      return <Slider {...props} />;
+  }
+}
+
+/** A collapsible per-part group for parts with more than 2 live inputs (collapsed by default). */
+function CollapsiblePartGroup({
+  group,
+  values,
+  off,
+  send,
+}: {
+  group: ParamGroup;
+  values: readonly number[];
+  off: boolean;
+  send: (command: Command) => Promise<boolean>;
+}) {
+  const [open, setOpen] = useState(false);
+  const slug = group.part.replaceAll(".", "-");
+  return (
+    <div data-testid={`param-group-${slug}`} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <button
+        type="button"
+        data-testid={`param-group-${slug}-toggle`}
+        aria-expanded={open}
+        onClick={() => setOpen((was) => !was)}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          padding: 0,
+          border: "none",
+          background: "transparent",
+          color: "inherit",
+          font: "inherit",
+          cursor: "pointer",
+          textAlign: "left",
+        }}
+      >
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+        <span>{group.part}</span>
+        <span style={{ color: "var(--stage-label-muted, #c9ced6)" }}>({group.items.length})</span>
+      </button>
+      {open ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingLeft: 12 }}>
+          {group.items.map(({ control, index }) => (
+            <ControlRow
+              key={control.id}
+              control={control}
+              caption={control.name}
+              frame={values[index] ?? control.start}
+              off={off}
+              send={send}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 const worldValues = (frame: FrameMessage) => frame.world ?? [];
 const paramValues = (frame: FrameMessage) => frame.params ?? [];
 
 const sameValues = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((value, i) => value === b[i]);
 
-/** One slider per control, each at the value `values` reads from a frame, off once the session
- * stopped or faulted, since the session then refuses every `set`. `name` is the panel's test id,
- * and `still` what stays as it is once the session ended. */
+/** One control per world quantity or live param, each at the value `values` reads from a frame,
+ * off once the session stopped or faulted, since the session then refuses every `set`. `name` is
+ * the panel's test id, and `still` what stays as it is once the session ended. When `groupByPart`
+ * is set, a part with more than 2 inputs groups into a collapsible section collapsed by default. */
 function SliderPanel({
   controls,
   values: valuesOf,
   name,
   still,
+  groupByPart = false,
   source,
   send,
 }: {
@@ -316,10 +540,12 @@ function SliderPanel({
   values: (frame: FrameMessage) => readonly number[];
   name: string;
   still: string;
+  groupByPart?: boolean;
   source: SessionSource;
   send: (command: Command) => Promise<Reply | null>;
 }) {
   const [now, setNow] = useState<{ values: readonly number[]; state: FrameState } | null>(null);
+  const groups = useMemo(() => (groupByPart ? groupParamControls(controls) : null), [controls, groupByPart]);
   useEffect(
     () =>
       source.subscribe((message) => {
@@ -352,9 +578,19 @@ function SliderPanel({
         pointerEvents: "auto",
       }}
     >
-      {controls.map((control, index) => (
-        <Slider key={control.id} control={control} frame={now.values[index] ?? control.start} off={off} send={set} />
-      ))}
+      {groups === null
+        ? controls.map((control, index) => (
+            <ControlRow key={control.id} control={control} frame={now.values[index] ?? control.start} off={off} send={set} />
+          ))
+        : groups.map((group) =>
+            group.collapsible ? (
+              <CollapsiblePartGroup key={group.part} group={group} values={now.values} off={off} send={set} />
+            ) : (
+              group.items.map(({ control, index }) => (
+                <ControlRow key={control.id} control={control} frame={now.values[index] ?? control.start} off={off} send={set} />
+              ))
+            )
+          )}
       {off ? (
         <div data-testid={`${name}-off`} style={{ color: "var(--stage-label-muted, #c9ced6)" }}>
           {`The session ${now.state}, so ${still}.`}
@@ -665,7 +901,8 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
               controls={paramControls}
               values={paramValues}
               name="params"
-              still="each knob stays where it is"
+              still="each input stays where it is"
+              groupByPart
               send={send}
               source={source}
             />
