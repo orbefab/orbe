@@ -30,6 +30,11 @@ Its notice and the license text are in the `nano-lcd1602` Block,
 pins that archive. `liquidcrystal_blink/liquidcrystal_blink.ino` is that archive's
 `examples/Blink/Blink.ino`, unchanged, which its authors place in the public domain.
 
+`ds18b20_dallas.hex`, `ds18b20_alarm.hex`, `ds18b20_protocol.hex` and `ds18b20_sag.hex` also
+link OneWire 2.3.8 and (for the first two) DallasTemperature 4.0.4, both under the MIT license.
+Their notices are in LICENSE-onewire and LICENSE-dallastemperature in this directory.
+`packages/engine/scripts/sketches.sh` pins both archives.
+
 The images also hold the start-up code of the toolchain's C library, version 2.0.0, under that
 library's modified BSD license, whose notice is reproduced in full in LICENSE-libc as the license
 requires, and routines of the compiler's support library, under the GCC Runtime
