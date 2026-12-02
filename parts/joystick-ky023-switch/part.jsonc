@@ -2,7 +2,7 @@
 {
   "format": 1,
   "part": "joystick-ky023-switch",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "KY-023 push switch and thumbstick cap (internal)",
   "summary": "Unlisted momentary center-push switch and thumbstick cap inside a KY-023 joystick module. Clicking the cap on the page or running `press` closes contacts a and b.",
   "tags": ["switch", "button", "joystick", "internal"],

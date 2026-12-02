@@ -189,6 +189,16 @@ interface Turn {
   readonly value: number;
 }
 
+/** A turn on a child's node, as `"sw/plunger"`, found once the child has drawn its body. */
+interface ChildTurn {
+  /** The child's path, joined by dots. */
+  readonly at: string;
+  readonly name: string;
+  /** The composite part's ref, for an error. */
+  readonly ref: string;
+  readonly turn: Omit<Turn, "node">;
+}
+
 interface Builder {
   readonly scene: SceneMessage;
   /** Each model URL's body, or why it could not be read. */
@@ -199,7 +209,18 @@ interface Builder {
   readonly screens: ScreenBinding[];
   readonly presses: Press[];
   readonly turns: Turn[];
+  readonly childTurns: ChildTurn[];
+  /** Each drawn body, by its instance's path joined by dots. */
+  readonly bodies: Map<string, Object3D>;
   readonly errors: string[];
+}
+
+/** The instance's value of `name`, its own param or a child's as `"x.position"`. */
+function paramValue(instance: InstanceBase, name: string): unknown {
+  const dot = name.indexOf(".");
+  if (dot < 0) return instance.params[name];
+  const child = instance.children.find((c) => c.name === name.slice(0, dot));
+  return child === undefined ? undefined : paramValue(child, name.slice(dot + 1));
 }
 
 /** Draws the part's own body into `group`. Throws on part data the viewer cannot draw, and
@@ -279,16 +300,16 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
     });
   }
   const turns: Turn[] = [];
+  const childTurns: ChildTurn[] = [];
   for (const joint of Object.values(part.joints)) {
     const { turn, by } = joint;
     if (turn === undefined || by === undefined) continue;
-    const own = instance.params[by.param];
+    const own = paramValue(instance, by.param);
     const radians = (joint.range * Math.PI) / 180;
     const paramChannel = (scene.params ?? []).findIndex((param) => param.ref === `${ref}.${by.param}`);
     const hornChannel = scene.channels.horns.indexOf(ref);
     const horn = paramChannel < 0 && hornChannel >= 0;
-    turns.push({
-      node: namedNode(body, joint.node, instance.part),
+    const posed: Omit<Turn, "node"> = {
       owner: group,
       axis: turn,
       angle: joint.continuous
@@ -297,13 +318,23 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
       channel: horn ? hornChannel : paramChannel,
       horn,
       value: horn ? 90 : typeof own === "number" ? own : joint.continuous ? 0 : (by.min + by.max) / 2,
-    });
+    };
+    // A composite part may turn a child's node, which the child draws after this body.
+    const slash = joint.node.indexOf("/");
+    if (slash >= 0) {
+      const at = [...path, joint.node.slice(0, slash)].join(".");
+      childTurns.push({ at, name: joint.node.slice(slash + 1), ref, turn: posed });
+    } else {
+      turns.push({ node: namedNode(body, joint.node, instance.part), ...posed });
+    }
   }
   group.add(body);
+  builder.bodies.set(path.join("."), body);
   builder.glows.push(...glows);
   builder.screens.push(...screens);
   builder.presses.push(...presses);
   builder.turns.push(...turns);
+  builder.childTurns.push(...childTurns);
 }
 
 function build(builder: Builder, instance: InstanceBase, path: readonly string[]): Group {
@@ -397,12 +428,19 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     screens: [],
     presses: [],
     turns: [],
+    childTurns: [],
+    bodies: new Map(),
     errors: [],
   };
   const root = new Group();
   root.rotation.copy(TO_THREE);
 
   const groups = scene.instances.map((instance) => build(builder, instance, [instance.name]));
+  for (const { at, name, ref, turn } of builder.childTurns) {
+    const node = builder.bodies.get(at)?.getObjectByName(name);
+    if (node === undefined) builder.errors.push(`${ref}: the child ${at} drew no node "${name}" to turn`);
+    else builder.turns.push({ node, ...turn });
+  }
   const placed: Footprint[] = [];
   const unplaced: Group[] = [];
   for (const [index, instance] of scene.instances.entries()) {

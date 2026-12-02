@@ -52,7 +52,9 @@ function readPart(partsDir, id) {
       ...(view.screen ?? []).map((e) => e.node),
       ...(view.recolour ?? []).flatMap((e) => e.nodes),
     ],
-    jointNodes: Object.values(tree.joints ?? {}).map((j) => j.node),
+    // A joint may name a child's node, as `sw/plunger`, which the child's own GLB keeps.
+    jointNodes: Object.values(tree.joints ?? {}).map((j) => j.node).filter((node) => !node.includes('/')),
+    childJointNodes: Object.values(tree.joints ?? {}).map((j) => j.node).filter((node) => node.includes('/')),
     children: new Map(Object.entries(tree.parts ?? {}).map(([role, child]) => [role, child.type])),
     layout: new Map(Object.entries(tree.layout ?? {})),
   };
@@ -109,6 +111,17 @@ async function childModels(partsDir, part, found = new Map()) {
   return found;
 }
 
+/** Each child's node a joint names is one the child's merged GLB keeps, exactly once. */
+function childJointNodes(part, models) {
+  for (const path of part.childJointNodes) {
+    const [role, node, ...rest] = path.split('/');
+    const type = part.children.get(role);
+    if (rest.length || !type) throw new CheckFailed('names', `joint node \`${path}\` names no child \`${role}\` of this part`);
+    const times = models.get(type)?.nodes.filter((n) => n.name === node).length ?? 0;
+    if (times !== 1) throw new CheckFailed('names', `joint node \`${path}\` is in ${type}'s GLB ${times} times, not once`);
+  }
+}
+
 async function step(part, src, partsDir) {
   const anchors = readAnchors(src, part.id);
   const doc = (await io.readBinary(src.glb)).setLogger(quiet);
@@ -122,7 +135,9 @@ async function step(part, src, partsDir) {
   checks.merge = merged.detail;
   if (part.children.size) {
     const model = { part, nodes, anchors, drawCalls: merged.drawCalls };
-    const composed = composition(model, await childModels(partsDir, part));
+    const models = await childModels(partsDir, part);
+    childJointNodes(part, models);
+    const composed = composition(model, models);
     checks.composition = { ...composed.detail, draw_calls: composed.drawCalls };
   }
   const glb = stampFactors(Buffer.from(await io.writeBinary(doc)), doc);

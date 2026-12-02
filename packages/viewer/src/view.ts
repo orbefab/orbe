@@ -81,13 +81,16 @@ export interface PartView {
  * `range` is degrees per unit of `by.param` (such as 18 deg per encoder detent) and the node turns
  * without wrapping errors across full revolutions. */
 export interface Joint {
+  /** A node of the part's own model, or of a child's as `"sw/plunger"`, which the turn moves in
+   * the part's frame. */
   readonly node: string;
   readonly slide?: Vec3;
   readonly turn?: Vec3;
   readonly range: number;
   readonly continuous?: boolean;
-  /** The param that poses the joint. At the middle of `min` to `max` the node sits where the
-   * model draws it, and it moves half of `range` toward each end, `+` toward `max`. */
+  /** The param that poses the joint, the part's own or a child's as `"x.position"`. At the middle
+   * of `min` to `max` the node sits where the model draws it, and it moves half of `range` toward
+   * each end, `+` toward `max`. */
   readonly by?: { readonly param: string; readonly min: number; readonly max: number };
 }
 
