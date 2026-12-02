@@ -20,6 +20,42 @@ def fuse(shapes):
     return acc
 
 
+def fillet_polyline(points, radius: float):
+    """A filleted open polyline wire through `points`, with deterministic corner arcs.
+
+    build123d's ``FilletPolyline`` builds each corner triangle's closing edge from
+    a ``set`` of ``Vertex`` objects, whose iteration order follows OCCT pointer
+    hashes. For non-axis-aligned corners that flips the closing edge and shifts the
+    fillet circle by 1 ULP between runs. Passing the two endpoints in path order
+    keeps the wire and swept mesh byte-identical across runs.
+    """
+    pts = [bd.Vector(p) for p in points]
+    if len(pts) < 2:
+        raise ValueError("fillet_polyline requires two or more points")
+    if len(pts) == 2:
+        return bd.Wire([bd.Edge.make_line(pts[0], pts[1])])
+    fillets = []
+    for i in range(1, len(pts) - 1):
+        p_prev, p_curr, p_next = pts[i - 1], pts[i], pts[i + 1]
+        e1 = bd.Edge.make_line(p_prev, p_curr)
+        e2 = bd.Edge.make_line(p_curr, p_next)
+        e3 = bd.Edge.make_line(p_prev, p_next)
+        wire = bd.Wire([e1, e2, e3])
+        v_curr = min(wire.vertices(), key=lambda v: (bd.Vector(*v) - p_curr).length)
+        fillet_face = bd.Face(wire).fillet_2d(radius, [v_curr])
+        arc = fillet_face.edges().filter_by(bd.GeomType.CIRCLE)[0]
+        if (arc @ 0 - p_prev).length > (arc @ 1 - p_prev).length:
+            arc = arc.reversed()
+        fillets.append(arc)
+    segs = [bd.Edge.make_line(pts[0], fillets[0] @ 0)]
+    for i, arc in enumerate(fillets):
+        segs.append(arc)
+        if i + 1 < len(fillets):
+            segs.append(bd.Edge.make_line(arc @ 1, fillets[i + 1] @ 0))
+    segs.append(bd.Edge.make_line(fillets[-1] @ 1, pts[-1]))
+    return bd.Wire(segs)
+
+
 def formed_foot(cx, cy, cz, sx, sy, sz, *, axis, sign, rise=0.42, tuck=0.28):
     """A flat foot with a gull-wing bend toward the body.
 

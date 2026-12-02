@@ -20,7 +20,7 @@ import build123d as bd
 
 from cad import glb, paint
 from cad.color import gold, nickel, plastic
-from cad.geom import box, fuse
+from cad.geom import box, fillet_polyline, fuse
 
 HOLDER_L = 58.0
 HOLDER_W = 62.0
@@ -129,7 +129,7 @@ def _wire(lead):
         (BACK_X + 2.5, y_plug, SOCKET_Z),
         (BACK_X + 0.4, y_plug, SOCKET_Z),
     ]
-    path = bd.FilletPolyline(*points, radius=0.9)
+    path = fillet_polyline(points, radius=0.9)
     plane = bd.Plane(origin=path @ 0, z_dir=path % 0)
     return bd.sweep(plane * bd.Circle(WIRE_D / 2.0), path)
 
