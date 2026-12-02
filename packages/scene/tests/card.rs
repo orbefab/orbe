@@ -3,8 +3,9 @@
 mod common;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 use sha2::{Digest, Sha256};
 
 use orbe_scene::{
@@ -795,5 +796,107 @@ fn keypad_and_search_aliases_show_ratings_and_normalize_separators() {
         !search(&parts_dir(), "nano")
             .iter()
             .any(|c| c.name == "display-7seg-ca" || c.name == "led-5mm-rgb-ca")
+    );
+}
+
+// `why` on a `not_simulated` entry. The catalog prints that sentence.
+const NOTE_MAX: usize = 160;
+// A Block README body, with its title line and fenced code left out.
+// The longest body today is 574 characters, so the cap sits a little above that.
+const README_MAX: usize = 600;
+
+fn readme_body(text: &str) -> String {
+    let mut lines = text.lines();
+    let mut kept = Vec::new();
+    if let Some(first) = lines.next()
+        && !first.trim_start().starts_with('#')
+    {
+        kept.push(first);
+    }
+    let mut in_code = false;
+    for line in lines {
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+            continue;
+        }
+        if !in_code {
+            kept.push(line);
+        }
+    }
+    kept.join("\n").trim().to_string()
+}
+
+fn note_lengths(path: &Path) -> Vec<(String, usize)> {
+    let text = fs::read_to_string(path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    let parsed = parse_to_value(&text, &ParseOptions::default())
+        .unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+        .unwrap_or_else(|| panic!("{} is empty", path.display()));
+    let JsonValue::Object(part) = parsed else {
+        panic!("{} is not an object", path.display());
+    };
+    let Some(entries) = part.get_array("not_simulated") else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let JsonValue::Object(entry) = entry else {
+            continue;
+        };
+        let Some(why) = entry.get_string("why") else {
+            continue;
+        };
+        let what = entry
+            .get_string("what")
+            .map(|text| text.to_string())
+            .unwrap_or_else(|| format!("entry {index}"));
+        notes.push((what, why.chars().count()));
+    }
+    notes
+}
+
+#[test]
+fn part_notes_and_block_readmes_stay_short() {
+    let mut long = Vec::new();
+    let mut notes = 0usize;
+    let mut parts: Vec<_> = fs::read_dir(parts_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.join("part.jsonc").is_file())
+        .collect();
+    parts.sort();
+    for dir in parts {
+        let id = dir.file_name().unwrap().to_str().unwrap();
+        for (what, n) in note_lengths(&dir.join("part.jsonc")) {
+            notes += 1;
+            if n > NOTE_MAX {
+                long.push(format!("parts/{id}/part.jsonc: `{what}` is {n} characters"));
+            }
+        }
+    }
+    assert!(notes > 0, "no not_simulated notes");
+
+    let mut readmes = 0usize;
+    let mut blocks: Vec<_> = fs::read_dir(blocks_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .collect();
+    blocks.sort();
+    for dir in blocks {
+        let id = dir.file_name().unwrap().to_str().unwrap();
+        let path = dir.join("README.md");
+        let text =
+            fs::read_to_string(&path).unwrap_or_else(|err| panic!("blocks/{id}/README.md: {err}"));
+        readmes += 1;
+        let n = readme_body(&text).chars().count();
+        if n > README_MAX {
+            long.push(format!("blocks/{id}/README.md: body is {n} characters"));
+        }
+    }
+    assert!(readmes > 0, "no Block READMEs");
+    assert!(
+        long.is_empty(),
+        "part notes stay within {NOTE_MAX} characters and Block README bodies within {README_MAX}:\n{}",
+        long.join("\n")
     );
 }
