@@ -81,7 +81,7 @@ Every changed line is explained in the PR, because each line is a reading a user
 What a clean run does not prove.
 
 - Matching LEDs, pins and screens in `observations.json` does not prove the analog traces or the currents. Compare `traces/` and the ratings in `diagnostics.json` too.
-- The ngspice suite skips every example with an `atmega328p`, an `esp32s3`, an `op_amp` or a replay part, so a microcontroller or op-amp change has no analog reference there.
+- The ngspice suite skips every example with a chip other than the 555, an `op_amp`, or `npn-blinker`, so a microcontroller, device chip or op-amp change has no analog reference there.
 - `scripts/run-hashes.sh` covers only the examples and Blocks that exist. A case none of them reaches moves no line, so add an example for it.
 - `orbe-device-check` proves only that a `model.rs` names nothing but `orbe-model` and `std`.
 
