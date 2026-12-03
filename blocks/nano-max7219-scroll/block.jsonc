@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-max7219-scroll",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Scrolling text on a 4-in-1 MAX7219 LED matrix",
   "summary": "An Arduino Nano scrolls \"ORBE\" across a 4-in-1 (32 x 8) FC-16 MAX7219 LED dot matrix module over hardware SPI using MD_Parola and MD_MAX72XX.",
   "board": "nano-board",
