@@ -1,5 +1,5 @@
 //! A discharged 10 uF behind 0.2 ohm, closed onto a 5 V source rated 0.5 A peak, draws 25 A
-//! that decays in 2 us. The source's `rating.current` warns on the first step after the close,
+//! that decays in 2 us. The source's `rating.current` warns from the moment of the close,
 //! whether a switch's scheduled edge or a relay's contact, a chip's edge, closes it.
 
 use crate::common::simulate;
@@ -108,17 +108,14 @@ fn warned(results: &Results) -> (u64, f64, u64) {
     )
 }
 
-/// The warning starts on the first step after the close, within 1 ns, its peak is the 25 A of
-/// the closed form there within 0.1%, and it is over for the closed form's `tau ln(25 / 0.5)`,
+/// The warning starts at the close, its peak is the closed form's 25 A within 0.1%, which holds
+/// while the first step after the close is under 2 ns, and it is over for the closed form's `tau ln(25 / 0.5)`,
 /// 7.82 us, to the 1% the steps that sample it allow.
 fn assert_warns_at(results: &Results, closed: u64) {
     let (at, peak, over) = warned(results);
-    assert!(
-        closed < at && at <= closed + 1_000,
-        "warns at {at} ps, closed at {closed}"
-    );
+    assert_eq!(at, closed, "warns at {at} ps, closed at {closed}");
     let tau = OHM * FARAD;
-    let want = 5.0 / OHM * libm::exp(-((at - closed) as f64) * 1e-12 / tau);
+    let want = 5.0 / OHM;
     assert!(
         (peak - want).abs() <= 1e-3 * want,
         "{peak} A against {want} A"
