@@ -281,6 +281,8 @@ pub(crate) enum Ending {
     Refused(Refused),
     /// It loaded from this address in a cache window, where the MMU maps no flash.
     UnmappedLoad(u32),
+    /// It loaded from or stored to a PSRAM-mapped address past the end of the 8 MB PSRAM.
+    PsramPastEnd { address: u32, write: bool },
     /// It picked a CPU clock the model does not run, the RC fast clock or a reserved setting.
     Clock,
 }
@@ -2405,7 +2407,10 @@ impl Soc {
                     self.wait_cycles += wait;
                     return Ok(value);
                 }
-                self.ending = Some(Ending::UnmappedLoad(addr));
+                self.ending = Some(Ending::PsramPastEnd {
+                    address: addr,
+                    write: false,
+                });
                 return Err(Exit::Stop);
             }
             if flash::IROM.contains(&addr)
@@ -2522,7 +2527,11 @@ impl Soc {
                     self.wait_cycles += wait;
                     return Ok(());
                 }
-                return Err(Exit::Fault(Cause::LoadStoreError));
+                self.ending = Some(Ending::PsramPastEnd {
+                    address: addr,
+                    write: true,
+                });
+                return Err(Exit::Stop);
             }
             if flash::IROM.contains(&addr)
                 && self

@@ -49,6 +49,8 @@ pub enum Fault {
     PowerOnRestart,
     /// The load at `pc` read `address` in a cache window where no flash is mapped.
     UnmappedLoad { address: u32, pc: Pc },
+    /// The load or store at `pc` accessed `address` past the end of the 8 MB PSRAM.
+    PsramPastEnd { address: u32, write: bool, pc: Pc },
 }
 
 /// Something a chip did that the run goes on past.

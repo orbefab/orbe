@@ -1,4 +1,4 @@
-//! External octal DDR PSRAM on SPI0/SPI1 CS1, and its data-cache timing model.
+//! External octal DDR PSRAM on SPI0/SPI1 CS1, and its data cache.
 //!
 //! Models the 8 MB (64 Mbit) 3.0 V AP Memory APS6408L-3OBM-BA octal DDR PSRAM inside the
 //! ESP32-S3R8 / ESP32-S3-WROOM-1-N16R8 package:
@@ -8,19 +8,24 @@
 //!   `0xC0C0`) and direct memory reads/writes (`OPI_PSRAM_SYNC_READ` `0x0000` /
 //!   `OPI_PSRAM_SYNC_WRITE` `0x8080`) over SPI1 CS1 in octal DDR mode, including the MSPI input
 //!   delay sampling eye for ESP-IDF's timing tuning sweep.
-//! - A timing-only tag/dirty model of the ESP32-S3 data cache (32 KB or 64 KB, 8-way set
-//!   associative, 16/32/64-byte lines, write-back / write-allocate with 7-bit tree-PLRU) that
-//!   charges SPI0 octal DDR line-fill and dirty-eviction writeback cycles derived from the live
-//!   SPI0 clock, CS timing, dummy, and `EXTMEM_DCACHE_CTRL_REG` registers.
+//! - A data-bearing, write-back, write-allocate model of the ESP32-S3 L1 data cache (32 KB or
+//!   64 KB, 4-way set associative, 16/32/64-byte lines, 3-bit tree-PLRU replacement) that holds
+//!   modified bytes in dirty lines until written back or evicted, implements `INVALIDATE`,
+//!   `WRITEBACK`, and `CLEAN` per ESP32-S3 TRM v1.8 §3.3.3.3, and charges SPI0 octal DDR
+//!   line-fill and dirty-eviction writeback cycles derived from the live SPI0 registers.
 //!
 //! Sources:
+//! - ESP32-S3 Series Datasheet v2.2 §4.1.2.3 (Cache): 32 KB or 64 KB 4-way set-associative DCache.
+//! - ESP32-S3 Technical Reference Manual v1.8, Chapter 3 (System and Memory) §3.3.3.3 (Cache
+//!   Operations): Write-Back, Clean, and Invalidate semantics.
 //! - AP Memory APS6408L-3OBM-BA datasheet (64Mb OPI DDR Xccela PSRAM): mode register map and
 //!   reset defaults (MR0–MR4, MR8), octal DDR command/address/latency/data wire phases.
 //! - ESP-IDF v5.5.5 `components/esp_psram/esp32s3/esp_psram_impl_octal.c`,
 //!   `components/esp_hw_support/mspi_timing_tuning/port/esp32s3/mspi_timing_by_mspi_delay.c`,
 //!   `components/esp_hw_support/mspi_timing_tuning/port/esp32s3/mspi_timing_tuning_configs.h`,
-//!   `components/soc/esp32s3/register/soc/spi_mem_reg.h`, and
-//!   `components/soc/esp32s3/register/soc/extmem_reg.h`.
+//!   `components/soc/esp32s3/register/soc/spi_mem_reg.h`,
+//!   `components/soc/esp32s3/register/soc/extmem_reg.h`, and
+//!   `components/esp_rom/esp32s3/include/esp32s3/rom/cache.h`.
 
 use std::sync::Arc;
 
@@ -94,8 +99,15 @@ const SYNC_INVALIDATE: u32 = 1 << 0;
 const SYNC_WRITEBACK: u32 = 1 << 1;
 const SYNC_CLEAN: u32 = 1 << 2;
 
-/// Number of associative ways in the ESP32-S3 DCache (`CONFIG_ESP32S3_DATA_CACHE_8WAYS`).
-const DCACHE_WAYS: usize = 8;
+/// Number of associative ways in the ESP32-S3 DCache.
+///
+/// The ESP32-S3 DCache is fixed 4-way set associative for both 32 KB and 64 KB configurations:
+/// `EXTMEM_DCACHE_CTRL_REG` (`extmem_reg.h` lines 15–34, `extmem_struct.h` lines 17–25) leaves
+/// bit 1 reserved with no way-mode bit (unlike `EXTMEM_ICACHE_CTRL_REG`), `esp32s3/rom/cache.h`
+/// defines `MIN_DCACHE_WAYS = MAX_DCACHE_WAYS = 4` ("only `CACHE_4WAYS_ASSOC` works"), ROM
+/// `Cache_Set_DCache_Mode` ignores its ways parameter and `Cache_Get_Mode` returns 4, and
+/// ESP32-S3 Series Datasheet v2.2 §4.1.2.3 specifies a 4-way set-associative data cache.
+const DCACHE_WAYS: usize = 4;
 const INVALID_TAG: u32 = u32::MAX;
 
 /// Snapshot of SPI0's PSRAM-related registers, read by `Psram` for timing and tuning.
@@ -184,8 +196,15 @@ impl PsramTiming {
     /// - Address: `ceil(addr_bits / 16)` SPI clocks in octal DDR (32-bit addr = 2 clks).
     /// - Read dummy: `(SRAM_RDUMMY_CYCLELEN + 1)` MSPI core clocks (when `USR_RD_SRAM_DUMMY` set)
     ///   plus `SPI_SMEM_EXTRA_DUMMY_CYCLELEN` core clocks (when `SPI_SMEM_TIMING_CALI` set).
-    /// - Write dummy: `(SRAM_WDUMMY_CYCLELEN + 1) + 2` MSPI core clocks (when `USR_WR_SRAM_DUMMY`
-    ///   set; IDF encodes `2*(WLC-1) - 1 = 7` for WLC = 5 SPI clocks = 10 core clocks).
+    /// - Write dummy: `(SRAM_WDUMMY_CYCLELEN + 1)` MSPI core clocks (when `USR_WR_SRAM_DUMMY` set).
+    ///   Although `spi_mem_reg.h` (lines 650–651, 677–678, 1408–1409) describes the dummy and
+    ///   extra-dummy fields as `SPI_CLK` cycles, IDF's `esp_psram_impl_octal.c` encodes both as
+    ///   `2 * (n - 1)` (`OCT_PSRAM_RD_DUMMY_BITLEN = 2*(10-1) = 18` -> `RDUMMY_CYCLELEN = 17` for
+    ///   APS6408L's 10-clock fixed read latency; `OCT_PSRAM_WR_DUMMY_BITLEN = 2*(5-1) = 8` ->
+    ///   `WDUMMY_CYCLELEN = 7` for its 5-clock write latency) because the octal DDR dummy counter
+    ///   ticks at `MSPI_CORE_CLK` (2x `SPI_CLK` at divider 2). Both read and write dummies use the
+    ///   same `(CYCLELEN + 1)` core-clock reading; a board capture (`board.txt`) is needed to
+    ///   settle the unit and any controller arbitration overhead.
     /// - Data: `line_bytes / 2` SPI clocks in octal DDR (8 lanes x 2 edges = 2 bytes/clock).
     /// - CS hold (`DONE`): `SPI_SMEM_CS_HOLD_TIME + 1` SPI clocks when `SPI_SMEM_CS_HOLD` is set.
     /// - CS high (`tSHSL`): `SPI_SMEM_CS_HOLD_DELAY + 1` MSPI core clocks.
@@ -228,7 +247,7 @@ impl PsramTiming {
                 rd_dummy_core += u64::from((spi0.smem_timing_cali >> 2) & 0x7);
             }
             let wr_dummy_core = if spi0.cache_sctrl & SCTRL_USR_WR_SRAM_DUMMY != 0 {
-                u64::from((spi0.cache_sctrl >> 22) & 0x3f) + 1 + 2
+                u64::from((spi0.cache_sctrl >> 22) & 0x3f) + 1
             } else {
                 0
             };
@@ -246,7 +265,7 @@ impl PsramTiming {
         } else {
             // Nominal 80 MHz Octal DDR defaults (160 MHz core clk, div 2, IDF default CS/dummy
             // parameters) for bare-metal tests that map MMU bit 15 without running IDF init.
-            (3, 6, 4, 4, 3, 1, 2, 20, 10)
+            (3, 6, 4, 4, 3, 1, 2, 20, 8)
         };
 
         let data_spi = u64::from(line_bytes / 2);
@@ -262,7 +281,7 @@ impl PsramTiming {
     }
 }
 
-/// One line in the timing-only DCache tag array.
+/// One line in the DCache tag array. Its cached bytes live at the matching slot in `DCache::data`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Line {
     tag: u32,
@@ -278,16 +297,22 @@ impl Default for Line {
     }
 }
 
-/// Timing-only model of the ESP32-S3 L1 Data Cache tags for PSRAM accesses.
+/// Data-bearing, write-back, write-allocate model of the ESP32-S3 L1 Data Cache for PSRAM.
+///
+/// Dirty lines hold their modified bytes in `data` until written back (via
+/// `EXTMEM_DCACHE_WRITEBACK_ENA` or dirty eviction) and drop them on `INVALIDATE` or after
+/// `CLEAN` followed by eviction/invalidation, per ESP32-S3 TRM v1.8 §3.3.3.3.
 #[derive(Clone, Debug)]
 struct DCache {
-    size_bytes: u32,
     line_bytes: u32,
     line_shift: u32,
     sets: usize,
+    set_shift: u32,
     set_mask: u32,
     lines: Vec<Line>,
-    /// 7-bit tree-PLRU state per 8-way set.
+    /// Contiguous line data storage: slot `idx` holds `line_bytes` starting at `idx * line_bytes`.
+    data: Vec<u8>,
+    /// 3-bit tree-PLRU state per 4-way set.
     plru: Vec<u8>,
 }
 
@@ -298,130 +323,256 @@ impl DCache {
         } else {
             32 * 1024
         };
+        // Matches `extmem_reg.h` (`EXTMEM_DCACHE_BLOCKSIZE_MODE`) and ROM `Cache_Get_DCache_Line_Size`.
         let line_bytes: u32 = match (dcache_ctrl >> 3) & 0x3 {
             0 => 16,
-            2 => 64,
-            _ => 32,
+            1 => 32,
+            _ => 64,
         };
         let line_shift = line_bytes.trailing_zeros();
         let sets = (size_bytes as usize) / (line_bytes as usize * DCACHE_WAYS);
         DCache {
-            size_bytes,
             line_bytes,
             line_shift,
             sets,
+            set_shift: sets.trailing_zeros(),
             set_mask: (sets as u32) - 1,
             lines: vec![Line::default(); sets * DCACHE_WAYS],
+            data: vec![0u8; size_bytes as usize],
             plru: vec![0; sets],
         }
     }
 
-    fn invalidate_all(&mut self) {
-        self.lines.fill(Line::default());
-        self.plru.fill(0);
+    #[inline]
+    fn line_phys(&self, set: usize, tag: u32) -> u32 {
+        ((tag << self.set_shift) | (set as u32)) << self.line_shift
     }
 
-    fn clean_all(&mut self, invalidate: bool) {
-        if invalidate {
-            self.invalidate_all();
-        } else {
-            for line in &mut self.lines {
-                line.dirty = false;
-            }
-        }
+    #[inline]
+    fn slot_offset(&self, slot_idx: usize) -> usize {
+        slot_idx * (self.line_bytes as usize)
     }
 
-    /// Invalidates or cleans the physical address range `[phys_start, phys_start + len)`.
-    fn sync_phys_range(&mut self, phys_start: u32, len: u32, invalidate: bool, writeback: bool) {
-        if len == 0 || len >= self.size_bytes {
-            if invalidate {
-                self.invalidate_all();
-            } else if writeback {
-                self.clean_all(false);
-            }
+    /// Applies an EXTMEM sync operation to one slot (`slot_idx` in `set`), per ESP32-S3 TRM v1.8
+    /// §3.3.3.3 (Cache Operations):
+    /// - `writeback`: flushes a dirty line back to backing PSRAM and clears its dirty bit, leaving
+    ///   the line valid in cache.
+    /// - `clean`: clears the dirty bit without writing back to backing PSRAM, leaving the line
+    ///   valid in cache with its cached bytes until evicted or invalidated.
+    /// - `invalidate`: marks the line invalid without writing back to backing PSRAM, discarding
+    ///   any unwritten dirty bytes.
+    #[inline]
+    fn sync_slot(
+        &mut self,
+        set: usize,
+        slot_idx: usize,
+        ram: &mut PagedRam,
+        writeback: bool,
+        clean: bool,
+        invalidate: bool,
+    ) {
+        let slot = self.lines[slot_idx];
+        if slot.tag == INVALID_TAG {
             return;
         }
-        let first_line = phys_start >> self.line_shift;
-        let end = phys_start.saturating_add(len);
-        let last_line = end.saturating_sub(1) >> self.line_shift;
-        for line_idx in first_line..=last_line {
-            let set = (line_idx & self.set_mask) as usize;
-            let tag = line_idx >> self.sets.trailing_zeros();
+        if writeback && slot.dirty {
+            let start = self.slot_offset(slot_idx);
+            let end = start + (self.line_bytes as usize);
+            let phys = self.line_phys(set, slot.tag);
+            ram.write_bytes(phys, &self.data[start..end]);
+            self.lines[slot_idx].dirty = false;
+        }
+        if clean {
+            self.lines[slot_idx].dirty = false;
+        }
+        if invalidate {
+            self.lines[slot_idx] = Line::default();
+        }
+    }
+
+    /// Applies an EXTMEM sync operation to every line in the DCache (`SYNC_SIZE == 0`, i.e.
+    /// `Cache_Invalidate_DCache_All`, `Cache_WriteBack_All`, `Cache_Clean_All`).
+    fn sync_all(&mut self, ram: &mut PagedRam, writeback: bool, clean: bool, invalidate: bool) {
+        for set in 0..self.sets {
             let base = set * DCACHE_WAYS;
             for way in 0..DCACHE_WAYS {
-                let slot = &mut self.lines[base + way];
-                if slot.tag == tag {
-                    if invalidate {
-                        *slot = Line::default();
-                    } else if writeback {
-                        slot.dirty = false;
+                self.sync_slot(set, base + way, ram, writeback, clean, invalidate);
+            }
+        }
+        if invalidate {
+            self.plru.fill(0);
+        }
+    }
+
+    /// Applies an EXTMEM sync operation to every cached line whose physical base lies in one of
+    /// the half-open intervals `[start, end)` in `intervals`.
+    fn sync_phys_intervals(
+        &mut self,
+        intervals: &[(u32, u32)],
+        ram: &mut PagedRam,
+        writeback: bool,
+        clean: bool,
+        invalidate: bool,
+    ) {
+        if intervals.is_empty() {
+            return;
+        }
+        let range_lines: u64 = intervals
+            .iter()
+            .map(|&(start, end)| {
+                let first = u64::from(start >> self.line_shift);
+                let last = u64::from(end.saturating_sub(1) >> self.line_shift);
+                last - first + 1
+            })
+            .sum();
+        if range_lines <= self.lines.len() as u64 {
+            for &(start, end) in intervals {
+                let first_line = start >> self.line_shift;
+                let last_line = end.saturating_sub(1) >> self.line_shift;
+                for line_idx in first_line..=last_line {
+                    let set = (line_idx & self.set_mask) as usize;
+                    let tag = line_idx >> self.set_shift;
+                    let base = set * DCACHE_WAYS;
+                    for way in 0..DCACHE_WAYS {
+                        let slot_idx = base + way;
+                        if self.lines[slot_idx].tag == tag {
+                            self.sync_slot(set, slot_idx, ram, writeback, clean, invalidate);
+                            break;
+                        }
                     }
-                    break;
+                }
+            }
+        } else {
+            for set in 0..self.sets {
+                let base = set * DCACHE_WAYS;
+                for way in 0..DCACHE_WAYS {
+                    let slot_idx = base + way;
+                    let tag = self.lines[slot_idx].tag;
+                    if tag == INVALID_TAG {
+                        continue;
+                    }
+                    let phys = self.line_phys(set, tag);
+                    let line_end = phys.saturating_add(self.line_bytes);
+                    if intervals.iter().any(|&(s, e)| phys < e && line_end > s) {
+                        self.sync_slot(set, slot_idx, ram, writeback, clean, invalidate);
+                    }
                 }
             }
         }
     }
 
-    /// Updates 7-bit tree-PLRU bits for accessing `way` (0..8) in `set`.
+    /// Updates 3-bit tree-PLRU bits for accessing `way` (0..4) in `set`.
     #[inline]
     fn touch_plru(&mut self, set: usize, way: usize) {
         let mut bits = self.plru[set];
-        let b0 = (way >> 2) & 1;
-        let b1 = (way >> 1) & 1;
-        let b2 = way & 1;
+        let b0 = (way >> 1) & 1;
+        let b1 = way & 1;
         // Point each visited node away from the accessed half.
         bits = (bits & !1) | ((b0 ^ 1) as u8);
         let n1 = 1 + b0;
         bits = (bits & !(1 << n1)) | (((b1 ^ 1) as u8) << n1);
-        let n2 = 3 + (b0 << 1) + b1;
-        bits = (bits & !(1 << n2)) | (((b2 ^ 1) as u8) << n2);
         self.plru[set] = bits;
     }
 
-    /// Picks the PLRU victim way (0..8) in `set`.
+    /// Picks the PLRU victim way (0..4) in `set`.
     #[inline]
     fn plru_victim(&self, set: usize) -> usize {
         let bits = self.plru[set];
         let b0 = usize::from(bits & 1);
         let b1 = usize::from((bits >> (1 + b0)) & 1);
-        let b2 = usize::from((bits >> (3 + (b0 << 1) + b1)) & 1);
-        (b0 << 2) | (b1 << 1) | b2
+        (b0 << 1) | b1
     }
 
-    /// Records a data-bus access to physical PSRAM byte `phys_addr` and returns the wait cycles.
+    /// Finds or allocates the DCache slot for `phys_addr` (writing back an evicted dirty line
+    /// and filling the requested line from `ram` on a miss). Returns `(slot_idx, wait_cycles)`.
     #[inline]
-    fn access(&mut self, phys_addr: u32, write: bool, timing: PsramTiming) -> u64 {
+    fn resolve(
+        &mut self,
+        phys_addr: u32,
+        write: bool,
+        ram: &mut PagedRam,
+        timing: PsramTiming,
+    ) -> (usize, u64) {
         let line_idx = phys_addr >> self.line_shift;
         let set = (line_idx & self.set_mask) as usize;
-        let tag = line_idx >> self.sets.trailing_zeros();
+        let tag = line_idx >> self.set_shift;
         let base = set * DCACHE_WAYS;
         let mut empty_way = None;
         for way in 0..DCACHE_WAYS {
-            let slot = &mut self.lines[base + way];
+            let slot_idx = base + way;
+            let slot = &mut self.lines[slot_idx];
             if slot.tag == tag {
                 if write {
                     slot.dirty = true;
                 }
                 self.touch_plru(set, way);
-                return 0;
+                return (slot_idx, 0);
             }
             if slot.tag == INVALID_TAG && empty_way.is_none() {
                 empty_way = Some(way);
             }
         }
         let victim = empty_way.unwrap_or_else(|| self.plru_victim(set));
-        let evicted = self.lines[base + victim];
+        let slot_idx = base + victim;
+        let evicted = self.lines[slot_idx];
+        let start = self.slot_offset(slot_idx);
+        let end = start + (self.line_bytes as usize);
         let mut wait = timing.fill_cycles;
         if evicted.tag != INVALID_TAG && evicted.dirty {
+            let evict_phys = self.line_phys(set, evicted.tag);
+            ram.write_bytes(evict_phys, &self.data[start..end]);
             wait += timing.writeback_cycles;
         }
-        self.lines[base + victim] = Line { tag, dirty: write };
+        let fill_phys = line_idx << self.line_shift;
+        ram.read_bytes(fill_phys, &mut self.data[start..end]);
+        self.lines[slot_idx] = Line { tag, dirty: write };
         self.touch_plru(set, victim);
+        (slot_idx, wait)
+    }
+
+    /// Loads `width` bytes from cached PSRAM at `phys_addr`, returning `(value, wait_cycles)`.
+    #[inline]
+    fn load(
+        &mut self,
+        phys_addr: u32,
+        width: Width,
+        ram: &mut PagedRam,
+        timing: PsramTiming,
+    ) -> (u32, u64) {
+        let (slot_idx, wait) = self.resolve(phys_addr, false, ram, timing);
+        let off = (phys_addr & (self.line_bytes - 1)) as usize;
+        let len = width.bytes() as usize;
+        debug_assert!(off + len <= self.line_bytes as usize);
+        let at = self.slot_offset(slot_idx) + off;
+        let value = self.data[at..at + len]
+            .iter()
+            .rev()
+            .fold(0u32, |acc, &b| (acc << 8) | u32::from(b));
+        (value, wait)
+    }
+
+    /// Stores `width` bytes to cached PSRAM at `phys_addr` (keeping dirty bytes in the cache line
+    /// until written back or evicted), returning `wait_cycles`.
+    #[inline]
+    fn store(
+        &mut self,
+        phys_addr: u32,
+        width: Width,
+        value: u32,
+        ram: &mut PagedRam,
+        timing: PsramTiming,
+    ) -> u64 {
+        let (slot_idx, wait) = self.resolve(phys_addr, true, ram, timing);
+        let off = (phys_addr & (self.line_bytes - 1)) as usize;
+        let len = width.bytes() as usize;
+        debug_assert!(off + len <= self.line_bytes as usize);
+        let at = self.slot_offset(slot_idx) + off;
+        self.data[at..at + len].copy_from_slice(&value.to_le_bytes()[..len]);
         wait
     }
 }
 
-/// 8 MB Octal DDR PSRAM device and its data-cache timing state.
+/// 8 MB Octal DDR PSRAM device and its L1 data cache.
 #[derive(Clone, Debug)]
 pub(crate) struct Psram {
     kind: PsramKind,
@@ -430,7 +581,7 @@ pub(crate) struct Psram {
     mode_regs: [u8; 9],
     /// Last `EXTMEM_DCACHE_CTRL_REG` geometry bits (`SIZE_MODE` | `BLOCKSIZE_MODE`).
     dcache_ctrl_geom: u32,
-    /// Timing-only DCache tag array behind `Arc` so checkpoints share it until mutated.
+    /// Data-bearing DCache behind `Arc` so checkpoints share it until mutated.
     dcache: Arc<DCache>,
     /// Cached CPU wait cycles for line fills and dirty writebacks.
     timing: PsramTiming,
@@ -454,7 +605,7 @@ impl Psram {
         mode_regs[4] = 0x40;
         mode_regs[8] = 0x05;
 
-        // Default DCache geometry: 32 KB, 32-byte line (`BLOCKSIZE_MODE = 1`, bit 3 set).
+        // Default DCache geometry: 32 KB, 4-way, 32-byte line (`BLOCKSIZE_MODE = 1`, bit 3 set).
         let default_ctrl = 1 << 3;
         let dcache = DCache::from_ctrl(default_ctrl);
         let timing = PsramTiming::compute(Spi0Regs::default(), dcache.line_bytes, 2);
@@ -498,44 +649,64 @@ impl Psram {
         self.timing = PsramTiming::compute(spi0, self.dcache.line_bytes, cpu_ticks);
     }
 
-    /// Applies an `EXTMEM_DCACHE_SYNC_CTRL_REG` invalidate / writeback / clean operation.
+    /// Applies an `EXTMEM_DCACHE_SYNC_CTRL_REG` invalidate / writeback / clean operation per
+    /// ESP32-S3 TRM v1.8 §3.3.3.3 (Cache Operations) and `extmem_reg.h` lines 161–206.
+    ///
+    /// `EXTMEM_DCACHE_SYNC_SIZE_REG` bits `22:0` hold the count of cache blocks (`line_bytes`
+    /// each), matching `extmem_reg.h` line 201 and ROM `Cache_Op_Addr`; `0` targets all DCache
+    /// lines (`Cache_Invalidate_DCache_All`, `Cache_WriteBack_All`, `Cache_Clean_All`).
     pub(crate) fn sync_dcache(
         &mut self,
         sync_ctrl: u32,
         vaddr: u32,
-        size: u32,
+        sync_size: u32,
         flash: Option<&Flash>,
     ) {
-        let invalidate = sync_ctrl & (SYNC_INVALIDATE | SYNC_CLEAN) != 0;
-        let writeback = sync_ctrl & (SYNC_WRITEBACK | SYNC_CLEAN) != 0;
-        if !invalidate && !writeback {
+        let invalidate = sync_ctrl & SYNC_INVALIDATE != 0;
+        let writeback = sync_ctrl & SYNC_WRITEBACK != 0;
+        let clean = sync_ctrl & SYNC_CLEAN != 0;
+        if !invalidate && !writeback && !clean {
             return;
         }
+        let blocks = sync_size & 0x7f_ffff;
         let dcache = Arc::make_mut(&mut self.dcache);
-        if size == 0 || size >= dcache.size_bytes {
-            if invalidate {
-                dcache.invalidate_all();
-            } else {
-                dcache.clean_all(false);
-            }
+        if blocks == 0 {
+            dcache.sync_all(&mut self.ram, writeback, clean, invalidate);
             return;
         }
         let Some(flash) = flash else {
             return;
         };
-        // Walk page-by-page across `[vaddr, vaddr + size)` because virtual pages can map
-        // non-contiguous physical PSRAM pages.
-        let mut at = vaddr;
-        let mut left = size;
+        let line_bytes = dcache.line_bytes;
+        let mut at = vaddr & !(line_bytes - 1);
+        let mut left = u64::from(blocks) * u64::from(line_bytes);
+        let psram_size = self.kind.size_bytes() as u32;
+        let mut intervals: Vec<(u32, u32)> = Vec::new();
+        // Walk page-by-page across `[start, start + blocks * line_bytes)` because virtual pages
+        // can map non-contiguous physical PSRAM pages.
         while left > 0 {
-            let page_rem = super::flash::PAGE - (at & (super::flash::PAGE - 1));
-            let chunk = left.min(page_rem);
-            if let Some(phys) = flash.psram_addr(at) {
-                dcache.sync_phys_range(phys, chunk, invalidate, writeback);
+            let page_rem = u64::from(super::flash::PAGE - (at & (super::flash::PAGE - 1)));
+            let chunk = left.min(page_rem) as u32;
+            if super::flash::DROM.contains(&at)
+                && let Some(phys) = flash.psram_addr(at)
+                && phys < psram_size
+            {
+                let end = phys.saturating_add(chunk).min(psram_size);
+                if let Some(last) = intervals.last_mut()
+                    && last.1 == phys
+                {
+                    last.1 = end;
+                } else {
+                    intervals.push((phys, end));
+                }
             }
-            at = at.wrapping_add(chunk);
-            left -= chunk;
+            left -= u64::from(chunk);
+            match at.checked_add(chunk) {
+                Some(next) => at = next,
+                None => break,
+            }
         }
+        dcache.sync_phys_intervals(&intervals, &mut self.ram, writeback, clean, invalidate);
     }
 
     /// Reads `len` mode register bytes starting at `addr` (`OPI_PSRAM_REG_READ`, `0x4040`).
@@ -587,10 +758,9 @@ impl Psram {
         if end > self.size() {
             return Err("psram_past_end");
         }
-        let mut out = Vec::with_capacity(len);
-        for i in 0..len {
-            let byte = self.ram.read((start + i) as u32, Width::Byte) as u8;
-            out.push(byte);
+        let mut out = vec![0u8; len];
+        if len > 0 {
+            self.ram.read_bytes(addr, &mut out);
         }
         if spi0.timing_tuning_active() && !in_tuning_eye(spi0, spi1_dummy_cycles) {
             for b in &mut out {
@@ -609,7 +779,14 @@ impl Psram {
         }
         self.ram.write_bytes(addr, data);
         if !data.is_empty() {
-            Arc::make_mut(&mut self.dcache).sync_phys_range(addr, data.len() as u32, true, false);
+            let range = [(addr, end as u32)];
+            Arc::make_mut(&mut self.dcache).sync_phys_intervals(
+                &range,
+                &mut self.ram,
+                false,
+                false,
+                true,
+            );
         }
         Ok(())
     }
@@ -617,16 +794,13 @@ impl Psram {
     /// Cached data-bus load from physical PSRAM address `phys_addr`. Returns `(value, wait_cycles)`.
     #[inline]
     pub(crate) fn load(&mut self, phys_addr: u32, width: Width) -> (u32, u64) {
-        let value = self.ram.read(phys_addr, width);
-        let wait = Arc::make_mut(&mut self.dcache).access(phys_addr, false, self.timing);
-        (value, wait)
+        Arc::make_mut(&mut self.dcache).load(phys_addr, width, &mut self.ram, self.timing)
     }
 
     /// Cached data-bus store to physical PSRAM address `phys_addr`. Returns `wait_cycles`.
     #[inline]
     pub(crate) fn store(&mut self, phys_addr: u32, width: Width, value: u32) -> u64 {
-        self.ram.write(phys_addr, width, value);
-        Arc::make_mut(&mut self.dcache).access(phys_addr, true, self.timing)
+        Arc::make_mut(&mut self.dcache).store(phys_addr, width, value, &mut self.ram, self.timing)
     }
 }
 
@@ -717,38 +891,68 @@ mod tests {
         };
         // 32-byte DCache line at 240 MHz CPU (2 ticks per CPU cycle):
         // fill = (4+1+2+16+4)*6 + (18+2+3)*3 = 162 + 69 = 231 ticks -> ceil(231/2) = 116 cycles
-        // wb   = (4+1+2+16+4)*6 + (8+2+3)*3  = 162 + 39 = 201 ticks -> ceil(201/2) = 101 cycles
+        // wb   = (4+1+2+16+4)*6 + (8+3)*3    = 162 + 33 = 195 ticks -> ceil(195/2) = 98 cycles
         let t = PsramTiming::compute(spi0, 32, 2);
         assert_eq!(t.fill_cycles, 116);
-        assert_eq!(t.writeback_cycles, 101);
+        assert_eq!(t.writeback_cycles, 98);
     }
 
     #[test]
-    fn dcache_charges_misses_hits_and_dirty_evictions_and_respects_invalidate() {
+    fn dcache_holds_dirty_data_through_writeback_clean_invalidate_and_eviction() {
         let mut psram = Psram::new(PsramKind::Octal8Mb);
         let fill = psram.timing().fill_cycles;
         let wb = psram.timing().writeback_cycles;
-        assert!(fill > 50);
-        assert!(wb > 50);
+        assert_eq!(fill, 116);
+        assert_eq!(wb, 98);
 
         // First read of line 0 misses; second word in same 32-byte line hits.
         assert_eq!(psram.load(0x0000, Width::Word), (0, fill));
         assert_eq!(psram.load(0x0004, Width::Word), (0, 0));
 
-        // Store to same line hits (0 cycles) and marks line dirty.
-        assert_eq!(psram.store(0x0000, Width::Word, 0x1234_5678), 0);
-        assert_eq!(psram.load(0x0000, Width::Word), (0x1234_5678, 0));
+        // Store X to line 0 hits (0 cycles) and stays in DCache only until writeback or eviction.
+        assert_eq!(psram.store(0x0000, Width::Word, 0x1111_1111), 0);
+        assert_eq!(psram.load(0x0000, Width::Word), (0x1111_1111, 0));
+        assert_eq!(
+            psram.ram.read(0x0000, Width::Word),
+            0,
+            "backing PSRAM untouched before writeback or eviction"
+        );
 
-        // Fill all 8 ways of set 0 (stride = 128 sets * 32B = 4096B = 0x1000).
-        // Ways 1..=7 take empty slots (clean misses); the 9th line evicts dirty way 0.
-        for k in 1..8u32 {
-            assert_eq!(psram.load(k * 0x1000, Width::Word), (0, fill));
-        }
-        assert_eq!(psram.load(8 * 0x1000, Width::Word), (0, fill + wb));
+        // WRITEBACK flushes X to backing PSRAM and keeps the line valid (next load hits).
+        psram.sync_dcache(SYNC_WRITEBACK, 0, 0, None);
+        assert_eq!(psram.ram.read(0x0000, Width::Word), 0x1111_1111);
+        assert_eq!(psram.load(0x0000, Width::Word), (0x1111_1111, 0));
 
-        // Full invalidate causes the hot line to miss again.
+        // Store Y (dirty), then INVALIDATE without writeback: dirty Y is discarded and reload sees X.
+        assert_eq!(psram.store(0x0000, Width::Word, 0x2222_2222), 0);
+        assert_eq!(psram.load(0x0000, Width::Word), (0x2222_2222, 0));
         psram.sync_dcache(SYNC_INVALIDATE, 0, 0, None);
-        assert_eq!(psram.load(8 * 0x1000, Width::Word), (0, fill));
+        assert_eq!(psram.load(0x0000, Width::Word), (0x1111_1111, fill));
+
+        // Store Z (dirty), then CLEAN: clears dirty bit without writing back to PSRAM.
+        // Line stays valid with Z on hit, but eviction costs fill only (no writeback) and loses Z.
+        assert_eq!(psram.store(0x0000, Width::Word, 0x3333_3333), 0);
+        psram.sync_dcache(SYNC_CLEAN, 0, 0, None);
+        assert_eq!(psram.ram.read(0x0000, Width::Word), 0x1111_1111);
+        assert_eq!(psram.load(0x0000, Width::Word), (0x3333_3333, 0));
+
+        // Fill the other 3 ways of set 0 (4-way 32 KB 32 B -> 256 sets -> stride 8192 B = 0x2000).
+        // The 5th line evicts the cleaned way 0 with NO writeback penalty, and Z is dropped.
+        for k in 1..4u32 {
+            assert_eq!(psram.load(k * 0x2000, Width::Word), (0, fill));
+        }
+        assert_eq!(psram.load(4 * 0x2000, Width::Word), (0, fill));
+        assert_eq!(psram.ram.read(0x0000, Width::Word), 0x1111_1111);
+
+        // Now dirty way 1 (`0x2000`) and evict all 4 ways of set 0: dirty eviction charges
+        // fill + wb and commits the dirty word to backing PSRAM.
+        psram.sync_dcache(SYNC_INVALIDATE, 0, 0, None);
+        assert_eq!(psram.store(0x0000, Width::Word, 0x1234_5678), fill);
+        for k in 1..4u32 {
+            assert_eq!(psram.load(k * 0x2000, Width::Word), (0, fill));
+        }
+        assert_eq!(psram.load(4 * 0x2000, Width::Word), (0, fill + wb));
+        assert_eq!(psram.ram.read(0x0000, Width::Word), 0x1234_5678);
     }
 
     #[test]
@@ -756,11 +960,15 @@ mod tests {
         let mut psram = Psram::new(PsramKind::Octal8Mb);
         psram.store(0x0000, Width::Word, 0xaaaa_bbbb);
         psram.store(0x2000, Width::Word, 0xcccc_dddd);
+        assert_eq!(psram.page_copies(), 0, "dirty writes live in DCache first");
+        psram.sync_dcache(SYNC_WRITEBACK, 0, 0, None);
         assert_eq!(psram.page_copies(), 2);
 
         let snap = psram.clone();
-        // Modifying page 0 copies only page 0, leaving page 2 and the other 2046 pages shared.
+        // Modifying page 0 and writing back copies only page 0, leaving page 2 and the other
+        // 2046 pages shared.
         psram.store(0x0004, Width::Word, 0x1111_2222);
+        psram.sync_dcache(SYNC_WRITEBACK, 0, 0, None);
         assert_eq!(psram.page_copies(), 3);
         assert_eq!(snap.ram.read(0x0004, Width::Word), 0);
         assert_eq!(psram.ram.read(0x0004, Width::Word), 0x1111_2222);

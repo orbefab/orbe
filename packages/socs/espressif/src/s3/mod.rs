@@ -176,6 +176,8 @@ pub enum Fault {
     Refused(Refused, Pc),
     /// The load at `pc` read `address` in a cache window, where the MMU maps no flash.
     UnmappedLoad { address: u32, pc: Pc },
+    /// The load or store at `pc` accessed `address` past the end of the 8 MB PSRAM.
+    PsramPastEnd { address: u32, write: bool, pc: Pc },
 }
 
 /// Why firmware reset the chip, when the reset ends the run: the cause ESP-IDF records in
@@ -729,6 +731,9 @@ impl Esp32s3 {
                             Ending::Clock => Fault::Clock(pc),
                             Ending::Refused(refused) => Fault::Refused(refused, pc),
                             Ending::UnmappedLoad(address) => Fault::UnmappedLoad { address, pc },
+                            Ending::PsramPastEnd { address, write } => {
+                                Fault::PsramPastEnd { address, write, pc }
+                            }
                         };
                         self.fault = Some((now, fault));
                     } else if self.soc.unmapped_fetch {

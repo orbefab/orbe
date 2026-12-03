@@ -43,10 +43,38 @@ fn rsr_ccount(t: u8) -> [u8; 3] {
     [t << 4, 234, 0x03]
 }
 
+/// 24-bit `L8UI at, as, imm8` (`op0=2, r=0, s=as, t=at, imm8`).
+fn l8ui(t: u8, s: u8, offset: u8) -> [u8; 3] {
+    [t << 4 | 2, s, offset]
+}
+
+/// 24-bit `L16UI at, as, imm8*2` (`op0=2, r=1, s=as, t=at, imm8`).
+fn l16ui(t: u8, s: u8, offset_halfs: u8) -> [u8; 3] {
+    [t << 4 | 2, 0x10 | s, offset_halfs]
+}
+
 /// 24-bit `S8I at, as, imm8` (`op0=2, r=4, s=as, t=at, imm8`).
 fn s8i(t: u8, s: u8, offset: u8) -> [u8; 3] {
     [t << 4 | 2, 0x40 | s, offset]
 }
+
+/// 24-bit `S16I at, as, imm8*2` (`op0=2, r=5, s=as, t=at, imm8`).
+fn s16i(t: u8, s: u8, offset_halfs: u8) -> [u8; 3] {
+    [t << 4 | 2, 0x50 | s, offset_halfs]
+}
+
+/// 24-bit `L32AI at, as, imm8*4` (`op0=2, r=0xb, s=as, t=at, imm8`).
+fn l32ai(t: u8, s: u8, offset_words: u8) -> [u8; 3] {
+    [t << 4 | 2, 0xb0 | s, offset_words]
+}
+
+/// 24-bit `S32RI at, as, imm8*4` (`op0=2, r=0xf, s=as, t=at, imm8`).
+fn s32ri(t: u8, s: u8, offset_words: u8) -> [u8; 3] {
+    [t << 4 | 2, 0xf0 | s, offset_words]
+}
+
+/// 24-bit `NOP` (`0x0020f0`).
+const NOP24: [u8; 3] = [0xf0, 0x20, 0x00];
 
 /// 24-bit `JX as` (`op0=0, r=0, s=as, t=0, op1=0, op2=0, n=2` -> `0x0000_a0 | (s << 8)`).
 fn jx(s: u8) -> [u8; 3] {
@@ -150,7 +178,7 @@ fn push_idf_80m_psram_regs(pairs: &mut Vec<(u32, u32)>) {
     pairs.push((SPI0 + SPI_MEM_SPI_SMEM_AC, 0x0400_b18f));
     pairs.push((SPI0 + SPI_MEM_SPI_SMEM_TIMING_CALI, 0x0000_000b));
     pairs.push((SPI0 + SPI_MEM_SPI_SMEM_DDR, 0x0000_3023));
-    // DCache enabled: 32 KB, 8-way, 32 B line (EXTMEM_DCACHE_CTRL = 0x0000_0009).
+    // DCache enabled: 32 KB, 4-way, 32 B line (EXTMEM_DCACHE_CTRL = 0x0000_0009).
     pairs.push((EXTMEM_DCACHE_CTRL, 0x0000_0009));
 }
 
@@ -236,12 +264,13 @@ fn spi1_cs1_octal_ddr_mode_registers_direct_rw_and_timing_eye() {
 
 #[test]
 fn mmu_bit15_data_bus_rw_dcache_hit_miss_eviction_and_sync_cycles() {
-    // Configure 240 MHz + 80 MHz Octal DDR PSRAM + 32 KB 8-way 32 B DCache, then:
+    // Configure 240 MHz + 80 MHz Octal DDR PSRAM + 32 KB 4-way 32 B DCache (256 sets, stride 8 KB),
+    // then:
     //  1. Cold load at 0x3c00_0000 -> miss (+116 cycles)
     //  2. Warm load at 0x3c00_0004 (same 32 B line) -> hit (+0 cycles)
-    //  3. Invalidate 0x3c00_0000 via EXTMEM_DCACHE_SYNC_CTRL -> next load misses (+116 cycles)
-    //  4. Store 8 dirty lines in set 0 (stride 4096 B across 0x3c00_0000..0x3c00_7000), then
-    //     load 9th line in set 0 (0x3c00_8000) -> dirty eviction (+116 + 101 = +217 cycles)
+    //  3. Invalidate 1 cache block (32 B) at 0x3c00_0000 -> next load misses (+116 cycles)
+    //  4. Store 4 dirty lines in set 0 (stride 8192 B across 0x3c00_0000..0x3c00_6000), then
+    //     load 5th line in set 0 (0x3c00_8000) -> dirty eviction (+116 + 98 = +214 cycles)
     //  5. Byte and word stores/loads on page 1 (0x3c01_0000) work properly.
     let mut setup_pairs = Vec::new();
     push_idf_80m_psram_regs(&mut setup_pairs);
@@ -253,19 +282,15 @@ fn mmu_bit15_data_bus_rw_dcache_hit_miss_eviction_and_sync_cycles() {
         EXTMEM_DCACHE_SYNC_ADDR, // +1
         EXTMEM_DCACHE_SYNC_SIZE, // +2
         EXTMEM_DCACHE_SYNC_CTRL, // +3
-        32,                      // +4: sync size
+        1,                       // +4: sync size = 1 cache block (32 B)
         1 << 0,                  // +5: EXTMEM_DCACHE_INVALIDATE_ENA
         DATA_SRAM,               // +6: results buffer in internal SRAM
-        0x3c00_1000,             // +7..+14: set 0 ways 1..7 and way 8 (evict trigger)
-        0x3c00_2000,
-        0x3c00_3000,
+        0x3c00_2000,             // +7..+10: set 0 ways 1..3 and way 4 (evict trigger)
         0x3c00_4000,
-        0x3c00_5000,
         0x3c00_6000,
-        0x3c00_7000,
         0x3c00_8000,
-        0x3c01_0000, // +15: psram page 1
-        0xdead_beef, // +16: test word
+        0x3c01_0000, // +11: psram page 1
+        0xdead_beef, // +12: test word
     ]);
 
     let mut program = Program::new(&literals);
@@ -291,13 +316,13 @@ fn mmu_bit15_data_bus_rw_dcache_hit_miss_eviction_and_sync_cycles() {
         .rri8(6, 4, 6, 8)
         .rri8(6, 5, 6, 12);
 
-    // Invalidate 32 B at 0x3c00_0000 via EXTMEM_DCACHE_SYNC_CTRL.
+    // Invalidate 1 cache block (32 B) at 0x3c00_0000 via EXTMEM_DCACHE_SYNC_CTRL.
     program
         .l32r(7, base_idx + 1)
         .rri8(6, 2, 7, 0) // SYNC_ADDR = 0x3c00_0000
         .l32r(7, base_idx + 2)
         .l32r(8, base_idx + 4)
-        .rri8(6, 8, 7, 0) // SYNC_SIZE = 32
+        .rri8(6, 8, 7, 0) // SYNC_SIZE = 1 block
         .l32r(7, base_idx + 3)
         .l32r(8, base_idx + 5)
         .rri8(6, 8, 7, 0); // SYNC_CTRL = INVALIDATE_ENA
@@ -310,16 +335,16 @@ fn mmu_bit15_data_bus_rw_dcache_hit_miss_eviction_and_sync_cycles() {
         .rri8(6, 4, 6, 16)
         .rri8(6, 5, 6, 20);
 
-    // Dirty all 8 ways of set 0 (0x3c00_0000 .. 0x3c00_7000).
-    program.l32r(9, base_idx + 16); // a9 = 0xdead_beef
+    // Dirty all 4 ways of set 0 (0x3c00_0000 .. 0x3c00_6000, stride 8 KB).
+    program.l32r(9, base_idx + 12); // a9 = 0xdead_beef
     program.rri8(6, 9, 2, 0); // s32i at 0x3c00_0000 (hit -> dirty)
-    for way in 1..8 {
+    for way in 1..4 {
         program.l32r(7, base_idx + 6 + way).rri8(6, 9, 7, 0);
     }
 
-    // Sample 4: load 9th address in set 0 (0x3c00_8000) -> dirty eviction + fill -> [DATA_SRAM + 24..28]
+    // Sample 4: load 5th address in set 0 (0x3c00_8000) -> dirty eviction + fill -> [DATA_SRAM + 24..28]
     program
-        .l32r(7, base_idx + 14) // 0x3c00_8000
+        .l32r(7, base_idx + 10) // 0x3c00_8000
         .raw(&rsr_ccount(4))
         .rri8(2, 3, 7, 0) // l32i a3, a7, 0 (dirty eviction + fill)
         .raw(&rsr_ccount(5))
@@ -328,7 +353,7 @@ fn mmu_bit15_data_bus_rw_dcache_hit_miss_eviction_and_sync_cycles() {
 
     // Store and reload byte/word on page 1 (0x3c01_0000) -> [DATA_SRAM + 32].
     program
-        .l32r(7, base_idx + 15) // 0x3c01_0000
+        .l32r(7, base_idx + 11) // 0x3c01_0000
         .rri8(6, 9, 7, 0) // s32i 0xdead_beef
         .raw(&s8i(8, 7, 1)) // s8i a8 (=1) at +1 -> 0xdead_01ef
         .rri8(2, 3, 7, 0) // l32i back
@@ -354,10 +379,10 @@ fn mmu_bit15_data_bus_rw_dcache_hit_miss_eviction_and_sync_cycles() {
     // Clean miss adds 116 CPU cycles at 240 MHz / 80 MHz Octal DDR.
     assert_eq!(cold_miss - warm_hit, 116, "cold miss wait cycles");
     assert_eq!(after_inv_miss, cold_miss, "invalidate restores miss cost");
-    // Dirty eviction adds writeback (101) + fill (116) = 217 CPU cycles.
+    // Dirty eviction adds writeback (98) + fill (116) = 214 CPU cycles.
     assert_eq!(
         dirty_evict - warm_hit,
-        116 + 101,
+        116 + 98,
         "dirty eviction wait cycles"
     );
     // Page 1 word + byte overwrite verified.
@@ -613,4 +638,461 @@ fn unmodeled_psram_paths_refuse_loudly() {
         ),
         "SPI1 unknown CS1 cmd: got {halt:?}"
     );
+}
+
+/// Starts a program that switches to 240 MHz + 80 MHz octal DDR PSRAM + 32 KB 4-way 32 B DCache
+/// and returns `(program, base_index_of_extra_literals)`.
+fn begin_psram_program(extra: &[u32]) -> (Program, usize) {
+    let mut setup_pairs = Vec::new();
+    push_idf_80m_psram_regs(&mut setup_pairs);
+    let mut literals: Vec<u32> = setup_pairs.iter().flat_map(|&(a, v)| [a, v]).collect();
+    let base = literals.len();
+    literals.extend_from_slice(extra);
+    let mut p = Program::new(&literals);
+    for k in 0..setup_pairs.len() {
+        p.l32r(2, 2 * k).l32r(3, 2 * k + 1).rri8(6, 3, 2, 0);
+    }
+    (p, base)
+}
+
+#[test]
+fn dcache_sync_writeback_invalidate_clean_and_eviction_data_coherence() {
+    // Exercises ESP32-S3 TRM v1.8 §3.3.3.3 data coherence through the full CPU + EXTMEM path:
+    //  1. Store X, WRITEBACK + INVALIDATE -> reload sees X.
+    //  2. Store Y, INVALIDATE only -> dirty line is discarded; reload sees X.
+    //  3. Store Z, CLEAN only -> line stays valid (hit sees Z, 0 wait cycles), then evicting it
+    //     costs 116 (clean fill only, no 98-cycle writeback) and reloading sees X.
+    //  4. Single-block INVALIDATE (SYNC_SIZE = 1) at line 0 leaves dirty line 1 (+32 B) intact.
+    //  5. Evict 16 dirty lines through a single 4-way set and reload all 16 intact.
+    let mut extra = vec![
+        DATA_SRAM,               // +0
+        0x3c00_0000,             // +1: target line 0 (phys 0)
+        EXTMEM_DCACHE_SYNC_ADDR, // +2
+        EXTMEM_DCACHE_SYNC_SIZE, // +3
+        EXTMEM_DCACHE_SYNC_CTRL, // +4
+        0x1111_1111,             // +5: X
+        0x2222_2222,             // +6: Y
+        0x3333_3333,             // +7: Z
+        0x5555_5555,             // +8: neighbor line 1 dirty value
+        0x3c00_2000,             // +9..+12: 4 other lines in set 0 (evict target line 0)
+        0x3c00_4000,
+        0x3c00_6000,
+        0x3c00_8000,
+    ];
+    let evict_base = extra.len();
+    for i in 0..16u32 {
+        // 16 lines in set 1 (offset +0x20), stride 8 KB across pages 1..3.
+        extra.push(0x3c01_0020 + i * 0x2000);
+    }
+
+    let (mut p, b) = begin_psram_program(&extra);
+    p.l32r(6, b); // a6 = DATA_SRAM
+    p.l32r(2, b + 1); // a2 = 0x3c00_0000
+
+    // 1. Store X, WRITEBACK (bit 1) then INVALIDATE (bit 0) 1 block -> reload -> [DATA_SRAM + 0].
+    p.l32r(3, b + 5).rri8(6, 3, 2, 0);
+    p.l32r(7, b + 2).rri8(6, 2, 7, 0); // SYNC_ADDR = 0x3c00_0000
+    p.l32r(7, b + 3).movi(8, 1).rri8(6, 8, 7, 0); // SYNC_SIZE = 1 block (32 B)
+    p.l32r(7, b + 4).movi(8, 2).rri8(6, 8, 7, 0); // WRITEBACK
+    p.movi(8, 1).rri8(6, 8, 7, 0); // INVALIDATE
+    p.rri8(2, 4, 2, 0).rri8(6, 4, 6, 0);
+
+    // 2. Store Y (dirty), INVALIDATE only (no writeback) -> reload -> [DATA_SRAM + 4] (must be X).
+    p.l32r(3, b + 6).rri8(6, 3, 2, 0);
+    p.movi(8, 1).rri8(6, 8, 7, 0); // INVALIDATE only
+    p.rri8(2, 4, 2, 0).rri8(6, 4, 6, 4);
+
+    // 3. Store Z (dirty), CLEAN (bit 2) -> load hits (0 wait, returns Z) -> [DATA_SRAM + 8..16].
+    p.l32r(3, b + 7).rri8(6, 3, 2, 0);
+    p.movi(8, 4).rri8(6, 8, 7, 0); // CLEAN only
+    p.raw(&rsr_ccount(9))
+        .rri8(2, 4, 2, 0) // hit returning Z
+        .raw(&rsr_ccount(10))
+        .rri8(6, 4, 6, 8)
+        .rri8(6, 9, 6, 12)
+        .rri8(6, 10, 6, 16);
+
+    // Evict the CLEANed line by loading 4 other lines in set 0; the 4th load evicts 0x3c00_0000
+    // cleanly (no writeback cost) -> measure 4th load in [DATA_SRAM + 20..24].
+    for k in 0..3 {
+        p.l32r(3, b + 9 + k).rri8(2, 4, 3, 0);
+    }
+    p.l32r(3, b + 12)
+        .raw(&rsr_ccount(9))
+        .rri8(2, 4, 3, 0)
+        .raw(&rsr_ccount(10))
+        .rri8(6, 9, 6, 20)
+        .rri8(6, 10, 6, 24);
+    // Reload 0x3c00_0000 after clean eviction -> [DATA_SRAM + 28] (must be X, not Z).
+    p.rri8(2, 4, 2, 0).rri8(6, 4, 6, 28);
+
+    // 4. Range sync isolation: dirty line 1 (+32 B), invalidate 1 block at line 0 -> line 1 stays
+    //    intact and cached -> [DATA_SRAM + 32..40].
+    p.l32r(3, b + 8).rri8(6, 3, 2, 32); // s32i 0x5555_5555 at 0x3c00_0020
+    p.movi(8, 1).rri8(6, 8, 7, 0); // INVALIDATE 1 block at 0x3c00_0000
+    p.raw(&rsr_ccount(9))
+        .rri8(2, 4, 2, 32)
+        .raw(&rsr_ccount(10))
+        .rri8(6, 4, 6, 32)
+        .rri8(6, 9, 6, 36)
+        .rri8(6, 10, 6, 40);
+
+    // 5. Dirty eviction chain: store 1..=16 into 16 lines all in set 1, then reload all 16
+    //    into [DATA_SRAM + 44..108].
+    for i in 0..16usize {
+        p.l32r(3, b + evict_base + i)
+            .movi(4, (i + 1) as u8)
+            .rri8(6, 4, 3, 0);
+    }
+    for i in 0..16usize {
+        p.l32r(3, b + evict_base + i)
+            .rri8(2, 4, 3, 0)
+            .rri8(6, 4, 6, 44 + 4 * i as u8);
+    }
+    p.raw(&LOOP);
+
+    let mut chip = setup_chip(
+        p.chip(),
+        true,
+        &[(0, 0x8000), (1, 0x8001), (2, 0x8002), (3, 0x8003)],
+    );
+    assert_eq!(chip.run_until(c(12_000)), None);
+    let w = |chip: &mut Esp32s3, off: u32| chip.load_word(DATA_SRAM + off).unwrap();
+
+    assert_eq!(w(&mut chip, 0), 0x1111_1111, "after WRITEBACK + INVALIDATE");
+    assert_eq!(
+        w(&mut chip, 4),
+        0x1111_1111,
+        "INVALIDATE without WRITEBACK discards dirty Y"
+    );
+    assert_eq!(
+        w(&mut chip, 8),
+        0x3333_3333,
+        "CLEAN keeps line valid with Z"
+    );
+    assert_eq!(
+        w(&mut chip, 16).wrapping_sub(w(&mut chip, 12)),
+        2,
+        "hit after CLEAN costs 0 wait cycles"
+    );
+    assert_eq!(
+        w(&mut chip, 24).wrapping_sub(w(&mut chip, 20)) - 2,
+        116,
+        "evicting CLEANed line skips writeback (116 fill only)"
+    );
+    assert_eq!(
+        w(&mut chip, 28),
+        0x1111_1111,
+        "CLEAN cleared dirty without writing Z back to PSRAM"
+    );
+    assert_eq!(
+        w(&mut chip, 32),
+        0x5555_5555,
+        "single-block invalidate leaves adjacent dirty line untouched"
+    );
+    assert_eq!(
+        w(&mut chip, 40).wrapping_sub(w(&mut chip, 36)),
+        2,
+        "adjacent line stays a DCache hit"
+    );
+    let reloaded: Vec<u32> = (0..16).map(|i| w(&mut chip, 44 + 4 * i)).collect();
+    assert_eq!(reloaded, (1..=16).collect::<Vec<u32>>());
+}
+
+#[test]
+fn dcache_geometry_tracks_extmem_dcache_ctrl_reg() {
+    // Verify SIZE_MODE (64 KB vs 32 KB) and BLOCKSIZE_MODE (64 B vs 32 B) from
+    // EXTMEM_DCACHE_CTRL_REG.
+    let (mut p, b) = begin_psram_program(&[
+        DATA_SRAM,          // +0
+        EXTMEM_DCACHE_CTRL, // +1
+        0x0000_000d,        // +2: enable (1) | SIZE_MODE=64KB (1<<2) | BLOCKSIZE=32B (1<<3)
+        0x0000_0011,        // +3: enable (1) | SIZE_MODE=32KB (0) | BLOCKSIZE=64B (2<<3)
+        0x3c00_0000,        // +4
+        0x3c00_2000,        // +5: same set as +4 at 32 KB, different set at 64 KB
+        0x3c00_4000,        // +6: same set as +4 at 64 KB (512 sets * 32 B = 16 KB stride)
+        0x3c00_8000,        // +7
+        0x3c00_c000,        // +8
+    ]);
+    p.l32r(6, b); // a6 = DATA_SRAM
+    // Switch to 64 KB, 4-way, 32 B lines (512 sets, stride 16 KB = 0x4000).
+    p.l32r(7, b + 1).l32r(8, b + 2).rri8(6, 8, 7, 0);
+    // Load 4 lines at stride 16 KB plus 0x3c00_2000 (different set in 64 KB mode).
+    for k in 4..=8 {
+        p.l32r(2, b + k).rri8(2, 3, 2, 0);
+    }
+    // 0x3c00_0000 must still hit (only 4 ways used in set 0; 0x3c00_2000 went to set 256).
+    p.l32r(2, b + 4)
+        .raw(&rsr_ccount(4))
+        .rri8(2, 3, 2, 0)
+        .raw(&rsr_ccount(5))
+        .rri8(6, 4, 6, 0)
+        .rri8(6, 5, 6, 4);
+
+    // Switch to 32 KB, 4-way, 64 B lines (BLOCKSIZE_MODE = 2).
+    p.l32r(7, b + 1).l32r(8, b + 3).rri8(6, 8, 7, 0);
+    // Cold load at 0x3c00_0000 fills 64 B -> [DATA_SRAM + 8..12].
+    p.l32r(2, b + 4)
+        .raw(&rsr_ccount(4))
+        .rri8(2, 3, 2, 0)
+        .raw(&rsr_ccount(5))
+        .rri8(6, 4, 6, 8)
+        .rri8(6, 5, 6, 12);
+    // Load at +32 B (0x3c00_0020) hits the same 64 B line -> [DATA_SRAM + 16..20].
+    p.raw(&rsr_ccount(4))
+        .rri8(2, 3, 2, 32)
+        .raw(&rsr_ccount(5))
+        .rri8(6, 4, 6, 16)
+        .rri8(6, 5, 6, 20)
+        .raw(&LOOP);
+
+    let mut chip = setup_chip(p.chip(), true, &[(0, 0x8000)]);
+    assert_eq!(chip.run_until(c(4000)), None);
+    let delta = |chip: &mut Esp32s3, slot: u32| {
+        let t0 = chip.load_word(DATA_SRAM + slot * 8).unwrap();
+        let t1 = chip.load_word(DATA_SRAM + slot * 8 + 4).unwrap();
+        t1.wrapping_sub(t0)
+    };
+    assert_eq!(
+        delta(&mut chip, 0),
+        2,
+        "64 KB 4-way keeps all 4 ways + set 256"
+    );
+    // 64 B octal DDR fill adds 32 extra data bytes = 16 SPI clocks = 96 ticks = 48 CPU cycles
+    // on top of the 116-cycle 32 B fill: (4+1+2+32+4)*6 + (18+2+3)*3 = 327 ticks -> ceil(327/2) = 164.
+    assert_eq!(
+        delta(&mut chip, 1) - 2,
+        164,
+        "64 B cold line fill wait cycles"
+    );
+    assert_eq!(delta(&mut chip, 2), 2, "+32 B hits within the 64 B line");
+}
+
+#[test]
+fn exact_miss_cost_on_every_core_op_path_and_no_wait_leak() {
+    let ops: [(&str, [u8; 3], u32, u32); 9] = [
+        ("l32i", [3 << 4 | 2, 0x20 | 2, 0], 0x3c00_0000, 116),
+        ("l8ui", l8ui(3, 2, 0), 0x3c00_0020, 116),
+        ("l16ui", l16ui(3, 2, 0), 0x3c00_0040, 116),
+        ("s32i", [3 << 4 | 2, 0x60 | 2, 0], 0x3c00_0060, 116),
+        ("s8i", s8i(3, 2, 0), 0x3c00_0080, 116),
+        ("s16i", s16i(3, 2, 0), 0x3c00_00a0, 116),
+        ("l32ai", l32ai(3, 2, 0), 0x3c00_00c0, 116),
+        ("s32ri", s32ri(3, 2, 0), 0x3c00_00e0, 116),
+        (
+            "unaligned l32i across two cold lines",
+            [3 << 4 | 2, 0x20 | 2, 0],
+            0x3c00_011e,
+            2 * 116,
+        ),
+    ];
+
+    for (name, op, addr, expected_wait) in ops {
+        let (mut p, b) = begin_psram_program(&[addr, DATA_SRAM]);
+        p.l32r(2, b)
+            .l32r(6, b + 1)
+            .movi(3, 0x42)
+            .raw(&rsr_ccount(4))
+            .raw(&op)
+            .raw(&rsr_ccount(5))
+            .raw(&NOP24)
+            .raw(&rsr_ccount(7))
+            .rri8(6, 4, 6, 0)
+            .rri8(6, 5, 6, 4)
+            .rri8(6, 7, 6, 8)
+            .raw(&LOOP);
+
+        let make = || setup_chip(p.chip(), true, &[(0, 0x8000)]);
+        let mut whole = make();
+        assert_eq!(whole.run_until(c(1200)), None, "{name}");
+        let t0 = whole.load_word(DATA_SRAM).unwrap();
+        let t1 = whole.load_word(DATA_SRAM + 4).unwrap();
+        let t2 = whole.load_word(DATA_SRAM + 8).unwrap();
+        let op_delta = t1.wrapping_sub(t0);
+        let nop_delta = t2.wrapping_sub(t1);
+        assert_eq!(op_delta, 2 + expected_wait, "{name} miss cost");
+        assert_eq!(nop_delta, 2, "{name} leaked wait into following nop");
+
+        for step in [1, 7] {
+            let mut split = make();
+            let mut t = 0;
+            while t < 1200 {
+                t = (t + step).min(1200);
+                assert_eq!(split.run_until(c(t)), None, "{name} step {step}");
+            }
+            assert_eq!(
+                split
+                    .load_word(DATA_SRAM + 4)
+                    .unwrap()
+                    .wrapping_sub(split.load_word(DATA_SRAM).unwrap()),
+                op_delta,
+                "{name} step {step}"
+            );
+        }
+    }
+}
+
+#[test]
+fn data_edges_across_mmu_pages_4kb_pages_cache_lines_and_last_byte() {
+    // Slot 0 -> phys 5, Slot 1 -> phys 2, Slot 2 -> phys 10, Slot 3 -> phys 5 (alias),
+    // Slot 4 -> phys 127 (last 64 KB of 8 MB), Slot 5 -> phys 2 (alias).
+    let mmu = [
+        (0, 0x8005),
+        (1, 0x8002),
+        (2, 0x800a),
+        (3, 0x8005),
+        (4, 0x807f),
+        (5, 0x8002),
+    ];
+    let (mut p, b) = begin_psram_program(&[
+        DATA_SRAM,   // +0
+        0x3c00_fffe, // +1: straddles slot 0 (phys 5) and slot 1 (phys 2)
+        0x1234_5678, // +2
+        0x3c03_fffc, // +3: alias of phys 5 top word
+        0x3c05_0000, // +4: alias of phys 2 first word
+        0x3c02_0ffe, // +5: straddles 4 KB PagedRam page boundary
+        0x9abc_def0, // +6
+        0x3c02_001f, // +7: halfword straddling 32 B cache line boundary
+        0x3c04_fffc, // +8: last word of 8 MB (phys 0x7f_fffc)
+        0x77a5_5a5a, // +9
+        0x3c04_ffff, // +10: last byte of 8 MB (phys 0x7f_ffff)
+    ]);
+    p.l32r(6, b);
+
+    // 1. Unaligned word across two non-adjacent MMU pages, checked via aliased slots.
+    p.l32r(2, b + 1)
+        .l32r(3, b + 2)
+        .rri8(6, 3, 2, 0)
+        .rri8(2, 4, 2, 0)
+        .rri8(6, 4, 6, 0)
+        .l32r(2, b + 3)
+        .rri8(2, 4, 2, 0)
+        .rri8(6, 4, 6, 4)
+        .l32r(2, b + 4)
+        .rri8(2, 4, 2, 0)
+        .rri8(6, 4, 6, 8);
+
+    // 2. Unaligned word across 4 KB PagedRam page boundary.
+    p.l32r(2, b + 5)
+        .l32r(3, b + 6)
+        .rri8(6, 3, 2, 0)
+        .rri8(2, 4, 2, 0)
+        .rri8(6, 4, 6, 12)
+        .raw(&l8ui(4, 2, 0))
+        .rri8(6, 4, 6, 16)
+        .raw(&l8ui(4, 2, 3))
+        .rri8(6, 4, 6, 20);
+
+    // 3. Halfword straddling a 32 B cache line boundary.
+    p.l32r(2, b + 7)
+        .l32r(3, b + 6)
+        .raw(&s16i(3, 2, 0))
+        .raw(&l16ui(4, 2, 0))
+        .rri8(6, 4, 6, 24);
+
+    // 4. Last word and last byte of 8 MB PSRAM.
+    p.l32r(2, b + 8)
+        .l32r(3, b + 9)
+        .rri8(6, 3, 2, 0)
+        .rri8(2, 4, 2, 0)
+        .rri8(6, 4, 6, 28)
+        .l32r(2, b + 10)
+        .raw(&l8ui(4, 2, 0))
+        .rri8(6, 4, 6, 32)
+        .raw(&LOOP);
+
+    let mut chip = setup_chip(p.chip(), true, &mmu);
+    assert_eq!(chip.run_until(c(4000)), None);
+    let w = |chip: &mut Esp32s3, off: u32| chip.load_word(DATA_SRAM + off).unwrap();
+    assert_eq!(w(&mut chip, 0), 0x1234_5678);
+    assert_eq!(w(&mut chip, 4) >> 16, 0x5678, "low half at phys page 5 top");
+    assert_eq!(
+        w(&mut chip, 8) & 0xffff,
+        0x1234,
+        "high half at phys page 2 start"
+    );
+    assert_eq!(w(&mut chip, 12), 0x9abc_def0);
+    assert_eq!(w(&mut chip, 16), 0xf0);
+    assert_eq!(w(&mut chip, 20), 0x9a);
+    assert_eq!(w(&mut chip, 24), 0xdef0);
+    assert_eq!(w(&mut chip, 28), 0x77a5_5a5a);
+    assert_eq!(w(&mut chip, 32), 0x77);
+}
+
+#[test]
+fn accesses_past_8mb_all_refuse_loudly_with_psram_past_end() {
+    struct Case {
+        name: &'static str,
+        op: [u8; 3],
+        addr: u32,
+        write: bool,
+        mmu: &'static [(u32, u32)],
+    }
+    let cases = [
+        Case {
+            name: "l32i page 128",
+            op: [3 << 4 | 2, 0x20 | 2, 0],
+            addr: 0x3c05_0000,
+            write: false,
+            mmu: &[(5, 0x8080)],
+        },
+        Case {
+            name: "s32i page 128",
+            op: [3 << 4 | 2, 0x60 | 2, 0],
+            addr: 0x3c05_0000,
+            write: true,
+            mmu: &[(5, 0x8080)],
+        },
+        Case {
+            name: "l8ui page 0x1ff",
+            op: l8ui(3, 2, 0),
+            addr: 0x3c05_0000,
+            write: false,
+            mmu: &[(5, 0x81ff)],
+        },
+        Case {
+            name: "s8i page 128",
+            op: s8i(3, 2, 0),
+            addr: 0x3c05_0000,
+            write: true,
+            mmu: &[(5, 0x8080)],
+        },
+        Case {
+            name: "l32i straddling end",
+            op: [3 << 4 | 2, 0x20 | 2, 0],
+            addr: 0x3c04_fffe,
+            write: false,
+            mmu: &[(4, 0x807f), (5, 0x8080)],
+        },
+        Case {
+            name: "s32i straddling end",
+            op: [3 << 4 | 2, 0x60 | 2, 0],
+            addr: 0x3c04_fffe,
+            write: true,
+            mmu: &[(4, 0x807f), (5, 0x8080)],
+        },
+    ];
+
+    for case in cases {
+        let (mut p, b) = begin_psram_program(&[case.addr]);
+        p.l32r(2, b).raw(&case.op).raw(&LOOP);
+        let mut chip = setup_chip(p.chip(), true, case.mmu);
+        let halt = chip.run_until(c(2000));
+        assert!(
+            matches!(
+                halt,
+                Some(Halt::Fault(
+                    _,
+                    Fault::PsramPastEnd {
+                        address: 0x3c05_0000,
+                        write,
+                        ..
+                    }
+                )) if write == case.write
+            ),
+            "{}: expected Fault::PsramPastEnd(0x3c05_0000, write={}), got {halt:?}",
+            case.name,
+            case.write
+        );
+    }
 }
