@@ -1113,10 +1113,14 @@ mod tests {
     fn a_cut_inside_an_entry_returns_the_pairs_read_by_then() {
         let mut core = rmt_bridge(false);
         let opened = Time::from_ps(400_000);
+        // GPIO0 powers on pulled up. The IO_MUX store releases the pull-up, and the RMT
+        // routing then drives the pad low.
+        let mut drives = Vec::new();
         while let Some(stop) = core.run_until(opened) {
             assert!(!stop.record);
-            assert_eq!(core.drive()[0], Drive::Low);
+            drives.push(core.drive()[0]);
         }
+        assert_eq!(drives, [Drive::Off, Drive::Low]);
         let mid = Time::from_ps(1_868_750);
         let flying = core.flying(mid);
         assert_eq!(flying.len(), 1);
