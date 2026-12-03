@@ -2,11 +2,12 @@
 # Checks that every AVR Block of this repo's registry plays live in a browser. An id that
 # starts with devkitc- is not timed and is not held to the bar. It runs
 # packages/wasm/tests/speed.mjs, which plays each AVR Block in orbe-wasm's worker.js in headless
-# Chromium, 5 times interleaved, and fails when a median misses its bar: 1.5x real time and a
-# 5 s first-picture budget in a dedicated Worker, and 1.25x on the page's main thread under
-# Chrome's 4x CPU throttle. A rate exemption waives only the play-rate bar while still measuring
-# and checking the Block in the dedicated Worker; a first-picture exemption waives only the 5 s
-# budget. docs/wasm.md#speed says how it measures.
+# Chromium, 5 times interleaved, and fails when a dedicated Worker median misses its bar (1.5x
+# real time) or exceeds its 5 s first-picture budget. The 4x throttled main-thread run prints an
+# ALARM line below 1.25x as a core-speed regression alarm without failing the check. A rate
+# exemption waives only the Worker play-rate bar while still measuring and checking first-picture
+# in the dedicated Worker; a first-picture exemption waives only the 5 s budget.
+# docs/wasm.md#speed says how it measures and states the speed tiers.
 #
 # Usage: scripts/check-speed.sh [--profile BLOCK] [PKG_DIR REGISTRY_DIR]
 #
