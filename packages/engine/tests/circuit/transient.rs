@@ -124,8 +124,8 @@ fn an_overloaded_led_is_over_for_exactly_the_time_the_button_is_closed() {
         .collect();
     let (current, power) = (&docs[0], &docs[1]);
     // The current rating is the LED's forward current, checked on each step. It is over for
-    // exactly the time the contact is closed, from 1 ns after the press.
-    assert_eq!(current["t_ps"], 2_000_001_000_u64, "{current}");
+    // exactly the time the contact is closed, from the press.
+    assert_eq!(current["t_ps"], 2_000_000_000_u64, "{current}");
     assert_eq!(current["data"]["over_ps"], closed, "{current}");
     let peak_ps = current["data"]["peak_ps"].as_u64().unwrap();
     assert!(

@@ -114,7 +114,14 @@ impl<C: Config> Core<C> {
                     Op::L16UI | Op::L16SI => Width::Half,
                     _ => Width::Word,
                 };
-                let value = self.load(bus, insn.op, a(self, f[1]).wrapping_add(f[2]), width)?;
+                let value = match self.load(bus, insn.op, a(self, f[1]).wrapping_add(f[2]), width) {
+                    Ok(value) => value,
+                    Err(trap) => {
+                        let _ = bus.take_wait_cycles();
+                        return Err(trap);
+                    }
+                };
+                cycles += bus.take_wait_cycles();
                 let value = if insn.op == Op::L16SI {
                     value as i16 as u32
                 } else {
@@ -126,7 +133,14 @@ impl<C: Config> Core<C> {
                 if self.sr[Sr::Litbase as usize] & 1 != 0 {
                     return Err(Trap::missing(self.pc, Missing::Litbase));
                 }
-                let value = self.load(bus, insn.op, f[1], Width::Word)?;
+                let value = match self.load(bus, insn.op, f[1], Width::Word) {
+                    Ok(value) => value,
+                    Err(trap) => {
+                        let _ = bus.take_wait_cycles();
+                        return Err(trap);
+                    }
+                };
+                cycles += bus.take_wait_cycles();
                 write(self, value);
             }
             Op::S8I | Op::S16I | Op::S32I | Op::S32I_N => {
@@ -136,7 +150,11 @@ impl<C: Config> Core<C> {
                     _ => Width::Word,
                 };
                 let addr = a(self, f[1]).wrapping_add(f[2]);
-                self.store(bus, insn.op, addr, width, a(self, f[0]))?;
+                if let Err(trap) = self.store(bus, insn.op, addr, width, a(self, f[0])) {
+                    let _ = bus.take_wait_cycles();
+                    return Err(trap);
+                }
+                cycles += bus.take_wait_cycles();
                 stored = true;
             }
 

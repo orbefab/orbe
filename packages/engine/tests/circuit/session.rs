@@ -1204,10 +1204,8 @@ fn a_pulsed_over_current_is_the_same_for_one_call_frames_and_1_ps_calls_around_t
     assert_eq!(once.advance_to(stop), Status::Stopped);
     assert_eq!(once.diagnostics(), found);
     let crossing = rating_at(&found, "rating.current").expect("rating.current");
-    assert!(
-        (2_000_000_000..3_000_000_000).contains(&crossing),
-        "first over at {crossing} ps"
-    );
+    // The pulse's edge restarts the run, and the row 1 ps after it is already over.
+    assert_eq!(crossing, 2_000_000_000, "first over at {crossing} ps");
     assert!(peak(&found, "rating.current") > 0.03);
 
     let mut frames = opened(&json);
@@ -1240,6 +1238,10 @@ fn a_pulsed_over_current_is_the_same_for_one_call_frames_and_1_ps_calls_around_t
     for ps in crossing..=crossing + 4 {
         fine.advance_to(Time::from_ps(ps));
     }
+    // The step after the edge lands later, and its crossing counts once it is accepted.
+    let after = fine.next_at().expect("running");
+    assert!(after.as_ps() > crossing + 4, "{after:?}");
+    fine.advance_to(after);
     assert_eq!(
         rating_at(&fine.diagnostics(), "rating.current"),
         Some(crossing)
@@ -1267,7 +1269,8 @@ fn an_input_keeps_a_rating_and_its_first_time() {
         ],
     );
     let mut session = opened(&json);
-    // The operating point at t = 0 is no sample, so the rating crosses at the first step.
+    // The operating point at t = 0 is no sample, so the rating is found on the first step, and
+    // a row solved 1 ps in is already over, so it is over from t = 0.
     assert_eq!(session.diagnostics(), []);
     assert_eq!(
         session.advance_to(Time::from_ps(1_000_000)),
@@ -1275,11 +1278,8 @@ fn an_input_keeps_a_rating_and_its_first_time() {
     );
     let running = session.diagnostics();
     let crossing = rating_at(&running, "rating.current").expect("over by 1 us");
-    assert!(crossing > 0);
+    assert_eq!(crossing, 0);
     assert!(peak(&running, "rating.current") > 0.03);
-    let mut earlier = opened(&json);
-    earlier.advance_to(Time::from_ps(crossing - 1));
-    assert_eq!(earlier.diagnostics(), [], "a step before {crossing} ps");
     // The LED's power is over now while the source is on, and not once it is off.
     let power_now = |found: &[Diagnostic]| {
         found
@@ -1404,7 +1404,7 @@ fn diagnostics_at_the_stop_match_the_folder() {
         match name {
             "button-22" => assert_eq!(
                 rating_at(&found, "rating.current"),
-                Some(press + 1_000),
+                Some(press),
                 "{name} first over {found:?}"
             ),
             "pwm-led" | "led-9v-transient" => assert!(

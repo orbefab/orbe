@@ -143,6 +143,8 @@ fn a_row_that_fails_twice_is_the_line_between_its_steps() {
     let steps = |stats: &RunStats| RunStats {
         row_probes: 0,
         row_iterations: 0,
+        rating_probes: 0,
+        rating_iterations: 0,
         ..stats.clone()
     };
     assert_eq!(steps(&gridded.stats), steps(&gridless.stats));
