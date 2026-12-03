@@ -596,6 +596,14 @@ fn step_progress_after() -> std::time::Duration {
     }
 }
 
+fn step_clock() -> orbe_session::StepClock {
+    #[cfg(debug_assertions)]
+    let env = std::env::var("ORBE_TEST_STEP_SLICE_WALL").ok();
+    #[cfg(not(debug_assertions))]
+    let env: Option<String> = None;
+    orbe_session::test_step_clock(env.as_deref())
+}
+
 fn resolve_step_budget(flag: Option<&str>) -> Result<std::time::Duration, (String, String)> {
     if let Some(text) = flag {
         let parsed = orbe_session::Duration::parse(text).map_err(|reason| {
@@ -654,6 +662,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
         }
     };
     let progress_after = step_progress_after();
+    let step_clock = step_clock();
     let mut reports = Vec::new();
     for (file, root) in &files {
         let text = match Files::disk().read_to_string(file) {
@@ -661,12 +670,13 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             Err(error) => return io_exit(&format!("{}: {error}", file.display()), json),
         };
         let mut reported_progress = false;
-        let report = test::run_with(
+        let report = test::run_with_clock(
             Files::disk(),
             file,
             &text,
             root,
             step_budget,
+            step_clock,
             &mut |update| {
                 if !json
                     && !reported_progress
