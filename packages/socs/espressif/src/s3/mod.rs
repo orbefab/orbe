@@ -50,6 +50,7 @@ mod keys;
 mod ledc;
 mod matrix;
 mod pcnt;
+mod psram;
 mod rmt;
 mod rng;
 mod rom;
@@ -85,6 +86,7 @@ pub use cores::CoreId;
 pub use efuse::EfuseSet;
 pub use gpio::PadDrive;
 pub use image::{App, ImageRule};
+pub use psram::PsramKind;
 pub use rmt::{Flight, Train};
 pub use spi1::FlashRefusal;
 pub use spi2::{Pads, Phase, Setting, Transfer};
@@ -405,6 +407,12 @@ impl Esp32s3 {
     /// refuses them, as before.
     pub fn use_radio(&mut self) {
         self.soc.use_radio();
+    }
+
+    /// Attaches external PSRAM on SPI0/SPI1 CS1. Without this call, CS1 commands and MMU bit 15
+    /// mappings are refused, as on a chip with no PSRAM.
+    pub fn use_psram(&mut self, kind: PsramKind) {
+        self.soc.use_psram(kind);
     }
 
     /// Whether the chip was built with its Wi-Fi radio.
@@ -1403,6 +1411,7 @@ mod tests {
     mod i2c;
     mod pads;
     mod pcnt;
+    mod psram;
     mod radio;
     mod rmt;
     mod tsens;
