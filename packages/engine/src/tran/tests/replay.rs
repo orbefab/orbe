@@ -120,7 +120,9 @@ fn replay_spans(session: &Session) -> (Time, Vec<u64>) {
     let lands = (*now)
         .max(Time::from_ps(accepted.at.as_ps() + 1))
         .max(accepted.reach);
-    let spans = (session.actives.kept().iter())
+    let spans = session
+        .actives
+        .kept()
         .map(|kept| lands.as_ps() - kept.as_ps())
         .collect();
     (lands, spans)
@@ -178,7 +180,7 @@ fn a_contact_after_quiet_frames_runs_the_core_again_for_one_step_at_most() {
             let what = format!("{name} {calls} calls of {call_ps} ps");
             assert_eq!(applied.at, lands, "{what}");
             let after = committed_cycles(&session);
-            let kept = session.actives.kept();
+            let kept: Vec<Time> = session.actives.kept().collect();
             assert!(kept.contains(&lands), "{what}: the contact landed no chip");
             for k in 0..spans.len() {
                 let replayed = after[k] - before[k];
@@ -247,6 +249,54 @@ fn an_input_after_any_call_runs_no_core_again_over_more_than_one_step() {
                     &format!("{k} calls of {slice} ms after the contact"),
                 );
             }
+        }
+    }
+}
+
+/// The cycles rewinds threw away over the first 300 ms in calls of `call_ps`, summed over every
+/// core: from the commit each ran again from to where its copy had reached. With
+/// `keep_every`, every core is kept at each landing within one step of a call's target.
+fn discarded_cycles(netlist: &crate::netlist::Netlist, call_ps: u64, keep_every: bool) -> u64 {
+    const END_PS: u64 = 300_000_000_000;
+    let mut session = Session::open(netlist.clone()).unwrap();
+    session.actives.keep_every = keep_every;
+    for k in 1..=END_PS.div_ceil(call_ps) {
+        session.advance_to(Time::from_ps((k * call_ps).min(END_PS)));
+    }
+    let discarded = session.actives.discarded();
+    discarded
+        .into_iter()
+        .map(|ps| cycles(Time::from_ps(ps)))
+        .sum()
+}
+
+/// A quiet chip alone is kept at each landing in a call's last step, where its copy has run
+/// no further, so no rewind throws its run away at 1 ms slices or at 60 Hz frames. In every
+/// scene, keeping a core only where that is free or where it was last kept more than one step
+/// before throws away no more than keeping every core at each landing in a call's last step.
+/// Beside a fading chip, whose stops end most steps short of where the quiet copy ran, it
+/// throws away less than half as much.
+#[test]
+fn keeping_a_core_less_often_throws_away_no_more_runs() {
+    const MS: u64 = 1_000_000_000;
+    for (name, input) in scenes() {
+        let netlist = crate::netlist::parse(&input).unwrap();
+        for call_ps in [MS, FRAME_PS] {
+            let kept = discarded_cycles(&netlist, call_ps, false);
+            let every = discarded_cycles(&netlist, call_ps, true);
+            if name == "atmega-button" {
+                assert_eq!(kept, 0, "{name} at {call_ps} ps calls");
+            }
+            if name.contains("fading") {
+                assert!(
+                    kept * 2 < every,
+                    "{name} at {call_ps} ps calls: {kept} of {every}"
+                );
+            }
+            assert!(
+                kept <= every,
+                "{name} at {call_ps} ps calls: {kept} cycles thrown away, not {every} at most"
+            );
         }
     }
 }

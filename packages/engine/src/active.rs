@@ -966,6 +966,10 @@ pub(crate) struct Actives {
     routing_fault: Option<(Time, Diagnostic)>,
     /// The stations on the air, or `None` when no core is one.
     air: Option<Air>,
+    /// Whether `keep` keeps every core it is asked to check, as if each were last kept long
+    /// ago.
+    #[cfg(test)]
+    pub(crate) keep_every: bool,
 }
 
 struct Ahead {
@@ -974,6 +978,10 @@ struct Ahead {
     delivered: Delivered,
     /// Where the committed core is: the time of the last commit, or t = 0.
     kept: Time,
+    /// How far, in ps, rewinds threw away a run the copy had done: from the commit it runs
+    /// again from to where it had reached.
+    #[cfg(test)]
+    discarded: u64,
 }
 
 /// A delivered byte, the end of its stop bit, and how many bytes its chip staged before it.
@@ -1165,6 +1173,10 @@ impl Ahead {
             Reach::Stopped(stop) => stop.at,
         };
         if reached > at {
+            #[cfg(test)]
+            {
+                self.discarded += reached.as_ps() - self.kept.as_ps();
+            }
             self.core.clone_from(committed);
             let early = self.core.run_until(env, at);
             assert_eq!(early, None, "a core stopped where its copy did not");
@@ -1230,6 +1242,38 @@ impl Ahead {
             "an input on the held solve never changes an image"
         );
         self.core.input(env, at, levels);
+    }
+
+    /// Commits the copy at `at`, after running it again from its last commit when it ran past.
+    fn keep(&mut self, env: Env<'_>, committed: &mut Core, at: Time, staged: &mut Staging) {
+        self.rewind(env, committed, at);
+        self.commit(committed, staged);
+    }
+
+    /// Runs the copy on to `limit` from where it reached, if it has not. Returns its stop, or
+    /// `limit` when it has none by then.
+    #[inline]
+    fn run_to(&mut self, env: Env<'_>, limit: Time) -> Time {
+        if let Reach::Done(reached) | Reach::Twin(reached) = self.reach
+            && reached < limit
+        {
+            self.reach = match self.core.run_until(env, limit) {
+                Some(stop) => {
+                    assert!(
+                        stop.at > reached,
+                        "a core stops only after where it reached: stop {:?} <= reached {:?}",
+                        stop.at,
+                        reached
+                    );
+                    Reach::Stopped(stop)
+                }
+                None => Reach::Done(limit),
+            };
+        }
+        match self.reach {
+            Reach::Stopped(stop) => stop.at,
+            Reach::Done(_) | Reach::Twin(_) => limit,
+        }
     }
 
     /// Whether the copy has done everything up to `at`. A copy stopped at `at` has already
@@ -1307,6 +1351,8 @@ impl Actives {
                     reach: Reach::Done(Time::ZERO),
                     delivered,
                     kept: Time::ZERO,
+                    #[cfg(test)]
+                    discarded: 0,
                 }
             })
             .collect();
@@ -1326,6 +1372,8 @@ impl Actives {
             routing,
             routing_fault: None,
             air,
+            #[cfg(test)]
+            keep_every: false,
         }
     }
 
@@ -1510,9 +1558,14 @@ impl Actives {
     }
 
     /// Where each core was last committed.
+    pub(crate) fn kept(&self) -> impl Iterator<Item = Time> {
+        self.ahead.iter().map(|ahead| ahead.kept)
+    }
+
+    /// How far, in ps, rewinds threw away each core's runs.
     #[cfg(test)]
-    pub(crate) fn kept(&self) -> Vec<Time> {
-        self.ahead.iter().map(|ahead| ahead.kept).collect()
+    pub(crate) fn discarded(&self) -> Vec<u64> {
+        self.ahead.iter().map(|ahead| ahead.discarded).collect()
     }
 
     /// The copies each core runs ahead on. The next kept copy is cloned from these.
@@ -1528,25 +1581,7 @@ impl Actives {
     pub(crate) fn horizon(&mut self, circuit: &Circuit, limit: Time) -> Time {
         let mut horizon = limit;
         for (k, ahead) in self.ahead.iter_mut().enumerate() {
-            if let Reach::Done(reached) | Reach::Twin(reached) = ahead.reach
-                && reached < limit
-            {
-                ahead.reach = match ahead.core.run_until(env(circuit, k), limit) {
-                    Some(stop) => {
-                        assert!(
-                            stop.at > reached,
-                            "a core stops only after where it reached: stop {:?} <= reached {:?}",
-                            stop.at,
-                            reached
-                        );
-                        Reach::Stopped(stop)
-                    }
-                    None => Reach::Done(limit),
-                };
-            }
-            if let Reach::Stopped(stop) = ahead.reach {
-                horizon = horizon.min(stop.at);
-            }
+            horizon = horizon.min(ahead.run_to(env(circuit, k), limit));
         }
         horizon
     }
@@ -1688,33 +1723,56 @@ impl Actives {
         (changed, stops)
     }
 
-    /// Commits at `at`, the last landing, each core last committed before `before`, so a later
-    /// rewind runs no core again from before `before`. No such core took anything at `at`, so
-    /// its commit there is the one a landing would have made. Its copy, which ran past `at`, runs
-    /// again from its last commit to `at` and, once committed, on to where it had reached, so the
-    /// step held after `at` finds it as it left it.
-    pub(crate) fn keep(&mut self, circuit: &Circuit, at: Time, before: Time) {
-        for (k, (committed, ahead)) in self.committed.iter_mut().zip(&mut self.ahead).enumerate() {
-            if ahead.kept >= before {
-                continue;
+    /// Commits at `at`, the accepted step, each core an input after the step from `at` could
+    /// run again over more than `max_step` ps, and each core whose copy has not run past `at`.
+    /// Such an input lands no later than that step, which ends no later than the first stop
+    /// before `limit`, or than `reach` when that is later. A core committed since a time
+    /// `max_step` ps before that is left alone. A copy past `at` runs again from its last
+    /// commit to `at`, so a core that may need a commit runs ahead only as far as that first
+    /// stop, which the others' stops and its own set, before the commit is decided. No such
+    /// core took anything at `at`, so its commit there is the one a landing would have made.
+    /// The copies are left where `horizon` from `at` to `limit` finds the same first stop.
+    pub(crate) fn keep(
+        &mut self,
+        circuit: &Circuit,
+        at: Time,
+        limit: Time,
+        reach: Time,
+        max_step: u64,
+    ) {
+        let stale = |kept: Time, by: Time| {
+            kept < at && kept.as_ps().saturating_add(max_step) < by.max(reach).as_ps()
+        };
+        #[cfg(test)]
+        let stale = {
+            let every = self.keep_every;
+            move |kept: Time, by: Time| kept < at && every || stale(kept, by)
+        };
+        let cores = self.committed.iter_mut().zip(&mut self.ahead).enumerate();
+        for (k, (committed, ahead)) in cores {
+            if ahead.kept < at && matches!(ahead.reach, Reach::Done(reached) if reached == at) {
+                ahead.keep(env(circuit, k), committed, at, &mut self.staged);
             }
-            let env = env(circuit, k);
-            let reach = ahead.reach;
-            assert!(ahead.has_done(at), "a copy is past the last landing");
-            ahead.rewind(env, committed, at);
-            ahead.commit(committed, &mut self.staged);
-            match reach {
-                Reach::Done(reached) | Reach::Twin(reached) if reached > at => {
-                    let stop = ahead.core.run_until(env, reached);
-                    assert_eq!(stop, None, "a core stopped where its copy did not");
-                    ahead.reach = Reach::Done(reached);
+        }
+        let mut horizon = limit;
+        for (k, ahead) in self.ahead.iter_mut().enumerate() {
+            if !stale(ahead.kept, limit) {
+                horizon = horizon.min(ahead.run_to(env(circuit, k), limit));
+            }
+        }
+        let cores = self.committed.iter_mut().zip(&mut self.ahead).enumerate();
+        for (k, (committed, ahead)) in cores {
+            if stale(ahead.kept, limit) {
+                if stale(ahead.kept, at) {
+                    ahead.keep(env(circuit, k), committed, at, &mut self.staged);
                 }
-                Reach::Stopped(stop) => {
-                    let again = ahead.core.run_until(env, stop.at);
-                    assert_eq!(again, Some(stop), "a core stopped where its copy did not");
-                    ahead.reach = Reach::Stopped(stop);
-                }
-                Reach::Done(_) | Reach::Twin(_) => {}
+                horizon = horizon.min(ahead.run_to(env(circuit, k), horizon));
+            }
+        }
+        let cores = self.committed.iter_mut().zip(&mut self.ahead).enumerate();
+        for (k, (committed, ahead)) in cores {
+            if stale(ahead.kept, horizon) {
+                ahead.keep(env(circuit, k), committed, at, &mut self.staged);
             }
         }
     }

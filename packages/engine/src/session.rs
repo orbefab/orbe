@@ -711,7 +711,7 @@ impl Session {
             state: State::TAKEN,
         };
         session.stations = chip_stations(&session.circuit.netlist);
-        session.state = session.solved(accepted);
+        session.state = session.solved(accepted, None);
         Ok(session)
     }
 
@@ -874,7 +874,7 @@ impl Session {
                 State::Running { accepted, next, .. }
                     if next.at < to || next.at == to && !self.declared.contains_key(&to) =>
                 {
-                    self.accept(accepted, next)
+                    self.accept(accepted, next, to)
                 }
                 _ => break,
             };
@@ -885,7 +885,12 @@ impl Session {
         if let State::Running { accepted, next, .. } = &state
             && to < self.transient.stop
         {
-            self.keep(accepted, next);
+            let latest = next.at.max(accepted.reach);
+            let before = latest.as_ps().saturating_sub(self.transient.max_step);
+            debug_assert!(
+                self.actives.kept().all(|kept| kept.as_ps() >= before),
+                "an input after a call runs no core again over more than one step limit"
+            );
         }
         self.state = state;
         let through = self.serial_through();
@@ -903,25 +908,6 @@ impl Session {
             self.actives.phases().for_each(drop);
         }
         self.status()
-    }
-
-    /// Keeps each core an input after this call could run again over more than one step limit
-    /// at `accepted`, the call's last landing. Such an input lands no later than `next`, the
-    /// held step's landing, or than `accepted`'s reach when that is later. Both are within one
-    /// step limit of `accepted`, so the input then runs no core again over more than one step
-    /// limit. Keeping a core runs its copy again from its last commit, so a core kept since is
-    /// left running, and an idle core beside a busy one is kept about once a step limit, not
-    /// at each of the busy core's landings. A call to `stop` ends the session, so it keeps
-    /// none.
-    fn keep(&mut self, accepted: &Accepted, next: &Landing) {
-        let latest = next.at.max(accepted.reach);
-        let max_step = self.transient.max_step;
-        debug_assert!(
-            latest.as_ps() - accepted.at.as_ps() <= max_step,
-            "an input after a call lands within one step limit of its last landing"
-        );
-        let before = Time::from_ps(latest.as_ps().saturating_sub(max_step));
-        self.actives.keep(&self.circuit, accepted.at, before);
     }
 
     /// Where this call delivers serial. A declared input holds the landing at `now`, and a byte
@@ -1453,12 +1439,13 @@ impl Session {
     }
 
     /// Ended at `stop`, running with the step after `accepted` solved, or ended at `accepted`
-    /// when that step fails.
-    fn solved(&mut self, accepted: Accepted) -> State {
+    /// when that step fails. `to` is the target of the call that landed `accepted`, or `None`
+    /// when `accepted` already ends a call, as at power-on and after an input.
+    fn solved(&mut self, accepted: Accepted, to: Option<Time>) -> State {
         let end = if accepted.at == self.transient.stop {
             End::Stop
         } else {
-            match self.next_landing(&accepted) {
+            match self.next_landing(&accepted, to) {
                 Ok(next) => {
                     return State::Running {
                         now: accepted.at,
@@ -1479,9 +1466,24 @@ impl Session {
         State::Ended { at, row, end }
     }
 
-    /// The step after `accepted`. It writes back only the breakpoints and the cores run
-    /// ahead, which a second call from the same accepted step leaves where they are.
-    fn next_landing(&mut self, accepted: &Accepted) -> Result<Landing, Diagnostic> {
+    /// The step after `accepted`. It writes back only the breakpoints, the cores run ahead,
+    /// which a second call from the same accepted step leaves where they are, and the cores
+    /// kept at `accepted`.
+    ///
+    /// A call to `to` short of `stop` may end on `accepted` when `accepted` is within one step
+    /// limit of `to`. An input after it lands no later than the held step's end, or than
+    /// `accepted`'s reach when that is later, and the held step ends no later than the first
+    /// stop before its first try's end. So on the first try, each core last kept more than one
+    /// step limit before the later of that stop and the reach is kept at `accepted`, and such
+    /// an input then runs no core again over more than one step limit. Each core whose copy has
+    /// not run past `accepted` is kept there too, which costs a copy and no run. An idle core
+    /// beside a busy one is kept about once a step limit, not at each of the busy core's
+    /// landings. `to` is `None` when `accepted` already ends a call.
+    fn next_landing(
+        &mut self,
+        accepted: &Accepted,
+        to: Option<Time>,
+    ) -> Result<Landing, Diagnostic> {
         if self.stats.landings >= self.budget.steps {
             return Err(Diagnostic::SolverStepLimit {
                 at: accepted.at,
@@ -1496,6 +1498,10 @@ impl Session {
         let mut reach = accepted.reach;
         let mut euler = false;
         let work = self.solver.work;
+        let max_step = self.transient.max_step;
+        let mut window = to.is_none_or(|to| {
+            to < self.transient.stop && to.as_ps() <= accepted.at.as_ps().saturating_add(max_step)
+        });
         loop {
             if self.solver.work - work > self.budget.work {
                 return Err(Diagnostic::SolverStepWork {
@@ -1510,9 +1516,12 @@ impl Session {
                 .next()
                 .map_or(breakpoint, |(&at, _)| at.min(breakpoint));
             let clipped = plan.clip(accepted.at, declared);
-            let at = self
-                .actives
-                .horizon(circuit, Time::from_ps(accepted.at.as_ps() + clipped));
+            let limit = Time::from_ps(accepted.at.as_ps() + clipped);
+            if std::mem::take(&mut window) {
+                self.actives
+                    .keep(circuit, accepted.at, limit, accepted.reach, max_step);
+            }
+            let at = self.actives.horizon(circuit, limit);
             reach = reach.max(at);
             assert!(
                 at > accepted.at,
@@ -1668,8 +1677,9 @@ impl Session {
         }
     }
 
-    /// Records `landing`, takes its chip events and any restart, and solves the step after it.
-    fn accept(&mut self, accepted: Accepted, landing: Landing) -> State {
+    /// Records `landing`, takes its chip events and any restart, and solves the step after it
+    /// in a call to `to`.
+    fn accept(&mut self, accepted: Accepted, landing: Landing, to: Time) -> State {
         let span = Span {
             circuit: &self.circuit,
             columns: &self.columns,
@@ -1975,7 +1985,7 @@ impl Session {
         if let Some(fault) = self.actives.fault(circuit) {
             return self.ended(at, next.row, End::Fault(fault));
         }
-        self.solved(next)
+        self.solved(next, Some(to))
     }
 
     pub(crate) fn span<'s>(&'s self, from: &'s Accepted, to: &'s Landing) -> Span<'s> {
