@@ -701,7 +701,6 @@ impl Mcu for Bridge {
                         (peripheral, mcu::Setting::Register(setting))
                     }
                     Refused::Unsimulated(block, what) => (block, mcu::Setting::Unsimulated(what)),
-                    Refused::Sleep => ("RTC_CNTL", mcu::Setting::Sleep),
                 };
                 mcu::Fault::UnsupportedSetting {
                     peripheral,

@@ -141,6 +141,12 @@ impl CpuClock {
         self.per_cycle = source.cpu();
         self.source = source;
     }
+
+    /// Shifts the timeline forward by `delta` ticks while the CPU clock is paused (light sleep),
+    /// keeping core cycles and `CCOUNT` frozen.
+    pub(crate) fn advance_paused(&mut self, delta: u64) {
+        self.at = Tick(self.at.0 + delta);
+    }
 }
 
 #[cfg(test)]

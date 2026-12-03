@@ -1,12 +1,12 @@
 //! SYSTEM's peripheral clock gates and resets: `SYSTEM_PERIP_CLK_EN0_REG`,
 //! `SYSTEM_PERIP_CLK_EN1_REG`, `SYSTEM_PERIP_RST_EN0_REG` and `SYSTEM_PERIP_RST_EN1_REG`.
 //!
-//! SPI2, SPI3, LEDC, I2C0, I2C1, GDMA, the AES, SHA and RSA accelerators, RMT, PCNT and the three
-//! UARTs run their gates. Each runs while its clock bit is set and its reset bits are clear. A
-//! write that leaves one of its reset bits set puts it back to its power-on state, and it stays
-//! there until they clear. The AES, SHA and RSA accelerators are held by the digital signature
-//! reset bit too (and SHA by the HMAC reset bit), as IDF's `aes_ll_reset_register`,
-//! `sha_ll_reset_register` and `mpi_ll_reset_register` say.
+//! SPI2, SPI3, LEDC, I2C0, I2C1, GDMA, the AES, SHA and RSA accelerators, RMT, PCNT, the three
+//! UARTs and the USB Serial/JTAG unit run their gates. Each runs while its clock bit is set and
+//! its reset bits are clear. A write that leaves one of its reset bits set puts it back to its
+//! power-on state, and it stays there until they clear. The AES, SHA and RSA accelerators are held
+//! by the digital signature reset bit too (and SHA by the HMAC reset bit), as IDF's
+//! `aes_ll_reset_register`, `sha_ll_reset_register` and `mpi_ll_reset_register` say.
 //!
 //! The clock bits of TIMG0, TIMG1, SYSTIMER and `SYSTEM_WDG` stay reported. Their reset bits
 //! run. `SYSTIMER_RST` puts the system timer back to its power-on registers, count and alarms
@@ -17,9 +17,8 @@
 //! timer-group clock bit is clear the general timers keep their count and do not advance. A load
 //! or a store of one is not refused while the group is gated.
 //!
-//! The clock and reset bits of SPI0 and SPI1, the eFuse controller, the USB Serial/JTAG unit, and
-//! the bits IDF names `SYSTEM_TIMERS_*` are kept and not run, and every write that changes one is
-//! reported.
+//! The clock and reset bits of SPI0 and SPI1, the eFuse controller, and the bits IDF names
+//! `SYSTEM_TIMERS_*` are kept and not run, and every write that changes one is reported.
 //! Every other bit gates or resets a peripheral the model does not keep, so it has no effect,
 //! apart from `SYSTEM_UART_MEM_CLK_EN`, bit 24 of `CLK_EN0`. That bit stays stored here. A UART
 //! FIFO access or a frame while it is clear ends the run, as the UART model says. The write of
@@ -49,10 +48,11 @@ pub(crate) enum Block {
     Uart0,
     Uart1,
     Uart2,
+    UsbSerialJtag,
 }
 
 impl Block {
-    pub(crate) const ALL: [Block; 14] = [
+    pub(crate) const ALL: [Block; 15] = [
         Block::Spi2,
         Block::Spi3,
         Block::Ledc,
@@ -67,6 +67,7 @@ impl Block {
         Block::Uart0,
         Block::Uart1,
         Block::Uart2,
+        Block::UsbSerialJtag,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -85,6 +86,7 @@ impl Block {
             Block::Uart0 => "UART0",
             Block::Uart1 => "UART1",
             Block::Uart2 => "UART2",
+            Block::UsbSerialJtag => "USB_SERIAL_JTAG",
         }
     }
 
@@ -105,6 +107,7 @@ impl Block {
             Block::Uart0 => (0, 1 << 2, 1 << 2),
             Block::Uart1 => (0, 1 << 5, 1 << 5),
             Block::Uart2 => (1, 1 << 9, 1 << 9),
+            Block::UsbSerialJtag => (1, 1 << 10, 1 << 10),
         }
     }
 }
@@ -114,12 +117,12 @@ impl Block {
 /// are absent because the model runs them.
 const REPORTED_CLOCK: [u32; 2] = [
     1 << 29 | 1 << 15 | 1 << 14 | 1 << 13 | 1 << 3 | 1 << 1 | 1 << 0,
-    1 << 10,
+    0,
 ];
 
 /// In each reset word, the bits a change of which is reported: the eFuse controller, SPI0 and
-/// SPI1, `SYSTEM_TIMERS_RST`, and the USB Serial/JTAG unit in the second word.
-const REPORTED_RESET: [u32; 2] = [1 << 14 | 1 << 1 | 1 << 0, 1 << 10];
+/// SPI1, and `SYSTEM_TIMERS_RST`.
+const REPORTED_RESET: [u32; 2] = [1 << 14 | 1 << 1 | 1 << 0, 0];
 
 const CLOCK_RESET: [u32; 2] = [0xf9c1_e06f, 0x0000_0600];
 const RESET_RESET: [u32; 2] = [0, 0x0000_01fe];
@@ -239,7 +242,8 @@ mod tests {
         assert!(!gates.reports(0x20, 1 << 29), "SYSTIMER_RST");
         assert!(!gates.reports(0x20, 1 << 15 | 1 << 13 | 1 << 3));
         assert!(gates.reports(0x18, CLOCK_RESET[0] & !(1 << 13)));
-        assert!(gates.reports(0x24, RESET_RESET[1] | 1 << 10));
+        assert!(!gates.reports(0x24, RESET_RESET[1] | 1 << 10));
+        assert!(!gates.reports(0x1c, CLOCK_RESET[1] & !(1 << 10)));
         assert!(gates.reports(0x20, 1 << 0), "SYSTEM_TIMERS_RST");
         assert!(
             gates.reports(0x18, CLOCK_RESET[0] & !(1 << 3)),

@@ -293,7 +293,7 @@ impl Port {
         let shifting = self.tx.is_some() || self.rx.is_some();
         let format = |mask: u32, old: u32| shifting && value & mask != old & mask;
         match offset {
-            FIFO if self.words[slot(FLOW)] & (1 << 3) != 0 => Some("sw_flow"),
+            FIFO if self.words[slot(FLOW)] & 0x3f != 0 => Some("sw_flow"),
             CLKDIV if format(0xfff | 0xf << 20, self.words[slot(CLKDIV)]) => {
                 Some("baud_while_sending")
             }
@@ -321,8 +321,16 @@ impl Port {
             }
             RX_FILT if value & 1 << 8 != 0 => Some("glitch"),
             // `uart_ll_force_xoff` sets `SW_FLOW_CON_EN | FORCE_XOFF` while preparing for light
-            // sleep; letting that bit pair through lets light sleep reach `RTC_CNTL_SLEEP_EN`.
-            FLOW if value & 0x3f != 0 && value & 0x3f != (1 | 1 << 3) => Some("sw_flow"),
+            // sleep, and `uart_ll_force_xon` clears `FORCE_XOFF`, pulses `FORCE_XON`, then clears
+            // both on wake (IDF v5.5.5 `hal/esp32s3/include/hal/uart_ll.h:1072-1090`). Enabling
+            // `SW_FLOW_CON_EN` directly from idle stays refused as `sw_flow`.
+            FLOW if !matches!(
+                (self.words[slot(FLOW)] & 0x3f, value & 0x3f),
+                (_, 0 | 9) | (9, 1) | (1 | 9, 5)
+            ) =>
+            {
+                Some("sw_flow")
+            }
             IDLE if format(0x3ff << 10, self.words[slot(IDLE)]) && shifting => {
                 Some("baud_while_sending")
             }
@@ -1163,6 +1171,13 @@ impl Uarts {
         for index in 0..3 {
             self.settle_port(index, now, gpio, apb);
         }
+    }
+
+    /// Whether any UART is actively transmitting or receiving a frame.
+    pub(crate) fn busy(&self) -> bool {
+        self.ports
+            .iter()
+            .any(|port| port.tx.is_some() || port.rx.is_some())
     }
 
     /// The first end after `after` of a stop bit of a byte, sent or received, not taken yet.

@@ -447,6 +447,9 @@ EXCLUDED_APPS: dict[str, str] = {
     ),
     # Wi-Fi radio / network
     "packages/scene/tests/fixtures/esp32s3-stock-station": "Wi-Fi radio and AP are unmodeled in QEMU (-nic none)",
+    "packages/scene/tests/fixtures/esp32s3-stock-lightsleep": (
+        "RTC_CNTL light sleep (esp_light_sleep_start() hangs) and Wi-Fi radio/AP are unmodeled in QEMU (-nic none)"
+    ),
     "packages/scene/tests/fixtures/esp32s3-stock-adc2wifi": (
         "Wi-Fi radio, AP and SAR ADC are unmodeled in QEMU (-nic none)"
     ),
