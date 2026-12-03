@@ -1,0 +1,16 @@
+// Exercises esp_light_sleep_start() timer wakeup at several intervals with GPIO outputs held
+// across sleep and Serial output after wake, then connects to Wi-Fi and stays associated across
+// two more light-sleep intervals while sending UDP packets.
+// The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/lightsleep.
+{
+  "format": 1,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    }
+  },
+  "wires": [],
+  "ground": "board.GND"
+}

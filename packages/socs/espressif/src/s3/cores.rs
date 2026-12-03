@@ -340,6 +340,14 @@ impl Cores {
             if let Some(steer) = soc.steer.take() {
                 self.apply(pick, steer, soc);
             }
+            if soc.sleep_request.is_some() {
+                let other = other_core(pick);
+                if let Some(lane) = self.lane_mut(other) {
+                    lane.rouse(Cycle(start.0 + bias(other)));
+                }
+                self.reach(soc, until);
+                return (pick, stop);
+            }
             match stop {
                 Stop::Limit => {
                     let lane = self.lane_mut(pick).expect("a key");
