@@ -154,6 +154,18 @@ impl Circuit<'_> {
             );
             return None;
         }
+        // From the mates the layout declares, not the ones placed so far, so a chain or a
+        // cycle reads the same whatever order its keys are in.
+        let top_name = &mate.target.segs[0];
+        if project.scene.mates.iter().any(|m| &m.name == top_name) {
+            self.out.push(
+                Code::Layout,
+                span,
+                format!("`{top_name}` is itself mated, so nothing mates with it"),
+                format!("place `{top_name}` with \"at\""),
+            );
+            return None;
+        }
         let target_part = self.part(target)?;
         let Some(own) = &part.mate else {
             let hint = match target_part.mate.as_ref().and_then(|m| m.plug.as_deref()) {
@@ -195,16 +207,6 @@ impl Circuit<'_> {
                     other.as_.word(),
                     own.as_.word()
                 ),
-            );
-            return None;
-        }
-        let top_name = &mate.target.segs[0];
-        if self.mated.contains_key(&top) {
-            self.out.push(
-                Code::Layout,
-                span,
-                format!("`{top_name}` is itself mated, so nothing mates with it"),
-                format!("place `{top_name}` with \"at\""),
             );
             return None;
         }

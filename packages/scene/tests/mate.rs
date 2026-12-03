@@ -540,3 +540,131 @@ fn a_part_layout_does_not_mate() {
         "{found:#?}"
     );
 }
+
+/// A viewer that reads only the layout places a mated part and draws its contact wires as the
+/// full read does.
+#[test]
+fn a_view_places_a_mated_part_as_a_read_does() {
+    let dir = project(
+        3,
+        r#"    "usb": { "type": "test-usb-cable" },"#,
+        r#""nano": { "at": [10, 20, 0], "rotate": [0, 0, 90] }, "usb": { "mate": "nano.usb" }"#,
+        true,
+    );
+    let view = orbe_scene::view(&Files::disk(), &dir.path().join("scene.jsonc"))
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    let netlist = read(dir.path());
+    let usb = view.instances.iter().find(|i| i.name == "usb").unwrap();
+    assert_eq!(usb.placement, Some(placed(&netlist, "usb")));
+    let contacts = |wires: &[orbe_scene::Wire]| -> Vec<[String; 2]> {
+        wires
+            .iter()
+            .filter(|w| w.kind == "contact")
+            .map(|w| w.ends.clone())
+            .collect()
+    };
+    assert_eq!(contacts(&view.wires).len(), 5);
+    assert_eq!(contacts(&view.wires), contacts(&netlist.view.wires));
+}
+
+/// A part that is mated has no place of its own for another to mate with, whether the mates
+/// form a chain or a cycle and whatever order the layout lists them in.
+#[test]
+fn a_mate_on_a_mated_part_is_refused_in_any_order() {
+    let chain = [
+        (r#""anchor": { "at": [0, 0, 0] }"#, "anchor"),
+        (r#""mid": { "mate": "anchor" }"#, "mid"),
+        (r#""leaf": { "mate": "mid" }"#, "leaf"),
+    ];
+    let parts = r#"    "anchor": { "type": "usb-mini-b" },
+    "mid": { "type": "test-usb-cable" },
+    "leaf": { "type": "test-usb-cable" },"#;
+    for order in [[0, 1, 2], [0, 2, 1], [2, 1, 0], [1, 2, 0]] {
+        let layout: Vec<&str> = order.iter().map(|&k| chain[k].0).collect();
+        let dir = project(3, parts, &layout.join(", "), true);
+        let found = one(dir.path());
+        assert_eq!(
+            (found.code, found.message.as_str(), found.hint.as_str()),
+            (
+                Code::Layout,
+                "`mid` is itself mated, so nothing mates with it",
+                "place `mid` with \"at\""
+            ),
+            "{order:?}"
+        );
+    }
+    for layout in [
+        r#""plug1": { "mate": "sock1" }, "sock1": { "mate": "plug1" }"#,
+        r#""sock1": { "mate": "plug1" }, "plug1": { "mate": "sock1" }"#,
+    ] {
+        let dir = project(
+            3,
+            r#"    "sock1": { "type": "usb-mini-b" },
+    "plug1": { "type": "test-usb-cable" },"#,
+            layout,
+            true,
+        );
+        let mut found: Vec<String> = refused(dir.path()).into_iter().map(|d| d.message).collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                "`plug1` is itself mated, so nothing mates with it",
+                "`sock1` is itself mated, so nothing mates with it",
+            ],
+            "{layout}"
+        );
+    }
+}
+
+/// A connector's `kind` is an id, as a socket's `plug` is.
+#[test]
+fn a_part_mate_kind_is_an_id() {
+    let cable = fixture("cable.jsonc");
+    let kind = r#""kind": "usb-mini-b""#;
+    assert!(cable.contains(kind));
+    for written in [r#""kind": """#, r#""kind": "  ""#, r#""kind": "USB Mini""#] {
+        let found = part_findings(&cable.replace(kind, written));
+        assert!(
+            found
+                .iter()
+                .any(|d| d.message == "`kind` is the connector's id, such as \"usb-mini-b\""),
+            "{written}: {found:#?}"
+        );
+    }
+}
+
+/// `mate` names a part, so a value that is not one says so.
+#[test]
+fn a_mate_value_that_is_not_a_part_names_a_part() {
+    for (value, message, hint) in [
+        (
+            r#""""#,
+            "`mate` names no part",
+            "name a part in \"parts\", or a board's part, such as \"nano.usb\"",
+        ),
+        (
+            r#""nano..usb""#,
+            "`nano..usb` is not a part path",
+            "name a part in \"parts\", or a board's part, such as \"nano.usb\"",
+        ),
+        (
+            "123",
+            "expected a part such as \"nano.usb\", found a number",
+            "write a part such as \"nano.usb\"",
+        ),
+    ] {
+        let dir = project(
+            3,
+            r#"    "usb": { "type": "test-usb-cable" },"#,
+            &format!(r#""nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": {value} }}"#),
+            true,
+        );
+        let found = one(dir.path());
+        assert_eq!(
+            (found.message.as_str(), found.hint.as_str()),
+            (message, hint),
+            "{value}"
+        );
+    }
+}

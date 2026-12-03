@@ -363,14 +363,15 @@ pub(crate) fn view_only(project: &Project) -> View {
     read_far(project, &mut out).view(None)
 }
 
-/// Instances, their pins, the joins inside each part, plugs, and which pins no simulated
-/// pin reaches. [`view_only`] and a board's facts both stop here.
+/// Instances, their pins, the joins inside each part, plugs, mates, and which pins no
+/// simulated pin reaches. [`view_only`] and a board's facts both stop here.
 fn read_far<'p>(project: &'p Project<'p>, out: &'p mut Findings) -> Circuit<'p> {
     let mut circuit = Circuit::new(project, out);
     circuit.instantiate(ROOT, Owner::Scene);
     circuit.make_pins();
     circuit.join_inside();
     circuit.plug();
+    circuit.mate();
     circuit.check_scene_wires(&project.scene);
     circuit
 }

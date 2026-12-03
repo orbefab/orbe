@@ -1181,10 +1181,36 @@ fn decode_mate(
         );
         placed = false;
     }
-    let target = decode_ref(&mate.value, out)?;
+    let target = decode_part_path(&mate.value, out)?;
     placed.then_some(Mate {
         name: name.to_string(),
         target,
+    })
+}
+
+/// The part a `mate` names: a scene part, or a part inside one, such as "nano.usb".
+fn decode_part_path(node: &Node, out: &mut Findings) -> Option<Ref> {
+    let Some(text) = node.str() else {
+        schema(out, node, "a part such as \"nano.usb\"");
+        return None;
+    };
+    let segs: Vec<String> = text.split('.').map(str::to_string).collect();
+    if segs.iter().any(String::is_empty) {
+        out.push(
+            Code::Layout,
+            node.span,
+            match text {
+                "" => "`mate` names no part".to_string(),
+                _ => format!("`{text}` is not a part path"),
+            },
+            "name a part in \"parts\", or a board's part, such as \"nano.usb\"".into(),
+        );
+        return None;
+    }
+    Some(Ref {
+        text: text.to_string(),
+        segs,
+        span: node.span,
     })
 }
 
@@ -1233,6 +1259,18 @@ fn decode_mate_decl(node: &Node, out: &mut Findings) -> Option<MateDecl> {
                 ok = false;
             }
         }
+    }
+    if let Some(written) = node
+        .get("kind")
+        .filter(|_| kind.is_some_and(|id| !is_id(id)))
+    {
+        out.push(
+            Code::Syntax,
+            written.span,
+            "`kind` is the connector's id, such as \"usb-mini-b\"",
+            "write a connector id".into(),
+        );
+        ok = false;
     }
     let plug = node.get("plug").and_then(Node::str).map(str::to_string);
     if let Some(node) = node.get("plug") {
