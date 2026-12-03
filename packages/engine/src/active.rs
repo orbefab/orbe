@@ -966,8 +966,8 @@ pub(crate) struct Actives {
     routing_fault: Option<(Time, Diagnostic)>,
     /// The stations on the air, or `None` when no core is one.
     air: Option<Air>,
-    /// Whether `keep` keeps every core it is asked to check, as if each were last kept long
-    /// ago.
+    /// Whether `near_horizon` keeps every core at each step within one step limit of a call's
+    /// target before any runs ahead, wherever its copy has run.
     #[cfg(test)]
     pub(crate) keep_every: bool,
 }
@@ -1593,8 +1593,8 @@ impl Actives {
     /// live input that changes at `at`, so a run from its commit never crosses a change. Each
     /// such core, and each sender, is committed at `at`. Every other core keeps its copy run
     /// ahead. A copy that ran past `at`, as a retry shorter than its first try leaves it, runs
-    /// again from its last commit to `at` first. Returns whether an image changed, and how many cores
-    /// stopped at `at`.
+    /// again from its last commit to `at` first. Returns whether an image changed, and how many
+    /// cores stopped at `at`.
     ///
     /// Two passes keep the landing free of part order. The first only reads: each sender stopped
     /// at `at` holds its records there, and they go to their receivers. The second is the only
