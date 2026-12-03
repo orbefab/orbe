@@ -47,7 +47,7 @@ pub use model::{PART_FORMATS, SCENE_FORMATS, STOP_PS, is_id};
 pub use name::did_you_mean;
 pub use outline::{
     catalog_part_ids, declares_param, names_ground, owns_param, param_key_at, part_children,
-    part_wires, passed_to,
+    passed_to,
 };
 pub use params::on_step;
 pub use project::{

@@ -49,27 +49,6 @@ pub fn part_children(text: &str) -> Vec<(String, String, bool)> {
         .collect()
 }
 
-/// Each pair of `ref.pin` ends that a top-level `wires` entry joins, in order. A file that
-/// does not parse joins none.
-pub fn part_wires(text: &str) -> Vec<(String, String)> {
-    let Some(root) = tree(text) else {
-        return Vec::new();
-    };
-    let mut pairs = Vec::new();
-    for wire in root.get("wires").and_then(Node::items).unwrap_or_default() {
-        let ends: Vec<&str> = wire
-            .items()
-            .unwrap_or_default()
-            .iter()
-            .filter_map(Node::str)
-            .collect();
-        for pair in ends.windows(2) {
-            pairs.push((pair[0].to_string(), pair[1].to_string()));
-        }
-    }
-    pairs
-}
-
 /// The 1-based line and column of the `params` key `name`, including its quotes.
 /// `None` when the file does not parse or the param is not there.
 pub fn param_key_at(text: &str, name: &str) -> Option<(usize, usize)> {
@@ -151,21 +130,17 @@ fn line_col(text: &str, offset: usize) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{part_children, part_wires};
+    use super::part_children;
 
     #[test]
-    fn part_children_and_wires_read_the_parts_and_wires_of_a_part_file() {
+    fn part_children_reads_the_parts_of_a_part_file() {
         let text = r#"{
           // A comment is not a child.
           "parts": {
             "q": { "type": "npn-l8050-sot23" },
             "q2": { "type": "npn-l8050-sot23", "not_simulated": "It is left out." },
             "d": { "type": "./diode" }
-          },
-          "wires": [
-            ["q.collector", "d.anode", { "kind": "trace" }],
-            ["q.emitter", "hdr.3", "hdr.4"]
-          ]
+          }
         }"#;
         assert_eq!(
             part_children(text),
@@ -175,15 +150,6 @@ mod tests {
                 ("d".into(), "./diode".into(), false),
             ]
         );
-        assert_eq!(
-            part_wires(text),
-            [
-                ("q.collector".into(), "d.anode".into()),
-                ("q.emitter".into(), "hdr.3".into()),
-                ("hdr.3".into(), "hdr.4".into()),
-            ]
-        );
         assert!(part_children("{").is_empty());
-        assert!(part_wires("{").is_empty());
     }
 }

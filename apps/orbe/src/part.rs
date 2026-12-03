@@ -7,7 +7,7 @@ use orbe_scene::{
 };
 use orbe_session::BRIGHTNESS_WINDOW;
 
-/// What a direct dependency leaves out, under the refs that place it.
+/// What a part inside a module or a board leaves out, under the ref paths that place it.
 pub struct ChildNotes {
     pub refs: Vec<String>,
     pub id: String,
@@ -135,11 +135,7 @@ pub fn text(
         lines.push(gap_line(gap, "  "));
     }
     for child in child_notes {
-        if child.refs.is_empty() {
-            lines.push(format!("  {}", child.id));
-        } else {
-            lines.push(format!("  {}  {}", child.refs.join(", "), child.id));
-        }
+        lines.push(format!("  {}  {}", child.refs.join(", "), child.id));
         for gap in &child.notes {
             lines.push(gap_line(gap, "    "));
         }

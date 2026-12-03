@@ -713,8 +713,7 @@ fn not_simulated_of(text: &str) -> &str {
 
 /// A module or a board lists what each part inside it leaves out, after its own notes, under
 /// the refs that place that part and its id. A part placed only as `not_simulated` children
-/// adds nothing, and a child note on a pin the card's own notes already cover is left off.
-/// `--json` stays the card's own record.
+/// adds nothing. `--json` stays the card's own record.
 #[test]
 fn a_module_prints_what_its_parts_do_not_simulate() {
     let (code, stdout, stderr) = orbe(&["part", "relay-module-1ch"]);
@@ -753,17 +752,14 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
     let gaps = not_simulated_of(&stdout);
     assert!(gaps.starts_with("  RST (RST): "), "{gaps}");
     assert!(
-        gaps.contains("\n  mod  esp32s3-wroom-1-n16r8\n    GPIOs the module does not bring out: "),
+        gaps.contains("\n  mod  esp32s3-wroom-1-n16r8\n    EN (EN): "),
         "{gaps}"
     );
     assert!(
         gaps.contains("\n  d2, d3, d4, d8, d9, d10  lesd5d5-sod523\n"),
         "{gaps}"
     );
-    // The board's RST and GPIO35 to GPIO37 notes already say what the module's EN and IO35
-    // to IO37 notes say, and the board leaves out both L8050s.
-    assert!(!gaps.contains("    EN (EN): "), "{gaps}");
-    assert!(!gaps.contains("IO35, IO36 and IO37"), "{gaps}");
+    // The board leaves out both L8050s.
     assert!(!gaps.contains("npn-l8050-sot23"), "{gaps}");
 
     // The board's 5V note does not stand for the USB bridge's own draw on that rail.
@@ -783,6 +779,42 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
     let (code, stdout, stderr) = orbe(&["part", "led-5mm"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(!not_simulated_of(&stdout).contains("\n    "), "{stdout}");
+}
+
+/// A child note on a pin the card's own notes also name still prints when its words differ.
+#[test]
+fn a_module_prints_a_child_note_on_a_pin_its_own_notes_name() {
+    let (code, stdout, stderr) = orbe(&["part", "lcd1602"]);
+    assert_eq!(code, 0, "{stderr}");
+    let gaps = not_simulated_of(&stdout);
+    assert!(
+        gaps.starts_with("  the bias ladder's resistance (V0): "),
+        "{gaps}"
+    );
+    assert!(
+        gaps.contains(
+            "\n  display  hd44780-1602\n    contrast between crisp and gone (V0): Real glass fades"
+        ),
+        "{gaps}"
+    );
+}
+
+/// A part inside a part inside the board lists its notes under its ref path, each part id once.
+#[test]
+fn a_board_prints_what_the_chip_inside_its_module_does_not_simulate() {
+    let (code, stdout, stderr) = orbe(&["part", "esp32s3-devkitc-1"]);
+    assert_eq!(code, 0, "{stderr}");
+    let gaps = not_simulated_of(&stdout);
+    assert!(
+        gaps.contains("\n  mod.u1  esp32s3-qfn56\n    clamp diodes: "),
+        "{gaps}"
+    );
+    assert!(gaps.contains("    power-on restart: "), "{gaps}");
+    assert!(
+        gaps.contains("    LNA_IN (LNA_IN): The real chip's radio receives"),
+        "{gaps}"
+    );
+    assert_eq!(gaps.matches("esp32s3-qfn56").count(), 1, "{gaps}");
 }
 
 #[test]
