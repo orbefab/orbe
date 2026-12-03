@@ -298,22 +298,33 @@ fn a_rewound_chip_runs_the_code_it_holds_and_not_what_it_ran_ahead() {
     assert_eq!(a5_after(&mut chip, 100), 3);
 }
 
-/// The code enables GPIO4's and GPIO21's inputs, polls `GPIO_IN` until a pad rises, stores
+/// The code enables GPIO4's and GPIO21's inputs, polls `GPIO_IN` until one of them rises, stores
 /// `movi.n a5, 2; nop.n` over the word at `site` when GPIO4 is high, and jumps to `site`, which
 /// holds `movi.n a5, 1; nop.n` and spins. No fetch reads `site`'s line before the jump, so the
 /// store moves no version.
 fn stores_when_gpio4_is_high() -> (Program, u32) {
     let gpio_input = 1 << 12 | 1 << 9;
     let movi_2 = u32::from_le_bytes(movi_n_a5(2));
-    let mut program = Program::new(&[GPIO, 1 << 4, movi_2, 0, IO_MUX, gpio_input]);
+    let pads = 1 << 4 | 1 << 21;
+    let mut program = Program::new(&[GPIO, 1 << 4, movi_2, 0, IO_MUX, gpio_input, pads]);
     program
         .l32r(2, 4)
         .l32r(3, 5)
         .s32i(3, 2, 0x14)
         .s32i(3, 2, 0x58);
-    program.l32r(2, 0).l32r(7, 1).l32r(3, 2).l32r(4, 3);
+    program
+        .l32r(2, 0)
+        .l32r(7, 1)
+        .l32r(3, 2)
+        .l32r(4, 3)
+        .l32r(8, 6);
+    // GPIO0 reads its power-on pull-up, so the poll masks GPIO4 and GPIO21.
     let poll = program.pc();
-    program.l32i(6, 2, 0x3c).beqz(6, poll).and(6, 6, 7);
+    program
+        .l32i(6, 2, 0x3c)
+        .and(6, 6, 8)
+        .beqz(6, poll)
+        .and(6, 6, 7);
     let skip = program.pc() + 3 + 3;
     program.beqz(6, skip).s32i(3, 4, 0);
     assert_eq!(program.pc(), skip);
