@@ -5,6 +5,7 @@ mod chip;
 mod contact;
 mod divider;
 mod inductor;
+mod inrush;
 mod junction;
 mod led_forward;
 mod potentiometer;

@@ -1798,7 +1798,7 @@ impl Session {
                 .input(circuit, at, &levels, &held.levels, &held.switched);
             // A restart that moved no store's slope keeps the segment and its step. A segment a
             // scheduled edge starts takes `EDGE_STEP`, up to its breakpoint 1 ns after the
-            // edge. One a chip or a core starts takes what its slopes allow, at least that.
+            // edge. One a chip or a core starts takes what its stores allow, at least that.
             let smooth = stores.smooth(&converged.iterate.solution, &held.iterate.solution);
             let ranges = ranges.with(stores, &held.iterate.solution);
             // A device capacitance whose slope a chip's or a core's edge moved is held to its
@@ -1821,7 +1821,12 @@ impl Session {
                 }
                 (false, true) => Plan::RESTART,
                 (false, false) => Plan::driven(
-                    stores.restart_step(&held.iterate.solution, &ranges, at),
+                    stores.restart_step(
+                        (&converged.iterate.solution, &held.iterate.solution),
+                        (&accepted.iterate.solution, landed as f64 / 1e12),
+                        &ranges,
+                        at,
+                    ),
                     transient.max_step,
                 ),
             };

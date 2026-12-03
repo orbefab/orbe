@@ -255,17 +255,41 @@ impl Stores {
             .any(|store| store.slope_moved(step, held))
     }
 
-    /// The shortest time, in whole ps, a store takes to move its tolerance at its slope at `x`,
-    /// the solve that starts a segment. Backward Euler's error is half the step times the
-    /// change of slope over it, so on a slope that decays a first step that long is within
-    /// half its tolerance. `u64::MAX` when no store moves.
-    pub(crate) fn restart_step(&self, x: &Solution, ranges: &Ranges, at: Time) -> u64 {
+    /// The first step, in whole ps, of the segment a chip's or a core's edge starts. `step` is
+    /// the landing the edge came on, `held` its restart solve, and `before` the accepted point
+    /// one step of `h_before` seconds earlier.
+    ///
+    /// Backward Euler's error is half the step times the change of slope over it, and a store
+    /// allows the longer of two steps that each hold that to its tolerance. On a slope that
+    /// decays the change is at most the slope, so the first is the tolerance over the slope on
+    /// `held`. The second reads the slope as the curve it was on, which bends, plus the jump the
+    /// edge gave it, which decays back. It is the tolerance over the jump, and at most the root
+    /// of the tolerance over the bend, read from the slopes at `before` and `step`, which holds
+    /// each part to half the tolerance. A jump or a bend within Newton's tolerance on the flow
+    /// is none. So a store that only drifts, such as a slow RC ramp, does not set the step of
+    /// every edge on its rail. A first step that is still too long is rejected and shrunk, as
+    /// any step is, so the bound does not move. `u64::MAX` when no store moves.
+    pub(crate) fn restart_step(
+        &self,
+        (step, held): (&Solution, &Solution),
+        (before, h_before): (&Solution, f64),
+        ranges: &Ranges,
+        at: Time,
+    ) -> u64 {
         let seconds = self
             .stores
             .iter()
             .zip(ranges.spans.iter().zip(&ranges.until))
             .map(|(store, (&range, &until))| {
-                store.tolerance(range, at.as_ps() < until) / store.slope(x).abs()
+                let tolerance = store.tolerance(range, at.as_ps() < until);
+                let change = |from: &Solution, to: &Solution| match store.slope_moved(to, from) {
+                    true => (store.slope(to) - store.slope(from)).abs(),
+                    false => 0.0,
+                };
+                let decays = tolerance / store.slope(held).abs();
+                let jump = tolerance / change(step, held);
+                let bend = (tolerance * h_before / change(before, step)).sqrt();
+                decays.max(jump.min(bend))
             })
             .fold(f64::INFINITY, f64::min);
         (seconds * 1e12) as u64
@@ -706,22 +730,44 @@ mod tests {
         assert_eq!(nudged.until, [7_000 + ANSWER_PS, 0, 0, 7_000 + ANSWER_PS]);
     }
 
-    /// The time the fastest store takes to move its tolerance at its slope.
+    /// The first step after an edge: the store's tolerance over the jump the edge gave its
+    /// slope, at most the root of the tolerance over the bend its slope had before, or the
+    /// tolerance over its slope when that is longer. A store that only drifts sets no step,
+    /// however fast it drifts.
     #[test]
-    fn a_store_moves_its_tolerance_at_its_slope_in_the_restart_step() {
+    fn a_store_s_jump_and_bend_set_the_restart_step_and_its_drift_does_not() {
         let stores = one_cap();
         let ranges = Ranges::of(vec![(0.0, 1.0)]);
         let tolerance = SHARE + VNTOL;
-        // A slope of an eighth of the tolerance a second: 8 s.
-        let x = Solution::from(vec![0.5, tolerance / 8.0]);
+        // On 1 F the slope is the current, row 1.
+        let at = |slope: f64| Solution::from(vec![0.5, slope]);
+        let first = |before: f64, step: f64, held: f64| {
+            stores.restart_step(
+                (&at(step), &at(held)),
+                (&at(before), 1.0),
+                &ranges,
+                Time::ZERO,
+            )
+        };
+        // A drift of 3 V/s, which the old rule held to the tolerance over 3 V/s, 34 ns.
+        assert_eq!(first(3.0, 3.0, 3.0), u64::MAX);
+        // A jump of an eighth of the tolerance a second: 8 s.
+        assert_eq!(first(0.0, 0.0, tolerance / 8.0), 8_000_000_000_000);
+        assert_eq!(first(3.0, 3.0, 3.0 + 1e9), 0);
+        // A bend of 1 V/s over the second before: the root of the tolerance, about 318 us.
+        assert_eq!(first(2.0, 3.0, 3.0), (tolerance.sqrt() * 1e12) as u64);
+        // The shorter of the two.
         assert_eq!(
-            stores.restart_step(&x, &ranges, Time::ZERO),
-            8_000_000_000_000
+            first(2.0, 3.0, 3.0 + tolerance / 8.0),
+            (tolerance.sqrt() * 1e12) as u64
         );
-        let fast = Solution::from(vec![0.5, 1e9]);
-        assert_eq!(stores.restart_step(&fast, &ranges, Time::ZERO), 0);
-        let still = Solution::from(vec![0.5, 0.0]);
-        assert_eq!(stores.restart_step(&still, &ranges, Time::ZERO), u64::MAX);
+        assert_eq!(first(2.0, 3.0, 3.0 + 1.0), (tolerance * 1e12) as u64);
+        // A jump within Newton's tolerance on the current, 1e-6 of it, is none.
+        assert_eq!(first(1.0, 1.0, 1.0 + 5e-7), u64::MAX);
+        assert_eq!(first(1.0 + 5e-7, 1.0, 1.0), u64::MAX);
+        // A slope that has decayed to 1 uV/s keeps the tolerance over it, 101 ms, though its
+        // bend alone would allow 10 ms.
+        assert_eq!(first(1e-3, 1e-6, 1e-6), (tolerance / 1e-6 * 1e12) as u64);
     }
 
     /// The tolerance is a share of the range, so the same motion on another level gives the
