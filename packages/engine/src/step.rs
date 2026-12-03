@@ -56,6 +56,12 @@ impl Plan {
         }
     }
 
+    /// Whether an accepted step whose error was `ratio` of its tolerance grows the next by the
+    /// most it may, so that the growth cap and not the error sets it.
+    pub(crate) fn grows_at_cap(ratio: f64, order: u32) -> bool {
+        factor(ratio, order) >= MOST_GROWTH
+    }
+
     /// After a step of `tried` ps whose error was `ratio` of its tolerance, over 1.
     pub(crate) fn rejected(tried: u64, ratio: f64, order: u32) -> Plan {
         let factor = factor(ratio, order).clamp(MOST_SHRINK, SAFETY);
@@ -117,6 +123,16 @@ mod tests {
         assert_eq!(Plan::accepted(1_000, 0.125, 2, MAX).h, 1_800);
         // A step right at its tolerance shrinks by the safety factor.
         assert_eq!(Plan::accepted(1_000, 1.0, 2, MAX).h, 900);
+    }
+
+    #[test]
+    fn a_step_grows_at_its_cap_while_its_error_is_far_under_its_tolerance() {
+        // 0.9 / cbrt(0.09) is just over 2, and 0.9 / sqrt(0.2) just over 2.
+        assert!(Plan::grows_at_cap(0.09, 2));
+        assert!(!Plan::grows_at_cap(0.1, 2));
+        assert!(Plan::grows_at_cap(0.2, 1));
+        assert!(!Plan::grows_at_cap(0.21, 1));
+        assert!(Plan::grows_at_cap(0.0, 2));
     }
 
     #[test]
