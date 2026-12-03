@@ -21,18 +21,49 @@
 //! after power-on (section 7.4, step 1). The sensor measures the world at those times. A
 //! measurement takes no time here.
 //!
-//! The sensor answers no start inside its 2 s warm-up (section 7.4, step 1) or within 2 s of
-//! the last start it answered (section 7.1, note 3). Such a start breaks rule `interval`, and
-//! the line stays released.
+//! The sensor answers no start inside its 2 s power-on warm-up (AM2302 product manual v1.1
+//! section 7.4, step 1; AM2302 Technical Manual V1.0, p. 4 section 5.1 item 3 and p. 6 section
+//! 5.4 step 1) or within 2 s of the last start it answered (v1.1 section 7.1, note 3; V1.0 p. 5
+//! note under figure 8). Such a start breaks rule `interval`, and the line stays released.
+//!
+//! The sensor runs once `VCC` over `GND` reaches [`MIN_SUPPLY_V`] (3.3 V, AM2302 Technical Manual
+//! V1.0, p. 2 table 2 and p. 4 section 3.1) and powers down below [`RELEASE_SUPPLY_V`] (2.97 V,
+//! 10% hysteresis). While unpowered it draws nothing, ignores `DATA` and loses its measurement
+//! state; when power returns it enters a fresh 2 s warm-up before answering. While powered it
+//! draws [`MEASURING_CURRENT_A`] (1.2 mA typical) during warm-up and active replies and
+//! [`SLEEP_CURRENT_A`] (15 uA typical) in sleep (AM2302 Technical Manual V1.0, p. 2 table 2).
 
 use std::sync::Arc;
 
 use orbe_model::{
-    Cx, Device, Drives, Error, Idle, Params, PulseTarget, Pulses, Quantity, State, Stop, Time,
+    Cx, Device, Draw, Drives, Error, Idle, Levels, Params, PulseTarget, Pulses, Quantity, State,
+    Stop, Time,
 };
 
 const US: u64 = 1_000_000;
 const S: u64 = 1_000_000 * US;
+
+/// Watch order: `DATA` against `input_threshold` fractions of supply, then the supply watch: high
+/// once `V(VCC) - V(GND)` rises to [`MIN_SUPPLY_V`], low once it falls below
+/// [`RELEASE_SUPPLY_V`].
+pub const WATCH_DATA: usize = 0;
+pub const WATCH_SUPPLY: usize = 1;
+
+/// Minimum operating supply `VDD = 3.3 V` (Aosong AM2302 Technical Manual V1.0, p. 2 Table 2,
+/// "Electric Specification", and p. 4 §3.1; AM2302 product manual v1.1, Table 4).
+pub const MIN_SUPPLY_V: f64 = 3.3;
+/// Supply-gate release threshold, 10% below [`MIN_SUPPLY_V`] (matching `ds18b20`, `ws2812`,
+/// `hc_sr04` and `hc_sr501`; neither AM2302 manual specifies a separate brown-out release
+/// voltage, so this band is a guess).
+pub const RELEASE_SUPPLY_V: f64 = 2.97;
+
+/// Typical sleep supply current `15 uA` (Aosong AM2302 Technical Manual V1.0, p. 2 Table 2,
+/// "Electric Specification", Power consumption — Sleep, at VDD = 5 V and T < 60 C).
+pub const SLEEP_CURRENT_A: f64 = 15e-6;
+/// Typical active/measuring supply current `1200 uA` (`1.2 mA`) during power-on warm-up and reply
+/// (Aosong AM2302 Technical Manual V1.0, p. 2 Table 2, "Electric Specification", Power
+/// consumption — measuring, at VDD = 5 V and T < 60 C).
+pub const MEASURING_CURRENT_A: f64 = 1.2e-3;
 
 /// `Tbe` minimum: the shortest host low the sensor takes for a start.
 pub const START_MIN_PS: u64 = 800 * US;
@@ -48,9 +79,10 @@ pub const ZERO_HIGH_PS: u64 = 26 * US;
 pub const ONE_HIGH_PS: u64 = 70 * US;
 /// `Ten`: the last low, before the sensor releases the line.
 pub const END_LOW_PS: u64 = 50 * US;
-/// Section 7.4, step 1: after power-on the sensor answers nothing for 2 s.
+/// Section 7.4, step 1 (v1.1) and p. 6 §5.4 step 1 (V1.0): after power-on the sensor waits 2 s to
+/// pass its unstable state and answers nothing during that time.
 pub const WARM_UP_PS: u64 = 2 * S;
-/// Section 7.1, note 3, and the note under figure 6: reads at least 2 s apart.
+/// Section 7.1, note 3 (v1.1) and p. 5 note under Fig. 8 (V1.0): reads at least 2 s apart.
 pub const INTERVAL_PS: u64 = 2 * S;
 
 /// The range the sensor reports, in tenths: 0 to 100 %RH, and -40 to 80 C, the DHT22 sheet's
@@ -110,39 +142,104 @@ impl Measured {
     }
 }
 
-/// The sensor: what it measured last, when it measures next, and when it next answers a start.
+/// The sensor: its supply state, what it measured last, when it measures next, and when it next
+/// answers a start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dht22 {
+    /// Whether the host supply gate is on (`VCC - GND >= MIN_SUPPLY_V` until below
+    /// `RELEASE_SUPPLY_V`).
+    gated: bool,
+    /// When the supply watch last rose above `MIN_SUPPLY_V`, `None` while unpowered.
+    powered_since: Option<Time>,
     held: Option<Measured>,
     measure_at: Option<Time>,
-    ready_at: Time,
+    ready_at: Option<Time>,
 }
 
 impl State for Dht22 {}
 
+impl Dht22 {
+    fn reset_state(&mut self) {
+        self.powered_since = None;
+        self.held = None;
+        self.measure_at = None;
+        self.ready_at = None;
+    }
+}
+
 impl Device for Dht22 {
     const WORLD: &'static [Quantity] = &[Quantity::Temperature, Quantity::Humidity];
+    const MIN_SUPPLY_V: Option<f64> = Some(MIN_SUPPLY_V);
+    const RELEASE_SUPPLY_V: Option<f64> = Some(RELEASE_SUPPLY_V);
 
     fn new(_params: &Params<'_>) -> Result<Dht22, Error> {
         Ok(Dht22 {
+            gated: false,
+            powered_since: None,
             held: None,
-            measure_at: Some(Time::from_ps(WARM_UP_PS)),
-            ready_at: Time::from_ps(WARM_UP_PS),
+            measure_at: None,
+            ready_at: None,
         })
     }
 
-    /// Measures when the run passes the time it measures at. Its drives never change: the host
-    /// plays the reply.
+    /// Measures when the run reaches `measure_at` (end of warm-up or end of a reply) and returns a
+    /// stop so the supply draw drops from active to sleep at that instant. Its drives never change:
+    /// the host plays the reply.
     fn run_until(&mut self, cx: &mut Cx, limit: Time) -> Option<Stop> {
-        if self.measure_at.is_some_and(|at| at <= limit) {
-            self.held = Some(Measured::of(cx));
-            self.measure_at = None;
+        if !self.gated {
+            return None;
         }
-        None
+        let at = self.measure_at.filter(|&at| at <= limit)?;
+        self.held = Some(Measured::of(cx));
+        self.measure_at = None;
+        Some(Stop {
+            at,
+            sample: false,
+            record: false,
+        })
     }
 
     fn drive(&self) -> Drives {
         Drives::OFF
+    }
+
+    fn draw(&self) -> Draw {
+        if !self.gated {
+            return Draw::NONE;
+        }
+        let amps = if self.held.is_none() || self.measure_at.is_some() {
+            MEASURING_CURRENT_A
+        } else {
+            SLEEP_CURRENT_A
+        };
+        Draw {
+            amps,
+            holds_above_v: MIN_SUPPLY_V,
+        }
+    }
+
+    fn supply_released(&mut self) {
+        self.gated = false;
+        self.reset_state();
+    }
+
+    fn supply_powered(&mut self, _levels: Levels) {
+        self.gated = true;
+    }
+
+    fn input(&mut self, _cx: &mut Cx, at: Time, levels: Levels) {
+        if !levels.high(WATCH_SUPPLY) {
+            self.gated = false;
+            self.reset_state();
+            return;
+        }
+        if self.powered_since.is_none() {
+            self.powered_since = Some(at);
+            let ready = Time::from_ps(at.as_ps().saturating_add(WARM_UP_PS));
+            self.held = None;
+            self.measure_at = Some(ready);
+            self.ready_at = Some(ready);
+        }
     }
 }
 
@@ -157,10 +254,16 @@ impl PulseTarget for Dht22 {
     /// A low of at least [`START_MIN_PS`] that ends at `at` is a start. The sensor's own lows
     /// are shorter, so it never takes its reply for one.
     fn pulse(&mut self, cx: &mut Cx, at: Time, level: bool, width: u64) {
+        if !self.gated {
+            return;
+        }
         if level || width < START_MIN_PS {
             return;
         }
-        if at < self.ready_at {
+        let Some(ready_at) = self.ready_at else {
+            return;
+        };
+        if at < ready_at {
             cx.broke("interval", at);
             return;
         }
@@ -177,7 +280,7 @@ impl PulseTarget for Dht22 {
                 pulses: Arc::from(reply),
             },
         );
-        self.ready_at = Time::from_ps(at.as_ps() + INTERVAL_PS);
+        self.ready_at = Some(Time::from_ps(at.as_ps() + INTERVAL_PS));
         self.measure_at = Some(Time::from_ps(end));
     }
 }

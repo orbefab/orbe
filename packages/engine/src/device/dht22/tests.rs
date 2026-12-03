@@ -2,7 +2,7 @@
 //! host pulls `DATA` low and releases it, and the test decodes the reply from the drive the
 //! core plays on `DATA`, as a host reading the line would.
 
-use orbe_model::{Device, Drive, Fields, Time};
+use orbe_model::{Device, Draw, Drive, Fields, Levels, Time};
 
 use super::model::{self, Dht22};
 use crate::active::native::{Env, Hosted, Native};
@@ -53,42 +53,92 @@ fn world(initial: f64, step: Option<(u64, f64)>, rh: f64) -> World {
 struct Host {
     core: Native<Dht22, Pulse<Dht22>>,
     world: World,
+    powered: bool,
+    last_low: bool,
     /// Each time the core's drive on `DATA` changed, and whether it pulls low after.
     edges: Vec<(u64, bool)>,
 }
 
 impl Host {
     fn new(world: World) -> Host {
-        let mut core = Native::new(Dht22::new(&Fields::NONE).unwrap(), Pulse::new(), 0);
-        core.input(Env::world_only(&world), Time::ZERO, &[true]);
+        Self::with_power(world, true)
+    }
+
+    fn with_power(world: World, powered: bool) -> Host {
+        let mut core = Native::new(
+            Dht22::new(&Fields::NONE).unwrap(),
+            Pulse::new().with_supply(model::WATCH_SUPPLY),
+            0,
+        );
+        if powered {
+            core.supply_powered(Levels::from_slice(&[true, true]));
+        }
+        core.input(Env::world_only(&world), Time::ZERO, &[true, powered]);
         Host {
             core,
             world,
+            powered,
+            last_low: false,
             edges: Vec::new(),
         }
     }
 
-    /// Runs the core to `limit`, landing each stop.
+    /// Runs the core to `limit`, landing each stop and recording every `DATA` drive edge.
     fn run(&mut self, limit: u64) {
         while let Some(stop) = self
             .core
             .run_until(Env::world_only(&self.world), Time::from_ps(limit))
         {
-            self.edges
-                .push((stop.at.as_ps(), self.core.drive()[0] == Drive::Low));
+            let low = self.core.drive()[0] == Drive::Low;
+            if low != self.last_low {
+                self.last_low = low;
+                self.edges.push((stop.at.as_ps(), low));
+            }
         }
+    }
+
+    /// Switches the sensor's supply gate off at `at` (below `RELEASE_SUPPLY_V`).
+    fn power_off(&mut self, at: u64) {
+        self.run(at);
+        self.powered = false;
+        self.core.supply_released();
+        let low = self.core.drive()[0] == Drive::Low;
+        if low != self.last_low {
+            self.last_low = low;
+            self.edges.push((at, low));
+        }
+        self.core.input(
+            Env::world_only(&self.world),
+            Time::from_ps(at),
+            &[true, false],
+        );
+    }
+
+    /// Switches the sensor's supply gate on at `at` (at or above `MIN_SUPPLY_V`).
+    fn power_on(&mut self, at: u64) {
+        self.run(at);
+        self.powered = true;
+        self.core.supply_powered(Levels::from_slice(&[true, true]));
+        self.core.input(
+            Env::world_only(&self.world),
+            Time::from_ps(at),
+            &[true, true],
+        );
     }
 
     /// The host pulls `DATA` low at `at` for `low` ps and releases it.
     fn start(&mut self, at: u64, low: u64) {
         self.run(at);
-        self.core
-            .input(Env::world_only(&self.world), Time::from_ps(at), &[false]);
+        self.core.input(
+            Env::world_only(&self.world),
+            Time::from_ps(at),
+            &[false, self.powered],
+        );
         self.run(at + low);
         self.core.input(
             Env::world_only(&self.world),
             Time::from_ps(at + low),
-            &[true],
+            &[true, self.powered],
         );
     }
 
@@ -214,6 +264,7 @@ fn a_copy_rewound_inside_a_reply_plays_the_same_edges() {
         host.run(3 * S);
         host.core.clone_from(&committed);
         host.edges.retain(|&(at, _)| at <= commit);
+        host.last_low = host.edges.last().is_some_and(|&(_, low)| low);
         host.run(3 * S);
         assert_eq!(host.edges, straight.edges, "committed at {commit} ps");
     }
@@ -247,4 +298,103 @@ fn a_start_too_soon_or_too_short_gets_no_reply() {
     host.start(5 * S + MS, MS);
     host.run(6 * S);
     assert_eq!(host.edges.len(), 84, "2 s after the last");
+}
+
+/// Unpowered, the sensor draws nothing, ignores start pulses, and breaks no protocol rule.
+/// Once powered, it waits 2 s before answering and measures at the end of that warm-up.
+#[test]
+fn unpowered_sensor_stays_silent_and_warms_up_from_power_on() {
+    let mut host = Host::with_power(world(25.0, Some((2 * S, 31.5)), 48.0), false);
+    assert_eq!(host.core.min_supply_v(), Some(model::MIN_SUPPLY_V));
+    assert_eq!(host.core.release_supply_v(), Some(model::RELEASE_SUPPLY_V));
+    assert_eq!(host.core.draw(), Draw::NONE);
+
+    // Start while unpowered: no reply, no interval warning.
+    host.start(2 * S + 100 * MS, MS);
+    host.run(3 * S);
+    assert!(host.edges.is_empty(), "{:?}", host.edges);
+    assert!(host.broke().is_empty(), "{:?}", host.broke());
+    assert_eq!(host.core.draw(), Draw::NONE);
+
+    // Power on at 3 s: draws measuring current during warm-up, sleeps after 5 s.
+    host.power_on(3 * S);
+    assert_eq!(
+        host.core.draw(),
+        Draw {
+            amps: model::MEASURING_CURRENT_A,
+            holds_above_v: model::MIN_SUPPLY_V,
+        }
+    );
+
+    // Start at 4 s (inside the 2 s recovery warm-up): silent and breaks `interval`.
+    host.start(4 * S, MS);
+    host.run(4 * S + 500 * MS);
+    assert!(host.edges.is_empty(), "{:?}", host.edges);
+    assert_eq!(host.broke(), [(ProtocolRule::Interval, 4 * S + MS)]);
+
+    // At 5 s warm-up ends: draw drops to sleep current.
+    host.run(5 * S);
+    assert_eq!(
+        host.core.draw(),
+        Draw {
+            amps: model::SLEEP_CURRENT_A,
+            holds_above_v: model::MIN_SUPPLY_V,
+        }
+    );
+
+    // Start at 5.1 s: replies with the 31.5 C, 48.0 %RH measured at 5 s.
+    host.start(5 * S + 100 * MS, MS);
+    host.run(5 * S + 101 * MS + 1);
+    assert_eq!(
+        host.core.draw(),
+        Draw {
+            amps: model::MEASURING_CURRENT_A,
+            holds_above_v: model::MIN_SUPPLY_V,
+        }
+    );
+    host.run(6 * S);
+    assert_eq!(
+        host.core.draw(),
+        Draw {
+            amps: model::SLEEP_CURRENT_A,
+            holds_above_v: model::MIN_SUPPLY_V,
+        }
+    );
+    let reply = decode(&host.edges, 5 * S + 101 * MS);
+    // 48.0 %RH = 480 = 0x01E0, 31.5 C = 315 = 0x013B, checksum = 0x1D.
+    assert_eq!(reply.bytes, [0x01, 0xE0, 0x01, 0x3B, 0x1D]);
+}
+
+/// Losing power mid-reply releases `DATA` immediately, aborts the remaining bits, and forces a
+/// fresh 2 s warm-up after recovery.
+#[test]
+fn power_loss_mid_reply_releases_line_and_restarts_warm_up() {
+    let mut host = Host::new(world(26.9, Some((3 * S, 12.3)), 65.8));
+    host.start(2 * S, MS);
+    // Cut power 50 us after the release (inside the 80 us response-low while DATA is pulled low).
+    let cut = 2 * S + MS + 50 * US;
+    host.run(cut);
+    assert_eq!(host.core.drive()[0], Drive::Low);
+    host.power_off(cut);
+    assert_eq!(host.core.drive()[0], Drive::Off);
+    assert_eq!(host.core.draw(), Draw::NONE);
+
+    // No further edges are played while unpowered.
+    let before = host.edges.len();
+    host.run(4 * S);
+    assert_eq!(host.edges.len(), before);
+
+    // Power returns at 4 s -> fresh 2 s warm-up -> answers at 6 s with the 12.3 C measured at 6 s.
+    host.edges.clear();
+    host.power_on(4 * S);
+    host.start(5 * S, MS);
+    host.run(5 * S + 500 * MS);
+    assert!(host.edges.is_empty());
+    assert_eq!(host.broke(), [(ProtocolRule::Interval, 5 * S + MS)]);
+
+    host.start(6 * S, MS);
+    host.run(7 * S);
+    let reply = decode(&host.edges, 6 * S + MS);
+    // 65.8 %RH = 658 = 0x0292, 12.3 C = 123 = 0x007B, checksum = 0x0F.
+    assert_eq!(reply.bytes, [0x02, 0x92, 0x00, 0x7B, 0x0F]);
 }

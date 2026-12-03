@@ -5,7 +5,7 @@
 {
   "format": 7,
   "part": "dht22",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "DHT22 (AM2302) temperature and humidity sensor",
   "summary": "Temperature and humidity sensor, -40 to 80 °C, each to 0.1, on one data line at most every 2 s. Each read returns the values measured at the read before.",
   "tags": ["dht22", "am2302", "temperature", "thermometer", "humidity", "hygrometer", "sensor", "one-wire", "single-wire", "digital", "through-hole"],
@@ -48,7 +48,7 @@
     { "what": "accuracy", "why": "A real DHT22 reads within about 2 %RH and 0.5 C of the truth, and the simulated one reads the scene's value rounded to 0.1." },
     { "what": "response time", "why": "A real DHT22 takes seconds to follow a change in the air, and the simulated one follows by its next measurement." },
     { "what": "range", "why": "A real DHT22 may misread or fail outside -40 to 80 C, and the simulated one reads the nearer end and warns." },
-    { "what": "supply", "why": "A real DHT22 needs 3.3 V to 5.5 V to answer, and the simulated one answers at any supply." },
+    { "what": "supply", "why": "A real DHT22 is rated to 5.5 V, and the simulated one stops below 2.97 V but keeps answering above 5.5 V without warning." },
     { "what": "timing spread", "why": "A real DHT22's reply timing varies from part to part, and the simulated one always sends the sheet's typical timing." },
   ],
 }
