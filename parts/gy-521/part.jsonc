@@ -3,10 +3,10 @@
 // SCL and SDA to 3.3 V, a 4.7 kohm pull-down on AD0, a power LED through 1 kohm, CLKIN and
 // FSYNC grounded, and VLOGIC on 3.3 V. The catalog's LP2985-33 has that LDO's pinout and
 // stands in for it. The schematic's capacitors are 4.7 uF on VCC, 10 uF and 100 nF on 3.3 V,
-// 100 nF on VDD and 10 nF on VLOGIC. They are drawn and left unwired, as the boards' rail
-// capacitors are. Its 100 nF on REGOUT and 2.2 nF on CPOUT sit on pins the engine does not model
-// and are left out. Pin order is the board's silkscreen. The 21 x 16 mm
-// outline is the ProtoSupplies listing. Part positions follow the board photos.
+// 100 nF on VDD and 10 nF on VLOGIC. They are drawn and left unwired. Its 100 nF on REGOUT and
+// 2.2 nF on CPOUT sit on pins the engine does not model and are left out. Pin order is the board's
+// silkscreen. The 21 x 16 mm outline is the ProtoSupplies listing. Part positions follow the board
+// photos.
 {
   "format": 8,
   "part": "gy-521",
@@ -56,11 +56,11 @@
       "gyro_z": { "param": "gyro_z" }
     },
     "reg": { "type": "lp2985-sot23-5" },
-    "c_in": { "type": "capacitor-0603", "capacitance": "4.7u", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
-    "c_out": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
-    "c_3v3": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
-    "c_vdd": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
-    "c_io": { "type": "capacitor-0603", "capacitance": "10n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_in": { "type": "capacitor-0603", "capacitance": "4.7u", "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "c_out": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "c_3v3": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "c_vdd": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "c_io": { "type": "capacitor-0603", "capacitance": "10n", "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
     "r_scl": { "type": "resistor-0603", "resistance": "4.7k" },
     "r_sda": { "type": "resistor-0603", "resistance": "4.7k" },
     "r_ad0": { "type": "resistor-0603", "resistance": "4.7k" },
@@ -129,7 +129,7 @@
     },
     {
       "what": "the rail capacitors",
-      "why": "They smooth the real board's supply, and the simulation leaves rail capacitors out."
+      "why": "They smooth the real module's supply, and the simulation leaves this module's rail capacitors out."
     },
     {
       "what": "motion of the board",

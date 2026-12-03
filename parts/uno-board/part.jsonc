@@ -57,10 +57,10 @@
     "d1": { "type": "diode-m7-sma", "not_simulated": "It protects VIN on the real board, and the simulated board leaves the jack and VIN unpowered." }, // D1, M7
     "c_vin": { "type": "capacitor-electrolytic-smd", "capacitance": "47u", "not_simulated": "It smooths VIN on the real board, and VIN is not simulated." },
     "regulator": { "type": "ams1117-sot223", "not_simulated": "It makes 5 V from VIN on the real board, and the simulated board runs from USB instead." }, // IC1, AMS1117-5.0
-    "c_5v": { "type": "capacitor-electrolytic-smd", "capacitance": "47u", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
-    "c_reg": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_5v": { "type": "capacitor-electrolytic-smd", "capacitance": "47u", "not_simulated": "It smooths the real board's 5 V rail, and the simulation leaves this board's 5 V, 3.3 V and V3 rail capacitors out." },
+    "c_reg": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's 5 V rail, and the simulation leaves this board's 5 V, 3.3 V and V3 rail capacitors out." },
     "reg_3v3": { "type": "lp2985-sot23-5" }, // U2, LP2985-33DBVR
-    "c_3v3": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_3v3": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's 3.3 V rail, and the simulation leaves this board's 5 V, 3.3 V and V3 rail capacitors out." },
     "usb_serial": { "type": "ch340g" }, // U3
     // R9 and R10 sit in the USB data lines. The schematic prints no values. 22 ohm is a placeholder.
     // WCH's application connects UD+ and UD- directly, and mischianti draws no series resistors there.
@@ -87,12 +87,12 @@
     "c_v3": {
       "type": "capacitor-0603",
       "capacitance": { "value": 1e-08, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Pins, V3: 0.01uF decoupling at 5 V", "basis": "nominal" } } },
-      "not_simulated": "It smooths the CH340G's V3 pin on the real board, and the simulation leaves rail capacitors out.",
+      "not_simulated": "It smooths the CH340G's V3 pin on the real board, and the simulation leaves this board's 5 V, 3.3 V and V3 rail capacitors out.",
     },
     "c_usb_serial": {
       "type": "capacitor-0603",
       "capacitance": { "value": 1e-07, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Pins, VCC: an external 0.1uF", "basis": "nominal" } } },
-      "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out.",
+      "not_simulated": "It smooths the CH340G's 5 V supply on the real board, and the simulation leaves this board's 5 V, 3.3 V and V3 rail capacitors out.",
     },
     "r_txd": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "R8 and R9, 1k, in the serial lines", "basis": "nominal" } } } },
     "r_rxd": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "Its far end is the CH340G's RXD, and the simulated CH340G does not read RXD." },
@@ -114,7 +114,7 @@
     "c_x2": { "type": "capacitor-0603", "capacitance": "22p", "initial": "0" },
     // c_aref has no held voltage. A 0 V hold would pull a rail wired to AREF to 0 V at t = 0.
     "c_aref": { "type": "capacitor-0603", "capacitance": { "value": 1e-07, "unit": "F", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "C16, 100n on AREF", "basis": "nominal" } } } },
-    "c_vcc": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_vcc": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the ATmega328P's 5 V supply on the real board, and the simulation leaves this board's 5 V, 3.3 V and V3 rail capacitors out." },
     "sw_reset": { "type": "tactile-switch-ts42" }, // S1
     "r_reset": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "R13, 10k, RESET to +5V", "basis": "nominal" } } } },
     "d_reset": { "type": "diode-cd1206" }, // clamps RESET to 5V, beside R13

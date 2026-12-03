@@ -53,13 +53,13 @@
     // The CH340G's V3 decoupling capacitor, which the sheet asks for at a 5 V supply.
     "c_usb_a": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "section 4, pin V3: at a 5 V supply, an external 0.1 uF decoupling capacitor", "basis": "nominal" } } } },
     "c_usb_b": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "No schematic for this clone is cited, so its value and net on the real board are unknown." },
-    "c_bulk_usb": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_bulk_usb": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "not_simulated": "It smooths the real board's supply, and the simulation leaves this board's bulk and regulator rail capacitors out." },
     "r_txd": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "RN4B, 1K", "basis": "nominal" } } } },
     "r_rxd": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "Its far end is the CH340G's RXD, and the simulated CH340G does not read RXD." },
     "c_reset": { "type": "capacitor-0603", "not_simulated": "It carries the DTR pulse that resets the real board for an upload, and the simulation runs no upload.", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "C5, 100 nF", "basis": "nominal" } } } },
     "r_reset": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "RN1D, 10K", "basis": "nominal" } } } },
-    "c_bulk_reg": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
-    "c_reg": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c_bulk_reg": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "not_simulated": "It smooths the real board's supply, and the simulation leaves this board's bulk and regulator rail capacitors out." },
+    "c_reg": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It smooths the real board's supply, and the simulation leaves this board's bulk and regulator rail capacitors out." },
   },
   // Every wire is copper on the board, so each is a trace, which the viewer does not draw.
   "wires": [
