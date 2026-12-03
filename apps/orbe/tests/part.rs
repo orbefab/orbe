@@ -831,11 +831,6 @@ fn a_null_rating_prints_unrated() {
     assert!(ratings[0]["value"].is_null());
 }
 
-/// A 3.3 V source the scene wires to a chip that runs firmware, inside the supply range of
-/// each such chip the engine has.
-const REF_VCC: &str = r#"{ "format": 1, "pins": { "pos": [1], "neg": [2] }, "model": { "kind": "voltage_source", "voltage": { "value": 3.3, "unit": "V", "source": "user" }, "pins": { "p": "pos", "n": "neg" } } }
-"#;
-
 /// Every catalog part whose card prints a breadboard seating line seats as printed on a
 /// breadboard-830 (or the board the card names) with no layout error and no placement warning.
 #[test]
@@ -959,28 +954,6 @@ fn every_part_card_breadboard_line_seats_as_printed() {
 
         let scene_path = project.path().join("scene.jsonc");
         fs::write(&scene_path, serde_json::to_string_pretty(&scene).unwrap()).unwrap();
-        // A chip that runs firmware needs a supply, or the scene is `scene.no_supply`.
-        let unsupplied = orbe_scene::unsupplied(&orbe_scene::Files::disk(), &scene_path);
-        if let Some(chip) = unsupplied.first() {
-            let ground = if has_ground {
-                chip.ground.clone().expect("the part names its ground")
-            } else {
-                "ref_gnd.a".to_string()
-            };
-            fs::create_dir_all(project.path().join("ref-vcc")).unwrap();
-            fs::write(project.path().join("ref-vcc/part.jsonc"), REF_VCC).unwrap();
-            let mut parts = scene["parts"].as_object().unwrap().clone();
-            parts.insert("ref_vcc".into(), serde_json::json!({ "type": "./ref-vcc" }));
-            scene.insert("parts".into(), Value::Object(parts));
-            let mut layout = scene["layout"].as_object().unwrap().clone();
-            layout.insert("ref_vcc".into(), serde_json::json!({ "at": [-200, 0, 0] }));
-            scene.insert("layout".into(), Value::Object(layout));
-            scene.insert(
-                "wires".into(),
-                serde_json::json!([["ref_vcc.pos", chip.feed], ["ref_vcc.neg", ground]]),
-            );
-            fs::write(&scene_path, serde_json::to_string_pretty(&scene).unwrap()).unwrap();
-        }
 
         let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
             .args(["lint", "scene.jsonc", "--json"])

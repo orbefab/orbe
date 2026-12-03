@@ -1,23 +1,12 @@
 //! `scene.no_supply`: a chip that runs firmware whose supply pins reach no source. The engine
 //! finds the chips from its model kinds. This names each one and the inputs that would feed it.
+//! It is a warning: the scene runs, and the chip stays off as an unpowered chip does.
 
 use std::collections::BTreeMap;
 
 use super::{Circuit, ROOT};
-use crate::diagnostic::Code;
+use crate::diagnostic::{Code, Findings};
 use crate::model::MateAs;
-
-/// A chip that runs firmware and has no supply, as refs a scene can wire.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NoSupply {
-    /// The chip, as `nano.mcu`.
-    pub chip: String,
-    /// A pin on the chip's own supply net, as `nano.5V`: the scene part's pin when it has one
-    /// there, or else the chip's.
-    pub feed: String,
-    /// The scene part's pin on the ground net, as `nano.GND`, when it has one.
-    pub ground: Option<String>,
-}
 
 /// `a`, `a or b`, or `a, b or c`.
 fn or_list(items: &[String]) -> String {
@@ -28,18 +17,19 @@ fn or_list(items: &[String]) -> String {
 }
 
 impl Circuit<'_> {
-    /// Pushes `scene.no_supply` for each chip that runs firmware whose supply pins
-    /// reach no source, and gives each as a [`NoSupply`].
+    /// Pushes a `scene.no_supply` warning to `warnings` for each chip that runs firmware whose
+    /// supply pins reach no source.
     pub(super) fn check_supply(
         &mut self,
         nets: &BTreeMap<usize, String>,
         netlist: &super::Netlist,
-    ) -> Vec<NoSupply> {
+        warnings: &mut Findings,
+    ) {
         let engine = orbe_engine::netlist::parse_with(netlist.json.as_bytes(), &netlist.blobs)
             .expect("the engine read this netlist when it checked");
         let found = orbe_engine::unsupplied_chips(&engine);
         if found.is_empty() {
-            return Vec::new();
+            return;
         }
         let roots: BTreeMap<&str, usize> = nets
             .iter()
@@ -61,7 +51,6 @@ impl Circuit<'_> {
             names.dedup();
             names
         };
-        let mut unsupplied = Vec::new();
         for chip in found {
             let flat = engine.part(chip.part).name.as_str();
             let Some(inst) = self.inst_of(flat) else {
@@ -137,32 +126,15 @@ impl Circuit<'_> {
                 .find(|instance| instance.name == top_name)
                 .map(|instance| instance.name_span)
                 .expect("a chip sits in a scene part");
-            self.out.push(
+            warnings.push(
                 Code::NoSupply,
                 span,
-                format!("`{shown}` has no supply: no source reaches its {pins}"),
+                format!(
+                    "`{shown}` has no supply: no source reaches its {pins}, so it stays off and its firmware will not run"
+                ),
                 hint,
             );
-
-            let feed = feeds.first().and_then(|&root| {
-                let on_top = pins_on(top, root)
-                    .first()
-                    .map(|pin| format!("{top_name}.{pin}"));
-                on_top.or_else(|| {
-                    pins_on(inst, root)
-                        .first()
-                        .map(|pin| format!("{shown}.{pin}"))
-                })
-            });
-            if let Some(feed) = feed {
-                unsupplied.push(NoSupply {
-                    chip: shown,
-                    feed,
-                    ground,
-                });
-            }
         }
-        unsupplied
     }
 
     /// The instance an engine part's flat name belongs to: the deepest one whose flat name is

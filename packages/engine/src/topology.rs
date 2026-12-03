@@ -28,6 +28,21 @@ pub fn floating_nets(netlist: &Netlist) -> Vec<Diagnostic> {
     out
 }
 
+/// The warnings a netlist gets before any solve: `net.floating` for each net with no DC path
+/// to ground, then `scene.no_supply` for each chip that runs firmware and reaches no source.
+pub(crate) fn static_warnings(netlist: &Netlist) -> Vec<Diagnostic> {
+    let mut out = floating_nets(netlist);
+    out.extend(
+        unsupplied_chips(netlist)
+            .into_iter()
+            .map(|chip| Diagnostic::NoSupply {
+                part: Ref::Part(netlist.part(chip.part).name.clone()),
+                pins: chip.pins,
+            }),
+    );
+    out
+}
+
 /// Ohm. A resistor above this is a pull-up or a load, not the way a supply comes in, so a
 /// chip's list of inputs stops there. A fuse, at a fraction of an ohm, stays on the way.
 const INPUT_OHM: f64 = 10.0;

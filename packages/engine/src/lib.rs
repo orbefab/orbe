@@ -199,7 +199,7 @@ pub fn simulate_steps(netlist: &Netlist) -> Results {
 fn simulate_with(netlist: &Netlist, rows: Rows) -> (Results, RunStats) {
     match netlist.analysis() {
         Analysis::Op => {
-            let mut diagnostics = topology::floating_nets(netlist);
+            let mut diagnostics = topology::static_warnings(netlist);
             let observations = match op::run(netlist, &mut diagnostics) {
                 Some(op) => Observations::Op(op),
                 None => Observations::Nothing,

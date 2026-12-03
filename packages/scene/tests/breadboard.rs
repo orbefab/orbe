@@ -257,7 +257,7 @@ fn a_pin_on_two_legs_goes_in_by_its_lowest_lead() {
         on_400(
             r#""u1": { "type": "atmega328p-dip28", "firmware": "build/button.ino.hex" },"#,
             &format!(r#""u1": {{ "on": {{ "GND": "bb.{hole}" }} }}"#),
-            r#"["nano.5V", "u1.VCC"]"#,
+            "",
         )
     };
     let chip = read(dip("e16").path());

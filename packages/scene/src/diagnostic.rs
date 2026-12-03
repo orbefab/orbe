@@ -4,8 +4,9 @@ use std::fmt;
 
 use crate::source::{Sources, Span};
 
-/// What a finding is about. Every code is an error except a [`Lint`], which only `orbe lint`
-/// reports and which never blocks.
+/// What a finding is about. Every code is an error except [`Code::NoSupply`], a warning that
+/// `orbe check` and `orbe lint` report and that never blocks, and a [`Lint`], which only
+/// `orbe lint` reports and which never blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Code {
     /// The file is not the dialect, or a value has the wrong JSON shape or an unknown key.
@@ -26,7 +27,7 @@ pub enum Code {
     Wires,
     NotSimulated,
     Ground,
-    /// A chip that runs firmware whose supply pins reach no source.
+    /// A chip that runs firmware whose supply pins reach no source, so it stays off. A warning.
     NoSupply,
     Cycle,
     NameTooLong,
@@ -100,7 +101,7 @@ impl Code {
 
     pub fn severity(self) -> &'static str {
         match self {
-            Code::Lint(_) => "warning",
+            Code::NoSupply | Code::Lint(_) => "warning",
             _ => "error",
         }
     }

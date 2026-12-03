@@ -61,7 +61,7 @@ impl Rows {
     }
 }
 
-/// The recorded session on a transient, and the one way `simulate` opens one. The session holds the netlist's floating-net warnings,
+/// The recorded session on a transient, and the one way `simulate` opens one. The session holds the netlist's static warnings,
 /// which its run reports. A grid with more rows than a trace holds is `trace.too_large`, before
 /// any solve. Then the operating point and the step after it.
 #[cfg_attr(
@@ -79,7 +79,7 @@ pub(crate) fn record(
     let columns = Columns::new(&netlist);
     let limit = Trace::row_limit(columns.refs().len());
     if transient.rows() > limit as u64 {
-        // `start` is not called, so the floating-net warnings are read here.
+        // `start` is not called, so the static warnings are read here.
         return Err(Unopened {
             error: Diagnostic::TraceTooLarge {
                 rows: transient.rows(),
@@ -87,7 +87,7 @@ pub(crate) fn record(
                 columns: columns.refs().len(),
                 at: None,
             },
-            warnings: topology::floating_nets(&netlist),
+            warnings: topology::static_warnings(&netlist),
         });
     }
     Session::start(netlist, transient, Vec::new(), BUDGET, columns, Some(rows)).map_err(|failure| {

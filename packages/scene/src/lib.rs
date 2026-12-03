@@ -37,7 +37,7 @@ use std::path::Path;
 pub use breadboard::{PlugPart, breadboard_line};
 pub use catalog::Version;
 pub use circuit::{
-    Amount, EnginePart, FilePath, Instance, MapParam, MapPart, Netlist, NoSupply, PartData, PinWhy,
+    Amount, EnginePart, FilePath, Instance, MapParam, MapPart, Netlist, PartData, PinWhy,
     Placement, Reading, RefMap, View, Wire, one_part,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
@@ -106,18 +106,10 @@ fn utf8_file(files: &Folder, rel: &str) -> Option<String> {
 }
 
 /// Type-checks a scene and every part file it reaches. On success, the netlist the engine
-/// opens. Otherwise every finding, sorted by file, line and column.
+/// opens, with its warnings, such as `scene.no_supply`, in [`Netlist::warnings`]. Otherwise
+/// every error, sorted by file, line and column.
 pub fn read(files: &Files, scene: &Path) -> Result<Netlist, Vec<Diagnostic>> {
-    compile(files, scene, false, None, None).map(|(netlist, _)| netlist)
-}
-
-/// Each chip that runs firmware in a scene whose supply pins reach no source, the chips
-/// [`read`] reports as `scene.no_supply`. Empty when the scene has another finding, since that
-/// check waits for the rest to pass.
-pub fn unsupplied(files: &Files, scene: &Path) -> Vec<NoSupply> {
-    let mut found = Vec::new();
-    let _ = compile(files, scene, false, None, Some(&mut found));
-    found
+    compile(files, scene, false, None).map(|(netlist, _)| netlist)
 }
 
 /// The catalog part ids a scene names, including ids reached through other parts.
@@ -157,10 +149,10 @@ pub fn view(files: &Files, scene: &Path) -> Result<View, Vec<Diagnostic>> {
     Ok(circuit::view_only(&project))
 }
 
-/// [`read`], then on a scene that reads, the lint rules' warnings, sorted by file, line and
-/// column. Otherwise `read`'s errors.
+/// [`read`], then on a scene that reads, its warnings and the lint rules' warnings, sorted by
+/// file, line and column. Otherwise `read`'s errors.
 pub fn lint(files: &Files, scene: &Path) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    compile(files, scene, true, None, None).map(|(_, warnings)| warnings)
+    compile(files, scene, true, None).map(|(_, warnings)| warnings)
 }
 
 /// How `orbe check` and `orbe open` name the two counts: the parts the scene lists, and the
@@ -205,7 +197,7 @@ pub struct ReadPaths {
 /// [`read`], with the file paths it reads.
 pub fn read_paths(files: &Files, scene: &Path) -> ReadPaths {
     let mut file_paths = Vec::new();
-    let findings = match compile(files, scene, false, Some(&mut file_paths), None) {
+    let findings = match compile(files, scene, false, Some(&mut file_paths)) {
         Ok(_) => Vec::new(),
         Err(found) => found,
     };
@@ -220,7 +212,6 @@ fn compile(
     scene: &Path,
     lint: bool,
     paths: Option<&mut Vec<FilePath>>,
-    supply: Option<&mut Vec<NoSupply>>,
 ) -> Result<(Netlist, Vec<Diagnostic>), Vec<Diagnostic>> {
     let mut findings = diagnostic::Findings::default();
     let project = match project::load(files, scene, &mut findings) {
@@ -228,16 +219,19 @@ fn compile(
         Err(sources) => return Err(findings.into_diagnostics(&sources)),
     };
     let mut warnings = diagnostic::Findings::default();
+    let mut lints = diagnostic::Findings::default();
     let netlist = circuit::compile(
         &project,
         &mut findings,
-        lint.then_some(&mut warnings),
+        &mut warnings,
+        lint.then_some(&mut lints),
         paths,
-        supply,
     );
     match netlist {
-        Some(netlist) if findings.is_empty() => {
-            Ok((netlist, warnings.into_diagnostics(&project.sources)))
+        Some(mut netlist) if findings.is_empty() => {
+            lints.extend_from(&warnings.copied_since(0));
+            netlist.warnings = warnings.into_diagnostics(&project.sources);
+            Ok((netlist, lints.into_diagnostics(&project.sources)))
         }
         _ => Err(findings.into_diagnostics(&project.sources)),
     }

@@ -29,7 +29,6 @@ mod view;
 
 pub use board::one_part;
 pub use map::{Amount, EnginePart, MapParam, MapPart, Reading, RefMap};
-pub use supply::NoSupply;
 pub use view::{Instance, PartData, PinWhy, Placement, View, Wire};
 
 const ROOT: usize = 0;
@@ -249,6 +248,9 @@ pub struct Netlist {
     pub view: View,
     /// The bytes of each blob the netlist names, read from the blob params' files.
     pub blobs: Blobs,
+    /// The warnings `orbe check` prints on a scene that reads, such as `scene.no_supply`,
+    /// sorted as [`crate::read`] sorts findings.
+    pub warnings: Vec<crate::Diagnostic>,
 }
 
 impl Netlist {
@@ -272,15 +274,15 @@ impl Netlist {
     }
 }
 
-/// With `lint`, the lint rules' warnings on a circuit that checks go there. With
-/// `paths`, each path a file param takes goes there. With `supply`, each chip that runs
-/// firmware and has no supply goes there.
+/// The warnings of a circuit that checks, such as `scene.no_supply`, go to `warnings`. With
+/// `lint`, the lint rules' warnings go there. With `paths`, each path a file param takes goes
+/// there.
 pub(crate) fn compile(
     project: &Project,
     out: &mut Findings,
+    warnings: &mut Findings,
     lint: Option<&mut Findings>,
     paths: Option<&mut Vec<FilePath>>,
-    supply: Option<&mut Vec<NoSupply>>,
 ) -> Option<Netlist> {
     let scene = &project.scene;
     let mut circuit = Circuit::new(project, out);
@@ -301,13 +303,10 @@ pub(crate) fn compile(
     let netlist = circuit.write(scene, &nets, ground)?;
     // Only a scene with no other finding, since a part or a wire that failed may be its supply.
     if circuit.out.is_empty() {
-        let unsupplied = circuit.check_supply(&nets, &netlist);
-        if let Some(supply) = supply {
-            *supply = unsupplied;
-        }
+        circuit.check_supply(&nets, &netlist, warnings);
     }
-    if let Some(warnings) = lint {
-        circuit.lint(&nets, &netlist, warnings);
+    if let Some(lint) = lint {
+        circuit.lint(&nets, &netlist, lint);
     }
     Some(netlist)
 }
@@ -1552,6 +1551,7 @@ impl<'p> Circuit<'p> {
             refs,
             view,
             blobs: std::mem::take(&mut self.blobs),
+            warnings: Vec::new(),
         })
     }
 
