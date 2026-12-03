@@ -258,17 +258,30 @@ impl Stores {
     /// The shortest time, in whole ps, a store takes to move its tolerance at its slope at `x`,
     /// the solve that starts a segment. Backward Euler's error is half the step times the
     /// change of slope over it, so on a slope that decays a first step that long is within
-    /// half its tolerance. `u64::MAX` when no store moves.
-    pub(crate) fn restart_step(&self, x: &Solution, ranges: &Ranges, at: Time) -> u64 {
-        let seconds = self
+    /// half its tolerance. `u64::MAX` when no store moves. With it, the store that set it, the
+    /// first of any tie, or `None` when no store moves.
+    pub(crate) fn restart_step(
+        &self,
+        x: &Solution,
+        ranges: &Ranges,
+        at: Time,
+    ) -> (u64, Option<usize>) {
+        let (seconds, store) = self
             .stores
             .iter()
             .zip(ranges.spans.iter().zip(&ranges.until))
             .map(|(store, (&range, &until))| {
                 store.tolerance(range, at.as_ps() < until) / store.slope(x).abs()
             })
-            .fold(f64::INFINITY, f64::min);
-        (seconds * 1e12) as u64
+            .enumerate()
+            .fold(
+                (f64::INFINITY, None),
+                |(least, at_least), (k, seconds)| match seconds < least {
+                    true => (seconds, Some(k)),
+                    false => (least, at_least),
+                },
+            );
+        ((seconds * 1e12) as u64, store)
     }
 }
 
@@ -716,12 +729,18 @@ mod tests {
         let x = Solution::from(vec![0.5, tolerance / 8.0]);
         assert_eq!(
             stores.restart_step(&x, &ranges, Time::ZERO),
-            8_000_000_000_000
+            (8_000_000_000_000, Some(0))
         );
         let fast = Solution::from(vec![0.5, 1e9]);
-        assert_eq!(stores.restart_step(&fast, &ranges, Time::ZERO), 0);
+        assert_eq!(
+            stores.restart_step(&fast, &ranges, Time::ZERO),
+            (0, Some(0))
+        );
         let still = Solution::from(vec![0.5, 0.0]);
-        assert_eq!(stores.restart_step(&still, &ranges, Time::ZERO), u64::MAX);
+        assert_eq!(
+            stores.restart_step(&still, &ranges, Time::ZERO),
+            (u64::MAX, None)
+        );
     }
 
     /// The tolerance is a share of the range, so the same motion on another level gives the
