@@ -1,0 +1,36 @@
+// An ESP32-S3-DevKitC-1 joins the WPA2 network "orbe-lab", gets the time over SNTP from
+// pool.ntp.org and draws the date and HH:MM on a 128 x 64 I2C OLED. The network's clock reads
+// 2026-03-14 09:26:00 UTC at t = 0, so the glass shows 09:26 once SNTP answers. The DevKitC-1 spans
+// columns 1 to 22 with J1 in row h (GND in h1, GPIO9 in h8, GPIO8 in h11, 3V3 in h21 and h22).
+// The OLED's header, GND, VCC, SCL, SDA, plugs into a27 to a30, and jumpers from row j reach it
+// in row e: 3V3 to VCC, GND to GND, and Wire's default pins, GPIO9 (SCL) and GPIO8 (SDA).
+{
+  "format": 2,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "build/clock.ino.bin",
+      "partitions": "build/clock.ino.partitions.bin",
+    },
+    "oled": { "type": "oled-ssd1306-128x64" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "oled": { "on": { "GND": "bb.a27" } }, // VCC in a28, SCL in a29, SDA in a30
+  },
+  "nets": { "GND": "board.GND" },
+  "wires": [
+    ["bb.j22", "bb.e28", { "color": "#d12b2b" }], // 3V3 to VCC
+    ["bb.j1", "bb.e27", { "color": "#161616" }], // GND to GND
+    ["bb.j8", "bb.e29"], // GPIO9 (SCL) to SCL
+    ["bb.j11", "bb.e30"], // GPIO8 (SDA) to SDA
+  ],
+  "network": {
+    "time": "2026-03-14T09:26:00Z", // UTC at t = 0
+    "aps": {
+      "home": { "ssid": "orbe-lab", "password": "breadboard" },
+    },
+  },
+}

@@ -35,6 +35,8 @@ export const MOMENT_OF: Readonly<Record<string, Partial<Moment>>> = {
   // MD_Parola scrolls "ORBE" to the centre of the 32 x 8 display at 666 ms, 600 ms after the
   // sketch starts.
   "nano-max7219-scroll": { atMs: 666 },
+  // The clock's OLED stays dark until SNTP answers at 6.14 s, and its frame is lit by 6.22 s.
+  "devkitc-wifi-ntp-clock": { atMs: 6300 },
   // The LED lights only while the button is down.
   "nano-button-led": { press: "@btn1" },
   "uno-button-led": { press: "@btn1" },

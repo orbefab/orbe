@@ -130,6 +130,13 @@ pub enum Target {
     Hertz { path: String },
     /// The digit a 7-segment part shows, from its `digit` reading.
     Digit { path: String },
+    /// A board's Wi-Fi link, `@board.wifi`, or its address, `@board.wifi.ip`. `engine` is the
+    /// one radio chip at `path` or among its descendants.
+    Wifi {
+        path: String,
+        engine: String,
+        ip: bool,
+    },
 }
 
 /// The part states a `digit` reading of its lit segments.
@@ -196,6 +203,25 @@ pub(crate) fn lcd_engine(map: &RefMap, path: &str) -> Result<String, Error> {
             Code::NoReading,
             format!("`{path}` holds {} character LCD parts", many.len()),
             "name one character LCD part".to_string(),
+        )),
+    }
+}
+
+/// The one Wi-Fi chip (`esp32s3`) at `path` or among its descendants.
+pub(crate) fn radio_engine(map: &RefMap, path: &str) -> Result<String, Error> {
+    let mut found = Vec::new();
+    collect_kind(map, path, "esp32s3", &mut found);
+    match found.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err(Error::new(
+            Code::NoReading,
+            format!("`{path}` has no Wi-Fi chip"),
+            "read `wifi` on a board with an ESP32-S3, such as `@board.wifi`".to_string(),
+        )),
+        many => Err(Error::new(
+            Code::NoReading,
+            format!("`{path}` holds {} Wi-Fi chips", many.len()),
+            "name the part that holds one".to_string(),
         )),
     }
 }
@@ -278,6 +304,8 @@ enum Kind {
     Quantity,
     /// A param `set` changes while a session runs.
     Param,
+    /// `wifi`, and `ip` under it, on a part that holds one radio chip.
+    Wifi,
 }
 
 struct Row {
@@ -287,6 +315,10 @@ struct Row {
 
 /// The readings a ref can name, in the order `resolve` tries them.
 const ROWS: &[Row] = &[
+    Row {
+        place: Place::Ahead,
+        kind: Kind::Wifi,
+    },
     Row {
         place: Place::Last,
         kind: Kind::Brightness,
@@ -511,7 +543,7 @@ pub fn resolve(
         let part = &map.parts[&path];
         let last = i + 1 == r.below.len();
         let rest = &r.below[i + 1..];
-        if let Some(hit) = match_ahead(map, &path, part, seg, rest, reports) {
+        if let Some(hit) = match_ahead(r, map, &path, part, seg, rest, reports) {
             return hit;
         }
         if part.children.contains(seg) {
@@ -551,8 +583,9 @@ pub fn resolve(
     Ok(Target::Part(path))
 }
 
-/// A [`Place::Ahead`] row, before a child of the same name. None of [`ROWS`] is `Ahead`.
+/// A [`Place::Ahead`] row, before a child of the same name.
 fn match_ahead(
+    r: &Ref,
     map: &RefMap,
     path: &str,
     part: &MapPart,
@@ -564,26 +597,46 @@ fn match_ahead(
         if part.children.iter().any(|name| name == seg) {
             return None;
         }
-        if let Some(hit) = ahead_target(row.kind, map, path, part, seg, rest, reports) {
+        if let Some(hit) = ahead_target(row.kind, r, map, path, part, seg, rest, reports) {
             return Some(hit);
         }
     }
     None
 }
 
-/// What a [`Place::Ahead`] kind resolves to. Each current kind is [`Place::Last`], so this
-/// is the arm a later `Ahead` row fills in.
+/// What a [`Place::Ahead`] kind resolves to. `None` when `seg` is not its word.
+#[allow(clippy::too_many_arguments)]
 fn ahead_target(
     kind: Kind,
-    _map: &RefMap,
-    _path: &str,
+    r: &Ref,
+    map: &RefMap,
+    path: &str,
     _part: &MapPart,
-    _seg: &str,
-    _rest: &[String],
+    seg: &str,
+    rest: &[String],
     _reports: &dyn Fn(&str) -> Vec<Quantity>,
 ) -> Option<Result<Target, Error>> {
     match kind {
-        Kind::Brightness
+        Kind::Wifi if seg == "wifi" => {
+            let ip = match rest {
+                [] => false,
+                [one] if one == "ip" => true,
+                _ => {
+                    return Some(Err(unknown(
+                        r,
+                        format!("`{path}.wifi` has only `ip` below it"),
+                        format!("read `@{path}.wifi` or `@{path}.wifi.ip`"),
+                    )));
+                }
+            };
+            Some(radio_engine(map, path).map(|engine| Target::Wifi {
+                path: path.to_string(),
+                engine,
+                ip,
+            }))
+        }
+        Kind::Wifi
+        | Kind::Brightness
         | Kind::MatrixBrightness
         | Kind::Digit
         | Kind::Of(_)
@@ -683,6 +736,11 @@ fn resolve_kind(
                 spec,
             })
         }
+        Kind::Wifi => radio_engine(map, &path).map(|engine| Target::Wifi {
+            path,
+            engine,
+            ip: false,
+        }),
     }
 }
 
@@ -758,6 +816,8 @@ fn offer(
                 .map(|(name, _)| name.to_string())
                 .collect()
         }
+        // `resolve` reads `wifi` ahead of the children, and the listings name only `Last` rows.
+        Kind::Wifi => Vec::new(),
     }
 }
 
@@ -900,6 +960,7 @@ fn fixed_word(kind: Kind) -> Option<&'static str> {
         Kind::Brightness | Kind::MatrixBrightness => Some("brightness"),
         Kind::Digit => Some("digit"),
         Kind::Of(of) => Some(of),
+        Kind::Wifi => Some("wifi"),
         Kind::Quantity | Kind::Param => None,
     }
 }

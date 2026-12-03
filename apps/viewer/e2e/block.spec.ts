@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, orbeJson, REPO, repoBlocks, shot, showBlock, test, textOf, waitBlockReady, waitState } from "../../../e2e/support";
+import { collectLogs, expect, orbeJson, REPO, repoBlocks, shot, showBlock, showsWorld, test, textOf, waitBlockReady, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 
@@ -32,7 +32,7 @@ for (const block of repoBlocks()) {
 
     test("opens paused in the Worker, plays, and shows what it does", async () => {
       expect(await textOf(page, "time")).toBe("t = 0.000000 s");
-      expect(await page.locator('[data-testid="world"]').count()).toBe(block.kind === "light" || block.kind === "serial" || block.kind === "temperature" || block.kind === "tmp36" || block.kind === "ds18b20" || block.kind === "mpu6050" ? 1 : 0);
+      expect(await page.locator('[data-testid="world"]').count()).toBe(showsWorld(block) ? 1 : 0);
       expect(await page.evaluate(() => !("orbeFixture" in window))).toBe(true);
       await shot(page, `${block.id}-opened`);
       await showBlock(page, block, false, null);

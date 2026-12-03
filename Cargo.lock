@@ -1070,6 +1070,7 @@ version = "0.4.3"
 dependencies = [
  "orbe-engine",
  "orbe-model",
+ "orbe-net",
  "orbe-scene",
  "schemars",
  "serde",

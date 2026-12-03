@@ -46,18 +46,15 @@ pub use input::{
 /// One JSON line per network row. `part` names the chip whose MAC the row's station is, and is
 /// left off when the row names no station or two chips share that MAC.
 fn network_log(rows: &[orbe_net::Row], netlist: &Netlist, actives: &Actives) -> Vec<u8> {
-    let mut names: BTreeMap<[u8; 6], Option<String>> = BTreeMap::new();
-    for (_, part) in netlist.parts() {
-        if let crate::netlist::Model::Chip(crate::netlist::Chip::Esp32s3(mcu)) = &part.model {
-            note_station(&mut names, mcu.efuse.mac(), part.name.as_str());
-        }
-    }
+    let names = chip_stations(netlist);
     #[cfg(test)]
-    {
+    let names = {
+        let mut names = names;
         for (mac, name) in actives.script_stations() {
             note_station(&mut names, mac, &name);
         }
-    }
+        names
+    };
     #[cfg(not(test))]
     let _ = actives;
     let mut out = Vec::new();
@@ -77,11 +74,33 @@ fn network_log(rows: &[orbe_net::Row], netlist: &Netlist, actives: &Actives) -> 
     out
 }
 
+/// Each chip's MAC and its part's name, `None` where two chips share a MAC.
+fn chip_stations(netlist: &Netlist) -> BTreeMap<[u8; 6], Option<String>> {
+    let mut names: BTreeMap<[u8; 6], Option<String>> = BTreeMap::new();
+    for (_, part) in netlist.parts() {
+        if let crate::netlist::Model::Chip(crate::netlist::Chip::Esp32s3(mcu)) = &part.model {
+            note_station(&mut names, mcu.efuse.mac(), part.name.as_str());
+        }
+    }
+    names
+}
+
 fn note_station(names: &mut BTreeMap<[u8; 6], Option<String>>, mac: [u8; 6], name: &str) {
     names
         .entry(mac)
         .and_modify(|slot| *slot = None)
         .or_insert_with(|| Some(name.to_string()));
+}
+
+/// Why [`Session::set_network_up`] or [`Session::set_network_rssi`] changed nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkReject {
+    /// The session has ended.
+    Ended,
+    /// The netlist has no `network`.
+    NoNetwork,
+    /// The signal is outside -100 to -20 dBm.
+    Rssi,
 }
 
 /// Why [`Session::mqtt_publish`] did not publish.
@@ -94,6 +113,12 @@ pub enum MqttPublishReject {
     /// The broker refused the topic or the time.
     Broker(orbe_net::MqttPublishError),
 }
+
+/// IEEE 802.11-2020 Table 9-49 reason 15, the 4-way handshake timed out. A station sends it
+/// when message 3 does not come, and the access point when its last message 1 or 3 got no
+/// answer with a good MIC. Either way, the station's answers carried no MIC under the
+/// network's passphrase.
+const FOURWAY_HANDSHAKE_TIMEOUT: u16 = 15;
 
 const STEP_BUDGET: u32 = 50;
 
@@ -325,9 +350,18 @@ pub struct Session {
     /// then by part name, then in the order each part closed them. Only a recorded session
     /// keeps them, for `display.csv`.
     display: Vec<Rectangle>,
-    /// What the network did at or before the last accepted step, in the order it did it. Only a
-    /// recorded session keeps them.
+    /// What the network did at or before the last accepted step, in the order it did it.
+    /// `network_forgotten` is the first row a reader may still see, counting from the first
+    /// row. An unrecorded session drains the rows before that, so `network[0]` is that row. A
+    /// recorded session keeps every row for `network.jsonl`.
     network: Vec<orbe_net::Row>,
+    network_forgotten: u64,
+    /// Each chip's MAC and its part's name, `None` where two chips share a MAC.
+    stations: BTreeMap<[u8; 6], Option<String>>,
+    /// Names already warned as `network.dns` `unknown_name`.
+    unanswered: BTreeSet<String>,
+    /// Stations already warned as `network.join` `password`.
+    unjoined: BTreeSet<[u8; 6]>,
     /// `(method, host, path)` already warned as `network.http` `unmatched_route`.
     unmatched: BTreeSet<(String, String, String)>,
     /// Hosts already warned as `network.tls` `client_alert`.
@@ -653,6 +687,10 @@ impl Session {
             link: Vec::new(),
             display: Vec::new(),
             network: Vec::new(),
+            network_forgotten: 0,
+            stations: BTreeMap::new(),
+            unanswered: BTreeSet::new(),
+            unjoined: BTreeSet::new(),
             unmatched: BTreeSet::new(),
             alerted: BTreeSet::new(),
             record,
@@ -663,6 +701,7 @@ impl Session {
             declared: BTreeMap::new(),
             state: State::TAKEN,
         };
+        session.stations = chip_stations(&session.circuit.netlist);
         session.state = session.solved(accepted);
         Ok(session)
     }
@@ -841,11 +880,11 @@ impl Session {
         let rows = self.actives.rows();
         let network = self.actives.net_rows();
         self.note_network(&network);
+        self.network.extend(network);
         if self.record.is_some() {
             self.i2c.extend(self.actives.phases());
             self.link.extend(records);
             self.display.extend(rows);
-            self.network.extend(network);
         } else {
             self.actives.phases().for_each(drop);
         }
@@ -866,10 +905,87 @@ impl Session {
         }
     }
 
-    /// What the network did at or before the last accepted step, in the order it did it, on a
-    /// recorded session whose netlist has a `network`. Empty otherwise.
+    /// What the network did at or before the last accepted step, in the order it did it, that
+    /// [`Session::forget_network`] has not dropped. Empty when the netlist has no `network`.
     pub fn network_rows(&self) -> &[orbe_net::Row] {
         &self.network
+    }
+
+    /// Every network row after the `read` first ones, through the last accepted step, and the
+    /// count past them, as [`Session::serial_since`] reads bytes. `None` when `read` is before
+    /// a row `forget_network` dropped.
+    pub fn network_since(&self, read: u64) -> Option<(&[orbe_net::Row], u64)> {
+        if self.record.is_some() {
+            read_retained(&self.network, self.network_forgotten, read)
+        } else {
+            read_drained(&self.network, self.network_forgotten, read)
+        }
+    }
+
+    /// Forgets the network rows before `read`, as [`Session::forget_serial`] forgets bytes. A
+    /// recorded run still writes every row to `network.jsonl`.
+    pub fn forget_network(&mut self, read: u64) {
+        if self.record.is_some() {
+            let len = self.network.len();
+            raise_floor(&mut self.network_forgotten, len, read);
+        } else {
+            forget_prefix(&mut self.network, &mut self.network_forgotten, read);
+        }
+    }
+
+    /// The part whose chip has `mac`, when one chip has it.
+    pub fn station_part(&self, mac: [u8; 6]) -> Option<&str> {
+        self.stations.get(&mac)?.as_deref()
+    }
+
+    /// Each chip on the air, its MAC and its part, in MAC order. Two chips with one MAC are
+    /// left out.
+    pub fn stations(&self) -> Vec<([u8; 6], &str)> {
+        (self.stations.iter())
+            .filter_map(|(mac, name)| Some((*mac, name.as_deref()?)))
+            .collect()
+    }
+
+    /// Takes the access point up or down now, as [`orbe_net::Network::set_up`] does. Going
+    /// down, it deauthenticates every station.
+    pub fn set_network_up(&mut self, up: bool) -> Result<(), NetworkReject> {
+        let now = self.network_now()?;
+        let accepted = self.accepted();
+        let world = self.circuit.netlist.world();
+        self.actives
+            .with_network_twin(world, accepted, |net| net.set_up(now, up))
+            .ok_or(NetworkReject::NoNetwork)?;
+        self.actives.stage_network_rows_already_due();
+        let _ = self.resettle(now);
+        Ok(())
+    }
+
+    /// Sets the signal each station hears from the access point, and it hears from them, from
+    /// now on, in dBm from -100 to -20.
+    pub fn set_network_rssi(&mut self, rssi_dbm: i8) -> Result<(), NetworkReject> {
+        if !crate::air::RSSI_DBM.contains(&rssi_dbm) {
+            return Err(NetworkReject::Rssi);
+        }
+        let now = self.network_now()?;
+        let accepted = self.accepted();
+        let world = self.circuit.netlist.world();
+        self.actives
+            .with_net_twin(world, accepted, |net| net.set_signal(rssi_dbm))
+            .ok_or(NetworkReject::NoNetwork)?;
+        let _ = self.resettle(now);
+        Ok(())
+    }
+
+    /// The signal stations hear from the access point now, in dBm, when there is one.
+    pub fn network_rssi(&self) -> Option<i8> {
+        self.actives.net_signal().map(|signal| signal.rssi_dbm)
+    }
+
+    fn network_now(&self) -> Result<Time, NetworkReject> {
+        match &self.state {
+            State::Running { now, .. } => Ok(*now),
+            State::Ended { .. } => Err(NetworkReject::Ended),
+        }
     }
 
     /// Completed HTTP exchanges the router recorded, in order. Empty when the netlist has no
@@ -946,8 +1062,16 @@ impl Session {
         published.map_err(MqttPublishReject::Broker)
     }
 
-    /// One `network.http` warning per method, host and path that got 404 or 405, and one
-    /// `network.tls` warning per host whose client sent an alert. Each is at the first row's time.
+    /// The part whose chip is `sta`, as a ref, when one chip is.
+    fn station_ref(&self, sta: orbe_net::Mac) -> Option<crate::name::Ref> {
+        let name = self.station_part(sta.0)?;
+        Some(crate::name::Ref::Part(crate::name::Name::new(name).ok()?))
+    }
+
+    /// One `network.http` warning per method, host and path that got 404 or 405, one
+    /// `network.tls` warning per host whose client sent an alert, one `network.dns` warning per
+    /// name the DNS does not answer, and one `network.join` warning per station whose WPA2
+    /// handshake timed out. Each is at the first row's time.
     fn note_network(&mut self, rows: &[orbe_net::Row]) {
         for row in rows {
             match &row.event {
@@ -978,6 +1102,28 @@ impl Session {
                         at: row.at,
                         host: host.clone(),
                     });
+                }
+                orbe_net::Event::NxDomain { sta, name } if self.unanswered.insert(name.clone()) => {
+                    let part = self.station_ref(*sta);
+                    self.warnings.push(Diagnostic::NetworkDns {
+                        at: row.at,
+                        part,
+                        name: name.clone(),
+                    });
+                }
+                orbe_net::Event::Deauth {
+                    sta,
+                    reason: FOURWAY_HANDSHAKE_TIMEOUT,
+                    ..
+                }
+                | orbe_net::Event::Disassoc {
+                    sta,
+                    reason: FOURWAY_HANDSHAKE_TIMEOUT,
+                    ..
+                } if self.unjoined.insert(sta.0) => {
+                    let part = self.station_ref(*sta);
+                    self.warnings
+                        .push(Diagnostic::NetworkJoin { at: row.at, part });
                 }
                 _ => {}
             }

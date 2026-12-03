@@ -24,6 +24,8 @@ pub struct RefMap {
     /// `(code, engine_pin_ref)` pairs a composite part accepts by design through
     /// `accepted_warnings`, such as `("rating.supply_low", "#board__led.pin.VCC")`.
     pub quiet_warnings: BTreeSet<(String, String)>,
+    /// The scene's `network`, when it has one.
+    pub network: Option<crate::network::NetworkMap>,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -15,7 +15,7 @@ A diagnostic is one JSON object. The fields are written in this order.
 
 The run sorts diagnostics by `t_ps`, then `code`, then `refs`, then the JSON bytes of the whole object. A `null` time sorts before a number, so every input finding precedes a solver finding.
 
-A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as [engine.md](engine.md#sessions) says. The folder's warnings are `net.floating`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.link_miswired`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http` and `network.tls`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [engine.md](engine.md#sessions) says when the samples are taken.
+A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as [engine.md](engine.md#sessions) says. The folder's warnings are `net.floating`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.link_miswired`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http`, `network.tls`, `network.dns` and `network.join`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [engine.md](engine.md#sessions) says when the samples are taken.
 
 A run whose diagnostics are all warnings still writes the operating point. A run with an error writes the observations it reached, as [run-folder.md](run-folder.md#observationsjson) says. That is `{}` when nothing solved, as at t = 0. A transient keeps its grid rows before the error, and its last accepted step is the last row. Its observations end there. A warning found before that error is kept, including a rating sampled on any accepted step before it.
 
@@ -323,6 +323,34 @@ The message is:
 `data` holds `host` and `rule`. `rule` is `client_alert`.
 
 A TLS alert the station sends on the router's HTTPS port breaks the rule. One host warns once, at that first row's time. A second host warns on its own. An alert the router sends does not warn. A `close_notify` makes no row and no warning.
+
+## network.dns
+
+Severity `warning`. Refs hold the chip whose station asked, when one chip has that station's MAC, and are empty otherwise. `t_ps` is the time of the first lookup of that name.
+
+The message is:
+
+```text
+{part} looked up `{name}`, which the network's DNS does not answer, at {t_ps} ps, breaking rule unknown_name, the first time
+```
+
+`{part}` is `a station` when no one chip has the MAC. `data` holds `name`, `part` and `rule`. `rule` is `unknown_name`. `part` is the ref, or `null`.
+
+A lookup the router answers with NXDOMAIN breaks the rule. The router answers the common public time server names, each name in `hosts` and the `mqtt` host, as [netlist.md](netlist.md#network) says. One name warns once, at that first row's time, whichever station asks. A second name warns on its own.
+
+## network.join
+
+Severity `warning`. Refs hold the chip whose station failed, when one chip has that station's MAC, and are empty otherwise. `t_ps` is the time the station or the access point gave up.
+
+The message is:
+
+```text
+{part} failed the WPA2 handshake with reason 15 at {t_ps} ps, breaking rule password, the first time; the password the sketch passes to WiFi.begin is not the access point's
+```
+
+`{part}` is `a station` when no one chip has the MAC. `data` holds `part` and `rule`. `rule` is `password`. `part` is the ref, or `null`.
+
+The rule is broken when a station leaves, or the access point drops it, with reason 15, a 4-way handshake timeout. The access point ignores each answer whose MIC is not under the network's `passphrase`, which is what a wrong password sends, so the station stops waiting for message 3 and leaves, as an ESP32 does, or the access point gives up first. One station warns once. An open network never breaks the rule.
 
 ## solver.singular
 

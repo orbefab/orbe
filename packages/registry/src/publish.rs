@@ -233,8 +233,9 @@ fn index_of(registry: &Registry) -> Result<Index, Error> {
 
 /// The orbe an item needs by itself. A part needs the lowest orbe that reads its format. A
 /// Block needs only what its parts need, and falls back to the release that published it when
-/// it depends on no part in this registry. A part with no readable format needs the release
-/// that published it.
+/// it depends on no part in this registry. A Block whose scene is past format 1 needs the
+/// release that published it too, since an older orbe refuses that scene. A part with no
+/// readable format needs the release that published it.
 struct Own {
     own: Option<Version>,
     fallback: Version,
@@ -249,12 +250,12 @@ fn own_orbe(
 ) -> Own {
     let fallback = Version::parse(publishing).expect("publish checked each release version");
     if item.kind() == Kind::Block {
-        return Own {
-            own: None,
-            fallback,
-        };
+        let own = file_format(registry, item, "scene.jsonc")
+            .is_some_and(|format| format > 1)
+            .then_some(fallback);
+        return Own { own, fallback };
     }
-    let own = match part_format(registry, item) {
+    let own = match file_format(registry, item, "part.jsonc") {
         Some(format) => {
             let text = format_orbe.get(&format).map_or(unread, String::as_str);
             Version::parse(text).unwrap_or(fallback)
@@ -347,12 +348,8 @@ fn read_tree(root: &Path, dir: &Path, output: &mut BTreeMap<String, Vec<u8>>) ->
     Ok(())
 }
 
-fn part_format(registry: &Registry, item: &Item) -> Option<u32> {
-    let file = item
-        .head()
-        .files
-        .iter()
-        .find(|file| file.path == "part.jsonc")?;
+fn file_format(registry: &Registry, item: &Item, path: &str) -> Option<u32> {
+    let file = item.head().files.iter().find(|file| file.path == path)?;
     let bytes = registry.output.get(&file.url)?;
     let text = std::str::from_utf8(bytes).ok()?;
     let value: serde_json::Value =

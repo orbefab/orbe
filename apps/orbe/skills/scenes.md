@@ -6,7 +6,7 @@ Load this to write a scene, lay it out on a breadboard, keep parts in `parts/`, 
 
 A scene is JSONC, which is JSON plus `//` comments and trailing commas.
 
-- `format` is always `1`.
+- `format` is `1`, or `2` for a scene with `network`.
 - `parts` names each instance. `type` is a part id or a `./` path to a part folder of your own. Other keys are that part's params. `"not_simulated": "<why>"` keeps a part for drawing only, and a wire to it is `error[not_simulated]`.
 - `wires` pairs pins, as `["nano.D2", "btn1.a"]`. Wired pins join into nets.
 - `nets` (optional) names a net by one of its pins, as `"GND": "nano.GND"`. The ground net is `GND` unless `nets` gives that name to another net. Every other net takes its smallest pin that is not a breadboard hole, with `.` written `__`.
@@ -14,6 +14,7 @@ A scene is JSONC, which is JSON plus `//` comments and trailing commas.
 - `ground` (optional) is a pin on the ground net, as `"ground": "bb.X1"`, when no board names one.
 - `sim` (optional) is `{ "max_step": "1ms" }`. The engine's largest step is 10 ms by default.
 - `world` (optional) is the room, the same for every part. Each quantity is a number, or `{ "initial": 25, "steps": [{ "at": "2s", "to": 30 }] }`.
+- `network` (optional, format 2) is the Wi-Fi access point and the servers behind it. Load `orbe skills get wifi`.
 
 | Quantity | Unit | Range | Default |
 | --- | --- | --- | --- |

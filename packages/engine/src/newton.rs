@@ -71,7 +71,12 @@ impl Circuit {
             }
         }
         actives.extend(extra);
-        actives.extend(netlist.network().map(crate::air::chip));
+        let link = netlist.link();
+        actives.extend(
+            netlist
+                .network()
+                .map(|config| crate::air::chip(config, link)),
+        );
         let layout = Layout::new(&netlist, passives);
         if layout.size() > crate::sparse::MAX_UNKNOWNS {
             return Err(Diagnostic::SolverTooLarge {

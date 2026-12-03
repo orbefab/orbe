@@ -299,6 +299,11 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
         nets,
         parts,
         world,
+        link: wire
+            .network
+            .as_ref()
+            .map(|network| network.1)
+            .unwrap_or_default(),
         network: wire.network.map(|network| network.0),
     })
 }

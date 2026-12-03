@@ -33,6 +33,7 @@ const CODES: &[&str] = &[
     "scene.name_too_long",
     "part_missing",
     "firmware_missing",
+    "scene.network",
 ];
 
 fn run(case: &Path) -> (Vec<(String, String, String)>, String) {

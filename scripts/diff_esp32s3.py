@@ -454,6 +454,13 @@ EXCLUDED_APPS: dict[str, str] = {
     "packages/scene/tests/fixtures/esp32s3-stock-http": "Wi-Fi radio and AP are unmodeled in QEMU (-nic none)",
     "packages/scene/tests/fixtures/esp32s3-stock-mqtt": "Wi-Fi radio and AP are unmodeled in QEMU (-nic none)",
     "packages/scene/tests/fixtures/esp32s3-stock-https": "Wi-Fi radio and AP are unmodeled in QEMU (-nic none)",
+    "blocks/devkitc-wifi-ntp-clock": (
+        "Wi-Fi radio, AP and SNTP server are unmodeled in QEMU (-nic none); also drives an SSD1306 on I2C0"
+    ),
+    "blocks/devkitc-wifi-bmp280-poster": (
+        "Wi-Fi radio, AP and HTTPS server are unmodeled in QEMU (-nic none); also reads a BMP280 on I2C0"
+    ),
+    "blocks/devkitc-wifi-mqtt-relay": "Wi-Fi radio, AP and MQTT broker are unmodeled in QEMU (-nic none)",
 }
 
 

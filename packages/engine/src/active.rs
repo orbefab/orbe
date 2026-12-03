@@ -1707,6 +1707,13 @@ impl Actives {
             return false;
         }
         let mut acks = vec![Ack::None; frames.len()];
+        // A frame to or from the network carries its signal. Two other stations hear each
+        // other at the air's fixed signal.
+        let net = (self.committed.iter()).position(|core| matches!(core, Core::Net(_)));
+        let link = match net.map(|slot| &self.committed[slot]) {
+            Some(Core::Net(net)) => net.signal(),
+            _ => air::SIGNAL,
+        };
         for &slot in air.stations() {
             let ahead = &mut self.ahead[slot];
             // A copy stopped at `at` is there, and keeps its stop for the second pass.
@@ -1718,9 +1725,14 @@ impl Actives {
             };
             let image = ahead.core.drive().to_vec();
             for ((sender, frame), ack) in frames.iter().zip(&mut acks) {
+                let signal = if net == Some(slot) || net == Some(*sender) {
+                    link
+                } else {
+                    air::SIGNAL
+                };
                 if *sender != slot
                     && frame.channel == channel
-                    && ahead.core.hear(at, frame, air::SIGNAL) == Ack::Acked
+                    && ahead.core.hear(at, frame, signal) == Ack::Acked
                 {
                     *ack = Ack::Acked;
                 }
@@ -1801,6 +1813,17 @@ impl Actives {
         accepted: Time,
         mut f: impl FnMut(&mut orbe_net::Network) -> R,
     ) -> Option<R> {
+        self.with_net_twin(world, accepted, |net| net.with_network(&mut f))
+    }
+
+    /// Runs `f` on both committed and ahead copies of the network's core after syncing them
+    /// at `accepted`, as [`Self::with_network_twin`] does.
+    pub(crate) fn with_net_twin<R>(
+        &mut self,
+        world: &World,
+        accepted: Time,
+        mut f: impl FnMut(&mut crate::air::Net) -> R,
+    ) -> Option<R> {
         let slot = self
             .committed
             .iter()
@@ -1810,12 +1833,12 @@ impl Actives {
             self.ahead[slot].commit(&mut self.committed[slot], &mut self.staged);
         }
         let result = match &mut self.committed[slot] {
-            Core::Net(net) => net.with_network(&mut f),
+            Core::Net(net) => f(net),
             _ => unreachable!(),
         };
         match &mut self.ahead[slot].core {
             Core::Net(net) => {
-                let _ = net.with_network(&mut f);
+                let _ = f(net);
             }
             _ => unreachable!(),
         }
@@ -2086,6 +2109,14 @@ impl Actives {
     /// Every network row staged since the last call, in the order the network made them.
     pub(crate) fn net_rows(&mut self) -> Vec<orbe_net::Row> {
         std::mem::take(&mut self.staged.net)
+    }
+
+    /// The signal the committed network's links carry, when there is a network.
+    pub(crate) fn net_signal(&self) -> Option<orbe_model::air::Signal> {
+        self.committed.iter().find_map(|core| match core {
+            Core::Net(net) => Some(net.signal()),
+            _ => None,
+        })
     }
 
     /// The committed network, after the last accepted step.

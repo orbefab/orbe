@@ -79,6 +79,7 @@ expect @led1 off
 - `setup()` starts about 9 ms after t = 0. `millis()`, `delay()` and the timers use simulated time. A `loop()` that polls `millis()` without sleeping runs slower than real time. End it with `delay(1)` when 1 ms of jitter is fine.
 - `Serial` reaches `serial` on UART0, or over USB Serial/JTAG with `CDCOnBoot=cdc` in the FQBN. USB Serial/JTAG claims GPIO19 and GPIO20 and pulls GPIO20 up until `pinMode` or `gpio_config` clears `USB_PAD_ENABLE`. That also detaches the USB console.
 - These run: the pins, the one-shot ADC, the temperature sensor, PCNT, LEDC, RMT channel 0, SPI2, SPI3, I2C0 and I2C1 as masters, UART0 to UART2, the timers and both cores.
+- Wi-Fi runs when the scene has `network`. Load `orbe skills get wifi`.
 - PCNT runs all four units from real pin edges, with quadrature counting, the glitch filter, limits, thresholds and interrupts. `ESP32Encoder` works.
 - `temperatureRead()` reads `world` temperature. Chip self-heating is not simulated.
 - Hardware SHA, AES and RSA run through mbedTLS and GDMA.
@@ -87,6 +88,6 @@ expect @led1 off
 - `Adafruit_NeoPixel` and `rmtWrite` send each frame over RMT. Wire DIN straight to the pin, since the frame does not cross a series resistor.
 - A stock sketch's boot touches some registers the model does not keep, quietly, so `expect no diagnostics` passes. Another register the model does not keep, in a peripheral it runs, is `warning[chip.unmodeled_register]`.
 - Keep PSRAM off, the FQBN's default. With `PSRAM=opi` the run stops at boot with `error[chip.flash_command]`.
-- A peripheral the model does not run stops the run at its first access with `error[chip.unsupported_setting]` that names it. These are Wi-Fi, Bluetooth, MCPWM, I2S, TWAI and USB OTG. ESP32Servo uses MCPWM, so drive a servo with `ledcAttach`. `touchRead` returns before it reaches the touch sensor, so nothing flags it.
+- A peripheral the model does not run stops the run at its first access with `error[chip.unsupported_setting]` that names it. These are Bluetooth, MCPWM, I2S, TWAI and USB OTG. ESP32Servo uses MCPWM, so drive a servo with `ledcAttach`. `touchRead` returns before it reaches the touch sensor, so nothing flags it.
 - Flash writes work, so `Preferences`, `EEPROM`, `nvs_flash_init` and `LittleFS` save and read back data. A status register write stops the run with `error[chip.flash_command]`.
 - `3V3` at 2.44 V or below stops the chip and releases its pins. When it rises back to 3.0 V, the run stops with `error[chip.power_on_restart]`, since power-on restart is not simulated yet.

@@ -8,7 +8,7 @@ use orbe_engine::name::Ref as EngineRef;
 
 use super::{Open, Outcome, engine_name, fail, failed, quantity, t, unit_of};
 use crate::condition::{Condition, Op, Rgb, State as Want, Unit};
-use crate::reply::{Check, Code, Data, Diagnostic, Error, Level, Light, current, number};
+use crate::reply::{Check, Code, Data, Diagnostic, Error, Level, Light, Reading, current, number};
 use crate::target::{Target, lcd_engine, one_engine, rgb_reading, screen_reading, text_reading};
 
 /// What a condition reads, resolved against the open scene.
@@ -115,12 +115,76 @@ pub(super) enum Bound {
         path: String,
         want: String,
     },
+    /// `@board.wifi connected` or `disconnected`.
+    Wifi {
+        label: String,
+        mac: Option<[u8; 6]>,
+        connected: bool,
+    },
+    /// `@board.wifi.ip 192.168.1.100`.
+    WifiIp {
+        label: String,
+        mac: Option<[u8; 6]>,
+        want: String,
+    },
+    NetworkContains(String),
+    HttpCount(Op, u64),
+    HttpBodyContains(String),
+    Mqtt {
+        topic: String,
+        want: String,
+        contains: bool,
+    },
 }
 
 impl Open {
     pub(super) fn bind(&self, condition: &Condition) -> Result<Bound, Error> {
         Ok(match condition {
             Condition::NoDiagnostics => Bound::NoDiagnostics,
+            Condition::Wifi(r, connected) => {
+                let (label, mac) = self.wifi_target(r, false)?;
+                Bound::Wifi {
+                    label,
+                    mac,
+                    connected: *connected,
+                }
+            }
+            Condition::WifiIp(r, want) => {
+                let (label, mac) = self.wifi_target(r, true)?;
+                Bound::WifiIp {
+                    label,
+                    mac,
+                    want: want.clone(),
+                }
+            }
+            Condition::NetworkContains(text) => {
+                self.get_network("network", None)
+                    .map_err(|failed| failed.error)?;
+                Bound::NetworkContains(text.as_str().to_string())
+            }
+            Condition::HttpCount(op, count) => {
+                self.get_network("network.http.count", None)
+                    .map_err(|failed| failed.error)?;
+                Bound::HttpCount(*op, *count)
+            }
+            Condition::HttpBodyContains(text) => {
+                self.get_network("network.http.last.body", None)
+                    .map_err(|failed| failed.error)?;
+                Bound::HttpBodyContains(text.as_str().to_string())
+            }
+            Condition::Mqtt {
+                topic,
+                want,
+                contains,
+            } => {
+                self.get_network("network.mqtt", Some(topic))
+                    .map_err(|failed| failed.error)?;
+                Bound::Mqtt {
+                    topic: topic.clone(),
+                    want: want.clone(),
+                    contains: *contains,
+                }
+            }
             Condition::DiagnosticContains(text) => {
                 Bound::DiagnosticContains(text.as_str().to_string())
             }
@@ -459,6 +523,13 @@ impl Open {
                             format!("expect the digit itself, such as `{r} 8`"),
                         ));
                     }
+                    Target::Wifi { .. } => {
+                        return Err(Error::new(
+                            Code::NoReading,
+                            format!("{r} is a Wi-Fi link, not a value to compare"),
+                            "expect `@board.wifi connected` or `@board.wifi.ip 192.168.1.100`",
+                        ));
+                    }
                 };
                 if unit != amount.unit {
                     return Err(Error::new(
@@ -685,6 +756,61 @@ impl Open {
                 let shown = self.shown_digit(path).expect("bind checked the segments");
                 (shown == *want, format!("{path}.digit is {shown}"))
             }
+            Bound::Wifi {
+                label,
+                mac,
+                connected,
+            } => {
+                let reading = self.wifi(*mac);
+                let now = matches!(
+                    reading,
+                    Reading::Wifi {
+                        connected: true,
+                        ..
+                    }
+                );
+                (now == *connected, format!("{label} {}", reading.text()))
+            }
+            Bound::WifiIp { label, mac, want } => {
+                let ip = self.wifi_ip(*mac);
+                (
+                    ip.as_deref() == Some(want.as_str()),
+                    format!("{label} {}", ip.as_deref().unwrap_or("none")),
+                )
+            }
+            Bound::NetworkContains(text) => self.network_contains(text),
+            Bound::HttpCount(op, count) => {
+                let n = self.engine.http_count();
+                (
+                    op.holds(n as f64, *count as f64),
+                    format!("network.http.count {n}"),
+                )
+            }
+            Bound::HttpBodyContains(text) => match self.engine.http_last() {
+                Some(record) => {
+                    let body = record.body_text();
+                    (
+                        body.contains(text.as_str()),
+                        format!("network.http.last.body {body:?}"),
+                    )
+                }
+                None => (false, "no HTTP request yet".to_string()),
+            },
+            Bound::Mqtt {
+                topic,
+                want,
+                contains,
+            } => match self.mqtt_payload(topic) {
+                Some(payload) => (
+                    if *contains {
+                        payload.contains(want.as_str())
+                    } else {
+                        payload == *want
+                    },
+                    format!("network.mqtt {topic:?} {payload:?}"),
+                ),
+                None => (false, format!("nothing published on {topic:?} yet")),
+            },
             Bound::DiagnosticContains(text) => {
                 let found: Vec<String> = self
                     .diagnostics(&self.engine.probe())
@@ -722,6 +848,45 @@ impl Open {
                     },
                 )
             }
+        }
+    }
+
+    /// The label and the board's MAC `@board.wifi` or `@board.wifi.ip` names.
+    fn wifi_target(
+        &self,
+        r: &crate::target::Ref,
+        ip: bool,
+    ) -> Result<(String, Option<[u8; 6]>), Error> {
+        match self.resolve(r)? {
+            Target::Wifi {
+                path,
+                engine,
+                ip: is_ip,
+            } if is_ip == ip => {
+                self.refs.network.as_ref().ok_or_else(|| {
+                    Error::new(
+                        Code::NoReading,
+                        "the scene has no `network`",
+                        "add `network` to scene.jsonc with \"format\": 2; `orbe skills get wifi` shows how",
+                    )
+                })?;
+                let label = if ip {
+                    format!("{path}.wifi.ip")
+                } else {
+                    format!("{path}.wifi")
+                };
+                Ok((label, self.mac_of(&engine)))
+            }
+            _ if ip => Err(Error::new(
+                Code::NoReading,
+                format!("{r} is not a board's address"),
+                "expect an address on a board's wifi, such as `@board.wifi.ip 192.168.1.100`",
+            )),
+            _ => Err(Error::new(
+                Code::NoReading,
+                format!("{r} is not a board's Wi-Fi link"),
+                "expect connected or disconnected on a board's wifi, such as `@board.wifi connected`",
+            )),
         }
     }
 
