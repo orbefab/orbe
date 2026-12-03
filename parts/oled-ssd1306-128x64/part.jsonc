@@ -3,10 +3,9 @@
 // z = 4.14. The board is the LCDWiki MC096 drawing, 27.30 x 27.80 mm, centred on the origin. The
 // header's pins are centred 1.50 mm below the top edge. The panel's top edge is 4.27 mm below the
 // board's, which centres the 19.26 mm panel on the board. The parts and their values are the
-// LCDWiki MC096 schematic: U1 XC6206 with C6, C7 and C8 at 1 uF (drawn and left unwired, as the
-// boards' rail capacitors are), R1 and R2 4.7 kohm pull-ups to 3.3 V, R3 4.7 kohm and C3 10 uF
-// on RES#, R6 4.7 kohm from SA0 to ground. The back-side placement is this model's own: the
-// drawing gives no positions for those parts.
+// LCDWiki MC096 schematic: U1 XC6206 with C6, C7 and C8 at 1 uF (drawn and left unwired), R1 and
+// R2 4.7 kohm pull-ups to 3.3 V, R3 4.7 kohm and C3 10 uF on RES#, R6 4.7 kohm from SA0 to ground.
+// The back-side placement is this model's own: the drawing gives no positions for those parts.
 {
   "format": 7,
   "part": "oled-ssd1306-128x64",
@@ -34,9 +33,9 @@
     "j": { "type": "pin-header-1x4" },
     "display": { "type": "ssd1306-oled-128x64" },
     "u1": { "type": "xc6206-sot23" },
-    "c6": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "LCDWiki MC096 schematic", "at": "C6, 105, on U1's input", "basis": "nominal" } } }, "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
-    "c7": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "LCDWiki MC096 schematic", "at": "C7, 105, on the 3.3 V rail", "basis": "nominal" } } }, "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
-    "c8": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "LCDWiki MC096 schematic", "at": "C8, 105, on the 3.3 V rail", "basis": "nominal" } } }, "not_simulated": "It smooths the real board's supply, and the simulation leaves rail capacitors out." },
+    "c6": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "LCDWiki MC096 schematic", "at": "C6, 105, on U1's input", "basis": "nominal" } } }, "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "c7": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "LCDWiki MC096 schematic", "at": "C7, 105, on the 3.3 V rail", "basis": "nominal" } } }, "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "c8": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "LCDWiki MC096 schematic", "at": "C8, 105, on the 3.3 V rail", "basis": "nominal" } } }, "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
     "r1": { "type": "resistor-0603", "resistance": { "value": 4700, "unit": "ohm", "source": { "datasheet": { "doc": "LCDWiki MC096 schematic", "at": "R1, 4.7K, SCL to 3.3 V", "basis": "nominal" } } } },
     "r2": { "type": "resistor-0603", "resistance": { "value": 4700, "unit": "ohm", "source": { "datasheet": { "doc": "LCDWiki MC096 schematic", "at": "R2, 4.7K, SDA to 3.3 V", "basis": "nominal" } } } },
     "r3": { "type": "resistor-0603", "resistance": { "value": 4700, "unit": "ohm", "source": { "datasheet": { "doc": "LCDWiki MC096 schematic", "at": "R3, 4.7K, RES# to 3.3 V", "basis": "nominal" } } } },
@@ -104,7 +103,7 @@
     },
     {
       "what": "the rail capacitors",
-      "why": "They smooth the real board's supply, and the simulation leaves rail capacitors out."
+      "why": "They smooth the real module's supply, and the simulation leaves this module's rail capacitors out."
     },
     {
       "what": "clamp diodes",
