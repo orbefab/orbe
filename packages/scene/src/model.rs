@@ -36,10 +36,15 @@ const SCENE_KEYS: &[&str] = &[
 /// composite part's `accepted_warnings`, `start` and `bootloader` on `atmega328p`,
 /// `body_diode_forward_voltage` on `nmos` and `pmos`, and `series_resistance` on `voltage_source`.
 /// Format 8 is format 7 plus inclusive `min`/`max`, `step`, `bool` params, the `c` prefix,
-/// units `m`, `g` and `deg/s`, and multi-body `live` params.
-pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8];
-/// Scene `format` values this binary reads. Format 2 is format 1 plus `network`.
-pub const SCENE_FORMATS: &[u32] = &[1, 2];
+/// units `m`, `g` and `deg/s`, and multi-body `live` params. Format 9 is format 8 plus `mate`.
+pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9];
+/// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 is
+/// format 2 plus a layout entry's `mate`.
+pub const SCENE_FORMATS: &[u32] = &[1, 2, 3];
+/// The oldest part format that declares a connector's `mate`.
+const MATE_FORMAT: u32 = 9;
+/// The oldest scene format whose layout mates a part with `mate`.
+const SCENE_MATE_FORMAT: u32 = 3;
 /// The oldest part format whose file params take `"as": "blob"`.
 const BLOB_FORMAT: u32 = 2;
 /// The oldest part format whose `ws2812` has `DOUT`, and whose readings take `"of": "rgb"`.
@@ -311,6 +316,36 @@ pub(crate) struct Part {
     pub(crate) reported: Option<Reported>,
     /// The oldest orbe that runs this part, when the part file names one.
     pub(crate) orbe: Option<String>,
+    /// The connector this part mates with, when it is one.
+    pub(crate) mate: Option<MateDecl>,
+}
+
+/// A plug or a socket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MateAs {
+    Plug,
+    Socket,
+}
+
+impl MateAs {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            MateAs::Plug => "plug",
+            MateAs::Socket => "socket",
+        }
+    }
+}
+
+/// A part's `mate`: the connector it is, and its mate frame in the part's frame. The frame's
+/// +Z points out of the mating face, the way the other half comes in.
+pub(crate) struct MateDecl {
+    /// The connector, such as `usb-mini-b`. A plug mates a socket of the same kind.
+    pub(crate) kind: String,
+    pub(crate) as_: MateAs,
+    pub(crate) at: [f64; 3],
+    pub(crate) rotate: [f64; 3],
+    /// A socket's usual plug, as a part id, which hints name.
+    pub(crate) plug: Option<String>,
 }
 
 impl Part {
@@ -349,6 +384,15 @@ impl Part {
     }
 }
 
+/// A layout entry's `mate`: the part's connector goes into the connector of the part it names,
+/// such as `"usb": { "mate": "nano.usb" }`.
+pub(crate) struct Mate {
+    /// The scene instance mated.
+    pub(crate) name: String,
+    /// The part it mates with, as an instance path.
+    pub(crate) target: Ref,
+}
+
 /// A layout entry's `on`: one pin's leg goes into a hole, such as `"on": { "anode": "bb.f20" }`.
 pub(crate) struct Plug {
     /// The scene instance plugged in.
@@ -369,6 +413,7 @@ pub(crate) struct Scene {
     pub(crate) span: Span,
     pub(crate) comp: Comp,
     pub(crate) plugs: Vec<Plug>,
+    pub(crate) mates: Vec<Mate>,
     pub(crate) nets: Vec<(String, Span, Ref)>,
     pub(crate) seed: u64,
     pub(crate) max_step_ps: u64,
@@ -539,6 +584,7 @@ pub(crate) fn decode_scene(
         span: root.span,
         comp: Comp::default(),
         plugs: Vec::new(),
+        mates: Vec::new(),
         nets: Vec::new(),
         seed: 0,
         max_step_ps: DEFAULT_MAX_STEP_PS,
@@ -565,7 +611,7 @@ pub(crate) fn decode_scene(
         }
     }
     if let Some(layout) = root.get("layout") {
-        scene.plugs = decode_layout(layout, &scene.comp, true, out);
+        (scene.plugs, scene.mates) = decode_layout(layout, &scene.comp, Some(format), out);
     }
     Some(scene)
 }
@@ -599,6 +645,7 @@ pub(crate) fn decode_part(
         holes: None,
         reported: None,
         orbe: None,
+        mate: None,
     };
     for prop in props {
         let value = &prop.value;
@@ -650,6 +697,19 @@ pub(crate) fn decode_part(
                 }
             }
             "holes" => part.holes = Some(decode_holes(value)),
+            "mate" => {
+                if format < MATE_FORMAT {
+                    out.push(
+                        Code::Syntax,
+                        prop.key_span,
+                        format!(
+                            "`mate` needs part format {MATE_FORMAT}; this file is format {format}"
+                        ),
+                        format!("set \"format\": {MATE_FORMAT} in this part file"),
+                    );
+                }
+                part.mate = decode_mate_decl(value, out);
+            }
             "orbe" => match value.str().and_then(crate::Version::parse) {
                 Some(version) => part.orbe = Some(version.to_string()),
                 None => out.push(
@@ -685,7 +745,7 @@ pub(crate) fn decode_part(
         part.child_joints = check_joints(joints, &part, format, out);
     }
     if let Some(layout) = root.get("layout") {
-        decode_layout(layout, &part.comp, false, out);
+        decode_layout(layout, &part.comp, None, out);
     }
     check_own_names(root, out);
     if let (Some(holes), Some(node)) = (&part.holes, root.get("holes")) {
@@ -983,9 +1043,16 @@ fn decode_wire_hint(hint: &Node, out: &mut Findings) {
     }
 }
 
-/// Checks every placement, and returns the scene's plugs. Only a scene plugs a part in.
-fn decode_layout(node: &Node, comp: &Comp, scene: bool, out: &mut Findings) -> Vec<Plug> {
+/// Checks every placement, and returns the scene's plugs and mates. Only a scene plugs or mates
+/// a part, so `scene` is the scene's format, or `None` for a part's layout.
+fn decode_layout(
+    node: &Node,
+    comp: &Comp,
+    scene: Option<u32>,
+    out: &mut Findings,
+) -> (Vec<Plug>, Vec<Mate>) {
     let mut plugs = Vec::new();
+    let mut mates = Vec::new();
     let Some(props) = node.props() else {
         out.push(
             Code::Layout,
@@ -993,7 +1060,11 @@ fn decode_layout(node: &Node, comp: &Comp, scene: bool, out: &mut Findings) -> V
             "`layout` is an object of placements by part name",
             "each key is a part name and each value is { \"at\": [x, y] }".into(),
         );
-        return plugs;
+        return (plugs, mates);
+    };
+    let keys: &[&str] = match scene {
+        Some(_) => &["at", "rotate", "on", "mate"],
+        None => &["at", "rotate"],
     };
     for prop in props {
         if !comp.parts.iter().any(|i| i.name == prop.key) {
@@ -1014,57 +1085,185 @@ fn decode_layout(node: &Node, comp: &Comp, scene: bool, out: &mut Findings) -> V
             );
             continue;
         };
+        let mated = fields.iter().any(|f| f.key == "mate");
         for field in fields {
             let numbers = |lens: &[usize]| {
                 field.value.items().is_some_and(|i| {
                     lens.contains(&i.len()) && i.iter().all(|n| n.number().is_some())
                 })
             };
-            match field.key.as_str() {
-                "at" if numbers(&[2, 3]) => {}
-                "at" => out.push(
+            match (field.key.as_str(), scene) {
+                ("at", _) if numbers(&[2, 3]) => {}
+                ("at", _) => out.push(
                     Code::Layout,
                     field.value.span,
                     "`at` is [x, y] or [x, y, z] in mm",
                     "write [x, y] or [x, y, z]".into(),
                 ),
-                "rotate" if numbers(&[3]) => {}
-                "rotate" => out.push(
+                ("rotate", _) if numbers(&[3]) => {}
+                ("rotate", _) => out.push(
                     Code::Layout,
                     field.value.span,
                     "`rotate` is [rx, ry, rz] in degrees",
                     "write [rx, ry, rz]".into(),
                 ),
-                "on" if scene => {
+                // `mate` reports a part that also has `on`.
+                ("on", Some(_)) if mated => {}
+                ("on", Some(_)) => {
                     if let Some(plug) = decode_on(&prop.key, &prop.value, field, out) {
                         plugs.push(plug);
                     }
                 }
-                "on" => out.push(
+                ("on", None) => out.push(
                     Code::Layout,
                     field.key_span,
                     "only a scene's layout plugs a part in with `on`",
                     "place a part's child with `at` and `rotate`".into(),
                 ),
-                "mate" => out.push(
+                ("mate", Some(format)) => {
+                    if let Some(mate) = decode_mate(&prop.key, &prop.value, field, format, out) {
+                        mates.push(mate);
+                    }
+                }
+                ("mate", None) => out.push(
                     Code::Layout,
                     field.key_span,
-                    "`mate` is reserved for a later format",
-                    "place the part with `at` and `rotate`".into(),
+                    "only a scene's layout mates a part with `mate`",
+                    "place a part's child with `at` and `rotate`".into(),
                 ),
-                key => out.push(
+                (key, _) => out.push(
                     Code::Layout,
                     field.key_span,
                     format!("a placement has no key `{key}`"),
                     format!(
-                        "{}its keys are at, rotate and on",
-                        did_you_mean(key, ["at", "rotate", "on"], "")
+                        "{}its keys are {}",
+                        did_you_mean(key, keys.iter().copied(), ""),
+                        and_list(keys)
                     ),
                 ),
             }
         }
     }
-    plugs
+    (plugs, mates)
+}
+
+/// `"mate": "<part>"` or `"mate": "<board>.<child>"`: the named part's connector takes this
+/// one's. The mate places the part, so it takes no `at`, `rotate` or `on`.
+fn decode_mate(
+    name: &str,
+    placement: &Node,
+    mate: &Prop,
+    format: u32,
+    out: &mut Findings,
+) -> Option<Mate> {
+    if format < SCENE_MATE_FORMAT {
+        out.push(
+            Code::Layout,
+            mate.key_span,
+            format!("`mate` needs scene format {SCENE_MATE_FORMAT}; this scene is format {format}"),
+            format!("set \"format\": {SCENE_MATE_FORMAT} at the top of the scene"),
+        );
+        return None;
+    }
+    let mut placed = true;
+    for field in placement.props().unwrap_or_default() {
+        let hint = match field.key.as_str() {
+            "at" => "`mate` places it on the part it mates with",
+            "rotate" => "`mate` turns it to face the part it mates with",
+            "on" => "a part is plugged into a board or mated, not both",
+            _ => continue,
+        };
+        out.push(
+            Code::Layout,
+            field.key_span,
+            format!("`{name}` has both `{}` and `mate`; {hint}", field.key),
+            format!("remove `{}`", field.key),
+        );
+        placed = false;
+    }
+    let target = decode_ref(&mate.value, out)?;
+    placed.then_some(Mate {
+        name: name.to_string(),
+        target,
+    })
+}
+
+/// A part's `mate`. `shape` has checked each key's type and `as`.
+fn decode_mate_decl(node: &Node, out: &mut Findings) -> Option<MateDecl> {
+    node.props()?;
+    let kind = node.get("kind").and_then(Node::str);
+    let as_ = match node.get("as").and_then(Node::str) {
+        Some("plug") => Some(MateAs::Plug),
+        Some("socket") => Some(MateAs::Socket),
+        _ => None,
+    };
+    let mut ok = true;
+    for key in ["kind", "as"] {
+        if node.get(key).is_none() {
+            out.push(
+                Code::Syntax,
+                node.span,
+                format!("`mate` has no `{key}`"),
+                "write \"mate\": { \"kind\": \"usb-mini-b\", \"as\": \"socket\", \"at\": [x, y, z], \"rotate\": [rx, ry, rz] }".into(),
+            );
+            ok = false;
+        }
+    }
+    let mut frame = [[0.0; 3]; 2];
+    for (index, (key, what)) in [
+        ("at", "[x, y, z] in mm"),
+        ("rotate", "[rx, ry, rz] in degrees"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some(value) = node.get(key) else { continue };
+        let numbers: Option<Vec<f64>> = value
+            .items()
+            .and_then(|items| items.iter().map(Node::number).collect());
+        match numbers.as_deref() {
+            Some(&[x, y, z]) => frame[index] = [x, y, z],
+            _ => {
+                out.push(
+                    Code::Syntax,
+                    value.span,
+                    format!("`mate.{key}` is {what}"),
+                    format!("write {what}"),
+                );
+                ok = false;
+            }
+        }
+    }
+    let plug = node.get("plug").and_then(Node::str).map(str::to_string);
+    if let Some(node) = node.get("plug") {
+        if as_ == Some(MateAs::Plug) {
+            out.push(
+                Code::Syntax,
+                node.span,
+                "only a socket names its `plug`",
+                "remove `plug`, or write \"as\": \"socket\"".into(),
+            );
+            ok = false;
+        } else if plug.as_deref().is_some_and(|id| !is_id(id)) {
+            out.push(
+                Code::Syntax,
+                node.span,
+                "`plug` is the id of the part that plugs in, such as \"usb-cable-mini-b\"",
+                "write a part id".into(),
+            );
+            ok = false;
+        }
+    }
+    let (Some(kind), Some(as_), true) = (kind, as_, ok) else {
+        return None;
+    };
+    Some(MateDecl {
+        kind: kind.to_string(),
+        as_,
+        at: frame[0],
+        rotate: frame[1],
+        plug,
+    })
 }
 
 /// `"on": { "<pin>": "<board>.<hole>" }`, with the placement's `rotate` about Z only.

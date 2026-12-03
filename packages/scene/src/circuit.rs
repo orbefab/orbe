@@ -22,6 +22,7 @@ mod engine;
 mod footprint;
 mod lint;
 mod map;
+mod mate;
 mod plug;
 mod view;
 
@@ -143,6 +144,8 @@ struct Circuit<'p> {
     unsimulated: BTreeMap<usize, String>,
     /// Each scene instance the scene plugs into a board, by its id.
     seated: BTreeMap<usize, plug::Seated>,
+    /// Each scene instance the scene mates with another part's connector, by its id.
+    mated: BTreeMap<usize, mate::Mated>,
     /// The bytes each blob param read, under their SHA-256.
     blobs: Blobs,
 }
@@ -284,6 +287,7 @@ pub(crate) fn compile(
     circuit.make_pins();
     circuit.join_inside();
     circuit.plug();
+    circuit.mate();
     circuit.check_scene_wires(scene);
     circuit.apply_models();
     let mut nets = circuit.name_nets(scene);
@@ -419,6 +423,7 @@ impl<'p> Circuit<'p> {
             failed: BTreeMap::new(),
             unsimulated: BTreeMap::new(),
             seated: BTreeMap::new(),
+            mated: BTreeMap::new(),
             blobs: Blobs::new(),
         }
     }
