@@ -117,18 +117,24 @@ It checks that every Block in the registry plays live in a browser, so a change 
 
 `worker.js` paces `play` by the wall clock, so on its own it never runs faster than real time. A timed run loads `packages/wasm/tests/speed/clock.js` first. That clock runs each timer on the next task and moves `performance.now` on by the timer's delay, so the ticks run back to back and each is still a full 16 ms tick. The Worker's work per tick is what a page gets: `tick`, `messages`, and a `frame` posted to the page.
 
+Speed targets follow what each use needs:
+
+- **Catalog Blocks in the browser:** dedicated Worker median at least 1.5x real time (667 ms per simulated s) and first picture at most 5 s. Both are gates that fail the check. Switched power stages may run below 1x in the browser as labelled slow motion rather than taking a physics shortcut.
+- **Native CLI runs (`orbe step` and `orbe test`):** every scene at least 0.25x real time natively, or at least 0.15x for switched power stages, so multi-second steps and waits stay well inside the step timeouts.
+- **Core-speed regression alarm (`main thread 4x`):** 1.25x real time (800 ms per simulated s) under Chrome's 4x CPU throttle. A median under 1.25x prints an `ALARM` line, does not fail the check, and is never a reason for a physics shortcut.
+
 Each run is one row: the Block, the mode, the run number, and wall milliseconds per simulated second. There are two modes:
 
-| Mode | Where `worker.js` runs | CPU throttle | Bar at the median |
-| --- | --- | --- | --- |
-| Worker 1x | a dedicated module Worker | none | 1.5x real time, 667 ms per simulated s |
-| main thread 4x | the page's main thread | 4x, `Emulation.setCPUThrottlingRate` | 1.25x real time, 800 ms per simulated s |
+| Mode | Where `worker.js` runs | CPU throttle | Target at the median | Enforcement |
+| --- | --- | --- | --- | --- |
+| Worker 1x | a dedicated module Worker | none | 1.5x real time, 667 ms per simulated s | gate (`FAIL`, exits 1) |
+| main thread 4x | the page's main thread | 4x, `Emulation.setCPUThrottlingRate` | 1.25x real time, 800 ms per simulated s | alarm (`ALARM`, exits 0) |
 
 Chrome's CPU throttle reaches only a page, not a Worker, so the throttled mode imports the same `worker.js` on the main thread. There, `self` is replaced with an object that hands the page each message `worker.js` posts.
 
 In the dedicated Worker, each run also times the wall clock from starting the Worker to the first picture: for a Block with a screen, the first playing `frame` whose glass reports `lit: true` under the engine's display rule, and for a Block with no screen, the first playing `frame`. A Block whose median exceeds 5 s fails separately from the play-rate bar unless `speed.mjs` exempts it with a reason.
 
-Every AVR Block runs 5 times, interleaved: run 1 of every Block and mode, then run 2, and so on. A rate exemption in `speed.mjs` waives only the play-rate bar: it runs in the dedicated Worker with a 2 s wall-time cap on the timed span so slow Blocks still print their measured rate and check the first-picture budget without timing out, and skips the throttled main-thread run. A first-picture exemption waives only the 5 s budget. An id that starts with `devkitc-` is named and not timed. It is not held to the bar, because an ESP32-S3 Block is not real time. The report prints the median, min and max of each Block and mode, and the real-time factor at the median, 1000 divided by the median. A median under its bar prints a `FAIL` line that names the Block, the mode and the factor, and the check exits 1.
+Every AVR Block runs 5 times, interleaved: run 1 of every Block and mode, then run 2, and so on. A rate exemption in `speed.mjs` waives only the Worker play-rate bar: it runs in the dedicated Worker with a 2 s wall-time cap on the timed span so slow Blocks still print their measured rate and check the first-picture budget without timing out, and skips the throttled main-thread run. A first-picture exemption waives only the 5 s budget. An id that starts with `devkitc-` is named and not timed. It is not held to the bar, because an ESP32-S3 Block is not real time. The report prints the median, min and max of each Block and mode, and the real-time factor at the median, 1000 divided by the median. A Worker median under its bar or a first-picture median over 5 s prints a `FAIL` line that names the Block, the mode and the factor, and the check exits 1. A main-thread 4x median under 1.25x prints an `ALARM` line and does not fail the check.
 
 On the build machine, 12 threads at a load average under 2, the medians of three whole checks moved by at most 4%, and the runs inside one check by at most 9% from their median. A 1 s span gave the same medians within 1.5%, with wider spreads.
 
