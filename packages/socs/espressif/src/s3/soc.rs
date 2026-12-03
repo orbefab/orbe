@@ -670,13 +670,11 @@ impl Soc {
         Spi0Regs {
             cache_sctrl: reg(psram::SPI0_CACHE_SCTRL),
             sram_drd_cmd: reg(psram::SPI0_SRAM_DRD_CMD),
-            sram_dwr_cmd: reg(psram::SPI0_SRAM_DWR_CMD),
             sram_clk: reg(psram::SPI0_SRAM_CLK),
             smem_timing_cali: reg(psram::SPI0_SMEM_TIMING_CALI),
             smem_din_mode: reg(psram::SPI0_SMEM_DIN_MODE),
             smem_din_num: reg(psram::SPI0_SMEM_DIN_NUM),
             smem_ac: reg(psram::SPI0_SMEM_AC),
-            smem_ddr: reg(psram::SPI0_SMEM_DDR),
             core_clk_sel: reg(psram::SPI0_CORE_CLK_SEL),
         }
     }
@@ -948,13 +946,11 @@ impl Soc {
                         psram::SPI0_CACHE_SCTRL
                             | psram::SPI0_SRAM_CMD
                             | psram::SPI0_SRAM_DRD_CMD
-                            | psram::SPI0_SRAM_DWR_CMD
                             | psram::SPI0_SRAM_CLK
                             | psram::SPI0_SMEM_TIMING_CALI
                             | psram::SPI0_SMEM_DIN_MODE
                             | psram::SPI0_SMEM_DIN_NUM
                             | psram::SPI0_SMEM_AC
-                            | psram::SPI0_SMEM_DDR
                             | psram::SPI0_CORE_CLK_SEL
                     )
             ) {

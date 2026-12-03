@@ -26,7 +26,7 @@ const SPI_MEM_SPI_SMEM_DIN_MODE: u32 = crate::s3::psram::SPI0_SMEM_DIN_MODE;
 const SPI_MEM_SPI_SMEM_DIN_NUM: u32 = crate::s3::psram::SPI0_SMEM_DIN_NUM;
 const SPI_MEM_SPI_SMEM_AC: u32 = crate::s3::psram::SPI0_SMEM_AC;
 const SPI_MEM_DDR: u32 = 0xe0;
-const SPI_MEM_SPI_SMEM_DDR: u32 = crate::s3::psram::SPI0_SMEM_DDR;
+const SPI_MEM_SPI_SMEM_DDR: u32 = 0xe4;
 const SPI_MEM_CORE_CLK_SEL: u32 = crate::s3::psram::SPI0_CORE_CLK_SEL;
 
 const EXTMEM_DCACHE_CTRL: u32 = EXTMEM + crate::s3::psram::EXTMEM_DCACHE_CTRL;

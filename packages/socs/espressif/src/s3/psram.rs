@@ -59,13 +59,11 @@ pub(crate) const CMD_REG_WRITE: u16 = 0xC0C0;
 pub(crate) const SPI0_CACHE_SCTRL: u32 = 0x40;
 pub(crate) const SPI0_SRAM_CMD: u32 = 0x44;
 pub(crate) const SPI0_SRAM_DRD_CMD: u32 = 0x48;
-pub(crate) const SPI0_SRAM_DWR_CMD: u32 = 0x4c;
 pub(crate) const SPI0_SRAM_CLK: u32 = 0x50;
 pub(crate) const SPI0_SMEM_TIMING_CALI: u32 = 0xbc;
 pub(crate) const SPI0_SMEM_DIN_MODE: u32 = 0xc0;
 pub(crate) const SPI0_SMEM_DIN_NUM: u32 = 0xc4;
 pub(crate) const SPI0_SMEM_AC: u32 = 0xdc;
-pub(crate) const SPI0_SMEM_DDR: u32 = 0xe4;
 pub(crate) const SPI0_CORE_CLK_SEL: u32 = 0xec;
 
 /// `SPI_MEM_CACHE_SCTRL_REG` bits (`spi_mem_reg.h`).
@@ -115,13 +113,11 @@ const INVALID_TAG: u32 = u32::MAX;
 pub(crate) struct Spi0Regs {
     pub(crate) cache_sctrl: u32,
     pub(crate) sram_drd_cmd: u32,
-    pub(crate) sram_dwr_cmd: u32,
     pub(crate) sram_clk: u32,
     pub(crate) smem_timing_cali: u32,
     pub(crate) smem_din_mode: u32,
     pub(crate) smem_din_num: u32,
     pub(crate) smem_ac: u32,
-    pub(crate) smem_ddr: u32,
     pub(crate) core_clk_sel: u32,
 }
 
@@ -880,13 +876,11 @@ mod tests {
                 | (17 << 6)
                 | (7 << 22),
             sram_drd_cmd: 15 << 28,
-            sram_dwr_cmd: (15 << 28) | u32::from(CMD_SYNC_WRITE),
             sram_clk: (1 << 16) | 1, // div 2 -> 80 MHz from 160 MHz core clock
             smem_timing_cali: SMEM_TIMING_CLK_ENA | SMEM_TIMING_CALI | (2 << 2),
             smem_din_mode: 0x0492_4924,
             smem_din_num: 0,
             smem_ac: AC_CS_SETUP | AC_CS_HOLD | (3 << 2) | (3 << 7) | (2 << 25),
-            smem_ddr: 0x3,
             core_clk_sel: 2, // 160 MHz
         };
         // 32-byte DCache line at 240 MHz CPU (2 ticks per CPU cycle):
