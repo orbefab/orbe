@@ -29,6 +29,13 @@ impl Signal {
 
 /// A level a chip reads. Low turns high when `rise` is above 0, and high turns low when
 /// `fall` is at or below 0. Equal forms make a plain comparator.
+///
+/// A level turns only where both forms agree on the new one: low turns high when both are
+/// above 0, and high turns low when both are at or below 0. Where `rise` sits at or below
+/// `fall`, as hysteresis puts it, that is the rule above. Where a solution puts `rise` above
+/// `fall`, the band is inside out and the level holds. A pad's thresholds are fractions of its
+/// chip's supply, so a dead rail a few nanovolts under the chip's ground turns its band inside
+/// out. Read with one form, its pads would flip at every read of the same solution.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Watch {
     pub(crate) rise: Signal,
@@ -43,16 +50,16 @@ impl Watch {
         }
     }
 
-    /// The form that decides the level next, from the level `high` in force.
-    fn form(&self, high: bool) -> &Signal {
-        if high { &self.fall } else { &self.rise }
+    /// The value that decides the level next, from the level `high` in force: the level is
+    /// high on `x` when it is above 0. From low it is the lower form, which is `rise` on an
+    /// ordered band, and from high the higher, `fall` on an ordered band.
+    fn decider(&self, x: &Solution, high: bool) -> f64 {
+        let (rise, fall) = (self.rise.at(x), self.fall.at(x));
+        if high { rise.max(fall) } else { rise.min(fall) }
     }
 
     fn level(&self, x: &Solution, prior: Option<bool>) -> bool {
-        match prior {
-            None | Some(false) => self.rise.at(x) > 0.0,
-            Some(true) => self.fall.at(x) > 0.0,
-        }
+        self.decider(x, prior.unwrap_or(false)) > 0.0
     }
 }
 
@@ -97,7 +104,7 @@ impl Watches {
         Watches { watches, by_chip }
     }
 
-    /// The levels on `x`. With no `prior`, at t = 0, every watch takes its `rise` form.
+    /// The levels on `x`. With no `prior`, at t = 0, every watch reads as from low.
     pub(crate) fn levels(&self, x: &Solution, prior: Option<&Levels>) -> Levels {
         Levels(
             self.watches
@@ -113,12 +120,12 @@ impl Watches {
         self.by_chip[slot].clone()
     }
 
-    /// Each watch's deciding form on `x`, from the levels `before`.
+    /// Each watch's deciding value on `x`, from the levels `before`.
     fn signals(&self, x: &Solution, before: &Levels) -> Vec<f64> {
         self.watches
             .iter()
             .zip(&before.0)
-            .map(|(watch, &high)| watch.form(high).at(x))
+            .map(|(watch, &high)| watch.decider(x, high))
             .collect()
     }
 }
@@ -135,9 +142,9 @@ enum End {
 /// accepted point at `from` with the same method, so every probe is a step of the same
 /// integrator.
 ///
-/// Each probe is regula falsi on the flipped watches' forms, the earliest estimate, rounded
-/// to the picosecond and kept inside the bracket. After two moves of one end the next probe
-/// bisects. It stops at a 1 ps bracket and returns the later end, the first solved time past
+/// Each probe is regula falsi on the flipped watches' deciding values, the earliest estimate,
+/// rounded to the picosecond and kept inside the bracket. After two moves of one end the next
+/// probe bisects. It stops at a 1 ps bracket and returns the later end, the first solved time past
 /// the threshold. A probe whose Newton stalls is replaced by the bisection point, and a stall
 /// there is that probe's failure, at its time.
 pub(crate) fn locate(
@@ -248,6 +255,32 @@ mod tests {
         assert_eq!(watches.levels(&x(1.5), None), low);
         assert_eq!(watches.levels(&x(2.5), Some(&low)), high);
         assert_eq!(watches.levels(&x(0.5), Some(&high)), low);
+    }
+
+    /// A pad's band on a dead rail: VCC at -6.2 nV and the pad at half of it, between the two
+    /// thresholds, 0.52 and 0.42 of the supply, which the negative supply has swapped.
+    #[test]
+    fn a_band_turned_inside_out_holds_its_level() {
+        let against = |fraction: f64| Signal {
+            terms: vec![(Node::Row(0), 1.0), (Node::Row(1), -fraction)],
+            offset: 0.0,
+        };
+        let watch = Watch {
+            rise: against(0.52),
+            fall: against(0.42),
+        };
+        let watches = Watches::new(vec![vec![watch]]);
+        let dead = Solution::from(vec![-3.1e-9, -6.2e-9]);
+        let (low, high) = (Levels(vec![false]), Levels(vec![true]));
+        assert_eq!(watches.levels(&dead, None), low);
+        assert_eq!(watches.levels(&dead, Some(&low)), low);
+        assert_eq!(watches.levels(&dead, Some(&high)), high);
+        // On a 5 V rail the same watch is an ordered band, read as before.
+        let at = |pad: f64| Solution::from(vec![pad, 5.0]);
+        assert_eq!(watches.levels(&at(2.5), Some(&low)), low);
+        assert_eq!(watches.levels(&at(2.5), Some(&high)), high);
+        assert_eq!(watches.levels(&at(2.7), Some(&low)), high);
+        assert_eq!(watches.levels(&at(2.0), Some(&high)), low);
     }
 
     #[test]
