@@ -12,7 +12,7 @@ The two are packages in the repo's pnpm workspace, pinned by `pnpm-lock.yaml`.
 ```bash
 pnpm install --frozen-lockfile
 scripts/wasm.sh .scratch/wasm/pkg
-cargo build -p orbe
+scripts/queue.sh cargo build -p orbe
 target/debug/orbe registry build . .scratch/wasm/registry
 pnpm --filter @orbe/viewer-page dev
 ```
@@ -38,7 +38,7 @@ The check scripts install nothing. Each stops with `pnpm install --frozen-lockfi
 ```bash
 pnpm install --frozen-lockfile
 pnpm --filter @orbe/viewer-page build
-cargo build
+scripts/queue.sh cargo build
 cd blocks/nano-button-led
 ../../target/debug/orbe open --headed
 ```
@@ -71,7 +71,7 @@ With `?block=<id>`, the page loads the Block `id` from a registry that `orbe reg
 ```bash
 pnpm install --frozen-lockfile
 scripts/wasm.sh .scratch/wasm/pkg
-cargo build -p orbe
+scripts/queue.sh cargo build -p orbe
 target/debug/orbe registry build . .scratch/wasm/registry
 pnpm --filter @orbe/viewer-page dev
 ```
