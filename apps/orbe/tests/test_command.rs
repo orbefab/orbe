@@ -437,10 +437,10 @@ fn rating_changes(step: &serde_json::Value) -> Vec<(String, String, u64, serde_j
 }
 
 /// Pressed at 100 ms, once the Nano's 66 ms start from reset is over and it draws its running
-/// current, the resistor is over its rating now. Its mean with a 10.2 ms time
-/// constant rounds above 0.25 W only after `tau * ln(0.989 / (0.989 - 0.2505))`, 2.98 ms, so
-/// the step to 2 ms lists it over now and `expect no diagnostics` fails. The next step lists
-/// the filter's warning beside the sample.
+/// current, the resistor is over its rating now. Its mean with a 10.2 ms time constant of
+/// 0.98942630 W rounds above 0.25 W only after `tau * ln(0.98942630 / (0.98942630 - 0.2505))`,
+/// 2.977656356 ms, so the step to 2 ms lists it over now and `expect no diagnostics` fails. The
+/// next step lists the filter's warning from that picosecond, beside the sample.
 #[test]
 fn an_overload_that_starts_mid_run_is_over_now_before_its_window_warns() {
     const MS: u64 = 1_000_000_000;
@@ -478,8 +478,7 @@ fn an_overload_that_starts_mid_run_is_over_now_before_its_window_warns() {
         "{window}"
     );
     assert!(window["peak"].as_f64().unwrap() > 0.25, "{window}");
-    let crossing = pressed + 2_979_000_000;
-    assert!(t_ps >= crossing && t_ps < crossing + MS, "{t_ps}");
+    assert_eq!(t_ps, pressed + 2_977_656_356);
 }
 
 #[test]
