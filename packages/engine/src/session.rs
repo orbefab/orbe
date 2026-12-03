@@ -209,6 +209,9 @@ pub(crate) struct Landing {
     euler: bool,
     /// What set the step.
     limit: Limit,
+    /// The step was the first of a segment a chip's or a core's edge started, planned from its
+    /// stores' slopes.
+    estimated: bool,
 }
 
 /// What set a landing's step, for [`RunStats`].
@@ -226,6 +229,8 @@ enum Limit {
 struct Leaders {
     pacing: Vec<u64>,
     rejecting: Vec<u64>,
+    /// On how many segments a chip's or a core's edge started its slope set the first step.
+    restart_pacing: Vec<u64>,
 }
 
 impl Leaders {
@@ -233,6 +238,7 @@ impl Leaders {
         Leaders {
             pacing: vec![0; stores.len()],
             rejecting: vec![0; stores.len()],
+            restart_pacing: vec![0; stores.len()],
         }
     }
 
@@ -314,6 +320,8 @@ pub struct Session {
     pub(crate) actives: Actives,
     /// The plan for the step after the last accepted one, before any reject or stall.
     pub(crate) plan: Plan,
+    /// The plan is the first step of a segment a chip's or a core's edge started.
+    estimated: bool,
     pub(crate) stats: RunStats,
     leaders: Leaders,
     /// The run's steps, restarts and event probes solve on this. A row inside a span and
@@ -673,6 +681,7 @@ impl Session {
             breakpoints,
             actives,
             plan: Plan::RESTART,
+            estimated: false,
             stats,
             leaders,
             solver,
@@ -1429,6 +1438,11 @@ impl Session {
             reorders: solves.reordered,
             pacing: Leaders::top(&self.leaders.pacing, &self.stores, &self.circuit.netlist),
             rejecting: Leaders::top(&self.leaders.rejecting, &self.stores, &self.circuit.netlist),
+            restart_pacing: Leaders::top(
+                &self.leaders.restart_pacing,
+                &self.stores,
+                &self.circuit.netlist,
+            ),
             ..self.stats
         };
         Outcome {
@@ -1544,6 +1558,7 @@ impl Session {
                     if error.ratio > 1.0 && h > 1 {
                         self.stats.rejections += 1;
                         self.stats.rejected_iterations += solved;
+                        self.stats.restart_estimate_rejections += u64::from(self.estimated);
                         if let Some(worst) = error.worst {
                             self.leaders.rejecting[worst] += 1;
                         }
@@ -1606,6 +1621,7 @@ impl Session {
                         reach,
                         euler,
                         limit: if cut { Limit::Watch } else { limit },
+                        estimated: self.estimated,
                     });
                 }
                 Err(Failure::Singular { row }) => {
@@ -1701,6 +1717,7 @@ impl Session {
             (landing.at, &landing.row),
         );
         self.stats.landings += 1;
+        self.stats.restart_estimates += u64::from(landing.estimated);
         match landing.limit {
             Limit::Plan => self.stats.set_by_plan += 1,
             Limit::MaxStep => self.stats.set_by_max_step += 1,
@@ -1720,6 +1737,7 @@ impl Session {
             reach,
             euler,
             limit: _,
+            estimated: _,
         } = landing;
         let circuit = &self.circuit;
         let stores = &self.stores;
@@ -1753,9 +1771,12 @@ impl Session {
         };
         let keep = |plan: Plan| landed.saturating_mul(2) >= plan.h;
         // The landing's error sets the next step where `planned` is taken and not `plan`.
-        let paced = (h == plan.h && !cut && !euler)
-            .then_some(error.worst)
-            .flatten();
+        let sets_next = h == plan.h && !cut && !euler;
+        let paced = sets_next.then_some(error.worst).flatten();
+        let held_by = |stats: &mut RunStats| match Plan::grows_at_cap(error.ratio, error.order) {
+            true => stats.grown_at_cap += 1,
+            false => stats.error_limited += 1,
+        };
         let next = if restart {
             self.stats.restarts += 1;
             let solves = self.solver.solves.total();
@@ -1832,18 +1853,27 @@ impl Session {
                 ),
                 _ => ranges,
             };
+            self.estimated = false;
             self.plan = match (smooth, scheduled) {
                 (true, _) => {
                     if let Some(worst) = paced {
                         self.leaders.pacing[worst] += 1;
                     }
+                    if sets_next {
+                        held_by(&mut self.stats);
+                    }
                     planned()
                 }
                 (false, true) => Plan::RESTART,
-                (false, false) => Plan::driven(
-                    stores.restart_step(&held.iterate.solution, &ranges, at),
-                    transient.max_step,
-                ),
+                (false, false) => {
+                    let (estimate, store) =
+                        stores.restart_step(&held.iterate.solution, &ranges, at);
+                    if let Some(store) = store {
+                        self.leaders.restart_pacing[store] += 1;
+                    }
+                    self.estimated = !euler;
+                    Plan::driven(estimate, transient.max_step)
+                }
             };
             let past = match smooth && !euler {
                 true => {
@@ -1883,6 +1913,10 @@ impl Session {
             if let Some(worst) = paced {
                 self.leaders.pacing[worst] += 1;
             }
+            if sets_next {
+                held_by(&mut self.stats);
+            }
+            self.estimated = false;
             self.plan = if euler { Plan::RESTART } else { planned() };
             let mut cycles = accepted.cycles.clone();
             if let Some(fault) = cycles.note(

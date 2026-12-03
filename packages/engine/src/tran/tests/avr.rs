@@ -346,6 +346,10 @@ fn toggle_stops_follow_the_firmware_when_a_watch_is_located() {
     assert!(stats.set_by_watch > 0, "{stats:?}");
     assert!(stats.set_by_breakpoint > 0, "{stats:?}");
     assert!(stats.restarts > 0, "{stats:?}");
+    assert!(
+        stats.grown_at_cap > 0 && stats.error_limited > 0,
+        "{stats:?}"
+    );
     assert!(stats.locate_iterations > 0, "{stats:?}");
 }
 
