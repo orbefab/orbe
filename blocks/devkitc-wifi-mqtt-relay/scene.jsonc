@@ -1,0 +1,49 @@
+// An ESP32-S3-DevKitC-1 joins the WPA2 network "orbe-lab" and subscribes to "cmd/relay" on the
+// network's MQTT broker, mqtt.orbe.test. "on" drives GPIO4 high, which turns on a 5 V relay
+// module, and its COM and NO switch an LED from the 5 V rail through 220 ohm. The DevKitC-1
+// spans columns 1 to 22 with J1 in row h (GND in h1, 5V in h2, GPIO4 in h19). The module lies
+// beside the breadboard past the Y and Z rails, and jumpers run from the holes to its header and
+// screw terminal: GPIO4 to IN, the rails to VCC and GND, the + rail to COM, and NO to the
+// resistor. The LED's cathode goes to the - rail. The module's IN takes the 3.3 V GPIO through
+// its 1 kohm base resistor.
+{
+  "format": 2,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "build/relay.ino.bin",
+      "partitions": "build/relay.ino.partitions.bin",
+    },
+    "relay": { "type": "relay-module-1ch" },
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "relay": { "at": [-6, 46, 0] },
+    "r1": { "on": { "a": "bb.g25" } }, // b lands in g29
+    "led1": { "on": { "anode": "bb.h29" } }, // cathode lands in h30
+  },
+  "nets": { "GND": "board.GND" },
+  "wires": [
+    ["bb.j2", "bb.Y2", { "color": "#d12b2b" }], // 5V to the + rail
+    ["bb.j1", "bb.Z1", { "color": "#161616" }], // GND to the - rail
+    ["bb.j19", "relay.IN"], // GPIO4
+    ["bb.Y13", "relay.VCC", { "color": "#d12b2b" }],
+    ["bb.Z14", "relay.GND", { "color": "#161616" }],
+    ["bb.Y16", "relay.COM", { "color": "#d12b2b" }],
+    ["relay.NO", "bb.j25"],
+    ["bb.j30", "bb.Z29", { "color": "#161616" }],
+  ],
+  "network": {
+    "aps": {
+      "home": { "ssid": "orbe-lab", "password": "breadboard" },
+    },
+    "mqtt": {
+      "host": "mqtt.orbe.test",
+      "retained": { "cmd/relay": "off" },
+    },
+  },
+}

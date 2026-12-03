@@ -44,6 +44,7 @@ mod bound;
 mod budget;
 mod frame;
 mod light;
+mod network;
 mod serial;
 mod step;
 mod tone;
@@ -117,6 +118,10 @@ struct Open {
     tone: tone::Log,
     /// The files the scene came from, for a file a condition names, such as `shows`'s rows.
     files: Files,
+    /// What the network did, as lines, and each board's link.
+    network: network::Log,
+    /// How the network's lines name each board and the access point.
+    network_names: network::Names,
 }
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
@@ -180,6 +185,11 @@ impl Live {
             (Command::SetParam(set), Some(open)) => open.set_param(set),
             (Command::Get(r), Some(open)) => open.get(r).map(Data::Got).map_err(fail),
             (Command::GetWorld(quantity), Some(open)) => open.get_world(*quantity),
+            (Command::GetNetwork { path, topic }, Some(open)) => {
+                open.get_network(path, topic.as_deref())
+            }
+            (Command::SetNetwork { path, value }, Some(open)) => open.set_network(path, value),
+            (Command::Publish { topic, payload }, Some(open)) => open.publish(topic, payload),
             (Command::Step(step), Some(open)) => open.step_and_list(step, during),
             (Command::Play, Some(open)) => open.play(),
             (Command::Pause, Some(open)) => open.pause(),
@@ -587,6 +597,8 @@ impl Open {
         let light = light::Log::open(&refs, &reports, &engine.probe());
         let mut tone = tone::Log::build(&refs, &reports, &signals);
         tone.note(&engine.probe(), engine.now().as_ps());
+        let network = network::Log::new(refs.network.as_ref());
+        let network_names = network::Names::new(&engine, &refs);
         let mut open = Open {
             engine,
             refs,
@@ -611,6 +623,8 @@ impl Open {
             light,
             tone,
             files,
+            network,
+            network_names,
         };
         open.channels = open.bind_channels();
         open.listed_supply = open.engine.supply_marks(&open.engine.probe());
@@ -735,22 +749,36 @@ impl Open {
         let mut diagnostic = Diagnostic::new(d);
         if diagnostic.json["message"].is_string() {
             let names = &self.pin_names;
-            diagnostic.json["message"] = d
-                .message_with(&|r| {
-                    // A part's quantity is named by the part's ref, as `#uno__usb__host` for
-                    // `#uno__usb__host.i`.
-                    let named = match r {
-                        EngineRef::Quantity(part, _) => EngineRef::Part(part.clone()).to_string(),
-                        _ => r.to_string(),
-                    };
-                    match names.get(&named) {
-                        Some(scene) => format!("{r} ({scene})"),
-                        None => r.to_string(),
-                    }
-                })
-                .into();
+            let message = d.message_with(&|r| {
+                // A part's quantity is named by the part's ref, as `#uno__usb__host` for
+                // `#uno__usb__host.i`.
+                let named = match r {
+                    EngineRef::Quantity(part, _) => EngineRef::Part(part.clone()).to_string(),
+                    _ => r.to_string(),
+                };
+                match names.get(&named) {
+                    Some(scene) => format!("{r} ({scene})"),
+                    None => r.to_string(),
+                }
+            });
+            diagnostic.json["message"] = if self.radio_without_network(d) {
+                message.replace(
+                    "which the model does not simulate",
+                    "which runs only when the scene has `network`",
+                )
+            } else {
+                message
+            }
+            .into();
         }
         diagnostic
+    }
+
+    /// Whether `d` is a sketch starting the Wi-Fi radio in a scene with no `network`.
+    fn radio_without_network(&self, d: &EngineDiagnostic) -> bool {
+        self.refs.network.is_none()
+            && d.code() == "chip.unsupported_setting"
+            && d.message_with(&|r| r.to_string()).contains("Wi-Fi")
     }
 
     fn declare(&mut self, planned: &[(Command, Duration)]) {
@@ -1037,10 +1065,19 @@ impl Open {
 
     fn faulted(&self) -> Error {
         let code = self.engine.fault().map_or("unknown", |d| d.code());
+        let hint = if self
+            .engine
+            .fault()
+            .is_some_and(|d| self.radio_without_network(d))
+        {
+            "the sketch started the radio and the scene has no `network`; add `network` to scene.jsonc with \"format\": 2, as `orbe skills get wifi` shows"
+        } else {
+            "run `snapshot` to see the diagnostics, fix the scene or firmware, then `open` again"
+        };
         Error::new(
             Code::Faulted,
             format!("the simulation faulted with {code}"),
-            "run `snapshot` to see the diagnostics, fix the scene or firmware, then `open` again",
+            hint,
         )
     }
 
@@ -1173,6 +1210,19 @@ impl Open {
             Target::Digit { path } => (
                 format!("{path}.digit"),
                 Reading::Shown(self.shown_digit(&path)?),
+            ),
+            Target::Wifi {
+                path,
+                engine,
+                ip: false,
+            } => (format!("{path}.wifi"), self.wifi(self.mac_of(&engine))),
+            Target::Wifi {
+                path,
+                engine,
+                ip: true,
+            } => (
+                format!("{path}.wifi.ip"),
+                Reading::Address(self.wifi_ip(self.mac_of(&engine))),
             ),
             Target::Param { .. } => {
                 let (label, engine, spec) = self.live_param(r, Code::NoReading)?;

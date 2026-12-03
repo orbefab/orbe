@@ -159,8 +159,8 @@ test.describe("light divider", () => {
     await field.fill("300");
     await field.press("Enter");
     expect({ why, cli: cli.error?.message, ...(await landed(from, 300)) }).toEqual({
-      why: "light is from 0 to 100000 lx, not 200000; usage: set <quantity> <value> | set <ref> <value>",
-      cli: "light is from 0 to 100000 lx, not 200000; usage: set <quantity> <value> | set <ref> <value>",
+      why: "light is from 0 to 100000 lx, not 200000; usage: set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload>",
+      cli: "light is from 0 to 100000 lx, not 200000; usage: set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload>",
       sent: ["200000", "300"],
       ...shown("300"),
     });

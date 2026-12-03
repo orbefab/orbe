@@ -513,6 +513,7 @@ impl Open {
         slice
             .changes
             .extend(self.serial.change(&slice.arrived, now.as_ps()));
+        slice.changes.extend(self.drain_network());
         slice
     }
 }

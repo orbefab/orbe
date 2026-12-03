@@ -6,7 +6,10 @@
 //! run is split.
 use super::*;
 
+const FE_IQ_EST_CTRL: u32 = 0x6000_6144;
 const FE_IQ_EST: u32 = 0x6000_6174;
+const DIG_PWC: u32 = RTC_CNTL + 0x90;
+const DIG_ISO: u32 = RTC_CNTL + 0x94;
 const MAC: u32 = 0x6003_3000;
 const CLK_GATE: u32 = RTC_CNTL + 0x800 + 0x104;
 const IOMUX_CLK_EN: u32 = 1 << 31;
@@ -32,7 +35,59 @@ fn a_chip_with_its_radio_keeps_the_radio_words() {
     assert_eq!(chip.unmodeled().count(), 0);
     let mut bus = chip.soc.bus();
     assert_eq!(bus.load(Cycle(0), MAC, Width::Word), Ok(0x1234_5678));
-    assert_eq!(bus.load(Cycle(0), FE_IQ_EST, Width::Word), Ok(1 << 16));
+    // IQ estimation done bit (bit 16) is 0 until FE+0x144 bit 1 starts a run and count/80 MHz pass.
+    assert_eq!(bus.load(Cycle(1000), FE_IQ_EST, Width::Word), Ok(0));
+    bus.store(Cycle(1000), FE_IQ_EST_CTRL, Width::Word, (10 << 2) | 0x3)
+        .unwrap();
+    assert_eq!(bus.load(Cycle(1000), FE_IQ_EST, Width::Word), Ok(0));
+    // 10 cycles at 80 MHz = 60 ticks = 5 crystal cycles (40 MHz).
+    assert_eq!(bus.load(Cycle(1005), FE_IQ_EST, Width::Word), Ok(1 << 16));
+}
+
+#[test]
+fn ana_conf_masks_bit_29_on_read_and_wifi_power_domain_gates_radio_blocks() {
+    let mut chip = Program::new(&[]).raw(&LOOP).chip();
+    chip.soc.restore(ANA_CONF, RF_BOOT);
+    chip.soc.restore(DIG_PWC, 0);
+    chip.soc.restore(DIG_ISO, 0);
+    chip.use_radio();
+    let mut bus = chip.soc.bus();
+
+    // ANA_CONF bit 29 is stored on write but masked to 0 on read.
+    bus.store(Cycle(0), ANA_CONF, Width::Word, RF_ON).unwrap();
+    assert_eq!(
+        bus.load(Cycle(0), ANA_CONF, Width::Word),
+        Ok(RF_ON & !(1 << 29))
+    );
+
+    // Write a MAC 6003_3xxx word, a 6003_5xxx word, and an I2C_MST word.
+    let mac3 = MAC;
+    let mac5 = 0x6003_5014;
+    let i2c_mst = 0x6000_e058;
+    bus.store(Cycle(0), mac3, Width::Word, 0x1122_3344).unwrap();
+    bus.store(Cycle(0), mac5, Width::Word, 0x5566_7788).unwrap();
+    bus.store(Cycle(0), i2c_mst, Width::Word, 0x99aa_bbcc)
+        .unwrap();
+
+    // Isolate and power down the Wi-Fi digital domain (DIG_ISO bit 28, DIG_PWC bit 17).
+    bus.store(Cycle(0), DIG_ISO, Width::Word, 1 << 28).unwrap();
+    bus.store(Cycle(0), DIG_PWC, Width::Word, 1 << 17).unwrap();
+    // Powered-down blocks read 0; I2C_MST and 6003_5xxx keep their values.
+    assert_eq!(bus.load(Cycle(0), mac3, Width::Word), Ok(0));
+    assert_eq!(bus.load(Cycle(0), 0x6001_c08c, Width::Word), Ok(0));
+    assert_eq!(bus.load(Cycle(0), mac5, Width::Word), Ok(0x5566_7788));
+    assert_eq!(bus.load(Cycle(0), i2c_mst, Width::Word), Ok(0x99aa_bbcc));
+
+    // Power back up and un-isolate: gated blocks come back at their power-up values.
+    bus.store(Cycle(0), DIG_PWC, Width::Word, 0).unwrap();
+    bus.store(Cycle(0), DIG_ISO, Width::Word, 0).unwrap();
+    assert_eq!(bus.load(Cycle(0), mac3, Width::Word), Ok(0));
+    assert_eq!(
+        bus.load(Cycle(0), 0x6001_c08c, Width::Word),
+        Ok(0x03ff_f9ff)
+    );
+    assert_eq!(bus.load(Cycle(0), mac5, Width::Word), Ok(0x5566_7788));
+    assert_eq!(bus.load(Cycle(0), i2c_mst, Width::Word), Ok(0x99aa_bbcc));
 }
 
 #[test]

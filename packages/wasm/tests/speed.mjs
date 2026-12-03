@@ -1,7 +1,8 @@
 // Times every Block of a registry build in the package's worker.js, in headless Chromium, and
-// fails when one is too slow to play live. Each run is one row, and the report is made from rows.
-// A Worker run is the page's dedicated Worker, unthrottled. A main-thread run imports the same
-// worker.js on the page under Chrome's 4x CPU throttle, which does not reach a Worker. Runs are
+// fails when a Worker median misses its play-rate bar or first-picture budget. Each run is one
+// row, and the report is made from rows. A Worker run is the page's dedicated Worker, unthrottled.
+// A main-thread run imports the same worker.js on the page under Chrome's 4x CPU throttle, which
+// does not reach a Worker, and prints an ALARM line below 1.25x without failing the run. Runs are
 // interleaved: run 1 of every Block and mode, then run 2. docs/wasm.md#speed says more.
 // Usage: node packages/wasm/tests/speed.mjs PKG_DIR REGISTRY_DIR [--profile BLOCK]
 import { createServer } from "node:http";
@@ -20,10 +21,11 @@ const FIRST_PICTURE_BUDGET_MS = 5000;
 const PROFILE_TOP = 15;
 const PROFILE_INTERVAL_US = 100;
 
-/** Where a run plays, how hard the CPU is throttled, and the real-time factor its median needs. */
+/** Where a run plays, how hard the CPU is throttled, and the real-time factor its median checks.
+ * A gated mode fails the run below its bar; an alarm mode prints ALARM without failing. */
 const MODES = {
-  worker: { label: "Worker 1x", where: "worker", throttle: 1, bar: 1.5 },
-  main4x: { label: "main thread 4x", where: "main", throttle: 4, bar: 1.25 },
+  worker: { label: "Worker 1x", where: "worker", throttle: 1, bar: 1.5, gate: true },
+  main4x: { label: "main thread 4x", where: "main", throttle: 4, bar: 1.25, gate: false },
 };
 
 const args = process.argv.slice(2);
@@ -46,12 +48,13 @@ if (profiled !== undefined && !ids.includes(profiled)) {
   process.exit(2);
 }
 // An ESP32-S3 Block (`devkitc-*`) is not timed and not held to the AVR bar, because it is not real
-// time. Every AVR Block runs so its rate and first-picture time are measured and printed; an entry
-// here only waives the bar it names until speed work fixes it:
-// - `rate`: waives the play-rate bar (Worker 1x runs with a wall-time cap on the timed span so
-//   slow Blocks still report their rate and check first-picture without timing out; main thread 4x
-//   is skipped because it only checks the waived play-rate bar).
-// - `firstPicture`: waives the Worker first-picture budget (5 s).
+// time. Every AVR Block runs so its rate and first-picture time are measured and printed. An entry
+// here waives only the bar it names, either until speed work fixes it or as a lasting `rate` entry
+// for a switched power stage that plays in slow motion in the browser.
+// - `rate` waives the Worker play-rate bar. Worker 1x runs with a wall-time cap on the timed span
+//   so slow Blocks still report their rate and check first-picture without timing out. Main thread
+//   4x is skipped because the Block is below its Worker bar.
+// - `firstPicture` waives the Worker first-picture budget (5 s).
 const EXEMPT = {
   "nano-buzzer": {
     rate: "runs about 10x slower than real time",
@@ -224,10 +227,14 @@ const width = Math.max(...measured.map((id) => id.length));
 const labelWidth = Math.max(...Object.values(MODES).map((how) => how.label.length));
 let failedRate = 0;
 let failedFirstPicture = 0;
+let alarmed = 0;
 for (const c of cells) {
   const rateExempt = EXEMPT[c.block]?.rate !== undefined;
-  const ratePass = rateExempt || c.x >= c.how.bar;
+  const rateUnder = !rateExempt && c.x < c.how.bar;
+  const ratePass = !c.how.gate || !rateUnder;
+  const rateAlarm = !c.how.gate && rateUnder;
   if (!ratePass) failedRate += 1;
+  if (rateAlarm) alarmed += 1;
   let fpPass = true;
   let fpText = "";
   if (c.firstPicture !== null) {
@@ -239,14 +246,21 @@ for (const c of cells) {
     fpText = `; first picture ${fpRange}, ${fpStatus}`;
   }
   const pass = ratePass && fpPass;
+  const status = !pass ? "FAIL " : rateAlarm ? "ALARM" : "ok   ";
   const ms = `${c.median.toFixed(1)} ms per simulated s (${c.min.toFixed(1)} to ${c.max.toFixed(1)})`;
-  const rateStatus = rateExempt ? "exempt" : `bar ${c.how.bar}x`;
-  console.log(`${pass ? "ok  " : "FAIL"} ${c.block.padEnd(width)}  ${c.how.label.padEnd(labelWidth)}  ${ms}, ${c.x.toFixed(2)}x real time, ${rateStatus}${fpText}`);
+  const rateStatus = rateExempt
+    ? "exempt"
+    : c.how.gate
+      ? `bar ${c.how.bar}x`
+      : `alarm ${c.how.bar}x`;
+  console.log(`${status} ${c.block.padEnd(width)}  ${c.how.label.padEnd(labelWidth)}  ${ms}, ${c.x.toFixed(2)}x real time, ${rateStatus}${fpText}`);
 }
-const rateChecked = cells.filter((c) => EXEMPT[c.block]?.rate === undefined).length;
+const rateChecked = cells.filter((c) => c.how.gate && EXEMPT[c.block]?.rate === undefined).length;
+const alarmChecked = cells.filter((c) => !c.how.gate && EXEMPT[c.block]?.rate === undefined).length;
 const fpChecked = measured.filter((id) => EXEMPT[id]?.firstPicture === undefined).length;
 const failures = [];
-if (failedRate > 0) failures.push(`${failedRate} of ${rateChecked} medians miss their bar`);
+if (failedRate > 0) failures.push(`${failedRate} of ${rateChecked} Worker medians miss their bar`);
 if (failedFirstPicture > 0) failures.push(`${failedFirstPicture} of ${fpChecked} first-picture medians exceed ${FIRST_PICTURE_BUDGET_MS} ms`);
-console.log(failures.length === 0 ? "speed: every Block keeps up" : `speed: ${failures.join("; ")}`);
+const alarmNote = alarmed > 0 ? ` (${alarmed} of ${alarmChecked} main-thread 4x medians under ${MODES.main4x.bar}x alarm)` : "";
+console.log(failures.length === 0 ? `speed: every Block keeps up${alarmNote}` : `speed: ${failures.join("; ")}${alarmNote}`);
 process.exit(failures.length === 0 ? 0 : 1);

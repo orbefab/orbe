@@ -29,13 +29,14 @@ pub(crate) enum Peripheral {
     Ledc,
     Pcnt,
     Aes,
+    Sha,
     Rsa,
     /// The Wi-Fi MAC, on a chip built with its radio.
     Radio,
 }
 
 impl Peripheral {
-    pub(crate) const ALL: [Peripheral; 11] = [
+    pub(crate) const ALL: [Peripheral; 12] = [
         Peripheral::Systimer,
         Peripheral::Timers,
         Peripheral::Spi,
@@ -45,6 +46,7 @@ impl Peripheral {
         Peripheral::Ledc,
         Peripheral::Pcnt,
         Peripheral::Aes,
+        Peripheral::Sha,
         Peripheral::Rsa,
         Peripheral::Radio,
     ];
@@ -86,10 +88,10 @@ impl Events {
     }
 
     /// Forgets the events an access to the register at `addr` can move. The UART's receivers
-    /// sample their pads, so an access that can drive a pad forgets the UART's event too. SHA,
-    /// SPI0 and SPI1 have no event and move none, and the Wi-Fi MAC's blocks move only the
-    /// radio's. An access to a block not named here, such as the GPIO matrix, the clocks or the
-    /// gates, forgets every event.
+    /// sample their pads, so an access that can drive a pad forgets the UART's event too. SPI0
+    /// and SPI1 have no event and move none, and the Wi-Fi MAC's blocks move only the radio's.
+    /// An access to a block not named here, such as the GPIO matrix, the clocks or the gates,
+    /// forgets every event.
     #[inline]
     pub(crate) fn touch(&mut self, addr: u32) {
         let moved = match addr & !0xfff {
@@ -104,9 +106,10 @@ impl Events {
             LEDC => Peripheral::Ledc.bit(),
             PCNT => Peripheral::Pcnt.bit(),
             AES => Peripheral::Aes.bit(),
+            SHA => Peripheral::Sha.bit(),
             RSA => Peripheral::Rsa.bit(),
             base if Uarts::index(base).is_some() => Peripheral::Uart.bit() | Peripheral::Pcnt.bit(),
-            SHA | SPI0 | SPI1 => 0,
+            SPI0 | SPI1 => 0,
             WIFI_MAC..=WIFI_MAC_END => Peripheral::Radio.bit(),
             _ => EVERY,
         };
@@ -150,7 +153,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                false, true, true, true, true, true, true, true, true, true, true
+                false, true, true, true, true, true, true, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -158,7 +161,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, false, true, true, true, true, true, true, true, true, true
+                true, false, true, true, true, true, true, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -166,7 +169,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, false, true, true, true, true, true, true, true
+                true, true, true, false, true, true, true, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -174,7 +177,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, false, false, true, false, true, true, true
+                true, true, true, true, false, false, true, false, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -182,7 +185,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, false, true, true, false, true, false, true, true, true
+                true, true, false, true, true, false, true, false, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -190,7 +193,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, false, true, true, false, true, false, true, true, true
+                true, true, false, true, true, false, true, false, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -198,7 +201,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, true, false, true, false, true, true, true
+                true, true, true, true, true, false, true, false, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -206,7 +209,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, true, true, false, true, true, true, true
+                true, true, true, true, true, true, false, true, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -214,7 +217,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, true, true, true, false, true, true, true
+                true, true, true, true, true, true, true, false, true, true, true, true
             ]
         );
         keep_all(&mut events);
@@ -222,7 +225,15 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, true, true, true, true, false, true, true
+                true, true, true, true, true, true, true, true, false, true, true, true
+            ]
+        );
+        keep_all(&mut events);
+        events.touch(SHA + 0x1c);
+        assert_eq!(
+            left(&events),
+            [
+                true, true, true, true, true, true, true, true, true, false, true, true
             ]
         );
         keep_all(&mut events);
@@ -230,7 +241,7 @@ mod tests {
         assert_eq!(
             left(&events),
             [
-                true, true, true, true, true, true, true, true, true, false, true
+                true, true, true, true, true, true, true, true, true, true, false, true
             ]
         );
         for addr in [0x6003_3d08, 0x6003_42f8, 0x6003_5018] {
@@ -239,21 +250,21 @@ mod tests {
             assert_eq!(
                 left(&events),
                 [
-                    true, true, true, true, true, true, true, true, true, true, false
+                    true, true, true, true, true, true, true, true, true, true, true, false
                 ],
                 "{addr:#x}"
             );
         }
-        for addr in [SHA + 0x80, SPI0 + 0x18, SPI1, SPI1 + 0xc0] {
+        for addr in [SPI0 + 0x18, SPI1, SPI1 + 0xc0] {
             keep_all(&mut events);
             events.touch(addr);
-            assert_eq!(left(&events), [true; 11], "{addr:#x}");
+            assert_eq!(left(&events), [true; 12], "{addr:#x}");
         }
         keep_all(&mut events);
         events.touch(GPIO + 4);
-        assert_eq!(left(&events), [false; 11]);
+        assert_eq!(left(&events), [false; 12]);
         keep_all(&mut events);
         events.forget();
-        assert_eq!(left(&events), [false; 11]);
+        assert_eq!(left(&events), [false; 12]);
     }
 }

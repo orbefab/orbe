@@ -30,6 +30,25 @@ pub fn catalog_part_ids(text: &str) -> Vec<String> {
     ids
 }
 
+/// Each child under the top-level `parts` object, in order: its ref, its `type`, and whether
+/// the file marks it `not_simulated`. A file that does not parse names none.
+pub fn part_children(text: &str) -> Vec<(String, String, bool)> {
+    let Some(root) = tree(text) else {
+        return Vec::new();
+    };
+    let Some(parts) = root.get("parts").and_then(Node::props) else {
+        return Vec::new();
+    };
+    parts
+        .iter()
+        .filter_map(|spec| {
+            let ty = spec.value.get("type").and_then(Node::str)?;
+            let dropped = spec.value.get("not_simulated").is_some();
+            Some((spec.key.clone(), ty.to_string(), dropped))
+        })
+        .collect()
+}
+
 /// The 1-based line and column of the `params` key `name`, including its quotes.
 /// `None` when the file does not parse or the param is not there.
 pub fn param_key_at(text: &str, name: &str) -> Option<(usize, usize)> {
@@ -107,4 +126,30 @@ fn line_col(text: &str, offset: usize) -> (usize, usize) {
     let line = before.matches('\n').count() + 1;
     let line_start = before.rfind('\n').map_or(0, |i| i + 1);
     (line, before[line_start..].chars().count() + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::part_children;
+
+    #[test]
+    fn part_children_reads_the_parts_of_a_part_file() {
+        let text = r#"{
+          // A comment is not a child.
+          "parts": {
+            "q": { "type": "npn-l8050-sot23" },
+            "q2": { "type": "npn-l8050-sot23", "not_simulated": "It is left out." },
+            "d": { "type": "./diode" }
+          }
+        }"#;
+        assert_eq!(
+            part_children(text),
+            [
+                ("q".into(), "npn-l8050-sot23".into(), false),
+                ("q2".into(), "npn-l8050-sot23".into(), true),
+                ("d".into(), "./diode".into(), false),
+            ]
+        );
+        assert!(part_children("{").is_empty());
+    }
 }

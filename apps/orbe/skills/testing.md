@@ -24,6 +24,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 - `@matrix lit`, `@matrix off` or `@matrix shows tests/matrix.screen` on an LED matrix. `orbe get @matrix` prints its bitmap.
 - `@led1.i > 5mA`, `@nano.D2 < 1V`, `@bz.hz > 400Hz` or `@servo.angle > 60deg`, with `<`, `<=`, `>` or `>=`. In a shell, `orbe expect @led1.i '>' 5mA`. A test line takes the same quoting.
 - `serial contains "text"`, the serial kept since `open`, the last 64 KiB. `snapshot` shows the last 10 lines.
+- `@board.wifi connected`, `network contains "sntp board"` and the other Wi-Fi conditions. Load `orbe skills get wifi`.
 - `no diagnostics`, or `diagnostics contains "text"`. A chip warning can show up to one engine step late, 10 ms by default, so step that far past its cause first.
 
 ## Time

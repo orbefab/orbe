@@ -208,22 +208,22 @@ fn a_locked_part_this_orbe_does_not_carry_in_a_newer_format_needs_a_newer_orbe()
 }
 
 #[test]
-fn a_scene_in_format_2_needs_a_newer_orbe() {
+fn a_scene_in_format_3_needs_a_newer_orbe() {
     let project = project();
     edit(
         project.path(),
         "scene.jsonc",
         "\"format\": 1",
-        "\"format\": 2",
+        "\"format\": 3",
     );
     let found = errors(project.path());
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].code, Code::Format);
     assert_eq!(
         found[0].message,
-        "format 2 is newer than this binary reads; this project needs a newer orbe"
+        "format 3 is newer than this binary reads; this project needs a newer orbe"
     );
-    assert_eq!(found[0].hint, "this binary reads format 1");
+    assert_eq!(found[0].hint, "this binary reads format 1, 2");
 }
 
 /// The engine says only that the flash holds no app it would start, so the finding goes to each

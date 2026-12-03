@@ -797,6 +797,16 @@ pub enum Diagnostic {
     },
     /// A station sent a TLS alert. Once per host.
     NetworkTls { at: Time, host: String },
+    /// A station looked up a name the network's DNS does not answer and got NXDOMAIN. Once
+    /// per name. `part` is the chip whose MAC the station is, when one chip has it.
+    NetworkDns {
+        at: Time,
+        part: Option<Ref>,
+        name: String,
+    },
+    /// A station or the access point gave up the WPA2 handshake with reason 15, because no
+    /// answer of the station's carried a MIC under the network's passphrase. Once per station.
+    NetworkJoin { at: Time, part: Option<Ref> },
 }
 
 /// Which record kind [`Diagnostic::ChipLinkUnsupported`] could not route faithfully.
@@ -1010,6 +1020,8 @@ impl Diagnostic {
             Diagnostic::MosfetBodyDiode(_) => "mosfet.body_diode",
             Diagnostic::NetworkHttp { .. } => "network.http",
             Diagnostic::NetworkTls { .. } => "network.tls",
+            Diagnostic::NetworkDns { .. } => "network.dns",
+            Diagnostic::NetworkJoin { .. } => "network.join",
         }
     }
 
@@ -1030,7 +1042,9 @@ impl Diagnostic {
             | Diagnostic::RatingTemperature(_)
             | Diagnostic::MosfetBodyDiode(_)
             | Diagnostic::NetworkHttp { .. }
-            | Diagnostic::NetworkTls { .. } => Severity::Warning,
+            | Diagnostic::NetworkTls { .. }
+            | Diagnostic::NetworkDns { .. }
+            | Diagnostic::NetworkJoin { .. } => Severity::Warning,
             Diagnostic::NetlistSyntax { .. }
             | Diagnostic::NetlistVersion { .. }
             | Diagnostic::NetlistName { .. }
@@ -1109,7 +1123,10 @@ impl Diagnostic {
             Diagnostic::RegulatorCurrentLimit(excursion) => Some(excursion.first),
             Diagnostic::RatingTemperature(excursion) => Some(excursion.first),
             Diagnostic::MosfetBodyDiode(excursion) => Some(excursion.first),
-            Diagnostic::NetworkHttp { at, .. } | Diagnostic::NetworkTls { at, .. } => Some(*at),
+            Diagnostic::NetworkHttp { at, .. }
+            | Diagnostic::NetworkTls { at, .. }
+            | Diagnostic::NetworkDns { at, .. }
+            | Diagnostic::NetworkJoin { at, .. } => Some(*at),
             Diagnostic::NetlistSyntax { .. }
             | Diagnostic::NetlistVersion { .. }
             | Diagnostic::NetlistName { .. }
@@ -1189,6 +1206,9 @@ impl Diagnostic {
             Diagnostic::RatingTemperature(excursion) => vec![excursion.part.clone()],
             Diagnostic::MosfetBodyDiode(excursion) => vec![excursion.part.clone()],
             Diagnostic::NetworkHttp { .. } | Diagnostic::NetworkTls { .. } => Vec::new(),
+            Diagnostic::NetworkDns { part, .. } | Diagnostic::NetworkJoin { part, .. } => {
+                part.iter().cloned().collect()
+            }
         }
     }
 
@@ -2375,6 +2395,16 @@ impl Diagnostic {
                 "{host} sent a TLS alert at {} ps, breaking rule client_alert, the first time; pin the Orbe test CA or call setInsecure()",
                 at.as_ps()
             ),
+            Diagnostic::NetworkDns { at, part, name } => format!(
+                "{} looked up `{name}`, which the network's DNS does not answer, at {} ps, breaking rule unknown_name, the first time",
+                part.as_ref().map_or("a station".to_string(), namer),
+                at.as_ps()
+            ),
+            Diagnostic::NetworkJoin { at, part } => format!(
+                "{} failed the WPA2 handshake with reason 15 at {} ps, breaking rule password, the first time; the password the sketch passes to WiFi.begin is not the access point's",
+                part.as_ref().map_or("a station".to_string(), namer),
+                at.as_ps()
+            ),
         }
     }
 
@@ -2698,6 +2728,15 @@ impl Diagnostic {
             Diagnostic::NetworkTls { host, .. } => serde_json::json!({
                 "host": host,
                 "rule": "client_alert",
+            }),
+            Diagnostic::NetworkDns { part, name, .. } => serde_json::json!({
+                "name": name,
+                "part": part.as_ref().map(ToString::to_string),
+                "rule": "unknown_name",
+            }),
+            Diagnostic::NetworkJoin { part, .. } => serde_json::json!({
+                "part": part.as_ref().map(ToString::to_string),
+                "rule": "password",
             }),
         }
     }

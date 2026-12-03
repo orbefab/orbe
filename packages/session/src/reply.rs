@@ -288,6 +288,24 @@ pub enum Data {
         quantity: Quantity,
         value: f64,
     },
+    /// What `get network` or a path below it reads: the text the CLI prints and its JSON.
+    Network {
+        path: String,
+        text: String,
+        value: Value,
+    },
+    /// A `set` of the network's access point, from `at_ps` on.
+    SetNetwork {
+        path: String,
+        value: String,
+        at_ps: u64,
+    },
+    /// The broker published `payload` on `topic` at `at_ps`.
+    Published {
+        topic: String,
+        payload: String,
+        at_ps: u64,
+    },
     Got(Got),
     Stepped(Stepped),
     Snapshot(Snapshot),
@@ -428,6 +446,16 @@ pub enum Reading {
     },
     /// What a 7-segment part shows: `0` to `9`, `blank`, or `segments a,b`.
     Shown(String),
+    /// A board's Wi-Fi link: connected when it is associated, holds its keys and has an
+    /// address, with the access point's name, the address and the signal it hears.
+    Wifi {
+        connected: bool,
+        ap: Option<String>,
+        ip: Option<String>,
+        rssi: Option<i8>,
+    },
+    /// A board's address on the network, `None` when it has none.
+    Address(Option<String>),
     /// A part: its light state and brightness when it states them, its colours when it latches
     /// them, its relay contact when it states one, and each engine quantity.
     Part {
@@ -749,6 +777,11 @@ pub enum Change {
         by_ps: u64,
         diagnostic: Diagnostic,
     },
+    /// What the network did, such as `board joined home`, at the time it did it.
+    Network {
+        at_ps: u64,
+        text: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1054,6 +1087,18 @@ impl Reading {
             Reading::Text(lcd) => lcd.json(),
             Reading::Backlight(on) => json!({ "state": if *on { "lit" } else { "off" }, "on": on }),
             Reading::Shown(text) => json!({ "shown": text }),
+            Reading::Wifi {
+                connected,
+                ap,
+                ip,
+                rssi,
+            } => json!({
+                "state": if *connected { "connected" } else { "disconnected" },
+                "ap": ap,
+                "ip": ip,
+                "rssi_dbm": rssi,
+            }),
+            Reading::Address(ip) => json!(ip),
             Reading::Param { value, is_bool, .. } => {
                 if *is_bool {
                     json!(*value != 0.0)
@@ -1102,6 +1147,8 @@ impl Reading {
             Reading::Text(_) => "text",
             Reading::Backlight(_) => "backlight",
             Reading::Shown(_) => "shown",
+            Reading::Wifi { .. } => "wifi",
+            Reading::Address(_) => "address",
             Reading::Param { .. } => "param",
             Reading::Part { .. } => "part",
         }
@@ -1121,6 +1168,8 @@ impl Reading {
             | Reading::Brightness { .. }
             | Reading::Color(_)
             | Reading::Shown(_)
+            | Reading::Wifi { .. }
+            | Reading::Address(_)
             | Reading::Param { .. } => self.text(),
             Reading::Part {
                 state,
@@ -1161,6 +1210,17 @@ impl Reading {
             Reading::Text(lcd) => lcd.text(),
             Reading::Backlight(on) => if *on { "lit" } else { "off" }.to_string(),
             Reading::Shown(text) => text.clone(),
+            Reading::Wifi {
+                connected: false, ..
+            } => "disconnected".to_string(),
+            Reading::Wifi { ap, ip, rssi, .. } => {
+                let mut words = vec!["connected".to_string()];
+                words.extend(ap.clone());
+                words.extend(ip.clone());
+                words.extend(rssi.map(|dbm| format!("{dbm} dBm")));
+                words.join(" ")
+            }
+            Reading::Address(ip) => ip.clone().unwrap_or_else(|| "none".to_string()),
             Reading::Param {
                 unit,
                 value,
@@ -1218,7 +1278,7 @@ impl Change {
     /// When it happened, or the slice end it was found by.
     pub fn ps(&self) -> u64 {
         match self {
-            Change::Edge { at_ps, .. } => *at_ps,
+            Change::Edge { at_ps, .. } | Change::Network { at_ps, .. } => *at_ps,
             Change::Led { by_ps, .. }
             | Change::Diagnostic { by_ps, .. }
             | Change::Serial { by_ps, .. } => *by_ps,
@@ -1256,6 +1316,9 @@ impl Change {
             Change::Diagnostic { by_ps, diagnostic } => {
                 json!({ "kind": "diagnostic", "by_ps": by_ps, "diagnostic": diagnostic.json })
             }
+            Change::Network { at_ps, text } => {
+                json!({ "kind": "network", "at_ps": at_ps, "text": text })
+            }
         }
     }
 
@@ -1287,6 +1350,7 @@ impl Change {
             Change::Diagnostic { by_ps, diagnostic } => {
                 format!("by {} {}", t(*by_ps), diagnostic.text())
             }
+            Change::Network { at_ps, text } => format!("{} network {text}", t(*at_ps)),
         }
     }
 }
@@ -1380,6 +1444,15 @@ impl Data {
                 "value": value,
                 "unit": quantity.unit(),
             }),
+            Data::Network { path, value, .. } => json!({ "path": path, "value": value }),
+            Data::SetNetwork { path, value, at_ps } => {
+                json!({ "path": path, "value": value, "at_ps": at_ps })
+            }
+            Data::Published {
+                topic,
+                payload,
+                at_ps,
+            } => json!({ "topic": topic, "payload": payload, "at_ps": at_ps }),
             Data::Got(got) => json!({
                 "ref": format!("@{}", got.target),
                 "kind": got.value.kind(),
@@ -1519,6 +1592,17 @@ impl Data {
             }
             Data::World { quantity, value } => {
                 let _ = write!(out, "{} {value} {}", quantity.name(), quantity.unit());
+            }
+            Data::Network { text, .. } => out.push_str(text),
+            Data::SetNetwork { path, value, at_ps } => {
+                let _ = write!(out, "set {path} to {value} at t={}", t(*at_ps));
+            }
+            Data::Published {
+                topic,
+                payload,
+                at_ps,
+            } => {
+                let _ = write!(out, "published {payload:?} on {topic} at t={}", t(*at_ps));
             }
             Data::Got(got) => {
                 let _ = write!(out, "{} {}", got.target, got.value.text());

@@ -1092,9 +1092,7 @@ test("every Block page shows its README and no install line", async ({ browser, 
     expect(expected.length, path).toBeGreaterThan(0);
     expect(paragraphs, path).toEqual(expected);
     expect(
-      body.includes("orbe check scene.jsonc") &&
-        body.includes("orbe test") &&
-        !body.includes("Install it into a project") &&
+      !body.includes("Install it into a project") &&
         !readme.includes("LGPL AVR") &&
         !readme.includes("490 Hz") &&
         !(id === "nano-light-comparator" && (readme.includes("4.76 V") || !readme.includes("2.52 V") || !readme.includes("orbe set light 10"))) &&

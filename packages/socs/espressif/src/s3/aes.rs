@@ -5,9 +5,12 @@
 //! Timing (on the APB clock):
 //! - Typical AES: ESP32-S3 TRM §19.3.1 gives 11 to 15 cycles for AES-128 and 15 to 19 cycles for
 //!   AES-256; this model uses 15 APB cycles for AES-128 and 19 APB cycles for AES-256.
-//! - DMA-AES: the TRM gives no per-block cycle table for DMA-AES; this model estimates 15 APB
-//!   cycles per AES cipher call for AES-128 and 19 for AES-256 (one call per 16-byte block for
-//!   ECB/CBC/OFB/CTR/CFB128, 16 calls per 16-byte block for CFB8).
+//! - DMA-AES: the TRM gives no per-block cycle table for DMA-AES. Measured on an ESP32-S3
+//!   DevKitC-1 rev v0.2, 4 KB AES-128-CBC takes 171 us vs 84 us at 15 APB cycles/block, adding
+//!   ~27 APB cycles/block over 256 blocks (42 APB cycles per cipher call for AES-128, 46 for
+//!   AES-256; fitted from one buffer size, so any fixed DMA or interrupt cost is folded into the
+//!   per-block count). One call per 16-byte block for ECB/CBC/OFB/CTR/CFB128, 16 calls per block
+//!   for CFB8.
 //!
 //! Registers come from IDF's `soc/esp32s3/include/soc/hwcrypto_reg.h` and `hal/aes_ll.h`.
 
@@ -56,6 +59,10 @@ const STATE_DONE: u32 = 2;
 /// TRM §19.3.1 Typical AES cycle counts (upper end of 11..=15 and 15..=19 APB cycles).
 const CYCLES_AES128: u64 = 15;
 const CYCLES_AES256: u64 = 19;
+/// DMA-AES per-block APB cycle counts (+27 APB cycles/block over Typical AES, fitted from one
+/// buffer size: 4 KB AES-128-CBC measured at 171 us on an ESP32-S3 DevKitC-1 rev v0.2).
+const DMA_CYCLES_AES128: u64 = 42;
+const DMA_CYCLES_AES256: u64 = 46;
 
 /// Output of a finished DMA-AES operation waiting to be committed to SRAM and GDMA.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,12 +264,12 @@ impl Aes {
         Ok(true)
     }
 
-    fn key_and_dir(&self) -> Result<(AesKey, bool, u64), &'static str> {
-        let (key_words, encrypt, cycles) = match self.mode {
-            0 => (4, true, CYCLES_AES128),
-            2 => (8, true, CYCLES_AES256),
-            4 => (4, false, CYCLES_AES128),
-            6 => (8, false, CYCLES_AES256),
+    fn key_and_dir(&self) -> Result<(AesKey, bool, u64, u64), &'static str> {
+        let (key_words, encrypt, typical, dma) = match self.mode {
+            0 => (4, true, CYCLES_AES128, DMA_CYCLES_AES128),
+            2 => (8, true, CYCLES_AES256, DMA_CYCLES_AES256),
+            4 => (4, false, CYCLES_AES128, DMA_CYCLES_AES128),
+            6 => (8, false, CYCLES_AES256, DMA_CYCLES_AES256),
             _ => return Err("mode"),
         };
         let key_bytes: Vec<u8> = self.key[..key_words]
@@ -270,7 +277,7 @@ impl Aes {
             .flat_map(|w| w.to_le_bytes())
             .collect();
         let key = AesKey::new(&key_bytes).expect("16 or 32 bytes");
-        Ok((key, encrypt, cycles))
+        Ok((key, encrypt, typical, dma))
     }
 
     fn start(
@@ -279,7 +286,7 @@ impl Aes {
         apb_ticks: u64,
         start_dma: impl FnOnce(usize) -> Result<(usize, Vec<u8>, ReceivePlan), &'static str>,
     ) -> Result<(), &'static str> {
-        let (key, encrypt, block_cycles) = self.key_and_dir()?;
+        let (key, encrypt, typical_cycles, dma_cycles) = self.key_and_dir()?;
         if !self.dma_enable {
             let input = words_to_bytes(&self.text_in);
             let output = if encrypt {
@@ -287,7 +294,10 @@ impl Aes {
             } else {
                 key.decrypt_block(&input)
             };
-            let done_at = Tick(now.0.saturating_add(block_cycles.saturating_mul(apb_ticks)));
+            let done_at = Tick(
+                now.0
+                    .saturating_add(typical_cycles.saturating_mul(apb_ticks)),
+            );
             self.pending = Some(Pending::Typical {
                 done_at,
                 output: bytes_to_words(&output),
@@ -322,7 +332,7 @@ impl Aes {
         };
         let cycles = u64::from(self.block_num)
             .saturating_mul(calls_per_block)
-            .saturating_mul(block_cycles);
+            .saturating_mul(dma_cycles);
         let done_at = Tick(now.0.saturating_add(cycles.saturating_mul(apb_ticks)));
         self.dma_done = false;
         self.pending = Some(Pending::Dma {

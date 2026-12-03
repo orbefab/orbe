@@ -239,7 +239,7 @@ export function headedSession(): { ok: boolean; url: string | null; error: unkno
   return JSON.parse(readFileSync(HEADED_SESSION, "utf8"));
 }
 
-export type BlockKind = "battery" | "button" | "digit" | "ds18b20" | "encoder" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "mpu6050" | "pir" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone" | "ultrasonic";
+export type BlockKind = "battery" | "button" | "digit" | "ds18b20" | "encoder" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "mpu6050" | "network" | "pir" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone" | "ultrasonic";
 
 export interface RepoBlock {
   id: string;
@@ -264,6 +264,7 @@ export function blockKind(scene: string, id: string): BlockKind {
     .split("\n")
     .map((line) => line.replace(/\/\/.*$/, ""))
     .join("\n");
+  if (/^  "network"\s*:/m.test(code)) return "network";
   if (/"type"\s*:\s*"relay-module-1ch"/.test(code)) return "relay";
   if (/"type"\s*:\s*"display-7seg-cc"/.test(code) || /"type"\s*:\s*"display-7seg-ca"/.test(code)) return "digit";
   if (/"type"\s*:\s*"servo-sg90"/.test(code)) return "servo";
@@ -291,7 +292,7 @@ export function blockKind(scene: string, id: string): BlockKind {
   if (/"type"\s*:\s*"buzzer-12mm"/.test(code)) return "tone";
   if (/"led1"\s*:/.test(code)) return "fade";
   throw new Error(
-    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo, no serial sensor, no DS18B20, no HC-SR04, no PIR sensor, no GY-521 and no rotary encoder`,
+    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo, no serial sensor, no DS18B20, no HC-SR04, no PIR sensor, no GY-521, no rotary encoder and no network`,
   );
 }
 
@@ -308,6 +309,7 @@ const READY_NODES: Record<BlockKind, readonly (readonly [string, string?])[]> = 
   light: [["@led1", "body"]],
   matrix: [["@matrix", "glass"]],
   mpu6050: [["@imu.led", "body"]],
+  network: [["@board.led", "lens"]],
   pir: [["@led1", "body"]],
   pixels: [["@stick.px1", "lens"]],
   relay: [["@relay.led", "body"], ["@led1", "body"]],
@@ -368,6 +370,30 @@ export async function showSerial(page: Page, block: RepoBlock): Promise<void> {
   await expect(strip, `${block.id} temperature`).toContainText(/Temperature = \d+\.\d+/, { timeout: 30_000 });
   await expect(strip, `${block.id} pressure`).toContainText(/Pressure = \d+\.\d+ Pa/, { timeout: 30_000 });
   expect(await simulatedSeconds(page), `${block.id} time`).toBeGreaterThan(0.05);
+}
+
+/** Whether the page shows the world panel for this Block, because its scene reads the world. */
+export function showsWorld(block: RepoBlock): boolean {
+  if (block.kind === "network") {
+    return /"type"\s*:\s*"gy-bmp280"/.test(readFileSync(join(REPO, "blocks", block.id, "scene.jsonc"), "utf8"));
+  }
+  return block.kind === "light" || block.kind === "serial" || block.kind === "temperature" || block.kind === "tmp36" || block.kind === "ds18b20" || block.kind === "mpu6050";
+}
+
+// What a Wi-Fi Block's sketch prints once it has used the network: a POST's status, the relay
+// state it took from MQTT, or the date SNTP set.
+const NETWORK_DONE = /POST 201|relay off|2026-03-14 09:26/;
+const NETWORK_WAIT_MS = 150_000;
+
+/** A Wi-Fi Block: the sketch prints the address DHCP gave it, then what it did on the network. */
+async function showNetwork(page: Page, block: RepoBlock, shotName: string | null): Promise<void> {
+  const strip = page.locator(SERIAL);
+  await expect(strip, `${block.id} lease`).toContainText("192.168.1.100", { timeout: NETWORK_WAIT_MS });
+  await expect(strip, `${block.id} network`).toContainText(NETWORK_DONE, { timeout: NETWORK_WAIT_MS });
+  if (shotName !== null) {
+    await page.locator("canvas").scrollIntoViewIfNeeded();
+    await shot(page, shotName);
+  }
 }
 
 const LIGHT = '[data-testid="world-light"]';
@@ -707,6 +733,10 @@ export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, s
   }
   // The site is already playing when its page opens, so measure from here, not from t = 0.
   const start = await simulatedSeconds(page);
+  if (block.kind === "network") {
+    await showNetwork(page, block, shotName);
+    return;
+  }
   if (block.kind === "relay") {
     await showRelay(page, shotName);
     return;

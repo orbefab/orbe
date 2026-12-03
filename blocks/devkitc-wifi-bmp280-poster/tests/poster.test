@@ -1,0 +1,16 @@
+# The sketch joins home, reads its interval from plain.orbe.test over HTTP, then POSTs each
+# reading to api.orbe.test over HTTPS. The server's certificate chains to the Orbe test CA the
+# sketch pins.
+open
+step --until network.http.count >= 2 --timeout 10s
+expect network contains "http board GET http://plain.orbe.test/config 200"
+expect network contains "http board POST https://api.orbe.test/readings 201"
+expect network.http.last.body contains "\"temp\":25.00"
+expect network.http.last.body contains "\"pressure\":101325"
+step --until serial contains "POST 201" --timeout 1s
+# The room warms up. The next POST, 5 s after the first, carries the new reading.
+set temperature 30
+step --until network.http.count >= 3 --timeout 6s
+expect network.http.last.body contains "\"temp\":30.00"
+expect @mod.VCC >= 1.71V
+expect no diagnostics

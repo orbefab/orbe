@@ -17,7 +17,7 @@ use crate::syntax::{Json, Node, Prop};
 use crate::units::{self, Unit};
 
 const SCENE_KEYS: &[&str] = &[
-    "format", "$schema", "parts", "wires", "layout", "ground", "nets", "sim", "world",
+    "format", "$schema", "parts", "wires", "layout", "ground", "nets", "sim", "world", "network",
 ];
 /// Part `format` values this binary reads. A part's `format` covers its `model`, its params and
 /// its readings. Format 2 is format 1 plus `"as": "blob"` on a file param. Format 3 is format 2
@@ -38,8 +38,8 @@ const SCENE_KEYS: &[&str] = &[
 /// Format 8 is format 7 plus inclusive `min`/`max`, `step`, `bool` params, the `c` prefix,
 /// units `m`, `g` and `deg/s`, and multi-body `live` params.
 pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8];
-/// Scene `format` values this binary reads.
-pub const SCENE_FORMATS: &[u32] = &[1];
+/// Scene `format` values this binary reads. Format 2 is format 1 plus `network`.
+pub const SCENE_FORMATS: &[u32] = &[1, 2];
 /// The oldest part format whose file params take `"as": "blob"`.
 const BLOB_FORMAT: u32 = 2;
 /// The oldest part format whose `ws2812` has `DOUT`, and whose readings take `"of": "rgb"`.
@@ -374,6 +374,8 @@ pub(crate) struct Scene {
     pub(crate) max_step_ps: u64,
     /// Each world quantity the scene sets, in the order it sets them.
     pub(crate) world: Vec<Ambient>,
+    /// The room's Wi-Fi, when the scene has one.
+    pub(crate) network: Option<crate::network::Network>,
 }
 
 /// A world quantity the scene sets: its value at t = 0, then each step's time and value.
@@ -531,7 +533,7 @@ pub(crate) fn decode_scene(
         schema(out, root, "an object");
         return None;
     };
-    format_ok(file, root, out, SCENE_FORMATS, None, "")?;
+    let format = format_ok(file, root, out, SCENE_FORMATS, None, "")?;
     let mut scene = Scene {
         file,
         span: root.span,
@@ -541,11 +543,13 @@ pub(crate) fn decode_scene(
         seed: 0,
         max_step_ps: DEFAULT_MAX_STEP_PS,
         world: Vec::new(),
+        network: None,
     };
     for prop in props {
         let value = &prop.value;
         match prop.key.as_str() {
             "format" | "$schema" | "layout" => {}
+            "network" => scene.network = crate::network::decode(value, format, out),
             "parts" => scene.comp.parts = decode_instances(value, out),
             "wires" => scene.comp.wires = decode_wires(sources, value, out),
             "ground" => scene.comp.ground = decode_ref(value, out),
@@ -600,7 +604,7 @@ pub(crate) fn decode_part(
         let value = &prop.value;
         let Some((_, value_shape)) = shape::PART.iter().find(|(k, _)| *k == prop.key) else {
             match prop.key.as_str() {
-                key @ ("sim" | "nets" | "world") => out.push(
+                key @ ("sim" | "nets" | "world" | "network") => out.push(
                     Code::Role,
                     prop.key_span,
                     format!("a part has no `{key}`; only a scene does"),

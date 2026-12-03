@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, orbeJson, REPO, repoBlocks, shot, showBlock, test, textOf, waitBlockReady, waitState } from "../../../e2e/support";
+import { collectLogs, expect, orbeJson, REPO, repoBlocks, shot, showBlock, showsWorld, test, textOf, waitBlockReady, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 
@@ -32,7 +32,7 @@ for (const block of repoBlocks()) {
 
     test("opens paused in the Worker, plays, and shows what it does", async () => {
       expect(await textOf(page, "time")).toBe("t = 0.000000 s");
-      expect(await page.locator('[data-testid="world"]').count()).toBe(block.kind === "light" || block.kind === "serial" || block.kind === "temperature" || block.kind === "tmp36" || block.kind === "ds18b20" || block.kind === "mpu6050" ? 1 : 0);
+      expect(await page.locator('[data-testid="world"]').count()).toBe(showsWorld(block) ? 1 : 0);
       expect(await page.evaluate(() => !("orbeFixture" in window))).toBe(true);
       await shot(page, `${block.id}-opened`);
       await showBlock(page, block, false, null);
@@ -73,7 +73,7 @@ test.describe("missing block", () => {
 });
 
 test.describe("speed indicator", () => {
-  test("shows the speed ratio while playing below 1x and hides it at 1x and when paused", async ({ browser, host }) => {
+  test("shows simulated time over wall time while playing below 1x, and hides it at 1x and when paused", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: VIEW });
     const page = await context.newPage();
     const logs = collectLogs(page, "all");
@@ -90,65 +90,45 @@ test.describe("speed indicator", () => {
           wires: [],
           channels: { horns: [], leds: [], pins: [], pixels: [], switches: [] },
         });
-        send({
-          type: "frame",
-          seq: 0,
-          t_ps: 100_000_000_000,
-          state: "playing",
-          pins: [],
-          led_a: [],
-          switches: [],
-          pixel_rgb: [],
-          ratio: 0.07,
-          diagnostics: 0,
-        });
       });
-
+      // The page reads wall time from performance.now, which the fake clock drives. Paused, it
+      // moves only when the test runs it on.
+      await page.clock.install({ time: 0 });
       await page.goto(`${host.base}/#t=${"0".repeat(64)}`);
-      await waitState(page, "playing");
-      expect(await textOf(page, "speed")).toBe("0.07x");
+      await page.clock.pauseAt(1000);
 
-      send!({
-        type: "frame",
-        seq: 1,
-        t_ps: 116_000_000_000,
-        state: "playing",
-        pins: [],
-        led_a: [],
-        switches: [],
-        pixel_rgb: [],
-        ratio: 1,
-        diagnostics: 0,
-      });
-      await expect(page.locator('[data-testid="speed"]')).toHaveCount(0);
+      let seq = 0;
+      let t_ps = 100_000_000_000;
+      /** Lets `wallMs` of wall time pass, then sends a frame `simMs` of simulated time on, and
+       * waits until the page shows it. */
+      const frame = async (wallMs: number, simMs: number, state: string, ratio?: number) => {
+        await page.clock.runFor(wallMs);
+        t_ps += simMs * 1_000_000_000;
+        send!({ type: "frame", seq: seq++, t_ps, state, pins: [], led_a: [], switches: [], pixel_rgb: [], ratio, diagnostics: 0 });
+        await expect(page.locator('[data-testid="time"]')).toHaveText(`t = ${(t_ps / 1e12).toFixed(6)} s`);
+        await expect(page.locator('[data-testid="state"]')).toHaveText(state);
+      };
+      const speed = page.locator('[data-testid="speed"]');
 
-      send!({
-        type: "frame",
-        seq: 2,
-        t_ps: 132_000_000_000,
-        state: "playing",
-        pins: [],
-        led_a: [],
-        switches: [],
-        pixel_rgb: [],
-        ratio: 0.42,
-        diagnostics: 0,
-      });
-      await expect(page.locator('[data-testid="speed"]')).toHaveText("0.42x");
+      // A bursty run: each frame comes from a quick tick whose own ratio is 1, but the run
+      // advances 0.6 s of simulated time per second of wall time.
+      await frame(0, 0, "playing", 1);
+      await frame(500, 300, "playing", 1);
+      await expect(speed).toHaveCount(0);
+      for (let i = 0; i < 4; i++) await frame(500, 300, "playing", 1);
+      await expect(speed).toHaveText("0.60x");
 
-      send!({
-        type: "frame",
-        seq: 3,
-        t_ps: 132_000_000_000,
-        state: "paused",
-        pins: [],
-        led_a: [],
-        switches: [],
-        pixel_rgb: [],
-        diagnostics: 0,
-      });
-      await waitState(page, "paused");
-      await expect(page.locator('[data-testid="speed"]')).toHaveCount(0);
+      // Back at real time: shown while the last two seconds still hold the slow stretch.
+      await frame(1000, 1000, "playing", 1);
+      await expect(speed).toHaveText("0.80x");
+      await frame(1000, 1000, "playing", 1);
+      await expect(speed).toHaveCount(0);
+
+      // Slow again, then paused: the pause hides it.
+      for (let i = 0; i < 4; i++) await frame(1000, 70, "playing", 1);
+      await expect(speed).toHaveText("0.07x");
+      await frame(100, 0, "paused");
+      await expect(speed).toHaveCount(0);
       expect(logs.some((line) => line.startsWith("pageerror"))).toBe(false);
     } finally {
       await context.close();

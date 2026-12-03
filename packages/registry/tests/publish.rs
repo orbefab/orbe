@@ -118,6 +118,50 @@ fn a_format_no_release_reads_names_the_next_release() {
     assert_eq!(row("lamp-demo")["orbe"], "0.2.2");
 }
 
+/// An older orbe refuses a scene in format 2, so a Block with one needs the release that
+/// published it, though its part is older.
+#[test]
+fn a_block_with_a_newer_scene_format_needs_the_release_that_published_it() {
+    let older = build(source("lamp", "1.2.0", "Lamp", common::LAMP).path()).unwrap();
+    let src = source("lamp", "1.2.0", "Lamp", common::LAMP);
+    put(
+        src.path(),
+        "blocks/lamp-demo/block.jsonc",
+        r#"{ "format": 1, "block": "lamp-demo", "version": "0.1.0", "title": "A lamp", "board": "lamp", "license": "MIT" }"#,
+    );
+    put(
+        src.path(),
+        "blocks/lamp-demo/scene.jsonc",
+        r#"{ "format": 2, "parts": { "l1": { "type": "lamp" } }, "ground": "l1.a" }"#,
+    );
+    let newer = build(src.path()).unwrap();
+    let merged = publish(&[
+        Release {
+            version: "0.2.0".into(),
+            formats: vec![1, 2, 3],
+            registry: older,
+        },
+        Release {
+            version: "0.2.1".into(),
+            formats: vec![1, 2, 3, 4],
+            registry: newer,
+        },
+    ])
+    .unwrap();
+    let index: serde_json::Value = serde_json::from_slice(&merged["index.json"]).unwrap();
+    let row = |name: &str| {
+        index["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row("lamp")["orbe"], "0.2.0");
+    assert_eq!(row("lamp-demo")["orbe"], "0.2.1");
+}
+
 #[test]
 fn a_release_with_no_tag_is_refused() {
     let error = publish(&[]).unwrap_err().to_string();

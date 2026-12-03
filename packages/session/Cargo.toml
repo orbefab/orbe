@@ -16,6 +16,7 @@ test-live = ["orbe-engine/test-live"]
 orbe-scene.workspace = true
 orbe-engine.workspace = true
 orbe-model.workspace = true
+orbe-net.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

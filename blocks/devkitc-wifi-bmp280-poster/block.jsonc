@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add devkitc-wifi-bmp280-poster` installs it into a project.
+{
+  "format": 1,
+  "block": "devkitc-wifi-bmp280-poster",
+  "version": "0.1.0",
+  "title": "BMP280 readings over HTTPS",
+  "summary": "An ESP32-S3-DevKitC-1 joins the scene's Wi-Fi, reads a GY-BMP280-3.3 over I2C and posts temperature and pressure as JSON to an HTTPS server the scene runs.",
+  "board": "esp32s3-devkitc-1",
+  "tags": ["wifi", "https", "http", "bmp280", "temperature", "pressure", "esp32-s3"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

@@ -1,0 +1,217 @@
+//! A scene's `network` as the commands see it: the MQTT relay Block reads the network, publishes
+//! as the broker and changes the access point, and a Wi-Fi sketch in a scene without `network`
+//! stops with a hint to add one, and a wrong password warns `network.join`.
+
+#![cfg(target_os = "linux")]
+
+#[allow(dead_code)]
+#[path = "session/harness.rs"]
+mod harness;
+mod live;
+#[path = "registry_env.rs"]
+mod registry_env;
+
+use std::fs;
+
+use tempfile::TempDir;
+
+use harness::Runtime;
+use live::common;
+
+const RELAY: &str = "devkitc-wifi-mqtt-relay";
+
+/// The relay Block in a folder of its own, beside a link to the repo's parts, with `test` as
+/// its only test.
+fn relay(test: &str) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let block = dir.path().join("blocks").join(RELAY);
+    common::copy_dir(&common::repo().join("blocks").join(RELAY), &block);
+    std::os::unix::fs::symlink(common::repo().join("parts"), dir.path().join("parts")).unwrap();
+    fs::remove_dir_all(block.join("tests")).unwrap();
+    fs::create_dir(block.join("tests")).unwrap();
+    fs::write(block.join("tests/wifi.test"), test).unwrap();
+    dir
+}
+
+#[test]
+fn the_relay_reads_the_network_takes_a_publish_and_rejoins_after_the_access_point_drops() {
+    let dir = relay(
+        "open\n\
+         step --until @board.wifi connected --timeout 5s\n\
+         get network\n\
+         get network.aps.home\n\
+         get @board.wifi\n\
+         get @board.wifi.ip\n\
+         step --until network.mqtt state/relay off --timeout 5s\n\
+         set network.mqtt.publish cmd/relay on\n\
+         step --until network.mqtt state/relay on --timeout 1s\n\
+         get network.mqtt state/relay\n\
+         expect network contains \"mqtt broker pub cmd/relay on\"\n\
+         expect network contains \"mqtt board pub state/relay on\"\n\
+         set network.aps.home.rssi -80\n\
+         get network.aps.home.rssi\n\
+         set network.aps.home.up false\n\
+         step 1ms\n\
+         expect @board.wifi disconnected\n\
+         expect network contains \"home down\"\n\
+         set network.aps.home.up true\n\
+         step --until @board.wifi connected --timeout 15s\n\
+         expect @board.wifi.ip 192.168.1.100\n\
+         expect no diagnostics\n",
+    );
+    let run = Runtime::new()
+        .orbe(&dir.path().join("blocks").join(RELAY), &["test", "-v"])
+        .ok();
+    let out = &run.stdout;
+    assert!(out.ends_with("1 passed, 0 failed\n"), "{out}");
+    for line in [
+        "2026-01-01T00:00:00Z; home \"orbe-lab\" up ch 6 -50 dBm; board 192.168.1.100",
+        "  home \"orbe-lab\" up ch 6 -50 dBm\n",
+        "  board.wifi connected home 192.168.1.100 -50 dBm\n",
+        "  board.wifi.ip 192.168.1.100\n",
+        "  published \"on\" on cmd/relay at t=",
+        "network mqtt broker pub cmd/relay on",
+        "passed network contains \"mqtt board pub state/relay on\"",
+        "  set network.aps.home.rssi to -80 at t=",
+        "  -80\n",
+        "network home down",
+        "network home up",
+    ] {
+        assert!(out.contains(line), "{line:?} in\n{out}");
+    }
+}
+
+/// What a command printed, on either stream. A live command prints its error on stdout.
+fn said(run: &harness::Run) -> String {
+    format!("{}{}", run.stdout, run.stderr)
+}
+
+#[test]
+fn a_fixed_key_a_wildcard_topic_and_an_unknown_path_are_refused_live() {
+    let dir = relay("open\nexpect no diagnostics\n");
+    let root = dir.path().join("blocks").join(RELAY);
+    let runtime = Runtime::new();
+    runtime.orbe(&root, &["open"]).ok();
+    let run = runtime.orbe(&root, &["set", "network.aps.home.ssid", "other"]);
+    assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        said(&run).contains("error[not_settable]"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+    let run = runtime.orbe(&root, &["set", "network.mqtt.publish", "cmd/#", "on"]);
+    assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        said(&run).contains("`+` or `#`"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+    let run = runtime.orbe(&root, &["get", "network.aps.shop"]);
+    assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(said(&run).contains("shop"), "{}{}", run.stdout, run.stderr);
+    let run = runtime
+        .orbe(&root, &["set", "network.aps.home.rssi", "-80"])
+        .ok();
+    assert!(run.stdout.contains("-80"), "{}", run.stdout);
+    let run = runtime.orbe(&root, &["set", "network.aps.home.rssi", "-10"]);
+    assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        said(&run).contains("-100 to -20"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+    runtime.orbe(&root, &["close"]).ok();
+}
+
+#[test]
+fn a_wifi_sketch_in_a_scene_without_network_stops_with_a_hint_to_add_one() {
+    let dir = relay("open\nstep 2s\nexpect no diagnostics\n");
+    let root = dir.path().join("blocks").join(RELAY);
+    let scene = fs::read_to_string(root.join("scene.jsonc")).unwrap();
+    let start = scene.find("  \"network\": {").unwrap();
+    let end = start + scene[start..].find("\n  },\n").unwrap() + "\n  },\n".len();
+    let without = scene[..start].to_string() + &scene[end..];
+    let without = without.replace("\"format\": 2", "\"format\": 1");
+    fs::write(root.join("scene.jsonc"), without).unwrap();
+    let run = Runtime::new().orbe(&root, &["test"]);
+    assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("chip.unsupported_setting")
+            && run
+                .stdout
+                .contains("the sketch started the radio and the scene has no `network`"),
+        "{}",
+        run.stdout
+    );
+
+    let runtime = Runtime::new();
+    runtime.orbe(&root, &["open"]).ok();
+    let run = runtime.orbe(&root, &["get", "network"]);
+    assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        said(&run).contains("the scene has no `network`"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+    let run = runtime.orbe(&root, &["step", "2s"]);
+    assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        said(&run).contains("the sketch started the radio and the scene has no `network`; add `network` to scene.jsonc"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+    let run = runtime.orbe(&root, &["snapshot"]).ok();
+    assert!(
+        run.stdout.contains("the Wi-Fi and Bluetooth radio, at 0x")
+            && run
+                .stdout
+                .contains("which runs only when the scene has `network`"),
+        "{}",
+        run.stdout
+    );
+    runtime.orbe(&root, &["close"]).ok();
+}
+
+#[test]
+fn a_wrong_password_leaves_with_reason_15_and_warns_network_join() {
+    let dir = relay("open\nexpect no diagnostics\n");
+    let root = dir.path().join("blocks").join(RELAY);
+    let scene = fs::read_to_string(root.join("scene.jsonc")).unwrap();
+    let wrong = scene.replace(
+        "\"password\": \"breadboard\"",
+        "\"password\": \"wrongpass\"",
+    );
+    assert_ne!(scene, wrong);
+    fs::write(root.join("scene.jsonc"), wrong).unwrap();
+    let runtime = Runtime::new();
+    runtime.orbe(&root, &["open"]).ok();
+    runtime
+        .orbe(
+            &root,
+            &[
+                "step",
+                "--until",
+                "network contains \"board left home reason 15\"",
+                "--timeout",
+                "10s",
+            ],
+        )
+        .ok();
+    let run = runtime.orbe(&root, &["get", "@board.wifi"]).ok();
+    assert!(run.stdout.contains("disconnected"), "{}", run.stdout);
+    let run = runtime.orbe(&root, &["snapshot"]).ok();
+    assert!(
+        run.stdout.contains("warning[network.join]")
+            && run
+                .stdout
+                .contains("the password the sketch passes to WiFi.begin is not the access point's"),
+        "{}",
+        run.stdout
+    );
+    runtime.orbe(&root, &["close"]).ok();
+}

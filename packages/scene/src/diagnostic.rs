@@ -20,6 +20,8 @@ pub enum Code {
     Param,
     /// A `world` quantity the table lacks, a value outside its range, or a step out of order.
     World,
+    /// A `network` value outside its rule, a second access point, or `network` in format 1.
+    Network,
     Layout,
     Wires,
     NotSimulated,
@@ -69,6 +71,7 @@ impl Code {
             Code::UnknownPin => "scene.unknown_pin",
             Code::Param => "scene.param",
             Code::World => "scene.world",
+            Code::Network => "scene.network",
             Code::Layout => "scene.layout",
             Code::Wires => "scene.wires",
             Code::NotSimulated => "not_simulated",

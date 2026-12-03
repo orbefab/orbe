@@ -56,8 +56,9 @@ use crate::tran::Rows;
 pub use crate::ratings::SupplyMark;
 pub use crate::serial::SerialByte;
 pub use session::{
-    Applied, DeviceEvent, Display, EdgeCursor, Input, Leds, MqttPublishReject, Planned, Probe,
-    Refused, Rejected, Serial, SerialCursor, Session, Setting, Status, WorldApplied, WorldChange,
+    Applied, DeviceEvent, Display, EdgeCursor, Input, Leds, MqttPublishReject, NetworkReject,
+    Planned, Probe, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status,
+    WorldApplied, WorldChange,
 };
 pub use topology::floating_nets;
 
@@ -100,6 +101,15 @@ pub struct RunStats {
     pub set_by_watch: u64,
     /// Solves after a landing whose chips, sources or contacts changed.
     pub restarts: u64,
+    /// Landings that take the first step of a segment a chip's or a core's edge started, whose
+    /// plan is the time its stores take to move their tolerance at their slopes, and the tries
+    /// before them rejected for their error.
+    pub restart_estimates: u64,
+    pub restart_estimate_rejections: u64,
+    /// Landings whose error set the next step, by what held it: the growth cap, because the
+    /// error was far under its tolerance, or the error.
+    pub grown_at_cap: u64,
+    pub error_limited: u64,
     pub iterations: u64,
     /// The operating point at t = 0.
     pub start_iterations: u64,
@@ -133,6 +143,9 @@ pub struct RunStats {
     /// The parts whose capacitance or inductance had the largest error on the most rejected
     /// tries, most first, at most five, with those counts.
     pub rejecting: Vec<(String, u64)>,
+    /// The parts whose capacitance or inductance set the first step of the most segments a
+    /// chip's or a core's edge started, most first, at most five, with those counts.
+    pub restart_pacing: Vec<(String, u64)>,
 }
 
 /// What `orbe-run run` makes of netlist.json bytes: the results and the folder they render to.

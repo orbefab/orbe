@@ -1,0 +1,16 @@
+// Two access points, where a scene holds one.
+{
+  "format": 2,
+  "parts": {
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "ground": "led1.cathode",
+  "wires": [["r1.b", "led1.anode"], ["led1.cathode", "r1.a"]],
+  "network": {
+    "aps": {
+      "home": { "ssid": "orbe-lab" },
+      "shop": { "ssid": "orbe-shop" },
+    },
+  },
+}

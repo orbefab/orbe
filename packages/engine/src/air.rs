@@ -15,6 +15,26 @@ pub(crate) const SIGNAL: Signal = Signal {
     noise_dbm: -95,
 };
 
+/// The signal a netlist's `rssi_dbm` may set, in dBm.
+pub(crate) const RSSI_DBM: std::ops::RangeInclusive<i8> = -100..=-20;
+
+/// The netlist network's state at t = 0 beside its `Config`: whether the access point is up,
+/// and the signal each station hears from it and it from each station.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Link {
+    pub(crate) up: bool,
+    pub(crate) rssi_dbm: i8,
+}
+
+impl Default for Link {
+    fn default() -> Link {
+        Link {
+            up: true,
+            rssi_dbm: SIGNAL.rssi_dbm,
+        }
+    }
+}
+
 /// The network as an active core with no part: no pins, no drives, and its frames on the air.
 /// `Clone` is the checkpoint, and its scene data sits behind an `Arc` every copy shares.
 #[derive(Clone, Debug)]
@@ -24,6 +44,8 @@ pub(crate) struct Net {
     aired: Option<AirFrame>,
     /// The rows it made, in order, until a delivery stages them.
     rows: Vec<Row>,
+    /// How each station hears it, and it hears each station.
+    signal: Signal,
 }
 
 impl Net {
@@ -80,6 +102,15 @@ impl Net {
         &self.network
     }
 
+    /// How each station hears it, and it hears each station.
+    pub(crate) fn signal(&self) -> Signal {
+        self.signal
+    }
+
+    pub(crate) fn set_signal(&mut self, rssi_dbm: i8) {
+        self.signal.rssi_dbm = rssi_dbm;
+    }
+
     /// Hands over and drops each row it made at or before `through`, in order.
     pub(crate) fn drain_rows(&mut self, through: Time, made: impl FnMut(Row)) {
         let ended = self.rows.partition_point(|row| row.at <= through);
@@ -95,8 +126,21 @@ impl Net {
     }
 }
 
-/// The active chip of the netlist's `network`.
-pub(crate) fn chip(config: &orbe_net::Config) -> Chip {
+/// The active chip of the netlist's `network`. An access point down at t = 0 is taken down
+/// there, before anything runs.
+pub(crate) fn chip(config: &orbe_net::Config, link: Link) -> Chip {
+    let mut net = Net {
+        network: Network::new(config.clone()),
+        aired: None,
+        rows: Vec::new(),
+        signal: Signal {
+            rssi_dbm: link.rssi_dbm,
+            ..SIGNAL
+        },
+    };
+    if !link.up {
+        net.with_network(|network| network.set_up(Time::ZERO, false));
+    }
     Chip {
         part: None,
         outputs: Vec::new(),
@@ -109,11 +153,7 @@ pub(crate) fn chip(config: &orbe_net::Config) -> Chip {
         supply: None,
         draw: None,
         takes: Default::default(),
-        core: Core::Net(Box::new(Net {
-            network: Network::new(config.clone()),
-            aired: None,
-            rows: Vec::new(),
-        })),
+        core: Core::Net(Box::new(net)),
     }
 }
 
