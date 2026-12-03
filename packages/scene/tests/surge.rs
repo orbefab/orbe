@@ -157,6 +157,14 @@ fn sample(dir: &Path, times: &[u64]) -> Vec<String> {
 
 /// The rating messages present at `at`, as a user reads them.
 fn messages(id: &str, extra: &str, current: &str, reverse: bool, at: u64) -> Vec<String> {
+    found(id, extra, current, reverse, at)
+        .into_iter()
+        .map(|(message, _)| message)
+        .collect()
+}
+
+/// The rating warnings present at `at`, each as its message and the `t_ps` it first went over.
+fn found(id: &str, extra: &str, current: &str, reverse: bool, at: u64) -> Vec<(String, u64)> {
     let project = scene(id, extra, current, reverse);
     let netlist = orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc"))
         .unwrap_or_else(|found| panic!("{found:#?}"));
@@ -167,7 +175,10 @@ fn messages(id: &str, extra: &str, current: &str, reverse: bool, at: u64) -> Vec
         .diagnostics()
         .iter()
         .filter(|d| matches!(d, Diagnostic::RatingCurrent(_) | Diagnostic::RatingPower(_)))
-        .map(|d| d.message_with(&|r| r.to_string()))
+        .map(|d| {
+            let first = d.at().expect("a rating warning has a time").as_ps();
+            (d.message_with(&|r| r.to_string()), first)
+        })
         .collect()
 }
 
@@ -258,34 +269,47 @@ fn a_legal_1n4733a_reverse_surge_stays_quiet_and_a_longer_one_warns() {
         Vec::<String>::new(),
         "0.89 A reverse for the sheet's 8.3 ms"
     );
+    // From 1 ms the mean of 8.45325 W passes 1.005 W, the first reading that rounds over 1 W,
+    // `67 ms * ln(8.45325 / (8.45325 - 1.005))` later, at 9.4803173 ms. The mean of 0.89 A
+    // passes 0.1965 A `34 ms * ln(0.89 / (0.89 - 0.1965))` later, at 9.4819876 ms. So power
+    // is listed first. Each counts its time over up to the last accepted step before 21 ms,
+    // at 17.252929 ms.
     let held_surge = held(0.89);
-    let warned = messages("zener-1n4733a", "", &held_surge, true, 21 * MS);
+    let warned = found("zener-1n4733a", "", &held_surge, true, 21 * MS);
     assert_eq!(
         warned,
         vec![
-            "#d1.i averages 0.338 A with a 34 ms time constant while it is 0.89 A, over its 0.196 A rating".to_string(),
-            "#d1.p averages 1.82 W with a 67 ms time constant while it is 8.45 W, over its 1 W rating".to_string(),
+            ("#d1.p averages 1.82 W with a 67 ms time constant while it is 8.45 W, over its 1 W rating for 7772611686 ps".to_string(), 9_480_317_314),
+            ("#d1.i averages 0.338 A with a 34 ms time constant while it is 0.89 A, over its 0.196 A rating for 7770941418 ps".to_string(), 9_481_987_582),
         ]
     );
 }
 
-/// 4.02 A is just over the CD1206's 4 A surge peak. The current peak warns at once. Power is
-/// never over now: the filter warns once the heat crosses.
+/// 4.02 A is just over the CD1206's 4 A surge peak. The current peak warns at once, from the
+/// source's edge at 1 ms. Power is never over now: the filter warns once the heat crosses.
 #[test]
 fn a_cd1206_just_over_its_surge_peak_warns_on_current_at_once() {
-    let early = messages("diode-cd1206", "", &held(4.02), false, 1_100_000_000);
+    // The last accepted step before 1.1 ms is 1 ns past the edge, so the peak has been over
+    // for those 1000 ps.
+    let early = found("diode-cd1206", "", &held(4.02), false, 1_100_000_000);
     assert_eq!(
         early,
-        vec!["#d1.i peaks at 4.02 A, over its 4 A rating".to_string()]
+        vec![(
+            "#d1.i peaks at 4.02 A, over its 4 A rating for 1000 ps".to_string(),
+            MS
+        )]
     );
-    let later = messages("diode-cd1206", "", &held(4.02), false, 2 * MS);
+    // The mean of 16.285 W passes 0.4005 W `10.2 ms * ln(16.285 / (16.285 - 0.4005))` past
+    // the edge, at 1.253988 ms, and counts its time over up to the last accepted step before
+    // 2 ms, at 1.524289 ms.
+    let later = found("diode-cd1206", "", &held(4.02), false, 2 * MS);
     assert!(
         later.iter().any(|w| {
-            w == "#d1.p averages 0.816 W with a 10.2 ms time constant while it is 16.3 W, over its 0.4 W rating"
+            *w == ("#d1.p averages 0.816 W with a 10.2 ms time constant while it is 16.3 W, over its 0.4 W rating for 270300793 ps".to_string(), 1_253_988_207)
         }),
         "{later:?}"
     );
-    assert!(later.iter().all(|w| !w.contains(" now")), "{later:?}");
+    assert!(later.iter().all(|(w, _)| !w.contains(" now")), "{later:?}");
 }
 
 /// An LED held inside its pulse peak is over now on power.
