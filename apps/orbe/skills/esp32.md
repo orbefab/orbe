@@ -80,6 +80,7 @@ expect @led1 off
 - `Serial` reaches `serial` on UART0, or over USB Serial/JTAG with `CDCOnBoot=cdc` in the FQBN. USB Serial/JTAG claims GPIO19 and GPIO20 and pulls GPIO20 up until `pinMode` or `gpio_config` clears `USB_PAD_ENABLE`. That also detaches the USB console.
 - These run: the pins, the one-shot ADC, the temperature sensor, PCNT, LEDC, RMT channel 0, SPI2, SPI3, I2C0 and I2C1 as masters, UART0 to UART2, the timers and both cores.
 - Wi-Fi runs when the scene has `network`. Load `orbe skills get wifi`.
+- Light sleep works with `esp_light_sleep_start()` and a timer wakeup. GPIO outputs stay held, Serial resumes after wake and Wi-Fi stays associated across it. Deep sleep, power-down domains and other wakeup sources stop the run with `error[chip.unsupported_setting]`. Sleep current draw is not simulated.
 - PCNT runs all four units from real pin edges, with quadrature counting, the glitch filter, limits, thresholds and interrupts. `ESP32Encoder` works.
 - `temperatureRead()` reads `world` temperature. Chip self-heating is not simulated.
 - Hardware SHA, AES and RSA run through mbedTLS and GDMA.

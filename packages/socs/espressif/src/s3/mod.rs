@@ -56,6 +56,7 @@ mod rom;
 mod rsa;
 mod sar;
 mod sha;
+mod sleep;
 mod soc;
 mod spi1;
 mod spi2;
@@ -197,8 +198,6 @@ pub enum Refused {
     /// An access to a register of this block, which the model does not simulate, and the
     /// words that say what the block is.
     Unsimulated(&'static str, &'static str),
-    /// `RTC_CNTL_SLEEP_EN`.
-    Sleep,
 }
 
 /// Where a run stopped before its limit.
@@ -272,6 +271,20 @@ pub struct Boot<'a> {
     pub segments: &'a [Segment],
 }
 
+/// An active light-sleep suspension, during which both cores and the digital clocks are gated
+/// while `RC_SLOW_CLK` advances the RTC main timer and any unpaused RTC watchdog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Sleeping {
+    /// Tick at which the chip entered light sleep.
+    entered: Tick,
+    /// Current timeline position reported by [`Esp32s3::now`] while sleeping.
+    cursor: Tick,
+    /// Tick at which the RTC wakeup state machine resumes the digital domain.
+    wake: Tick,
+    /// `RTC_CNTL_WAKEUP_CAUSE` bit latched on wake.
+    cause: u32,
+}
+
 /// One ESP32-S3 running its firmware, on the timeline a run sees.
 ///
 /// [`Esp32s3::run_until`] runs to a cycle and reports each image change, each SPI2 transfer's
@@ -281,6 +294,8 @@ pub struct Boot<'a> {
 pub struct Esp32s3 {
     cores: Cores,
     soc: Soc,
+    /// Active light-sleep interval, when the digital domain is suspended.
+    sleeping: Option<Sleeping>,
     /// The drive of each netted pad, as the last reported image left it.
     shown: [PadDrive; PADS],
     /// The tick of an image change not reported yet.
@@ -485,6 +500,7 @@ impl Esp32s3 {
             cores: Cores::new(core),
             shown: soc.image(),
             soc,
+            sleeping: None,
             changed: None,
             sampled: None,
             reported: [0; 2],
@@ -517,12 +533,17 @@ impl Esp32s3 {
     /// or before it. `None` when the chip reached the limit, or ended before.
     pub fn run_until(&mut self, limit: Tick) -> Option<Halt> {
         loop {
-            self.soc.settle_aes(self.now());
-            self.settle_ledc();
-            self.settle_i2c(limit);
-            self.settle_rmt();
-            self.settle_uart();
-            self.settle_sar();
+            if self
+                .sleeping
+                .is_none_or(|sleep| sleep.cursor == sleep.entered)
+            {
+                self.soc.settle_aes(self.now());
+                self.settle_ledc();
+                self.settle_i2c(limit);
+                self.settle_rmt();
+                self.settle_uart();
+                self.settle_sar();
+            }
             if let Some(halt) = self.next_halt() {
                 if halt.at() > limit {
                     return None;
@@ -533,6 +554,42 @@ impl Esp32s3 {
             if self.ended || self.fault.is_some() || self.restarted.is_some() || self.now() > limit
             {
                 return None;
+            }
+            if let Some(mut sleep) = self.sleeping {
+                if let Some(expiry) = self
+                    .soc
+                    .watchdogs
+                    .rtc_sleep_deadline()
+                    .filter(|expiry| expiry.at < sleep.wake)
+                {
+                    if expiry.at > limit {
+                        sleep.cursor = Tick(limit.0 + 1);
+                        self.sleeping = Some(sleep);
+                        return None;
+                    }
+                    sleep.cursor = expiry.at;
+                    self.sleeping = Some(sleep);
+                    if let Action::Reset(reset) = expiry.action {
+                        let fault = Fault::Watchdog {
+                            watchdog: expiry.watchdog,
+                            stage: expiry.stage,
+                            reset,
+                        };
+                        self.fault = Some((expiry.at, fault));
+                    } else {
+                        self.soc.watchdogs.run_out(expiry);
+                    }
+                    continue;
+                }
+                if sleep.wake > limit {
+                    sleep.cursor = Tick(limit.0 + 1);
+                    self.sleeping = Some(sleep);
+                    return None;
+                }
+                self.sleeping = None;
+                self.soc
+                    .wake_from_sleep(sleep.entered, sleep.wake, sleep.cause);
+                continue;
             }
             let watchdog = self.soc.watchdogs.deadline();
             let due = watchdog.map(|expiry| self.soc.clock.round_up(expiry.at));
@@ -621,6 +678,20 @@ impl Esp32s3 {
                     continue;
                 }
                 self.soc.watchdogs.run_out(expiry);
+            }
+            if let Some(req) = self.soc.sleep_request.take()
+                && self.fault.is_none()
+            {
+                let entered = self.now();
+                let wake = req.wake.max(Tick(entered.0 + 1));
+                self.soc.enter_sleep(entered);
+                self.sleeping = Some(Sleeping {
+                    entered,
+                    cursor: entered,
+                    wake,
+                    cause: req.cause,
+                });
+                continue;
             }
             let core = self.cores.core(id);
             let pc = Pc {
@@ -868,7 +939,11 @@ impl Esp32s3 {
 
     /// The tick through which both cores have run everything.
     fn now(&self) -> Tick {
-        self.soc.clock.tick(self.cores.reached())
+        if let Some(sleep) = self.sleeping {
+            sleep.cursor
+        } else {
+            self.soc.clock.tick(self.cores.reached())
+        }
     }
 
     /// The earliest halt the core has reached and not reported. An image change and the records
@@ -1066,6 +1141,12 @@ impl Esp32s3 {
     /// through `at`. A core in `WAITI` polls on the first cycle after `at`, so a pad edge reaches
     /// it at the same cycle however the run splits.
     pub fn input(&mut self, at: Tick, pads: impl IntoIterator<Item = (u8, bool)>) {
+        if self.sleeping.is_some() {
+            for (gpio, level) in pads {
+                self.soc.gpio.set_pad_sleeping(gpio, level);
+            }
+            return;
+        }
         // Each return from a run unparks both cores. A change that keeps one parked must rouse
         // it here.
         debug_assert!(!self.cores.parked(), "an input at {at:?} met a parked core");
@@ -1788,7 +1869,11 @@ mod tests {
             (out, 1 << 2, Refused::Register("GDMA", "write_back")),
             (gdma + 0x20, 1 << 23, Refused::Register("GDMA", "restart")),
             (out + 0x20, 1 << 22, Refused::Register("GDMA", "restart")),
-            (RTC_CNTL + 0x18, 1 << 31, Refused::Sleep),
+            (
+                RTC_CNTL + 0x18,
+                1 << 31,
+                Refused::Register("RTC_CNTL", "no_wakeup"),
+            ),
             (0x6000_000c, 1 << 5, Refused::Interrupt("UART0")),
         ];
         for (address, value, why) in refused {
@@ -1796,8 +1881,10 @@ mod tests {
             let mut chip = program.chip();
             chip.soc
                 .restore(SYSTEM + 0x18, 1 << 6 | 1 << 16 | 1 << 11 | 1 << 2 | 1 << 5);
-            chip.soc
-                .restore(SYSTEM + 0x1c, 1 << 1 | 1 << 2 | 1 << 3 | 1 << 6 | 1 << 9);
+            chip.soc.restore(
+                SYSTEM + 0x1c,
+                1 << 1 | 1 << 2 | 1 << 3 | 1 << 6 | 1 << 9 | 1 << 10,
+            );
             chip.soc.restore(SYSTEM + 0x24, 0);
             assert_eq!(
                 chip.run_until(c(1000)),
@@ -2224,12 +2311,7 @@ mod tests {
     /// running counts, and on `GPIO_PINn` only a change of a synchronizer or `CONFIG` bit.
     #[test]
     fn each_change_to_a_register_whose_effect_does_not_run_is_listed_and_kept() {
-        let system = [
-            (0x18, 1 << 29),
-            (0x1c, 1 << 10),
-            (0x20, 1 << 1),
-            (0x24, 1 << 10),
-        ];
+        let system = [(0x18, 1 << 29), (0x20, 1 << 1)];
         let spi0 = (0x18..=0x20)
             .step_by(4)
             .map(|offset| (0x6000_3000 + offset, 0x40));
@@ -4579,5 +4661,458 @@ mod tests {
         assert_eq!(got[0].data, [0xa1, 0xa2, 0xa3, 0xa4]);
         assert_eq!(got[1].peripheral, "SPI2");
         assert_eq!(got[1].data, [1, 2, 3, 4, 5, 6, 7, 8]);
+    }
+
+    /// Programs a bare-metal sequence that drives GPIO4 high, sets up timer wakeup for
+    /// `sleep_slow` slow-clock cycles, enters light sleep, polls `RTC_CNTL_INT_RAW` for wakeup or
+    /// reject, then drives GPIO5 high and loops.
+    fn light_sleep_program(sleep_slow: u32, timer1: u32, timer5: u32, reject_conf: u32) -> Program {
+        let mut program = Program::new(&[
+            GPIO + 0x08,                       // 0: GPIO_OUT_W1TS_REG
+            1 << 4,                            // 1: GPIO4
+            GPIO + 0x24,                       // 2: GPIO_ENABLE_W1TS_REG
+            (1 << 4) | (1 << 5),               // 3: GPIO4 | GPIO5
+            RTC_CNTL + sleep::TIMER1,          // 4
+            timer1,                            // 5
+            RTC_CNTL + sleep::TIMER5,          // 6
+            timer5,                            // 7
+            RTC_CNTL + sleep::WAKEUP_STATE,    // 8
+            sleep::RTC_TIMER_TRIG_EN << 15,    // 9
+            RTC_CNTL + sleep::SLP_REJECT_CONF, // 10
+            reject_conf,                       // 11
+            RTC_CNTL + sleep::SLP_TIMER0,      // 12
+            sleep_slow,                        // 13
+            RTC_CNTL + sleep::SLP_TIMER1,      // 14
+            1 << 16,                           // 15: MAIN_TIMER_ALARM_EN
+            RTC_CNTL + sleep::INT_CLR,         // 16
+            0x3,                               // 17: SLP_WAKEUP | SLP_REJECT
+            RTC_CNTL + sleep::STATE0,          // 18
+            1 << 31,                           // 19: SLEEP_EN
+            RTC_CNTL + sleep::INT_RAW,         // 20
+            1 << 5,                            // 21: GPIO5
+        ]);
+        // Enable GPIO4 & GPIO5 outputs, drive GPIO4 high.
+        program
+            .l32r(2, 2)
+            .l32r(3, 3)
+            .rri8(6, 3, 2, 0)
+            .l32r(2, 0)
+            .l32r(3, 1)
+            .rri8(6, 3, 2, 0);
+        // Configure TIMER1, TIMER5, WAKEUP_STATE, SLP_REJECT_CONF, SLP_TIMER0/1, INT_CLR, STATE0.
+        for &(addr, val) in &[
+            (4, 5),
+            (6, 7),
+            (8, 9),
+            (10, 11),
+            (12, 13),
+            (14, 15),
+            (16, 17),
+            (18, 19),
+        ] {
+            program.l32r(2, addr).l32r(3, val).rri8(6, 3, 2, 0);
+        }
+        // Poll INT_RAW until bit 0 or bit 1 is set, then drive GPIO5 high.
+        program.l32r(2, 20).l32r(4, 17);
+        let poll = program.pc();
+        // l32i a3, a2, 0; and a3, a3, a4; beqz a3, poll
+        program
+            .rri8(2, 3, 2, 0)
+            .raw(&[4 << 4, 3 << 4 | 3, 0x10])
+            .beqz(3, poll);
+        // Drive GPIO5 high, then spin.
+        program.l32r(2, 0).l32r(3, 21).rri8(6, 3, 2, 0).raw(&LOOP);
+        program
+    }
+
+    #[test]
+    fn light_sleep_wakes_on_timer_holds_gpio_freezes_timers_and_matches_chunked_runs() {
+        // TIMER1: XTL_BUF_WAIT = 20, CK8M_WAIT = 5. TIMER5: MIN_SLP_VAL = 2.
+        let timer1 = (20 << 14) | (5 << 6);
+        let timer5 = 2 << 8;
+        let sleep_slow = 1000u32;
+        let program = light_sleep_program(sleep_slow, timer1, timer5, 0);
+        let mut chip = program.chip_on(&[4, 5, 6]);
+        // Disable TIMG0 WDT so it stays quiet; start SYSTIMER unit 0 and TIMG0 T0.
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        chip.soc.systimer.write(Tick(0), 0x00, 1 << 30);
+        chip.soc
+            .watchdogs
+            .write_timg(Tick(0), 0, 0x00, 1 << 31 | 1 << 30 | 2 << 13)
+            .unwrap();
+        // Enable falling-edge interrupt on GPIO6 so we can verify sleep ignores pin edges.
+        chip.soc
+            .gpio
+            .write_at(Tick(0), 0x74 + 4 * 6, 2 << 7)
+            .unwrap();
+        chip.soc.gpio.set_pad(6, true);
+
+        let mut chunked = chip.clone();
+        // Run straight to 10 ms.
+        let limit = Tick(4_800_000);
+        let mut straight_halts = Vec::new();
+        while let Some(halt) = chip.run_until(limit) {
+            straight_halts.push((halt, chip.drive(4), chip.drive(5)));
+        }
+        // Outputs enabled (Low/Low), GPIO4 rose before sleep (High/Low), then GPIO5 rose only
+        // after wakeup (~1029 slow cycles = ~7.57 ms).
+        assert_eq!(straight_halts.len(), 3, "{straight_halts:?}");
+        assert_eq!(straight_halts[0].1, PadDrive::Low);
+        assert_eq!(straight_halts[0].2, PadDrive::Low);
+        assert_eq!(straight_halts[1].1, PadDrive::High);
+        assert_eq!(straight_halts[1].2, PadDrive::Low);
+        let wake_halt_at = straight_halts[2].0.at();
+        assert_eq!(straight_halts[2].1, PadDrive::High);
+        assert_eq!(straight_halts[2].2, PadDrive::High);
+        // Expected wakeup tick: 1000 + 20 (XTL) + 5 (CK8M) + 4 (WAKEUP_DELAY) = 1029 slow cycles.
+        let expected_wake =
+            (1029u128 * u128::from(TICK_HZ)).div_ceil(u128::from(sleep::SLOW_HZ)) as u64;
+        assert!(
+            wake_halt_at.0 >= expected_wake && wake_halt_at.0 <= expected_wake + 2_000,
+            "wake halt at {wake_halt_at:?}, expected ~{expected_wake}"
+        );
+        // Wakeup cause is RTC_TIMER_TRIG_EN.
+        assert_eq!(
+            chip.load_word(RTC_CNTL + sleep::SLP_WAKEUP_CAUSE),
+            Ok(sleep::RTC_TIMER_TRIG_EN)
+        );
+        // RTC main timer advanced past 1029 slow cycles (10 ms at 136 kHz = 1360 cycles).
+        assert_eq!(
+            chip.soc.sleep.count(limit),
+            (u128::from(limit.0) * u128::from(sleep::SLOW_HZ) / u128::from(TICK_HZ)) as u64
+        );
+        // SYSTIMER was frozen during the ~7.57 ms sleep, so at 10 ms its count is well under 3 ms
+        // of 16 MHz ticks (< 48_000), whereas 10 ms unpaused would be 160_000.
+        chip.soc.systimer.write(limit, 0x04, 1 << 30);
+        let sys_lo = chip.soc.systimer.read(limit, 0x44).unwrap();
+        assert!(
+            sys_lo < 50_000,
+            "SYSTIMER should freeze during sleep: {sys_lo}"
+        );
+        // TIMG0 T0 was likewise frozen during sleep (< 3 ms at 20 MHz = 60_000).
+        chip.soc.watchdogs.write_timg(limit, 0, 0x0c, 1).unwrap();
+        let t0_lo = chip.soc.watchdogs.read_timg(limit, 0, 0x04).unwrap();
+        assert!(
+            t0_lo < 65_000,
+            "TIMG0 T0 should freeze during sleep: {t0_lo}"
+        );
+
+        // Chunked run (500 us slices, with external GPIO6 toggle mid-sleep) must match bit-for-bit
+        // on all halts and drives, and must NOT latch a GPIO6 edge interrupt while sleeping.
+        let mut chunked_halts = Vec::new();
+        let mut t = 0u64;
+        let step = 240_000u64; // 500 us
+        while t < limit.0 {
+            let next = (t + step).min(limit.0);
+            while let Some(halt) = chunked.run_until(Tick(next)) {
+                chunked_halts.push((halt, chunked.drive(4), chunked.drive(5)));
+            }
+            if next == 2_400_000 {
+                // Mid-sleep (5 ms): GPIO4 is still held high, and falling GPIO6 does not latch IRQ.
+                assert_eq!(chunked.drive(4), PadDrive::High);
+                assert_eq!(chunked.drive(5), PadDrive::Low);
+                chunked.input(Tick(next), [(6, false)]);
+                assert_eq!(chunked.soc.gpio.pending() & (1 << 6), 0);
+            }
+            t = next;
+        }
+        assert_eq!(chunked_halts, straight_halts);
+        assert_eq!(chunked.soc.gpio.pending() & (1 << 6), 0);
+    }
+
+    #[test]
+    fn light_sleep_rejects_past_alarm_immediately_when_reject_enabled() {
+        let timer1 = (20 << 14) | (5 << 6);
+        let timer5 = 2 << 8;
+        // Target = 0 (already due) with LIGHT_SLP_REJECT_EN and timer reject enabled.
+        let reject_conf = (1 << 30) | (sleep::RTC_TIMER_TRIG_EN << 12);
+        let program = light_sleep_program(0, timer1, timer5, reject_conf);
+        let mut chip = program.chip_on(&[4, 5]);
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+
+        let mut halts = Vec::new();
+        while let Some(halt) = chip.run_until(c(500)) {
+            halts.push((halt, chip.drive(4), chip.drive(5)));
+        }
+        assert_eq!(halts.len(), 3, "{halts:?}");
+        // GPIO5 rose within a few dozen cycles (no sleep occurred).
+        assert!(
+            halts[2].0.at() < c(200),
+            "rejected sleep should not suspend: {:?}",
+            halts[2].0
+        );
+        assert_eq!(
+            chip.load_word(RTC_CNTL + sleep::SLP_REJECT_CAUSE),
+            Ok(sleep::RTC_TIMER_TRIG_EN)
+        );
+        assert_eq!(
+            chip.load_word(RTC_CNTL + sleep::INT_RAW).unwrap() & 0b11,
+            0b10
+        );
+    }
+
+    #[test]
+    fn light_sleep_rtc_wdt_pauses_when_configured_and_fires_when_unpaused() {
+        let timer1 = 0;
+        let timer5 = 2 << 8;
+        // Sleep for 1000 slow cycles (~7.35 ms); RTC WDT stage 0 timeout = 200 slow cycles (~1.47 ms).
+        let program = light_sleep_program(1000, timer1, timer5, 0);
+
+        // 1. With RTC_CNTL_WDT_PAUSE_IN_SLP (bit 9) set: WDT pauses during sleep, chip wakes cleanly.
+        let mut paused = program.chip_on(&[4, 5]);
+        paused
+            .soc
+            .watchdogs
+            .write_timg(Tick(0), 0, 0x48, 0)
+            .unwrap();
+        paused
+            .soc
+            .watchdogs
+            .write_rtc(Tick(0), 0xb0, 0x50d8_3aa1)
+            .unwrap();
+        paused.soc.watchdogs.write_rtc(Tick(0), 0x9c, 200).unwrap();
+        // EN (bit 31) | STG0 = ResetSystem (4 << 28) | PAUSE_IN_SLP (bit 9)
+        paused
+            .soc
+            .watchdogs
+            .write_rtc(Tick(0), 0x98, 1 << 31 | 4 << 28 | 1 << 9)
+            .unwrap();
+        let mut saw_wake = false;
+        while let Some(halt) = paused.run_until(Tick(4_000_000)) {
+            assert!(
+                !matches!(halt, Halt::Fault(..)),
+                "paused WDT should not fire: {halt:?}"
+            );
+            if paused.drive(5) == PadDrive::High {
+                saw_wake = true;
+            }
+        }
+        assert!(saw_wake, "expected wake after paused RTC WDT");
+
+        // 2. With RTC_CNTL_WDT_PAUSE_IN_SLP clear: WDT fires mid-sleep at ~200 slow cycles.
+        let mut unpaused = program.chip_on(&[4, 5]);
+        unpaused
+            .soc
+            .watchdogs
+            .write_timg(Tick(0), 0, 0x48, 0)
+            .unwrap();
+        unpaused
+            .soc
+            .watchdogs
+            .write_rtc(Tick(0), 0xb0, 0x50d8_3aa1)
+            .unwrap();
+        unpaused
+            .soc
+            .watchdogs
+            .write_rtc(Tick(0), 0x9c, 200)
+            .unwrap();
+        unpaused
+            .soc
+            .watchdogs
+            .write_rtc(Tick(0), 0x98, 1 << 31 | 4 << 28)
+            .unwrap();
+        let mut fault = None;
+        while let Some(halt) = unpaused.run_until(Tick(4_000_000)) {
+            if let Halt::Fault(at, f) = halt {
+                fault = Some((at, f));
+                break;
+            }
+        }
+        let (at, f) = fault.expect("unpaused RTC WDT must fire during sleep");
+        assert_eq!(
+            f,
+            Fault::Watchdog {
+                watchdog: Watchdog::Rtc,
+                stage: 0,
+                reset: Reset::Rtc,
+            }
+        );
+        let expected =
+            Tick((400u128 * u128::from(TICK_HZ)).div_ceil(u128::from(sleep::SLOW_HZ)) as u64);
+        assert_eq!(
+            at, expected,
+            "WDT should fire at 200 * RTC_STAGE0_SCALE slow cycles"
+        );
+    }
+
+    #[test]
+    fn light_sleep_refuses_unmodeled_modes_and_active_peripherals() {
+        let cases: &[(&str, u32, u32, &str, &str)] = &[
+            (
+                "deep_sleep",
+                RTC_CNTL + sleep::DIG_PWC,
+                1 << 31,
+                "RTC_CNTL",
+                "deep_sleep",
+            ),
+            (
+                "modem_pd",
+                RTC_CNTL + sleep::DIG_PWC,
+                1 << 30,
+                "RTC_CNTL",
+                "modem_pd",
+            ),
+            (
+                "cpu_pd",
+                RTC_CNTL + sleep::DIG_PWC,
+                1 << 29,
+                "RTC_CNTL",
+                "cpu_pd",
+            ),
+            (
+                "dig_peri_pd",
+                RTC_CNTL + sleep::DIG_PWC,
+                1 << 28,
+                "RTC_CNTL",
+                "dig_peri_pd",
+            ),
+            (
+                "rtc_peri_pd",
+                RTC_CNTL + sleep::PWC,
+                1 << 20,
+                "RTC_CNTL",
+                "rtc_peri_pd",
+            ),
+            (
+                "rtc_mem_pd",
+                RTC_CNTL + sleep::PWC,
+                1 << 10,
+                "RTC_CNTL",
+                "rtc_mem_pd",
+            ),
+            (
+                "vddsdio_pd",
+                RTC_CNTL + sleep::SDIO_CONF,
+                1 << 21,
+                "RTC_CNTL",
+                "vddsdio_pd",
+            ),
+            (
+                "slow_clock",
+                RTC_CNTL + sleep::CLK_CONF,
+                1 << 30,
+                "RTC_CNTL",
+                "slow_clock",
+            ),
+            (
+                "wakeup_source",
+                RTC_CNTL + sleep::WAKEUP_STATE,
+                (1 << 3 | 1 << 5) << 15,
+                "RTC_CNTL",
+                "wakeup_source",
+            ),
+        ];
+        for &(label, reg, val, block, setting) in cases {
+            let mut program = Program::new(&[
+                RTC_CNTL + sleep::WAKEUP_STATE,
+                sleep::RTC_TIMER_TRIG_EN << 15,
+                RTC_CNTL + sleep::SLP_TIMER0,
+                500,
+                RTC_CNTL + sleep::SLP_TIMER1,
+                1 << 16,
+                reg,
+                val,
+                RTC_CNTL + sleep::STATE0,
+                1 << 31,
+            ]);
+            for &(a, v) in &[(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)] {
+                program.l32r(2, a).l32r(3, v).rri8(6, 3, 2, 0);
+            }
+            program.raw(&LOOP);
+            let mut chip = program.chip();
+            chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+            chip.soc.restore(reg, 0);
+            let halt = chip.run_until(c(1000));
+            assert!(
+                matches!(
+                    halt,
+                    Some(Halt::Fault(_, Fault::Refused(Refused::Register(b, s), _)))
+                    if b == block && s == setting
+                ),
+                "{label}: got {halt:?}"
+            );
+        }
+
+        // Entering sleep while UART0 is actively shifting a byte is refused as UART sleep_while_sending.
+        let mut program = Program::new(&[
+            0x6000_0000, // UART0 FIFO
+            b'X' as u32,
+            RTC_CNTL + sleep::WAKEUP_STATE,
+            sleep::RTC_TIMER_TRIG_EN << 15,
+            RTC_CNTL + sleep::SLP_TIMER0,
+            500,
+            RTC_CNTL + sleep::SLP_TIMER1,
+            1 << 16,
+            RTC_CNTL + sleep::STATE0,
+            1 << 31,
+        ]);
+        for &(a, v) in &[(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)] {
+            program.l32r(2, a).l32r(3, v).rri8(6, 3, 2, 0);
+        }
+        program.raw(&LOOP);
+        let mut chip = program.chip();
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        let halt = chip.run_until(c(1000));
+        assert!(
+            matches!(
+                halt,
+                Some(Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register("UART", "sleep_while_sending"), _)
+                ))
+            ),
+            "active UART during sleep: got {halt:?}"
+        );
+    }
+
+    #[test]
+    fn gpio_strap_and_usb_clock_gate_run_without_unmodeled_warnings() {
+        let mut program = Program::new(&[
+            GPIO + 0x38,            // GPIO_STRAP_REG
+            SYSTEM + 0x1c,          // SYSTEM_PERIP_CLK_EN1_REG
+            0x0200,                 // clear USB_DEVICE_CLK_EN (bit 10)
+            0x0600,                 // re-enable USB_DEVICE_CLK_EN
+            USB_SERIAL_JTAG + 0x18, // CONF0
+        ]);
+        // Read GPIO_STRAP_REG, toggle USB clock off and back on, read USB CONF0.
+        program
+            .l32r(2, 0)
+            .rri8(2, 5, 2, 0)
+            .l32r(2, 1)
+            .l32r(3, 2)
+            .rri8(6, 3, 2, 0)
+            .l32r(3, 3)
+            .rri8(6, 3, 2, 0)
+            .l32r(2, 4)
+            .rri8(2, 6, 2, 0)
+            .raw(&LOOP);
+        let mut chip = program.chip();
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        assert_eq!(chip.run_until(c(200)), None);
+        assert_eq!(chip.unmodeled().count(), 0);
+        assert_eq!(chip.load_word(GPIO + 0x38), Ok(1 << 3));
+
+        // Accessing USB_SERIAL_JTAG while its clock bit is clear is refused as clock_off.
+        let mut gated = Program::new(&[SYSTEM + 0x1c, 0x0200, USB_SERIAL_JTAG + 0x18]);
+        gated
+            .l32r(2, 0)
+            .l32r(3, 1)
+            .rri8(6, 3, 2, 0)
+            .l32r(2, 2)
+            .rri8(2, 4, 2, 0)
+            .raw(&LOOP);
+        let mut chip = gated.chip();
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        let halt = chip.run_until(c(200));
+        assert!(
+            matches!(
+                halt,
+                Some(Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register("USB_SERIAL_JTAG", "clock_off"), _)
+                ))
+            ),
+            "gated USB access: got {halt:?}"
+        );
     }
 }
