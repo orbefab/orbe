@@ -5,7 +5,7 @@ You need Rust (pinned in `rust-toolchain.toml`), Node 24 and pnpm, and what the 
 ```sh
 pnpm install --frozen-lockfile
 pnpm --filter @orbe/viewer-page build
-cargo install --locked --path apps/orbe
+scripts/queue.sh cargo install --locked --path apps/orbe
 scripts/check.sh fast
 ```
 

@@ -35,6 +35,8 @@
 # the wasm32-wasip1 target and that wasm-bindgen CLI.
 # Outside CI, `scripts/check-lock.sh` takes the shared per-user check lock across worktrees,
 # so cargo and nextest use every core. Set `CARGO_BUILD_JOBS` or `NEXTEST_TEST_THREADS` to use fewer.
+# Run a single cargo or nextest command outside these tiers through `scripts/queue.sh`, which
+# takes the same lock.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
