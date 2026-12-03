@@ -612,6 +612,17 @@ impl Soc {
         let mut radio = Box::new(Radio::new());
         let ana_conf = self.plain.get(&(RTC_CNTL + wifi::ANA_CONF)).copied();
         radio.power(Tick(0), ana_conf.unwrap_or(0));
+        let dig_pwc = self
+            .plain
+            .get(&(RTC_CNTL + wifi::DIG_PWC))
+            .copied()
+            .unwrap_or(0);
+        let dig_iso = self
+            .plain
+            .get(&(RTC_CNTL + wifi::DIG_ISO))
+            .copied()
+            .unwrap_or(0);
+        radio.set_domain(Tick(0), dig_pwc, dig_iso);
         self.radio = Some(radio);
     }
 
@@ -804,6 +815,25 @@ impl Soc {
                 if let Err(setting) = self.sar.sync_pwdet(now, preempt, self.clock.source.apb()) {
                     self.ending = Some(Ending::Refused(Refused::Register("SENS", setting)));
                 }
+            }
+        }
+        if (addr == RTC_CNTL + wifi::DIG_PWC || addr == RTC_CNTL + wifi::DIG_ISO)
+            && let Some(radio) = self.radio.as_mut()
+        {
+            let dig_pwc = self
+                .plain
+                .get(&(RTC_CNTL + wifi::DIG_PWC))
+                .copied()
+                .unwrap_or(0);
+            let dig_iso = self
+                .plain
+                .get(&(RTC_CNTL + wifi::DIG_ISO))
+                .copied()
+                .unwrap_or(0);
+            radio.set_domain(now, dig_pwc, dig_iso);
+            let preempt = radio.pwdet_preempt_at(now);
+            if let Err(setting) = self.sar.sync_pwdet(now, preempt, self.clock.source.apb()) {
+                self.ending = Some(Ending::Refused(Refused::Register("SENS", setting)));
             }
         }
         if addr == RTC_CNTL + OPTIONS0 {
@@ -1133,7 +1163,10 @@ impl Soc {
                 self.settle_aes(now);
                 self.gdma.read(offset)
             }
-            SHA => self.sha.read(offset),
+            SHA => {
+                self.sha.settle(now);
+                self.sha.read(now, offset)
+            }
             AES => {
                 self.settle_aes(now);
                 self.aes.read(offset)
@@ -1167,7 +1200,15 @@ impl Soc {
             _ => None,
         };
         value
-            .or_else(|| self.plain.get(&addr).copied())
+            .or_else(|| {
+                self.plain.get(&addr).copied().map(|word| {
+                    if addr == RTC_CNTL + wifi::ANA_CONF {
+                        word & !wifi::ANA_CONF_RESERVED29
+                    } else {
+                        word
+                    }
+                })
+            })
             .or_else(|| (base == SENSITIVE).then_some(0))
     }
 
@@ -1311,11 +1352,12 @@ impl Soc {
                 })
             }
             SHA => {
+                let apb = self.clock.source.apb();
                 let (gdma, sram, gates) = (&mut self.gdma, &self.sram, &self.gates);
                 let mut read = Vec::new();
                 let dma = |bytes| Self::feed(gdma, sram, gates, sha::PERIPHERAL, bytes, &mut read);
                 self.sha
-                    .write(offset, value, dma)
+                    .write(now, apb, offset, value, dma)
                     .unwrap_or_else(|setting| {
                         self.ending = Some(Ending::Refused(Refused::Register("SHA", setting)));
                         true
@@ -1396,6 +1438,7 @@ impl Soc {
                 self.settle_i2c(now);
                 self.pcnt.settle(now);
                 self.settle_aes(now);
+                self.sha.settle(now);
                 self.rsa.settle(now);
                 let i2c0 = self.i2c[0].runs();
                 let i2c1 = self.i2c[1].runs();
@@ -1406,6 +1449,8 @@ impl Soc {
                     || (sending1 && !self.in_flight[1].is_empty());
                 let aes_busy = self.aes.busy(now);
                 let aes_dma = self.aes.dma_busy(now);
+                let sha_busy = self.sha.busy(now);
+                let sha_dma = self.sha.dma_busy(now);
                 let rsa_busy = self.rsa.busy(now);
                 let refused = [
                     (
@@ -1429,12 +1474,12 @@ impl Soc {
                         "clock_off_while_sending",
                     ),
                     (
-                        (dma || aes_dma) && held.contains(&Block::Gdma),
+                        (dma || aes_dma || sha_dma) && held.contains(&Block::Gdma),
                         "GDMA",
                         "reset_while_sending",
                     ),
                     (
-                        (dma || aes_dma) && !gates.clocked(Block::Gdma),
+                        (dma || aes_dma || sha_dma) && !gates.clocked(Block::Gdma),
                         "GDMA",
                         "clock_off_while_sending",
                     ),
@@ -1446,6 +1491,16 @@ impl Soc {
                     (
                         aes_busy && !gates.clocked(Block::Aes),
                         "AES",
+                        "clock_off_while_running",
+                    ),
+                    (
+                        sha_busy && held.contains(&Block::Sha),
+                        "SHA",
+                        "reset_while_running",
+                    ),
+                    (
+                        sha_busy && !gates.clocked(Block::Sha),
+                        "SHA",
                         "clock_off_while_running",
                     ),
                     (
@@ -1670,6 +1725,7 @@ impl Soc {
         self.uart.settle(now, &self.gpio, apb);
         self.pcnt.settle(now);
         self.settle_aes(now);
+        self.sha.settle(now);
         self.rsa.settle(now);
         let mut sources = self.matrix.sources(
             self.systimer.lines(),
@@ -1940,6 +1996,7 @@ impl Soc {
             return Ok(());
         }
         self.settle_aes(now);
+        self.sha.settle(now);
         self.rsa.settle(now);
         let uart = (0..3).find(|&index| self.uart.shifting(index) && self.uart.uses_apb(index));
         let setting = if self.rmt.sending(now) {
@@ -1952,6 +2009,8 @@ impl Soc {
             ("PCNT", "clock_change_while_running")
         } else if self.aes.busy(now) {
             ("AES", "clock_change_while_running")
+        } else if self.sha.busy(now) {
+            ("SHA", "clock_change_while_running")
         } else if self.rsa.busy(now) {
             ("RSA", "clock_change_while_running")
         } else {
@@ -2398,6 +2457,7 @@ impl Soc {
         self.uart.settle(now, &self.gpio, apb);
         self.pcnt.settle(now);
         self.settle_aes(now);
+        self.sha.settle(now);
         self.rsa.settle(now);
         let mut next: Option<Tick> = None;
         for peripheral in Peripheral::ALL {
@@ -2434,6 +2494,7 @@ impl Soc {
             Peripheral::Ledc => self.ledc.next_int_event(now, self.clock.source.apb()),
             Peripheral::Pcnt => self.pcnt.next_event(now),
             Peripheral::Aes => self.aes.next_event(),
+            Peripheral::Sha => self.sha.next_event(),
             Peripheral::Rsa => self.rsa.next_event(),
             Peripheral::Radio => self.radio.as_mut().and_then(|radio| radio.next_event(now)),
         }

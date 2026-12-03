@@ -134,13 +134,13 @@ fn dma_aes_128_cbc_writes_output_descriptors_and_wakes_waiti_on_aes_and_gdma_irq
         chip.soc.poke(pt_buf, &pt);
         chip.soc.poke(ct_buf, &[0u8; 64]);
 
-        // 18 setup stores (~57 cycles) + 60 cycles (4 blocks * 15 APB cycles).
+        // 18 setup stores (~57 cycles) + 168 cycles (4 blocks * 42 APB cycles).
         // Before completion, WAITI sleeps and ciphertext buffer is still zeroes.
-        assert_eq!(chip.run_until(c(80)), None, "{name}: still busy");
+        assert_eq!(chip.run_until(c(150)), None, "{name}: still busy");
         assert_eq!(chip.load_word(ct_buf), Ok(0), "{name}: not yet written");
 
         // After completion, WAITI wakes and jumps to level-1 vector 0x4000_0300.
-        let halt = chip.run_until(c(200));
+        let halt = chip.run_until(c(300));
         assert!(
             matches!(
                 halt,
@@ -173,10 +173,10 @@ fn dma_aes_128_cbc_writes_output_descriptors_and_wakes_waiti_on_aes_and_gdma_irq
 
         // GDMA IN_SUC_EOF_DES_ADDR and AES STATE == DONE (2), then DMA_EXIT(0) -> IDLE (0).
         let mut bus = chip.soc.bus();
-        assert_eq!(bus.load(Cycle(200), GDMA + 0x28, Width::Word), Ok(in_desc1));
-        assert_eq!(bus.load(Cycle(200), AES + 0x4c, Width::Word), Ok(2));
-        bus.store(Cycle(200), AES + 0xb8, Width::Word, 0).unwrap();
-        assert_eq!(bus.load(Cycle(200), AES + 0x4c, Width::Word), Ok(0));
+        assert_eq!(bus.load(Cycle(300), GDMA + 0x28, Width::Word), Ok(in_desc1));
+        assert_eq!(bus.load(Cycle(300), AES + 0x4c, Width::Word), Ok(2));
+        bus.store(Cycle(300), AES + 0xb8, Width::Word, 0).unwrap();
+        assert_eq!(bus.load(Cycle(300), AES + 0x4c, Width::Word), Ok(0));
         assert_eq!(chip.unmodeled().count(), 0, "{name}");
     }
 }
@@ -209,7 +209,10 @@ fn sha_dma_raises_interrupt_and_wakes_waiti() {
     chip.soc.poke(out_desc, &out_d);
     chip.soc.poke(msg_buf, &padded);
 
-    let halt = chip.run_until(c(100));
+    // 6 setup stores (~20 cycles) + 114 APB cycles for 1 SHA-256 block: still busy at cycle 100.
+    assert_eq!(chip.run_until(c(100)), None, "SHA DMA still busy");
+
+    let halt = chip.run_until(c(200));
     assert!(
         matches!(
             halt,
@@ -229,12 +232,12 @@ fn sha_dma_raises_interrupt_and_wakes_waiti() {
         let mut bus = chip.soc.bus();
         for i in 0..8 {
             let w = bus
-                .load(Cycle(100), SHA + 0x40 + 4 * i, Width::Word)
+                .load(Cycle(200), SHA + 0x40 + 4 * i, Width::Word)
                 .unwrap();
             digest.extend_from_slice(&w.to_le_bytes());
         }
         // Clearing SHA IRQ drops its line.
-        bus.store(Cycle(100), SHA + 0x24, Width::Word, 1).unwrap();
+        bus.store(Cycle(200), SHA + 0x24, Width::Word, 1).unwrap();
     }
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(

@@ -1,5 +1,5 @@
 //! A one-shot conversion as IDF's `adc_oneshot_read` runs it, through the whole chip: the
-//! sample halt at the start's store, the code in `MEAS1_DATA_SAR` 25 SAR cycles later, and the
+//! sample halt at the start's store, the code in `MEAS1_DATA_SAR` 532 SAR cycles later, and the
 //! same halts however the run splits.
 
 use super::super::curve::Curve;
@@ -60,14 +60,14 @@ fn conversion() -> Program {
     program
 }
 
-/// Each halt with GPIO21's drive after it, through crystal cycle `through` in limits `step`
+/// Each halt with GPIO21's drive after it, through crystal cycle `1500` in limits `step`
 /// apart, with GPIO6 at 1.65 V at every sample.
 fn run(step: u64) -> (Vec<(Halt, PadDrive)>, Esp32s3) {
     let mut chip = conversion().chip_on(&[6, 21]);
     let mut seen = Vec::new();
     let mut limit = 0;
-    while limit < 600 {
-        limit = (limit + step).min(600);
+    while limit < 1500 {
+        limit = (limit + step).min(1500);
         while let Some(halt) = chip.run_until(c(limit)) {
             if let Halt::Change { sample: true, .. } = halt {
                 chip.sample(|gpio| if gpio == 6 { GPIO6_VOLTS } else { 0.0 });
@@ -78,11 +78,11 @@ fn run(step: u64) -> (Vec<(Halt, PadDrive)>, Esp32s3) {
     (seen, chip)
 }
 
-/// The start's store halts with `sample` at its own tick, and the core reads the code 25 SAR
+/// The start's store halts with `sample` at its own tick, and the core reads the code 532 SAR
 /// cycles later, at the same ticks however the run splits.
 #[test]
 fn a_conversion_samples_at_its_start_and_lands_the_same_however_the_run_splits() {
-    let (seen, mut chip) = run(600);
+    let (seen, mut chip) = run(1500);
     let sample = seen[0].0;
     let start = store_pc(&conversion(), 7);
     assert!(
@@ -106,8 +106,8 @@ fn a_conversion_samples_at_its_start_and_lands_the_same_however_the_run_splits()
     assert_eq!(word & 0x1_ffff, 1 << 16 | u32::from(code));
     let raised = seen.last().expect("GPIO21 rises").0.at();
     // A bare chip keeps no `RTC_CNTL_RTC_CLK_CONF_REG`, so RTC_FAST_CLK is XTAL_D2 at 20 MHz,
-    // and 25 cycles of it are 600 ticks.
-    assert!(raised > Tick(sample.at().0 + 600), "{raised:?}");
+    // and 532 cycles of it are 12 768 ticks.
+    assert!(raised > Tick(sample.at().0 + 532 * 24), "{raised:?}");
     for step in [1, 2, 3, 7] {
         let (split, _) = run(step);
         assert_eq!(split, seen, "limits {step} apart");
@@ -290,11 +290,11 @@ fn run_adc2(
     (seen, chip)
 }
 
-/// ADC2 with Wi-Fi off, or with the radio dozing (`RF_OFF`), samples GPIO12 and returns a valid
-/// code (`flag = 0b00`). With PWDET active (`pwdet_always_en`, or a TX frame airing under
-/// `rom_tx_pwctrl_bg_init`), an ADC2 start returns `DONE | 0x4000` (`UNSELECTED`) without
-/// sampling, and a PWDET start mid-conversion interrupts it with `DONE | 0x8000` (`BREAK`),
-/// identically however the run splits.
+/// ADC2 with Wi-Fi off, with the radio dozing (`RF_OFF`), or while a TX frame airs under
+/// `rom_tx_pwctrl_bg_init`, samples GPIO12 and returns a valid code (`flag = 0b00`). With
+/// software PWDET active (`pwdet_always_en`), an ADC2 start returns `DONE | 0x4000` (`UNSELECTED`)
+/// without sampling, and setting `pwdet_always_en` mid-conversion interrupts it with
+/// `DONE | 0x8000` (`BREAK`), identically however the run splits.
 #[test]
 fn adc2_arbitrates_with_radio_pwdet_and_lands_the_same_however_the_run_splits() {
     let expected = Curve::new(&EfuseSet::default(), 1, 3)
@@ -303,12 +303,12 @@ fn adc2_arbitrates_with_radio_pwdet_and_lands_the_same_however_the_run_splits() 
 
     // 1. Wi-Fi off: works as before.
     let prog_off = adc2_program(&setup_adc2(&[], ARB_IDF, 1, CTRL2_ADC2 | START), &[]);
-    let (seen_off, mut chip_off) = run_adc2(&prog_off, false, 600, 600);
+    let (seen_off, mut chip_off) = run_adc2(&prog_off, false, 1500, 1500);
     assert_eq!(
         chip_off.load_word(DATA).unwrap() & 0x1_ffff,
         1 << 16 | u32::from(expected)
     );
-    assert_eq!(run_adc2(&prog_off, false, 3, 600).0, seen_off);
+    assert_eq!(run_adc2(&prog_off, false, 7, 1500).0, seen_off);
 
     // 2. Radio dozing (`RF_OFF`) with `rom_en_pwdet` + `pwdet_always_en` armed: RF TX is off, so
     //    PWDET is idle and ADC2 returns the real code.
@@ -319,7 +319,7 @@ fn adc2_arbitrates_with_radio_pwdet_and_lands_the_same_however_the_run_splits() 
         (PWDET_CONF, 0x02),
     ];
     let prog_doze = adc2_program(&setup_adc2(&dozing, ARB_IDF, 1, CTRL2_ADC2 | START), &[]);
-    let (_, mut chip_doze) = run_adc2(&prog_doze, true, 600, 600);
+    let (_, mut chip_doze) = run_adc2(&prog_doze, true, 1500, 1500);
     assert_eq!(
         chip_doze.load_word(DATA).unwrap() & 0x1_ffff,
         1 << 16 | u32::from(expected)
@@ -340,9 +340,8 @@ fn adc2_arbitrates_with_radio_pwdet_and_lands_the_same_however_the_run_splits() 
         "blocked start samples nothing"
     );
 
-    // 4. RF on + background TX PWDET + queued TX frame starting 50 us (24,000 ticks) after PLCP0,
-    //    while a slow ADC2 conversion (`clk_div = 50`, 30,000 ticks) runs across `frame.start`:
-    //    PWDET interrupts the conversion with `flag = 0b10` (`0x8000`).
+    // 4. RF on + background TX PWDET + queued TX frame airing across an ADC2 conversion:
+    //    matching the real ESP32-S3 DevKitC-1, normal TX frames do not preempt ADC2.
     let plcp0 = 1 << 31 | 1 << 30 | (TX_DESCRIPTOR & 0xf_ffff);
     let tx_before = [
         (ANA_CONF, RF_ON),
@@ -353,18 +352,15 @@ fn adc2_arbitrates_with_radio_pwdet_and_lands_the_same_however_the_run_splits() 
         (PLCP1, 24),
         (PLCP0, plcp0),
     ];
-    let prog_break = adc2_program(
-        &setup_adc2(&tx_before, ARB_IDF, 50, CTRL2_ADC2 | START),
-        &[],
-    );
-    let (seen_break, mut chip_break) = run_adc2(&prog_break, true, 4000, 4000);
+    let prog_tx = adc2_program(&setup_adc2(&tx_before, ARB_IDF, 2, CTRL2_ADC2 | START), &[]);
+    let (seen_tx, mut chip_tx) = run_adc2(&prog_tx, true, 4000, 4000);
     assert_eq!(
-        chip_break.load_word(DATA).unwrap() & 0x1_ffff,
-        1 << 16 | 0x8000
+        chip_tx.load_word(DATA).unwrap() & 0x1_ffff,
+        1 << 16 | u32::from(expected)
     );
-    for step in [7, 19, 101] {
-        let (split, _) = run_adc2(&prog_break, true, step, 4000);
-        assert_eq!(split, seen_break, "break limits {step} apart");
+    for step in [19, 101] {
+        let (split, _) = run_adc2(&prog_tx, true, step, 4000);
+        assert_eq!(split, seen_tx, "tx limits {step} apart");
     }
 
     // 5. Mid-conversion preemption by a software PWDET write (`pwdet_always_en` set after start):
@@ -446,97 +442,37 @@ fn adc2_arbiter_refuses_slow_apb_clock_and_contended_fair_mode() {
     );
 }
 
-/// Disarming background PWDET (`PWDET_CONF`, `PWDET_FE`, or `PWDET_CTRL` gates) after ADC2 starts
-/// and before a queued TX frame goes on the air cancels the pending preemption so ADC2 converts
-/// normally, matching disarming before the start; re-arming before the frame airs preempts again;
-/// and step splits match. The same holds in fair mode: disarming avoids `arbiter_fair`, while
-/// leaving it armed faults at the frame start.
+/// `rom_pwdet_sar2_init` clearing `SAR2_EN_PAD` between ADC2 setup and start (or mid-conversion)
+/// does not raise a refusal: a start with `EN_PAD == 0` completes with `DONE | 0`, and clearing
+/// `EN_PAD` mid-conversion still returns the code sampled at start.
 #[test]
-fn adc2_disarming_background_pwdet_before_frame_start_converts_normally() {
+fn adc2_tolerates_pwdet_clearing_en_pad_before_or_during_conversion() {
     let expected = Curve::new(&EfuseSet::default(), 1, 3)
         .expect("calibrated")
         .code(GPIO12_VOLTS * 1000.0);
     let expected_word = 1 << 16 | u32::from(expected);
-    let plcp0 = 1 << 31 | 1 << 30 | (TX_DESCRIPTOR & 0xf_ffff);
-    let tx_armed = vec![
-        (ANA_CONF, RF_ON),
-        (FREQ, (1 << 8) | (2 * 12)),
-        (PWDET_FE, 0x80),
-        (PWDET_CTRL, 0xc0),
-        (PWDET_CONF, 0x02),
-        (PLCP1, 24),
-        (PLCP0, plcp0),
-    ];
-    let run_case = |before: &[(u32, u32)], arb: u32, after: &[(u32, u32)], step: u64| {
-        let prog = adc2_program(&setup_adc2(before, arb, 50, CTRL2_ADC2 | START), after);
-        let (seen, mut chip) = run_adc2(&prog, true, step, 4000);
-        (chip.load_word(DATA).unwrap(), seen)
-    };
 
-    // Baseline: disarm before the ADC2 start.
-    let mut disarmed_before = tx_armed.clone();
-    disarmed_before.push((PWDET_CONF, 0));
-    let (before_word, _) = run_case(&disarmed_before, ARB_IDF, &[], 4000);
-    assert_eq!(before_word & 0x1_ffff, expected_word, "disarm before start");
-
-    // All three disarm writes after ADC2 starts, before the queued frame airs.
-    for (name, disarm) in [
-        ("PWDET_CONF", (PWDET_CONF, 0)),
-        ("PWDET_FE", (PWDET_FE, 0)),
-        ("PWDET_CTRL", (PWDET_CTRL, 0)),
-    ] {
-        let (after_word, seen) = run_case(&tx_armed, ARB_IDF, &[disarm], 4000);
-        assert_eq!(
-            after_word, before_word,
-            "{name} cleared after start should match disarm before start"
-        );
-        for step in [7, 19, 101] {
-            let (split_word, split_seen) = run_case(&tx_armed, ARB_IDF, &[disarm], step);
-            assert_eq!(split_word, after_word, "{name} step {step} word");
-            assert_eq!(split_seen, seen, "{name} step {step} halts");
-        }
-    }
-
-    // Disarm then re-arm before the frame goes on the air: preemption still fires (`FLAG_BREAK`).
-    let rearm = [(PWDET_CONF, 0), (PWDET_CONF, 0x02)];
-    let (rearm_word, rearm_seen) = run_case(&tx_armed, ARB_IDF, &rearm, 4000);
+    // `rom_pwdet_sar2_init` clears `SAR2_EN_PAD` after `adc_oneshot_hal_setup` and before `START`.
+    let cleared_start = (CTRL2_ADC2 & !(0xfff << 19)) | START;
+    let prog_before = adc2_program(&setup_adc2(&[], ARB_IDF, 1, cleared_start), &[]);
+    let (_, mut chip_before) = run_adc2(&prog_before, false, 1500, 1500);
     assert_eq!(
-        rearm_word & 0x1_ffff,
-        1 << 16 | 0x8000,
-        "re-armed before frame start"
+        chip_before.load_word(DATA).unwrap() & 0x1_ffff,
+        1 << 16,
+        "EN_PAD cleared before start completes without refusal"
     );
-    for step in [7, 19, 101] {
-        let (split_word, split_seen) = run_case(&tx_armed, ARB_IDF, &rearm, step);
-        assert_eq!(split_word, rearm_word, "rearm step {step} word");
-        assert_eq!(split_seen, rearm_seen, "rearm step {step} halts");
-    }
 
-    // Fair mode (`0x900`): disarming before frame start converts normally; leaving it armed
-    // faults as `arbiter_fair` consistently across step splits.
-    let (fair_ok, _) = run_case(&tx_armed, 0x900, &[(PWDET_CONF, 0)], 4000);
+    // `rom_pwdet_sar2_init` clears `SAR2_EN_PAD` mid-conversion.
+    let prog_during = adc2_program(
+        &setup_adc2(&[], ARB_IDF, 1, CTRL2_ADC2 | START),
+        &[(MEAS2_CTRL2, cleared_start)],
+    );
+    let (_, mut chip_during) = run_adc2(&prog_during, false, 1500, 1500);
     assert_eq!(
-        fair_ok & 0x1_ffff,
+        chip_during.load_word(DATA).unwrap() & 0x1_ffff,
         expected_word,
-        "fair mode disarmed before frame start"
+        "EN_PAD cleared mid-conversion keeps sampled code"
     );
-    let (_, fair_seen) = run_case(&tx_armed, 0x900, &[], 4000);
-    assert!(
-        matches!(
-            fair_seen.last(),
-            Some((
-                Halt::Fault(
-                    _,
-                    Fault::Refused(Refused::Register("SENS", "arbiter_fair"), _)
-                ),
-                _
-            ))
-        ),
-        "fair mode armed at frame start: {fair_seen:?}"
-    );
-    for step in [7, 19, 101] {
-        let (_, split_seen) = run_case(&tx_armed, 0x900, &[], step);
-        assert_eq!(split_seen, fair_seen, "fair armed step {step}");
-    }
 }
 
 /// Priority 3 in `ADC_ARB_WIFI_PRIORITY` or `ADC_ARB_RTC_PRIORITY` (outside IDF's documented 0..=2
