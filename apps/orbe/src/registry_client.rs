@@ -548,7 +548,13 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
                 attach_reads(&mut data, reads);
             }
             Ok(Done {
-                text: part::text(&card, breadboard.as_deref(), &read, &facts.child_ratings),
+                text: part::text(
+                    &card,
+                    breadboard.as_deref(),
+                    &read,
+                    &facts.child_ratings,
+                    &facts.child_notes,
+                ),
                 json: json!({ "ok": true, "data": data }),
             })
         }
@@ -564,19 +570,23 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
     }
 }
 
-/// The read line, and the ratings of this part's direct dependencies.
+/// The read line, and the ratings and notes of this part's direct dependencies.
 struct PartFacts {
     reads: Option<orbe_session::Reads>,
     /// One entry per direct dependency that states a rating with a number. A part id used
     /// many times is one entry. A rating with no number is left off, and so is a child that
     /// then has none. `orbe part` on that child still prints an unrated line.
     child_ratings: Vec<(String, Vec<Rating>)>,
+    /// One entry per direct dependency with a `not_simulated` note this part's own notes
+    /// do not already give. See `notes_from_children`.
+    child_notes: Vec<part::ChildNotes>,
 }
 
 /// The refs `orbe get` accepts on `id`, from the same segments `resolve` accepts.
 /// The part and the parts it uses are fetched, placed in the scene a registry build uses,
-/// and read. `reads` is absent when the record is not a part card. `child_ratings` comes
-/// from those same cards: each direct dependency's own ratings, not a field of the record.
+/// and read. `reads` is absent when the record is not a part card. `child_ratings` and
+/// `child_notes` come from those same cards: each direct dependency's own ratings and
+/// notes, not a field of the record.
 fn part_reads(client: &mut Client, index: &Index, id: &str) -> Result<PartFacts, Fail> {
     let mut folders = BTreeMap::new();
     let mut queue = vec![id.to_string()];
@@ -618,9 +628,16 @@ fn part_reads(client: &mut Client, index: &Index, id: &str) -> Result<PartFacts,
         return Ok(PartFacts {
             reads: None,
             child_ratings: Vec::new(),
+            child_notes: Vec::new(),
         });
     };
     let child_ratings = ratings_from_children(card, &cards);
+    let text = folders
+        .get(id)
+        .and_then(|folder| folder.get("part.jsonc"))
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .unwrap_or_default();
+    let child_notes = notes_from_children(card, &text, &cards);
     let files = orbe_registry::place_part(&folders, &cards, card);
     let net = orbe_scene::read(&files, Path::new("scene.jsonc")).map_err(|found| {
         let text = found
@@ -642,6 +659,7 @@ fn part_reads(client: &mut Client, index: &Index, id: &str) -> Result<PartFacts,
     Ok(PartFacts {
         reads: Some(reads),
         child_ratings,
+        child_notes,
     })
 }
 
@@ -661,6 +679,118 @@ fn ratings_from_children(parent: &Card, cards: &[Card]) -> Vec<(String, Vec<Rati
             (!ratings.is_empty()).then_some((id.clone(), ratings))
         })
         .collect()
+}
+
+/// The `not_simulated` notes of each direct dependency, the part id once with the refs that
+/// place it, in id order. A dependency that `text` places only as `not_simulated` children
+/// adds none, since the part leaves those children out. A note is left off when the part's
+/// own notes already give it: the same words, or pins that are each the same pin as one the
+/// part's own notes list. A child pin is that pin when the wires of `text` join them and no
+/// other part with more than two pins sits on that net, so a pull-up or a button may, and a
+/// supply rail that feeds several chips does not.
+fn notes_from_children(parent: &Card, text: &str, cards: &[Card]) -> Vec<part::ChildNotes> {
+    let children = orbe_scene::part_children(text);
+    let mut nets = Nets::default();
+    let mut ends = BTreeSet::new();
+    for (a, b) in orbe_scene::part_wires(text) {
+        nets.join(&a, &b);
+        ends.insert(a);
+        ends.insert(b);
+    }
+    let pin_count = |child: &str| {
+        let (_, ty, _) = children.iter().find(|(name, _, _)| name == child)?;
+        Some(cards.iter().find(|card| &card.name == ty)?.pins.len())
+    };
+    // Each net a pin in the part's own notes reaches, with the parts of more than two pins
+    // on it, leaving out the ends that pin names.
+    let mut covered: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for gap in &parent.not_simulated {
+        for name in gap.pins.iter().flatten() {
+            let pin = parent.pins.iter().find(|pin| &pin.name == name);
+            let own: Vec<&String> = pin
+                .and_then(|pin| pin.refs.as_ref())
+                .into_iter()
+                .flatten()
+                .collect();
+            for end in &own {
+                let root = nets.root(end);
+                let large = ends
+                    .iter()
+                    .filter(|other| !own.contains(other) && nets.root(other) == root)
+                    .filter_map(|other| other.split_once('.').map(|(child, _)| child))
+                    .filter(|child| pin_count(child).is_some_and(|count| count > 2))
+                    .collect();
+                covered.insert(root, large);
+            }
+        }
+    }
+    let same_pin = |child: &str, pin: &str| {
+        covered
+            .get(&nets.root(&format!("{child}.{pin}")))
+            .is_some_and(|large| large.iter().all(|other| *other == child))
+    };
+    parent
+        .uses
+        .keys()
+        .filter_map(|id| {
+            let child = cards.iter().find(|card| &card.name == id)?;
+            let placed: Vec<_> = children.iter().filter(|(_, ty, _)| ty == id).collect();
+            let refs: Vec<String> = placed
+                .iter()
+                .filter(|(_, _, dropped)| !dropped)
+                .map(|(name, _, _)| name.clone())
+                .collect();
+            if !placed.is_empty() && refs.is_empty() {
+                return None;
+            }
+            let notes: Vec<_> = child
+                .not_simulated
+                .iter()
+                .filter(|gap| {
+                    let same = parent
+                        .not_simulated
+                        .iter()
+                        .any(|own| own.what == gap.what && own.why == gap.why);
+                    let pins = gap.pins.as_deref().unwrap_or_default();
+                    let reached = !pins.is_empty()
+                        && !refs.is_empty()
+                        && refs
+                            .iter()
+                            .all(|name| pins.iter().all(|pin| same_pin(name, pin)));
+                    !same && !reached
+                })
+                .cloned()
+                .collect();
+            (!notes.is_empty()).then(|| part::ChildNotes {
+                refs,
+                id: id.clone(),
+                notes,
+            })
+        })
+        .collect()
+}
+
+/// `ref.pin` ends joined by wires, each end's root found by following `up`.
+#[derive(Default)]
+struct Nets {
+    up: BTreeMap<String, String>,
+}
+
+impl Nets {
+    fn root(&self, end: &str) -> String {
+        let mut at = end;
+        while let Some(next) = self.up.get(at) {
+            at = next;
+        }
+        at.to_string()
+    }
+
+    fn join(&mut self, a: &str, b: &str) {
+        let (a, b) = (self.root(a), self.root(b));
+        if a != b {
+            self.up.insert(a, b);
+        }
+    }
 }
 
 /// `reads` on a part card's JSON: the ref strings, and the bare ref's note when it has one.

@@ -2,15 +2,26 @@
 
 use std::collections::BTreeMap;
 
-use orbe_scene::{BlockCard, Card, Rating, holes_text, param_sentence, si_amount, strip_text};
+use orbe_scene::{
+    BlockCard, Card, NotSimulated, Rating, holes_text, param_sentence, si_amount, strip_text,
+};
 use orbe_session::BRIGHTNESS_WINDOW;
 
+/// What a direct dependency leaves out, under the refs that place it.
+pub struct ChildNotes {
+    pub refs: Vec<String>,
+    pub id: String,
+    pub notes: Vec<NotSimulated>,
+}
+
 /// When `card` lists no ratings, `from_children` is printed in their place, each part id once.
+/// `child_notes` follow the card's own `not_simulated` notes.
 pub fn text(
     card: &Card,
     breadboard: Option<&str>,
     read: &str,
     from_children: &[(String, Vec<Rating>)],
+    child_notes: &[ChildNotes],
 ) -> String {
     let mut lines = Vec::new();
     lines.push(format!("{}  {}", card.name, card.version));
@@ -116,14 +127,22 @@ pub fn text(
     }
     lines.push(String::new());
     lines.push("not simulated".into());
-    push_or_none(&mut lines, card.not_simulated.is_empty());
+    push_or_none(
+        &mut lines,
+        card.not_simulated.is_empty() && child_notes.is_empty(),
+    );
     for gap in &card.not_simulated {
-        let pins = gap
-            .pins
-            .as_ref()
-            .map(|pins| format!(" ({})", pins.join(", ")))
-            .unwrap_or_default();
-        lines.push(format!("  {}{pins}: {}", gap.what, gap.why));
+        lines.push(gap_line(gap, "  "));
+    }
+    for child in child_notes {
+        if child.refs.is_empty() {
+            lines.push(format!("  {}", child.id));
+        } else {
+            lines.push(format!("  {}  {}", child.refs.join(", "), child.id));
+        }
+        for gap in &child.notes {
+            lines.push(gap_line(gap, "    "));
+        }
     }
     lines.push(String::new());
     lines.push("buy".into());
@@ -303,6 +322,15 @@ fn rating_line(rating: &Rating, indent: &str) -> String {
     format!("{indent}{}  {shown}{basis}{note}", rating.name)
 }
 
+fn gap_line(gap: &NotSimulated, indent: &str) -> String {
+    let pins = gap
+        .pins
+        .as_ref()
+        .map(|pins| format!(" ({})", pins.join(", ")))
+        .unwrap_or_default();
+    format!("{indent}{}{pins}: {}", gap.what, gap.why)
+}
+
 fn push_or_none(lines: &mut Vec<String>, empty: bool) {
     if empty {
         lines.push("  none".into());
@@ -366,7 +394,7 @@ mod tests {
             .iter()
             .find(|c| c.name == "test-sensor")
             .expect("card built");
-        let rendered = text(c, None, "", &[]);
+        let rendered = text(c, None, "", &[], &[]);
         assert!(
             rendered.contains("  distance: a value in m from 0.02 to 4 m, step 0.01 m, 0.5 m by default, and `set` changes it while a session runs\n"),
             "{rendered}"

@@ -703,6 +703,88 @@ fn a_board_prints_ratings_from_its_chips() {
     }
 }
 
+fn not_simulated_of(text: &str) -> &str {
+    let rest = text
+        .split_once("\nnot simulated\n")
+        .unwrap_or_else(|| panic!("no not simulated section:\n{text}"))
+        .1;
+    rest.split_once("\n\n").unwrap_or((rest, "")).0
+}
+
+/// A module or a board lists what each part inside it leaves out, after its own notes, under
+/// the refs that place that part and its id. A part placed only as `not_simulated` children
+/// adds nothing, and a child note on a pin the card's own notes already cover is left off.
+/// `--json` stays the card's own record.
+#[test]
+fn a_module_prints_what_its_parts_do_not_simulate() {
+    let (code, stdout, stderr) = orbe(&["part", "relay-module-1ch"]);
+    assert_eq!(code, 0, "{stderr}");
+    let gaps = not_simulated_of(&stdout);
+    assert!(
+        gaps.starts_with("  the silkscreen and the screw heads: "),
+        "{gaps}"
+    );
+    assert!(
+        gaps.contains("\n  q  npn-l8050-sot23\n    beta roll-off: A real L8050's gain falls"),
+        "{gaps}"
+    );
+    assert!(
+        gaps.contains("\n  d  diode-do41-flush\n    reverse breakdown: A real 1N4007 breaks down"),
+        "{gaps}"
+    );
+    assert!(
+        gaps.contains("\n  k  relay-srd-05vdc-sl-c\n    where a real coil pulls in: "),
+        "{gaps}"
+    );
+    assert_eq!(gaps.matches("npn-l8050-sot23").count(), 1, "{gaps}");
+    let (code, stdout, stderr) = orbe(&["part", "relay-module-1ch", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        card_json(&stdout)["not_simulated"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "{stdout}"
+    );
+
+    let (code, stdout, stderr) = orbe(&["part", "esp32s3-devkitc-1"]);
+    assert_eq!(code, 0, "{stderr}");
+    let gaps = not_simulated_of(&stdout);
+    assert!(gaps.starts_with("  RST (RST): "), "{gaps}");
+    assert!(
+        gaps.contains("\n  mod  esp32s3-wroom-1-n16r8\n    GPIOs the module does not bring out: "),
+        "{gaps}"
+    );
+    assert!(
+        gaps.contains("\n  d2, d3, d4, d8, d9, d10  lesd5d5-sod523\n"),
+        "{gaps}"
+    );
+    // The board's RST and GPIO35 to GPIO37 notes already say what the module's EN and IO35
+    // to IO37 notes say, and the board leaves out both L8050s.
+    assert!(!gaps.contains("    EN (EN): "), "{gaps}");
+    assert!(!gaps.contains("IO35, IO36 and IO37"), "{gaps}");
+    assert!(!gaps.contains("npn-l8050-sot23"), "{gaps}");
+
+    // The board's 5V note does not stand for the USB bridge's own draw on that rail.
+    let (code, stdout, stderr) = orbe(&["part", "nano-board"]);
+    assert_eq!(code, 0, "{stderr}");
+    let gaps = not_simulated_of(&stdout);
+    assert!(gaps.contains("\n  usb_serial  ch340g\n"), "{gaps}");
+    assert!(
+        gaps.contains("    supply current (VCC): The real CH340G's draw"),
+        "{gaps}"
+    );
+    assert!(
+        gaps.contains("\n  led_l, led_pwr  led-0603\n    yellow and green: "),
+        "{gaps}"
+    );
+
+    let (code, stdout, stderr) = orbe(&["part", "led-5mm"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!not_simulated_of(&stdout).contains("\n    "), "{stdout}");
+}
+
 #[test]
 fn a_null_rating_prints_unrated() {
     let (code, stdout, stderr) = orbe(&["part", "diode-1n4007"]);
