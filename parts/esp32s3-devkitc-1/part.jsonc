@@ -271,6 +271,7 @@
     { "what": "GPIO35, GPIO36 and GPIO37", "pins": ["GPIO35", "GPIO36", "GPIO37"], "why": "On the real octal-PSRAM module these pins belong to the PSRAM, so the simulation leaves them unconnected though the header brings them out." },
     { "what": "the second USB 5 V", "why": "The real board feeds 5 V from either USB port through diodes, and the simulated board feeds it from the UART port only." },
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32-S3 into its bootloader for an upload, and the simulated board runs no upload." },
+    { "what": "the auto-program circuit's hold on GPIO0", "pins": ["GPIO0"], "why": "On the real board the upload circuit holds an idle GPIO0 near 3 V, so pinMode INPUT reads it high there and it floats here; INPUT_PULLUP works on both." },
     { "what": "parts the sheet shows and this board does not place", "why": "The real board also carries a red power LED, a reset delay capacitor and a few bridge parts, and the simulated board leaves them out." }
   ]
 }
