@@ -179,10 +179,10 @@ fn a_stock_sketch_latches_the_board_rgb_led() {
 }
 
 /// A 10 ohm pull-down on GPIO38 holds the RMT's high at 3.3 V * 10 / (16.5 + 10), 1.25 V,
-/// under the board LED's VIH of 0.7 * 3.3 V. The LED would not read the colour, so the run
-/// stops at the first one and the LED latches nothing.
+/// under the board LED's VIH of 0.7 * 3.3 V. The LED would not read the colour, so it warns
+/// once, the LED latches nothing, and the sketch runs on.
 #[test]
-fn a_stock_rgb_led_write_through_a_10_ohm_pull_down_stops_with_link_levels() {
+fn a_stock_rgb_led_write_through_a_10_ohm_pull_down_warns_and_latches_nothing() {
     let scene = r#"{
       "format": 1,
       "parts": {
@@ -195,17 +195,19 @@ fn a_stock_rgb_led_write_through_a_10_ohm_pull_down_stops_with_link_levels() {
       ],
       "ground": "board.GND"
     }"#;
-    let (project, mut live, step_text, snap_text) =
-        expect_link_levels("esp32s3-stock-rgb", scene, "step 300ms");
-    for text in [&step_text, &snap_text] {
-        assert!(text.contains("board.GPIO38"), "{text}");
-        assert!(text.contains("RMT"), "{text}");
-        assert!(text.contains("#board__led.pin.DIN"), "{text}");
-        assert!(
-            text.contains("sees its high at 1.25 V, at or under the 2.31 V it reads as high"),
-            "{text}"
-        );
-    }
+    let (project, mut live, warning) = expect_link_levels(
+        "esp32s3-stock-rgb",
+        scene,
+        &["step 300ms", r#"expect serial contains "ready""#],
+    );
+    assert!(warning.contains("board.GPIO38"), "{warning}");
+    assert!(warning.contains("RMT"), "{warning}");
+    assert!(warning.contains("#board__led.pin.DIN"), "{warning}");
+    assert!(
+        warning.contains("sees its high at 1.25 V, at or under the 2.31 V it reads as high"),
+        "{warning}"
+    );
+    assert!(warning.contains("so it ignores the data"), "{warning}");
     let reply = live.run(
         &Command::parse("get @board.led.color", project.path())
             .unwrap()
@@ -278,25 +280,43 @@ fn only_supply_low(live: &mut Live, project: &Path) {
 }
 
 /// From the 5 V pin the stick's DIN reads high above 0.7 * 5 V, 3.5 V, and GPIO4's high is
-/// 3.3 V. The pixels would not read the frame, so the run stops at the first one.
+/// 3.3 V. The first pixel would not read either frame, so it warns once, the sketch sends
+/// both, and every pixel stays dark.
 fn stick_frames_from_5v(fixture: &str) {
     let scene = stick_scene("board.5V", "", r#"["board.GPIO4", "stick.DIN"]"#);
-    let (project, mut live, step_text, snap_text) =
-        expect_link_levels(fixture, &scene, r#"step --until serial contains "first""#);
-    for text in [&step_text, &snap_text] {
-        assert!(text.contains("board.GPIO4"), "{text}");
-        assert!(text.contains("#stick__px1.pin.DIN"), "{text}");
-        assert!(
-            text.contains("sees its high at 3.3 V, at or under the 3.5 V it reads as high"),
-            "{text}"
+    let (project, mut live, warning) = expect_link_levels(
+        fixture,
+        &scene,
+        &[
+            r#"step --until serial contains "first""#,
+            r#"step --until serial contains "second""#,
+            "step 1ms",
+        ],
+    );
+    assert!(warning.contains("board.GPIO4"), "{warning}");
+    assert!(warning.contains("#stick__px1.pin.DIN"), "{warning}");
+    assert!(
+        warning.contains("sees its high at 3.3 V, at or under the 3.5 V it reads as high"),
+        "{warning}"
+    );
+    assert!(warning.contains("so it ignores the data"), "{warning}");
+    all_dark(&mut live, project.path(), "5 V");
+}
+
+/// Every pixel of the stick has latched nothing.
+fn all_dark(live: &mut Live, project: &Path, why: &str) {
+    for k in 1..=8 {
+        let reply = live.run(
+            &Command::parse(&format!("get @stick.px{k}.color"), project)
+                .unwrap()
+                .unwrap(),
+        );
+        assert_eq!(
+            reply.text(),
+            format!("stick.px{k}.color rgb(0,0,0) not latched yet"),
+            "{why} px{k}"
         );
     }
-    let reply = live.run(
-        &Command::parse("get @stick.px1.color", project.path())
-            .unwrap()
-            .unwrap(),
-    );
-    assert_eq!(reply.text(), "stick.px1.color rgb(0,0,0) not latched yet");
 }
 
 /// The sketch sends each frame as one RMT transmission. With the stick on `scene`, every pixel
@@ -337,12 +357,12 @@ fn a_stock_rmt_write_lights_every_pixel_of_a_3v3_stick() {
 }
 
 #[test]
-fn a_stock_neopixel_sketch_into_a_5v_stick_stops_with_link_levels() {
+fn a_stock_neopixel_sketch_into_a_5v_stick_warns_and_stays_dark() {
     stick_frames_from_5v("esp32s3-stock-neopixel");
 }
 
 #[test]
-fn a_stock_rmt_write_into_a_5v_stick_stops_with_link_levels() {
+fn a_stock_rmt_write_into_a_5v_stick_warns_and_stays_dark() {
     stick_frames_from_5v("esp32s3-stock-rmtstrip");
 }
 
@@ -359,9 +379,10 @@ fn a_stock_neopixel_through_a_series_resistor_lights_every_pixel() {
 }
 
 /// An unpowered stick, at 0 V or with its 5V pin open, reads nothing, and GPIO4's 3.3 V high
-/// passes DIN's rating of VDD + 0.5 V. The run stops at the first frame and nothing latches.
+/// passes DIN's rating of VDD + 0.5 V. That warns once, the sketch sends both frames, and
+/// nothing latches.
 #[test]
-fn an_unpowered_stick_on_s3_stops_with_link_levels_and_latches_nothing() {
+fn an_unpowered_stick_on_s3_warns_its_rating_and_latches_nothing() {
     for (scene, why) in [
         (
             stick_scene("board.GND", "", r#"["board.GPIO4", "stick.DIN"]"#),
@@ -373,31 +394,21 @@ fn an_unpowered_stick_on_s3_stops_with_link_levels_and_latches_nothing() {
             "open",
         ),
     ] {
-        let (project, mut live, step_text, _) = expect_link_levels(
+        let (project, mut live, warning) = expect_link_levels(
             "esp32s3-stock-neopixel",
             &scene,
-            r#"step --until serial contains "first""#,
+            &[
+                r#"step --until serial contains "first""#,
+                r#"step --until serial contains "second""#,
+                "step 1ms",
+            ],
         );
+        assert!(warning.contains("#stick__px1.pin.DIN"), "{why}: {warning}");
         assert!(
-            step_text.contains("#stick__px1.pin.DIN"),
-            "{why}: {step_text}"
+            warning.contains("its input rating takes"),
+            "{why}: {warning}"
         );
-        assert!(
-            step_text.contains("its input rating takes"),
-            "{why}: {step_text}"
-        );
-        for k in 1..=8 {
-            let reply = live.run(
-                &Command::parse(&format!("get @stick.px{k}.color"), project.path())
-                    .unwrap()
-                    .unwrap(),
-            );
-            assert_eq!(
-                reply.text(),
-                format!("stick.px{k}.color rgb(0,0,0) not latched yet"),
-                "{why} px{k}"
-            );
-        }
+        all_dark(&mut live, project.path(), why);
     }
 }
 
@@ -862,34 +873,32 @@ fn expect_link_unsupported(fixture: &str, scene: &str) -> (String, String) {
     (step_text, snap_text)
 }
 
-/// Runs `step` and asserts the run faults with `chip.link_levels`, returning the project, the
-/// session, the failed `step` text and the following `snapshot` text that a user sees.
+/// Runs each of `steps`, each of which succeeds, and asserts the snapshot then holds one
+/// `chip.link_levels` warning and no error, returning the project, the session and that line.
 fn expect_link_levels(
     fixture: &str,
     scene: &str,
-    step: &str,
-) -> (tempfile::TempDir, Live, String, String) {
+    steps: &[&str],
+) -> (tempfile::TempDir, Live, String) {
     let (project, mut live) = open_scene(fixture, scene);
     let path = project.path();
-    let reply = live.run(&Command::parse(step, path).unwrap().unwrap());
-    assert!(
-        !reply.ok(),
-        "expected {step} to fault with chip.link_levels, but it succeeded:\n{}",
-        reply.text()
-    );
-    let step_text = reply.text();
-    assert!(
-        step_text.contains("chip.link_levels"),
-        "step text:\n{step_text}"
-    );
+    for step in steps {
+        let reply = live.run(&Command::parse(step, path).unwrap().unwrap());
+        assert!(reply.ok(), "{step} failed:\n{}", reply.text());
+    }
     let snap_text = live
         .run(&Command::parse("snapshot", path).unwrap().unwrap())
         .text();
-    assert!(
-        snap_text.contains("error[chip.link_levels]"),
-        "snapshot text:\n{snap_text}"
-    );
-    (project, live, step_text, snap_text)
+    assert!(!snap_text.contains("error["), "snapshot text:\n{snap_text}");
+    let warnings: Vec<&str> = snap_text
+        .lines()
+        .filter(|line| line.starts_with("warning[chip.link_levels]"))
+        .collect();
+    let [warning] = warnings[..] else {
+        panic!("expected one chip.link_levels warning:\n{snap_text}");
+    };
+    let warning = warning.to_string();
+    (project, live, warning)
 }
 
 #[test]

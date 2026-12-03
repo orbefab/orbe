@@ -1,9 +1,10 @@
 //! Record routing: a `Pulses` or `Spi` record stops the run with `chip.link_unsupported` on the
 //! first record whose line, its net and the nets it reaches through resistors, holds anything
 //! other than the sender's pin, a part that takes that record kind on that pin, or a resistor.
-//! It stops the run with `chip.link_levels` on the first record whose high or low, through the
-//! line's resistors, a taker would not read as that level. A line that passes both reads as a
-//! source stepping the same train through the same resistors does.
+//! A taker that would not read a record's high or low, through the line's resistors, as that
+//! level warns `chip.link_levels` once per net and level, does not take the record, and the
+//! run goes on, as a full-physics run of the same line does. A line that passes both reads as
+//! a source stepping the same train through the same resistors does.
 
 use std::sync::Arc;
 
@@ -85,17 +86,25 @@ fn colour_train(colour: [u8; 3]) -> Vec<(bool, u64)> {
 
 /// A `pulses_replay` that sends `train` from `5 us` on `out` through `STAGE`.
 fn colour_replay(out: &str, train: &[(bool, u64)]) -> String {
+    colour_replays(out, train, &[5 * US])
+}
+
+/// A `pulses_replay` that sends `train` from each of `starts` on `out` through `STAGE`.
+fn colour_replays(out: &str, train: &[(bool, u64)], starts: &[u64]) -> String {
     let pulses: Vec<String> = train
         .iter()
         .map(|&(level, ps)| format!(r#"{{ "level": {level}, "ps": {ps} }}"#))
+        .collect();
+    let events: Vec<String> = starts
+        .iter()
+        .map(|t| format!(r#"{{ "t_ps": {t}, "pulses": [{}] }}"#, pulses.join(", ")))
         .collect();
     format!(
         r#"{{ "name": "rp1", "kind": "pulses_replay",
           "pins": {{ "VCC": "vcc", "GND": "gnd", "OUT": "{out}" }},
           "idle": false, "output": {STAGE},
-          "events": [{{ "t_ps": {}, "pulses": [{}] }}] }}"#,
-        5 * US,
-        pulses.join(", ")
+          "events": [{}] }}"#,
+        events.join(", ")
     )
 }
 
@@ -124,15 +133,33 @@ fn colour_source(train: &[(bool, u64)]) -> [String; 2] {
     ]
 }
 
-/// The colour `px1` latched by `LATCH_STOP`, and when, from a run that stopped clean.
-fn latched(netlist: &Netlist) -> (Vec<[u8; 3]>, Option<Time>) {
+/// The colours a chain latched, and when it last latched.
+type Latched = (Vec<[u8; 3]>, Option<Time>);
+
+/// The colour `px1` latched by `LATCH_STOP`, and when, from a run that reached its end.
+fn latched(netlist: &Netlist) -> Latched {
+    latched_by(netlist, "px1").0
+}
+
+/// The colour `chain` latched by `LATCH_STOP`, and when, and the warnings of the run, which
+/// reached its end.
+fn latched_by(netlist: &Netlist, chain: &str) -> (Latched, Vec<Diagnostic>) {
     let mut session = open(netlist, Vec::new(), BUDGET);
     session.advance_to(Time::from_ps(LATCH_STOP));
     assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
-    let leds = session
-        .leds(&Name::new("px1").unwrap())
-        .expect("px1 is a chain");
-    (leds.chain().pixels, leds.latched())
+    let leds = session.leds(&Name::new(chain).unwrap()).expect("a chain");
+    ((leds.chain().pixels, leds.latched()), session.diagnostics())
+}
+
+/// The `chip.link_levels` warnings among `diagnostics`.
+fn link_levels(diagnostics: &[Diagnostic]) -> Vec<&LinkLevels> {
+    diagnostics
+        .iter()
+        .filter_map(|diagnostic| match diagnostic {
+            Diagnostic::ChipLinkLevels(levels) => Some(levels.as_ref()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -165,25 +192,25 @@ fn pulses_through_a_series_resistor_latch_what_a_stepped_source_latches() {
 }
 
 #[test]
-fn pulses_whose_high_a_pull_down_holds_under_vih_fault_and_latch_nothing() {
+fn pulses_whose_high_a_pull_down_holds_under_vih_warn_once_and_latch_nothing() {
     // 5 V through the 25 ohm stage into 10 ohm to ground: 5 * 10 / 35 = 1.43 V, under the
-    // pixel's 0.7 * 5 = 3.5 V.
+    // pixel's 0.7 * 5 = 3.5 V. Two frames, 200 us apart, warn once.
     let train = colour_train([0x12, 0x34, 0x56]);
-    let netlist = circuit(
+    let starts = [5 * US, 200 * US];
+    let records = circuit(
         LATCH_STOP,
         &["din"],
         &[
-            colour_replay("din", &train),
+            colour_replays("din", &train, &starts),
             resistor("rpd", "din", "gnd", 10.0),
             ws2812("px1", "din", None),
         ],
     );
-    let mut session = open(&netlist, Vec::new(), BUDGET);
-    session.advance_to(Time::from_ps(LATCH_STOP));
-    assert_eq!(session.status(), Status::Faulted);
+    let (got, diagnostics) = latched_by(&records, "px1");
+    assert_eq!(got, (vec![[0, 0, 0]], None));
     let end = 5 * US + train.iter().map(|&(_, ps)| ps).sum::<u64>();
-    let Some(Diagnostic::ChipLinkLevels(levels)) = session.fault() else {
-        panic!("expected ChipLinkLevels, got {:?}", session.fault());
+    let [levels] = link_levels(&diagnostics)[..] else {
+        panic!("expected one ChipLinkLevels, got {diagnostics:?}");
     };
     let LinkLevels {
         pin,
@@ -196,7 +223,7 @@ fn pulses_whose_high_a_pull_down_holds_under_vih_fault_and_latch_nothing() {
         volts,
         limit,
         limit_volts,
-    } = levels.as_ref();
+    } = levels;
     assert_eq!(pin.to_string(), "#rp1.pin.OUT");
     assert_eq!(other.to_string(), "#px1.pin.DIN");
     assert_eq!(net.to_string(), "#net.din");
@@ -207,13 +234,57 @@ fn pulses_whose_high_a_pull_down_holds_under_vih_fault_and_latch_nothing() {
     assert_eq!(*limit, LinkLimit::Vih);
     assert!((volts - 5.0 * 10.0 / 35.0).abs() < 1e-6, "{volts}");
     assert!((limit_volts - 3.5).abs() < 1e-9, "{limit_volts}");
-    let leds = session.leds(&Name::new("px1").unwrap()).unwrap();
-    assert_eq!(leds.latched(), None);
-    assert_eq!(leds.chain().pixels, vec![[0, 0, 0]]);
+    let message =
+        Diagnostic::ChipLinkLevels(Box::new(levels.clone())).message_with(&|r| r.to_string());
+    assert!(message.contains("so it ignores the data"), "{message}");
+    // The same trains stepped through the same 25 ohm into the same 10 ohm in full physics.
+    let [source, stage] = colour_source(&train);
+    let physics = circuit(
+        LATCH_STOP,
+        &["src", "out"],
+        &[
+            source,
+            stage,
+            resistor("rpd", "out", "gnd", 10.0),
+            ws2812("px1", "out", None),
+        ],
+    );
+    assert_eq!(latched(&physics), (vec![[0, 0, 0]], None));
 }
 
 #[test]
-fn pulses_whose_low_a_pull_up_holds_over_vil_fault() {
+fn a_taker_behind_a_pull_down_ignores_what_a_taker_on_the_pin_latches() {
+    // The pin's net reads 5 * 340 / 365 = 4.66 V, over 3.5 V. Behind 330 ohm into 10 ohm to
+    // ground, px2 reads 5 * 10 / 365 = 0.137 V.
+    let train = colour_train([0x12, 0x34, 0x56]);
+    let netlist = circuit(
+        LATCH_STOP,
+        &["out", "din2"],
+        &[
+            colour_replay("out", &train),
+            ws2812("px1", "out", None),
+            resistor("r1", "out", "din2", 330.0),
+            resistor("rpd", "din2", "gnd", 10.0),
+            ws2812("px2", "din2", None),
+        ],
+    );
+    let ((pixels, at), diagnostics) = latched_by(&netlist, "px1");
+    assert_eq!(pixels, vec![[0x12, 0x34, 0x56]]);
+    assert!(at.is_some());
+    assert_eq!(latched_by(&netlist, "px2").0, (vec![[0, 0, 0]], None));
+    let [levels] = link_levels(&diagnostics)[..] else {
+        panic!("expected one ChipLinkLevels, got {diagnostics:?}");
+    };
+    assert_eq!(levels.other.to_string(), "#px2.pin.DIN");
+    assert_eq!(levels.net.to_string(), "#net.din2");
+    assert_eq!(
+        (levels.level, levels.limit),
+        (LinkLevel::High, LinkLimit::Vih)
+    );
+}
+
+#[test]
+fn pulses_whose_low_a_pull_up_holds_over_vil_warn_and_run_on() {
     // 5 V through 10 ohm against the 25 ohm low stage: 5 * 25 / 35 = 3.57 V, over 1.5 V.
     let netlist = circuit(
         STOP,
@@ -225,14 +296,20 @@ fn pulses_whose_low_a_pull_up_holds_over_vil_fault() {
         ],
     );
     let session = run_session(&netlist);
-    assert_eq!(session.status(), Status::Faulted);
-    assert!(matches!(
-        session.fault(),
-        Some(Diagnostic::ChipLinkLevels(levels))
-            if levels.level == LinkLevel::Low
-                && levels.limit == LinkLimit::Vil
-                && (levels.volts - 5.0 * 25.0 / 35.0).abs() < 1e-6
-    ));
+    assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
+    let diagnostics = session.diagnostics();
+    let [levels] = link_levels(&diagnostics)[..] else {
+        panic!("expected one ChipLinkLevels, got {diagnostics:?}");
+    };
+    assert_eq!(
+        (levels.level, levels.limit),
+        (LinkLevel::Low, LinkLimit::Vil)
+    );
+    assert!(
+        (levels.volts - 5.0 * 25.0 / 35.0).abs() < 1e-6,
+        "{}",
+        levels.volts
+    );
 }
 
 #[test]
@@ -471,6 +548,12 @@ fn s3_spi2_wired_straight_to_st77916_with_pull_up_succeeds() {
 /// An ST77916 on SPI2 with `ohm` in series on CS, SCLK and MOSI: the run's status and its
 /// warnings.
 fn s3_spi2_into_st77916_through(ohm: Option<f64>) -> (Status, Vec<Diagnostic>) {
+    s3_spi2_into_st77916_with(ohm, &[])
+}
+
+/// An ST77916 on SPI2 with `ohm` in series on CS, SCLK and MOSI, and `extra` parts: the run's
+/// status and its warnings.
+fn s3_spi2_into_st77916_with(ohm: Option<f64>, extra: &[String]) -> (Status, Vec<Diagnostic>) {
     let (cs, sclk, d0) = if ohm.is_some() {
         ("cs_p", "sclk_p", "mosi_p")
     } else {
@@ -489,6 +572,7 @@ fn s3_spi2_into_st77916_through(ohm: Option<f64>) -> (Status, Vec<Diagnostic>) {
         parts.push(resistor("rsclk", "sclk", "sclk_p", ohm));
         parts.push(resistor("rmosi", "mosi", "mosi_p", ohm));
     }
+    parts.extend(extra.iter().cloned());
     let mut nets = vec!["d2", "d3", "te"];
     if ohm.is_some() {
         nets.extend(["cs_p", "sclk_p", "mosi_p"]);
@@ -506,6 +590,44 @@ fn s3_spi2_through_series_resistors_reaches_st77916_as_a_direct_line_does() {
     let direct = s3_spi2_into_st77916_through(None);
     assert_eq!(direct.0, Status::Stopped);
     assert_eq!(s3_spi2_into_st77916_through(Some(33.0)), direct);
+}
+
+#[test]
+fn s3_spi2_into_an_st77916_behind_a_pull_down_on_sclk_warns_and_takes_nothing() {
+    // 3.3 V through the 17 ohm stage and 33 ohm into 10 ohm to ground: 3.3 * 10 / 60 = 0.55 V,
+    // under the panel's 0.7 * 3.3 = 2.31 V.
+    let protocol = |diagnostics: &[Diagnostic]| {
+        diagnostics
+            .iter()
+            .filter(|d| matches!(d, Diagnostic::ChipProtocol { part, .. } if part.to_string() == "#lcd1"))
+            .count()
+    };
+    let (status, taken) = s3_spi2_into_st77916_through(Some(33.0));
+    assert_eq!(status, Status::Stopped);
+    assert!(
+        protocol(&taken) > 0,
+        "the panel reads the 0x9F it takes: {taken:?}"
+    );
+    let (status, diagnostics) =
+        s3_spi2_into_st77916_with(Some(33.0), &[resistor("rpd", "sclk_p", "gnd", 10.0)]);
+    assert_eq!(status, Status::Stopped, "{diagnostics:?}");
+    assert_eq!(protocol(&diagnostics), 0, "{diagnostics:?}");
+    let [levels] = link_levels(&diagnostics)[..] else {
+        panic!("expected one ChipLinkLevels, got {diagnostics:?}");
+    };
+    assert_eq!(levels.pin.to_string(), "#u1.pin.GPIO12");
+    assert_eq!(levels.other.to_string(), "#lcd1.pin.SCLK");
+    assert_eq!(levels.net.to_string(), "#net.sclk_p");
+    assert_eq!(levels.kind, LinkKind::Spi);
+    assert_eq!(
+        (levels.level, levels.limit),
+        (LinkLevel::High, LinkLimit::Vih)
+    );
+    assert!(
+        (levels.volts - 3.3 * 10.0 / 60.0).abs() < 1e-6,
+        "{}",
+        levels.volts
+    );
 }
 
 #[test]

@@ -10,9 +10,11 @@
 //!
 //! Each record that passes is then held to the levels it implies. The sender's high and low,
 //! from its output stage through the line's resistors to the rails as the solution holds them
-//! at the record's end, must each read as that level at every taker's input, within the
-//! input's rating. A level that fails ends the run with `chip.link_levels`, which names the
-//! net, the level and the limit. MISO on a read is driven by the target, so it keeps the
+//! at the record's end, should each read as that level at every taker's input, within the
+//! input's rating. A level that fails warns `chip.link_levels`, which names the net, the level
+//! and the limit, and the run goes on. A taker that would not read a level as sent, past its
+//! VIH or VIL, does not take the record, as the part ignores data it cannot read. The other
+//! takers on the line still take it. MISO on a read is driven by the target, so it keeps the
 //! stricter rule: its net holds only the two pins and pulls to a fixed rail.
 
 use std::borrow::Cow;
@@ -45,6 +47,27 @@ struct Drive {
     resistance: f64,
     /// Ohm to the sender's `VCC` and again to its `GND`, when the pin leaks.
     leakage: Option<(f64, f64, f64)>,
+}
+
+/// Each level a taker would not read, or its rating would not take, with the taker's net.
+pub(crate) type LevelWarnings = Vec<(NetId, LinkLevel, Diagnostic)>;
+
+/// What [`Routing::check`] found on a record's lines.
+#[derive(Default)]
+pub(crate) struct Checked {
+    /// The pin on a line that would miss the record, which ends the run.
+    pub(crate) fault: Option<Diagnostic>,
+    /// Each level a taker would not read, or its rating would not take, with the taker's net.
+    pub(crate) levels: LevelWarnings,
+    /// The takers that would not read a level as sent. They do not take the record.
+    pub(crate) refused: Vec<PartId>,
+}
+
+impl Checked {
+    /// Whether the taker on netlist part `part` takes the record.
+    pub(crate) fn takes(&self, part: Option<PartId>) -> bool {
+        part.is_none_or(|part| !self.refused.contains(&part))
+    }
 }
 
 /// Precomputed net incidence, fixed rails, lines and record-taking pins for fast routing checks.
@@ -134,10 +157,10 @@ impl Routing {
         }
     }
 
-    /// Returns the diagnostic that ends the run if any active net of `record` reaches a pin
-    /// that will not receive the record faithfully, or a taker that would not read the levels
-    /// the record implies with the rails at `x`. `Duty` records also drive real pin edges and
-    /// are not restricted here.
+    /// The diagnostic that ends the run if any active net of `record` reaches a pin that will
+    /// not receive the record faithfully, and otherwise each level a taker would not read or
+    /// its rating would not take with the rails at `x`, and the takers that do not take the
+    /// record for it. `Duty` records also drive real pin edges and are not restricted here.
     pub(crate) fn check(
         &self,
         netlist: &Netlist,
@@ -145,9 +168,31 @@ impl Routing {
         record: &Record,
         at: Time,
         x: &Solution,
+    ) -> Checked {
+        let mut checked = Checked::default();
+        let Some(sender) = sender else {
+            return checked;
+        };
+        checked.fault = self.check_lines(netlist, sender, record, at, x, &mut checked);
+        if checked.fault.is_some() {
+            checked.levels.clear();
+            checked.refused.clear();
+        }
+        checked
+    }
+
+    /// The first pin on `record`'s lines that would miss it, gathering into `checked` the
+    /// levels its takers would not read on the lines before.
+    fn check_lines(
+        &self,
+        netlist: &Netlist,
+        sender: PartId,
+        record: &Record,
+        at: Time,
+        x: &Solution,
+        checked: &mut Checked,
     ) -> Option<Diagnostic> {
-        let sender = sender?;
-        let lane = |pin: &'static str, net: NetId, line: Line, through: bool| {
+        let mut lane = |pin: &'static str, net: NetId, line: Line, through: bool| {
             self.check_line(
                 netlist,
                 Sent {
@@ -160,6 +205,7 @@ impl Routing {
                 },
                 through,
                 x,
+                checked,
             )
         };
         match &record.kind {
@@ -262,6 +308,11 @@ impl Routing {
         }
     }
 
+    /// Whether a netlist part that takes records reads them at levels its line is held to.
+    pub(crate) fn has_levels(&self) -> bool {
+        !self.levels.is_empty()
+    }
+
     /// The index of `net`'s line, or the net's own index before the lines are built.
     fn line(&self, net: NetId) -> usize {
         self.line_of
@@ -270,15 +321,16 @@ impl Routing {
             .unwrap_or(net.index())
     }
 
-    /// The first pin on the line of `sent.net` that would miss the record, then the first taker
-    /// that would read it wrong. With `through` false, only `sent.net` itself, its takers and
-    /// pulls to a fixed rail may be there, and the levels are not checked.
+    /// The first pin on the line of `sent.net` that would miss the record. When none would,
+    /// each taker's levels go into `checked`. With `through` false, only `sent.net` itself, its
+    /// takers and pulls to a fixed rail may be there, and the levels are not checked.
     fn check_line(
         &self,
         netlist: &Netlist,
         sent: Sent,
         through: bool,
         x: &Solution,
+        checked: &mut Checked,
     ) -> Option<Diagnostic> {
         let nets = if through {
             &self.lines[self.line(sent.net)][..]
@@ -309,26 +361,30 @@ impl Routing {
             }
         }
         if through {
-            self.check_levels(netlist, &sent, nets, x)
-        } else {
-            None
+            self.check_levels(netlist, &sent, nets, x, checked);
         }
+        None
     }
 
-    /// Whether every taker on the line's `nets` reads the sender's high as high and its low as
-    /// low, within its input rating.
+    /// Puts into `checked` each taker on the line's `nets` that would not read the sender's
+    /// high as high or its low as low, or whose input rating would not take one, and refuses
+    /// each taker that would read one wrong.
     fn check_levels(
         &self,
         netlist: &Netlist,
         sent: &Sent,
         nets: &[NetId],
         x: &Solution,
-    ) -> Option<Diagnostic> {
-        let output = self
+        checked: &mut Checked,
+    ) {
+        let Some(output) = self
             .outputs
             .iter()
             .find(|(part, output)| *part == sent.sender && output.pin == sent.net)
-            .map(|(_, output)| output)?;
+            .map(|(_, output)| output)
+        else {
+            return;
+        };
         let mut solved: Option<(Vec<f64>, Vec<f64>)> = None;
         for &net in nets {
             for &(part, pin) in &self.net_pins[net.index()] {
@@ -385,10 +441,13 @@ impl Routing {
                         .filter(|&margin| low < -margin)
                         .map(|margin| (LinkLevel::Low, low, LinkLimit::Min, -margin)),
                 ];
-                if let Some((level, volts, limit, limit_volts)) =
-                    breaks.into_iter().flatten().next()
-                {
-                    return Some(Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
+                for (level, volts, limit, limit_volts) in breaks.into_iter().flatten() {
+                    if matches!(limit, LinkLimit::Vih | LinkLimit::Vil)
+                        && !checked.refused.contains(&part)
+                    {
+                        checked.refused.push(part);
+                    }
+                    let diagnostic = Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
                         pin: sent.pin_ref(netlist),
                         other: pin_ref(netlist, part, pin),
                         net: Ref::Net(netlist.net_name(net).clone()),
@@ -399,11 +458,11 @@ impl Routing {
                         volts,
                         limit,
                         limit_volts,
-                    })));
+                    }));
+                    checked.levels.push((net, level, diagnostic));
                 }
             }
         }
-        None
     }
 
     /// The voltage of each of the line's `nets` while the sender's pin drives `drive`: a nodal

@@ -125,7 +125,7 @@
     },
     {
       "what": "data from an ESP32-S3 RMT",
-      "why": "A real DIN reads each edge, and an ESP32-S3 RMT train arrives whole, so the run stops if the line would hold a level past VIH, VIL or the input rating.",
+      "why": "An ESP32-S3 RMT train arrives whole, not as edges; a level past VIH or VIL warns and the pixels ignore the train, and one past the input rating warns.",
     },
     {
       "what": "full-white supply current",

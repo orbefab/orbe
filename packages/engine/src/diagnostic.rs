@@ -609,9 +609,10 @@ pub enum Diagnostic {
         kind: LinkKind,
     },
     /// A chip's `peripheral` sent a `kind` record on `pin`, but the level it reaches `other`
-    /// with on `net`, through the resistors on the line, breaks that input's `limit`. The
-    /// record carries no pin edges, so the run cannot show what the input would read. It ends
-    /// the run.
+    /// with on `net`, through the resistors on the line, breaks that input's `limit`. An input
+    /// that would not read the level as sent, past its VIH or VIL, does not take the record,
+    /// as the part ignores data it cannot read. One past its rating still takes it while it is
+    /// powered. The run goes on. Once per net and level, at the first such record.
     ChipLinkLevels(Box<LinkLevels>),
     /// `pin` floats at `at`: it is an input with its pull-up off, no DC path joins `net` to a
     /// supply or to ground but the chip's own leakage, and its firmware has taken in its level
@@ -840,7 +841,7 @@ pub struct LinkLevels {
 }
 
 /// The sender's level [`Diagnostic::ChipLinkLevels`] checks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkLevel {
     High,
@@ -1075,6 +1076,7 @@ impl Diagnostic {
             Diagnostic::NetFloating { .. }
             | Diagnostic::ChipProtocol { .. }
             | Diagnostic::ChipLinkMiswired { .. }
+            | Diagnostic::ChipLinkLevels(_)
             | Diagnostic::ChipFloatingInput { .. }
             | Diagnostic::ChipUnmodeledRegister { .. }
             | Diagnostic::ChipRestart { .. }
@@ -1116,7 +1118,6 @@ impl Diagnostic {
             | Diagnostic::ChipUnsettled { .. }
             | Diagnostic::ChipSupplyCycling { .. }
             | Diagnostic::ChipLinkUnsupported { .. }
-            | Diagnostic::ChipLinkLevels(_)
             | Diagnostic::ChipUnsupportedInstruction { .. }
             | Diagnostic::ChipUnmappedFetch { .. }
             | Diagnostic::ChipHalted { .. }
@@ -2118,14 +2119,26 @@ impl Diagnostic {
                 };
                 let volts = significant_text(*volts);
                 let bound = significant_text(*limit_volts);
-                let breaks = match limit {
-                    LinkLimit::Vih => format!("at or under the {bound} V it reads as high"),
-                    LinkLimit::Vil => format!("over the {bound} V it reads as low"),
-                    LinkLimit::Max => format!("over the {bound} V its input rating takes"),
-                    LinkLimit::Min => format!("under the {bound} V its input rating takes"),
+                let (breaks, then) = match limit {
+                    LinkLimit::Vih => (
+                        format!("at or under the {bound} V it reads as high"),
+                        "so it ignores the data, as the part ignores a level it cannot read",
+                    ),
+                    LinkLimit::Vil => (
+                        format!("over the {bound} V it reads as low"),
+                        "so it ignores the data, as the part ignores a level it cannot read",
+                    ),
+                    LinkLimit::Max => (
+                        format!("over the {bound} V its input rating takes"),
+                        "so the input may be damaged; it still takes the data while it is powered",
+                    ),
+                    LinkLimit::Min => (
+                        format!("under the {bound} V its input rating takes"),
+                        "so the input may be damaged; it still takes the data while it is powered",
+                    ),
                 };
                 format!(
-                    "{pin} sent {record} from {peripheral} at {} ps, but {other} on {net} sees its {level} at {volts} V, {breaks}; the model sends {peripheral} output as records rather than pin edges, so it cannot show what that input reads, and runs a record only when every input on its line reads the sender's levels within its ratings",
+                    "{pin} sent {record} from {peripheral} at {} ps, but {other} on {net} sees its {level} at {volts} V, {breaks}, {then}; warned once per net and level",
                     at.as_ps()
                 )
             }

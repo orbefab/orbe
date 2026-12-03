@@ -76,6 +76,6 @@
     { "what": "GPIO33 to GPIO37", "pins": ["GPIO33", "GPIO34", "GPIO35", "GPIO36", "GPIO37"], "why": "Inside the real package these pins serve the PSRAM, and the simulated chip gives them no pad." },
     { "what": "XTAL_P and XTAL_N", "pins": ["XTAL_P", "XTAL_N"], "why": "A crystal on this pin sets the real chip's clock, and the simulated chip runs from a fixed 40 MHz clock instead." },
     { "what": "power-on restart", "why": "A real ESP32-S3 boots again when its supply returns after a brown-out, and the simulation stops the run there instead." },
-    { "what": "RMT and SPI2/SPI3 output", "why": "Real pins switch each bit; the simulation sends each RMT train or SPI transfer whole, and stops if a part on the line cannot take it or would misread a level." }
+    { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." }
   ]
 }

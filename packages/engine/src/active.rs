@@ -3,6 +3,8 @@
 //! picks. The circuit sees its drive image, one `Drive` per output pin, and a device's draw from
 //! its supply. `docs/engine/engine.md`, Active chips, holds the loop's protocol.
 
+use std::collections::BTreeMap;
+
 use orbe_mcu::{Frame, Phase};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal as Heard};
 use orbe_model::{Draw, Drawn, Drive, Event, Quantity, Shows, Stop, Time, View};
@@ -30,7 +32,7 @@ use crate::mcu::{self, Mcu, atmega328p, esp32s3};
 use native::{Env, Hosted};
 
 use crate::device::Declared;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, LinkLevel};
 use crate::display::Rectangle;
 use crate::i2c::I2cRow;
 use crate::link::{Answers, LinkRow, Record, RecordKind};
@@ -974,6 +976,11 @@ pub(crate) struct Actives {
     routing: route::Routing,
     /// The first record-routing fault reached, which ends the run at its landing.
     routing_fault: Option<(Time, Diagnostic)>,
+    /// The first `chip.link_levels` warning on each taker's net for each level.
+    link_levels: BTreeMap<(NetId, LinkLevel), Diagnostic>,
+    /// The solution at the last landing, which the levels of a `Pulses` record still in flight
+    /// when the run ends are read on. Kept only when a record line has takers with levels.
+    landed_x: Option<Solution>,
     /// The stations on the air, or `None` when no core is one.
     air: Option<Air>,
     /// Whether `near_horizon` keeps every core at each step within one step limit of a call's
@@ -1381,6 +1388,8 @@ impl Actives {
             horns,
             routing,
             routing_fault: None,
+            link_levels: BTreeMap::new(),
+            landed_x: None,
             air,
             #[cfg(test)]
             keep_every: false,
@@ -1526,7 +1535,15 @@ impl Actives {
                 Core::Script(_) => {}
             }
         }
+        found.extend(self.link_levels.values().cloned());
         found
+    }
+
+    /// Keeps each `chip.link_levels` warning whose net and level has none yet.
+    fn warn_levels(&mut self, levels: route::LevelWarnings) {
+        for (net, level, diagnostic) in levels {
+            self.link_levels.entry((net, level)).or_insert(diagnostic);
+        }
     }
 
     /// The first fault a committed core or a record landing reached, which ends the run there, by
@@ -1622,9 +1639,16 @@ impl Actives {
         after: &Levels,
     ) -> (bool, u64) {
         let world = circuit.netlist.world();
-        let (mut incoming, mut answers, routing_fault) = self.incoming(circuit, at, x);
+        let (mut incoming, mut answers, routing_fault, levels) = self.incoming(circuit, at, x);
         if let Some(fault) = routing_fault {
             self.routing_fault.get_or_insert((at, fault));
+        }
+        self.warn_levels(levels);
+        if self.routing.has_levels() {
+            match &mut self.landed_x {
+                Some(landed) => landed.clone_from(x),
+                None => self.landed_x = Some(x.clone()),
+            }
         }
         let on_air = self.air.is_some() && self.air(world, at);
         let mut changed = false;
@@ -2014,44 +2038,66 @@ impl Actives {
     }
 
     /// The run ends at `at`, where every stop up to `at` has landed. Each pulse target takes the
-    /// part sent by then of each `Pulses` record still in flight on its line. A target that
-    /// relays what it takes hands the part it relayed by then on to the next, until a part
-    /// relays nothing sent by `at`.
+    /// part sent by then of each `Pulses` record still in flight on its line, unless it would
+    /// not read the record's levels on the last landing's solution. A target that relays what
+    /// it takes hands the part it relayed by then on to the next, until a part relays nothing
+    /// sent by `at`.
     pub(crate) fn cut(&mut self, circuit: &Circuit, at: Time) {
-        let mut flying: Vec<Record> = self
+        let mut flying: Vec<(Option<PartId>, Record)> = self
             .committed
             .iter()
             .zip(&self.ahead)
-            .flat_map(|(core, ahead)| match core {
-                Core::Device(dev) => dev.in_flight(at),
-                Core::Mcu(chip) => match &ahead.core {
-                    Core::Mcu(copy) => chip.in_flight(copy, at),
-                    Core::Device(_) | Core::Net(_) => {
-                        unreachable!("a copy is of its core's kind")
-                    }
+            .zip(&circuit.actives)
+            .flat_map(|((core, ahead), chip)| {
+                let records = match core {
+                    Core::Device(dev) => dev.in_flight(at),
+                    Core::Mcu(chip) => match &ahead.core {
+                        Core::Mcu(copy) => chip.in_flight(copy, at),
+                        Core::Device(_) | Core::Net(_) => {
+                            unreachable!("a copy is of its core's kind")
+                        }
+                        #[cfg(test)]
+                        Core::Script(_) => unreachable!("a copy is of its core's kind"),
+                    },
+                    Core::Net(_) => Vec::new(),
                     #[cfg(test)]
-                    Core::Script(_) => unreachable!("a copy is of its core's kind"),
-                },
-                Core::Net(_) => Vec::new(),
-                #[cfg(test)]
-                Core::Script(_) => Vec::new(),
+                    Core::Script(_) => Vec::new(),
+                };
+                records.into_iter().map(move |record| (chip.part, record))
             })
-            .filter(|record| matches!(record.kind, RecordKind::Pulses { .. }))
+            .filter(|(_, record)| matches!(record.kind, RecordKind::Pulses { .. }))
             .collect();
         while !flying.is_empty() {
+            let checked: Vec<route::Checked> = flying
+                .iter()
+                .map(|(sender, record)| match &self.landed_x {
+                    Some(x) => self.routing.check(&circuit.netlist, *sender, record, at, x),
+                    None => route::Checked::default(),
+                })
+                .collect();
             let mut relayed = Vec::new();
             for (k, (core, chip)) in self.committed.iter_mut().zip(&circuit.actives).enumerate() {
                 if chip.takes.pulses.is_some() {
                     let env = env(circuit, k);
-                    for record in &flying {
+                    for ((_, record), checked) in flying.iter().zip(&checked) {
+                        if !checked.takes(chip.part) {
+                            continue;
+                        }
                         if let Some(seen) =
                             self.routing
                                 .seen_by(&circuit.netlist, chip.part, chip.takes, record)
                         {
-                            relayed.extend(core.cut(env, at, &seen));
+                            relayed.extend(
+                                core.cut(env, at, &seen)
+                                    .into_iter()
+                                    .map(|record| (chip.part, record)),
+                            );
                         }
                     }
                 }
+            }
+            for checked in checked {
+                self.warn_levels(checked.levels);
             }
             flying = relayed;
         }
@@ -2067,16 +2113,24 @@ impl Actives {
     /// The records that end at `at`, read from each sender stopped there and listed for each
     /// chip that takes them, ordered by end, then by sender name, then by sequence, and an open
     /// answer for each SPI record that reads, plus the first routing fault if any record cannot
-    /// reach its net faithfully. Reads only: no rewind, no commit, no cursor and no reach moves.
+    /// reach its net faithfully, and each level a taker would not read or its rating would not
+    /// take. A taker that would read a level wrong does not take that record. Reads only: no
+    /// rewind, no commit, no cursor and no reach moves.
     fn incoming(
         &self,
         circuit: &Circuit,
         at: Time,
         x: &Solution,
-    ) -> (Vec<Vec<LinkRow>>, Answers, Option<Diagnostic>) {
+    ) -> (
+        Vec<Vec<LinkRow>>,
+        Answers,
+        Option<Diagnostic>,
+        route::LevelWarnings,
+    ) {
         let mut answers = Answers::default();
+        let mut levels = Vec::new();
         if self.senders.is_empty() {
-            return (Vec::new(), answers, None);
+            return (Vec::new(), answers, None, levels);
         }
         let mut routing_fault: Option<((&Name, u64), Diagnostic)> = None;
         let mut incoming = vec![Vec::new(); self.ahead.len()];
@@ -2108,10 +2162,10 @@ impl Actives {
                     record.end > after && record.end == at,
                     "a held record ends at its sender's stop"
                 );
-                if let Some(fault) =
-                    self.routing
-                        .check(&circuit.netlist, sender_part, record, at, x)
-                {
+                let mut checked = self
+                    .routing
+                    .check(&circuit.netlist, sender_part, record, at, x);
+                if let Some(fault) = checked.fault.take() {
                     let key = (sender_name, record.seq);
                     if routing_fault.as_ref().is_none_or(|(best, _)| key < *best) {
                         routing_fault = Some((key, fault));
@@ -2124,6 +2178,9 @@ impl Actives {
                     answers.open(slot, ahead.delivered.sender, record.seq, spi.reads());
                 }
                 for (list, chip) in incoming.iter_mut().zip(&circuit.actives) {
+                    if !checked.takes(chip.part) {
+                        continue;
+                    }
                     if let Some(seen) =
                         self.routing
                             .seen_by(&circuit.netlist, chip.part, chip.takes, record)
@@ -2134,15 +2191,16 @@ impl Actives {
                         });
                     }
                 }
+                levels.append(&mut checked.levels);
             }
         }
         if let Some((_, fault)) = routing_fault {
-            return (Vec::new(), Answers::default(), Some(fault));
+            return (Vec::new(), Answers::default(), Some(fault), Vec::new());
         }
         for list in &mut incoming {
             list.sort_by(|a, b| self.record_key(a).cmp(&self.record_key(b)));
         }
-        (incoming, answers, None)
+        (incoming, answers, None, levels)
     }
 
     fn record_key<'a>(&'a self, row: &LinkRow) -> (Time, &'a Name, u64) {

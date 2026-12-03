@@ -274,6 +274,6 @@
     { "what": "the auto-program circuit's hold on GPIO0", "pins": ["GPIO0"], "why": "On the real board the upload circuit holds an idle GPIO0 near 3 V, so pinMode INPUT reads it high there and it floats here; INPUT_PULLUP works on both." },
     { "what": "parts the sheet shows and this board does not place", "why": "The real board also carries a red power LED, a reset delay capacitor and a few bridge parts, and the simulated board leaves them out." },
     { "what": "supply current draw", "why": "The real board's current changes with CPU load, Wi-Fi and light sleep, and the simulated chip draws no active or sleep supply current." },
-    { "what": "RMT and SPI2/SPI3 output", "why": "Real pins switch each bit; the simulation sends each RMT train or SPI transfer whole, and stops if a part on the line cannot take it or would misread a level." }
+    { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." }
   ]
 }

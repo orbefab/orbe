@@ -328,6 +328,7 @@ fn severity_refs_and_time_follow_the_variant() {
             || code == "mosfet.body_diode"
             || code == "chip.protocol"
             || code == "chip.link_miswired"
+            || code == "chip.link_levels"
             || code.starts_with("network.");
         assert_eq!(diagnostic.severity() == Severity::Warning, warning);
         if code.starts_with("solver.") || code == "rating.current" {
@@ -488,7 +489,7 @@ fn severity_refs_and_time_follow_the_variant() {
     let levels = serde_json::to_string(by_code(&found, "chip.link_levels")).unwrap();
     assert_eq!(
         levels,
-        r##"{"code":"chip.link_levels","severity":"error","refs":["#u1.pin.GPIO38","#led.pin.DIN","#net.led_din"],"t_ps":7500,"message":"#u1.pin.GPIO38 sent a pulse record from RMT at 7500 ps, but #led.pin.DIN on #net.led_din sees its high at 1.25 V, at or under the 2.31 V it reads as high; the model sends RMT output as records rather than pin edges, so it cannot show what that input reads, and runs a record only when every input on its line reads the sender's levels within its ratings","data":{"kind":"pulses","level":"high","limit":"vih","limit_volts":2.31,"peripheral":"RMT","volts":1.25}}"##
+        r##"{"code":"chip.link_levels","severity":"warning","refs":["#u1.pin.GPIO38","#led.pin.DIN","#net.led_din"],"t_ps":7500,"message":"#u1.pin.GPIO38 sent a pulse record from RMT at 7500 ps, but #led.pin.DIN on #net.led_din sees its high at 1.25 V, at or under the 2.31 V it reads as high, so it ignores the data, as the part ignores a level it cannot read; warned once per net and level","data":{"kind":"pulses","level":"high","limit":"vih","limit_volts":2.31,"peripheral":"RMT","volts":1.25}}"##
     );
     let waveform = serde_json::to_string(by_code(&found, "netlist.waveform")).unwrap();
     assert!(
