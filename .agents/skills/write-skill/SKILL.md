@@ -81,14 +81,14 @@ A contributor skill points to the doc that owns a contract, such as `docs/regist
 
 ## The check loop
 
-For a CLI skill, run `cargo nextest run -p orbe --test skills` and `cargo nextest run -p orbe skills::`.
+For a CLI skill, run `scripts/queue.sh cargo nextest run -p orbe --test skills` and `scripts/queue.sh cargo nextest run -p orbe skills::`.
 
 - Each ```` ```console ```` block runs, and its output must match. A `...` line stands for any lines. A block that names a file, such as ```` ```jsonc scene.jsonc ````, writes it, and ```` ```diff <file> ```` patches it, before the blocks after it run.
 - `core`'s worked example runs from an empty folder. Each topic's examples run from that example's folder.
 - Every `orbe …` line and inline span in the skills and the stub must parse as a command.
 - `each_skill_stays_within_its_budget` holds a loose byte ceiling per skill. It catches a pasted catalog, and it is not a target.
 
-For a contributor skill, run `cargo nextest run -p orbe --test skills contributor`. It checks the name, the description and the flag, the symlink, and that the stub is the only `SKILL.md` outside `.agents/skills/`. Then run `npx skills add . --list` from the repo root. It must list `orbe` and nothing else. Run every command and open every path the skill cites, since no test does. Check that `AGENTS.md` has its row.
+For a contributor skill, run `scripts/queue.sh cargo nextest run -p orbe --test skills contributor`. It checks the name, the description and the flag, the symlink, and that the stub is the only `SKILL.md` outside `.agents/skills/`. Then run `npx skills add . --list` from the repo root. It must list `orbe` and nothing else. Run every command and open every path the skill cites, since no test does. Check that `AGENTS.md` has its row.
 
 A clean run does not establish that the prose is true or that a reader finds it. A claim outside a console block is checked by nobody, so run it once by hand against the binary. Then read the skill once as a fresh agent would, from the routing row that leads to it.
 
