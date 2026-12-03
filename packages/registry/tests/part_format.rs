@@ -7,7 +7,7 @@ use std::path::Path;
 
 use common::repo;
 use jsonc_parser::{JsonValue, ParseOptions, parse_to_serde_value, parse_to_value};
-use orbe_scene::{Diagnostic, Files, Literal, catalog_cards};
+use orbe_scene::{Code, Diagnostic, Files, Literal, catalog_cards};
 use serde_json::{Map, Value, json};
 
 #[test]
@@ -47,6 +47,9 @@ fn every_part_under_parts_loads_in_a_format_this_binary_reads() {
         fs::write(&path, &scene).unwrap();
         match orbe_scene::read(&Files::disk(), &path) {
             Ok(_) => loaded += 1,
+            // A chip that runs firmware, placed alone, has no supply. That check runs only
+            // once every other check passed, so the part loaded.
+            Err(diagnostics) if diagnostics.iter().all(|d| d.code == Code::NoSupply) => loaded += 1,
             Err(diagnostics) => failures.push(explain(id, &diagnostics)),
         }
     }

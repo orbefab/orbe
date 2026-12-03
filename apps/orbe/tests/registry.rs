@@ -824,6 +824,14 @@ fn refuse_outside(src: &Path, place: &str, path: &str, folder: &str) {
     assert!(!out.exists(), "a refused build writes nothing");
 }
 
+/// A 5 V supply for a Block's chip, since a chip that runs firmware with no source is
+/// `scene.no_supply`.
+const SUPPLY_PART: &str = r#"{ "format": 1, "part": "supply", "version": "0.1.0", "title": "Supply", "summary": "A 5 V supply", "license": "MIT", "pins": { "pos": [1], "neg": [2] }, "model": { "kind": "voltage_source", "voltage": { "value": 5, "unit": "V", "source": "user" }, "pins": { "p": "pos", "n": "neg" } } }
+"#;
+
+/// The scene's `supply` part, its wires to `mcu`, and the ground, after `mcu` in `parts`.
+const SUPPLY_SCENE: &str = r#""supply": { "type": "supply" } }, "wires": [["supply.pos", "mcu.VCC"], ["supply.neg", "mcu.GND"]], "ground": "mcu.GND""#;
+
 /// A Block's firmware, by its absolute path.
 fn button_hex() -> String {
     let path = repo().join("blocks/nano-button-led/build/button.ino.hex");
@@ -875,8 +883,9 @@ fn a_block_file_that_leaves_its_folder_is_not_published() {
         manifest(&src);
         let folder = src.join("parts/atmega328p-dip28");
         copy_tree(&repo().join("parts/atmega328p-dip28"), &folder);
+        let supply = put_part(&src, "supply", SUPPLY_PART);
         let scene = format!(
-            "{{ \"format\": 1, \"parts\": {{ \"mcu\": {{ \"type\": \"atmega328p-dip28\", \"firmware\": \"{path}\" }} }}, \"ground\": \"mcu.GND\" }}\n"
+            "{{ \"format\": 1, \"parts\": {{ \"mcu\": {{ \"type\": \"atmega328p-dip28\", \"firmware\": \"{path}\" }}, {SUPPLY_SCENE} }}\n"
         );
         put_block(&src, "blink", "atmega328p-dip28", &scene);
         refuse_outside(
@@ -888,7 +897,11 @@ fn a_block_file_that_leaves_its_folder_is_not_published() {
         if path == hex {
             // `orbe check` in the author's own tree finds the file, and an install would not.
             let project = dir.path().join("project");
-            installed_project(&project, &scene, &[("atmega328p-dip28", &folder)]);
+            installed_project(
+                &project,
+                &scene,
+                &[("atmega328p-dip28", &folder), ("supply", &supply)],
+            );
             check_clean(&project);
         }
     }
@@ -917,14 +930,21 @@ fn a_file_that_ships_in_its_folder_is_published() {
             );
         std::fs::write(folder.join("part.jsonc"), text).unwrap();
         std::fs::write(folder.join("sketch.hex"), &hex).unwrap();
-        let scene = "{ \"format\": 1, \"parts\": { \"mcu\": { \"type\": \"blink-mcu\" } }, \"ground\": \"mcu.GND\" }\n";
+        let supply = put_part(&src, "supply", SUPPLY_PART);
+        let scene = format!(
+            "{{ \"format\": 1, \"parts\": {{ \"mcu\": {{ \"type\": \"blink-mcu\" }}, {SUPPLY_SCENE} }}\n"
+        );
         let project = dir.path().join("project");
-        installed_project(&project, scene, &[("blink-mcu", &folder)]);
+        installed_project(
+            &project,
+            &scene,
+            &[("blink-mcu", &folder), ("supply", &supply)],
+        );
         assert_published(
             &src,
             &project,
             Checked {
-                parts: 1,
+                parts: 2,
                 nets: 27,
                 ground: "GND".into(),
             },
@@ -936,17 +956,24 @@ fn a_file_that_ships_in_its_folder_is_published() {
     manifest(&src);
     let folder = src.join("parts/atmega328p-dip28");
     copy_tree(&repo().join("parts/atmega328p-dip28"), &folder);
-    let scene = "{ \"format\": 1, \"parts\": { \"mcu\": { \"type\": \"atmega328p-dip28\", \"firmware\": \"sketch.hex\" } }, \"ground\": \"mcu.GND\" }\n";
-    put_block(&src, "blink", "atmega328p-dip28", scene);
+    let supply = put_part(&src, "supply", SUPPLY_PART);
+    let scene = format!(
+        "{{ \"format\": 1, \"parts\": {{ \"mcu\": {{ \"type\": \"atmega328p-dip28\", \"firmware\": \"sketch.hex\" }}, {SUPPLY_SCENE} }}\n"
+    );
+    put_block(&src, "blink", "atmega328p-dip28", &scene);
     std::fs::write(src.join("blocks/blink/sketch.hex"), &hex).unwrap();
     let project = dir.path().join("project");
-    installed_project(&project, scene, &[("atmega328p-dip28", &folder)]);
+    installed_project(
+        &project,
+        &scene,
+        &[("atmega328p-dip28", &folder), ("supply", &supply)],
+    );
     std::fs::write(project.join("sketch.hex"), &hex).unwrap();
     assert_published(
         &src,
         &project,
         Checked {
-            parts: 1,
+            parts: 2,
             nets: 27,
             ground: "GND".into(),
         },

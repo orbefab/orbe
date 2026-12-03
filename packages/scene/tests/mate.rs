@@ -203,11 +203,13 @@ fn a_plug_follows_a_board_seated_on_a_breadboard() {
 /// of the same name as a drawn `contact` wire.
 #[test]
 fn a_mate_joins_each_pin_to_the_pin_of_the_same_name() {
+    // `pwr` in the board's socket supplies the board.
     let dir = project(
         3,
         r#"    "sock": { "type": "usb-mini-b" },
-    "usb": { "type": "test-usb-cable" },"#,
-        r#""sock": { "at": [50, 0, 0] }, "usb": { "mate": "sock" }"#,
+    "usb": { "type": "test-usb-cable" },
+    "pwr": { "type": "test-usb-cable" },"#,
+        r#""nano": { "at": [0, 0, 0] }, "pwr": { "mate": "nano.usb" }, "sock": { "at": [50, 0, 0] }, "usb": { "mate": "sock" }"#,
         true,
     );
     let netlist = read(dir.path());

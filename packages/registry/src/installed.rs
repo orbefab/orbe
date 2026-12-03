@@ -10,7 +10,8 @@
 //! it. An example that names a file names the copy already in the nested part folder.
 //! When the part names no ground, and no part inside it does, the scene adds a voltage source
 //! and names one of its pins as ground. When a part in that tree names a ground, those grounds
-//! must agree. A Block's scene sets what it uses, so it is read as the Block wrote it.
+//! must agree. When a chip that runs firmware in the part has no supply, the scene adds a
+//! 3.3 V source on it. A Block's scene sets what it uses, so it is read as the Block wrote it.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -159,6 +160,7 @@ fn example_covered(diagnostic: &Diagnostic, names: &[String]) -> bool {
 /// The project with a scene that places the part and sets each required param to its example.
 /// The part's own files are `parts/<id>/`, and each part it uses is nested one folder further
 /// down. When the part and the parts inside it name no ground, the scene adds a voltage source.
+/// When a chip that runs firmware in it has no supply, the scene adds a 3.3 V source on it.
 pub fn place_part(parts: &BTreeMap<String, Folder>, cards: &[Card], card: &Card) -> Files {
     let mut files = BTreeMap::new();
     let mut stack = Vec::new();
@@ -184,11 +186,37 @@ pub fn place_part(parts: &BTreeMap<String, Folder>, cards: &[Card], card: &Card)
         placed.insert("g".into(), json!({ "type": "./probe-ground.jsonc" }));
         scene.insert("ground".into(), json!("g.neg"));
     }
-    scene.insert("parts".into(), Value::Object(placed));
-    let mut text = serde_json::to_string_pretty(&Value::Object(scene)).unwrap();
-    text.push('\n');
-    files.insert(PathBuf::from(SCENE), text.into_bytes());
+    let probe_ground = scene.contains_key("ground");
+    scene.insert("parts".into(), Value::Object(placed.clone()));
+    files.insert(PathBuf::from(SCENE), scene_text(&scene));
+    let unsupplied = orbe_scene::unsupplied(&Files::memory(files.clone()), Path::new(SCENE));
+    let mut wires = Vec::new();
+    for chip in &unsupplied {
+        let neg = if probe_ground {
+            Some("g.neg".to_string())
+        } else {
+            chip.ground.clone()
+        };
+        let Some(neg) = neg else {
+            continue;
+        };
+        wires.push(json!(["s.pos", chip.feed]));
+        wires.push(json!(["s.neg", neg]));
+    }
+    if !wires.is_empty() {
+        files.insert(PathBuf::from("probe-supply.jsonc"), probe_supply());
+        placed.insert("s".into(), json!({ "type": "./probe-supply.jsonc" }));
+        scene.insert("parts".into(), Value::Object(placed));
+        scene.insert("wires".into(), Value::Array(wires));
+        files.insert(PathBuf::from(SCENE), scene_text(&scene));
+    }
     Files::memory(files)
+}
+
+fn scene_text(scene: &Map<String, Value>) -> Vec<u8> {
+    let mut text = serde_json::to_string_pretty(scene).unwrap();
+    text.push('\n');
+    text.into_bytes()
 }
 
 /// Each required param's example, as the scene sets it. A file example is the path of the copy
@@ -254,6 +282,26 @@ fn tree_names_ground(parts: &BTreeMap<String, Folder>, id: &str, stack: &mut Vec
         .any(|child| tree_names_ground(parts, child, stack));
     stack.pop();
     named
+}
+
+/// A 3.3 V source on the supply of a chip that runs firmware, when nothing in the part feeds
+/// it, since a scene with such a chip and no source is `scene.no_supply`. 3.3 V sits inside
+/// the supply range of each such chip the engine has: the ATmega328P's 1.8 V to 5.5 V
+/// (DS40002061B §29.2) and the ESP32-S3's 3.0 V to 3.6 V (ESP32-S3 Series Datasheet v2.2,
+/// Tables 5-1 and 5-2). It is not a catalog part.
+fn probe_supply() -> Vec<u8> {
+    let value = json!({
+        "format": orbe_scene::PART_FORMATS.iter().copied().max().unwrap_or(1),
+        "pins": { "pos": [1], "neg": [2] },
+        "model": {
+            "kind": "voltage_source",
+            "voltage": { "value": 3.3, "unit": "V", "source": "user" },
+            "pins": { "p": "pos", "n": "neg" }
+        }
+    });
+    let mut text = serde_json::to_string_pretty(&value).unwrap();
+    text.push('\n');
+    text.into_bytes()
 }
 
 /// A voltage source the scene names as ground when the part names none. It is not a catalog part.

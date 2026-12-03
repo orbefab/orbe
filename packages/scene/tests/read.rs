@@ -346,7 +346,11 @@ fn clock_project(clock: Option<&str>) -> tempfile::TempDir {
             &format!("\"parts\": {{\n    \"u2\": {{ \"type\": \"./parts/mcu.jsonc\", \"firmware\": \"build/button.ino.hex\"{clock} }},"),
             1,
         )
-        .replacen("\"wires\": [", "\"wires\": [\n    [\"u2.GND\", \"nano.GND\"],", 1);
+        .replacen(
+            "\"wires\": [",
+            "\"wires\": [\n    [\"u2.GND\", \"nano.GND\"], [\"u2.VCC\", \"nano.5V\"],",
+            1,
+        );
     fs::write(&scene, text).unwrap();
     project
 }
@@ -958,7 +962,11 @@ fn both_atmega328p_packages_give_the_engine_the_same_chip() {
         r#"{ "format": 1, "parts": {
             "tqfp": { "type": "atmega328p-tqfp32", "firmware": "build/button.ino.hex" },
             "dip": { "type": "atmega328p-dip28", "firmware": "build/button.ino.hex" },
-        }, "wires": [["tqfp.GND", "dip.GND"]], "ground": "tqfp.GND" }"#,
+            "bat": { "type": "battery-aa-4x" },
+        }, "wires": [
+            ["tqfp.GND", "dip.GND"], ["bat.neg", "dip.GND"],
+            ["bat.pos", "tqfp.VCC"], ["bat.pos", "dip.VCC"],
+        ], "ground": "tqfp.GND" }"#,
     )
     .unwrap();
     let netlist = orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc")).unwrap();

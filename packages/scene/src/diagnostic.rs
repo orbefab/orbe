@@ -26,6 +26,8 @@ pub enum Code {
     Wires,
     NotSimulated,
     Ground,
+    /// A chip that runs firmware whose supply pins reach no source.
+    NoSupply,
     Cycle,
     NameTooLong,
     PartMissing,
@@ -76,6 +78,7 @@ impl Code {
             Code::Wires => "scene.wires",
             Code::NotSimulated => "not_simulated",
             Code::Ground => "scene.ground",
+            Code::NoSupply => "scene.no_supply",
             Code::Cycle => "scene.cycle",
             Code::NameTooLong => "scene.name_too_long",
             Code::PartMissing => "part_missing",

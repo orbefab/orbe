@@ -24,10 +24,12 @@ mod lint;
 mod map;
 mod mate;
 mod plug;
+mod supply;
 mod view;
 
 pub use board::one_part;
 pub use map::{Amount, EnginePart, MapParam, MapPart, Reading, RefMap};
+pub use supply::NoSupply;
 pub use view::{Instance, PartData, PinWhy, Placement, View, Wire};
 
 const ROOT: usize = 0;
@@ -271,12 +273,14 @@ impl Netlist {
 }
 
 /// With `lint`, the lint rules' warnings on a circuit that checks go there. With
-/// `paths`, each path a file param takes goes there.
+/// `paths`, each path a file param takes goes there. With `supply`, each chip that runs
+/// firmware and has no supply goes there.
 pub(crate) fn compile(
     project: &Project,
     out: &mut Findings,
     lint: Option<&mut Findings>,
     paths: Option<&mut Vec<FilePath>>,
+    supply: Option<&mut Vec<NoSupply>>,
 ) -> Option<Netlist> {
     let scene = &project.scene;
     let mut circuit = Circuit::new(project, out);
@@ -295,6 +299,13 @@ pub(crate) fn compile(
     circuit.report_long();
     let ground = circuit.ground(scene, &mut nets);
     let netlist = circuit.write(scene, &nets, ground)?;
+    // Only a scene with no other finding, since a part or a wire that failed may be its supply.
+    if circuit.out.is_empty() {
+        let unsupplied = circuit.check_supply(&nets, &netlist);
+        if let Some(supply) = supply {
+            *supply = unsupplied;
+        }
+    }
     if let Some(warnings) = lint {
         circuit.lint(&nets, &netlist, warnings);
     }
