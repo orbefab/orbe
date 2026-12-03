@@ -143,25 +143,35 @@ pub(crate) struct SpiTarget {
 
 /// The record pins of a chip: its SPI target's, and the pin that takes `Duty` records. A chip
 /// with neither takes no record.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Takes {
     pub(crate) spi: Option<SpiTarget>,
     pub(crate) duty: Option<NetId>,
     pub(crate) pulses: Option<NetId>,
     /// Package pin index of the `Pulses` input on a netlist part (`DIN`, `SIGNAL`).
     pub(crate) pulses_pin: Option<usize>,
+    /// What its `Pulses` and `Spi` inputs read and take. A record reaches them only when the
+    /// sender's levels, through the resistors on the line, meet these. `None` on a test-only
+    /// chip, which takes whatever level it is sent.
+    pub(crate) levels: Option<InputLevels>,
 }
 
-impl Takes {
-    fn record(self, record: &Record) -> bool {
-        match &record.kind {
-            RecordKind::Spi { nets, .. } => self
-                .spi
-                .is_some_and(|target| nets.cs == Some(target.cs) && nets.sclk == Some(target.sclk)),
-            RecordKind::Duty { net, .. } => self.duty == Some(*net),
-            RecordKind::Pulses { net, .. } => self.pulses == Some(*net),
-        }
-    }
+/// The levels a record-taking input reads, as fractions of its own supply over its ground, and
+/// the voltage its rating takes past those rails.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct InputLevels {
+    pub(crate) vcc: NetId,
+    pub(crate) gnd: NetId,
+    /// The highest fraction it reads as low: its VIL.
+    pub(crate) low: f64,
+    /// The fraction it reads as high above: its VIH.
+    pub(crate) high: f64,
+    /// Volt past `VCC` above and past `GND` below that the input's absolute maximum rating
+    /// takes. `None` when the part rates no input voltage.
+    pub(crate) rail_margin: Option<f64>,
+    /// Volt over `GND`. Below it the part reads nothing, so its thresholds do not apply.
+    /// `None` when it has no minimum supply.
+    pub(crate) min_supply: Option<f64>,
 }
 
 /// A core's state, everything it remembers. `Clone` is the checkpoint.
@@ -1612,7 +1622,7 @@ impl Actives {
         after: &Levels,
     ) -> (bool, u64) {
         let world = circuit.netlist.world();
-        let (mut incoming, mut answers, routing_fault) = self.incoming(circuit, at);
+        let (mut incoming, mut answers, routing_fault) = self.incoming(circuit, at, x);
         if let Some(fault) = routing_fault {
             self.routing_fault.get_or_insert((at, fault));
         }
@@ -2033,8 +2043,13 @@ impl Actives {
             for (k, (core, chip)) in self.committed.iter_mut().zip(&circuit.actives).enumerate() {
                 if chip.takes.pulses.is_some() {
                     let env = env(circuit, k);
-                    for record in flying.iter().filter(|record| chip.takes.record(record)) {
-                        relayed.extend(core.cut(env, at, record));
+                    for record in &flying {
+                        if let Some(seen) =
+                            self.routing
+                                .seen_by(&circuit.netlist, chip.part, chip.takes, record)
+                        {
+                            relayed.extend(core.cut(env, at, &seen));
+                        }
                     }
                 }
             }
@@ -2057,6 +2072,7 @@ impl Actives {
         &self,
         circuit: &Circuit,
         at: Time,
+        x: &Solution,
     ) -> (Vec<Vec<LinkRow>>, Answers, Option<Diagnostic>) {
         let mut answers = Answers::default();
         if self.senders.is_empty() {
@@ -2092,9 +2108,9 @@ impl Actives {
                     record.end > after && record.end == at,
                     "a held record ends at its sender's stop"
                 );
-                if let Some(fault) = self
-                    .routing
-                    .check(&circuit.netlist, sender_part, record, at)
+                if let Some(fault) =
+                    self.routing
+                        .check(&circuit.netlist, sender_part, record, at, x)
                 {
                     let key = (sender_name, record.seq);
                     if routing_fault.as_ref().is_none_or(|(best, _)| key < *best) {
@@ -2108,10 +2124,13 @@ impl Actives {
                     answers.open(slot, ahead.delivered.sender, record.seq, spi.reads());
                 }
                 for (list, chip) in incoming.iter_mut().zip(&circuit.actives) {
-                    if chip.takes.record(record) {
+                    if let Some(seen) =
+                        self.routing
+                            .seen_by(&circuit.netlist, chip.part, chip.takes, record)
+                    {
                         list.push(LinkRow {
                             sender: ahead.delivered.sender,
-                            record: record.clone(),
+                            record: seen.into_owned(),
                         });
                     }
                 }

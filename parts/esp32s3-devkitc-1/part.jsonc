@@ -40,9 +40,9 @@
   },
   "real": { "maker": "Espressif", "number": "ESP32-S3-DevKitC-1-N16R8", "datasheet": "ESP32-S3-DevKitC-1 v1.1 User Guide" },
   "uses": {
-    "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.3", "esp32s3-wroom-1-n16r8": "0.2.4",
+    "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.3", "esp32s3-wroom-1-n16r8": "0.2.5",
     "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.3", "pin-header-1x22": "0.2.0",
-    "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.3", "sk68xxmini-hs": "0.2.4",
+    "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.3", "sk68xxmini-hs": "0.2.5",
     "tactile-switch-ntc013": "0.2.2", "usb-micro-b": "0.2.2"
   },
   "params": { "app": {}, "partitions": {} },
@@ -273,6 +273,7 @@
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32-S3 into its bootloader for an upload, and the simulated board runs no upload." },
     { "what": "the auto-program circuit's hold on GPIO0", "pins": ["GPIO0"], "why": "On the real board the upload circuit holds an idle GPIO0 near 3 V, so pinMode INPUT reads it high there and it floats here; INPUT_PULLUP works on both." },
     { "what": "parts the sheet shows and this board does not place", "why": "The real board also carries a red power LED, a reset delay capacitor and a few bridge parts, and the simulated board leaves them out." },
-    { "what": "supply current draw", "why": "The real board's current changes with CPU load, Wi-Fi and light sleep, and the simulated chip draws no active or sleep supply current." }
+    { "what": "supply current draw", "why": "The real board's current changes with CPU load, Wi-Fi and light sleep, and the simulated chip draws no active or sleep supply current." },
+    { "what": "RMT and SPI2/SPI3 output", "why": "Real pins switch each bit; the simulation sends each RMT train or SPI transfer whole, and stops if a part on the line cannot take it or would misread a level." }
   ]
 }

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use orbe_model::{Device, Fields};
 
 use crate::active::native::Native;
-use crate::active::{Chip, Core, Output, SpiTarget, Stage, Takes, duty, spi};
+use crate::active::{Chip, Core, InputLevels, Output, SpiTarget, Stage, Takes, duty, spi};
 use crate::mna::Node;
 use crate::netlist::NetId;
 use crate::netlist::PartId;
@@ -98,6 +98,14 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
             duty: Some(pins[BLK]),
             pulses: None,
             pulses_pin: None,
+            levels: Some(InputLevels {
+                vcc: pins[VCC],
+                gnd: pins[GND],
+                low: threshold.low.si.get(),
+                high: threshold.high.si.get(),
+                rail_margin: None,
+                min_supply: None,
+            }),
         },
         core: Core::Device(Box::new(Native::new(
             model::St77916::new(&Fields::NONE).expect("an st77916 takes no params"),

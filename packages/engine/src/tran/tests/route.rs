@@ -1,13 +1,17 @@
 //! Record routing: a `Pulses` or `Spi` record stops the run with `chip.link_unsupported` on the
-//! first record whose active net reaches any element other than the sender's pin, a part that
-//! takes that record kind on that pin, or a pull-up or pull-down resistor to a fixed rail.
+//! first record whose line, its net and the nets it reaches through resistors, holds anything
+//! other than the sender's pin, a part that takes that record kind on that pin, or a resistor.
+//! It stops the run with `chip.link_levels` on the first record whose high or low, through the
+//! line's resistors, a taker would not read as that level. A line that passes both reads as a
+//! source stepping the same train through the same resistors does.
 
 use std::sync::Arc;
 
 use orbe_model::Time;
 
 use crate::blob::Blobs;
-use crate::diagnostic::{Diagnostic, LinkKind};
+use crate::diagnostic::{Diagnostic, LinkKind, LinkLevel, LinkLevels, LinkLimit};
+use crate::name::Name;
 use crate::netlist::Netlist;
 use crate::session::{BUDGET, Session, Status};
 
@@ -61,29 +65,174 @@ fn run_session(netlist: &Netlist) -> Session {
     session
 }
 
+/// T1H and T1L, then T0H and T0L, inside the WS2812 sheet's windows.
+const ONE: (u64, u64) = (800_000, 450_000);
+const ZERO: (u64, u64) = (400_000, 850_000);
+/// Past the train's end and the 280 us reset low that latches it.
+const LATCH_STOP: u64 = 400 * US;
+
+/// `colour`, green then red then blue, as WS2812 bits from `5 us`.
+fn colour_train(colour: [u8; 3]) -> Vec<(bool, u64)> {
+    colour
+        .iter()
+        .flat_map(|byte| (0..8).rev().map(move |k| byte & (1 << k) != 0))
+        .flat_map(|one| {
+            let (high, low) = if one { ONE } else { ZERO };
+            [(true, high), (false, low)]
+        })
+        .collect()
+}
+
+/// A `pulses_replay` that sends `train` from `5 us` on `out` through `STAGE`.
+fn colour_replay(out: &str, train: &[(bool, u64)]) -> String {
+    let pulses: Vec<String> = train
+        .iter()
+        .map(|&(level, ps)| format!(r#"{{ "level": {level}, "ps": {ps} }}"#))
+        .collect();
+    format!(
+        r#"{{ "name": "rp1", "kind": "pulses_replay",
+          "pins": {{ "VCC": "vcc", "GND": "gnd", "OUT": "{out}" }},
+          "idle": false, "output": {STAGE},
+          "events": [{{ "t_ps": {}, "pulses": [{}] }}] }}"#,
+        5 * US,
+        pulses.join(", ")
+    )
+}
+
+/// The same `train` as the steps of a source on `src`, 0 V then 5 V for each high, in full
+/// physics. A 25 ohm resistor from `src` to `out` stands for `STAGE`.
+fn colour_source(train: &[(bool, u64)]) -> [String; 2] {
+    let mut t = 5 * US;
+    let steps: Vec<String> = train
+        .iter()
+        .map(|&(level, ps)| {
+            let volts = if level { 5.0 } else { 0.0 };
+            let step =
+                format!(r#"{{ "t_ps": {t}, "level": {{ "value": {volts:?}, "unit": "V" }} }}"#);
+            t += ps;
+            step
+        })
+        .collect();
+    [
+        format!(
+            r#"{{ "name": "v2", "kind": "voltage_source", "pins": {{ "p": "src", "n": "gnd" }},
+              "voltage": {{ "kind": "steps", "initial": {{ "value": 0.0, "unit": "V" }},
+                "events": [{}] }} }}"#,
+            steps.join(", ")
+        ),
+        resistor("r0", "src", "out", 25.0),
+    ]
+}
+
+/// The colour `px1` latched by `LATCH_STOP`, and when, from a run that stopped clean.
+fn latched(netlist: &Netlist) -> (Vec<[u8; 3]>, Option<Time>) {
+    let mut session = open(netlist, Vec::new(), BUDGET);
+    session.advance_to(Time::from_ps(LATCH_STOP));
+    assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
+    let leds = session
+        .leds(&Name::new("px1").unwrap())
+        .expect("px1 is a chain");
+    (leds.chain().pixels, leds.latched())
+}
+
 #[test]
-fn pulses_through_a_series_resistor_faults_at_the_first_record() {
-    let netlist = circuit(
-        STOP,
+fn pulses_through_a_series_resistor_latch_what_a_stepped_source_latches() {
+    let train = colour_train([0x12, 0x34, 0x56]);
+    let records = circuit(
+        LATCH_STOP,
         &["out", "din"],
         &[
-            pulses_replay("rp1", "out", 5 * US),
+            colour_replay("out", &train),
             resistor("r1", "out", "din", 330.0),
+            ws2812("px1", "din", None),
+        ],
+    );
+    let [source, stage] = colour_source(&train);
+    let physics = circuit(
+        LATCH_STOP,
+        &["src", "out", "din"],
+        &[
+            source,
+            stage,
+            resistor("r1", "out", "din", 330.0),
+            ws2812("px1", "din", None),
+        ],
+    );
+    let (pixels, at) = latched(&records);
+    assert_eq!(pixels, vec![[0x12, 0x34, 0x56]]);
+    assert!(at.is_some());
+    assert_eq!(latched(&physics), (pixels, at));
+}
+
+#[test]
+fn pulses_whose_high_a_pull_down_holds_under_vih_fault_and_latch_nothing() {
+    // 5 V through the 25 ohm stage into 10 ohm to ground: 5 * 10 / 35 = 1.43 V, under the
+    // pixel's 0.7 * 5 = 3.5 V.
+    let train = colour_train([0x12, 0x34, 0x56]);
+    let netlist = circuit(
+        LATCH_STOP,
+        &["din"],
+        &[
+            colour_replay("din", &train),
+            resistor("rpd", "din", "gnd", 10.0),
+            ws2812("px1", "din", None),
+        ],
+    );
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.advance_to(Time::from_ps(LATCH_STOP));
+    assert_eq!(session.status(), Status::Faulted);
+    let end = 5 * US + train.iter().map(|&(_, ps)| ps).sum::<u64>();
+    let Some(Diagnostic::ChipLinkLevels(levels)) = session.fault() else {
+        panic!("expected ChipLinkLevels, got {:?}", session.fault());
+    };
+    let LinkLevels {
+        pin,
+        other,
+        net,
+        at,
+        peripheral,
+        kind,
+        level,
+        volts,
+        limit,
+        limit_volts,
+    } = levels.as_ref();
+    assert_eq!(pin.to_string(), "#rp1.pin.OUT");
+    assert_eq!(other.to_string(), "#px1.pin.DIN");
+    assert_eq!(net.to_string(), "#net.din");
+    assert_eq!(*at, Time::from_ps(end));
+    assert_eq!(*peripheral, "pulses_replay");
+    assert_eq!(*kind, LinkKind::Pulses);
+    assert_eq!(*level, LinkLevel::High);
+    assert_eq!(*limit, LinkLimit::Vih);
+    assert!((volts - 5.0 * 10.0 / 35.0).abs() < 1e-6, "{volts}");
+    assert!((limit_volts - 3.5).abs() < 1e-9, "{limit_volts}");
+    let leds = session.leds(&Name::new("px1").unwrap()).unwrap();
+    assert_eq!(leds.latched(), None);
+    assert_eq!(leds.chain().pixels, vec![[0, 0, 0]]);
+}
+
+#[test]
+fn pulses_whose_low_a_pull_up_holds_over_vil_fault() {
+    // 5 V through 10 ohm against the 25 ohm low stage: 5 * 25 / 35 = 3.57 V, over 1.5 V.
+    let netlist = circuit(
+        STOP,
+        &["din"],
+        &[
+            pulses_replay("rp1", "din", 5 * US),
+            resistor("rpu", "din", "vcc", 10.0),
             ws2812("px1", "din", None),
         ],
     );
     let session = run_session(&netlist);
     assert_eq!(session.status(), Status::Faulted);
-    assert_eq!(
+    assert!(matches!(
         session.fault(),
-        Some(&Diagnostic::ChipLinkUnsupported {
-            pin: "#rp1.pin.OUT".parse().unwrap(),
-            other: "#r1.pin.a".parse().unwrap(),
-            at: Time::from_ps(5 * US + 1_250_000),
-            peripheral: "pulses_replay",
-            kind: LinkKind::Pulses,
-        })
-    );
+        Some(Diagnostic::ChipLinkLevels(levels))
+            if levels.level == LinkLevel::Low
+                && levels.limit == LinkLimit::Vil
+                && (levels.volts - 5.0 * 25.0 / 35.0).abs() < 1e-6
+    ));
 }
 
 #[test]
@@ -127,7 +276,7 @@ fn pulses_with_a_capacitor_to_ground_faults() {
 }
 
 #[test]
-fn ws2812_relayed_dout_through_a_series_resistor_faults() {
+fn ws2812_relayed_dout_through_a_series_resistor_reaches_the_next_pixel() {
     // 25 bits: 24 for px1, 1 relayed on DOUT.
     let mut pulses = Vec::new();
     for _ in 0..25 {
@@ -154,16 +303,8 @@ fn ws2812_relayed_dout_through_a_series_resistor_faults() {
     );
     let mut session = open(&netlist, Vec::new(), BUDGET);
     session.advance_to(Time::from_ps(100 * US));
-    assert_eq!(session.status(), Status::Faulted);
-    assert!(matches!(
-        session.fault(),
-        Some(Diagnostic::ChipLinkUnsupported {
-            pin,
-            other,
-            kind: LinkKind::Pulses,
-            ..
-        }) if pin.to_string() == "#px1.pin.DOUT" && other.to_string() == "#r1.pin.a"
-    ));
+    assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
+    assert_eq!(session.fault(), None);
 }
 
 fn s3_spi_netlist(
@@ -294,6 +435,12 @@ fn s3_spi2_into_hc595_faults_at_the_first_record() {
     assert_eq!(other.to_string(), "#sr1.pin.RCLK");
     assert_eq!(*peripheral, "SPI2");
     assert_eq!(*kind, LinkKind::Spi);
+    let message = session.fault().unwrap().message_with(&|r| r.to_string());
+    assert!(
+        message.contains("does not take SPI records there")
+            && message.contains("use shiftOut or bit-banged SPI instead"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -319,6 +466,46 @@ fn s3_spi2_wired_straight_to_st77916_with_pull_up_succeeds() {
     let session = run_session(&netlist);
     assert_eq!(session.status(), Status::Stopped);
     assert_eq!(session.fault(), None);
+}
+
+/// An ST77916 on SPI2 with `ohm` in series on CS, SCLK and MOSI: the run's status and its
+/// warnings.
+fn s3_spi2_into_st77916_through(ohm: Option<f64>) -> (Status, Vec<Diagnostic>) {
+    let (cs, sclk, d0) = if ohm.is_some() {
+        ("cs_p", "sclk_p", "mosi_p")
+    } else {
+        ("cs", "sclk", "mosi")
+    };
+    let panel = format!(
+        r#"{{ "name": "lcd1", "kind": "st77916",
+          "pins": {{ "VCC": "vdd", "GND": "gnd", "CS": "{cs}", "SCLK": "{sclk}",
+                    "D0": "{d0}", "D1": "miso", "D2": "d2", "D3": "d3",
+                    "RST": "vdd", "TE": "te", "BLK": "gnd" }},
+          "output": {STAGE}, "input_threshold": {THRESHOLD} }}"#
+    );
+    let mut parts = vec![panel];
+    if let Some(ohm) = ohm {
+        parts.push(resistor("rcs", "cs", "cs_p", ohm));
+        parts.push(resistor("rsclk", "sclk", "sclk_p", ohm));
+        parts.push(resistor("rmosi", "mosi", "mosi_p", ohm));
+    }
+    let mut nets = vec!["d2", "d3", "te"];
+    if ohm.is_some() {
+        nets.extend(["cs_p", "sclk_p", "mosi_p"]);
+    }
+    let netlist = s3_spi_netlist(&nets, "cs", "mosi", "sclk", "miso", &parts);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.advance_to(Time::from_ps(STOP));
+    let status = session.status();
+    let results = super::session::finish(session);
+    (status, results.diagnostics().to_vec())
+}
+
+#[test]
+fn s3_spi2_through_series_resistors_reaches_st77916_as_a_direct_line_does() {
+    let direct = s3_spi2_into_st77916_through(None);
+    assert_eq!(direct.0, Status::Stopped);
+    assert_eq!(s3_spi2_into_st77916_through(Some(33.0)), direct);
 }
 
 #[test]

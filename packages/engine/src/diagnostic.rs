@@ -608,6 +608,11 @@ pub enum Diagnostic {
         peripheral: &'static str,
         kind: LinkKind,
     },
+    /// A chip's `peripheral` sent a `kind` record on `pin`, but the level it reaches `other`
+    /// with on `net`, through the resistors on the line, breaks that input's `limit`. The
+    /// record carries no pin edges, so the run cannot show what the input would read. It ends
+    /// the run.
+    ChipLinkLevels(Box<LinkLevels>),
     /// `pin` floats at `at`: it is an input with its pull-up off, no DC path joins `net` to a
     /// supply or to ground but the chip's own leakage, and its firmware has taken in its level
     /// since it last became such an input, alone or with the rest of its port. Once per pin.
@@ -817,6 +822,45 @@ pub enum LinkKind {
     Pulses,
 }
 
+/// A record level [`Diagnostic::ChipLinkLevels`] found an input would not read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkLevels {
+    pub pin: Ref,
+    pub other: Ref,
+    pub net: Ref,
+    pub at: Time,
+    pub peripheral: &'static str,
+    pub kind: LinkKind,
+    pub level: LinkLevel,
+    /// Volt over the input's ground: the level the input sees.
+    pub volts: f64,
+    pub limit: LinkLimit,
+    /// Volt over the input's ground: the limit it breaks.
+    pub limit_volts: f64,
+}
+
+/// The sender's level [`Diagnostic::ChipLinkLevels`] checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkLevel {
+    High,
+    Low,
+}
+
+/// The input's limit a level breaks in [`Diagnostic::ChipLinkLevels`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkLimit {
+    /// The lowest level it reads as high. The high sits at or under it.
+    Vih,
+    /// The highest level it reads as low. The low sits over it.
+    Vil,
+    /// The highest voltage its rating takes. The high sits over it.
+    Max,
+    /// The lowest voltage its rating takes. The low sits under it.
+    Min,
+}
+
 /// The solve that did not converge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Solve {
@@ -995,6 +1039,7 @@ impl Diagnostic {
             Diagnostic::ChipProtocol { .. } => "chip.protocol",
             Diagnostic::ChipLinkMiswired { .. } => "chip.link_miswired",
             Diagnostic::ChipLinkUnsupported { .. } => "chip.link_unsupported",
+            Diagnostic::ChipLinkLevels(_) => "chip.link_levels",
             Diagnostic::ChipFloatingInput { .. } => "chip.floating_input",
             Diagnostic::ChipUnsupportedInstruction { .. } => "chip.unsupported_instruction",
             Diagnostic::ChipUnmappedFetch { .. } => "chip.unmapped_fetch",
@@ -1071,6 +1116,7 @@ impl Diagnostic {
             | Diagnostic::ChipUnsettled { .. }
             | Diagnostic::ChipSupplyCycling { .. }
             | Diagnostic::ChipLinkUnsupported { .. }
+            | Diagnostic::ChipLinkLevels(_)
             | Diagnostic::ChipUnsupportedInstruction { .. }
             | Diagnostic::ChipUnmappedFetch { .. }
             | Diagnostic::ChipHalted { .. }
@@ -1115,6 +1161,7 @@ impl Diagnostic {
             | Diagnostic::ChipUnmodeledRegister { at, .. }
             | Diagnostic::TraceRowInterpolated { at, .. } => Some(*at),
             Diagnostic::TraceTooLarge { at, .. } => *at,
+            Diagnostic::ChipLinkLevels(levels) => Some(levels.at),
             Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
                 Some(excursion.first)
             }
@@ -1169,6 +1216,9 @@ impl Diagnostic {
             Diagnostic::NetFloating { net } => vec![net.clone()],
             Diagnostic::ChipFloatingInput { pin, net, .. } => vec![pin.clone(), net.clone()],
             Diagnostic::ChipLinkUnsupported { pin, other, .. } => vec![pin.clone(), other.clone()],
+            Diagnostic::ChipLinkLevels(levels) => {
+                vec![levels.pin.clone(), levels.other.clone(), levels.net.clone()]
+            }
             Diagnostic::NetShort { part, net } => vec![part.clone(), net.clone()],
             Diagnostic::SolverSingular { unknown, .. }
             | Diagnostic::SolverNonFinite { unknown, .. }
@@ -2037,10 +2087,47 @@ impl Diagnostic {
                         at.as_ps()
                     ),
                     LinkKind::Pulses => format!(
-                        "{pin} sent a pulse record from {peripheral} at {} ps, but its net reaches {other}, which does not take pulse records there; the model sends {peripheral} output as records rather than pin edges, so the data line must be wired straight to the pixel's data input",
+                        "{pin} sent a pulse record from {peripheral} at {} ps, but its net reaches {other}, which does not take pulse records there; the model sends {peripheral} output as records rather than pin edges, so the data line may carry only resistors between the pin and the pixel's data input",
                         at.as_ps()
                     ),
                 }
+            }
+            Diagnostic::ChipLinkLevels(levels) => {
+                let LinkLevels {
+                    pin,
+                    other,
+                    net,
+                    at,
+                    peripheral,
+                    kind,
+                    level,
+                    volts,
+                    limit,
+                    limit_volts,
+                } = levels.as_ref();
+                let pin = namer(pin);
+                let other = namer(other);
+                let net = namer(net);
+                let record = match kind {
+                    LinkKind::Spi => "an SPI record",
+                    LinkKind::Pulses => "a pulse record",
+                };
+                let level = match level {
+                    LinkLevel::High => "high",
+                    LinkLevel::Low => "low",
+                };
+                let volts = significant_text(*volts);
+                let bound = significant_text(*limit_volts);
+                let breaks = match limit {
+                    LinkLimit::Vih => format!("at or under the {bound} V it reads as high"),
+                    LinkLimit::Vil => format!("over the {bound} V it reads as low"),
+                    LinkLimit::Max => format!("over the {bound} V its input rating takes"),
+                    LinkLimit::Min => format!("under the {bound} V its input rating takes"),
+                };
+                format!(
+                    "{pin} sent {record} from {peripheral} at {} ps, but {other} on {net} sees its {level} at {volts} V, {breaks}; the model sends {peripheral} output as records rather than pin edges, so it cannot show what that input reads, and runs a record only when every input on its line reads the sender's levels within its ratings",
+                    at.as_ps()
+                )
             }
             Diagnostic::ChipUnsupportedInstruction {
                 part,
@@ -2556,6 +2643,14 @@ impl Diagnostic {
             } => {
                 serde_json::json!({ "kind": kind, "peripheral": peripheral })
             }
+            Diagnostic::ChipLinkLevels(levels) => serde_json::json!({
+                "kind": levels.kind,
+                "peripheral": levels.peripheral,
+                "level": levels.level,
+                "volts": significant(levels.volts),
+                "limit": levels.limit,
+                "limit_volts": significant(levels.limit_volts),
+            }),
             Diagnostic::ChipUnsupportedInstruction {
                 op,
                 reason,

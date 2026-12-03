@@ -2,7 +2,8 @@ use orbe_model::Time;
 
 use orbe_engine::diagnostic::{
     AnalysisRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion, LinkKind,
-    ProtocolRule, ScheduleRule, Severity, Solve, SupplyExcursion, ValueRule, WaveformRule,
+    LinkLevel, LinkLevels, LinkLimit, ProtocolRule, ScheduleRule, Severity, Solve, SupplyExcursion,
+    ValueRule, WaveformRule,
 };
 use orbe_engine::name::{Name, NameError, Ref};
 use orbe_engine::netlist::{Average, Basis};
@@ -163,6 +164,18 @@ fn samples() -> Vec<Diagnostic> {
             peripheral: "RMT",
             kind: LinkKind::Pulses,
         },
+        Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
+            pin: Ref::Pin(name("u1"), name("GPIO38")),
+            other: Ref::Pin(name("led"), name("DIN")),
+            net: Ref::Net(name("led_din")),
+            at: Time::from_ps(7_500),
+            peripheral: "RMT",
+            kind: LinkKind::Pulses,
+            level: LinkLevel::High,
+            volts: 1.245_283,
+            limit: LinkLimit::Vih,
+            limit_volts: 2.31,
+        })),
         Diagnostic::RatingSupplyLow(SupplyExcursion {
             pin: Ref::Pin(name("u1"), name("VDD")),
             min: 1.71,
@@ -248,7 +261,7 @@ fn codes_are_unique_and_match_the_grammar() {
         assert!(is_code(code), "{code}");
         assert!(seen.insert(code), "duplicate code {code}");
     }
-    assert_eq!(seen.len(), 33);
+    assert_eq!(seen.len(), 34);
 }
 
 /// `docs/engine/diagnostics.md` gives each code its own `## <code>` heading.
@@ -297,6 +310,7 @@ fn severity_refs_and_time_follow_the_variant() {
             "chip.protocol",
             "chip.link_miswired",
             "chip.link_unsupported",
+            "chip.link_levels",
             "rating.supply_low",
             "regulator.current_limit",
             "mosfet.body_diode",
@@ -328,6 +342,8 @@ fn severity_refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(6_000)));
         } else if code == "chip.link_unsupported" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(7_000)));
+        } else if code == "chip.link_levels" {
+            assert_eq!(diagnostic.at(), Some(Time::from_ps(7_500)));
         } else if code == "rating.supply_low" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(8_500)));
         } else if code == "regulator.current_limit" {
@@ -467,7 +483,12 @@ fn severity_refs_and_time_follow_the_variant() {
     let unsupported = serde_json::to_string(by_code(&found, "chip.link_unsupported")).unwrap();
     assert_eq!(
         unsupported,
-        r##"{"code":"chip.link_unsupported","severity":"error","refs":["#u1.pin.GPIO4","#r1.pin.a"],"t_ps":7000,"message":"#u1.pin.GPIO4 sent a pulse record from RMT at 7000 ps, but its net reaches #r1.pin.a, which does not take pulse records there; the model sends RMT output as records rather than pin edges, so the data line must be wired straight to the pixel's data input","data":{"kind":"pulses","peripheral":"RMT"}}"##
+        r##"{"code":"chip.link_unsupported","severity":"error","refs":["#u1.pin.GPIO4","#r1.pin.a"],"t_ps":7000,"message":"#u1.pin.GPIO4 sent a pulse record from RMT at 7000 ps, but its net reaches #r1.pin.a, which does not take pulse records there; the model sends RMT output as records rather than pin edges, so the data line may carry only resistors between the pin and the pixel's data input","data":{"kind":"pulses","peripheral":"RMT"}}"##
+    );
+    let levels = serde_json::to_string(by_code(&found, "chip.link_levels")).unwrap();
+    assert_eq!(
+        levels,
+        r##"{"code":"chip.link_levels","severity":"error","refs":["#u1.pin.GPIO38","#led.pin.DIN","#net.led_din"],"t_ps":7500,"message":"#u1.pin.GPIO38 sent a pulse record from RMT at 7500 ps, but #led.pin.DIN on #net.led_din sees its high at 1.25 V, at or under the 2.31 V it reads as high; the model sends RMT output as records rather than pin edges, so it cannot show what that input reads, and runs a record only when every input on its line reads the sender's levels within its ratings","data":{"kind":"pulses","level":"high","limit":"vih","limit_volts":2.31,"peripheral":"RMT","volts":1.25}}"##
     );
     let waveform = serde_json::to_string(by_code(&found, "netlist.waveform")).unwrap();
     assert!(

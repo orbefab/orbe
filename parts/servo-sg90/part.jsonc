@@ -10,7 +10,7 @@
 {
   "format": 7,
   "part": "servo-sg90",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "title": "SG90 micro servo",
   "summary": "9 g 180° micro servo (0.12 s/60° at 4.8 V, starts at 90°). 0.5–2.4 ms pulses span 0°–180°, clamping past stops; shaft holds its angle when pulses stop.",
   "tags": ["servo", "sg90", "motor", "pwm", "hobby", "starter"],
@@ -51,6 +51,7 @@
     { "what": "load and stall", "why": "A real SG90 slows and stalls under load, and nothing pushes on the simulated shaft, so it never stalls." },
     { "what": "pulse width", "why": "Real SG90s differ in the pulse widths that reach each end, and the simulated one uses one fixed measured range." },
     { "what": "speed off the two cited points", "why": "A real SG90's speed depends on its supply and load, and the simulated one follows the sheets' speeds at 4.8 V and 6 V and slows below that." },
-    { "what": "supply below 3.0 V", "why": "A real SG90 browns out, resets and jitters when its supply sags below about 3 V, and the simulated servo holds its shaft still." }
+    { "what": "supply below 3.0 V", "why": "A real SG90 browns out, resets and jitters when its supply sags below about 3 V, and the simulated servo holds its shaft still." },
+    { "what": "pulses from an ESP32-S3 RMT", "why": "A real SIGNAL pin reads each edge, and an ESP32-S3 RMT train arrives whole, so the run stops if the line would hold a level past VIH or VIL." }
   ]
 }

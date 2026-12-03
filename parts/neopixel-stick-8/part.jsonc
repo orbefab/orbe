@@ -7,7 +7,7 @@
 {
   "format": 7,
   "part": "neopixel-stick-8",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "NeoPixel stick, 8 RGB LED",
   "summary": "Eight addressable RGB LEDs on a 50.8 x 10.2 mm board, chained on one data line, with a 3-pin header (GND, 5V, DIN). Draws ~296 mA at full white.",
   "tags": ["led", "rgb", "neopixel", "ws2812", "ws2812b", "sk6812", "strip", "addressable", "pixel", "rgb-led"],
@@ -25,7 +25,7 @@
   "buy": [
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/1426", "checked": "2026-11-22" },
   ],
-  "uses": { "pin-header-1x3": "0.1.0", "sk68xxmini-hs": "0.2.4" },
+  "uses": { "pin-header-1x3": "0.1.0", "sk68xxmini-hs": "0.2.5" },
   "parts": {
     "j": { "type": "pin-header-1x3" },
     "px1": { "type": "sk68xxmini-hs" },
@@ -82,7 +82,11 @@
     },
     {
       "what": "the series resistor and the supply capacitors",
-      "why": "The real stick has a DIN resistor and supply capacitors this model omits; Nano scenes can add one, while ESP32-S3 must wire DIN straight to the pin."
+      "why": "The real stick has a DIN resistor and supply capacitors this model omits, and a scene can add the resistor on DIN."
+    },
+    {
+      "what": "data from an ESP32-S3 RMT",
+      "why": "A real DIN reads each edge, and an ESP32-S3 RMT train arrives whole, so the run stops if the line would hold a level past VIH, VIL or the input rating."
     },
     {
       "what": "the LED package",

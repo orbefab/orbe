@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-aa-pack",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "4xAA 6 V battery pack and SG90 servo on a Nano",
   "summary": "A 4xAA 6 V alkaline pack powers an SG90 micro servo separately from the Nano's USB 5 V rail. The Nano sweeps the servo on D9 and reads the 6 V pack voltage through a divider on A0, showing ~0.13 V sag while the servo moves.",
   "board": "nano-board",

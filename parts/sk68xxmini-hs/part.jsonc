@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "sk68xxmini-hs",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "SK68XXMINI-HS addressable RGB LED",
   "summary": "SK68XXMINI-HS addressable RGB LED in a 3.7 x 3.5 mm package. It takes a 24-bit colour on DIN and passes the rest of the chain on to DOUT.",
   "tags": ["led", "rgb", "addressable", "ws2812"],
@@ -158,6 +158,10 @@
     {
       "what": "bit times",
       "why": "A real LED's bit timing tolerance varies, and the simulated one accepts a 0 high of 220 ns to 400 ns and a 1 high of 580 ns to 1 us."
+    },
+    {
+      "what": "data from an ESP32-S3 RMT",
+      "why": "A real DIN reads each edge, and an ESP32-S3 RMT train arrives whole, so the run stops if the line would hold a level past VIH, VIL or the input rating."
     }
   ]
 }
