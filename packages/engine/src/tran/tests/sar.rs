@@ -145,11 +145,11 @@ fn read(step_ps: u64, nops: usize) -> (bool, u64) {
     }
 }
 
-/// The conversion holds the pad's voltage at the start's store, and the code lands 532 SAR
-/// cycles later: 26.6 us of RTC_FAST_CLK at 20 MHz on a bare chip. A step a picosecond after the
+/// The conversion holds the pad's voltage at the start's store, and the code lands 559 SAR
+/// cycles later: 27.95 us of RTC_FAST_CLK at 20 MHz on a bare chip. A step a picosecond after the
 /// sample point is not in the code, though the code is not out until long after.
 #[test]
-fn an_adc1_read_samples_the_pad_at_its_start_and_lands_the_code_532_sar_cycles_later() {
+fn an_adc1_read_samples_the_pad_at_its_start_and_lands_the_code_559_sar_cycles_later() {
     let still = run(40 * US, 0);
     let mark = rises(&still, "GPIO16").expect("GPIO16 rises before the start");
     let (high, landed) = read(40 * US, 0);
@@ -173,13 +173,13 @@ fn an_adc1_read_samples_the_pad_at_its_start_and_lands_the_code_532_sar_cycles_l
     // The poll loop takes 125 ns, so a run sees the code up to 125 ns after it is done. Four
     // NOPs keep the loop's alignment and move it 100 ns, so 0 to 16 of them in fours try each
     // 25 ns CPU cycle of it, and the earliest landing is within a cycle of the code being done:
-    // 532 SAR cycles, 26.6 us, then about 150 ns for the poll's read, the branch and the store.
+    // 559 SAR cycles, 27.95 us, then about 150 ns for the poll's read, the branch and the store.
     let earliest = [4, 8, 12, 16]
         .into_iter()
         .map(|nops| read(40 * US, nops).1)
         .fold(landed, u64::min);
     assert!(
-        (26_725 * NS..26_775 * NS).contains(&(earliest - sample)),
+        (28_075 * NS..28_125 * NS).contains(&(earliest - sample)),
         "the code lands {} ps after the sample",
         earliest - sample
     );

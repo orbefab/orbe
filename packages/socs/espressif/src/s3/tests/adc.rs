@@ -1,5 +1,5 @@
 //! A one-shot conversion as IDF's `adc_oneshot_read` runs it, through the whole chip: the
-//! sample halt at the start's store, the code in `MEAS1_DATA_SAR` 532 SAR cycles later, and the
+//! sample halt at the start's store, the code in `MEAS1_DATA_SAR` 559 SAR cycles later, and the
 //! same halts however the run splits.
 
 use super::super::curve::Curve;
@@ -78,7 +78,7 @@ fn run(step: u64) -> (Vec<(Halt, PadDrive)>, Esp32s3) {
     (seen, chip)
 }
 
-/// The start's store halts with `sample` at its own tick, and the core reads the code 532 SAR
+/// The start's store halts with `sample` at its own tick, and the core reads the code 559 SAR
 /// cycles later, at the same ticks however the run splits.
 #[test]
 fn a_conversion_samples_at_its_start_and_lands_the_same_however_the_run_splits() {
@@ -106,8 +106,8 @@ fn a_conversion_samples_at_its_start_and_lands_the_same_however_the_run_splits()
     assert_eq!(word & 0x1_ffff, 1 << 16 | u32::from(code));
     let raised = seen.last().expect("GPIO21 rises").0.at();
     // A bare chip keeps no `RTC_CNTL_RTC_CLK_CONF_REG`, so RTC_FAST_CLK is XTAL_D2 at 20 MHz,
-    // and 532 cycles of it are 12 768 ticks.
-    assert!(raised > Tick(sample.at().0 + 532 * 24), "{raised:?}");
+    // and 559 cycles of it are 13 416 ticks.
+    assert!(raised > Tick(sample.at().0 + 559 * 24), "{raised:?}");
     for step in [1, 2, 3, 7] {
         let (split, _) = run(step);
         assert_eq!(split, seen, "limits {step} apart");
@@ -443,8 +443,8 @@ fn adc2_arbiter_refuses_slow_apb_clock_and_contended_fair_mode() {
 }
 
 /// `rom_pwdet_sar2_init` clearing `SAR2_EN_PAD` between ADC2 setup and start (or mid-conversion)
-/// does not raise a refusal: a start with `EN_PAD == 0` completes with `DONE | 0`, and clearing
-/// `EN_PAD` mid-conversion still returns the code sampled at start.
+/// does not raise a refusal: a start with `EN_PAD == 0` samples the previously configured pad,
+/// and clearing `EN_PAD` mid-conversion still returns the code sampled at start.
 #[test]
 fn adc2_tolerates_pwdet_clearing_en_pad_before_or_during_conversion() {
     let expected = Curve::new(&EfuseSet::default(), 1, 3)
@@ -458,8 +458,8 @@ fn adc2_tolerates_pwdet_clearing_en_pad_before_or_during_conversion() {
     let (_, mut chip_before) = run_adc2(&prog_before, false, 1500, 1500);
     assert_eq!(
         chip_before.load_word(DATA).unwrap() & 0x1_ffff,
-        1 << 16,
-        "EN_PAD cleared before start completes without refusal"
+        expected_word,
+        "EN_PAD cleared before start still returns the configured pad's code"
     );
 
     // `rom_pwdet_sar2_init` clears `SAR2_EN_PAD` mid-conversion.
