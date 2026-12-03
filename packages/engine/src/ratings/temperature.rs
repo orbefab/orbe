@@ -6,13 +6,16 @@
 //! the check counts only the time the part is powered, each supply pin above
 //! [`SUPPLY_UNPOWERED_V`] over its ground, the floor at or below which `rating.supply_low` calls
 //! a rail off. Each row's power holds until the next row, and the operating point's from t = 0.
-//! After a restart at an edge the next row's holds back to the edge, as a filter's sample does. A part
+//! After a restart at an edge the next row's holds back to the edge, as a filter's sample does.
+//! When the power turns inside an accepted step while the world is outside the range, the time
+//! counts from or to the picosecond it turned, found in rows solved inside the step. A part
 //! outside its range keeps running. The finding merges every powered visit outside into one
 //! warning per part: the first time out, the farthest level, when the world reached it, and the
 //! total time out through the last sample.
 
 use orbe_model::Time;
 
+use super::locate::{self, Flips, StepRows};
 use super::{Ratings, SUPPLY_UNPOWERED_V, Timing};
 use crate::diagnostic::{Diagnostic, TemperatureExcursion, exceeds_rounded, significant};
 use crate::finite::Finite;
@@ -34,6 +37,7 @@ pub(super) struct TemperatureWatch {
     last: Option<(Time, bool)>,
     /// The merged excursion, and how far outside the range its peak sits.
     found: Option<(TemperatureExcursion, f64)>,
+    flips: Flips,
 }
 
 /// Each part of `netlist` that rates its operating temperature.
@@ -55,6 +59,7 @@ pub(super) fn watches(netlist: &Netlist, columns: &Columns) -> Vec<TemperatureWa
                     .collect(),
                 last: None,
                 found: None,
+                flips: Flips::default(),
             })
         })
         .collect()
@@ -73,17 +78,39 @@ impl TemperatureWatch {
         }
     }
 
-    /// Every supply pin in `row` sits above the unpowered floor over its ground.
-    fn powered(&self, row: &[Finite]) -> bool {
-        self.supplies
+    /// Every supply pin in `row` sits above the unpowered floor over its ground, and by how
+    /// much the lowest does.
+    fn powered(&self, row: &[Finite]) -> (bool, f64) {
+        let lowest = self
+            .supplies
             .iter()
-            .all(|&(pin, gnd)| row[pin].get() - row[gnd].get() > SUPPLY_UNPOWERED_V)
+            .map(|&(pin, gnd)| row[pin].get() - row[gnd].get() - SUPPLY_UNPOWERED_V)
+            .fold(f64::INFINITY, f64::min);
+        (lowest > 0.0, lowest)
+    }
+
+    /// Whether the world holds a level outside the range at any time in `[from, until)`.
+    fn outside_over(&self, world: &World, from: Time, until: Time) -> bool {
+        let Some(schedule) = world.schedule(Quantity::Temperature) else {
+            return false;
+        };
+        let events = schedule.events();
+        let k = events.partition_point(|event| event.at <= from);
+        let level = match k {
+            0 => schedule.initial().si.get(),
+            _ => events[k - 1].to.si.get(),
+        };
+        self.outside(level).is_some()
+            || events[k..]
+                .iter()
+                .take_while(|event| event.at < until)
+                .any(|event| self.outside(event.to.si.get()).is_some())
     }
 
     /// The operating point's `row` at t = 0. A powered part checks the level there, with no
     /// time yet.
     fn seed(&mut self, row: &[Finite], world: &World, timing: Timing) {
-        let on = self.powered(row);
+        let (on, _) = self.powered(row);
         self.last = Some((Time::ZERO, on));
         if on {
             self.count(world, Time::ZERO, Time::ZERO, timing);
@@ -92,16 +119,41 @@ impl TemperatureWatch {
 
     /// The row at `at`. A part powered at the last sample counts the world from there to `at`.
     /// After a restart, `back`, the last sample's row held the state before its edge, so this
-    /// row's power holds back to that edge instead.
-    fn sample(&mut self, at: Time, row: &[Finite], world: &World, timing: Timing, back: bool) {
-        let on = self.powered(row);
+    /// row's power holds back to that edge instead. With `rows`, the rows inside the step, a
+    /// part whose power turned in it while the world was outside the range counts from or to
+    /// where it turned. `edge` says the step starts as one after a restart does.
+    fn sample(
+        &mut self,
+        at: Time,
+        row: &[Finite],
+        world: &World,
+        timing: Timing,
+        (back, edge): (bool, bool),
+        rows: Option<&mut dyn StepRows>,
+    ) {
+        let (on, _) = self.powered(row);
         if let Some((from, was)) = self.last {
             if at <= from {
                 return;
             }
-            let held = if back { on } else { was };
-            if held {
-                self.count(world, from, at, timing);
+            let turned = match rows {
+                Some(rows)
+                    if was != on && timing == Timing::Run && self.outside_over(world, from, at) =>
+                {
+                    let mut flips = self.flips;
+                    let turned =
+                        locate::cross(rows, &mut flips, at, row, edge, on, |row| self.powered(row));
+                    self.flips = flips;
+                    Some(turned)
+                }
+                _ => None,
+            };
+            match turned {
+                Some(turned) if on && turned < at => self.count(world, turned, at, timing),
+                Some(turned) if !on && turned > from => self.count(world, from, turned, timing),
+                Some(_) => {}
+                None if back && on || !back && was => self.count(world, from, at, timing),
+                None => {}
             }
         }
         self.last = Some((at, on));
@@ -168,26 +220,35 @@ impl Ratings {
     /// Counts each powered part's time in the world from its last sample to `at`, and notes
     /// whether `row` powers it from `at` on. It reads whether the last sample restarted, so it
     /// runs before [`Self::sample`] of the same row.
-    pub(crate) fn sample_temperatures(&mut self, at: Time, row: &[Finite], world: &World) {
+    pub(crate) fn sample_temperatures(
+        &mut self,
+        at: Time,
+        row: &[Finite],
+        world: &World,
+        mut rows: Option<&mut dyn StepRows>,
+    ) {
+        let edge = (self.restarted, self.restarted || self.last.is_none());
         for watch in &mut self.temperatures {
-            watch.sample(at, row, world, self.timing, self.restarted);
+            watch.sample(at, row, world, self.timing, edge, locate::again(&mut rows));
         }
     }
 
     /// One `rating.temperature` per part whose range the world's temperature left while the
     /// part was powered, through the last sample, or through `probe`, a time and its row, when
-    /// it is after that sample. A probe is not kept.
+    /// it is after that sample, inside `rows` when given. A probe is not kept.
     pub(crate) fn temperatures(
         &self,
         world: &World,
         probe: Option<(Time, &[Finite])>,
+        mut rows: Option<&mut dyn StepRows>,
     ) -> Vec<Diagnostic> {
+        let edge = (self.restarted, self.restarted || self.last.is_none());
         self.temperatures
             .iter()
             .filter_map(|watch| match probe {
                 Some((at, row)) if watch.last.is_none_or(|(last, _)| at > last) => {
                     let mut watch = watch.clone();
-                    watch.sample(at, row, world, self.timing, self.restarted);
+                    watch.sample(at, row, world, self.timing, edge, locate::again(&mut rows));
                     watch.found
                 }
                 _ => watch.found.clone(),
