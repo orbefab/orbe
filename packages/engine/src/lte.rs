@@ -276,22 +276,26 @@ impl Stores {
         ranges: &Ranges,
         at: Time,
     ) -> u64 {
-        let seconds = self
+        let mut seconds = f64::INFINITY;
+        for (store, (&range, &until)) in self
             .stores
             .iter()
             .zip(ranges.spans.iter().zip(&ranges.until))
-            .map(|(store, (&range, &until))| {
-                let tolerance = store.tolerance(range, at.as_ps() < until);
-                let change = |from: &Solution, to: &Solution| match store.slope_moved(to, from) {
-                    true => (store.slope(to) - store.slope(from)).abs(),
-                    false => 0.0,
-                };
-                let decays = tolerance / store.slope(held).abs();
-                let jump = tolerance / change(step, held);
-                let bend = (tolerance * h_before / change(before, step)).sqrt();
-                decays.max(jump.min(bend))
-            })
-            .fold(f64::INFINITY, f64::min);
+        {
+            let tolerance = store.tolerance(range, at.as_ps() < until);
+            let decays = tolerance / store.slope(held).abs();
+            // A store allows at least `decays`, so one at or past the shortest yet is not it.
+            if decays >= seconds {
+                continue;
+            }
+            let change = |from: &Solution, to: &Solution| match store.slope_moved(to, from) {
+                true => (store.slope(to) - store.slope(from)).abs(),
+                false => 0.0,
+            };
+            let jump = tolerance / change(step, held);
+            let bend = (tolerance * h_before / change(before, step)).sqrt();
+            seconds = seconds.min(decays.max(jump.min(bend)));
+        }
         (seconds * 1e12) as u64
     }
 }
