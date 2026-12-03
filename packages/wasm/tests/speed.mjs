@@ -48,12 +48,13 @@ if (profiled !== undefined && !ids.includes(profiled)) {
   process.exit(2);
 }
 // An ESP32-S3 Block (`devkitc-*`) is not timed and not held to the AVR bar, because it is not real
-// time. Every AVR Block runs so its rate and first-picture time are measured and printed; an entry
-// here only waives the bar it names until speed work fixes it:
-// - `rate`: waives the Worker play-rate bar (Worker 1x runs with a wall-time cap on the timed span
-//   so slow Blocks still report their rate and check first-picture without timing out; main thread
-//   4x is skipped because the Block is already below real time in the Worker).
-// - `firstPicture`: waives the Worker first-picture budget (5 s).
+// time. Every AVR Block runs so its rate and first-picture time are measured and printed. An entry
+// here waives only the bar it names, either until speed work fixes it or as a lasting `rate` entry
+// for a switched power stage that plays in slow motion in the browser.
+// - `rate` waives the Worker play-rate bar. Worker 1x runs with a wall-time cap on the timed span
+//   so slow Blocks still report their rate and check first-picture without timing out. Main thread
+//   4x is skipped because the Block is below its Worker bar.
+// - `firstPicture` waives the Worker first-picture budget (5 s).
 const EXEMPT = {
   "nano-buzzer": {
     rate: "runs about 10x slower than real time",
