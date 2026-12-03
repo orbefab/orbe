@@ -894,8 +894,8 @@ impl Watchdogs {
     fn frozen(&self, watchdog: Watchdog) -> bool {
         match watchdog {
             Watchdog::Rtc => self.wdg_held,
-            Watchdog::Timg0 => self.held[0],
-            Watchdog::Timg1 => self.held[1],
+            Watchdog::Timg0 => self.held[0] || !self.clocked[0],
+            Watchdog::Timg1 => self.held[1] || !self.clocked[1],
         }
     }
 
@@ -1027,11 +1027,14 @@ impl Watchdogs {
                 self.timg[group].restart(now);
             } else if !clocked[group] && self.clocked[group] {
                 let apb = self.apb;
+                self.timg[group].settle(now, apb);
                 for timer in &mut self.gpt[group] {
                     timer.settle(now, apb, true);
                     timer.rebase(now, apb, true);
                 }
             } else if clocked[group] && !self.clocked[group] {
+                self.timg[group].since = now;
+                self.timg[group].written = now;
                 for timer in &mut self.gpt[group] {
                     timer.since = now;
                 }
@@ -1091,7 +1094,7 @@ impl Watchdogs {
     /// counts it has taken and drops a partial divider period.
     pub(crate) fn reclock(&mut self, now: Tick, apb: u64) {
         for (group, timer) in self.timg.iter_mut().enumerate() {
-            if self.held[group] {
+            if self.held[group] || !self.clocked[group] {
                 continue;
             }
             timer.settle(now, self.apb);
@@ -2115,5 +2118,31 @@ mod tests {
             "a write while held does not stick"
         );
         assert_eq!(dogs.read_timg(Tick(10 * XTAL), 0, 0x70), Some(0));
+    }
+
+    #[test]
+    fn gating_timer_group_clock_freezes_its_watchdog() {
+        let mut dogs = Watchdogs::new(XTAL);
+        // Disable RTC watchdog and configure TIMG1 MWDT stage 0 to 10 counts at prescaler 1.
+        dogs.write_rtc(x(0), 0x98, 0).unwrap();
+        dogs.write_timg(x(0), 1, 0x4c, 1 << 16).unwrap();
+        dogs.write_timg(x(0), 1, 0x50, 10).unwrap();
+        dogs.write_timg(x(0), 1, 0x48, EN | (3 << 29)).unwrap();
+        assert_eq!(dogs.deadline().unwrap().watchdog, Watchdog::Timg1);
+        assert_eq!(dogs.deadline().unwrap().at, x(10));
+
+        // Gate TIMG1 clock after 4 counts: watchdog freezes (no deadline).
+        dogs.apply_gates(x(4), [true, false], [false, false]);
+        assert!(
+            dogs.deadline()
+                .is_none_or(|d| d.watchdog != Watchdog::Timg1),
+            "TIMG1 watchdog must freeze while its clock is gated"
+        );
+
+        // Un-gate TIMG1 clock at 20 cycles: remaining 6 counts finish at 26 cycles.
+        dogs.apply_gates(x(20), [true, true], [false, false]);
+        let expiry = dogs.deadline().expect("TIMG1 watchdog resumes");
+        assert_eq!(expiry.watchdog, Watchdog::Timg1);
+        assert_eq!(expiry.at, x(26));
     }
 }

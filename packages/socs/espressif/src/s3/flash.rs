@@ -102,6 +102,12 @@ impl Flash {
         self.base.is_empty()
     }
 
+    /// Keeps the flash contents (base image and copy-on-write overlay) and invalidates every MMU
+    /// entry, as a `CHIP_PU` chip reset leaves the external flash and internal MMU.
+    pub(crate) fn reset_mmu(&mut self) {
+        self.mmu.fill(INVALID);
+    }
+
     #[cfg(test)]
     pub(crate) fn page_copies(&self) -> u64 {
         self.overlay.as_ref().map_or(0, |ov| ov.copies)
