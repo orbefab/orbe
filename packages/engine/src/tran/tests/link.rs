@@ -233,9 +233,9 @@ fn a_sender_run_again_after_a_rewind_delivers_each_record_once() {
     assert_eq!(csv.lines().count(), 7, "{csv}");
 }
 
-/// A call that ends at T1 keeps every core at the landing there. `zeta` stops on its record,
-/// and the driver has no stop near T1. Both are committed at T1 with their cursors there, and
-/// the receiver takes A1 once, there and over the rest of the run.
+/// A call that ends at T1 lands last there. `zeta` stops on its record there, and the driver,
+/// which has no stop there, is kept at that landing too. Both are committed at T1 with their
+/// cursors there, and the receiver takes A1 once, there and over the rest of the run.
 #[test]
 fn a_kept_landing_commits_a_sender_and_a_core_with_no_stop() {
     let netlist = netlist();

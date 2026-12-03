@@ -1,6 +1,8 @@
 //! The `st77916` panel on records: its rows and image in any chunking, its reset pin, its
 //! backlight duty, and the transfers it drops with a warning.
 
+use orbe_model::Drive;
+
 use crate::netlist::{Contact, Netlist};
 
 use crate::diagnostic::{Diagnostic, ProtocolRule};
@@ -182,10 +184,10 @@ fn taken(session: &Session, k: usize) -> Vec<Taken> {
 
 /// The panel takes a held pixel write, then RST falls while the data-only rest is in flight.
 /// The reset drops the open write with no row, the pixel already written stays, and the rest
-/// is dropped while RST is low. A script sender watching RST holds a record past the fall. The
-/// fall lands more than one step limit before the call's target, so the landing keeps no core,
-/// RST flips only on the held solve, and the input runs the sender again from its last commit.
-/// A script receiver on the bus still takes that record once.
+/// is dropped while RST is low. A script sender watching RST holds a record past the fall. Its
+/// drive at the call's target lands it there, so it runs on past the fall to its send. RST
+/// flips only on the held solve, and the input runs the sender again from its last commit. A
+/// script receiver on the bus still takes that record once.
 #[test]
 fn a_reset_drops_the_open_write_and_a_sender_watching_rst_delivers_once() {
     let events = [
@@ -196,7 +198,13 @@ fn a_reset_drops_the_open_write_and_a_sender_watching_rst_delivers_once() {
     let netlist = panel_netlist(&events, "d1", 4 * US);
     let send = 11 * US;
     let mut sender = script::sender(
-        scripted(&netlist, "o1", "rst", &[(send, Op::Send(0xa0))], None),
+        scripted(
+            &netlist,
+            "o1",
+            "rst",
+            &[(9 * US, Op::Drive(Drive::Off)), (send, Op::Send(0xa0))],
+            None,
+        ),
         "zeta",
         bus(&netlist),
     );
