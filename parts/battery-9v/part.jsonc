@@ -7,7 +7,7 @@
 {
   "format": 5,
   "part": "battery-9v",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "9 V alkaline battery, PP3 (Energizer 522)",
   "summary": "9 V PP3 alkaline battery (ANSI 1604A / 6LR61) with snap clip and 2-pin lead. Models 9.0 V EMF, 1.7 Ω 1 kHz impedance and 50 mA characterized load.",
   "tags": ["battery", "9v", "9 volt", "pp3", "6lr61", "power", "supply", "cell", "alkaline"],
@@ -58,19 +58,19 @@
   "not_simulated": [
     {
       "what": "DC internal resistance",
-      "why": "1.7 ohm is Duracell MN1604's 1 kHz AC impedance (Energizer 522 publishes no internal resistance and Energizer's IR bulletin gives DC values only for cylindrical cells). Per Energizer's IR bulletin v1.1.0 p1, total DC effective resistance is higher than 1 kHz impedance due to ionic polarization.",
+      "why": "A real 9 V battery's DC resistance is higher than its 1 kHz impedance, and the simulated battery uses the 1.7 ohm impedance figure.",
     },
     {
       "what": "capacity and depletion",
-      "why": "The EMF stays at 9.0 V and the series resistance stays at 1.7 ohm. Energizer 522 plots continuous discharge bars to 4.8 V at 10, 25 and 50 mA (with no data table), and a real cell's voltage falls while its internal resistance rises as it discharges.",
+      "why": "A real 9 V battery's voltage falls and its resistance rises as it discharges, and the simulated battery holds 9.0 V and 1.7 ohm for the whole run.",
     },
     {
       "what": "temperature and polarization",
-      "why": "Series resistance is fixed at 1.7 ohm, with no cold-temperature rise and no slow electrochemical voltage recovery after a load pulse.",
+      "why": "A real battery's resistance rises in the cold and its voltage recovers slowly after a load pulse, and the simulated battery does neither.",
     },
     {
       "what": "self-heating and venting",
-      "why": "Neither cited sheet states an absolute maximum current; loads past 50 mA and direct shorts (~5.3 A) warn rating.current as beyond the sheet's characterized loads and keep running instead of heating, venting or collapsing the cell.",
+      "why": "A real 9 V battery heats, vents or collapses under a short, and the simulated battery keeps supplying current while its current rating warns.",
     },
   ],
 }

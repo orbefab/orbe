@@ -376,6 +376,9 @@ EXCLUDED_APPS: dict[str, str] = {
     "packages/engine/tests/circuits/esp32s3-touch": (
         "waits for 'g' over USB-Serial-JTAG and reads external I2C0 CST816S touch controller"
     ),
+    "packages/engine/tests/circuits/esp32s3-ds18b20": (
+        "reads external DS18B20 1-Wire sensors on a GPIO (no such device in QEMU)"
+    ),
     "packages/engine/tests/circuits/esp32s3-adc": (
         "waits for 'g' over USB-Serial-JTAG and reads SAR ADC (unmodeled in QEMU)"
     ),
@@ -434,6 +437,10 @@ EXCLUDED_APPS: dict[str, str] = {
         "GP-SPI2/SPI3 are unmodeled in QEMU (MISO reads 0x00 instead of idle-high 0xff)"
     ),
     "blocks/devkitc-gy-bmp280": "requires external GY-BMP280 sensor on I2C0 (unmodeled in QEMU)",
+    "blocks/devkitc-ds18b20": "reads external DS18B20 1-Wire sensors on a GPIO (no such device in QEMU)",
+    "blocks/devkitc-rotary-encoder": (
+        "counts external KY-040 encoder contacts with PCNT (no such device in QEMU, which holds the pins still)"
+    ),
     # External GPIO input / IO_MUX pull-ups
     "packages/scene/tests/fixtures/esp32s3-stock-button": (
         "IO_MUX is unimplemented in QEMU; INPUT_PULLUP reads LOW ('down' instead of 'open')"

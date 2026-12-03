@@ -12,7 +12,7 @@ scripts/wasm.sh [OUT_DIR]
 
 It builds the package into `OUT_DIR`, by default `.scratch/wasm/pkg` in the repo. The folder holds `orbe_wasm.js`, `orbe_wasm_bg.wasm`, `orbe_wasm.d.ts`, `orbe_wasm_bg.wasm.d.ts`, `worker.js`, `package.json`, `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD_PARTY_LICENSES`. It needs bash 4.2 or later and rustup with the `wasm32-unknown-unknown` target, which `rust-toolchain.toml` lists.
 
-It also needs the `wasm-bindgen` CLI at the version `Cargo.lock` holds for the `wasm-bindgen` crate, 0.2.129 today. `Cargo.toml` pins the crate with `=`, so a `cargo update` cannot move it away from the CLI. The script uses `WASM_TOOLS_DIR/wasm-bindgen-<version>/bin/wasm-bindgen` when it is there, then a `wasm-bindgen` on `PATH` at that version, and ignores a `PATH` copy at another version with a line that says so. `WASM_TOOLS_DIR` defaults to `.scratch/wasm/tools` in the repo. The script installs nothing. Without the CLI it exits 2 and prints the command that installs it where the script looks:
+It also needs the `wasm-bindgen` CLI at the version `Cargo.lock` holds for the `wasm-bindgen` crate, 0.2.129 today. `Cargo.toml` pins the crate with `=`, so a `cargo update` cannot move it away from the CLI. The script uses `WASM_TOOLS_DIR/wasm-bindgen-<version>/bin/wasm-bindgen` when it is there, then a `wasm-bindgen` on `PATH` at that version, and ignores a `PATH` copy at another version with a line that says so. `WASM_TOOLS_DIR` defaults to `${XDG_CACHE_HOME:-$HOME/.cache}/orbe/wasm-tools`. The script installs nothing. Without the CLI it exits 2 and prints the command that installs it where the script looks:
 
 ```sh
 scripts/install-wasm-bindgen.sh
@@ -91,7 +91,7 @@ A viewer sends only `press`, `release`, `set`, `play` and `pause`, each parsed b
 
 ## Tests
 
-`packages/wasm/tests/session.rs` runs the session natively in `scripts/check.sh fast`. It opens nano-button-led from its files and every catalog part, checks the `scene` then the first `frame`, plays in 16 ms ticks, presses `@btn1` until D13 is high and `@led1` carries over 5 mA, pauses, and checks that a paused session does not move and that `step` is refused. A Block without `led-5mm` is refused with the text `orbe open` prints. It also draws nano-board on its own with its 28 children and no channel, and refuses it with `part_missing` when `led-0603` is gone. `scripts/check.sh fast` also runs clippy on `orbe-wasm` for `wasm32-unknown-unknown`.
+`packages/wasm/tests/session.rs` runs the session natively in `scripts/check.sh fast`. It opens nano-button-led from its files and every catalog part, checks the `scene` then the first `frame`, plays in 16 ms ticks, presses `@btn1` until D13 is high and `@led1` carries over 5 mA, pauses, and checks that a paused session does not move and that `step` is refused. A Block without `led-5mm` is refused with the text `orbe open` prints. It also draws nano-board on its own with its children and no channel, and refuses it with `part_missing` when `led-0603` is gone. [The nano board](decisions.md#the-nano-board-nov-4-2026) counts those children. `scripts/check.sh fast` also runs clippy on `orbe-wasm` for `wasm32-unknown-unknown`.
 
 `scripts/check-wasm.sh [SCRATCH_DIR]` is a step of `scripts/check.sh full` and `engine-wasm`. It needs what `scripts/wasm.sh` needs and node 24 or later. It installs nothing. It removes its default `SCRATCH_DIR`, `.scratch/wasm/check`, when it passes. A `SCRATCH_DIR` the caller names keeps the package in `pkg` and the registry in `registry`.
 

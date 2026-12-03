@@ -1,0 +1,33 @@
+// An ESP32-S3-DevKitC-1 counts the detents of a KY-040 rotary encoder with its pulse counter:
+// CLK on GPIO4, DT on GPIO5 and SW on GPIO6 (INPUT_PULLUP). The module runs from 3V3, so its
+// pull-ups never lift a pin past the S3's 3.3 V. The DevKitC-1 spans columns 1 to 22 with J1
+// in row h (GND in h1, GPIO6 in h17, GPIO5 in h18, GPIO4 in h19, 3V3 in h21 and h22). The
+// module sits past the board's j edge with its header facing it, so its GND, VCC, SW, DT and
+// CLK pins line up with columns 15 to 19 and every jumper runs straight.
+{
+  "format": 1,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "build/encoder.ino.bin",
+      "partitions": "build/encoder.ino.partitions.bin",
+    },
+    "enc": { "type": "ky-040" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "enc": { "at": [1.91, 52, 0], "rotate": [0, 0, -90] }, // header pins point -Y, toward the board
+  },
+  "nets": { "GND": "board.GND" },
+  "wires": [
+    ["bb.j1", "bb.Z1", { "color": "#161616" }], // GND to the - rail beside j
+    ["bb.j22", "bb.Y22", { "color": "#d12b2b" }], // 3V3 to the + rail beside j
+    ["bb.Z15", "enc.GND", { "color": "#161616" }],
+    ["bb.Y16", "enc.VCC", { "color": "#d12b2b" }],
+    ["bb.j17", "enc.SW", { "color": "#2563eb" }], // GPIO6
+    ["bb.j18", "enc.DT", { "color": "#e07b24" }], // GPIO5
+    ["bb.j19", "enc.CLK", { "color": "#2e8b57" }], // GPIO4
+  ],
+}

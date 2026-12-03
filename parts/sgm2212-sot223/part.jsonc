@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "sgm2212-sot223",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "SGM2212 3.3 V regulator, SOT-223",
   "summary": "SG Micro SGM2212-3.3, a fixed 3.3 V low-dropout regulator in SOT-223-3 for loads up to 800 mA.",
   "tags": ["regulator", "ldo", "sot-223", "power"],
@@ -119,15 +119,15 @@
   "not_simulated": [
     {
       "what": "dropout definition",
-      "why": "The sheet's dropout is VIN minus VOUT when VOUT has fallen to 95 percent of nominal. The model is a straight line through the 100 mA and 800 mA typicals of the fixed 3.3 V row."
+      "why": "A real SGM2212's dropout curve bends with load, and the simulated one is a straight line through the sheet's typicals."
     },
     {
       "what": "short-circuit current",
-      "why": "The 360 mA typical at VIN = 3 V into a short is not the current limit. The model uses the 1100 mA typical output current limit."
+      "why": "A real SGM2212 drops to about 360 mA into a short, and the simulated one holds its 1.1 A current limit."
     },
     {
       "what": "ground current shape",
-      "why": "Ground current is a straight line from 80 uA at no load to 1350 uA at 800 mA. That line is about 239 uA at 100 mA, and the table typical there is 290 uA."
+      "why": "A real SGM2212's ground current curves with load, and the simulated one is a straight line from 80 uA to 1350 uA."
     }
   ]
 }

@@ -219,12 +219,19 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             | WirePart::Hd44780(_)
             | WirePart::Cst816(_)
             | WirePart::Dht22(_)
+            | WirePart::Ds18b20(_)
+            | WirePart::HcSr501(_)
             | WirePart::Bmp280(_)
+            | WirePart::Mpu6050(_)
             | WirePart::Ws2812(_)
             | WirePart::PulsesReplay(_)
             | WirePart::Hc595(_)
+            | WirePart::HcSr04(_)
             | WirePart::Max7219(_)
-            | WirePart::Sg90(_) => Vec::new(),
+            | WirePart::Sg90(_)
+            | WirePart::QuadratureEncoder(_) => Vec::new(),
+            #[cfg(feature = "test-live")]
+            WirePart::TestLive(_) => Vec::new(),
         })
         .collect()
 }

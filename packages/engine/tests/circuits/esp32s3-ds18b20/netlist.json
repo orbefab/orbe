@@ -1,0 +1,171 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 350000000000,
+      "max_step_ps": 100000000000,
+      "grid_ps": 10000000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "vcc",
+    "dq"
+  ],
+  "world": {
+    "temperature": {
+      "value": 21.5,
+      "unit": "degC"
+    }
+  },
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vcc",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 3.3,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "rpu",
+      "kind": "resistor",
+      "pins": {
+        "a": "vcc",
+        "b": "dq"
+      },
+      "resistance": {
+        "value": 4700.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "s1",
+      "kind": "ds18b20",
+      "pins": {
+        "GND": "gnd",
+        "DQ": "dq",
+        "VDD": "vcc"
+      },
+      "low_resistance": {
+        "value": 100.0,
+        "unit": "ohm"
+      },
+      "input_threshold": {
+        "low": {
+          "value": 0.8,
+          "unit": "V"
+        },
+        "high": {
+          "value": 2.2,
+          "unit": "V"
+        }
+      },
+      "ratings": {
+        "supply_min": {
+          "value": 3.0,
+          "unit": "V"
+        },
+        "supply_max": {
+          "value": 5.5,
+          "unit": "V"
+        },
+        "supply_voltage": {
+          "value": 6.0,
+          "unit": "V"
+        },
+        "pin_margin": {
+          "value": 0.5,
+          "unit": "V"
+        },
+        "temperature": {
+          "min": {
+            "value": -55.0,
+            "unit": "degC"
+          },
+          "max": {
+            "value": 125.0,
+            "unit": "degC"
+          }
+        }
+      }
+    },
+    {
+      "name": "u1",
+      "kind": "esp32s3",
+      "efuse": "knob",
+      "pins": {
+        "VCC": "vcc",
+        "GND": "gnd",
+        "GPIO4": "dq"
+      },
+      "rom": {
+        "sha256": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+        "bytes": 949552
+      },
+      "firmware": {
+        "flash": [
+          {
+            "offset": 32768,
+            "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+            "bytes": 3072
+          },
+          {
+            "offset": 65536,
+            "sha256": "b37dcac75742a92f908ad649fb538468b86a6ec663929236bd6f122d719d5fce",
+            "bytes": 301776
+          }
+        ]
+      },
+      "output": {
+        "high_drop": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "high_resistance": {
+          "value": 16.5,
+          "unit": "ohm"
+        },
+        "low_drop": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "low_resistance": {
+          "value": 17.68,
+          "unit": "ohm"
+        }
+      },
+      "pull_up_resistance": {
+        "value": 45000.0,
+        "unit": "ohm"
+      },
+      "pull_down_resistance": {
+        "value": 45000.0,
+        "unit": "ohm"
+      },
+      "leakage_resistance": {
+        "value": 66000000.0,
+        "unit": "ohm"
+      },
+      "input_threshold": {
+        "low": {
+          "value": 0.25,
+          "unit": "1"
+        },
+        "high": {
+          "value": 0.75,
+          "unit": "1"
+        }
+      }
+    }
+  ]
+}

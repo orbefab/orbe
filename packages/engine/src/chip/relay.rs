@@ -264,3 +264,197 @@ impl Kind for Relay {
         Conduction::Contacts(&[(Relay::COM, Relay::NO), (Relay::COM, Relay::NC)])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::logic::Level;
+    use crate::name::Ref;
+    use crate::run_folder::Results;
+
+    const MS: u64 = 1_000_000_000;
+    const PULL_IN: f64 = 0.05357142857142857;
+    const DROP_OUT: f64 = 0.007142857142857143;
+
+    /// A relay `k1` with a 70 ohm coil of `henry` from `vin` to `gnd`, `com` on `com`, `no`
+    /// and `nc` each to `gnd` through 1 kohm, and `vin` taking each `(t_ps, volts)` from 0 V.
+    fn run(
+        henry: f64,
+        com_volts: f64,
+        levels: &[(u64, f64)],
+        stop_ps: u64,
+        step_ps: u64,
+    ) -> Results {
+        let value = |v: f64, unit: &str| format!(r#"{{ "value": {v:?}, "unit": "{unit}" }}"#);
+        let events: Vec<String> = levels
+            .iter()
+            .map(|&(at, volts)| format!(r#"{{ "t_ps": {at}, "level": {} }}"#, value(volts, "V")))
+            .collect();
+        let resistor = |name: &str, a: &str| {
+            format!(
+                r#"{{ "name": "{name}", "kind": "resistor", "pins": {{ "a": "{a}", "b": "gnd" }},
+                  "resistance": {}, "ratings": {{ "power": null }} }}"#,
+                value(1000.0, "ohm")
+            )
+        };
+        let json = format!(
+            r#"{{
+              "version": 1,
+              "seed": 0,
+              "analysis": {{ "transient": {{ "stop_ps": {stop_ps}, "max_step_ps": {step_ps}, "grid_ps": {step_ps} }} }},
+              "ground": "gnd",
+              "nets": ["gnd", "vin", "com", "no", "nc"],
+              "parts": [
+                {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "com", "n": "gnd" }},
+                  "voltage": {} }},
+                {{ "name": "v2", "kind": "voltage_source", "pins": {{ "p": "vin", "n": "gnd" }},
+                  "voltage": {{ "kind": "steps", "initial": {}, "events": [{}] }} }},
+                {{ "name": "k1", "kind": "relay",
+                  "pins": {{ "coil_a": "vin", "coil_b": "gnd", "com": "com", "no": "no", "nc": "nc" }},
+                  "inductance": {}, "coil_resistance": {}, "pull_in_current": {},
+                  "drop_out_current": {}, "on_resistance": {}, "off_resistance": {} }},
+                {}, {}
+              ]
+            }}"#,
+            value(com_volts, "V"),
+            value(0.0, "V"),
+            events.join(", "),
+            value(henry, "H"),
+            value(70.0, "ohm"),
+            value(PULL_IN, "A"),
+            value(DROP_OUT, "A"),
+            value(0.1, "ohm"),
+            value(1e8, "ohm"),
+            resistor("rno", "no"),
+            resistor("rnc", "nc"),
+        );
+        let netlist = crate::netlist::parse(json.as_bytes()).expect("the netlist parses");
+        let results = crate::simulate(&netlist);
+        assert!(
+            results.diagnostics().is_empty(),
+            "{:?}",
+            results.diagnostics()
+        );
+        results
+    }
+
+    /// Each change of the contact, in time order.
+    fn contact_edges(results: &Results) -> Vec<(u64, Level)> {
+        let logic = results.trace().unwrap().logic().unwrap();
+        let signal: Ref = "#k1.logic.contact".parse().unwrap();
+        let index = logic.signals().iter().position(|s| *s == signal).unwrap();
+        logic
+            .changes()
+            .iter()
+            .filter(|change| change.signal == index)
+            .map(|change| (change.at.as_ps(), change.level))
+            .collect()
+    }
+
+    fn column<'r>(results: &'r Results, reference: &str) -> &'r [f64] {
+        let trace = results.trace().unwrap();
+        let reference: Ref = reference.parse().unwrap();
+        let index = trace
+            .columns()
+            .iter()
+            .position(|r| *r == reference)
+            .unwrap();
+        trace.column(index)
+    }
+
+    fn row(results: &Results, t_ps: u64) -> usize {
+        let trace = results.trace().unwrap();
+        trace.time().iter().position(|t| t.as_ps() == t_ps).unwrap()
+    }
+
+    /// Picoseconds after a step at which a coil current heading from `from` to `to` with time
+    /// constant `tau` crosses `level`.
+    fn crossing(tau: f64, from: f64, to: f64, level: f64) -> f64 {
+        tau * libm::log((from - to) / (level - to)) * 1e12
+    }
+
+    /// A 1 mH coil behind 70 ohm, a 14 us time constant, settles inside each 1 ms level. The
+    /// contact closes at the located crossing of pull-in and opens at the crossing of drop-out,
+    /// for a current of either sign, once each, with no travel time and no bounce. Levels between
+    /// the two keep the contact as it was, and `no` or `nc` carries the supply at once.
+    #[test]
+    fn the_contact_moves_at_the_pull_in_and_drop_out_crossings() {
+        let volts = [3.0, 4.0, 1.0, 0.4, 3.0, -4.0, -1.0, 0.0];
+        let levels: Vec<(u64, f64)> = (1..).map(|k| k * MS).zip(volts).collect();
+        let results = run(1e-3, 5.0, &levels, 9 * MS, 10_000_000);
+        let tau = 1e-3 / 70.0;
+        let amps = |k: usize| volts[k] / 70.0;
+        let want = [
+            (2, crossing(tau, amps(0), amps(1), PULL_IN), Level::High),
+            (4, crossing(tau, amps(2), amps(3), DROP_OUT), Level::Low),
+            (6, crossing(tau, amps(4), amps(5), -PULL_IN), Level::High),
+            (8, crossing(tau, amps(6), 0.0, -DROP_OUT), Level::Low),
+        ];
+        let got = contact_edges(&results);
+        assert_eq!(got.len(), want.len(), "{got:?}");
+        for (&(at, level), (step, after, want_level)) in got.iter().zip(want) {
+            let want_at = (step * MS) as f64 + after;
+            assert_eq!(level, want_level, "{got:?}");
+            assert!(
+                (at as f64 - want_at).abs() <= 1e-3 * tau * 1e12,
+                "{at} ps vs the closed form's {want_at} ps"
+            );
+        }
+        // 5 V across 0.1 ohm and 1 kohm.
+        let closed = 5.0 * 1000.0 / 1000.1;
+        let (no, nc) = (column(&results, "#net.no"), column(&results, "#net.nc"));
+        for (t_us, want_no, want_nc) in [
+            (1_500, 0.0, closed),
+            (2_500, closed, 0.0),
+            (3_500, closed, 0.0),
+            (4_500, 0.0, closed),
+            (6_500, closed, 0.0),
+            (8_500, 0.0, closed),
+        ] {
+            let k = row(&results, t_us * 1_000_000);
+            assert!((no[k] - want_no).abs() < 1e-3, "no at {t_us} us: {}", no[k]);
+            assert!((nc[k] - want_nc).abs() < 1e-3, "nc at {t_us} us: {}", nc[k]);
+        }
+    }
+
+    /// 5 V onto 0.505 H behind 70 ohm at 1 ms, then 0 V at 30 ms. The coil current rises and
+    /// falls with L/R = 7.2 ms, every row within 1e-4 of its swing of the closed form, and the
+    /// contact closes and opens where that current crosses pull-in and drop-out.
+    #[test]
+    fn the_coil_current_rises_with_its_l_over_r_and_moves_the_contact() {
+        let (tau, top, on, off) = (0.505 / 70.0, 5.0 / 70.0, 1e9, 30e9);
+        let rise = |ps: f64| top * (1.0 - libm::exp(-(ps - on) * 1e-12 / tau));
+        let closed_form = |ps: f64| {
+            if ps <= on {
+                0.0
+            } else if ps <= off {
+                rise(ps)
+            } else {
+                rise(off) * libm::exp(-(ps - off) * 1e-12 / tau)
+            }
+        };
+        let results = run(0.505, 0.0, &[(MS, 5.0), (30 * MS, 0.0)], 50 * MS, MS);
+        let trace = results.trace().unwrap();
+        let current = column(&results, "#k1.i");
+        let swing = current.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            - current.iter().copied().fold(f64::INFINITY, f64::min);
+        let worst = trace
+            .time()
+            .iter()
+            .zip(current)
+            .map(|(at, i)| (i - closed_form(at.as_ps() as f64)).abs() / swing)
+            .fold(0.0f64, f64::max);
+        assert!(worst <= 1e-4, "{worst:e} of the swing");
+        let want = [
+            on + crossing(tau, 0.0, top, PULL_IN),
+            off + crossing(tau, rise(off), 0.0, DROP_OUT),
+        ];
+        let got = contact_edges(&results);
+        assert_eq!(got.len(), 2, "{got:?}");
+        for (&(at, _), want) in got.iter().zip(want) {
+            assert!(
+                (at as f64 - want).abs() <= 1e-3 * tau * 1e12,
+                "{at} ps vs {want} ps"
+            );
+        }
+    }
+}

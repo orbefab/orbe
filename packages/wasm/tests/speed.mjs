@@ -66,8 +66,7 @@ const EXEMPT = {
     rate: "bit-banging 16 WS2812B pixels at 800 kHz runs about 0.88x real time in the Worker and 0.22x on the main thread at 4x throttle",
   },
   "nano-oled": {
-    rate: "I2C startup runs over 10x slower than real time during warm-up",
-    firstPicture: "takes about 12 s in the Worker to draw its first frame over I2C",
+    rate: "the startup I2C framebuffer transfer runs past the 200 ms warm-up to 232 ms while coupled to the 10 uF reset RC on the 3.3 V rail, so the 2 s timed window runs about 1.07x real time in the Worker and 0.26x on the main thread at 4x throttle",
   },
 };
 for (const id of Object.keys(EXEMPT)) {

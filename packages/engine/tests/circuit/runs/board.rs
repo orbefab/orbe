@@ -671,7 +671,10 @@ fn live_dtr_fall(target_ps: u64, grid_ps: u64, on_row: bool) {
         .apply(&Input {
             part: Name::new("usb_dtr").unwrap(),
             at: session.now(),
-            setting: Setting::Level(Finite::new(0.0).unwrap()),
+            setting: Setting::Level {
+                field: "voltage".to_string(),
+                value: Finite::new(0.0).unwrap(),
+            },
         })
         .unwrap();
     assert_eq!(applied.at, fall, "DTR did not land at the current time");

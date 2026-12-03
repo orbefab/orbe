@@ -118,21 +118,40 @@ impl WorldQuantity {
     }
 }
 
-/// A part's live param, as a page shows it: a slider, and the joint the param poses.
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// A part's live param, as a page shows it: a slider or toggle, and the joint the param poses.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub(crate) struct LiveParam {
     /// The param, such as `@pot1.position`, as `orbe set` names it.
     #[cfg_attr(test, schemars(with = "crate::Ref"))]
     pub(crate) r#ref: String,
-    /// The unit of `above`, `below`, `start` and a frame's values, as the part file writes it,
-    /// such as `1`.
+    /// The unit of the bounds, `step`, `start` and a frame's values, as the part file writes it,
+    /// such as `1` or `m`. Empty for a bool param.
     pub(crate) unit: String,
+    /// True for a boolean param (`0` or `1` in frames; `set` takes `true` or `false`). Absent
+    /// when false.
+    #[serde(default, rename = "bool", skip_serializing_if = "is_false")]
+    pub(crate) is_bool: bool,
+    /// The value stays at or above this, the param's `min`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) min: Option<f64>,
+    /// The value stays at or below this, the param's `max`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) max: Option<f64>,
     /// The value stays above this, the param's `min_exclusive`.
-    pub(crate) above: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) above: Option<f64>,
     /// The value stays below this, the param's `max_exclusive`.
-    pub(crate) below: f64,
-    /// The value the scene gives it at t = 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) below: Option<f64>,
+    /// Allowed increment from the lower bound, the param's `step`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) step: Option<f64>,
+    /// The value the scene gives it at t = 0 (`0` or `1` for a bool param).
     pub(crate) start: f64,
 }
 
@@ -222,19 +241,26 @@ impl Live {
             .channels
             .params
             .iter()
-            .map(|(r, engine, spec)| LiveParam {
-                r#ref: r.clone(),
-                unit: spec.unit.clone(),
-                above: spec.above.expect("a live param has both bounds"),
-                below: spec.below.expect("a live param has both bounds"),
-                start: open
-                    .engine
-                    .part_level(&super::engine_name(engine))
-                    .expect("a live param's part has a level")
-                    .schedule
-                    .initial()
-                    .si
-                    .get(),
+            .map(|(r, engine, spec)| {
+                let field = spec.field.as_deref().expect("a live param names its field");
+                LiveParam {
+                    r#ref: r.clone(),
+                    unit: spec.unit.clone(),
+                    is_bool: spec.is_bool,
+                    min: spec.min,
+                    max: spec.max,
+                    above: spec.above,
+                    below: spec.below,
+                    step: spec.step,
+                    start: open
+                        .engine
+                        .part_level(&super::engine_name(engine), field)
+                        .expect("a live param's part has a level")
+                        .schedule
+                        .initial()
+                        .si
+                        .get(),
+                }
             })
             .collect();
         Some(viewer::scene_message(
@@ -372,22 +398,73 @@ impl Open {
                 bound.screens.push(engine);
             }
         }
+        let mut live_by_target: BTreeMap<(String, String), (String, String, orbe_scene::MapParam)> =
+            BTreeMap::new();
         for (path, part) in &self.refs.parts {
-            let Ok(engine) = one_engine(path, part, Code::NotSettable) else {
-                continue;
-            };
-            let settable = self
-                .engine
-                .part_level(&super::engine_name(&engine))
-                .is_some();
+            let depth = path.matches('.').count();
             for (param, spec) in &part.params {
-                if spec.live && settable && spec.above.is_some() && spec.below.is_some() {
-                    bound
-                        .params
-                        .push((format!("@{path}.{param}"), engine.clone(), spec.clone()));
+                if !spec.live {
+                    continue;
+                }
+                // A page draws a toggle, a slider over both bounds, or a stepper for a stepped
+                // count with no bounds, such as an encoder's detents.
+                let bounded = spec.is_bool
+                    || ((spec.min.is_some() || spec.above.is_some())
+                        && (spec.max.is_some() || spec.below.is_some()));
+                let stepped = spec.step.is_some()
+                    && spec.min.is_none()
+                    && spec.above.is_none()
+                    && spec.max.is_none()
+                    && spec.below.is_none();
+                if !bounded && !stepped {
+                    continue;
+                }
+                let Some(field) = spec.field.as_deref() else {
+                    continue;
+                };
+                let engine = match &spec.engine {
+                    Some(engine) => engine.clone(),
+                    None => match one_engine(path, part, Code::NotSettable) {
+                        Ok(engine) => engine,
+                        Err(_) => continue,
+                    },
+                };
+                let engine_name = super::engine_name(&engine);
+                if self.engine.part_level(&engine_name, field).is_none() {
+                    continue;
+                }
+                let key = (engine.clone(), field.to_string());
+                let replace = match live_by_target.get(&key) {
+                    None => true,
+                    Some((existing_ref, _, _)) => {
+                        let existing_depth = existing_ref
+                            .trim_start_matches('@')
+                            .rsplit_once('.')
+                            .map_or(0, |(p, _)| p.matches('.').count());
+                        depth < existing_depth
+                    }
+                };
+                if replace {
+                    live_by_target.insert(key, (format!("@{path}.{param}"), engine, spec.clone()));
                 }
             }
         }
+        let mut params: Vec<(String, String, orbe_scene::MapParam)> =
+            live_by_target.into_values().collect();
+        params.sort_by(|(a_ref, _, a_spec), (b_ref, _, b_spec)| {
+            let (a_path, a_name) = a_ref.rsplit_once('.').unwrap_or((a_ref, ""));
+            let (b_path, b_name) = b_ref.rsplit_once('.').unwrap_or((b_ref, ""));
+            a_path
+                .cmp(b_path)
+                .then_with(|| {
+                    a_spec
+                        .input_index
+                        .unwrap_or(usize::MAX)
+                        .cmp(&b_spec.input_index.unwrap_or(usize::MAX))
+                })
+                .then_with(|| a_name.cmp(b_name))
+        });
+        bound.params = params;
         bound
     }
 
@@ -477,11 +554,15 @@ impl Open {
             params: bound
                 .params
                 .iter()
-                .map(|(_, engine, _)| {
+                .map(|(_, engine, spec)| {
+                    let field = spec.field.as_deref().expect("a live param names its field");
                     let now = self.engine.now();
-                    let from = self.param_sets.get(engine).map_or(now, |&at| at.max(now));
+                    let from = self
+                        .param_sets
+                        .get(&(engine.clone(), field.to_string()))
+                        .map_or(now, |&at| at.max(now));
                     self.engine
-                        .part_level(&super::engine_name(engine))
+                        .part_level(&super::engine_name(engine), field)
                         .expect("a live param's part has a level")
                         .schedule
                         .after(from)

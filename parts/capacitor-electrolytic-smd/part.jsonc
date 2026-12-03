@@ -1,5 +1,5 @@
 {
-  "format": 5, "part": "capacitor-electrolytic-smd", "version": "0.2.2", "title": "Capacitor, SMD aluminum electrolytic, case D", "license": "MIT OR Apache-2.0",
+  "format": 5, "part": "capacitor-electrolytic-smd", "version": "0.2.3", "title": "Capacitor, SMD aluminum electrolytic, case D", "license": "MIT OR Apache-2.0",
   "summary": "Panasonic EEE-1EA470WP, a 47 µF 25 V SMD aluminum electrolytic capacitor, case D. The dark mark on the can is the negative end.",
   "tags": ["capacitor", "electrolytic", "polarized", "smd"],
   "docs": {
@@ -45,6 +45,6 @@
     }
   },
   "not_simulated": [
-    { "what": "ESR versus frequency", "why": "The series resistance is tan δ at 120 Hz, held at every frequency." },
+    { "what": "ESR versus frequency", "why": "A real electrolytic's series resistance changes with frequency, and the simulated one holds its 120 Hz figure at every frequency." },
   ],
 }

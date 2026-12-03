@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-max7219-matrix",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "title": "Smiley on a MAX7219 8 x 8 LED matrix",
   "summary": "An Arduino Nano drives a single MAX7219 8 x 8 LED dot matrix module with LedControl, drawing an 8 x 8 smiley face at intensity 8.",
   "board": "nano-board",

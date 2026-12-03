@@ -17,9 +17,9 @@
 {
   "format": 5,
   "part": "relay-module-1ch",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "title": "Relay module, 1 channel, 5 V",
-  "summary": "Keyes KY-019 style active-high 5 V relay module with a Songle SRD-05VDC-SL-C, S8050, 1N4007 and indicator LED. Its SPDT contacts are rated 7 A at 28 V DC.",
+  "summary": "Keyes KY-019 active-high SPDT relay module (SRD-05VDC-SL-C, 7 A/28 V DC). Its 70 ohm coil draws ~70 mA at 5 V (~67 mA at 4.7 V); read @<id>.k.i.",
   "tags": ["relay", "module", "songle", "5v", "ky-019"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -33,11 +33,11 @@
     "datasheet": "Keyes KY-019 5V relay module"
   },
   "uses": {
-    "relay-srd-05vdc-sl-c": "0.1.1",
-    "npn-l8050-sot23": "0.2.2",
+    "relay-srd-05vdc-sl-c": "0.1.3",
+    "npn-l8050-sot23": "0.2.3",
     "resistor-0603": "0.2.0",
-    "diode-do41-flush": "0.1.0",
-    "led-0805": "0.2.2",
+    "diode-do41-flush": "0.1.1",
+    "led-0805": "0.2.3",
     "pin-header-1x3": "0.1.0",
     "screw-terminal-3p-5mm": "0.1.0"
   },
@@ -113,17 +113,18 @@
     "NO": "t.3",
     "NC": "t.1"
   },
+  "open": ["COM", "NO", "NC"],
   "readings": {
     "closed": { "of": "contact" }
   },
   "not_simulated": [
     {
       "what": "the silkscreen and the screw heads",
-      "why": "The drawing is the 34 x 27 mm outline with its four holes, the header, the terminal, the relay and the parts that drive it. The screws do not turn."
+      "why": "The real module has silkscreen and screw terminals that turn, and the 3D model draws its outline and parts with fixed screws."
     },
     {
       "what": "a coil below its supply",
-      "why": "With VCC off the coil and the LED stay off. IN can still source the base current. A coil voltage between 0.5 V and 3.75 V leaves the contact where it was. That is not a fault."
+      "why": "A coil voltage between drop-out and pull-in leaves the contact where it was, on the real relay and in the simulation, and is not a fault."
     }
   ]
 }

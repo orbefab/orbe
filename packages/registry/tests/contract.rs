@@ -58,8 +58,8 @@ fn the_schemas_refuse_what_the_contract_forbids_and_allow_new_fields() {
     let registry = build(&repo()).unwrap();
     let items = validator(&registry.output, ITEM_SCHEMA);
     let index = validator(&registry.output, INDEX_SCHEMA);
-    let led = record(&registry.output, "led-5mm@0.3.2");
-    let block = record(&registry.output, "nano-button-led@0.3.3");
+    let led = record(&registry.output, "led-5mm@0.3.3");
+    let block = record(&registry.output, "nano-button-led@0.3.5");
     let row: Value = serde_json::from_slice::<Value>(&registry.output["index.json"]).unwrap();
 
     let mutated = |base: &Value, pointer: &str, value: Value| {
@@ -300,6 +300,8 @@ const HIDDEN: &[&str] = &[
     "diode-do41-flush",
     "diode-m7-sma",
     "diode-sod123",
+    "ec11-encoder",
+    "ec11-switch",
     "esp32s3-qfn56",
     "esp32s3-wroom-1-n16r8",
     "inductor-0805",
@@ -312,6 +314,7 @@ const HIDDEN: &[&str] = &[
     "lesd5d5-sod523",
     "lmv358-msop8",
     "lp2985-sot23-5",
+    "mpu6050",
     "max7219-8x8",
     "npn-l8050-sot23",
     "nmos-bss138-sot23",

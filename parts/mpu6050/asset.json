@@ -1,0 +1,44 @@
+{
+  "part": "mpu6050",
+  "source": {
+    "script": "model.py",
+    "sha256": "a2aba1d7d07a578732e1df3f1c375420f4037e590bf20a47aa696845a88b8775",
+    "bytes": 1258
+  },
+  "files": {
+    "mpu6050.glb": {
+      "sha256": "91cbd8c1f488251dd6057988562a01230e0f22c860fbf34d9ae88a144ff73bd6",
+      "bytes": 19108
+    },
+    "mpu6050.anchors.json": {
+      "sha256": "79f14cca63f4ea44f8aa7827f1adaaf05192f3fe5835d442f076109ab590822d",
+      "bytes": 2850
+    }
+  },
+  "box": {
+    "min": [-2, -2, 0],
+    "max": [2, 2, 0.94]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 24,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.05
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 26,
+      "primitives_out": 3
+    }
+  }
+}

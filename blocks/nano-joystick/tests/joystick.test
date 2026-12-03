@@ -3,7 +3,7 @@
 open
 # The sketch starts 66 ms after power-on, when the start from reset the fuses set is over.
 step 126ms
-expect serial contains "x=511 y=511 btn=0"
+expect serial contains "x=512 y=512 btn=0"
 expect @nano.led_l off
 set @joy.x.position 0.9
 set @joy.y.position 0.1

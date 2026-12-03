@@ -1,7 +1,7 @@
 // The Nano's USB diode. Arduino's Nano 3.0 schematic names an MBR0520 between VUSB and +5V, and
 // the CH340 clones keep that layout. A clone may fit another SOD-123 Schottky.
 {
-  "format": 5, "part": "diode-sod123", "version": "0.2.1", "title": "Schottky diode, MBR0520, SOD-123", "license": "MIT OR Apache-2.0",
+  "format": 5, "part": "diode-sod123", "version": "0.2.2", "title": "Schottky diode, MBR0520, SOD-123", "license": "MIT OR Apache-2.0",
   "summary": "Schottky diode in SOD-123, the MBR0520. The band marks the cathode, lead 1.",
   "tags": ["diode", "schottky", "smd"],
   "docs": { "onsemi MBR0520LT1/D, Rev. 7, October 2024": "https://www.onsemi.com/download/data-sheet/pdf/mbr0520lt1-d.pdf" },
@@ -18,11 +18,11 @@
     },
   },
   "not_simulated": [
-    { "what": "spread between parts", "why": "The fit is the typical curve. The sheet's maximum is 0.300 V at 0.1 A against the curve's 0.279 V, and a clone may fit another Schottky, so a real board's drop can sit some tens of millivolts higher." },
-    { "what": "reverse breakdown", "why": "The engine's diode has no breakdown voltage. The MBR0520 is rated to 20 V reverse." },
-    { "what": "reverse leakage", "why": "The engine's reverse current levels off at the fit's 2.1 uA. The sheet's typical at 25 C is about 5 to 10 uA from 2 V to 10 V (page 3, Figure 4), and its maximum 75 uA at 10 V." },
-    { "what": "junction capacitance", "why": "The engine's diode has no charge storage. The sheet gives about 180 pF at 0 V (page 3, Figure 3)." },
-    { "what": "temperature", "why": "The fit is at 25 C and the engine has no temperature. A warm diode drops less." },
-    { "what": "power rating", "why": "The datasheet rates the average current, not a power, so only the current warns." },
+    { "what": "spread between parts", "why": "Real MBR0520 diodes and clone substitutes can drop some tens of millivolts more, and the simulated diode follows the typical curve." },
+    { "what": "reverse breakdown", "why": "A real MBR0520 breaks down past 20 V reverse, and the simulated diode never does." },
+    { "what": "reverse leakage", "why": "A real MBR0520 leaks 5 uA to 10 uA in reverse, more when hot, and the simulated diode levels off near 2 uA." },
+    { "what": "junction capacitance", "why": "A real MBR0520 has about 180 pF of junction capacitance, and the simulated diode has none." },
+    { "what": "temperature", "why": "A warm MBR0520 drops less, and the simulated diode keeps its 25 C curve." },
+    { "what": "power rating", "why": "The real MBR0520 is rated by average current rather than power, so the simulation checks only its current." },
   ],
 }

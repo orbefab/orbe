@@ -37,6 +37,26 @@ enum FromSession<'a> {
     Reply(ReplyMessage<'a>),
 }
 
+/// The value a viewer sends in `set` for a world quantity: a number in the quantity's unit, or
+/// the text a person typed for the session to parse as `orbe set` does.
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+enum WorldValue {
+    Number(f64),
+    Text(String),
+}
+
+/// The value a viewer sends in `set` for a part's live param: a number in the param's unit, a
+/// boolean for a `bool` param, or the text a person typed for the session to parse as `orbe set`
+/// does.
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+enum ParamValue {
+    Number(f64),
+    Bool(bool),
+    Text(String),
+}
+
 /// A command the viewer sends. The session reads it through the CLI's own table, as
 /// `orbe press @btn1` would be.
 #[derive(Serialize, JsonSchema)]
@@ -52,13 +72,13 @@ enum Command {
     Pause,
     Set {
         quantity: WorldName,
-        value: f64,
+        value: WorldValue,
     },
     /// A part's live param, such as `@pot1.position`, as `orbe set @pot1.position 0.8`.
     #[serde(rename = "set")]
     SetParam {
         r#ref: Ref,
-        value: f64,
+        value: ParamValue,
     },
 }
 
@@ -345,16 +365,37 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
         (
             Command::Set {
                 quantity: WorldName::Light,
-                value: 50.0,
+                value: WorldValue::Number(50.0),
             },
             "set light 50",
         ),
         (
+            Command::Set {
+                quantity: WorldName::Light,
+                value: WorldValue::Text("300".into()),
+            },
+            "set light 300",
+        ),
+        (
             Command::SetParam {
                 r#ref: Ref::parse("@pot1.position").unwrap(),
-                value: 0.8,
+                value: ParamValue::Number(0.8),
             },
             "set @pot1.position 0.8",
+        ),
+        (
+            Command::SetParam {
+                r#ref: Ref::parse("@pir1.motion").unwrap(),
+                value: ParamValue::Bool(true),
+            },
+            "set @pir1.motion true",
+        ),
+        (
+            Command::SetParam {
+                r#ref: Ref::parse("@us1.distance").unwrap(),
+                value: ParamValue::Text("50cm".into()),
+            },
+            "set @us1.distance 50cm",
         ),
     ];
     let mut names: Vec<&str> = commands

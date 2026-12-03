@@ -8,7 +8,7 @@ use crate::netlist::{
 };
 use crate::passive::position_rule;
 
-use crate::diagnostic::ValueRule;
+use crate::diagnostic::{Bounds, ValueRule};
 use crate::finite::Finite;
 use crate::name::Name;
 
@@ -32,13 +32,14 @@ pub struct Serial {
     pub bytes: Vec<u8>,
 }
 
-/// What an input sets. The part's kind decides which field it writes.
+/// What an input sets. The part's kind decides which fields it accepts.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Setting {
     /// A switch's contact.
     Contact(Contact),
-    /// Volts, amperes, or the position fraction, in that field's SI unit.
-    Level(Finite),
+    /// Volts (`voltage`), amperes (`current`), the position fraction (`position`), or a device's
+    /// live input, in that field's SI unit. A bool input stores `0.0` or `1.0`.
+    Level { field: String, value: Finite },
     /// 8N1 frames on a `serial` source.
     Serial(Serial),
     /// An event a device part declares, such as `touch` on a `cst816`.
@@ -113,7 +114,7 @@ pub struct WorldApplied {
 }
 
 /// Why `apply` changed nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Rejected {
     /// The session has stopped or faulted.
     Ended,
@@ -388,7 +389,9 @@ fn world_landing(
         .schedule(change.quantity)
         .ok_or(Rejected::Undeclared)?;
     if !change.quantity.holds(change.value.get()) {
-        return Err(Rejected::Value(ValueRule::Range));
+        return Err(Rejected::Value(ValueRule::Range(Bounds::World(
+            change.quantity,
+        ))));
     }
     let pending = schedule.after(from).si;
     let kept = schedule.before(from).si;
@@ -460,31 +463,41 @@ fn decision(
             switch.earliest(from),
             *switch.schedule.after_last() == *to,
         )),
-        (Model::Switch(_), Setting::Level(_)) => Err(Rejected::WrongSetting),
-        (Model::Potentiometer(pot), Setting::Level(level)) => {
-            if let Some(rule) = position_rule(level.get(), pot.resistance.si.get()).first() {
+        (Model::Switch(_), Setting::Level { .. }) => Err(Rejected::WrongSetting),
+        (Model::Potentiometer(pot), Setting::Level { field, value }) => {
+            if field != crate::passive::Potentiometer::LEVEL {
+                return Err(Rejected::WrongSetting);
+            }
+            if let Some(rule) = position_rule(value.get(), pot.resistance.si.get()).first() {
                 return Err(Rejected::Value(rule));
             }
-            Ok(level_decision(&pot.position, *level, from))
+            Ok(level_decision(&pot.position, field, *value, from))
         }
         (Model::Potentiometer(_), Setting::Contact(_)) => Err(Rejected::WrongSetting),
         (_, Setting::Event(event)) => event_decision(model, event, from),
         (_, Setting::Serial(send)) => serial_decision(model, send, from),
         (_, Setting::Contact(_)) => {
-            if model.serial().is_some() || model.level().is_some() {
+            if model.serial().is_some() || model.has_level() {
                 Err(Rejected::WrongSetting)
             } else {
                 Err(Rejected::NotSettable)
             }
         }
-        (_, Setting::Level(level)) => {
-            if model.serial().is_some() {
-                return Err(Rejected::WrongSetting);
+        (_, Setting::Level { field, value }) => {
+            if let Some(level) = model.level(field) {
+                if let Some((row, _, _)) = model.device()
+                    && let Some(spec) = row.inputs.iter().find(|spec| spec.name == field)
+                    && !spec.holds(value.get())
+                {
+                    return Err(Rejected::Value(ValueRule::Range(spec.bounds())));
+                }
+                return Ok(level_decision(level.schedule, field, *value, from));
             }
-            let Some(field) = model.level() else {
-                return Err(Rejected::NotSettable);
-            };
-            Ok(level_decision(field.schedule, *level, from))
+            if model.serial().is_some() || model.has_level() {
+                Err(Rejected::WrongSetting)
+            } else {
+                Err(Rejected::NotSettable)
+            }
         }
     }
 }
@@ -518,7 +531,7 @@ fn serial_decision(
 }
 
 fn takes_another_setting(model: &Model) -> bool {
-    matches!(model, Model::Switch(_)) || model.level().is_some() || model.serial().is_some()
+    matches!(model, Model::Switch(_)) || model.has_level() || model.serial().is_some()
 }
 
 fn event_decision(
@@ -526,7 +539,7 @@ fn event_decision(
     event: &DeviceEvent,
     from: Time,
 ) -> Result<(Appended, Option<Time>, bool), Rejected> {
-    let Some((row, events)) = model.device().filter(|(row, _)| !row.events.is_empty()) else {
+    let Some((row, events, _)) = model.device().filter(|(row, _, _)| !row.events.is_empty()) else {
         return Err(if takes_another_setting(model) {
             Rejected::WrongSetting
         } else {
@@ -549,11 +562,15 @@ fn event_decision(
 
 fn level_decision(
     schedule: &Schedule<Value>,
+    field: &str,
     level: Finite,
     from: Time,
 ) -> (Appended, Option<Time>, bool) {
     (
-        Appended::Level(level),
+        Appended::Level {
+            field: field.to_string(),
+            value: level,
+        },
         schedule.earliest(from, 0),
         schedule.after_last().si == level,
     )

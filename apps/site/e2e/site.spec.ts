@@ -1137,10 +1137,11 @@ test("every card on the Blocks page shows its Block's picture, and the pictures 
   await context.close();
 });
 
-test("a part that only sits inside a board names that board", async ({ browser, host }) => {
+test("a part that only sits inside a board names that board and is noindex when unlisted", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/parts/led-0603/`);
+  expect(await page.locator('meta[name="robots"]').getAttribute("content")).toBe("noindex");
   const value = await page.locator("dt", { hasText: /^on boards$/ }).locator("xpath=following-sibling::dd[1]").innerText();
   expect(value.trim()).toBe("Nano (CH340 clone)");
   expect(await page.locator('[data-testid="used-in"]').count()).toBe(0);
@@ -1438,11 +1439,17 @@ test("hold to press shows the brand outline on keyboard focus", async ({ browser
   await context.close();
 });
 
-test("sitemap.xml lists the site pages and no embed route", async ({ browser, host }) => {
-  const blockIds = registryIds("block");
-  const partIds = registryIds("part");
+test("sitemap.xml lists hubs, Blocks and listed parts with lastmod and omits unlisted parts and embed routes", async ({ browser, host }) => {
+  const index = JSON.parse(readFileSync(join(registryDir(), "index.json"), "utf8")) as {
+    items: { name: string; version: string; type: string; listed?: boolean }[];
+  };
+  const newest = newestPerName(index.items);
+  const blockIds = newest.filter((row) => row.type === "block").map((row) => row.name);
+  const listedPartIds = newest.filter((row) => row.type === "part" && row.listed !== false).map((row) => row.name);
+  const unlistedPartIds = newest.filter((row) => row.type === "part" && row.listed === false).map((row) => row.name);
   expect(blockIds.length).toBeGreaterThan(0);
-  expect(partIds.length).toBeGreaterThan(0);
+  expect(listedPartIds.length).toBeGreaterThan(0);
+  expect(unlistedPartIds.length).toBeGreaterThan(0);
   const context = await browser.newContext();
   const page = await context.newPage();
   const response = await page.goto(`${host.base}/orbe/sitemap.xml`);
@@ -1450,14 +1457,39 @@ test("sitemap.xml lists the site pages and no embed route", async ({ browser, ho
   expect(response?.headers()["content-type"] ?? "").toMatch(/xml/);
   const xml = (await response?.text()) ?? "";
   const locs = [...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((match) => match[1]);
+  const lastmods = [...xml.matchAll(/<lastmod>([^<]*)<\/lastmod>/g)].map((match) => match[1]);
   expect(locs).toContain("https://orbefab.com/orbe/");
   expect(locs).toContain("https://orbefab.com/orbe/blocks/");
   expect(locs).toContain("https://orbefab.com/orbe/parts/");
   for (const id of blockIds) expect(locs, id).toContain(`https://orbefab.com/orbe/blocks/${id}/`);
-  for (const id of partIds) expect(locs, id).toContain(`https://orbefab.com/orbe/parts/${id}/`);
+  for (const id of listedPartIds) expect(locs, id).toContain(`https://orbefab.com/orbe/parts/${id}/`);
+  for (const id of unlistedPartIds) expect(locs, id).not.toContain(`https://orbefab.com/orbe/parts/${id}/`);
   expect(xml).not.toContain("/embed/");
-  expect(locs).toHaveLength(3 + blockIds.length + partIds.length);
+  expect(locs).toHaveLength(3 + blockIds.length + listedPartIds.length);
+  expect(lastmods).toHaveLength(locs.length);
+  for (const date of lastmods) expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   await context.close();
+});
+
+test("pages emit valid JSON-LD and listed parts stay indexable", async ({ host }) => {
+  const readLd = async (path: string) => {
+    const html = await (await fetch(`${host.base}${path}`)).text();
+    const match = html.match(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/);
+    expect(match, path).not.toBeNull();
+    return { html, ld: JSON.parse(match![1]!) as Record<string, unknown> };
+  };
+
+  const home = await readLd("/orbe/");
+  expect(home.ld["@type"]).toBe("SoftwareApplication");
+  expect(home.ld.name).toBe("orbe");
+  expect(home.ld.applicationCategory).toBe("DeveloperApplication");
+
+  const part = await readLd("/orbe/parts/led-5mm/");
+  expect(part.html).not.toContain('name="robots" content="noindex"');
+  expect(part.ld["@type"]).toBe("BreadcrumbList");
+
+  const block = await readLd("/orbe/blocks/nano-button-led/");
+  expect(block.ld["@type"]).toBe("BreadcrumbList");
 });
 
 test("with no WebGL 2 a part page says so and does not say which value it shows", async ({ browser, host }) => {
@@ -1664,11 +1696,21 @@ test.describe("cache", () => {
     expect(built.status === 200 && /max-age=31536000, immutable/.test(built.cache), JSON.stringify({ asset, built })).toBe(true);
   });
 
-  test("a path with @ answers the record", async ({ host }) => {
+  test("a name@version.json record revalidates like the index", async ({ host }) => {
+    const indexHit = await head(host.base, "/orbe/r/index.json");
     const index = await (await fetch(`${host.base}/orbe/r/index.json`)).json();
     const row = index.items.find((item: { url: string }) => item.url.includes("@"));
     const at = await head(host.base, `/orbe/r/${row.url}`);
-    expect(at.status === 200 && /max-age=31536000, immutable/.test(at.cache), JSON.stringify(at)).toBe(true);
+    const again = await head(host.base, `/orbe/r/${row.url}`, { "If-None-Match": at.etag ?? "" });
+    expect(
+      at.status === 200 &&
+        at.etag !== null &&
+        !/immutable/.test(at.cache) &&
+        !/max-age=31536000/.test(at.cache) &&
+        at.cache === indexHit.cache &&
+        again.status === 304,
+      JSON.stringify({ at, again, indexHit }),
+    ).toBe(true);
   });
 
   test("a path that only starts with /orbe is not this site's", async ({ host }) => {

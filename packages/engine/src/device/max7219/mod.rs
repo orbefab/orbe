@@ -13,7 +13,7 @@ use serde::Deserialize;
 use orbe_model::{Device, Drive, Fields, Time, Value as FieldValue};
 
 use super::Row;
-use crate::active::native::{Hosting, Native, Port};
+use crate::active::native::{Env, Hosting, Native, Port};
 use crate::active::{Chip, Core, Output, Stage};
 use crate::diagnostic::{Diagnostic, ValueRule};
 use crate::mna::Node;
@@ -26,7 +26,6 @@ use crate::netlist::{NetId, PartId, Rating, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
 use crate::watch::{Signal, Watch};
-use crate::world::World;
 
 pub use glass::{dot_brightness, glass};
 pub use model::{HEIGHT, WIDTH};
@@ -63,11 +62,11 @@ impl<D: Device> Port<D> for Quiet {
         None
     }
 
-    fn take_due(&mut self, _dev: &mut Hosting<D>, _world: &World, _at: Time) -> bool {
+    fn take_due(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time) -> bool {
         false
     }
 
-    fn input(&mut self, _dev: &mut Hosting<D>, _world: &World, _at: Time, _levels: &[bool]) {}
+    fn input(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time, _levels: &[bool]) {}
 }
 
 pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
@@ -222,6 +221,7 @@ pub(crate) fn pin_ratings(dev: &Max7219) -> Option<PinRatings> {
         gnd: (Max7219::PINS[GND], dev.pins[GND]),
         windows,
         supply_mins,
+        supply_max: None,
     })
 }
 

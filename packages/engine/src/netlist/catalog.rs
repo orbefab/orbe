@@ -72,13 +72,17 @@ pub(crate) trait Kind {
     fn next_change_after(&self, _at: Time) -> Option<Time> {
         None
     }
-    /// The settable level schedule, with the document field that holds it and that field's unit.
-    fn level(&self) -> Option<LevelField<'_>> {
+    /// The settable level schedule named `field`, with its unit.
+    fn level(&self, _field: &str) -> Option<LevelField<'_>> {
         None
     }
     /// [`level`](Self::level)'s schedule, for appending one event.
-    fn level_mut(&mut self) -> Option<&mut Schedule<Value>> {
+    fn level_mut(&mut self, _field: &str) -> Option<&mut Schedule<Value>> {
         None
+    }
+    /// Whether this part has any settable level schedule.
+    fn has_level(&self) -> bool {
+        false
     }
     /// The serial waveform, with the document field that holds it.
     fn serial(&self) -> Option<SerialField<'_>> {
@@ -134,6 +138,7 @@ macro_rules! define_kinds {
         }
         chip {
             $(
+                $(#[$chip_meta:meta])*
                 $chip:ident $(required $required:expr)?, $chip_name:literal, $chip_wire:ty,
                 $chip_resolve:path, $chip_pins:expr;
             )*
@@ -154,7 +159,10 @@ macro_rules! define_kinds {
 
         const KINDS: &[(&str, &[&str], usize)] = &[
             $(($name, $pins, required!($pins)),)*
-            $(($chip_name, $chip_pins, required!($chip_pins $(, $required)?)),)*
+            $(
+                $(#[$chip_meta])*
+                ($chip_name, $chip_pins, required!($chip_pins $(, $required)?)),
+            )*
         ];
 
         /// The wire format of one part. The variant order is the order serde lists the kinds in
@@ -167,6 +175,7 @@ macro_rules! define_kinds {
                 $variant(Box<$wire>),
             )*
             $(
+                $(#[$chip_meta])*
                 #[serde(rename = $chip_name)]
                 $chip(Box<$chip_wire>),
             )*
@@ -176,7 +185,10 @@ macro_rules! define_kinds {
             pub(crate) fn name(&self) -> &String {
                 match self {
                     $(WirePart::$variant(wire) => &wire.name,)*
-                    $(WirePart::$chip(wire) => &wire.name,)*
+                    $(
+                        $(#[$chip_meta])*
+                        WirePart::$chip(wire) => &wire.name,
+                    )*
                 }
             }
 
@@ -186,9 +198,12 @@ macro_rules! define_kinds {
                         let resolve: fn(ParseCtx<'_>, $wire) -> Option<$ty> = $resolve;
                         resolve(ctx, *wire).map(Model::$variant)
                     })*
-                    $(WirePart::$chip(wire) => {
-                        $chip_resolve(ctx, *wire).map(|part| Model::Chip(Chip::$chip(Box::new(part))))
-                    })*
+                    $(
+                        $(#[$chip_meta])*
+                        WirePart::$chip(wire) => {
+                            $chip_resolve(ctx, *wire).map(|part| Model::Chip(Chip::$chip(Box::new(part))))
+                        }
+                    )*
                 }
             }
         }
@@ -242,11 +257,14 @@ macro_rules! define_kinds {
                 }
             }
 
-            /// The next contact edge, source jump, potentiometer move, or device event strictly
-            /// after `at`.
+            /// The next contact edge, source jump, potentiometer move, device event, or device
+            /// live-input change strictly after `at`.
             pub fn next_change_after(&self, at: Time) -> Option<Time> {
-                if let Some((_, events)) = self.device() {
-                    return events.next_after(at);
+                if let Some((_, events, inputs)) = self.device() {
+                    return match (events.next_after(at), inputs.next_after(at)) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
                 }
                 match self {
                     $(Model::$variant(part) => <$ty as Kind>::next_change_after(part, at),)*
@@ -254,21 +272,42 @@ macro_rules! define_kinds {
                 }
             }
 
-            /// The settable level schedule, with the document field that holds it and that field's
-            /// unit. A `steps` voltage, a `steps` current, or a potentiometer position. A `step`,
-            /// `pulse`, or `serial` source has none.
-            pub fn level(&self) -> Option<LevelField<'_>> {
+            /// The settable level schedule named `field`, with its unit: a `steps` voltage
+            /// (`voltage`), a `steps` current (`current`), a potentiometer (`position`), or a
+            /// device's live input. A `step`, `pulse`, or `serial` source has none.
+            pub fn level(&self, field: &str) -> Option<LevelField<'_>> {
                 match self {
-                    $(Model::$variant(part) => <$ty as Kind>::level(part),)*
-                    Model::Chip(_) => None,
+                    $(Model::$variant(part) => <$ty as Kind>::level(part, field),)*
+                    Model::Chip(_) => {
+                        let (row, _, inputs) = self.device()?;
+                        let index = row.inputs.iter().position(|spec| spec.name == field)?;
+                        let spec = &row.inputs[index];
+                        Some(LevelField {
+                            schedule: inputs.schedule(index),
+                            field: spec.name,
+                            unit: spec.unit,
+                        })
+                    }
                 }
             }
 
             /// [`level`](Self::level)'s schedule, for appending one event.
-            pub fn level_mut(&mut self) -> Option<&mut Schedule<Value>> {
+            pub fn level_mut(&mut self, field: &str) -> Option<&mut Schedule<Value>> {
                 match self {
-                    $(Model::$variant(part) => <$ty as Kind>::level_mut(part),)*
-                    Model::Chip(_) => None,
+                    $(Model::$variant(part) => <$ty as Kind>::level_mut(part, field),)*
+                    Model::Chip(_) => {
+                        let (row, inputs) = self.live_inputs_mut()?;
+                        let index = row.inputs.iter().position(|spec| spec.name == field)?;
+                        Some(inputs.schedule_mut(index))
+                    }
+                }
+            }
+
+            /// Whether this part has at least one settable level field.
+            pub(crate) fn has_level(&self) -> bool {
+                match self {
+                    $(Model::$variant(part) => <$ty as Kind>::has_level(part),)*
+                    Model::Chip(_) => self.device().is_some_and(|(row, _, _)| !row.inputs.is_empty()),
                 }
             }
 
@@ -399,21 +438,30 @@ pub fn engine_kinds() -> &'static [(&'static str, &'static [&'static str], usize
     KINDS
 }
 
-/// The field of every part of `kind` that a session's input changes while it runs, the one
-/// [`Model::level`] holds: a potentiometer's `position`. A source has a settable level only on a
-/// `steps` waveform, so it has none here. `None` for a kind no input changes this way.
-pub fn live_field(kind: &str) -> Option<&'static str> {
+/// The fields of every part of `kind` that a session's input changes while it runs, the ones
+/// [`Model::level`] holds: a potentiometer's `position`, and any live inputs a device kind
+/// declares. A source has a settable level only on a `steps` waveform, so it has none here.
+/// Empty for a kind no input changes this way.
+pub fn live_fields(kind: &str) -> &'static [&'static str] {
     match kind {
-        "potentiometer" => Some(crate::passive::Potentiometer::LEVEL),
-        _ => None,
+        "potentiometer" => &[crate::passive::Potentiometer::LEVEL],
+        "hc_sr04" => <crate::device::hc_sr04::model::HcSr04 as orbe_model::Device>::INPUTS,
+        "hc_sr501" => <crate::device::hc_sr501::model::HcSr501 as orbe_model::Device>::INPUTS,
+        "quadrature_encoder" => {
+            <crate::device::quadrature_encoder::model::QuadratureEncoder as orbe_model::Device>::INPUTS
+        }
+        "mpu6050" => <crate::device::mpu6050::model::Mpu6050 as orbe_model::Device>::INPUTS,
+        #[cfg(feature = "test-live")]
+        "test_live" => <crate::device::test_live::TestLiveDevice as orbe_model::Device>::INPUTS,
+        _ => &[],
     }
 }
 
 fn chip_pin_names(chip: &Chip) -> &[&'static str] {
     use crate::chip::Ne555;
     use crate::device::{
-        Bmp280, Cst816, Dht22, Hc595, Hd44780, Hd44780I2c, Max7219, PulsesReplay, Sg90, SpiReplay,
-        Ssd1306, St77916, Ws2812,
+        Bmp280, Cst816, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c, Max7219, Mpu6050,
+        PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
     };
 
     match chip {
@@ -426,13 +474,20 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Hd44780(_) => &Hd44780::PINS,
         Chip::Cst816(_) => &Cst816::PINS,
         Chip::Dht22(_) => &Dht22::PINS,
+        Chip::Ds18b20(_) => &Ds18b20::PINS,
+        Chip::HcSr501(_) => &crate::device::HcSr501::PINS,
         Chip::Bmp280(_) => &Bmp280::PINS,
+        Chip::Mpu6050(_) => &Mpu6050::PINS,
         Chip::Hc595(_) => &Hc595::PINS,
+        Chip::HcSr04(_) => &HcSr04::PINS,
         Chip::Max7219(_) => &Max7219::PINS,
         Chip::Esp32s3(mcu) => &mcu.names,
         Chip::Ws2812(part) => &Ws2812::PINS[..part.pins.len()],
         Chip::PulsesReplay(_) => &PulsesReplay::PINS,
         Chip::Sg90(_) => &Sg90::PINS,
+        Chip::QuadratureEncoder(_) => &QuadratureEncoder::PINS,
+        #[cfg(any(test, feature = "test-live"))]
+        Chip::TestLive(_) => &crate::device::test_live::TestLive::PINS,
     }
 }
 
@@ -447,13 +502,20 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Hd44780(part) => &part.pins,
         Chip::Cst816(part) => &part.pins,
         Chip::Dht22(part) => &part.pins,
+        Chip::Ds18b20(part) => &part.pins,
+        Chip::HcSr501(part) => &part.pins,
         Chip::Bmp280(part) => &part.pins,
+        Chip::Mpu6050(part) => &part.pins,
         Chip::Hc595(part) => &part.pins,
+        Chip::HcSr04(part) => &part.pins,
         Chip::Max7219(part) => &part.pins,
         Chip::Ws2812(part) => &part.pins,
         Chip::PulsesReplay(part) => &part.pins,
         Chip::Esp32s3(part) => &part.pins,
         Chip::Sg90(part) => &part.pins,
+        Chip::QuadratureEncoder(part) => &part.pins,
+        #[cfg(any(test, feature = "test-live"))]
+        Chip::TestLive(part) => &part.pins,
     }
 }
 
@@ -559,9 +621,18 @@ define_kinds! {
         Dht22, "dht22",
             crate::device::dht22::WireDht22, crate::device::dht22::resolve_dht22,
             &crate::device::Dht22::PINS;
+        Ds18b20, "ds18b20",
+            crate::device::ds18b20::WireDs18b20, crate::device::ds18b20::resolve_ds18b20,
+            &crate::device::Ds18b20::PINS;
+        HcSr501, "hc_sr501",
+            crate::device::hc_sr501::WireHcSr501, crate::device::hc_sr501::resolve_hc_sr501,
+            &crate::device::HcSr501::PINS;
         Bmp280, "bmp280",
             crate::device::bmp280::WireBmp280, crate::device::bmp280::resolve_bmp280,
             &crate::device::Bmp280::PINS;
+        Mpu6050, "mpu6050",
+            crate::device::mpu6050::WireMpu6050, crate::device::mpu6050::resolve_mpu6050,
+            &crate::device::Mpu6050::PINS;
         Esp32s3 required crate::mcu::Esp32s3::REQUIRED, "esp32s3",
             crate::mcu::esp32s3::WireEsp32s3, crate::mcu::esp32s3::resolve_esp32s3,
             &crate::mcu::Esp32s3::PINS;
@@ -581,6 +652,17 @@ define_kinds! {
         Sg90, "sg90",
             crate::device::sg90::WireSg90, crate::device::sg90::resolve_sg90,
             &crate::device::Sg90::PINS;
+        QuadratureEncoder, "quadrature_encoder",
+            crate::device::quadrature_encoder::WireQuadratureEncoder,
+            crate::device::quadrature_encoder::resolve_quadrature_encoder,
+            &crate::device::QuadratureEncoder::PINS;
+        HcSr04, "hc_sr04",
+            crate::device::hc_sr04::WireHcSr04, crate::device::hc_sr04::resolve_hc_sr04,
+            &crate::device::HcSr04::PINS;
+        #[cfg(feature = "test-live")]
+        TestLive, "test_live",
+            crate::device::test_live::WireTestLive, crate::device::test_live::resolve_test_live,
+            &crate::device::test_live::TestLive::PINS;
     }
 }
 

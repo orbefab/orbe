@@ -7,6 +7,15 @@ import { glowIntensity, litColour, pixelGlow, shownCurrent } from "./glow";
 import type { FrameMessage, ScreenImage } from "./protocol";
 import { showScreen } from "./screen";
 
+const TAU = 2 * Math.PI;
+
+/** Wraps a turn angle in radians into `(-π, π]`, so continuous knobs and encoders turn smoothly
+ * across full revolutions without losing precision or flipping quaternion sign (`w >= 0`). */
+export function wrapAngle(radians: number): number {
+  const wrapped = (((radians + Math.PI) % TAU) + TAU) % TAU - Math.PI;
+  return wrapped === -Math.PI ? Math.PI : wrapped;
+}
+
 /** Scratch for a turn joint's pose, so a frame allocates nothing. */
 const turned = new Quaternion();
 
@@ -39,9 +48,14 @@ export function poseFrame(
     slide.node.position.copy(slide.rest);
     if (live?.switches[slide.channel] === 1) slide.node.position.add(slide.delta);
   }
+  // Reset each turned node to its rest orientation first, then premultiply each joint's turn so
+  // multiple turn joints on the same node (such as 2-axis tilt) compose instead of overwriting.
+  for (const turn of built.turns) {
+    turn.node.quaternion.copy(turn.rest);
+  }
   for (const turn of built.turns) {
     const value = turn.horn ? (live?.horn_deg?.[turn.channel] ?? turn.value) : (live?.params?.[turn.channel] ?? turn.value);
-    turned.setFromAxisAngle(turn.axis, turn.angle(value));
-    turn.node.quaternion.copy(turned).multiply(turn.rest);
+    turned.setFromAxisAngle(turn.axis, wrapAngle(turn.angle(value)));
+    turn.node.quaternion.premultiply(turned);
   }
 }

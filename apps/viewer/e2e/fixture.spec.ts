@@ -884,7 +884,7 @@ test.describe("viewer page", () => {
       const text = await label(page);
       expect({ led: led !== null, text }).toEqual({
         led: true,
-        text: "@nano.led_tx\nnot simulated: The CH340G drives it, and its model covers only TXD and DTR.",
+        text: "@nano.led_tx\nnot simulated: The real CH340G blinks it with USB serial traffic, and the simulated CH340G drives only TXD and DTR.",
       });
     });
   });

@@ -1,7 +1,9 @@
 # The scene's network starts its clock at 2026-03-14T09:26:00Z. The sketch joins home, asks
-# pool.ntp.org for the time over SNTP and draws the date and HH:MM in UTC.
+# pool.ntp.org for the time over SNTP and draws the date and HH:MM in UTC. lwIP waits a random
+# 0 to 5 s after configTime before its first SNTP request, so the answer lands after the join
+# at any time up to about 6 s.
 open
-step --until network contains "sntp board" --timeout 5s
+step --until network contains "sntp board" --timeout 8s
 expect network contains "board joined home"
 expect network contains "dhcp board 192.168.1.100"
 expect network contains "dns board pool.ntp.org"

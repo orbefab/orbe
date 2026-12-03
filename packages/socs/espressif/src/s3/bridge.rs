@@ -761,6 +761,17 @@ impl Mcu for Bridge {
         Some((at, fault))
     }
 
+    fn read(&self, output: usize) -> Option<Time> {
+        if !matches!(
+            self.power,
+            Power::On { .. } | Power::Lost { .. } | Power::Restarted { .. }
+        ) {
+            return None;
+        }
+        let gpio = *self.gpios.get(output)?;
+        self.chip.pin_read_at(gpio).map(|tick| self.tick_time(tick))
+    }
+
     /// Each unmodeled register first touched at or before `through`, then the restart, when
     /// the firmware reset the chip by then.
     fn notes(&self, through: Time) -> Vec<(Time, Note)> {
@@ -864,6 +875,11 @@ mod tests {
 
     /// The chip of [`bridge`], which runs the instructions `first` before the stores.
     fn chip_after(gpios: &[u8], first: &[u8], stores: &[(u32, u32)]) -> Esp32s3 {
+        chip_with_tail(gpios, first, stores, &[0x06, 0xff, 0xff])
+    }
+
+    /// The chip of [`bridge`], which runs `first`, then `stores`, then `tail`.
+    fn chip_with_tail(gpios: &[u8], first: &[u8], stores: &[(u32, u32)], tail: &[u8]) -> Esp32s3 {
         const BASE: u32 = 0x4037_0000;
         let mut image: Vec<u8> = stores
             .iter()
@@ -880,7 +896,7 @@ mod tests {
             }
             image.extend([0x32, 0x62, 0x00]);
         }
-        image.extend([0x06, 0xff, 0xff]);
+        image.extend(tail);
         Esp32s3::new(gpios, entry, [(BASE, image.as_slice())], None)
     }
 
@@ -1097,10 +1113,14 @@ mod tests {
     fn a_cut_inside_an_entry_returns_the_pairs_read_by_then() {
         let mut core = rmt_bridge(false);
         let opened = Time::from_ps(400_000);
+        // GPIO0 powers on pulled up. The IO_MUX store releases the pull-up, and the RMT
+        // routing then drives the pad low.
+        let mut drives = Vec::new();
         while let Some(stop) = core.run_until(opened) {
             assert!(!stop.record);
-            assert_eq!(core.drive()[0], Drive::Low);
+            drives.push(core.drive()[0]);
         }
+        assert_eq!(drives, [Drive::Off, Drive::Low]);
         let mid = Time::from_ps(1_868_750);
         let flying = core.flying(mid);
         assert_eq!(flying.len(), 1);
@@ -1284,5 +1304,513 @@ mod tests {
         }
         assert!(drove_high, "chip should run after first power-on");
         assert!(core.fault().is_none());
+    }
+
+    /// GPIO5 on LEDC channel 0 (6-bit XTAL timer at 50% duty, an edge every 384 ticks) and GPIO43
+    /// on UART0 TXD sending three alternating bytes (600 ticks per bit), then spinning or sleeping
+    /// in `WAITI`.
+    fn uart_ledc_bridge(waiti: bool) -> Bridge {
+        const UART0: u32 = 0x6000_0000;
+        const GPIO: u32 = 0x6000_4000;
+        const IO_MUX: u32 = 0x6000_9000;
+        const LEDC: u32 = 0x6001_9000;
+        const SYSTEM: u32 = 0x600c_0000;
+        let stores = [
+            // GPIO5 -> LEDC channel 0 (signal 73)
+            (IO_MUX + 4 + 4 * 5, 1 << 12),
+            (GPIO + 0x554 + 4 * 5, 73),
+            (GPIO + 0x24, 1 << 5),
+            // Enable LEDC clock, pick XTAL, 6-bit timer 0 (period 768 ticks), 50% duty
+            (SYSTEM + 0x18, 0xf9c1_e06f | 1 << 11),
+            (LEDC + 0xd0, 3),
+            (LEDC + 0xa0, 6 | (256 << 4) | (1 << 25)),
+            (LEDC + 0x08, 32 << 4),
+            (LEDC + 0x0c, 1 << 31 | 1 << 30 | 1 << 20 | 1 << 10),
+            (LEDC, 1 << 2 | 1 << 4),
+            // GPIO43 -> UART0 TXD (signal 12)
+            (IO_MUX + 4 + 4 * 43, 1 << 12),
+            (GPIO + 0x554 + 4 * 43, 12),
+            // UART0 on XTAL, clkdiv 50 (600 ticks/bit), no idle gap, three bytes
+            (UART0 + 0x78, (3 << 20) | (1 << 22) | (1 << 24) | (1 << 25)),
+            (UART0 + 0x14, 50),
+            (UART0 + 0x48, 256),
+            (UART0, 0x55),
+            (UART0, 0xaa),
+            (UART0, 0x55),
+        ];
+        let tail: &[u8] = if waiti {
+            // `waiti 0`, then `j .`
+            &[0x00, 0x70, 0x00, 0x06, 0xff, 0xff]
+        } else {
+            &[0x06, 0xff, 0xff]
+        };
+        Bridge::new(
+            chip_with_tail(&[5, 43], &[], &stores, tail),
+            vec![5, 43],
+            [],
+        )
+    }
+
+    type UartLedcTrace = (Vec<(Time, [Drive; 2])>, Vec<(u8, u8, Time, Time)>);
+
+    fn run_uart_ledc(waiti: bool, splits: &[Time], end: Time) -> UartLedcTrace {
+        let mut core = uart_ledc_bridge(waiti);
+        let levels = |core: &Bridge| {
+            let d = core.drive();
+            [d[0] != Drive::Low, d[1] != Drive::Low]
+        };
+        core.input(Time::ZERO, &levels(&core));
+        let mut stops = Vec::new();
+        let mut reached: Option<Time> = None;
+        for limit in splits.iter().copied().chain([end]) {
+            if reached.is_some_and(|r| limit <= r) {
+                continue;
+            }
+            while let Some(stop) = core.run_until(limit) {
+                assert!(
+                    reached.is_none_or(|r| stop.at > r),
+                    "stop {:?} not after reached {:?} (limit {:?})",
+                    stop.at,
+                    reached,
+                    limit
+                );
+                assert!(
+                    stop.at <= limit,
+                    "stop {:?} past limit {:?}",
+                    stop.at,
+                    limit
+                );
+                let d = core.drive();
+                stops.push((stop.at, [d[0], d[1]]));
+                core.input(stop.at, &levels(&core));
+                reached = Some(stop.at);
+            }
+            reached = Some(limit);
+        }
+        assert_eq!(core.fault(), None);
+        let mut frames = Vec::new();
+        core.deliver(
+            end,
+            |frame| frames.push((frame.usart, frame.byte, frame.start, frame.end)),
+            |_| {},
+        );
+        (stops, frames)
+    }
+
+    /// UART0 TX and LEDC PWM on netted pads keep strictly increasing stop times and identical
+    /// drives and serial frames however `run_until` splits around UART edges, whether spinning or
+    /// sleeping in `WAITI`.
+    #[test]
+    fn uart_tx_and_ledc_stops_stay_in_order_however_the_run_splits() {
+        let end = Time::from_ps(50_000_000);
+        let straight = run_uart_ledc(false, &[], end);
+        let straight_waiti = run_uart_ledc(true, &[], end);
+        assert_eq!(straight, straight_waiti);
+
+        let bytes: Vec<u8> = straight.1.iter().map(|&(_, b, ..)| b).collect();
+        assert_eq!(bytes, vec![0x55, 0xaa, 0x55]);
+        let ledc_edges = straight
+            .0
+            .windows(2)
+            .filter(|w| w[0].1[0] != w[1].1[0])
+            .count();
+        let uart_edge_times: Vec<Time> = straight
+            .0
+            .windows(2)
+            .filter(|w| w[0].1[1] != w[1].1[1])
+            .map(|w| w[1].0)
+            .collect();
+        assert!(ledc_edges >= 20, "expected LEDC edges, got {ledc_edges}");
+        assert!(
+            uart_edge_times.len() >= 20,
+            "expected UART edges, got {}",
+            uart_edge_times.len()
+        );
+
+        // Split right before, on, and after every UART edge tick, including the previous tick so
+        // the chip's `now` lands directly on the UART edge.
+        for &edge_at in &uart_edge_times {
+            for delta in [2085u64, 2084, 2083, 1, 0] {
+                let split = Time::from_ps(edge_at.as_ps().saturating_sub(delta));
+                assert_eq!(
+                    run_uart_ledc(false, &[split], end),
+                    straight,
+                    "spin split at {split:?} near UART edge {edge_at:?}"
+                );
+                assert_eq!(
+                    run_uart_ledc(true, &[split], end),
+                    straight_waiti,
+                    "waiti split at {split:?} near UART edge {edge_at:?}"
+                );
+            }
+        }
+
+        // Multi-split runs with seeded arbitrary picosecond limits (as live `play` produces).
+        for seed in 1..=5u64 {
+            let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let mut splits = Vec::new();
+            let mut t = 0u64;
+            while t < end.as_ps() {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                t = t.saturating_add(1 + (state % 750_000));
+                if t < end.as_ps() {
+                    splits.push(Time::from_ps(t));
+                }
+            }
+            assert_eq!(
+                run_uart_ledc(false, &splits, end),
+                straight,
+                "random spin splits seed {seed}"
+            );
+            assert_eq!(
+                run_uart_ledc(true, &splits, end),
+                straight_waiti,
+                "random waiti splits seed {seed}"
+            );
+        }
+    }
+
+    /// Splitting a run so the chip stops directly on a UART TX edge must still settle that edge
+    /// before the stop bit ends, so `TX_DONE` wakes `WAITI` at the same time as an unsplit run.
+    #[test]
+    fn a_split_on_a_uart_tx_edge_still_wakes_tx_done_at_the_same_time() {
+        const UART0: u32 = 0x6000_0000;
+        const GPIO: u32 = 0x6000_4000;
+        const IO_MUX: u32 = 0x6000_9000;
+        const INTERRUPT_CORE0: u32 = 0x600c_2000;
+        let stores = [
+            (IO_MUX + 4 + 4 * 43, 1 << 12),
+            (GPIO + 0x554 + 4 * 43, 12),
+            (INTERRUPT_CORE0 + 4 * 27, 1),
+            (UART0 + 0x78, (3 << 20) | (1 << 22) | (1 << 24) | (1 << 25)),
+            (UART0 + 0x14, 50),
+            (UART0 + 0x48, 256),
+            (UART0 + 0x10, 1 << 14),
+            (UART0 + 0x0c, 1 << 14),
+            (UART0, 0x55),
+        ];
+        // `movi a7, 2`, `wsr a7, INTENABLE`, `movi a7, 0`, `wsr a7, PS`, `waiti 0`, `j .`
+        let tail = [
+            0x72, 0xa0, 0x02, 0x70, 0xe4, 0x13, 0x72, 0xa0, 0x00, 0x70, 0xe6, 0x13, 0x00, 0x70,
+            0x00, 0x06, 0xff, 0xff,
+        ];
+        let build = || Bridge::new(chip_with_tail(&[43], &[], &stores, &tail), vec![43], []);
+        let end = Time::from_ps(20_000_000);
+        let run = |split: Option<Time>| {
+            let mut core = build();
+            core.input(Time::ZERO, &[core.drive()[0] != Drive::Low]);
+            let mut stops = Vec::new();
+            let mut reached = None;
+            for limit in split.into_iter().chain([end]) {
+                while let Some(stop) = core.run_until(limit) {
+                    assert!(reached.is_none_or(|r| stop.at > r));
+                    stops.push((stop.at, core.drive()[0]));
+                    core.input(stop.at, &[core.drive()[0] != Drive::Low]);
+                    reached = Some(stop.at);
+                }
+                reached = Some(limit);
+            }
+            (stops, core.fault())
+        };
+
+        let straight = run(None);
+        assert!(
+            matches!(
+                straight.1,
+                Some((_, mcu::Fault::UnmappedFetch(pc))) if pc.pc == 0x4000_0300
+            ),
+            "TX_DONE should wake WAITI into the level-1 vector: {:?}",
+            straight.1
+        );
+        let last_edge = straight
+            .0
+            .windows(2)
+            .filter(|w| w[0].1 != w[1].1)
+            .map(|w| w[1].0)
+            .next_back()
+            .expect("at least one TX edge");
+        for delta in [2085u64, 2084, 2083, 1, 0] {
+            let split = Time::from_ps(last_edge.as_ps().saturating_sub(delta));
+            assert_eq!(run(Some(split)), straight, "split at {split:?}");
+        }
+    }
+
+    /// GPIO43 on UART0 TXD (XTAL clkdiv 30, 360 ticks/bit) and GPIO16 on UART1 TXD (XTAL clkdiv
+    /// 33, 396 ticks/bit), started one store (36 ticks) apart. With `10*360 == 36 + 9*396` and
+    /// `21*360 == 36 + 19*396`, both ports land moving TX edges on the same tick — once when
+    /// UART0's frame end queues a start bit on UART1's stop bit, and once mid-frame on both.
+    fn two_uart_bridge(waiti: bool) -> Bridge {
+        const UART0: u32 = 0x6000_0000;
+        const UART1: u32 = 0x6001_0000;
+        const GPIO: u32 = 0x6000_4000;
+        const IO_MUX: u32 = 0x6000_9000;
+        const SYSTEM: u32 = 0x600c_0000;
+        let stores = [
+            (SYSTEM + 0x18, 0xf9c1_e06f),
+            // GPIO43 -> UART0 TXD (signal 12)
+            (IO_MUX + 4 + 4 * 43, 1 << 12),
+            (GPIO + 0x554 + 4 * 43, 12),
+            // GPIO16 -> UART1 TXD (signal 15)
+            (IO_MUX + 4 + 4 * 16, 1 << 12),
+            (GPIO + 0x554 + 4 * 16, 15),
+            // UART0 on XTAL, clkdiv 30 (360 ticks/bit), no idle gap
+            (UART0 + 0x78, (3 << 20) | (1 << 22) | (1 << 24) | (1 << 25)),
+            (UART0 + 0x14, 30),
+            (UART0 + 0x48, 256),
+            // UART1 on XTAL, clkdiv 33 (396 ticks/bit), no idle gap
+            (UART1 + 0x78, (3 << 20) | (1 << 22) | (1 << 24) | (1 << 25)),
+            (UART1 + 0x14, 33),
+            (UART1 + 0x48, 256),
+            // Start UART0 then UART1 one store (36 ticks) later, three bytes each.
+            (UART0, 0x55),
+            (UART1, 0x55),
+            (UART0, 0xaa),
+            (UART1, 0x55),
+            (UART0, 0x55),
+            (UART1, 0xaa),
+        ];
+        let tail: &[u8] = if waiti {
+            // `waiti 0`, then `j .`
+            &[0x00, 0x70, 0x00, 0x06, 0xff, 0xff]
+        } else {
+            &[0x06, 0xff, 0xff]
+        };
+        Bridge::new(
+            chip_with_tail(&[43, 16], &[], &stores, tail),
+            vec![43, 16],
+            [],
+        )
+    }
+
+    fn run_two_pin(mut core: Bridge, splits: &[Time], end: Time) -> UartLedcTrace {
+        let levels = |core: &Bridge| {
+            let d = core.drive();
+            [d[0] != Drive::Low, d[1] != Drive::Low]
+        };
+        core.input(Time::ZERO, &levels(&core));
+        let mut stops = Vec::new();
+        let mut reached: Option<Time> = None;
+        for limit in splits.iter().copied().chain([end]) {
+            if reached.is_some_and(|r| limit <= r) {
+                continue;
+            }
+            while let Some(stop) = core.run_until(limit) {
+                assert!(
+                    reached.is_none_or(|r| stop.at > r),
+                    "stop {:?} not after reached {:?} (limit {:?})",
+                    stop.at,
+                    reached,
+                    limit
+                );
+                assert!(
+                    stop.at <= limit,
+                    "stop {:?} past limit {:?}",
+                    stop.at,
+                    limit
+                );
+                let d = core.drive();
+                stops.push((stop.at, [d[0], d[1]]));
+                core.input(stop.at, &levels(&core));
+                reached = Some(stop.at);
+            }
+            reached = Some(limit);
+        }
+        assert_eq!(core.fault(), None);
+        let mut frames = Vec::new();
+        core.deliver(
+            end,
+            |frame| frames.push((frame.usart, frame.byte, frame.start, frame.end)),
+            |_| {},
+        );
+        (stops, frames)
+    }
+
+    /// Two netted UARTs that both transmit and land TX edges on the same tick keep strictly
+    /// increasing stop times, land both edges together, and produce identical drives and serial
+    /// frames however `run_until` splits.
+    #[test]
+    fn two_uarts_sending_on_the_same_tick_stay_in_order_however_the_run_splits() {
+        let end = Time::from_ps(40_000_000);
+        let straight = run_two_pin(two_uart_bridge(false), &[], end);
+        let straight_waiti = run_two_pin(two_uart_bridge(true), &[], end);
+        assert_eq!(straight, straight_waiti);
+
+        let u0_frames: Vec<(u8, Time, Time)> = straight
+            .1
+            .iter()
+            .filter(|&&(usart, ..)| usart == 1)
+            .map(|&(_, b, start, end)| (b, start, end))
+            .collect();
+        let u1_frames: Vec<(u8, Time, Time)> = straight
+            .1
+            .iter()
+            .filter(|&&(usart, ..)| usart == 2)
+            .map(|&(_, b, start, end)| (b, start, end))
+            .collect();
+        assert_eq!(
+            u0_frames.iter().map(|&(b, ..)| b).collect::<Vec<_>>(),
+            vec![0x55, 0xaa, 0x55]
+        );
+        assert_eq!(
+            u1_frames.iter().map(|&(b, ..)| b).collect::<Vec<_>>(),
+            vec![0x55, 0x55, 0xaa]
+        );
+
+        let both_moved: Vec<Time> = straight
+            .0
+            .windows(2)
+            .filter(|w| w[0].1[0] != w[1].1[0] && w[0].1[1] != w[1].1[1])
+            .map(|w| w[1].0)
+            .collect();
+        assert!(
+            both_moved.contains(&u0_frames[1].1),
+            "expected UART0 frame-2 start bit ({:?}) to tie with UART1 edge: {both_moved:?}",
+            u0_frames[1].1
+        );
+        assert!(
+            both_moved
+                .iter()
+                .any(|&t| t > u0_frames[2].1 && t < u0_frames[2].2),
+            "expected mid-frame tick tie during UART0 byte 3: {both_moved:?}"
+        );
+
+        let all_edges: Vec<Time> = straight
+            .0
+            .windows(2)
+            .filter(|w| w[0].1 != w[1].1)
+            .map(|w| w[1].0)
+            .collect();
+        for &edge_at in &all_edges {
+            for delta in [2085u64, 2084, 2083, 1, 0] {
+                let split = Time::from_ps(edge_at.as_ps().saturating_sub(delta));
+                assert_eq!(
+                    run_two_pin(two_uart_bridge(false), &[split], end),
+                    straight,
+                    "spin split at {split:?} near edge {edge_at:?}"
+                );
+                assert_eq!(
+                    run_two_pin(two_uart_bridge(true), &[split], end),
+                    straight_waiti,
+                    "waiti split at {split:?} near edge {edge_at:?}"
+                );
+            }
+        }
+
+        for seed in 1..=5u64 {
+            let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let mut splits = Vec::new();
+            let mut t = 0u64;
+            while t < end.as_ps() {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                t = t.saturating_add(1 + (state % 500_000));
+                if t < end.as_ps() {
+                    splits.push(Time::from_ps(t));
+                }
+            }
+            assert_eq!(
+                run_two_pin(two_uart_bridge(false), &splits, end),
+                straight,
+                "random spin splits seed {seed}"
+            );
+            assert_eq!(
+                run_two_pin(two_uart_bridge(true), &splits, end),
+                straight_waiti,
+                "random waiti splits seed {seed}"
+            );
+        }
+    }
+
+    /// When one UART's TX idle gap ends on the exact tick another UART has a moving TX edge,
+    /// `settle_uart` must also queue the newly started byte's start-bit edge in the same `Moved`
+    /// halt rather than leaving it for a second stop at the same time.
+    #[test]
+    fn a_uart_idle_gap_start_on_another_uarts_edge_tick_lands_in_one_stop() {
+        const UART0: u32 = 0x6000_0000;
+        const UART1: u32 = 0x6001_0000;
+        const GPIO: u32 = 0x6000_4000;
+        const IO_MUX: u32 = 0x6000_9000;
+        const SYSTEM: u32 = 0x600c_0000;
+        // UART1 starts two stores (72 ticks) before UART0. UART0 finishes byte 1 at t0 + 3600 and
+        // holds a 3-bit idle gap through t0 + 4680 == t1 + 4752 == t1 + 12*396 (UART1 byte 2's
+        // bit-1 falling edge). The tail waits into the idle gap and queues UART0's second byte.
+        let stores = [
+            (SYSTEM + 0x18, 0xf9c1_e06f),
+            (IO_MUX + 4 + 4 * 43, 1 << 12),
+            (GPIO + 0x554 + 4 * 43, 12),
+            (IO_MUX + 4 + 4 * 16, 1 << 12),
+            (GPIO + 0x554 + 4 * 16, 15),
+            (UART0 + 0x78, (3 << 20) | (1 << 22) | (1 << 24) | (1 << 25)),
+            (UART0 + 0x14, 30),
+            (UART0 + 0x48, 256 | (3 << 10)),
+            (UART1 + 0x78, (3 << 20) | (1 << 22) | (1 << 24) | (1 << 25)),
+            (UART1 + 0x14, 33),
+            (UART1 + 0x48, 256),
+            (UART1, 0x55),
+            (UART1, 0x55),
+            (UART0, 0x55),
+        ];
+        // `a2` holds `UART0` from the last store. Wait 85 loop iterations (~4080 ticks, inside
+        // UART0's idle gap [t0+3600, t0+4680]), then write `0xaa` to `UART0` and spin.
+        // `movi a7, 85`, `addi a7, a7, -1`, `bnez a7, -3`, `movi a6, 0xaa`, `s32i a6, a2, 0`, `j .`
+        let tail = [
+            0x72, 0xa0, 0x55, 0x72, 0xc7, 0xff, 0x56, 0x97, 0xff, 0x62, 0xa0, 0xaa, 0x62, 0x62,
+            0x00, 0x06, 0xff, 0xff,
+        ];
+        let build = || {
+            Bridge::new(
+                chip_with_tail(&[43, 16], &[], &stores, &tail),
+                vec![43, 16],
+                [],
+            )
+        };
+        let end = Time::from_ps(30_000_000);
+        let straight = run_two_pin(build(), &[], end);
+
+        let u0_frames: Vec<(u8, Time, Time)> = straight
+            .1
+            .iter()
+            .filter(|&&(usart, ..)| usart == 1)
+            .map(|&(_, b, start, end)| (b, start, end))
+            .collect();
+        let u1_frames: Vec<(u8, Time, Time)> = straight
+            .1
+            .iter()
+            .filter(|&&(usart, ..)| usart == 2)
+            .map(|&(_, b, start, end)| (b, start, end))
+            .collect();
+        assert_eq!(
+            u0_frames.iter().map(|&(b, ..)| b).collect::<Vec<_>>(),
+            vec![0x55, 0xaa]
+        );
+        assert_eq!(
+            u1_frames.iter().map(|&(b, ..)| b).collect::<Vec<_>>(),
+            vec![0x55, 0x55]
+        );
+
+        let both_moved: Vec<Time> = straight
+            .0
+            .windows(2)
+            .filter(|w| w[0].1[0] != w[1].1[0] && w[0].1[1] != w[1].1[1])
+            .map(|w| w[1].0)
+            .collect();
+        let idle_start = u0_frames[1].1;
+        assert!(
+            both_moved.contains(&idle_start),
+            "expected UART0 idle-gap start ({idle_start:?}) to tie with UART1 edge: {both_moved:?}"
+        );
+        for &tie in &both_moved {
+            for delta in [2085u64, 2084, 2083, 1, 0] {
+                let split = Time::from_ps(tie.as_ps().saturating_sub(delta));
+                assert_eq!(
+                    run_two_pin(build(), &[split], end),
+                    straight,
+                    "split at {split:?} near tie {tie:?}"
+                );
+            }
+        }
     }
 }

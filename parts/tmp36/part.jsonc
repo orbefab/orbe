@@ -3,7 +3,7 @@
 {
   "format": 7,
   "part": "tmp36",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Analog temperature sensor, TO-92 (TMP36)",
   "summary": "Low-voltage analog temperature sensor (750 mV at 25 °C, 10 mV/°C, 2.7 V to 5.5 V supply, -40 °C to 125 °C, TO-92).",
   "tags": ["tmp36", "temperature", "thermometer", "sensor", "analog", "to-92", "through-hole"],
@@ -155,20 +155,20 @@
   "not_simulated": [
     {
       "what": "accuracy and nonlinearity",
-      "why": "Every part follows the nominal 750 mV at 25 C + 10 mV/C line. Analog Devices Rev. H Table 1 specifies +/- 1 C typ (+/- 2 C F-grade / +/- 3 C G-grade max) at 25 C, +/- 2 C typ (+/- 3 C F-grade / +/- 4 C G-grade max) over -40 to 125 C, and +/- 0.5 C typ nonlinearity.",
+      "why": "A real TMP36 reads within a degree or two of the truth, and the simulated one follows the ideal 10 mV per degree line exactly.",
     },
     {
       "what": "short-circuit current limit and capacitive load stability",
-      "why": "The output stage is modelled as a 60 ohm source up to 105 C (250 ohm above 105 C) clamped to [0, VS]. Table 1's 250 uA maximum short-circuit current limit (Note 2, guaranteed but not tested) and capacitive-load ringing above 10 nF are not modelled.",
+      "why": "A real TMP36 limits a shorted output to a fraction of a milliamp and can ring with a large capacitive load, and the simulated output does neither.",
     },
     {
       "what": "reversed supply",
       "pins": ["VS", "GND"],
-      "why": "Analog Devices Rev. H Table 2 states no reverse supply voltage rating. With VS below GND the sensor outputs 0 V, draws 0 A, and emits no rating warning.",
+      "why": "A real TMP36 has no rated reverse supply and can be damaged by one, and the simulated sensor just outputs 0 V and does not warn.",
     },
     {
       "what": "self-heating and thermal response time",
-      "why": "Output voltage follows world temperature immediately. Self-heating from the TO-92 162 C/W thermal resistance and the thermal settling time constant are not modelled.",
+      "why": "A real TMP36 warms itself slightly and takes time to follow a temperature change, and the simulated one follows at once.",
     },
   ],
 }

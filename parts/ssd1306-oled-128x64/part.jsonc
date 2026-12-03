@@ -4,7 +4,7 @@
 // they join VSS on 8. 19 and 20 are D1 and D2, which I2C joins as SDA. The model is the engine's
 // ssd1306 on I2C.
 {
-  "format": 7, "part": "ssd1306-oled-128x64", "version": "0.1.2", "title": "OLED panel, 0.96 inch 128 x 64, SSD1306", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "ssd1306-oled-128x64", "version": "0.1.3", "title": "OLED panel, 0.96 inch 128 x 64, SSD1306", "license": "MIT OR Apache-2.0",
   "summary": "0.96 inch 128 x 64 white OLED panel with an SSD1306 controller on the glass and a 30-pin FPC, wired for I2C at address 0x3C.",
   "tags": ["oled", "display", "screen", "ssd1306", "128x64", "i2c"],
   "docs": {
@@ -50,12 +50,12 @@
     "screen": [{ "node": "glass", "by": "screen" }],
   },
   "not_simulated": [
-    { "what": "address select", "pins": ["SA0"], "why": "D/C# is SA0 on I2C (SSD1306 section 8.1.5.1). The model answers at 0x3C, SA0 low, whatever this pin reads. The common modules tie it low through 4.7 kohm." },
-    { "what": "the panel supply", "pins": ["VBAT", "C1P", "C1N", "C2P", "C2N", "VCC", "VCOMH", "IREF"], "why": "The charge pump makes the panel's VCC from VBAT with C1 and C2 (SSD1306 charge pump application note, 8Dh), VCOMH and IREF set its drive. The model lights the glass while the charge pump is on, and draws the pump's VBAT current from VDD, as the modules tie the two. Wire VBAT to VDD. That current is the line through section 3.2's 17.3 mA with half the glass lit and 23.1 mA with all of it, which gives 11.5 mA with none lit, where the sheet gives no figure. It is the sheet's at VBAT 3.5 V to 4.2 V, and the modules run VBAT at 3.3 V." },
-    { "what": "interface select", "pins": ["BS0", "BS1", "BS2", "CS", "RW", "ERD", "D3", "D4", "D5", "D6", "D7", "NC"], "why": "BS0 and BS2 low with BS1 high pick I2C (SSD1306 Table 7-1), and I2C leaves CS#, R/W#, E/RD# and D3 to D7 to ground. The model is I2C only, whatever these pins read." },
-    { "what": "scrolling and reads", "why": "26h, 27h, 29h, 2Ah, A3h and 2Fh warn chip.protocol rule scroll and the picture stays still. A read transfer warns rule read and reads 0xFF. Any command not in Table 9-1 warns rule command." },
-    { "what": "page commands in other modes", "why": "Table 9-1 says 00h to 1Fh and B0h to B7h are for page addressing mode. U8g2 sends them in horizontal mode, so the model moves the address pointer with them in every mode." },
-    { "what": "contrast, timing and power-on noise", "why": "Contrast, 81h, is in the panel's settings and the glass does not dim. D5h, D9h and DBh are stored and change nothing drawn. The GDDRAM starts at 0, where a real panel holds noise until it is written." },
-    { "what": "panel colour", "why": "The glass is white on black. Blue and yellow-and-blue panels draw the same pixels." },
+    { "what": "address select", "pins": ["SA0"], "why": "On the real panel SA0 picks the I2C address, and the simulated panel always answers at 0x3C, so this pin does nothing." },
+    { "what": "the panel supply", "pins": ["VBAT", "C1P", "C1N", "C2P", "C2N", "VCC", "VCOMH", "IREF"], "why": "The real panel's charge pump and drive pins make its glass voltage, and the simulation draws that current from VDD, so tie VBAT to VDD." },
+    { "what": "interface select", "pins": ["BS0", "BS1", "BS2", "CS", "RW", "ERD", "D3", "D4", "D5", "D6", "D7", "NC"], "why": "On the real panel these pins pick the bus, and the simulated panel always talks I2C, so they do nothing." },
+    { "what": "scrolling and reads", "why": "A real SSD1306 can scroll and be read back, and the simulated one warns, keeps the picture still and reads 0xFF." },
+    { "what": "page commands in other modes", "why": "The sheet lists some page commands for page mode only, and the simulated panel applies them in every mode, as U8g2 sends them in horizontal mode." },
+    { "what": "contrast, timing and power-on noise", "why": "A real panel dims with its contrast setting and powers on full of noise, and the simulated one never dims and starts blank." },
+    { "what": "panel colour", "why": "Real panels also come in blue or yellow and blue, and the simulated glass is always white on black." },
   ],
 }

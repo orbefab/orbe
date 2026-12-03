@@ -130,7 +130,7 @@ enum Command {
         /// The session, instead of ORBE_SESSION or the project's default name.
         #[arg(long, value_name = "NAME")]
         session: Option<String>,
-        /// Print the URL, and open no browser.
+        /// Print the URL, and open no browser. For a script or a remote shell.
         #[arg(long)]
         no_browser: bool,
         /// Print one JSON envelope instead of text.
@@ -203,7 +203,7 @@ fn cli() -> clap::Command {
 
 const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Conditions: @led1 lit, @led1 dim, @nano.D13 high, @led1.brightness '>' 2mA, serial contains \"text\", no diagnostics. Durations: 100ms, 1.5ms, 20us. `orbe skills get core` explains each.";
 
-const SHOW_HELP: &str = "The URL holds a token that only this session's process accepts, so keep it to yourself. Several viewers may watch one session. Closing the page leaves the session running, and `orbe close` ends the viewers too. A person can press buttons in the page, and `play` and `pause` there are the CLI's own. ORBE_VIEWER_DIR serves a built page's folder in place of the one built into orbe. An orbe built without the page says how to build it.";
+const SHOW_HELP: &str = "The URL holds a token that only this session's process accepts. Give the address to the user of this machine, and do not share it beyond this machine. Several viewers may watch one session. Closing the page leaves the session running, and `orbe close` ends the viewers too. A person can press buttons in the page, and `play` and `pause` there are the CLI's own. ORBE_VIEWER_DIR serves a built page's folder in place of the one built into orbe. An orbe built without the page says how to build it.";
 
 const SWITCH_HELP: &str = "The input lands at the session's time t, and reads show it after t. On a switch with `bounce`, an input inside the bounce window of the one before lands after that window. The reply gives the time.";
 
@@ -238,6 +238,7 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
     }
     if spec.name == "open" {
         command = command
+            .after_help("Give the address to the user of this machine, and do not share it beyond this machine.")
             .arg(
                 Arg::new("headed")
                     .long("headed")
@@ -248,7 +249,7 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
                 Arg::new("no-browser")
                     .long("no-browser")
                     .action(ArgAction::SetTrue)
-                    .help("With --headed, print the viewer's URL and open no browser"),
+                    .help("With --headed, print the viewer's URL and open no browser. For a script or a remote shell"),
             );
     }
     if spec.name == "close" {

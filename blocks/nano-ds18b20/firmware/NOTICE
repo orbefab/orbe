@@ -1,0 +1,47 @@
+`build/ds18b20.ino.hex` is built from `firmware/ds18b20/ds18b20.ino` for the ATmega328P at 16 MHz.
+It links the standard AVR runtime, version 1.8.6. The runtime is free software under the GNU
+Lesser General Public License, version 2.1 or any later version, whose text is in
+LICENSE-runtime. Its source is the archive at
+
+https://orbefab.com/embedded/sources/avr-1.8.6.tar.bz2
+
+with SHA-256 ff1d17274b5a952f172074bd36c3924336baefded0232e10982f8999c2f7c3b6, served with this
+image. It is the archive Arduino publishes at
+https://downloads.arduino.cc/cores/staging/avr-1.8.6.tar.bz2. The image was
+built with avr-gcc 7.3.0-atmel3.6.1-arduino7 by packages/engine/scripts/sketches.sh in
+https://github.com/orbefab/embedded, which pins every archive and relinks the sketch, the
+libraries and the runtime, so the image can be rebuilt against a modified runtime or library.
+The sketch is under MIT or Apache-2.0, and those terms permit modifying the image and reverse
+engineering it to debug such modifications.
+
+The image also links OneWire 2.3.8, which is free software under the MIT license. Its notice
+and the license text are in LICENSE-onewire. Its source is the archive at
+
+https://github.com/PaulStoffregen/OneWire/archive/refs/tags/v2.3.8.tar.gz
+
+with SHA-256 dda972de499ac5bf738c92096c3e6180d38c1692a2e08673d0ac2c4ecc08af5b.
+
+The image also links DallasTemperature 4.0.4, which is free software under the MIT license. Its
+notice and the license text are in LICENSE-dallastemperature. Its source is the archive at
+
+https://github.com/milesburton/Arduino-Temperature-Control-Library/archive/refs/tags/v4.0.4.tar.gz
+
+with SHA-256 2f567e9857f220b3232f08c335663264e9a68b002f3b84e622811484e45a1adb. sketches.sh pins
+both archives and relinks them with the sketch.
+
+The image also holds the start-up code of the toolchain's C library, version 2.0.0, under that
+library's modified BSD license, whose notice is in LICENSE-libc as the license requires, and
+routines of GCC's runtime library (`libgcc`), under GPL-3.0-or-later with the GCC Runtime
+Library Exception 3.1, whose text is in LICENSE-gcc-exception. That exception lets the compiled
+runtime ship inside the program under the program's own terms.
+
+These files and their licences:
+
+`block.jsonc`, `README.md`, `scene.jsonc`, `firmware/NOTICE`, `firmware/ds18b20/ds18b20.ino`
+and `tests/ds18b20.test` are under MIT OR Apache-2.0.
+
+`build/ds18b20.ino.hex` and `firmware/LICENSE-runtime` are under LGPL-2.1-or-later.
+`firmware/LICENSE-onewire` and `firmware/LICENSE-dallastemperature` are under MIT.
+`firmware/LICENSE-libc` is under BSD-3-Clause.
+`firmware/LICENSE-gcc-exception` holds the GCC Runtime Library Exception 3.1
+(GPL-3.0-or-later WITH GCC-exception-3.1).

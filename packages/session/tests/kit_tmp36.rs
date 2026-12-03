@@ -256,16 +256,8 @@ fn world_temperature_stays_within_minus_40_to_125c() {
 }
 
 #[test]
-fn tmp36_part_text_cites_max_short_circuit_current_and_reversed_supply() {
+fn tmp36_part_text_cites_table_1_and_names_reversed_supply() {
     let text = std::fs::read_to_string(repo().join("parts/tmp36/part.jsonc")).unwrap();
-    assert!(
-        !text.contains("250 uA typical"),
-        "Table 1 lists 250 uA short-circuit current in the Max column, not typical"
-    );
-    assert!(
-        text.contains("250 uA") && text.contains("Note 2"),
-        "short-circuit current note should cite Table 1 Max (Note 2)"
-    );
     assert!(
         text.contains("reversed supply"),
         "not_simulated should document reversed supply"

@@ -57,7 +57,7 @@ fn instances_carry_their_parsed_params_and_placements() {
     assert_eq!(r_tx["params"], json!({ "resistance": 1000.0 }));
     assert_eq!(
         r_tx["not_simulated"],
-        "It feeds the TX LED, which follows the CH340G."
+        "It feeds the TX LED, which blinks with USB serial traffic on the real board."
     );
     assert_eq!(
         instance(nano, "led_l")["params"],
@@ -147,7 +147,7 @@ fn not_simulated_pins_take_the_ref_hover_shows() {
     let pin = idle.iter().find(|p| p["ref"] == "@nano.crystal.1").unwrap();
     assert_eq!(
         pin["why"],
-        "The engine's chips take their clock as a value."
+        "A real crystal sets a chip's clock, and the simulated chips run from a fixed clock value, so this pin carries no signal."
     );
     assert!(
         idle.iter().all(|p| p["ref"] != "@nano.j2.2"),

@@ -21,6 +21,8 @@
 //! Each change that can move a level senses the pads, and latches each edge its pad's
 //! `INT_TYPE` names into `GPIO_STATUS`. A level type is pending while its level holds.
 
+use super::Tick;
+
 /// Pads GPIO0 to GPIO48. GPIO22 to GPIO25 have no pad, and their bits do nothing.
 pub(crate) const PADS: usize = 49;
 
@@ -59,9 +61,14 @@ const FUN_WPU: u32 = 1 << 8;
 const FUN_IE: u32 = 1 << 9;
 const MCU_SEL_SHIFT: u32 = 12;
 pub(crate) const MCU_SEL: u32 = 0x7 << MCU_SEL_SHIFT;
-/// `FUN_DRV` 2, no pull, input off and function 0, as every pad reads at power-on here. The
-/// datasheet's power-on pulls and input enables are not modeled.
+/// `FUN_DRV` 2, no pull, input off and function 0, as every pad but GPIO0 reads at power-on
+/// here. The datasheet's power-on pulls and input enables on the other pads are not modeled.
 const IO_MUX_RESET: u32 = 0x800;
+/// GPIO0's word at power-on: [`IO_MUX_RESET`] with its weak pull-up and its input on. ESP32-S3
+/// Series Datasheet v2.2, Table 2-1 (p. 16): GPIO0's Pin Settings are "WPU, IE" at reset and
+/// after reset (note 6: WPU, internal weak pull-up resistor enabled; IE, input enabled). Table
+/// 3-1 (p. 32): GPIO0, the boot-mode strapping pin, defaults to a weak pull-up, bit value 1.
+const IO_MUX_RESET_GPIO0: u32 = IO_MUX_RESET | FUN_WPU | FUN_IE;
 
 /// The pads whose IO_MUX function 0 is their GPIO, from IDF's `io_mux_reg.h`: 0 to 21, 33 to
 /// 38, 45 and 46. Function 0 of the others is flash SPI, JTAG, UART0 or the SPI clock pair.
@@ -110,6 +117,13 @@ pub(crate) struct Gpio {
     /// Whether the USB PHY's Full-Speed D+ pull-up is asserted on GPIO20 (when `usb_pad_enable`
     /// is also set).
     usb_dp_pullup: bool,
+    /// Bitmask of netted pads (`pads[pad].is_some()`).
+    netted_mask: u64,
+    /// Bitmask of netted pads currently at [`PadDrive::Off`].
+    prev_off: u64,
+    /// First tick a netted pad was read (via `GPIO_IN`/`GPIO_IN1` or an enabled GPIO interrupt)
+    /// while at [`PadDrive::Off`] with `FUN_IE` set, since its drive last turned off.
+    off_reads: [Option<Tick>; PADS],
 }
 
 /// `GPIO_PINn`'s `INT_TYPE`.
@@ -164,15 +178,20 @@ impl Gpio {
     /// The pads listed in `netted` have nets, and read low until the first input.
     pub(crate) fn new(netted: &[u8]) -> Gpio {
         let mut pads = [None; PADS];
+        let mut netted_mask = 0u64;
         for &gpio in netted {
-            pads[usize::from(gpio)] = Some(false);
+            let pad = usize::from(gpio);
+            pads[pad] = Some(false);
+            netted_mask |= 1u64 << pad;
         }
+        let mut io_mux = [IO_MUX_RESET; PADS];
+        io_mux[0] = IO_MUX_RESET_GPIO0;
         let mut gpio = Gpio {
             out: 0,
             enable: 0,
             out_sel: [SIG_GPIO_OUT; 54],
             in_sel: [0; 256],
-            io_mux: [IO_MUX_RESET; PADS],
+            io_mux,
             pads,
             signals: [None; SIGNALS],
             pin: [0; PADS],
@@ -182,8 +201,12 @@ impl Gpio {
             pull_down: true,
             usb_pad_enable: true,
             usb_dp_pullup: true,
+            netted_mask,
+            prev_off: 0,
+            off_reads: [None; PADS],
         };
         gpio.levels = gpio.sample();
+        gpio.prev_off = gpio.off_mask();
         gpio
     }
 
@@ -229,6 +252,105 @@ impl Gpio {
             0x554..=0x628 => Reg::OutSel(((offset - 0x554) / 4) as usize),
             _ => return None,
         })
+    }
+
+    /// The GPIO block register at `offset`, a multiple of 4, or `None` for one not kept.
+    /// Records reads of `GPIO_IN` and `GPIO_IN1` on netted floating inputs at `now`.
+    pub(crate) fn read_at(&mut self, now: Tick, offset: u32) -> Option<u32> {
+        let value = self.read(offset)?;
+        if let Some(Reg::In(k)) = Self::reg(offset) {
+            let bank = (u64::from(u32::MAX) << (32 * k)) & ((1u64 << PADS) - 1);
+            let mut pads = self.prev_off & bank;
+            while pads != 0 {
+                let pad = pads.trailing_zeros() as usize;
+                pads &= pads - 1;
+                if self.io_mux[pad] & FUN_IE != 0 && self.off_reads[pad].is_none() {
+                    self.off_reads[pad] = Some(now);
+                }
+            }
+        }
+        Some(value)
+    }
+
+    /// Writes a GPIO block register at `now`, updating floating-input read tracking.
+    pub(crate) fn write_at(
+        &mut self,
+        now: Tick,
+        offset: u32,
+        value: u32,
+    ) -> Result<bool, &'static str> {
+        let ok = self.write(offset, value)?;
+        self.sync_off_drives(now);
+        if let Some(Reg::Pin(n)) = Self::reg(offset)
+            && n < PADS
+            && (self.prev_off >> n) & 1 != 0
+            && self.is_interrupt_watching(n)
+            && self.io_mux[n] & FUN_IE != 0
+            && self.off_reads[n].is_none()
+        {
+            self.off_reads[n] = Some(now);
+        }
+        Ok(ok)
+    }
+
+    /// Writes an IO_MUX word at `now`, updating floating-input read tracking.
+    pub(crate) fn write_io_mux_at(
+        &mut self,
+        now: Tick,
+        offset: u32,
+        value: u32,
+    ) -> Result<bool, &'static str> {
+        let ok = self.write_io_mux(offset, value)?;
+        self.sync_off_drives(now);
+        if let Some(pad) = Self::io_mux_pad(offset)
+            && (self.prev_off >> pad) & 1 != 0
+            && self.is_interrupt_watching(pad)
+            && self.io_mux[pad] & FUN_IE != 0
+            && self.off_reads[pad].is_none()
+        {
+            self.off_reads[pad] = Some(now);
+        }
+        Ok(ok)
+    }
+
+    /// Tracks netted pads transitioning into [`PadDrive::Off`] at `now`: clears any prior read
+    /// from an earlier stretch, and marks pads watched by an enabled interrupt as read at `now`.
+    pub(crate) fn sync_off_drives(&mut self, now: Tick) {
+        let off = self.off_mask();
+        let mut turned_off = off & !self.prev_off;
+        while turned_off != 0 {
+            let pad = turned_off.trailing_zeros() as usize;
+            turned_off &= turned_off - 1;
+            self.off_reads[pad] = None;
+            if self.is_interrupt_watching(pad) && self.io_mux[pad] & FUN_IE != 0 {
+                self.off_reads[pad] = Some(now);
+            }
+        }
+        self.prev_off = off;
+    }
+
+    /// First tick netted pad `pad` was read while at [`PadDrive::Off`] since its drive last turned
+    /// off (retained when the drive later leaves `Off`).
+    pub(crate) fn off_read(&self, pad: usize) -> Option<Tick> {
+        self.off_reads.get(pad).copied().flatten()
+    }
+
+    fn off_mask(&self) -> u64 {
+        let mut mask = 0u64;
+        let mut pads = self.netted_mask;
+        while pads != 0 {
+            let pad = pads.trailing_zeros() as usize;
+            pads &= pads - 1;
+            if self.drive(pad) == PadDrive::Off {
+                mask |= 1u64 << pad;
+            }
+        }
+        mask
+    }
+
+    fn is_interrupt_watching(&self, pad: usize) -> bool {
+        (self.enabled >> pad) & 1 != 0
+            && Trigger::of(self.pin[pad]).is_some_and(|t| t != Trigger::Off)
     }
 
     /// The GPIO block register at `offset`, a multiple of 4, or `None` for one not kept.
@@ -550,6 +672,8 @@ mod tests {
     use super::*;
 
     const GPIO_FUNC: u32 = 1 << MCU_SEL_SHIFT;
+    /// GPIO0's bit in `GPIO_IN`. A GPIO0 with no net reads its power-on pull-up.
+    const GPIO0_UP: u32 = 1;
 
     fn gpio21() -> Gpio {
         let mut gpio = Gpio::new(&[21]);
@@ -572,6 +696,29 @@ mod tests {
     }
 
     #[test]
+    fn gpio0_powers_on_pulled_up_with_its_input_on_and_every_other_pad_off() {
+        let mut gpio = Gpio::new(&[0, 4]);
+        assert_eq!(gpio.read_io_mux(0x4), Some(IO_MUX_RESET | FUN_WPU | FUN_IE));
+        assert_eq!(gpio.drive(0), PadDrive::PullUp);
+        assert_eq!(gpio.read_io_mux(0x4 + 4 * 4), Some(IO_MUX_RESET));
+        assert_eq!(gpio.drive(4), PadDrive::Off);
+        gpio.set_pad(0, true);
+        assert_eq!(gpio.read(0x3c), Some(1), "GPIO_IN reads GPIO0's net");
+        gpio.write_io_mux(0x4, GPIO_FUNC | FUN_IE).unwrap();
+        assert_eq!(
+            gpio.drive(0),
+            PadDrive::Off,
+            "the firmware can clear the pull-up"
+        );
+        let unnetted = Gpio::new(&[]);
+        assert_eq!(
+            unnetted.read(0x3c),
+            Some(1),
+            "an unnetted GPIO0 reads its pull-up"
+        );
+    }
+
+    #[test]
     fn the_high_word_reaches_gpio32_and_up() {
         let mut gpio = Gpio::new(&[]);
         gpio.write_io_mux(0x4 + 4 * 40, GPIO_FUNC).unwrap();
@@ -585,16 +732,16 @@ mod tests {
     fn a_pad_reads_its_net_and_one_with_no_net_reads_itself() {
         let mut gpio = gpio21();
         gpio.set_pad(21, true);
-        assert_eq!(gpio.read(0x3c), Some(1 << 21));
+        assert_eq!(gpio.read(0x3c), Some(1 << 21 | GPIO0_UP));
         gpio.write_io_mux(0x4 + 4 * 21, GPIO_FUNC).unwrap();
-        assert_eq!(gpio.read(0x3c), Some(0), "input disabled");
+        assert_eq!(gpio.read(0x3c), Some(GPIO0_UP), "input disabled");
 
         gpio.write_io_mux(0x4 + 4 * 5, GPIO_FUNC | FUN_IE | FUN_WPU)
             .unwrap();
-        assert_eq!(gpio.read(0x3c), Some(1 << 5), "pulled up");
+        assert_eq!(gpio.read(0x3c), Some(1 << 5 | GPIO0_UP), "pulled up");
         assert_eq!(gpio.drive(5), PadDrive::PullUp);
         gpio.write(0x24, 1 << 5).unwrap();
-        assert_eq!(gpio.read(0x3c), Some(0), "drives its own low");
+        assert_eq!(gpio.read(0x3c), Some(GPIO0_UP), "drives its own low");
     }
 
     #[test]
@@ -706,10 +853,10 @@ mod tests {
         gpio.write(0x554 + 4 * 12, 110).unwrap();
         gpio.write(0x74 + 4 * 12, 1 << INT_TYPE_SHIFT).unwrap();
         gpio.set_signal(110, true);
-        assert_eq!(gpio.read(0x3c), Some(1 << 12));
+        assert_eq!(gpio.read(0x3c), Some(1 << 12 | GPIO0_UP));
         assert_eq!(gpio.read(0x44), Some(1 << 12), "a rise");
         gpio.set_signal(110, false);
-        assert_eq!(gpio.read(0x3c), Some(0));
+        assert_eq!(gpio.read(0x3c), Some(GPIO0_UP));
     }
 
     #[test]
@@ -947,5 +1094,47 @@ mod tests {
         gpio.write_io_mux(0x4 + 4 * 20, GPIO_FUNC | FUN_IE | FUN_WPU)
             .unwrap();
         assert_eq!(gpio.drive(20), PadDrive::PullUp);
+    }
+
+    #[test]
+    fn off_read_tracks_floating_gpio_in_reads_and_clears_when_drive_returns_off() {
+        let mut gpio = Gpio::new(&[4, 40]);
+
+        // With FUN_IE off at reset, reading GPIO_IN / GPIO_IN1 does not record a floating read.
+        assert_eq!(gpio.read_at(Tick(10), 0x3c), Some(GPIO0_UP));
+        assert_eq!(gpio.read_at(Tick(11), 0x40), Some(0));
+        assert_eq!(gpio.off_read(4), None);
+        assert_eq!(gpio.off_read(40), None);
+
+        // Enable FUN_IE on GPIO4 with pull-up enabled -> reading GPIO_IN does not count.
+        gpio.write_io_mux_at(Tick(20), 0x4 + 4 * 4, GPIO_FUNC | FUN_IE | FUN_WPU)
+            .unwrap();
+        assert_eq!(gpio.read_at(Tick(25), 0x3c), Some(GPIO0_UP));
+        assert_eq!(gpio.off_read(4), None);
+
+        // Drop pull-up -> pad turns Off; first GPIO_IN read records Tick(40).
+        gpio.write_io_mux_at(Tick(30), 0x4 + 4 * 4, GPIO_FUNC | FUN_IE)
+            .unwrap();
+        assert_eq!(gpio.read_at(Tick(40), 0x3c), Some(GPIO0_UP));
+        assert_eq!(gpio.off_read(4), Some(Tick(40)));
+        // Later read in the same Off stretch keeps the first tick.
+        assert_eq!(gpio.read_at(Tick(50), 0x3c), Some(GPIO0_UP));
+        assert_eq!(gpio.off_read(4), Some(Tick(40)));
+
+        // Driving the pad keeps the read from the stretch that just ended.
+        gpio.write_at(Tick(60), 0x24, 1 << 4).unwrap();
+        assert_eq!(gpio.off_read(4), Some(Tick(40)));
+
+        // Returning to Off clears the old stretch's read until a new read occurs.
+        gpio.write_at(Tick(70), 0x28, 1 << 4).unwrap();
+        assert_eq!(gpio.off_read(4), None);
+        assert_eq!(gpio.read_at(Tick(80), 0x3c), Some(GPIO0_UP));
+        assert_eq!(gpio.off_read(4), Some(Tick(80)));
+
+        // High bank GPIO40 (GPIO_IN1 at 0x40) tracks independently.
+        gpio.write_io_mux_at(Tick(90), 0x4 + 4 * 40, GPIO_FUNC | FUN_IE)
+            .unwrap();
+        assert_eq!(gpio.read_at(Tick(95), 0x40), Some(0));
+        assert_eq!(gpio.off_read(40), Some(Tick(95)));
     }
 }

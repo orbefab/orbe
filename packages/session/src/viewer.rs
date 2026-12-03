@@ -262,6 +262,7 @@ fn viewer_args(name: &str, message: &Value) -> Vec<String> {
             .to_string();
         let value = match message.get("value") {
             Some(Value::Number(number)) => number.to_string(),
+            Some(Value::Bool(flag)) => flag.to_string(),
             Some(Value::String(text)) => text.clone(),
             _ => String::new(),
         };

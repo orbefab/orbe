@@ -1,0 +1,77 @@
+---
+name: write-block
+description: Add or change a Block under blocks/, its block.jsonc, scene.jsonc, firmware/ sketch, image, licences, tests, README and version, and check it before it merges. Use it for any Block file. Not for a part's own files (write-part) or engine models (engine-model).
+metadata:
+  internal: "true"
+---
+
+# write-block
+
+A Block is a starter project that `orbe add <id>` installs into an empty folder. [docs/decisions.md](../../../docs/decisions.md#blocks-nov-8-2026) holds the decisions behind it, and [docs/registry.md](../../../docs/registry.md) the record it publishes. `blocks/nano-button-led`, `blocks/nano-oled` and `blocks/devkitc-gy-bmp280` are good models.
+
+## What a Block holds
+
+| File | What it does |
+| --- | --- |
+| `block.jsonc` | The catalog card, with exactly the keys `format`, `block`, `version`, `title`, `summary`, `board`, `tags` and `license`, since the registry build refuses any other. `block` is the folder's name. It stays behind on install. |
+| `scene.jsonc` | The circuit. It holds exactly one part of the `board` type, which the catalog card names, and names the image under `build/`. |
+| `firmware/<name>/<name>.ino` | The sketch, under MIT OR Apache-2.0. |
+| `build/` | The image, at the path `arduino-cli compile --output-dir build` writes, so a user's own rebuild overwrites it in place. A Nano or Uno runs `build/<name>.ino.hex` through `firmware`. An ESP32-S3 DevKitC-1 runs `build/<name>.ino.bin` through `app` and `build/<name>.ino.partitions.bin` through `partitions`. |
+| `firmware/LICENSE-*` | One file per licence the image carries. |
+| `firmware/NOTICE` | How the image was built, each library with its version, source archive and SHA-256, which `LICENSE-*` file holds which licence, and the licence of every Block file. |
+| `tests/<name>.test` | One test file, since the Block tests expect `orbe test` to report `1 passed`. `orbe skills get testing` gives its syntax. |
+| `README.md` | A title, then 2 to 4 sentences on the wiring, the sketch and its libraries. It lands in the user's project, and the details belong in scene comments and `NOTICE`. |
+
+A Block has no `parts/` folder. It reads the `parts/` beside `blocks/`, so it always runs the parts of its own commit, and the scene reader refuses a Block that holds `parts`.
+
+## Firmware
+
+A Nano or Uno image comes from `packages/engine/scripts/sketches.sh TOOLS_DIR`. It pins the AVR toolchain, the runtime and every library by URL and SHA-256, rebuilds every engine sketch and Block image, and a rebuild is byte-identical to the committed hex. A new library is pinned in that script first, with its link rule in the header, since it builds only from pinned archives. [docs/engine/avr.md](../../../docs/engine/avr.md#compiled-sketches) says more.
+
+No script builds an ESP32-S3 Block. Compile with Arduino CLI 1.5.1 and `esp32:esp32` 3.3.12, fqbn `esp32:esp32:esp32s3`, the way `blocks/devkitc-gy-bmp280/firmware/NOTICE` writes down. Its prefix maps and `SOURCE_DATE_EPOCH` make two builds in different folders the same bytes.
+
+## Licences
+
+- `block.jsonc` `license` starts with `(MIT OR Apache-2.0)`, then names each licence the `firmware/LICENSE-*` files carry, once. A missing or extra term fails the Block tests.
+- `license_file_spdx` in `packages/scene/tests/blocks.rs` maps each `LICENSE-*` file name to its SPDX id. A new file name needs a row there, or the test fails naming that file.
+- A library the image links gets its `LICENSE-*` file and a paragraph in `NOTICE`. A library whose headers the sketch only compiles against is named in `NOTICE` with no `LICENSE-*` file.
+- `LICENSE-runtime` and `LICENSE-libc` on an AVR Block are byte-identical to the copies in `packages/engine/tests/firmware/sketch/`. Take the text of `LICENSE-gcc-exception` and the other platform licences from a Block on the same board, since that board links the same runtime.
+- No Block file carries its own `SPDX-License-Identifier:` line, since the registry gives every file of a Block the Block's expression.
+
+## Tests
+
+The test drives the circuit and asserts what a user would see, because a test that reads only what the sketch prints passes on a broken circuit. Assert readings such as `@led1 lit`, `@nano.D13 high`, `@servo.angle > 60deg`, `@oled.display.screen shows tests/hello.screen` or a sensor reading. It ends with `expect no diagnostics`, so a new warning from a part or chip fails the Block. When a warning is intended, assert it with `expect diagnostics contains` and say why in a comment, as `blocks/devkitc-gy-bmp280/tests/bmp280.test` does.
+
+## Versions
+
+A Block whose files change, its image included, or whose scene runs a part at a new version, needs a `version` no tag has published. A record names its parts' versions, and `scripts/registry.sh`, which the site build runs in CI, refuses a published version with other files or other part versions. A Block already raised since the last tag keeps its new version. The keys in `apps/site/pictures/manifest.json` move only at a release, when the pictures are drawn from the tag (the [release](../release/SKILL.md) skill), so a Block change leaves `apps/site/pictures` alone.
+
+## Check loop
+
+From the repo root, with `<id>` the Block:
+
+```sh
+cargo nextest run -p orbe-scene --test blocks   # layout, card, image paths, NOTICE, licences
+cargo build -p orbe --locked
+orbe=$PWD/target/debug/orbe repo=$PWD
+$orbe test -v blocks/<id>                       # ends `1 passed, 0 failed`
+$orbe lint blocks/<id>/scene.jsonc              # ends `no warnings`
+rm -rf .scratch/registry && $orbe registry build . .scratch/registry
+cd "$(mktemp -d)"                               # outside the repo, or add finds the repo
+ORBE_REGISTRY="file://$repo/.scratch/registry/{name}.json" $orbe add <id>
+$orbe check scene.jsonc && $orbe lint scene.jsonc && $orbe test
+```
+
+`cargo nextest run -p orbe --test block` installs every Block the same way. After a firmware change, run `sketches.sh` again and check that `git status` shows no other image changed. CI also plays every Block in the browser with `scripts/check-block.sh`.
+
+A clean run does not prove
+
+- that the image matches the sketch. The tests read the committed image and never compile.
+- that the circuit works, when the test asserts only text the firmware prints about itself.
+- that the breadboard looks right. No lint rule judges how a wire runs, so look at it with `orbe open` and `orbe show`.
+
+## Habits
+
+- Count the README's sentences before you commit, since no test counts them. READMEs have drifted to five and been cut back.
+- Derive the licence set from what the image links, not from a Block you copied. Whole sweeps have added a missing GCC runtime exception and dropped a library notice that the image did not hold.
+- When a part changes version, raise every Block whose scene runs it in the same change. Changed parts have shipped with their Blocks left behind, and the fix took another round.

@@ -214,6 +214,7 @@ pub(crate) fn pin_ratings(dev: &Bmp280) -> Option<PinRatings> {
         gnd: (Bmp280::PINS[GND], dev.pins[GND]),
         windows,
         supply_mins,
+        supply_max: None,
     })
 }
 

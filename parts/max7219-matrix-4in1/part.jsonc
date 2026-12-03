@@ -7,7 +7,7 @@
 {
   "format": 7,
   "part": "max7219-matrix-4in1",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "title": "MAX7219 4-in-1 32 x 8 LED dot matrix module (FC-16)",
   "summary": "Four chained 8 x 8 red LED dot matrices (32 x 8, FC-16) with MAX7219 drivers, 10 kΩ RSET and 5-pin IN/OUT headers. Works with MD_Parola.",
   "tags": ["max7219", "led", "matrix", "dot", "dot-matrix", "8x8", "32x8", "4-in-1", "fc-16", "parola", "1088as", "display", "screen", "spi"],
@@ -24,8 +24,8 @@
   },
   "uses": {
     "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.2",
-    "max7219-8x8": "0.1.0",
+    "capacitor-tantalum-3216": "0.2.3",
+    "max7219-8x8": "0.1.1",
     "pin-header-1x5": "0.1.0",
     "resistor-0603": "0.2.0",
   },
@@ -40,14 +40,14 @@
     "rset1": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 11, Selecting RSET Resistor and Table 11: common FC-16 module fits 10 kohm per MAX7219", "basis": "nominal" } } } },
     "rset2": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 11, Selecting RSET Resistor and Table 11: common FC-16 module fits 10 kohm per MAX7219", "basis": "nominal" } } } },
     "rset3": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 11, Selecting RSET Resistor and Table 11: common FC-16 module fits 10 kohm per MAX7219", "basis": "nominal" } } } },
-    "c_bulk0": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 11, Supply Bypassing: 10 uF electrolytic between V+ and GND", "basis": "nominal" } } } },
-    "c_bulk1": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 11, Supply Bypassing: 10 uF electrolytic between V+ and GND", "basis": "nominal" } } } },
-    "c_bulk2": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 11, Supply Bypassing: 10 uF electrolytic between V+ and GND", "basis": "nominal" } } } },
-    "c_bulk3": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 11, Supply Bypassing: 10 uF electrolytic between V+ and GND", "basis": "nominal" } } } },
-    "c_dec0": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 11, Supply Bypassing: 0.1 uF ceramic between V+ and GND", "basis": "nominal" } } } },
-    "c_dec1": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 11, Supply Bypassing: 0.1 uF ceramic between V+ and GND", "basis": "nominal" } } } },
-    "c_dec2": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 11, Supply Bypassing: 0.1 uF ceramic between V+ and GND", "basis": "nominal" } } } },
-    "c_dec3": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 11, Supply Bypassing: 0.1 uF ceramic between V+ and GND", "basis": "nominal" } } } },
+    "c_bulk0": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 10, Supply Bypassing and Wiring: 10 uF electrolytic between V+ and GND", "basis": "nominal" } } } },
+    "c_bulk1": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 10, Supply Bypassing and Wiring: 10 uF electrolytic between V+ and GND", "basis": "nominal" } } } },
+    "c_bulk2": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 10, Supply Bypassing and Wiring: 10 uF electrolytic between V+ and GND", "basis": "nominal" } } } },
+    "c_bulk3": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 10, Supply Bypassing and Wiring: 10 uF electrolytic between V+ and GND", "basis": "nominal" } } } },
+    "c_dec0": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 10, Supply Bypassing and Wiring: 0.1 uF ceramic between V+ and GND", "basis": "nominal" } } } },
+    "c_dec1": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 10, Supply Bypassing and Wiring: 0.1 uF ceramic between V+ and GND", "basis": "nominal" } } } },
+    "c_dec2": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 10, Supply Bypassing and Wiring: 0.1 uF ceramic between V+ and GND", "basis": "nominal" } } } },
+    "c_dec3": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "p. 10, Supply Bypassing and Wiring: 0.1 uF ceramic between V+ and GND", "basis": "nominal" } } } },
   },
   "wires": [
     // Shared power, ground, CS and CLK bus
@@ -134,7 +134,7 @@
   "not_simulated": [
     {
       "what": "external 5 V supply budget at full brightness",
-      "why": "With all 256 LEDs lit at maximum intensity and 10 kohm RSET, four chained MAX7219 ICs can draw over 1 A. Powering a 4-in-1 module from an Arduino 5V pin works at moderate intensity or sparse text, as on a bench, while full-screen high-intensity patterns can overload a USB 5V rail."
+      "why": "All 256 LEDs at full brightness draw over 1 A, more than a USB 5 V pin can give, so a full bright screen needs its own 5 V supply."
     },
   ],
 }

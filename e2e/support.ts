@@ -239,7 +239,7 @@ export function headedSession(): { ok: boolean; url: string | null; error: unkno
   return JSON.parse(readFileSync(HEADED_SESSION, "utf8"));
 }
 
-export type BlockKind = "battery" | "button" | "digit" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "network" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone";
+export type BlockKind = "battery" | "button" | "digit" | "ds18b20" | "encoder" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "mpu6050" | "network" | "pir" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone" | "ultrasonic";
 
 export interface RepoBlock {
   id: string;
@@ -274,6 +274,7 @@ export function blockKind(scene: string, id: string): BlockKind {
   if (/"type"\s*:\s*"neopixel-ring-16"/.test(code)) return "ring";
   if (/"type"\s*:\s*"neopixel-stick-8"/.test(code)) return "pixels";
   if (/"type"\s*:\s*"joystick-ky023"/.test(code)) return "joystick";
+  if (/"type"\s*:\s*"ky-040"/.test(code)) return "encoder";
   if (/"type"\s*:\s*"keypad-4x4"/.test(code)) return "keypad";
   if (/"type"\s*:\s*"led-5mm-rgb-cc"/.test(code) || /"type"\s*:\s*"led-5mm-rgb-ca"/.test(code)) return "rgbled";
   if (/"type"\s*:\s*"oled-ssd1306-128x64"/.test(code)) return "screen";
@@ -281,13 +282,17 @@ export function blockKind(scene: string, id: string): BlockKind {
   if (/"type"\s*:\s*"max7219-matrix-8x8"/.test(code) || /"type"\s*:\s*"max7219-matrix-4in1"/.test(code)) return "matrix";
   if (/"type"\s*:\s*"hc595-dip16"/.test(code)) return "shift";
   if (/"type"\s*:\s*"gy-bmp280"/.test(code)) return "serial";
+  if (/"type"\s*:\s*"gy-521"/.test(code)) return "mpu6050";
+  if (/"type"\s*:\s*"ds18b20"/.test(code)) return "ds18b20";
+  if (/"type"\s*:\s*"hc-sr04"/.test(code)) return "ultrasonic";
+  if (/"type"\s*:\s*"hc-sr501"/.test(code)) return "pir";
   if (/"type"\s*:\s*"esp32s3-devkitc-1"/.test(code)) return "rgb";
   if (/"world"\s*:\s*\{[^}]*"light"\s*:/.test(code)) return "light";
   if (/"btn1"\s*:/.test(code)) return "button";
   if (/"type"\s*:\s*"buzzer-12mm"/.test(code)) return "tone";
   if (/"led1"\s*:/.test(code)) return "fade";
   throw new Error(
-    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo, no serial sensor and no network`,
+    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo, no serial sensor, no DS18B20, no HC-SR04, no PIR sensor, no GY-521, no rotary encoder and no network`,
   );
 }
 
@@ -295,13 +300,17 @@ const READY_NODES: Record<BlockKind, readonly (readonly [string, string?])[]> = 
   battery: [["@led1", "body"], ["@btn1", "stem"]],
   button: [["@led1", "body"], ["@btn1", "stem"]],
   digit: [["@disp", "seg-a"]],
+  ds18b20: [["@s1"], ["@s2"]],
+  encoder: [["@enc.encoder", "shaft"], ["@enc.sw", "plunger"]],
   fade: [["@led1", "body"]],
   joystick: [["@joy.sw", "plunger"], ["@joy.x", "rotor"]],
   keypad: [["@pad.k1", "cap"], ["@pad.k5", "cap"], ["@pad.khash", "cap"]],
   lcd: [["@lcd.display", "glass"]],
   light: [["@led1", "body"]],
   matrix: [["@matrix", "glass"]],
+  mpu6050: [["@imu.led", "body"]],
   network: [["@board.led", "lens"]],
+  pir: [["@led1", "body"]],
   pixels: [["@stick.px1", "lens"]],
   relay: [["@relay.led", "body"], ["@led1", "body"]],
   rgb: [["@board.led", "lens"], ["@btn1", "stem"]],
@@ -314,6 +323,7 @@ const READY_NODES: Record<BlockKind, readonly (readonly [string, string?])[]> = 
   temperature: [["@led1", "body"]],
   tmp36: [["@tmp"]],
   tone: [["@bz1"]],
+  ultrasonic: [["@us"]],
 };
 
 /** Waits until the viewer has built the 3D nodes this Block kind drives. */
@@ -367,7 +377,7 @@ export function showsWorld(block: RepoBlock): boolean {
   if (block.kind === "network") {
     return /"type"\s*:\s*"gy-bmp280"/.test(readFileSync(join(REPO, "blocks", block.id, "scene.jsonc"), "utf8"));
   }
-  return block.kind === "light" || block.kind === "serial" || block.kind === "temperature" || block.kind === "tmp36";
+  return block.kind === "light" || block.kind === "serial" || block.kind === "temperature" || block.kind === "tmp36" || block.kind === "ds18b20" || block.kind === "mpu6050";
 }
 
 // What a Wi-Fi Block's sketch prints once it has used the network: a POST's status, the relay
@@ -631,6 +641,89 @@ async function showServo(page: Page, block: RepoBlock, start: number): Promise<v
   expect((span?.max ?? 0) - (span?.min ?? 0), `${block.id} horn turned ${span?.min}° to ${span?.max}° from centre`).toBeGreaterThan(SWEEP_SPAN_DEG);
 }
 
+/** The scene's shortened warm-up, in simulated seconds, with a margin. */
+const PIR_WARMUP_S = 2.2;
+
+/**
+ * The PIR Block: once the sensor's warm-up is over, the page's motion toggle sends
+ * `set @pir.motion true`, the LED lights and the serial says so. Turning it off lets the LED go
+ * dark after the sensor's 5 s delay.
+ */
+async function showPir(page: Page, block: RepoBlock, shotName: string | null): Promise<void> {
+  await waitSimulatedPast(page, PIR_WARMUP_S);
+  expect(await ledGlow(page), `${block.id} LED before motion`).toBeLessThan(0.05);
+  const motion = page.locator('[data-testid="param-pir-motion"]');
+  const shown = page.locator('[data-testid="param-pir-motion-value"]');
+  const strip = page.locator(SERIAL);
+  await motion.click();
+  await expect(shown, `${block.id} motion on`).toHaveText("true");
+  await waitGlow(page, true);
+  await expect(strip, `${block.id} motion detected`).toContainText("Motion detected!", { timeout: 30_000 });
+  if (shotName !== null) {
+    await page.locator("canvas").scrollIntoViewIfNeeded();
+    await shot(page, shotName);
+  }
+  await motion.click();
+  await expect(shown, `${block.id} motion off`).toHaveText("false");
+  await expect(strip, `${block.id} motion ended`).toContainText("Motion ended!", { timeout: 30_000 });
+  await waitGlow(page, false);
+}
+
+/** Detents the encoder check turns, and the shaft's degrees for each: 30 detents a turn. */
+const ENCODER_DETENTS = 3;
+const ENCODER_DEG = 12;
+
+/** The encoder shaft's turn about its joint axis, -Z, in degrees. */
+function encoderTurn(page: Page): Promise<number | null> {
+  return page.evaluate(() => {
+    const q = window.orbeViewer.get().scene.getObjectByName("@enc.encoder")?.getObjectByName("shaft")?.quaternion;
+    if (q === undefined) return null;
+    const sign = q.w < 0 ? -1 : 1;
+    return (2 * Math.atan2(-q.z * sign, q.w * sign) * 180) / Math.PI;
+  });
+}
+
+/**
+ * A KY-040 Block: the stepper's + turns the knob one detent a click. The shaft turns 12° a
+ * detent in the page, the sketch counts each detent over Serial, and pressing the body closes SW.
+ */
+async function showEncoder(page: Page, block: RepoBlock, canvas: boolean, shotName: string | null): Promise<void> {
+  const strip = page.locator(SERIAL);
+  // The Nano sketch prints its first line on its first loop and the S3 sketch prints `ready`.
+  await expect(strip, `${block.id} started`).toContainText(/count=0 btn=0|ready/, { timeout: 60_000 });
+  expect(await encoderTurn(page), `${block.id} shaft at rest`).toBeCloseTo(0, 3);
+  const value = page.locator('[data-testid="param-enc-detents-value"]');
+  const inc = page.locator('[data-testid="param-enc-detents-inc"]');
+  await inc.scrollIntoViewIfNeeded();
+  for (let k = 1; k <= ENCODER_DETENTS; k += 1) {
+    await inc.click();
+    // Each click steps from the value the last frame showed, so wait for that frame first.
+    await expect(value, `${block.id} detents`).toHaveAttribute("data-frame", String(k), { timeout: 30_000 });
+  }
+  await expect(strip, `${block.id} counted`).toContainText(new RegExp(`count=${ENCODER_DETENTS} btn=0`), { timeout: 30_000 });
+  await page.waitForFunction(
+    (want) => {
+      const q = window.orbeViewer.get().scene.getObjectByName("@enc.encoder")?.getObjectByName("shaft")?.quaternion;
+      if (q === undefined) return false;
+      const sign = q.w < 0 ? -1 : 1;
+      return Math.abs((2 * Math.atan2(-q.z * sign, q.w * sign) * 180) / Math.PI - want) < 0.5;
+    },
+    ENCODER_DETENTS * ENCODER_DEG,
+    { timeout: 30_000 },
+  );
+  expect(await encoderTurn(page), `${block.id} shaft turned`).toBeCloseTo(ENCODER_DETENTS * ENCODER_DEG, 1);
+  const body = await pointOn(page, "@enc.sw", "", canvas);
+  await page.mouse.move(body.x, body.y);
+  await page.mouse.down();
+  await expect(strip, `${block.id} pressed`).toContainText(/count=0 btn=1/, { timeout: 30_000 });
+  if (shotName !== null) {
+    await page.locator("canvas").scrollIntoViewIfNeeded();
+    await shot(page, shotName);
+  }
+  await page.mouse.up();
+  await expect(strip, `${block.id} released`).toContainText(/count=0 btn=0\s*$/, { timeout: 30_000 });
+}
+
 /** Play, require simulated time to move, and check the behaviour the scene declares. */
 export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, shotName: string | null): Promise<void> {
   await page.locator("canvas").scrollIntoViewIfNeeded();
@@ -728,9 +821,38 @@ export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, s
     }
     return;
   }
+  if (block.kind === "pir") {
+    await showPir(page, block, shotName);
+    return;
+  }
+  if (block.kind === "ds18b20") {
+    const strip = page.locator(SERIAL);
+    await expect(strip, `${block.id} both sensors`).toContainText(/Sensor 1: 25\.00 C/, { timeout: 60_000 });
+    await expect(strip, `${block.id} first sensor`).toContainText(/Sensor 0: 25\.00 C/);
+    if (shotName !== null) {
+      await page.locator("canvas").scrollIntoViewIfNeeded();
+      await shot(page, shotName);
+    }
+    return;
+  }
   if (block.kind === "tmp36") {
     const strip = page.locator(SERIAL);
     await expect(strip, `${block.id} ambient temp`).toContainText(/voltage=0\.7[45] V, temp=2[45]\.\d C/, { timeout: 30_000 });
+    if (shotName !== null) {
+      await page.locator("canvas").scrollIntoViewIfNeeded();
+      await shot(page, shotName);
+    }
+    return;
+  }
+  if (block.kind === "ultrasonic") {
+    const strip = page.locator(SERIAL);
+    await expect(strip, `${block.id} default distance`).toContainText(/Distance: 99\.\d cm/, { timeout: 30_000 });
+    const slider = page.locator('[data-testid="param-us-distance"]');
+    await expect(slider).toHaveAttribute("type", "range");
+    await slider.scrollIntoViewIfNeeded();
+    await slider.fill("50");
+    await expect(slider).toHaveAttribute("aria-valuetext", "0.5 m");
+    await expect(strip, `${block.id} moved distance`).toContainText(/Distance: 49\.\d cm/, { timeout: 30_000 });
     if (shotName !== null) {
       await page.locator("canvas").scrollIntoViewIfNeeded();
       await shot(page, shotName);
@@ -759,6 +881,10 @@ export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, s
     }
     return;
   }
+  if (block.kind === "encoder") {
+    await showEncoder(page, block, canvas, shotName);
+    return;
+  }
   if (block.kind === "joystick") {
     const strip = page.locator(SERIAL);
     await expect(strip, `${block.id} center`).toContainText(/x=51[12] y=51[12] btn=0/, { timeout: 30_000 });
@@ -777,6 +903,25 @@ export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, s
     }
     await page.mouse.up();
     await expect(strip, `${block.id} released`).toContainText(/x=921 y=51[12] btn=0\s*$/, { timeout: 30_000 });
+    return;
+  }
+  if (block.kind === "mpu6050") {
+    const strip = page.locator(SERIAL);
+    await expect(strip, `${block.id} at rest`).toContainText(/ax=0\.00 ay=0\.00 az=1\.00 g gx=0\.0 gy=0\.0 gz=0\.0 deg\/s t=25\.00 C/, { timeout: 30_000 });
+    const group = page.locator('[data-testid="param-group-imu-toggle"]');
+    await group.scrollIntoViewIfNeeded();
+    await group.click();
+    const ax = page.locator('[data-testid="param-imu-accel_x-value"]');
+    await ax.fill("0.5");
+    await ax.press("Enter");
+    const gz = page.locator('[data-testid="param-imu-gyro_z-value"]');
+    await gz.fill("90");
+    await gz.press("Enter");
+    await expect(strip, `${block.id} moved`).toContainText(/ax=0\.50 ay=0\.00 az=1\.00 g gx=0\.0 gy=0\.0 gz=90\.0 deg\/s/, { timeout: 30_000 });
+    if (shotName !== null) {
+      await page.locator("canvas").scrollIntoViewIfNeeded();
+      await shot(page, shotName);
+    }
     return;
   }
   if (block.kind === "keypad") {

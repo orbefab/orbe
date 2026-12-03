@@ -1,0 +1,68 @@
+// The body and push-on switch of an Alps EC11E encoder, inside the ky-040 module. Pushing the
+// shaft closes D to E. Clicking the body on the page, or `press`, closes it.
+{
+  "format": 8,
+  "part": "ec11-switch",
+  "version": "0.1.0",
+  "title": "EC11 rotary encoder push switch and body (internal)",
+  "summary": "Unlisted push-on switch and body of an Alps EC11E15244G1-type encoder inside the KY-040 module. Clicking the body or running `press` closes D to E.",
+  "tags": ["encoder", "switch", "button", "ec11", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Alps Alpine EC11E Series catalog, update 2510": "https://tech.alpsalpine.com/cms.media/product_catalog_ec_01_ec11e_en_611f078659.pdf",
+    "Alps Alpine EC11E15244G1 product page": "https://tech.alpsalpine.com/e/products/detail/EC11E15244G1/",
+  },
+  "real": {
+    "generic": true,
+    "maker": "Alps Alpine",
+    "number": "EC11E15244G1",
+    "datasheet": "Alps Alpine EC11E Series catalog, update 2510",
+  },
+  "pins": { "D": [1], "E": [2] },
+  "model": {
+    "kind": "switch",
+    "pins": { "a": "D", "b": "E" },
+    "on_resistance": {
+      "value": 0.1,
+      "unit": "ohm",
+      "source": { "datasheet": { "doc": "Alps Alpine EC11E15244G1 product page", "at": "Specifications, push-on switch contact resistance 100 mohm max. initial", "basis": "max" } },
+    },
+    "off_resistance": {
+      "value": 1e8,
+      "unit": "ohm",
+      "source": { "datasheet": { "doc": "Alps Alpine EC11E15244G1 product page", "at": "Specifications, insulation resistance 100 Mohm min. at 250 V DC", "basis": "min" } },
+    },
+    "initial": "open",
+    "events": [],
+    "bounce": null,
+    "ratings": {
+      "current": {
+        "value": 0.1,
+        "unit": "A",
+        "basis": "peak",
+        "source": { "datasheet": { "doc": "Alps Alpine EC11E15244G1 product page", "at": "Specifications, push-on switch rating 0.1 A 5 V DC", "basis": "max" } },
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V",
+        "source": { "datasheet": { "doc": "Alps Alpine EC11E15244G1 product page", "at": "Specifications, push-on switch rating 0.1 A 5 V DC", "basis": "max" } },
+      },
+    },
+  },
+  "controls": { "press": { "input": "contact", "joint": "plunger" } },
+  "joints": {
+    "plunger": {
+      "node": "plunger",
+      "slide": [0, 0, -1],
+      "range": {
+        "value": 0.5,
+        "unit": "mm",
+        "source": { "datasheet": { "doc": "Alps Alpine EC11E Series catalog, update 2510", "at": "p. 1 Product List, EC11E15244G1: travel of push-on switch 0.5 mm", "basis": "typical" } },
+      },
+    },
+  },
+  "not_simulated": [
+    { "what": "shaft travel", "why": "A real shaft drops 0.5 mm when pushed, and the drawn shaft stays up while the switch closes." },
+    { "what": "operating force", "why": "A real switch needs about 6 N to close, and the simulated press is only a contact change." },
+  ],
+}

@@ -1,6 +1,6 @@
 //! The skills `orbe skills` prints, held to this binary. The core skill's worked example runs
 //! from an empty folder and prints what the skill shows, each topic's examples run too, and
-//! core stays within 8 KB and every other skill within 6 KB.
+//! each skill stays within its budget.
 
 #![cfg(target_os = "linux")]
 
@@ -36,8 +36,7 @@ fn the_core_examples_run_from_an_empty_folder_as_shown() {
     assert!(sessions[0].contains("\n$ orbe test\n"));
 }
 
-/// Each topic's console examples run as shown. `parts` starts from an empty folder. The
-/// others start from the core skill's worked example.
+/// Each topic's console examples run as shown, from the core skill's worked example.
 #[test]
 fn the_topic_examples_run_as_shown() {
     let runtime = Runtime::new();
@@ -51,30 +50,23 @@ fn the_topic_examples_run_as_shown() {
         .collect();
     assert!(names.len() > 3, "{names:?}");
     for name in &names {
-        let owned;
-        let dir = if name == "parts" {
-            owned = tempfile::tempdir().unwrap();
-            owned.path()
-        } else {
-            owned = worked_example();
-            owned.path()
-        };
-        let sessions = run_blocks(&skill(name), dir);
-        if matches!(name.as_str(), "parts" | "breadboards" | "sessions-and-time") {
+        let project = worked_example();
+        let sessions = run_blocks(&skill(name), project.path());
+        if matches!(name.as_str(), "scenes" | "testing") {
             assert!(!sessions.is_empty(), "{name} shows no console example");
         }
     }
 }
 
-/// Core stays short enough to read before every build. A topic stays short enough to load
-/// for one question.
+/// A ceiling that catches a runaway skill, such as a pasted catalog. Review keeps each skill
+/// short. Core is read before every build, so its ceiling is lower.
 #[test]
 fn each_skill_stays_within_its_budget() {
     let runtime = Runtime::new();
     let list = runtime.orbe(Path::new("."), &["skills", "list"]).ok();
     for name in list.stdout.lines().map(|l| l.split(' ').next().unwrap()) {
         let size = skill(name).len();
-        let limit = if name == "core" { 8 * 1024 } else { 6 * 1024 };
+        let limit = if name == "core" { 8 * 1024 } else { 12 * 1024 };
         assert!(
             size <= limit,
             "`orbe skills get {name}` prints {size} bytes, over {limit}"
@@ -182,6 +174,83 @@ fn the_stub_follows_the_agent_skills_format_and_its_commands_work() {
     }
 }
 
+/// Each contributor skill in `.agents/skills/<name>` names its folder, says when to load it
+/// in one plain YAML line and carries the string flag that hides it from `npx skills add`,
+/// and `.claude/skills/<name>` links to it. The stub is the only other `SKILL.md`, so a user installs only `orbe`.
+#[test]
+fn contributor_skills_are_hidden_and_linked() {
+    let repo = common::repo();
+    let names = |dir: &str| -> BTreeSet<String> {
+        fs::read_dir(repo.join(dir))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect()
+    };
+    let skills = names(".agents/skills");
+    assert!(skills.contains("write-skill"), "{skills:?}");
+    for name in &skills {
+        let text = fs::read_to_string(repo.join(format!(".agents/skills/{name}/SKILL.md")))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let front = text
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split_once("\n---\n"))
+            .unwrap_or_else(|| panic!("{name} opens with no frontmatter"))
+            .0;
+        let lines: Vec<&str> = front.lines().collect();
+        let field = |key: &str| {
+            lines
+                .iter()
+                .find_map(|l| l.strip_prefix(&format!("{key}: ")))
+                .unwrap_or_else(|| panic!("{name}: no `{key}`"))
+        };
+        assert_eq!(field("name"), name);
+        assert!(
+            name.len() <= 64
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+            "{name}: a name is lowercase letters, digits and hyphens, at most 64"
+        );
+        let description = field("description");
+        assert!(
+            (1..=1024).contains(&description.len())
+                && !description.starts_with(['|', '>', '"', '\''])
+                && !description.contains(['<', '>'])
+                && !description.contains(": ")
+                && !description.contains(" #"),
+            "{name}: a description is one plain YAML line of at most 1024 characters, no < or >"
+        );
+        let metadata = lines.iter().skip_while(|l| **l != "metadata:").skip(1);
+        assert!(
+            metadata
+                .take_while(|l| l.starts_with("  "))
+                .any(|l| *l == "  internal: \"true\""),
+            "{name}: metadata.internal"
+        );
+        let link = repo.join(format!(".claude/skills/{name}"));
+        assert_eq!(
+            fs::read_link(&link).ok(),
+            Some(format!("../../.agents/skills/{name}").into()),
+            "{name}: .claude/skills link"
+        );
+    }
+    assert_eq!(names(".claude/skills"), skills, ".claude/skills");
+
+    let listed = std::process::Command::new("git")
+        .args(["ls-files", "-z", "--", "SKILL.md", "*/SKILL.md"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(listed.status.success());
+    let stray: Vec<&str> = std::str::from_utf8(&listed.stdout)
+        .unwrap()
+        .split('\0')
+        .filter(|path| !path.is_empty() && *path != "skills/orbe/SKILL.md")
+        .filter(|path| !path.starts_with(".agents/skills/"))
+        .collect();
+    assert!(stray.is_empty(), "a user could install {stray:?}");
+}
+
 #[test]
 fn skills_list_and_get_print_text_and_json_and_name_the_skills_on_a_typo() {
     let runtime = Runtime::new();
@@ -194,22 +263,7 @@ fn skills_list_and_get_print_text_and_json_and_name_the_skills_on_a_typo() {
         .collect();
     assert_eq!(
         names,
-        [
-            "core",
-            "arduino",
-            "esp32",
-            "wifi",
-            "boards",
-            "parts",
-            "scenes",
-            "breadboards",
-            "sessions-and-time",
-            "tests",
-            "ratings",
-            "errors",
-            "page",
-            "not-simulated",
-        ]
+        ["core", "arduino", "esp32", "wifi", "scenes", "testing"]
     );
 
     let json = runtime
@@ -230,7 +284,15 @@ fn skills_list_and_get_print_text_and_json_and_name_the_skills_on_a_typo() {
     assert_eq!(typo.code, 2);
     assert_eq!(
         typo.stderr,
-        "error[usage]: no skill named `cor`\n  hint: the skills are core, arduino, esp32, wifi, boards, parts, scenes, breadboards, sessions-and-time, tests, ratings, errors, page, not-simulated\n"
+        "error[usage]: no skill named `cor`\n  hint: the skills are core, arduino, esp32, wifi, scenes, testing\n"
+    );
+    let old = runtime.orbe(here, &["skills", "get", "breadboards"]);
+    assert_eq!(old.code, 2);
+    assert!(
+        old.stderr
+            .starts_with("error[usage]: no skill named `breadboards`\n"),
+        "{}",
+        old.stderr
     );
     let typo = runtime
         .orbe(here, &["skills", "get", "cor", "--json"])

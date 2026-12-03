@@ -51,14 +51,33 @@ pub struct MapPart {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapParam {
     /// A number param's unit, as the part file writes it, such as `1` or `ohm`. Empty for a
-    /// choice or a file.
+    /// choice, bool or a file.
     pub unit: String,
+    /// The declaring part's `format`, which gates format-specific prefixes such as `c` (format 8).
+    pub format: u32,
+    /// A boolean param (`"bool": true`).
+    pub is_bool: bool,
+    /// The value is at least this, from `min`.
+    pub min: Option<f64>,
+    /// The value is at most this, from `max`.
+    pub max: Option<f64>,
     /// The value is above this, from `min_exclusive`.
     pub above: Option<f64>,
     /// The value is below this, from `max_exclusive`.
     pub below: Option<f64>,
+    /// Allowed increment from the lower bound (or 0 when unbounded below), from `step`.
+    pub step: Option<f64>,
     /// `"live": true`: `set` changes it while the session runs, as a person turns a knob.
     pub live: bool,
+    /// The flat engine part name this live param targets (such as `pot1` or `us__u1`), when
+    /// live and simulated.
+    pub engine: Option<String>,
+    /// The engine part field `sets` targets (without its leading `/` or body prefix), when
+    /// present.
+    pub field: Option<String>,
+    /// This field's index in `orbe_engine::netlist::live_fields` (`Device::INPUTS` order),
+    /// when live.
+    pub input_index: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -101,13 +120,86 @@ impl Circuit<'_> {
                 if let Some(board) = &file.holes {
                     part.holes = board.strips.iter().flatten().cloned().collect();
                 }
+                let active = self.insts[inst].dropped.is_none() && self.built.contains_key(&inst);
+                let flat = self.insts[inst].flat();
+                let live_target =
+                    |sets: Option<&str>| -> (Option<String>, Option<String>, Option<usize>) {
+                        let Some(sets) = sets else {
+                            return (None, None, None);
+                        };
+                        let Ok(segs) = crate::params::tokens(sets) else {
+                            return (None, sets.strip_prefix('/').map(str::to_string), None);
+                        };
+                        match segs.as_slice() {
+                            [field] => {
+                                let body = file.bodies.iter().find(|b| b.name.is_none());
+                                let engine = (active && body.is_some()).then(|| flat.clone());
+                                let input_index = body.and_then(|b| {
+                                    orbe_engine::netlist::live_fields(&b.kind)
+                                        .iter()
+                                        .position(|f| *f == *field)
+                                });
+                                (engine, Some((*field).to_string()), input_index)
+                            }
+                            [body_name, field] => {
+                                let body = file
+                                    .bodies
+                                    .iter()
+                                    .find(|b| b.name.as_deref() == Some(*body_name));
+                                let engine = (active && body.is_some())
+                                    .then(|| format!("{flat}__{body_name}"));
+                                let input_index = body.and_then(|b| {
+                                    orbe_engine::netlist::live_fields(&b.kind)
+                                        .iter()
+                                        .position(|f| *f == *field)
+                                });
+                                (engine, Some((*field).to_string()), input_index)
+                            }
+                            _ => (None, sets.strip_prefix('/').map(str::to_string), None),
+                        }
+                    };
                 for decl in &file.params {
+                    let is_live = decl.live.is_some();
+                    let (engine, field, input_index) = if is_live {
+                        live_target(decl.sets.as_deref())
+                    } else {
+                        (
+                            None,
+                            decl.sets
+                                .as_deref()
+                                .and_then(|sets| sets.strip_prefix('/'))
+                                .map(str::to_string),
+                            None,
+                        )
+                    };
                     let param = match &decl.kind {
                         ParamKind::Number { unit, range } => MapParam {
                             unit: unit.as_str().to_string(),
+                            format: decl.format,
+                            is_bool: false,
+                            min: range.min,
+                            max: range.max,
                             above: range.above,
                             below: range.below,
-                            live: decl.live.is_some(),
+                            step: range.step,
+                            live: is_live,
+                            engine,
+                            field,
+                            input_index,
+                        },
+                        ParamKind::Bool => MapParam {
+                            unit: String::new(),
+                            format: decl.format,
+                            is_bool: true,
+                            min: None,
+                            max: None,
+                            above: None,
+                            below: None,
+                            step: None,
+                            live: is_live,
+                            engine,
+                            field,
+                            input_index,
                         },
                         ParamKind::Choice(_) | ParamKind::File(_) => MapParam::default(),
                         ParamKind::Through => continue,
@@ -177,6 +269,78 @@ impl Circuit<'_> {
                 }
             }
             map.parts.insert(path, part);
+        }
+        // Pass 2: composite `Through` live forwarding, bottom-up so nested wrappers chain.
+        // Skip a param whose name collides with a child, pin, or reading on the composite
+        // (such as a joystick whose `x` and `y` params share names with its `x` and `y` pots).
+        let mut order: Vec<usize> = (1..self.insts.len()).collect();
+        order.sort_by_key(|&inst| std::cmp::Reverse(self.insts[inst].path.len()));
+        for inst in order {
+            if self.insts[inst].dropped.is_some() {
+                continue;
+            }
+            let Some(file) = self.part(inst) else {
+                continue;
+            };
+            let parent_path = self.insts[inst].dotted();
+            let mut forwarded: Vec<(String, MapParam)> = Vec::new();
+            for decl in &file.params {
+                if !matches!(decl.kind, ParamKind::Through) {
+                    continue;
+                }
+                let collides = self.insts[inst].children.contains_key(&decl.name)
+                    || file.pin(&decl.name).is_some()
+                    || map
+                        .parts
+                        .get(&parent_path)
+                        .is_some_and(|p| p.readings.contains_key(&decl.name));
+                if collides {
+                    continue;
+                }
+                let mut targets: Vec<MapParam> = Vec::new();
+                for child_spec in &file.comp.parts {
+                    let Some(&child_inst) = self.insts[inst].children.get(&child_spec.name) else {
+                        continue;
+                    };
+                    if self.insts[child_inst].dropped.is_some() {
+                        continue;
+                    }
+                    let child_path = self.insts[child_inst].dotted();
+                    let Some(child_part) = map.parts.get(&child_path) else {
+                        continue;
+                    };
+                    for prop in &child_spec.params {
+                        if crate::model::passed(&prop.value) != Some(decl.name.as_str()) {
+                            continue;
+                        }
+                        let Some(child_param) = child_part.params.get(&prop.key) else {
+                            continue;
+                        };
+                        if child_param.live
+                            && child_param.engine.is_some()
+                            && child_param.field.is_some()
+                        {
+                            let dup = targets.iter().any(|existing| {
+                                existing.engine == child_param.engine
+                                    && existing.field == child_param.field
+                            });
+                            if !dup {
+                                targets.push(child_param.clone());
+                            }
+                        }
+                    }
+                }
+                if targets.len() == 1 {
+                    forwarded.push((decl.name.clone(), targets.pop().expect("len is 1")));
+                }
+            }
+            if !forwarded.is_empty()
+                && let Some(parent) = map.parts.get_mut(&parent_path)
+            {
+                for (name, param) in forwarded {
+                    parent.params.insert(name, param);
+                }
+            }
         }
         map
     }

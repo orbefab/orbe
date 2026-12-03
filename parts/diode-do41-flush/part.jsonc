@@ -4,7 +4,7 @@
 {
   "format": 5,
   "part": "diode-do41-flush",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Rectifier diode, 1N4007, trimmed leads",
   "summary": "1 A, 1000 V rectifier in DO-41. The leads bend to 10.16 mm and stop 1.6 mm under the body, trimmed flush with the underside of a 1.6 mm board. The band marks the cathode.",
   "tags": ["diode", "rectifier", "flyback", "reverse protection", "through-hole"],
@@ -23,9 +23,9 @@
     },
   },
   "not_simulated": [
-    { "what": "reverse breakdown", "why": "The engine's diode has no breakdown voltage. The 1N4007 is rated to 1000 V reverse, so a circuit below that sees the same blocking." },
-    { "what": "junction capacitance and reverse recovery", "why": "The engine's diode has no charge storage, so it turns off at once." },
-    { "what": "temperature", "why": "The fit is at 25 C and the engine has no temperature." },
-    { "what": "power rating", "why": "The datasheet rates the average current, not a power, so only the current warns." },
+    { "what": "reverse breakdown", "why": "A real 1N4007 breaks down past 1000 V reverse, and the simulated diode never does." },
+    { "what": "junction capacitance and reverse recovery", "why": "A real 1N4007 stores charge and takes time to turn off, and the simulated diode turns off at once." },
+    { "what": "temperature", "why": "A real diode's forward drop falls as it warms, and the simulated diode keeps its 25 C curve." },
+    { "what": "power rating", "why": "The real 1N4007 is rated by average current rather than power, so the simulation checks only its current." },
   ],
 }

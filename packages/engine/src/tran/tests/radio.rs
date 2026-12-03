@@ -410,9 +410,9 @@ fn dhcp_type(msdu: &[u8], sport: u16, dport: u16) -> u8 {
 /// prints the date. The run then reaches its stop with no fault.
 #[test]
 fn the_stock_station_joins_the_network_and_prints_its_address_and_the_date_from_sntp() {
-    let netlist = station(NETWORK, 9100);
+    let netlist = station(NETWORK, 9200);
     let mut session = open(&netlist, Vec::new(), BUDGET);
-    let status = session.advance_to(Time::from_ps(9100 * MS));
+    let status = session.advance_to(Time::from_ps(9200 * MS));
     runs_to_its_stop(&session, status);
     let text = printed(&session);
     assert!(
@@ -453,7 +453,7 @@ fn the_stock_station_joins_the_network_and_prints_its_address_and_the_date_from_
         .map(|row| row.at.as_ps() / MS)
         .expect("the SNTP row");
     assert_eq!(utc_ms, 1_773_480_360_000 + asked);
-    assert!((8990..9000).contains(&asked), "{asked} ms");
+    assert!((9070..9085).contains(&asked), "{asked} ms");
     assert!(
         (session.network_rows().iter()).any(|row| row.event == Event::Doze { sta }),
         "power save"
@@ -512,12 +512,12 @@ fn the_stock_station_joins_the_network_and_prints_its_address_and_the_date_from_
 /// answers both, and the join goes on to the same lease, which the sketch prints.
 #[test]
 fn a_lost_ack_has_the_driver_send_the_authentication_again_with_the_retry_bit() {
-    let netlist = station(NETWORK, 4300);
+    let netlist = station(NETWORK, 4500);
     let mut session = open(&netlist, Vec::new(), BUDGET);
     session.actives.lose_acks(|frame| {
         frame.mpdu[0] == 0xb0 && frame.mpdu[1] & RETRY == 0 && frame.mpdu[10..16] == STA
     });
-    let status = session.advance_to(Time::from_ps(4300 * MS));
+    let status = session.advance_to(Time::from_ps(4500 * MS));
     runs_to_its_stop(&session, status);
     let text = printed(&session);
     assert!(
@@ -592,7 +592,7 @@ fn the_station_dozes_and_wakes_the_same_however_the_run_splits() {
             .map(|row| row.at)
     };
     let doze = at(&Event::Doze { sta }).expect("a doze");
-    assert!((3255..3265).contains(&(doze.as_ps() / MS)), "{doze:?}");
+    assert!((3280..3295).contains(&(doze.as_ps() / MS)), "{doze:?}");
     assert!(
         rows.iter()
             .any(|row| row.at > doze && row.event == Event::Wake { sta })
@@ -1167,7 +1167,9 @@ fn the_stock_wificlient_exchanges_multi_segment_tcp_data_closes_and_gets_refused
     let netlist = stock_wifi("esp32s3-stock-tcp", NETWORK, stop_ms);
     let mut session = open(&netlist, Vec::new(), BUDGET);
     session
-        .with_network(|net, _| net.tcp_listen(7000))
+        .with_network(|net, _| {
+            assert!(net.tcp_listen(7000), "port 7000 is free");
+        })
         .expect("network present");
 
     let mut conn: Option<orbe_net::TcpId> = None;
@@ -1765,10 +1767,10 @@ fn the_stock_wificlientsecure_makes_https_requests_and_refuses_a_wrong_ca_or_hos
 /// rewind of the network mid-handshake and mid-record replays the same bytes.
 #[test]
 fn the_stock_https_handshakes_run_the_same_however_the_run_splits() {
-    let straight = https_session(2_320, None);
+    let straight = https_session(2_500, None);
     assert!(straight.0.contains("s5 -1"), "{}", straight.0);
     assert!(
-        https_session(2_320, Some(1_013_000_000)) == straight,
+        https_session(2_500, Some(1_013_000_000)) == straight,
         "in steps"
     );
 }
@@ -1912,13 +1914,13 @@ fn stock_arduino_analog_read_on_adc1_and_adc2_before_and_after_wifi_connects() {
         "all 2400 ADC2 reads accounted for: {tx_line}"
     );
     assert_eq!(tx_adc1, a1_raw, "ADC1 unaffected during Wi-Fi TX");
-    assert!(
-        ok > 0,
-        "expected successful ADC2 reads between frames: {tx_line}"
+    assert_eq!(
+        ok, 2_400,
+        "all 2400 ADC2 reads succeed during active TX (matching the real ESP32-S3): {tx_line}"
     );
-    assert!(
-        busy > 0,
-        "expected arbiter contention (analogRead == 65535) during active TX: {tx_line}"
+    assert_eq!(
+        busy, 0,
+        "no ADC2 reads fail during normal Wi-Fi TX frames: {tx_line}"
     );
 }
 

@@ -38,7 +38,7 @@ pub(crate) fn refusal(
         let missing = example_gaps(parts, card);
         let covered: Vec<String> = missing.iter().map(|gap| gap.name.clone()).collect();
         gaps.extend(missing.into_iter().map(|gap| gap.diagnostic));
-        let placed = orbe_scene::read_paths(&part_project(parts, cards, card), Path::new(SCENE));
+        let placed = orbe_scene::read_paths(&place_part(parts, cards, card), Path::new(SCENE));
         read.push((Item::Part(covered), placed));
     }
     for (id, folder) in blocks {
@@ -159,7 +159,7 @@ fn example_covered(diagnostic: &Diagnostic, names: &[String]) -> bool {
 /// The project with a scene that places the part and sets each required param to its example.
 /// The part's own files are `parts/<id>/`, and each part it uses is nested one folder further
 /// down. When the part and the parts inside it name no ground, the scene adds a voltage source.
-fn part_project(parts: &BTreeMap<String, Folder>, cards: &[Card], card: &Card) -> Files {
+pub fn place_part(parts: &BTreeMap<String, Folder>, cards: &[Card], card: &Card) -> Files {
     let mut files = BTreeMap::new();
     let mut stack = Vec::new();
     nest(
@@ -207,6 +207,7 @@ fn scene_params(parts: &BTreeMap<String, Folder>, card: &Card) -> Map<String, Va
                 Value::String(nested_example(parts, &card.name, &param.name, name))
             }
             Literal::Name(name) => Value::String(name.clone()),
+            Literal::Bool(value) => Value::Bool(*value),
         };
         params.insert(param.name.clone(), value);
     }
@@ -424,7 +425,7 @@ fn name_block(id: &str, found: Vec<Diagnostic>) -> Vec<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SCENE, part_project, within};
+    use super::{SCENE, place_part, within};
     use std::path::{Path, PathBuf};
 
     /// The catalog's ESP32-S3 parts, read as the build reads them. The chip's `rom` default
@@ -457,7 +458,7 @@ mod tests {
         ] {
             let card = cards.iter().find(|card| card.name == id).unwrap();
             let placed =
-                orbe_scene::read_paths(&part_project(&parts, &cards, card), Path::new(SCENE));
+                orbe_scene::read_paths(&place_part(&parts, &cards, card), Path::new(SCENE));
             assert_eq!(placed.findings, [], "{id}");
             let read: Vec<(String, String, String)> = placed
                 .file_paths

@@ -304,13 +304,32 @@ fn a_ref_with_nothing_to_read_says_what_can_be_read() {
 
     let (error, _) = failed("open\nget @led1.ib\n");
     assert_eq!(error["code"], "no_reading", "{error}");
-    assert_eq!(error["hint"], "`led1` reports i, v and p");
-
-    let (error, _) = failed("open\nget @nano.mcu.i\n");
     assert_eq!(
         error["hint"],
-        "`nano.mcu` reports no quantity; read one of its pins"
+        "`led1` reports i, v and p; readings: brightness"
     );
+
+    let (error, _) = failed("open\nget @nano.D9.i\n");
+    assert_eq!(error["code"], "unknown_ref", "{error}");
+    assert_eq!(
+        error["message"],
+        "@nano.D9.i: `nano.D9` is a pin, read as `@nano.D9`, and a quantity such as current is read on a part"
+    );
+    let hint = error["hint"].as_str().unwrap();
+    assert!(
+        hint.starts_with("`btn1` reports i, v and p; `r2` reports i, v and p; `r1` reports i, v and p; `led1` reports i, v and p; `nano."),
+        "{hint}"
+    );
+    assert!(hint.contains("and ") && hint.contains(" more"), "{hint}");
+    assert_eq!(hint.matches('`').count(), 10, "{hint}");
+
+    let (error, _) = failed("open\nget @nano.mcu.i\n");
+    let hint = error["hint"].as_str().unwrap();
+    assert!(
+        hint.starts_with("`nano.mcu` reports no quantity; read one of its pins: "),
+        "{hint}"
+    );
+    assert!(hint.contains("PB5"), "{hint}");
 
     let (error, _) = failed("open two-buttons.jsonc\nget @btn1.i\n");
     assert_eq!(error["code"], "no_reading", "{error}");
@@ -580,7 +599,7 @@ fn step_timeout_flag_raises_limit_and_handles_until_and_usage() {
     // `step --until` hitting the wall-time limit fails with `step_timeout`.
     let until_dir = slow_oled_project(&[(
         "until.test",
-        "open\nstep 188ms\nstep --until @oled.display.screen lit --timeout 10s\nexpect no diagnostics\n",
+        "open\nstep 1ms\nstep --until @nano.D13 high --timeout 600s\nexpect no diagnostics\n",
     )]);
     let until = orbe(until_dir.path(), &["test", "--step-timeout", "200ms"]);
     assert_eq!(until.code, 1, "{}{}", until.stdout, until.stderr);
@@ -592,12 +611,12 @@ fn step_timeout_flag_raises_limit_and_handles_until_and_usage() {
         until.stdout
     );
     assert!(
-        until.stdout.contains("of the 10s timeout"),
+        until.stdout.contains("of the 600s timeout"),
         "{}",
         until.stdout
     );
     assert!(
-        until.stdout.contains("expected: @oled.display.screen lit"),
+        until.stdout.contains("expected: @nano.D13 high"),
         "{}",
         until.stdout
     );
@@ -636,7 +655,7 @@ fn a_long_test_prints_one_progress_line_to_stderr_unless_json() {
     let run = orbe_with_env(
         dir.path(),
         &["test", "--step-timeout", "30s"],
-        &[("ORBE_TEST_STEP_PROGRESS", "50ms")],
+        &[("ORBE_TEST_STEP_PROGRESS", "1ms")],
     );
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let lines: Vec<&str> = run.stderr.lines().collect();
@@ -655,7 +674,7 @@ fn a_long_test_prints_one_progress_line_to_stderr_unless_json() {
     let json = orbe_with_env(
         dir.path(),
         &["test", "--step-timeout", "30s", "--json"],
-        &[("ORBE_TEST_STEP_PROGRESS", "50ms")],
+        &[("ORBE_TEST_STEP_PROGRESS", "1ms")],
     );
     assert_eq!(json.code, 0, "{}{}", json.stdout, json.stderr);
     assert!(json.stderr.is_empty(), "{}", json.stderr);

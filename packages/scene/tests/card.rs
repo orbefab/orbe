@@ -3,8 +3,9 @@
 mod common;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 use sha2::{Digest, Sha256};
 
 use orbe_scene::{
@@ -132,7 +133,7 @@ fn a_passive_a_chip_and_a_board_keep_only_what_their_files_say() {
     assert!(board.categories.is_some());
     assert_eq!(
         board.uses.get("led-0603").map(String::as_str),
-        Some("0.2.2")
+        Some("0.2.3")
     );
     assert!(board.used_by.is_empty());
     let docs = board.docs.unwrap();
@@ -208,12 +209,14 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let switches = search(&parts_dir(), "switch");
     let names: Vec<&str> = switches.iter().map(|card| card.name.as_str()).collect();
     assert_eq!(
-        &names[..13],
+        &names[..15],
         [
+            "ec11-switch",
             "joystick-ky023",
             "joystick-ky023-switch",
             "keypad-4x4",
             "keypad-4x4-key",
+            "ky-040",
             "nmos-irf520-to220",
             "npn-2n2222-to92",
             "npn-l8050-sot23",
@@ -388,6 +391,7 @@ fn one_id_segment_names_that_part_and_several_stay_a_list() {
     assert_eq!(
         ids_with_segment("switch", &parts_dir(), &blocks_dir()),
         owned(&[
+            "ec11-switch",
             "joystick-ky023-switch",
             "tactile-switch-6mm",
             "tactile-switch-ntc013",
@@ -767,6 +771,9 @@ fn keypad_and_search_aliases_show_ratings_and_normalize_separators() {
         ("7seg", "display-7seg-cc"),
         ("7-seg", "display-7seg-cc"),
         ("ky023", "joystick-ky023"),
+        ("ky040", "ky-040"),
+        ("rotary encoder", "ky-040"),
+        ("quadrature", "ky-040"),
         ("esp32", "esp32s3-devkitc-1"),
         ("esp32s3", "esp32s3-devkitc-1"),
         ("board", "esp32s3-devkitc-1"),
@@ -795,5 +802,151 @@ fn keypad_and_search_aliases_show_ratings_and_normalize_separators() {
         !search(&parts_dir(), "nano")
             .iter()
             .any(|c| c.name == "display-7seg-ca" || c.name == "led-5mm-rgb-ca")
+    );
+}
+
+// `why` on a `not_simulated` entry and on an `accepted_warnings` entry.
+// The catalog prints both under "not simulated".
+const NOTE_MAX: usize = 160;
+// A Block README body, with its title line and fenced code left out.
+// The longest body today is 574 characters, so the cap sits a little above that.
+const README_MAX: usize = 600;
+
+fn readme_body(text: &str) -> String {
+    let mut lines = text.lines();
+    let mut kept = Vec::new();
+    if let Some(first) = lines.next()
+        && !first.trim_start().starts_with('#')
+    {
+        kept.push(first);
+    }
+    let mut in_code = false;
+    for line in lines {
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+            continue;
+        }
+        if !in_code {
+            kept.push(line);
+        }
+    }
+    kept.join("\n").trim().to_string()
+}
+
+fn note_lengths(path: &Path) -> Vec<(String, usize)> {
+    let text = fs::read_to_string(path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    let parsed = parse_to_value(&text, &ParseOptions::default())
+        .unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+        .unwrap_or_else(|| panic!("{} is empty", path.display()));
+    let JsonValue::Object(part) = parsed else {
+        panic!("{} is not an object", path.display());
+    };
+    let Some(entries) = part.get_array("not_simulated") else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let JsonValue::Object(entry) = entry else {
+            continue;
+        };
+        let Some(why) = entry.get_string("why") else {
+            continue;
+        };
+        let what = entry
+            .get_string("what")
+            .map(|text| text.to_string())
+            .unwrap_or_else(|| format!("entry {index}"));
+        notes.push((what, why.chars().count()));
+    }
+    notes
+}
+
+fn warning_lengths(path: &Path) -> Vec<(String, String, usize)> {
+    let text = fs::read_to_string(path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    let parsed = parse_to_value(&text, &ParseOptions::default())
+        .unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+        .unwrap_or_else(|| panic!("{} is empty", path.display()));
+    let JsonValue::Object(part) = parsed else {
+        panic!("{} is not an object", path.display());
+    };
+    let Some(entries) = part.get_array("accepted_warnings") else {
+        return Vec::new();
+    };
+    let mut warnings = Vec::new();
+    for entry in entries.iter() {
+        let JsonValue::Object(entry) = entry else {
+            continue;
+        };
+        let Some(why) = entry.get_string("why") else {
+            continue;
+        };
+        let code = entry
+            .get_string("code")
+            .map(|text| text.to_string())
+            .unwrap_or_else(|| "missing code".to_string());
+        let pin = entry
+            .get_string("pin")
+            .map(|text| text.to_string())
+            .unwrap_or_else(|| "missing pin".to_string());
+        warnings.push((code, pin, why.chars().count()));
+    }
+    warnings
+}
+
+#[test]
+fn part_notes_and_block_readmes_stay_short() {
+    let mut long = Vec::new();
+    let mut notes = 0usize;
+    let mut warnings = 0usize;
+    let mut parts: Vec<_> = fs::read_dir(parts_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.join("part.jsonc").is_file())
+        .collect();
+    parts.sort();
+    for dir in parts {
+        let id = dir.file_name().unwrap().to_str().unwrap();
+        let file = dir.join("part.jsonc");
+        for (what, n) in note_lengths(&file) {
+            notes += 1;
+            if n > NOTE_MAX {
+                long.push(format!("parts/{id}/part.jsonc: `{what}` is {n} characters"));
+            }
+        }
+        for (code, pin, n) in warning_lengths(&file) {
+            warnings += 1;
+            if n > NOTE_MAX {
+                long.push(format!(
+                    "parts/{id}/part.jsonc: `{code}` on `{pin}` is {n} characters"
+                ));
+            }
+        }
+    }
+    assert!(notes > 0, "no not_simulated notes");
+    assert!(warnings > 0, "no accepted_warnings reasons");
+
+    let mut readmes = 0usize;
+    let mut blocks: Vec<_> = fs::read_dir(blocks_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .collect();
+    blocks.sort();
+    for dir in blocks {
+        let id = dir.file_name().unwrap().to_str().unwrap();
+        let path = dir.join("README.md");
+        let text =
+            fs::read_to_string(&path).unwrap_or_else(|err| panic!("blocks/{id}/README.md: {err}"));
+        readmes += 1;
+        let n = readme_body(&text).chars().count();
+        if n > README_MAX {
+            long.push(format!("blocks/{id}/README.md: body is {n} characters"));
+        }
+    }
+    assert!(readmes > 0, "no Block READMEs");
+    assert!(
+        long.is_empty(),
+        "part notes and accepted warning reasons stay within {NOTE_MAX} characters and Block README bodies within {README_MAX}:\n{}",
+        long.join("\n")
     );
 }

@@ -80,7 +80,7 @@ fn a_scene_that_reads_is_ok() {
     let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert!(
-        stdout.contains("ok, 5 scene parts, expanding to 22 engine parts, 36 nets, ground GND"),
+        stdout.contains("ok, 5 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
         "{stdout}"
     );
 
@@ -88,7 +88,7 @@ fn a_scene_that_reads_is_ok() {
     assert_eq!(output.status.code(), Some(0));
     let reply: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(reply["ok"], true);
-    assert_eq!(reply["data"]["parts"], 22);
+    assert_eq!(reply["data"]["parts"], 23);
     assert_eq!(reply["data"]["nets"], 36);
     assert_eq!(reply["data"]["ground"], "GND");
 }
@@ -474,7 +474,7 @@ fn adding_parts_for_the_first_target() {
     let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert!(
-        stdout.contains("ok, 5 scene parts, expanding to 22 engine parts, 36 nets, ground GND"),
+        stdout.contains("ok, 5 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
         "{stdout}"
     );
 
@@ -505,7 +505,7 @@ fn adding_parts_for_the_first_target() {
     assert!(!stdout.contains("part_modified"), "{stdout}");
     assert!(!stdout.contains("note:"), "{stdout}");
     assert!(
-        stdout.contains("ok, 5 scene parts, expanding to 22 engine parts, 36 nets, ground GND"),
+        stdout.contains("ok, 5 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
         "{stdout}"
     );
     assert!(
@@ -576,7 +576,7 @@ fn the_first_target_walk_from_the_folder_above() {
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert_eq!(
         stdout,
-        "proj/scene.jsonc: ok, 5 scene parts, expanding to 22 engine parts, 36 nets, ground GND\n"
+        "proj/scene.jsonc: ok, 5 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n"
     );
     assert!(proj.join("parts/led-5mm/part.jsonc").is_file());
 }
@@ -654,7 +654,7 @@ fn add_refuses_a_folder_that_is_not_a_project() {
 
     let (output, stdout, stderr) = orbe_in(lonely.path(), &["add", "led-5mm"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert!(stdout.contains("wrote parts/led-5mm 0.3.2\n"), "{stdout}");
+    assert!(stdout.contains("wrote parts/led-5mm 0.3.3\n"), "{stdout}");
     assert!(lonely.path().join("parts/led-5mm/part.jsonc").is_file());
     assert!(!lonely.path().join("scene.jsonc").exists());
 
@@ -690,7 +690,7 @@ fn a_scene_not_named_scene_jsonc_gets_a_hint_that_runs() {
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert_eq!(
         stdout,
-        "blinky.jsonc: ok, 5 scene parts, expanding to 22 engine parts, 36 nets, ground GND\n"
+        "blinky.jsonc: ok, 5 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n"
     );
 }
 
@@ -849,6 +849,6 @@ fn a_user_folder_at_the_old_add_trash_is_left_in_place() {
     .unwrap();
     let (output, stdout, stderr) = orbe_in(project.path(), &["add", "led-5mm"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert_eq!(stdout, "wrote parts/led-5mm 0.3.2\n");
+    assert_eq!(stdout, "wrote parts/led-5mm 0.3.3\n");
     assert_eq!(fs::read(&note).unwrap(), b"KEEP-ME\n");
 }

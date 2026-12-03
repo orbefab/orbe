@@ -1,0 +1,27 @@
+// A Nano reads a GY-521 (MPU-6050) module over I2C. The Nano straddles the centre channel over
+// columns 1 to 15. On the a to e side A4 (SDA) is column 8, A5 (SCL) column 9, 5V column 12 and
+// GND column 14. The module is turned half a turn so its board hangs off the breadboard's edge,
+// and its header, VCC, GND, SCL, SDA, XDA, XCL, AD0, INT, plugs into a27 down to a20. Its own
+// regulator takes VCC from 5V, and its pull-ups hold SCL and SDA at 3.3 V. AD0 is left open, so
+// its pull-down picks address 0x68.
+{
+  "format": 1,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/mpu6050.ino.hex" },
+    "imu": { "type": "gy-521" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "imu": { "on": { "VCC": "bb.a27" }, "rotate": [0, 0, 180] }, // GND a26, SCL a25, SDA a24
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "temperature": 25 },
+  "wires": [
+    ["bb.b12", "bb.b27", { "color": "#d12b2b" }], // 5V to VCC
+    ["bb.b14", "bb.b26", { "color": "#161616" }], // GND
+    ["bb.b9", "bb.b25", { "color": "#e0c020" }], // A5 to SCL
+    ["bb.b8", "bb.b24", { "color": "#2b7bd1" }], // A4 to SDA
+  ],
+}

@@ -134,6 +134,58 @@ describe("loadBlock", () => {
     await expect(loadBlock(index, "blink", getFrom(foreign))).rejects.toThrow("blink runs @acme/lamp@1.0.0, from another registry");
   });
 
+  test("loads a record whose first fetch is a stale copy and whose reload matches the index", async () => {
+    const served = await registry([block([])]);
+    const url = `${BASE}blink@0.1.0.json`;
+    const fresh = served.get(url);
+    if (fresh === undefined) throw new Error("missing record");
+    let reads = 0;
+    const get: Get = async (at, init) => {
+      if (at.href !== url) return getFrom(served)(at);
+      reads += 1;
+      if (init?.cache === "reload") return fresh;
+      return text("stale");
+    };
+    const got = await loadBlock(index, "blink", get);
+    expect(got.name).toBe("blink");
+    expect(reads).toBe(2);
+  });
+
+  test("loads a file whose first fetch is a stale copy and whose reload matches the record", async () => {
+    const served = await registry([block([])]);
+    const body = ":00000001FF";
+    const fresh = served.get(`${BASE}files/${await sha(text(body))}`);
+    if (fresh === undefined) throw new Error("missing file");
+    const fileUrl = `${BASE}files/${await sha(fresh)}`;
+    let reads = 0;
+    const get: Get = async (at, init) => {
+      if (at.href !== fileUrl) return getFrom(served)(at);
+      reads += 1;
+      if (init?.cache === "reload") return fresh;
+      return text("stale");
+    };
+    const got = await loadBlock(index, "blink", get);
+    expect(new TextDecoder().decode(got.files.get("firmware/blink.hex"))).toBe(body);
+    expect(reads).toBe(2);
+  });
+
+  test("refuses a record that is still wrong after the reload", async () => {
+    const served = await registry([block([])]);
+    const url = `${BASE}blink@0.1.0.json`;
+    const listed = JSON.parse(new TextDecoder().decode(served.get(`${BASE}index.json`))) as { items: { bytes: number }[] };
+    const want = listed.items[0]?.bytes;
+    const first = text("a");
+    const second = text("bbbb");
+    let reads = 0;
+    const get: Get = async (at, init) => {
+      if (at.href !== url) return getFrom(served)(at);
+      reads += 1;
+      return init?.cache === "reload" ? second : first;
+    };
+    await expect(loadBlock(index, "blink", get)).rejects.toThrow(new RegExp(`blink's record at .* is ${second.byteLength} bytes, not ${want}`));
+    expect(reads).toBe(2);
+  });
+
   test("refuses an index row whose name or version would point outside the index", async () => {
     const rows: [string, string][] = [["https://evil.example/pwn", "0.1.0"], ["../blink", "0.1.0"], ["blink", "1.0.0-beta"], ["blink", "01.0.0"]];
     for (const [name, version] of rows) {

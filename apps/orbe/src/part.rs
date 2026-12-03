@@ -2,10 +2,16 @@
 
 use std::collections::BTreeMap;
 
-use orbe_scene::{BlockCard, Card, holes_text, param_sentence, si_amount, strip_text};
+use orbe_scene::{BlockCard, Card, Rating, holes_text, param_sentence, si_amount, strip_text};
 use orbe_session::BRIGHTNESS_WINDOW;
 
-pub fn text(card: &Card, breadboard: Option<&str>) -> String {
+/// When `card` lists no ratings, `from_children` is printed in their place, each part id once.
+pub fn text(
+    card: &Card,
+    breadboard: Option<&str>,
+    read: &str,
+    from_children: &[(String, Vec<Rating>)],
+) -> String {
     let mut lines = Vec::new();
     lines.push(format!("{}  {}", card.name, card.version));
     lines.push(card.title.clone());
@@ -16,13 +22,16 @@ pub fn text(card: &Card, breadboard: Option<&str>) -> String {
         lines.push(format!("datasheet  {datasheet}"));
     }
     lines.push(format!("license  {}", card.license));
-    lines.push(format!("hash  {}", card.hash));
     if let Some(description) = &card.description {
         lines.push(String::new());
         lines.push(description.clone());
     }
     if let Some(categories) = &card.categories {
         lines.push(format!("categories  {}", categories.join(", ")));
+    }
+    if !read.is_empty() {
+        lines.push(String::new());
+        lines.push(read.to_string());
     }
     lines.push(String::new());
     lines.push("pins".into());
@@ -91,19 +100,19 @@ pub fn text(card: &Card, breadboard: Option<&str>) -> String {
     }
     lines.push(String::new());
     lines.push("ratings".into());
-    push_or_none(&mut lines, card.ratings.is_empty());
-    for rating in &card.ratings {
-        let shown = match (rating.value, rating.unit.as_deref()) {
-            (Some(value), Some(unit)) => si_amount(value, unit),
-            _ => "unrated".to_string(),
-        };
-        let basis = rating.basis.as_ref().map(basis_text).unwrap_or_default();
-        let note = if rating.characterized {
-            " (characterized load)"
-        } else {
-            ""
-        };
-        lines.push(format!("  {}  {shown}{basis}{note}", rating.name));
+    if !card.ratings.is_empty() {
+        for rating in &card.ratings {
+            lines.push(rating_line(rating, "  "));
+        }
+    } else if !from_children.is_empty() {
+        for (id, ratings) in from_children {
+            lines.push(format!("  {id}"));
+            for rating in ratings {
+                lines.push(rating_line(rating, "    "));
+            }
+        }
+    } else {
+        lines.push("  none".into());
     }
     lines.push(String::new());
     lines.push("not simulated".into());
@@ -116,30 +125,12 @@ pub fn text(card: &Card, breadboard: Option<&str>) -> String {
             .unwrap_or_default();
         lines.push(format!("  {}{pins}: {}", gap.what, gap.why));
     }
-    if let Some(docs) = &card.docs {
-        lines.push(String::new());
-        lines.push("docs".into());
-        for doc in docs {
-            match &doc.url {
-                Some(url) => lines.push(format!("  {}  {url}", doc.name)),
-                None => lines.push(format!("  {}", doc.name)),
-            }
-        }
-    }
     lines.push(String::new());
     lines.push("buy".into());
     let links = card.buy.as_deref().unwrap_or_default();
     push_or_none(&mut lines, links.is_empty());
     for link in links {
         lines.push(format!("  {}  {}  {}", link.seller, link.url, link.checked));
-    }
-    lines.push(String::new());
-    lines.push("files".into());
-    for file in &card.files {
-        lines.push(format!(
-            "  {}  {} bytes  {}  {}",
-            file.path, file.bytes, file.sha256, file.license
-        ));
     }
     if !card.uses.is_empty() {
         lines.push(String::new());
@@ -298,6 +289,20 @@ fn maker_line(card: &Card) -> Option<String> {
     Some(line)
 }
 
+fn rating_line(rating: &Rating, indent: &str) -> String {
+    let shown = match (rating.value, rating.unit.as_deref()) {
+        (Some(value), Some(unit)) => si_amount(value, unit),
+        _ => "unrated".to_string(),
+    };
+    let basis = rating.basis.as_ref().map(basis_text).unwrap_or_default();
+    let note = if rating.characterized {
+        " (characterized load)"
+    } else {
+        ""
+    };
+    format!("{indent}{}  {shown}{basis}{note}", rating.name)
+}
+
 fn push_or_none(lines: &mut Vec<String>, empty: bool) {
     if empty {
         lines.push("  none".into());
@@ -328,4 +333,47 @@ fn basis_text(basis: &serde_json::Value) -> String {
         ", {average} with a {} time constant{peak}",
         si_amount(seconds, "s")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use orbe_scene::cards;
+
+    use super::text;
+
+    #[test]
+    fn part_card_text_shows_live_range_step_unit_and_bool() {
+        let part_json = r#"{
+          "format": 8,
+          "part": "test-sensor",
+          "version": "0.1.0",
+          "title": "Test live sensor",
+          "license": "MIT",
+          "pins": { "VCC": [1], "GND": [2], "OUT0": [3] },
+          "params": {
+            "distance": { "unit": "m", "min": 0.02, "max": 4, "step": 0.01, "default": 0.5, "sets": "/distance", "live": true },
+            "motion": { "bool": true, "default": false, "sets": "/motion", "live": true }
+          }
+        }"#;
+        let parts = BTreeMap::from([(
+            "test-sensor".to_string(),
+            BTreeMap::from([("part.jsonc".to_string(), part_json.as_bytes().to_vec())]),
+        )]);
+        let built = cards(&parts).expect("cards built");
+        let c = built
+            .iter()
+            .find(|c| c.name == "test-sensor")
+            .expect("card built");
+        let rendered = text(c, None, "", &[]);
+        assert!(
+            rendered.contains("  distance: a value in m from 0.02 to 4 m, step 0.01 m, 0.5 m by default, and `set` changes it while a session runs\n"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("  motion: true or false, false by default, and `set` changes it while a session runs\n"),
+            "{rendered}"
+        );
+    }
 }

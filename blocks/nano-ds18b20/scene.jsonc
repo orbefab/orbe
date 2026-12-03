@@ -1,0 +1,35 @@
+// Two DS18B20 thermometers share one 1-Wire bus on D2 of a Nano, with a 4.7 kohm pull-up to 5V.
+// The Nano straddles columns 1 to 15, so D2 is column 11 and its second GND column 12 on the
+// f to j side, and 5V is a12. The sensors stand in row g with their flat faces forward: s1 in
+// columns 17 to 19 and s2 in 20 to 22, GND, DQ and VDD from left to right. The pull-up joins
+// s1's DQ (column 18) to s2's VDD (column 22) along row i.
+{
+  "format": 1,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/ds18b20.ino.hex" },
+    "s1": { "type": "ds18b20" },
+    "s2": { "type": "ds18b20" },
+    "r1": { "type": "resistor-axial", "resistance": "4.7k" }, // the bus pull-up
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "s1": { "on": { "GND": "bb.g17" } }, // DQ in g18, VDD in g19
+    "s2": { "on": { "GND": "bb.g20" } }, // DQ in g21, VDD in g22
+    "r1": { "on": { "a": "bb.i18" } }, // b lands in i22
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "temperature": 25 },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail beside a
+    ["bb.W26", "bb.Y26", { "color": "#d12b2b" }], // that rail to the + rail beside j
+    ["bb.j12", "bb.Z11", { "color": "#161616" }], // GND to the - rail beside j
+    ["bb.j11", "bb.j18", { "color": "#e07b24" }], // D2 to s1.DQ along row j
+    ["bb.h18", "bb.h21", { "color": "#e07b24" }], // s1.DQ to s2.DQ
+    ["bb.j17", "bb.Z17", { "color": "#161616" }], // s1.GND
+    ["bb.j19", "bb.Y19", { "color": "#d12b2b" }], // s1.VDD
+    ["bb.j20", "bb.Z20", { "color": "#161616" }], // s2.GND
+    ["bb.j22", "bb.Y22", { "color": "#d12b2b" }], // s2.VDD
+  ],
+}

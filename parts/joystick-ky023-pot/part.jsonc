@@ -2,13 +2,14 @@
 {
   "format": 7,
   "part": "joystick-ky023-pot",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "title": "KY-023 axis potentiometer, 10 kohm (internal)",
   "summary": "Unlisted 10 kohm linear potentiometer forming one axis of a KY-023 thumb joystick module.",
   "tags": ["potentiometer", "joystick", "analog", "internal"],
   "license": "MIT OR Apache-2.0",
   "docs": {
     "Joy-IT COM-KY023JM Joystick Module Datasheet": "https://www.joy-it.net/files/files/Produkte/COM-KY023JM/COM-KY023JM-Datasheet20201026.pdf",
+    "ALPS Alpine RKJXV Series catalog, Update 2510": "https://tech.alpsalpine.com/cms.media/product_catalog_mu_01_rkjxv_en_05974b8a16.pdf",
   },
   "real": {
     "generic": true,
@@ -46,10 +47,10 @@
     },
   },
   "joints": {
-    "rotor": { "node": "rotor", "turn": [0, 1, 0], "range": { "value": 60, "unit": "deg" }, "by": "position" },
+    "rotor": { "node": "rotor", "turn": [0, 1, 0], "range": { "value": 46, "unit": "deg", "source": { "datasheet": { "doc": "ALPS Alpine RKJXV Series catalog, Update 2510", "at": "Product List, RKJXV122400R, Operating angle: Each direction 23° max.", "basis": "max" } } }, "by": "position" },
   },
   "not_simulated": [
-    { "what": "power and low-supply ratings", "why": "Supply voltage past 5 V warns `rating.voltage`; the 3.3 V lower bound needs the low-supply warning, and track power is not modelled." },
-    { "what": "spring return to center", "why": "The axis holds the last position set via `set` or the viewer slider instead of springing back to 0.5." },
+    { "what": "power and low-supply ratings", "why": "A real joystick pot has a power limit and a 3.3 V minimum supply, and the simulation checks neither, only a supply above 5 V." },
+    { "what": "spring return to center", "why": "A real stick springs back to the center, and the simulated axis holds the last position set until it is set again." },
   ],
 }

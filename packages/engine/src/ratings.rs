@@ -153,6 +153,17 @@ pub(crate) struct SupplyMin {
     pub(crate) clock_hz: Option<u32>,
 }
 
+/// A chip's maximum operating supply voltage on one supply pin over its ground.
+pub(crate) struct SupplyMax {
+    pub(crate) pin: &'static str,
+    pub(crate) net: NetId,
+    pub(crate) gnd: NetId,
+    /// Volt, greater than 0.
+    pub(crate) max: f64,
+    /// Optional absolute maximum voltage on the same pin; past it, the pin window warns instead.
+    pub(crate) abs_max: Option<f64>,
+}
+
 /// A chip's ratings on its package pins, which its adapter builds from its part.
 pub(crate) struct PinRatings {
     /// Each output's package pin, in the order of the chip's outputs.
@@ -169,6 +180,7 @@ pub(crate) struct PinRatings {
     pub(crate) gnd: (&'static str, NetId),
     pub(crate) windows: Vec<PinWindow>,
     pub(crate) supply_mins: Vec<SupplyMin>,
+    pub(crate) supply_max: Option<SupplyMax>,
 }
 
 /// The voltage a pin may take over the chip's ground.
@@ -907,6 +919,19 @@ impl Ratings {
                             excursion_held: false,
                             began: 0,
                             closed: 0,
+                        });
+                    }
+                    if let Some(max) = rated.supply_max {
+                        supply_ceilings.push(SupplyCeiling {
+                            pin: pin(max.pin),
+                            vs: columns.net(max.net),
+                            gnd: columns.net(max.gnd),
+                            max: max.max,
+                            max_rounded: significant(max.max),
+                            abs_max_rounded: max.abs_max.map(significant),
+                            worst: 0.0,
+                            over: false,
+                            excursion: None,
                         });
                     }
                 }

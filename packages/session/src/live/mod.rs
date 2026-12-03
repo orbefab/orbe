@@ -36,8 +36,8 @@ use crate::reply::{
     Screen, Snapshot, State, Stepped,
 };
 use crate::target::{
-    Ref, Target, angle_reading, digit_reading, hz_reading, lcd_engine, live_params, names,
-    one_engine, reports_hint, resolve, rgb_reading, text_reading,
+    Ref, Target, angle_reading, digit_reading, hz_reading, lcd_engine, live_params,
+    missing_quantity_hint, names, one_engine, reports_hint, resolve, rgb_reading, text_reading,
 };
 
 mod bound;
@@ -111,7 +111,7 @@ struct Open {
     /// value from there on, so a `set` shows while the session is paused.
     world_sets: BTreeMap<orbe_engine::world::Quantity, Time>,
     /// Where each live param's last `set` landed, by engine part, as `world_sets` holds it.
-    param_sets: BTreeMap<String, Time>,
+    param_sets: BTreeMap<(String, String), Time>,
     /// Each LED's forward-current integral, sampled as time advances, for its brightness.
     light: light::Log,
     /// The drive frequency of each part whose reading is `"of": "hz"`.
@@ -402,7 +402,9 @@ fn refused(dir: &Path, scene: &str, found: Vec<orbe_scene::Diagnostic>) -> Box<F
 struct ParamInput {
     label: String,
     engine: String,
+    field: String,
     unit: String,
+    is_bool: bool,
     value: f64,
 }
 
@@ -412,6 +414,31 @@ fn world_change(set: &WorldSet, at: Time) -> WorldChange {
         at,
         value: Finite::new(set.value).expect("the command's value is finite"),
     }
+}
+
+fn param_bounds(spec: &MapParam) -> String {
+    if spec.min.is_none() && spec.max.is_none() {
+        return match (spec.above, spec.below) {
+            (Some(above), Some(below)) => format!("above {above} and below {below}"),
+            (Some(above), None) => format!("above {above}"),
+            (None, Some(below)) => format!("below {below}"),
+            (None, None) => unreachable!("an unbounded value is inside"),
+        };
+    }
+    let fmt = |v: f64| match spec.unit.as_str() {
+        "" | "1" => v.to_string(),
+        u => format!("{v} {u}"),
+    };
+    [
+        spec.min.map(|min| format!("at least {}", fmt(min))),
+        spec.above.map(|above| format!("above {}", fmt(above))),
+        spec.max.map(|max| format!("at most {}", fmt(max))),
+        spec.below.map(|below| format!("below {}", fmt(below))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" and ")
 }
 
 fn engine_name(name: &str) -> Name {
@@ -860,23 +887,40 @@ impl Open {
     fn param_input(&self, set: &ParamSet, at: Time) -> Result<(ParamInput, Input), Error> {
         let (label, engine, spec) = self.live_param(&set.target, Code::NotSettable)?;
         let value = self.param_value(set, &label, &spec)?;
+        let field = spec.field.expect("a live param names its field");
         let input = Input {
             part: engine_name(&engine),
             at,
-            setting: Setting::Level(Finite::new(value).expect("the command's value is finite")),
+            setting: Setting::Level {
+                field: field.clone(),
+                value: Finite::new(value).expect("the command's value is finite"),
+            },
         };
         let param = ParamInput {
             label,
             engine,
+            field,
             unit: spec.unit,
+            is_bool: spec.is_bool,
             value,
         };
         Ok((param, input))
     }
 
-    /// The value `set` gives its param, in the param's unit, inside its range.
+    /// The value `set` gives its param, in the param's unit, inside its range and on its step.
     fn param_value(&self, set: &ParamSet, label: &str, spec: &MapParam) -> Result<f64, Error> {
-        let value = match orbe_scene::parse_quantity(&set.text, &spec.unit) {
+        if spec.is_bool {
+            return match set.text.trim() {
+                "true" => Ok(1.0),
+                "false" => Ok(0.0),
+                _ => Err(Error::new(
+                    Code::Usage,
+                    format!("{label} takes true or false, not `{}`", set.text),
+                    format!("set {label} to true or false"),
+                )),
+            };
+        }
+        let value = match orbe_scene::parse_quantity(&set.text, &spec.unit, spec.format) {
             Ok(value) if value.is_finite() => value,
             Ok(_) => return Err(number_error(label, &set.text, &spec.unit)),
             Err(reason) => {
@@ -887,21 +931,36 @@ impl Open {
                 ));
             }
         };
-        let (above, below) = (spec.above, spec.below);
-        let inside =
-            above.is_none_or(|above| value > above) && below.is_none_or(|below| value < below);
+        let inside = spec.min.is_none_or(|min| value >= min)
+            && spec.max.is_none_or(|max| value <= max)
+            && spec.above.is_none_or(|above| value > above)
+            && spec.below.is_none_or(|below| value < below);
         if !inside {
-            let bounds = match (above, below) {
-                (Some(above), Some(below)) => format!("above {above} and below {below}"),
-                (Some(above), None) => format!("above {above}"),
-                (None, Some(below)) => format!("below {below}"),
-                (None, None) => unreachable!("an unbounded value is inside"),
-            };
+            let bounds = param_bounds(spec);
             return Err(Error::new(
                 Code::Value,
                 format!("{label} is {bounds}, not {value}"),
                 format!("set {label} to a value {bounds}"),
             ));
+        }
+        if let Some(step) = spec.step {
+            let lower = spec.min.or(spec.above);
+            let anchor = lower.unwrap_or(0.0);
+            if !orbe_scene::on_step(value, anchor, step) {
+                let fmt = |v: f64| match spec.unit.as_str() {
+                    "" | "1" => v.to_string(),
+                    u => format!("{v} {u}"),
+                };
+                let step_text = fmt(step);
+                let from = lower
+                    .map(|lo| format!(" from {}", fmt(lo)))
+                    .unwrap_or_default();
+                return Err(Error::new(
+                    Code::Value,
+                    format!("{label} moves in steps of {step_text}{from}, not {value}"),
+                    format!("set {label} to a multiple of {step_text}{from}"),
+                ));
+            }
         }
         Ok(value)
     }
@@ -913,7 +972,9 @@ impl Open {
         let ParamInput {
             label,
             engine,
+            field,
             unit,
+            is_bool,
             value,
         } = param;
         let name = input.part.clone();
@@ -921,6 +982,7 @@ impl Open {
             target: label.clone(),
             value,
             unit: unit.clone(),
+            is_bool,
             landed_ps,
             already,
         };
@@ -928,7 +990,7 @@ impl Open {
             Err(Rejected::NoChange) => {
                 let landed_ps = self
                     .engine
-                    .part_level(&name)
+                    .part_level(&name, &field)
                     .and_then(|level| level.schedule.events().last())
                     .map_or(0, |event| event.at.as_ps());
                 return Ok(data(landed_ps, true));
@@ -936,7 +998,7 @@ impl Open {
             Err(error) => return Err(fail(rejected(error, &label))),
             Ok(applied) => applied,
         };
-        self.param_sets.insert(engine, applied.at);
+        self.param_sets.insert((engine, field), applied.at);
         let data = data(applied.at.as_ps(), false);
         match applied.status {
             Status::Faulted => Err(failed(self.faulted(), data)),
@@ -987,7 +1049,10 @@ impl Open {
                 hint,
             ));
         }
-        let engine = one_engine(&path, part, code)?;
+        let engine = match &spec.engine {
+            Some(engine) => engine.clone(),
+            None => one_engine(&path, part, code)?,
+        };
         Ok((label, engine, spec))
     }
 
@@ -1161,9 +1226,10 @@ impl Open {
             ),
             Target::Param { .. } => {
                 let (label, engine, spec) = self.live_param(r, Code::NoReading)?;
+                let field = spec.field.as_deref().expect("a live param names its field");
                 let level = self
                     .engine
-                    .part_level(&engine_name(&engine))
+                    .part_level(&engine_name(&engine), field)
                     .expect("a live param's part has a level");
                 let value = level.schedule.before(self.engine.now()).si.get();
                 (
@@ -1171,6 +1237,7 @@ impl Open {
                     Reading::Param {
                         unit: spec.unit,
                         value,
+                        is_bool: spec.is_bool,
                     },
                 )
             }
@@ -1189,7 +1256,18 @@ impl Open {
                             Some(hole) if self.holed(&path) => {
                                 format!("read one of its holes, such as `{path}.{hole}`")
                             }
-                            _ => format!("read one of its {}", names(&self.refs.parts[&path], &[])),
+                            _ => format!(
+                                "read one of its {}",
+                                names(
+                                    Some(&self.refs),
+                                    &path,
+                                    &self.refs.parts[&path],
+                                    &[],
+                                    &|engine| {
+                                        self.reports.get(engine).cloned().unwrap_or_default()
+                                    },
+                                )
+                            ),
                         },
                     )
                 })?;
@@ -1205,10 +1283,16 @@ impl Open {
         if reported.contains(&q) {
             return Ok(quantity(engine, q));
         }
+        let hint = match self.refs.parts.get(path) {
+            Some(part) => missing_quantity_hint(Some(&self.refs), path, part, reported, &|name| {
+                self.reports.get(name).cloned().unwrap_or_default()
+            }),
+            None => reports_hint(path, reported),
+        };
         Err(Error::new(
             Code::NoReading,
             format!("the engine reports no `{path}.{}`", q.as_str()),
-            reports_hint(path, reported),
+            hint,
         ))
     }
 
@@ -1779,9 +1863,9 @@ mod tests {
             held.text(),
             "\
 t=50ms (from 50ms), @led1 off at 50ms
-  brightness led1 off 307.5481541399391 nA over 20ms
-  brightness nano.led_l off 306.9005386267847 nA over 20ms
-  brightness nano.led_pwr lit 3.0249488152963453 mA over 20ms"
+  brightness led1 off 307.5193879421847 nA over 20ms
+  brightness nano.led_l off 306.87189322345506 nA over 20ms
+  brightness nano.led_pwr lit 3.024624680601323 mA over 20ms"
         );
 
         let unmet = step(&mut live, "--until @led1 lit");

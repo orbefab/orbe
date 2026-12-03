@@ -706,10 +706,10 @@ fn only_a_flag_moves_ahead_of_the_command() {
 /// press last and a release last.
 #[test]
 fn a_bouncing_switch_lands_after_the_previous_window() {
-    let (_, diff) = blocks(&skill("sessions-and-time"))
+    let (_, diff) = blocks(&skill("testing"))
         .into_iter()
         .find(|(info, _)| info == "diff scene.jsonc")
-        .expect("sessions-and-time shows its bounce change");
+        .expect("testing shows its bounce change");
     let project = worked_example();
     let dir = project.path();
     let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
@@ -1023,11 +1023,23 @@ fn an_led_with_no_series_resistor_warns_and_holds_its_pin_low() {
     assert!((2.0..=2.6).contains(&volts), "{volts}");
     let expect = orbe(&["expect", "no", "diagnostics", "--json"]);
     assert_eq!(expect.code, 1);
-    assert_eq!(
-        expect.json()["data"]["actual"],
-        "rating.current, rating.current, rating.power",
-        "{}",
-        expect.stdout
+    let actual = expect.json()["data"]["actual"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let parts: Vec<&str> = actual.split("; ").collect();
+    assert_eq!(parts.len(), 3, "{actual}");
+    assert!(
+        parts[0].starts_with("warning[rating.current] #nano__mcu.pin.PB5 (nano.D13)"),
+        "{actual}"
+    );
+    assert!(
+        parts[1].starts_with("warning[rating.current] #led1.i"),
+        "{actual}"
+    );
+    assert!(
+        parts[2].starts_with("warning[rating.power] #led1.p"),
+        "{actual}"
     );
     orbe(&["close"]).ok();
 
@@ -1194,9 +1206,41 @@ fn expect_no_diagnostics_names_how_late_a_chip_warning_can_show() {
     }
 }
 
+#[test]
+fn expect_no_diagnostics_failure_prints_each_diagnostic_text() {
+    let project = worked_example();
+    let dir = project.path();
+    let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
+    // Drop the pull-down on D2 so the sketch's digitalRead(2) triggers chip.floating_input.
+    let floating = scene
+        .replace(
+            "    \"r2\": { \"type\": \"resistor-axial\", \"resistance\": \"10k\" }, // pull-down, so D2 reads low while open\n",
+            "",
+        )
+        .replace("    [\"nano.D2\", \"r2.a\"],\n", "")
+        .replace("    [\"r2.b\", \"nano.GND\"],\n", "");
+    assert_ne!(floating, scene);
+    fs::write(dir.join("scene.jsonc"), floating).unwrap();
+
+    let runtime = Runtime::new();
+    runtime.orbe(dir, &["open"]).ok();
+    runtime.orbe(dir, &["step", "100ms"]).ok();
+    let failed = runtime.orbe(dir, &["expect", "no", "diagnostics"]);
+    runtime.orbe(dir, &["close"]).ok();
+
+    assert_eq!(failed.code, 1, "{}{}", failed.stdout, failed.stderr);
+    let printed = format!("{}{}", failed.stdout, failed.stderr);
+    assert!(
+        printed.contains("actual:   warning[chip.floating_input]"),
+        "{printed}"
+    );
+    assert!(printed.contains("(nano.D2)"), "{printed}");
+    assert!(printed.contains("#net.nano__D2"), "{printed}");
+}
+
 /// The worked example with every lint rule broken once: D13 straight to the LED, a part of its
 /// own with no model, a turn past 180 degrees, and the resistor left over plugged into one strip of
-/// a breadboard. Each code `orbe lint` prints is in the ratings skill's warnings table, the table
+/// a breadboard. Each code `orbe lint` prints is in the scenes skill's warnings table, the table
 /// names no other, and `orbe open` shows only `net.floating`.
 #[test]
 fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_only_the_engines() {
@@ -1229,8 +1273,8 @@ fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_only_the_engine
         Some(rest.split(']').next()?.to_string())
     };
     let printed: BTreeSet<String> = lint.lines().filter_map(code).collect();
-    let ratings = skill("ratings");
-    let table: BTreeSet<String> = ratings
+    let scenes = skill("scenes");
+    let table: BTreeSet<String> = scenes
         .split("## Warnings")
         .nth(1)
         .and_then(|rest| rest.split("\n## ").next())

@@ -15,7 +15,9 @@
 # and compiles against Adafruit BusIO's headers, which Adafruit_GFX.h includes. A sketch that
 # includes Adafruit_BMP280.h also links that library, Adafruit BusIO, Adafruit Unified Sensor
 # and the runtime's SPI library. A sketch that includes LiquidCrystal.h or LiquidCrystal_I2C.h
-# also links that library, pinned below. A clock other than 16 MHz gets its own core and Wire archives.
+# also links that library, pinned below. A sketch that includes OneWire.h also links OneWire,
+# and one that includes DallasTemperature.h also links DallasTemperature, both pinned below.
+# A clock other than 16 MHz gets its own core and Wire archives.
 # A build of the engine reads only the committed hex.
 #
 # Usage: packages/engine/scripts/sketches.sh TOOLS_DIR [DOWNLOAD_DIR]
@@ -55,6 +57,10 @@ md_parola_url=https://github.com/MajicDesigns/MD_Parola/archive/refs/tags/v3.7.7
 md_parola_sha256=ba18aed1123b44fbc60995056a5d9bec9bc864df9c4298f8eb0f741aa4f3808a
 liquidcrystal_url=https://github.com/arduino-libraries/LiquidCrystal/archive/refs/tags/1.0.7.tar.gz
 liquidcrystal_sha256=3641e8f4175ee8c66bbbc7e93961cd8ef333b9cd3689aa83c2512a23ba68200c
+onewire_url=https://github.com/PaulStoffregen/OneWire/archive/refs/tags/v2.3.8.tar.gz
+onewire_sha256=dda972de499ac5bf738c92096c3e6180d38c1692a2e08673d0ac2c4ecc08af5b
+dallas_url=https://github.com/milesburton/Arduino-Temperature-Control-Library/archive/refs/tags/v4.0.4.tar.gz
+dallas_sha256=2f567e9857f220b3232f08c335663264e9a68b002f3b84e622811484e45a1adb
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
   echo "usage: $0 TOOLS_DIR [DOWNLOAD_DIR]" >&2
@@ -104,6 +110,8 @@ unpack ledcontrol-1.0.6 "$ledcontrol_url" "$ledcontrol_sha256"
 unpack md-max72xx-3.5.1 "$md_max72xx_url" "$md_max72xx_sha256"
 unpack md-parola-3.7.7 "$md_parola_url" "$md_parola_sha256"
 unpack arduino-liquidcrystal-1.0.7 "$liquidcrystal_url" "$liquidcrystal_sha256"
+unpack onewire-2.3.8 "$onewire_url" "$onewire_sha256"
+unpack dallastemperature-4.0.4 "$dallas_url" "$dallas_sha256"
 
 bin=$tools/avr-gcc-7.3.0/avr/bin
 runtime=$tools/avr-runtime-1.8.6/avr-1.8.6
@@ -121,6 +129,8 @@ ledcontrol=$tools/ledcontrol-1.0.6/LedControl-1.0.6/src
 md_max72xx=$tools/md-max72xx-3.5.1/MD_MAX72XX-3.5.1/src
 md_parola=$tools/md-parola-3.7.7/MD_Parola-3.7.7/src
 liquidcrystal=$tools/arduino-liquidcrystal-1.0.7/LiquidCrystal-1.0.7/src
+onewire=$tools/onewire-2.3.8/OneWire-2.3.8
+dallas=$tools/dallastemperature-4.0.4/Arduino-Temperature-Control-Library-4.0.4
 core=$runtime/cores/arduino
 target=(-mmcu=atmega328p -DF_CPU=16000000L -I"$core" -I"$runtime/variants/standard")
 c_flags=(-c -g -Os -w -std=gnu11 -ffunction-sections -fdata-sections -flto -fno-fat-lto-objects)
@@ -272,7 +282,8 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
   fi
   if grep -q '^#include <MD_MAX72xx.h>' "$dir/$name.ino"; then
     md_flags=(-DARDUINO=10806 -I"$md_max72xx" -I"$spi")
-    for src in "$md_max72xx"/*.cpp; do
+    mapfile -t md_sources < <(printf '%s\n' "$md_max72xx"/*.cpp | LC_ALL=C sort)
+    for src in "${md_sources[@]}"; do
       obj=$work/$name-mdmax-$(basename "$src").o
       "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${md_flags[@]}" "$src" -o "$obj"
       archives+=("$obj")
@@ -284,7 +295,8 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
   fi
   if grep -q '^#include <MD_Parola.h>' "$dir/$name.ino"; then
     parola_flags=(-DARDUINO=10806 -I"$md_parola" -I"$md_max72xx" -I"$spi")
-    for src in "$md_parola"/*.cpp; do
+    mapfile -t parola_sources < <(printf '%s\n' "$md_parola"/*.cpp | LC_ALL=C sort)
+    for src in "${parola_sources[@]}"; do
       obj=$work/$name-parola-$(basename "$src").o
       "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${parola_flags[@]}" "$src" -o "$obj"
       archives+=("$obj")
@@ -296,6 +308,18 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
       "$liquidcrystal/LiquidCrystal.cpp" -o "$work/$name-liquidcrystal.o"
     library+=(-I"$liquidcrystal")
     archives+=("$work/$name-liquidcrystal.o")
+  fi
+  if grep -q '^#include <OneWire.h>' "$dir/$name.ino"; then
+    "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" -DARDUINO=10806 -I"$onewire" \
+      "$onewire/OneWire.cpp" -o "$work/$name-onewire.o"
+    library+=(-DARDUINO=10806 -I"$onewire")
+    archives+=("$work/$name-onewire.o")
+  fi
+  if grep -q '^#include <DallasTemperature.h>' "$dir/$name.ino"; then
+    "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" -DARDUINO=10806 -I"$dallas" -I"$onewire" \
+      "$dallas/DallasTemperature.cpp" -o "$work/$name-dallas.o"
+    library+=(-DARDUINO=10806 -I"$dallas")
+    archives+=("$work/$name-dallas.o")
   fi
   "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${library[@]}" -x c++ -include Arduino.h \
     "$dir/$name.ino" -o "$work/$name.o"

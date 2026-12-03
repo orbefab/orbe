@@ -4,11 +4,12 @@
 # `lint` runs shellcheck on every tracked shell script, ruff on every tracked
 # Python file, `scripts/core-deps.sh`, rustfmt, clippy, and clippy on orbe-model, orbe-scene,
 # orbe-session and orbe-wasm for wasm32.
-# `fast` runs `lint`, then `rust`, except when `scripts/ci-engine-changed.sh --worktree origin/main`
-# says no engine paths changed (including uncommitted and untracked edits), in which case it skips
+# `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
+# prints `engine=false` (including uncommitted and untracked edits), in which case it skips
 # Rust lint and tests and runs shellcheck and ruff only. `ORBE_CHECK_ALL=1` forces everything.
 # `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`.
-# `orbe-avr` and `orbe-microchip` are in that workspace run.
+# `orbe-avr` and `orbe-microchip` are in that workspace run. Pass `--partition <spec>` (such as
+# `hash:1/2`) after `rust` to run one nextest shard.
 # `full` runs the microchip tests once, in their `port-skip-check` build, instead of in the
 # workspace run, and first fetches the capture orbe-net's WPA2-PSK replay test reads, which
 # skips without it.
@@ -38,7 +39,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "usage: scripts/check.sh lint|fast|rust|full|web|viewer|engine-chips|engine-circuits|engine-wasm" >&2
+  echo "usage: scripts/check.sh lint|fast|rust [--partition <spec>]|full|web|viewer|engine-chips|engine-circuits|engine-wasm" >&2
   exit 2
 }
 
@@ -105,10 +106,10 @@ engine_changed() {
   if [[ -n ${ORBE_CHECK_ALL:-} && ${ORBE_CHECK_ALL} != 0 ]]; then
     return 0
   fi
-  if ! out=$(scripts/ci-engine-changed.sh --worktree origin/main 2>/dev/null); then
+  if ! out=$(scripts/ci-scope.sh --worktree origin/main 2>/dev/null); then
     return 0
   fi
-  [[ $out != "run=false" ]]
+  ! printf '%s\n' "$out" | grep -qx 'engine=false'
 }
 
 fast_all() {
@@ -214,20 +215,54 @@ web() {
   scripts/check-engines.sh
 }
 
-[[ $# -eq 1 ]] || usage
-case "$1" in
-  lint | fast | rust | full | web | viewer | engine-chips | engine-circuits | engine-wasm) ;;
+[[ $# -ge 1 ]] || usage
+cmd=$1
+shift
+partition=""
+case "$cmd" in
+  lint | fast | full | web | viewer | engine-chips | engine-circuits | engine-wasm)
+    [[ $# -eq 0 ]] || usage
+    ;;
+  rust)
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --partition)
+          if [[ $# -lt 2 || ! ${2:-} =~ ^(count|hash):[1-9][0-9]*/[1-9][0-9]*$ ]]; then
+            echo "scripts/check.sh: --partition needs count:N/M or hash:N/M, such as hash:1/2" >&2
+            exit 2
+          fi
+          part_nm=${2#*:}
+          part_n=${part_nm%/*}
+          part_m=${part_nm#*/}
+          if ((part_n > part_m)); then
+            echo "scripts/check.sh: --partition $2 is out of range" >&2
+            exit 2
+          fi
+          partition=$2
+          shift 2
+          ;;
+        *) usage ;;
+      esac
+    done
+    ;;
   *) usage ;;
 esac
 
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
-check_lock "scripts/check.sh" "scripts/check.sh $1"
+check_lock "scripts/check.sh" "scripts/check.sh $cmd${partition:+ --partition $partition}"
 
-case "$1" in
+case "$cmd" in
   lint) lint ;;
   fast) fast ;;
-  rust) need_nextest; rust ;;
+  rust)
+    need_nextest
+    if [[ -n $partition ]]; then
+      rust --partition "$partition"
+    else
+      rust
+    fi
+    ;;
   full) full ;;
   web) web ;;
   viewer) viewer ;;

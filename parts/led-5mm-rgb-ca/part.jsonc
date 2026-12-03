@@ -5,7 +5,7 @@
 {
   "format": 7,
   "part": "led-5mm-rgb-ca",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "5 mm RGB LED, common anode",
   "summary": "5 mm 4-pin white diffused common-anode RGB LED on 2.54 mm pitch (R, COM, B, G from flat). Read colours as @<id>.red, @<id>.green, @<id>.blue.",
   "tags": ["led", "rgb", "rgb-led", "4-pin", "color", "colour", "tri-color", "common-anode", "common anode", "pwm", "light", "indicator", "through-hole"],
@@ -412,15 +412,15 @@
   "not_simulated": [
     {
       "what": "light",
-      "why": "The engine reports each die's current, not luminous intensity (p1 lists 100 mcd Red, 1100 mcd Green and 300 mcd Blue at 20 mA). The drawing lights three colour emitters inside a translucent white dome, each scaling to full glow at 20 mA.",
+      "why": "Each real die glows with its own brightness in candela, and the simulation gives each die's current and draws its glow from that.",
     },
     {
       "what": "temperature and shared package heating",
-      "why": "Each die is fitted at Ta = 25 C and rated independently from p2; total package heating when all three dies run together and current derating above 25 C are not modelled.",
+      "why": "Real dies heat each other in the shared package and derate above 25 C, and the simulated dies each keep their 25 C curve.",
     },
     {
       "what": "reverse breakdown",
-      "why": "The engine's LED does not conduct in reverse breakdown; `rating.voltage` warns when reverse voltage passes the p2 VR = 5 V absolute maximum on any die.",
+      "why": "A real die conducts in reverse once it breaks down, and the simulated dies never do, though each warns past 5 V reverse.",
     },
   ],
 }

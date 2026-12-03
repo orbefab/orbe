@@ -24,7 +24,7 @@ use std::thread;
 
 use orbe_registry::{Index, Item, Kind, Row};
 use orbe_scene::{
-    BlockCard, Card, CardFile, Code, PlugPart, Version, breadboard_line, is_id, shell_word,
+    BlockCard, Card, CardFile, Code, PlugPart, Rating, Version, breadboard_line, is_id, shell_word,
 };
 use serde_json::{Value, json};
 
@@ -32,6 +32,8 @@ use crate::part;
 
 use orbe_session::{EXIT_FAILED as FAILED, EXIT_IO as IO, EXIT_USAGE as USAGE};
 const NETWORK: &str = "check the network and run the command again";
+const BLOCKED: &str = "a proxy or sandbox may be blocking the registry; check, open and test work offline once parts are installed";
+const MISSING: &str = "the registry has no file there; check ORBE_REGISTRY if it is set";
 const MISMATCH: &str = "the file does not match its record";
 const TEMPLATE: &str = "https://orbefab.com/orbe/r/{name}.json";
 /// A response larger than this is refused before it is kept. The largest part file is well under it.
@@ -535,9 +537,18 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
             require_same(&url, &part.head.name, &part.head.version, row)?;
             let card = card_of(*part)?;
             let breadboard = breadboard(client, index, &card)?;
-            let data = serde_json::to_value(&card).expect("a card serializes");
+            let facts = part_reads(client, index, &card.name)?;
+            let read = facts
+                .reads
+                .as_ref()
+                .map(orbe_session::read_line)
+                .unwrap_or_default();
+            let mut data = serde_json::to_value(&card).expect("a card serializes");
+            if let Some(reads) = facts.reads.as_ref() {
+                attach_reads(&mut data, reads);
+            }
             Ok(Done {
-                text: part::text(&card, breadboard.as_deref()),
+                text: part::text(&card, breadboard.as_deref(), &read, &facts.child_ratings),
                 json: json!({ "ok": true, "data": data }),
             })
         }
@@ -551,6 +562,121 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
             })
         }
     }
+}
+
+/// The read line, and the ratings of this part's direct dependencies.
+struct PartFacts {
+    reads: Option<orbe_session::Reads>,
+    /// One entry per direct dependency that states a rating with a number. A part id used
+    /// many times is one entry. A rating with no number is left off, and so is a child that
+    /// then has none. `orbe part` on that child still prints an unrated line.
+    child_ratings: Vec<(String, Vec<Rating>)>,
+}
+
+/// The refs `orbe get` accepts on `id`, from the same segments `resolve` accepts.
+/// The part and the parts it uses are fetched, placed in the scene a registry build uses,
+/// and read. `reads` is absent when the record is not a part card. `child_ratings` comes
+/// from those same cards: each direct dependency's own ratings, not a field of the record.
+fn part_reads(client: &mut Client, index: &Index, id: &str) -> Result<PartFacts, Fail> {
+    let mut folders = BTreeMap::new();
+    let mut queue = vec![id.to_string()];
+    let mut seen = BTreeSet::new();
+    let rows = highest(index)?;
+    while let Some(next) = queue.pop() {
+        if !seen.insert(next.clone()) {
+            continue;
+        }
+        let Some(row) = rows.get(&next).copied() else {
+            continue;
+        };
+        if row.kind != Kind::Part {
+            continue;
+        }
+        let (url, item) = client.record(row)?;
+        let Item::Part(part) = item else {
+            continue;
+        };
+        let folder = client.folder(&url, &part.head)?;
+        if let Some(bytes) = folder.get("part.jsonc") {
+            let text = String::from_utf8_lossy(bytes);
+            queue.extend(orbe_scene::catalog_part_ids(&text));
+        }
+        for dep in &part.head.registry_dependencies {
+            queue.push(dep.id.clone());
+        }
+        folders.insert(next, folder);
+    }
+    let cards = orbe_scene::cards(&folders).map_err(|detail| {
+        fail(
+            "registry",
+            format!("`{id}` did not read: {detail}"),
+            "",
+            FAILED,
+        )
+    })?;
+    let Some(card) = cards.iter().find(|card| card.name == id) else {
+        return Ok(PartFacts {
+            reads: None,
+            child_ratings: Vec::new(),
+        });
+    };
+    let child_ratings = ratings_from_children(card, &cards);
+    let files = orbe_registry::place_part(&folders, &cards, card);
+    let net = orbe_scene::read(&files, Path::new("scene.jsonc")).map_err(|found| {
+        let text = found
+            .iter()
+            .map(|d| d.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        fail(
+            "registry",
+            format!("`{id}` did not read:\n{text}"),
+            "",
+            FAILED,
+        )
+    })?;
+    let reports = orbe_session::model_reports(&net.json, &net.blobs);
+    let reads = orbe_session::reads(&net.refs, "r1", &|engine| {
+        reports.get(engine).cloned().unwrap_or_default()
+    });
+    Ok(PartFacts {
+        reads: Some(reads),
+        child_ratings,
+    })
+}
+
+/// Ratings with a number on each direct dependency, the part id once, in id order.
+fn ratings_from_children(parent: &Card, cards: &[Card]) -> Vec<(String, Vec<Rating>)> {
+    parent
+        .uses
+        .keys()
+        .filter_map(|id| {
+            let child = cards.iter().find(|card| &card.name == id)?;
+            let ratings: Vec<Rating> = child
+                .ratings
+                .iter()
+                .filter(|rating| rating.value.is_some())
+                .cloned()
+                .collect();
+            (!ratings.is_empty()).then_some((id.clone(), ratings))
+        })
+        .collect()
+}
+
+/// `reads` on a part card's JSON: the ref strings, and the bare ref's note when it has one.
+fn attach_reads(data: &mut Value, reads: &orbe_session::Reads) {
+    let refs = orbe_session::read_refs(reads);
+    if refs.is_empty() {
+        return;
+    }
+    let Some(object) = data.as_object_mut() else {
+        return;
+    };
+    let mut field = json!({ "refs": refs });
+    if let Some(note) = &reads.state {
+        field["note"] = json!(note);
+    }
+    object.insert("reads".to_string(), field);
 }
 
 fn breadboard(client: &mut Client, index: &Index, card: &Card) -> Result<Option<String>, Fail> {
@@ -2201,7 +2327,12 @@ fn read_limited(reader: &mut impl Read, size: u64) -> io::Result<(Vec<u8>, bool)
 
 fn curl_failed(url: &str, stderr: &str) -> Fail {
     if let Some(code) = http_status(stderr) {
-        return registry(url, &format!("returned HTTP {code}"), "");
+        let hint = match code {
+            403 | 407 => BLOCKED,
+            404 => MISSING,
+            _ => "",
+        };
+        return registry(url, &format!("returned HTTP {code}"), hint);
     }
     if stderr.contains("redirects followed") {
         return registry(
@@ -2408,7 +2539,23 @@ fn write_cache(sha: &str, bytes: &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve;
+    use super::{BLOCKED, MISSING, curl_failed, resolve};
+
+    #[test]
+    fn an_http_error_hints_at_its_likely_cause() {
+        for (code, hint) in [(403, BLOCKED), (407, BLOCKED), (404, MISSING), (503, "")] {
+            let fail = curl_failed(
+                "https://orbefab.com/orbe/r/index.json",
+                &format!("curl: (22) The requested URL returned error: {code}\n"),
+            );
+            assert_eq!(fail.code, "registry");
+            assert_eq!(
+                fail.message,
+                format!("https://orbefab.com/orbe/r/index.json returned HTTP {code}")
+            );
+            assert_eq!(fail.hint, hint, "{code}");
+        }
+    }
 
     #[test]
     fn a_file_url_resolves_against_the_record() {

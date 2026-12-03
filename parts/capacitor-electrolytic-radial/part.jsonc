@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "capacitor-electrolytic-radial",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "Capacitor, radial electrolytic",
   "summary": "Polarized aluminum electrolytic capacitor, 6.3 mm across, with leads on 2.5 mm; the longer lead is positive and the stripe marks negative. Set its capacitance.",
   "tags": ["capacitor", "electrolytic", "polarized", "passive", "bulk", "filter", "timing", "through-hole"],
@@ -48,8 +48,8 @@
     }
   },
   "not_simulated": [
-    { "what": "voltage rating", "why": "A forward voltage past the can's working voltage never warns. The reverse rating is separate: pos more than 1 V below neg warns." },
-    { "what": "tolerance and leakage", "why": "The capacitance is the value set, with no tolerance and no leakage." },
-    { "what": "ESR versus frequency", "why": "The series resistance is tan δ at 120 Hz, held at every frequency. Above 1000 µF the sheet adds 0.02 to tan δ per 1000 µF, and this does not." },
+    { "what": "voltage rating", "why": "A real electrolytic can fail past its working voltage, and the simulation warns only when it is reversed by more than 1 V." },
+    { "what": "tolerance and leakage", "why": "A real electrolytic strays from its marked value and leaks current, and the simulated one is exact and leaks nothing." },
+    { "what": "ESR versus frequency", "why": "A real electrolytic's series resistance changes with frequency and value, and the simulated one holds its 120 Hz figure at every frequency." },
   ],
 }

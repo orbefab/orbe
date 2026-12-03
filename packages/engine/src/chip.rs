@@ -12,8 +12,8 @@
 //! The relay answers `unknowns` and `dc_paths` as an element.
 
 use crate::device::{
-    Bmp280, Cst816, Dht22, Hc595, Hd44780, Hd44780I2c, Max7219, PulsesReplay, Sg90, SpiReplay,
-    Ssd1306, St77916, Ws2812,
+    Bmp280, Cst816, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c, Max7219, Mpu6050,
+    PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
 use crate::netlist::{NetId, PartId};
@@ -85,13 +85,20 @@ pub(crate) enum Active<'n> {
     Hd44780(&'n Hd44780),
     Cst816(&'n Cst816),
     Dht22(&'n Dht22),
+    Ds18b20(&'n Ds18b20),
+    HcSr501(&'n crate::device::HcSr501),
     Bmp280(&'n Bmp280),
+    Mpu6050(&'n Mpu6050),
     Hc595(&'n Hc595),
+    HcSr04(&'n HcSr04),
     Max7219(&'n Max7219),
     Esp32s3(&'n Esp32s3),
     Ws2812(&'n Ws2812),
     PulsesReplay(&'n PulsesReplay),
     Sg90(&'n Sg90),
+    QuadratureEncoder(&'n QuadratureEncoder),
+    #[cfg(any(test, feature = "test-live"))]
+    TestLive(&'n crate::device::test_live::TestLive),
 }
 
 pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
@@ -105,13 +112,20 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Hd44780(panel) => Kind::Active(Active::Hd44780(panel)),
         Chip::Cst816(dev) => Kind::Active(Active::Cst816(dev)),
         Chip::Dht22(dev) => Kind::Active(Active::Dht22(dev)),
+        Chip::Ds18b20(dev) => Kind::Active(Active::Ds18b20(dev)),
+        Chip::HcSr501(dev) => Kind::Active(Active::HcSr501(dev)),
         Chip::Bmp280(dev) => Kind::Active(Active::Bmp280(dev)),
+        Chip::Mpu6050(dev) => Kind::Active(Active::Mpu6050(dev)),
         Chip::Hc595(dev) => Kind::Active(Active::Hc595(dev)),
+        Chip::HcSr04(dev) => Kind::Active(Active::HcSr04(dev)),
         Chip::Max7219(dev) => Kind::Active(Active::Max7219(dev)),
         Chip::Esp32s3(mcu) => Kind::Active(Active::Esp32s3(mcu)),
         Chip::Ws2812(chain) => Kind::Active(Active::Ws2812(chain)),
         Chip::PulsesReplay(replay) => Kind::Active(Active::PulsesReplay(replay)),
         Chip::Sg90(dev) => Kind::Active(Active::Sg90(dev)),
+        Chip::QuadratureEncoder(dev) => Kind::Active(Active::QuadratureEncoder(dev)),
+        #[cfg(any(test, feature = "test-live"))]
+        Chip::TestLive(dev) => Kind::Active(Active::TestLive(dev)),
     }
 }
 
@@ -143,13 +157,20 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::Hd44780(_)
         | Chip::Cst816(_)
         | Chip::Dht22(_)
+        | Chip::Ds18b20(_)
+        | Chip::HcSr501(_)
         | Chip::Bmp280(_)
+        | Chip::Mpu6050(_)
         | Chip::Hc595(_)
+        | Chip::HcSr04(_)
         | Chip::Max7219(_)
         | Chip::Esp32s3(_)
         | Chip::Ws2812(_)
         | Chip::PulsesReplay(_)
-        | Chip::Sg90(_) => Unknowns::default(),
+        | Chip::Sg90(_)
+        | Chip::QuadratureEncoder(_) => Unknowns::default(),
+        #[cfg(any(test, feature = "test-live"))]
+        Chip::TestLive(_) => Unknowns::default(),
     }
 }
 
@@ -166,13 +187,20 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Hd44780(_)
         | Chip::Cst816(_)
         | Chip::Dht22(_)
+        | Chip::Ds18b20(_)
+        | Chip::HcSr501(_)
         | Chip::Bmp280(_)
+        | Chip::Mpu6050(_)
         | Chip::Hc595(_)
+        | Chip::HcSr04(_)
         | Chip::Max7219(_)
         | Chip::Esp32s3(_)
         | Chip::Ws2812(_)
         | Chip::PulsesReplay(_)
-        | Chip::Sg90(_) => false,
+        | Chip::Sg90(_)
+        | Chip::QuadratureEncoder(_) => false,
+        #[cfg(any(test, feature = "test-live"))]
+        Chip::TestLive(_) => false,
     }
 }
 
@@ -253,13 +281,20 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Hd44780(_) => &crate::device::hd44780::DC_PATHS,
         Chip::Cst816(_) => &crate::device::cst816::DC_PATHS,
         Chip::Dht22(_) => &crate::device::dht22::DC_PATHS,
+        Chip::Ds18b20(_) => &crate::device::ds18b20::DC_PATHS,
+        Chip::HcSr501(_) => &crate::device::hc_sr501::DC_PATHS,
         Chip::Bmp280(_) => &crate::device::bmp280::DC_PATHS,
+        Chip::Mpu6050(_) => &crate::device::mpu6050::DC_PATHS,
         Chip::Hc595(_) => &crate::device::hc595::DC_PATHS,
+        Chip::HcSr04(_) => &crate::device::hc_sr04::DC_PATHS,
         Chip::Max7219(_) => &crate::device::max7219::DC_PATHS,
         Chip::Esp32s3(mcu) => crate::mcu::esp32s3::dc_paths(mcu),
         Chip::Ws2812(chain) => crate::device::ws2812::dc_paths(chain),
         Chip::PulsesReplay(_) => &crate::device::pulses_replay::DC_PATHS,
         Chip::Sg90(_) => &crate::device::sg90::DC_PATHS,
+        Chip::QuadratureEncoder(_) => &crate::device::quadrature_encoder::DC_PATHS,
+        #[cfg(any(test, feature = "test-live"))]
+        Chip::TestLive(_) => &crate::device::test_live::DC_PATHS,
     }
 }
 
@@ -270,21 +305,28 @@ pub(crate) fn temperature_rating(
 ) -> Option<(&crate::netlist::TemperatureRange, Vec<(NetId, NetId)>)> {
     match chip {
         Chip::Dht22(dev) => Some((dev.temperature()?, dev.supplies())),
+        Chip::Ds18b20(dev) => Some((dev.temperature()?, dev.supplies())),
         Chip::Bmp280(dev) => Some((dev.ratings.temperature.as_ref()?, dev.supplies())),
+        Chip::Mpu6050(dev) => Some((dev.ratings.temperature.as_ref()?, dev.supplies())),
         Chip::Atmega328p(_)
         | Chip::Esp32s3(_)
+        | Chip::HcSr501(_)
         | Chip::Hc595(_)
+        | Chip::HcSr04(_)
         | Chip::Max7219(_)
         | Chip::Ssd1306(_)
         | Chip::Hd44780I2c(_)
         | Chip::Hd44780(_)
         | Chip::Ws2812(_)
         | Chip::Sg90(_)
+        | Chip::QuadratureEncoder(_)
         | Chip::Cst816(_)
         | Chip::St77916(_)
         | Chip::Ne555(_)
         | Chip::SpiReplay(_)
         | Chip::PulsesReplay(_) => None,
+        #[cfg(any(test, feature = "test-live"))]
+        Chip::TestLive(_) => None,
     }
 }
 
@@ -294,17 +336,24 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::Atmega328p(mcu) => crate::mcu::atmega328p::pin_ratings(mcu),
         Chip::Esp32s3(mcu) => crate::mcu::esp32s3::pin_ratings(mcu),
         Chip::Bmp280(dev) => crate::device::bmp280::pin_ratings(dev),
+        Chip::Mpu6050(dev) => crate::device::mpu6050::pin_ratings(dev),
         Chip::Hc595(dev) => crate::device::hc595::pin_ratings(dev),
+        Chip::HcSr04(dev) => crate::device::hc_sr04::pin_ratings(dev),
         Chip::Max7219(dev) => crate::device::max7219::pin_ratings(dev),
         Chip::Ssd1306(dev) => crate::device::ssd1306::pin_ratings(dev),
         Chip::Hd44780I2c(dev) => crate::device::hd44780_i2c::pin_ratings(dev),
         Chip::Hd44780(dev) => crate::device::hd44780::pin_ratings(dev),
         Chip::Ws2812(chain) => crate::device::ws2812::pin_ratings(chain),
         Chip::Dht22(dev) => crate::device::dht22::pin_ratings(dev),
+        Chip::Ds18b20(dev) => crate::device::ds18b20::pin_ratings(dev),
+        Chip::HcSr501(dev) => crate::device::hc_sr501::pin_ratings(dev),
         Chip::Sg90(dev) => crate::device::sg90::pin_ratings(dev),
+        Chip::QuadratureEncoder(dev) => crate::device::quadrature_encoder::pin_ratings(dev),
         Chip::Cst816(dev) => crate::device::cst816::pin_ratings(dev),
         Chip::St77916(panel) => crate::device::st77916::pin_ratings(panel),
         Chip::Ne555(chip) => ne555::pin_ratings(chip),
         Chip::SpiReplay(_) | Chip::PulsesReplay(_) => None,
+        #[cfg(any(test, feature = "test-live"))]
+        Chip::TestLive(_) => None,
     }
 }

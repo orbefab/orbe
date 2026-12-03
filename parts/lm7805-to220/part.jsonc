@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "lm7805-to220",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "LM7805 5 V regulator, TO-220",
   "summary": "Fixed 5 V linear regulator in TO-220 for loads up to 1.5 A. The metal tab is ground.",
   "tags": ["regulator", "linear", "power", "through-hole"],
@@ -125,23 +125,23 @@
   "not_simulated": [
     {
       "what": "dropout shape",
-      "why": "The sheet states one dropout: 2 V typical at 1 A and 25 C. The model holds that drop. Figure 11 shows a smaller drop at a lighter current, and at a light load a real part can still be in regulation where this model has already dropped out."
+      "why": "A real 7805's dropout shrinks at light load, and the simulated one holds the 2 V drop it has at 1 A."
     },
     {
       "what": "ground current shape",
-      "why": "Ground current stays at about 4.6 mA, the Figure 9 read at 25 C. The table's maximum is 8 mA. The 0.5 mA typical change from 5 mA to 1 A is over temperature, and the model has no load term."
+      "why": "A real 7805's ground current varies with load and temperature, and the simulated one draws a fixed 4.6 mA."
     },
     {
       "what": "foldback current limit",
-      "why": "The limit is flat at the 2.4 A peak typical. A short sits about 1 percent above that. The short-circuit typical is 2.1 A, and Figure 10 shows the peak falling as the input-to-output gap grows."
+      "why": "A real 7805 folds its current limit back as the input-output gap grows, and the simulated limit stays flat near 2.4 A."
     },
     {
       "what": "thermal shutdown and the input diode",
-      "why": "The sheet shuts the regulator down above 150 C. The model has no shutdown, and the power rating warns instead. Reverse current from the output to the input is blocked."
+      "why": "A real 7805 shuts down when it overheats, and the simulated one keeps running while its power rating warns."
     },
     {
       "what": "ripple rejection, noise, and the 1 kHz output impedance",
-      "why": "Ripple rejection is 80 dB typical and output noise is 40 µV typical. Neither is modelled. The 8 mΩ row is the output impedance at 1 kHz. output_resistance is the DC load-regulation slope, about 6.7 mΩ."
+      "why": "A real 7805 passes a little input ripple and adds output noise, and the simulated output has neither."
     }
   ]
 }

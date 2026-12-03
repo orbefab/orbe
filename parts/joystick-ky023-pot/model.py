@@ -3,7 +3,8 @@
 
 Part frame: centred on its turning axis along +Y (rotor faces +Y, base sits on
 z = 0). Three solder pads sit along X at z = 0. The rotor node `rotor` turns
-about +Y with `position` over 60 deg (+/-30 deg thumbstick travel).
+about +Y with `position` over 46 deg (+/-23 deg thumbstick travel, the
+ALPS RKJXV operating angle).
 """
 
 import sys

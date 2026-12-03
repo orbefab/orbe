@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "npn-2n2222-to92",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "NPN transistor, 2N2222A (TO-92)",
   "summary": "General-purpose NPN transistor for switching up to 600 mA, in plastic TO-92, with its leads formed to 2.54 mm (0.1 inch) for a breadboard.",
   "tags": ["transistor", "bjt", "npn", "switch", "amplifier", "through-hole"],
@@ -29,9 +29,9 @@
     },
   },
   "not_simulated": [
-    { "what": "low-current beta", "why": "Beta falls at high current but not at low current, so below about 1 mA the model needs less base current than a real part." },
-    { "what": "switching times", "why": "The capacitances are constant and there is no transit time, so a saturated switch has no storage time." },
-    { "what": "breakdown", "why": "The junctions do not break down. VCEO (40 V) and VEBO (6 V) are not checked." },
-    { "what": "temperature", "why": "The fit is at 25 C and the engine has no temperature." },
+    { "what": "low-current beta", "why": "A real 2N2222's gain falls below about 1 mA, and the simulated one keeps its gain, so it needs less base current there." },
+    { "what": "switching times", "why": "A real saturated transistor takes time to turn off, and the simulated one has no storage time." },
+    { "what": "breakdown", "why": "A real 2N2222 breaks down past 40 V collector-emitter or 6 V emitter-base, and the simulation does not check those limits." },
+    { "what": "temperature", "why": "A real 2N2222 changes with temperature, and the simulated one keeps its 25 C fit." },
   ],
 }

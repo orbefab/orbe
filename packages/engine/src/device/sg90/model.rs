@@ -509,6 +509,28 @@ mod tests {
         assert_eq!(Sg90::target_of(1_450), CENTRE_MDEG);
     }
 
+    /// Servo 1.3.0 `write(90)` sends 1472 µs, which is 92.08° on the 0.5 ms to 2.4 ms travel.
+    /// From the 90° power-on centre at 4.8 V the shaft moves 2.08° at 500 °/s, so it is there
+    /// about 4.2 ms after the pulse and stays.
+    #[test]
+    fn a_stock_write_of_90_settles_near_92_degrees() {
+        let mut dev = servo();
+        power(&mut dev, 4.8);
+        assert_eq!(degrees(&dev), 90.0);
+        pulse(&mut dev, MS, library_us(90));
+        assert_eq!(library_us(90), 1_472);
+        let stop = run(&mut dev, MS + 20 * MS).expect("it arrives inside one frame");
+        let travel_ps = stop.at.as_ps() - MS;
+        assert!(
+            (4 * MS..=5 * MS).contains(&travel_ps),
+            "2.08° at 500 °/s takes about 4.2 ms, it took {travel_ps} ps"
+        );
+        let settled = degrees(&dev);
+        assert!((settled - 92.08).abs() < 0.01, "{settled}");
+        assert!(run(&mut dev, MS + 100 * MS).is_none());
+        assert_eq!(degrees(&dev), settled);
+    }
+
     #[test]
     fn a_pulse_inside_the_dead_band_does_not_move_the_command() {
         let mut dev = servo();

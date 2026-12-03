@@ -10,6 +10,7 @@ use serde::{Serialize, Serializer};
 
 use crate::blob::{Role, Sha256, Source};
 use crate::name::{Name, NameError, Ref};
+use crate::world::Quantity;
 
 /// `Error` means the engine has no trustworthy result.
 /// `Warning` means the result stands and the circuit still has a problem.
@@ -20,9 +21,9 @@ pub enum Severity {
     Warning,
 }
 
-/// Which numeric rule a netlist value broke.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+/// Which numeric rule a netlist value broke. It serializes as its snake_case name alone, so
+/// [`ValueRule::Range`] is `"range"` whatever its bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ValueRule {
     Positive,
     FiniteReciprocal,
@@ -53,13 +54,118 @@ pub enum ValueRule {
     Leds,
     /// A `ws2812`'s `dout.delay` is past 1 µs.
     Delay,
-    /// A world quantity's value, or a B equation's reference temperature, is outside the range
-    /// its quantity's row of the table gives.
-    Range,
+    /// A value is outside its field's own bounds, which the message names in the field's unit.
+    Range(Bounds),
     /// A world-driven field's curve is not finite at an end of its quantity's range.
     Finite,
     /// A linear curve's two points share their world value.
     Distinct,
+    /// A 1-Wire ROM serial number is past 48 bits (`2^48 - 1`).
+    Serial,
+    /// A quadrature encoder's `detents_per_turn` does not divide 4 times its `pulses_per_turn`,
+    /// so a detent is no whole number of quarter steps.
+    Detents,
+}
+
+impl ValueRule {
+    fn name(self) -> &'static str {
+        match self {
+            ValueRule::Positive => "positive",
+            ValueRule::FiniteReciprocal => "finite_reciprocal",
+            ValueRule::FiniteJunction => "finite_junction",
+            ValueRule::BounceRoom => "bounce_room",
+            ValueRule::NonNegative => "non_negative",
+            ValueRule::Fraction => "fraction",
+            ValueRule::BelowOne => "below_one",
+            ValueRule::AboveHigh => "above_high",
+            ValueRule::Hysteresis => "hysteresis",
+            ValueRule::AboveResistance => "above_resistance",
+            ValueRule::AboveDrop => "above_drop",
+            ValueRule::Unsupported => "unsupported",
+            ValueRule::Span => "span",
+            ValueRule::Leds => "leds",
+            ValueRule::Delay => "delay",
+            ValueRule::Range(_) => "range",
+            ValueRule::Finite => "finite",
+            ValueRule::Distinct => "distinct",
+            ValueRule::Serial => "serial",
+            ValueRule::Detents => "detents",
+        }
+    }
+}
+
+impl Serialize for ValueRule {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+/// The bounds a [`ValueRule::Range`] value had to sit in, so its message names the field's own
+/// quantity, unit and ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bounds {
+    /// The range of a world quantity's row of the table, both ends included: a world value, or
+    /// the world end of a part's curve.
+    World(Quantity),
+    /// A whole number of picoseconds from `min_ps` to `max_ps`, both included, which the
+    /// message prints in seconds.
+    Time { min_ps: u64, max_ps: u64 },
+    /// 0 (false) or 1 (true).
+    Bool,
+    /// From `min` to `max` in `unit`, both included. `None` leaves an end open.
+    Span {
+        unit: &'static str,
+        min: Option<f64>,
+        max: Option<f64>,
+    },
+}
+
+impl Bounds {
+    /// The text after `"{part} {field} is "` for a value of `value` in the field's unit.
+    fn message(self, value: f64) -> String {
+        match self {
+            Bounds::World(quantity) => {
+                let row = quantity.row();
+                format!(
+                    "{} {}; {} must be from {} to {} {}",
+                    number_text(value),
+                    row.unit,
+                    row.name,
+                    number_text(row.min),
+                    number_text(row.max),
+                    row.unit
+                )
+            }
+            Bounds::Time { min_ps, max_ps } => format!(
+                "{} s; it must be from {} s to {} s, in whole picoseconds",
+                seconds_text(value),
+                seconds_text(min_ps as f64),
+                seconds_text(max_ps as f64)
+            ),
+            Bounds::Bool => format!("{}; it must be 0 or 1", number_text(value)),
+            Bounds::Span { unit, min, max } => {
+                let end = |v: f64| format!("{} {unit}", number_text(v));
+                let requirement = match (min, max) {
+                    (Some(min), Some(max)) => {
+                        format!("from {} to {}", number_text(min), end(max))
+                    }
+                    (Some(min), None) => format!("at least {}", end(min)),
+                    (None, Some(max)) => format!("at most {}", end(max)),
+                    (None, None) => "finite".to_string(),
+                };
+                format!("{}; it must be {requirement}", end(value))
+            }
+        }
+    }
+}
+
+/// `ps` picoseconds in seconds, with no trailing `.0`.
+fn seconds_text(ps: f64) -> String {
+    let text = number_text(ps / 1e12);
+    match text.strip_suffix(".0") {
+        Some(whole) => whole.to_string(),
+        None => text,
+    }
 }
 
 /// Which rule a world quantity's name broke.
@@ -240,10 +346,36 @@ pub enum ProtocolRule {
     /// An HD44780 module ran a bus cycle with its supply under the module's minimum operating
     /// voltage.
     LowSupply,
+    /// A 1-Wire sensor saw a bus reset with `VDD` at or below 0.1 V (parasite power), which is
+    /// not modelled, and did not answer.
+    ParasitePower,
+    /// A 1-Wire temperature sensor answered `Read Scratchpad [BEh]` with stale data while a
+    /// `Convert T [44h]` conversion was still running.
+    Converting,
+    /// An ultrasonic sensor saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it.
+    TriggerWidth,
+    /// An `mpu6050` took a register access that turns on or reads its FIFO, which is not
+    /// modelled.
+    Fifo,
+    /// An `mpu6050` took a register access that turns on, loads or reads its digital motion
+    /// processor, which is not modelled.
+    Dmp,
+    /// An `mpu6050` took a write that turns on its auxiliary I2C master or bypass, which is not
+    /// modelled.
+    AuxI2c,
+    /// An `mpu6050` took a write that turns on an interrupt or FSYNC, which is not modelled. Its
+    /// INT pin stays undriven.
+    Interrupt,
+    /// An `mpu6050` took a write that turns on low-power cycling or puts an axis in standby, which
+    /// is not modelled. Every axis keeps sampling.
+    LowPower,
+    /// An `mpu6050` took a write that turns on a self-test, which is not modelled. The axes read
+    /// their inputs.
+    SelfTest,
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 23] = [
+    pub(crate) const ALL: [ProtocolRule; 32] = [
         ProtocolRule::Command,
         ProtocolRule::PixelFormat,
         ProtocolRule::SdaWhileSclHigh,
@@ -267,6 +399,15 @@ impl ProtocolRule {
         ProtocolRule::Contrast,
         ProtocolRule::InitBusy,
         ProtocolRule::LowSupply,
+        ProtocolRule::ParasitePower,
+        ProtocolRule::Converting,
+        ProtocolRule::TriggerWidth,
+        ProtocolRule::Fifo,
+        ProtocolRule::Dmp,
+        ProtocolRule::AuxI2c,
+        ProtocolRule::Interrupt,
+        ProtocolRule::LowPower,
+        ProtocolRule::SelfTest,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -300,6 +441,15 @@ impl ProtocolRule {
             "contrast" => Some(ProtocolRule::Contrast),
             "init_busy" => Some(ProtocolRule::InitBusy),
             "low_supply" => Some(ProtocolRule::LowSupply),
+            "parasite_power" => Some(ProtocolRule::ParasitePower),
+            "converting" => Some(ProtocolRule::Converting),
+            "trigger_width" => Some(ProtocolRule::TriggerWidth),
+            "fifo" => Some(ProtocolRule::Fifo),
+            "dmp" => Some(ProtocolRule::Dmp),
+            "aux_i2c" => Some(ProtocolRule::AuxI2c),
+            "interrupt" => Some(ProtocolRule::Interrupt),
+            "low_power" => Some(ProtocolRule::LowPower),
+            "self_test" => Some(ProtocolRule::SelfTest),
             _ => None,
         }
     }
@@ -1145,11 +1295,8 @@ impl Diagnostic {
                 value,
                 rule,
             } => {
-                let world = match part {
-                    Ref::World(quantity) => *quantity,
-                    _ => crate::world::Quantity::Temperature,
-                };
                 let part = namer(part);
+                let number = *value;
                 let byte = *value as u8;
                 let count = *value as u16;
                 let value = number_text(*value);
@@ -1207,22 +1354,24 @@ impl Diagnostic {
                     ValueRule::Delay => {
                         format!("{part} {field} is {value}; it must be at most 1000000")
                     }
-                    ValueRule::Range => {
-                        let row = world.row();
-                        format!(
-                            "{part} {field} is {value} {}; {} must be from {} to {} {}",
-                            row.unit,
-                            row.name,
-                            number_text(row.min),
-                            number_text(row.max),
-                            row.unit
-                        )
+                    ValueRule::Range(bounds) => {
+                        format!("{part} {field} is {}", bounds.message(number))
                     }
                     ValueRule::Finite => {
                         format!("{part} {field} is {value}; it must be finite")
                     }
                     ValueRule::Distinct => {
                         format!("{part} {field} is {value}; it must differ from x0")
+                    }
+                    ValueRule::Serial => {
+                        format!(
+                            "{part} {field} is {value}; it must be a 48-bit integer from 0 to 281474976710655"
+                        )
+                    }
+                    ValueRule::Detents => {
+                        format!(
+                            "{part} {field} is {value}; it must divide 4 times pulses_per_turn, so a detent is a whole number of quarter steps"
+                        )
                     }
                 }
             }
@@ -1738,6 +1887,114 @@ impl Diagnostic {
                 format!(
                     "{part} has its display on with VDD - V0 under the HD44780U LCD voltage floor, so its glass shows no characters; wire V0 to a contrast pot's wiper turned toward VSS, breaking rule {} at {} ps, the first time",
                     rule_text(&ProtocolRule::Contrast),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::ParasitePower,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} saw a 1-Wire reset with VDD at or below 0.1 V and did not answer; parasite power is not modelled, breaking rule {} at {} ps, the first time",
+                    rule_text(&ProtocolRule::ParasitePower),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::Converting,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} answered Read Scratchpad with stale data while a temperature conversion was in progress, breaking rule {} at {} ps, the first time",
+                    rule_text(&ProtocolRule::Converting),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::Fifo,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register access that turns on or reads its FIFO, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::Dmp,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register access that turns on, loads or reads its digital motion processor, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::AuxI2c,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register write that turns on its auxiliary I2C master or bypass, which is not modelled, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::Interrupt,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register write that turns on an interrupt or FSYNC, which is not modelled, so INT stays undriven; poll the data registers instead, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::LowPower,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register write that turns on low-power cycling or axis standby, which is not modelled, so every axis keeps sampling, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: rule @ ProtocolRule::SelfTest,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took a register write that turns on a self-test, which is not modelled, so the axes read their inputs without the self-test response, breaking rule {} at {} ps, the first time",
+                    rule_text(rule),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::TriggerWidth,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} ignored a TRIG pulse shorter than 10 us, breaking rule {} at {} ps, the first time",
+                    rule_text(&ProtocolRule::TriggerWidth),
                     at.as_ps()
                 )
             }

@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "cp2102n-qfn28",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "listed": false,
   "title": "CP2102N USB to serial, QFN-28",
   "summary": "Silicon Labs CP2102N-A02-GQFN28, a USB-to-UART bridge in a 5 x 5 mm QFN-28.",
@@ -117,6 +117,6 @@
       "CHREN", "CHR1", "CHR0", "GPIO3", "GPIO2", "GPIO1", "GPIO0", "GPIO6", "GPIO5", "GPIO4",
       "CTS", "RXD", "DSR"
     ],
-    "why": "The engine has no USB-serial chip. A serial source stands in for TXD and steps sources for DTR and RTS, each behind 100 ohm from Table 3.7 high-drive VOH min (VIO - 0.7 V at -7 mA; low-drive and VOL sink drive are not modeled separately). USB D+ and D- are called DP and DM here because a pin name cannot hold a plus or a minus. The sheet's GPIO names carry a dot, and these drop it. Pin 9 is RSTb. The sheet recommends a 1 kohm pull-up from RSTb to VDD on a device with no VIO pin, and that resistor is not in this part."
+    "why": "The real CP2102N bridges USB to serial, and the simulation keeps only its TX, DTR and RTS outputs, so this pin does nothing."
   }]
 }

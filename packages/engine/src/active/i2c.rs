@@ -14,9 +14,8 @@ pub(crate) const DATA_HOLD_PS: u64 = 300_000;
 
 use orbe_model::{Ack, Dir, Drive, I2cTarget, Time};
 
-use super::native::{Hosting, Port};
+use super::native::{Env, Hosting, Port};
 use crate::diagnostic::ProtocolRule;
-use crate::world::World;
 
 /// The bus a device declares: its address, and which of its watches are SCL, SDA and the pin
 /// that holds the bus in reset while it reads low.
@@ -53,41 +52,41 @@ pub(crate) trait Target {
     fn stop(&mut self, at: Time);
 }
 
-/// A device's calls in one landing, in the world they read.
+/// A device's calls in one landing, in the environment they read.
 struct Calls<'a, D> {
     dev: &'a mut Hosting<D>,
-    world: &'a World,
+    env: Env<'a>,
 }
 
 impl<D: I2cTarget> Target for Calls<'_, D> {
     fn awake(&mut self) -> bool {
         self.dev
-            .call(self.world, Time::ZERO, |device, _cx| device.awake())
+            .call(self.env, Time::ZERO, |device, _cx| device.awake())
     }
 
     fn start(&mut self, at: Time, dir: Dir) {
         self.dev
-            .call(self.world, at, |device, cx| device.start(cx, at, dir));
+            .call(self.env, at, |device, cx| device.start(cx, at, dir));
     }
 
     fn write(&mut self, at: Time, byte: u8) -> Ack {
         self.dev
-            .call(self.world, at, |device, cx| device.write(cx, at, byte))
+            .call(self.env, at, |device, cx| device.write(cx, at, byte))
     }
 
     fn read(&mut self, at: Time) -> u8 {
         self.dev
-            .call(self.world, at, |device, cx| device.read(cx, at))
+            .call(self.env, at, |device, cx| device.read(cx, at))
     }
 
     fn master_ack(&mut self, at: Time, more: bool) {
         self.dev
-            .call(self.world, at, |device, cx| device.master_ack(cx, at, more));
+            .call(self.env, at, |device, cx| device.master_ack(cx, at, more));
     }
 
     fn stop(&mut self, at: Time) {
         self.dev
-            .call(self.world, at, |device, cx| device.stop(cx, at));
+            .call(self.env, at, |device, cx| device.stop(cx, at));
     }
 }
 
@@ -434,12 +433,12 @@ impl<D: I2cTarget> Port<D> for Engine {
         Engine::due_at(*self)
     }
 
-    fn take_due(&mut self, _dev: &mut Hosting<D>, _world: &World, at: Time) -> bool {
+    fn take_due(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, at: Time) -> bool {
         Engine::take_due(self, at);
         false
     }
 
-    fn input(&mut self, dev: &mut Hosting<D>, world: &World, at: Time, levels: &[bool]) {
+    fn input(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, levels: &[bool]) {
         let Bus {
             scl,
             sda,
@@ -450,13 +449,7 @@ impl<D: I2cTarget> Port<D> for Engine {
         } = self.bus;
         self.address_bit = address_high.is_some_and(|pin| levels[pin]);
         let reset = reset.is_some_and(|pin| !levels[pin]) || power.iter().any(|&pin| !levels[pin]);
-        self.edge(
-            at,
-            levels[scl],
-            levels[sda],
-            reset,
-            &mut Calls { dev, world },
-        );
+        self.edge(at, levels[scl], levels[sda], reset, &mut Calls { dev, env });
     }
 
     fn broke(&self, found: &mut Vec<(ProtocolRule, Time)>) {

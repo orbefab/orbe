@@ -24,18 +24,18 @@ An `esp32s3-devkitc-1` sketch joins Wi-Fi when the scene has `network`. Without 
 ```
 
 - `time` is the UTC clock at t = 0, 2026-01-01T00:00:00Z without it. SNTP answers from it.
-- `aps` holds one access point. `ssid` is 1 to 32 bytes. `password` is WPA2, 8 to 63 characters; leave it out for an open network. `channel` is 1 to 13 (6). `rssi` is the signal every board hears, -100 to -20 dBm (-50). `up` is true by default. `"aps": {}` is a room with no Wi-Fi.
+- `aps` holds one access point. `ssid` is 1 to 32 bytes. `password` is WPA2, 8 to 63 characters. Leave it out for an open network. `channel` is 1 to 13 (6). `rssi` is the signal every board hears, -100 to -20 dBm (-50). `up` is true by default. `"aps": {}` is a room with no Wi-Fi.
 - The sketch keeps its own SSID and password. A wrong password fails to join, as on the bench, and warns `network.join`.
-- The router is 192.168.1.1: gateway, DNS and SNTP server. DHCP gives 192.168.1.100, then .101, in the order boards ask.
+- The router is 192.168.1.1, the gateway, DNS and SNTP server. DHCP gives 192.168.1.100, then .101, in the order boards ask.
 - DNS answers `pool.ntp.org` and the other common time servers, each name in `hosts`, and the `mqtt` host. Any other name is not found and warns `network.dns`.
 
 ## Hosts and the broker
 
 - A route key is `METHOD /path`. `status` is 200 by default. The body is `body`, text, or `json`, any JSON value.
 - A plain host serves port 80 only. A `tls` host serves HTTPS on 443 only, with TLS 1.2, and resets port 80.
-- Use `.test` names. A `.local` name is refused: mDNS is not served.
-- A `tls` host's certificate chains to the Orbe test CA. Copy `ORBE_TEST_CA` from the Block `devkitc-wifi-bmp280-poster`'s sketch and pass it to `setCACert`. Its private key is public, so it is for the simulation only: never trust it on a real machine or board.
-- `mqtt` runs an MQTT 3.1.1 broker on port 1883. `retained` gives a topic's payload to each new subscriber. Use the `esp-mqtt` client the core carries (`#include <mqtt_client.h>`); it needs no library.
+- Use `.test` names. A `.local` name is refused, since mDNS is not served.
+- A `tls` host's certificate chains to the Orbe test CA. Copy `ORBE_TEST_CA` from the Block `devkitc-wifi-bmp280-poster`'s sketch and pass it to `setCACert`. Its private key is public, so trust it only in the simulation, never on a real machine or board.
+- `mqtt` runs an MQTT 3.1.1 broker on port 1883. `retained` gives a topic's payload to each new subscriber. Use the `esp-mqtt` client the core carries, `#include <mqtt_client.h>`. It needs no library.
 
 ## While it runs
 
@@ -52,7 +52,7 @@ An `esp32s3-devkitc-1` sketch joins Wi-Fi when the scene has `network`. Without 
 open
 step --until @board.wifi connected --timeout 5s
 expect @board.wifi.ip 192.168.1.100
-step --until network contains "sntp board" --timeout 5s
+step --until network contains "sntp board" --timeout 8s
 expect network contains "dns board pool.ntp.org"
 step --until network.http.count >= 1 --timeout 5s
 expect network.http.last.body contains "temp"

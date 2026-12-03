@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Bumps the workspace version in Cargo.toml, docs/engine/run-folder.md and Cargo.lock, and fails
+# unless Cargo.lock changes only the workspace crates' version lines.
+# Usage: scripts/bump-version.sh X.Y.Z
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ $# -ne 1 || ! $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "usage: scripts/bump-version.sh X.Y.Z" >&2
+  exit 2
+fi
+new=$1
+files=(Cargo.toml Cargo.lock docs/engine/run-folder.md)
+if ! git diff --quiet HEAD -- "${files[@]}"; then
+  echo "bump-version.sh: ${files[*]} have uncommitted changes" >&2
+  exit 1
+fi
+
+old=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+if [[ -z $old || $old == "$new" ]]; then
+  echo "bump-version.sh: workspace version is '$old', nothing to bump to $new" >&2
+  exit 1
+fi
+
+sed -i "/^\[workspace\.package\]/,/^\[/s/^version = \"$old\"$/version = \"$new\"/" Cargo.toml
+sed -i -e "s/\"engine_version\": \"$old\"/\"engine_version\": \"$new\"/" \
+  -e "s/The current values are 0 and \`$old\`\./The current values are 0 and \`$new\`./" \
+  docs/engine/run-folder.md
+if [[ $(git diff --numstat -- docs/engine/run-folder.md | cut -f1) != 2 ]]; then
+  echo "bump-version.sh: docs/engine/run-folder.md does not name $old twice" >&2
+  exit 1
+fi
+cargo update --workspace --offline
+
+other=$(git diff -U0 -- Cargo.lock | grep '^[-+][^-+]' | grep -vx -e "-version = \"$old\"" -e "+version = \"$new\"" || true)
+if [[ -n $other ]]; then
+  printf 'bump-version.sh: Cargo.lock changed more than workspace versions:\n%s\n' "$other" >&2
+  exit 1
+fi
+echo "bumped $old -> $new"

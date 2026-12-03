@@ -9,11 +9,11 @@ export interface BlockFiles {
   readonly files: ReadonlyMap<string, Uint8Array>;
 }
 
-/** Fetches the bytes at a URL, or rejects. */
-export type Get = (url: URL) => Promise<Uint8Array>;
+/** Fetches the bytes at a URL, or rejects. `cache: "reload"` skips the HTTP cache. */
+export type Get = (url: URL, init?: { readonly cache?: "reload" }) => Promise<Uint8Array>;
 
-export const fetchBytes: Get = async (url) => {
-  const response = await fetch(url);
+export const fetchBytes: Get = async (url, init) => {
+  const response = await fetch(url, init?.cache === undefined ? undefined : { cache: init.cache });
   if (!response.ok) throw new Error(`${url.href} answered ${response.status}`);
   return new Uint8Array(await response.arrayBuffer());
 };
@@ -97,7 +97,7 @@ async function load(
   if (row.type !== type) throw new Error(`${wanted} is a ${row.type}, not a ${type}`);
   if (row.url !== `${row.name}@${row.version}.json`) throw new Error(`${wanted}'s record is at ${row.url}`);
   const at = new URL(row.url, index);
-  const record = parse(await checked(await get(at), at, row, `${wanted}'s record`), `${wanted}'s record`) as ItemRecord;
+  const record = parse(await checked(get, at, row, `${wanted}'s record`), `${wanted}'s record`) as ItemRecord;
   if (record.name !== row.name || record.type !== row.type || record.version !== row.version) {
     throw new Error(`${row.url} holds ${record.type} ${record.name}@${record.version}`);
   }
@@ -108,7 +108,7 @@ async function load(
     record.files.map(async (file) => {
       if (file.url !== `files/${file.sha256}`) throw new Error(`${row.url} puts ${file.path} at ${file.url}`);
       const url = new URL(file.url, at);
-      files.set(file.path, await checked(await get(url), url, file, `${row.url}'s ${file.path}`));
+      files.set(file.path, await checked(get, url, file, `${row.url}'s ${file.path}`));
     })
   );
   const lines = [...record.files]
@@ -120,17 +120,34 @@ async function load(
   return { record, files };
 }
 
-/** `body`, once its size and SHA-256 are the ones `want` lists. */
+/** The bytes at `url`, once their size and SHA-256 are the ones `want` lists. A miss fetches
+ * once more with the HTTP cache skipped. A browser can keep an older copy for a year under an
+ * immutable header, and only the second miss is reported. */
 async function checked(
-  body: Uint8Array,
+  get: Get,
   url: URL,
   want: { readonly sha256: string; readonly bytes: number },
   what: string
 ): Promise<Uint8Array> {
-  if (body.byteLength !== want.bytes) throw new Error(`${what} at ${url.href} is ${body.byteLength} bytes, not ${want.bytes}`);
+  const first = await get(url);
+  const missed = await mismatch(first, url, want, what);
+  if (missed === undefined) return first;
+  const second = await get(url, { cache: "reload" });
+  const again = await mismatch(second, url, want, what);
+  if (again !== undefined) throw new Error(again);
+  return second;
+}
+
+async function mismatch(
+  body: Uint8Array,
+  url: URL,
+  want: { readonly sha256: string; readonly bytes: number },
+  what: string
+): Promise<string | undefined> {
+  if (body.byteLength !== want.bytes) return `${what} at ${url.href} is ${body.byteLength} bytes, not ${want.bytes}`;
   const hex = await sha256(body);
-  if (hex !== want.sha256) throw new Error(`${what} at ${url.href} has SHA-256 ${hex}, not ${want.sha256}`);
-  return body;
+  if (hex !== want.sha256) return `${what} at ${url.href} has SHA-256 ${hex}, not ${want.sha256}`;
+  return undefined;
 }
 
 /** Step 5 of the contract: paths every platform can hold, each once, case aside. */

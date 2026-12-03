@@ -13,7 +13,7 @@
 {
   "format": 7,
   "part": "esp32s3-qfn56",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "ESP32-S3, QFN-56",
   "summary": "Espressif ESP32-S3, a dual-core Xtensa LX7 microcontroller with Wi-Fi and Bluetooth LE, in a 7 x 7 mm QFN-56.",
   "tags": ["microcontroller", "esp32-s3", "qfn"],
@@ -69,12 +69,12 @@
     }
   },
   "not_simulated": [
-    { "what": "clamp diodes", "why": "No protection diode conducts, so a GPIO driven past VCC or below GND stays where the circuit drives it and draws no clamp current. `rating.voltage` reports the pin, and the chip keeps running." },
-    { "what": "LNA_IN", "pins": ["LNA_IN"], "why": "Table 2-1 pin 1 is the RF input. The esp32s3 kind has no radio." },
-    { "what": "CHIP_PU", "pins": ["CHIP_PU"], "why": "Table 2-1 pin 4 is the chip enable. Table 5-4 gives VIH_nRST and VIL_nRST. The kind has no reset pin, so this pin does not reset the model." },
-    { "what": "VDD_SPI", "pins": ["VDD_SPI"], "why": "Table 2-11: pin 29 is an input or an output for the in-package and off-package flash and PSRAM. The kind has one supply, VCC, and does not model that regulator." },
-    { "what": "GPIO33 to GPIO37", "pins": ["GPIO33", "GPIO34", "GPIO35", "GPIO36", "GPIO37"], "why": "The kind gives GPIO33 to GPIO37 to the in-package PSRAM and has no pad for them." },
-    { "what": "XTAL_P and XTAL_N", "pins": ["XTAL_P", "XTAL_N"], "why": "Table 2-1 pins 54 and 53 are the crystal. The kind's clock is a fixed 40 MHz, so these pins are not the clock." },
-    { "what": "power-on restart", "why": "When VCC falls to or below 2.44 V (ESP-IDF v5.5.5 CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7; ESP32-S3 Series Datasheet v2.2 Section 2.5.3), the chip stops running and releases every GPIO. When VCC rises back to 3.0 V (ESP32-S3 Series Datasheet v2.2 Section 5.2, Table 5-2 minimum recommended operating VDD) after power loss, the run stops with `chip.power_on_restart` because booting again from power-on is not simulated yet." }
+    { "what": "clamp diodes", "why": "A real GPIO's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current." },
+    { "what": "LNA_IN", "pins": ["LNA_IN"], "why": "The real chip's radio receives on this pin, and the simulated chip has no radio, so this pin does nothing." },
+    { "what": "CHIP_PU", "pins": ["CHIP_PU"], "why": "Pulling this pin low resets the real chip, and the simulated chip has no reset pin, so this pin does nothing." },
+    { "what": "VDD_SPI", "pins": ["VDD_SPI"], "why": "The real chip powers its flash and PSRAM from this pin, and the simulated chip has a single supply, so this pin does nothing." },
+    { "what": "GPIO33 to GPIO37", "pins": ["GPIO33", "GPIO34", "GPIO35", "GPIO36", "GPIO37"], "why": "Inside the real package these pins serve the PSRAM, and the simulated chip gives them no pad." },
+    { "what": "XTAL_P and XTAL_N", "pins": ["XTAL_P", "XTAL_N"], "why": "A crystal on this pin sets the real chip's clock, and the simulated chip runs from a fixed 40 MHz clock instead." },
+    { "what": "power-on restart", "why": "A real ESP32-S3 boots again when its supply returns after a brown-out, and the simulation stops the run there instead." }
   ]
 }

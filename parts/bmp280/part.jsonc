@@ -6,7 +6,7 @@
 {
   "format": 7,
   "part": "bmp280",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "title": "BMP280 temperature and pressure sensor",
   "summary": "Bosch BMP280 barometric pressure and temperature sensor in an 8-pad 2.0 x 2.5 mm LGA. It talks I2C: SDO low is 0x76, SDO high is 0x77.",
   "tags": ["bmp280", "temperature", "thermometer", "pressure", "barometer", "altimeter", "sensor", "i2c", "lga"],
@@ -147,27 +147,27 @@
   "not_simulated": [
     {
       "what": "SPI",
-      "why": "CSB low selects SPI (section 5.3). The part does not answer on I2C then, and the first time is chip.protocol rule spi. No SPI transfer is modelled. spi3w_en set to 1 is rule spi3w."
+      "why": "The real BMP280 talks SPI when CSB is low, and the simulated one talks only I2C and flags any SPI use."
     },
     {
       "what": "NVM copy",
-      "why": "im_update is 1 while the trimming words are copied at power-on and before each conversion (section 4.3.3). That copy takes no time here, so the bit stays 0 and the words are readable from t = 0."
+      "why": "A real BMP280 briefly sets im_update while it copies its trimming words, and the simulated copy is instant, so the bit stays 0."
     },
     {
       "what": "the supply current's maximum column, and a separate VDDIO current",
-      "why": "VDD draws Table 2's typical: 0.1 µA asleep, 0.2 µA in the standby of normal mode, 325 µA while temperature is measured and 720 µA while pressure is measured. The maximum column is not used, and VDDIO draws none of its own."
+      "why": "A real BMP280's draw varies from part to part and VDDIO draws its own current, and the simulated sensor draws the typical figures from VDD only."
     },
     {
       "what": "damage past Table 3",
-      "why": "Above 3.6 V on VDD or VDDIO, or with an interface pin past VDDIO + 0.3 V, the part keeps answering and rating.voltage warns. A real part there may drift or fail. Below 1.71 V on VDD or 1.2 V on VDDIO it is off and draws nothing."
+      "why": "A real BMP280 may drift or fail past its absolute maximum voltages, and the simulated one keeps answering while its voltage rating warns."
     },
     {
       "what": "accuracy",
-      "why": "A compensated read is the world's value, clamped to -40 to 85 °C and 300 to 1100 hPa, then quantized by the 20-bit sample and the integer formulas. The sheet allows ±1.0 °C from 0 to 65 °C, its full accuracy range (Table 2), and ±1 hPa absolute."
+      "why": "A real BMP280 reads within about 1 C and 1 hPa of the truth, and the simulated one reads the scene's exact value, limited only by its resolution."
     },
     {
       "what": "temperature past the operating range",
-      "why": "Below -40 °C or above 85 °C (Table 2, operational) the part keeps answering, reads the nearer end, and rating.temperature warns. The sheet states no reading out there; a real part may drift or fail."
+      "why": "A real BMP280 may drift or fail outside -40 to 85 C, and the simulated one keeps answering with the nearer end of that range."
     }
   ]
 }

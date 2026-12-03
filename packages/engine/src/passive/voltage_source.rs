@@ -177,7 +177,10 @@ impl Kind for VoltageSource {
     fn next_change_after(&self, at: Time) -> Option<Time> {
         self.voltage.next_change_after(at)
     }
-    fn level(&self) -> Option<LevelField<'_>> {
+    fn level(&self, field: &str) -> Option<LevelField<'_>> {
+        if field != "voltage" {
+            return None;
+        }
         let schedule = self.voltage.as_steps()?;
         Some(LevelField {
             schedule,
@@ -185,8 +188,13 @@ impl Kind for VoltageSource {
             unit: VOLT,
         })
     }
-    fn level_mut(&mut self) -> Option<&mut Schedule<Value>> {
-        self.voltage.steps_mut()
+    fn level_mut(&mut self, field: &str) -> Option<&mut Schedule<Value>> {
+        (field == "voltage")
+            .then(|| self.voltage.steps_mut())
+            .flatten()
+    }
+    fn has_level(&self) -> bool {
+        self.voltage.as_steps().is_some()
     }
     fn serial(&self) -> Option<SerialField<'_>> {
         let waveform = self.voltage.as_serial()?;

@@ -121,7 +121,7 @@ fn every_url_holds_the_bytes_its_hash_names() {
             "{url}: the folder hash is over the files it lists"
         );
     }
-    let block = record(&registry.output, "nano-button-led@0.3.3");
+    let block = record(&registry.output, "nano-button-led@0.3.5");
     assert_eq!(
         block["license"],
         "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1"
@@ -147,7 +147,7 @@ fn the_repo_names_the_official_registry() {
 #[test]
 fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build() {
     let registry = build(&repo()).unwrap();
-    let block = record(&registry.output, "nano-button-led@0.3.3");
+    let block = record(&registry.output, "nano-button-led@0.3.5");
     let deps: Vec<&str> = block["registryDependencies"]
         .as_array()
         .unwrap()
@@ -155,19 +155,19 @@ fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build() {
         .map(|dep| dep.as_str().unwrap())
         .collect();
     for direct in [
-        "nano-board@0.2.4",
-        "tactile-switch-6mm@0.2.1",
-        "resistor-axial@0.2.1",
-        "led-5mm@0.3.2",
+        "nano-board@0.2.6",
+        "tactile-switch-6mm@0.2.2",
+        "resistor-axial@0.2.2",
+        "led-5mm@0.3.3",
     ] {
         assert!(deps.contains(&direct), "{direct} in {deps:?}");
     }
-    let board = record(&registry.output, "nano-board@0.2.4");
+    let board = record(&registry.output, "nano-board@0.2.6");
     for through_the_board in board["registryDependencies"].as_array().unwrap() {
         assert!(deps.contains(&through_the_board.as_str().unwrap()));
     }
     assert_eq!(block["board"], "nano-board");
-    assert_eq!(block["version"], "0.3.3");
+    assert_eq!(block["version"], "0.3.5");
 }
 
 #[test]
@@ -634,6 +634,71 @@ fn a_required_param_with_no_example_is_refused_at_that_param() {
             hint: "add \"example\" with a value a scene could set".into(),
         }]
     );
+}
+
+#[test]
+fn step_that_does_not_divide_range_is_refused_at_registry_build() {
+    for step in ["0.3", "2"] {
+        let part = format!(
+            r#"{{
+  "format": 8,
+  "part": "lamp",
+  "version": "1.2.0",
+  "title": "Lamp",
+  "license": "MIT",
+  "pins": {{ "a": [1], "b": [2] }},
+  "params": {{
+    "resistance": {{ "unit": "ohm", "min": 0.1, "max": 0.9, "step": {step}, "default": 0.1, "sets": "/resistance" }}
+  }},
+  "model": {{
+    "kind": "resistor",
+    "resistance": {{ "value": 0.1, "unit": "ohm", "source": "user" }},
+    "ratings": {{ "power": null }}
+  }}
+}}
+"#
+        );
+        let src = third_party();
+        put(src.path(), "parts/lamp/part.jsonc", &part);
+        fs::remove_dir_all(src.path().join("blocks")).unwrap();
+        let found = match build(src.path()) {
+            Err(Error::Check(found)) => found,
+            Err(other) => panic!("step {step}: {other}"),
+            Ok(_) => panic!("step {step}: the build accepted a step that does not divide 0.1..0.9"),
+        };
+        assert!(
+            found.iter().any(|d| d.code == Code::Param
+                && d.file == "parts/lamp/part.jsonc"
+                && d.message.contains("resistance")
+                && d.message.contains("0.1")
+                && d.message.contains("0.9")
+                && d.message.contains(step)),
+            "step {step}: {found:#?}"
+        );
+    }
+
+    // A step that divides the range (0.02..4 step 0.01) still builds cleanly.
+    let valid = r#"{
+  "format": 8,
+  "part": "lamp",
+  "version": "1.2.0",
+  "title": "Lamp",
+  "license": "MIT",
+  "pins": { "a": [1], "b": [2] },
+  "params": {
+    "resistance": { "unit": "ohm", "min": 0.02, "max": 4, "step": 0.01, "default": 0.5, "sets": "/resistance" }
+  },
+  "model": {
+    "kind": "resistor",
+    "resistance": { "value": 0.5, "unit": "ohm", "source": "user" },
+    "ratings": { "power": null }
+  }
+}
+"#;
+    let src = third_party();
+    put(src.path(), "parts/lamp/part.jsonc", valid);
+    fs::remove_dir_all(src.path().join("blocks")).unwrap();
+    build(src.path()).expect("0.02..4 step 0.01 must build cleanly");
 }
 
 #[test]

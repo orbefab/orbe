@@ -1,0 +1,8 @@
+{
+  "part": "ec11-switch",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "lead-D", "also": [], "at": [-2.5, 7.0, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 2, "node": "lead-E", "also": [], "at": [2.5, 7.0, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"}
+  ]
+}

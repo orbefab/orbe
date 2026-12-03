@@ -180,6 +180,7 @@ pub(crate) fn pin_ratings(dev: &Hd44780I2c) -> Option<PinRatings> {
         gnd: (Hd44780I2c::PINS[GND], dev.pins[GND]),
         windows,
         supply_mins,
+        supply_max: None,
     })
 }
 

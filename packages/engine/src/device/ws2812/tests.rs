@@ -1,7 +1,7 @@
 use crate::world::World;
 use orbe_model::{Drive, Pulses, Stop, Time};
 
-use crate::active::native::Hosted;
+use crate::active::native::{Env, Hosted};
 use crate::diagnostic::ProtocolRule;
 use crate::leds::{self, Chain};
 use crate::link::{Answers, LinkRow, Record, RecordKind};
@@ -71,18 +71,24 @@ impl Core {
     }
 
     fn run_until(&mut self, limit: Time) -> Option<Stop> {
-        self.hosted.run_until(&World::default(), limit)
+        self.hosted
+            .run_until(Env::world_only(&World::default()), limit)
     }
 
     fn input(&mut self, at: Time, levels: &[bool]) {
-        self.hosted.input(&World::default(), at, levels);
+        self.hosted
+            .input(Env::world_only(&World::default()), at, levels);
     }
 
     fn land(&mut self, start: Time, idle: bool, pulses: &[(bool, u64)], end: Time) {
         let row = record(start.as_ps(), idle, pulses);
         debug_assert_eq!(row.record.end, end);
-        self.hosted
-            .take(&World::default(), end, &[row], &mut Answers::default());
+        self.hosted.take(
+            Env::world_only(&World::default()),
+            end,
+            &[row],
+            &mut Answers::default(),
+        );
     }
 
     fn observed(&self) -> Chain {

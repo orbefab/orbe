@@ -88,7 +88,7 @@ fn a_relay_keeps_its_fields_and_has_its_coil_s_i_v_and_p() {
         [Quantity::I, Quantity::V, Quantity::P]
     );
     assert!(part.model.ratings().is_empty());
-    assert!(part.model.level().is_none());
+    assert!(part.model.level("coil").is_none());
 }
 
 #[test]

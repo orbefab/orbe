@@ -100,12 +100,21 @@ impl Inputs {
                     | Chip::Hd44780(_)
                     | Chip::Cst816(_)
                     | Chip::Dht22(_)
+                    | Chip::Ds18b20(_)
+                    | Chip::HcSr501(_)
                     | Chip::Bmp280(_)
+                    | Chip::Mpu6050(_)
                     | Chip::Hc595(_)
+                    | Chip::HcSr04(_)
                     | Chip::Ws2812(_)
                     | Chip::PulsesReplay(_)
                     | Chip::Esp32s3(_)
-                    | Chip::Sg90(_) => {
+                    | Chip::Sg90(_)
+                    | Chip::QuadratureEncoder(_) => {
+                        debug_assert!(is_active(id));
+                    }
+                    #[cfg(any(test, feature = "test-live"))]
+                    Chip::TestLive(_) => {
                         debug_assert!(is_active(id));
                     }
                     Chip::Ne555(_) => {

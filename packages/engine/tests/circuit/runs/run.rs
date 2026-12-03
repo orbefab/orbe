@@ -33,12 +33,13 @@ fn codes_and_refs(doc: &serde_json::Value) -> Vec<(String, String)> {
         .unwrap()
         .iter()
         .map(|d| {
-            let refs = d["refs"].as_array().unwrap();
-            assert_eq!(refs.len(), 1, "{d}");
-            (
-                d["code"].as_str().unwrap().to_string(),
-                refs[0].as_str().unwrap().to_string(),
-            )
+            let refs: Vec<&str> = d["refs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r.as_str().unwrap())
+                .collect();
+            (d["code"].as_str().unwrap().to_string(), refs.join(" "))
         })
         .collect()
 }
@@ -293,9 +294,20 @@ fn each_transient_example_writes_a_trace_whose_row_0_is_the_operating_point() {
             // no warning.
             assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
             assert_kept_resets(&name, &doc, 0);
-        } else if name == "esp32s3-ring" || name == "esp32s3-pulls" {
+        } else if name == "esp32s3-ring" {
             // Start-up's radio and reset writes are quiet.
             assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
+        } else if name == "esp32s3-pulls" {
+            // The sketch reads GPIO44 once with both pulls off on a pad that holds only 2 pF.
+            assert_eq!(
+                found,
+                vec![(
+                    "chip.floating_input".to_string(),
+                    "#u1.pin.GPIO44 #net.pad".to_string()
+                )],
+                "{name}: {}",
+                doc["diagnostics"]
+            );
         } else if name == "esp32s3-adc" {
             // GPIO6's pad read and the start-up resets are quiet.
             assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);

@@ -58,12 +58,16 @@ const CHOICE: Shape = Shape::Obj(
 
 const PARAM_KEYS: &[(&str, Shape)] = &[
     ("unit", Shape::Str),
+    ("bool", Shape::Bool),
     ("choices", Shape::Map(&CHOICE)),
     ("file", Shape::Str),
     ("as", Shape::Word(&["text", "blob"])),
     ("default", Shape::Any),
     ("example", Shape::Any),
     ("required", Shape::Bool),
+    ("min", Shape::Num),
+    ("max", Shape::Num),
+    ("step", Shape::Num),
     ("min_exclusive", Shape::Num),
     ("max_exclusive", Shape::Num),
     ("sets", Shape::Str),
@@ -76,9 +80,10 @@ const PARAM: Shape = Shape::Obj("a param declaration", PARAM_KEYS);
 pub(crate) enum ParamShape {
     Choice,
     File,
+    Bool,
     Number,
-    /// No unit, choices or file: a part with children hands the value to a child, whose param
-    /// checks it.
+    /// No unit, choices, file or bool: a part with children hands the value to a child, whose
+    /// param checks it.
     Through,
 }
 
@@ -98,6 +103,12 @@ const PARAM_KINDS: &[(ParamShape, &str, Option<&str>, &[&str])] = &[
         &["file", "as", "default", "example", "required", "sets"],
     ),
     (
+        ParamShape::Bool,
+        "a bool param",
+        Some("bool"),
+        &["bool", "default", "example", "required", "sets", "live"],
+    ),
+    (
         ParamShape::Number,
         "a number param",
         Some("unit"),
@@ -106,6 +117,9 @@ const PARAM_KINDS: &[(ParamShape, &str, Option<&str>, &[&str])] = &[
             "default",
             "example",
             "required",
+            "min",
+            "max",
+            "step",
             "min_exclusive",
             "max_exclusive",
             "sets",
@@ -190,6 +204,7 @@ const JOINT: Shape = Shape::Obj(
         ("turn", Shape::List(&Shape::Num)),
         ("range", VALUE),
         ("by", Shape::Str),
+        ("continuous", Shape::Bool),
     ],
 );
 

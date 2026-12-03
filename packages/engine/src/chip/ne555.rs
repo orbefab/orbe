@@ -169,6 +169,103 @@ mod tests {
         }
     }
 
+    /// TRIG and THRES on one 10 kohm and 100 nF to `to`, from `initial` V, so tau = 1 ms. The
+    /// logic summaries of OUT, TRIG and THRES after 2 ms.
+    fn rc_on_trig_and_thres(to: &str, initial: f64) -> [crate::logic::SignalSummary; 3] {
+        use crate::name::Ref;
+        let value = |v: f64, unit: &str| format!(r#"{{ "value": {v:?}, "unit": "{unit}" }}"#);
+        let json = format!(
+            r#"{{
+              "version": 1,
+              "seed": 0,
+              "analysis": {{ "transient": {{ "stop_ps": 2000000000, "max_step_ps": 100000000, "grid_ps": 100000000 }} }},
+              "ground": "gnd",
+              "nets": ["gnd", "vcc", "rc", "out", "cont", "dis"],
+              "parts": [
+                {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "vcc", "n": "gnd" }},
+                  "voltage": {} }},
+                {{ "name": "rt", "kind": "resistor", "pins": {{ "a": "rc", "b": "{to}" }},
+                  "resistance": {}, "ratings": {{ "power": null }} }},
+                {{ "name": "ct", "kind": "capacitor", "pins": {{ "a": "rc", "b": "gnd" }},
+                  "capacitance": {}, "initial": {} }},
+                {{ "name": "u1", "kind": "ne555",
+                  "pins": {{ "gnd": "gnd", "trig": "rc", "out": "out", "reset": "vcc",
+                            "cont": "cont", "thres": "rc", "disch": "dis", "vcc": "vcc" }},
+                  "ladder_resistance": {}, "reset_threshold": {},
+                  "discharge": {{ "on_resistance": {}, "off_resistance": {} }},
+                  "supply_resistance": {},
+                  "output": {{ "high_drop": {}, "high_resistance": {}, "low_drop": {}, "low_resistance": {} }} }}
+              ]
+            }}"#,
+            value(5.0, "V"),
+            value(10e3, "ohm"),
+            value(100e-9, "F"),
+            value(initial, "V"),
+            value(5000.0, "ohm"),
+            value(0.7, "V"),
+            value(18.75, "ohm"),
+            value(2.5e8, "ohm"),
+            value(1875.0, "ohm"),
+            value(0.9, "V"),
+            value(8.0, "ohm"),
+            value(1.0 / 60.0, "V"),
+            value(50.0 / 3.0, "ohm"),
+        );
+        let netlist = crate::netlist::parse(json.as_bytes()).expect("the netlist parses");
+        let results = crate::simulate(&netlist);
+        assert!(
+            results.diagnostics().is_empty(),
+            "{:?}",
+            results.diagnostics()
+        );
+        let logic = results.observations().logic().expect("an ne555 has logic");
+        let signal = |name: &str| logic.0[&name.parse::<Ref>().unwrap()];
+        [
+            signal("#u1.logic.out"),
+            signal("#u1.logic.trig"),
+            signal("#u1.logic.thres"),
+        ]
+    }
+
+    /// 1 ms * ln 3, where the RC crosses VCC / 3 falling and 2 VCC / 3 rising.
+    const CROSSING_PS: f64 = 1e9 * 1.098_612_288_668_11;
+
+    /// The RC starts at 5 V and falls toward GND. THRES above CONT holds OUT low, and TRIG falling
+    /// under VCC / 3 sets it at tau * ln 3. OUT changes at the very picosecond TRIG's comparator
+    /// does.
+    #[test]
+    fn the_output_switches_at_the_trig_crossing() {
+        let [out, trig, _] = rc_on_trig_and_thres("gnd", 5.0);
+        assert_eq!(out.initial, Level::Low);
+        assert_eq!(out.count, 1, "{out:?}");
+        assert_eq!(out.end, Level::High);
+        assert_eq!(trig.count, 1, "{trig:?}");
+        let at = out.first.expect("OUT switches").as_ps();
+        assert_eq!(Some(at), trig.first.map(|t| t.as_ps()));
+        assert!(
+            (at as f64 - CROSSING_PS).abs() < 1e6,
+            "OUT switched at {at} ps, the RC crosses VCC / 3 at {CROSSING_PS} ps"
+        );
+    }
+
+    /// The RC starts at 0 V and rises toward VCC. TRIG under VCC / 3 holds OUT high, and THRES
+    /// rising over CONT resets it at tau * ln 3. OUT changes at the very picosecond THRES's
+    /// comparator does.
+    #[test]
+    fn the_output_switches_at_the_thres_crossing() {
+        let [out, _, thres] = rc_on_trig_and_thres("vcc", 0.0);
+        assert_eq!(out.initial, Level::High);
+        assert_eq!(out.count, 1, "{out:?}");
+        assert_eq!(out.end, Level::Low);
+        assert_eq!(thres.count, 1, "{thres:?}");
+        let at = out.first.expect("OUT switches").as_ps();
+        assert_eq!(Some(at), thres.first.map(|t| t.as_ps()));
+        assert!(
+            (at as f64 - CROSSING_PS).abs() < 1e6,
+            "OUT switched at {at} ps, the RC crosses 2 VCC / 3 at {CROSSING_PS} ps"
+        );
+    }
+
     #[test]
     fn signals_are_in_name_order_and_inputs_show_their_comparator() {
         assert!(SIGNALS.is_sorted());
@@ -196,6 +293,7 @@ pub(crate) fn pin_ratings(chip: &Ne555) -> Option<PinRatings> {
             min,
             clock_hz: None,
         }],
+        supply_max: None,
     })
 }
 

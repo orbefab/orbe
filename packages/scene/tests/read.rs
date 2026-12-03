@@ -17,9 +17,9 @@ fn read(scene: &str) -> (orbe_scene::Netlist, Value) {
 }
 
 #[test]
-fn first_target_has_22_parts_and_36_nets() {
+fn first_target_has_23_parts_and_36_nets() {
     let (netlist, json) = read("scene.jsonc");
-    assert_eq!(netlist.parts, 22);
+    assert_eq!(netlist.parts, 23);
     assert_eq!(netlist.ground, "GND");
     let mut nets = netlist.nets.clone();
     nets.sort();
@@ -63,6 +63,7 @@ fn first_target_has_22_parts_and_36_nets() {
         "nano__usb_serial__host_tx",
         "nano__usb_serial__host_dtr",
         "nano__usb_serial__supply",
+        "nano__usb_serial__core",
         "nano__diode",
         "nano__resonator__load_in",
     ] {
@@ -123,7 +124,7 @@ fn scene_params_are_user_values_and_defaults_fill_the_rest() {
 #[test]
 fn two_buttons_ground_is_gnd() {
     let (netlist, json) = read("two-buttons.jsonc");
-    assert_eq!(netlist.parts, 22);
+    assert_eq!(netlist.parts, 23);
     assert_eq!(netlist.nets.len(), 35);
     assert_eq!(netlist.ground, "GND");
     for net in ["btn1__out", "btn1__vcc", "btn2__out"] {
@@ -867,12 +868,16 @@ fn required_args(part: &orbe_scene::Card) -> String {
             serde_json::to_string(&choices[0].name).unwrap()
         } else if param.file.is_some() {
             "\"build/button.ino.hex\"".to_string()
+        } else if param.is_bool {
+            "false".to_string()
         } else {
             let number_of = |bound: &Option<orbe_scene::Literal>| match bound {
                 Some(orbe_scene::Literal::Number(raw)) => Some(raw.parse::<f64>().unwrap()),
-                Some(orbe_scene::Literal::Name(_)) | None => None,
+                Some(orbe_scene::Literal::Name(_) | orbe_scene::Literal::Bool(_)) | None => None,
             };
-            let number = match (number_of(&param.above), number_of(&param.below)) {
+            let lo = number_of(&param.min).or_else(|| number_of(&param.above));
+            let hi = number_of(&param.max).or_else(|| number_of(&param.below));
+            let number = match (lo, hi) {
                 (Some(lo), Some(hi)) => (lo + hi) / 2.0,
                 (Some(lo), None) => lo + 1.0,
                 (None, Some(hi)) => hi - 1.0,

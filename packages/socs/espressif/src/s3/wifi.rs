@@ -376,18 +376,147 @@ const WORDS: [u32; 291] = [
     0x6003_5128,
 ];
 
+/// Power-up values for radio words that read nonzero at boot (I2C_MST and MAC `0x6003_5xxx`) or
+/// after the Wi-Fi power domain comes up (FE, BT, reserved `0x6001_cxxx`, NRX, BB and MAC
+/// `0x6003_3xxx`/`0x6003_4xxx`), measured on an ESP32-S3 DevKitC-1 rev v0.2 and a second ESP32-S3.
+/// Sorted by address.
+const POWER_UP: [(u32, u32); 79] = [
+    (0x6000_6000, 0x0002_8040),
+    (0x6000_6048, 0x0000_0001),
+    (0x6000_6078, 0x8452_4a49),
+    (0x6000_608c, 0xa100_0040),
+    (0x6000_6090, 0x0000_0400),
+    (0x6000_6094, 0x0000_0200),
+    (0x6000_60f8, 0x0104_0008),
+    (0x6000_60fc, 0x0104_0008),
+    (0x6000_6100, 0x0000_0404),
+    (0x6000_6104, 0x5ffe_0000),
+    (0x6000_610c, 0x77ff_9fff),
+    (0x6000_6110, 0x0000_0050),
+    (0x6000_61e4, 0x0000_013c),
+    (0x6000_e04c, 0x0111_3cf0),
+    (0x6000_e050, 0x0709_08bd),
+    (0x6000_e054, 0x0007_0727),
+    (0x6000_e058, 0x004f_1757),
+    (0x6000_e05c, 0x0000_05a8),
+    (0x6000_e130, 0x0003_fe00),
+    (0x6000_e150, 0x1000_00ff),
+    (0x6001_104c, 0xc339_0200),
+    (0x6001_1848, 0x0060_c9b2),
+    (0x6001_c010, 0x0652_013b),
+    (0x6001_c014, 0x0150_427e),
+    (0x6001_c018, 0x4061_500c),
+    (0x6001_c01c, 0xce00_0ebf),
+    (0x6001_c02c, 0x0040_0000),
+    (0x6001_c030, 0xc3c0_06f5),
+    (0x6001_c034, 0x9001_8724),
+    (0x6001_c044, 0xfe00_c0fe),
+    (0x6001_c05c, 0x2470_0000),
+    (0x6001_c074, 0xb285_a081),
+    (0x6001_c080, 0x4019_d408),
+    (0x6001_c08c, 0x03ff_f9ff),
+    (0x6001_c094, 0xdab8_b003),
+    (0x6001_c0a0, 0x00f8_c9b2),
+    (0x6001_c0cc, 0x2a8a_3aa8),
+    (0x6001_c0d0, 0x0000_01d4),
+    (0x6001_c104, 0x06ac_ca00),
+    (0x6001_c108, 0x7818_5b0d),
+    (0x6001_c11c, 0x0010_e000),
+    (0x6001_c120, 0x0010_001c),
+    (0x6001_c124, 0xb220_0150),
+    (0x6001_c134, 0x809d_0000),
+    (0x6001_c13c, 0x0403_f9fc),
+    (0x6001_c1b0, 0x0000_17b8),
+    (0x6001_c400, 0x0018_e080),
+    (0x6001_cc0c, 0x0112_41fc),
+    (0x6001_ccd4, 0x0000_02aa),
+    (0x6001_cd04, 0x0826_916e),
+    (0x6001_cd08, 0x0826_916e),
+    (0x6001_d000, 0x07e0_0001),
+    (0x6001_d014, 0x6d80_4000),
+    (0x6001_d018, 0x0040_0210),
+    (0x6001_d03c, 0x0018_0000),
+    (0x6001_d054, 0x0000_000a),
+    (0x6003_3080, 0x1000_0000),
+    (0x6003_30a0, 0xfefe_0006),
+    (0x6003_30d8, 0x0000_7000),
+    (0x6003_30dc, 0x0000_7000),
+    (0x6003_30e0, 0x0000_7000),
+    (0x6003_30e4, 0x0000_7000),
+    (0x6003_3114, 0x0000_000f),
+    (0x6003_3400, 0xc180_0004),
+    (0x6003_3c14, 0x8000_0000),
+    (0x6003_3c54, 0x0000_0fff),
+    (0x6003_3c6c, 0x2148_1c24),
+    (0x6003_3c74, 0x0000_0010),
+    (0x6003_3c88, 0x6012_4000),
+    (0x6003_427c, 0x0040_02c0),
+    (0x6003_4310, 0x0040_0000),
+    (0x6003_4314, 0x0040_02c0),
+    (0x6003_5024, 0x024e_01ff),
+    (0x6003_5028, 0xb000_0000),
+    (0x6003_5030, 0x0000_0064),
+    (0x6003_5080, 0x0000_07ff),
+    (0x6003_5084, 0x0000_3202),
+    (0x6003_5094, 0x0000_0004),
+    (0x6003_5128, 0x001f_e000),
+];
+
+fn power_up_value(addr: u32) -> u32 {
+    POWER_UP
+        .binary_search_by_key(&addr, |&(at, _)| at)
+        .map_or(0, |idx| POWER_UP[idx].1)
+}
+
+/// Whether `addr` lies in the Wi-Fi power domain gated by `RTC_CNTL_DIG_PWC` bit 17
+/// (`WIFI_FORCE_PD`) and isolated by `RTC_CNTL_DIG_ISO` bit 28 (`WIFI_FORCE_ISO`): FE2, FE, BT,
+/// the `0x6001_cxxx` / NRX / BB blocks and MAC `0x6003_3xxx`..=`0x6003_4xxx`. I2C_MST
+/// (`0x6000_exxx`) and MAC `0x6003_5xxx` keep their contents while the domain is powered down.
+fn in_wifi_power_domain(addr: u32) -> bool {
+    matches!(
+        addr & !0xfff,
+        0x6000_5000
+            | 0x6000_6000
+            | 0x6001_1000
+            | 0x6001_c000
+            | 0x6001_d000
+            | 0x6003_3000
+            | 0x6003_4000
+    )
+}
+
 /// Bits a read sets on top of the word kept, each one a poll the driver waits on.
-const STATUS: [(u32, u32); 3] = [
+const STATUS: [(u32, u32); 2] = [
     // `rom_pkdet_vol_start` waits for bits 24 to 26 of I2C_MST+0x50 to read 7.
     (0x6000_e050, 7 << 24),
     // `txdc_cal_v70` waits for bit 24 of I2C_MST+0x4c.
     (0x6000_e04c, 1 << 24),
-    // `ram_iq_est_enable` waits for bit 16 of FE+0x174.
-    (0x6000_6174, 1 << 16),
 ];
 
+/// FE IQ-estimator control (`FE+0x144`) and status (`FE+0x174`) polled by `ram_iq_est_enable`.
+/// Measured on an ESP32-S3 DevKitC-1 rev v0.2: bit 16 of `FE+0x174` reads 0 at rest, rises
+/// `count / 80 MHz` after `FE+0x144` bit 1 is set (where `count` is bits 2..=16 of `FE+0x144`),
+/// and clears when bit 1 clears.
+const IQ_EST_CTRL: u32 = 0x6000_6144;
+const IQ_EST_START: u32 = 1 << 1;
+const IQ_EST_COUNT_SHIFT: u32 = 2;
+const IQ_EST_COUNT_MASK: u32 = 0x7fff;
+const IQ_EST_DONE_REG: u32 = 0x6000_6174;
+const IQ_EST_DONE: u32 = 1 << 16;
+const IQ_EST_TICKS_PER_SAMPLE: u64 = TICK_HZ / 80_000_000;
+
+/// Self-clearing strobe and status words confirmed on two ESP32-S3 boards.
+const FE_STROBE: u32 = 0x6000_60c8;
+const FE_STROBE_BIT: u32 = 1 << 16;
+const BB_START: u32 = 0x6001_d050;
+const BB_START_BIT: u32 = 1 << 0;
+const I2C_MST_STATUS_54: u32 = 0x6000_e054;
+const I2C_MST_STATUS_54_DONE: u32 = 1 << 31;
+const BT_POWER_UP_1: u32 = 0x6001_104c;
+const BT_POWER_UP_2: u32 = 0x6001_1848;
+
 /// The MAC word `hal_init` sets bit 1 of, [`HAL_INIT_START`], and then waits on until bit 0,
-/// [`HAL_INIT_DONE`], reads 1. Bit 0 reads 1 from the write that sets bit 1.
+/// [`HAL_INIT_DONE`], reads 1. Bit 1 self-clears and bit 0 latches 1 at the start write.
 const HAL_INIT: u32 = 0x6003_3d14;
 const HAL_INIT_START: u32 = 1 << 1;
 const HAL_INIT_DONE: u32 = 1 << 0;
@@ -400,8 +529,9 @@ const QUEUES: u32 = 4;
 /// Queue 0's PLCP0 word, `0xc0067a1 << 3` in `hal_mac_txq_enable`. Queue `q`'s is `8 q` below.
 const PLCP0: u32 = 0x6003_3d08;
 /// Bit 31 of a PLCP0 word, which starts the queue. `hal_mac_txq_enable` sets it with bit 30,
-/// which `hal_mac_is_txq_valid` reads. Which of the two starts the queue is a guess.
+/// which `hal_mac_is_txq_valid` reads. Both bits clear once the frame finishes.
 const PLCP0_START: u32 = 1 << 31;
+const PLCP0_ACTIVE: u32 = 3 << 30;
 /// The DMA descriptor's address in a PLCP0 word, as `mac_tx_set_plcp0` writes it. The high bits
 /// are SRAM's on the data bus, a guess.
 const PLCP0_DESCRIPTOR: u32 = 0xf_ffff;
@@ -488,29 +618,33 @@ const TX_DONE_CLEAR: u32 = 0x6003_3cac;
 
 /// The RF PLL's word in the analog I2C master's block, as `set_chan_freq_sw_start` writes it:
 /// bits 0 to 7 the frequency above 2400 MHz in half megahertz, and bit 8 the pulse that starts
-/// the PLL on it. The function also writes the frequency in whole megahertz to bits 20 to 27 of
-/// I2C_MST+0x150. The field's unit is a guess that the two agree on.
+/// the PLL on it. Bit 31 reads 1 whenever the Wi-Fi power domain is up and 0 when powered down.
+/// `I2C_MST+0x150` holds the frequency offset in whole MHz in bits 20..=27 (reset `0x1000_00ff`),
+/// `I2C_MST+0x168` (`wait_freq_set_busy`) holds the offset in bits 24..=30 with low bits
+/// `0x0000_ff00` and busy bit 31 clear, and `I2C_MST+0x170` (`set_chan_freq_sw_start` lock check)
+/// holds the offset in bits 17..=23.
 const FREQ: u32 = 0x6000_e0c4;
 const FREQ_HALF_MHZ: u32 = 0xff;
 const FREQ_START: u32 = 1 << 8;
+const FREQ_DOMAIN_UP: u32 = 1 << 31;
+const FREQ_BUSY: u32 = 0x6000_e168;
+const FREQ_LOCKED: u32 = 0x6000_e170;
 
 /// The receive list. A store of an `lldesc_t`'s address to [`RX_BASE`] makes it the next one
-/// the MAC fills, as `mac_rxbuf_init` and `hal_mac_rx_set_base` do. [`RX_NEXT`] reads the next
-/// one's address bits 0 to 19, 0 once the list has run out, and [`RX_LAST`] those of the last
-/// one filled, which `hal_mac_rx_get_last_dscr` puts above the SRAM bits of `0x6003_3c64`. A
-/// store that sets bit 0 of [`RX_RELOAD`], as `hal_mac_rx_set_dscr_reload` does after
-/// `wDev_AppendRxBlocks` has linked more onto the last one, makes the MAC read the last one's
-/// next link again when the list has run out. The bit reads 0 once that is done, at once.
-/// esp32-open-mac names the same four words at the ESP32's MAC base (`main/hardware.c`,
-/// `WIFI_MAC_BITMASK_084`, `WIFI_BASE_RX_DSCR`, `WIFI_NEXT_RX_DSCR`, `WIFI_LAST_RX_DSCR`, commit
-/// 20ce43d). That the S3 keeps them at the same offsets, the bits 0 to 19 and the reload's timing
-/// are guesses from the driver's code.
+/// the MAC fills, as `mac_rxbuf_init` and `hal_mac_rx_set_base` do. [`RX_BASE`] and [`RX_NEXT`]
+/// read address bits 0 to 19; [`RX_LAST`] reads bits 0 to 19 of the last descriptor filled with
+/// bit 24 set once a frame has landed, which `hal_mac_rx_get_last_dscr` ORs with the SRAM bits
+/// of `0x6003_3c64`. A store that sets bit 0 of [`RX_RELOAD`], as `hal_mac_rx_set_dscr_reload`
+/// does after `wDev_AppendRxBlocks` has linked more onto the last one, makes the MAC read the
+/// last one's next link again when the list has run out. The bit reads 0 once that is done, at
+/// once.
 const RX_RELOAD: u32 = 0x6003_3084;
 const RX_RELOAD_START: u32 = 1 << 0;
 const RX_BASE: u32 = 0x6003_3088;
 const RX_NEXT: u32 = 0x6003_308c;
 const RX_LAST: u32 = 0x6003_3090;
 const RX_ADDRESS: u32 = 0xf_ffff;
+const RX_LAST_VALID: u32 = 1 << 24;
 /// The event `wDev_ProcessFiq` answers with `lmacProcessRxSucData`, one of the two it tests with
 /// `0x401 << 14`. Bit 24 is also the receive bit esp32-open-mac tests on the ESP32
 /// (`cause & 0x1000024`). That the S3's MAC sets bit 24 for a frame received, and not bit 14, is
@@ -629,21 +763,22 @@ const TBTT: u32 = 0x6003_5020;
 const TBTT_FIELD: u32 = (1 << 26) - 1;
 /// TBTT 0's wake-ahead time and RTC TSF update enable (`0x6003_5024`): bits 0 to 15 written by
 /// `hal_set_sta_tbtt` (`libpp.a` `0x18`, `0x79-0x95`), `hal_set_sta_light_sleep_wake_ahead_time`
-/// (`0x4`) and `tsf_hal_set_modem_wakeup_early_time` (`0x4`), and bit 25 written by
-/// `hal_timer_update_by_rtc` (`libpp.a` `0x10`). No blob function sets bits 16 to 24 or 26 to 31,
-/// and a store that does is refused by name, `tbtt_wake_ahead`.
+/// (`0x4`) and `tsf_hal_set_modem_wakeup_early_time` (`0x4`), bit 25 written by
+/// `hal_timer_update_by_rtc` (`libpp.a` `0x10`), and bits 16 to 24 kept as plain storage from
+/// the boot reset value (`0x024e_01ff`). Setting bits 26 to 31 is refused as `tbtt_wake_ahead`.
 const TBTT_WAKE_AHEAD: u32 = 0x6003_5024;
-const TBTT_WAKE_AHEAD_BITS: u32 = 0x0200_ffff;
+const TBTT_WAKE_AHEAD_BITS: u32 = 0x03ff_ffff;
 /// TBTT 0's control word, the first of the four TBTT and TSF groups 12 bytes apart
 /// (`tsf_hal_set_tbtt_enable` and `tsf_hal_set_tsf_enable` pick `0x6003_5028`, `5034`, `5040` or
-/// `504c`). The model keeps only TBTT 0's, whose bits the blobs set as:
+/// `504c`). Resets to `0xb000_0000` (bits 31, 29 and 28 set). The model keeps only TBTT 0's:
 /// - Bit 26 turns TBTT 0 on (`tsf_hal_set_tbtt_enable`, `hal_enable_sta_tbtt`).
 /// - Bits 27, 28 and 31 turn TSF timer 0 on (`hal_enable_sta_tsf` `libpp.a` `0x4` and
 ///   `tsf_hal_set_tsf_enable` `0x10` OR `0x9800_0000`; `hal_disable_sta_tsf` `0x8` and
 ///   `tsf_hal_set_tsf_disable` `0x14` clear all three; `hal_mac_tsf_reset` `0x20` clears and
 ///   sets bit 31 around loading 0; `tsf_hal_is_tsf_enabled` `0x10` reads bit 31). Bit 31 runs or
-///   freezes TSF timer 0 and gates TBTT 0. Bits 27 and 28 are always equal, and setting only one
-///   is refused as `tbtt_control`.
+///   freezes TSF timer 0 and gates TBTT 0. `esp_wifi_init` clears bit 29 from the reset value
+///   while leaving bit 28 set without bit 27 (`0x9000_0000`); setting bit 27 without bit 28 is
+///   refused as `tbtt_control`.
 /// - Bit 29 lets TBTT 0 wake the SoC (`tsf_hal_set_tbtt_soc_wakeup_enable`,
 ///   `hal_set_sta_tsf_wakeup` `libpp.a` `0x8`), which `pm_start` sets unconditionally; SoC light
 ///   sleep itself is refused at `RTC_CNTL_SLEEP_EN`.
@@ -653,6 +788,7 @@ const TBTT_WAKE_AHEAD_BITS: u32 = 0x0200_ffff;
 const TBTT_CONTROL: u32 = 0x6003_5028;
 const TBTT_ON: u32 = 1 << 26;
 const TSF0_MODE: u32 = 3 << 27;
+const TSF0_MODE_RESET: u32 = 1 << 28;
 const TBTT_SOC_WAKEUP: u32 = 1 << 29;
 const TSF0_ON: u32 = 1 << 31;
 const TBTT_CONTROL_BITS: u32 = TSF0_ON | TBTT_SOC_WAKEUP | TSF0_MODE | TBTT_ON;
@@ -690,29 +826,34 @@ const TSF_RTC_TICK_BITS: u32 = 0x0003_ffff;
 const COEX_BEACON_TIME: u32 = 0x6003_5080;
 const COEX_PTI_CTRL: u32 = 0x6003_5084;
 const COEX_EXTERN: u32 = 1 << 0;
-const COEX_PTI_CTRL_BITS: u32 = 0x3;
+/// Bit 0 (`extern_coex`), bit 1 (`hal_coex_pti_init`), and bits 9, 12, 13 kept from reset `0x3202`.
+const COEX_PTI_CTRL_BITS: u32 = 0x3203;
 const COEX_BEACON_PTI_CLEAR: u32 = 0x6003_5088;
 const COEX_BEACON_TIME_EXT: u32 = 0x6003_508c;
 const COEX_BEACON_PTI: u32 = 0x6003_5090;
 const COEX_DEFAULT_PTI: u32 = 0x6003_5094;
+/// Bits 8..=15 written by the driver plus bit 2 kept from reset `0x0000_0004`.
+const COEX_DEFAULT_PTI_BITS: u32 = 0xff04;
 const COEX_WAIT_TIME: u32 = 0x6003_509c;
 /// A time unit, 1024 microseconds (IEEE 802.11-2020, 3.1).
 const TU: u64 = 1024;
 
 /// The station's beacon filter, which `hal_enable_sta_beacon_filter` turns on by setting bits 0
 /// to 2, with [`EVENT_BEACON`] in [`EVENTS_ENABLE`], and `hal_disable_sta_beacon_filter` turns
-/// off by clearing them. `pm_set_beacon_filter` first writes the station's AID into bits 16 to 26
+/// off by clearing them. Resets to `0xfefe_0006` when the Wi-Fi power domain comes up, so the
+/// filter is active only when all three low bits (`0x7`) are set, and bits in `0xfefe_0000` are
+/// kept as plain storage. `pm_set_beacon_filter` first writes the station's AID into bits 16 to 26
 /// of slot 0's BSSID word ([`BEACON_AID`], `hal_set_sta_beacon_filter`). While the filter is on, a
 /// Beacon slot 0's BSSID takes whose TIM (IEEE 802.11-2020, 9.4.2.5) does not set that AID's bit
 /// does not land: the MAC raises [`EVENT_BEACON`] on the next tick instead, which
 /// `wdev_process_beacon_filter` posts to `pm_on_beacon_rx` with no frame. One that sets the bit
-/// lands as any frame does. That the filter reads the TIM this way is a guess from those writes.
-/// A Beacon with no TIM, or one whose TIM says group frames are held, which the filter might
-/// pass or drop, ends the run by name, `beacon_filter_tim` or `beacon_filter_group`. A store that
-/// sets only some of bits 0 to 2 ends it as `beacon_filter`, and one that sets bits 3 to 31 as
-/// `beacon_filter_bits`, since no blob function does.
+/// lands as any frame does. A Beacon with no TIM, or one whose TIM says group frames are held,
+/// ends the run by name, `beacon_filter_tim` or `beacon_filter_group`. A store that sets only
+/// some of bits 0 to 2 ends it as `beacon_filter`, and one that sets bits outside `0xfefe_0007`
+/// as `beacon_filter_bits`.
 const BEACON_FILTER: u32 = 0x6003_30a0;
 const BEACON_FILTER_ON: u32 = 0x7;
+const BEACON_FILTER_KEEP: u32 = 0xfefe_0000;
 /// The event `wDev_ProcessFiq` answers with `wdev_process_beacon_filter`.
 const EVENT_BEACON: u32 = 1 << 15;
 /// The station's AID in slot 0's BSSID word (`0x6003_3004`), as `hal_set_sta_beacon_filter`
@@ -766,43 +907,49 @@ const DIFS: Tick = Tick(50 * TICK_HZ / 1_000_000);
 /// (IDF v5.5.5, `components/soc/esp32s3/register/soc/rtc_cntl_reg.h` and `rtc_cntl_struct.h`):
 /// - Bit 31: `RTC_CNTL_PLL_I2C_PU`
 /// - Bit 30: `RTC_CNTL_CKGEN_I2C_PU`
-/// - Bit 29: `reserved29` in `rtc_cntl_struct.h`, set with bits 27, 28, 30 and 31 by
-///   `rom_open_i2c_xpd` (ROM `0x4003_5e7c`, `libphy.a` `0x390`: `|= 0xf800_0000`) and left set by
-///   `rom_phy_xpd_rf` (ROM `0x4003_8eac`, `libphy.a` `0x64`: `&= 0x27ff_ffff`, writing
-///   `0x2040_0000` for modem sleep while wake writes `0xf840_0000`)
+/// - Bit 29: `reserved29` in `rtc_cntl_struct.h`; `rom_open_i2c_xpd` writes it (`|= 0xf800_0000`),
+///   but on silicon it ignores writes and reads 0 (`0xd840_0000` awake, `0x0040_0000` in modem
+///   sleep, measured on an ESP32-S3 DevKitC-1 rev v0.2). Accepted in writes and masked on read.
 /// - Bit 28: `RTC_CNTL_RFRX_PBUS_PU`
 /// - Bit 27: `RTC_CNTL_TXRF_I2C_PU`
 /// - Bit 22: `RTC_CNTL_SAR_I2C_PU` (1 at boot, set by `tsens_read_init_new` and `adc_ll.h`)
 ///
-/// The radio receives only while bits 31, 30, 29 and 28 are all set, and transmits only while
-/// bits 31, 30, 29 and 27 are all set (`tx_rf_off`). Clearing any of bits 27 to 31 while a frame
-/// is not done ends the run as `rf_off_tx`. Clearing bit 22 is refused as `sar_i2c_off`, and
+/// The radio receives only while bits 31, 30 and 28 are all set, and transmits only while
+/// bits 31, 30 and 27 are all set (`tx_rf_off`). Clearing any of bits 31, 30, 28 or 27 while a
+/// frame is not done ends the run as `rf_off_tx`. Clearing bit 22 is refused as `sar_i2c_off`, and
 /// setting any other bit as `ana_conf`.
 pub(crate) const ANA_CONF: u32 = 0x34;
+/// `RTC_CNTL_DIG_PWC_REG` and `RTC_CNTL_DIG_ISO_REG`, by their offsets in RTC_CNTL.
+/// `WIFI_FORCE_PD` (bit 17) powers down the Wi-Fi power domain and `WIFI_FORCE_ISO` (bit 28)
+/// isolates it (measured on an ESP32-S3 DevKitC-1 rev v0.2: set at boot and after `WIFI_OFF`,
+/// clear from `esp_wifi_init` through modem sleep).
+pub(crate) const DIG_PWC: u32 = 0x90;
+pub(crate) const DIG_ISO: u32 = 0x94;
+const WIFI_FORCE_PD: u32 = 1 << 17;
+const WIFI_FORCE_ISO: u32 = 1 << 28;
 const PLL_I2C_PU: u32 = 1 << 31;
 const CKGEN_I2C_PU: u32 = 1 << 30;
-const RF_I2C_PU: u32 = 1 << 29;
+pub(crate) const ANA_CONF_RESERVED29: u32 = 1 << 29;
 const RFRX_PBUS_PU: u32 = 1 << 28;
 const TXRF_I2C_PU: u32 = 1 << 27;
 const SAR_I2C_PU: u32 = 1 << 22;
-const RF_COMMON_PU: u32 = PLL_I2C_PU | CKGEN_I2C_PU | RF_I2C_PU;
+const RF_COMMON_PU: u32 = PLL_I2C_PU | CKGEN_I2C_PU;
 const RF_RX_PU: u32 = RF_COMMON_PU | RFRX_PBUS_PU;
 const RF_TX_PU: u32 = RF_COMMON_PU | TXRF_I2C_PU;
 const RF_ALL_PU: u32 = RF_RX_PU | RF_TX_PU;
-const ANA_CONF_BITS: u32 = RF_ALL_PU | SAR_I2C_PU;
+const ANA_CONF_BITS: u32 = RF_ALL_PU | ANA_CONF_RESERVED29 | SAR_I2C_PU;
 
 /// PWDET (Power/Peak Detect) registers driven by the PHY ROM and `libphy.a`:
-/// `rom_en_pwdet` (`0x40036508`), `rom_tx_pwctrl_bg_init` (`0x40036bc8`),
-/// `rom_pkdet_vol_start` (`0x40036a18`), `rom_phy_pwdet_always_en` (`0x40036ce0`),
-/// `rom_phy_pwdet_onetime_en` (`0x40036d1c`), and `pwdet_tone_start` (`libphy.a`).
-/// `PWDET_CONF` (`0x6000_e060`) is `PWDET_CONF_REG` in IDF's `hal/esp32s3/include/hal/sar_ctrl_ll.h`.
+/// `rom_en_pwdet` (`0x40036508`), `rom_pkdet_vol_start` (`0x40036a18`),
+/// `rom_phy_pwdet_always_en` (`0x40036ce0`), `rom_phy_pwdet_onetime_en` (`0x40036d1c`), and
+/// `pwdet_tone_start` (`libphy.a`). `PWDET_CONF` (`0x6000_e060`) is `PWDET_CONF_REG` in IDF's
+/// `hal/esp32s3/include/hal/sar_ctrl_ll.h`.
 const PWDET_CTRL: u32 = 0x6000_e050;
 const PWDET_ALWAYS_EN: u32 = 1 << 0;
 const PWDET_START: u32 = 1 << 1;
 const PWDET_EN: u32 = 0b11 << 6;
 const PWDET_CONF: u32 = 0x6000_e060;
 const PWDET_ONETIME_EN: u32 = 1 << 0;
-const PWDET_TX_BG_EN: u32 = 1 << 1;
 const PWDET_FE: u32 = 0x6000_6048;
 const PWDET_FE_EN: u32 = 1 << 7;
 /// Duration of one software-triggered PWDET measurement burst (`rom_pkdet_vol_start`,
@@ -816,6 +963,16 @@ pub(crate) struct Radio {
     words: [u32; WORDS.len()],
     /// The channel the RF PLL was last started on, `None` before then or off a channel's centre.
     channel: Option<u8>,
+    /// The frequency offset in whole MHz above 2400 MHz from the last `FREQ` start, while the
+    /// Wi-Fi power domain is up (read back in `0x6000_e168` bits 24..=30 and `0x6000_e170` bits
+    /// 17..=23).
+    freq_mhz: Option<u32>,
+    /// When the active FE IQ estimate (`FE+0x144` bit 1) completes and sets `FE+0x174` bit 16.
+    iq_est_done_at: Option<Tick>,
+    /// Whether the Wi-Fi power domain is powered (`RTC_CNTL_DIG_PWC` bit 17 clear).
+    domain_powered: bool,
+    /// Whether the Wi-Fi power domain is isolated (`RTC_CNTL_DIG_ISO` bit 28 set).
+    domain_isolated: bool,
     /// The frame on the air, until the run reports its end.
     airing: Option<Frame>,
     /// The frame whose end the run reported, until it is taken.
@@ -943,8 +1100,12 @@ pub(crate) enum Store {
 impl Radio {
     pub(crate) fn new() -> Radio {
         Radio {
-            words: [0; WORDS.len()],
+            words: WORDS.map(power_up_value),
             channel: None,
+            freq_mhz: None,
+            iq_est_done_at: None,
+            domain_powered: true,
+            domain_isolated: false,
             airing: None,
             aired: None,
             pending: None,
@@ -959,15 +1120,58 @@ impl Radio {
             beacon_at: None,
             tsf_latched: 0,
             tsf_offset: [0; TSF_TIMERS],
-            tsf0_frozen: Some(0),
+            tsf0_frozen: None,
             tbtt_start: [0; TSF_TIMERS],
             keys: [0; KEY_TABLE],
             tbtt_since: None,
-            tsf_active: false,
+            tsf_active: true,
             pwr: 0,
             rf: 0,
             pwdet_until: None,
         }
+    }
+
+    fn domain_accessible(&self) -> bool {
+        self.domain_powered && !self.domain_isolated
+    }
+
+    /// Updates the Wi-Fi power domain from `RTC_CNTL_DIG_PWC_REG` (bit 17 `WIFI_FORCE_PD`) and
+    /// `RTC_CNTL_DIG_ISO_REG` (bit 28 `WIFI_FORCE_ISO`). While powered down or isolated, the
+    /// power-gated blocks (FE2, FE, BT, `0x6001_cxxx`/NRX/BB and MAC `0x6003_3xxx`/`0x6003_4xxx`)
+    /// read 0 and ignore writes; powering down drops their state so they return at power-up values
+    /// when powered back up. I2C_MST (`0x6000_exxx`) and MAC `0x6003_5xxx` keep their values.
+    pub(crate) fn set_domain(&mut self, now: Tick, dig_pwc: u32, dig_iso: u32) {
+        self.settle(now);
+        let powered = dig_pwc & WIFI_FORCE_PD == 0;
+        let isolated = dig_iso & WIFI_FORCE_ISO != 0;
+        if self.domain_powered && !powered {
+            for (slot, &addr) in WORDS.iter().enumerate() {
+                if in_wifi_power_domain(addr) {
+                    self.words[slot] = power_up_value(addr);
+                }
+            }
+            self.channel = None;
+            self.freq_mhz = None;
+            self.iq_est_done_at = None;
+            self.airing = None;
+            self.aired = None;
+            self.pending = None;
+            self.txop_rest.clear();
+            self.txop.fill(0);
+            self.events = 0;
+            self.done = 0;
+            self.status.fill(0);
+            self.rx_next = 0;
+            self.rx_last = 0;
+            self.rx_at = None;
+            self.beacon_at = None;
+            self.keys.fill(0);
+            self.pwdet_until = None;
+            // `TSF_ACTIVE` (0x6003_502c) reads 2 (bit 1 set) at boot and again after `WIFI_OFF`.
+            self.tsf_active = true;
+        }
+        self.domain_powered = powered;
+        self.domain_isolated = isolated;
     }
 
     fn slot(addr: u32) -> Option<usize> {
@@ -994,13 +1198,25 @@ impl Radio {
     /// The word at `addr`, a multiple of 4, at `now`, when the radio keeps it.
     pub(crate) fn read(&mut self, now: Tick, addr: u32) -> Option<u32> {
         if let Some(at) = key_slot(addr) {
-            return Some(self.keys[at]);
+            return Some(if self.domain_accessible() {
+                self.keys[at]
+            } else {
+                0
+            });
         }
         if let Some(at) = txop_slot(addr) {
-            return Some(self.txop[at]);
+            return Some(if self.domain_accessible() {
+                self.txop[at]
+            } else {
+                0
+            });
         }
-        let word = self.words[Self::slot(addr)?];
+        let slot = Self::slot(addr)?;
+        if in_wifi_power_domain(addr) && !self.domain_accessible() {
+            return Some(0);
+        }
         self.settle(now);
+        let word = self.words[slot];
         if let Some(queue) = Self::queue(addr, TX_STATUS, STRIDE) {
             return Some(self.status[queue as usize]);
         }
@@ -1008,8 +1224,9 @@ impl Radio {
             .iter()
             .find(|&&(at, _)| at == addr)
             .map_or(0, |&(_, bits)| bits);
-        let done = if addr == HAL_INIT && word & HAL_INIT_START != 0 {
-            HAL_INIT_DONE
+        let iq_done = if addr == IQ_EST_DONE_REG && self.iq_est_done_at.is_some_and(|at| now >= at)
+        {
+            IQ_EST_DONE
         } else {
             0
         };
@@ -1018,9 +1235,31 @@ impl Radio {
             EVENTS_CLEAR => 0,
             TX_DONE => self.done,
             TX_DONE_CLEAR => 0,
+            FREQ => {
+                if self.domain_powered {
+                    word | FREQ_DOMAIN_UP
+                } else {
+                    word & !FREQ_DOMAIN_UP
+                }
+            }
+            FREQ_BUSY => match self.freq_mhz.filter(|_| self.domain_powered) {
+                Some(mhz) => ((mhz & 0x7f) << 24) | 0x0000_ff00,
+                None => 0,
+            },
+            FREQ_LOCKED => match self.freq_mhz.filter(|_| self.domain_powered) {
+                Some(mhz) => (mhz & 0x7f) << 17,
+                None => 0,
+            },
             RX_RELOAD => word & !RX_RELOAD_START,
+            RX_BASE => word & RX_ADDRESS,
             RX_NEXT => self.rx_next & RX_ADDRESS,
-            RX_LAST => self.rx_last & RX_ADDRESS,
+            RX_LAST => {
+                if self.rx_last != 0 {
+                    RX_LAST_VALID | (self.rx_last & RX_ADDRESS)
+                } else {
+                    0
+                }
+            }
             MAC_CLOCK => tsf(now) as u32,
             TSF_LOW => self.tsf_latched as u32,
             TSF_HIGH => (self.tsf_latched >> 32) as u32,
@@ -1035,7 +1274,7 @@ impl Radio {
             PWR_RAW => self.pwr,
             PWR_EVENTS => self.pwr & self.word(PWR_ENABLE),
             PWR_CLEAR => 0,
-            _ => word | status | done,
+            _ => word | status | iq_done,
         })
     }
 
@@ -1049,16 +1288,25 @@ impl Radio {
         byte: impl Fn(u32) -> Option<u8>,
     ) -> Store {
         if let Some(at) = key_slot(addr) {
+            if !self.domain_accessible() {
+                return Store::Kept;
+            }
             self.keys[at] = value;
             return keys::refused(addr, value).map_or(Store::Kept, Store::Refused);
         }
         if let Some(at) = txop_slot(addr) {
+            if !self.domain_accessible() {
+                return Store::Kept;
+            }
             self.txop[at] = value;
             return Store::Kept;
         }
         let Some(slot) = Self::slot(addr) else {
             return Store::Unkept;
         };
+        if in_wifi_power_domain(addr) && !self.domain_accessible() {
+            return Store::Kept;
+        }
         self.settle(now);
         let kept = std::mem::replace(&mut self.words[slot], value);
         if let Some(setting) = keys::refused(addr, value) {
@@ -1066,12 +1314,31 @@ impl Radio {
         }
         let starts = |bit: u32| value & bit != 0 && kept & bit == 0;
         match addr {
+            HAL_INIT if value & HAL_INIT_START != 0 => {
+                self.words[slot] = (value & !HAL_INIT_START) | HAL_INIT_DONE;
+            }
+            IQ_EST_CTRL => {
+                if starts(IQ_EST_START) {
+                    let count = u64::from((value >> IQ_EST_COUNT_SHIFT) & IQ_EST_COUNT_MASK);
+                    self.iq_est_done_at = Some(Tick(now.0 + count * IQ_EST_TICKS_PER_SAMPLE));
+                } else if value & IQ_EST_START == 0 {
+                    self.iq_est_done_at = None;
+                }
+            }
+            FE_STROBE => self.words[slot] = value & !FE_STROBE_BIT,
+            BB_START => self.words[slot] = value & !BB_START_BIT,
+            I2C_MST_STATUS_54 => self.words[slot] = value | I2C_MST_STATUS_54_DONE,
+            BT_POWER_UP_1 | BT_POWER_UP_2 => self.words[slot] = kept,
             EVENTS_CLEAR => self.events &= !value,
             EVENTS_ENABLE if !matches!(value & !EVENTS_MODELLED, 0 | EVENTS_INIT_OTHER) => {
                 return Store::Refused("events_enable");
             }
             TX_DONE_CLEAR => self.done &= !value,
-            FREQ if starts(FREQ_START) => self.channel = channel(value & FREQ_HALF_MHZ),
+            FREQ if starts(FREQ_START) => {
+                let half_mhz = value & FREQ_HALF_MHZ;
+                self.channel = channel(half_mhz);
+                self.freq_mhz = Some(half_mhz / 2);
+            }
             RX_BASE => self.rx_next = value,
             RX_RELOAD if value & RX_RELOAD_START != 0 && self.rx_next == 0 && self.rx_last != 0 => {
                 self.rx_next = read_word(self.rx_last + 8, &byte).unwrap_or(0);
@@ -1079,10 +1346,10 @@ impl Radio {
             BEACON_AID if value & BEACON_AID_UNSET != 0 => {
                 return Store::Refused("bssid_bits");
             }
-            BEACON_FILTER if value & !BEACON_FILTER_ON != 0 => {
+            BEACON_FILTER if value & !(BEACON_FILTER_ON | BEACON_FILTER_KEEP) != 0 => {
                 return Store::Refused("beacon_filter_bits");
             }
-            BEACON_FILTER if value != 0 && value != BEACON_FILTER_ON => {
+            BEACON_FILTER if !matches!(value & BEACON_FILTER_ON, 0 | BEACON_FILTER_ON) => {
                 return Store::Refused("beacon_filter");
             }
             _ if coex_timer(addr) && value & COEX_TIMER_UNSET != 0 => {
@@ -1114,7 +1381,7 @@ impl Radio {
             COEX_BEACON_PTI if value & !0xf != 0 => {
                 return Store::Refused("coex_beacon_pti");
             }
-            COEX_DEFAULT_PTI if value & !0xff00 != 0 => {
+            COEX_DEFAULT_PTI if value & !COEX_DEFAULT_PTI_BITS != 0 => {
                 return Store::Refused("coex_pti");
             }
             COEX_WAIT_TIME if value & !0xffff_0000 != 0 => {
@@ -1145,7 +1412,7 @@ impl Radio {
             PWR_ENABLE if value & PWR_TSF_TIMERS != 0 => return Store::Refused("tsf_timer"),
             TBTT_CONTROL
                 if value & !TBTT_CONTROL_BITS != 0
-                    || !matches!(value & TSF0_MODE, 0 | TSF0_MODE) =>
+                    || !matches!(value & TSF0_MODE, 0 | TSF0_MODE_RESET | TSF0_MODE) =>
             {
                 return Store::Refused("tbtt_control");
             }
@@ -1459,15 +1726,17 @@ impl Radio {
 
     /// Whether RF TX power and `rom_en_pwdet`'s gates allow PWDET to request SAR ADC2.
     fn pwdet_enabled(&self) -> bool {
-        self.rf & RF_TX_PU == RF_TX_PU
+        self.domain_accessible()
+            && self.rf & RF_TX_PU == RF_TX_PU
             && self.word(PWDET_CTRL) & PWDET_EN == PWDET_EN
             && self.word(PWDET_FE) & PWDET_FE_EN != 0
     }
 
     /// Whether the Wi-Fi PHY's PWDET controller is actively using SAR ADC2 at `now`: RF TX on
     /// (false with Wi-Fi off or the station dozing), `rom_en_pwdet` gates enabled, and either
-    /// `rom_phy_pwdet_always_en` set, a software PWDET burst running, or background TX power
-    /// control (`rom_tx_pwctrl_bg_init`) armed while a frame is on the air.
+    /// `rom_phy_pwdet_always_en` set or a software PWDET burst running. Whole-frame TX holds are
+    /// not modelled: measured on an ESP32-S3 DevKitC-1 rev v0.2, 0 of 12,800 ADC2 reads fail
+    /// across 1 Mb/s raw TX, UDP TX and modem sleep.
     fn pwdet_active(&self, now: Tick) -> bool {
         if !self.pwdet_enabled() {
             return false;
@@ -1475,35 +1744,12 @@ impl Radio {
         if self.word(PWDET_CTRL) & PWDET_ALWAYS_EN != 0 {
             return true;
         }
-        if self.pwdet_until.is_some_and(|end| now < end) {
-            return true;
-        }
-        self.word(PWDET_CONF) & PWDET_TX_BG_EN != 0
-            && self
-                .airing
-                .as_ref()
-                .is_some_and(|frame| frame.start <= now && now < frame.end)
+        self.pwdet_until.is_some_and(|end| now < end)
     }
 
-    /// The earliest future tick after `now` at which an already-queued TX frame will start
-    /// hardware background PWDET on SAR ADC2, if any.
-    fn next_pwdet_start(&self, now: Tick) -> Option<Tick> {
-        if !self.pwdet_enabled() || self.word(PWDET_CONF) & PWDET_TX_BG_EN == 0 {
-            return None;
-        }
-        self.airing
-            .as_ref()
-            .filter(|frame| now < frame.start)
-            .map(|frame| frame.start)
-    }
-
-    /// The tick at or after `now` at which PWDET is active or next scheduled to start on SAR ADC2.
+    /// The tick at or after `now` at which PWDET is active on SAR ADC2, if any.
     pub(crate) fn pwdet_preempt_at(&self, now: Tick) -> Option<Tick> {
-        if self.pwdet_active(now) {
-            Some(now)
-        } else {
-            self.next_pwdet_start(now)
-        }
+        self.pwdet_active(now).then_some(now)
     }
 
     /// Hears `frame`, which ended at `now` on the channel the radio is tuned to. When a filter
@@ -1658,7 +1904,7 @@ impl Radio {
                 mpdu.get(16..22)
                     .is_some_and(|bssid| masked(bssid, &mac, &mask))
             });
-        if !beacon || self.word(BEACON_FILTER) & BEACON_FILTER_ON == 0 {
+        if !beacon || self.word(BEACON_FILTER) & BEACON_FILTER_ON != BEACON_FILTER_ON {
             return Ok(false);
         }
         // The Timestamp, Beacon Interval and Capability Information, then the elements.
@@ -1762,6 +2008,9 @@ impl Radio {
             None => TX_SUCCESS,
         };
         self.status[pending.queue as usize] = (pending.completed << TX_STATUS_TXOP_SHIFT) | outcome;
+        if let Some(slot) = Self::slot(PLCP0 - 8 * pending.queue) {
+            self.words[slot] &= !PLCP0_ACTIVE;
+        }
         self.done |= 1 << pending.queue;
         self.events |= EVENT_TX_DONE;
     }
@@ -2006,6 +2255,10 @@ mod tests {
         for (addr, _) in STATUS {
             assert!(Radio::slot(addr).is_some(), "{addr:#x}");
         }
+        assert!(POWER_UP.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for (addr, _) in POWER_UP {
+            assert!(Radio::slot(addr).is_some(), "{addr:#x}");
+        }
         assert!(Radio::slot(HAL_INIT).is_some());
     }
 
@@ -2018,12 +2271,12 @@ mod tests {
     }
 
     #[test]
-    fn a_word_reads_what_was_written_and_0_before() {
+    fn a_word_reads_what_was_written_and_power_up_before() {
         let mut radio = powered();
         assert_eq!(read(&mut radio, 0x6003_3000), Some(0));
         assert!(write(&mut radio, 0x6003_3000, 0x1234_5678));
         assert_eq!(read(&mut radio, 0x6003_3000), Some(0x1234_5678));
-        assert_eq!(read(&mut radio, 0x6000_6000), Some(0));
+        assert_eq!(read(&mut radio, 0x6000_6000), Some(0x0002_8040));
     }
 
     #[test]
@@ -2044,11 +2297,32 @@ mod tests {
     #[test]
     fn each_polled_word_reads_its_done_bits() {
         let mut radio = powered();
-        assert_eq!(read(&mut radio, 0x6000_e050), Some(0x0700_0000));
+        assert_eq!(read(&mut radio, 0x6000_e050), Some(0x0709_08bd));
         assert!(write(&mut radio, 0x6000_e050, 0x2));
         assert_eq!(read(&mut radio, 0x6000_e050), Some(0x0700_0002));
-        assert_eq!(read(&mut radio, 0x6000_e04c), Some(0x0100_0000));
-        assert_eq!(read(&mut radio, 0x6000_6174), Some(0x0001_0000));
+        assert_eq!(read(&mut radio, 0x6000_e04c), Some(0x0111_3cf0));
+        // D3: FE+0x174 bit 16 reads 0 at rest, rises count/80 MHz after FE+0x144 bit 1 sets,
+        // and clears when bit 1 clears.
+        assert_eq!(read(&mut radio, IQ_EST_DONE_REG), Some(0));
+        let count: u32 = 2048;
+        let ctrl = (count << IQ_EST_COUNT_SHIFT) | 1;
+        assert_eq!(
+            radio.write(Tick(100), IQ_EST_CTRL, ctrl, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(Tick(100_000), IQ_EST_DONE_REG), Some(0));
+        assert_eq!(
+            radio.write(Tick(200), IQ_EST_CTRL, ctrl | IQ_EST_START, |_| None),
+            Store::Kept
+        );
+        let done_tick = Tick(200 + u64::from(count) * IQ_EST_TICKS_PER_SAMPLE);
+        assert_eq!(radio.read(Tick(done_tick.0 - 1), IQ_EST_DONE_REG), Some(0));
+        assert_eq!(radio.read(done_tick, IQ_EST_DONE_REG), Some(IQ_EST_DONE));
+        assert_eq!(
+            radio.write(Tick(done_tick.0 + 10), IQ_EST_CTRL, ctrl, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(Tick(done_tick.0 + 10), IQ_EST_DONE_REG), Some(0));
     }
 
     #[test]
@@ -2056,10 +2330,7 @@ mod tests {
         let mut radio = powered();
         assert_eq!(read(&mut radio, HAL_INIT), Some(0));
         assert!(write(&mut radio, HAL_INIT, HAL_INIT_START));
-        assert_eq!(
-            read(&mut radio, HAL_INIT),
-            Some(HAL_INIT_START | HAL_INIT_DONE)
-        );
+        assert_eq!(read(&mut radio, HAL_INIT), Some(HAL_INIT_DONE));
         assert!(write(&mut radio, HAL_INIT, 0));
         assert_eq!(read(&mut radio, HAL_INIT), Some(0));
     }
@@ -2397,7 +2668,10 @@ mod tests {
         let fcs = u32::from_le_bytes(ram.bytes(at + mpdu.len() as u32, 4).try_into().unwrap());
         assert_eq!(fcs, super::fcs(&mpdu));
 
-        assert_eq!(radio.read(now, RX_LAST), Some(RX0 & RX_ADDRESS));
+        assert_eq!(
+            radio.read(now, RX_LAST),
+            Some(RX_LAST_VALID | (RX0 & RX_ADDRESS))
+        );
         assert_eq!(radio.read(now, RX_NEXT), Some(RX1 & RX_ADDRESS));
         assert_eq!(radio.read(now, EVENTS), Some(0));
         assert!(!radio.line(now));
@@ -2516,7 +2790,10 @@ mod tests {
             ram.apply(radio.hear(now, heard(&probe), |at| map.get(&at).copied()));
         }
         assert_eq!(radio.read(now, RX_NEXT), Some(0));
-        assert_eq!(radio.read(now, RX_LAST), Some(RX1 & RX_ADDRESS));
+        assert_eq!(
+            radio.read(now, RX_LAST),
+            Some(RX_LAST_VALID | (RX1 & RX_ADDRESS))
+        );
         let map = ram.0.clone();
         assert_eq!(
             radio.hear(now, heard(&probe), |at| map.get(&at).copied()),
@@ -2566,7 +2843,11 @@ mod tests {
     fn a_latch_reads_the_tsf_and_a_load_sets_it() {
         let mut radio = powered();
         let now = Tick(480 * ((5 << 32) + 7));
-        // Timer 0 starts frozen at 0 until `hal_enable_sta_tsf` enables it.
+        // Timer 0 boots running (`TBTT_CONTROL` bit 31 set); clearing bit 31 freezes it at 0.
+        assert_eq!(
+            radio.write(Tick(0), TBTT_CONTROL, TSF0_MODE, |_| None),
+            Store::Kept
+        );
         assert_eq!(radio.write(now, TSF_CONTROL, 1, |_| None), Store::Kept);
         assert_eq!(radio.read(now, TSF_LOW), Some(0));
         assert_eq!(radio.read(now, TSF_HIGH), Some(0));
@@ -3041,10 +3322,12 @@ mod tests {
         for (value, store) in [
             (0, Store::Kept),
             (7, Store::Kept),
+            (0xfefe_0000, Store::Kept),
+            (0xfefe_0007, Store::Kept),
             (1, Store::Refused("beacon_filter")),
             (6, Store::Refused("beacon_filter")),
             (1 << 3, Store::Refused("beacon_filter_bits")),
-            (1 << 31, Store::Refused("beacon_filter_bits")),
+            (1 << 16, Store::Refused("beacon_filter_bits")),
         ] {
             let mut radio = powered();
             assert_eq!(
@@ -3208,6 +3491,15 @@ mod tests {
             assert_eq!(radio.write(now, addr, value, |_| None), Store::Kept);
         };
         let mut radio = powered();
+        // `TSF_ACTIVE` boots with bit 1 set; clear it first to verify TBTT raises it again.
+        assert_eq!(radio.read(at(0), TSF_ACTIVE), Some(TSF_ACTIVE_STATUS));
+        store(
+            &mut radio,
+            at(0),
+            TSF_ACTIVE,
+            TSF_ACTIVE_STATUS | TSF_ACTIVE_CLEAR,
+        );
+        assert_eq!(radio.read(at(0), TSF_ACTIVE), Some(0));
         store(&mut radio, at(0), TBTT_CONTROL, TSF0_ON | TSF0_MODE);
         assert!(write(&mut radio, TSF_LOAD_LOW, 0x30_8a21));
         store(&mut radio, at(3_181_617), TSF_CONTROL, 1 << 4);
@@ -3393,12 +3685,12 @@ mod tests {
         assert_eq!(radio.power(Tick(0), 0x0040_0000), None);
         assert_eq!(radio.tuned(), None);
 
-        // Each RF bit (31, 30, 29, 28, 27) gates RX and/or TX; clearing bit 22 (`SAR_I2C_PU`)
-        // or setting any other bit is refused by name.
+        // Each RF bit (31, 30, 28, 27) gates RX and/or TX; bit 29 (`ANA_CONF_RESERVED29`) is
+        // accepted on write without gating RF; clearing bit 22 (`SAR_I2C_PU`) or setting any
+        // other bit is refused by name.
         for (bit, rx_off, tx_off) in [
             (PLL_I2C_PU, true, true),
             (CKGEN_I2C_PU, true, true),
-            (RF_I2C_PU, true, true),
             (RFRX_PBUS_PU, true, false),
             (TXRF_I2C_PU, false, true),
         ] {
@@ -3415,6 +3707,12 @@ mod tests {
             assert_eq!(start(&mut busy, Tick(10), &broadcast, 24), Store::Sent);
             assert_eq!(busy.power(Tick(20), RF_ON & !bit), Some("rf_off_tx"));
         }
+        // Clearing bit 29 (`reserved29`) leaves RX and TX powered (0xd840_0000).
+        let mut radio = ready(24);
+        assert_eq!(radio.power(Tick(0), RF_ON & !ANA_CONF_RESERVED29), None);
+        assert_eq!(radio.tuned(), Some(1));
+        assert_eq!(start(&mut radio, Tick(10), &broadcast, 24), Store::Sent);
+        assert_eq!(radio.power(Tick(20), RF_ON & !ANA_CONF_RESERVED29), None);
         let mut radio = powered();
         assert_eq!(radio.power(Tick(0), 0), Some("sar_i2c_off"));
         assert_eq!(
@@ -3567,16 +3865,18 @@ mod tests {
             (EVENTS_ENABLE, 0x19a8_79e0),
             (EVENTS_ENABLE, 0x19a8_f9e0),
             (BEACON_AID, 0x07ff_ffff),
-            (TBTT_WAKE_AHEAD, 0x0200_0bb8),
+            (TBTT_WAKE_AHEAD, 0x024e_1194),
+            (TBTT_CONTROL, 0x9000_0000),
+            (TBTT_CONTROL, 0x9800_0000),
             (TSF_ACTIVE, 0),
             (TSF_ACTIVE, TSF_ACTIVE_CLEAR),
             (TSF_RTC_TICK, 0x0003_ffff),
             (COEX_BEACON_TIME, 0xffff),
-            (COEX_PTI_CTRL, 2),
+            (COEX_PTI_CTRL, 0x3202),
             (COEX_BEACON_PTI_CLEAR, 1),
             (COEX_BEACON_TIME_EXT, 0xff),
             (COEX_BEACON_PTI, 0xf),
-            (COEX_DEFAULT_PTI, 0xff00),
+            (COEX_DEFAULT_PTI, 0xe104),
             (COEX_WAIT_TIME, 0x0c80_0000),
         ];
         for (addr, value) in kept {
@@ -3601,11 +3901,9 @@ mod tests {
             (EVENTS_ENABLE, 1 << 5, "events_enable"),
             (EVENTS_ENABLE, 1 << 31, "events_enable"),
             (TBTT_CONTROL, 1 << 27, "tbtt_control"),
-            (TBTT_CONTROL, 1 << 28, "tbtt_control"),
             (TBTT_CONTROL, TSF0_ON | (1 << 27), "tbtt_control"),
             (BEACON_AID, 1 << 27, "bssid_bits"),
             (BEACON_AID, 1 << 31, "bssid_bits"),
-            (TBTT_WAKE_AHEAD, 1 << 16, "tbtt_wake_ahead"),
             (TBTT_WAKE_AHEAD, 1 << 26, "tbtt_wake_ahead"),
             (TSF_ACTIVE, 1 << 1, "tsf_active"),
             (TSF_ACTIVE, 1 << 2, "tsf_active"),
@@ -3622,11 +3920,116 @@ mod tests {
         ];
         for (addr, value, name) in refused {
             let mut radio = powered();
+            // Clear `TSF_ACTIVE`'s boot status before testing refusal on setting bit 1 while clear.
+            assert_eq!(
+                radio.write(Tick(0), TSF_ACTIVE, TSF_ACTIVE_CLEAR, |_| None),
+                Store::Kept
+            );
             assert_eq!(
                 radio.write(Tick(0), addr, value, |_| None),
                 Store::Refused(name),
                 "{addr:#x} {value:#x}"
             );
         }
+    }
+
+    /// Measured radio-word rules: IQ estimation done-bit timing, self-clearing status bits,
+    /// read-only power-up words, channel-derived RF registers, and Wi-Fi digital power domain
+    /// reset/retention.
+    #[test]
+    fn radio_word_rules_and_power_domain_match_board_behaviour() {
+        let mut radio = powered();
+
+        // IQ estimation done bit (FE+0x174 bit 16) gates on FE+0x144 bit 1 and count / 80 MHz.
+        assert_eq!(radio.read(Tick(0), IQ_EST_DONE_REG), Some(0));
+        assert_eq!(
+            radio.write(Tick(100), IQ_EST_CTRL, (10 << 2) | 0x3, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(Tick(159), IQ_EST_DONE_REG), Some(0));
+        assert_eq!(radio.read(Tick(160), IQ_EST_DONE_REG), Some(IQ_EST_DONE));
+        // Clearing bit 1 clears bit 16 immediately.
+        assert_eq!(
+            radio.write(Tick(200), IQ_EST_CTRL, 10 << 2, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(Tick(200), IQ_EST_DONE_REG), Some(0));
+
+        // 0x6003_3d14 bit 1 self-clears and latches bit 0; 0x6000_60c8 bit 16 and 0x6001_d050
+        // bit 0 self-clear; 0x6000_e054 latches bit 31 on write; 0x6001_104c / 1848 keep
+        // their power-up values.
+        assert_eq!(radio.read(Tick(0), 0x6001_c08c), Some(0x03ff_f9ff));
+        assert_eq!(
+            radio.write(Tick(0), HAL_INIT, 0x0001_0002, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(Tick(0), HAL_INIT), Some(0x0001_0001));
+        assert_eq!(
+            radio.write(Tick(0), FE_STROBE, 0x0001_0005, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(Tick(0), FE_STROBE), Some(0x0000_0005));
+        assert_eq!(
+            radio.write(Tick(0), BB_START, 0x0000_0003, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(Tick(0), BB_START), Some(0x0000_0002));
+        assert_eq!(
+            radio.write(Tick(0), I2C_MST_STATUS_54, 0x0000_1234, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(Tick(0), I2C_MST_STATUS_54), Some(0x8000_1234));
+        assert_eq!(
+            radio.write(Tick(0), BT_POWER_UP_1, 0xdead_beef, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(Tick(0), BT_POWER_UP_1), Some(0xc339_0200));
+        assert_eq!(
+            radio.write(Tick(0), BT_POWER_UP_2, 0xdead_beef, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(Tick(0), BT_POWER_UP_2), Some(0x0060_c9b2));
+
+        // Channel tuning sets FREQ bit 31, FREQ_LOCKED (0x6000_e170) bits 17..=23 = f - 2400,
+        // and FREQ_BUSY (0x6000_e168) bits 24..=30 = f - 2400 with low bits 0x0000_ff00.
+        // Channel 6 = 2437 MHz -> half_mhz = 2 * 37 = 74.
+        assert_eq!(
+            radio.write(Tick(0), FREQ, (1 << 8) | 74, |_| None),
+            Store::Kept
+        );
+        assert_eq!(
+            radio.read(Tick(0), FREQ),
+            Some(FREQ_DOMAIN_UP | (1 << 8) | 74)
+        );
+        assert_eq!(radio.read(Tick(0), FREQ_LOCKED), Some(37 << 17));
+        assert_eq!(
+            radio.read(Tick(0), FREQ_BUSY),
+            Some((37 << 24) | 0x0000_ff00)
+        );
+
+        // Powering down the Wi-Fi digital domain clears gated blocks (reads 0, restores to
+        // POWER_UP on power-up) while preserving I2C_MST (0x6000_e000..) and 0x6003_5xxx.
+        assert_eq!(
+            radio.write(Tick(0), 0x6003_3000, 0x1234_5678, |_| None),
+            Store::Kept
+        );
+        assert_eq!(
+            radio.write(Tick(0), 0x6003_5014, 0x5566_7788, |_| None),
+            Store::Kept
+        );
+        assert_eq!(
+            radio.write(Tick(0), 0x6000_e058, 0x99aa_bbcc, |_| None),
+            Store::Kept
+        );
+        radio.set_domain(Tick(10), 1 << 17, 1 << 28);
+        assert_eq!(radio.read(Tick(10), 0x6003_3000), Some(0));
+        assert_eq!(radio.read(Tick(10), 0x6001_c08c), Some(0));
+        assert_eq!(radio.read(Tick(10), 0x6003_5014), Some(0x5566_7788));
+        assert_eq!(radio.read(Tick(10), 0x6000_e058), Some(0x99aa_bbcc));
+        radio.set_domain(Tick(20), 0, 0);
+        assert_eq!(radio.read(Tick(20), 0x6003_3000), Some(0));
+        assert_eq!(radio.read(Tick(20), 0x6001_c08c), Some(0x03ff_f9ff));
+        assert_eq!(radio.read(Tick(20), 0x6003_5014), Some(0x5566_7788));
+        assert_eq!(radio.read(Tick(20), 0x6000_e058), Some(0x99aa_bbcc));
     }
 }

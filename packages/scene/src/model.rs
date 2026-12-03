@@ -35,7 +35,9 @@ const SCENE_KEYS: &[&str] = &[
 /// `ratings.supply_min` (and `bmp280`'s `ratings.io_supply_min` and `ratings.temperature`), a
 /// composite part's `accepted_warnings`, `start` and `bootloader` on `atmega328p`,
 /// `body_diode_forward_voltage` on `nmos` and `pmos`, and `series_resistance` on `voltage_source`.
-pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7];
+/// Format 8 is format 7 plus inclusive `min`/`max`, `step`, `bool` params, the `c` prefix,
+/// units `m`, `g` and `deg/s`, and multi-body `live` params.
+pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8];
 /// Scene `format` values this binary reads. Format 2 is format 1 plus `network`.
 pub const SCENE_FORMATS: &[u32] = &[1, 2];
 /// The oldest part format whose file params take `"as": "blob"`.
@@ -59,6 +61,9 @@ const VOLTAGE_FORMAT: u32 = 6;
 /// `atmega328p` `start` and `bootloader`, `nmos`/`pmos` `body_diode_forward_voltage`, and
 /// `voltage_source` `series_resistance` (refused by orbe 0.3.1).
 const RATINGS_FORMAT: u32 = 7;
+/// The oldest part format that carries inclusive `min`/`max`, `step`, `bool` params, the `c`
+/// prefix, units `m`, `g` and `deg/s`, and multi-body `live` params.
+pub(crate) const LIVE_FORMAT: u32 = 8;
 /// The oldest part format whose readings take `"of": "angle"`.
 const ANGLE_FORMAT: u32 = 6;
 /// The oldest part format whose readings take `"of": "screen"` and whose view takes `screen`.
@@ -142,6 +147,7 @@ pub(crate) enum ParamKind {
         unit: Unit,
         range: Range,
     },
+    Bool,
     Choice(Vec<(String, Vec<(String, Node)>)>),
     File(FileAs),
     /// No `sets`: a part with children hands it to a child with `{ "param": "<name>" }`.
@@ -157,19 +163,44 @@ pub(crate) enum FileAs {
     Blob,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Range {
+    pub(crate) min: Option<f64>,
+    pub(crate) max: Option<f64>,
     pub(crate) above: Option<f64>,
     pub(crate) below: Option<f64>,
+    pub(crate) step: Option<f64>,
+}
+
+impl Range {
+    pub(crate) fn has_lower(self) -> bool {
+        self.min.is_some() || self.above.is_some()
+    }
+
+    pub(crate) fn has_upper(self) -> bool {
+        self.max.is_some() || self.below.is_some()
+    }
+
+    pub(crate) fn lower(self) -> Option<f64> {
+        self.min.or(self.above)
+    }
+
+    pub(crate) fn upper(self) -> Option<f64> {
+        self.max.or(self.below)
+    }
 }
 
 pub(crate) struct ParamDecl {
     pub(crate) name: String,
     /// The param's key in the part file.
     pub(crate) span: Span,
+    /// The declaring part's `format`, which gates format-specific syntax such as the `c` prefix.
+    pub(crate) format: u32,
     pub(crate) kind: ParamKind,
     /// `None` when the param is required.
     pub(crate) default: Option<Node>,
+    /// The part file's own check refused `default`, so instances do not report it again.
+    pub(crate) default_refused: bool,
     pub(crate) sets: Option<String>,
     /// The part file's own check refused a pointer of this param, so its values never land.
     pub(crate) sets_refused: bool,
@@ -245,6 +276,17 @@ pub(crate) struct AcceptedWarning {
     pub(crate) span: Span,
 }
 
+/// A joint of a composite part that follows a child's param, as `"by": "x.position"`. The
+/// loader checks the param once it has read the child.
+pub(crate) struct ChildJoint {
+    pub(crate) joint: String,
+    pub(crate) child: String,
+    pub(crate) param: String,
+    /// A continuous joint's param needs no bounds.
+    pub(crate) continuous: bool,
+    pub(crate) span: Span,
+}
+
 pub(crate) struct Part {
     pub(crate) file: FileId,
     /// The id, or the path a scene names it by, for messages.
@@ -258,6 +300,8 @@ pub(crate) struct Part {
     pub(crate) not_simulated: Vec<(String, Vec<String>)>,
     /// Warnings accepted by design on one pin of a child part.
     pub(crate) accepted_warnings: Vec<AcceptedWarning>,
+    /// Each joint that follows a child's param.
+    pub(crate) child_joints: Vec<ChildJoint>,
     pub(crate) joins_only: bool,
     /// Pins the design leaves open. `net.floating` leaves a net of one out while nothing
     /// outside this part reaches it.
@@ -549,6 +593,7 @@ pub(crate) fn decode_part(
         params: Vec::new(),
         not_simulated: Vec::new(),
         accepted_warnings: Vec::new(),
+        child_joints: Vec::new(),
         joins_only: false,
         open: Vec::new(),
         holes: None,
@@ -635,9 +680,9 @@ pub(crate) fn decode_part(
         part.bodies = decode_bodies(&model, &part, format, out);
         check_sets(&mut part, &model, out);
     }
-    check_live(&part, out);
+    check_live(&part, format, out);
     if let Some(joints) = root.get("joints") {
-        check_joints(joints, &part, format, out);
+        part.child_joints = check_joints(joints, &part, format, out);
     }
     if let Some(layout) = root.get("layout") {
         decode_layout(layout, &part.comp, false, out);
@@ -1191,8 +1236,10 @@ fn decode_sim(node: &Node, scene: &mut Scene, out: &mut Findings) {
             },
             "max_step" => {
                 let ps = match (value.str(), value.number()) {
-                    (Some(text), _) => units::parse(text, Unit::Second, 12),
-                    (None, Some(seconds)) => units::parse(&seconds.to_string(), Unit::Second, 12),
+                    (Some(text), _) => units::parse(text, Unit::Second, 12, 1),
+                    (None, Some(seconds)) => {
+                        units::parse(&seconds.to_string(), Unit::Second, 12, 1)
+                    }
                     _ => Err(format!("found {}", value.what())),
                 };
                 match ps {
@@ -1368,7 +1415,7 @@ fn decode_steps(quantity: Quantity, node: &Node, out: &mut Findings) -> Option<V
 /// A step's time: a duration after t = 0 and before the 2-hour stop, in whole picoseconds.
 fn step_time(node: &Node, out: &mut Findings) -> Option<u64> {
     let ps = match node.str() {
-        Some(text) => units::parse(text, Unit::Second, 12),
+        Some(text) => units::parse(text, Unit::Second, 12, 1),
         None => Err(format!("found {}", node.what())),
     };
     match ps {
@@ -1489,6 +1536,10 @@ fn check_own_names(root: &Node, out: &mut Findings) {
             .filter_map(|joint| joint.value.get("by"))
             .filter_map(|by| {
                 let name = by.str()?;
+                // A child's param, as "x.position", is checked once the child is read.
+                if name.contains('.') {
+                    return None;
+                }
                 let readings = root
                     .get("readings")
                     .and_then(Node::props)
@@ -1545,46 +1596,37 @@ fn check_own_names(root: &Node, out: &mut Findings) {
     }
 }
 
-/// A live param is a number param with both bounds, which a page's slider spans, that sets the
-/// one field the engine changes while a session runs on the part's one engine part, such as a
-/// potentiometer's `/position`.
-fn check_live(part: &Part, out: &mut Findings) {
+/// A live param is a bounded number param, a number param with a `step` and no bounds, such as
+/// an encoder's detent count that a page steps with `-` and `+`, or a bool param, that sets a
+/// field the engine changes while a session runs on an engine part in `model`, such as a
+/// potentiometer's `/position` or a multi-body part's `/u1/distance`.
+fn check_live(part: &Part, format: u32, out: &mut Findings) {
     for decl in &part.params {
         let Some(span) = decl.live else { continue };
-        let ParamKind::Number { range, .. } = &decl.kind else {
-            continue;
-        };
-        let problem = if range.above.is_none() || range.below.is_none() {
-            Some((
-                "a live param needs `min_exclusive` and `max_exclusive`, the range `set` and a page's slider take".to_string(),
-                "add both bounds, or remove \"live\": true".to_string(),
-            ))
-        } else {
-            match part.bodies.as_slice() {
-                [body] if body.name.is_none() => match orbe_engine::netlist::live_field(&body.kind)
-                {
-                    None => Some((
-                        format!(
-                            "the engine changes no field of a `{}` while a session runs",
-                            body.kind
-                        ),
-                        "remove \"live\": true".to_string(),
-                    )),
-                    Some(field) if decl.sets.as_deref() != Some(&format!("/{field}")) => Some((
-                        format!(
-                            "the engine changes only `/{field}` of a `{}` while a session runs",
-                            body.kind
-                        ),
-                        format!("point `sets` at \"/{field}\", or remove \"live\": true"),
-                    )),
-                    Some(_) => None,
-                },
-                _ => Some((
-                    "a live param sets a field of a part whose `model` is one engine part"
-                        .to_string(),
-                    "remove \"live\": true".to_string(),
-                )),
+        let missing_bounds = match &decl.kind {
+            ParamKind::Number { range, .. } => {
+                let unbounded = !range.has_lower() && !range.has_upper();
+                let stepped = format >= LIVE_FORMAT && range.step.is_some() && unbounded;
+                !stepped && (!range.has_lower() || !range.has_upper())
             }
+            ParamKind::Bool => false,
+            _ => continue,
+        };
+        let problem = if missing_bounds {
+            let (msg, hint) = if format < LIVE_FORMAT {
+                (
+                    "a live param needs `min_exclusive` and `max_exclusive`, the range `set` and a page's slider take",
+                    "add both bounds, or remove \"live\": true",
+                )
+            } else {
+                (
+                    "a live param needs both a lower bound (`min` or `min_exclusive`) and an upper bound (`max` or `max_exclusive`), the range `set` and a page's slider take, or a `step` and neither bound, which a page steps with - and +",
+                    "add both bounds, give it a `step` and no bounds, or remove \"live\": true",
+                )
+            };
+            Some((msg.to_string(), hint.to_string()))
+        } else {
+            check_live_target(part, decl, format)
         };
         if let Some((message, hint)) = problem {
             out.push(
@@ -1597,10 +1639,170 @@ fn check_live(part: &Part, out: &mut Findings) {
     }
 }
 
+fn check_live_target(part: &Part, decl: &ParamDecl, format: u32) -> Option<(String, String)> {
+    let check_fields = |kind: &str,
+                        prefix: &str,
+                        field: Option<&str>|
+     -> Option<(String, String)> {
+        match orbe_engine::netlist::live_fields(kind) {
+            [] => Some((
+                format!("the engine changes no field of a `{kind}` while a session runs"),
+                "remove \"live\": true".to_string(),
+            )),
+            fields if field.is_some_and(|f| fields.contains(&f)) => None,
+            [only] => Some((
+                format!(
+                    "the engine changes only `{prefix}/{only}` of a `{kind}` while a session runs"
+                ),
+                format!("point `sets` at \"{prefix}/{only}\", or remove \"live\": true"),
+            )),
+            fields => {
+                let list = fields
+                    .iter()
+                    .map(|f| format!("`{prefix}/{f}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Some((
+                    format!("the engine changes only {list} of a `{kind}` while a session runs"),
+                    "point `sets` at one of those fields, or remove \"live\": true".to_string(),
+                ))
+            }
+        }
+    };
+    match part.bodies.as_slice() {
+        [body] if body.name.is_none() => {
+            let field = decl
+                .sets
+                .as_deref()
+                .and_then(|s| tokens(s).ok())
+                .filter(|t| t.len() == 1)
+                .map(|t| t[0]);
+            check_fields(&body.kind, "", field)
+        }
+        bodies if !bodies.is_empty() && bodies.iter().all(|b| b.name.is_some()) => {
+            if format < LIVE_FORMAT {
+                return Some((
+                    format!(
+                        "a live param on a multi-part `model` is allowed only in part format {LIVE_FORMAT}; this file is format {format}"
+                    ),
+                    format!("set \"format\": {LIVE_FORMAT} in this part file"),
+                ));
+            }
+            let parsed = decl
+                .sets
+                .as_deref()
+                .and_then(|s| tokens(s).ok())
+                .filter(|t| t.len() == 2);
+            let Some(segs) = parsed else {
+                return Some((
+                    "a live param on a multi-part `model` must point `sets` at \"/<body>/<field>\""
+                        .to_string(),
+                    "point `sets` at a live field of one of this part's model entries, or remove \"live\": true"
+                        .to_string(),
+                ));
+            };
+            let (body_name, field) = (segs[0], segs[1]);
+            let Some(body) = bodies.iter().find(|b| b.name.as_deref() == Some(body_name)) else {
+                return Some((
+                    format!("`model` has no entry named `{body_name}`"),
+                    "point `sets` at \"/<body>/<field>\" for one of this part's model entries, or remove \"live\": true"
+                        .to_string(),
+                ));
+            };
+            check_fields(&body.kind, &format!("/{body_name}"), Some(field))
+        }
+        _ => Some((
+            "a live param sets a field of a part whose `model` is one engine part".to_string(),
+            "remove \"live\": true".to_string(),
+        )),
+    }
+}
+
 /// A joint `by` a param follows that param across its range, so the param is a number with both
-/// bounds. A joint that turns has its `range` in degrees.
-fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) {
+/// bounds. A `continuous` joint turns `range` degrees for each unit of its param or reading,
+/// with no ends, so its param needs no bounds, and it is a part format 8 key on a joint that
+/// turns. A joint that turns has its `range` in degrees. From part format 8 a composite part's
+/// joint may follow a child's param and move a child's node. Returns those joints that follow a
+/// child's param, whose bounds the loader checks once it has read the child.
+fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) -> Vec<ChildJoint> {
+    let mut child_joints = Vec::new();
     for joint in joints.props().unwrap_or_default() {
+        let continuous = joint.value.get("continuous");
+        if let Some(flag) = continuous {
+            if format < LIVE_FORMAT {
+                out.push(
+                    Code::Param,
+                    flag.span,
+                    format!(
+                        "joint `{}` takes \"continuous\" only in part format {LIVE_FORMAT}; this file is format {format}",
+                        joint.key
+                    ),
+                    format!("set \"format\": {LIVE_FORMAT} in this part file"),
+                );
+            } else if joint.value.get("turn").is_none() {
+                out.push(
+                    Code::Param,
+                    flag.span,
+                    format!("joint `{}` is continuous, so it turns", joint.key),
+                    "give it a \"turn\" axis, or remove \"continuous\"".into(),
+                );
+            }
+        }
+        let continuous = continuous.and_then(Node::bool) == Some(true);
+        let by = joint.value.get("by");
+        let node = joint.value.get("node");
+        // A composite part's joint may follow a child's param, as "x.position", and turn or
+        // slide a child's node, as "sw/plunger", one level down.
+        let named = [
+            by.and_then(|by| Some((by, by.str()?.split_once('.')?, "param", '.'))),
+            node.and_then(|node| Some((node, node.str()?.split_once('/')?, "node", '/'))),
+        ];
+        let mut child_ok = true;
+        for (written, (child, inner), what, sep) in named.into_iter().flatten() {
+            let problem = if format < LIVE_FORMAT {
+                Some((
+                    format!(
+                        "joint `{}` names a child's {what} only in part format {LIVE_FORMAT}; this file is format {format}",
+                        joint.key
+                    ),
+                    format!("set \"format\": {LIVE_FORMAT} in this part file"),
+                ))
+            } else if inner.is_empty() || inner.contains(['.', '/']) {
+                Some((
+                    format!(
+                        "joint `{}` names a {what} of a child one level down, as \"<child>{sep}<{what}>\"",
+                        joint.key
+                    ),
+                    format!("name one child of this part and its {what}"),
+                ))
+            } else if !part.comp.parts.iter().any(|inst| inst.name == child) {
+                Some((
+                    format!(
+                        "joint `{}` names `{child}`, which is not one of this part's `parts`",
+                        joint.key
+                    ),
+                    "name a child this part's `parts` holds".to_string(),
+                ))
+            } else {
+                None
+            };
+            if let Some((message, hint)) = problem {
+                child_ok = false;
+                out.push(Code::Param, written.span, message, hint);
+            }
+        }
+        if child_ok
+            && let Some(by) = by
+            && let Some((child, param)) = by.str().and_then(|name| name.split_once('.'))
+        {
+            child_joints.push(ChildJoint {
+                joint: joint.key.clone(),
+                child: child.to_string(),
+                param: param.to_string(),
+                continuous,
+                span: by.span,
+            });
+        }
         if format < FIELD_FORMAT
             && let Some(by) = joint
                 .value
@@ -1623,22 +1825,24 @@ fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) {
         {
             let bounded = matches!(
                 decl.kind,
-                ParamKind::Number {
-                    range: Range {
-                        above: Some(_),
-                        below: Some(_)
-                    },
-                    ..
-                }
+                ParamKind::Number { range, .. } if continuous || (range.has_lower() && range.has_upper())
             );
             if !bounded {
-                out.push(
-                    Code::Param,
-                    by.span,
+                let message = if format < LIVE_FORMAT {
                     format!(
                         "joint `{}` follows param `{name}`, which is not a number with `min_exclusive` and `max_exclusive`",
                         joint.key
-                    ),
+                    )
+                } else {
+                    format!(
+                        "joint `{}` follows param `{name}`, which is not a bounded number",
+                        joint.key
+                    )
+                };
+                out.push(
+                    Code::Param,
+                    by.span,
+                    message,
                     format!("give `{name}` both bounds, or remove `by`"),
                 );
             }
@@ -1656,6 +1860,7 @@ fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) {
             );
         }
     }
+    child_joints
 }
 
 /// A reading `"of": "angle"` is a part format 6 reading.
@@ -1675,10 +1880,14 @@ fn check_angle(readings: &Node, format: u32, out: &mut Findings) {
     }
 }
 
-/// Only a servo has a shaft angle, so `"of": "angle"` needs a model of kind `sg90`.
+/// The engine kinds that show a shaft angle, which a reading `"of": "angle"` reads.
+const ANGLE_KINDS: [&str; 2] = ["sg90", "quadrature_encoder"];
+
+/// Only a servo or an encoder has a shaft angle, so `"of": "angle"` needs a model of one of
+/// [`ANGLE_KINDS`].
 fn check_angle_kind(readings: &Node, model: Option<&Node>, out: &mut Findings) {
     let kind = model.and_then(|m| m.get("kind")).and_then(Node::str);
-    if kind == Some("sg90") {
+    if kind.is_some_and(|kind| ANGLE_KINDS.contains(&kind)) {
         return;
     }
     for prop in readings.props().unwrap_or_default() {
@@ -1687,10 +1896,10 @@ fn check_angle_kind(readings: &Node, model: Option<&Node>, out: &mut Findings) {
                 Code::Syntax,
                 of.span,
                 format!(
-                    "reading `{}` takes \"of\": \"angle\" only on a part whose model is `sg90`",
+                    "reading `{}` takes \"of\": \"angle\" only on a part whose model is `sg90` or `quadrature_encoder`",
                     prop.key
                 ),
-                "read an angle only from a servo, whose \"model\" has \"kind\": \"sg90\""
+                "read an angle only from a servo or an encoder, whose \"model\" has \"kind\": \"sg90\" or \"quadrature_encoder\""
                     .to_string(),
             );
         }
@@ -2009,8 +2218,29 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                 format!("set \"format\": {FIELD_FORMAT} in this part file"),
             );
         }
+        if format < LIVE_FORMAT
+            && let Some(entries) = prop.value.props()
+        {
+            for entry in entries {
+                if matches!(entry.key.as_str(), "min" | "max" | "step" | "bool") {
+                    out.push(
+                        Code::Param,
+                        entry.key_span,
+                        format!(
+                            "param `{}` takes \"{}\" only in part format {LIVE_FORMAT}; this file is format {format}",
+                            prop.key, entry.key
+                        ),
+                        format!("set \"format\": {LIVE_FORMAT} in this part file"),
+                    );
+                }
+            }
+        }
         let field = |key: &str| prop.value.get(key);
+        let live = field("live")
+            .filter(|node| matches!(node.json, Json::Bool(true)))
+            .map(|node| node.span);
         let shape = shape::param_shape(&prop.value, out);
+        let mut range_ok = true;
         let kind = match shape {
             ParamShape::Choice => {
                 ParamKind::Choice(field("choices").map(decode_choices).unwrap_or_default())
@@ -2040,6 +2270,19 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                     continue;
                 }
             },
+            ParamShape::Bool => {
+                if let Some(node) = field("bool")
+                    && node.bool() == Some(false)
+                {
+                    out.push(
+                        Code::Param,
+                        node.span,
+                        format!("param `{}`: `bool` must be true", prop.key),
+                        "write \"bool\": true, or remove `bool`".into(),
+                    );
+                }
+                ParamKind::Bool
+            }
             ParamShape::Number => {
                 let Some(unit) = field("unit") else { continue };
                 let Some(text) = unit.str() else { continue };
@@ -2047,23 +2290,143 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                     out.push(
                         Code::Param,
                         unit.span,
-                        "a param's unit is one of ohm, F, H, V, A, s, Hz, W and 1",
-                        "use one of ohm, F, H, V, A, s, Hz, W or 1".into(),
+                        "a param's unit is one of ohm, F, H, V, A, s, Hz, W, m, g, deg/s and 1",
+                        "use one of ohm, F, H, V, A, s, Hz, W, m, g, deg/s or 1".into(),
                     );
                     continue;
                 };
+                if format < parsed.min_format() {
+                    out.push(
+                        Code::Param,
+                        unit.span,
+                        format!(
+                            "param `{}` takes unit \"{text}\" only in part format {}; this file is format {format}",
+                            prop.key,
+                            parsed.min_format()
+                        ),
+                        format!("set \"format\": {} in this part file", parsed.min_format()),
+                    );
+                }
+                let min = field("min").and_then(Node::number);
+                let max = field("max").and_then(Node::number);
+                let above = field("min_exclusive").and_then(Node::number);
+                let below = field("max_exclusive").and_then(Node::number);
+                let mut step = field("step").and_then(Node::number);
+                if min.is_some() && above.is_some() {
+                    range_ok = false;
+                    let span = field("min").map_or(prop.key_span, |n| n.span);
+                    out.push(
+                        Code::Param,
+                        span,
+                        format!(
+                            "param `{}` cannot set both `min` and `min_exclusive`",
+                            prop.key
+                        ),
+                        "keep either `min` or `min_exclusive`".into(),
+                    );
+                }
+                if max.is_some() && below.is_some() {
+                    range_ok = false;
+                    let span = field("max").map_or(prop.key_span, |n| n.span);
+                    out.push(
+                        Code::Param,
+                        span,
+                        format!(
+                            "param `{}` cannot set both `max` and `max_exclusive`",
+                            prop.key
+                        ),
+                        "keep either `max` or `max_exclusive`".into(),
+                    );
+                }
+                if let Some(s) = step
+                    && (!s.is_finite() || s <= 0.0)
+                {
+                    let span = field("step").map_or(prop.key_span, |n| n.span);
+                    out.push(
+                        Code::Param,
+                        span,
+                        format!("param `{}`: `step` must be greater than 0", prop.key),
+                        "write a positive step, such as 0.01".into(),
+                    );
+                    step = None;
+                }
+                let range = Range {
+                    min,
+                    max,
+                    above,
+                    below,
+                    step,
+                };
+                if range_ok && let (Some(lo), Some(hi)) = (range.lower(), range.upper()) {
+                    let bad = if range.above.is_some() || range.below.is_some() || live.is_some() {
+                        lo >= hi
+                    } else {
+                        lo > hi
+                    };
+                    if bad {
+                        range_ok = false;
+                        out.push(
+                            Code::Param,
+                            prop.key_span,
+                            format!(
+                                "param `{}`: lower bound {lo} must be less than upper bound {hi}",
+                                prop.key
+                            ),
+                            "set the lower bound below the upper bound".into(),
+                        );
+                    }
+                }
+                if range_ok && let Some(s) = range.step {
+                    if let (Some(lo), Some(hi)) = (range.lower(), range.upper()) {
+                        let min_steps = if hi == lo {
+                            0.0
+                        } else if range.above.is_some() && range.below.is_some() {
+                            2.0
+                        } else {
+                            1.0
+                        };
+                        let divides = crate::params::on_step(hi, lo, s)
+                            && libm::round((hi - lo) / s) >= min_steps;
+                        if !divides {
+                            range_ok = false;
+                            let span = field("step").map_or(prop.key_span, |n| n.span);
+                            out.push(
+                                Code::Param,
+                                span,
+                                format!(
+                                    "param `{}`: `step` {s} does not divide the range from {lo} to {hi}",
+                                    prop.key
+                                ),
+                                format!(
+                                    "choose a `step` that divides {hi} - {lo}, or adjust the bounds so {hi} sits on the step grid from {lo}"
+                                ),
+                            );
+                        }
+                    } else if let (None, Some(hi)) = (range.lower(), range.max)
+                        && !crate::params::on_step(hi, 0.0, s)
+                    {
+                        range_ok = false;
+                        let span = field("step").map_or(prop.key_span, |n| n.span);
+                        out.push(
+                            Code::Param,
+                            span,
+                            format!(
+                                "param `{}`: `step` {s} does not divide `max` {hi} from 0",
+                                prop.key
+                            ),
+                            format!("choose a `step` that divides {hi}, or adjust `max`"),
+                        );
+                    }
+                }
                 ParamKind::Number {
                     unit: parsed,
-                    range: Range {
-                        above: field("min_exclusive").and_then(Node::number),
-                        below: field("max_exclusive").and_then(Node::number),
-                    },
+                    range,
                 }
             }
             ParamShape::Through => ParamKind::Through,
         };
         let sets = match kind {
-            ParamKind::Number { .. } | ParamKind::File(_) => {
+            ParamKind::Number { .. } | ParamKind::Bool | ParamKind::File(_) => {
                 field("sets").and_then(Node::str).map(str::to_string)
             }
             ParamKind::Choice(_) | ParamKind::Through => None,
@@ -2098,11 +2461,93 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
         if let Some((message, hint)) = nowhere {
             out.push(Code::Param, prop.key_span, message, hint);
         }
+        let mut default_refused = false;
+        if format < LIVE_FORMAT
+            && let ParamKind::Number { unit, .. } = kind
+        {
+            for key in ["default", "example"] {
+                if let Some(node) = field(key)
+                    && let Some(text) = node.str()
+                    && units::uses_centi_prefix(text, unit)
+                {
+                    if key == "default" {
+                        default_refused = true;
+                    }
+                    out.push(
+                        Code::Param,
+                        node.span,
+                        format!(
+                            "param `{}` uses the `c` prefix only in part format {LIVE_FORMAT}; this file is format {format}",
+                            prop.key
+                        ),
+                        format!("set \"format\": {LIVE_FORMAT} in this part file"),
+                    );
+                }
+            }
+        }
+        if let Some(default_node) = &default {
+            match &kind {
+                ParamKind::Number { unit, range } => {
+                    if default_node.is_null() {
+                        if live.is_some() {
+                            default_refused = true;
+                            out.push(
+                                Code::Param,
+                                default_node.span,
+                                format!(
+                                    "param `{}`: a live param cannot have \"default\": null",
+                                    prop.key
+                                ),
+                                "give it a default value inside its range, or remove \"live\": true"
+                                    .into(),
+                            );
+                        }
+                    } else if !default_refused
+                        && range_ok
+                        && let Err((_, message, hint)) =
+                            crate::params::number(*unit, *range, format, default_node)
+                    {
+                        default_refused = true;
+                        out.push(
+                            Code::Param,
+                            default_node.span,
+                            format!("param `{}` default: {message}", prop.key),
+                            hint,
+                        );
+                    }
+                }
+                ParamKind::Bool => {
+                    if default_node.bool().is_none() {
+                        default_refused = true;
+                        let (message, hint) = if default_node.is_null() && live.is_some() {
+                            (
+                                format!(
+                                    "param `{}`: a live param cannot have \"default\": null",
+                                    prop.key
+                                ),
+                                "write \"default\": false or \"default\": true".to_string(),
+                            )
+                        } else {
+                            (
+                                format!(
+                                    "param `{}` default: expected true or false, found {}",
+                                    prop.key,
+                                    default_node.what()
+                                ),
+                                "write true or false".to_string(),
+                            )
+                        };
+                        out.push(Code::Param, default_node.span, message, hint);
+                    }
+                }
+                ParamKind::Choice(_) | ParamKind::File(_) | ParamKind::Through => {}
+            }
+        }
         // A `default` already reported the syntax error. A through-param does not read `example`.
         if let Some(example) = field("example")
             && default.is_none()
             && !matches!(kind, ParamKind::Through)
-            && let Err((message, hint)) = example_value(&prop.key, &kind, example)
+            && let Err((message, hint)) = example_value(&prop.key, &kind, format, example)
         {
             out.push(
                 Code::Param,
@@ -2111,14 +2556,13 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                 hint,
             );
         }
-        let live = field("live")
-            .filter(|node| matches!(node.json, Json::Bool(true)))
-            .map(|node| node.span);
         params.push(ParamDecl {
             name: prop.key.clone(),
             span: prop.key_span,
+            format,
             kind,
             default,
+            default_refused,
             sets,
             sets_refused: false,
             live,
@@ -2129,15 +2573,27 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
 
 /// Why `example` is not a value this param can show. A number is a JSON number, in the
 /// param's unit. A scene may still set that number as a string.
-fn example_value(name: &str, kind: &ParamKind, node: &Node) -> Result<(), (String, String)> {
+fn example_value(
+    name: &str,
+    kind: &ParamKind,
+    format: u32,
+    node: &Node,
+) -> Result<(), (String, String)> {
     match kind {
         ParamKind::Number { unit, range } => match node.number() {
-            Some(_) => crate::params::number(*unit, *range, node)
+            Some(_) => crate::params::number(*unit, *range, format, node)
                 .map(|_| ())
                 .map_err(|(_, message, hint)| (message, hint)),
             None => Err((
                 format!("expected a JSON number, found {}", node.what()),
                 "write a JSON number, in this param's unit".into(),
+            )),
+        },
+        ParamKind::Bool => match node.bool() {
+            Some(_) => Ok(()),
+            None => Err((
+                format!("expected true or false, found {}", node.what()),
+                "write true or false".into(),
             )),
         },
         ParamKind::Choice(choices) => {
