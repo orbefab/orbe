@@ -129,7 +129,7 @@
     },
     {
       "what": "the rail capacitors",
-      "why": "They smooth the real module's supply, and the simulation leaves this module's rail capacitors out."
+      "why": "They let a real module ride through supply breaks shorter than about a millisecond, and the simulated module leaves them out, so it browns out and resets."
     },
     {
       "what": "motion of the board",
