@@ -6,9 +6,10 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { compareVersions } from "@orbe/viewer/registry";
 import type { Plugin } from "vite";
-import { discoveryEntries, discoveryPaths, llmsFullTxt, llmsTxt } from "../src/llms.ts";
-import { BASE } from "../src/paths.ts";
+import { discoveryEntries, llmsFullTxt, llmsTxt, type SitemapCatalog, sitemapPaths } from "../src/llms.ts";
+import { at, BASE, ORIGIN } from "../src/paths.ts";
 import type { SiteData } from "../src/records.ts";
 import { blockScenes, type Catalog, partViews, readCatalog, siteData } from "./catalog.ts";
 import { blockPicture, listedBlocks, listedParts, pictureFile } from "./pictures.ts";
@@ -44,10 +45,85 @@ function xmlText(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-/** Absolute page URLs for https://orbefab.com/orbe/sitemap.xml. Embed routes stay out. */
-export function sitemapXml(catalog: Catalog): string {
-  const body = discoveryPaths(catalog)
-    .map((path) => `  <url><loc>${xmlText(`https://orbefab.com${path}`)}</loc></url>`)
+function maxDate(dates: readonly (string | undefined)[]): string | undefined {
+  let latest: string | undefined;
+  for (const date of dates) {
+    if (date !== undefined && (latest === undefined || date > latest)) latest = date;
+  }
+  return latest;
+}
+
+/** Last release-tag date (UTC YYYY-MM-DD) each published Block or listed part's directory tree
+ * changed, across release tags v0.2.0 and later. Works in shallow checkouts that fetched tags. */
+export function releaseLastmod(repo: string, catalog: SitemapCatalog): Record<string, string> {
+  const git = (args: readonly string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+  let tagLines: string[];
+  try {
+    tagLines = git(["for-each-ref", "--format=%(refname:short) %(creatordate:unix)", "refs/tags/v*"])
+      .trim()
+      .split("\n")
+      .filter(Boolean);
+  } catch {
+    return {};
+  }
+  const tags = tagLines
+    .flatMap((line) => {
+      const [tag, rawSec] = line.split(" ");
+      const sec = Number(rawSec);
+      if (tag === undefined || !/^v\d+\.\d+\.\d+$/.test(tag) || !Number.isFinite(sec)) return [];
+      if (compareVersions(tag.slice(1), "0.2.0") < 0) return [];
+      return [{ tag, date: new Date(sec * 1000).toISOString().slice(0, 10) }];
+    })
+    .sort((a, b) => compareVersions(a.tag.slice(1), b.tag.slice(1)));
+
+  const seenOid = new Map<string, string>();
+  const dirDates = new Map<string, string>();
+  for (const { tag, date } of tags) {
+    const lines = git(["ls-tree", tag, "parts/", "blocks/"]).trim().split("\n").filter(Boolean);
+    for (const line of lines) {
+      const [meta, dir] = line.split("\t");
+      if (meta === undefined || dir === undefined) continue;
+      const [, type, oid] = meta.split(" ");
+      if (type !== "tree" || oid === undefined) continue;
+      if (seenOid.get(dir) !== oid) {
+        seenOid.set(dir, oid);
+        dirDates.set(dir, date);
+      }
+    }
+  }
+
+  const lastmod: Record<string, string> = {};
+  const blockDates: (string | undefined)[] = [];
+  for (const { record } of catalog.blocks) {
+    const date = dirDates.get(`blocks/${record.name}`);
+    if (date !== undefined) lastmod[at.block(record.name)] = date;
+    blockDates.push(date);
+  }
+  const partDates: (string | undefined)[] = [];
+  for (const item of catalog.parts) {
+    if (item.listed === false) continue;
+    const date = dirDates.get(`parts/${item.record.name}`);
+    if (date !== undefined) lastmod[at.part(item.record.name)] = date;
+    partDates.push(date);
+  }
+  const blocksMax = maxDate(blockDates);
+  const partsMax = maxDate(partDates);
+  if (blocksMax !== undefined) lastmod[at.blocks] = blocksMax;
+  if (partsMax !== undefined) lastmod[at.parts] = partsMax;
+  const homeMax = maxDate([blocksMax, partsMax]);
+  if (homeMax !== undefined) lastmod[at.home] = homeMax;
+  return lastmod;
+}
+
+/** Absolute page URLs for https://orbefab.com/orbe/sitemap.xml. Embed routes and unlisted parts
+ * stay out. */
+export function sitemapXml(catalog: SitemapCatalog, lastmod?: Readonly<Record<string, string>>): string {
+  const body = sitemapPaths(catalog)
+    .map((path) => {
+      const date = lastmod?.[path];
+      const mod = date === undefined ? "" : `<lastmod>${xmlText(date)}</lastmod>`;
+      return `  <url><loc>${xmlText(`${ORIGIN}${path}`)}</loc>${mod}</url>`;
+    })
     .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`;
 }
@@ -107,7 +183,7 @@ async function assemble(install: boolean): Promise<SiteData> {
   }
   if (install) cpSync(join(REPO, "scripts/install.sh"), join(PUBLIC, "install.sh"));
   writeFileSync(join(PUBLIC, "_headers"), HEADERS);
-  writeFileSync(join(PUBLIC, "sitemap.xml"), sitemapXml(catalog));
+  writeFileSync(join(PUBLIC, "sitemap.xml"), sitemapXml(catalog, releaseLastmod(REPO, catalog)));
   const entries = discoveryEntries(catalog);
   writeFileSync(join(PUBLIC, "llms.txt"), llmsTxt(entries));
   writeFileSync(join(PUBLIC, "llms-full.txt"), llmsFullTxt(entries));

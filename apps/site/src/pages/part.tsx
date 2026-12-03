@@ -109,10 +109,26 @@ function UsedIn({ part }: { part: PartView }) {
         </ul>
       </Section>
     ) : null;
+  const inParts =
+    (use.parts?.length ?? 0) > 0 ? (
+      <Section id="in-parts" title="Used in parts">
+        <ul className="grid gap-1" data-testid="in-parts">
+          {(use.parts ?? []).map((parent) => (
+            <li key={parent.id}>
+              In{" "}
+              <a className="underline hover:text-brand" href={parent.href}>
+                {parent.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </Section>
+    ) : null;
   return (
     <>
       {blocks}
       {boards}
+      {inParts}
     </>
   );
 }
