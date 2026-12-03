@@ -48,7 +48,8 @@ pub use model::{PART_FORMATS, SCENE_FORMATS, STOP_PS, is_id};
 pub use name::did_you_mean;
 pub use network::{MapAccessPoint, NetworkMap};
 pub use outline::{
-    catalog_part_ids, declares_param, names_ground, owns_param, param_key_at, passed_to,
+    catalog_part_ids, declares_param, names_ground, owns_param, param_key_at, part_children,
+    passed_to,
 };
 pub use params::on_step;
 pub use project::{

@@ -548,7 +548,13 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
                 attach_reads(&mut data, reads);
             }
             Ok(Done {
-                text: part::text(&card, breadboard.as_deref(), &read, &facts.child_ratings),
+                text: part::text(
+                    &card,
+                    breadboard.as_deref(),
+                    &read,
+                    &facts.child_ratings,
+                    &facts.child_notes,
+                ),
                 json: json!({ "ok": true, "data": data }),
             })
         }
@@ -564,19 +570,24 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
     }
 }
 
-/// The read line, and the ratings of this part's direct dependencies.
+/// The read line, the ratings of this part's direct dependencies, and the notes of the parts
+/// inside it.
 struct PartFacts {
     reads: Option<orbe_session::Reads>,
     /// One entry per direct dependency that states a rating with a number. A part id used
     /// many times is one entry. A rating with no number is left off, and so is a child that
     /// then has none. `orbe part` on that child still prints an unrated line.
     child_ratings: Vec<(String, Vec<Rating>)>,
+    /// One entry per part inside this one, at any depth, with a `not_simulated` note this
+    /// part's own notes do not already give. See `notes_from_children`.
+    child_notes: Vec<part::ChildNotes>,
 }
 
 /// The refs `orbe get` accepts on `id`, from the same segments `resolve` accepts.
 /// The part and the parts it uses are fetched, placed in the scene a registry build uses,
-/// and read. `reads` is absent when the record is not a part card. `child_ratings` comes
-/// from those same cards: each direct dependency's own ratings, not a field of the record.
+/// and read. `reads` is absent when the record is not a part card. `child_ratings` and
+/// `child_notes` come from those same cards: each direct dependency's own ratings and each
+/// inner part's own notes, not a field of the record.
 fn part_reads(client: &mut Client, index: &Index, id: &str) -> Result<PartFacts, Fail> {
     let mut folders = BTreeMap::new();
     let mut queue = vec![id.to_string()];
@@ -618,9 +629,11 @@ fn part_reads(client: &mut Client, index: &Index, id: &str) -> Result<PartFacts,
         return Ok(PartFacts {
             reads: None,
             child_ratings: Vec::new(),
+            child_notes: Vec::new(),
         });
     };
     let child_ratings = ratings_from_children(card, &cards);
+    let child_notes = notes_from_children(card, &folders, &cards);
     let files = orbe_registry::place_part(&folders, &cards, card);
     let net = orbe_scene::read(&files, Path::new("scene.jsonc")).map_err(|found| {
         let text = found
@@ -642,6 +655,7 @@ fn part_reads(client: &mut Client, index: &Index, id: &str) -> Result<PartFacts,
     Ok(PartFacts {
         reads: Some(reads),
         child_ratings,
+        child_notes,
     })
 }
 
@@ -661,6 +675,63 @@ fn ratings_from_children(parent: &Card, cards: &[Card]) -> Vec<(String, Vec<Rati
             (!ratings.is_empty()).then_some((id.clone(), ratings))
         })
         .collect()
+}
+
+/// The `not_simulated` notes of each part inside this one at any depth, in id order: the part
+/// id once with the ref paths that place it, such as `mod.u1` for a chip inside a module. A
+/// part placed only as `not_simulated` adds none, and neither do the parts inside it, since
+/// the part leaves them out. A note is left off only when the part's own notes give it in
+/// the same words.
+fn notes_from_children(
+    parent: &Card,
+    folders: &BTreeMap<String, orbe_scene::Folder>,
+    cards: &[Card],
+) -> Vec<part::ChildNotes> {
+    let mut placed = BTreeMap::new();
+    place_children(&parent.name, "", folders, &mut placed);
+    placed
+        .into_iter()
+        .filter_map(|(id, refs)| {
+            let child = cards.iter().find(|card| card.name == id)?;
+            let notes: Vec<_> = child
+                .not_simulated
+                .iter()
+                .filter(|gap| {
+                    !parent
+                        .not_simulated
+                        .iter()
+                        .any(|own| own.what == gap.what && own.why == gap.why)
+                })
+                .cloned()
+                .collect();
+            (!notes.is_empty()).then_some(part::ChildNotes { refs, id, notes })
+        })
+        .collect()
+}
+
+/// Adds each simulated child of part `id`, and the children inside it, to `placed` under its
+/// type, at its ref path below `path`.
+fn place_children(
+    id: &str,
+    path: &str,
+    folders: &BTreeMap<String, orbe_scene::Folder>,
+    placed: &mut BTreeMap<String, Vec<String>>,
+) {
+    let Some(bytes) = folders.get(id).and_then(|folder| folder.get("part.jsonc")) else {
+        return;
+    };
+    for (name, ty, dropped) in orbe_scene::part_children(&String::from_utf8_lossy(bytes)) {
+        if dropped {
+            continue;
+        }
+        let at = if path.is_empty() {
+            name
+        } else {
+            format!("{path}.{name}")
+        };
+        placed.entry(ty.clone()).or_default().push(at.clone());
+        place_children(&ty, &at, folders, placed);
+    }
 }
 
 /// `reads` on a part card's JSON: the ref strings, and the bare ref's note when it has one.
