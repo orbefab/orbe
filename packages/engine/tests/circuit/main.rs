@@ -10,6 +10,7 @@ mod junction;
 mod led_forward;
 mod potentiometer;
 mod power;
+mod rating_times;
 mod regulator;
 mod relay;
 mod runs;

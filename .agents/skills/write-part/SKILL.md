@@ -34,15 +34,15 @@ Copy the shape of a close part, such as `led-5mm` for a simple one, `dht22` for 
 
 ## The check loop
 
-Build the binary once with `cargo build -p orbe`. `orbe` below is `target/debug/orbe`.
+Build the binary once with `scripts/queue.sh cargo build -p orbe`. `orbe` below is `target/debug/orbe`.
 
 ```sh
-scripts/model.sh <id>                            # after any change to model.py
-cargo nextest run -p orbe-scene -p orbe-registry # the reader, the cards, the models, the repo registry
-orbe test blocks/<block>                         # each Block that places the part, from the repo root
+scripts/model.sh <id>                                             # after any change to model.py
+scripts/queue.sh cargo nextest run -p orbe-scene -p orbe-registry # the reader, the cards, the models, the repo registry
+orbe test blocks/<block>                                          # each Block that places the part, from the repo root
 orbe registry build . <out>
-ORBE_REGISTRY=file://$PWD/<out>/{name}.json orbe part <id>   # the card; the path must be absolute
-scripts/registry.sh target/debug/orbe <out2>     # a published part changed without a new version
+ORBE_REGISTRY=file://$PWD/<out>/{name}.json orbe part <id>        # the card; the path must be absolute
+scripts/registry.sh target/debug/orbe <out2>                      # a published part changed without a new version
 ```
 
 Find the Blocks with `grep -l '"<id>"' parts/*/part.jsonc blocks/*/scene.jsonc`, then the same for each board it finds.

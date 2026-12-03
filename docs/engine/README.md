@@ -34,13 +34,13 @@ A core crate in `packages/cores` models one instruction set: it fetches, decodes
 The engine's binary is `orbe-run`. It is internal: the tests, the checks and `scripts/run-hashes.sh` run it, and `orbe` does not ship it. It builds only with the `runner` feature of `orbe-engine`. A build of `orbe` or `orbe-wasm` leaves that feature off, so neither builds `orbe-run` or the report it prints.
 
 ```sh
-cargo build -p orbe-engine --features runner --bin orbe-run
+scripts/queue.sh cargo build -p orbe-engine --features runner --bin orbe-run
 ```
 
 `packages/engine/tests/circuits/divider/netlist.json` is a 5 V source, a 1000 ohm resistor, and a 2000 ohm resistor. `#net.vout` is within 1e-8 relative of 10/3 V.
 
 ```sh
-cargo run -q -p orbe-engine --features runner --bin orbe-run -- run packages/engine/tests/circuits/divider/netlist.json --out /tmp/orbe-run-divider
+scripts/queue.sh cargo run -q -p orbe-engine --features runner --bin orbe-run -- run packages/engine/tests/circuits/divider/netlist.json --out /tmp/orbe-run-divider
 ```
 
 A clean run prints one JSON document and exits 0.

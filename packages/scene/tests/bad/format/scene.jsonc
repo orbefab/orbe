@@ -1,6 +1,6 @@
 // Button and LED on a Nano. D2 reads the button, D13 drives the LED.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "btn1": { "type": "tactile-switch-6mm" },

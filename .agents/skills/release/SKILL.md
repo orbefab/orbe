@@ -40,7 +40,7 @@ df -h /
 git fetch origin
 gh run list --workflow ci.yml --branch main --commit "$(git rev-parse origin/main)" --limit 1
 packages/engine/scripts/blobs.sh --induction >/dev/null
-cargo nextest run -p orbe-net --test induction
+scripts/queue.sh cargo nextest run -p orbe-net --test induction
 scripts/check-speed.sh
 ```
 

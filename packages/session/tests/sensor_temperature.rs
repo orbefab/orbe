@@ -135,16 +135,16 @@ fn a_world_that_leaves_mid_run_counts_from_the_change_to_the_snapshot() {
     assert_eq!(snapshot(&mut live, "rating.temperature"), both(2 * MS));
 }
 
-/// The BMP280's supply pins at 5 V are over their 4.25 V rating from the first step, 1 ps
-/// after t = 0, so their time over runs from there to the snapshot.
+/// The BMP280's supply pins at 5 V are over their 4.25 V rating from t = 0: the first step's
+/// row, 1 ps after it, already reads them over. Their time over runs from there to the snapshot.
 #[test]
 fn a_pin_over_its_voltage_rating_counts_its_time_up_to_the_snapshot() {
     let mut live = open("5", true, "25");
     run(&mut live, "step 10ms");
     let over = |ms: u64| {
         vec![
-            ("#u2.pin.VDD".to_string(), Value::from(ms * MS - 1)),
-            ("#u2.pin.VDDIO".to_string(), Value::from(ms * MS - 1)),
+            ("#u2.pin.VDD".to_string(), Value::from(ms * MS)),
+            ("#u2.pin.VDDIO".to_string(), Value::from(ms * MS)),
         ]
     };
     assert_eq!(snapshot(&mut live, "rating.voltage"), over(10));

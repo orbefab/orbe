@@ -35,7 +35,7 @@ struct Placed<'p> {
     id: usize,
     part: &'p Part,
     placement: Placement,
-    /// The board this part is seated on via `on`, when it is plugged into one.
+    /// The board this part is seated on via `on`, or the part it is mated with.
     board: Option<usize>,
     /// Body boxes in this part's own frame (mm, +Z up).
     local_boxes: Vec<Aabb>,
@@ -122,6 +122,12 @@ impl Circuit<'_> {
             .values()
             .flat_map(|s| &s.contacts)
             .flat_map(|c| [c.pin_key, c.hole_key])
+            .chain(
+                self.mated
+                    .values()
+                    .flat_map(|m| &m.contacts)
+                    .flat_map(|c| [c.pin_key, c.other_key]),
+            )
             .collect();
         let wired = ends
             .into_iter()
@@ -157,7 +163,10 @@ impl Circuit<'_> {
                         seated.placement,
                         seated.contacts.first().map(|contact| contact.board),
                     ),
-                    None => (placement(&scene_val["layout"][&instance.name])?, None),
+                    None => match self.mated.get(&id) {
+                        Some(mated) => (mated.placement, Some(mated.top)),
+                        None => (placement(&scene_val["layout"][&instance.name])?, None),
+                    },
                 };
                 let local_boxes =
                     self.instance_boxes(id, &Mat4::IDENTITY, &mut trees, &mut box_cache);
@@ -257,7 +266,9 @@ fn unplaced(s: &Scope, out: &mut Findings) {
     let unplaced: Vec<&Instance> = s
         .tops
         .iter()
-        .filter(|(_, id, _)| !s.circuit.seated.contains_key(id))
+        .filter(|(_, id, _)| {
+            !s.circuit.seated.contains_key(id) && !s.circuit.mated.contains_key(id)
+        })
         .map(|(instance, _, _)| *instance)
         .filter(|i| layout.and_then(|l| l.get(&i.name)?.get("at")).is_none())
         .collect();
@@ -552,7 +563,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
 }
 
 /// Two placed top-level parts whose bodies intersect in 3D space (excluding a part and the board
-/// it is seated on).
+/// it is seated on or the part it is mated with).
 fn overlap(s: &Scope, out: &mut Findings) {
     for (i, a) in s.placed.iter().enumerate() {
         for b in &s.placed[i + 1..] {

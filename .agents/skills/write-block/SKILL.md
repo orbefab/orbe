@@ -51,18 +51,18 @@ A Block whose files change, its image included, or whose scene runs a part at a 
 From the repo root, with `<id>` the Block:
 
 ```sh
-cargo nextest run -p orbe-scene --test blocks   # layout, card, image paths, NOTICE, licences
-cargo build -p orbe --locked
+scripts/queue.sh cargo nextest run -p orbe-scene --test blocks   # layout, card, image paths, NOTICE, licences
+scripts/queue.sh cargo build -p orbe --locked
 orbe=$PWD/target/debug/orbe repo=$PWD
-$orbe test -v blocks/<id>                       # ends `1 passed, 0 failed`
-$orbe lint blocks/<id>/scene.jsonc              # ends `no warnings`
+$orbe test -v blocks/<id>                                        # ends `1 passed, 0 failed`
+$orbe lint blocks/<id>/scene.jsonc                               # ends `no warnings`
 rm -rf .scratch/registry && $orbe registry build . .scratch/registry
-cd "$(mktemp -d)"                               # outside the repo, or add finds the repo
+cd "$(mktemp -d)"                                                # outside the repo, or add finds the repo
 ORBE_REGISTRY="file://$repo/.scratch/registry/{name}.json" $orbe add <id>
 $orbe check scene.jsonc && $orbe lint scene.jsonc && $orbe test
 ```
 
-`cargo nextest run -p orbe --test block` installs every Block the same way. After a firmware change, run `sketches.sh` again and check that `git status` shows no other image changed. CI also plays every Block in the browser with `scripts/check-block.sh`.
+`scripts/queue.sh cargo nextest run -p orbe --test block` installs every Block the same way. After a firmware change, run `sketches.sh` again and check that `git status` shows no other image changed. CI also plays every Block in the browser with `scripts/check-block.sh`.
 
 A clean run does not prove
 
