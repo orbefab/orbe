@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 1200000000000,
+      "max_step_ps": 100000000000,
+      "grid_ps": 100000000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "vcc"
+  ],
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vcc",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 3.3,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "u1",
+      "kind": "esp32s3",
+      "pins": {
+        "VCC": "vcc",
+        "GND": "gnd"
+      },
+      "psram": "octal_8mb",
+      "rom": {
+        "sha256": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+        "bytes": 949552
+      },
+      "firmware": {
+        "flash": [
+          {
+            "offset": 32768,
+            "sha256": "978d83c84af3a8b59ecf9763499ac8c18f4d4231f9499bbe4b2acd99863325be",
+            "bytes": 3072
+          },
+          {
+            "offset": 65536,
+            "sha256": "50ef17952b1393bbce156f48097b5f140a8fd552e2ac0dd71c114be726ffb9e9",
+            "bytes": 185024
+          }
+        ]
+      },
+      "console": [
+        {
+          "t_ps": 700000000000,
+          "bytes": [
+            103
+          ]
+        }
+      ],
+      "output": {
+        "high_drop": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "high_resistance": {
+          "value": 16.5,
+          "unit": "ohm"
+        },
+        "low_drop": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "low_resistance": {
+          "value": 17.68,
+          "unit": "ohm"
+        }
+      },
+      "pull_up_resistance": {
+        "value": 45000.0,
+        "unit": "ohm"
+      },
+      "leakage_resistance": {
+        "value": 66000000.0,
+        "unit": "ohm"
+      },
+      "input_threshold": {
+        "low": {
+          "value": 0.25,
+          "unit": "1"
+        },
+        "high": {
+          "value": 0.75,
+          "unit": "1"
+        }
+      }
+    }
+  ]
+}

@@ -734,6 +734,14 @@ The message is `{part} loaded from {address} at {pc}, where the MMU maps no flas
 
 `data` holds `address`, `pc` and `symbol`. `address` is the address the load read, in the instruction or data cache window. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The MMU entry of that page is invalid, or picks PSRAM, which the chip lacks, or maps a page past the flash's end, or the chip has no flash, as [esp32s3.md](esp32s3.md#what-it-models) says.
 
+## chip.psram_past_end
+
+Severity `error`. Refs are the chip. `t_ps` is the time of the load or store. It ends the run.
+
+The message is `{part} loaded from {address} at {pc}, which is past the 8 MB PSRAM and not modelled, at {t_ps} ps`, with `stored to` for a store, ` in {symbol}` after the PC when the firmware has a symbol at or below it, and ` on the APP CPU` when the APP CPU ran the instruction.
+
+`data` holds `address`, `pc`, `symbol` and `write` (plus `core`: `"app"` when the APP CPU ran it). `address` is the data-bus address whose PSRAM MMU entry points past the 8 MB PSRAM (physical page 128 or higher, including the out-of-range half of an unaligned access straddling the 8 MB boundary). `pc` and `symbol` are as `chip.unsupported_instruction` writes them. `write` is true for a store. The chip's real behaviour past the 8 MB PSRAM is not modelled, as [esp32s3.md](esp32s3.md#what-it-models) says.
+
 ## chip.unmodeled_register
 
 Severity `warning`. Refs are the chip. `t_ps` is the time of the first access to the register, or for a register the model keeps without running its effect, the time of that write.
