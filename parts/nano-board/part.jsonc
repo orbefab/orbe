@@ -22,7 +22,7 @@
   "real": { "generic": true, "maker": "Arduino", "number": "A000005", "datasheet": "Arduino Nano A000005 datasheet" },
   "uses": {
     "ams1117-sot223": "0.2.3", "atmega328p-tqfp32": "0.2.4", "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.3", "ch340g": "0.2.3", "crystal-3215": "0.2.1",
+    "capacitor-tantalum-3216": "0.2.3", "ch340g": "0.2.4", "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2", "led-0603": "0.2.3", "pin-header-1x15": "0.2.0", "pin-header-2x3": "0.2.0",
     "resistor-0603": "0.2.0", "resonator-cstce": "0.2.1", "tactile-switch-smd": "0.2.0", "usb-mini-b": "0.2.2",
   },

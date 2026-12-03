@@ -19,7 +19,7 @@
         "n": "gnd"
       },
       "voltage": {
-        "value": 6.509,
+        "value": 6.51,
         "unit": "V"
       }
     },
@@ -31,7 +31,7 @@
         "b": "gnd"
       },
       "resistance": {
-        "value": 55.0,
+        "value": 47.4138,
         "unit": "ohm"
       },
       "ratings": {
@@ -67,7 +67,7 @@
         "unit": "ohm"
       },
       "current_limit": {
-        "value": 0.03,
+        "value": 0.0348,
         "unit": "A"
       },
       "quiescent_current": {

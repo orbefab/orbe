@@ -654,7 +654,7 @@ fn a_board_prints_ratings_from_its_chips() {
         "{ratings}"
     );
     assert!(
-        ratings.contains("  ch340g\n    rail.current  30 mA, peak"),
+        ratings.contains("  ch340g\n    rail.current  34.8 mA, peak"),
         "{ratings}"
     );
     assert_eq!(ratings.matches("led-0603").count(), 1, "{ratings}");

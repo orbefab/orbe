@@ -3,13 +3,13 @@
 .func sp(x) {ln(1+exp(-abs(x))) + (x>0 ? x : 0)}
 .func smin(a,b) {a - 1e-3*sp((a-b)/1e-3)}
 .func h(x) {x<=0 ? 0 : (x>=1 ? 1 : x*x*(3-2*x))}
-rrl vout 0 366.667
-bx_u1_v x_u1 0 v = smin((3.3+0.0*(v(vin,0)-3.3)-1.0*i(vx_u1)), (-0.25*i(vx_u1)+1e-3*sp(((v(vin,0)-0.7-1.0*i(vx_u1))+0.25*i(vx_u1))/1e-3))) - 11000.0*3e-05*sp((i(vx_u1)-0.03)/3e-05) + 1000000000.0*1e-12*sp(-i(vx_u1)/1e-12)
+rrl vout 0 316.092
+bx_u1_v x_u1 0 v = smin((3.3+0.0*(v(vin,0)-3.3)-1.0*i(vx_u1)), (-0.25*i(vx_u1)+1e-3*sp(((v(vin,0)-0.7-1.0*i(vx_u1))+0.25*i(vx_u1))/1e-3))) - 9482.758620689656*3.48e-05*sp((i(vx_u1)-0.0348)/3.48e-05) + 1000000000.0*1e-12*sp(-i(vx_u1)/1e-12)
 vx_u1 x_u1 vout dc 0
 fx_u1 vin 0 vx_u1 1
 bx_u1_g x_u1_g 0 i = (0.0+0.0*i(vx_u1))*h(v(vin,0)/0.7)+0.0*(v(vin,0))/0.7*h(-(v(vin,0))/0.7)
 vx_u1_g vin x_u1_g dc 0
-vv1 vin 0 dc 6.509
+vv1 vin 0 dc 6.51
 * The engine's gmin on every external node. The regulator's internal nodes are not shunted.
 rx_gmin_vin vin 0 1000000000000.0
 rx_gmin_vout vout 0 1000000000000.0

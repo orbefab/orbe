@@ -46,7 +46,7 @@ A switch with `bounce` set bounces inside that window after each `press` and `re
 
 ```console
 $ orbe open
-opened scene.jsonc at t=0: nano, btn1, r2, r1, led1 (5 scene parts, expanding to 22 engine parts, 36 nets)
+opened scene.jsonc at t=0: nano, btn1, r2, r1, led1 (5 scene parts, expanding to 23 engine parts, 36 nets)
 ...
 $ orbe step 100ms
 ...

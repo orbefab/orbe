@@ -1,5 +1,5 @@
 {
-  "format": 7, "part": "ch340g", "version": "0.2.3", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "ch340g", "version": "0.2.4", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
   "summary": "WCH CH340G USB-to-serial bridge in SOIC-16. V3 holds about 3.3 V while VCC is up. The dot marks lead 1.",
   "tags": ["usb", "uart", "bridge", "soic"],
   "docs": {
@@ -44,23 +44,30 @@
       "output_resistance": { "value": 1, "unit": "ohm", "source": { "closed_form": { "note": "A guess. The sheet states no output resistance. 1 ohm keeps a light load near 3.3 V. DigiKey's 2025 note of the PTSolns measurement read about 0.01 V of drop at about 28 mA, which is under 1 ohm." } } },
       "dropout_voltage": { "value": 0.7, "unit": "V", "source": { "closed_form": { "note": "4.0 V, the section 6.2 minimum VCC when V3 is not tied to VCC, minus 3.3 V. The sheet states no dropout. This still holds the output at that minimum." } } },
       "dropout_resistance": { "value": 1, "unit": "ohm", "source": { "closed_form": { "note": "A guess. The sheet states no dropout resistance. 1 ohm keeps the field positive." } } },
-      "current_limit": { "value": 0.03, "unit": "A", "source": { "closed_form": { "note": "A guess of a clamp the sheet does not state. It is the same 30 mA as the current rating, so a heavier load sags. The sheet gives no higher clamp." } } },
-      "quiescent_current": { "value": 0, "unit": "A", "source": { "closed_form": { "note": "The supply resistor already draws the sheet's typical working current from VCC, so this regulator adds none." } } },
-      "ground_current_ratio": { "value": 0, "unit": "1", "source": { "closed_form": { "note": "The supply resistor already draws the sheet's typical working current from VCC, so this regulator adds none." } } },
+      "current_limit": { "value": 0.0348, "unit": "A", "source": { "closed_form": { "note": "30 mA external headroom at V3 (the top of DigiKey's 20 to 30 mA range) plus the 4.8 mA internal 3.3 V domain load (40% of 12 mA ICC at 5 V, WCH CH340 v1D section 6.2), so a 30 mA external load stays inside the clamp." } } },
+      "quiescent_current": { "value": 0, "unit": "A", "source": { "closed_form": { "note": "The supply and core resistors already draw the sheet's typical 12 mA working current from VCC, so this regulator adds none." } } },
+      "ground_current_ratio": { "value": 0, "unit": "1", "source": { "closed_form": { "note": "The supply and core resistors already draw the sheet's typical 12 mA working current from VCC, so this regulator adds none." } } },
       "ratings": {
-        "current": { "value": 0.03, "unit": "A", "basis": "peak", "source": { "closed_form": { "note": "The sheet states no V3 output current. DigiKey, Non-compliant use of the CH340 V3 pin, 2025, reckons about 20 to 30 mA and measured about 28 mA still near 3.3 V with VCC at 5 V on a CH340C, which that note treats like the CH340G. This rating is 30 mA, the top of that range." } } },
+        "current": { "value": 0.0348, "unit": "A", "basis": "peak", "source": { "closed_form": { "note": "The sheet states no V3 output current. DigiKey, Non-compliant use of the CH340 V3 pin, 2025, reckons about 20 to 30 mA external load and measured about 28 mA still near 3.3 V with VCC at 5 V on a CH340C, which that note treats like the CH340G. Adding the 4.8 mA internal 3.3 V domain load (40% of 12 mA ICC at 5 V, WCH CH340 v1D section 6.2) gives 30 mA + 4.8 mA = 34.8 mA total pass current." } } },
         "power": null,
         "input_voltage": { "value": 5.3, "unit": "V", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "Section 6.2, VCC maximum when V3 is not connected to VCC. The table's maximum of the 5 V operating range, not an absolute maximum the sheet does not state.", "basis": "max" } } },
       },
       "pins": { "in": "VCC", "out": "V3", "gnd": "GND" },
     },
-    // The chip's own draw: a resistance from VCC to GND that draws the sheet's typical
-    // working current at 5 V.
+    // The chip's own working draw (12 mA typical at 5 V), split between the internal 3.3 V domain
+    // on V3 (40% = 4.8 mA) and the remaining 5 V logic on VCC (7.2 mA). The V3 regulator draws
+    // core's current from VCC, so total VCC current at 5 V stays 12 mA.
     "supply": {
       "kind": "resistor",
-      "resistance": { "value": 416.67, "unit": "ohm", "source": { "closed_form": { "note": "WCH CH340 datasheet (the first), English, version 1D, page 4, 6.2 Electrical parameter, TA = 25 C, VCC = 5 V: ICC, total source current when working, 12 mA typical, 30 mA maximum. 5 V / 12 mA" } } },
+      "resistance": { "value": 694.44, "unit": "ohm", "source": { "closed_form": { "note": "WCH CH340 datasheet (the first), English, version 1D, page 4, 6.2 Electrical parameter, TA = 25 C, VCC = 5 V: ICC 12 mA typical, with all current parameters 40% at 3.3 V. Taking that 40% (4.8 mA) as the V3 node's share is an inference, since the sheet gives no split. Remaining VCC draw is 12 mA - 4.8 mA = 7.2 mA; 5 V / 7.2 mA = 694.44 ohm." } } },
       "ratings": { "power": null },
       "pins": { "a": "VCC", "b": "GND" },
+    },
+    "core": {
+      "kind": "resistor",
+      "resistance": { "value": 687.5, "unit": "ohm", "source": { "closed_form": { "note": "WCH CH340 datasheet (the first), English, version 1D, page 4, 6.2 Electrical parameter, TA = 25 C: ICC is 12 mA typical at 5 V and all current parameters are multiplied by 40% at 3.3 V. The sheet gives no split between VCC and V3, so this takes that 40% (4.8 mA) as the draw of the internal 3.3 V power node V3, an inference; 3.3 V / 4.8 mA = 687.5 ohm." } } },
+      "ratings": { "power": null },
+      "pins": { "a": "V3", "b": "GND" },
     },
   },
   "not_simulated": [{
@@ -71,5 +78,9 @@
     "what": "supply current",
     "pins": ["VCC"],
     "why": "The real CH340G's draw moves with USB traffic and suspend, and the simulated chip draws a fixed typical 12 mA at 5 V.",
+  }, {
+    "what": "USB suspend",
+    "pins": ["V3"],
+    "why": "The simulated chip stays in host-connected working mode, not USB suspend, where a real V3 rail on a hostless charger can rise under back-feed.",
   }],
 }
