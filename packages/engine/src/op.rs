@@ -598,4 +598,356 @@ mod tests {
         assert!((vout - expected).abs() <= 1e-9, "{vout} vs {expected}");
         assert!(vout < unloaded, "{vout} was not pulled below {unloaded}");
     }
+
+    #[test]
+    fn newton_on_a_linear_landing_with_settled_diode_solves_once() {
+        let json = r#"{
+          "version": 1, "seed": 0,
+          "analysis": { "transient": { "stop_ps": 2000000, "max_step_ps": 100000, "grid_ps": 100000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "vcc", "a", "sig", "mid"],
+          "parts": [
+            { "name": "v1", "kind": "voltage_source", "pins": { "p": "vcc", "n": "gnd" },
+              "voltage": { "value": 5.0, "unit": "V" } },
+            { "name": "r1", "kind": "resistor", "pins": { "a": "vcc", "b": "a" },
+              "resistance": { "value": 330.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "led1", "kind": "led", "pins": { "anode": "a", "cathode": "gnd" },
+              "saturation_current": { "value": 6.711e-10, "unit": "A" },
+              "emission_coefficient": { "value": 4.427, "unit": "1" },
+              "series_resistance": { "value": 2.115, "unit": "ohm" },
+              "ratings": { "current": null, "power": null } },
+            { "name": "v2", "kind": "voltage_source", "pins": { "p": "sig", "n": "gnd" },
+              "voltage": { "kind": "step", "initial": { "value": 0.0, "unit": "V" },
+                           "final": { "value": 5.0, "unit": "V" }, "at_ps": 1000000 } },
+            { "name": "r2", "kind": "resistor", "pins": { "a": "sig", "b": "mid" },
+              "resistance": { "value": 1000.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "r3", "kind": "resistor", "pins": { "a": "mid", "b": "gnd" },
+              "resistance": { "value": 1000.0, "unit": "ohm" }, "ratings": { "power": null } }
+          ]
+        }"#;
+        let netlist = parse(json.as_bytes());
+        let circuit = Circuit::new(netlist.clone()).unwrap();
+        assert!(!circuit.linear);
+        let mut solver = Solver::new(&circuit.layout);
+        let op = newton(
+            &circuit,
+            &mut solver,
+            &Conditions::NOMINAL,
+            Iterate::initial(&circuit),
+            OP_BUDGET,
+        )
+        .unwrap();
+        let after = Conditions {
+            at: Time::from_ps(1_000_000),
+            history: History::Restart {
+                previous: &op.iterate.solution,
+            },
+            ..Conditions::NOMINAL
+        };
+        let before = solves();
+        let converged =
+            newton(&circuit, &mut solver, &after, op.iterate.clone(), OP_BUDGET).unwrap();
+        assert_eq!((converged.iterations, solves() - before), (2, 1));
+        let mid = voltage(&netlist, &converged.iterate.solution, "mid");
+        assert!((mid - 2.5).abs() <= 1e-8, "{mid}");
+    }
+
+    #[test]
+    fn newton_on_a_regulating_ldo_load_step_solves_once_and_dropout_solves_fully() {
+        let json = r#"{
+          "version": 1, "seed": 0,
+          "analysis": { "transient": { "stop_ps": 4000000, "max_step_ps": 100000, "grid_ps": 100000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "vin", "vout", "sw"],
+          "parts": [
+            { "name": "v1", "kind": "voltage_source", "pins": { "p": "vin", "n": "gnd" },
+              "voltage": { "kind": "steps", "initial": { "value": 5.0, "unit": "V" },
+                           "events": [{ "t_ps": 2000000, "level": { "value": 3.8, "unit": "V" } }] } },
+            { "name": "u1", "kind": "linear_regulator",
+              "pins": { "in": "vin", "out": "vout", "gnd": "gnd" },
+              "output_voltage": { "value": 3.3, "unit": "V" },
+              "line_regulation": { "value": 9.756e-5, "unit": "1" },
+              "output_resistance": { "value": 0.00125, "unit": "ohm" },
+              "dropout_voltage": { "value": 1.086, "unit": "V" },
+              "dropout_resistance": { "value": 0.143, "unit": "ohm" },
+              "current_limit": { "value": 1.2, "unit": "A" },
+              "quiescent_current": { "value": 0.005, "unit": "A" },
+              "ground_current_ratio": { "value": 0.01, "unit": "1" },
+              "ratings": { "current": null, "power": null } },
+            { "name": "r1", "kind": "resistor", "pins": { "a": "vout", "b": "gnd" },
+              "resistance": { "value": 100.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "r2", "kind": "resistor", "pins": { "a": "vout", "b": "sw" },
+              "resistance": { "value": 100.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "s1", "kind": "switch", "pins": { "a": "sw", "b": "gnd" },
+              "on_resistance": { "value": 0.1, "unit": "ohm" },
+              "off_resistance": { "value": 1e9, "unit": "ohm" },
+              "initial": "open",
+              "events": [{ "t_ps": 1000000, "state": "closed" }], "bounce": null }
+          ]
+        }"#;
+        let netlist = parse(json.as_bytes());
+        let circuit = Circuit::new(netlist.clone()).unwrap();
+        let mut solver = Solver::new(&circuit.layout);
+        let op = newton(
+            &circuit,
+            &mut solver,
+            &Conditions::NOMINAL,
+            Iterate::initial(&circuit),
+            OP_BUDGET,
+        )
+        .unwrap();
+        // Load step inside flat regulation: 33 mA -> 66 mA, far from dropout and current limit.
+        let load_step = Conditions {
+            at: Time::from_ps(1_000_000),
+            history: History::Restart {
+                previous: &op.iterate.solution,
+            },
+            ..Conditions::NOMINAL
+        };
+        let before = solves();
+        let loaded = newton(
+            &circuit,
+            &mut solver,
+            &load_step,
+            op.iterate.clone(),
+            OP_BUDGET,
+        )
+        .unwrap();
+        assert_eq!((loaded.iterations, solves() - before), (2, 1));
+        assert!((voltage(&netlist, &loaded.iterate.solution, "vout") - 3.3).abs() < 1e-3);
+
+        // Supply dip into dropout knee: must not skip confirmation iterations.
+        let dropout = Conditions {
+            at: Time::from_ps(2_000_000),
+            history: History::Restart {
+                previous: &loaded.iterate.solution,
+            },
+            ..Conditions::NOMINAL
+        };
+        let before = solves();
+        let sagged = newton(
+            &circuit,
+            &mut solver,
+            &dropout,
+            loaded.iterate.clone(),
+            OP_BUDGET,
+        )
+        .unwrap();
+        assert!(solves() - before > 1, "dropout must iterate");
+        assert!(voltage(&netlist, &sagged.iterate.solution, "vout") < 2.8);
+    }
+
+    #[test]
+    fn newton_does_not_skip_when_op_amp_differential_input_jumps() {
+        let json = r#"{
+          "version": 1, "seed": 0,
+          "analysis": { "transient": { "stop_ps": 2000000, "max_step_ps": 100000, "grid_ps": 100000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "vcc", "inp", "out"],
+          "parts": [
+            { "name": "vs", "kind": "voltage_source", "pins": { "p": "vcc", "n": "gnd" },
+              "voltage": { "value": 5.0, "unit": "V" } },
+            { "name": "vin", "kind": "voltage_source", "pins": { "p": "inp", "n": "gnd" },
+              "voltage": { "kind": "step", "initial": { "value": 1.0, "unit": "V" },
+                           "final": { "value": 3.0, "unit": "V" }, "at_ps": 1000000 } },
+            { "name": "rl", "kind": "resistor", "pins": { "a": "out", "b": "gnd" },
+              "resistance": { "value": 10000.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "u1", "kind": "op_amp",
+              "pins": { "in_p": "inp", "in_n": "out", "out": "out", "vcc": "vcc", "gnd": "gnd" },
+              "gain_bandwidth": { "value": 1e6, "unit": "Hz" },
+              "slew_rate": { "value": 1e6, "unit": "V/s" },
+              "open_loop_gain": { "value": 1e5, "unit": "1" },
+              "input_bias_current": { "value": 1.5e-8, "unit": "A" },
+              "swing_high": { "value": 0.0025, "unit": "V" },
+              "swing_low": { "value": 0.051, "unit": "V" },
+              "output_resistance": { "value": 30.0, "unit": "ohm" },
+              "short_circuit_current": { "value": 0.04, "unit": "A" },
+              "supply_current": { "value": 1.05e-4, "unit": "A" },
+              "input_headroom": { "value": 0.0, "unit": "V" } }
+          ]
+        }"#;
+        let netlist = parse(json.as_bytes());
+        let circuit = Circuit::new(netlist).unwrap();
+        let mut solver = Solver::new(&circuit.layout);
+        let op = newton(
+            &circuit,
+            &mut solver,
+            &Conditions::NOMINAL,
+            Iterate::initial(&circuit),
+            OP_BUDGET,
+        )
+        .unwrap();
+        let after = Conditions {
+            at: Time::from_ps(1_000_000),
+            history: History::Restart {
+                previous: &op.iterate.solution,
+            },
+            ..Conditions::NOMINAL
+        };
+        let before = solves();
+        let _ = newton(&circuit, &mut solver, &after, op.iterate.clone(), OP_BUDGET).unwrap();
+        assert!(solves() - before > 1, "op-amp input jump must iterate");
+    }
+
+    #[test]
+    fn newton_on_a_cutoff_mosfet_with_swinging_drain_solves_once() {
+        let json = r#"{
+          "version": 1, "seed": 0,
+          "analysis": { "transient": { "stop_ps": 2000000, "max_step_ps": 100000, "grid_ps": 100000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "vdd", "d"],
+          "parts": [
+            { "name": "v1", "kind": "voltage_source", "pins": { "p": "vdd", "n": "gnd" },
+              "voltage": { "kind": "step", "initial": { "value": 0.0, "unit": "V" },
+                           "final": { "value": 12.0, "unit": "V" }, "at_ps": 1000000 } },
+            { "name": "r1", "kind": "resistor", "pins": { "a": "vdd", "b": "d" },
+              "resistance": { "value": 1000.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "m1", "kind": "nmos", "pins": { "drain": "d", "gate": "gnd", "source": "gnd" },
+              "threshold_voltage": { "value": 2.5, "unit": "V" },
+              "transconductance_parameter": { "value": 1.0, "unit": "A/V^2" },
+              "channel_length_modulation": { "value": 0.01, "unit": "1/V" },
+              "gate_source_capacitance": { "value": 1e-12, "unit": "F" },
+              "gate_drain_capacitance": { "value": 1e-12, "unit": "F" },
+              "drain_source_capacitance": { "value": 1e-12, "unit": "F" },
+              "ratings": { "current": null, "power": null } }
+          ]
+        }"#;
+        let netlist = parse(json.as_bytes());
+        let circuit = Circuit::new(netlist.clone()).unwrap();
+        let mut solver = Solver::new(&circuit.layout);
+        let op = newton(
+            &circuit,
+            &mut solver,
+            &Conditions::NOMINAL,
+            Iterate::initial(&circuit),
+            OP_BUDGET,
+        )
+        .unwrap();
+        let after = Conditions {
+            at: Time::from_ps(1_100_000_000),
+            history: History::Step(Integration {
+                h_ps: 100_000_000,
+                coefficients: [1.0, -1.0, 0.0],
+                previous: &op.iterate.solution,
+                before: None,
+            }),
+            ..Conditions::NOMINAL
+        };
+        let before = solves();
+        let converged =
+            newton(&circuit, &mut solver, &after, op.iterate.clone(), OP_BUDGET).unwrap();
+        assert_eq!((converged.iterations, solves() - before), (2, 1));
+        let vd = voltage(&netlist, &converged.iterate.solution, "d");
+        assert!((vd - 12.0).abs() < 0.1, "{vd}");
+    }
+
+    #[test]
+    fn newton_checks_active_draw_fade_ramp_and_skips_above_hold() {
+        let json = r#"{
+          "version": 1, "seed": 0,
+          "analysis": { "transient": { "stop_ps": 4000000, "max_step_ps": 100000, "grid_ps": 100000 } },
+          "ground": "gnd",
+          "nets": ["gnd", "vs", "vdd", "sig", "mid", "rs", "rw", "e", "d4", "d5", "d6", "d7", "v0", "a"],
+          "parts": [
+            { "name": "vs", "kind": "voltage_source", "pins": { "p": "vs", "n": "gnd" },
+              "voltage": { "kind": "steps", "initial": { "value": 5.0, "unit": "V" },
+                           "events": [{ "t_ps": 2000000, "level": { "value": 1.8, "unit": "V" } }] } },
+            { "name": "r_sup", "kind": "resistor", "pins": { "a": "vs", "b": "vdd" },
+              "resistance": { "value": 500.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "v2", "kind": "voltage_source", "pins": { "p": "sig", "n": "gnd" },
+              "voltage": { "kind": "step", "initial": { "value": 0.0, "unit": "V" },
+                           "final": { "value": 5.0, "unit": "V" }, "at_ps": 1000000 } },
+            { "name": "r2", "kind": "resistor", "pins": { "a": "sig", "b": "mid" },
+              "resistance": { "value": 1000.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "r3", "kind": "resistor", "pins": { "a": "mid", "b": "gnd" },
+              "resistance": { "value": 1000.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "r_v0", "kind": "resistor", "pins": { "a": "v0", "b": "gnd" },
+              "resistance": { "value": 10000.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "r_a", "kind": "resistor", "pins": { "a": "a", "b": "gnd" },
+              "resistance": { "value": 10000.0, "unit": "ohm" }, "ratings": { "power": null } },
+            { "name": "lcd", "kind": "hd44780",
+              "pins": {
+                "VSS": "gnd", "VDD": "vdd", "V0": "v0",
+                "RS": "rs", "RW": "rw", "E": "e",
+                "D0": "gnd", "D1": "gnd", "D2": "gnd", "D3": "gnd",
+                "D4": "d4", "D5": "d5", "D6": "d6", "D7": "d7",
+                "A": "a", "K": "gnd"
+              },
+              "output": { "high_drop": { "value": 0.0, "unit": "V" }, "high_resistance": { "value": 100.0, "unit": "ohm" },
+                          "low_drop": { "value": 0.0, "unit": "V" }, "low_resistance": { "value": 100.0, "unit": "ohm" } },
+              "pull_up": { "value": 20000.0, "unit": "ohm" },
+              "input_threshold": { "low": { "value": 0.2, "unit": "1" }, "high": { "value": 0.7, "unit": "1" } },
+              "operating_voltage": { "value": 4.5, "unit": "V" },
+              "lcd_voltage": { "value": 3.0, "unit": "V" },
+              "backlight_voltage": { "value": 3.0, "unit": "V" },
+              "draw": { "logic_current": { "value": 0.002, "unit": "A" }, "holds_above": { "value": 2.7, "unit": "V" } } }
+          ]
+        }"#;
+        let netlist = parse(json.as_bytes());
+        let circuit = Circuit::new(netlist.clone()).unwrap();
+        assert!(!circuit.linear);
+        let cores = crate::active::Actives::power_on(&circuit);
+        let mut solver = Solver::new(&circuit.layout);
+        // Settle at t = 0 with VDD = 4.0 V (above holds_above = 2.7 V, gate powered).
+        let settled = crate::op::settle(
+            &circuit,
+            &mut solver,
+            Conditions::NOMINAL,
+            Iterate::initial(&circuit),
+            None,
+            circuit.power_on(),
+            &cores,
+            &[],
+            None,
+            OP_BUDGET,
+        )
+        .unwrap();
+        // Step on independent signal branch while VDD stays above holds_above: 1 solve.
+        let linear_step = Conditions {
+            at: Time::from_ps(1_000_000),
+            history: History::Restart {
+                previous: &settled.iterate.solution,
+            },
+            chips: &settled.chips,
+            cores: &cores,
+            ..Conditions::NOMINAL
+        };
+        let before = solves();
+        let stepped = newton(
+            &circuit,
+            &mut solver,
+            &linear_step,
+            settled.iterate.clone(),
+            OP_BUDGET,
+        )
+        .unwrap();
+        assert_eq!((stepped.iterations, solves() - before), (2, 1));
+        assert!((voltage(&netlist, &stepped.iterate.solution, "mid") - 2.5).abs() <= 1e-8);
+
+        // Supply drops into Draw's cubic fade ramp (0 < VDD < 2.7 V): must iterate.
+        let brownout = Conditions {
+            at: Time::from_ps(2_000_000),
+            history: History::Restart {
+                previous: &stepped.iterate.solution,
+            },
+            chips: &settled.chips,
+            cores: &cores,
+            ..Conditions::NOMINAL
+        };
+        let before = solves();
+        let sagged = newton(
+            &circuit,
+            &mut solver,
+            &brownout,
+            stepped.iterate.clone(),
+            OP_BUDGET,
+        )
+        .unwrap();
+        assert!(
+            solves() - before > 1,
+            "brownout inside Draw ramp must iterate"
+        );
+        let vdd = voltage(&netlist, &sagged.iterate.solution, "vdd");
+        assert!(vdd > 0.5 && vdd < 1.8, "{vdd}");
+    }
 }

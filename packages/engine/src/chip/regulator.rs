@@ -1272,6 +1272,43 @@ impl Kind for LinearRegulator {
             mismatch: if finite { voltage } else { f64::INFINITY },
         }
     }
+    fn stamp_settled(
+        &self,
+        before: &Probe<'_>,
+        after: &Probe<'_>,
+        _prior: &[f64],
+        _next: &[f64],
+    ) -> bool {
+        let [pin_in, _, pin_gnd] = self.pins;
+        let i_old = before.branch(0);
+        let i_new = after.branch(0);
+        let vi_old = before.v(pin_in) - before.v(pin_gnd);
+        let vi_new = after.v(pin_in) - after.v(pin_gnd);
+        if crate::newton::current_settled(i_old, i_new)
+            && crate::newton::voltage_settled(vi_old, vi_new)
+        {
+            return true;
+        }
+        // In a flat region (such as normal regulation far from dropout, current limit, and reverse
+        // block), `vo(i, vi)` and `ig(i, vi)` are affine, so the stamp is unchanged even when `i`
+        // or `vi` moved. Require both laws' residuals and slopes to stay linear within tolerance.
+        let old = evaluate(self, i_old, vi_old);
+        let new = evaluate(self, i_new, vi_new);
+        let di = i_new - i_old;
+        let dvi = vi_new - vi_old;
+        let linear_vo = old.vo + old.dvo_di * di + old.dvo_dvi * dvi;
+        let linear_ig = old.ig + old.dig_di * di + old.dig_dvi * dvi;
+        let vo_scale = linear_vo.abs().max(new.vo.abs());
+        let ig_scale = linear_ig.abs().max(new.ig.abs());
+        let slope_close =
+            |a: f64, b: f64, floor: f64| (a - b).abs() <= 1e-12 * a.abs().max(b.abs()) + floor;
+        (linear_vo - new.vo).abs() <= 1e-12 * vo_scale + 1e-14
+            && (linear_ig - new.ig).abs() <= 1e-12 * ig_scale + 1e-15
+            && slope_close(old.dvo_di, new.dvo_di, 1e-12)
+            && slope_close(old.dvo_dvi, new.dvo_dvi, 1e-12)
+            && slope_close(old.dig_di, new.dig_di, 1e-12)
+            && slope_close(old.dig_dvi, new.dig_dvi, 1e-15)
+    }
     fn dc_paths(&self) -> &'static [(usize, usize)] {
         &[(0, 2), (1, 2)]
     }

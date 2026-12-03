@@ -53,6 +53,23 @@ pub(crate) trait Kind {
     ) -> Update {
         self.update(probe, prior, next)
     }
+    /// Whether every iterate quantity [`stamp`](Self::stamp) reads moved within Newton's
+    /// tolerance from `before` to `after`, so a second solve would reproduce this iterate. Only
+    /// called on parts where [`reads_iterate`](Self::reads_iterate) is true, after
+    /// [`update_at`](Self::update_at) passed.
+    fn stamp_settled(
+        &self,
+        _before: &Probe<'_>,
+        _after: &Probe<'_>,
+        _prior: &[f64],
+        _next: &[f64],
+    ) -> bool {
+        debug_assert!(
+            !self.reads_iterate(),
+            "a kind that reads the iterate must implement stamp_settled"
+        );
+        true
+    }
     /// The pin pairs it joins at DC. A chain of them is a DC path for `net.floating`.
     fn dc_paths(&self) -> &'static [(usize, usize)];
     /// The quantities a run observes on it, in `Quantity` order. [`TWO_PIN`] for a two-pin
@@ -365,6 +382,20 @@ macro_rules! define_kinds {
                 match self {
                     $(Model::$variant(part) => <$ty as Kind>::update_at(part, probe, at, side, prior, next),)*
                     Model::Chip(_) => Update::default(),
+                }
+            }
+
+            #[inline]
+            pub(crate) fn stamp_settled(
+                &self,
+                before: &Probe<'_>,
+                after: &Probe<'_>,
+                prior: &[f64],
+                next: &[f64],
+            ) -> bool {
+                match self {
+                    $(Model::$variant(part) => <$ty as Kind>::stamp_settled(part, before, after, prior, next),)*
+                    Model::Chip(_) => true,
                 }
             }
 
