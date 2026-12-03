@@ -271,6 +271,17 @@ impl Flash {
         (offset + 4 <= self.base.len()).then_some(offset)
     }
 
+    /// The physical PSRAM byte offset the bus address `addr` reaches when its MMU entry has
+    /// bit 15 (`PSRAM`) set and bit 14 (`INVALID`) clear.
+    #[inline]
+    pub(crate) fn psram_addr(&self, addr: u32) -> Option<u32> {
+        let entry = self.mmu[((addr >> 16) & (ENTRIES as u32 - 1)) as usize];
+        if entry & INVALID != 0 || entry & PSRAM == 0 {
+            return None;
+        }
+        Some(((entry & PAGE_NUMBER) << 16) | (addr & (PAGE - 1)))
+    }
+
     /// The little-endian word at `addr`, a multiple of 4 in a window, through the MMU.
     pub(crate) fn word(&self, addr: u32) -> Option<u32> {
         let at = self.translate(addr)?;

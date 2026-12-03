@@ -796,6 +796,15 @@ impl Mcu for Bridge {
             Fault::UnmappedLoad { address, pc: p } => {
                 mcu::Fault::UnmappedLoad { address, pc: pc(p) }
             }
+            Fault::PsramPastEnd {
+                address,
+                write,
+                pc: p,
+            } => mcu::Fault::PsramPastEnd {
+                address,
+                write,
+                pc: pc(p),
+            },
             Fault::Clock(p) => mcu::Fault::UnsupportedClock(pc(p)),
         };
         Some((at, fault))

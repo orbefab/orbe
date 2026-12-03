@@ -29,7 +29,7 @@ use crate::mna::Solver;
 use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton};
 use crate::observe::{self, Columns};
 use crate::op;
-use crate::ratings::{Ratings, Sample, SupplyMark, Timing};
+use crate::ratings::{Ratings, Sample, StepRows, SupplyMark, Timing};
 use crate::step::Plan;
 use crate::tran::{Breakpoints, Outcome, Record, Rows};
 use crate::watch::{self, Levels};
@@ -784,10 +784,10 @@ impl Session {
     /// has those rows.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
         let mut found = self.warnings.clone();
-        found.extend(self.ratings.now(None));
+        found.extend(self.ratings.now(None, None));
         found.extend(
             self.ratings
-                .temperatures(self.circuit.netlist.world(), None),
+                .temperatures(self.circuit.netlist.world(), None, None),
         );
         found.extend_from_slice(self.inputs.findings());
         found.extend(self.actives.warnings(&self.circuit, self.accepted()));
@@ -803,17 +803,16 @@ impl Session {
     /// that faulted there has none. A warning's `over_ps` runs through the probe, so a
     /// quantity still over there counts its time up to it. Each `rating.temperature` follows,
     /// through the probe after the last accepted step and through that step otherwise.
+    ///
+    /// A rating that turned between the last accepted step and the probe turned where an
+    /// accepted step there would find it, in rows solved inside the step, so a session reads
+    /// the times a run writes.
     pub fn over_ratings(&self, probe: &Probe<'_>) -> Vec<Diagnostic> {
-        let (point, first) = self.rating_probe(probe);
-        let mut found = self.ratings.now(point);
+        let (point, first, span) = self.rating_probe(probe);
+        let mut rows = span.as_ref().map(SpanRows::new);
+        let mut found = self.ratings.now(point, as_rows(&mut rows));
         if first {
-            for diagnostic in &mut found {
-                if let Diagnostic::RatingSupplyLow(excursion) = diagnostic
-                    && let Some(over_ps) = &mut excursion.over_ps
-                {
-                    *over_ps = 0;
-                }
-            }
+            found.iter_mut().for_each(no_time);
         }
         let after = match &self.state {
             State::Running { accepted, .. } if probe.at() > accepted.at => {
@@ -821,7 +820,10 @@ impl Session {
             }
             _ => None,
         };
-        found.extend(self.ratings.temperatures(self.world(), after));
+        found.extend(
+            self.ratings
+                .temperatures(self.world(), after, as_rows(&mut rows)),
+        );
         found
     }
 
@@ -829,22 +831,31 @@ impl Session {
     /// [`Self::over_ratings`] reads it. A session that lists `rating.supply_low` compares two of
     /// these to tell an episode it has not listed from one it has.
     pub fn supply_marks(&self, probe: &Probe<'_>) -> Vec<SupplyMark> {
-        self.ratings.supply_marks(self.rating_probe(probe).0)
+        let (point, _, span) = self.rating_probe(probe);
+        let mut rows = span.as_ref().map(SpanRows::new);
+        self.ratings.supply_marks(point, as_rows(&mut rows))
     }
 
     /// Where [`Self::over_ratings`] samples `probe`: its own row after the last accepted step, or
-    /// the first step's row at t = 0, which is then `true`.
-    fn rating_probe<'a>(&'a self, probe: &'a Probe<'_>) -> (Option<Sample<'a>>, bool) {
+    /// the first step's row at t = 0, which is then `true`. The span from the last accepted step
+    /// holds the rows inside the step to the sample.
+    fn rating_probe<'a>(
+        &'a self,
+        probe: &'a Probe<'_>,
+    ) -> (Option<Sample<'a>>, bool, Option<Span<'a>>) {
         let cores = self.actives.cores();
         match &self.state {
-            State::Running { accepted, .. } if probe.at() > accepted.at => (
+            State::Running { accepted, next, .. } if probe.at() > accepted.at => (
                 Some((probe.at(), probe.values(), cores, &accepted.chips)),
                 false,
+                Some(self.span(accepted, next)),
             ),
-            State::Running { accepted, next, .. } if accepted.at == Time::ZERO => {
-                (Some((next.at, &next.row, cores, &accepted.chips)), true)
-            }
-            _ => (None, false),
+            State::Running { accepted, next, .. } if accepted.at == Time::ZERO => (
+                Some((next.at, &next.row, cores, &accepted.chips)),
+                true,
+                Some(self.span(accepted, next)),
+            ),
+            _ => (None, false, None),
         }
     }
 
@@ -1325,10 +1336,10 @@ impl Session {
             unreachable!("a recorded run finishes once it has ended");
         };
         diagnostics.extend(self.warnings);
-        diagnostics.extend(self.ratings.now(None));
+        diagnostics.extend(self.ratings.now(None, None));
         diagnostics.extend(
             self.ratings
-                .temperatures(self.circuit.netlist.world(), None),
+                .temperatures(self.circuit.netlist.world(), None, None),
         );
         diagnostics.extend_from_slice(self.inputs.findings());
         diagnostics.extend(self.actives.warnings(&self.circuit, at));
@@ -1706,15 +1717,24 @@ impl Session {
             return self.ended(accepted.at, accepted.row, End::Fault(fault));
         }
         // The landing was solved with the drive the cores hold until `land` below, and with the
-        // accepted chip states.
-        self.ratings
-            .sample_temperatures(landing.at, &landing.row, self.circuit.netlist.world());
-        self.ratings.sample(
+        // accepted chip states. A rating that turned inside the step finds where in rows solved
+        // there.
+        let mut rows = SpanRows::new(&span);
+        self.ratings.sample_temperatures(
+            landing.at,
+            &landing.row,
+            self.circuit.netlist.world(),
+            Some(&mut rows),
+        );
+        self.ratings.sample_in(
             landing.at,
             &landing.row,
             self.actives.cores(),
             &accepted.chips,
+            &mut rows,
         );
+        self.stats.rating_probes += rows.probes;
+        self.stats.rating_iterations += rows.iterations;
         self.inputs.sample(
             landing.at,
             &landing.row,
@@ -1854,7 +1874,7 @@ impl Session {
                 .input(circuit, at, &levels, &held.levels, &held.switched);
             // A restart that moved no store's slope keeps the segment and its step. A segment a
             // scheduled edge starts takes `EDGE_STEP`, up to its breakpoint 1 ns after the
-            // edge. One a chip or a core starts takes what its slopes allow, at least that.
+            // edge. One a chip or a core starts takes what its stores allow, at least that.
             let smooth = stores.smooth(&converged.iterate.solution, &held.iterate.solution);
             let ranges = ranges.with(stores, &held.iterate.solution);
             // A device capacitance whose slope a chip's or a core's edge moved is held to its
@@ -1881,8 +1901,12 @@ impl Session {
                 }
                 (false, true) => Plan::RESTART,
                 (false, false) => {
-                    let (estimate, store) =
-                        stores.restart_step(&held.iterate.solution, &ranges, at);
+                    let (estimate, store) = stores.restart_step(
+                        (&converged.iterate.solution, &held.iterate.solution),
+                        (&accepted.iterate.solution, landed as f64 / 1e12),
+                        &ranges,
+                        at,
+                    );
                     if let Some(store) = store {
                         self.leaders.restart_pacing[store] += 1;
                     }
@@ -2058,6 +2082,17 @@ impl Span<'_> {
     /// The row at `at` solved from `start` the way the landing was. An error names the unknown
     /// or the part the solve failed at.
     pub(crate) fn solve(&self, at: Time, start: &Iterate) -> Result<Vec<Finite>, Ref> {
+        let (row, iterations) = self.solve_alone(at, start);
+        let probes = self.probes.get();
+        self.probes.set(Probes {
+            iterations: probes.iterations + iterations,
+            ..probes
+        });
+        row
+    }
+
+    /// [`Self::solve`], and the iterations it took, which it does not count.
+    fn solve_alone(&self, at: Time, start: &Iterate) -> (Result<Vec<Finite>, Ref>, u64) {
         debug_assert!(
             self.from.at < at && at < self.to.at,
             "a row at {at:?} is not inside the span"
@@ -2074,24 +2109,98 @@ impl Span<'_> {
             false,
             self.budget,
         );
-        let probes = self.probes.get();
-        self.probes.set(Probes {
-            iterations: probes.iterations + solver.solves.total(),
-            ..probes
-        });
-        let converged = converged.map_err(|failure| match failure {
-            Failure::Singular { row } | Failure::NonFinite { row } => {
-                self.circuit.layout.describe(&self.circuit.netlist, row)
+        let row = converged
+            .map_err(|failure| match failure {
+                Failure::Singular { row } | Failure::NonFinite { row } => {
+                    self.circuit.layout.describe(&self.circuit.netlist, row)
+                }
+                Failure::Stalled(stall) => stall.offender.describe(self.circuit),
+            })
+            .and_then(|converged| {
+                observe::row(
+                    self.circuit,
+                    self.columns,
+                    &converged.iterate.solution,
+                    at,
+                    Side::Before,
+                )
+            });
+        (row, solver.solves.total())
+    }
+}
+
+/// The rows inside a span that ratings read to find where they turned. Each is solved as
+/// [`Span::probe`] solves it, from the accepted step and then from the landing's solve, and kept
+/// for the other ratings of the same step. None is solved until a rating asks.
+struct SpanRows<'a, 's> {
+    span: &'a Span<'s>,
+    /// Each row asked for, `None` where both solves failed.
+    solved: Vec<(Time, Option<Vec<Finite>>)>,
+    /// Rows solved, and their Newton iterations.
+    probes: u64,
+    iterations: u64,
+}
+
+impl<'a, 's> SpanRows<'a, 's> {
+    fn new(span: &'a Span<'s>) -> Self {
+        SpanRows {
+            span,
+            solved: Vec::new(),
+            probes: 0,
+            iterations: 0,
+        }
+    }
+}
+
+impl StepRows for SpanRows<'_, '_> {
+    fn start(&self) -> Time {
+        self.span.from.at
+    }
+
+    fn start_row(&self) -> &[Finite] {
+        &self.span.from.row
+    }
+
+    fn row(&mut self, at: Time) -> Option<&[Finite]> {
+        let k = match self.solved.iter().position(|(t, _)| *t == at) {
+            Some(k) => k,
+            None => {
+                let mut solve = |start| {
+                    let (row, iterations) = self.span.solve_alone(at, start);
+                    self.iterations += iterations;
+                    row.ok()
+                };
+                let row = solve(&self.span.from.iterate)
+                    .or_else(|| solve(&self.span.to.converged.iterate));
+                self.probes += 1;
+                self.solved.push((at, row));
+                self.solved.len() - 1
             }
-            Failure::Stalled(stall) => stall.offender.describe(self.circuit),
-        })?;
-        observe::row(
-            self.circuit,
-            self.columns,
-            &converged.iterate.solution,
-            at,
-            Side::Before,
-        )
+        };
+        self.solved[k].1.as_deref()
+    }
+}
+
+/// `rows` as ratings take them.
+fn as_rows<'r>(rows: &'r mut Option<SpanRows<'_, '_>>) -> Option<&'r mut dyn StepRows> {
+    rows.as_mut().map(|rows| rows as &mut dyn StepRows)
+}
+
+/// A rating's `over_ps` set to 0, for [`Session::over_ratings`] at t = 0, where no time has
+/// passed.
+fn no_time(diagnostic: &mut Diagnostic) {
+    let over_ps = match diagnostic {
+        Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
+            &mut excursion.over_ps
+        }
+        Diagnostic::RatingVoltage(excursion) => &mut excursion.over_ps,
+        Diagnostic::RatingSupplyLow(excursion) => &mut excursion.over_ps,
+        Diagnostic::RegulatorCurrentLimit(excursion) => &mut excursion.over_ps,
+        Diagnostic::MosfetBodyDiode(excursion) => &mut excursion.over_ps,
+        _ => return,
+    };
+    if let Some(over_ps) = over_ps {
+        *over_ps = 0;
     }
 }
 

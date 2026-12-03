@@ -33,7 +33,7 @@ Serde's error for an unknown kind lists every kind in row order, so the new kind
 
 ## Let the compiler find what is missing
 
-Run `cargo check -p orbe-engine --all-targets`. It reports each missing piece at the place to fix it.
+Run `scripts/queue.sh cargo check -p orbe-engine --all-targets`. It reports each missing piece at the place to fix it.
 
 - A row with no `impl Kind` is one `E0277` at the row: the trait `Kind` is not implemented for the part type.
 - An impl that leaves out a required method is one `E0046` at the impl. It names each missing method with its signature. The schedule methods, `next_change_after`, `level`, `level_mut`, `serial` and `serial_mut`, default to none.

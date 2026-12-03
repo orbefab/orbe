@@ -265,6 +265,17 @@ const HOLES: Shape = Shape::Obj(
     ],
 );
 
+const MATE: Shape = Shape::Obj(
+    "`mate`",
+    &[
+        ("kind", Shape::Str),
+        ("as", Shape::Word(&["plug", "socket"])),
+        ("at", Shape::Any),
+        ("rotate", Shape::Any),
+        ("plug", Shape::Str),
+    ],
+);
+
 /// A part file's keys. `model` is the engine's, so the engine checks it.
 pub(crate) const PART: &[(&str, Shape)] = &[
     ("format", Shape::Any),
@@ -300,6 +311,7 @@ pub(crate) const PART: &[(&str, Shape)] = &[
     ("joins_only", Shape::Bool),
     ("open", Shape::List(&Shape::Str)),
     ("holes", HOLES),
+    ("mate", MATE),
 ];
 
 pub(crate) fn keys(fields: &[(&'static str, Shape)]) -> Vec<&'static str> {

@@ -51,6 +51,7 @@ mod keys;
 mod ledc;
 mod matrix;
 mod pcnt;
+mod psram;
 mod rmt;
 mod rng;
 mod rom;
@@ -87,6 +88,7 @@ pub use draw::{Load, Modulation, Speed};
 pub use efuse::EfuseSet;
 pub use gpio::PadDrive;
 pub use image::{App, ImageRule};
+pub use psram::PsramKind;
 pub use rmt::{Flight, Train};
 pub use spi1::FlashRefusal;
 pub use spi2::{Pads, Phase, Setting, Transfer};
@@ -176,6 +178,8 @@ pub enum Fault {
     Refused(Refused, Pc),
     /// The load at `pc` read `address` in a cache window, where the MMU maps no flash.
     UnmappedLoad { address: u32, pc: Pc },
+    /// The load or store at `pc` accessed `address` past the end of the 8 MB PSRAM.
+    PsramPastEnd { address: u32, write: bool, pc: Pc },
 }
 
 /// Why firmware reset the chip, when the reset ends the run: the cause ESP-IDF records in
@@ -426,6 +430,12 @@ impl Esp32s3 {
     /// Whether it follows what it draws.
     pub fn follows_load(&self) -> bool {
         self.soc.draws
+    }
+
+    /// Attaches external PSRAM on SPI0/SPI1 CS1. Without this call, CS1 commands and MMU bit 15
+    /// mappings are refused, as on a chip with no PSRAM.
+    pub fn use_psram(&mut self, kind: PsramKind) {
+        self.soc.use_psram(kind);
     }
 
     /// Whether the chip was built with its Wi-Fi radio.
@@ -801,6 +811,9 @@ impl Esp32s3 {
                             Ending::Clock => Fault::Clock(pc),
                             Ending::Refused(refused) => Fault::Refused(refused, pc),
                             Ending::UnmappedLoad(address) => Fault::UnmappedLoad { address, pc },
+                            Ending::PsramPastEnd { address, write } => {
+                                Fault::PsramPastEnd { address, write, pc }
+                            }
                         };
                         self.fault = Some((now, fault));
                     } else if self.soc.unmapped_fetch {
@@ -1495,6 +1508,7 @@ mod tests {
     mod i2c;
     mod pads;
     mod pcnt;
+    mod psram;
     mod radio;
     mod rmt;
     mod tsens;

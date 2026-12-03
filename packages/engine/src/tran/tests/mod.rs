@@ -9,6 +9,7 @@ mod events;
 mod failures;
 mod fixtures;
 mod inputs;
+mod kicked_rail;
 mod limits;
 mod link;
 mod live_inputs;

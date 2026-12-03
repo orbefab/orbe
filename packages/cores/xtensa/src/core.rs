@@ -1088,12 +1088,14 @@ impl<C: Config> Core<C> {
         let (cycles, target) = match self.operate(bus, insn, next) {
             Ok(done) => done,
             Err(trap) => {
+                let _ = bus.take_wait_cycles();
                 self.sr[Sr::Lcount as usize] = lcount;
                 return Err(trap);
             }
         };
+        let wait = bus.take_wait_cycles();
         self.note(kept);
-        self.cycle.0 += cycles;
+        self.cycle.0 += cycles + wait;
         match target {
             Some(to) => {
                 self.cycle.0 += C::redirect_cycles();

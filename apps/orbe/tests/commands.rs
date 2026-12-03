@@ -1027,14 +1027,18 @@ fn an_led_with_no_series_resistor_warns_and_holds_its_pin_low() {
         .as_str()
         .unwrap()
         .to_string();
+    // Listed in the order they went over. From the pin's edge the LED's current mean passes
+    // 30.05 mA `1 ms * ln(94.5 / (94.5 - 30.05))` later, 0.383 ms, the pin's RMS passes
+    // 40.05 mA `10.2 ms * ln(95.2^2 / (95.2^2 - 40.05^2))` later, 1.99 ms, and the LED's power
+    // mean passes 75.05 mW `10.2 ms * ln(220.5 / (220.5 - 75.05))` later, 4.24 ms.
     let parts: Vec<&str> = actual.split("; ").collect();
     assert_eq!(parts.len(), 3, "{actual}");
     assert!(
-        parts[0].starts_with("warning[rating.current] #nano__mcu.pin.PB5 (nano.D13)"),
+        parts[0].starts_with("warning[rating.current] #led1.i"),
         "{actual}"
     );
     assert!(
-        parts[1].starts_with("warning[rating.current] #led1.i"),
+        parts[1].starts_with("warning[rating.current] #nano__mcu.pin.PB5 (nano.D13)"),
         "{actual}"
     );
     assert!(
