@@ -122,4 +122,4 @@ A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temper
 
 ## Not simulated
 
-`orbe part <id>` lists what a part leaves out, and `orbe skills get arduino` and `orbe skills get esp32` list each board's gaps. A wire to a pin the engine does not simulate is `error[not_simulated]`, and the message says why. Wire another pin. orbe also leaves out USB, serial into the chip, the chip's clamp diodes, a switch's force and travel, and part tolerances.
+`orbe part <id>` lists what a part leaves out, and for a module or a board also what each part inside it leaves out, under that part's ref, such as `mod.u1` for a chip inside a module. `orbe skills get arduino` and `orbe skills get esp32` list each board's gaps. A wire to a pin the engine does not simulate is `error[not_simulated]`, and the message says why. Wire another pin. orbe also leaves out USB, serial into the chip, the chip's clamp diodes, a switch's force and travel, and part tolerances.
