@@ -18,8 +18,8 @@
 //! The manual's note under figure 6 says a read sends the last measurement, and section 7.3
 //! says the end of each reply starts the next one. So a read sends what the sensor measured at
 //! the end of the read before, and the first read sends what it measured during its warm-up
-//! after power-on (section 7.4, step 1). The sensor measures the world at those times. A
-//! measurement takes no time here.
+//! after power-on (section 7.4, step 1). The sensor reads the world at those times, and its
+//! measuring current runs on for [`MEASURING_PS`] after each start it answers.
 //!
 //! The sensor answers no start inside its 2 s power-on warm-up (AM2302 product manual v1.1
 //! section 7.4, step 1; AM2302 Technical Manual V1.0, p. 4 section 5.1 item 3 and p. 6 section
@@ -28,10 +28,12 @@
 //!
 //! The sensor runs once `VCC` over `GND` reaches [`MIN_SUPPLY_V`] (3.3 V, AM2302 Technical Manual
 //! V1.0, p. 2 table 2 and p. 4 section 3.1) and powers down below [`RELEASE_SUPPLY_V`] (2.97 V,
-//! 10% hysteresis). While unpowered it draws nothing, ignores `DATA` and loses its measurement
-//! state; when power returns it enters a fresh 2 s warm-up before answering. While powered it
-//! draws [`MEASURING_CURRENT_A`] (1.2 mA typical) during warm-up and active replies and
-//! [`SLEEP_CURRENT_A`] (15 uA typical) in sleep (AM2302 Technical Manual V1.0, p. 2 table 2).
+//! 10% hysteresis). While unpowered it ignores `DATA` and loses its measurement state; when power
+//! returns it enters a fresh 2 s warm-up before answering. It draws [`MEASURING_CURRENT_A`]
+//! (500 uA typical) during warm-up and for [`MEASURING_PS`] from each start it answers, and
+//! [`SLEEP_CURRENT_A`] (15 uA typical) otherwise (AM2302 product manual v1.1, table 4). While its
+//! supply gate is off it draws what it draws on powering up, faded below [`MIN_SUPPLY_V`], so a
+//! supply too weak to hold it up settles below the gate instead of switching it on and off.
 
 use std::sync::Arc;
 
@@ -57,13 +59,26 @@ pub const MIN_SUPPLY_V: f64 = 3.3;
 /// voltage, so this band is a guess).
 pub const RELEASE_SUPPLY_V: f64 = 2.97;
 
-/// Typical sleep supply current `15 uA` (Aosong AM2302 Technical Manual V1.0, p. 2 Table 2,
-/// "Electric Specification", Power consumption — Sleep, at VDD = 5 V and T < 60 C).
+/// Typical dormant supply current `15 uA` (Aosong AM2302 product manual v1.1, table 4, power
+/// consumption, dormancy). The older AM2302 Technical Manual V1.0, p. 2 table 2, gives the same.
 pub const SLEEP_CURRENT_A: f64 = 15e-6;
-/// Typical active/measuring supply current `1200 uA` (`1.2 mA`) during power-on warm-up and reply
-/// (Aosong AM2302 Technical Manual V1.0, p. 2 Table 2, "Electric Specification", Power
-/// consumption — measuring, at VDD = 5 V and T < 60 C).
-pub const MEASURING_CURRENT_A: f64 = 1.2e-3;
+/// Typical measuring supply current `500 uA` (Aosong AM2302 product manual v1.1, table 4, power
+/// consumption, measuring). The older AM2302 Technical Manual V1.0, p. 2 table 2, gives 1.2 mA.
+/// Neither sheet gives a warm-up current, so the warm-up's is assumed to be this.
+pub const MEASURING_CURRENT_A: f64 = 500e-6;
+/// Typical average supply current `300 uA` when read every 2 s (Aosong AM2302 product manual
+/// v1.1, table 4, power consumption, average). The V1.0 table 2 gives 600 uA.
+const AVERAGE_CURRENT_UA: u64 = 300;
+/// [`MEASURING_CURRENT_A`] and [`SLEEP_CURRENT_A`] in uA, for the whole-number arithmetic below.
+const MEASURING_CURRENT_UA: u64 = 500;
+const SLEEP_CURRENT_UA: u64 = 15;
+/// How long the sensor draws [`MEASURING_CURRENT_A`] from each start it answers, covering its
+/// reply and the measurement after it. Neither sheet gives it, so it comes from table 4's
+/// average: over one [`INTERVAL_PS`] of `T = 2 s`, measuring for `t` at 500 uA and dormant for
+/// `T - t` at 15 uA averages 300 uA when `500 t + 15 (T - t) = 300 T`, so
+/// `t = T (300 - 15) / (500 - 15) = 2 s x 285 / 485 = 1.1753 s`.
+pub const MEASURING_PS: u64 = INTERVAL_PS * (AVERAGE_CURRENT_UA - SLEEP_CURRENT_UA)
+    / (MEASURING_CURRENT_UA - SLEEP_CURRENT_UA);
 
 /// `Tbe` minimum: the shortest host low the sensor takes for a start.
 pub const START_MIN_PS: u64 = 800 * US;
@@ -153,6 +168,8 @@ pub struct Dht22 {
     powered_since: Option<Time>,
     held: Option<Measured>,
     measure_at: Option<Time>,
+    /// When the measuring current after the last start it answered ends.
+    measuring_until: Option<Time>,
     ready_at: Option<Time>,
 }
 
@@ -163,6 +180,7 @@ impl Dht22 {
         self.powered_since = None;
         self.held = None;
         self.measure_at = None;
+        self.measuring_until = None;
         self.ready_at = None;
     }
 }
@@ -178,20 +196,30 @@ impl Device for Dht22 {
             powered_since: None,
             held: None,
             measure_at: None,
+            measuring_until: None,
             ready_at: None,
         })
     }
 
-    /// Measures when the run reaches `measure_at` (end of warm-up or end of a reply) and returns a
-    /// stop so the supply draw drops from active to sleep at that instant. Its drives never change:
-    /// the host plays the reply.
+    /// Measures when the run reaches `measure_at`, the end of warm-up or of a reply, and stops
+    /// there and at `measuring_until` so the supply draw drops from measuring to dormant at that
+    /// instant. Its drives never change: the host plays the reply.
     fn run_until(&mut self, cx: &mut Cx, limit: Time) -> Option<Stop> {
         if !self.gated {
             return None;
         }
-        let at = self.measure_at.filter(|&at| at <= limit)?;
-        self.held = Some(Measured::of(cx));
-        self.measure_at = None;
+        let next = match (self.measure_at, self.measuring_until) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let at = next.filter(|&at| at <= limit)?;
+        if self.measure_at == Some(at) {
+            self.held = Some(Measured::of(cx));
+            self.measure_at = None;
+        }
+        if self.measuring_until == Some(at) {
+            self.measuring_until = None;
+        }
         Some(Stop {
             at,
             sample: false,
@@ -207,13 +235,25 @@ impl Device for Dht22 {
         if !self.gated {
             return Draw::NONE;
         }
-        let amps = if self.held.is_none() || self.measure_at.is_some() {
+        let amps = if self.held.is_none() || self.measuring_until.is_some() {
             MEASURING_CURRENT_A
         } else {
             SLEEP_CURRENT_A
         };
         Draw {
             amps,
+            holds_above_v: MIN_SUPPLY_V,
+        }
+    }
+
+    /// What it draws on powering up, faded below [`MIN_SUPPLY_V`]. Neither sheet gives a draw below
+    /// 3.3 V. Drawing nothing here would let a supply too weak for the warm-up current rise back
+    /// over the gate once released and fall under it once powered, with no point to settle at.
+    /// Drawing what power-up draws makes the load the same on both sides of the gate, as a
+    /// `ws2812`'s idle current does.
+    fn released_draw(&self) -> Draw {
+        Draw {
+            amps: MEASURING_CURRENT_A,
             holds_above_v: MIN_SUPPLY_V,
         }
     }
@@ -282,5 +322,6 @@ impl PulseTarget for Dht22 {
         );
         self.ready_at = Some(Time::from_ps(at.as_ps() + INTERVAL_PS));
         self.measure_at = Some(Time::from_ps(end));
+        self.measuring_until = Some(Time::from_ps(at.as_ps() + MEASURING_PS));
     }
 }

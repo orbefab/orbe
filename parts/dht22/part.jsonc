@@ -49,6 +49,10 @@
     { "what": "response time", "why": "A real DHT22 takes seconds to follow a change in the air, and the simulated one follows by its next measurement." },
     { "what": "range", "why": "A real DHT22 may misread or fail outside -40 to 80 C, and the simulated one reads the nearer end and warns." },
     { "what": "supply", "why": "A real DHT22 is rated to 5.5 V, and the simulated one stops below 2.97 V but keeps answering above 5.5 V without warning." },
+    { "what": "supply current", "why": "The AM2302 sheets disagree, v1.1 giving 500 uA measuring and 300 uA average and V1.0 1.2 mA and 600 uA, and the simulated one follows v1.1." },
+    { "what": "warm-up current", "why": "No sheet gives a real DHT22's draw during its 2 s warm-up, and the simulated one assumes its 500 uA measuring current." },
+    { "what": "measuring time", "why": "No sheet gives how long a real DHT22 measures, and the simulated one draws 500 uA for 1.18 s from each read, for v1.1's 300 uA average." },
+    { "what": "brown-out current", "why": "No sheet gives a real DHT22's draw below 3.3 V, and the simulated one keeps its 500 uA warm-up draw there, fading to none at 0 V." },
     { "what": "timing spread", "why": "A real DHT22's reply timing varies from part to part, and the simulated one always sends the sheet's typical timing." },
   ],
 }

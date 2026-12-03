@@ -155,23 +155,17 @@ fn pin_volts(stdout: &str, label: &str) -> f64 {
 fn normal_power_up_and_power_down_circuits_stay_silent() {
     // 1. RC ramps on DHT22 (soft 100 ohm, fast 10 ohm, fast with 100 us max_step).
     //    Steps that span the whole ramp stay silent on stdout as well as in final diagnostics.
-    //    At 87 ms the sensor is in its 2 s warm-up and draws 1.2 mA: 5 V - 1.2 mA x 100 ohm =
-    //    4.88 V (4.8785 V with the RC tail), and 5 V - 1.2 mA x 10 ohm = 4.988 V.
-    for (tag, resistance, max_step, steps, vdd) in [
-        ("soft", "100", None, "step 5ms\nstep 82ms\n", "4.87V"),
-        (
-            "fast",
-            "10",
-            None,
-            "step 5ms\nstep 2ms\nstep 80ms\n",
-            "4.9V",
-        ),
+    //    At 87 ms the sensor is in its 2 s warm-up and draws 500 uA: 5 V - 0.5 mA x 100 ohm =
+    //    4.95 V, less the RC tail of 4.95 V x e^(-82 ms / 10 ms) = 1.4 mV, so 4.9486 V; and
+    //    5 V - 0.5 mA x 10 ohm = 4.995 V.
+    for (tag, resistance, max_step, steps) in [
+        ("soft", "100", None, "step 5ms\nstep 82ms\n"),
+        ("fast", "10", None, "step 5ms\nstep 2ms\nstep 80ms\n"),
         (
             "fast-fine",
             "10",
             Some("100us"),
             "step 5ms\nstep 2ms\nstep 80ms\n",
-            "4.9V",
         ),
     ] {
         let dir = setup_project(json!({}), "", false);
@@ -207,7 +201,7 @@ fn normal_power_up_and_power_down_circuits_stay_silent() {
         .unwrap();
         fs::write(
             dir.path().join("tests/run.test"),
-            format!("open\n{steps}expect @u.VDD > {vdd}\nexpect no diagnostics\n"),
+            format!("open\n{steps}expect @u.VDD > 4.9V\nexpect no diagnostics\n"),
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v"]);
@@ -857,6 +851,10 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
     };
 
     // 1. Slow RC rise (2.2 V through 10 kohm into 10 uF) never reaches DHT22's 3.3 V minimum.
+    //    Off, the sensor draws its 500 uA power-up current faded as f(x) = 3 x^2 - 2 x^3 with
+    //    x = V / 3.3 V, so the rail settles where (2.2 V - V) / 10 kohm = 500 uA f(V / 3.3 V):
+    //    at 1.034 V, (2.2 - 1.034) / 10k = 116.6 uA and 500 uA x f(0.3134) = 116.5 uA. The draw
+    //    slows the rise to 0.112 V at 5 ms and 0.743 V at 50 ms, and 1.03 V by 300 ms.
     {
         let dir = setup_project(json!({}), "", false);
         let src = write_wave_part(dir.path(), "rc-rise-src", volts(2.2));
@@ -885,7 +883,7 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
         .unwrap();
         fs::write(
             dir.path().join("tests/run.test"),
-            "open\nstep 5ms\nget @u.VDD\nsnapshot\nstep 45ms\nget @u.VDD\nsnapshot\nstep 250ms\nget @u.VDD\nsnapshot\nexpect diagnostics contains \"drops to 2.09 V\"\n",
+            "open\nstep 5ms\nget @u.VDD\nsnapshot\nstep 45ms\nget @u.VDD\nsnapshot\nstep 250ms\nget @u.VDD\nsnapshot\nexpect diagnostics contains \"drops to 1.03 V\"\n",
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v", "--json"]);
@@ -894,7 +892,7 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
         let replies = doc["data"]["tests"][0]["replies"].as_array().unwrap();
         let mut snaps = replies.iter().filter(|r| r["command"] == "snapshot");
         let mut gets = replies.iter().filter(|r| r["command"] == "get @u.VDD");
-        for expected_text in ["drops to 0.113 V", "drops to 0.867 V", "drops to 2.09 V"] {
+        for expected_text in ["drops to 0.112 V", "drops to 0.743 V", "drops to 1.03 V"] {
             let get_v = gets.next().unwrap()["reply"]["data"]["value"]["v"]
                 .as_f64()
                 .unwrap();
@@ -1353,10 +1351,11 @@ fn open_supply_low_episodes_report_on_step_and_pause() {
             serde_json::to_string_pretty(&scene).unwrap(),
         )
         .unwrap();
-        // The sensor's 1.2 mA warm-up draw drops 0.12 V across 100 ohm: VDD settles at 4.88 V.
+        // The sensor's 500 uA warm-up draw drops 5 V - 0.5 mA x 100 ohm = 4.95 V, 4.9486 V with
+        // the RC tail at 87 ms.
         fs::write(
             dir.path().join("tests/run.test"),
-            "open\nstep 5ms\nstep 2ms\nsnapshot\nstep 80ms\nexpect @u.VDD > 4.87V\nexpect no diagnostics\n",
+            "open\nstep 5ms\nstep 2ms\nsnapshot\nstep 80ms\nexpect @u.VDD > 4.9V\nexpect no diagnostics\n",
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v", "--json"]);

@@ -300,14 +300,22 @@ fn a_start_too_soon_or_too_short_gets_no_reply() {
     assert_eq!(host.edges.len(), 84, "2 s after the last");
 }
 
-/// Unpowered, the sensor draws nothing, ignores start pulses, and breaks no protocol rule.
-/// Once powered, it waits 2 s before answering and measures at the end of that warm-up.
+/// Unpowered, the sensor ignores start pulses and breaks no protocol rule, and its released draw
+/// is its power-up draw. Once powered, it waits 2 s before answering and measures at the end of
+/// that warm-up.
 #[test]
 fn unpowered_sensor_stays_silent_and_warms_up_from_power_on() {
     let mut host = Host::with_power(world(25.0, Some((2 * S, 31.5)), 48.0), false);
     assert_eq!(host.core.min_supply_v(), Some(model::MIN_SUPPLY_V));
     assert_eq!(host.core.release_supply_v(), Some(model::RELEASE_SUPPLY_V));
     assert_eq!(host.core.draw(), Draw::NONE);
+    assert_eq!(
+        host.core.released_draw(),
+        Draw {
+            amps: model::MEASURING_CURRENT_A,
+            holds_above_v: model::MIN_SUPPLY_V,
+        }
+    );
 
     // Start while unpowered: no reply, no interval warning.
     host.start(2 * S + 100 * MS, MS);
@@ -316,7 +324,7 @@ fn unpowered_sensor_stays_silent_and_warms_up_from_power_on() {
     assert!(host.broke().is_empty(), "{:?}", host.broke());
     assert_eq!(host.core.draw(), Draw::NONE);
 
-    // Power on at 3 s: draws measuring current during warm-up, sleeps after 5 s.
+    // Power on at 3 s: draws measuring current during warm-up, dormant after 5 s.
     host.power_on(3 * S);
     assert_eq!(
         host.core.draw(),
@@ -352,7 +360,16 @@ fn unpowered_sensor_stays_silent_and_warms_up_from_power_on() {
             holds_above_v: model::MIN_SUPPLY_V,
         }
     );
+    // The reply ends near 5.106 s, and the measuring current runs on to 5.101 s + 1.1753 s.
     host.run(6 * S);
+    assert_eq!(
+        host.core.draw(),
+        Draw {
+            amps: model::MEASURING_CURRENT_A,
+            holds_above_v: model::MIN_SUPPLY_V,
+        }
+    );
+    host.run(5 * S + 101 * MS + model::MEASURING_PS);
     assert_eq!(
         host.core.draw(),
         Draw {
@@ -397,4 +414,16 @@ fn power_loss_mid_reply_releases_line_and_restarts_warm_up() {
     let reply = decode(&host.edges, 6 * S + MS);
     // 65.8 %RH = 658 = 0x0292, 12.3 C = 123 = 0x007B, checksum = 0x0F.
     assert_eq!(reply.bytes, [0x02, 0x92, 0x00, 0x7B, 0x0F]);
+}
+
+/// Read every 2 s, the sensor draws 500 uA for `MEASURING_PS` and 15 uA for the rest, which
+/// averages the 300 uA of the AM2302 product manual v1.1, table 4:
+/// `(500 uA x 1.1753 s + 15 uA x 0.8247 s) / 2 s = (587.63 + 12.37) uA s / 2 s = 300 uA`.
+#[test]
+fn the_measuring_window_averages_the_sheets_300_ua() {
+    let measuring = model::MEASURING_PS as f64 / S as f64;
+    assert!((measuring - 1.175_257_731_958).abs() < 1e-12, "{measuring}");
+    let average =
+        (model::MEASURING_CURRENT_A * measuring + model::SLEEP_CURRENT_A * (2.0 - measuring)) / 2.0;
+    assert!((average - 300e-6).abs() < 1e-12, "{average}");
 }
