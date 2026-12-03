@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Catalog } from "../build/catalog.ts";
 import { releaseLastmod, sitemapXml } from "../build/inputs.ts";
@@ -80,6 +82,42 @@ function extractLocs(xml: string): string[] {
   return [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1] ?? "");
 }
 
+function withTempRepo(run: (repo: string, git: (args: readonly string[], date?: string) => void) => void): void {
+  const repo = mkdtempSync(join(tmpdir(), "orbe-lastmod-"));
+  const git = (args: readonly string[], date?: string) => {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    if (date !== undefined) {
+      env.GIT_AUTHOR_DATE = date;
+      env.GIT_COMMITTER_DATE = date;
+    }
+    execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], {
+      cwd: repo,
+      env,
+      stdio: "pipe",
+    });
+  };
+  try {
+    git(["init", "-q", "-b", "main"]);
+    run(repo, git);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+}
+
+function writeRepoFile(repo: string, rel: string, contents: string): void {
+  const full = join(repo, rel);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, contents);
+}
+
 describe("discoveryPaths, sitemapXml and llms output", () => {
   it("keeps unlisted parts in llms files, drops them from the sitemap, and excludes embed routes", () => {
     const paths = discoveryPaths(FIXTURE_CATALOG);
@@ -146,18 +184,59 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
     expect(full).toContain("### Get orbe\n\nURL: https://orbefab.com/orbe/\n\n" + HOME_DESCRIPTION);
   });
 
-  it("derives sitemap lastmod dates from published release tags and omits unlisted parts", () => {
-    const repo = resolve(import.meta.dirname, "../../..");
-    const dates = releaseLastmod(repo, {
-      blocks: [blockItem("nano-button-led", "Button and LED on a Nano")],
-      parts: [partItem("led-5mm", "5 mm LED"), partItem("led-0603", "0603 LED", undefined, false)],
+  it("derives sitemap lastmod dates from release tags and omits unlisted parts", () => {
+    withTempRepo((repo, git) => {
+      writeRepoFile(repo, "blocks/nano-button-led/block.jsonc", '{"version":"0.1.0"}\n');
+      writeRepoFile(repo, "parts/led-5mm/part.jsonc", '{"version":"0.1.0"}\n');
+      writeRepoFile(repo, "parts/resistor-220/part.jsonc", '{"version":"0.1.0"}\n');
+      writeRepoFile(repo, "parts/led-0603/part.jsonc", '{"version":"0.1.0"}\n');
+      git(["add", "."]);
+      git(["commit", "-q", "-m", "v0.2.0"], "2026-05-10T12:00:00Z");
+      git(["tag", "-a", "v0.2.0", "-m", "v0.2.0"], "2026-05-10T12:00:00Z");
+
+      // Change only one directory before v0.2.1; its -06:00 timestamp rolls to 2026-06-02 in UTC.
+      writeRepoFile(repo, "parts/led-5mm/part.jsonc", '{"version":"0.1.1"}\n');
+      git(["add", "."]);
+      git(["commit", "-q", "-m", "v0.2.1"], "2026-06-01T23:30:00-06:00");
+      git(["tag", "-a", "v0.2.1", "-m", "v0.2.1"], "2026-06-01T23:30:00-06:00");
+
+      const dates = releaseLastmod(repo, {
+        blocks: [blockItem("nano-button-led", "Button and LED on a Nano")],
+        parts: [
+          partItem("led-5mm", "5 mm LED"),
+          partItem("resistor-220", "Resistor 220 ohm"),
+          partItem("led-0603", "0603 LED", undefined, false),
+        ],
+      });
+      expect(dates).toEqual({
+        "/orbe/": "2026-06-02",
+        "/orbe/blocks/": "2026-05-10",
+        "/orbe/parts/": "2026-06-02",
+        "/orbe/blocks/nano-button-led/": "2026-05-10",
+        "/orbe/parts/led-5mm/": "2026-06-02",
+        "/orbe/parts/resistor-220/": "2026-05-10",
+      });
+      expect(dates["/orbe/parts/led-0603/"]).toBeUndefined();
     });
-    expect(dates["/orbe/blocks/nano-button-led/"]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(dates["/orbe/parts/led-5mm/"]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(dates["/orbe/blocks/"]).toBe(dates["/orbe/blocks/nano-button-led/"]);
-    expect(dates["/orbe/parts/"]).toBe(dates["/orbe/parts/led-5mm/"]);
-    expect(dates["/orbe/"]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(dates["/orbe/parts/led-0603/"]).toBeUndefined();
+  });
+
+  it("returns no lastmod dates and omits lastmod from the sitemap when a repo has no tags", () => {
+    withTempRepo((repo, git) => {
+      writeRepoFile(repo, "blocks/uno-blink/block.jsonc", '{"version":"0.1.0"}\n');
+      writeRepoFile(repo, "blocks/nano-button-led/block.jsonc", '{"version":"0.1.0"}\n');
+      writeRepoFile(repo, "parts/resistor-220/part.jsonc", '{"version":"0.1.0"}\n');
+      writeRepoFile(repo, "parts/atmega328p/part.jsonc", '{"version":"0.1.0"}\n');
+      writeRepoFile(repo, "parts/led-5mm/part.jsonc", '{"version":"0.1.0"}\n');
+      git(["add", "."]);
+      git(["commit", "-q", "-m", "initial"], "2026-05-10T12:00:00Z");
+
+      const dates = releaseLastmod(repo, FIXTURE_CATALOG);
+      expect(dates).toEqual({});
+
+      const xml = sitemapXml(FIXTURE_CATALOG, dates);
+      expect(xml).not.toContain("<lastmod>");
+      expect(xml).toBe(sitemapXml(FIXTURE_CATALOG));
+    });
   });
 });
 
