@@ -31,7 +31,7 @@
         "b": "gnd"
       },
       "resistance": {
-        "value": 366.667,
+        "value": 316.092,
         "unit": "ohm"
       },
       "ratings": {
@@ -67,7 +67,7 @@
         "unit": "ohm"
       },
       "current_limit": {
-        "value": 0.03,
+        "value": 0.0348,
         "unit": "A"
       },
       "quiescent_current": {
