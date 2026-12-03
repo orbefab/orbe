@@ -8,14 +8,13 @@ import { at } from "../../paths";
 // /blocks/$id/embed. Nothing links here: the home frames it, and the build lists each one.
 export const Route = createFileRoute("/blocks/$id_/embed")({
   loader: ({ params }) => getBlockPlayer({ data: params.id }),
-  head: ({ loaderData, params }) => {
-    const page = head({
+  head: ({ loaderData, params }) =>
+    head({
       title: loaderData?.title ?? params.id,
       description: loaderData?.description ?? loaderData?.title ?? "",
       path: at.blockEmbed(params.id),
-    });
-    return { ...page, meta: [...page.meta, { name: "robots", content: "noindex" }] };
-  },
+      noindex: true,
+    }),
   component: EmbedPage,
 });
 

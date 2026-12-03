@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getBlock } from "../../data";
-import { head } from "../../head";
+import { breadcrumbJsonLd, head } from "../../head";
 import { BlockPage } from "../../pages/blocks";
 import { at } from "../../paths";
 
@@ -8,7 +8,14 @@ export const Route = createFileRoute("/blocks/$id")({
   loader: ({ params }) => getBlock({ data: params.id }),
   head: ({ loaderData, params }) => {
     const record = loaderData?.item.record;
-    return head({ title: record?.title ?? params.id, description: record?.description ?? record?.title ?? "", path: at.block(params.id) });
+    const title = record?.title ?? params.id;
+    const path = at.block(params.id);
+    return head({
+      title,
+      description: record?.description ?? record?.title ?? "",
+      path,
+      jsonLd: breadcrumbJsonLd("Blocks", title, path),
+    });
   },
   component: () => <BlockPage block={Route.useLoaderData()} />,
 });
