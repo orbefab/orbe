@@ -855,6 +855,52 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
         serde_json::json!({ "address": 0x3c01_0000, "pc": 0x10, "symbol": null })
     );
 
+    let (message, data) = chip_json(Diagnostic::ChipPsramPastEnd {
+        part: part("u1"),
+        at,
+        address: 0x3c05_0000,
+        write: false,
+        pc: 0x10,
+        app: false,
+        symbol: None,
+    });
+    assert_eq!(
+        message,
+        "#u1 loaded from 0x3c050000 at 0x00000010, which is past the 8 MB PSRAM and not modelled, at 5 ps"
+    );
+    assert_eq!(
+        data,
+        serde_json::json!({
+            "address": 0x3c05_0000u32,
+            "pc": 0x10,
+            "symbol": null,
+            "write": false,
+        })
+    );
+    let (message, data) = chip_json(Diagnostic::ChipPsramPastEnd {
+        part: part("u1"),
+        at,
+        address: 0x3c05_0000,
+        write: true,
+        pc: 0x14,
+        app: true,
+        symbol: Some("app_main+0x8".into()),
+    });
+    assert_eq!(
+        message,
+        "#u1 stored to 0x3c050000 at 0x00000014 in app_main+0x8 on the APP CPU, which is past the 8 MB PSRAM and not modelled, at 5 ps"
+    );
+    assert_eq!(
+        data,
+        serde_json::json!({
+            "address": 0x3c05_0000u32,
+            "core": "app",
+            "pc": 0x14,
+            "symbol": "app_main+0x8",
+            "write": true,
+        })
+    );
+
     let register = |kept| Diagnostic::ChipUnmodeledRegister {
         part: part("u1"),
         at,

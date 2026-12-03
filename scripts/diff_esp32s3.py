@@ -382,6 +382,9 @@ EXCLUDED_APPS: dict[str, str] = {
     "packages/engine/tests/circuits/esp32s3-adc": (
         "waits for 'g' over USB-Serial-JTAG and reads SAR ADC (unmodeled in QEMU)"
     ),
+    "packages/engine/tests/circuits/esp32s3-psram": (
+        "waits for 'g' over USB-Serial-JTAG and enables 8 MB octal PSRAM (QEMU's USB-Serial-JTAG stub has no RX/CDC)"
+    ),
     # SAR ADC and temperature sensor (unmodeled in QEMU)
     "packages/scene/tests/fixtures/esp32s3-stock-adc": "SAR ADC is unmodeled in QEMU",
     "packages/scene/tests/fixtures/esp32s3-stock-rtcio": "SAR ADC and GP-SPI2 are unmodeled in QEMU",
