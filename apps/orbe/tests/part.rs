@@ -811,7 +811,7 @@ fn a_board_prints_what_the_chip_inside_its_module_does_not_simulate() {
     );
     assert!(gaps.contains("    power-on restart: "), "{gaps}");
     assert!(
-        gaps.contains("    LNA_IN (LNA_IN): The real chip's radio receives"),
+        gaps.contains("    LNA_IN (LNA_IN): The real chip's radio works through this pin"),
         "{gaps}"
     );
     assert_eq!(gaps.matches("esp32s3-qfn56").count(), 1, "{gaps}");

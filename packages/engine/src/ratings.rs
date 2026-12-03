@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
 use orbe_model::{Drive, Time};
 
@@ -302,7 +303,8 @@ struct Gauge {
     active: usize,
     /// The index of its supply gate's state in a row's chip states, when it has one.
     gate: Option<usize>,
-    outputs: Vec<Pin>,
+    /// Shared with every copy, so a copy that reads a row copies only `currents`.
+    outputs: Arc<[Pin]>,
     /// The columns of its supply and ground nets and its own draw.
     supply: Option<(usize, usize, active::Supply)>,
     /// The columns of its supply and ground nets for a device's `Draw`.
@@ -310,6 +312,10 @@ struct Gauge {
     /// Each output's current out of its pin, then the current into the supply pin, then the
     /// current out of the ground pin. Set by the last sample.
     currents: Vec<f64>,
+    /// The outputs alone on their nets, each with its pin current rating in ampere. They have
+    /// no watch, since such a pin passes only Newton's residual. A debug build checks that each
+    /// stays under its rating.
+    alone: Arc<[(usize, f64)]>,
 }
 
 /// Below this absolute voltage the coil is between pulses. A peak that then sits outside
@@ -638,6 +644,14 @@ impl Ratings {
         }
         let mut windows = Vec::new();
         let mut chips = Vec::new();
+        // How many part pins each net has. A chip's output alone on its net passes only
+        // Newton's residual, so no current rating of it can be over.
+        let mut terminals = vec![0u32; netlist.nets().len()];
+        for (_, part) in netlist.parts() {
+            for net in part.model.pins() {
+                terminals[net.index()] += 1;
+            }
+        }
         for (active, chip) in actives.iter().enumerate() {
             let Some(id) = chip.part else { continue };
             let part = netlist.part(id);
@@ -654,8 +668,13 @@ impl Ratings {
                 debug_assert_eq!(rated.outputs.len(), chip.outputs.len());
                 let gauge = chips.len();
                 let default = sustained(Average::Rms);
+                let mut alone = Vec::new();
                 if let Some(rating) = &rated.pin_current {
                     for (k, &name) in rated.outputs.iter().enumerate() {
+                        if terminals[chip.outputs[k].pin.index()] == 1 {
+                            alone.push((k, rating.si.get()));
+                            continue;
+                        }
                         watch(
                             &mut watches,
                             RatingKind::Current,
@@ -700,6 +719,7 @@ impl Ratings {
                         .draw
                         .map(|(vcc, gnd)| (columns.net(vcc), columns.net(gnd))),
                     currents: vec![0.0; outputs + 2],
+                    alone: alone.into(),
                 });
             }
             for window in &rated.windows {
@@ -2961,6 +2981,13 @@ impl Gauge {
         let outputs = self.outputs.len();
         self.currents[outputs] = supply;
         self.currents[outputs + 1] = ground;
+        for &(k, rating) in self.alone.iter() {
+            debug_assert!(
+                self.currents[k].abs() < rating,
+                "output {k}, alone on its net, passes {} A",
+                self.currents[k]
+            );
+        }
     }
 }
 
