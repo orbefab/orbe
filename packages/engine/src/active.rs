@@ -972,6 +972,8 @@ struct Ahead {
     core: Core,
     reach: Reach,
     delivered: Delivered,
+    /// Where the committed core is: the time of the last commit, or t = 0.
+    kept: Time,
 }
 
 /// A delivered byte, the end of its stop bit, and how many bytes its chip staged before it.
@@ -1181,6 +1183,7 @@ impl Ahead {
         self.delivered.take_rows(&mut self.core, at, staged);
         committed.clone_from(&self.core);
         self.reach = Reach::Twin(at);
+        self.kept = at;
     }
 
     /// Its watches' levels from `at` on, after the landing at `at`, then committed. A twin of
@@ -1303,6 +1306,7 @@ impl Actives {
                     core: core.clone(),
                     reach: Reach::Done(Time::ZERO),
                     delivered,
+                    kept: Time::ZERO,
                 }
             })
             .collect();
@@ -1546,8 +1550,9 @@ impl Actives {
     /// each core whose watches flipped takes them, and each core with a record pin on a record
     /// that ends at `at` takes it. So does each core whose device reads a world quantity or a
     /// live input that changes at `at`, so a run from its commit never crosses a change. Each
-    /// such core, and each sender, is committed at `at`. With
-    /// `keep`, so is every other core, and a later rewind runs again from `at` at the earliest.
+    /// such core, and each sender, is committed at `at`. So is every other core last committed
+    /// before `keep`, so a later rewind runs no core again from before `keep`. A commit drops the
+    /// copy run ahead, so a core committed since `keep` keeps running ahead.
     /// A copy that ran past `at`, as a retry shorter than its first try leaves it, runs again
     /// from its last commit to `at` first. Returns whether an image changed, and how many cores
     /// stopped at `at`.
@@ -1566,7 +1571,7 @@ impl Actives {
         x: &Solution,
         before: &Levels,
         after: &Levels,
-        keep: bool,
+        keep: Option<Time>,
     ) -> (bool, u64) {
         let world = circuit.netlist.world();
         let (mut incoming, mut answers, routing_fault) = self.incoming(circuit, at);
@@ -1599,7 +1604,7 @@ impl Actives {
                 && records.is_empty()
                 && event.is_none()
                 && !heard
-                && !keep
+                && keep.is_none_or(|keep| ahead.kept >= keep)
                 && !tracks
                 && !world.changes_at(committed.reads(), at)
                 && !env.inputs.changes_at(at)

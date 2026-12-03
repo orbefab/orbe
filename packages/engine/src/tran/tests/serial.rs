@@ -174,7 +174,7 @@ fn each_stop_bit_end_is_a_landing_that_delivers_its_byte() {
     let (mut at, mut stops) = (Time::ZERO, Vec::new());
     while at < stop {
         at = actives.horizon(&circuit, stop);
-        let (_, landed) = actives.land(&circuit, at, x, levels, levels, false);
+        let (_, landed) = actives.land(&circuit, at, x, levels, levels, None);
         if landed == 0 {
             continue;
         }

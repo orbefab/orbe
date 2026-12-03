@@ -233,9 +233,10 @@ fn a_sender_run_again_after_a_rewind_delivers_each_record_once() {
     assert_eq!(csv.lines().count(), 7, "{csv}");
 }
 
-/// A call that ends at T1 keeps every core at the landing there. `zeta` stops on its record,
-/// and the driver has no stop near T1. Both are committed at T1 with their cursors there, and
-/// the receiver takes A1 once, there and over the rest of the run.
+/// A call that ends at T1 keeps each core last kept more than one step before T1. `zeta` stops
+/// on its record there and is committed at T1 with its cursor there. The driver has no stop,
+/// so only a kept landing commits it, within one step of T1, with its cursor there. The
+/// receiver takes A1 once, at T1 and over the rest of the run.
 #[test]
 fn a_kept_landing_commits_a_sender_and_a_core_with_no_stop() {
     let netlist = netlist();
@@ -251,9 +252,13 @@ fn a_kept_landing_commits_a_sender_and_a_core_with_no_stop() {
     session.advance_to(Time::from_ps(T1 - NS));
     session.advance_to(Time::from_ps(T1));
     let t1 = Time::from_ps(T1);
-    assert_eq!(script_core(&session, 0).now(), t1);
+    let kept = script_core(&session, 0).now();
+    assert!(
+        Time::from_ps(T1 - US) <= kept && kept <= t1,
+        "the driver was kept at {kept:?}"
+    );
     assert_eq!(script_core(&session, 1).now(), t1);
-    assert_eq!(session.actives.record_cursors(), [t1; 3]);
+    assert_eq!(session.actives.record_cursors(), [kept, t1, t1]);
     let a = |at, tag, seq| (Time::from_ps(at), vec![tag], seq);
     assert_eq!(taken(&session, 2), [a(T0, 0xa0, 0), a(T1, 0xa1, 1)]);
     session.advance_to(Time::from_ps(STOP));

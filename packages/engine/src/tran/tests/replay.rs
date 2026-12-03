@@ -66,7 +66,34 @@ fn charging_button() -> Vec<u8> {
     serde_json::to_vec(&json).unwrap()
 }
 
-/// The oscillator cycle the committed core of the run's only chip has reached.
+/// `quiet_button` beside `packages/engine/tests/circuits/atmega-fade`, whose parts and nets, ground
+/// aside, take the prefix `f`. The fading chip stops on every PWM edge, and the quiet one, first
+/// in part order, never stops.
+fn fading_button() -> Vec<u8> {
+    let mut json: serde_json::Value = serde_json::from_slice(&quiet_button()).unwrap();
+    let fade: serde_json::Value =
+        serde_json::from_slice(&example("atmega-fade", u64::MAX)).unwrap();
+    let net = |name: &serde_json::Value| -> serde_json::Value {
+        match name.as_str().unwrap() {
+            "gnd" => "gnd".into(),
+            name => format!("f{name}").into(),
+        }
+    };
+    let nets = fade["nets"].as_array().unwrap();
+    let added: Vec<_> = nets.iter().filter(|name| *name != "gnd").map(net).collect();
+    json["nets"].as_array_mut().unwrap().extend(added);
+    for part in fade["parts"].as_array().unwrap() {
+        let mut part = part.clone();
+        part["name"] = format!("f{}", part["name"].as_str().unwrap()).into();
+        for pin in part["pins"].as_object_mut().unwrap().values_mut() {
+            *pin = net(pin);
+        }
+        json["parts"].as_array_mut().unwrap().push(part);
+    }
+    serde_json::to_vec(&json).unwrap()
+}
+
+/// The oscillator cycle the committed core of the run's first chip has reached.
 fn committed_cycles(session: &Session) -> u64 {
     let active::Core::Mcu(Mcu::Atmega328p(host)) = &session.actives.cores()[0] else {
         panic!("an atmega328p core");
@@ -84,12 +111,14 @@ fn contact(at: Time, to: Contact) -> Input {
 
 /// A rewind runs the core again from a landing near the last call's target, so a contact after
 /// any number of quiet frames runs the cycles of one step at most, not those since power-on.
-/// Frames 9 and 10 of the charging scene end on steps a retry landed short of the copy.
+/// Frames 9 and 10 of the charging scene end on steps a retry landed short of the copy. Beside
+/// a fading chip, every landing of a frame's last step is the fading chip's.
 #[test]
 fn a_contact_after_quiet_frames_runs_the_core_again_for_one_step_at_most() {
     for (name, input) in [
         ("atmega-button", quiet_button()),
         ("charging", charging_button()),
+        ("fading", fading_button()),
     ] {
         let netlist = crate::netlist::parse(&input).unwrap();
         // The example's clock is 16 MHz.
@@ -320,6 +349,22 @@ fn contacts_read_the_same_in_any_split() {
         (40, &[At(Contact::Open)]),
     ];
     splits_read_the_same("charging", &charging_button(), FRAME_PS, script);
+}
+
+/// The contacts of `contacts_read_the_same_in_any_split` on the quiet chip, beside a chip that
+/// stops on every PWM edge, so each frame's last step holds many landings.
+#[test]
+fn contacts_beside_a_busy_chip_read_the_same_in_any_split() {
+    use Ask::{Contact as At, ContactInsideTheHeldStep as Inside};
+    let script: &[(u64, &[Ask])] = &[
+        (20, &[At(Contact::Closed), At(Contact::Open)]),
+        (24, &[Inside(Contact::Closed)]),
+        (27, &[At(Contact::Open)]),
+        (30, &[At(Contact::Closed)]),
+        (31, &[Inside(Contact::Open)]),
+        (33, &[At(Contact::Closed), At(Contact::Open)]),
+    ];
+    splits_read_the_same("fading", &fading_button(), FRAME_PS, script);
 }
 
 /// The netlist's own sends, a send that waits for them to leave the wire, and two later sends,

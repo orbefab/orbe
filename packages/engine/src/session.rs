@@ -1630,8 +1630,11 @@ impl Session {
 
     /// Records `landing`, takes its chip events and any restart, and solves the step after it.
     /// A landing within one step limit of `to`, the call's target, may be the call's last, so
-    /// every core is kept there. An input after the call then runs a core again from that
-    /// landing. A call to `stop` ends the session, so it keeps none.
+    /// each core last kept more than one step limit before `to` is kept there. An input after
+    /// the call then runs a core again over one step limit at most. Keeping a core drops the
+    /// copy it ran ahead, so a core kept since is left running, and an idle core beside a busy
+    /// one is not run again at each of its landings. A call to `stop` ends the session, so it
+    /// keeps none.
     fn accept(&mut self, accepted: Accepted, landing: Landing, to: Time) -> State {
         let span = Span {
             circuit: &self.circuit,
@@ -1712,7 +1715,8 @@ impl Session {
             &converged.iterate.solution,
             &accepted.levels,
             &levels,
-            to < transient.stop && at.as_ps().saturating_add(transient.max_step) > to.as_ps(),
+            (to < transient.stop && at.as_ps().saturating_add(transient.max_step) > to.as_ps())
+                .then(|| Time::from_ps(to.as_ps().saturating_sub(transient.max_step))),
         );
         self.stats.stops += stopped;
         let switched_on_landing = circuit.switched_gates(&accepted.chips, &chips, &levels);
