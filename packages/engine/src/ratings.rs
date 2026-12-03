@@ -676,9 +676,13 @@ impl Ratings {
                         .iter()
                         .map(|output| Pin::new(output, columns))
                         .collect(),
-                    supply: chip
-                        .supply
-                        .map(|supply| (columns.net(supply.vcc), columns.net(supply.gnd), supply)),
+                    supply: chip.supply.as_ref().map(|supply| {
+                        (
+                            columns.net(supply.vcc),
+                            columns.net(supply.gnd),
+                            supply.clone(),
+                        )
+                    }),
                     draw: chip
                         .draw
                         .map(|(vcc, gnd)| (columns.net(vcc), columns.net(gnd))),
@@ -2519,7 +2523,8 @@ impl Gauge {
             supply += from_vcc;
             ground += into_gnd;
         }
-        if let Some((vcc, gnd, own)) = self.supply {
+        if let Some((vcc, gnd, own)) = &self.supply {
+            let (vcc, gnd) = (*vcc, *gnd);
             let own = (row[vcc].get() - row[gnd].get()) * own.conductance(core);
             supply += own;
             ground += own;

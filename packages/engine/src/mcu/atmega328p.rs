@@ -168,11 +168,11 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
     let conductance = |current: Option<&Value>| current.map(|c| c.si.get() / ACTIVE_AT);
     let running = conductance(mcu.active_current.as_ref());
     let held = conductance(mcu.reset_current.as_ref()).or(running);
+    // The bridge's load is 0 while the core runs and 1 while a reset holds it.
     chip.supply = held.map(|held| Supply {
         vcc: mcu.pins[VCC],
         gnd: mcu.pins[GND_8],
-        conductance: running.unwrap_or(0.0),
-        held,
+        conductances: [running.unwrap_or(0.0), held].into(),
     });
     chip
 }

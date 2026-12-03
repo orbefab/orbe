@@ -4,6 +4,7 @@ mod avr;
 mod breakpoints;
 mod declared;
 mod display;
+mod draw;
 mod events;
 mod failures;
 mod fixtures;

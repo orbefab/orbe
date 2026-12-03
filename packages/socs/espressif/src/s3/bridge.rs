@@ -23,8 +23,8 @@ use orbe_xtensa::Missing;
 use super::CoreId;
 
 use super::{
-    Duty, Esp32s3, Fault, FlashRefusal, Halt, PadDrive, Pc, Refused, ResetCause, TICK_HZ, Tick,
-    Touch, Train, Transfer, adc_pad,
+    Duty, Esp32s3, Fault, FlashRefusal, Halt, Load, PadDrive, Pc, Refused, ResetCause, TICK_HZ,
+    Tick, Touch, Train, Transfer, adc_pad,
 };
 
 /// The supply pins, then the GPIOs a board can wire. GPIO22 to GPIO25 do not exist, and GPIO33
@@ -62,6 +62,8 @@ pub struct Bridge {
     served: Option<Time>,
     /// Supply state driven by the host's supply watch.
     power: Power,
+    /// What it draws from its supply, as [`Load::index`], from the last stop on.
+    load: u8,
 }
 
 impl Clone for Bridge {
@@ -78,6 +80,7 @@ impl Clone for Bridge {
             held: self.held,
             served: self.served,
             power: self.power,
+            load: self.load,
         }
     }
 
@@ -96,6 +99,7 @@ impl Clone for Bridge {
             held,
             served,
             power,
+            load,
         } = self;
         chip.copy_from(&source.chip);
         gpios.clone_from(&source.gpios);
@@ -108,6 +112,7 @@ impl Clone for Bridge {
         *held = source.held;
         *served = source.served;
         *power = source.power;
+        *load = source.load;
     }
 }
 
@@ -135,6 +140,9 @@ enum Held {
     PowerDown,
     /// A fault ends the run at this stop.
     Fault(Fault),
+    /// What the chip draws from its supply changes with its supply state, 1 ps after the input
+    /// that changed that state.
+    Load,
 }
 
 /// The last tick at or before `at`.
@@ -201,8 +209,10 @@ impl Bridge {
             held: None,
             served: None,
             power: Power::Init,
+            load: 0,
         };
         bridge.refresh();
+        bridge.redraw();
         bridge
     }
 
@@ -223,6 +233,27 @@ impl Bridge {
 
     fn tick_time(&self, t: Tick) -> Time {
         Time::from_ps(self.origin().as_ps().saturating_add(time(t).as_ps()))
+    }
+
+    /// What it draws in its supply state: the chip's row while it has power, and the
+    /// power-off row while it waits for its supply, after it lost it, and after it came back.
+    fn drawn(&self) -> Load {
+        match self.power {
+            Power::Init | Power::On { .. } => self.chip.load(),
+            Power::Waiting | Power::Lost { .. } | Power::Restarted { .. } => Load::Off,
+        }
+    }
+
+    /// Takes what it draws at a stop.
+    fn redraw(&mut self) {
+        self.load = self.drawn().index();
+    }
+    /// A stop 1 ps after `at` for a supply state that changed what it draws, unless a stop
+    /// there is already held.
+    fn hold_load(&mut self, at: Time) {
+        if self.chip.follows_load() && self.held.is_none() && self.drawn().index() != self.load {
+            self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Load));
+        }
     }
 
     fn any_driven(&self) -> bool {
@@ -251,7 +282,9 @@ impl Bridge {
             Held::Moved => self.refresh(),
             Held::PowerDown => self.clear_drives(),
             Held::Fault(fault) => self.fault = Some((at, fault)),
+            Held::Load => {}
         }
+        self.redraw();
         self.served = Some(at);
         Some(Stop {
             at,
@@ -452,6 +485,7 @@ impl Mcu for Bridge {
                 return self.take_held(limit);
             }
         };
+        self.redraw();
         self.served = Some(at);
         Some(Stop { at, sample, record })
     }
@@ -469,6 +503,12 @@ impl Mcu for Bridge {
     #[inline]
     fn strong_pull_up(&self) -> &[bool] {
         &self.strong_pull_up
+    }
+
+    /// The row of the datasheet's current tables it draws, as [`Load::index`].
+    #[inline]
+    fn load(&self) -> u8 {
+        self.load
     }
 
     /// Its ADC pads' voltages, in `sampled` order, and the scene's ambient temperature.
@@ -549,6 +589,7 @@ impl Mcu for Bridge {
             }
             (Power::Restarted { .. }, _) => {}
         }
+        self.hold_load(at);
         self.levels = levels.to_vec();
     }
 

@@ -352,8 +352,8 @@ impl Mcu {
     }
 
     #[inline]
-    pub(crate) fn held(&self) -> bool {
-        each!(self, host => host.mcu.held())
+    pub(crate) fn load(&self) -> u8 {
+        each!(self, host => host.mcu.load())
     }
 
     /// The volts of its samples at `at`, and each world quantity it reads that the scene

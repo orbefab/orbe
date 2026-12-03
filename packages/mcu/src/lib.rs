@@ -26,7 +26,7 @@ pub use sent::{Sent, SentKind, SpiPins};
 ///   time's effects are one stop.
 /// - A clocked chip runs to cycle `floor(limit_ps * f / 1e12)` and puts a stop at cycle `c` at
 ///   `ceil(c * 1e12 / f)` ps, counting from its clock domain's last frequency change.
-/// - Only `run_until` changes the drives, the pull-downs and [`held`](Mcu::held). What `input`,
+/// - Only `run_until` changes the drives, the pull-downs and [`load`](Mcu::load). What `input`,
 ///   `sample` and `hear` cause comes at least 1 ps later, at a stop.
 /// - `input`, `deliver`, `take_sent` and `take_aired` read nothing but the chip and their
 ///   arguments, so they take two equal chips to two equal chips.
@@ -61,10 +61,11 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn strong_pull_up(&self) -> &[bool] {
         &[]
     }
-    /// Whether a reset holds it, which changes its own supply current. Like the drives, it
-    /// changes only at a stop. A chip that never says is never held.
-    fn held(&self) -> bool {
-        false
+    /// Which of its own supply currents it draws now, as an index into the currents its part
+    /// names, such as the ATmega328P's 1 while a reset holds it and 0 while it runs. Like the
+    /// drives, it changes only at a stop. A chip that never says draws its first.
+    fn load(&self) -> u8 {
+        0
     }
     /// Its watches' levels from `at` on, in the order the engine built its watches.
     fn input(&mut self, at: Time, levels: &[bool]);

@@ -3,6 +3,8 @@
 //! picks. The circuit sees its drive image, one `Drive` per output pin, and a device's draw from
 //! its supply. `docs/engine/engine.md`, Active chips, holds the loop's protocol.
 
+use std::sync::Arc;
+
 use orbe_mcu::{Frame, Phase};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal as Heard};
 use orbe_model::{Draw, Drawn, Drive, Event, Quantity, Shows, Stop, Time, View};
@@ -76,25 +78,25 @@ pub(crate) struct Output {
     pub(crate) leakage: Option<f64>,
 }
 
-/// A chip's own draw: a conductance from its supply pin to its ground pin.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A chip's own draw: a conductance from its supply pin to its ground pin, one for each load
+/// its core reports.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Supply {
     pub(crate) vcc: NetId,
     pub(crate) gnd: NetId,
-    /// Siemens, greater than 0, while it runs.
-    pub(crate) conductance: f64,
-    /// Siemens, greater than 0, while a reset holds it.
-    pub(crate) held: f64,
+    /// Siemens, at least 0, by [`Core::load`]. Shared with every copy of the circuit.
+    pub(crate) conductances: Arc<[f64]>,
 }
 
 impl Supply {
     /// The conductance in force for `core`.
     pub(crate) fn conductance(&self, core: &Core) -> f64 {
-        if core.held() {
-            self.held
-        } else {
-            self.conductance
-        }
+        self.conductances[usize::from(core.load())]
+    }
+
+    /// Whether a change of `core`'s load from `before` changes the conductance.
+    fn moves(&self, before: u8, after: u8) -> bool {
+        self.conductances[usize::from(before)] != self.conductances[usize::from(after)]
     }
 }
 
@@ -118,8 +120,8 @@ pub(crate) struct Chip {
     /// Whether its core sends records, which go to `link.csv`. A chip that also takes `Pulses`
     /// records relays them: it sends on only what it took.
     pub(crate) sends: bool,
-    /// Its own draw from its supply, one conductance while it runs and another while a reset
-    /// holds it. `None` on a chip that draws nothing but what its outputs pass.
+    /// Its own draw from its supply, one conductance for each load its core reports. `None` on
+    /// a chip that draws nothing but what its outputs pass.
     pub(crate) supply: Option<Supply>,
     /// The supply and ground nets its device's [`Draw`] runs between. `None` on a chip whose
     /// core draws nothing that way.
@@ -384,14 +386,14 @@ impl Core {
         self.strong_pull_up().get(output).copied().unwrap_or(false)
     }
 
-    /// Whether a reset holds it, which changes its own draw as a drive change does. Only a
-    /// microcontroller says so, and only at a stop.
-    pub(crate) fn held(&self) -> bool {
+    /// Which of its own supply conductances is in force, which changes its draw as a drive
+    /// change does. Only a microcontroller says so, and only at a stop.
+    pub(crate) fn load(&self) -> u8 {
         match *self {
-            Core::Mcu(ref mcu) => mcu.held(),
-            Core::Device(_) | Core::Net(_) => false,
+            Core::Mcu(ref mcu) => mcu.load(),
+            Core::Device(_) | Core::Net(_) => 0,
             #[cfg(test)]
-            Core::Script(_) => false,
+            Core::Script(_) => 0,
         }
     }
 
@@ -874,7 +876,7 @@ pub(crate) fn stamp(
 ) {
     let drive = core.drive();
     debug_assert_eq!(drive.len(), chip.outputs.len());
-    if let Some(supply) = chip.supply {
+    if let Some(supply) = &chip.supply {
         sys.conductance(supply.vcc, supply.gnd, supply.conductance(core));
     }
     if let Some((vcc, gnd)) = chip.draw {
@@ -1658,13 +1660,14 @@ impl Actives {
             let pulled_down = ahead.core.pulled_down().to_vec();
             let strong_pull_up = ahead.core.strong_pull_up().to_vec();
             let draw = ahead.core.draw();
+            let load = ahead.core.load();
             changed |= image != committed.drive()
                 || pulled_down != committed.pulled_down()
                 || strong_pull_up != committed.strong_pull_up()
-                || (circuit.actives[k]
+                || circuit.actives[k]
                     .supply
-                    .is_some_and(|s| s.conductance != s.held)
-                    && ahead.core.held() != committed.held())
+                    .as_ref()
+                    .is_some_and(|s| s.moves(committed.load(), load))
                 || draw != committed.draw();
             if stop.is_some_and(|stop| stop.sample) || tracks {
                 let volts: Vec<f64> = circuit.actives[k]
@@ -1688,9 +1691,16 @@ impl Actives {
                     ahead.core.drive(),
                     ahead.core.pulled_down(),
                     ahead.core.strong_pull_up(),
-                    ahead.core.draw()
+                    ahead.core.draw(),
+                    ahead.core.load()
                 ),
-                (&image[..], &pulled_down[..], &strong_pull_up[..], draw),
+                (
+                    &image[..],
+                    &pulled_down[..],
+                    &strong_pull_up[..],
+                    draw,
+                    load
+                ),
                 "a sample, an input, a record or an event at a landing never changes an image"
             );
             ahead.commit(committed, &mut self.staged);

@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use orbe_model::Time;
 
-use crate::active::Chip;
+use crate::active::{Chip, Supply};
 use crate::blob::{Blob, Blobs, Role, Sha256};
 use crate::diagnostic::{BlobRule, Diagnostic, FirmwareRule, ScheduleRule};
 use crate::mna::Node;
@@ -13,12 +13,15 @@ use crate::name::Ref;
 use crate::netlist::Event;
 use crate::netlist::NetId;
 use crate::netlist::PartId;
+use crate::netlist::Rating;
 use crate::netlist::Threshold;
 use crate::netlist::Value;
 use crate::netlist::elf::{self, Elf};
 use crate::netlist::json::ParseCtx;
 use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
-use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_some_pins, resolve_value};
+use crate::netlist::json::{
+    PinMap, WireRating, WireValue, resolve_limit, resolve_rating, resolve_some_pins, resolve_value,
+};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
 use crate::watch::{Signal, Watch};
@@ -41,6 +44,10 @@ const _: () = assert!(Esp32s3::PINS.len() == 2 + DC_PATHS.len() / 2);
 pub(crate) fn dc_paths(mcu: &Esp32s3) -> &'static [(usize, usize)] {
     &DC_PATHS[..2 * (mcu.pins.len() - 2)]
 }
+
+/// The supply at which the chip's own conductance draws each current of `draw`, volt: ESP32-S3
+/// Series Datasheet v2.2 Section 5.6.1 measures every current with a 3.3 V supply.
+const DRAW_AT: f64 = 3.3;
 
 /// Margin inside the strict rising supply comparator so an exact 3.0 V supply reads high.
 const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
@@ -135,10 +142,14 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     if radio {
         chip.use_radio();
     }
+    // A part with a draw table follows what the chip does, so each change of it is a stop.
+    if mcu.draw.is_some() {
+        chip.follow_load();
+    }
     let console = mcu.console.iter().map(|send| (send.at, send.to.as_slice()));
     let bridge = Bridge::new(chip, gpios, console);
     let output_pins = mcu.names[2..].to_vec();
-    super::chip(
+    let mut chip = super::chip(
         part,
         outputs,
         output_pins,
@@ -146,12 +157,21 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         signals,
         samples,
         bridge,
-    )
+    );
+    chip.supply = mcu.draw.as_ref().map(|draw| Supply {
+        vcc,
+        gnd,
+        conductances: s3::Load::ALL
+            .map(|load| draw.current(load).si.get() / DRAW_AT)
+            .into(),
+    });
+    chip
 }
 
-/// The part's voltage ratings on `VCC` and each wired GPIO, `None` when it has no `ratings`
-/// object. Every window is over `GND`: `VCC` takes `-rail_margin` to `supply_voltage`, and each
-/// wired GPIO takes `-rail_margin` to `VCC + rail_margin`.
+/// The part's ratings on `VCC` and each wired GPIO, `None` when it has no `ratings` object.
+/// Every window is over `GND`: `VCC` takes `-rail_margin` to `supply_voltage`, and each wired
+/// GPIO takes `-rail_margin` to `VCC + rail_margin`. Each wired GPIO is an output for
+/// `pin_current`, and `VCC` and `GND` carry `supply_current`.
 pub(crate) fn pin_ratings(mcu: &Esp32s3) -> Option<PinRatings> {
     let ratings = mcu.ratings.as_ref()?;
     let si = |value: &Option<Value>| value.as_ref().map(|value| value.si.get());
@@ -186,10 +206,15 @@ pub(crate) fn pin_ratings(mcu: &Esp32s3) -> Option<PinRatings> {
         })
         .into_iter()
         .collect();
+    let currents = ratings.pin_current.is_some() || ratings.supply_current.is_some();
     Some(PinRatings {
-        outputs: Vec::new(),
-        pin_current: None,
-        supply_current: None,
+        outputs: if currents {
+            mcu.names[2..].to_vec()
+        } else {
+            Vec::new()
+        },
+        pin_current: ratings.pin_current.clone(),
+        supply_current: ratings.supply_current.clone(),
         vcc: (Esp32s3::PINS[0], mcu.pins[0]),
         gnd: (Esp32s3::PINS[1], mcu.pins[1]),
         windows,
@@ -231,14 +256,50 @@ pub struct Esp32s3 {
     /// The chip's eFuses, by the name of a set the chip crate holds.
     pub efuse: s3::EfuseSet,
     pub console: Vec<Event<Vec<u8>>>,
-    /// The pin voltage ratings the run checks. `None` when the part has no `ratings` object,
-    /// which leaves the chip unrated.
+    /// The chip's own draw from its supply in each row of the datasheet's current tables.
+    /// `None` when the part leaves it out, and the chip then draws only what its pins pass.
+    pub draw: Option<Esp32s3Draw>,
+    /// The ratings the run checks. `None` when the part has no `ratings` object, which leaves
+    /// the chip unrated.
     pub ratings: Option<Esp32s3Ratings>,
 }
 
-/// An ESP32-S3's voltage ratings. Each is `None` when the part leaves it unrated.
+/// Ampere, each greater than 0. The chip's own draw at `VCC` = 3.3 V in each row of the ESP32-S3
+/// Series Datasheet v2.2 current tables, a conductance from `VCC` to `GND` that the chip picks
+/// from what it does, as [`s3::Load`] names it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Esp32s3Draw {
+    /// Unpowered, held by a brown-out, or stopped after its supply came back.
+    pub off: Value,
+    pub light_sleep: Value,
+    /// The radio's RF receives and sends nothing.
+    pub wifi_rx: Value,
+    /// A frame on the air at an 802.11b, an 802.11g and an 802.11n rate.
+    pub wifi_tx: [Value; 3],
+    /// The CPUs at 40, 80, 160 and 240 MHz, each with no core running, one, and both.
+    pub cpu: [[Value; 3]; 4],
+}
+
+impl Esp32s3Draw {
+    /// The current it draws in `load` at 3.3 V.
+    pub fn current(&self, load: s3::Load) -> &Value {
+        match load {
+            s3::Load::Off => &self.off,
+            s3::Load::LightSleep => &self.light_sleep,
+            s3::Load::Rx => &self.wifi_rx,
+            s3::Load::Tx(modulation) => &self.wifi_tx[modulation as usize],
+            s3::Load::Cpu { clock, running } => &self.cpu[clock as usize][usize::from(running)],
+        }
+    }
+}
+
+/// An ESP32-S3's ratings. Each is `None` when the part leaves it unrated.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Esp32s3Ratings {
+    /// Ampere. The current through any one wired GPIO.
+    pub pin_current: Option<Rating>,
+    /// Ampere. The current through `VCC`, and the current through `GND`.
+    pub supply_current: Option<Rating>,
     /// Volt. How far `VCC` and each wired GPIO may sit below `GND`, and each wired GPIO above
     /// `VCC`.
     pub rail_margin: Option<Value>,
@@ -321,15 +382,58 @@ pub(crate) struct WireEsp32s3 {
     efuse: s3::EfuseSet,
     #[serde(default)]
     console: Vec<WireSend>,
+    /// Optional, so a netlist written before the chip drew its own current keeps its meaning.
+    #[serde(default)]
+    draw: Option<WireDraw>,
     /// Optional, so a netlist written before the chip had ratings keeps its meaning.
     #[serde(default)]
     ratings: Option<WireRatings>,
+}
+
+/// Every key is required.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireDraw {
+    off: WireValue,
+    light_sleep: WireValue,
+    wifi_rx: WireValue,
+    wifi_tx: WireTx,
+    cpu: WireCpu,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireTx {
+    dsss: WireValue,
+    ofdm: WireValue,
+    ht: WireValue,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireCpu {
+    mhz_40: WireCores,
+    mhz_80: WireCores,
+    mhz_160: WireCores,
+    mhz_240: WireCores,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireCores {
+    idle: WireValue,
+    one_core: WireValue,
+    two_cores: WireValue,
 }
 
 /// Every key is required, and `null` leaves that rating out.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireRatings {
+    #[serde(default)]
+    pin_current: Option<WireRating>,
+    #[serde(default)]
+    supply_current: Option<WireRating>,
     #[serde(deserialize_with = "Option::deserialize")]
     rail_margin: Option<WireValue>,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -447,6 +551,10 @@ pub(crate) fn resolve_esp32s3(ctx: ParseCtx<'_>, wire: WireEsp32s3) -> Option<Es
         out,
     );
     let console = resolve_console(part_ref, wire.console, out);
+    let draw = match wire.draw {
+        None => Some(None),
+        Some(wire) => resolve_draw(part_ref, wire, out).map(Some),
+    };
     let ratings = match wire.ratings {
         None => Some(None),
         Some(wire) => resolve_ratings(part_ref, wire, out).map(Some),
@@ -463,7 +571,76 @@ pub(crate) fn resolve_esp32s3(ctx: ParseCtx<'_>, wire: WireEsp32s3) -> Option<Es
         input_threshold: input_threshold?,
         efuse: wire.efuse,
         console: console?,
+        draw: draw?,
         ratings: ratings?,
+    })
+}
+
+/// Each current of `wire`, every one greater than 0.
+fn resolve_draw(part: &Ref, wire: WireDraw, out: &mut Vec<Diagnostic>) -> Option<Esp32s3Draw> {
+    let mut amp = |field: &'static str, value| resolve_value(part, field, "A", true, value, out);
+    let off = amp("draw.off", wire.off);
+    let light_sleep = amp("draw.light_sleep", wire.light_sleep);
+    let wifi_rx = amp("draw.wifi_rx", wire.wifi_rx);
+    let tx = wire.wifi_tx;
+    let wifi_tx = [
+        amp("draw.wifi_tx.dsss", tx.dsss),
+        amp("draw.wifi_tx.ofdm", tx.ofdm),
+        amp("draw.wifi_tx.ht", tx.ht),
+    ];
+    let cpu = wire.cpu;
+    let mut row = |fields: [&'static str; 3], cores: WireCores| {
+        [
+            amp(fields[0], cores.idle),
+            amp(fields[1], cores.one_core),
+            amp(fields[2], cores.two_cores),
+        ]
+    };
+    let cpu = [
+        row(
+            [
+                "draw.cpu.mhz_40.idle",
+                "draw.cpu.mhz_40.one_core",
+                "draw.cpu.mhz_40.two_cores",
+            ],
+            cpu.mhz_40,
+        ),
+        row(
+            [
+                "draw.cpu.mhz_80.idle",
+                "draw.cpu.mhz_80.one_core",
+                "draw.cpu.mhz_80.two_cores",
+            ],
+            cpu.mhz_80,
+        ),
+        row(
+            [
+                "draw.cpu.mhz_160.idle",
+                "draw.cpu.mhz_160.one_core",
+                "draw.cpu.mhz_160.two_cores",
+            ],
+            cpu.mhz_160,
+        ),
+        row(
+            [
+                "draw.cpu.mhz_240.idle",
+                "draw.cpu.mhz_240.one_core",
+                "draw.cpu.mhz_240.two_cores",
+            ],
+            cpu.mhz_240,
+        ),
+    ];
+    let all = |values: [Option<Value>; 3]| -> Option<[Value; 3]> {
+        let [a, b, c] = values;
+        Some([a?, b?, c?])
+    };
+    let [c40, c80, c160, c240] = cpu.map(all);
+    Some(Esp32s3Draw {
+        off: off?,
+        light_sleep: light_sleep?,
+        wifi_rx: wifi_rx?,
+        wifi_tx: all(wifi_tx)?,
+        cpu: [c40?, c80?, c160?, c240?],
     })
 }
 
@@ -481,7 +658,17 @@ fn resolve_ratings(
         out,
     );
     let supply_min = resolve_limit(part, "ratings.supply_min", "V", wire.supply_min, out);
+    let pin_current = resolve_rating(part, "ratings.pin_current", "A", wire.pin_current, out);
+    let supply_current = resolve_rating(
+        part,
+        "ratings.supply_current",
+        "A",
+        wire.supply_current,
+        out,
+    );
     Some(Esp32s3Ratings {
+        pin_current: pin_current?,
+        supply_current: supply_current?,
         rail_margin: rail_margin?,
         supply_voltage: supply_voltage?,
         supply_min: supply_min?,
