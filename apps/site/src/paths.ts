@@ -1,4 +1,5 @@
 /** Every URL the site links to, under the one path the site's route serves. */
+export const ORIGIN = "https://orbefab.com";
 export const BASE = "/orbe/";
 
 /** The router pathname, whether or not it still has the `/orbe` base on it. */

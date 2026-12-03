@@ -54,17 +54,19 @@ export interface UsedInBlock {
   readonly refs: readonly UsedRef[];
 }
 
-/** A board that carries this part inside it. */
+/** A board or composite part that carries this part inside it. */
 export interface OnBoard {
   readonly id: string;
   readonly title: string;
   readonly href: string;
 }
 
-/** Where a part shows up. `blocks` comes from scenes. `boards` comes from board dependencies. */
+/** Where a part shows up. `blocks` comes from scenes. `boards` comes from board dependencies.
+ * `parts` comes from non-board composite part dependencies. */
 export interface PartUse {
   readonly blocks: readonly UsedInBlock[];
   readonly boards: readonly OnBoard[];
+  readonly parts?: readonly OnBoard[];
 }
 
 function showOne(value: SceneValue): string {
@@ -180,6 +182,7 @@ export function readCatalogUse(
     }
   }
   const boards = parts.filter((item) => isBoard(item.record));
+  const composites = parts.filter((item) => !isBoard(item.record) && item.record.registryDependencies.length > 0);
   const uses: Record<string, PartUse> = {};
   for (const { record } of parts) {
     const onBoards: OnBoard[] = [];
@@ -188,13 +191,19 @@ export function readCatalogUse(
         onBoards.push({ id: board.record.name, title: board.record.title, href: at.part(board.record.name) });
       }
     }
-    uses[record.name] = { blocks: byPart.get(record.name) ?? [], boards: onBoards };
+    const inParts: OnBoard[] = [];
+    for (const parent of composites) {
+      if (parent.record.registryDependencies.some((dependency) => dependencyId(dependency) === record.name)) {
+        inParts.push({ id: parent.record.name, title: parent.record.title, href: at.part(parent.record.name) });
+      }
+    }
+    uses[record.name] = { blocks: byPart.get(record.name) ?? [], boards: onBoards, parts: inParts };
   }
   return { circuits, uses };
 }
 
 /** The glance row. The label keeps "used in" or "on boards", and the value does not repeat it.
- * Nothing, when the part is in no Block and on no board. */
+ * Nothing, when the part is in no Block, on no board and inside no other part. */
 export function glanceLine(use: PartUse): { readonly label: string; readonly value: string; readonly href: string | undefined } | undefined {
   const count = use.blocks.length;
   if (count === 1) return { label: "used in", value: "1 Block", href: "#used" };
@@ -202,6 +211,10 @@ export function glanceLine(use: PartUse): { readonly label: string; readonly val
   const board = use.boards[0];
   if (use.boards.length === 1 && board !== undefined) return { label: "on boards", value: board.title, href: "#boards" };
   if (use.boards.length > 1) return { label: "on boards", value: `${use.boards.length} boards`, href: "#boards" };
+  const parents = use.parts ?? [];
+  const parent = parents[0];
+  if (parents.length === 1 && parent !== undefined) return { label: "used in", value: parent.title, href: "#in-parts" };
+  if (parents.length > 1) return { label: "used in", value: `${parents.length} parts`, href: "#in-parts" };
   return undefined;
 }
 

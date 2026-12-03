@@ -221,7 +221,7 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
         heavy.stdout
     );
     assert!(
-        heavy.stdout.contains("nano.3V3") && heavy.stdout.contains("30 mA"),
+        heavy.stdout.contains("nano.3V3") && heavy.stdout.contains("34.8 mA"),
         "{}",
         heavy.stdout
     );
@@ -555,7 +555,7 @@ fn each_command_replies_in_text() {
         block(0),
         [
             "2> open",
-            "  opened scene.jsonc at t=0: nano, btn1, r2, r1, led1 (5 scene parts, expanding to 22 engine parts, 36 nets)",
+            "  opened scene.jsonc at t=0: nano, btn1, r2, r1, led1 (5 scene parts, expanding to 23 engine parts, 36 nets)",
         ]
     );
     assert_eq!(block(1)[0], "3> step 100ms");
@@ -725,7 +725,7 @@ fn each_command_replies_with_one_json_envelope() {
             open["data"]["engine_parts"].as_u64(),
             open["data"]["nets"].as_u64()
         ),
-        (Some(22), Some(36))
+        (Some(23), Some(36))
     );
     assert_eq!(open["data"]["diagnostics"].as_array().unwrap().len(), 0);
 
@@ -1513,6 +1513,41 @@ fn a_bmp280_on_the_nano_s_5_v_i2c_lines_reads_and_warns_on_sda_and_scl() {
         );
     }
     assert!(!run.stdout.contains("pin.VDD"), "{}", run.stdout);
+}
+
+/// A GY-BMP280 on the Nano's 3V3 sharing A4/A5 with a 5 V `lcd1602-i2c` backpack.
+/// The backpack's 4.7 kohm pull-ups to 5 V feed about 0.2 mA through the GY-BMP280's
+/// 10 kohm pull-ups into 3V3. On a host-connected Nano, the CH340G's internal 3.3 V
+/// domain (~4.8 mA on V3) sinks that back-feed so `mod.VCC` stays near 3.295 V with
+/// no VDD/VDDIO over-voltage warning (only SDA and SCL warn from the 5 V pull-ups).
+#[test]
+fn a_bmp280_on_nano_3v3_sharing_i2c_with_5v_lcd_does_not_warn_on_vdd() {
+    let dir = project(&format!(
+        "{BMP_READS}get @mod.VCC\nexpect @mod.VCC > 3.25V\nexpect @mod.VCC < 3.35V\n"
+    ));
+    bmp_scene(
+        dir.path(),
+        r#""lcd": { "type": "lcd1602-i2c" },"#,
+        r#"["nano.3V3", "mod.VCC"], ["nano.GND", "mod.GND"], ["nano.A4", "mod.SDA"], ["nano.A5", "mod.SCL"], ["nano.5V", "lcd.VCC"], ["nano.GND", "lcd.GND"], ["nano.A4", "lcd.SDA"], ["nano.A5", "lcd.SCL"]"#,
+    );
+    let run = orbe(dir.path(), &["test", "-v"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let vcc = labeled(&run.stdout, "mod.VCC");
+    assert!((vcc - 3.295).abs() < 0.01, "mod.VCC {vcc}\n{}", run.stdout);
+    assert!(
+        !run.stdout.contains("pin.VDD"),
+        "false VDD/VDDIO over-voltage warning:\n{}",
+        run.stdout
+    );
+    for pin in ["SDI (mod.SDA)", "SCK (mod.SCL)"] {
+        assert!(
+            run.stdout.contains(&format!(
+                "warning[rating.voltage] #mod__u.pin.{pin} reaches"
+            )),
+            "{pin}: {}",
+            run.stdout
+        );
+    }
 }
 
 /// An open VCC leaves the BMP280 off. The module's pull-ups then tie SDA and SCL to its dead

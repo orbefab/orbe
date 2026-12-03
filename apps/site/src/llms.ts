@@ -1,6 +1,6 @@
-import { at } from "./paths.ts";
+import { at, ORIGIN } from "./paths.ts";
 
-export const ORIGIN = "https://orbefab.com";
+export { ORIGIN };
 
 export const HOME_DESCRIPTION =
   "orbe runs real firmware on simulated Arduino boards, so your agent can test a circuit before you build it.";
@@ -14,6 +14,11 @@ export const partsDescription = (count: number) =>
 export interface DiscoveryCatalog {
   readonly blocks: readonly { readonly record: { readonly name: string } }[];
   readonly parts: readonly { readonly record: { readonly name: string } }[];
+}
+
+export interface SitemapCatalog {
+  readonly blocks: readonly { readonly record: { readonly name: string } }[];
+  readonly parts: readonly { readonly listed?: boolean; readonly record: { readonly name: string } }[];
 }
 
 export interface PageCatalog {
@@ -93,6 +98,21 @@ export function discoveryPaths(catalog: DiscoveryCatalog): string[] {
     at.parts,
     ...catalog.blocks.map((item) => item.record.name).sort().map(at.block),
     ...catalog.parts.map((item) => item.record.name).sort().map(at.part),
+  ];
+}
+
+/** Page paths for sitemap.xml: hubs, Blocks and listed parts. Unlisted sub-parts stay out. */
+export function sitemapPaths(catalog: SitemapCatalog): string[] {
+  return [
+    at.home,
+    at.blocks,
+    at.parts,
+    ...catalog.blocks.map((item) => item.record.name).sort().map(at.block),
+    ...catalog.parts
+      .filter((item) => item.listed !== false)
+      .map((item) => item.record.name)
+      .sort()
+      .map(at.part),
   ];
 }
 

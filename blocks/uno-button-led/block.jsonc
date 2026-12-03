@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "uno-button-led",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "title": "Button and LED on an Uno",
   "summary": "A button on D2 lights a red LED on D13 of an Arduino Uno, and the board's own L LED with it.",
   "board": "uno-board",

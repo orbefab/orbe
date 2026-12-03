@@ -52,7 +52,7 @@ function circuitOf(name: string): BlockCircuit {
 }
 
 function useOf(name: string): PartUse {
-  return catalog().uses[name] ?? { blocks: [], boards: [] };
+  return catalog().uses[name] ?? { blocks: [], boards: [], parts: [] };
 }
 
 function linked(names: readonly string[]): Record<string, Linked> {
@@ -120,7 +120,12 @@ export function part(id: string) {
   const item = data.parts.find((entry) => entry.record.name === id);
   if (item === undefined) return null;
   const use = useOf(id);
-  const names = [...dependencyIds(item.record), ...use.blocks.map((block) => block.id), ...use.boards.map((board) => board.id)];
+  const names = [
+    ...dependencyIds(item.record),
+    ...use.blocks.map((block) => block.id),
+    ...use.boards.map((board) => board.id),
+    ...(use.parts ?? []).map((parent) => parent.id),
+  ];
   return { item, links: linked(names), use, where: whereLine(use), shown: data.shown[id] };
 }
 

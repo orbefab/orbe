@@ -85,8 +85,21 @@ describe("readCatalogUse", () => {
     const { uses } = useOf("demo", "nano-board", [placed("nano", "nano-board"), placed("r1", "resistor")], [cap, resistor, board]);
     expect(uses.cap?.blocks).toEqual([]);
     expect(uses.cap?.boards.map((entry) => entry.title)).toEqual(["nano-board"]);
+    expect(uses.cap?.parts).toEqual([]);
     expect(uses.resistor?.blocks).toHaveLength(1);
     expect(uses.resistor?.boards).toEqual([]);
+    expect(uses.resistor?.parts).toEqual([]);
+  });
+
+  it("lists non-board composite parent parts under parts without duplicating boards", () => {
+    const sensor = partItem("bmp280", { title: "BMP280" });
+    const breakout = partItem("gy-bmp280", { title: "GY-BMP280 breakout", registryDependencies: ["bmp280@0.1.0"] });
+    const board = partItem("nano-board", { categories: ["board"] });
+    const { uses } = useOf("demo", "nano-board", [placed("nano", "nano-board"), placed("s1", "gy-bmp280")], [sensor, breakout, board]);
+    expect(uses.bmp280?.blocks).toEqual([]);
+    expect(uses.bmp280?.boards).toEqual([]);
+    expect(uses.bmp280?.parts).toEqual([{ id: "gy-bmp280", title: "GY-BMP280 breakout", href: "/orbe/parts/gy-bmp280/" }]);
+    expect(glanceLine(uses.bmp280!)).toEqual({ label: "used in", value: "GY-BMP280 breakout", href: "#in-parts" });
   });
 
   it("fails the build when the scene does not place its board", () => {

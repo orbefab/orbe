@@ -6,7 +6,7 @@
 {
   "format": 7,
   "part": "max7219-matrix-8x8",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "MAX7219 8 x 8 LED dot matrix module (FC-16)",
   "summary": "8 x 8 red LED dot matrix module with MAX7219 driver, 10 kΩ RSET and 5-pin IN/OUT headers (FC-16). Works with LedControl and MD_MAX72XX.",
   "tags": ["max7219", "led", "matrix", "dot", "dot-matrix", "8x8", "fc-16", "1088as", "display", "screen", "spi", "ledcontrol"],
@@ -54,7 +54,7 @@
         "source": {
           "datasheet": {
             "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)",
-            "at": "p. 11, Supply Bypassing: 10 uF electrolytic between V+ and GND",
+            "at": "p. 10, Supply Bypassing and Wiring: 10 uF electrolytic between V+ and GND",
             "basis": "nominal",
           },
         },
@@ -68,7 +68,7 @@
         "source": {
           "datasheet": {
             "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)",
-            "at": "p. 11, Supply Bypassing: 0.1 uF ceramic between V+ and GND",
+            "at": "p. 10, Supply Bypassing and Wiring: 0.1 uF ceramic between V+ and GND",
             "basis": "nominal",
           },
         },

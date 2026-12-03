@@ -599,7 +599,7 @@ fn step_timeout_flag_raises_limit_and_handles_until_and_usage() {
     // `step --until` hitting the wall-time limit fails with `step_timeout`.
     let until_dir = slow_oled_project(&[(
         "until.test",
-        "open\nstep 188ms\nstep --until @oled.display.screen lit --timeout 10s\nexpect no diagnostics\n",
+        "open\nstep 1ms\nstep --until @nano.D13 high --timeout 600s\nexpect no diagnostics\n",
     )]);
     let until = orbe(until_dir.path(), &["test", "--step-timeout", "200ms"]);
     assert_eq!(until.code, 1, "{}{}", until.stdout, until.stderr);
@@ -611,12 +611,12 @@ fn step_timeout_flag_raises_limit_and_handles_until_and_usage() {
         until.stdout
     );
     assert!(
-        until.stdout.contains("of the 10s timeout"),
+        until.stdout.contains("of the 600s timeout"),
         "{}",
         until.stdout
     );
     assert!(
-        until.stdout.contains("expected: @oled.display.screen lit"),
+        until.stdout.contains("expected: @nano.D13 high"),
         "{}",
         until.stdout
     );
@@ -655,7 +655,7 @@ fn a_long_test_prints_one_progress_line_to_stderr_unless_json() {
     let run = orbe_with_env(
         dir.path(),
         &["test", "--step-timeout", "30s"],
-        &[("ORBE_TEST_STEP_PROGRESS", "50ms")],
+        &[("ORBE_TEST_STEP_PROGRESS", "1ms")],
     );
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let lines: Vec<&str> = run.stderr.lines().collect();
@@ -674,7 +674,7 @@ fn a_long_test_prints_one_progress_line_to_stderr_unless_json() {
     let json = orbe_with_env(
         dir.path(),
         &["test", "--step-timeout", "30s", "--json"],
-        &[("ORBE_TEST_STEP_PROGRESS", "50ms")],
+        &[("ORBE_TEST_STEP_PROGRESS", "1ms")],
     );
     assert_eq!(json.code, 0, "{}{}", json.stdout, json.stderr);
     assert!(json.stderr.is_empty(), "{}", json.stderr);
