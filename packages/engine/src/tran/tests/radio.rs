@@ -404,7 +404,7 @@ fn dhcp_type(msdu: &[u8], sport: u16, dport: u16) -> u8 {
 /// the first is lwIP's DHCP Discover, with the PN the driver put in its CCMP header, and the
 /// network's answer to it is a DHCP Offer. The station's DHCP Request follows the Offer, which
 /// its MAC opened, and the network ACKs it. The station's PNs rise, and so do the network's.
-/// Then the station goes into power save and prints its address. At about 8.995 s it looks up
+/// Then the station goes into power save and prints its address. At about 5.836 s it looks up
 /// `pool.ntp.org`, which the network answers with the router's address, asks the router for the
 /// time over SNTP, which the network answers with its epoch and the time since the start, and
 /// prints the date. The run then reaches its stop with no fault.
@@ -453,7 +453,7 @@ fn the_stock_station_joins_the_network_and_prints_its_address_and_the_date_from_
         .map(|row| row.at.as_ps() / MS)
         .expect("the SNTP row");
     assert_eq!(utc_ms, 1_773_480_360_000 + asked);
-    assert!((9070..9085).contains(&asked), "{asked} ms");
+    assert!((5830..5845).contains(&asked), "{asked} ms");
     assert!(
         (session.network_rows().iter()).any(|row| row.event == Event::Doze { sta }),
         "power save"

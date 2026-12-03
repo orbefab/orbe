@@ -30,12 +30,12 @@ const NANO: Print = Print {
 };
 
 /// `Serial.println(F("BMP280 test"))` on UART0 at 9600 baud. The `\n` starts where the `\r`
-/// before it ended, at 20.195016667 ms + 1.04165 ms, and takes the same 1.04165 ms.
+/// before it ended, at 20.194870834 ms + 1.04165 ms, and takes the same 1.04165 ms.
 const DEVKITC: Print = Print {
     block: "devkitc-gy-bmp280",
     text: "BMP280 test",
-    start_ps: 21_236_666_667,
-    end_ps: 21_236_666_667 + 1_041_650_000,
+    start_ps: 21_236_520_834,
+    end_ps: 21_236_520_834 + 1_041_650_000,
 };
 
 /// Steps to 1 ps before the `\n`'s stop bit ends, split as `splits` says, reads the serial,

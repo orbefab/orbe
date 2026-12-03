@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "devkitc-wifi-mqtt-relay",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "MQTT relay on a DevKitC-1",
   "summary": "An ESP32-S3-DevKitC-1 joins the scene's Wi-Fi, subscribes to cmd/relay on the scene's MQTT broker and switches a 5 V relay module that lights an LED. It reports each change on state/relay.",
   "board": "esp32s3-devkitc-1",
