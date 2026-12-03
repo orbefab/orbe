@@ -865,13 +865,18 @@ impl Session {
                 State::Running { accepted, next, .. }
                     if next.at < to || next.at == to && !self.declared.contains_key(&to) =>
                 {
-                    self.accept(accepted, next, to)
+                    self.accept(accepted, next)
                 }
                 _ => break,
             };
         }
         if let State::Running { now, .. } = &mut state {
             *now = (*now).max(to);
+        }
+        if let State::Running { accepted, next, .. } = &state
+            && to < self.transient.stop
+        {
+            self.keep(accepted, next);
         }
         self.state = state;
         let through = self.serial_through();
@@ -889,6 +894,25 @@ impl Session {
             self.actives.phases().for_each(drop);
         }
         self.status()
+    }
+
+    /// Keeps each core an input after this call could run again over more than one step limit
+    /// at `accepted`, the call's last landing. Such an input lands no later than `next`, the
+    /// held step's landing, or than `accepted`'s reach when that is later. Both are within one
+    /// step limit of `accepted`, so the input then runs no core again over more than one step
+    /// limit. Keeping a core runs its copy again from its last commit, so a core kept since is
+    /// left running, and an idle core beside a busy one is kept about once a step limit, not
+    /// at each of the busy core's landings. A call to `stop` ends the session, so it keeps
+    /// none.
+    fn keep(&mut self, accepted: &Accepted, next: &Landing) {
+        let latest = next.at.max(accepted.reach);
+        let max_step = self.transient.max_step;
+        debug_assert!(
+            latest.as_ps() - accepted.at.as_ps() <= max_step,
+            "an input after a call lands within one step limit of its last landing"
+        );
+        let before = Time::from_ps(latest.as_ps().saturating_sub(max_step));
+        self.actives.keep(&self.circuit, accepted.at, before);
     }
 
     /// Where this call delivers serial. A declared input holds the landing at `now`, and a byte
@@ -1629,13 +1653,7 @@ impl Session {
     }
 
     /// Records `landing`, takes its chip events and any restart, and solves the step after it.
-    /// A landing within one step limit of `to`, the call's target, may be the call's last, so
-    /// each core last kept more than one step limit before `to` is kept there. An input after
-    /// the call then runs a core again over one step limit at most. Keeping a core drops the
-    /// copy it ran ahead, so a core kept since is left running, and an idle core beside a busy
-    /// one is not run again at each of its landings. A call to `stop` ends the session, so it
-    /// keeps none.
-    fn accept(&mut self, accepted: Accepted, landing: Landing, to: Time) -> State {
+    fn accept(&mut self, accepted: Accepted, landing: Landing) -> State {
         let span = Span {
             circuit: &self.circuit,
             columns: &self.columns,
@@ -1715,8 +1733,6 @@ impl Session {
             &converged.iterate.solution,
             &accepted.levels,
             &levels,
-            (to < transient.stop && at.as_ps().saturating_add(transient.max_step) > to.as_ps())
-                .then(|| Time::from_ps(to.as_ps().saturating_sub(transient.max_step))),
         );
         self.stats.stops += stopped;
         let switched_on_landing = circuit.switched_gates(&accepted.chips, &chips, &levels);

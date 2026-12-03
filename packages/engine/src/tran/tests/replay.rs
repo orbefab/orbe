@@ -66,39 +66,76 @@ fn charging_button() -> Vec<u8> {
     serde_json::to_vec(&json).unwrap()
 }
 
-/// `quiet_button` beside `packages/engine/tests/circuits/atmega-fade`, whose parts and nets, ground
-/// aside, take the prefix `f`. The fading chip stops on every PWM edge, and the quiet one, first
-/// in part order, never stops.
-fn fading_button() -> Vec<u8> {
+/// `quiet_button` beside a copy of `packages/engine/tests/circuits/atmega-fade` for each prefix,
+/// whose parts and nets, ground aside, take that prefix. Each fading chip stops on every PWM
+/// edge, and the quiet one, first in part order, never stops.
+fn beside_fades(prefixes: &[&str]) -> Vec<u8> {
     let mut json: serde_json::Value = serde_json::from_slice(&quiet_button()).unwrap();
     let fade: serde_json::Value =
         serde_json::from_slice(&example("atmega-fade", u64::MAX)).unwrap();
-    let net = |name: &serde_json::Value| -> serde_json::Value {
-        match name.as_str().unwrap() {
-            "gnd" => "gnd".into(),
-            name => format!("f{name}").into(),
+    for prefix in prefixes {
+        let net = |name: &serde_json::Value| -> serde_json::Value {
+            match name.as_str().unwrap() {
+                "gnd" => "gnd".into(),
+                name => format!("{prefix}{name}").into(),
+            }
+        };
+        let nets = fade["nets"].as_array().unwrap();
+        let added: Vec<_> = nets.iter().filter(|name| *name != "gnd").map(net).collect();
+        json["nets"].as_array_mut().unwrap().extend(added);
+        for part in fade["parts"].as_array().unwrap() {
+            let mut part = part.clone();
+            part["name"] = format!("{prefix}{}", part["name"].as_str().unwrap()).into();
+            for pin in part["pins"].as_object_mut().unwrap().values_mut() {
+                *pin = net(pin);
+            }
+            json["parts"].as_array_mut().unwrap().push(part);
         }
-    };
-    let nets = fade["nets"].as_array().unwrap();
-    let added: Vec<_> = nets.iter().filter(|name| *name != "gnd").map(net).collect();
-    json["nets"].as_array_mut().unwrap().extend(added);
-    for part in fade["parts"].as_array().unwrap() {
-        let mut part = part.clone();
-        part["name"] = format!("f{}", part["name"].as_str().unwrap()).into();
-        for pin in part["pins"].as_object_mut().unwrap().values_mut() {
-            *pin = net(pin);
-        }
-        json["parts"].as_array_mut().unwrap().push(part);
     }
     serde_json::to_vec(&json).unwrap()
 }
 
-/// The oscillator cycle the committed core of the run's first chip has reached.
-fn committed_cycles(session: &Session) -> u64 {
-    let active::Core::Mcu(Mcu::Atmega328p(host)) = &session.actives.cores()[0] else {
-        panic!("an atmega328p core");
+/// `quiet_button` beside one fading chip.
+fn fading_button() -> Vec<u8> {
+    beside_fades(&["f"])
+}
+
+/// Each scene a rewind is checked on: one chip, one with steps its error check rejects, and
+/// the quiet chip beside one and two fading chips.
+fn scenes() -> [(&'static str, Vec<u8>); 4] {
+    [
+        ("atmega-button", quiet_button()),
+        ("charging", charging_button()),
+        ("fading", fading_button()),
+        ("two fading", beside_fades(&["f", "g"])),
+    ]
+}
+
+/// Where a contact asked for at `now` lands, and how far, in ps, the rewind there would run
+/// each core again: from where it was last kept to the landing.
+fn replay_spans(session: &Session) -> (Time, Vec<u64>) {
+    let State::Running { accepted, now, .. } = &session.state else {
+        panic!("the session runs");
     };
-    host.mcu.cpu().cycles()
+    let lands = (*now)
+        .max(Time::from_ps(accepted.at.as_ps() + 1))
+        .max(accepted.reach);
+    let spans = (session.actives.kept().iter())
+        .map(|kept| lands.as_ps() - kept.as_ps())
+        .collect();
+    (lands, spans)
+}
+
+/// The oscillator cycle each chip's committed core has reached.
+fn committed_cycles(session: &Session) -> Vec<u64> {
+    (session.actives.cores().iter())
+        .map(|core| {
+            let active::Core::Mcu(Mcu::Atmega328p(host)) = core else {
+                panic!("an atmega328p core");
+            };
+            host.mcu.cpu().cycles()
+        })
+        .collect()
 }
 
 fn contact(at: Time, to: Contact) -> Input {
@@ -109,34 +146,107 @@ fn contact(at: Time, to: Contact) -> Input {
     }
 }
 
-/// A rewind runs the core again from a landing near the last call's target, so a contact after
-/// any number of quiet frames runs the cycles of one step at most, not those since power-on.
-/// Frames 9 and 10 of the charging scene end on steps a retry landed short of the copy. Beside
-/// a fading chip, every landing of a frame's last step is the fading chip's.
+/// 16 MHz cycles from power-on to `at`.
+fn cycles(at: Time) -> u64 {
+    at.as_ps() * 16 / 1_000_000
+}
+
+/// A rewind runs the core again from where it was kept near the last call's target, so a
+/// contact after any number of quiet frames or slices runs the cycles of one step at most, not
+/// those since power-on, and exactly those `replay_spans` names. Frames 9 and 10 of the
+/// charging scene end on steps a retry landed short of the copy. At 1 ms slices, 16 ms and
+/// 37 ms end calls that took no landing, after a landing at which the core was not kept.
 #[test]
 fn a_contact_after_quiet_frames_runs_the_core_again_for_one_step_at_most() {
-    for (name, input) in [
-        ("atmega-button", quiet_button()),
-        ("charging", charging_button()),
-        ("fading", fading_button()),
-    ] {
+    const MS: u64 = 1_000_000_000;
+    for (name, input) in scenes() {
         let netlist = crate::netlist::parse(&input).unwrap();
         // The example's clock is 16 MHz.
-        let step_cycles = transient(&netlist).max_step * 16 / 1_000_000;
-        for frames in [1, 4, 9, 10, 16, 40] {
+        let step_cycles = cycles(Time::from_ps(transient(&netlist).max_step));
+        let frames = [1, 4, 9, 10, 16, 40].map(|frames| (frames, FRAME_PS));
+        let slices = [10, 16, 37].map(|slices| (slices, MS));
+        for (calls, call_ps) in frames.into_iter().chain(slices) {
             let mut session = Session::open(netlist.clone()).unwrap();
-            for k in 1..=frames {
-                session.advance_to(Time::from_ps(k * FRAME_PS));
+            for k in 1..=calls {
+                session.advance_to(Time::from_ps(k * call_ps));
             }
             let before = committed_cycles(&session);
-            let now = session.now();
-            let applied = session.apply(&contact(now, Contact::Closed)).unwrap();
-            assert_eq!(applied.at, now, "{name} {frames} frames");
-            let replayed = committed_cycles(&session) - before;
-            assert!(
-                replayed <= step_cycles,
-                "{name} {frames} frames: the contact ran {replayed} cycles again"
-            );
+            let (lands, spans) = replay_spans(&session);
+            let applied = session
+                .apply(&contact(session.now(), Contact::Closed))
+                .unwrap();
+            let what = format!("{name} {calls} calls of {call_ps} ps");
+            assert_eq!(applied.at, lands, "{what}");
+            let after = committed_cycles(&session);
+            let kept = session.actives.kept();
+            assert!(kept.contains(&lands), "{what}: the contact landed no chip");
+            for k in 0..spans.len() {
+                let replayed = after[k] - before[k];
+                // A chip's clock starts off t = 0, so a span's cycles may round either way.
+                let named = cycles(lands) - cycles(Time::from_ps(lands.as_ps() - spans[k]));
+                if kept[k] == lands {
+                    assert!(
+                        replayed.abs_diff(named) <= 1,
+                        "{what}: {replayed}, not {named}"
+                    );
+                }
+                assert!(
+                    replayed <= step_cycles,
+                    "{what}: the contact ran chip {k} {replayed} cycles again"
+                );
+            }
+        }
+    }
+}
+
+/// After any call short of `stop`, a contact asked for at `now` runs no core again over more
+/// than one step: after each 1 ms slice of the first 100 ms, after each 60 Hz frame up to the
+/// 40th, and after each 1 ms slice from a contact 0.1 ms before a call's end, and after one
+/// 11 ms call from it.
+#[test]
+fn an_input_after_any_call_runs_no_core_again_over_more_than_one_step() {
+    const MS: u64 = 1_000_000_000;
+    for (name, input) in scenes() {
+        let netlist = crate::netlist::parse(&input).unwrap();
+        let max_step = transient(&netlist).max_step;
+        let check = |session: &Session, what: &str| {
+            let (lands, spans) = replay_spans(session);
+            for (k, span) in spans.into_iter().enumerate() {
+                assert!(
+                    span <= max_step,
+                    "{name} {what}: a contact at {lands:?} runs core {k} again over {span} ps"
+                );
+            }
+        };
+        let mut session = Session::open(netlist.clone()).unwrap();
+        for ms in 1..=100 {
+            session.advance_to(Time::from_ps(ms * MS));
+            check(&session, &format!("after the slice to {ms} ms"));
+        }
+        let mut session = Session::open(netlist.clone()).unwrap();
+        for frame in 1..=40 {
+            session.advance_to(Time::from_ps(frame * FRAME_PS));
+            check(&session, &format!("after frame {frame}"));
+        }
+        for slice in [1, 11] {
+            let mut session = Session::open(netlist.clone()).unwrap();
+            let event = 49 * MS + MS * 9 / 10;
+            for ms in 1..=49 {
+                session.advance_to(Time::from_ps(ms * MS));
+            }
+            session.advance_to(Time::from_ps(event));
+            session
+                .apply(&contact(session.now(), Contact::Closed))
+                .unwrap();
+            check(&session, "after a contact at 49.9 ms");
+            for k in 1..=20 / slice {
+                let to = event + k * slice * MS;
+                session.advance_to(Time::from_ps(to));
+                check(
+                    &session,
+                    &format!("{k} calls of {slice} ms after the contact"),
+                );
+            }
         }
     }
 }
