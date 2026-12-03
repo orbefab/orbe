@@ -3,7 +3,10 @@
 # `cargo build` or `cargo nextest run -p <crate>` waits its turn behind the check scripts
 # and other queued commands.
 #
-# Usage: scripts/queue.sh <command> [args...]
+# Usage: scripts/queue.sh [--] <command> [args...]
+#
+# A leading `--` is dropped, so a command whose name starts with a dash runs as itself.
+# `-h` or `--help` alone prints the usage without taking the lock.
 #
 # The command runs in the caller's directory, so relative paths in its arguments keep
 # working, and its exit code is the script's. The holder file names the command, so a
@@ -14,12 +17,21 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: scripts/queue.sh <command> [args...]" >&2
-  exit 2
+  echo "usage: scripts/queue.sh [--] <command> [args...]"
 }
 
-if [[ $# -eq 0 ]]; then
+if [[ $# -eq 1 && ( $1 == -h || $1 == --help ) ]]; then
   usage
+  exit 0
+fi
+
+if [[ ${1:-} == -- ]]; then
+  shift
+fi
+
+if [[ $# -eq 0 ]]; then
+  usage >&2
+  exit 2
 fi
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,4 +42,4 @@ source scripts/check-lock.sh
 check_lock "scripts/queue.sh" "queue.sh $*"
 cd "$caller"
 
-exec "$@"
+exec -- "$@"
