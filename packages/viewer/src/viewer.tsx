@@ -21,7 +21,7 @@ import { SceneView } from "./scene-view";
 import { useStageTheme } from "./stage-theme";
 import { applySerial, EMPTY_SERIAL, serialShown, type SerialView } from "./serial";
 import { commandLine, errorText, type SessionSource } from "./session";
-import { speedText } from "./speed";
+import { SpeedMeter } from "./speed";
 import {
   type Control,
   formatValue,
@@ -627,20 +627,20 @@ function SliderPanel({
 /** The session's state and time, a button that plays or pauses it, and the fault below once
  * the session faulted. It reads frames itself, so a frame redraws only this bar. */
 function Controls({ source, send }: { source: SessionSource; send: (command: Command) => void }) {
-  const [now, setNow] = useState<{ state: FrameState; t_ps: number; ratio?: number; fault?: string } | null>(null);
-  useEffect(
-    () =>
-      source.subscribe((message) => {
-        if (message.type === "frame") {
-          setNow({ state: message.state, t_ps: message.t_ps, ratio: message.ratio, fault: message.fault });
-        }
-      }),
-    [source]
-  );
+  const [now, setNow] = useState<{ state: FrameState; t_ps: number; speed: string | null; fault?: string } | null>(null);
+  useEffect(() => {
+    const meter = new SpeedMeter();
+    return source.subscribe((message) => {
+      if (message.type === "frame") {
+        const speed = meter.read(message.state, message.t_ps, performance.now());
+        setNow({ state: message.state, t_ps: message.t_ps, speed, fault: message.fault });
+      }
+    });
+  }, [source]);
   if (now === null) return null;
   const playing = now.state === "playing";
   const ended = now.state === "stopped" || now.state === "faulted";
-  const speed = speedText(now.state, now.ratio);
+  const { speed } = now;
   return (
     <>
       <div
