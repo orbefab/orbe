@@ -75,7 +75,8 @@ pub use topology::floating_nets;
 /// A Newton iteration is one stamped system solved. `iterations` counts those on the run's
 /// solver, and is the sum of the `*_iterations` before `row_iterations` once a run reaches its
 /// stop. A row of the grid that no step lands on is solved on a copy of that solver and is
-/// counted apart, in `row_probes` and `row_iterations`. `iterations`, the kinds of solve and
+/// counted apart, in `row_probes` and `row_iterations`, and so is a row solved to find where a
+/// rating turned, in `rating_probes` and `rating_iterations`. `iterations`, the kinds of solve and
 /// the two lists of parts are read from the run when it ends.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunStats {
@@ -130,6 +131,9 @@ pub struct RunStats {
     /// Grid rows solved inside a step, and their iterations.
     pub row_probes: u64,
     pub row_iterations: u64,
+    /// Rows solved inside a step to find where a rating turned in it, and their iterations.
+    pub rating_probes: u64,
+    pub rating_iterations: u64,
     /// How each of `iterations` solved its system: the memo of a linear circuit held it, it
     /// was refactored on kept pivots, factored again with pivoting because a kept pivot failed,
     /// or factored on a fresh column order.
