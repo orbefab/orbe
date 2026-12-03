@@ -159,7 +159,13 @@ fn normal_power_up_and_power_down_circuits_stay_silent() {
     //    4.88 V (4.8785 V with the RC tail), and 5 V - 1.2 mA x 10 ohm = 4.988 V.
     for (tag, resistance, max_step, steps, vdd) in [
         ("soft", "100", None, "step 5ms\nstep 82ms\n", "4.87V"),
-        ("fast", "10", None, "step 5ms\nstep 2ms\nstep 80ms\n", "4.9V"),
+        (
+            "fast",
+            "10",
+            None,
+            "step 5ms\nstep 2ms\nstep 80ms\n",
+            "4.9V",
+        ),
         (
             "fast-fine",
             "10",
@@ -1017,7 +1023,11 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
             serde_json::to_string_pretty(&scene).unwrap(),
         )
         .unwrap();
-        let tail = if cycling_at.is_some() { "step 10us\n" } else { "" };
+        let tail = if cycling_at.is_some() {
+            "step 10us\n"
+        } else {
+            ""
+        };
         fs::write(
             dir.path().join("tests/run.test"),
             format!(
@@ -1047,16 +1057,16 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
                 "{tag}"
             );
         }
-        let step_diag = replies
-            .iter()
-            .find(|r| r["command"] == second)
-            .unwrap()["reply"]["data"]["changes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|c| c["kind"] == "diagnostic" && c["diagnostic"]["code"] == "rating.supply_low")
-            .unwrap()["diagnostic"]
-            .clone();
+        let step_diag =
+            replies.iter().find(|r| r["command"] == second).unwrap()["reply"]["data"]["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| {
+                    c["kind"] == "diagnostic" && c["diagnostic"]["code"] == "rating.supply_low"
+                })
+                .unwrap()["diagnostic"]
+                .clone();
         let snap_diag = supply_diag(replies.iter().find(|r| r["command"] == "snapshot").unwrap());
         assert_eq!(step_diag, snap_diag, "{tag}: step vs snapshot mismatch");
         assert_eq!(
