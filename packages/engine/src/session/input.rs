@@ -309,7 +309,7 @@ impl Session {
         else {
             unreachable!("the session runs");
         };
-        self.state = self.solved(accepted);
+        self.state = self.solved(accepted, None);
         self.advance_to(now)
     }
 

@@ -251,4 +251,13 @@ pub(super) fn assert_counts_add_up(stats: &RunStats) {
     assert!(pacing <= stats.landings, "{stats:?}");
     let rejecting: u64 = stats.rejecting.iter().map(|(_, count)| count).sum();
     assert!(rejecting <= stats.rejections, "{stats:?}");
+    let held = stats.grown_at_cap + stats.error_limited;
+    assert!(pacing <= held && held <= stats.landings, "{stats:?}");
+    assert!(stats.restart_estimates <= stats.restarts, "{stats:?}");
+    assert!(
+        stats.restart_estimate_rejections <= stats.rejections,
+        "{stats:?}"
+    );
+    let restart_pacing: u64 = stats.restart_pacing.iter().map(|(_, count)| count).sum();
+    assert!(restart_pacing <= stats.restarts, "{stats:?}");
 }

@@ -157,6 +157,8 @@ impl Trigger {
 enum Reg {
     Out(Word),
     Enable(Word),
+    /// `GPIO_STRAP_REG` (`0x38`), read-only boot strapping pins.
+    Strap,
     In(usize),
     /// `GPIO_STATUS` and `GPIO_STATUS1`, and their `W1TC` words.
     Status(Word),
@@ -239,6 +241,7 @@ impl Gpio {
             0x10..=0x18 => Reg::Out(word(0x10, 1)),
             0x20..=0x28 => Reg::Enable(word(0x20, 0)),
             0x2c..=0x34 => Reg::Enable(word(0x2c, 1)),
+            0x38 => Reg::Strap,
             0x3c => Reg::In(0),
             0x40 => Reg::In(1),
             0x44 => Reg::Status(Word::Set(0)),
@@ -361,6 +364,9 @@ impl Gpio {
             Reg::Enable(Word::Set(k)) => half(self.enable, k),
             Reg::Status(Word::Set(k)) => half(self.status | self.held((1 << PADS) - 1), k),
             Reg::Out(_) | Reg::Enable(_) | Reg::Status(_) => 0,
+            // Boot strapping pins: GPIO0 high (bit 3 = SPI boot), GPIO45 low (bit 5 = 3.3 V
+            // VDD_SPI), matching ESP32-S3 Datasheet v2.2 Table 3-1 and IDF `boot_mode.h`.
+            Reg::Strap => 1 << 3,
             Reg::In(k) => half(self.levels, k),
             Reg::Pending(k) => half(self.pending(), k),
             Reg::Pin(n) => self.pin[n],
@@ -395,7 +401,7 @@ impl Gpio {
             Reg::Out(word) => apply(&mut self.out, word),
             Reg::Enable(word) => apply(&mut self.enable, word),
             Reg::Status(word) => apply(&mut self.status, word),
-            Reg::In(_) | Reg::Pending(_) => {}
+            Reg::Strap | Reg::In(_) | Reg::Pending(_) => {}
             Reg::Pin(n) => {
                 if value >> INT_ENA_SHIFT & 0x1e != 0 {
                     return Err("pin_int_ena");
@@ -449,6 +455,20 @@ impl Gpio {
         debug_assert!(pad.is_some(), "GPIO{gpio} has a net");
         *pad = Some(level);
         self.sense();
+    }
+
+    /// Updates a netted pad's external level while digital GPIO clocks are gated in light sleep,
+    /// without latching edge interrupts.
+    pub(crate) fn set_pad_sleeping(&mut self, gpio: u8, level: bool) {
+        let pad = &mut self.pads[usize::from(gpio)];
+        debug_assert!(pad.is_some(), "GPIO{gpio} has a net");
+        *pad = Some(level);
+    }
+
+    /// Re-syncs sampled input levels when exiting light sleep without firing edge interrupts for
+    /// edges that happened while the GPIO clock was gated.
+    pub(crate) fn wake_from_sleep(&mut self) {
+        self.levels = self.sample();
     }
 
     /// The level peripheral output `signal` drives from now on.

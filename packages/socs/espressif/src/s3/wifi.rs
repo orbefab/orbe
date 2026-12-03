@@ -1019,6 +1019,8 @@ pub(crate) struct Radio {
     rf: u32,
     /// End of a software-triggered PWDET measurement burst on SAR ADC2, while `now < end`.
     pwdet_until: Option<Tick>,
+    /// Whether the SoC is in light sleep (XTAL and RF gated off).
+    sleeping: bool,
 }
 
 /// A frame the radio hears on the channel it is tuned to.
@@ -1128,6 +1130,7 @@ impl Radio {
             pwr: 0,
             rf: 0,
             pwdet_until: None,
+            sleeping: false,
         }
     }
 
@@ -1700,9 +1703,24 @@ impl Radio {
         }
     }
 
-    /// The channel the radio is tuned to, while its RF receives ([`ANA_CONF`]).
+    /// The channel the radio is tuned to, while its RF receives ([`ANA_CONF`]) and the SoC is
+    /// awake.
     pub(crate) fn tuned(&self) -> Option<u8> {
-        self.channel.filter(|_| self.rf & RF_RX_PU == RF_RX_PU)
+        (!self.sleeping)
+            .then(|| self.channel.filter(|_| self.rf & RF_RX_PU == RF_RX_PU))
+            .flatten()
+    }
+
+    /// Whether a TX frame or TXOP burst is still on the air or awaiting its ACK.
+    pub(crate) fn tx_busy(&self) -> bool {
+        self.airing.is_some() || self.pending.is_some()
+    }
+
+    /// Marks the radio as asleep or awake for SoC light sleep. While asleep, RF RX is off; on
+    /// wake, TBTT and TSF settle to `now`.
+    pub(crate) fn set_sleeping(&mut self, now: Tick, sleeping: bool) {
+        self.sleeping = sleeping;
+        self.settle(now);
     }
 
     /// The run stored `ana_conf` to `RTC_CNTL_ANA_CONF_REG` at `now`. Unmodelled bits, clearing

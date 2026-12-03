@@ -209,6 +209,9 @@ pub(crate) struct Landing {
     euler: bool,
     /// What set the step.
     limit: Limit,
+    /// The step was the first of a segment a chip's or a core's edge started, planned from its
+    /// stores' slopes.
+    estimated: bool,
 }
 
 /// What set a landing's step, for [`RunStats`].
@@ -226,6 +229,8 @@ enum Limit {
 struct Leaders {
     pacing: Vec<u64>,
     rejecting: Vec<u64>,
+    /// On how many segments a chip's or a core's edge started its slope set the first step.
+    restart_pacing: Vec<u64>,
 }
 
 impl Leaders {
@@ -233,6 +238,7 @@ impl Leaders {
         Leaders {
             pacing: vec![0; stores.len()],
             rejecting: vec![0; stores.len()],
+            restart_pacing: vec![0; stores.len()],
         }
     }
 
@@ -314,6 +320,8 @@ pub struct Session {
     pub(crate) actives: Actives,
     /// The plan for the step after the last accepted one, before any reject or stall.
     pub(crate) plan: Plan,
+    /// The plan is the first step of a segment a chip's or a core's edge started.
+    estimated: bool,
     pub(crate) stats: RunStats,
     leaders: Leaders,
     /// The run's steps, restarts and event probes solve on this. A row inside a span and
@@ -673,6 +681,7 @@ impl Session {
             breakpoints,
             actives,
             plan: Plan::RESTART,
+            estimated: false,
             stats,
             leaders,
             solver,
@@ -702,7 +711,7 @@ impl Session {
             state: State::TAKEN,
         };
         session.stations = chip_stations(&session.circuit.netlist);
-        session.state = session.solved(accepted);
+        session.state = session.solved(accepted, None);
         Ok(session)
     }
 
@@ -872,6 +881,16 @@ impl Session {
         }
         if let State::Running { now, .. } = &mut state {
             *now = (*now).max(to);
+        }
+        if let State::Running { accepted, next, .. } = &state
+            && to < self.transient.stop
+        {
+            let latest = next.at.max(accepted.reach);
+            let before = latest.as_ps().saturating_sub(self.transient.max_step);
+            debug_assert!(
+                self.actives.kept().all(|kept| kept.as_ps() >= before),
+                "an input after a call runs no core again over more than one step limit"
+            );
         }
         self.state = state;
         let through = self.serial_through();
@@ -1405,6 +1424,11 @@ impl Session {
             reorders: solves.reordered,
             pacing: Leaders::top(&self.leaders.pacing, &self.stores, &self.circuit.netlist),
             rejecting: Leaders::top(&self.leaders.rejecting, &self.stores, &self.circuit.netlist),
+            restart_pacing: Leaders::top(
+                &self.leaders.restart_pacing,
+                &self.stores,
+                &self.circuit.netlist,
+            ),
             ..self.stats
         };
         Outcome {
@@ -1415,12 +1439,13 @@ impl Session {
     }
 
     /// Ended at `stop`, running with the step after `accepted` solved, or ended at `accepted`
-    /// when that step fails.
-    fn solved(&mut self, accepted: Accepted) -> State {
+    /// when that step fails. `to` is the target of the call that landed `accepted`, or `None`
+    /// when `accepted` already ends a call, as at power-on and after an input.
+    fn solved(&mut self, accepted: Accepted, to: Option<Time>) -> State {
         let end = if accepted.at == self.transient.stop {
             End::Stop
         } else {
-            match self.next_landing(&accepted) {
+            match self.next_landing(&accepted, to) {
                 Ok(next) => {
                     return State::Running {
                         now: accepted.at,
@@ -1441,9 +1466,21 @@ impl Session {
         State::Ended { at, row, end }
     }
 
-    /// The step after `accepted`. It writes back only the breakpoints and the cores run
-    /// ahead, which a second call from the same accepted step leaves where they are.
-    fn next_landing(&mut self, accepted: &Accepted) -> Result<Landing, Diagnostic> {
+    /// The step after `accepted`. It writes back only the breakpoints, the cores run ahead,
+    /// which a second call from the same accepted step leaves where they are, and the cores
+    /// kept at `accepted`.
+    ///
+    /// A call to `to` short of `stop` may end on `accepted` when the first try may end within
+    /// one step limit of `to`. Its cores then run ahead as `Actives::near_horizon` says, which
+    /// keeps at `accepted` each core an input after the call could run again over more than
+    /// one step limit, and runs a core that took nothing there only to the first stop, so a
+    /// keep at the next landing costs no run. `to` is `None` when `accepted` already ends a
+    /// call.
+    fn next_landing(
+        &mut self,
+        accepted: &Accepted,
+        to: Option<Time>,
+    ) -> Result<Landing, Diagnostic> {
         if self.stats.landings >= self.budget.steps {
             return Err(Diagnostic::SolverStepLimit {
                 at: accepted.at,
@@ -1458,6 +1495,8 @@ impl Session {
         let mut reach = accepted.reach;
         let mut euler = false;
         let work = self.solver.work;
+        let max_step = self.transient.max_step;
+        let mut first = true;
         loop {
             if self.solver.work - work > self.budget.work {
                 return Err(Diagnostic::SolverStepWork {
@@ -1472,9 +1511,22 @@ impl Session {
                 .next()
                 .map_or(breakpoint, |(&at, _)| at.min(breakpoint));
             let clipped = plan.clip(accepted.at, declared);
-            let at = self
-                .actives
-                .horizon(circuit, Time::from_ps(accepted.at.as_ps() + clipped));
+            let limit = Time::from_ps(accepted.at.as_ps() + clipped);
+            let near = std::mem::take(&mut first)
+                && to.is_none_or(|to| {
+                    to < self.transient.stop && limit.as_ps().saturating_add(max_step) > to.as_ps()
+                });
+            let at = match near {
+                true => self.actives.near_horizon(
+                    circuit,
+                    accepted.at,
+                    limit,
+                    accepted.reach,
+                    max_step,
+                    to,
+                ),
+                false => self.actives.horizon(circuit, limit),
+            };
             reach = reach.max(at);
             assert!(
                 at > accepted.at,
@@ -1520,6 +1572,7 @@ impl Session {
                     if error.ratio > 1.0 && h > 1 {
                         self.stats.rejections += 1;
                         self.stats.rejected_iterations += solved;
+                        self.stats.restart_estimate_rejections += u64::from(self.estimated);
                         if let Some(worst) = error.worst {
                             self.leaders.rejecting[worst] += 1;
                         }
@@ -1582,6 +1635,7 @@ impl Session {
                         reach,
                         euler,
                         limit: if cut { Limit::Watch } else { limit },
+                        estimated: self.estimated,
                     });
                 }
                 Err(Failure::Singular { row }) => {
@@ -1628,10 +1682,8 @@ impl Session {
         }
     }
 
-    /// Records `landing`, takes its chip events and any restart, and solves the step after it.
-    /// A landing within one step limit of `to`, the call's target, may be the call's last, so
-    /// every core is kept there. An input after the call then runs a core again from that
-    /// landing. A call to `stop` ends the session, so it keeps none.
+    /// Records `landing`, takes its chip events and any restart, and solves the step after it
+    /// in a call to `to`.
     fn accept(&mut self, accepted: Accepted, landing: Landing, to: Time) -> State {
         let span = Span {
             circuit: &self.circuit,
@@ -1680,6 +1732,7 @@ impl Session {
             (landing.at, &landing.row),
         );
         self.stats.landings += 1;
+        self.stats.restart_estimates += u64::from(landing.estimated);
         match landing.limit {
             Limit::Plan => self.stats.set_by_plan += 1,
             Limit::MaxStep => self.stats.set_by_max_step += 1,
@@ -1699,6 +1752,7 @@ impl Session {
             reach,
             euler,
             limit: _,
+            estimated: _,
         } = landing;
         let circuit = &self.circuit;
         let stores = &self.stores;
@@ -1712,7 +1766,6 @@ impl Session {
             &converged.iterate.solution,
             &accepted.levels,
             &levels,
-            to < transient.stop && at.as_ps().saturating_add(transient.max_step) > to.as_ps(),
         );
         self.stats.stops += stopped;
         let switched_on_landing = circuit.switched_gates(&accepted.chips, &chips, &levels);
@@ -1733,9 +1786,12 @@ impl Session {
         };
         let keep = |plan: Plan| landed.saturating_mul(2) >= plan.h;
         // The landing's error sets the next step where `planned` is taken and not `plan`.
-        let paced = (h == plan.h && !cut && !euler)
-            .then_some(error.worst)
-            .flatten();
+        let sets_next = h == plan.h && !cut && !euler;
+        let paced = sets_next.then_some(error.worst).flatten();
+        let held_by = |stats: &mut RunStats| match Plan::grows_at_cap(error.ratio, error.order) {
+            true => stats.grown_at_cap += 1,
+            false => stats.error_limited += 1,
+        };
         let next = if restart {
             self.stats.restarts += 1;
             let solves = self.solver.solves.total();
@@ -1812,23 +1868,31 @@ impl Session {
                 ),
                 _ => ranges,
             };
+            self.estimated = false;
             self.plan = match (smooth, scheduled) {
                 (true, _) => {
                     if let Some(worst) = paced {
                         self.leaders.pacing[worst] += 1;
                     }
+                    if sets_next {
+                        held_by(&mut self.stats);
+                    }
                     planned()
                 }
                 (false, true) => Plan::RESTART,
-                (false, false) => Plan::driven(
-                    stores.restart_step(
+                (false, false) => {
+                    let (estimate, store) = stores.restart_step(
                         (&converged.iterate.solution, &held.iterate.solution),
                         (&accepted.iterate.solution, landed as f64 / 1e12),
                         &ranges,
                         at,
-                    ),
-                    transient.max_step,
-                ),
+                    );
+                    if let Some(store) = store {
+                        self.leaders.restart_pacing[store] += 1;
+                    }
+                    self.estimated = !euler;
+                    Plan::driven(estimate, transient.max_step)
+                }
             };
             let past = match smooth && !euler {
                 true => {
@@ -1868,6 +1932,10 @@ impl Session {
             if let Some(worst) = paced {
                 self.leaders.pacing[worst] += 1;
             }
+            if sets_next {
+                held_by(&mut self.stats);
+            }
+            self.estimated = false;
             self.plan = if euler { Plan::RESTART } else { planned() };
             let mut cycles = accepted.cycles.clone();
             if let Some(fault) = cycles.note(
@@ -1926,7 +1994,7 @@ impl Session {
         if let Some(fault) = self.actives.fault(circuit) {
             return self.ended(at, next.row, End::Fault(fault));
         }
-        self.solved(next)
+        self.solved(next, Some(to))
     }
 
     pub(crate) fn span<'s>(&'s self, from: &'s Accepted, to: &'s Landing) -> Span<'s> {

@@ -2420,3 +2420,60 @@ fn a_stock_hspi_into_hc595_stops_with_link_unsupported() {
         );
     }
 }
+
+/// Stock Arduino sketch calling `esp_light_sleep_start()` across three timer intervals (50 ms,
+/// 150 ms, 300 ms) holds GPIO4/GPIO5 outputs across each sleep interval, reports timer wakeup
+/// cause and elapsed `esp_timer_get_time()` delta, and prints clean Serial output after wake.
+#[test]
+fn a_stock_light_sleep_sketch_wakes_on_timer_holds_gpio_and_prints_serial() {
+    let (project, mut live) = open("esp32s3-stock-lightsleep");
+    // Step into the middle of the first 50 ms light sleep and confirm GPIO4/GPIO5 are held.
+    run(&mut live, project.path(), "step 35ms");
+    run(&mut live, project.path(), "expect @board.GPIO4 high");
+    run(&mut live, project.path(), "expect @board.GPIO5 low");
+    // Step into the middle of the second 150 ms light sleep and confirm toggled outputs are held.
+    run(&mut live, project.path(), "step 100ms");
+    run(&mut live, project.path(), "expect @board.GPIO4 low");
+    run(&mut live, project.path(), "expect @board.GPIO5 high");
+    // Finish the third 300 ms sleep and verify Serial output, wakeup cause, intervals and clean run.
+    run(
+        &mut live,
+        project.path(),
+        r#"step --until serial contains "timer ok" --timeout 1s"#,
+    );
+    run(&mut live, project.path(), "expect @board.GPIO4 high");
+    run(&mut live, project.path(), "expect @board.GPIO5 high");
+    run(&mut live, project.path(), "expect no diagnostics");
+
+    let Data::Snapshot(snap) = run(&mut live, project.path(), "snapshot") else {
+        panic!("expected snapshot");
+    };
+    // ESP-IDF initializes `sleep_time_overhead_out` to `DEFAULT_SLEEP_OUT_OVERHEAD_US` (8628 us
+    // on ESP32-S3 with `!CONFIG_PM_SLP_IRAM_OPT`) on the first sleep, then calibrates it from the
+    // measured wakeup CCOUNT on subsequent sleeps (`sleep_modes.c:186-189,1614-1616`).
+    let expected = [
+        (0usize, 40_000i64..=45_000, 1, 0),
+        (1usize, 149_000i64..=151_000, 0, 1),
+        (2usize, 299_000i64..=301_000, 1, 1),
+    ];
+    for (idx, range, g4, g5) in expected {
+        let prefix = format!("wake {idx} cause=4 dt=");
+        let line = snap
+            .serial
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("missing `{prefix}` in:\n{}", snap.serial));
+        let suffix = format!(" g4={g4} g5={g5}");
+        assert!(line.ends_with(&suffix), "unexpected wake line: {line}");
+        let dt_str = line
+            .strip_prefix(&prefix)
+            .unwrap()
+            .strip_suffix(&suffix)
+            .unwrap();
+        let dt_us: i64 = dt_str.parse().unwrap();
+        assert!(
+            range.contains(&dt_us),
+            "wake {idx} dt={dt_us} us outside {range:?}"
+        );
+    }
+}

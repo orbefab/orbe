@@ -182,6 +182,20 @@ impl Systimer {
         }
     }
 
+    /// Freezes both SYSTIMER units across a light sleep from `from` to `to`, keeping their counts
+    /// and armed alarms where they stood at `from`.
+    pub(crate) fn shift(&mut self, from: Tick, to: Tick) {
+        self.settle(from);
+        if self.held {
+            return;
+        }
+        for unit in 0..2 {
+            let count = self.value(unit, from);
+            self.units[unit].base = count;
+            self.units[unit].since = to;
+        }
+    }
+
     /// The tick of the next alarm after `now`, which [`Systimer::settle`] has reached.
     pub(crate) fn next_event(&self, now: Tick) -> Option<Tick> {
         if self.held {
@@ -910,6 +924,44 @@ impl Watchdogs {
     /// The stage of `expiry`, which does not reset, ran out.
     pub(crate) fn run_out(&mut self, expiry: Expiry) {
         self.timer(expiry.watchdog).run_out(expiry.at);
+    }
+
+    /// Whether `RTC_CNTL_WDT_PAUSE_IN_SLP` (bit 9 of `RTC_CNTL_WDTCONFIG0_REG`) pauses the RTC
+    /// watchdog during light sleep (IDF v5.5.5 `soc/esp32s3/register/soc/rtc_cntl_reg.h:2052`).
+    fn rtc_pauses_in_sleep(&self) -> bool {
+        self.rtc.config[0] & (1 << 9) != 0
+    }
+
+    /// The RTC watchdog's expiry during light sleep, when it is running and not paused in sleep.
+    pub(crate) fn rtc_sleep_deadline(&self) -> Option<Expiry> {
+        if self.wdg_held || self.rtc_pauses_in_sleep() {
+            return None;
+        }
+        Some(Expiry {
+            at: self.rtc.deadline(self.apb)?,
+            watchdog: Watchdog::Rtc,
+            stage: self.rtc.stage as u8,
+            action: self.rtc.action(self.rtc.stage).unwrap_or(Action::Off),
+        })
+    }
+
+    /// Freezes timer groups 0 and 1 (general timers and watchdogs) across a light sleep from
+    /// `from` to `to`, and freezes the RTC watchdog too when `RTC_CNTL_WDT_PAUSE_IN_SLP` is set.
+    pub(crate) fn shift_for_sleep(&mut self, from: Tick, to: Tick) {
+        self.settle_timers(from);
+        let delta = to.0 - from.0;
+        for group in 0..2 {
+            self.timg[group].since = Tick(self.timg[group].since.0 + delta);
+            self.timg[group].written = Tick(self.timg[group].written.0 + delta);
+            for timer in &mut self.gpt[group] {
+                timer.since = Tick(timer.since.0 + delta);
+                timer.armed = Tick(timer.armed.0 + delta);
+            }
+        }
+        if self.rtc_pauses_in_sleep() {
+            self.rtc.since = Tick(self.rtc.since.0 + delta);
+            self.rtc.written = Tick(self.rtc.written.0 + delta);
+        }
     }
 
     /// Each timer group's watchdog interrupt line.

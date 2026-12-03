@@ -268,19 +268,22 @@ impl Stores {
     /// each part to half the tolerance. A jump or a bend within Newton's tolerance on the flow
     /// is none. So a store that only drifts, such as a slow RC ramp, does not set the step of
     /// every edge on its rail. A first step that is still too long is rejected and shrunk, as
-    /// any step is, so the bound does not move. `u64::MAX` when no store moves.
+    /// any step is, so the bound does not move. `u64::MAX` when no store moves. With it, the
+    /// store that set it, the first of any tie, or `None` when no store moves.
     pub(crate) fn restart_step(
         &self,
         (step, held): (&Solution, &Solution),
         (before, h_before): (&Solution, f64),
         ranges: &Ranges,
         at: Time,
-    ) -> u64 {
+    ) -> (u64, Option<usize>) {
         let mut seconds = f64::INFINITY;
-        for (store, (&range, &until)) in self
+        let mut set_by = None;
+        for (k, (store, (&range, &until))) in self
             .stores
             .iter()
             .zip(ranges.spans.iter().zip(&ranges.until))
+            .enumerate()
         {
             let tolerance = store.tolerance(range, at.as_ps() < until);
             let decays = tolerance / store.slope(held).abs();
@@ -294,9 +297,13 @@ impl Stores {
             };
             let jump = tolerance / change(step, held);
             let bend = (tolerance * h_before / change(before, step)).sqrt();
-            seconds = seconds.min(decays.max(jump.min(bend)));
+            let allows = decays.max(jump.min(bend));
+            if allows < seconds {
+                seconds = allows;
+                set_by = Some(k);
+            }
         }
-        (seconds * 1e12) as u64
+        ((seconds * 1e12) as u64, set_by)
     }
 }
 
@@ -746,17 +753,31 @@ mod tests {
         // On 1 F the slope is the current, row 1.
         let at = |slope: f64| Solution::from(vec![0.5, slope]);
         let first = |before: f64, step: f64, held: f64| {
-            stores.restart_step(
-                (&at(step), &at(held)),
-                (&at(before), 1.0),
-                &ranges,
-                Time::ZERO,
-            )
+            stores
+                .restart_step(
+                    (&at(step), &at(held)),
+                    (&at(before), 1.0),
+                    &ranges,
+                    Time::ZERO,
+                )
+                .0
+        };
+        let by = |before: f64, step: f64, held: f64| {
+            stores
+                .restart_step(
+                    (&at(step), &at(held)),
+                    (&at(before), 1.0),
+                    &ranges,
+                    Time::ZERO,
+                )
+                .1
         };
         // A drift of 3 V/s, which the old rule held to the tolerance over 3 V/s, 34 ns.
         assert_eq!(first(3.0, 3.0, 3.0), u64::MAX);
+        assert_eq!(by(3.0, 3.0, 3.0), None);
         // A jump of an eighth of the tolerance a second: 8 s.
         assert_eq!(first(0.0, 0.0, tolerance / 8.0), 8_000_000_000_000);
+        assert_eq!(by(0.0, 0.0, tolerance / 8.0), Some(0));
         assert_eq!(first(3.0, 3.0, 3.0 + 1e9), 0);
         // A bend of 1 V/s over the second before: the root of the tolerance, about 318 us.
         assert_eq!(first(2.0, 3.0, 3.0), (tolerance.sqrt() * 1e12) as u64);

@@ -141,6 +141,11 @@ impl UsbSerialJtag {
         self.conf0 & USB_PAD_ENABLE != 0
     }
 
+    /// Whether a committed TX packet is currently transferring to the USB host.
+    pub(crate) fn tx_busy(&self) -> bool {
+        self.tx_pending && self.tx_done.is_some()
+    }
+
     /// Whether the Full-Speed D+ pull-up is asserted: hardware default when `PAD_PULL_OVERRIDE`
     /// is clear, or `DP_PULLUP` when software overrides pulls.
     pub(crate) fn dp_pullup_on(&self) -> bool {

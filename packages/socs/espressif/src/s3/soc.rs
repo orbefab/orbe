@@ -41,6 +41,7 @@ use super::rom;
 use super::rsa::{self, Rsa};
 use super::sar::{self, Sar};
 use super::sha::{self, Sha};
+use super::sleep::{self, RtcSleep};
 use super::spi1::{self, FlashRefusal, Spi1};
 use super::spi2::{self, SPI2 as SPI2_BASE, SPI3 as SPI3_BASE, Setting, Spi};
 use super::timers::{Expiry, Register, Systimer, Watchdogs};
@@ -115,6 +116,7 @@ pub(crate) struct Soc {
     pub(crate) gpio: Gpio,
     pub(crate) systimer: Systimer,
     pub(crate) watchdogs: Watchdogs,
+    pub(crate) sleep: RtcSleep,
     rng: Rng,
     pub(crate) usb: UsbSerialJtag,
     pub(crate) spi: [Spi; 2],
@@ -193,6 +195,9 @@ pub(crate) struct Soc {
     /// A store by this core wrote a UART. The run takes that core's PC, which a frame that
     /// meets a setting names.
     pub(crate) uart_started: Option<CoreId>,
+    /// A store requested light sleep, so the next fetch stops the core and the run enters sleep
+    /// until `wake`.
+    pub(crate) sleep_request: Option<SleepRequest>,
     /// A store ended the run, and stopped the core.
     pub(crate) ending: Option<Ending>,
     app: AppControl,
@@ -246,6 +251,13 @@ impl<'a> CoreBus<'a> {
             unstamped: false,
         }
     }
+}
+
+/// A validated light-sleep request waiting for [`Esp32s3::run_until`] to suspend the chip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SleepRequest {
+    pub(crate) wake: Tick,
+    pub(crate) cause: u32,
 }
 
 /// Why a store ended the run.
@@ -344,8 +356,7 @@ fn effect(addr: u32) -> Option<Effect> {
     let pin_hold = Ending::Refused(Refused::Register("RTC_CNTL", "pin_hold"));
     let pads = Ending::FlashCommand(FlashRefusal::Pads);
     Some(match (base, offset) {
-        (RTC_CNTL, 0x18) => Effect::Refuse(1 << 31, Ending::Refused(Refused::Sleep)),
-        (RTC_CNTL, 0x74) => Effect::Report(!tsens::CLK_CONF_RUN),
+        (RTC_CNTL, 0x74) => Effect::Report(!(tsens::CLK_CONF_RUN | sleep::CLK_CONF_RUN)),
         // `RTC_CNTL_PAD_FORCE_HOLD` (bit 21), `RTC_CNTL_DG_PAD_FORCE_HOLD` (bit 15) and
         // `RTC_CNTL_DG_PAD_AUTOHOLD_EN` (bit 11), `RTC_CNTL_PAD_HOLD_REG` (bits 0..=21), and
         // `RTC_CNTL_DIG_PAD_HOLD_REG` (bits 0..=31).
@@ -438,6 +449,7 @@ impl Soc {
             gpio: Gpio::new(netted),
             systimer: Systimer::new(),
             watchdogs,
+            sleep: RtcSleep::new(),
             rng: Rng::new(clock.source.apb()),
             usb: UsbSerialJtag::default(),
             spi: [Spi::new(0), Spi::new(1)],
@@ -480,12 +492,16 @@ impl Soc {
             rmt_started: None,
             rmt_pending: false,
             uart_started: None,
+            sleep_request: None,
             ending: None,
             app: AppControl::default(),
             steer: None,
             latest: Tick(0),
         };
         soc.plain.insert(RTC_CNTL + OPTIONS0, 0);
+        soc.plain.insert(RTC_CNTL + sleep::SDIO_CONF, 0);
+        soc.plain.insert(RTC_CNTL + sleep::PWC, 0);
+        soc.plain.insert(RTC_CNTL + sleep::DIG_PWC, 0);
         soc.plain.insert(RTC_CNTL + app::SW_CPU_STALL, 0);
         for port in 0..2 {
             for (signal, level) in soc.spi[port].idle() {
@@ -1022,6 +1038,7 @@ impl Soc {
             RTC_CNTL if (0x98..=0xb8).contains(&offset) => {
                 self.watchdogs.restore(now, Register::Rtc(offset), value);
             }
+            RTC_CNTL if self.sleep.restore(offset, value) => {}
             SYSTIMER => self.systimer.restore(now, offset, value),
             TIMG0 | TIMG1 if calibration::OFFSETS.contains(&offset) => {
                 self.calibration[usize::from(base == TIMG1)].write(offset, value);
@@ -1146,7 +1163,10 @@ impl Soc {
                 self.tsens.read(offset - sar::SENS)
             }
             RTC_CNTL if offset >= sar::SENS => self.sar.read(now, offset - sar::SENS),
-            RTC_CNTL => self.watchdogs.read_rtc(offset),
+            RTC_CNTL => self
+                .watchdogs
+                .read_rtc(offset)
+                .or_else(|| self.sleep.read(offset)),
             APB_SARADC if offset == sar::ARB_CTRL => Some(self.sar.arb_ctrl()),
             TIMG0 | TIMG1 if calibration::OFFSETS.contains(&offset) => {
                 self.calibration[usize::from(base == TIMG1)].read(offset)
@@ -1305,13 +1325,25 @@ impl Soc {
                 }
                 true
             }
-            RTC_CNTL => self
-                .watchdogs
-                .write_rtc(now, offset, value)
-                .unwrap_or_else(|setting| {
+            RTC_CNTL => match self.watchdogs.write_rtc(now, offset, value) {
+                Ok(true) => true,
+                Ok(false) => match self.sleep.write(now, offset, value) {
+                    Ok(sleep::Write::Unkept) => false,
+                    Ok(sleep::Write::Kept) => true,
+                    Ok(sleep::Write::SleepRequested) => {
+                        self.try_enter_sleep(now);
+                        true
+                    }
+                    Err(refused) => {
+                        self.ending = Some(Ending::Refused(refused));
+                        true
+                    }
+                },
+                Err(setting) => {
                     self.ending = Some(Ending::Refused(Refused::Register("RTC_CNTL", setting)));
                     true
-                }),
+                }
+            },
             TIMG0 | TIMG1 if calibration::OFFSETS.contains(&offset) => {
                 self.calibration[usize::from(base == TIMG1)].write(offset, value)
             }
@@ -1440,6 +1472,7 @@ impl Soc {
                 self.settle_aes(now);
                 self.sha.settle(now);
                 self.rsa.settle(now);
+                self.usb.poll(now);
                 let i2c0 = self.i2c[0].runs();
                 let i2c1 = self.i2c[1].runs();
                 let rmt_sends = self.rmt.sending(now);
@@ -1452,6 +1485,7 @@ impl Soc {
                 let sha_busy = self.sha.busy(now);
                 let sha_dma = self.sha.dma_busy(now);
                 let rsa_busy = self.rsa.busy(now);
+                let usb_busy = self.usb.tx_busy();
                 let refused = [
                     (
                         sending0 && held.contains(&Block::Spi2),
@@ -1560,6 +1594,16 @@ impl Soc {
                         "PCNT",
                         "clock_off_while_running",
                     ),
+                    (
+                        usb_busy && held.contains(&Block::UsbSerialJtag),
+                        "USB_SERIAL_JTAG",
+                        "reset_while_sending",
+                    ),
+                    (
+                        usb_busy && !gates.clocked(Block::UsbSerialJtag),
+                        "USB_SERIAL_JTAG",
+                        "clock_off_while_sending",
+                    ),
                 ]
                 .into_iter()
                 .find(|&(refused, ..)| refused);
@@ -1569,7 +1613,7 @@ impl Soc {
                 }
                 self.gates = gates;
                 for block in held {
-                    self.reset(block);
+                    self.reset(now, block);
                 }
                 self.sync_timg(now);
                 // A gated UART keeps its registers. A frame that was shifting stops, and a later
@@ -1869,7 +1913,7 @@ impl Soc {
 
     /// Puts `block` back to its power-on state, as its reset bit does. SPI2's transfers already
     /// sent stay to be taken, and its pads go to its idle levels.
-    fn reset(&mut self, block: Block) {
+    fn reset(&mut self, now: Tick, block: Block) {
         match block {
             Block::Spi2 => self.reset_spi(0),
             Block::Spi3 => self.reset_spi(1),
@@ -1891,6 +1935,12 @@ impl Soc {
             Block::Uart0 => self.reset_uart(0),
             Block::Uart1 => self.reset_uart(1),
             Block::Uart2 => self.reset_uart(2),
+            Block::UsbSerialJtag => {
+                self.usb = UsbSerialJtag::default();
+                self.gpio
+                    .set_usb_pads(self.usb.pad_enabled(), self.usb.dp_pullup_on());
+                self.gpio.sync_off_drives(now);
+            }
         }
     }
 
@@ -1949,6 +1999,7 @@ impl Soc {
             I2C1 => Block::I2c1,
             RMT => Block::Rmt,
             PCNT => Block::Pcnt,
+            USB_SERIAL_JTAG => Block::UsbSerialJtag,
             _ => return None,
         };
         let why = if !self.gates.clocked(block) {
@@ -2069,6 +2120,87 @@ fn word_of(addr: u32, width: Width) -> (u32, u32, u32) {
 }
 
 impl Soc {
+    /// Validates `RTC_CNTL_SLEEP_EN` at `now` and schedules light sleep, records an immediate
+    /// hardware reject, or ends the run when a sleep setting or active peripheral is unsupported.
+    fn try_enter_sleep(&mut self, now: Tick) {
+        let plain = |offset| self.plain.get(&(RTC_CNTL + offset)).copied().unwrap_or(0);
+        let cfg = sleep::SleepConfig {
+            options0: plain(OPTIONS0),
+            clk_conf: plain(sleep::CLK_CONF),
+            sdio_conf: plain(sleep::SDIO_CONF),
+            pwc: plain(sleep::PWC),
+            dig_pwc: plain(sleep::DIG_PWC),
+        };
+        let (wake, cause) = match self.sleep.start_sleep(now, cfg) {
+            Ok(sleep::Outcome::Enter { wake, cause }) => (wake, cause),
+            Ok(sleep::Outcome::Rejected) => return,
+            Err(setting) => {
+                self.ending = Some(Ending::Refused(Refused::Register("RTC_CNTL", setting)));
+                return;
+            }
+        };
+        let apb = self.clock.source.apb();
+        self.settle_aes(now);
+        self.sha.settle(now);
+        self.rsa.settle(now);
+        self.settle_i2c(now);
+        self.rmt.settle(now);
+        self.uart.settle(now, &self.gpio, apb);
+        self.usb.poll(now);
+        self.pcnt.settle(now);
+        let busy = [
+            (self.spi[0].busy(now), "SPI2", "sleep_while_sending"),
+            (self.spi[1].busy(now), "SPI3", "sleep_while_sending"),
+            (self.i2c[0].runs(), "I2C0", "sleep_while_sending"),
+            (self.i2c[1].runs(), "I2C1", "sleep_while_sending"),
+            (self.rmt.sending(now), "RMT", "sleep_while_sending"),
+            (self.aes.busy(now), "AES", "sleep_while_running"),
+            (self.sha.busy(now), "SHA", "sleep_while_running"),
+            (self.rsa.busy(now), "RSA", "sleep_while_running"),
+            (self.ledc.counts(), "LEDC", "sleep_while_running"),
+            (self.uart.busy(), "UART", "sleep_while_sending"),
+            (self.usb.tx_busy(), "USB_SERIAL_JTAG", "sleep_while_sending"),
+            (
+                self.radio.as_deref().is_some_and(Radio::tx_busy),
+                "RADIO",
+                "sleep_while_sending",
+            ),
+        ]
+        .into_iter()
+        .find(|&(active, ..)| active);
+        if let Some((_, block, setting)) = busy {
+            self.ending = Some(Ending::Refused(Refused::Register(block, setting)));
+            return;
+        }
+        self.sleep_request = Some(SleepRequest { wake, cause });
+    }
+
+    /// Suspends the digital domain on entry into light sleep at `entered`.
+    pub(crate) fn enter_sleep(&mut self, entered: Tick) {
+        if let Some(radio) = self.radio.as_mut() {
+            radio.set_sleeping(entered, true);
+        }
+    }
+
+    /// Resumes the digital domain when light sleep ends at `wake`: advances the paused CPU clock,
+    /// shifts every clock-gated timer and RNG forward across `[entered, wake]`, restores GPIO and
+    /// radio state, and latches the RTC wakeup cause and raw interrupt flags.
+    pub(crate) fn wake_from_sleep(&mut self, entered: Tick, wake: Tick, cause: u32) {
+        debug_assert!(wake >= entered, "wake {wake:?} before entry {entered:?}");
+        let delta = wake.0 - entered.0;
+        self.clock.advance_paused(delta);
+        self.systimer.shift(entered, wake);
+        self.watchdogs.shift_for_sleep(entered, wake);
+        self.rng.shift(entered, wake);
+        self.gpio.wake_from_sleep();
+        self.sleep.finish_wake(cause);
+        if let Some(radio) = self.radio.as_mut() {
+            radio.set_sleeping(wake, false);
+        }
+        self.latest = self.latest.max(wake);
+        self.events.forget();
+    }
+
     /// Whether a store set something the run reads before the next instruction, so every fetch
     /// stops.
     fn fetch_held(&self) -> bool {
@@ -2077,6 +2209,7 @@ impl Soc {
             || self.rearmed
             || self.reclocked
             || self.started
+            || self.sleep_request.is_some()
     }
 
     fn fetch(&mut self, cycle: Cycle, addr: u32) -> Result<u32, Exit> {

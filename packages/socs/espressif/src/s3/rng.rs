@@ -104,6 +104,12 @@ impl Rng {
         self.settle(now);
         self.apb = apb;
     }
+
+    /// Freezes the APB clock across a light sleep from `from` to `to`.
+    pub(crate) fn shift(&mut self, from: Tick, to: Tick) {
+        self.settle(from);
+        self.at = Tick(self.at.0 + (to.0 - from.0));
+    }
 }
 
 #[cfg(test)]

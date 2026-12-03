@@ -404,7 +404,7 @@ fn dhcp_type(msdu: &[u8], sport: u16, dport: u16) -> u8 {
 /// the first is lwIP's DHCP Discover, with the PN the driver put in its CCMP header, and the
 /// network's answer to it is a DHCP Offer. The station's DHCP Request follows the Offer, which
 /// its MAC opened, and the network ACKs it. The station's PNs rise, and so do the network's.
-/// Then the station goes into power save and prints its address. At about 8.995 s it looks up
+/// Then the station goes into power save and prints its address. At about 5.836 s it looks up
 /// `pool.ntp.org`, which the network answers with the router's address, asks the router for the
 /// time over SNTP, which the network answers with its epoch and the time since the start, and
 /// prints the date. The run then reaches its stop with no fault.
@@ -453,7 +453,7 @@ fn the_stock_station_joins_the_network_and_prints_its_address_and_the_date_from_
         .map(|row| row.at.as_ps() / MS)
         .expect("the SNTP row");
     assert_eq!(utc_ms, 1_773_480_360_000 + asked);
-    assert!((9070..9085).contains(&asked), "{asked} ms");
+    assert!((5830..5845).contains(&asked), "{asked} ms");
     assert!(
         (session.network_rows().iter()).any(|row| row.event == Event::Doze { sta }),
         "power save"
@@ -2052,4 +2052,58 @@ fn the_netlist_serves_http_https_and_mqtt_to_the_stock_sketches() {
         text.contains("mqtt rx cmd/relay=on retain=0 qos=0\n"),
         "{text}"
     );
+}
+
+/// Stock Arduino sketch using `esp_light_sleep_start()` with a timer wakeup stays associated to
+/// the WPA2 AP across 200 ms and 400 ms light sleeps and sends UDP packets after every wake, with
+/// identical serial and network output whether run straight through or in chunks cutting mid-sleep.
+#[test]
+fn stock_arduino_light_sleep_keeps_wifi_associated_and_sends_udp_after_wake() {
+    let netlist = stock_wifi("esp32s3-stock-lightsleep", NETWORK, 3_500);
+    let (straight, diags) = uart0(&netlist);
+    assert!(diags.is_empty(), "{diags:?}");
+    assert!(straight.contains("timer ok\r\n"), "{straight}");
+    assert!(straight.contains("ip=192.168.1.100\n"), "{straight}");
+    assert!(straight.contains("pre udp=1\n"), "{straight}");
+    assert!(straight.contains("all ok\r\n"), "{straight}");
+    for (idx, want_us) in [(0usize, 200_000i64), (1usize, 400_000i64)] {
+        let prefix = format!("wifi_wake {idx} cause=4 dt=");
+        let suffix = " conn=1 udp=1";
+        let line = straight
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("missing `{prefix}` in:\n{straight}"));
+        assert!(line.ends_with(suffix), "unexpected wifi_wake line: {line}");
+        let dt_us: i64 = line
+            .strip_prefix(&prefix)
+            .unwrap()
+            .strip_suffix(suffix)
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            (dt_us - want_us).abs() <= 2_000,
+            "wifi_wake {idx} dt={dt_us} us too far from {want_us} us"
+        );
+    }
+
+    // Step through the same run in 113 ms chunks (cutting straight through multiple light sleeps)
+    // and verify the serial output and network events match the straight run bit-for-bit.
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let mut t_ms = 0u64;
+    while t_ms < 3_500 {
+        t_ms = (t_ms + 113).min(3_500);
+        let status = session.advance_to(Time::from_ps(t_ms * MS));
+        assert!(
+            matches!(status, Status::Running | Status::Stopped),
+            "at {t_ms} ms: {status:?} {:?}",
+            session.fault()
+        );
+    }
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+    assert_eq!(printed(&session), straight);
 }

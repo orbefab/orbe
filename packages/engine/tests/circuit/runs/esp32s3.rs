@@ -888,8 +888,8 @@ fn a_touch_sensor_access_ends_the_run_naming_the_touch_sensor() {
 }
 
 /// ESP-IDF's light sleep suspends UART0 with `uart_ll_force_xoff` (`SW_FLOW_CON_EN | FORCE_XOFF`)
-/// before writing `RTC_CNTL_SLEEP_EN`. The force-xoff completes so the run stops at the sleep
-/// register and names sleep rather than `UART0 sw_flow`.
+/// before writing `RTC_CNTL_SLEEP_EN`. The force-xoff completes so a sleep write with no wakeup
+/// source enabled stops at `RTC_CNTL` and names `no_wakeup` rather than `UART0 sw_flow`.
 #[test]
 fn light_sleep_uart_suspend_reaches_sleep_and_names_sleep() {
     let (literals, code) = stores(&[(0x6000_0034, 1 | 1 << 3), (0x6000_8018, 1 << 31)]);
@@ -904,15 +904,36 @@ fn light_sleep_uart_suspend_reaches_sleep_and_names_sleep() {
         serde_json::json!({
             "peripheral": "RTC_CNTL",
             "pc": IRAM + 16 + 15,
-            "setting": "sleep",
+            "setting": "no_wakeup",
             "symbol": "main+0xf",
         })
     );
     let message = found[0]["message"].as_str().unwrap();
     assert!(
-        message.contains("put the chip to sleep at ")
-            && message.contains("which the model does not run"),
+        message.contains("RTC_CNTL") && message.contains("no_wakeup"),
         "{message}"
+    );
+}
+
+/// Setting `RTC_CNTL_DG_WRAP_PD_EN` (deep sleep) and writing `RTC_CNTL_SLEEP_EN` ends loudly with
+/// `chip.unsupported_setting` naming `RTC_CNTL` `deep_sleep`.
+#[test]
+fn deep_sleep_ends_with_unsupported_setting() {
+    let (literals, code) = stores(&[(0x6000_8090, 1 << 31), (0x6000_8018, 1 << 31)]);
+    let doc = run_program(&literals, &code, 10_000_000_000);
+    assert_eq!(doc["status"], "failed", "{doc}");
+    let found = diagnostics(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "chip.unsupported_setting");
+    assert_eq!(found[0]["severity"], "error");
+    assert_eq!(
+        found[0]["data"],
+        serde_json::json!({
+            "peripheral": "RTC_CNTL",
+            "pc": IRAM + 16 + 15,
+            "setting": "deep_sleep",
+            "symbol": "main+0xf",
+        })
     );
 }
 
