@@ -19,11 +19,16 @@
 // marked NC, and R19 22.1k with R18 47.5k and C12 1 uF on the bridge VBUS
 // pin. None of those is placed: the chip model has no reset pin, and the
 // bridge model does not read RSTb or VBUS. The populated rail capacitors
-// on VCC_3V3 (C1, C2, C9, C10, C11) and VCC_5V (C3, C7, C8) are placed.
+// on VCC_3V3 (C1, C2, C9, C10, C11) and VCC_5V (C3, C7, C8) are placed:
+// they hold the rails up through a fast load step or a supply loss, and
+// VCC_5V can also be fed from the 5V header pin. Q1 and Q2 with R10 and
+// R12, the auto-program circuit from the bridge's DTR and RTS to CHIP_PU
+// and GPIO0, are drawn and left unwired. The chip model's GPIO0 weak
+// pull-up holds IO0 high, as the strap needs.
 {
   "format": 7,
   "part": "esp32s3-devkitc-1",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "title": "ESP32-S3-DevKitC-1 v1.1",
   "summary": "ESP32-S3-DevKitC-1 v1.1 with the N16R8 module. Two 1x22 headers, USB-UART on U0RXD, and the addressable RGB LED on GPIO38.",
   "tags": ["board", "microcontroller", "esp32-s3", "usb", "esp32", "esp32s3", "devkit"],
@@ -46,8 +51,8 @@
     "mod": { "type": "esp32s3-wroom-1-n16r8", "app": { "param": "app" }, "partitions": { "param": "partitions" } },
     "ldo": { "type": "sgm2212-sot223" },
     "bridge": { "type": "cp2102n-qfn28" },
-    "q1": { "type": "npn-l8050-sot23" },
-    "q2": { "type": "npn-l8050-sot23" },
+    "q1": { "type": "npn-l8050-sot23", "not_simulated": "With the bridge's DTR and RTS it pulls EN low to reset the real board for an upload, and the simulation runs no upload." },
+    "q2": { "type": "npn-l8050-sot23", "not_simulated": "With the bridge's DTR and RTS it pulls IO0 low to start the real board's bootloader for an upload, and the simulation runs no upload." },
     "led": { "type": "sk68xxmini-hs" },
     "sw_boot": { "type": "tactile-switch-ntc013" },
     "sw_reset": { "type": "tactile-switch-ntc013" },
@@ -62,8 +67,8 @@
     "d9": { "type": "lesd5d5-sod523" },
     "d10": { "type": "lesd5d5-sod523" },
     "r_en": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "R5, 10K(1%), from ESP_3V3 to CHIP_PU", "basis": "nominal" } } } },
-    "r_dtr": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "R10, 10K(1%), DTR to Q1 base", "basis": "nominal" } } } },
-    "r_rts": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "R12, 10K(1%), RTS to Q2 base", "basis": "nominal" } } } },
+    "r_dtr": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "R10, 10K(1%), DTR to Q1 base", "basis": "nominal" } } }, "not_simulated": "It feeds Q1's base from the bridge's DTR for the real board's upload reset, and the simulation runs no upload." },
+    "r_rts": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "R12, 10K(1%), RTS to Q2 base", "basis": "nominal" } } }, "not_simulated": "It feeds Q2's base from the bridge's RTS for the real board's upload reset, and the simulation runs no upload." },
     "c1": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C1, 10uF/25V(20%), VCC_3V3 to GND at U4 3V3", "basis": "nominal" } } } },
     "c2": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C2, 0.1uF/50V(10%), VCC_3V3 to GND at U4 3V3", "basis": "nominal" } } } },
     "c3": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C3, 10uF/25V(20%), VCC_5V to GND at J2", "basis": "nominal" } } } },
@@ -111,14 +116,6 @@
     ["j2.GND", "c11.b", { "kind": "trace" }],
     ["r_en.b", "mod.EN", { "kind": "trace" }],
     ["mod.EN", "sw_reset.a", { "kind": "trace" }],
-    ["mod.EN", "q1.collector", { "kind": "trace" }],
-    ["bridge.DTR", "r_dtr.a", { "kind": "trace" }],
-    ["r_dtr.b", "q1.base", { "kind": "trace" }],
-    ["bridge.RTS", "q1.emitter", { "kind": "trace" }],
-    ["bridge.RTS", "r_rts.a", { "kind": "trace" }],
-    ["r_rts.b", "q2.base", { "kind": "trace" }],
-    ["bridge.DTR", "q2.emitter", { "kind": "trace" }],
-    ["q2.collector", "mod.IO0", { "kind": "trace" }],
     ["mod.IO0", "sw_boot.a", { "kind": "trace" }],
     ["bridge.TXD", "mod.RXD0", { "kind": "trace" }],
     ["mod.TXD0", "bridge.RXD", { "kind": "trace" }],
@@ -273,6 +270,7 @@
     { "what": "RST", "pins": ["RST"], "why": "On the real board RST resets the ESP32-S3, and the simulated chip has no reset pin, so this pin does nothing." },
     { "what": "GPIO35, GPIO36 and GPIO37", "pins": ["GPIO35", "GPIO36", "GPIO37"], "why": "On the real octal-PSRAM module these pins belong to the PSRAM, so the simulation leaves them unconnected though the header brings them out." },
     { "what": "the second USB 5 V", "why": "The real board feeds 5 V from either USB port through diodes, and the simulated board feeds it from the UART port only." },
+    { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32-S3 into its bootloader for an upload, and the simulated board runs no upload." },
     { "what": "parts the sheet shows and this board does not place", "why": "The real board also carries a red power LED, a reset delay capacitor and a few bridge parts, and the simulated board leaves them out." }
   ]
 }

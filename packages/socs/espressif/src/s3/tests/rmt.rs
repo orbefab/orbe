@@ -305,6 +305,7 @@ fn a_reset_or_clock_off_while_sending_writes_nothing() {
         let k = pairs.len() as u32 - 1;
         let mut chip = program.chip_on(&[0]);
         let mut fault = None;
+        let mut drives = Vec::new();
         while let Some(halt) = chip.run_until(c(80)) {
             match halt {
                 Halt::Fault(_, why) => {
@@ -315,10 +316,13 @@ fn a_reset_or_clock_off_while_sending_writes_nothing() {
                     image: true,
                     record: false,
                     ..
-                } => assert_eq!(chip.drive(0), PadDrive::Low),
+                } => drives.push(chip.drive(0)),
                 other => panic!("{setting}: {other:?}"),
             }
         }
+        // GPIO0 powers on pulled up. The route's IO_MUX store releases the pull-up, and the
+        // RMT signal then drives the pad low.
+        assert_eq!(drives, [PadDrive::Off, PadDrive::Low], "{setting}");
         assert_eq!(
             fault,
             Some(Fault::Refused(
