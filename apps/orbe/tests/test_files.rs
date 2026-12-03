@@ -470,13 +470,18 @@ fn orbe_test_names_the_scene_each_test_opened() {
     assert_eq!(tests[2]["ok"], false);
 }
 
-/// Creates a temporary `nano-button` project whose `tests/` folder holds `tests`.
-fn project_with_tests(tests: &[(&str, &str)]) -> tempfile::TempDir {
-    let dir = live::common::project("nano-button");
-    let tests_dir = dir.path().join("tests");
-    fs::create_dir_all(&tests_dir).unwrap();
+/// Copies `blocks/nano-oled` (which runs much slower than real time during its I2C transfer
+/// after t=188ms, 122 ms after its sketch starts) into a temporary project with its `tests/` replaced by `tests`.
+fn slow_oled_project(tests: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    live::common::copy_dir(&live::common::repo().join("blocks/nano-oled"), dir.path());
+    fs::remove_file(dir.path().join("block.jsonc")).unwrap();
+    std::os::unix::fs::symlink(live::common::repo().join("parts"), dir.path().join("parts"))
+        .unwrap();
+    fs::remove_dir_all(dir.path().join("tests")).unwrap();
+    fs::create_dir(dir.path().join("tests")).unwrap();
     for (name, body) in tests {
-        fs::write(tests_dir.join(name), body).unwrap();
+        fs::write(dir.path().join("tests").join(name), body).unwrap();
     }
     dir
 }
@@ -488,8 +493,7 @@ fn orbe_with_env(dir: &std::path::Path, args: &[&str], envs: &[(&str, &str)]) ->
         .args(args)
         .current_dir(dir)
         .env_remove("ORBE_TEST_STEP_BUDGET")
-        .env_remove("ORBE_TEST_STEP_PROGRESS")
-        .env_remove("ORBE_TEST_STEP_SLICE_WALL");
+        .env_remove("ORBE_TEST_STEP_PROGRESS");
     for (key, value) in envs {
         command.env(key, value);
     }
@@ -503,23 +507,16 @@ fn orbe_with_env(dir: &std::path::Path, args: &[&str], envs: &[(&str, &str)]) ->
 
 #[test]
 fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
-    let dir = project_with_tests(&[
+    let dir = slow_oled_project(&[
         (
             "a_slow.test",
-            "open\nstep 5ms\nstep 3000ms\nexpect no diagnostics\n",
+            "open\nstep 188ms\nstep 3000ms\nexpect no diagnostics\n",
         ),
-        ("b_after.test", "open\nstep 5ms\nexpect no diagnostics\n"),
+        ("b_after.test", "open\nstep 10ms\nexpect no diagnostics\n"),
     ]);
 
-    // Default limit path (shortened and paced deterministically via the debug-only seams).
-    let run = orbe_with_env(
-        dir.path(),
-        &["test"],
-        &[
-            ("ORBE_TEST_STEP_BUDGET", "200ms"),
-            ("ORBE_TEST_STEP_SLICE_WALL", "10ms"),
-        ],
-    );
+    // Default limit path (shortened via the debug-only seam so the test runs quickly).
+    let run = orbe_with_env(dir.path(), &["test"], &[("ORBE_TEST_STEP_BUDGET", "200ms")]);
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
@@ -529,22 +526,18 @@ fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
     );
     assert!(
         run.stdout
-            .contains("error[step_timeout]: step stopped at t=25ms"),
+            .contains("error[step_timeout]: step stopped at t="),
         "{}",
         run.stdout
     );
-    assert!(
-        run.stdout.contains("20ms of the 3s asked"),
-        "{}",
-        run.stdout
-    );
+    assert!(run.stdout.contains("of the 3s asked"), "{}", run.stdout);
     assert!(
         run.stdout.contains("after the 200ms wall-time limit"),
         "{}",
         run.stdout
     );
     assert!(
-        run.stdout.contains("10x slower than real time"),
+        run.stdout.contains("slower than real time"),
         "{}",
         run.stdout
     );
@@ -562,11 +555,7 @@ fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
     );
 
     // Same failure with explicit `--step-timeout` and `--json`.
-    let json_run = orbe_with_env(
-        dir.path(),
-        &["test", "--step-timeout", "200ms", "--json"],
-        &[("ORBE_TEST_STEP_SLICE_WALL", "10ms")],
-    );
+    let json_run = orbe(dir.path(), &["test", "--step-timeout", "200ms", "--json"]);
     assert_eq!(json_run.code, 1, "{}{}", json_run.stdout, json_run.stderr);
     assert!(json_run.stderr.is_empty(), "{}", json_run.stderr);
     let envelope = json_run.json();
@@ -579,22 +568,21 @@ fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
     assert_eq!(tests[0]["line"], 3);
     assert_eq!(tests[0]["error"]["code"], "step_timeout");
     let msg = tests[0]["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("10x slower than real time"), "{msg}");
-    assert!(msg.contains("20ms of the 3s asked"), "{msg}");
+    assert!(msg.contains("slower than real time"), "{msg}");
+    assert!(msg.contains("of the 3s asked"), "{msg}");
     assert_eq!(tests[1]["file"], "tests/b_after.test");
     assert_eq!(tests[1]["ok"], true);
 }
 
 #[test]
 fn step_timeout_flag_raises_limit_and_handles_until_and_usage() {
-    let dir = project_with_tests(&[("a.test", "open\nstep 5ms\nexpect no diagnostics\n")]);
+    let dir = slow_oled_project(&[(
+        "a.test",
+        "open\nstep 188ms\nstep 2ms\nexpect no diagnostics\n",
+    )]);
 
-    // Too short: 2 slices at 10ms each hit the 20ms limit before the 5ms step finishes.
-    let short = orbe_with_env(
-        dir.path(),
-        &["test", "--step-timeout", "20ms"],
-        &[("ORBE_TEST_STEP_SLICE_WALL", "10ms")],
-    );
+    // Too short: fails with step_timeout.
+    let short = orbe(dir.path(), &["test", "--step-timeout", "1ms"]);
     assert_eq!(short.code, 1, "{}{}", short.stdout, short.stderr);
     assert!(
         short.stdout.contains("error[step_timeout]:"),
@@ -602,42 +590,33 @@ fn step_timeout_flag_raises_limit_and_handles_until_and_usage() {
         short.stdout
     );
 
-    // Longer limit: passes (both after and before the subcommand), overriding the default budget.
-    let raised_env = [
-        ("ORBE_TEST_STEP_BUDGET", "20ms"),
-        ("ORBE_TEST_STEP_SLICE_WALL", "10ms"),
-    ];
-    let long = orbe_with_env(dir.path(), &["test", "--step-timeout", "30s"], &raised_env);
+    // Longer limit: passes (both after and before the subcommand).
+    let long = orbe(dir.path(), &["test", "--step-timeout", "30s"]);
     assert_eq!(long.code, 0, "{}{}", long.stdout, long.stderr);
-    let before = orbe_with_env(dir.path(), &["--step-timeout", "30s", "test"], &raised_env);
+    let before = orbe(dir.path(), &["--step-timeout", "30s", "test"]);
     assert_eq!(before.code, 0, "{}{}", before.stdout, before.stderr);
 
     // `step --until` hitting the wall-time limit fails with `step_timeout`.
-    // `@btn1` is never pressed, so `@led1 lit` stays unmet while 10 slices hit the 200ms limit.
-    let until_dir = project_with_tests(&[(
+    let until_dir = slow_oled_project(&[(
         "until.test",
-        "open\nstep 5ms\nstep --until @led1 lit --timeout 10s\nexpect no diagnostics\n",
+        "open\nstep 1ms\nstep --until @nano.D13 high --timeout 600s\nexpect no diagnostics\n",
     )]);
-    let until = orbe_with_env(
-        until_dir.path(),
-        &["test", "--step-timeout", "200ms"],
-        &[("ORBE_TEST_STEP_SLICE_WALL", "20ms")],
-    );
+    let until = orbe(until_dir.path(), &["test", "--step-timeout", "200ms"]);
     assert_eq!(until.code, 1, "{}{}", until.stdout, until.stderr);
     assert!(
         until
             .stdout
-            .contains("error[step_timeout]: step --until stopped at t=15ms"),
+            .contains("error[step_timeout]: step --until stopped at t="),
         "{}",
         until.stdout
     );
     assert!(
-        until.stdout.contains("10ms of the 10s timeout"),
+        until.stdout.contains("of the 600s timeout"),
         "{}",
         until.stdout
     );
     assert!(
-        until.stdout.contains("expected: @led1 lit"),
+        until.stdout.contains("expected: @nano.D13 high"),
         "{}",
         until.stdout
     );
@@ -668,31 +647,34 @@ fn step_timeout_flag_raises_limit_and_handles_until_and_usage() {
 
 #[test]
 fn a_long_test_prints_one_progress_line_to_stderr_unless_json() {
-    let dir = project_with_tests(&[(
+    let dir = slow_oled_project(&[(
         "a.test",
-        "open\nstep 5ms\nstep 5ms\nexpect no diagnostics\n",
+        "open\nstep 188ms\nstep 2ms\nstep 2ms\nexpect no diagnostics\n",
     )]);
 
-    // At 20ms per slice, slice 3 of line 2 crosses the 50ms progress threshold at t=3ms while the
-    // step is still running; later slices and line 3 stay silent so only one line prints.
-    let envs = [
-        ("ORBE_TEST_STEP_PROGRESS", "50ms"),
-        ("ORBE_TEST_STEP_SLICE_WALL", "20ms"),
-    ];
-    let run = orbe_with_env(dir.path(), &["test", "--step-timeout", "30s"], &envs);
+    let run = orbe_with_env(
+        dir.path(),
+        &["test", "--step-timeout", "30s"],
+        &[("ORBE_TEST_STEP_PROGRESS", "1ms")],
+    );
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let lines: Vec<&str> = run.stderr.lines().collect();
-    assert_eq!(
-        lines,
-        vec!["tests/a.test:2: still running at t=3ms"],
-        "expected one progress line: {:?}",
-        lines
+    assert_eq!(lines.len(), 1, "expected one progress line: {:?}", lines);
+    let after_t = lines[0]
+        .strip_prefix("tests/a.test:")
+        .and_then(|rest| rest.split_once(": still running at t="))
+        .map(|(_, reached)| reached)
+        .unwrap_or_else(|| panic!("unexpected progress line: {}", lines[0]));
+    assert!(
+        orbe_session::Duration::parse(after_t).is_ok_and(|reached| reached.as_ps() > 0),
+        "{}",
+        lines[0]
     );
 
     let json = orbe_with_env(
         dir.path(),
         &["test", "--step-timeout", "30s", "--json"],
-        &envs,
+        &[("ORBE_TEST_STEP_PROGRESS", "1ms")],
     );
     assert_eq!(json.code, 0, "{}{}", json.stdout, json.stderr);
     assert!(json.stderr.is_empty(), "{}", json.stderr);

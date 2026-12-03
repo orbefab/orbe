@@ -30,16 +30,6 @@ pub enum StepTimeoutHint {
     Test,
 }
 
-/// How [`Live::run_with_budget_clock`] measures elapsed wall time during one `step`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StepClock {
-    /// Real wall clock.
-    Wall,
-    /// Synthetic wall time that advances by this duration after each simulated slice, so tests
-    /// can trigger progress lines and `step_timeout` without depending on host CPU speed.
-    PerSlice(Duration),
-}
-
 impl Live {
     /// Runs `command` with a wall-time `budget` on `step`. `during` runs after each slice of a
     /// `step` with the slice's progress and elapsed wall time; returning `Break` stops the step
@@ -53,40 +43,14 @@ impl Live {
         hint: StepTimeoutHint,
         during: &mut dyn FnMut(&Progress, Duration) -> ControlFlow<()>,
     ) -> Reply {
-        self.run_with_budget_clock(command, budget, StepClock::Wall, hint, during)
-    }
-
-    /// Like [`Self::run_with_budget`], measuring elapsed wall time with `clock`.
-    pub fn run_with_budget_clock(
-        &mut self,
-        command: &Command,
-        budget: Duration,
-        clock: StepClock,
-        hint: StepTimeoutHint,
-        during: &mut dyn FnMut(&Progress, Duration) -> ControlFlow<()>,
-    ) -> Reply {
-        let is_step = matches!(command, Command::Step(_));
-        let started = (is_step && clock == StepClock::Wall).then(wall);
-        let mut slices: u32 = 0;
+        let started = matches!(command, Command::Step(_)).then(wall);
         let mut timed_out: Option<(u64, u64, Duration)> = None;
         let mut reply = self.run_with(command, &mut |progress| {
-            let elapsed = if !is_step {
-                Duration::ZERO
-            } else {
-                match clock {
-                    StepClock::Wall => {
-                        started.map_or(Duration::ZERO, |at| wall().duration_since(at))
-                    }
-                    StepClock::PerSlice(per_slice) => {
-                        slices = slices.saturating_add(1);
-                        per_slice.saturating_mul(slices)
-                    }
-                }
-            };
+            let elapsed = started.map_or(Duration::ZERO, |at| wall().duration_since(at));
             if during(progress, elapsed).is_break() {
                 return ControlFlow::Break(());
             }
-            if is_step && elapsed >= budget {
+            if started.is_some() && elapsed >= budget {
                 timed_out = Some((progress.from_ps, progress.end_ps, elapsed));
                 ControlFlow::Break(())
             } else {
@@ -114,23 +78,6 @@ pub fn test_step_budget(text: Option<&str>, default: Duration) -> Duration {
             .map(|duration| Duration::from_nanos(duration.as_ps() / 1000))
             .filter(|duration| !duration.is_zero())
             .unwrap_or(default)
-    }
-}
-
-/// Parses a debug-only `ORBE_TEST_STEP_SLICE_WALL` override, falling back to [`StepClock::Wall`].
-/// A release build ignores it.
-pub fn test_step_clock(text: Option<&str>) -> StepClock {
-    #[cfg(not(debug_assertions))]
-    {
-        let _ = text;
-        StepClock::Wall
-    }
-    #[cfg(debug_assertions)]
-    {
-        text.and_then(|value| SimDuration::parse(value).ok())
-            .map(|duration| Duration::from_nanos(duration.as_ps() / 1000))
-            .filter(|duration| !duration.is_zero())
-            .map_or(StepClock::Wall, StepClock::PerSlice)
     }
 }
 
@@ -336,20 +283,6 @@ mod tests {
     fn default_budgets_are_30s_for_sessions_and_120s_for_tests() {
         assert_eq!(STEP_BUDGET, Duration::from_secs(30));
         assert_eq!(TEST_STEP_BUDGET, Duration::from_secs(120));
-    }
-
-    #[test]
-    fn test_step_clock_parses_positive_duration_in_debug() {
-        assert_eq!(test_step_clock(None), StepClock::Wall);
-        assert_eq!(test_step_clock(Some("0s")), StepClock::Wall);
-        assert_eq!(test_step_clock(Some("nope")), StepClock::Wall);
-        #[cfg(debug_assertions)]
-        assert_eq!(
-            test_step_clock(Some("10ms")),
-            StepClock::PerSlice(Duration::from_millis(10))
-        );
-        #[cfg(not(debug_assertions))]
-        assert_eq!(test_step_clock(Some("10ms")), StepClock::Wall);
     }
 
     #[test]

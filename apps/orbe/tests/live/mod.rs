@@ -33,7 +33,6 @@ pub fn orbe(dir: &Path, args: &[&str]) -> Run {
         .current_dir(dir)
         .env_remove("ORBE_TEST_STEP_BUDGET")
         .env_remove("ORBE_TEST_STEP_PROGRESS")
-        .env_remove("ORBE_TEST_STEP_SLICE_WALL")
         .output()
         .unwrap();
     Run {

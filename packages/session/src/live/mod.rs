@@ -48,9 +48,7 @@ mod serial;
 mod step;
 mod tone;
 
-pub use budget::{
-    STEP_BUDGET, StepClock, StepTimeoutHint, TEST_STEP_BUDGET, test_step_budget, test_step_clock,
-};
+pub use budget::{STEP_BUDGET, StepTimeoutHint, TEST_STEP_BUDGET, test_step_budget};
 pub use light::BRIGHTNESS_WINDOW;
 
 #[cfg(test)]

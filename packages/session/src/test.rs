@@ -9,7 +9,7 @@ use orbe_scene::Files;
 
 use crate::command::{Command, Step};
 use crate::duration::Duration as Simulated;
-use crate::live::{Live, StepClock, StepTimeoutHint, TEST_STEP_BUDGET};
+use crate::live::{Live, StepTimeoutHint, TEST_STEP_BUDGET};
 use crate::reply::{Code, Data, Error, Reply};
 
 /// Progress of a running `step` line inside a test file.
@@ -81,27 +81,6 @@ pub fn run_with(
     step_budget: Duration,
     on_step: &mut dyn FnMut(StepUpdate<'_>),
 ) -> Report {
-    run_with_clock(
-        files,
-        file,
-        text,
-        root,
-        step_budget,
-        StepClock::Wall,
-        on_step,
-    )
-}
-
-/// Like [`run_with`], measuring each `step`'s elapsed wall time with `step_clock`.
-pub fn run_with_clock(
-    files: Files,
-    file: &Path,
-    text: &str,
-    root: &Path,
-    step_budget: Duration,
-    step_clock: StepClock,
-    on_step: &mut dyn FnMut(StepUpdate<'_>),
-) -> Report {
     let mut live = Live::new(file.display().to_string(), files);
     let mut scenes = Vec::new();
     let mut lines = Vec::new();
@@ -124,10 +103,9 @@ pub fn run_with_clock(
                 if matches!(command, Command::Expect(_)) {
                     checked = true;
                 }
-                live.run_with_budget_clock(
+                live.run_with_budget(
                     &command,
                     step_budget,
-                    step_clock,
                     StepTimeoutHint::Test,
                     &mut |progress, elapsed| {
                         on_step(StepUpdate {

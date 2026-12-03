@@ -61,7 +61,6 @@ pub fn shell(runtime: &Runtime, dir: &Path, line: &str) -> Run {
         .env_remove("ORBE_TEST_IDLE_TIMEOUT")
         .env_remove("ORBE_TEST_STEP_BUDGET")
         .env_remove("ORBE_TEST_STEP_PROGRESS")
-        .env_remove("ORBE_TEST_STEP_SLICE_WALL")
         .env_remove("ORBE_TEST_STOP")
         .env("ORBE_REGISTRY", super::harness::registry_template())
         .output()
