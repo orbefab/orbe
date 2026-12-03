@@ -270,33 +270,24 @@ fn discarded_cycles(netlist: &crate::netlist::Netlist, call_ps: u64, keep_every:
         .sum()
 }
 
-/// A quiet chip alone is kept at each landing in a call's last step, where its copy has run
-/// no further, so no rewind throws its run away at 1 ms slices or at 60 Hz frames. In every
-/// scene, keeping a core only where that is free or where it was last kept more than one step
-/// before throws away no more than keeping every core at each landing in a call's last step.
-/// Beside a fading chip, whose stops end most steps short of where the quiet copy ran, it
-/// throws away less than half as much.
+/// Near a call's end a core that took nothing at a landing runs ahead only to the next stop,
+/// so a commit at the next landing costs no run. A quiet chip, alone or beside fading chips,
+/// then never runs again at 1 ms slices or at 60 Hz frames. The charging scene's retries land
+/// short of where its copy ran, and there it runs again less than when every core is kept at
+/// each landing within one step of a call's target.
 #[test]
-fn keeping_a_core_less_often_throws_away_no_more_runs() {
+fn a_core_near_a_calls_end_runs_again_less_than_one_kept_at_every_landing() {
     const MS: u64 = 1_000_000_000;
     for (name, input) in scenes() {
         let netlist = crate::netlist::parse(&input).unwrap();
         for call_ps in [MS, FRAME_PS] {
             let kept = discarded_cycles(&netlist, call_ps, false);
             let every = discarded_cycles(&netlist, call_ps, true);
-            if name == "atmega-button" {
-                assert_eq!(kept, 0, "{name} at {call_ps} ps calls");
+            let what = format!("{name} at {call_ps} ps calls: {kept} cycles thrown away");
+            match name {
+                "charging" => assert!(kept < every, "{what}, not under {every}"),
+                _ => assert_eq!(kept, 0, "{what}, {every} when every core is kept"),
             }
-            if name.contains("fading") {
-                assert!(
-                    kept * 2 < every,
-                    "{name} at {call_ps} ps calls: {kept} of {every}"
-                );
-            }
-            assert!(
-                kept <= every,
-                "{name} at {call_ps} ps calls: {kept} cycles thrown away, not {every} at most"
-            );
         }
     }
 }

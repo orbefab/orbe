@@ -1470,15 +1470,12 @@ impl Session {
     /// which a second call from the same accepted step leaves where they are, and the cores
     /// kept at `accepted`.
     ///
-    /// A call to `to` short of `stop` may end on `accepted` when `accepted` is within one step
-    /// limit of `to`. An input after it lands no later than the held step's end, or than
-    /// `accepted`'s reach when that is later, and the held step ends no later than the first
-    /// stop before its first try's end. So on the first try, each core last kept more than one
-    /// step limit before the later of that stop and the reach is kept at `accepted`, and such
-    /// an input then runs no core again over more than one step limit. Each core whose copy has
-    /// not run past `accepted` is kept there too, which costs a copy and no run. An idle core
-    /// beside a busy one is kept about once a step limit, not at each of the busy core's
-    /// landings. `to` is `None` when `accepted` already ends a call.
+    /// A call to `to` short of `stop` may end on `accepted` when the first try may end within
+    /// one step limit of `to`. Its cores then run ahead as `Actives::near_horizon` says, which
+    /// keeps at `accepted` each core an input after the call could run again over more than
+    /// one step limit, and runs a core that took nothing there only to the first stop, so a
+    /// keep at the next landing costs no run. `to` is `None` when `accepted` already ends a
+    /// call.
     fn next_landing(
         &mut self,
         accepted: &Accepted,
@@ -1499,9 +1496,7 @@ impl Session {
         let mut euler = false;
         let work = self.solver.work;
         let max_step = self.transient.max_step;
-        let mut window = to.is_none_or(|to| {
-            to < self.transient.stop && to.as_ps() <= accepted.at.as_ps().saturating_add(max_step)
-        });
+        let mut first = true;
         loop {
             if self.solver.work - work > self.budget.work {
                 return Err(Diagnostic::SolverStepWork {
@@ -1517,11 +1512,21 @@ impl Session {
                 .map_or(breakpoint, |(&at, _)| at.min(breakpoint));
             let clipped = plan.clip(accepted.at, declared);
             let limit = Time::from_ps(accepted.at.as_ps() + clipped);
-            if std::mem::take(&mut window) {
-                self.actives
-                    .keep(circuit, accepted.at, limit, accepted.reach, max_step);
-            }
-            let at = self.actives.horizon(circuit, limit);
+            let near = std::mem::take(&mut first)
+                && to.is_none_or(|to| {
+                    to < self.transient.stop && limit.as_ps().saturating_add(max_step) > to.as_ps()
+                });
+            let at = match near {
+                true => self.actives.near_horizon(
+                    circuit,
+                    accepted.at,
+                    limit,
+                    accepted.reach,
+                    max_step,
+                    to,
+                ),
+                false => self.actives.horizon(circuit, limit),
+            };
             reach = reach.max(at);
             assert!(
                 at > accepted.at,

@@ -1723,58 +1723,69 @@ impl Actives {
         (changed, stops)
     }
 
-    /// Commits at `at`, the accepted step, each core an input after the step from `at` could
-    /// run again over more than `max_step` ps, and each core whose copy has not run past `at`.
-    /// Such an input lands no later than that step, which ends no later than the first stop
-    /// before `limit`, or than `reach` when that is later. A core committed since a time
-    /// `max_step` ps before that is left alone. A copy past `at` runs again from its last
-    /// commit to `at`, so a core that may need a commit runs ahead only as far as that first
-    /// stop, which the others' stops and its own set, before the commit is decided. No such
-    /// core took anything at `at`, so its commit there is the one a landing would have made.
-    /// The copies are left where `horizon` from `at` to `limit` finds the same first stop.
-    pub(crate) fn keep(
+    /// `horizon` for the step from `at`, the accepted step, when it may end a call to `to`,
+    /// `None` when `at` already ends one. Each core kept at `at`, as each that took something
+    /// there is, runs to `limit` first. Each other core runs only up to the first stop found
+    /// so far, so it is at the step's end when that is where the step lands, and a commit there
+    /// costs a copy and no run. Before it runs, it is committed at `at` when its copy is there
+    /// and either the step may reach `to` or it was last committed more than `max_step` ps
+    /// before the first stop found so far, or than `reach` when that is later. Once the first
+    /// stop is known, each core still last committed more than `max_step` ps before it, or
+    /// before `reach`, is committed at `at` too, running again from its last commit when its
+    /// copy is past, and then runs to that stop. An input after the step lands no later than
+    /// its end, or than `reach`, so it runs no core again over more than `max_step` ps. No core
+    /// committed here took anything at `at`, so its commit there is the one a landing would
+    /// have made. Returns the first stop, which `horizon` from `at` to `limit` would.
+    pub(crate) fn near_horizon(
         &mut self,
         circuit: &Circuit,
         at: Time,
         limit: Time,
         reach: Time,
         max_step: u64,
-    ) {
+        to: Option<Time>,
+    ) -> Time {
+        #[cfg(test)]
+        if self.keep_every {
+            if to.is_none_or(|to| at.as_ps() + max_step > to.as_ps()) {
+                let cores = self.committed.iter_mut().zip(&mut self.ahead).enumerate();
+                for (k, (committed, ahead)) in cores {
+                    if ahead.kept < at {
+                        ahead.keep(env(circuit, k), committed, at, &mut self.staged);
+                    }
+                }
+            }
+            return self.horizon(circuit, limit);
+        }
         let stale = |kept: Time, by: Time| {
             kept < at && kept.as_ps().saturating_add(max_step) < by.max(reach).as_ps()
         };
-        #[cfg(test)]
-        let stale = {
-            let every = self.keep_every;
-            move |kept: Time, by: Time| kept < at && every || stale(kept, by)
-        };
-        let cores = self.committed.iter_mut().zip(&mut self.ahead).enumerate();
-        for (k, (committed, ahead)) in cores {
-            if ahead.kept < at && matches!(ahead.reach, Reach::Done(reached) if reached == at) {
-                ahead.keep(env(circuit, k), committed, at, &mut self.staged);
-            }
-        }
         let mut horizon = limit;
         for (k, ahead) in self.ahead.iter_mut().enumerate() {
-            if !stale(ahead.kept, limit) {
+            if ahead.kept == at {
                 horizon = horizon.min(ahead.run_to(env(circuit, k), limit));
             }
         }
         let cores = self.committed.iter_mut().zip(&mut self.ahead).enumerate();
         for (k, (committed, ahead)) in cores {
-            if stale(ahead.kept, limit) {
-                if stale(ahead.kept, at) {
-                    ahead.keep(env(circuit, k), committed, at, &mut self.staged);
-                }
-                horizon = horizon.min(ahead.run_to(env(circuit, k), horizon));
+            if ahead.kept == at {
+                continue;
             }
+            let there = matches!(ahead.reach, Reach::Done(reached) if reached == at);
+            let last = to.is_none_or(|to| horizon >= to);
+            if there && (last || stale(ahead.kept, horizon)) {
+                ahead.keep(env(circuit, k), committed, at, &mut self.staged);
+            }
+            horizon = horizon.min(ahead.run_to(env(circuit, k), horizon));
         }
         let cores = self.committed.iter_mut().zip(&mut self.ahead).enumerate();
         for (k, (committed, ahead)) in cores {
             if stale(ahead.kept, horizon) {
                 ahead.keep(env(circuit, k), committed, at, &mut self.staged);
+                ahead.run_to(env(circuit, k), horizon);
             }
         }
+        horizon
     }
 
     /// The air's part of a landing at `at`, before the second pass. Each frame a station's copy
