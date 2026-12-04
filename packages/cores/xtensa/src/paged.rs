@@ -4,6 +4,8 @@
 //! one pointer per page there, and a page's bytes only when one of two copies first writes it
 //! after that. So keeping a committed copy costs the pages written since, not the whole RAM.
 
+use std::fmt;
+use std::hash::Hasher as _;
 use std::sync::Arc;
 
 use crate::bus::Width;
@@ -12,11 +14,32 @@ pub const PAGE: usize = 4096;
 
 type Page = [u8; PAGE];
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PagedRam {
     base: u32,
     pages: Vec<Arc<Page>>,
     copies: u64,
+}
+
+/// Gives a hash of each page's bytes, not each byte, which would make up most of a chip's Debug
+/// text. Leaves out `copies`, which counts the writes that copied a page in every RAM this one
+/// was cloned from, so two RAMs that hold the same bytes print the same.
+impl fmt::Debug for PagedRam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let hash = |page: &Arc<Page>| {
+            let mut hash = std::hash::DefaultHasher::new();
+            hash.write(&page[..]);
+            hash.finish()
+        };
+        let pages = self.pages.iter().map(hash);
+        f.debug_struct("PagedRam")
+            .field("base", &self.base)
+            .field(
+                "pages",
+                &fmt::from_fn(|f| f.debug_list().entries(pages.clone()).finish()),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl PagedRam {

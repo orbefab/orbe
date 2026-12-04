@@ -41,6 +41,7 @@ mod draw;
 mod efuse;
 mod events;
 mod extmem;
+mod fixed;
 mod flash;
 mod gates;
 mod gdma;
@@ -1476,6 +1477,13 @@ impl Esp32s3 {
     pub fn tick(&self) -> Tick {
         self.now()
     }
+
+    /// Takes what `other`, the same run split at other limits, may hold otherwise and no later
+    /// output reads, as [`Soc::take_bookkeeping`] says.
+    pub(crate) fn take_bookkeeping(&mut self, other: &Esp32s3) {
+        let reached = self.now();
+        self.soc.take_bookkeeping(&other.soc, reached);
+    }
 }
 
 /// Whether GPIO `gpio` is an ADC channel's pad: GPIO1 to GPIO10 are ADC1's channels 0 to 9, and
@@ -1494,7 +1502,7 @@ fn parse_rom(rom: &[u8]) -> rom::Image {
 }
 
 fn apply_rom(soc: &mut Soc, image: &rom::Image) {
-    soc.attach_rom(Arc::clone(&image.rom));
+    soc.attach_rom(image.rom.clone());
     for (addr, bytes) in &image.data {
         soc.poke(*addr, bytes);
     }

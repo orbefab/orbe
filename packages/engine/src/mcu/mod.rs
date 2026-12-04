@@ -93,6 +93,27 @@ impl<M: Clone> Clone for Host<M> {
 }
 
 impl<M: orbe_mcu::Mcu> Host<M> {
+    /// Whether `self` and `other`, one chip run from one state to one limit in different calls,
+    /// hold the same run, as [`orbe_mcu::Mcu::same_run`] says of their chips.
+    #[cfg(debug_assertions)]
+    fn same_run(&self, other: &Self) -> bool {
+        let rest = |host: &Self| {
+            let Host {
+                mcu: _,
+                nets,
+                pins,
+                records,
+                made,
+                aired,
+                ramp,
+                load,
+                changes,
+            } = host;
+            orbe_mcu::digest(&(nets, pins, records, made, aired, ramp, load, changes))
+        };
+        self.mcu.same_run(&other.mcu) && rest(self) == rest(other)
+    }
+
     /// Takes what the chip sent at a stop with `record` set, as records on its outputs' nets, and
     /// the frame it put on the air that ended there.
     #[inline]
@@ -367,6 +388,16 @@ macro_rules! table {
         }
 
         impl Mcu {
+            /// Whether `self` and `other`, one chip run from one state to one limit in
+            /// different calls, hold the same run, as [`orbe_mcu::Mcu::same_run`] says.
+            #[cfg(debug_assertions)]
+            pub(crate) fn same_run(&self, other: &Mcu) -> bool {
+                match (self, other) {
+                    $((Mcu::$kind(host), Mcu::$kind(other)) => host.same_run(other),)*
+                    _ => false,
+                }
+            }
+
             /// The records it started by `at` and has not ended, where the run ends at `at`.
             /// `ahead` is its copy run on from here.
             pub(crate) fn in_flight(&self, ahead: &Mcu, at: Time) -> Vec<Record> {

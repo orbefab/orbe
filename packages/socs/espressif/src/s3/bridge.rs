@@ -671,6 +671,14 @@ impl Mcu for Bridge {
     const SENDS: bool = true;
     const WORLD: &'static [Quantity] = &[Quantity::Temperature];
 
+    /// Leaves out the code's id and a latest peripheral tick that no later access reads, as
+    /// `Esp32s3::take_bookkeeping` says.
+    fn same_run(&self, other: &Self) -> bool {
+        let mut other = other.clone();
+        other.chip.take_bookkeeping(&self.chip);
+        mcu::digest(self) == mcu::digest(&other)
+    }
+
     #[inline]
     fn run_until(&mut self, limit: Time) -> Option<Stop> {
         let stop = self.next_stop(limit);
