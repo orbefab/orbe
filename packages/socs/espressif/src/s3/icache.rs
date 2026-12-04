@@ -12,7 +12,10 @@
 //!
 //! The model keeps each line's bytes, so a line runs what it was filled with until it is evicted
 //! or invalidated, as on the chip. Replacement is a tree pseudo-LRU over the set's ways. The
-//! sheet does not name the policy, and the data cache model uses the same one.
+//! sheet does not name the policy, and no board measurement has settled it. Each line keeps the
+//! cycle its PSRAM fill started, so a fetch from a line still filling waits for its word.
+
+use super::psram::PsramTiming;
 
 /// `EXTMEM` offsets (`extmem_reg.h` lines 371, 521, 536 and 546).
 pub(crate) const EXTMEM_ICACHE_CTRL: u32 = 0x60;
@@ -33,6 +36,9 @@ pub(crate) const GEOMETRY: u32 = WAY_MODE | SIZE_MODE | BLOCKSIZE_MODE;
 /// line.
 const SPACE: u32 = 0x01ff_ffff;
 const INVALID: u32 = u32::MAX;
+
+/// The fill start of a line whose bytes came from flash, which the model reads at once.
+pub(crate) const UNTIMED: u64 = u64::MAX;
 
 /// Whether the chip has the geometry `EXTMEM_ICACHE_CTRL_REG` value `ctrl` sets. A 32 KB
 /// instruction cache has no 16-byte lines (ESP32-S3 TRM v1.8 §4.3.3.2, and IDF v5.5.1
@@ -57,6 +63,8 @@ pub(crate) struct ICache {
     tags: Vec<u32>,
     /// Slot `k` holds its line's bytes at `k * line_bytes`.
     data: Vec<u8>,
+    /// The CPU cycle each slot's PSRAM fill started on SPI0, or [`UNTIMED`].
+    start: Vec<u64>,
     /// Tree pseudo-LRU bits per set: node `n` is bit `n`, and its children are `2n + 1` and
     /// `2n + 2`.
     plru: Vec<u8>,
@@ -82,6 +90,7 @@ impl ICache {
             set_mask: sets as u32 - 1,
             tags: vec![INVALID; sets * ways],
             data: vec![0; size],
+            start: vec![UNTIMED; sets * ways],
             plru: vec![0; sets],
         }
     }
@@ -127,18 +136,40 @@ impl ICache {
         way
     }
 
-    /// The word at `addr`, a multiple of 4, when its line is held.
-    pub(crate) fn hit(&mut self, addr: u32) -> Option<u32> {
+    /// The slot holding the line of `addr`.
+    pub(crate) fn holds(&self, addr: u32) -> Option<usize> {
         let line = self.line(addr);
-        let set = self.set(line);
-        let way = (0..self.ways).find(|&way| self.tags[set * self.ways + way] == line)?;
-        self.touch(set, way);
-        Some(self.word_at(set * self.ways + way, addr))
+        let base = self.set(line) * self.ways;
+        (base..base + self.ways).find(|&slot| self.tags[slot] == line)
     }
 
-    /// Holds `bytes`, the line `addr` lies in, in an empty way of its set or the way the
-    /// pseudo-LRU names, and returns the word at `addr`.
-    pub(crate) fn fill(&mut self, addr: u32, bytes: &[u8]) -> u32 {
+    /// The word at `addr`, a multiple of 4, and its slot, when its line is held. A hit counts as
+    /// a use of the line for replacement.
+    pub(crate) fn hit(&mut self, addr: u32) -> Option<(u32, usize)> {
+        let slot = self.holds(addr)?;
+        self.touch(slot / self.ways, slot % self.ways);
+        Some((self.word_at(slot, addr), slot))
+    }
+
+    /// The CPU cycle the word at `addr` in `slot` reaches the core: 0 for a line from flash.
+    pub(crate) fn ready(&self, slot: usize, addr: u32, timing: &PsramTiming) -> u64 {
+        match self.start[slot] {
+            UNTIMED => 0,
+            start => {
+                let word = ((addr & (self.line_bytes() - 1)) >> 2) as usize;
+                start + timing.word_ready[word]
+            }
+        }
+    }
+
+    /// Holds `bytes`, the line `addr` lies in, whose fill started at CPU cycle `start`, in an
+    /// empty way of its set or the way the pseudo-LRU names, and returns the word at `addr`.
+    pub(crate) fn fill(&mut self, addr: u32, bytes: &[u8], start: u64) -> u32 {
+        self.fill_slot(addr, bytes, start).0
+    }
+
+    /// [`ICache::fill`], also returning the slot.
+    pub(crate) fn fill_slot(&mut self, addr: u32, bytes: &[u8], start: u64) -> (u32, usize) {
         debug_assert_eq!(bytes.len(), self.line_bytes() as usize);
         let line = self.line(addr);
         let set = self.set(line);
@@ -148,10 +179,11 @@ impl ICache {
             .unwrap_or_else(|| self.victim(set));
         let slot = base + way;
         self.tags[slot] = line;
+        self.start[slot] = start;
         let at = slot << self.line_shift;
         self.data[at..at + bytes.len()].copy_from_slice(bytes);
         self.touch(set, way);
-        self.word_at(slot, addr)
+        (self.word_at(slot, addr), slot)
     }
 
     /// Applies a write of `ctrl` to `EXTMEM_ICACHE_SYNC_CTRL_REG`, with `SYNC_ADDR` `addr` and
@@ -188,40 +220,49 @@ mod tests {
         vec![byte; len as usize]
     }
 
+    impl ICache {
+        fn word(&mut self, addr: u32) -> Option<u32> {
+            self.hit(addr).map(|(word, _)| word)
+        }
+    }
+
     #[test]
     fn a_line_keeps_its_bytes_until_evicted_or_invalidated() {
         // 16 KB, 4-way, 16-byte lines: 256 sets, so lines 4 KB apart share a set.
         let mut cache = ICache::new(0);
         assert_eq!(cache.line_bytes(), 16);
-        assert_eq!(cache.hit(0x4200_0000), None);
-        assert_eq!(cache.fill(0x4200_0000, &line(0x11, 16)), 0x1111_1111);
-        assert_eq!(cache.hit(0x4200_000c), Some(0x1111_1111));
+        assert_eq!(cache.word(0x4200_0000), None);
+        assert_eq!(
+            cache.fill(0x4200_0000, &line(0x11, 16), UNTIMED),
+            0x1111_1111
+        );
+        assert_eq!(cache.word(0x4200_000c), Some(0x1111_1111));
         // The same line through the data bus's address.
-        assert_eq!(cache.hit(0x3c00_0004), Some(0x1111_1111));
+        assert_eq!(cache.word(0x3c00_0004), Some(0x1111_1111));
         for k in 1..4 {
-            assert_eq!(cache.hit(0x4200_0000 + k * 0x1000), None);
-            cache.fill(0x4200_0000 + k * 0x1000, &line(k as u8, 16));
+            assert_eq!(cache.word(0x4200_0000 + k * 0x1000), None);
+            cache.fill(0x4200_0000 + k * 0x1000, &line(k as u8, 16), UNTIMED);
         }
         assert_eq!(
-            cache.hit(0x4200_0000),
+            cache.word(0x4200_0000),
             Some(0x1111_1111),
             "four ways hold four lines"
         );
         // The fifth line goes where the tree points after line 0's use: away from ways 0 and 1,
         // then away from way 3, the last of 2 and 3 filled. So line 2 goes and line 0 stays.
-        cache.fill(0x4200_4000, &line(0x55, 16));
-        assert_eq!(cache.hit(0x4200_2000), None);
-        assert_eq!(cache.hit(0x4200_0000), Some(0x1111_1111));
-        assert_eq!(cache.hit(0x4200_1000), Some(0x0101_0101));
+        cache.fill(0x4200_4000, &line(0x55, 16), UNTIMED);
+        assert_eq!(cache.word(0x4200_2000), None);
+        assert_eq!(cache.word(0x4200_0000), Some(0x1111_1111));
+        assert_eq!(cache.word(0x4200_1000), Some(0x0101_0101));
         // A one-block invalidate drops that line only.
         cache.sync(SYNC_INVALIDATE, 0x4200_0000, 1);
-        assert_eq!(cache.hit(0x4200_0000), None);
-        assert_eq!(cache.hit(0x4200_4000), Some(0x5555_5555));
+        assert_eq!(cache.word(0x4200_0000), None);
+        assert_eq!(cache.word(0x4200_4000), Some(0x5555_5555));
         // A sync with no invalidate bit drops nothing, and size 0 drops every line.
         cache.sync(0, 0x4200_4000, 0);
-        assert_eq!(cache.hit(0x4200_4000), Some(0x5555_5555));
+        assert_eq!(cache.word(0x4200_4000), Some(0x5555_5555));
         cache.sync(SYNC_INVALIDATE, 0, 0);
-        assert_eq!(cache.hit(0x4200_4000), None);
+        assert_eq!(cache.word(0x4200_4000), None);
     }
 
     #[test]
@@ -245,18 +286,18 @@ mod tests {
         let mut cache = ICache::new(WAY_MODE | SIZE_MODE | BLOCKSIZE_MODE);
         assert_eq!(cache.line_bytes(), 32);
         for k in 0..8u32 {
-            cache.fill(k * 0x1000, &line(k as u8, 32));
+            cache.fill(k * 0x1000, &line(k as u8, 32), UNTIMED);
         }
         for k in 0..8u32 {
             assert_eq!(
-                cache.hit(k * 0x1000),
+                cache.word(k * 0x1000),
                 Some(u32::from_le_bytes([k as u8; 4]))
             );
         }
-        cache.fill(8 * 0x1000, &line(8, 32));
+        cache.fill(8 * 0x1000, &line(8, 32), UNTIMED);
         assert_eq!(
             (0..9u32)
-                .filter(|&k| cache.hit(k * 0x1000).is_some())
+                .filter(|&k| cache.word(k * 0x1000).is_some())
                 .count(),
             8
         );

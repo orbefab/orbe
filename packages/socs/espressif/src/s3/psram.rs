@@ -9,10 +9,14 @@
 //!   `OPI_PSRAM_SYNC_WRITE` `0x8080`) over SPI1 CS1 in octal DDR mode, including the MSPI input
 //!   delay sampling eye for ESP-IDF's timing tuning sweep.
 //! - A data-bearing, write-back, write-allocate model of the ESP32-S3 L1 data cache (32 KB or
-//!   64 KB, 4-way set associative, 16/32/64-byte lines, 3-bit tree-PLRU replacement) that holds
-//!   modified bytes in dirty lines until written back or evicted, implements `INVALIDATE`,
-//!   `WRITEBACK`, and `CLEAN` per ESP32-S3 TRM v1.8 §3.3.3.3, and charges SPI0 octal DDR
-//!   line-fill and dirty-eviction writeback cycles derived from the live SPI0 registers.
+//!   64 KB, 4-way set associative, 16/32/64-byte lines, first-in-first-out replacement per set)
+//!   that holds modified bytes in dirty lines until written back or evicted, and implements
+//!   `INVALIDATE`, `WRITEBACK`, and `CLEAN` per ESP32-S3 TRM v1.8 §3.3.3.3.
+//! - One SPI0 timeline that data cache fills, dirty writebacks and instruction cache fills share.
+//!   Each line transaction starts when the previous one leaves room, and the line reaches the
+//!   core a word at a time from word 0, as measured on the Guition JC3636K718 board
+//!   (ESP32-S3R8). [`PsramTiming`] says which parts come from the live SPI0 registers and which
+//!   are measured.
 //!
 //! Sources:
 //! - ESP32-S3 Series Datasheet v2.2 §4.1.2.3 (Cache): 32 KB or 64 KB 4-way set-associative DCache.
@@ -174,18 +178,52 @@ impl Spi0Regs {
     }
 }
 
-/// Precomputed CPU wait cycles for a DCache miss on PSRAM.
+/// Ticks of 480 MHz that the SPI0 registers do not account for, measured on the Guition
+/// JC3636K718 board (ESP32-S3R8 with 8 MB octal PSRAM, 240 MHz CPU, 160 MHz MSPI core clock,
+/// 80 MHz octal DDR, `SPI_MEM_SPI_SMEM_TIMING_CALI_REG` = `0x7`, 32-byte lines) with `CCOUNT`
+/// around single loads and stores, two misses a counted gap apart, and calls into cold code.
+/// None was measured at another clock, so each stays the same time at every clock.
+///
+/// - `READ_TAIL`: line fills start at most every 121 CPU cycles, back to back. The register
+///   phases sum to 114 at that tuning point, so 7 cycles (14 ticks) between two fills are
+///   unaccounted for.
+/// - `WRITE_TAIL`: a dirty victim adds 100 CPU cycles before the fill. The write phases sum to
+///   98, so 2.5 cycles (5 ticks) are unaccounted for.
+/// - `WORD_LATENCY`: word `w` of a fill reaches the core `78 + 6w` cycles after the fill starts.
+///   The 6 cycles a word are the 2 SPI clocks that carry 4 bytes. The first word leaves the
+///   wire 55.5 cycles after the start, so it takes 22.5 cycles (45 ticks) more to reach the
+///   core.
+/// - `FETCH_AHEAD_DELAY`: the instruction fetch asks for the next line 3 cycles (6 ticks) after
+///   it holds word 7 of the line it runs in. Code that runs straight on through cold lines takes
+///   123 cycles a line on the board, where fills back to back would take 121.
+const READ_TAIL_TICKS: u64 = 14;
+const WRITE_TAIL_TICKS: u64 = 5;
+const WORD_LATENCY_TICKS: u64 = 45;
+const FETCH_AHEAD_DELAY_TICKS: u64 = 6;
+
+/// The most 4-byte words a line holds: a 64-byte data cache line.
+const MAX_LINE_WORDS: usize = 16;
+
+/// The CPU cycles a PSRAM line transaction takes on SPI0, and when each word of a fill reaches
+/// the core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PsramTiming {
-    /// Extra CPU cycles for a clean DCache line fill (read miss or write-allocate fill).
+    /// CPU cycles a clean line fill (read miss or write-allocate fill) holds SPI0 before the
+    /// next transaction can start.
     pub(crate) fill_cycles: u64,
-    /// Extra CPU cycles to write back an evicted dirty DCache line to PSRAM.
+    /// CPU cycles writing back an evicted dirty line holds SPI0 before the fill can start.
     pub(crate) writeback_cycles: u64,
+    /// CPU cycles from the start of a fill until word `w` of the line reaches the core.
+    pub(crate) word_ready: [u64; MAX_LINE_WORDS],
+    /// CPU cycles from the instruction fetch holding the last word of a line until it asks for
+    /// the next line.
+    pub(crate) fetch_ahead_delay: u64,
 }
 
 impl PsramTiming {
-    /// Computes line-fill and dirty-writeback CPU cycle penalties from SPI0's PSRAM registers,
-    /// the DCache line size (`line_bytes`), and the CPU cycle length in 480 MHz ticks (`cpu_ticks`).
+    /// Computes the line-fill and dirty-writeback occupancy of SPI0 and the arrival of each word
+    /// from SPI0's PSRAM registers, the cache line size (`line_bytes`), and the CPU cycle length
+    /// in 480 MHz ticks (`cpu_ticks`).
     ///
     /// Phase lengths follow ESP-IDF v5.5.5 `esp_psram_impl_octal.c` and APS6408L-3OBM-BA:
     /// - CS setup (`PREP`): `SPI_SMEM_CS_SETUP_TIME + 1` SPI clocks when `SPI_SMEM_CS_SETUP` is set.
@@ -199,12 +237,14 @@ impl PsramTiming {
     ///   `2 * (n - 1)` (`OCT_PSRAM_RD_DUMMY_BITLEN = 2*(10-1) = 18` -> `RDUMMY_CYCLELEN = 17` for
     ///   APS6408L's 10-clock fixed read latency; `OCT_PSRAM_WR_DUMMY_BITLEN = 2*(5-1) = 8` ->
     ///   `WDUMMY_CYCLELEN = 7` for its 5-clock write latency) because the octal DDR dummy counter
-    ///   ticks at `MSPI_CORE_CLK` (2x `SPI_CLK` at divider 2). Both read and write dummies use the
-    ///   same `(CYCLELEN + 1)` core-clock reading; a board capture (`board.txt`) is needed to
-    ///   settle the unit and any controller arbitration overhead.
+    ///   ticks at `MSPI_CORE_CLK` (2x `SPI_CLK` at divider 2). The fills measured on the
+    ///   JC3636K718 board agree with that reading.
     /// - Data: `line_bytes / 2` SPI clocks in octal DDR (8 lanes x 2 edges = 2 bytes/clock).
     /// - CS hold (`DONE`): `SPI_SMEM_CS_HOLD_TIME + 1` SPI clocks when `SPI_SMEM_CS_HOLD` is set.
     /// - CS high (`tSHSL`): `SPI_SMEM_CS_HOLD_DELAY + 1` MSPI core clocks.
+    ///
+    /// The fill and the writeback each add their measured tail, and each word its measured
+    /// latency, as [`READ_TAIL_TICKS`] says.
     pub(crate) fn compute(spi0: Spi0Regs, line_bytes: u32, cpu_ticks: u64) -> PsramTiming {
         let cpu_ticks = cpu_ticks.max(1);
         let (
@@ -265,16 +305,45 @@ impl PsramTiming {
             (3, 6, 4, 4, 3, 1, 2, 20, 8)
         };
 
+        let head_spi = cs_setup + cmd_spi + addr_spi;
         let data_spi = u64::from(line_bytes / 2);
-        let fill_ticks = (cs_setup + cmd_spi + addr_spi + data_spi + cs_hold) * spi_ticks
+        let fill_ticks = (head_spi + data_spi + cs_hold) * spi_ticks
             + (rd_dummy_core + cs_high_core) * core_ticks;
-        let wb_ticks = (cs_setup + cmd_spi + addr_spi + data_spi + cs_hold) * spi_ticks
+        let wb_ticks = (head_spi + data_spi + cs_hold) * spi_ticks
             + (wr_dummy_core + cs_high_core) * core_ticks;
+        // A word is 4 bytes, 2 SPI clocks in octal DDR.
+        let word_ticks = 2 * spi_ticks;
+        let first_ticks = head_spi * spi_ticks + rd_dummy_core * core_ticks + word_ticks;
+        let word_ready = std::array::from_fn(|w| {
+            (first_ticks + WORD_LATENCY_TICKS + w as u64 * word_ticks).div_ceil(cpu_ticks)
+        });
 
         PsramTiming {
-            fill_cycles: fill_ticks.div_ceil(cpu_ticks),
-            writeback_cycles: wb_ticks.div_ceil(cpu_ticks),
+            fill_cycles: (fill_ticks + READ_TAIL_TICKS).div_ceil(cpu_ticks),
+            writeback_cycles: (wb_ticks + WRITE_TAIL_TICKS).div_ceil(cpu_ticks),
+            word_ready,
+            fetch_ahead_delay: FETCH_AHEAD_DELAY_TICKS.div_ceil(cpu_ticks),
         }
+    }
+}
+
+/// SPI0's one queue of PSRAM line transactions, which the data cache's fills and writebacks
+/// and the instruction cache's fills share. A transaction asked for at cycle `at` starts at
+/// `at` or when the previous one leaves room, whichever is later. Times are CPU cycles, which
+/// both cores count on one clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Spi0Queue {
+    /// The first cycle the next transaction can start.
+    free: u64,
+}
+
+impl Spi0Queue {
+    /// Starts a transaction asked for at `at` that holds SPI0 for `cycles`, and returns its
+    /// start.
+    fn start(&mut self, at: u64, cycles: u64) -> u64 {
+        let start = at.max(self.free);
+        self.free = start + cycles;
+        start
     }
 }
 
@@ -283,6 +352,11 @@ impl PsramTiming {
 struct Line {
     tag: u32,
     dirty: bool,
+    /// The CPU cycle the line's fill started on SPI0. Word `w` reaches the core
+    /// `PsramTiming::word_ready[w]` later.
+    start: u64,
+    /// The line's place in its set's fill order: the line with the lowest goes first.
+    born: u64,
 }
 
 impl Default for Line {
@@ -290,6 +364,8 @@ impl Default for Line {
         Line {
             tag: INVALID_TAG,
             dirty: false,
+            start: 0,
+            born: 0,
         }
     }
 }
@@ -309,8 +385,8 @@ struct DCache {
     lines: Vec<Line>,
     /// Contiguous line data storage: slot `idx` holds `line_bytes` starting at `idx * line_bytes`.
     data: Vec<u8>,
-    /// 3-bit tree-PLRU state per 4-way set.
-    plru: Vec<u8>,
+    /// Fills so far, which orders each set's lines for replacement.
+    fills: u64,
 }
 
 /// Whether the chip has the geometry `EXTMEM_DCACHE_CTRL_REG` value `ctrl` sets. A 64 KB data
@@ -343,7 +419,7 @@ impl DCache {
             set_mask: (sets as u32) - 1,
             lines: vec![Line::default(); sets * DCACHE_WAYS],
             data: vec![0u8; size_bytes as usize],
-            plru: vec![0; sets],
+            fills: 0,
         }
     }
 
@@ -402,9 +478,6 @@ impl DCache {
             for way in 0..DCACHE_WAYS {
                 self.sync_slot(set, base + way, ram, writeback, clean, invalidate);
             }
-        }
-        if invalidate {
-            self.plru.fill(0);
         }
     }
 
@@ -465,43 +538,41 @@ impl DCache {
         }
     }
 
-    /// Updates 3-bit tree-PLRU bits for accessing `way` (0..4) in `set`.
+    /// The way a fill in `set` replaces: an empty way, or else the line filled first. A hit
+    /// does not change the order: on the JC3636K718 board, after four fills of one set and a
+    /// hit on the first, the next fill evicted that first line in every run.
     #[inline]
-    fn touch_plru(&mut self, set: usize, way: usize) {
-        let mut bits = self.plru[set];
-        let b0 = (way >> 1) & 1;
-        let b1 = way & 1;
-        // Point each visited node away from the accessed half.
-        bits = (bits & !1) | ((b0 ^ 1) as u8);
-        let n1 = 1 + b0;
-        bits = (bits & !(1 << n1)) | (((b1 ^ 1) as u8) << n1);
-        self.plru[set] = bits;
+    fn victim(&self, set: usize) -> usize {
+        let base = set * DCACHE_WAYS;
+        let ways = &self.lines[base..base + DCACHE_WAYS];
+        ways.iter()
+            .position(|line| line.tag == INVALID_TAG)
+            .unwrap_or_else(|| {
+                (0..DCACHE_WAYS)
+                    .min_by_key(|&way| ways[way].born)
+                    .expect("four ways")
+            })
     }
 
-    /// Picks the PLRU victim way (0..4) in `set`.
-    #[inline]
-    fn plru_victim(&self, set: usize) -> usize {
-        let bits = self.plru[set];
-        let b0 = usize::from(bits & 1);
-        let b1 = usize::from((bits >> (1 + b0)) & 1);
-        (b0 << 1) | b1
-    }
-
-    /// Finds or allocates the DCache slot for `phys_addr` (writing back an evicted dirty line
-    /// and filling the requested line from `ram` on a miss). Returns `(slot_idx, wait_cycles)`.
+    /// Finds or allocates the DCache slot for `phys_addr`, asked for at CPU cycle `now`, and
+    /// returns `(slot_idx, wait_cycles)`. A hit waits for its word when the line is still
+    /// filling. A miss writes back a dirty victim, then fills the line from `ram`, each a
+    /// transaction on `queue`, and waits until its word arrives.
     #[inline]
     fn resolve(
         &mut self,
         phys_addr: u32,
         write: bool,
         ram: &mut PagedRam,
-        timing: PsramTiming,
+        timing: &PsramTiming,
+        queue: &mut Spi0Queue,
+        now: u64,
     ) -> (usize, u64) {
         let line_idx = phys_addr >> self.line_shift;
         let set = (line_idx & self.set_mask) as usize;
         let tag = line_idx >> self.set_shift;
         let base = set * DCACHE_WAYS;
-        let mut empty_way = None;
+        let word = ((phys_addr & (self.line_bytes - 1)) >> 2) as usize;
         for way in 0..DCACHE_WAYS {
             let slot_idx = base + way;
             let slot = &mut self.lines[slot_idx];
@@ -509,70 +580,100 @@ impl DCache {
                 if write {
                     slot.dirty = true;
                 }
-                self.touch_plru(set, way);
-                return (slot_idx, 0);
-            }
-            if slot.tag == INVALID_TAG && empty_way.is_none() {
-                empty_way = Some(way);
+                let ready = slot.start + timing.word_ready[word];
+                return (slot_idx, ready.saturating_sub(now));
             }
         }
-        let victim = empty_way.unwrap_or_else(|| self.plru_victim(set));
+        let victim = self.victim(set);
         let slot_idx = base + victim;
         let evicted = self.lines[slot_idx];
         let start = self.slot_offset(slot_idx);
         let end = start + (self.line_bytes as usize);
-        let mut wait = timing.fill_cycles;
         if evicted.tag != INVALID_TAG && evicted.dirty {
             let evict_phys = self.line_phys(set, evicted.tag);
             ram.write_bytes(evict_phys, &self.data[start..end]);
-            wait += timing.writeback_cycles;
+            queue.start(now, timing.writeback_cycles);
         }
         let fill_phys = line_idx << self.line_shift;
         ram.read_bytes(fill_phys, &mut self.data[start..end]);
-        self.lines[slot_idx] = Line { tag, dirty: write };
-        self.touch_plru(set, victim);
-        (slot_idx, wait)
+        let fill = queue.start(now, timing.fill_cycles);
+        self.fills += 1;
+        self.lines[slot_idx] = Line {
+            tag,
+            dirty: write,
+            start: fill,
+            born: self.fills,
+        };
+        (slot_idx, fill + timing.word_ready[word] - now)
     }
 
-    /// Loads `width` bytes from cached PSRAM at `phys_addr`, returning `(value, wait_cycles)`.
+    /// The slot holding the line of `phys_addr`, if any.
+    #[inline]
+    fn find(&self, phys_addr: u32) -> Option<usize> {
+        let line_idx = phys_addr >> self.line_shift;
+        let set = (line_idx & self.set_mask) as usize;
+        let tag = line_idx >> self.set_shift;
+        let base = set * DCACHE_WAYS;
+        (base..base + DCACHE_WAYS).find(|&slot| self.lines[slot].tag == tag)
+    }
+
+    /// The `width` bytes at `phys_addr` in slot `slot_idx`, zero-extended.
+    #[inline]
+    fn read(&self, slot_idx: usize, phys_addr: u32, width: Width) -> u32 {
+        let off = (phys_addr & (self.line_bytes - 1)) as usize;
+        let len = width.bytes() as usize;
+        debug_assert!(off + len <= self.line_bytes as usize);
+        let at = self.slot_offset(slot_idx) + off;
+        self.data[at..at + len]
+            .iter()
+            .rev()
+            .fold(0u32, |acc, &b| (acc << 8) | u32::from(b))
+    }
+
+    /// A load of `width` bytes at `phys_addr` at CPU cycle `now` when the line is held, as
+    /// `(value, wait_cycles)`. A hit changes nothing in the cache.
+    #[inline]
+    fn load_hit(
+        &self,
+        phys_addr: u32,
+        width: Width,
+        timing: &PsramTiming,
+        now: u64,
+    ) -> Option<(u32, u64)> {
+        let slot_idx = self.find(phys_addr)?;
+        let word = ((phys_addr & (self.line_bytes - 1)) >> 2) as usize;
+        let ready = self.lines[slot_idx].start + timing.word_ready[word];
+        Some((
+            self.read(slot_idx, phys_addr, width),
+            ready.saturating_sub(now),
+        ))
+    }
+
+    /// Loads `width` bytes from cached PSRAM at `phys_addr` at CPU cycle `now`, returning
+    /// `(value, wait_cycles)`.
     #[inline]
     fn load(
         &mut self,
         phys_addr: u32,
         width: Width,
         ram: &mut PagedRam,
-        timing: PsramTiming,
+        timing: &PsramTiming,
+        queue: &mut Spi0Queue,
+        now: u64,
     ) -> (u32, u64) {
-        let (slot_idx, wait) = self.resolve(phys_addr, false, ram, timing);
-        let off = (phys_addr & (self.line_bytes - 1)) as usize;
-        let len = width.bytes() as usize;
-        debug_assert!(off + len <= self.line_bytes as usize);
-        let at = self.slot_offset(slot_idx) + off;
-        let value = self.data[at..at + len]
-            .iter()
-            .rev()
-            .fold(0u32, |acc, &b| (acc << 8) | u32::from(b));
-        (value, wait)
+        let (slot_idx, wait) = self.resolve(phys_addr, false, ram, timing, queue, now);
+        (self.read(slot_idx, phys_addr, width), wait)
     }
 
-    /// Stores `width` bytes to cached PSRAM at `phys_addr` (keeping dirty bytes in the cache line
-    /// until written back or evicted), returning `wait_cycles`.
+    /// Writes `width` bytes of `value` at `phys_addr` into slot `slot_idx`, which `resolve` gave
+    /// for a store. The bytes stay dirty in the line until written back or evicted.
     #[inline]
-    fn store(
-        &mut self,
-        phys_addr: u32,
-        width: Width,
-        value: u32,
-        ram: &mut PagedRam,
-        timing: PsramTiming,
-    ) -> u64 {
-        let (slot_idx, wait) = self.resolve(phys_addr, true, ram, timing);
+    fn write(&mut self, slot_idx: usize, phys_addr: u32, width: Width, value: u32) {
         let off = (phys_addr & (self.line_bytes - 1)) as usize;
         let len = width.bytes() as usize;
         debug_assert!(off + len <= self.line_bytes as usize);
         let at = self.slot_offset(slot_idx) + off;
         self.data[at..at + len].copy_from_slice(&value.to_le_bytes()[..len]);
-        wait
     }
 }
 
@@ -587,15 +688,17 @@ pub(crate) struct Psram {
     dcache_ctrl_geom: u32,
     /// Data-bearing DCache behind `Arc` so checkpoints share it until mutated.
     dcache: Arc<DCache>,
-    /// Cached CPU wait cycles for line fills and dirty writebacks.
+    /// SPI0 time of a data cache line fill or dirty writeback.
     timing: PsramTiming,
+    /// SPI0's queue of line transactions.
+    queue: Spi0Queue,
     /// The last `EXTMEM_ICACHE_CTRL_REG` value written.
     icache_ctrl: u32,
     /// The instruction cache, from the first instruction-bus access to a PSRAM page on. Behind
     /// `Arc` so checkpoints share it until it changes.
     icache: Option<Arc<ICache>>,
-    /// CPU wait cycles for an instruction cache line fill from PSRAM.
-    icache_fill_cycles: u64,
+    /// SPI0 time of an instruction cache line fill.
+    icache_timing: PsramTiming,
 }
 
 impl Psram {
@@ -620,8 +723,7 @@ impl Psram {
         let default_ctrl = 1 << 3;
         let dcache = DCache::from_ctrl(default_ctrl);
         let timing = PsramTiming::compute(Spi0Regs::default(), dcache.line_bytes, 2);
-        let icache_fill_cycles =
-            PsramTiming::compute(Spi0Regs::default(), icache::line_bytes(0), 2).fill_cycles;
+        let icache_timing = PsramTiming::compute(Spi0Regs::default(), icache::line_bytes(0), 2);
         Psram {
             kind,
             ram: PagedRam::new(0, kind.size_bytes()),
@@ -629,9 +731,10 @@ impl Psram {
             dcache_ctrl_geom: default_ctrl & 0x1c,
             dcache: Arc::new(dcache),
             timing,
+            queue: Spi0Queue::default(),
             icache_ctrl: 0,
             icache: None,
-            icache_fill_cycles,
+            icache_timing,
         }
     }
 
@@ -663,8 +766,8 @@ impl Psram {
     /// Recomputes cached fill and writeback CPU cycle costs from SPI0 registers and CPU clock.
     pub(crate) fn recompute_timing(&mut self, spi0: Spi0Regs, cpu_ticks: u64) {
         self.timing = PsramTiming::compute(spi0, self.dcache.line_bytes, cpu_ticks);
-        self.icache_fill_cycles =
-            PsramTiming::compute(spi0, icache::line_bytes(self.icache_ctrl), cpu_ticks).fill_cycles;
+        self.icache_timing =
+            PsramTiming::compute(spi0, icache::line_bytes(self.icache_ctrl), cpu_ticks);
     }
 
     /// Whether the chip has the data cache geometry `EXTMEM_DCACHE_CTRL_REG` sets. A PSRAM
@@ -714,10 +817,23 @@ impl Psram {
     }
 
     /// The word at instruction-bus address `addr`, a multiple of 4, when the running instruction
-    /// cache holds its line.
+    /// cache holds its line, and the CPU cycle the word at `needs`, in the same line, reaches the
+    /// core, which is later than now while the line fills.
     #[inline]
-    pub(crate) fn icache_hit(&mut self, addr: u32) -> Option<u32> {
-        Arc::make_mut(self.icache.as_mut()?).hit(addr)
+    pub(crate) fn icache_hit(&mut self, addr: u32, needs: u32) -> Option<(u32, u64)> {
+        let timing = self.icache_timing;
+        let cache = Arc::make_mut(self.icache.as_mut()?);
+        let (word, slot) = cache.hit(addr)?;
+        Some((word, cache.ready(slot, needs, &timing)))
+    }
+
+    /// The cycle the word at instruction-bus address `addr` reaches the core, when the running
+    /// instruction cache holds or fills its line. Looking does not count as a use of the line.
+    #[inline]
+    pub(crate) fn icache_ready(&self, addr: u32) -> Option<u64> {
+        let cache = self.icache.as_deref()?;
+        let slot = cache.holds(addr)?;
+        Some(cache.ready(slot, addr, &self.icache_timing))
     }
 
     /// The running instruction cache's line size, in bytes.
@@ -727,28 +843,44 @@ impl Psram {
             .map_or(icache::line_bytes(self.icache_ctrl), ICache::line_bytes)
     }
 
-    /// Fills the line of instruction-bus address `addr` from `bytes`, read through the MMU, and
-    /// returns the word at `addr`.
+    /// CPU cycles from the instruction fetch holding the last word of a line until it asks for
+    /// the next line.
+    pub(crate) fn fetch_ahead_delay(&self) -> u64 {
+        self.icache_timing.fetch_ahead_delay
+    }
+
+    /// Fills the line of instruction-bus address `addr` from `bytes`, read through the MMU from
+    /// flash, which costs no time, and returns the word at `addr`.
     pub(crate) fn icache_fill(&mut self, addr: u32, bytes: &[u8]) -> u32 {
         let cache = self.icache.as_mut().expect("a running instruction cache");
-        Arc::make_mut(cache).fill(addr, bytes)
+        Arc::make_mut(cache).fill(addr, bytes, icache::UNTIMED)
     }
 
     /// Fills the line of instruction-bus address `addr` from PSRAM at `phys`, the line's first
-    /// byte, and returns the word at `addr` and the CPU cycles the fill stalls. The fill reads
+    /// byte, as a transaction asked for on SPI0 at CPU cycle `at`. Returns the word at `addr`
+    /// and the cycle the word at `needs`, in the same line, reaches the core. The fill reads
     /// PSRAM itself, not the data cache, so a store the data cache has not written back is not
     /// in it.
-    pub(crate) fn icache_fill_psram(&mut self, addr: u32, phys: u32) -> (u32, u64) {
+    pub(crate) fn icache_fill_psram(
+        &mut self,
+        addr: u32,
+        phys: u32,
+        needs: u32,
+        at: u64,
+    ) -> (u32, u64) {
         let mut line = [0u8; 32];
         let line = &mut line[..self.icache_line_bytes() as usize];
         self.ram.read_bytes(phys, line);
-        let word = self.icache_fill(addr, line);
-        (word, self.icache_fill_cycles)
+        let timing = self.icache_timing;
+        let start = self.queue.start(at, timing.fill_cycles);
+        let cache = Arc::make_mut(self.icache.as_mut().expect("a running instruction cache"));
+        let (word, slot) = cache.fill_slot(addr, line, start);
+        (word, cache.ready(slot, needs, &timing))
     }
 
     #[cfg(test)]
-    pub(crate) fn icache_fill_cycles(&self) -> u64 {
-        self.icache_fill_cycles
+    pub(crate) fn icache_timing(&self) -> PsramTiming {
+        self.icache_timing
     }
 
     /// Applies an `EXTMEM_DCACHE_SYNC_CTRL_REG` invalidate / writeback / clean operation per
@@ -893,16 +1025,38 @@ impl Psram {
         Ok(())
     }
 
-    /// Cached data-bus load from physical PSRAM address `phys_addr`. Returns `(value, wait_cycles)`.
+    /// Cached data-bus load from physical PSRAM address `phys_addr` at CPU cycle `now`. Returns
+    /// `(value, wait_cycles)`.
     #[inline]
-    pub(crate) fn load(&mut self, phys_addr: u32, width: Width) -> (u32, u64) {
-        Arc::make_mut(&mut self.dcache).load(phys_addr, width, &mut self.ram, self.timing)
+    pub(crate) fn load(&mut self, phys_addr: u32, width: Width, now: u64) -> (u32, u64) {
+        if let Some(hit) = self.dcache.load_hit(phys_addr, width, &self.timing, now) {
+            return hit;
+        }
+        Arc::make_mut(&mut self.dcache).load(
+            phys_addr,
+            width,
+            &mut self.ram,
+            &self.timing,
+            &mut self.queue,
+            now,
+        )
     }
 
-    /// Cached data-bus store to physical PSRAM address `phys_addr`. Returns `wait_cycles`.
+    /// Cached data-bus store to physical PSRAM address `phys_addr` at CPU cycle `now`. Returns
+    /// `wait_cycles`.
     #[inline]
-    pub(crate) fn store(&mut self, phys_addr: u32, width: Width, value: u32) -> u64 {
-        Arc::make_mut(&mut self.dcache).store(phys_addr, width, value, &mut self.ram, self.timing)
+    pub(crate) fn store(&mut self, phys_addr: u32, width: Width, value: u32, now: u64) -> u64 {
+        let dcache = Arc::make_mut(&mut self.dcache);
+        let (slot_idx, wait) = dcache.resolve(
+            phys_addr,
+            true,
+            &mut self.ram,
+            &self.timing,
+            &mut self.queue,
+            now,
+        );
+        dcache.write(slot_idx, phys_addr, width, value);
+        wait
     }
 }
 
@@ -971,10 +1125,10 @@ mod tests {
         assert_eq!(psram.read_mode_regs(8, 1), Ok(vec![0x03]));
     }
 
-    #[test]
-    fn timing_matches_80mhz_octal_ddr_phase_math_at_240mhz_cpu() {
-        // Exact SPI0 registers IDF's `esp_psram_impl_octal.c` programs for 80 MHz Octal DDR.
-        let spi0 = Spi0Regs {
+    /// SPI0 as IDF's `esp_psram_impl_octal.c` programs it for 80 MHz octal DDR, with the MSPI
+    /// timing tuning word `cali`.
+    fn idf_80m_spi0(cali: u32) -> Spi0Regs {
+        Spi0Regs {
             cache_sctrl: SCTRL_SRAM_OCT
                 | SCTRL_USR_RD_SRAM_DUMMY
                 | SCTRL_USR_WR_SRAM_DUMMY
@@ -983,35 +1137,60 @@ mod tests {
                 | (7 << 22),
             sram_drd_cmd: 15 << 28,
             sram_clk: (1 << 16) | 1, // div 2 -> 80 MHz from 160 MHz core clock
-            smem_timing_cali: SMEM_TIMING_CLK_ENA | SMEM_TIMING_CALI | (2 << 2),
+            smem_timing_cali: cali,
             smem_din_mode: 0x0492_4924,
             smem_din_num: 0,
             smem_ac: AC_CS_SETUP | AC_CS_HOLD | (3 << 2) | (3 << 7) | (2 << 25),
             core_clk_sel: 2, // 160 MHz
-        };
-        // 32-byte DCache line at 240 MHz CPU (2 ticks per CPU cycle):
-        // fill = (4+1+2+16+4)*6 + (18+2+3)*3 = 162 + 69 = 231 ticks -> ceil(231/2) = 116 cycles
-        // wb   = (4+1+2+16+4)*6 + (8+3)*3    = 162 + 33 = 195 ticks -> ceil(195/2) = 98 cycles
-        let t = PsramTiming::compute(spi0, 32, 2);
-        assert_eq!(t.fill_cycles, 116);
-        assert_eq!(t.writeback_cycles, 98);
+        }
+    }
+
+    #[test]
+    fn timing_follows_the_registers_and_the_board_at_240mhz_cpu() {
+        // The JC3636K718 board's tuning point, extra dummy 1 (`TIMING_CALI` = 0x7), with a
+        // 32-byte line at 240 MHz CPU (2 ticks per CPU cycle):
+        // fill = (4+1+2+16+4)*6 + (18+1+3)*3 = 162 + 66 = 228 ticks, + 14 -> 121 cycles
+        // wb   = (4+1+2+16+4)*6 + (8+3)*3    = 162 + 33 = 195 ticks, + 5  -> 100 cycles
+        // word w = (4+1+2)*6 + 19*3 + 12 + 45 + 12w = 156 + 12w ticks -> 78 + 6w cycles
+        let t = PsramTiming::compute(idf_80m_spi0(0x7), 32, 2);
+        assert_eq!(t.fill_cycles, 121);
+        assert_eq!(t.writeback_cycles, 100);
+        assert_eq!(t.word_ready[..8], [78, 84, 90, 96, 102, 108, 114, 120]);
+        assert_eq!(t.fetch_ahead_delay, 3);
+        // The tuning point orbe's sampling eye picks, extra dummy 2, costs one MSPI core clock
+        // more on every read: 1.5 CPU cycles, rounded up.
+        let t = PsramTiming::compute(idf_80m_spi0(0xb), 32, 2);
+        assert_eq!(t.fill_cycles, 123);
+        assert_eq!(t.writeback_cycles, 100);
+        assert_eq!(t.word_ready[..8], [80, 86, 92, 98, 104, 110, 116, 122]);
+        // A 16-byte line holds SPI0 8 SPI clocks less, and its words arrive as before.
+        let t16 = PsramTiming::compute(idf_80m_spi0(0xb), 16, 2);
+        assert_eq!(t16.fill_cycles, 123 - 24);
+        assert_eq!(t16.word_ready, t.word_ready);
     }
 
     #[test]
     fn dcache_holds_dirty_data_through_writeback_clean_invalidate_and_eviction() {
         let mut psram = Psram::new(PsramKind::Octal8Mb);
-        let fill = psram.timing().fill_cycles;
+        // Each access comes 1000 cycles after the last, with SPI0 idle, so a miss on word 0
+        // waits for word 0 alone.
+        let mut now = 0;
+        let mut at = || {
+            now += 1000;
+            now
+        };
+        let miss = psram.timing().word_ready[0];
         let wb = psram.timing().writeback_cycles;
-        assert_eq!(fill, 116);
-        assert_eq!(wb, 98);
+        assert_eq!(miss, 80);
+        assert_eq!(wb, 100);
 
         // First read of line 0 misses; second word in same 32-byte line hits.
-        assert_eq!(psram.load(0x0000, Width::Word), (0, fill));
-        assert_eq!(psram.load(0x0004, Width::Word), (0, 0));
+        assert_eq!(psram.load(0x0000, Width::Word, at()), (0, miss));
+        assert_eq!(psram.load(0x0004, Width::Word, at()), (0, 0));
 
         // Store X to line 0 hits (0 cycles) and stays in DCache only until writeback or eviction.
-        assert_eq!(psram.store(0x0000, Width::Word, 0x1111_1111), 0);
-        assert_eq!(psram.load(0x0000, Width::Word), (0x1111_1111, 0));
+        assert_eq!(psram.store(0x0000, Width::Word, 0x1111_1111, at()), 0);
+        assert_eq!(psram.load(0x0000, Width::Word, at()), (0x1111_1111, 0));
         assert_eq!(
             psram.ram.read(0x0000, Width::Word),
             0,
@@ -1021,45 +1200,86 @@ mod tests {
         // WRITEBACK flushes X to backing PSRAM and keeps the line valid (next load hits).
         psram.sync_dcache(SYNC_WRITEBACK, 0, 0, None);
         assert_eq!(psram.ram.read(0x0000, Width::Word), 0x1111_1111);
-        assert_eq!(psram.load(0x0000, Width::Word), (0x1111_1111, 0));
+        assert_eq!(psram.load(0x0000, Width::Word, at()), (0x1111_1111, 0));
 
         // Store Y (dirty), then INVALIDATE without writeback: dirty Y is discarded and reload sees X.
-        assert_eq!(psram.store(0x0000, Width::Word, 0x2222_2222), 0);
-        assert_eq!(psram.load(0x0000, Width::Word), (0x2222_2222, 0));
+        assert_eq!(psram.store(0x0000, Width::Word, 0x2222_2222, at()), 0);
+        assert_eq!(psram.load(0x0000, Width::Word, at()), (0x2222_2222, 0));
         psram.sync_dcache(SYNC_INVALIDATE, 0, 0, None);
-        assert_eq!(psram.load(0x0000, Width::Word), (0x1111_1111, fill));
+        assert_eq!(psram.load(0x0000, Width::Word, at()), (0x1111_1111, miss));
 
         // Store Z (dirty), then CLEAN: clears dirty bit without writing back to PSRAM.
         // Line stays valid with Z on hit, but eviction costs fill only (no writeback) and loses Z.
-        assert_eq!(psram.store(0x0000, Width::Word, 0x3333_3333), 0);
+        assert_eq!(psram.store(0x0000, Width::Word, 0x3333_3333, at()), 0);
         psram.sync_dcache(SYNC_CLEAN, 0, 0, None);
         assert_eq!(psram.ram.read(0x0000, Width::Word), 0x1111_1111);
-        assert_eq!(psram.load(0x0000, Width::Word), (0x3333_3333, 0));
+        assert_eq!(psram.load(0x0000, Width::Word, at()), (0x3333_3333, 0));
 
         // Fill the other 3 ways of set 0 (4-way 32 KB 32 B -> 256 sets -> stride 8192 B = 0x2000).
-        // The 5th line evicts the cleaned way 0 with NO writeback penalty, and Z is dropped.
+        // The 5th line evicts the cleaned way 0, the first filled, with NO writeback, and Z is
+        // dropped.
         for k in 1..4u32 {
-            assert_eq!(psram.load(k * 0x2000, Width::Word), (0, fill));
+            assert_eq!(psram.load(k * 0x2000, Width::Word, at()), (0, miss));
         }
-        assert_eq!(psram.load(4 * 0x2000, Width::Word), (0, fill));
+        assert_eq!(psram.load(4 * 0x2000, Width::Word, at()), (0, miss));
         assert_eq!(psram.ram.read(0x0000, Width::Word), 0x1111_1111);
 
-        // Now dirty way 1 (`0x2000`) and evict all 4 ways of set 0: dirty eviction charges
-        // fill + wb and commits the dirty word to backing PSRAM.
+        // Now dirty way 0 (`0x0000`) and evict all 4 ways of set 0: the dirty eviction writes
+        // back first, then fills, and commits the dirty word to backing PSRAM.
         psram.sync_dcache(SYNC_INVALIDATE, 0, 0, None);
-        assert_eq!(psram.store(0x0000, Width::Word, 0x1234_5678), fill);
+        assert_eq!(psram.store(0x0000, Width::Word, 0x1234_5678, at()), miss);
         for k in 1..4u32 {
-            assert_eq!(psram.load(k * 0x2000, Width::Word), (0, fill));
+            assert_eq!(psram.load(k * 0x2000, Width::Word, at()), (0, miss));
         }
-        assert_eq!(psram.load(4 * 0x2000, Width::Word), (0, fill + wb));
+        assert_eq!(psram.load(4 * 0x2000, Width::Word, at()), (0, wb + miss));
         assert_eq!(psram.ram.read(0x0000, Width::Word), 0x1234_5678);
+    }
+
+    #[test]
+    fn a_miss_waits_for_its_word_and_queues_behind_spi0() {
+        let mut psram = Psram::new(PsramKind::Octal8Mb);
+        let t = psram.timing();
+        // Word 5 of an idle line arrives 5 words after word 0.
+        assert_eq!(psram.load(0x0014, Width::Word, 1000).1, t.word_ready[5]);
+        // A second access to the filling line waits for its own word: word 7, and word 0 at once.
+        assert_eq!(psram.load(0x001c, Width::Word, 1000).1, t.word_ready[7]);
+        assert_eq!(psram.load(0x0000, Width::Word, 1000).1, t.word_ready[0]);
+        assert_eq!(psram.load(0x0000, Width::Word, 1000 + t.word_ready[0]).1, 0);
+        // A store waits as a load does.
+        assert_eq!(psram.store(0x0018, Width::Word, 1, 1000), t.word_ready[6]);
+        // A miss 10 cycles after the first starts when SPI0 frees, a fill later.
+        let wait = psram.load(0x0020, Width::Word, 1010).1;
+        assert_eq!(wait, t.fill_cycles - 10 + t.word_ready[0]);
+        // A store miss queues the same way.
+        let wait = psram.store(0x0040, Width::Word, 1, 1010);
+        assert_eq!(wait, 2 * t.fill_cycles - 10 + t.word_ready[0]);
+        // Long after, SPI0 is idle again.
+        assert_eq!(psram.load(0x0060, Width::Word, 5000).1, t.word_ready[0]);
+    }
+
+    #[test]
+    fn replacement_is_first_in_first_out_and_ignores_hits() {
+        let mut psram = Psram::new(PsramKind::Octal8Mb);
+        let mut now = 0;
+        let mut miss = |psram: &mut Psram, addr: u32| {
+            now += 1000;
+            psram.load(addr, Width::Word, now).1 > 0
+        };
+        // Four lines of set 0, a hit on the first, then a fifth line: the first goes.
+        for k in 0..4u32 {
+            assert!(miss(&mut psram, k * 0x2000));
+        }
+        assert!(!miss(&mut psram, 0));
+        assert!(miss(&mut psram, 4 * 0x2000));
+        assert!(!miss(&mut psram, 0x2000), "line 1 stays");
+        assert!(miss(&mut psram, 0), "line 0, the first filled, went");
     }
 
     #[test]
     fn cloning_psram_shares_unwritten_pages_and_copies_only_written_ones() {
         let mut psram = Psram::new(PsramKind::Octal8Mb);
-        psram.store(0x0000, Width::Word, 0xaaaa_bbbb);
-        psram.store(0x2000, Width::Word, 0xcccc_dddd);
+        psram.store(0x0000, Width::Word, 0xaaaa_bbbb, 0);
+        psram.store(0x2000, Width::Word, 0xcccc_dddd, 0);
         assert_eq!(psram.page_copies(), 0, "dirty writes live in DCache first");
         psram.sync_dcache(SYNC_WRITEBACK, 0, 0, None);
         assert_eq!(psram.page_copies(), 2);
@@ -1067,7 +1287,7 @@ mod tests {
         let snap = psram.clone();
         // Modifying page 0 and writing back copies only page 0, leaving page 2 and the other
         // 2046 pages shared.
-        psram.store(0x0004, Width::Word, 0x1111_2222);
+        psram.store(0x0004, Width::Word, 0x1111_2222, 0);
         psram.sync_dcache(SYNC_WRITEBACK, 0, 0, None);
         assert_eq!(psram.page_copies(), 3);
         assert_eq!(snap.ram.read(0x0004, Width::Word), 0);
