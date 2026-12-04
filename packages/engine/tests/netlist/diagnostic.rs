@@ -62,6 +62,10 @@ fn samples() -> Vec<Diagnostic> {
         Diagnostic::NetFloating {
             net: Ref::Net(name("isle")),
         },
+        Diagnostic::NoSupply {
+            part: part("u1"),
+            pins: vec!["VCC", "AVCC"],
+        },
         Diagnostic::SolverSingular {
             at: Time::ZERO,
             unknown: part("v2"),
@@ -294,6 +298,7 @@ fn severity_refs_and_time_follow_the_variant() {
             "netlist.value",
             "netlist.ground",
             "net.floating",
+            "scene.no_supply",
             "solver.singular",
             "solver.nonfinite",
             "solver.too_large",
@@ -323,6 +328,7 @@ fn severity_refs_and_time_follow_the_variant() {
     for diagnostic in &found {
         let code = diagnostic.code();
         let warning = code == "net.floating"
+            || code == "scene.no_supply"
             || code.starts_with("rating.")
             || code == "regulator.current_limit"
             || code == "mosfet.body_diode"
@@ -390,6 +396,13 @@ fn severity_refs_and_time_follow_the_variant() {
     assert_eq!(
         by_code(&found, "net.floating").refs(),
         vec!["#net.isle".parse().unwrap()]
+    );
+    let no_supply = serde_json::to_string(by_code(&found, "scene.no_supply")).unwrap();
+    assert!(
+        no_supply.contains(
+            r##""severity":"warning","refs":["#u1"],"t_ps":null,"message":"#u1 has no supply: no source reaches its VCC or AVCC, so it stays off and its firmware will not run","data":{"pins":["VCC","AVCC"]}"##
+        ),
+        "{no_supply}"
     );
     assert_eq!(
         by_code(&found, "solver.singular").refs(),

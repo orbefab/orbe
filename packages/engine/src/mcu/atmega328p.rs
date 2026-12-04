@@ -330,6 +330,15 @@ impl Atmega328p {
     /// The flash, 32 KB, DS40002061B Table 2-1.
     pub const FLASH_BYTES: usize = orbe_microchip::FLASH_BYTES;
 
+    /// The pins it draws its supply from, `VCC` and `AVCC` (DS40002061B §1.1.1 and §1.1.6),
+    /// with their nets.
+    pub(crate) fn supply_pins(&self) -> Vec<(&'static str, NetId)> {
+        [Pad::Vcc, Pad::Avcc]
+            .into_iter()
+            .filter_map(|pad| Some((Atmega328p::PINS[package_pin(pad)], self.net(pad)?)))
+            .collect()
+    }
+
     /// The net of `pad`'s pin, `None` for `ADC6` or `ADC7` when the part leaves it out.
     fn net(&self, pad: Pad) -> Option<NetId> {
         let name = Atmega328p::PINS[package_pin(pad)];
