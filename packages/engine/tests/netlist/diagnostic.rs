@@ -265,7 +265,7 @@ fn codes_are_unique_and_match_the_grammar() {
         assert!(is_code(code), "{code}");
         assert!(seen.insert(code), "duplicate code {code}");
     }
-    assert_eq!(seen.len(), 34);
+    assert_eq!(seen.len(), 35);
 }
 
 /// `docs/engine/diagnostics.md` gives each code its own `## <code>` heading.
