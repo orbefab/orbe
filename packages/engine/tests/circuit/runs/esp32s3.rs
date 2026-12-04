@@ -13,7 +13,7 @@ use orbe_scratch::Scratch;
 use crate::runs::common;
 use common::{repo, run_netlist};
 use orbe_engine::blob::{Blobs, Sha256};
-use orbe_engine::{Refused, Session};
+use orbe_engine::{Refused, Session, Status};
 
 fn example() -> serde_json::Value {
     serde_json::from_slice(
@@ -536,6 +536,95 @@ fn ledc_duties(duties: &[u32]) -> Vec<u8> {
     }
     let (literals, code) = stores(&pairs);
     program(&literals, &code)
+}
+
+/// `netlist` stopping at `stop_ps`, with its step and grid no longer than the run.
+fn stopping_at(netlist: &mut serde_json::Value, stop_ps: u64) {
+    let transient = &mut netlist["analysis"]["transient"];
+    transient["stop_ps"] = stop_ps.into();
+    for field in ["max_step_ps", "grid_ps"] {
+        let step = transient[field].as_u64().unwrap().min(stop_ps);
+        transient[field] = step.into();
+    }
+}
+
+/// The half duty of the test above, run to a stop on a tick where the PWM moves GPIO21, whose
+/// edge lands 1 ps later. The run ends at its stop with every edge before it, as a stop 1 ps
+/// either side does. At 675,000 ps the duty row ends on the tick of the first edge.
+#[test]
+fn a_run_that_stops_on_a_pwm_edge_ends_there() {
+    let bytes = ledc_duties(&[1]);
+    for stop_ps in [675_000, 700_000, 724_999, 725_000, 725_001, 2_000_000] {
+        let dir = Scratch::new();
+        let blobs = dir.join("blobs");
+        fs::create_dir_all(&blobs).unwrap();
+        fs::write(blobs.join(Sha256::of(&bytes).to_string()), &bytes).unwrap();
+        let mut netlist = netlist_for(&bytes, stop_ps);
+        stopping_at(&mut netlist, stop_ps);
+        let (code, doc) = run(&dir, &netlist, &[]);
+        assert_eq!(
+            (code, doc["status"].as_str()),
+            (0, Some("ok")),
+            "{stop_ps}: {doc}"
+        );
+        let vcd = fs::read_to_string(dir.join("out/traces/logic.vcd")).unwrap();
+        let pwm: Vec<(u64, char)> = (0..)
+            .map(|k| (675_001 + 25_000 * k, if k % 2 == 0 { '1' } else { '0' }))
+            .take_while(|&(at, _)| at < stop_ps)
+            .collect();
+        assert_eq!(gpio21_edges(&vcd), pwm, "{stop_ps}");
+    }
+}
+
+/// The run above to 725,000 ps as a session advanced in pieces, each ending on or beside an
+/// edge's tick, ends at its stop as one call does.
+#[test]
+fn a_session_advanced_onto_pwm_edges_in_pieces_ends_on_one() {
+    let bytes = ledc_duties(&[1]);
+    let mut netlist = netlist_for(&bytes, 725_000);
+    stopping_at(&mut netlist, 725_000);
+    let json = serde_json::to_vec(&netlist).unwrap();
+    let mut blobs = Blobs::new();
+    blobs.add(bytes.into());
+    for pieces in [
+        &[700_000, 712_345, 724_999][..],
+        &[675_000, 700_000, 700_001],
+    ] {
+        let mut session = Session::open_json(&json, &blobs).unwrap();
+        for &to in pieces {
+            assert_eq!(session.advance_to(Time::from_ps(to)), Status::Running);
+        }
+        assert_eq!(
+            session.advance_to(Time::from_ps(725_000)),
+            Status::Stopped,
+            "{pieces:?}: {:?}",
+            session.diagnostics()
+        );
+        assert_eq!(session.now(), Time::from_ps(725_000));
+    }
+}
+
+/// The screen example stopped on the tick where its backlight PWM next moves GPIO21, and 1 ps
+/// either side, ends ok each time.
+#[test]
+fn the_screen_example_stopped_on_a_backlight_edge_ends_there() {
+    let folder = repo("packages/engine/tests/circuits/esp32s3-screen");
+    let mut blobs = common::examples::blob_dirs(&folder);
+    blobs.push(folder.join("blobs"));
+    let blobs: Vec<&Path> = blobs.iter().map(PathBuf::as_path).collect();
+    let example: serde_json::Value =
+        serde_json::from_slice(&fs::read(folder.join("netlist.json")).unwrap()).unwrap();
+    for stop_ps in [434_109_070_833, 434_109_070_834, 434_109_070_835] {
+        let dir = Scratch::new();
+        let mut netlist = example.clone();
+        stopping_at(&mut netlist, stop_ps);
+        let (code, doc) = run(&dir, &netlist, &blobs);
+        assert_eq!(
+            (code, doc["status"].as_str()),
+            (0, Some("ok")),
+            "{stop_ps}: {doc}"
+        );
+    }
 }
 
 /// Runs `bytes` for `stop_ps` on the example board with an ST77916 whose VCC is on `panel_vcc`

@@ -68,7 +68,8 @@ pub struct Bridge {
     /// A stop the chip reported whose time is past the last limit, which the first call
     /// through that time stops at.
     held: Option<(Time, Held)>,
-    /// The latest time this copy has given the host.
+    /// The latest time this copy has given the host: its last stop, or the limit of a call
+    /// that met none.
     served: Option<Time>,
     /// Supply and `CHIP_PU` reset state driven by the host's watches.
     power: Power,
@@ -446,6 +447,61 @@ impl Bridge {
         self.take_held(limit)
     }
 
+    /// The next stop at or before `limit`, if any. [`Mcu::run_until`] marks `limit` served when
+    /// there is none.
+    fn next_stop(&mut self, limit: Time) -> Option<Stop> {
+        if self.held.is_some() {
+            return self.take_held(limit);
+        }
+        if self.fault.is_some() {
+            return None;
+        }
+        if let Some(stop) = self.read_strap(limit) {
+            return Some(stop);
+        }
+        match self.power {
+            Power::Waiting
+            | Power::ResetHeld { .. }
+            | Power::Lost { .. }
+            | Power::Restarted { .. } => return None,
+            Power::On { origin } if limit < origin => return None,
+            Power::Init | Power::On { .. } => {}
+        }
+        let halt = self.chip.run_until(self.to_tick(limit))?;
+        let at = self.tick_time(halt.at());
+        let (at, record, sample) = match halt {
+            Halt::Change {
+                image,
+                record,
+                sample,
+                ..
+            } => {
+                if image {
+                    self.refresh();
+                }
+                (at, record, sample)
+            }
+            Halt::Moved(_) => {
+                self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Moved));
+                return self.take_held(limit);
+            }
+            Halt::Fault(_, fault) => {
+                // A Moved landing of this tick is already 1 ps later, and the input there can
+                // refuse a pulse. The refusal stays on the tick, so its stop is the next
+                // picosecond after whatever this copy has already given the host.
+                let at = match self.served {
+                    Some(served) if at <= served => Time::from_ps(served.as_ps() + 1),
+                    _ => at,
+                };
+                self.held = Some((at, Held::Fault(fault)));
+                return self.take_held(limit);
+            }
+        };
+        self.redraw();
+        self.served = Some(at);
+        Some(Stop { at, sample, record })
+    }
+
     /// The output on `pad`, when the host wired it.
     fn output(&self, pad: u8) -> Option<usize> {
         self.gpios.iter().position(|&gpio| gpio == pad)
@@ -474,12 +530,33 @@ impl Bridge {
         self.served == Some(at) && !self.chip.transmission_open(self.to_tick(at))
     }
 
+    /// Runs this copy to the cut at `at`, where every stop by `at` has landed, so it meets none.
+    /// The chip then runs through the rest of `at`'s tick, where only a halt whose stop falls
+    /// after `at` is left: drives moved on the tick land 1 ps after it, and a fault behind them
+    /// lands after the last time served, which is `at`.
+    fn reach_cut(&mut self, at: Time) {
+        assert!(
+            self.run_until(at).is_none(),
+            "a cut meets no stop at or before {at:?}"
+        );
+        while let Some(halt) = self.chip.run_until(self.to_tick(at)) {
+            let after = match halt {
+                Halt::Change { .. } => false,
+                Halt::Moved(tick) => self.tick_time(tick) == at,
+                Halt::Fault(..) => true,
+            };
+            assert!(after, "a cut at {at:?} meets {halt:?}, a stop by then");
+        }
+    }
+
     /// What it was still sending at `at`: the part of an RMT transmission, one record per wired
     /// pad, then each SPI transfer whole. Each pulse record ends one picosecond after `at`, so a
     /// chain cut at `at` takes the pairs read by then. An SPI record keeps its own end, since
     /// its target takes none of it, and is sent only for the engine to check its lines.
     fn flying(&self, at: Time) -> Vec<Sent> {
-        let InFlight { train, transfers } = self.chip.in_flight(self.to_tick(at));
+        let mut copy = self.clone();
+        copy.reach_cut(at);
+        let InFlight { train, transfers } = copy.chip.in_flight(self.to_tick(at));
         let end = Time::from_ps(at.as_ps().saturating_add(1));
         let mut sent = Vec::new();
         if let Some(flight) = train {
@@ -596,66 +673,11 @@ impl Mcu for Bridge {
 
     #[inline]
     fn run_until(&mut self, limit: Time) -> Option<Stop> {
-        if self.held.is_some() {
-            return self.take_held(limit);
-        }
-        if self.fault.is_some() {
+        let stop = self.next_stop(limit);
+        if stop.is_none() {
             self.served = Some(limit);
-            return None;
         }
-        if let Some(stop) = self.read_strap(limit) {
-            return Some(stop);
-        }
-        match self.power {
-            Power::Waiting
-            | Power::ResetHeld { .. }
-            | Power::Lost { .. }
-            | Power::Restarted { .. } => {
-                self.served = Some(limit);
-                return None;
-            }
-            Power::On { origin } if limit < origin => {
-                self.served = Some(limit);
-                return None;
-            }
-            Power::Init | Power::On { .. } => {}
-        }
-        let Some(halt) = self.chip.run_until(self.to_tick(limit)) else {
-            self.served = Some(limit);
-            return None;
-        };
-        let at = self.tick_time(halt.at());
-        let (at, record, sample) = match halt {
-            Halt::Change {
-                image,
-                record,
-                sample,
-                ..
-            } => {
-                if image {
-                    self.refresh();
-                }
-                (at, record, sample)
-            }
-            Halt::Moved(_) => {
-                self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Moved));
-                return self.take_held(limit);
-            }
-            Halt::Fault(_, fault) => {
-                // A Moved landing of this tick is already 1 ps later, and the input there can
-                // refuse a pulse. The refusal stays on the tick, so its stop is the next
-                // picosecond after whatever this copy has already given the host.
-                let at = match self.served {
-                    Some(served) if at <= served => Time::from_ps(served.as_ps() + 1),
-                    _ => at,
-                };
-                self.held = Some((at, Held::Fault(fault)));
-                return self.take_held(limit);
-            }
-        };
-        self.redraw();
-        self.served = Some(at);
-        Some(Stop { at, sample, record })
+        stop
     }
 
     #[inline]
@@ -1473,6 +1495,132 @@ mod tests {
                 (false, 200_000),
                 (true, 200_000),
             ]
+        );
+    }
+
+    /// GPIO0 and GPIO21 wired. LEDC channel 0 sends half of 2 steps on GPIO21 at 20 MHz, an
+    /// edge every 25 ns. With `rmt`, the train of [`rmt_bridge`] then starts on GPIO0.
+    fn pwm_bridge(rmt: bool) -> Bridge {
+        const LEDC: u32 = 0x6001_9000;
+        const RMT: u32 = 0x6001_6000;
+        const GPIO: u32 = 0x6000_4000;
+        const IO_MUX: u32 = 0x6000_9000;
+        const SYSTEM: u32 = 0x600c_0000;
+        let mut stores = vec![
+            (SYSTEM + 0x18, 0xf9c1_e06f | 1 << 9 | 1 << 11),
+            (IO_MUX + 0x58, 1 << 12 | 3 << 10 | 1 << 9),
+            (GPIO + 0x5a8, 73),
+            (GPIO + 0x24, 1 << 21),
+            (LEDC + 0xd0, 3),
+            (LEDC + 0xa0, 1 | 256 << 4 | 1 << 25),
+            (LEDC + 0x08, 1 << 4),
+            (LEDC + 0x0c, 1 << 31 | 1 << 30 | 1 << 20 | 1 << 10),
+            (LEDC, 1 << 2 | 1 << 4),
+        ];
+        if rmt {
+            let symbol = 8u32 | 1 << 15 | 8 << 16;
+            stores.extend([
+                (SYSTEM + 0x20, 1 << 9),
+                (SYSTEM + 0x20, 0),
+                (IO_MUX + 4, 1 << 12),
+                (GPIO + 0x554, 81),
+                (RMT + 0xc0, 1 | 1 << 24 | 1 << 26),
+            ]);
+            for index in 0..4u32 {
+                stores.push((RMT + 0x800 + 4 * index, symbol));
+            }
+            stores.push((RMT + 0x810, 0));
+            stores.push((RMT + 0x20, 1 | 1 << 4 | 1 << 6 | 1 << 8 | 1 << 16));
+        }
+        bridge(&[0, 21], &stores)
+    }
+
+    /// The ticks, as times, where the PWM moves GPIO21 within the first 5 us: each 1 ps before
+    /// the stop where its drive lands, which no tick starts.
+    fn pwm_edges(mut core: Bridge) -> Vec<Time> {
+        let mut edges = Vec::new();
+        let mut level = core.drive()[1];
+        while let Some(stop) = core.run_until(Time::from_ps(5_000_000)) {
+            let edge = Time::from_ps(stop.at.as_ps() - 1);
+            if core.drive()[1] != level && time(tick(edge)) == edge {
+                edges.push(edge);
+            }
+            level = core.drive()[1];
+        }
+        edges
+    }
+
+    /// The copy the engine commits at the last stop by `at`, and the copy it runs on from
+    /// there to `at`, in calls that end at each of `splits` first.
+    fn landed_at(core: Bridge, splits: &[Time], at: Time) -> (Bridge, Bridge) {
+        let mut committed = core;
+        for &limit in splits.iter().chain([&at]) {
+            loop {
+                let mut ahead = committed.clone();
+                if ahead.run_until(limit).is_none() {
+                    if limit == at {
+                        return (committed, ahead);
+                    }
+                    committed = ahead;
+                    break;
+                }
+                committed = ahead;
+            }
+        }
+        unreachable!("the last limit is the cut")
+    }
+
+    /// A run that ends on a tick where the PWM moves GPIO21 holds that drive for 1 ps later,
+    /// has served its end and sends nothing, however its calls split.
+    #[test]
+    fn a_cut_on_a_pwm_edge_is_served_and_sends_nothing() {
+        let edges = pwm_edges(pwm_bridge(false));
+        assert!(edges.len() > 100, "{edges:?}");
+        let at = edges[2];
+        let early = Time::from_ps(at.as_ps() - 30_000);
+        for splits in [&[][..], &[early], &[early, at]] {
+            let (committed, ahead) = landed_at(pwm_bridge(false), splits, at);
+            assert!(
+                matches!(ahead.held, Some((held, Held::Moved)) if held.as_ps() == at.as_ps() + 1)
+            );
+            assert_eq!(ahead.served, Some(at));
+            assert!(ahead.nothing_through(at));
+            assert!(committed.in_flight(&ahead, at).is_empty());
+            assert!(committed.flying(at).is_empty());
+        }
+    }
+
+    /// A run that ends on a tick where the PWM moves GPIO21 while GPIO0's train is still
+    /// sending hands on the pairs read by then, as a cut 1 ps after the tick does.
+    #[test]
+    fn a_cut_on_a_pwm_edge_inside_a_train_keeps_the_pairs() {
+        let edges = pwm_edges(pwm_bridge(true));
+        let at = edges
+            .into_iter()
+            .find(|&edge| {
+                let (_, ahead) = landed_at(pwm_bridge(true), &[], edge);
+                ahead.chip.transmission_open(ahead.to_tick(edge))
+                    && ahead
+                        .chip
+                        .transmission_open(Tick(ahead.to_tick(edge).0 + 1))
+            })
+            .expect("an edge inside the train");
+        let (committed, ahead) = landed_at(pwm_bridge(true), &[], at);
+        assert!(!ahead.nothing_through(at));
+        let flying = committed.in_flight(&ahead, at);
+        let [record] = &flying[..] else {
+            panic!("one record: {flying:?}");
+        };
+        assert_eq!(record.pin, "GPIO0");
+        assert_eq!(record.end, Time::from_ps(at.as_ps() + 1));
+        let later = Time::from_ps(at.as_ps() + 1);
+        let (committed, ahead) = landed_at(pwm_bridge(true), &[], later);
+        let [after] = &committed.in_flight(&ahead, later)[..] else {
+            panic!("one record 1 ps later");
+        };
+        assert_eq!(
+            pulses_of(record).0.pulses.as_ref(),
+            pulses_of(after).0.pulses.as_ref()
         );
     }
 
