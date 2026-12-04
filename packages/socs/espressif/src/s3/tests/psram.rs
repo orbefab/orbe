@@ -1,7 +1,7 @@
 //! Whole-chip tests for 8 MB octal DDR PSRAM over SPI0/SPI1 CS1, MMU bit 15 data-bus mapping,
-//! DCache timing and sync, code run from PSRAM through the ICache, chunk/rewind invariance, and
-//! loud refusals for ungated or unmodeled paths (instruction-bus stores to PSRAM, GDMA to/from
-//! PSRAM, ECC, and non-octal modes).
+//! DCache timing and sync, code run from PSRAM through the ICache, GDMA sending from PSRAM,
+//! chunk/rewind invariance, and loud refusals for ungated or unmodeled paths (instruction-bus
+//! stores to PSRAM, ECC, and non-octal modes).
 
 use super::*;
 
@@ -540,40 +540,7 @@ fn unmodeled_psram_paths_refuse_loudly() {
         "IROM PSRAM store: got {halt:?}"
     );
 
-    // 3. GDMA OUT transfer whose descriptor buffer points into PSRAM refuses loudly.
-    let desc = DATA_SRAM;
-    let gdma_pairs = vec![
-        // Enable SPI2 clock (SYSTEM_PERIP_CLK_EN0_REG bit 6) and GDMA clock + release reset.
-        (SYSTEM + 0x18, 1 << 6),
-        (SYSTEM + 0x1c, 1 << 6),
-        (SYSTEM + 0x24, 0),
-        // Descriptor in SRAM pointing to buffer 0x3c00_0000 (4 bytes, OWNER|SUC_EOF).
-        (desc, (1 << 31) | (1 << 30) | (4 << 12) | 4),
-        (desc + 4, 0x3c00_0000),
-        (desc + 8, 0),
-        // Configure GDMA CH0 OUT for SPI2 (peri 0) and start link.
-        (GDMA + 0x60 + 0x48, 0),
-        (GDMA + 0x60 + 0x20, (desc & 0xf_ffff) | (1 << 21)),
-        // Configure SPI2 CLK_GATE, DMA_CONF (DMA_TX_ENA = 1 << 28) and start a 32-bit MOSI transfer.
-        (SPI2 + 0xe8, 0x3),
-        (SPI2 + 0x30, 1 << 28),
-        (SPI2 + 0x10, 1 << 27), // SPI_USR_MOSI
-        (SPI2 + 0x1c, 31),      // 32 bits
-        (SPI2, 1 << 23),        // SPI_UPDATE
-        (SPI2, 1 << 24),        // SPI_USR
-    ];
-    let mut chip = setup_chip(stores(&gdma_pairs).chip(), true, &[(0, 0x8000)]);
-    let halt = chip.run_until(c(1000));
-    assert!(
-        matches!(
-            halt,
-            Some(Halt::Fault(
-                _,
-                Fault::Setting("SPI2", Setting::DmaDescriptor, _)
-            ))
-        ),
-        "GDMA from PSRAM: got {halt:?}"
-    );
+    // 3. GDMA reading PSRAM runs; see `gdma_sends_a_psram_buffer_from_the_array_not_the_cache`.
 
     // 4. SYSCON PSRAM ECC enable refuses loudly.
     let ecc_pairs = vec![(SYSCON_SRAM_ACE0_ATTR, 1 << 8)];
@@ -1409,4 +1376,165 @@ fn a_dcache_geometry_the_chip_lacks_refuses() {
             );
         }
     }
+}
+
+/// The data-bus address of PSRAM page 0 through MMU slot 0, where a GDMA buffer lies.
+const PSRAM_BUFFER: u32 = 0x3c00_0000;
+const GDMA_DESCRIPTOR: u32 = DATA_SRAM;
+const SENSITIVE: u32 = 0x600c_1000;
+
+/// A chip with PSRAM on MMU slot 0 unless `psram` is false, the 8 bytes 1 to 8 stored at
+/// `PSRAM_BUFFER` through the data cache, which holds them dirty, written back first when
+/// `writeback` is set, GDMA's and SPI2's clocks on, the stores of `before`, and then an SPI2 transfer of the 8 bytes from the
+/// GDMA descriptor at `GDMA_DESCRIPTOR` naming `buffer`, started at cycle 20, at the crystal,
+/// sending until cycle 84. A start that ends the run is refused at its store.
+fn psram_transfer(psram: bool, writeback: bool, buffer: u32, before: &[(u32, u32)]) -> Esp32s3 {
+    let mut program = Program::new(&[]);
+    program.raw(&LOOP);
+    let mut chip = setup_chip(program.chip(), psram, &[(0, 0x8000)]);
+    let soc = &mut chip.soc;
+    let head: u32 = 1 << 31 | 1 << 30 | 8 << 12 | 8;
+    let descriptor: Vec<u8> = [head, buffer, 0]
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect();
+    soc.poke(GDMA_DESCRIPTOR, &descriptor);
+    let mut stores = Vec::new();
+    if psram {
+        stores.extend([(PSRAM_BUFFER, 0x0403_0201), (PSRAM_BUFFER + 4, 0x0807_0605)]);
+    }
+    if writeback {
+        stores.extend([
+            (EXTMEM_DCACHE_SYNC_ADDR, PSRAM_BUFFER),
+            (EXTMEM_DCACHE_SYNC_SIZE, 1),
+            (EXTMEM_DCACHE_SYNC_CTRL, 1 << 1),
+        ]);
+    }
+    stores.extend([(SYSTEM + 0x1c, 0x640), (SYSTEM + 0x24, 0x1be)]);
+    stores.extend_from_slice(before);
+    stores.extend([
+        (GDMA + 0xa8, 0),
+        (GDMA + 0x80, GDMA_DESCRIPTOR & 0xf_ffff | 1 << 21),
+        (SPI2 + 0x10, 1 << 27),
+        (SPI2 + 0x1c, 63),
+        (SPI2 + 0x30, 1 << 28),
+        (SPI2 + 0xe8, 0x3),
+        (SPI2, 1 << 23),
+    ]);
+    assert!(stores.len() < 20);
+    for (k, &(address, value)) in stores.iter().enumerate() {
+        assert_eq!(
+            soc.bus()
+                .store(Cycle(k as u64), address, Width::Word, value),
+            Ok(()),
+            "{address:#x}"
+        );
+    }
+    let start = soc.bus().store(Cycle(20), SPI2, Width::Word, 1 << 24);
+    let ended = soc.ending.is_some();
+    assert_eq!(start, if ended { Err(Exit::Stop) } else { Ok(()) });
+    chip
+}
+
+/// The bytes the transfers of `chip` send, run to their end.
+fn sent(chip: &mut Esp32s3) -> Vec<Vec<u8>> {
+    assert_eq!(chip.soc.ending, None);
+    let mut got = Vec::new();
+    while let Some(halt) = chip.run_until(c(400)) {
+        assert!(
+            matches!(halt, Halt::Change { record: true, .. }),
+            "{halt:?}"
+        );
+        got.extend(chip.take_transfers().map(|transfer| transfer.data));
+    }
+    got
+}
+
+/// GDMA reads a PSRAM buffer from the PSRAM array through the MMU, not through the data cache
+/// (ESP32-S3 TRM v1.8 §3.3 and §4.3.4). Bytes the CPU stored that the cache holds dirty are not
+/// sent: the array's zeros go instead, as on the chip, where software must write the lines back
+/// first. Once `EXTMEM_DCACHE_SYNC_CTRL_REG`'s write-back, which IDF's `esp_cache_msync` with
+/// `ESP_CACHE_MSYNC_FLAG_DIR_C2M` runs, has written them, the bytes go.
+#[test]
+fn gdma_sends_a_psram_buffer_from_the_array_not_the_cache() {
+    let mut stale = psram_transfer(true, false, PSRAM_BUFFER, &[]);
+    assert_eq!(sent(&mut stale), [vec![0; 8]]);
+    let mut written = psram_transfer(true, true, PSRAM_BUFFER, &[]);
+    assert_eq!(sent(&mut written), [vec![1, 2, 3, 4, 5, 6, 7, 8]]);
+    // The CPU reads its own bytes through the cache either way.
+    assert_eq!(
+        stale
+            .soc
+            .bus()
+            .load(Cycle(500), PSRAM_BUFFER + 4, Width::Word),
+        Ok(0x0807_0605)
+    );
+}
+
+/// While a transfer sends from a PSRAM buffer, a store into it lands in the data cache, and a
+/// write-back that carries it into the array ends the run, as a store into an SRAM buffer does.
+/// A write-back of another line, or one after the transfer, lands.
+#[test]
+fn a_write_back_into_a_psram_buffer_a_transfer_sends_from_ends_the_run() {
+    // The stores of a write-back of the line at `addr`, the last one's result.
+    let sync = |chip: &mut Esp32s3, cycle: u64, addr: u32| {
+        let soc = &mut chip.soc;
+        let mut last = Ok(());
+        for (k, (address, value)) in [
+            (addr, 0xffff_ffff),
+            (EXTMEM_DCACHE_SYNC_ADDR, addr),
+            (EXTMEM_DCACHE_SYNC_SIZE, 1),
+            (EXTMEM_DCACHE_SYNC_CTRL, 1 << 1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(last, Ok(()));
+            last = soc
+                .bus()
+                .store(Cycle(cycle + k as u64), address, Width::Word, value);
+        }
+        last
+    };
+    let mut chip = psram_transfer(true, true, PSRAM_BUFFER, &[]);
+    assert_eq!(sync(&mut chip, 21, PSRAM_BUFFER + 4), Err(Exit::Stop));
+    let refused = Refused::Register("GDMA", "buffer_write");
+    assert_eq!(chip.soc.ending, Some(Ending::Refused(refused)));
+
+    let mut chip = psram_transfer(true, true, PSRAM_BUFFER, &[]);
+    assert_eq!(sync(&mut chip, 21, PSRAM_BUFFER + 0x100), Ok(()));
+    assert_eq!(sync(&mut chip, 90, PSRAM_BUFFER), Ok(()));
+    assert_eq!(sent(&mut chip), [vec![1, 2, 3, 4, 5, 6, 7, 8]]);
+}
+
+/// A PSRAM buffer GDMA cannot read ends the run at the start of the transfer: an external RAM
+/// page the MMU maps to no PSRAM, a chip with no PSRAM, an EDMA permission that bars SPI2 from
+/// the area (TRM v1.8 §3.4.10), whose reject interrupt the model does not raise, and the reserved
+/// block size 3 of `GDMA_OUT_EXT_MEM_BK_SIZE_CH0`.
+#[test]
+fn a_psram_buffer_gdma_cannot_read_ends_the_run() {
+    let refused = |setting| Some(Ending::Setting("SPI2", setting));
+    let unmapped = psram_transfer(true, true, PSRAM_BUFFER + 0x1_0000, &[]);
+    assert_eq!(unmapped.soc.ending, refused(Setting::DmaExternal));
+    let absent = psram_transfer(false, false, PSRAM_BUFFER, &[]);
+    assert_eq!(absent.soc.ending, refused(Setting::DmaExternal));
+    let barred = psram_transfer(true, true, PSRAM_BUFFER, &[(SENSITIVE + 0x2bc, 0xc)]);
+    assert_eq!(barred.soc.ending, refused(Setting::DmaPermission));
+    let area0 = [(SENSITIVE + 0x2ac, 1)];
+    let below = psram_transfer(true, true, PSRAM_BUFFER, &area0);
+    assert_eq!(below.soc.ending, refused(Setting::DmaPermission));
+    let mut other = psram_transfer(true, true, PSRAM_BUFFER, &[(SENSITIVE + 0x2c4, 0)]);
+    assert_eq!(
+        sent(&mut other),
+        [vec![1, 2, 3, 4, 5, 6, 7, 8]],
+        "SPI3's bits"
+    );
+    let reserved = psram_transfer(true, true, PSRAM_BUFFER, &[(GDMA + 0x64, 3 << 13)]);
+    assert_eq!(reserved.soc.ending, refused(Setting::DmaBlockSize));
+    let mut sized = psram_transfer(true, true, PSRAM_BUFFER, &[(GDMA + 0x64, 2 << 13)]);
+    assert_eq!(
+        sent(&mut sized),
+        [vec![1, 2, 3, 4, 5, 6, 7, 8]],
+        "64-byte blocks"
+    );
 }
