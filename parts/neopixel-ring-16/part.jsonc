@@ -5,7 +5,7 @@
 {
   "format": 6,
   "part": "neopixel-ring-16",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "NeoPixel ring, 16 RGB LED (WS2812B)",
   "summary": "16 chained WS2812B-V5 5050 RGB LEDs on a 44.5 mm ring with a 4-pin header (GND, 5V, DIN, DOUT). Draws ~586 mA at full white.",
   "tags": ["led", "rgb", "neopixel", "ws2812", "ws2812b", "ring", "addressable", "16", "pixel"],
@@ -24,7 +24,7 @@
   "buy": [
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/1463", "checked": "2026-11-26" },
   ],
-  "uses": { "ws2812b-5050": "0.1.1" },
+  "uses": { "ws2812b-5050": "0.1.2" },
   "parts": {
     "px1": { "type": "ws2812b-5050" },
     "px2": { "type": "ws2812b-5050" },
@@ -121,7 +121,11 @@
     },
     {
       "what": "the series resistor and decoupling capacitors",
-      "why": "The real ring has a DIN resistor and decoupling capacitors this model omits; Nano scenes can add one, while ESP32-S3 must wire DIN straight to the pin.",
+      "why": "The real ring has a DIN resistor and decoupling capacitors this model omits, and a scene can add the resistor on DIN.",
+    },
+    {
+      "what": "data from an ESP32-S3 RMT",
+      "why": "An ESP32-S3 RMT train arrives whole, not as edges; a level past VIH or VIL warns and the pixels ignore the train, and one past the input rating warns.",
     },
     {
       "what": "full-white supply current",

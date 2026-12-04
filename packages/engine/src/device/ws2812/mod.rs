@@ -9,7 +9,7 @@ use orbe_model::{Device, Fields, Value as FieldValue};
 
 use crate::active::native::{Hosted, Native};
 use crate::active::pulse::{Pulse, Relay};
-use crate::active::{Chip, Core, Output, Stage, Takes};
+use crate::active::{Chip, Core, InputLevels, Output, Stage, Takes};
 use crate::diagnostic::{Diagnostic, ValueRule};
 use crate::mna::Node;
 use crate::netlist::json::ParseCtx;
@@ -118,6 +118,17 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
             duty: None,
             pulses: Some(pins[DIN]),
             pulses_pin: Some(DIN),
+            levels: Some(InputLevels {
+                vcc: pins[VCC],
+                gnd: pins[GND],
+                low: threshold.low.si.get(),
+                high: threshold.high.si.get(),
+                rail_margin: chain
+                    .ratings
+                    .as_ref()
+                    .and_then(|ratings| ratings.rail_margin.as_ref())
+                    .map(|margin| margin.si.get()),
+            }),
         },
         core: Core::Device(core(
             chain.leds,

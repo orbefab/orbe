@@ -100,7 +100,7 @@ A core whose device reads the world lands at each change of a quantity it reads,
 
 ## SPI targets
 
-An `st77916` is an SPI target. The engine takes each `Spi` record whose `CS` and `SCLK` nets are the part's own. While `RST` reads low it drops the record, and the panel sees nothing. A record whose lanes include one whose net is not the part's own data pin for that lane is dropped too, and the first such drop is `chip.link_miswired`, naming its sender. The engine hands the panel every other record whole, and the panel decodes the command word, the registers and the pixels. The panel answers no read, so a record that reads gets `0xFF` from it. Its PWM pin takes each `Duty` record on `BLK` as the backlight. A landing's `Spi` records reach the panel before its `Duty` records. Neither changes what the other does.
+An `st77916` is an SPI target. The engine takes each `Spi` record whose `CS` and `SCLK` nets are the part's own. While `RST` reads low it drops the record, and the panel sees nothing. A record whose lanes include one whose net is not the part's own data pin for that lane is dropped too, and the first such drop is `chip.link_miswired`, naming its sender. The engine hands the panel every other record whole, and the panel decodes the command word, the registers and the pixels. The panel answers no read, so a record that reads gets `0xFF` from it. Its PWM pin takes each `Duty` record on `BLK` as the backlight, unless its supply is under its rated minimum or at or under its ground, as the backlight of an unpowered module stays dark. A landing's `Spi` records reach the panel before its `Duty` records. Neither changes what the other does.
 
 ## Records
 

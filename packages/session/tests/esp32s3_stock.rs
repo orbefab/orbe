@@ -178,6 +178,44 @@ fn a_stock_sketch_latches_the_board_rgb_led() {
     );
 }
 
+/// A 10 ohm pull-down on GPIO38 holds the RMT's high at 3.3 V * 10 / (16.5 + 10), 1.25 V,
+/// under the board LED's VIH of 0.7 * 3.3 V. The LED would not read the colour, so it warns
+/// once, the LED latches nothing, and the sketch runs on.
+#[test]
+fn a_stock_rgb_led_write_through_a_10_ohm_pull_down_warns_and_latches_nothing() {
+    let scene = r#"{
+      "format": 1,
+      "parts": {
+        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
+        "rpd": { "type": "resistor-axial", "resistance": "10ohm" }
+      },
+      "wires": [
+        ["board.GPIO38", "rpd.a"],
+        ["rpd.b", "board.GND"]
+      ],
+      "ground": "board.GND"
+    }"#;
+    let (project, mut live, warning) = expect_link_levels(
+        "esp32s3-stock-rgb",
+        scene,
+        &["step 300ms", r#"expect serial contains "ready""#],
+    );
+    assert!(warning.contains("board.GPIO38"), "{warning}");
+    assert!(warning.contains("RMT"), "{warning}");
+    assert!(warning.contains("#board__led.pin.DIN"), "{warning}");
+    assert!(
+        warning.contains("sees its high at 1.25 V, at or under the 2.31 V it reads as high"),
+        "{warning}"
+    );
+    assert!(warning.contains("so it ignores the data"), "{warning}");
+    let reply = live.run(
+        &Command::parse("get @board.led.color", project.path())
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!(reply.text(), "board.led.color rgb(0,0,0) not latched yet");
+}
+
 /// Each pixel of the stick and the colour it shows, `0xRRGGBB`, after each frame the sketch
 /// sends: eight colours, then eight others 20 ms later.
 const FIRST: [&str; 8] = [
@@ -201,10 +239,90 @@ const SECOND: [&str; 8] = [
     "rgb(255,255,255)",
 ];
 
-/// The sketch sends each frame as one RMT transmission. Every pixel of the stick shows its
-/// own colour, after the first frame and again after the second.
-fn stick_frames(name: &str) {
-    let (project, mut live) = open(name);
+/// The stick on `power`, `board.5V` or `board.3V3`, with `din` the wires from GPIO4 to DIN
+/// and any parts they need in `parts`.
+fn stick_scene(power: &str, parts: &str, din: &str) -> String {
+    format!(
+        r#"{{
+      "format": 1,
+      "parts": {{
+        "board": {{ "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" }},
+        {parts}
+        "stick": {{ "type": "neopixel-stick-8" }}
+      }},
+      "wires": [
+        {din},
+        ["{power}", "stick.5V"],
+        ["board.GND", "stick.GND"]
+      ],
+      "ground": "board.GND"
+    }}"#
+    )
+}
+
+/// The stick from 3.3 V, below its 3.7 V minimum, warns `rating.supply_low` on each pixel's
+/// VDD and nothing else.
+fn only_supply_low(live: &mut Live, project: &Path) {
+    let text = live
+        .run(&Command::parse("snapshot", project).unwrap().unwrap())
+        .text();
+    let found: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("warning[") || line.starts_with("error["))
+        .collect();
+    assert!(!found.is_empty(), "{text}");
+    for line in found {
+        assert!(
+            line.starts_with("warning[rating.supply_low] #stick__px"),
+            "{text}"
+        );
+    }
+}
+
+/// From the 5 V pin the stick's DIN reads high above 0.7 * 5 V, 3.5 V, and GPIO4's high is
+/// 3.3 V. The first pixel would not read either frame, so it warns once, the sketch sends
+/// both, and every pixel stays dark.
+fn stick_frames_from_5v(fixture: &str) {
+    let scene = stick_scene("board.5V", "", r#"["board.GPIO4", "stick.DIN"]"#);
+    let (project, mut live, warning) = expect_link_levels(
+        fixture,
+        &scene,
+        &[
+            r#"step --until serial contains "first""#,
+            r#"step --until serial contains "second""#,
+            "step 1ms",
+        ],
+    );
+    assert!(warning.contains("board.GPIO4"), "{warning}");
+    assert!(warning.contains("#stick__px1.pin.DIN"), "{warning}");
+    assert!(
+        warning.contains("sees its high at 3.3 V, at or under the 3.5 V it reads as high"),
+        "{warning}"
+    );
+    assert!(warning.contains("so it ignores the data"), "{warning}");
+    all_dark(&mut live, project.path(), "5 V");
+}
+
+/// Every pixel of the stick has latched nothing.
+fn all_dark(live: &mut Live, project: &Path, why: &str) {
+    for k in 1..=8 {
+        let reply = live.run(
+            &Command::parse(&format!("get @stick.px{k}.color"), project)
+                .unwrap()
+                .unwrap(),
+        );
+        assert_eq!(
+            reply.text(),
+            format!("stick.px{k}.color rgb(0,0,0) not latched yet"),
+            "{why} px{k}"
+        );
+    }
+}
+
+/// The sketch sends each frame as one RMT transmission. With the stick on `scene`, every pixel
+/// shows its own colour, after the first frame and again after the second.
+fn stick_frames(fixture: &str, scene: &str) {
+    let (project, mut live) = open_scene(fixture, scene);
     let path = project.path();
     for (marker, colors) in [("first", FIRST), ("second", SECOND)] {
         run(
@@ -221,144 +339,77 @@ fn stick_frames(name: &str) {
             );
         }
     }
-    run(&mut live, path, "expect no diagnostics");
+    only_supply_low(&mut live, path);
+}
+
+fn stick_from_3v3() -> String {
+    stick_scene("board.3V3", "", r#"["board.GPIO4", "stick.DIN"]"#)
 }
 
 #[test]
-fn a_stock_neopixel_sketch_lights_every_pixel_of_the_stick() {
-    stick_frames("esp32s3-stock-neopixel");
+fn a_stock_neopixel_sketch_lights_every_pixel_of_a_3v3_stick() {
+    stick_frames("esp32s3-stock-neopixel", &stick_from_3v3());
 }
 
 #[test]
-fn a_stock_rmt_write_lights_every_pixel_of_the_stick() {
-    stick_frames("esp32s3-stock-rmtstrip");
+fn a_stock_rmt_write_lights_every_pixel_of_a_3v3_stick() {
+    stick_frames("esp32s3-stock-rmtstrip", &stick_from_3v3());
 }
 
 #[test]
-fn an_unpowered_stick_on_s3_latches_nothing_and_lights_after_power_returns() {
-    let dir = project("esp32s3-stock-neopixel");
-    let scene_path = dir.path().join("scene.jsonc");
-    // Hold stick.5V at 0 V: neither frame latches.
-    let zero_scene = fs::read_to_string(&scene_path).unwrap().replace(
-        r#"["board.5V", "stick.5V"]"#,
-        r#"["board.GND", "stick.5V"]"#,
-    );
-    fs::write(&scene_path, &zero_scene).unwrap();
-    let mut live = Live::new("t", Files::disk());
-    run(&mut live, dir.path(), "open");
-    run(
-        &mut live,
-        dir.path(),
-        r#"step --until serial contains "first""#,
-    );
-    run(&mut live, dir.path(), "step 1ms");
-    for k in 1..=8 {
-        let reply = live.run(
-            &Command::parse(&format!("get @stick.px{k}.color"), dir.path())
-                .unwrap()
-                .unwrap(),
-        );
-        assert_eq!(
-            reply.text(),
-            format!("stick.px{k}.color rgb(0,0,0) not latched yet"),
-            "0 V px{k}"
-        );
-    }
+fn a_stock_neopixel_sketch_into_a_5v_stick_warns_and_stays_dark() {
+    stick_frames_from_5v("esp32s3-stock-neopixel");
+}
 
-    // Leave stick.5V floating: neither frame latches.
-    let float_scene = fs::read_to_string(&scene_path)
-        .unwrap()
-        .replace("    [\"board.GND\", \"stick.5V\"],\n", "");
-    fs::write(&scene_path, &float_scene).unwrap();
-    let mut live = Live::new("t", Files::disk());
-    run(&mut live, dir.path(), "open");
-    run(
-        &mut live,
-        dir.path(),
-        r#"step --until serial contains "first""#,
-    );
-    run(&mut live, dir.path(), "step 1ms");
-    for k in 1..=8 {
-        let reply = live.run(
-            &Command::parse(&format!("get @stick.px{k}.color"), dir.path())
-                .unwrap()
-                .unwrap(),
-        );
-        assert_eq!(
-            reply.text(),
-            format!("stick.px{k}.color rgb(0,0,0) not latched yet"),
-            "floating px{k}"
-        );
-    }
+#[test]
+fn a_stock_rmt_write_into_a_5v_stick_warns_and_stays_dark() {
+    stick_frames_from_5v("esp32s3-stock-rmtstrip");
+}
 
-    // Power switched on between the first and second frames: first is ignored, second lights every pixel.
-    let switched_scene = r#"{
-  "format": 1,
-  "parts": {
-    "board": {
-      "type": "esp32s3-devkitc-1",
-      "app": "app.bin",
-      "partitions": "partitions.bin"
-    },
-    "sw": { "type": "tactile-switch-6mm" },
-    "stick": { "type": "neopixel-stick-8" }
-  },
-  "wires": [
-    ["board.GPIO4", "stick.DIN"],
-    ["board.5V", "sw.a"],
-    ["sw.b", "stick.5V"],
-    ["board.GND", "stick.GND"]
-  ],
-  "ground": "board.GND"
-}"#;
-    fs::write(&scene_path, switched_scene).unwrap();
-    let mut live = Live::new("t", Files::disk());
-    run(&mut live, dir.path(), "open");
-    run(
-        &mut live,
-        dir.path(),
-        r#"step --until serial contains "first""#,
+/// A 330 ohm resistor in series with DIN, as the pixel's sheet recommends, changes no level a
+/// pixel reads, so every pixel shows what it shows wired straight.
+#[test]
+fn a_stock_neopixel_through_a_series_resistor_lights_every_pixel() {
+    let scene = stick_scene(
+        "board.3V3",
+        r#""r1": { "type": "resistor-axial", "resistance": "330ohm" },"#,
+        r#"["board.GPIO4", "r1.a"], ["r1.b", "stick.DIN"]"#,
     );
-    run(&mut live, dir.path(), "step 1ms");
-    for k in 1..=8 {
-        let reply = live.run(
-            &Command::parse(&format!("get @stick.px{k}.color"), dir.path())
-                .unwrap()
-                .unwrap(),
+    stick_frames("esp32s3-stock-neopixel", &scene);
+}
+
+/// An unpowered stick, at 0 V or with its 5V pin open, reads nothing, and GPIO4's 3.3 V high
+/// passes DIN's rating of VDD + 0.5 V. That warns once, the sketch sends both frames, and
+/// nothing latches.
+#[test]
+fn an_unpowered_stick_on_s3_warns_its_rating_and_latches_nothing() {
+    for (scene, why) in [
+        (
+            stick_scene("board.GND", "", r#"["board.GPIO4", "stick.DIN"]"#),
+            "0 V",
+        ),
+        (
+            stick_scene("board.GND", "", r#"["board.GPIO4", "stick.DIN"]"#)
+                .replace(r#"["board.GND", "stick.5V"],"#, ""),
+            "open",
+        ),
+    ] {
+        let (project, mut live, warning) = expect_link_levels(
+            "esp32s3-stock-neopixel",
+            &scene,
+            &[
+                r#"step --until serial contains "first""#,
+                r#"step --until serial contains "second""#,
+                "step 1ms",
+            ],
         );
-        assert_eq!(
-            reply.text(),
-            format!("stick.px{k}.color rgb(0,0,0) not latched yet"),
-            "before power px{k}"
+        assert!(warning.contains("#stick__px1.pin.DIN"), "{why}: {warning}");
+        assert!(
+            warning.contains("its input rating takes"),
+            "{why}: {warning}"
         );
+        all_dark(&mut live, project.path(), why);
     }
-    run(&mut live, dir.path(), "press @sw");
-    run(
-        &mut live,
-        dir.path(),
-        r#"step --until serial contains "second""#,
-    );
-    run(&mut live, dir.path(), "step 1ms");
-    for (k, color) in SECOND.iter().enumerate() {
-        run(
-            &mut live,
-            dir.path(),
-            &format!("expect @stick.px{} {color}", k + 1),
-        );
-    }
-    // Driving DIN while stick.5V is switched off (before sw closes) rightly warns `rating.voltage`
-    // on the first pixel's DIN (VDD + 0.5 V); no other diagnostic should appear.
-    let command = Command::parse("snapshot", dir.path()).unwrap().unwrap();
-    let text = live.run(&command).text();
-    let found: Vec<_> = text
-        .lines()
-        .filter(|line| line.starts_with("warning[") || line.starts_with("error["))
-        .collect();
-    assert_eq!(found.len(), 1, "{text}");
-    assert!(
-        found[0].starts_with("warning[rating.voltage] #stick__px1.pin.DIN"),
-        "{text}"
-    );
 }
 
 const MS: u64 = 1_000_000_000;
@@ -773,7 +824,9 @@ fn a_stock_sketch_configures_rtc_pads_with_no_diagnostics() {
     );
 }
 
-/// Opens `fixture` with `scene` replacing its `scene.jsonc`.
+/// Opens `fixture` with `scene` replacing its `scene.jsonc`. A stick below its 3.7 V minimum
+/// supply, from 3.3 V or unpowered, warns `rating.supply_low` on its pixels, an unpowered one
+/// warns `rating.voltage` on the DIN the board holds above it, and nothing else may warn.
 fn open_scene(fixture: &str, scene: &str) -> (tempfile::TempDir, Live) {
     let project = project(fixture);
     fs::write(project.path().join("scene.jsonc"), scene).unwrap();
@@ -781,7 +834,16 @@ fn open_scene(fixture: &str, scene: &str) -> (tempfile::TempDir, Live) {
     let Data::Opened { diagnostics, .. } = run(&mut live, project.path(), "open") else {
         panic!("open opened nothing");
     };
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| ["rating.supply_low", "rating.voltage"]
+                .contains(&diagnostic.code.as_str())
+                && diagnostic.json["refs"][0]
+                    .as_str()
+                    .is_some_and(|pin| pin.starts_with("#stick__px"))),
+        "{diagnostics:?}"
+    );
     (project, live)
 }
 
@@ -811,19 +873,48 @@ fn expect_link_unsupported(fixture: &str, scene: &str) -> (String, String) {
     (step_text, snap_text)
 }
 
+/// Runs each of `steps`, each of which succeeds, and asserts the snapshot then holds one
+/// `chip.link_levels` warning and no error, returning the project, the session and that line.
+fn expect_link_levels(
+    fixture: &str,
+    scene: &str,
+    steps: &[&str],
+) -> (tempfile::TempDir, Live, String) {
+    let (project, mut live) = open_scene(fixture, scene);
+    let path = project.path();
+    for step in steps {
+        let reply = live.run(&Command::parse(step, path).unwrap().unwrap());
+        assert!(reply.ok(), "{step} failed:\n{}", reply.text());
+    }
+    let snap_text = live
+        .run(&Command::parse("snapshot", path).unwrap().unwrap())
+        .text();
+    assert!(!snap_text.contains("error["), "snapshot text:\n{snap_text}");
+    let warnings: Vec<&str> = snap_text
+        .lines()
+        .filter(|line| line.starts_with("warning[chip.link_levels]"))
+        .collect();
+    let [warning] = warnings[..] else {
+        panic!("expected one chip.link_levels warning:\n{snap_text}");
+    };
+    let warning = warning.to_string();
+    (project, live, warning)
+}
+
 #[test]
-fn a_stock_neopixel_through_a_series_resistor_stops_with_link_unsupported() {
+fn a_stock_neopixel_through_a_capacitor_stops_with_link_unsupported() {
     let scene = r#"{
       "format": 1,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "r1": { "type": "resistor-axial", "resistance": "330ohm" },
+        "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1nF" },
         "stick": { "type": "neopixel-stick-8" }
       },
       "wires": [
-        ["board.GPIO4", "r1.a"],
-        ["r1.b", "stick.DIN"],
-        ["board.5V", "stick.5V"],
+        ["board.GPIO4", "stick.DIN"],
+        ["board.GPIO4", "c1.a"],
+        ["c1.b", "board.GND"],
+        ["board.3V3", "stick.5V"],
         ["board.GND", "stick.GND"]
       ],
       "ground": "board.GND"
@@ -833,9 +924,11 @@ fn a_stock_neopixel_through_a_series_resistor_stops_with_link_unsupported() {
     for text in [&step_text, &snap_text] {
         assert!(text.contains("board.GPIO4"), "{text}");
         assert!(text.contains("RMT"), "{text}");
-        assert!(text.contains("#r1.pin.a"), "{text}");
+        assert!(text.contains("#c1.pin."), "{text}");
         assert!(
-            text.contains("the data line must be wired straight to the pixel's data input"),
+            text.contains(
+                "the data line may carry only resistors between the pin and the pixel's data input"
+            ),
             "{text}"
         );
     }
@@ -866,9 +959,11 @@ fn a_stock_neopixel_through_a_bss138_level_shifter_stops_with_link_unsupported()
     for text in [&step_text, &snap_text] {
         assert!(text.contains("board.GPIO4"), "{text}");
         assert!(text.contains("RMT"), "{text}");
-        assert!(text.contains("shifter.LV1"), "{text}");
+        assert!(text.contains("shifter."), "{text}");
         assert!(
-            text.contains("the data line must be wired straight to the pixel's data input"),
+            text.contains(
+                "the data line may carry only resistors between the pin and the pixel's data input"
+            ),
             "{text}"
         );
     }
@@ -887,7 +982,7 @@ fn a_stock_neopixel_with_a_pull_down_resistor_still_works() {
         ["board.GPIO4", "stick.DIN"],
         ["board.GPIO4", "rpd.a"],
         ["rpd.b", "board.GND"],
-        ["board.5V", "stick.5V"],
+        ["board.3V3", "stick.5V"],
         ["board.GND", "stick.GND"]
       ],
       "ground": "board.GND"
@@ -903,7 +998,7 @@ fn a_stock_neopixel_with_a_pull_down_resistor_still_works() {
             &format!("expect @stick.px{} {color}", k + 1),
         );
     }
-    run(&mut live, path, "expect no diagnostics");
+    only_supply_low(&mut live, path);
 }
 
 #[test]

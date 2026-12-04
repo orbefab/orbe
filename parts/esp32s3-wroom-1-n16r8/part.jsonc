@@ -131,6 +131,7 @@
   "not_simulated": [
     { "what": "IO35, IO36 and IO37", "pins": ["IO35", "IO36", "IO37"], "why": "On the real N16R8 these pins belong to the octal PSRAM, and the simulation leaves them unconnected." },
     { "what": "GPIOs the module does not bring out", "why": "The real module keeps some chip pins inside for its flash and PSRAM, and the simulation leaves those pins unconnected." },
-    { "what": "crystal, flash, PSRAM and RF passives", "why": "The real module carries a crystal, RF matching parts and supply filters, and the simulated module runs from a fixed 40 MHz clock without them." }
+    { "what": "crystal, flash, PSRAM and RF passives", "why": "The real module carries a crystal, RF matching parts and supply filters, and the simulated module runs from a fixed 40 MHz clock without them." },
+    { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." }
   ]
 }

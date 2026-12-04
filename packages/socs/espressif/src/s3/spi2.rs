@@ -627,6 +627,13 @@ impl Spi {
         }
     }
 
+    /// The transfers that started by `at` and end after it, in the order they started.
+    pub(crate) fn running(&self, at: Tick) -> impl Iterator<Item = &Transfer> + '_ {
+        self.transfers
+            .iter()
+            .filter(move |transfer| transfer.start <= at && transfer.end > at)
+    }
+
     /// Takes the first `n` transfers.
     pub(crate) fn take(&mut self, n: usize) -> impl Iterator<Item = Transfer> + '_ {
         self.transfers.drain(..n)
