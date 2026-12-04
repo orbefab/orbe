@@ -1,0 +1,19 @@
+// A test USB B cable with the host's 5 V behind it. Its plug sits 7.05 mm over the table, as on an Uno lying on it.
+{
+  "format": 9, "part": "test-usb-cable-b", "version": "0.1.0", "title": "USB B cable", "license": "MIT OR Apache-2.0",
+  "summary": "USB cable from a host to a B plug. It supplies the host's 5 V on VBUS.",
+  "tags": ["usb", "cable"],
+  "docs": { "USB 2.0 specification": null },
+  "real": { "generic": true, "maker": null, "number": null, "datasheet": "USB 2.0 specification" },
+  "pins": { "VBUS": [1], "DM": [2], "DP": [3], "GND": [4] },
+  "model": {
+    "host": {
+      "kind": "voltage_source",
+      "voltage": { "value": 5.0, "unit": "V", "source": { "datasheet": { "doc": "USB 2.0 specification", "at": "VBUS nominal 5.0 V, the center of the high-power range 4.75 V to 5.25 V", "basis": "nominal" } } },
+      "ratings": { "current": { "value": 0.5, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "USB 2.0 specification", "at": "Table 7-7, page 178: ICCHPF, High-power Function (in), 500 mA max.", "basis": "max" } } } },
+      "pins": { "p": "VBUS", "n": "GND" },
+    },
+  },
+  "mate": { "kind": "usb-b", "as": "plug", "at": [0, 0, 7.05], "rotate": [0, 90, 0] },
+  "not_simulated": [{ "what": "USB data", "pins": ["DM", "DP"], "why": "The real cable carries USB data, and the simulation gives only the host's 5 V, so this pin does nothing." }],
+}

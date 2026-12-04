@@ -193,8 +193,8 @@ def test_shell_section_matches_drawing(kind):
 
 
 @pytest.mark.parametrize("kind", sorted(PLUGS))
-def test_anchors_are_contact_faces(kind):
-    """Each pad sits on its contact's face at the tip, as deep under the shell's top as its drawing says."""
+def test_anchors_are_contact_tips(kind):
+    """Each pad sits at its contact's tip, whose face is as deep under the shell's top as its drawing says."""
     shape = usb_cable_shape(kind, 24.0)
     anchors = usb_cable_anchors(kind, 24.0)
     top = node(shape, "shell").bounding_box().max.Z
@@ -205,9 +205,9 @@ def test_anchors_are_contact_faces(kind):
         assert anchor.kind == "pad" and anchor.axis == (1.0, 0.0, 0.0)
         assert abs(box.max.X - anchor.at[0]) < TOL
         assert abs(box.center().Y - anchor.at[1]) < TOL
-        assert abs(top - depth - anchor.at[2]) < TOL, (kind, anchor)
+        assert abs(box.center().Z - anchor.at[2]) < TOL, (kind, anchor, box)
         face = box.max.Z if facing > 0 else box.min.Z
-        assert abs(face - anchor.at[2]) < TOL, (kind, anchor, box)
+        assert abs(top - depth - face) < TOL, (kind, box)
 
 
 @pytest.mark.parametrize("kind", sorted(PLUGS))
