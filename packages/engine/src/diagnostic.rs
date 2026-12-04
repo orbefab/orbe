@@ -559,6 +559,9 @@ pub enum Diagnostic {
     },
     /// The net has no DC path to ground. Its voltage is held only by gmin.
     NetFloating { net: Ref },
+    /// A chip that runs firmware whose supply pins reach no voltage or current source, so it
+    /// stays off for the whole run. `pins` are its supply pins, as its kind names them.
+    NoSupply { part: Ref, pins: Vec<&'static str> },
     /// A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
     NetShort { part: Ref, net: Ref },
     /// The MNA matrix is singular at `unknown`.
@@ -995,6 +998,7 @@ impl Diagnostic {
             Diagnostic::NetlistWaveform { .. } => "netlist.waveform",
             Diagnostic::NetlistWorld { .. } => "netlist.world",
             Diagnostic::NetFloating { .. } => "net.floating",
+            Diagnostic::NoSupply { .. } => "scene.no_supply",
             Diagnostic::NetShort { .. } => "net.short",
             Diagnostic::SolverSingular { .. } => "solver.singular",
             Diagnostic::SolverNonFinite { .. } => "solver.nonfinite",
@@ -1041,6 +1045,7 @@ impl Diagnostic {
     pub fn severity(&self) -> Severity {
         match self {
             Diagnostic::NetFloating { .. }
+            | Diagnostic::NoSupply { .. }
             | Diagnostic::ChipProtocol { .. }
             | Diagnostic::ChipLinkMiswired { .. }
             | Diagnostic::ChipFloatingInput { .. }
@@ -1159,6 +1164,7 @@ impl Diagnostic {
             | Diagnostic::NetlistWaveform { .. }
             | Diagnostic::NetlistWorld { .. }
             | Diagnostic::NetFloating { .. }
+            | Diagnostic::NoSupply { .. }
             | Diagnostic::NetShort { .. } => None,
         }
     }
@@ -1182,6 +1188,7 @@ impl Diagnostic {
             | Diagnostic::NetlistWaveform { part, .. } => vec![part.clone()],
             Diagnostic::NetlistWorld { part, .. } => part.iter().cloned().collect(),
             Diagnostic::NetFloating { net } => vec![net.clone()],
+            Diagnostic::NoSupply { part, .. } => vec![part.clone()],
             Diagnostic::ChipFloatingInput { pin, net, .. } => vec![pin.clone(), net.clone()],
             Diagnostic::ChipLinkUnsupported { pin, other, .. } => vec![pin.clone(), other.clone()],
             Diagnostic::NetShort { part, net } => vec![part.clone(), net.clone()],
@@ -1581,6 +1588,18 @@ impl Diagnostic {
             Diagnostic::NetFloating { net } => {
                 let net = namer(net);
                 format!("{net} has no DC path to ground")
+            }
+            Diagnostic::NoSupply { part, pins } => {
+                let part = namer(part);
+                let pins = match pins.split_last() {
+                    Some((last, rest)) if !rest.is_empty() => {
+                        format!("{} or {last}", rest.join(", "))
+                    }
+                    _ => pins.join(""),
+                };
+                format!(
+                    "{part} has no supply: no source reaches its {pins}, so it stays off and its firmware will not run"
+                )
             }
             Diagnostic::NetShort { part, net } => {
                 let part = namer(part);
@@ -2500,6 +2519,7 @@ impl Diagnostic {
                 serde_json::json!({})
             }
             Diagnostic::NetlistUnknownNet { net, .. } => serde_json::json!({ "net": net }),
+            Diagnostic::NoSupply { pins, .. } => serde_json::json!({ "pins": pins }),
             Diagnostic::NetlistPins {
                 missing,
                 unexpected,

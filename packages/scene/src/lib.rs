@@ -106,7 +106,8 @@ fn utf8_file(files: &Folder, rel: &str) -> Option<String> {
 }
 
 /// Type-checks a scene and every part file it reaches. On success, the netlist the engine
-/// opens. Otherwise every finding, sorted by file, line and column.
+/// opens, with its warnings, such as `scene.no_supply`, in [`Netlist::warnings`]. Otherwise
+/// every error, sorted by file, line and column.
 pub fn read(files: &Files, scene: &Path) -> Result<Netlist, Vec<Diagnostic>> {
     compile(files, scene, false, None).map(|(netlist, _)| netlist)
 }
@@ -148,8 +149,8 @@ pub fn view(files: &Files, scene: &Path) -> Result<View, Vec<Diagnostic>> {
     Ok(circuit::view_only(&project))
 }
 
-/// [`read`], then on a scene that reads, the lint rules' warnings, sorted by file, line and
-/// column. Otherwise `read`'s errors.
+/// [`read`], then on a scene that reads, its warnings and the lint rules' warnings, sorted by
+/// file, line and column. Otherwise `read`'s errors.
 pub fn lint(files: &Files, scene: &Path) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
     compile(files, scene, true, None).map(|(_, warnings)| warnings)
 }
@@ -218,15 +219,19 @@ fn compile(
         Err(sources) => return Err(findings.into_diagnostics(&sources)),
     };
     let mut warnings = diagnostic::Findings::default();
+    let mut lints = diagnostic::Findings::default();
     let netlist = circuit::compile(
         &project,
         &mut findings,
-        lint.then_some(&mut warnings),
+        &mut warnings,
+        lint.then_some(&mut lints),
         paths,
     );
     match netlist {
-        Some(netlist) if findings.is_empty() => {
-            Ok((netlist, warnings.into_diagnostics(&project.sources)))
+        Some(mut netlist) if findings.is_empty() => {
+            lints.extend_from(&warnings.copied_since(0));
+            netlist.warnings = warnings.into_diagnostics(&project.sources);
+            Ok((netlist, lints.into_diagnostics(&project.sources)))
         }
         _ => Err(findings.into_diagnostics(&project.sources)),
     }

@@ -106,7 +106,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 
 ## Warnings
 
-`orbe lint` prints each `warning[<code>]` with a `hint:`. Warnings never fail it. `orbe open` shows only `net.floating`.
+`orbe lint` prints each `warning[<code>]` with a `hint:`. Warnings never fail it. `orbe check` and `orbe lint` also print `scene.no_supply` when a chip that runs firmware has no supply. The chip stays off, as on the bench. `orbe open` shows only `net.floating` and `scene.no_supply`.
 
 | Code | What it means, and what to do |
 | --- | --- |

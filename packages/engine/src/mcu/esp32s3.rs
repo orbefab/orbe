@@ -303,6 +303,12 @@ impl Esp32s3 {
     /// How many of [`PINS`](Self::PINS) a part must wire: the supply pins, `VCC` and `GND`.
     pub(crate) const REQUIRED: usize = 2;
 
+    /// The pin it draws its supply from, `VCC`, which joins every power pin of the package,
+    /// with its net.
+    pub(crate) fn supply_pins(&self) -> Vec<(&'static str, NetId)> {
+        vec![(Esp32s3::PINS[0], self.pins[0])]
+    }
+
     /// The GPIO number of each of `pins` past `VCC` and `GND`.
     pub fn gpios(&self) -> impl Iterator<Item = u8> + '_ {
         self.names[2..].iter().map(|name| {
