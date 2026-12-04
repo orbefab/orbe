@@ -104,7 +104,9 @@ fn steps(trace: &Trace, rows: &[(String, f64)]) -> Vec<(u64, Option<String>)> {
     let (low, high) = rows
         .iter()
         .map(|(_, amps)| amps / DRAW_AT)
-        .fold((f64::INFINITY, 0.0f64), |(low, high), g| (low.min(g), high.max(g)));
+        .fold((f64::INFINITY, 0.0f64), |(low, high), g| {
+            (low.min(g), high.max(g))
+        });
     let steps: Vec<(u64, Option<String>)> = read
         .iter()
         .map(|&(at, current, volts)| (at, row_of(current, volts)))

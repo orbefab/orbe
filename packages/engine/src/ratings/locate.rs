@@ -87,9 +87,15 @@ pub(super) fn cross(
             Some((_, moves)) if moves >= 3 => mid,
             _ => falsi(lo, hi, f_lo, f_hi).unwrap_or(mid),
         };
-        let (probe, (answer, margin)) = match rows.row(Time::from_ps(guess)).map(|row| test(Time::from_ps(guess), row)) {
+        let (probe, (answer, margin)) = match rows
+            .row(Time::from_ps(guess))
+            .map(|row| test(Time::from_ps(guess), row))
+        {
             Some(read) => (guess, read),
-            None if guess != mid => match rows.row(Time::from_ps(mid)).map(|row| test(Time::from_ps(mid), row)) {
+            None if guess != mid => match rows
+                .row(Time::from_ps(mid))
+                .map(|row| test(Time::from_ps(mid), row))
+            {
                 Some(read) => (mid, read),
                 None => break,
             },
@@ -222,10 +228,18 @@ mod tests {
         fn cross(&mut self, flips: &mut Flips, to: u64, edge: bool, test: fn(f64) -> bool) -> u64 {
             let row = vec![finite((self.f)(to))];
             let want = test(row[0].get());
-            cross(self, flips, Time::from_ps(to), &row, edge, want, |_, row| {
-                let x = row[0].get();
-                (test(x), x)
-            })
+            cross(
+                self,
+                flips,
+                Time::from_ps(to),
+                &row,
+                edge,
+                want,
+                |_, row| {
+                    let x = row[0].get();
+                    (test(x), x)
+                },
+            )
             .as_ps()
         }
     }
