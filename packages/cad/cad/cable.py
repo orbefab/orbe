@@ -29,10 +29,9 @@ and 2 on top with pin 1 at -Y.
 
 Shell outlines and depths come from the USB 2.0 specification, revision 2.0
 (27 April 2000), Figures 6-2, 6-8 and 6-10, Table 6-5 and Section 6.5.4.2;
-its ECN #1, Mini-B
-connector (20 October 2000), Figures 6-3, 6-8, 6-11 and 6-15; and the
-Micro-USB Cables and Connectors Specification, revision 1.01 (4 April 2007),
-Figures 4-1, 4-2, 4-5, 4-7, 4-8 and 4-10.
+its ECN #1, Mini-B connector (20 October 2000), Figures 6-3, 6-8, 6-11 and
+6-15; and the Micro-USB Cables and Connectors Specification, revision 1.01
+(4 April 2007), Figures 4-1, 4-2, 4-5, 4-7, 4-8 and 4-10.
 """
 
 from __future__ import annotations
@@ -129,9 +128,10 @@ PLUGS: dict[str, Plug] = {
     # Micro-USB 1.01 Figure 4-7: 6.85 wide, 1.8 high, upright 1.03 below the
     # top, then in to 5.3 wide; contacts on 0.65 (2.6 for four pitches), below
     # a slot under the top. The specification gives no sheet; the drawing's
-    # wall scales to about 0.2. Figure 4-8: shell 5.4 MIN to the boot, each
-    # contact's face up 0.85 MIN below the shell's top at the flat of its
-    # front tip, ahead of the raised peak that meets the socket's contact.
+    # wall scales to about 0.2. Figure 4-8: shell 5.4 MIN to the boot, and
+    # 0.85 MIN from the shell's top down to the top of the insulator walls
+    # ahead of each contact's rounded nose, which the contact's entry must not
+    # start above (Detail A); each contact's face, facing up, is placed there.
     # Figure 4-10: the socket's mouth 3.5 deep. Figure 4-5: boot 10.6 MAX
     # wide, 8.5 MAX high. Figures 4-1 and 4-2, Detail B-B: boot 18.5 long,
     # typical.

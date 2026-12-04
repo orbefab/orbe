@@ -33,8 +33,9 @@ SECTION = {
     "b": {"width": 8.00, "height": 7.26, "flat": ("top", 8.00 - 2 * 1.46), "wall": 0.30},
 }
 # Each contact's face at its tip, measured from the shell's top, and which way it faces:
-# ECN #1 Figure 6-15, 0.9 down; Micro-USB 1.01 Figure 4-8, 0.85 MIN up to the flat of the
-# front tip; USB 2.0 Figure 6-10, 3.29 apart about the centre and facing in, pins 1 and 2 on top.
+# ECN #1 Figure 6-15, 0.9 down; Micro-USB 1.01 Figure 4-8, 0.85 MIN to the top of the
+# insulator walls, which the contact's entry must not start above (Detail A), facing up;
+# USB 2.0 Figure 6-10, 3.29 apart about the centre and facing in, pins 1 and 2 on top.
 FACES = {
     "mini-b": {n: (0.9, -1) for n in range(1, 6)},
     "micro-b": {n: (0.85, 1) for n in range(1, 6)},
