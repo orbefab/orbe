@@ -168,9 +168,17 @@ pub enum Setting {
     Dma,
     /// `SPI_DMA_TX_ENA` with no GDMA OUT channel started on SPI2, or more than one.
     DmaLink,
-    /// A GDMA descriptor or its buffer outside the data-bus SRAM, one the owner check refuses,
-    /// or a list that goes round a loop with no `suc_eof`.
+    /// A GDMA descriptor outside the data-bus SRAM, a buffer outside it and outside external
+    /// RAM, one the owner check refuses, or a list that goes round a loop with no `suc_eof`.
     DmaDescriptor,
+    /// A GDMA buffer in external RAM that no PSRAM page backs: no PSRAM, an MMU entry that maps
+    /// none, or one past its end.
+    DmaExternal,
+    /// A GDMA buffer in external RAM that the EDMA permission registers bar the peripheral from
+    /// reading, whose reject interrupt the model does not raise.
+    DmaPermission,
+    /// A GDMA buffer in external RAM read with the reserved `GDMA_OUT_EXT_MEM_BK_SIZE_CHn` 3.
+    DmaBlockSize,
     /// A GDMA descriptor list that holds more or fewer bytes than the data phase sends.
     DmaLength,
     /// A nonzero `SPI_WR_BIT_ORDER`, or `SPI_RD_BIT_ORDER` on a read.
@@ -211,6 +219,9 @@ impl Setting {
             Setting::Dma => "dma",
             Setting::DmaLink => "dma_link",
             Setting::DmaDescriptor => "dma_descriptor",
+            Setting::DmaExternal => "dma_external",
+            Setting::DmaPermission => "dma_permission",
+            Setting::DmaBlockSize => "dma_block_size",
             Setting::DmaLength => "dma_length",
             Setting::LsbFirst => "lsb_first",
             Setting::Qpi => "qpi",

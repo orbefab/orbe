@@ -279,7 +279,7 @@ fn each_transient_example_writes_a_trace_whose_row_0_is_the_operating_point() {
             want.push(("chip.restart".to_string(), "#u1".to_string()));
             assert_eq!(found, want, "{name}: {}", doc["diagnostics"]);
             assert_kept_resets(&name, &doc, 2);
-        } else if name == "esp32s3-screen" {
+        } else if name == "esp32s3-screen" || name == "esp32s3-screen-psram" {
             // GPIO17's pad read and start-up's radio and reset writes are quiet.
             assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
         } else if name == "esp32s3-touch" {
