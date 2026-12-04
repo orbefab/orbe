@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-ultrasonic",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "HC-SR04 ultrasonic distance sensor on a Nano",
   "summary": "Move the distance slider. An HC-SR04 on D9 (TRIG) and D10 (ECHO) reports distance over Serial using pulseIn, from 2 cm to 4 m, or prints Out of range past 4 m.",
   "board": "nano-board",

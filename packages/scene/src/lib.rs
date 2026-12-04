@@ -37,7 +37,7 @@ use std::path::Path;
 pub use breadboard::{PlugPart, breadboard_line};
 pub use catalog::Version;
 pub use circuit::{
-    Amount, EnginePart, FilePath, Instance, MapParam, MapPart, Netlist, PartData, PinWhy,
+    Amount, EnginePart, FilePath, Instance, MadeUp, MapParam, MapPart, Netlist, PartData, PinWhy,
     Placement, Reading, RefMap, View, Wire, one_part,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};

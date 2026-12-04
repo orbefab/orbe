@@ -1,6 +1,6 @@
 // The model is atmega328p-tqfp32's, the engine's ATmega328P values. A test keeps the two equal.
 {
-  "format": 7, "part": "atmega328p-dip28", "version": "0.2.4", "title": "ATmega328P, PDIP-28", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "atmega328p-dip28", "version": "0.2.5", "title": "ATmega328P, PDIP-28", "license": "MIT OR Apache-2.0",
   "summary": "ATmega328P-PU in a 300 mil PDIP-28: an 8-bit AVR microcontroller with 32 KB of flash. The notch marks the lead-1 end.",
   "tags": ["microcontroller", "avr", "dip"],
   "docs": {
@@ -71,5 +71,9 @@
     { "what": "output saturation", "why": "A real pin driver saturates at high current, and the simulated pin stays a 25 ohm resistance, so a shorted pin reads about twice a real pin's current." },
     { "what": "clamp diodes", "why": "A real pin's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current." },
     { "what": "supply current", "why": "A real chip's supply current moves with the sketch, sleep modes and clock, and the simulated chip draws the sheet's typical while it runs or sits in reset." },
+    { "what": "clock and fuses", "why": "A real chip runs on the clock and fuses it is given, its 8 MHz RC among them, and the simulated chip always runs at 16 MHz, low fuse 0xFF and extended 0xFD." },
+    { "what": "brown-out level", "why": "A real chip's brown-out level follows its extended fuse, and the simulated chip always resets below a typical 2.7 V." },
+    { "what": "EEPROM contents", "why": "A real chip keeps its EEPROM through power cycles and uploads, and the simulated EEPROM starts erased, every byte 0xFF, in each run." },
+    { "what": "temperature sensor", "why": "A real chip's sensor reads its own die, warmer than the room, and the simulated one reads the scene's world temperature, 25 C when the scene sets none." },
   ],
 }
