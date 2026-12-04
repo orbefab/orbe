@@ -38,6 +38,7 @@
 
 use super::clock::Tick;
 use super::flash::{self, Flash};
+use super::psram::{self, Psram, Spi0Regs};
 
 const CMD: u32 = 0x0;
 const ADDR: u32 = 0x4;
@@ -106,6 +107,8 @@ const CTRL_RESANDRES: u32 = 1 << 15;
 const CTRL_OCT: u32 = (1 << 9) | (1 << 6) | (1 << 5) | (1 << 4);
 /// `SPI_MEM_FMEM_DDR_EN` (bit 0 of `SPI_MEM_DDR_REG`).
 const FMEM_DDR_EN: u32 = 1 << 0;
+/// `SPI_MEM_FMEM_DDR_RDAT_SWP` and `SPI_MEM_FMEM_DDR_WDAT_SWP` (bits 2 and 3 of `SPI_MEM_DDR_REG`).
+const FMEM_DDR_SWP: u32 = (1 << 2) | (1 << 3);
 /// `SPI_MEM_MISC_REG` bit 0. Set disables the flash's chip select.
 const CS0_DIS: u32 = 1;
 /// `SPI_MEM_MISC_REG` bit 1. Clear selects the second chip, which this flash is not.
@@ -144,6 +147,21 @@ pub(crate) struct Outcome {
     pub(crate) handled: bool,
     /// Whether the write modified flash contents, so the cores' decode tables must invalidate.
     pub(crate) mutated: bool,
+}
+
+/// Error returned by [`Spi1::write`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spi1Error {
+    /// A refused flash command (`chip.flash_command`).
+    Flash(FlashRefusal),
+    /// An unsupported PSRAM command or SPI1 CS1 mode (`chip.unsupported_setting`, peripheral `SPI1`).
+    Psram(&'static str),
+}
+
+impl From<FlashRefusal> for Spi1Error {
+    fn from(refusal: FlashRefusal) -> Self {
+        Spi1Error::Flash(refusal)
+    }
 }
 
 /// Why the chip refused a flash command, which ends the run.
@@ -257,6 +275,7 @@ impl Spi1 {
     }
 
     /// Writes a register, and runs the command a write of `SPI_MEM_CMD_REG` starts.
+    #[cfg(test)]
     pub(crate) fn write(
         &mut self,
         now: Tick,
@@ -264,6 +283,24 @@ impl Spi1 {
         value: u32,
         flash: Option<&mut Flash>,
     ) -> Result<Outcome, FlashRefusal> {
+        self.write_with_psram(now, offset, value, flash, None, Spi0Regs::default())
+            .map_err(|err| match err {
+                Spi1Error::Flash(refusal) => refusal,
+                Spi1Error::Psram(_) => unreachable!("no PSRAM attached"),
+            })
+    }
+
+    /// Writes a register, and runs the command a write of `SPI_MEM_CMD_REG` starts on flash (CS0)
+    /// or octal PSRAM (CS1, when `psram` is `Some`).
+    pub(crate) fn write_with_psram(
+        &mut self,
+        now: Tick,
+        offset: u32,
+        value: u32,
+        flash: Option<&mut Flash>,
+        psram: Option<&mut Psram>,
+        spi0: Spi0Regs,
+    ) -> Result<Outcome, Spi1Error> {
         let Some(word) = self.regs.get_mut((offset / 4) as usize) else {
             return Ok(Outcome {
                 handled: false,
@@ -275,7 +312,7 @@ impl Spi1 {
         if offset == CMD && value & STARTS != 0 {
             self.regs[0] = value & !STARTS;
             self.settle(now);
-            mutated = self.run(now, value, flash)?;
+            mutated = self.run(now, value, flash, psram, spi0)?;
         }
         Ok(Outcome {
             handled: true,
@@ -288,32 +325,34 @@ impl Spi1 {
         now: Tick,
         cmd: u32,
         flash: Option<&mut Flash>,
-    ) -> Result<bool, FlashRefusal> {
+        psram: Option<&mut Psram>,
+        spi0: Spi0Regs,
+    ) -> Result<bool, Spi1Error> {
         match cmd & COMMANDS {
-            0 => Err(FlashRefusal::NoCommandPhase),
-            USR => self.user(now, flash),
+            0 => Err(FlashRefusal::NoCommandPhase.into()),
+            USR => self.user(now, flash, psram, spi0),
             FLASH_RDSR => {
                 self.regs[(RD_STATUS / 4) as usize] = u32::from(self.sr1(now));
                 Ok(false)
             }
-            FLASH_WRSR => Err(FlashRefusal::StatusWrite(WRSR)),
+            FLASH_WRSR => Err(FlashRefusal::StatusWrite(WRSR).into()),
             FLASH_WREN => {
                 if self.is_busy(now) {
-                    return Err(FlashRefusal::Busy(Some(0x06)));
+                    return Err(FlashRefusal::Busy(Some(0x06)).into());
                 }
                 self.status[0] |= WEL;
                 Ok(false)
             }
             FLASH_WRDI => {
                 if self.is_busy(now) {
-                    return Err(FlashRefusal::Busy(Some(0x04)));
+                    return Err(FlashRefusal::Busy(Some(0x04)).into());
                 }
                 self.status[0] &= !WEL;
                 Ok(false)
             }
             FLASH_RDID => {
                 if self.is_busy(now) {
-                    return Err(FlashRefusal::Busy(Some(0x9f)));
+                    return Err(FlashRefusal::Busy(Some(0x9f)).into());
                 }
                 let [a, b, c] = jedec_id(flash.as_deref());
                 self.regs[(W0 / 4) as usize] = u32::from_le_bytes([a, b, c, 0]);
@@ -321,44 +360,44 @@ impl Spi1 {
             }
             FLASH_PP => {
                 if self.is_busy(now) {
-                    return Err(FlashRefusal::Busy(Some(0x02)));
+                    return Err(FlashRefusal::Busy(Some(0x02)).into());
                 }
                 self.check_oct_ddr(0x02)?;
                 let addr_reg = self.reg(ADDR);
                 let addr = addr_reg & 0x00ff_ffff;
                 let len = (addr_reg >> 24) as usize;
                 if len == 0 || len > BUFFER_WORDS * 4 {
-                    return Err(FlashRefusal::Length(0x02));
+                    return Err(FlashRefusal::Length(0x02).into());
                 }
                 let buffer = self.buffer_bytes();
-                self.program(now, 0x02, addr, &buffer[..len], flash)
+                Ok(self.program(now, 0x02, addr, &buffer[..len], flash)?)
             }
             FLASH_SE => {
                 if self.is_busy(now) {
-                    return Err(FlashRefusal::Busy(Some(0x20)));
+                    return Err(FlashRefusal::Busy(Some(0x20)).into());
                 }
                 self.check_oct_ddr(0x20)?;
                 let addr = self.reg(ADDR) & 0x00ff_ffff;
-                self.erase(now, 0x20, addr, flash::SECTOR, T_SE, flash)
+                Ok(self.erase(now, 0x20, addr, flash::SECTOR, T_SE, flash)?)
             }
             FLASH_BE => {
                 if self.is_busy(now) {
-                    return Err(FlashRefusal::Busy(Some(0xd8)));
+                    return Err(FlashRefusal::Busy(Some(0xd8)).into());
                 }
                 self.check_oct_ddr(0xd8)?;
                 let addr = self.reg(ADDR) & 0x00ff_ffff;
-                self.erase(now, 0xd8, addr, flash::BLOCK_64K, T_BE_64K, flash)
+                Ok(self.erase(now, 0xd8, addr, flash::BLOCK_64K, T_BE_64K, flash)?)
             }
             FLASH_CE => {
                 if self.is_busy(now) {
-                    return Err(FlashRefusal::Busy(Some(0xc7)));
+                    return Err(FlashRefusal::Busy(Some(0xc7)).into());
                 }
                 self.check_oct_ddr(0xc7)?;
-                self.erase_chip(now, 0xc7, flash)
+                Ok(self.erase_chip(now, 0xc7, flash)?)
             }
             FLASH_RES => {
                 if self.is_busy(now) {
-                    return Err(FlashRefusal::Busy(Some(0xab)));
+                    return Err(FlashRefusal::Busy(Some(0xab)).into());
                 }
                 self.check_oct_ddr(0xab)?;
                 if self.reg(CTRL) & CTRL_RESANDRES != 0 {
@@ -366,29 +405,47 @@ impl Spi1 {
                 }
                 Ok(false)
             }
-            FLASH_READ => Err(FlashRefusal::Command(0x03)),
-            FLASH_DP => Err(FlashRefusal::Command(0xb9)),
-            FLASH_HPM => Err(FlashRefusal::Command(0xa3)),
-            _ => Err(FlashRefusal::StartBits),
+            FLASH_READ => Err(FlashRefusal::Command(0x03).into()),
+            FLASH_DP => Err(FlashRefusal::Command(0xb9).into()),
+            FLASH_HPM => Err(FlashRefusal::Command(0xa3).into()),
+            _ => Err(FlashRefusal::StartBits.into()),
         }
     }
 
     /// Runs the user command the registers describe.
-    fn user(&mut self, now: Tick, flash: Option<&mut Flash>) -> Result<bool, FlashRefusal> {
+    fn user(
+        &mut self,
+        now: Tick,
+        flash: Option<&mut Flash>,
+        psram: Option<&mut Psram>,
+        spi0: Spi0Regs,
+    ) -> Result<bool, Spi1Error> {
         let user = self.reg(USER);
         if user & USR_COMMAND == 0 {
-            return Err(FlashRefusal::NoCommandPhase);
+            return Err(FlashRefusal::NoCommandPhase.into());
         }
-        let command = self.reg(USER2) as u8;
+        let user2 = self.reg(USER2);
+        let command = user2 as u8;
         let misc = self.reg(MISC);
-        if misc & CS0_DIS != 0 || misc & CS1_DIS == 0 {
-            return Err(FlashRefusal::Cs(command));
+        let cs0_on = misc & CS0_DIS == 0;
+        let cs1_on = misc & CS1_DIS == 0;
+        if !cs0_on && cs1_on {
+            let Some(psram) = psram else {
+                return Err(FlashRefusal::Cs(command).into());
+            };
+            if self.is_busy(now) {
+                return Err(FlashRefusal::Busy(Some(command)).into());
+            }
+            return self.psram_user(user, user2, psram, spi0);
+        }
+        if !cs0_on || cs1_on {
+            return Err(FlashRefusal::Cs(command).into());
         }
         self.check_oct_ddr(command)?;
         let addr = if user & USR_ADDR != 0 {
             let bits = (self.reg(USER1) >> 26) + 1;
             if bits > 32 {
-                return Err(FlashRefusal::AddressBits(command));
+                return Err(FlashRefusal::AddressBits(command).into());
             }
             Some((bits, self.reg(ADDR) & (u32::MAX >> (32 - bits))))
         } else {
@@ -398,12 +455,12 @@ impl Spi1 {
         let mosi = if user & USR_MOSI != 0 {
             let bitlen = (self.reg(MOSI_DLEN) & 0x3ff) as usize + 1;
             if !bitlen.is_multiple_of(8) {
-                return Err(FlashRefusal::Length(command));
+                return Err(FlashRefusal::Length(command).into());
             }
             let len = bitlen / 8;
             let start = if user & MOSI_HIGHPART != 0 { 32 } else { 0 };
             if start + len > buffer.len() {
-                return Err(FlashRefusal::Length(command));
+                return Err(FlashRefusal::Length(command).into());
             }
             &buffer[start..start + len]
         } else {
@@ -439,6 +496,107 @@ impl Spi1 {
             }
         }
         Ok(mutated)
+    }
+
+    /// Runs an octal DDR PSRAM user command on SPI1 CS1.
+    fn psram_user(
+        &mut self,
+        user: u32,
+        user2: u32,
+        psram: &mut Psram,
+        spi0: Spi0Regs,
+    ) -> Result<bool, Spi1Error> {
+        let ctrl = self.reg(CTRL);
+        let ddr = self.reg(DDR);
+        if ctrl & CTRL_OCT != CTRL_OCT || ddr & FMEM_DDR_EN == 0 {
+            return Err(Spi1Error::Psram("psram_mode"));
+        }
+        if ddr & FMEM_DDR_SWP != 0 {
+            return Err(Spi1Error::Psram("psram_dtr_swap"));
+        }
+        let cmd_bits = (user2 >> 28) + 1;
+        if cmd_bits != 16 {
+            return Err(Spi1Error::Psram("psram_cmd_bits"));
+        }
+        let command = (user2 & 0xffff) as u16;
+        if user & USR_ADDR == 0 {
+            return Err(Spi1Error::Psram("psram_addr_bits"));
+        }
+        let addr_bits = (self.reg(USER1) >> 26) + 1;
+        if addr_bits != 32 {
+            return Err(Spi1Error::Psram("psram_addr_bits"));
+        }
+        let addr = self.reg(ADDR);
+        let mut buffer = self.buffer_bytes();
+        let mosi = if user & USR_MOSI != 0 {
+            let bitlen = (self.reg(MOSI_DLEN) & 0x3ff) as usize + 1;
+            if !bitlen.is_multiple_of(8) {
+                return Err(Spi1Error::Psram("psram_length"));
+            }
+            let len = bitlen / 8;
+            let start = if user & MOSI_HIGHPART != 0 { 32 } else { 0 };
+            if start + len > buffer.len() {
+                return Err(Spi1Error::Psram("psram_length"));
+            }
+            &buffer[start..start + len]
+        } else {
+            &[]
+        };
+        let dummy_cycles = if user & USR_DUMMY != 0 {
+            (self.reg(USER1) & 0x3f) + 1
+        } else {
+            0
+        };
+        let miso_len = if user & USR_MISO != 0 {
+            ((self.reg(MISO_DLEN) & 0x3ff) as usize + 1).div_ceil(8)
+        } else {
+            0
+        };
+        let miso = match command {
+            psram::CMD_REG_READ => {
+                if !mosi.is_empty() || miso_len == 0 {
+                    return Err(Spi1Error::Psram("psram_length"));
+                }
+                psram
+                    .read_mode_regs(addr, miso_len)
+                    .map_err(Spi1Error::Psram)?
+            }
+            psram::CMD_REG_WRITE => {
+                if mosi.is_empty() || miso_len != 0 {
+                    return Err(Spi1Error::Psram("psram_length"));
+                }
+                psram
+                    .write_mode_regs(addr, mosi)
+                    .map_err(Spi1Error::Psram)?;
+                Vec::new()
+            }
+            psram::CMD_SYNC_READ => {
+                if !mosi.is_empty() || miso_len == 0 {
+                    return Err(Spi1Error::Psram("psram_length"));
+                }
+                psram
+                    .spi_read(addr, miso_len, spi0, dummy_cycles)
+                    .map_err(Spi1Error::Psram)?
+            }
+            psram::CMD_SYNC_WRITE => {
+                if mosi.is_empty() || miso_len != 0 {
+                    return Err(Spi1Error::Psram("psram_length"));
+                }
+                psram.spi_write(addr, mosi).map_err(Spi1Error::Psram)?;
+                Vec::new()
+            }
+            _ => return Err(Spi1Error::Psram("psram_command")),
+        };
+        if !miso.is_empty() {
+            let start = if user & MISO_HIGHPART != 0 { 32 } else { 0 };
+            let end = (start + miso.len()).min(buffer.len());
+            buffer[start..end].copy_from_slice(&miso[..end - start]);
+            for (k, word) in buffer.chunks(4).enumerate() {
+                self.regs[(W0 / 4) as usize + k] =
+                    u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+            }
+        }
+        Ok(false)
     }
 
     /// Runs `command` in user mode, returning its MISO bytes (`miso_len` of them) and whether

@@ -144,6 +144,15 @@ pub(crate) fn fault(
             app: app(pc),
             symbol: symbol(pc.pc),
         },
+        Fault::PsramPastEnd { address, write, pc } => Diagnostic::ChipPsramPastEnd {
+            part,
+            at,
+            address,
+            write,
+            pc: pc.pc,
+            app: app(pc),
+            symbol: symbol(pc.pc),
+        },
     }
 }
 

@@ -44,7 +44,7 @@ pub(crate) fn run(netlist: &Netlist, diagnostics: &mut Vec<Diagnostic>) -> Optio
     ratings.sample(Time::ZERO, &row, &cores, &states);
     ratings.seed_temperatures(&row, netlist.world());
     diagnostics.extend(ratings.findings());
-    diagnostics.extend(ratings.temperatures(netlist.world(), None));
+    diagnostics.extend(ratings.temperatures(netlist.world(), None, None));
     Some(observe::op_point(&columns, &row))
 }
 

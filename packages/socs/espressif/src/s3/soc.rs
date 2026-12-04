@@ -35,6 +35,7 @@ use super::i2c::{self, I2C0, I2C1, I2c};
 use super::ledc::{self, Ledc};
 use super::matrix::{self, Matrix};
 use super::pcnt::{self, Pcnt};
+use super::psram::{self, Psram, PsramKind, Spi0Regs};
 use super::rmt::{self, Rmt};
 use super::rng::{self, Rng};
 use super::rom;
@@ -42,7 +43,7 @@ use super::rsa::{self, Rsa};
 use super::sar::{self, Sar};
 use super::sha::{self, Sha};
 use super::sleep::{self, RtcSleep};
-use super::spi1::{self, FlashRefusal, Spi1};
+use super::spi1::{self, FlashRefusal, Spi1, Spi1Error};
 use super::spi2::{self, SPI2 as SPI2_BASE, SPI3 as SPI3_BASE, Setting, Spi};
 use super::timers::{Expiry, Register, Systimer, Watchdogs};
 use super::tsens::{self, Tsens};
@@ -74,6 +75,7 @@ pub(crate) const TIMG1: u32 = 0x6002_0000;
 pub(crate) const SYSTIMER: u32 = 0x6002_3000;
 pub(crate) const SPI2: u32 = SPI2_BASE;
 pub(crate) const SPI3: u32 = SPI3_BASE;
+const SYSCON: u32 = 0x6002_6000;
 pub(crate) const LEDC: u32 = 0x6001_9000;
 pub(crate) const PCNT: u32 = 0x6001_7000;
 pub(crate) const RMT: u32 = 0x6001_6000;
@@ -104,6 +106,10 @@ pub(crate) struct Soc {
     /// The mask ROM, on a chip booted from flash.
     rom: Option<Arc<[u8]>>,
     flash: Option<Flash>,
+    /// External PSRAM on SPI0/SPI1 CS1, when enabled.
+    psram: Option<Box<Psram>>,
+    /// Extra CPU wait cycles accrued by the current instruction's external-memory access.
+    wait_cycles: u64,
     /// The code version the cores' decode tables run on, and the lines it watches.
     pub(crate) code: Code,
     /// The next event of each peripheral the last poll found.
@@ -275,6 +281,8 @@ pub(crate) enum Ending {
     Refused(Refused),
     /// It loaded from this address in a cache window, where the MMU maps no flash.
     UnmappedLoad(u32),
+    /// It loaded from or stored to a PSRAM-mapped address past the end of the 8 MB PSRAM.
+    PsramPastEnd { address: u32, write: bool },
     /// It picked a CPU clock the model does not run, the RC fast clock or a reserved setting.
     Clock,
 }
@@ -442,6 +450,8 @@ impl Soc {
             rtc_slow: PagedRam::new(RTC_SLOW.start, (RTC_SLOW.end - RTC_SLOW.start) as usize),
             rom: None,
             flash: None,
+            psram: None,
+            wait_cycles: 0,
             code: Code::default(),
             events: Events::default(),
             plain: BTreeMap::new(),
@@ -640,6 +650,75 @@ impl Soc {
             .unwrap_or(0);
         radio.set_domain(Tick(0), dig_pwc, dig_iso);
         self.radio = Some(radio);
+    }
+
+    pub(crate) fn use_psram(&mut self, kind: PsramKind) {
+        let mut psram = Box::new(Psram::new(kind));
+        let spi0 = self.spi0_psram_regs();
+        let cpu_ticks = self.clock.source.cpu();
+        if let Some(&ctrl) = self.plain.get(&(EXTMEM + psram::EXTMEM_DCACHE_CTRL)) {
+            psram.set_dcache_ctrl(ctrl, spi0, cpu_ticks);
+        } else {
+            psram.recompute_timing(spi0, cpu_ticks);
+        }
+        self.psram = Some(psram);
+    }
+
+    /// Reads the SPI0 PSRAM configuration and timing registers from `self.plain`.
+    fn spi0_psram_regs(&self) -> Spi0Regs {
+        let reg = |off| self.plain.get(&(SPI0 + off)).copied().unwrap_or(0);
+        Spi0Regs {
+            cache_sctrl: reg(psram::SPI0_CACHE_SCTRL),
+            sram_drd_cmd: reg(psram::SPI0_SRAM_DRD_CMD),
+            sram_clk: reg(psram::SPI0_SRAM_CLK),
+            smem_timing_cali: reg(psram::SPI0_SMEM_TIMING_CALI),
+            smem_din_mode: reg(psram::SPI0_SMEM_DIN_MODE),
+            smem_din_num: reg(psram::SPI0_SMEM_DIN_NUM),
+            smem_ac: reg(psram::SPI0_SMEM_AC),
+            core_clk_sel: reg(psram::SPI0_CORE_CLK_SEL),
+        }
+    }
+
+    fn sync_psram_timing(&mut self) {
+        if self.psram.is_none() {
+            return;
+        }
+        let spi0 = self.spi0_psram_regs();
+        let cpu_ticks = self.clock.source.cpu();
+        if let Some(psram) = self.psram.as_mut() {
+            psram.recompute_timing(spi0, cpu_ticks);
+        }
+    }
+
+    fn sync_psram_dcache_ctrl(&mut self, ctrl: u32) {
+        if self.psram.is_none() {
+            return;
+        }
+        let spi0 = self.spi0_psram_regs();
+        let cpu_ticks = self.clock.source.cpu();
+        if let Some(psram) = self.psram.as_mut() {
+            psram.set_dcache_ctrl(ctrl, spi0, cpu_ticks);
+        }
+    }
+
+    fn sync_psram_dcache(&mut self, raw_sync_ctrl: u32) {
+        if self.psram.is_none() {
+            return;
+        }
+        let vaddr = self
+            .plain
+            .get(&(EXTMEM + psram::EXTMEM_DCACHE_SYNC_ADDR))
+            .copied()
+            .unwrap_or(0);
+        let size = self
+            .plain
+            .get(&(EXTMEM + psram::EXTMEM_DCACHE_SYNC_SIZE))
+            .copied()
+            .unwrap_or(0);
+        let flash = self.flash.as_ref();
+        if let Some(psram) = self.psram.as_mut() {
+            psram.sync_dcache(raw_sync_ctrl, vaddr, size, flash);
+        }
     }
 
     /// The Wi-Fi radio, on a chip built with it.
@@ -856,6 +935,33 @@ impl Soc {
             self.stall.0 = value;
         } else if addr == RTC_CNTL + app::SW_CPU_STALL {
             self.stall.1 = value;
+        } else if self.psram.is_some() {
+            if addr == EXTMEM + psram::EXTMEM_DCACHE_CTRL {
+                self.sync_psram_dcache_ctrl(value);
+            } else if matches!(
+                addr,
+                a if (SPI0..SPI0 + BLOCK).contains(&a)
+                    && matches!(
+                        a - SPI0,
+                        psram::SPI0_CACHE_SCTRL
+                            | psram::SPI0_SRAM_CMD
+                            | psram::SPI0_SRAM_DRD_CMD
+                            | psram::SPI0_SRAM_CLK
+                            | psram::SPI0_SMEM_TIMING_CALI
+                            | psram::SPI0_SMEM_DIN_MODE
+                            | psram::SPI0_SMEM_DIN_NUM
+                            | psram::SPI0_SMEM_AC
+                            | psram::SPI0_CORE_CLK_SEL
+                    )
+            ) {
+                self.sync_psram_timing();
+            } else if matches!(
+                addr,
+                a if (SYSCON + 0x58..=SYSCON + 0x64).contains(&a)
+            ) && value & psram::SYSCON_ECC_ENABLE != 0
+            {
+                self.ending = Some(Ending::Refused(Refused::Register("SYSCON", "psram_ecc")));
+            }
         }
     }
 
@@ -1045,7 +1151,7 @@ impl Soc {
             }
             SPI1 => {
                 self.spi1
-                    .write(now, offset, value, None)
+                    .write_with_psram(now, offset, value, None, None, Spi0Regs::default())
                     .expect("a register, not a command");
             }
             INTERRUPT_CORE0 if self.matrix.write(offset, value) => {}
@@ -1687,18 +1793,32 @@ impl Soc {
                 self.ending = Some(Ending::EfuseProgram);
                 true
             }),
-            SPI1 => match self.spi1.write(now, offset, value, self.flash.as_mut()) {
-                Ok(outcome) => {
-                    if outcome.mutated {
-                        self.code.moved();
+            SPI1 => {
+                let spi0 = self.spi0_psram_regs();
+                match self.spi1.write_with_psram(
+                    now,
+                    offset,
+                    value,
+                    self.flash.as_mut(),
+                    self.psram.as_deref_mut(),
+                    spi0,
+                ) {
+                    Ok(outcome) => {
+                        if outcome.mutated {
+                            self.code.moved();
+                        }
+                        outcome.handled
                     }
-                    outcome.handled
+                    Err(Spi1Error::Flash(refusal)) => {
+                        self.ending = Some(Ending::FlashCommand(refusal));
+                        true
+                    }
+                    Err(Spi1Error::Psram(setting)) => {
+                        self.ending = Some(Ending::Refused(Refused::Register("SPI1", setting)));
+                        true
+                    }
                 }
-                Err(refusal) => {
-                    self.ending = Some(Ending::FlashCommand(refusal));
-                    true
-                }
-            },
+            }
             base if spi2::index(base).is_some() => {
                 let port = spi2::index(base).expect("an spi host");
                 let cpu = self.clock.source.cpu();
@@ -1734,6 +1854,7 @@ impl Soc {
             }
             _ => false,
         };
+        let raw_value = value;
         let value = if base == EXTMEM {
             extmem::written(offset, value)
         } else {
@@ -1752,6 +1873,9 @@ impl Soc {
             .map(|word| *word = value)
             .is_some();
         if kept {
+            if base == EXTMEM && offset == psram::EXTMEM_DCACHE_SYNC_CTRL {
+                self.sync_psram_dcache(raw_value);
+            }
             self.wrote_plain(now, addr, value);
         }
         kept
@@ -1822,6 +1946,7 @@ impl Soc {
             None => self.ending = Some(Ending::Clock),
             Some(source) if source != self.clock.source => {
                 self.clock.switch(at, source);
+                self.sync_psram_timing();
                 self.watchdogs.reclock(tick, source.apb());
                 self.rng.reclock(tick, source.apb());
                 if let Err(setting) = self.sar.reclock(tick, source.apb()) {
@@ -2220,10 +2345,22 @@ impl Soc {
             self.code.fetched_sram(offset);
             return Ok(self.sram.read(offset, Width::Word));
         }
-        if flash::IROM.contains(&addr) && self.spi1.has_busy() {
-            let now = self.clock.tick(cycle).max(self.latest);
-            if self.spi1.is_busy(now) {
-                self.ending = Some(Ending::FlashCommand(FlashRefusal::Busy(None)));
+        if flash::IROM.contains(&addr) {
+            if self.spi1.has_busy() {
+                let now = self.clock.tick(cycle).max(self.latest);
+                if self.spi1.is_busy(now) {
+                    self.ending = Some(Ending::FlashCommand(FlashRefusal::Busy(None)));
+                    return Err(Exit::Stop);
+                }
+            }
+            if self.psram.is_some()
+                && self
+                    .flash
+                    .as_ref()
+                    .and_then(|flash| flash.psram_addr(addr))
+                    .is_some()
+            {
+                self.ending = Some(Ending::Refused(Refused::Register("EXTMEM", "psram_fetch")));
                 return Err(Exit::Stop);
             }
         }
@@ -2249,6 +2386,37 @@ impl Soc {
             let now = self.clock.tick(cycle).max(self.latest);
             if self.spi1.is_busy(now) {
                 self.ending = Some(Ending::FlashCommand(FlashRefusal::Busy(None)));
+                return Err(Exit::Stop);
+            }
+        }
+        if self.psram.is_some() {
+            if flash::DROM.contains(&addr)
+                && let Some(phys) = self.flash.as_ref().and_then(|flash| flash.psram_addr(addr))
+            {
+                if self.spi0_psram_regs().unsupported_mode() {
+                    self.ending = Some(Ending::Refused(Refused::Register("SPI0", "psram_mode")));
+                    return Err(Exit::Stop);
+                }
+                let psram = self.psram.as_deref_mut().expect("psram enabled");
+                if (phys as usize) + (width.bytes() as usize) <= psram.size() {
+                    let (value, wait) = psram.load(phys, width);
+                    self.wait_cycles += wait;
+                    return Ok(value);
+                }
+                self.ending = Some(Ending::PsramPastEnd {
+                    address: addr,
+                    write: false,
+                });
+                return Err(Exit::Stop);
+            }
+            if flash::IROM.contains(&addr)
+                && self
+                    .flash
+                    .as_ref()
+                    .and_then(|flash| flash.psram_addr(addr))
+                    .is_some()
+            {
+                self.ending = Some(Ending::Refused(Refused::Register("EXTMEM", "psram_ibus")));
                 return Err(Exit::Stop);
             }
         }
@@ -2333,6 +2501,44 @@ impl Soc {
         if RTC_SLOW.contains(&addr) {
             self.rtc_slow.write(addr, width, value);
             return Ok(());
+        }
+        if self.psram.is_some() {
+            if flash::DROM.contains(&addr)
+                && let Some(phys) = self.flash.as_ref().and_then(|flash| flash.psram_addr(addr))
+            {
+                if self.spi1.has_busy() {
+                    let now = self.clock.tick(cycle).max(self.latest);
+                    if self.spi1.is_busy(now) {
+                        self.ending = Some(Ending::FlashCommand(FlashRefusal::Busy(None)));
+                        return Err(Exit::Stop);
+                    }
+                }
+                if self.spi0_psram_regs().unsupported_mode() {
+                    self.ending = Some(Ending::Refused(Refused::Register("SPI0", "psram_mode")));
+                    return Err(Exit::Stop);
+                }
+                let psram = self.psram.as_deref_mut().expect("psram enabled");
+                if (phys as usize) + (width.bytes() as usize) <= psram.size() {
+                    let wait = psram.store(phys, width, value);
+                    self.wait_cycles += wait;
+                    return Ok(());
+                }
+                self.ending = Some(Ending::PsramPastEnd {
+                    address: addr,
+                    write: true,
+                });
+                return Err(Exit::Stop);
+            }
+            if flash::IROM.contains(&addr)
+                && self
+                    .flash
+                    .as_ref()
+                    .and_then(|flash| flash.psram_addr(addr))
+                    .is_some()
+            {
+                self.ending = Some(Ending::Refused(Refused::Register("EXTMEM", "psram_ibus")));
+                return Err(Exit::Stop);
+            }
         }
         if !PERIPHERALS.contains(&addr) {
             return Err(Exit::Fault(Cause::LoadStoreError));
@@ -2727,5 +2933,10 @@ impl Bus for CoreBus<'_> {
 
     fn fetch_held(&self) -> bool {
         self.soc.fetch_held()
+    }
+
+    #[inline]
+    fn take_wait_cycles(&mut self) -> u64 {
+        std::mem::take(&mut self.soc.wait_cycles)
     }
 }

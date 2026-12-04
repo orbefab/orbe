@@ -23,7 +23,11 @@ use crate::passive::DRIVE_REST_PS;
 
 use crate::observe::Columns;
 
+mod locate;
 mod temperature;
+
+pub(crate) use locate::StepRows;
+use locate::{Flips, first_of, rounded_up};
 
 /// Every rated quantity of a netlist, checked against each accepted row.
 ///
@@ -57,6 +61,10 @@ mod temperature;
 /// so a pulse the sheet allows stays quiet throughout. A diode or zener power rating is never
 /// over now: its current peak warns at once past the surge, and the power filter warns when the
 /// heat crosses. An LED's power stays over now.
+///
+/// A rating that turns on an accepted step turned inside it. [`Self::sample_in`] finds the
+/// picosecond in rows solved inside the step, or in a filter's closed form, so a finding's first
+/// time and its time over do not depend on the steps the solver took.
 #[derive(Clone)]
 pub(crate) struct Ratings {
     timing: Timing,
@@ -217,8 +225,9 @@ struct Watch {
     excursion: Option<Excursion>,
     /// The last sample's own magnitude.
     last: f64,
-    /// The first of the samples that have each been over, through the last one.
+    /// When the samples that have each been over, through the last one, went over.
     since: Option<Time>,
+    flips: Flips,
 }
 
 /// A sustained rating's readings of the same samples.
@@ -330,6 +339,7 @@ struct CoilDrive {
     /// How far past the window the excursion's peak was.
     worst: f64,
     excursion: Option<VoltageExcursion>,
+    flips: Flips,
 }
 
 /// An output's stage and the columns of its nets.
@@ -359,6 +369,7 @@ struct SupplyCeiling {
     worst: f64,
     over: bool,
     excursion: Option<VoltageExcursion>,
+    flips: Flips,
 }
 
 #[derive(Clone)]
@@ -373,6 +384,7 @@ struct Window {
     worst: f64,
     over: bool,
     excursion: Option<VoltageExcursion>,
+    flips: Flips,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -447,6 +459,7 @@ struct SupplyWatch {
     began: u32,
     /// Episodes closed into `excursion`, which leaves out power cycles.
     closed: u32,
+    flips: Flips,
 }
 
 /// One chip supply pin's visits below its minimum through a probe, which tell a step which
@@ -486,6 +499,7 @@ struct RegulatorLimit {
     /// its output keeps rising toward target.
     pending: Option<PendingLimit>,
     excursion: Option<CurrentLimitExcursion>,
+    flips: Flips,
 }
 
 #[derive(Clone, Copy)]
@@ -520,6 +534,7 @@ struct BodyDiode {
     /// and is accumulating into `excursion`.
     active: bool,
     excursion: Option<BodyDiodeExcursion>,
+    flips: Flips,
 }
 
 #[derive(Clone)]
@@ -537,14 +552,12 @@ const fn sustained(average: Average) -> Basis {
     }
 }
 
-/// Records `drive.peak` when it sits outside the operating window. A peak inside clears
-/// `over` and leaves an earlier finding in place. A drive that turns `over` counts from the
-/// start of this pulse.
-fn judge_drive(drive: &mut CoilDrive, at: Time, over_ps: Option<u64>) {
+/// Records `drive.peak`, judged at `at`, when it sits outside the operating window. A peak
+/// inside clears `over` and leaves an earlier finding in place. A drive that turns `over` counts
+/// from the start of this pulse, and a first finding says it began at `first`.
+fn judge_drive(drive: &mut CoilDrive, at: Time, first: Time, over_ps: Option<u64>) {
     let peak = drive.peak;
-    // Each side is compared as the message prints it, to 3 significant digits.
-    let below = exceeds_rounded(drive.min, significant(peak));
-    let above = exceeds_rounded(peak, significant(drive.max));
+    let (below, above) = drive.outside(peak);
     if !below && !above {
         drive.over = false;
         return;
@@ -564,7 +577,7 @@ fn judge_drive(drive: &mut CoilDrive, at: Time, over_ps: Option<u64>) {
         high: Some(drive.max),
         peak,
         peak_at: at,
-        first: at,
+        first,
         over_ps,
         operating: true,
     };
@@ -696,6 +709,7 @@ impl Ratings {
                     worst: 0.0,
                     over: false,
                     excursion: None,
+                    flips: Flips::default(),
                 });
             }
         }
@@ -725,6 +739,7 @@ impl Ratings {
                     worst: 0.0,
                     over: false,
                     excursion: None,
+                    flips: Flips::default(),
                 });
             };
             if above.is_some() || below.is_some() {
@@ -776,6 +791,7 @@ impl Ratings {
                 worst: 0.0,
                 over: false,
                 excursion: None,
+                flips: Flips::default(),
             });
         }
         let mut limits = Vec::new();
@@ -800,6 +816,7 @@ impl Ratings {
                 hold: VecDeque::new(),
                 pending: None,
                 excursion: None,
+                flips: Flips::default(),
             });
         }
         for (_, part) in netlist.parts() {
@@ -817,6 +834,7 @@ impl Ratings {
                             worst: 0.0,
                             over: false,
                             excursion: None,
+                            flips: Flips::default(),
                         });
                     }
                 }
@@ -834,6 +852,7 @@ impl Ratings {
                             worst: 0.0,
                             over: false,
                             excursion: None,
+                            flips: Flips::default(),
                         });
                     }
                 }
@@ -851,6 +870,7 @@ impl Ratings {
                             worst: 0.0,
                             over: false,
                             excursion: None,
+                            flips: Flips::default(),
                         });
                     }
                 }
@@ -868,6 +888,7 @@ impl Ratings {
                             worst: 0.0,
                             over: false,
                             excursion: None,
+                            flips: Flips::default(),
                         });
                     }
                     let Some((min, max)) = resistor.operating else {
@@ -890,6 +911,7 @@ impl Ratings {
                         counted_to: Time::ZERO,
                         worst: 0.0,
                         excursion: None,
+                        flips: Flips::default(),
                     });
                 }
                 _ => {}
@@ -919,6 +941,7 @@ impl Ratings {
                             excursion_held: false,
                             began: 0,
                             closed: 0,
+                            flips: Flips::default(),
                         });
                     }
                     if let Some(max) = rated.supply_max {
@@ -932,6 +955,7 @@ impl Ratings {
                             worst: 0.0,
                             over: false,
                             excursion: None,
+                            flips: Flips::default(),
                         });
                     }
                 }
@@ -952,6 +976,7 @@ impl Ratings {
                             excursion_held: false,
                             began: 0,
                             closed: 0,
+                            flips: Flips::default(),
                         });
                     }
                 }
@@ -973,6 +998,7 @@ impl Ratings {
                             excursion_held: false,
                             began: 0,
                             closed: 0,
+                            flips: Flips::default(),
                         });
                     }
                     if let Some(max) = &sensor.max_supply {
@@ -986,6 +1012,7 @@ impl Ratings {
                             worst: 0.0,
                             over: false,
                             excursion: None,
+                            flips: Flips::default(),
                         });
                     }
                     if let Some(max) = &sensor.supply_max {
@@ -1003,6 +1030,7 @@ impl Ratings {
                             worst: 0.0,
                             over: false,
                             excursion: None,
+                            flips: Flips::default(),
                         });
                     }
                 }
@@ -1030,6 +1058,7 @@ impl Ratings {
                 pending: None,
                 active: false,
                 excursion: None,
+                flips: Flips::default(),
             });
         }
         Ratings {
@@ -1070,10 +1099,13 @@ impl Ratings {
 
     /// Over means a magnitude above the limit, a sustained rating's filter reading above it, or
     /// a voltage outside its window. Each side is compared after both are rounded to 3 significant
-    /// digits. The first time over stays; the peak rises. A sample that was over adds the time
-    /// until this one to `over_ps`. `cores` are the active chips' cores whose drive was in force
-    /// for `row`, and `states` the chip states. An operating point, [`Timing::Point`], has no
-    /// duration, so its DC value fills each filter.
+    /// digits. The first time over stays; the peak rises. A sample over adds the time until the
+    /// next to `over_ps`. `cores` are the active chips' cores whose drive was in force for `row`,
+    /// and `states` the chip states. An operating point, [`Timing::Point`], has no duration, so
+    /// its DC value fills each filter.
+    ///
+    /// A sample with no [`StepRows`] counts a change at the sample itself. [`Self::sample_in`] finds
+    /// where inside the step it happened.
     pub(crate) fn sample(
         &mut self,
         at: Time,
@@ -1081,11 +1113,43 @@ impl Ratings {
         cores: &[active::Core],
         states: &[chip::State],
     ) {
+        self.take(at, row, cores, states, None);
+    }
+
+    /// [`Self::sample`] of the row at the end of an accepted step, whose `rows` solve the step
+    /// inside. A rating that goes over or back under, or opens or closes an episode, in the
+    /// step changed at the first picosecond its own test reads the change in a row solved there,
+    /// and a filter's reading at the picosecond its closed form crosses. So when it went over and
+    /// for how long do not depend on the steps the solver took.
+    pub(crate) fn sample_in(
+        &mut self,
+        at: Time,
+        row: &[Finite],
+        cores: &[active::Core],
+        states: &[chip::State],
+        rows: &mut dyn StepRows,
+    ) {
+        self.take(at, row, cores, states, Some(rows));
+    }
+
+    fn take(
+        &mut self,
+        at: Time,
+        row: &[Finite],
+        cores: &[active::Core],
+        states: &[chip::State],
+        rows: Option<&mut dyn StepRows>,
+    ) {
         for gauge in &mut self.chips {
             gauge.read(row, &cores[gauge.active], states);
         }
         self.decays.known.clear();
-        let (families, mut step) = self.families_mut(at);
+        let inside = rows.map(|rows| Inside {
+            rows,
+            cores,
+            states,
+        });
+        let (families, mut step) = self.families_mut(at, inside);
         for family in families {
             family.sample(&mut step, row);
         }
@@ -1095,7 +1159,11 @@ impl Ratings {
 
     /// Each family [`Self::sample`] checks on a row, and the step they share. A new field of
     /// [`Ratings`] does not compile until it is named here and in [`Self::families`].
-    fn families_mut(&mut self, at: Time) -> ([&mut dyn Family; FAMILIES], Step<'_>) {
+    fn families_mut<'a>(
+        &'a mut self,
+        at: Time,
+        inside: Option<Inside<'a>>,
+    ) -> ([&'a mut dyn Family; FAMILIES], Step<'a>) {
         let Ratings {
             timing,
             watches,
@@ -1118,6 +1186,7 @@ impl Ratings {
             timing: *timing,
             chips,
             decays,
+            inside,
         };
         (
             [
@@ -1246,8 +1315,12 @@ impl Ratings {
     /// [`Self::findings`] and each rating [`Self::over_now`], through `probe` when it is after
     /// the last sample: the time, the row there, and the cores whose drive the row was solved
     /// with. A probe is not kept, so the next accepted step samples as though it had not run.
-    pub(crate) fn now(&self, probe: Option<Sample>) -> Vec<Diagnostic> {
-        match self.through(probe) {
+    pub(crate) fn now(
+        &self,
+        probe: Option<Sample>,
+        rows: Option<&mut dyn StepRows>,
+    ) -> Vec<Diagnostic> {
+        match self.through(probe, rows) {
             Through::Last => self.found(),
             Through::Probed(ratings) => ratings.found(),
             Through::Quiet => Vec::new(),
@@ -1255,8 +1328,12 @@ impl Ratings {
     }
 
     /// Each supply pin's [`SupplyMark`], through `probe` as [`Self::now`] reads it.
-    pub(crate) fn supply_marks(&self, probe: Option<Sample>) -> Vec<SupplyMark> {
-        match self.through(probe) {
+    pub(crate) fn supply_marks(
+        &self,
+        probe: Option<Sample>,
+        rows: Option<&mut dyn StepRows>,
+    ) -> Vec<SupplyMark> {
+        match self.through(probe, rows) {
             Through::Last | Through::Quiet => self.marks(),
             Through::Probed(ratings) => ratings.marks(),
         }
@@ -1282,8 +1359,8 @@ impl Ratings {
 
     /// The ratings through `probe`. A probe that is not after the last sample reads them as
     /// they are. When [`Self::quiet_after`] says a sample there would find nothing, nothing is
-    /// copied. Otherwise a copy samples it.
-    fn through(&self, probe: Option<Sample>) -> Through {
+    /// copied. Otherwise a copy samples it, inside `rows` when given.
+    fn through(&self, probe: Option<Sample>, rows: Option<&mut dyn StepRows>) -> Through {
         let Some((at, row, cores, states)) =
             probe.filter(|&(at, ..)| self.last.is_none_or(|last| at > last))
         else {
@@ -1294,7 +1371,7 @@ impl Ratings {
             return Through::Quiet;
         }
         let mut ratings = self.clone();
-        ratings.sample(at, row, cores, states);
+        ratings.take(at, row, cores, states, rows);
         if !quiet {
             return Through::Probed(Box::new(ratings));
         }
@@ -1329,6 +1406,7 @@ impl Ratings {
             timing: self.timing,
             chips: &chips,
             decays: &mut Decays::default(),
+            inside: None,
         };
         self.families()
             .into_iter()
@@ -1360,19 +1438,96 @@ struct Step<'a> {
     /// Each rated chip's currents in the row.
     chips: &'a [Gauge],
     decays: &'a mut Decays,
+    /// The rows inside the step. `None` at an operating point, in a quiet check, and for a
+    /// sample with nothing to solve them on.
+    inside: Option<Inside<'a>>,
 }
 
-impl Step<'_> {
+/// The rows inside a step, and the cores and chip states a gauge reads them with.
+struct Inside<'a> {
+    rows: &'a mut dyn StepRows,
+    cores: &'a [active::Core],
+    states: &'a [chip::State],
+}
+
+/// What a gauge reads a row with: the gauges, the cores and the chip states.
+#[derive(Clone, Copy)]
+struct Gauges<'a> {
+    chips: &'a [Gauge],
+    cores: &'a [active::Core],
+    states: &'a [chip::State],
+}
+
+impl<'a> Step<'a> {
     /// The sample before when it restarted, which this one holds back to.
     fn back(&self) -> Option<Time> {
         self.restarted.then_some(self.last).flatten()
     }
 
-    /// Adds the time since the sample before to `over_ps` when that sample was `over`.
-    fn elapsed(&self, over: bool, over_ps: Option<&mut u64>) {
-        if over && let (Some(last), Some(over_ps)) = (self.last, over_ps) {
-            *over_ps += self.at.as_ps() - last.as_ps();
+    /// What a gauge reads a row inside the step with.
+    fn gauges(&self) -> Option<Gauges<'a>> {
+        self.inside.as_ref().map(|inside| Gauges {
+            chips: self.chips,
+            cores: inside.cores,
+            states: inside.states,
+        })
+    }
+
+    /// Where inside the step `test` turns to `want`, which it reads on `row` and did not at the
+    /// sample before: [`locate::cross`]. The row before a run's first sample is the operating
+    /// point's, which holds each capacitor, so that step starts as one after a restart does.
+    /// `None` with no rows to solve.
+    fn cross(
+        &mut self,
+        flips: &mut Flips,
+        row: &[Finite],
+        want: bool,
+        test: impl FnMut(&[Finite]) -> (bool, f64),
+    ) -> Option<Time> {
+        if self.timing == Timing::Point {
+            return None;
         }
+        let edge = self.restarted || self.last.is_none();
+        let inside = self.inside.as_mut()?;
+        debug_assert_eq!(
+            self.last.unwrap_or(Time::ZERO),
+            inside.rows.start(),
+            "a step's rows start at the sample before"
+        );
+        Some(locate::cross(
+            &mut *inside.rows,
+            flips,
+            self.at,
+            row,
+            edge,
+            want,
+            test,
+        ))
+    }
+
+    /// Adds the time over inside this step to `over_ps`, for a rating that was over at the
+    /// sample before, `was`, and is `over` now. When the two differ it changed at `change`, or
+    /// at this sample when that is `None`, as though each sample held until the next. Returns
+    /// when the time over in this step began: `change` for a rating that went over in it, and
+    /// this sample otherwise.
+    fn count(
+        &self,
+        was: bool,
+        over: bool,
+        change: Option<Time>,
+        over_ps: Option<&mut u64>,
+    ) -> Time {
+        let change = change.unwrap_or(self.at);
+        let (from, to) = match (was, over) {
+            (true, true) => (self.last, self.at),
+            (false, true) => (Some(change), self.at),
+            (true, false) => (self.last, change),
+            (false, false) => (None, self.at),
+        };
+        if let (Some(from), Some(over_ps)) = (from, over_ps) {
+            *over_ps += to.as_ps().saturating_sub(from.as_ps());
+        }
+        if over && !was { change } else { self.at }
     }
 }
 
@@ -1447,12 +1602,27 @@ impl Watch {
     }
 }
 
+impl Watch {
+    /// Where inside the step this watch's sample turns to `want` against its limit.
+    fn cross_sample(&mut self, step: &mut Step, row: &[Finite], want: bool) -> Option<Time> {
+        let gauges = step.gauges();
+        let (read, limit) = (self.read, self.limit_rounded);
+        let edge = rounded_up(limit);
+        step.cross(&mut self.flips, row, want, |row| {
+            let magnitude = match read {
+                Read::Column(column) => row[column].get().abs(),
+                Read::Gauge { gauge, k } => {
+                    gauges.map_or(0.0, |gauges| gauges.current(gauge, k, row))
+                }
+            };
+            (exceeds_rounded(magnitude, limit), magnitude - edge)
+        })
+    }
+}
+
 impl Rated for Watch {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
-        step.elapsed(
-            self.over,
-            self.excursion.as_mut().and_then(|e| e.over_ps.as_mut()),
-        );
+        let was = self.over;
         let WatchReading {
             sample,
             filter,
@@ -1460,18 +1630,47 @@ impl Rated for Watch {
             over,
             sample_over,
         } = self.read(step, row);
+        let back = step.back().is_some();
+        // A sustained rating's reading is its filter's, whose closed form says when it crossed.
+        let change = match &self.heat {
+            _ if was == over => None,
+            Some(heat) if filter.is_some() => {
+                heat.filter
+                    .cross(step.at, sample, back, self.limit_rounded, over)
+            }
+            Some(_) => None,
+            None => self.cross_sample(step, row, over),
+        };
+        let first = step.count(
+            was,
+            over,
+            change,
+            self.excursion.as_mut().and_then(|e| e.over_ps.as_mut()),
+        );
         if let (Some(heat), Some(filter)) = (&mut self.heat, filter) {
             if let Some(recent) = &mut heat.recent {
-                recent.take(step.at, sample, step.back().is_some());
+                recent.take(step.at, sample, back);
             }
             heat.filter = filter;
         }
         self.last = sample;
-        let from = step
-            .back()
-            .filter(|_| self.heat.is_some())
-            .unwrap_or(step.at);
-        self.since = sample_over.then(|| self.since.unwrap_or(from));
+        if !sample_over {
+            self.since = None;
+        } else if self.since.is_none() {
+            // Only a rating that can be over now, [`Ratings::over_now`], reads `since`.
+            let early = self.excursion.is_none()
+                && self.heat.as_ref().is_some_and(|heat| heat.recent.is_some());
+            let crossed = if early {
+                self.cross_sample(step, row, true)
+            } else {
+                None
+            };
+            let held = step
+                .back()
+                .filter(|_| self.heat.is_some())
+                .unwrap_or(step.at);
+            self.since = Some(crossed.unwrap_or(held));
+        }
         self.over = over;
         if !over {
             return;
@@ -1483,8 +1682,11 @@ impl Rated for Watch {
                     limit: self.limit,
                     peak: reading,
                     peak_at: step.at,
-                    first: step.at,
-                    over_ps: step.timing.over_ps(),
+                    first,
+                    over_ps: step
+                        .timing
+                        .over_ps()
+                        .map(|_| step.at.as_ps() - first.as_ps()),
                     basis: self.basis,
                     sample,
                     held_ps: None,
@@ -1514,13 +1716,28 @@ impl Rated for Watch {
 
 impl Rated for Window {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
-        step.elapsed(
-            self.over,
+        let was = self.over;
+        let reading = self.read(row);
+        let over = reading.over();
+        let change = if was == over {
+            None
+        } else {
+            let mut flips = self.flips;
+            let change = step.cross(&mut flips, row, over, |row| {
+                let reading = self.read(row);
+                (reading.over(), reading.margin())
+            });
+            self.flips = flips;
+            change
+        };
+        let first = step.count(
+            was,
+            over,
+            change,
             self.excursion.as_mut().and_then(|e| e.over_ps.as_mut()),
         );
-        let reading = self.read(row);
-        self.over = reading.over();
-        if !self.over {
+        self.over = over;
+        if !over {
             return;
         }
         let WindowReading {
@@ -1543,8 +1760,11 @@ impl Rated for Window {
             high,
             peak: v,
             peak_at: step.at,
-            first: step.at,
-            over_ps: step.timing.over_ps(),
+            first,
+            over_ps: step
+                .timing
+                .over_ps()
+                .map(|_| step.at.as_ps() - first.as_ps()),
             operating: false,
         };
         match &mut self.excursion {
@@ -1585,10 +1805,12 @@ impl Rated for SupplyWatch {
                         Some(SupplyBand::On) => SupplyEntry::On,
                         Some(SupplyBand::Low) => unreachable!("episode is open while Low"),
                     };
-                    let start = match (step.timing, entry, step.back()) {
-                        (Timing::Run, SupplyEntry::Start, _) if step.last.is_none() => Time::ZERO,
-                        (Timing::Run, _, Some(last)) => last,
-                        _ => step.at,
+                    let start = match (step.timing, entry) {
+                        (Timing::Run, SupplyEntry::Start) if step.last.is_none() => Time::ZERO,
+                        (Timing::Run, _) => self
+                            .cross_low(step, row, true)
+                            .unwrap_or(step.back().unwrap_or(step.at)),
+                        (Timing::Point, _) => step.at,
                     };
                     self.episode =
                         Some(SupplyEpisode::start(entry, start, step.at, v, step.timing));
@@ -1597,15 +1819,18 @@ impl Rated for SupplyWatch {
             }
             SupplyBand::On | SupplyBand::Off => {
                 if let Some(mut ep) = self.episode.take() {
-                    if !step.restarted
-                        && let (Some(last), Some(over_ps)) = (step.last, &mut ep.over_ps)
-                    {
-                        *over_ps += step.at.as_ps() - last.as_ps();
-                    }
                     let power_cycle = matches!(
                         (ep.entry, band),
                         (SupplyEntry::Off, SupplyBand::On) | (SupplyEntry::On, SupplyBand::Off)
                     );
+                    // A power cycle is not reported, so it needs no time.
+                    if !power_cycle
+                        && let (Some(last), Some(over_ps)) = (step.last, &mut ep.over_ps)
+                    {
+                        let held = if step.restarted { last } else { step.at };
+                        let left = self.cross_low(step, row, false).unwrap_or(held);
+                        *over_ps += left.as_ps() - last.as_ps();
+                    }
                     if !power_cycle {
                         self.merge(ep);
                         self.closed += 1;
@@ -1621,13 +1846,32 @@ impl Rated for SupplyWatch {
     }
 }
 
+impl RegulatorLimit {
+    /// Where inside the step the regulator turns to its current limit, `want`, or off it.
+    fn cross_limit(&mut self, step: &mut Step, row: &[Finite], want: bool) -> Option<Time> {
+        let mut flips = self.flips;
+        let change = step.cross(&mut flips, row, want, |row| {
+            let clamp = self.read(row);
+            (clamp.clamped, clamp.margin())
+        });
+        self.flips = flips;
+        change
+    }
+}
+
 impl Rated for RegulatorLimit {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let at = step.at;
+        let clamp = self.read(row);
         if self.clamped_since.is_some()
             && let Some(last) = step.last
         {
-            let dt = at.as_ps() - last.as_ps();
+            let to = if clamp.clamped {
+                at
+            } else {
+                self.cross_limit(step, row, false).unwrap_or(at)
+            };
+            let dt = to.as_ps() - last.as_ps();
             if let Some(excursion) = &mut self.excursion {
                 if let Some(over_ps) = &mut excursion.over_ps {
                     *over_ps += dt;
@@ -1645,7 +1889,8 @@ impl Rated for RegulatorLimit {
             drop,
             sag,
             clamped,
-        } = self.read(row);
+            ..
+        } = clamp;
         if !clamped {
             self.clamped_since = None;
             self.last_clamped = None;
@@ -1657,7 +1902,19 @@ impl Rated for RegulatorLimit {
             return;
         }
         let sample = ClampedSample { at, vo, current: i };
-        let since = *self.clamped_since.get_or_insert(at);
+        // When the regulator reached its limit, when that was inside this step.
+        let mut entered = None;
+        let since = match self.clamped_since {
+            Some(since) => since,
+            None => {
+                let change = self.cross_limit(step, row, true).unwrap_or(at);
+                if let Some(over_ps) = self.excursion.as_mut().and_then(|e| e.over_ps.as_mut()) {
+                    *over_ps += at.as_ps() - change.as_ps();
+                }
+                entered = Some(change);
+                *self.clamped_since.insert(at)
+            }
+        };
         if let Some(prev) = self.last_clamped.replace(sample) {
             let high = if sample.vo >= prev.vo { sample } else { prev };
             while self.hold.back().is_some_and(|(_, back)| back.vo <= high.vo) {
@@ -1709,9 +1966,10 @@ impl Rated for RegulatorLimit {
                 }
             }
         } else {
+            let first = entered.unwrap_or(at);
             self.pending = Some(PendingLimit {
-                first: at,
-                over_ps: step.timing.over_ps(),
+                first,
+                over_ps: step.timing.over_ps().map(|_| at.as_ps() - first.as_ps()),
                 pulled_since: pulled.then_some(at),
                 progress_vo: vo,
                 progress_at: at,
@@ -1745,6 +2003,29 @@ impl Rated for RegulatorLimit {
 }
 
 impl CoilDrive {
+    /// Whether `peak` sits below the window and above it, each side compared as the message
+    /// prints it, to 3 significant digits.
+    fn outside(&self, peak: f64) -> (bool, bool) {
+        (
+            exceeds_rounded(self.min, significant(peak)),
+            exceeds_rounded(peak, self.max_rounded),
+        )
+    }
+
+    /// Where inside the step `test` of the drive's `|v|` turns to `want`.
+    fn cross(
+        &mut self,
+        step: &mut Step,
+        row: &[Finite],
+        want: bool,
+        test: impl Fn(f64) -> (bool, f64),
+    ) -> Option<Time> {
+        let column = self.column;
+        step.cross(&mut self.flips, row, want, |row| {
+            test(row[column].get().abs())
+        })
+    }
+
     /// Whether a sample at `volts` judges the pulse: a peak that rises past the window's top, or
     /// a quiet sample that ends the pulse.
     fn judges(&self, volts: f64) -> bool {
@@ -1764,17 +2045,40 @@ impl Rated for CoilDrive {
         let judges = self.judges(volts);
         // A quiet sample judges exactly when it ends a pulse.
         let ended = !loud && judges;
+        let quiet = |v: f64| (v >= DRIVE_QUIET_V, v - DRIVE_QUIET_V);
+        // When a first finding began: when the drive rose past the window's top, or when a
+        // pulse that ends below its bottom ended.
+        let mut first = at;
+        // When a pulse that ends here went quiet.
+        let mut end = None;
         if loud {
-            self.pulse_from.get_or_insert(step.last.unwrap_or(at));
+            if self.pulse_from.is_none() {
+                // A drive already over counts on from its last pulse, so needs no start.
+                let rose = if self.over {
+                    None
+                } else {
+                    self.cross(step, row, true, quiet)
+                };
+                self.pulse_from = Some(rose.or(step.last).unwrap_or(at));
+            }
+            if judges && self.excursion.is_none() {
+                let (max, edge) = (self.max_rounded, rounded_up(self.max_rounded));
+                first = self
+                    .cross(step, row, true, |v| (exceeds_rounded(v, max), v - edge))
+                    .unwrap_or(at);
+            }
             self.loud_at = Some(at);
             self.peak = self.peak.max(volts);
+        } else if ended && (self.over || self.outside(self.peak) != (false, false)) {
+            end = self.cross(step, row, false, quiet);
+            first = end.unwrap_or(at);
         }
         if judges {
-            judge_drive(self, at, step.timing.over_ps());
+            judge_drive(self, at, first, step.timing.over_ps());
         }
-        // A pulse that ends counts to its last loud sample. The quiet sample after it can
-        // come a whole step later.
-        let through = if loud { Some(at) } else { self.loud_at };
+        // A pulse that ends counts to when it went quiet, or else to its last loud sample: the
+        // quiet sample after it can come a whole step later.
+        let through = if loud { Some(at) } else { end.or(self.loud_at) };
         if self.over
             && (loud || ended)
             && let Some(through) = through
@@ -1816,11 +2120,27 @@ impl SupplyCeiling {
 
 impl Rated for SupplyCeiling {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
-        step.elapsed(
-            self.over,
+        let was = self.over;
+        let (v, over) = self.read(row);
+        let change = if was == over {
+            None
+        } else {
+            let mut flips = self.flips;
+            let change = step.cross(&mut flips, row, over, |row| {
+                let (v, over) = self.read(row);
+                let above = v - self.max;
+                let margin = self.abs_max_rounded.map_or(above, |abs| above.min(abs - v));
+                (over, margin)
+            });
+            self.flips = flips;
+            change
+        };
+        let first = step.count(
+            was,
+            over,
+            change,
             self.excursion.as_mut().and_then(|e| e.over_ps.as_mut()),
         );
-        let (v, over) = self.read(row);
         self.over = over;
         if !over {
             return;
@@ -1835,8 +2155,11 @@ impl Rated for SupplyCeiling {
                     high: Some(self.max),
                     peak: v,
                     peak_at: step.at,
-                    first: step.at,
-                    over_ps: step.timing.over_ps(),
+                    first,
+                    over_ps: step
+                        .timing
+                        .over_ps()
+                        .map(|_| step.at.as_ps() - first.as_ps()),
                     operating: true,
                 });
             }
@@ -1861,6 +2184,44 @@ impl BodyDiode {
         let v = row[self.anode].get() - row[self.cathode].get();
         (v, exceeds_rounded(v, self.vf_rounded))
     }
+
+    /// Where inside the step the bias turns past `vf`, `want`, or back under it.
+    fn cross(&mut self, step: &mut Step, row: &[Finite], want: bool) -> Option<Time> {
+        let mut flips = self.flips;
+        let edge = rounded_up(self.vf_rounded);
+        let change = step.cross(&mut flips, row, want, |row| {
+            let (v, over) = self.read(row);
+            (over, v - edge)
+        });
+        self.flips = flips;
+        change
+    }
+
+    /// Records a spell held past [`BODY_DIODE_HOLD_PS`], `held_ps` long, into the finding.
+    fn found(&mut self, pending: &PendingBodyDiode, held_ps: u64) {
+        match &mut self.excursion {
+            None => {
+                self.excursion = Some(BodyDiodeExcursion {
+                    part: self.part.clone(),
+                    channel: self.channel,
+                    forward_voltage: self.vf,
+                    peak: pending.peak,
+                    peak_at: pending.peak_at,
+                    first: pending.first,
+                    over_ps: Some(held_ps),
+                });
+            }
+            Some(excursion) => {
+                if let Some(over_ps) = &mut excursion.over_ps {
+                    *over_ps += held_ps;
+                }
+                if pending.peak > excursion.peak {
+                    excursion.peak = pending.peak;
+                    excursion.peak_at = pending.peak_at;
+                }
+            }
+        }
+    }
 }
 
 impl Rated for BodyDiode {
@@ -1881,18 +2242,25 @@ impl Rated for BodyDiode {
             return;
         }
         if !over {
-            if self.active {
-                if !step.restarted
-                    && let (Some(last), Some(over_ps)) = (
-                        step.last,
-                        self.excursion.as_mut().and_then(|e| e.over_ps.as_mut()),
-                    )
-                {
-                    *over_ps += step.at.as_ps() - last.as_ps();
+            if self.active
+                && let Some(last) = step.last
+            {
+                let held = if step.restarted { last } else { step.at };
+                let left = self.cross(step, row, false).unwrap_or(held);
+                if let Some(over_ps) = self.excursion.as_mut().and_then(|e| e.over_ps.as_mut()) {
+                    *over_ps += left.as_ps() - last.as_ps();
                 }
-                self.active = false;
             }
-            self.pending = None;
+            self.active = false;
+            // A spell that ended inside this step may have held long enough, though no sample
+            // over it came that late.
+            if let Some(pending) = self.pending.take()
+                && step.at.as_ps() - pending.first.as_ps() >= BODY_DIODE_HOLD_PS
+                && let Some(left) = self.cross(step, row, false)
+                && left.as_ps() - pending.first.as_ps() >= BODY_DIODE_HOLD_PS
+            {
+                self.found(&pending, left.as_ps() - pending.first.as_ps());
+            }
             return;
         }
         if self.active {
@@ -1907,46 +2275,32 @@ impl Rated for BodyDiode {
             }
             return;
         }
-        let pending = self.pending.get_or_insert_with(|| PendingBodyDiode {
-            first: step.back().unwrap_or(step.at),
-            peak: v,
-            peak_at: step.at,
-        });
+        if self.pending.is_none() {
+            let first = self
+                .cross(step, row, true)
+                .unwrap_or(step.back().unwrap_or(step.at));
+            self.pending = Some(PendingBodyDiode {
+                first,
+                peak: v,
+                peak_at: step.at,
+            });
+        }
+        let pending = self.pending.as_mut().expect("a spell is pending");
         if v > pending.peak {
             pending.peak = v;
             pending.peak_at = step.at;
         }
         let held_ps = step.at.as_ps().saturating_sub(pending.first.as_ps());
         if held_ps >= BODY_DIODE_HOLD_PS {
-            let pending = self.pending.take().expect("pending was just inserted");
+            let pending = self.pending.take().expect("a spell is pending");
             self.active = true;
-            match &mut self.excursion {
-                None => {
-                    self.excursion = Some(BodyDiodeExcursion {
-                        part: self.part.clone(),
-                        channel: self.channel,
-                        forward_voltage: self.vf,
-                        peak: pending.peak,
-                        peak_at: pending.peak_at,
-                        first: pending.first,
-                        over_ps: Some(held_ps),
-                    });
-                }
-                Some(excursion) => {
-                    if let Some(over_ps) = &mut excursion.over_ps {
-                        *over_ps += held_ps;
-                    }
-                    if pending.peak > excursion.peak {
-                        excursion.peak = pending.peak;
-                        excursion.peak_at = pending.peak_at;
-                    }
-                }
-            }
+            self.found(&pending, held_ps);
         }
     }
 
+    /// A pending spell is not quiet: a sample that ends it may find it held long enough.
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
-        self.excursion.is_none() && !self.read(row).1
+        self.excursion.is_none() && self.pending.is_none() && !self.read(row).1
     }
 }
 
@@ -2024,6 +2378,7 @@ impl Watch {
             excursion: None,
             last: 0.0,
             since: None,
+            flips: Flips::default(),
         }
     }
 
@@ -2095,6 +2450,32 @@ impl Filter {
         }
         (x > target)
             .then(|| (self.tau_ps * libm::log((x - self.level) / (x - target))).ceil() as u64)
+    }
+
+    /// When the reading turns `over` against `limit`, rounded as [`significant`] rounds it,
+    /// between the last sample and a sample of `magnitude` at `at` that turns it, with `back` as
+    /// [`Self::take_in`] takes it. The level moves as a closed form, `x + (y - x) * exp(-t /
+    /// tau)`, so its crossing is the first picosecond the reading there turns, searched from where
+    /// the closed form crosses the turning value, as [`Self::held_ps`] works it out.
+    fn cross(&self, at: Time, magnitude: f64, back: bool, limit: f64, over: bool) -> Option<Time> {
+        let (last, held) = self.held?;
+        let span = u64::try_from(ps(at) - last).ok().filter(|&span| span > 0)?;
+        let x = if back {
+            stored(self.average, magnitude)
+        } else {
+            held
+        };
+        // The same sum `take_in` makes, so the search turns where the sample did.
+        let reads = |t: u64| {
+            let level = x + (self.level - x) * libm::exp(-(t as f64) / self.tau_ps);
+            exceeds_rounded(root(self.average, level), limit) == over
+        };
+        let target = stored(self.average, rounded_up(limit));
+        let ratio = (x - self.level) / (x - target);
+        let guess = (ratio > 1.0 && ratio.is_finite())
+            .then(|| libm::round(self.tau_ps * libm::log(ratio)) as u64);
+        let t = first_of(span, guess, reads);
+        Some(Time::from_ps(last as u64 + t))
     }
 }
 
@@ -2188,6 +2569,13 @@ struct WindowReading {
 impl WindowReading {
     fn over(&self) -> bool {
         self.below || self.above
+    }
+
+    /// How far past the nearer side of the window the voltage sits, negative inside it.
+    fn margin(&self) -> f64 {
+        let below = self.low.map_or(f64::NEG_INFINITY, |low| low - self.v);
+        let above = self.high.map_or(f64::NEG_INFINITY, |high| self.v - high);
+        below.max(above)
     }
 }
 
@@ -2366,6 +2754,18 @@ fn replaces_supply_voltage(cur_held: bool, new_held: bool) -> bool {
 }
 
 impl SupplyWatch {
+    /// Where inside the step the supply turns to the low band, `want`, or out of it.
+    fn cross_low(&mut self, step: &mut Step, row: &[Finite], want: bool) -> Option<Time> {
+        let mut flips = self.flips;
+        let change = step.cross(&mut flips, row, want, |row| {
+            let (v, band) = self.read(row);
+            let margin = (v - SUPPLY_UNPOWERED_V).min(self.min - v);
+            (band == SupplyBand::Low, margin)
+        });
+        self.flips = flips;
+        change
+    }
+
     fn read(&self, row: &[Finite]) -> (f64, SupplyBand) {
         let v = row[self.column].get() - row[self.gnd].get();
         let band = if v <= SUPPLY_UNPOWERED_V {
@@ -2442,9 +2842,18 @@ struct Clamp {
     vo: f64,
     current: f64,
     vout: f64,
+    /// The least output the limit allows, which is above zero while it holds the output.
+    vo_min: f64,
     drop: f64,
     sag: f64,
     clamped: bool,
+}
+
+impl Clamp {
+    /// How far into its limit the regulator sits, negative off it.
+    fn margin(&self) -> f64 {
+        (self.drop - self.sag).min(self.vo_min)
+    }
 }
 
 impl RegulatorLimit {
@@ -2460,10 +2869,20 @@ impl RegulatorLimit {
             vo,
             current,
             vout,
+            vo_min,
             drop,
             sag,
             clamped: vo_min > 0.0 && drop >= sag,
         }
+    }
+}
+
+impl Gauges<'_> {
+    /// Entry `k` of gauge `gauge`'s currents in `row`, as [`Gauge::read`] works it out.
+    fn current(&self, gauge: usize, k: usize, row: &[Finite]) -> f64 {
+        let mut gauge = self.chips[gauge].clone();
+        gauge.read(row, &self.cores[gauge.active], self.states);
+        gauge.currents[k].abs()
     }
 }
 
@@ -2758,6 +3177,37 @@ mod tests {
         assert_eq!(
             excursion.over_ps,
             Some(1 + 5_000 * step - excursion.first.as_ps())
+        );
+    }
+
+    /// A filter's reading moves in closed form between samples, so a held overload crosses at
+    /// the same picosecond, and is over as long, whatever steps sample it.
+    #[test]
+    fn the_step_sizes_do_not_move_a_filter_s_crossing() {
+        let found = |step: u64| {
+            let (mut ratings, columns) = rms();
+            ratings.sample(Time::ZERO, &row(&columns, 0.0), &[], &[]);
+            ratings.sample(Time::from_ps(1), &row(&columns, 0.069), &[], &[]);
+            let mut at = 1;
+            while at < 30_000_000_000 {
+                at = (at + step).min(30_000_000_001);
+                ratings.sample(Time::from_ps(at), &row(&columns, 0.069), &[], &[]);
+            }
+            let found = ratings.findings();
+            let [Diagnostic::RatingCurrent(excursion)] = found.as_slice() else {
+                panic!("not one current finding: {found:?}");
+            };
+            (excursion.first, excursion.over_ps)
+        };
+        let (first, over_ps) = found(DEFAULT_TAU_PS / 1_000);
+        assert_eq!(found(DEFAULT_TAU_PS / 333), (first, over_ps));
+        assert_eq!(found(7_777_777), (first, over_ps));
+        // 69 mA held from cold crosses 30 mA RMS, rounded, after tau * ln(x / (x - limit)).
+        let (x, limit) = (0.069f64 * 0.069, 0.03005f64 * 0.03005);
+        let crossing = TAU * libm::log(x / (x - limit));
+        assert!(
+            first.as_ps().abs_diff(1 + crossing as u64) <= 1,
+            "{first:?} {crossing}"
         );
     }
 
@@ -3074,8 +3524,8 @@ mod tests {
             &[][..],
             &[][..],
         ));
-        assert_eq!(ratings.now(probe), []);
-        assert_eq!(ratings.now(None), []);
+        assert_eq!(ratings.now(probe, None), []);
+        assert_eq!(ratings.now(None, None), []);
     }
 
     /// `analogWrite` at 128 / 255 into a pin rated 40 mA, 50 mA a pulse, from 10.2 ms on. Each
@@ -3520,10 +3970,10 @@ mod tests {
             let mut copy = ratings.clone();
             copy.sample(at, row, &[], &[]);
             let probe = Some((at, row.as_slice(), &[][..], &[][..]));
-            let now = ratings.now(probe);
+            let now = ratings.now(probe, None);
             assert_eq!(now, copy.found(), "warnings at row {k}");
             assert_eq!(
-                ratings.supply_marks(probe),
+                ratings.supply_marks(probe, None),
                 copy.marks(),
                 "marks at row {k}"
             );

@@ -442,8 +442,8 @@ fn a_capacitor_starting_discharged_does_not_count_its_first_surge_as_a_window_of
 /// 1 mohm from `mid` to ground puts 2.5 W on r1, ten times its rating, and 0.5 A through the
 /// source, rated 0.2 A, from t = 0. A session lists both over now at open, with the sample and
 /// how long it would hold: r1's filter passes 0.25 W after `tau * ln(2.5 / 2.25)`, 1.07 ms, and
-/// the source's RMS passes 0.2 A after `tau * ln(0.25 / 0.21)`, 1.78 ms. A run warns on the
-/// first step past each crossing, once the reading rounds above the rating.
+/// the source's RMS passes 0.2 A after `tau * ln(0.25 / 0.21)`, 1.78 ms. Both are over from t = 0.
+/// A run warns where each reading rounds above its rating, 0.2505 W and 0.2005 A.
 #[test]
 fn a_steady_overload_from_t_0_is_over_now_at_open_and_warns_once_its_window_crosses() {
     let json = into_mid(
@@ -478,20 +478,29 @@ fn a_steady_overload_from_t_0_is_over_now_at_open_and_warns_once_its_window_cros
         assert!(data["peak"].as_f64().unwrap() < data["limit"].as_f64().unwrap());
         let held = data["held_ps"].as_f64().unwrap() / 1e9;
         assert!((held / held_ms - 1.0).abs() < 0.01, "{warning}");
-        let t = warning["t_ps"].as_u64().unwrap();
-        assert!(t > 0 && t <= 1_000_000, "{warning}");
+        assert_eq!(warning["t_ps"], 0, "{warning}");
     }
 
     let run = |code| warnings(&json, code);
+    let tau_ms = TAU_PS as f64 / 1e9;
     for (warning, first_ms) in [
-        (&run("rating.power")[0], 1.08),
-        (&run("rating.current")[0], 1.79),
+        (
+            &run("rating.power")[0],
+            tau_ms * libm::log(2.5 / (2.5 - 0.2505)),
+        ),
+        (
+            &run("rating.current")[0],
+            tau_ms * libm::log(0.25 / (0.25 - 0.2005 * 0.2005)),
+        ),
     ] {
         assert_eq!(warning["data"]["now"], false, "{warning}");
         assert_eq!(warning["data"]["held_ps"], Value::Null, "{warning}");
-        // The first accepted step past the crossing, and steps here reach 1 ms.
+        // Where the filter crosses, though steps here reach 1 ms.
         let first = warning["t_ps"].as_f64().unwrap() / 1e9;
-        assert!(first >= first_ms && first < first_ms + 1.0, "{warning}");
+        assert!(
+            (first / first_ms - 1.0).abs() < 1e-3,
+            "{warning} {first_ms}"
+        );
     }
     assert_eq!(run("rating.power").len(), 1);
     assert_eq!(run("rating.current").len(), 1);
