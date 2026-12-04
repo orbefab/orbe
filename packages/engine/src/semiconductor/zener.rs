@@ -496,6 +496,16 @@ impl Kind for Zener {
         next[..2].copy_from_slice(&limited);
         update
     }
+    fn stamp_settled(
+        &self,
+        _before: &Probe<'_>,
+        _after: &Probe<'_>,
+        prior: &[f64],
+        next: &[f64],
+    ) -> bool {
+        crate::newton::voltage_settled(prior[0], next[0])
+            && crate::newton::voltage_settled(prior[1], next[1])
+    }
     fn dc_paths(&self) -> &'static [(usize, usize)] {
         &[(0, 1)]
     }

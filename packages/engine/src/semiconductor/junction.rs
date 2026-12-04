@@ -767,6 +767,15 @@ impl Kind for Junction {
         next[0] = limited;
         update
     }
+    fn stamp_settled(
+        &self,
+        _before: &Probe<'_>,
+        _after: &Probe<'_>,
+        prior: &[f64],
+        next: &[f64],
+    ) -> bool {
+        crate::newton::voltage_settled(prior[0], next[0])
+    }
     fn dc_paths(&self) -> &'static [(usize, usize)] {
         &[(0, 1)]
     }

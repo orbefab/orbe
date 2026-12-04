@@ -936,6 +936,48 @@ pub(crate) fn stamp(
     }
 }
 
+/// Whether a chip's [`Draw`] stamps the same current and slope at `after` as at `before`
+/// (above `holds_above_v` or at/below 0 V), or stayed within Newton's tolerance and current
+/// mismatch bound inside the fade ramp.
+pub(crate) fn draw_settled(
+    chip: &Chip,
+    core: &Core,
+    released: bool,
+    before: &Solution,
+    after: &Solution,
+) -> bool {
+    let Some((vcc, gnd)) = chip.draw else {
+        return true;
+    };
+    let draw = if released {
+        core.released_draw()
+    } else {
+        core.draw()
+    };
+    if draw.amps == 0.0 {
+        return true;
+    }
+    let old_v = before.voltage(vcc) - before.voltage(gnd);
+    let new_v = after.voltage(vcc) - after.voltage(gnd);
+    if (old_v >= draw.holds_above_v && new_v >= draw.holds_above_v)
+        || (old_v <= 0.0 && new_v <= 0.0)
+    {
+        return true;
+    }
+    if (new_v - old_v).abs()
+        > crate::newton::RELTOL * old_v.abs().max(new_v.abs()) + crate::newton::VNTOL
+    {
+        return false;
+    }
+    let (old_i, old_g) = draw.at(old_v);
+    let (new_i, new_g) = draw.at(new_v);
+    let linear = old_i + old_g * (new_v - old_v);
+    let i_scale = linear.abs().max(new_i.abs());
+    let g_scale = old_g.abs().max(new_g.abs());
+    (linear - new_i).abs() <= 1e-11 * i_scale + 1e-15
+        && (new_g - old_g).abs() <= 1e-5 * g_scale + 1e-12
+}
+
 /// Every active chip's core in the loop. `committed` is in force: every solve stamps its image.
 /// `ahead` is each committed core run on with the same inputs, never behind the accepted time.
 pub(crate) struct Actives {
