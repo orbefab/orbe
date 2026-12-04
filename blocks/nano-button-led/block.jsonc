@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-button-led",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "title": "Button and LED on a Nano",
   "summary": "A button on D2 lights a red LED on D13 of an Arduino Nano, and releasing it turns the LED off.",
   "board": "nano-board",

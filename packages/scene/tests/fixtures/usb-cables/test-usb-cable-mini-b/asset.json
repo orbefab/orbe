@@ -1,0 +1,44 @@
+{
+  "part": "test-usb-cable-mini-b",
+  "source": {
+    "script": "model.py",
+    "sha256": "142011e2b502ebde40082b7ebf832addc5e1ea10e4daf1c6cf81739329ec7764",
+    "bytes": 590
+  },
+  "files": {
+    "test-usb-cable-mini-b.glb": {
+      "sha256": "7654932c9c5a4773f661a91605c2646406577a2abc532539f11238e7be8fb379",
+      "bytes": 55704
+    },
+    "test-usb-cable-mini-b.anchors.json": {
+      "sha256": "75413e13888d34cd4bdb72110a689929d7f7dfca6afbe3de061e869c476f8d1b",
+      "bytes": 646
+    }
+  },
+  "box": {
+    "min": [-63.854501, -5.5, 0],
+    "max": [5.5, 5.5, 19.090001]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 5,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "cable",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 9,
+      "primitives_out": 4
+    }
+  }
+}

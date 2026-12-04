@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-7seg-count",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "Count on a 7-segment display",
   "summary": "An Arduino Nano counts 0 to 9 on a common-cathode 7-segment display. Each segment has its own 330 ohm resistor.",
   "board": "nano-board",

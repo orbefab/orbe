@@ -120,6 +120,13 @@
     { "what": "divided clock current", "why": "A real chip draws less on the crystal divided below 40 MHz, and the simulated chip draws its 40 MHz figure." },
     { "what": "supply_current rating", "why": "The sheet's 1.5 A bounds only the real chip's summed IO output current, and the simulated rating also counts the chip's own draw on VCC and GND." },
     { "what": "power-on restart", "why": "A real ESP32-S3 boots again when its supply returns after a brown-out, and the simulation stops the run there instead." },
-    { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." }
+    { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." },
+    { "what": "reset reason at first boot", "why": "A real chip's first boot reports a power-on reset, and the simulated chip's reports ESP_RST_SW; a reset through CHIP_PU reports a power-on reset." },
+    { "what": "USB host", "pins": ["GPIO19", "GPIO20"], "why": "A real chip's USB Serial/JTAG port has a host only while a cable is plugged in, and the simulated port always has one attached." },
+    { "what": "flash layout", "why": "A real chip boots from the flash offsets its build sets, and the simulated chip reads the partition table at 0x8000 and places the app at 0x10000." },
+    { "what": "random numbers", "why": "A real chip's random numbers differ on every board and boot, and every simulated chip gives the same stream in each run, whatever the scene's sim.seed." },
+    { "what": "PSRAM size in eFuse", "why": "A real chip's eFuses say how much PSRAM its package holds, and every simulated chip's eFuses report 8 MB." },
+    { "what": "temperature sensor", "why": "A real chip's sensor reads its own die, warmer than the room, and the simulated one reads the scene's world temperature, 25 C when the scene sets none." },
+    { "what": "weak Wi-Fi signal", "why": "A real station loses frames and fails to join as the signal fades, and the simulated one hears every frame at any rssi, down to -100 dBm." }
   ]
 }
