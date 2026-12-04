@@ -66,6 +66,11 @@ impl Code {
         self.id == other.id
     }
 
+    /// Takes `other`'s id, which a run of equal code in another copy draws differently.
+    pub(crate) fn take_id(&mut self, other: &Code) {
+        self.id = other.id;
+    }
+
     /// A fetch read the word at SRAM offset `offset`.
     pub(crate) fn fetched_sram(&mut self, offset: u32) {
         let (word, mask) = bit(offset);

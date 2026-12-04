@@ -14,6 +14,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::fixed::Fixed;
+
 pub(crate) const IROM: std::ops::Range<u32> = 0x4200_0000..0x4400_0000;
 pub(crate) const DROM: std::ops::Range<u32> = 0x3c00_0000..0x3e00_0000;
 pub(crate) const MMU_TABLE: u32 = 0x600c_5000;
@@ -83,7 +85,7 @@ impl Overlay {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Flash {
-    base: Arc<[u8]>,
+    base: Fixed,
     overlay: Option<Arc<Overlay>>,
     mmu: [u32; ENTRIES],
 }
@@ -92,7 +94,7 @@ impl Flash {
     /// `bytes` as the whole flash, with every MMU entry invalid.
     pub(crate) fn new(bytes: Arc<[u8]>) -> Flash {
         Flash {
-            base: bytes,
+            base: bytes.into(),
             overlay: None,
             mmu: [INVALID; ENTRIES],
         }

@@ -11,7 +11,6 @@
 use std::collections::BTreeMap;
 use std::iter;
 use std::ops::Range;
-use std::sync::Arc;
 
 use orbe_xtensa::{Bus, Cause, Cycle, Exit, PagedRam, Width};
 
@@ -28,6 +27,7 @@ use super::draw;
 use super::efuse::{Efuse, EfuseSet};
 use super::events::{Events, Peripheral};
 use super::extmem;
+use super::fixed::Fixed;
 use super::flash::{self, Flash};
 use super::gates::{self, Block, Gates};
 use super::gdma::{self, Gdma};
@@ -106,7 +106,7 @@ pub(crate) struct Soc {
     rtc_fast: PagedRam,
     rtc_slow: PagedRam,
     /// The mask ROM, on a chip booted from flash.
-    rom: Option<Arc<[u8]>>,
+    rom: Option<Fixed>,
     flash: Option<Flash>,
     /// External PSRAM on SPI0/SPI1 CS1, when enabled.
     psram: Option<Box<Psram>>,
@@ -217,7 +217,10 @@ pub(crate) struct Soc {
     app: AppControl,
     /// Taken by the scheduler after every slice. A step keeps the strongest of its steers.
     pub(crate) steer: Option<Steer>,
-    /// The latest tick a peripheral saw. A later access is never earlier.
+    /// The latest tick a peripheral saw. A later access is never earlier. A run split at a
+    /// limit wakes a sleeping or spinning core there, and the steps it runs on from there stamp
+    /// ticks that one run past the limit does not. Each such stamp is at or before the tick the
+    /// cores reached, and every later access is at or after that tick, so it moves no access.
     latest: Tick,
 }
 
@@ -947,7 +950,7 @@ impl Soc {
     }
 
     /// Adds the ROM and the flash, as a chip booted from flash has them.
-    pub(crate) fn attach_rom(&mut self, rom: Arc<[u8]>) {
+    pub(crate) fn attach_rom(&mut self, rom: Fixed) {
         self.rom = Some(rom);
         self.code.moved();
     }
@@ -998,6 +1001,16 @@ impl Soc {
                 watched: None,
             },
         )
+    }
+
+    /// Takes what `other`, the same run split at other limits, may hold otherwise and no later
+    /// output reads: the code's id, and the latest tick a peripheral saw while both are at or
+    /// before `reached`, the tick the cores reached.
+    pub(crate) fn take_bookkeeping(&mut self, other: &Soc, reached: Tick) {
+        self.code.take_id(&other.code);
+        if self.latest <= reached && other.latest <= reached {
+            self.latest = other.latest;
+        }
     }
 
     /// The tick of core cycle `cycle` for a peripheral, never before the latest one given.

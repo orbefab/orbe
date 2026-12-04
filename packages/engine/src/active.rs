@@ -1079,24 +1079,6 @@ pub(crate) struct Actives {
     pub(crate) keep_every: bool,
 }
 
-/// A hash of `core`'s Debug text, which for a chip prints its memory, its peripherals and each
-/// CPU's PC and cycle.
-#[cfg(debug_assertions)]
-fn digest(core: &Core) -> u64 {
-    use std::fmt::Write as _;
-    use std::hash::Hasher as _;
-    struct Digest(std::hash::DefaultHasher);
-    impl std::fmt::Write for Digest {
-        fn write_str(&mut self, text: &str) -> std::fmt::Result {
-            self.0.write(text.as_bytes());
-            Ok(())
-        }
-    }
-    let mut digest = Digest(std::hash::DefaultHasher::new());
-    write!(digest, "{core:?}").expect("a digest takes any text");
-    digest.0.finish()
-}
-
 /// How many snapshots a chip's copy takes per `max_step` it runs in a near-horizon step.
 const SNAPSHOTS_PER_STEP: u64 = 4;
 
@@ -1430,9 +1412,11 @@ impl Ahead {
             let mut exact = committed.clone();
             let early = exact.run_until(env, at);
             assert_eq!(early, None, "a core stopped where its copy did not");
-            assert_eq!(
-                digest(runner),
-                digest(&exact),
+            let (Core::Mcu(runner), Core::Mcu(exact)) = (&*runner, &exact) else {
+                unreachable!("only a chip's commit runs from a snapshot");
+            };
+            assert!(
+                runner.same_run(exact),
                 "a commit from a snapshot is the run from the last commit"
             );
         }

@@ -14,6 +14,22 @@ use orbe_model::{Drive, Quantity, Readings, Stop, Time};
 pub use fault::{Fault, FlashRefusal, Note, Pc, ResetReason, Setting, Unsupported};
 pub use sent::{Sent, SentKind, SpiPins};
 
+/// A hash of `value`'s Debug text, which compares two large states without holding the text.
+pub fn digest(value: &impl std::fmt::Debug) -> u64 {
+    use std::fmt::Write as _;
+    use std::hash::Hasher as _;
+    struct Digest(std::hash::DefaultHasher);
+    impl std::fmt::Write for Digest {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.write(text.as_bytes());
+            Ok(())
+        }
+    }
+    let mut digest = Digest(std::hash::DefaultHasher::new());
+    write!(digest, "{value:?}").expect("a digest takes any text");
+    digest.0.finish()
+}
+
 /// A microcontroller on the circuit's clock: its CPUs, its memories and its peripherals behind
 /// one image of output drives. `Clone` is the checkpoint, and the engine copies a chip only
 /// onto a copy of the same chip, with `clone_from`.
@@ -22,8 +38,8 @@ pub use sent::{Sent, SentKind, SpiPins};
 /// - `run_until(limit)` runs from the last time it reached and stops at the first time in
 ///   `(reached, limit]` where its drives may change, it samples, a record it sent ends, or a
 ///   byte's stop bit ends on one of its USARTs. It returns `None` once it has done everything up
-///   to `limit`. Two calls to `l1` then `l2` leave the state one call to `l2` does. All of a
-///   time's effects are one stop.
+///   to `limit`. Two calls to `l1` then `l2` leave the state one call to `l2` does, as
+///   [`same_run`](Mcu::same_run) compares it. All of a time's effects are one stop.
 /// - A clocked chip runs to cycle `floor(limit_ps * f / 1e12)` and puts a stop at cycle `c` at
 ///   `ceil(c * 1e12 / f)` ps, counting from its clock domain's last frequency change.
 /// - Only `run_until` changes the drives, the pull-downs and [`load`](Mcu::load). What `input`,
@@ -90,6 +106,13 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     /// from there.
     fn in_flight(&self, _ahead: &Self, _at: Time) -> Vec<Sent> {
         Vec::new()
+    }
+    /// Whether `self` and `other`, one chip run from one state to one limit in different calls,
+    /// hold the same run. A debug build checks a fast path with it. The default compares their
+    /// [`digest`]s. A chip whose calls leave something no later output reads, such as an id a
+    /// cache keys on, leaves that out.
+    fn same_run(&self, other: &Self) -> bool {
+        digest(self) == digest(other)
     }
     /// Whether it has a radio, which makes it a station on the air for its whole run. It does
     /// not change while the chip runs. A chip with no radio keeps the default, which has none.
