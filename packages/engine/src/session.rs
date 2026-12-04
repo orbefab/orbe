@@ -1520,6 +1520,10 @@ impl Session {
                 });
             }
             let breakpoint = self.breakpoints.next_after(&circuit.netlist, accepted.at);
+            let breakpoint = self
+                .actives
+                .ramp_end_after(circuit, accepted.at)
+                .map_or(breakpoint, |end| end.min(breakpoint));
             let declared = self
                 .declared
                 .range(Time::from_ps(accepted.at.as_ps() + 1)..)

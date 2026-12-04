@@ -141,8 +141,9 @@ impl TemperatureWatch {
                     if was != on && timing == Timing::Run && self.outside_over(world, from, at) =>
                 {
                     let mut flips = self.flips;
-                    let turned =
-                        locate::cross(rows, &mut flips, at, row, edge, on, |row| self.powered(row));
+                    let turned = locate::cross(rows, &mut flips, at, row, edge, on, |_, row| {
+                        self.powered(row)
+                    });
                     self.flips = flips;
                     Some(turned)
                 }

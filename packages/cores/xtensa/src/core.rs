@@ -65,6 +65,9 @@ pub enum Stop {
     Yield,
     /// A load or a store hit a data breakpoint. The core stopped before the access, at `pc`.
     Watchpoint { pc: u32, addr: u32 },
+    /// The step that just ran entered `WAITI` or took the interrupt that ended one, and its
+    /// owner asked for this stop with [`Core::stop_at_waits`]. The core stands after that step.
+    Wait,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +222,8 @@ pub struct Core<C: Config> {
     decodes: Decodes,
     /// Where a spin on RAM may start, and the one found in this run.
     spins: ram::Spins,
+    /// Whether a run stops with [`Stop::Wait`] after a step that enters or leaves `WAITI`.
+    wait_stops: bool,
     chip: PhantomData<C>,
 }
 
@@ -259,6 +264,7 @@ impl<C: Config> Core<C> {
             watching: false,
             decodes: Decodes::default(),
             spins: ram::Spins::default(),
+            wait_stops: false,
             chip: PhantomData,
         };
         core.sr[Sr::Ps as usize] = RESET_PS;
@@ -294,6 +300,13 @@ impl<C: Config> Core<C> {
     /// `WAITI` suspended it until it takes an interrupt.
     pub fn waiting(&self) -> bool {
         self.wait != Wait::No
+    }
+
+    /// From now on a run stops with [`Stop::Wait`] after each step that enters `WAITI` or takes
+    /// the interrupt that ends one, so its owner sees each change of [`Core::waiting`] at the
+    /// cycle it happens. A chip whose supply current follows its cores asks for this.
+    pub fn stop_at_waits(&mut self) {
+        self.wait_stops = true;
     }
 
     /// For a core that waits and has idled, the first cycle at which a poll can latch what no
@@ -432,9 +445,10 @@ impl<C: Config> Core<C> {
         }
     }
 
-    /// Runs until the cycle reaches `limit`, the bus stops the core or asks it to yield, or the
-    /// next instruction is not modeled. An instruction that starts before `limit` runs whole, so
-    /// the cycle may pass it. A core in `WAITI` stops at `limit` exactly.
+    /// Runs until the cycle reaches `limit`, the bus stops the core or asks it to yield, the
+    /// next instruction is not modeled, or, after [`Core::stop_at_waits`], a step enters or
+    /// leaves `WAITI`. An instruction that starts before `limit` runs whole, so the cycle may
+    /// pass it. A core in `WAITI` stops at `limit` exactly.
     pub fn run_until<B: Bus>(&mut self, bus: &mut B, limit: Cycle) -> Stop {
         self.forget_spin();
         if limit.0.wrapping_sub(self.cycle.0) <= 1 {
@@ -448,8 +462,12 @@ impl<C: Config> Core<C> {
             if bus.yields() {
                 return Stop::Yield;
             }
+            let waiting = self.wait != Wait::No;
             if let Err(stop) = self.step::<true, _>(bus, limit) {
                 return stop;
+            }
+            if self.wait_stops && (self.wait != Wait::No) != waiting {
+                return Stop::Wait;
             }
         }
     }
@@ -467,8 +485,12 @@ impl<C: Config> Core<C> {
             if bus.yields() {
                 return Stop::Yield;
             }
+            let waiting = self.wait != Wait::No;
             if let Err(stop) = self.step::<false, _>(bus, limit) {
                 return stop;
+            }
+            if self.wait_stops && (self.wait != Wait::No) != waiting {
+                return Stop::Wait;
             }
         }
     }

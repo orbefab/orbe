@@ -232,6 +232,35 @@ fn a_waiting_core_has_a_wake_once_it_has_idled() {
     assert_eq!((core.waiting(), core.wake()), (false, None));
 }
 
+/// With [`Core::stop_at_waits`] a run stops after the `WAITI` that starts a wait and after the
+/// step that takes the interrupt ending it, each at the cycle the core stands at then, and the
+/// run ends where one without those stops ends.
+#[test]
+fn a_core_asked_to_stops_where_its_wait_starts_and_ends() {
+    let mut bus = Flat::new(WAITI);
+    bus.rise = Some((Cycle(5000), LINE2));
+    let mut whole = setup(WOE, LINE2);
+    let mut stopped = whole.clone();
+    stopped.stop_at_waits();
+    assert_eq!(
+        whole.run_until(&mut bus.clone(), Cycle(1_000_000)),
+        Stop::Bus
+    );
+
+    assert_eq!(stopped.run_until(&mut bus, Cycle(1_000_000)), Stop::Wait);
+    assert!(stopped.waiting());
+    assert_eq!(stopped.pc(), CODE + 3);
+    let entered = stopped.cycle();
+    assert!(entered < Cycle(5000), "{entered:?}");
+    assert_eq!(stopped.run_until(&mut bus, Cycle(1_000_000)), Stop::Wait);
+    assert!(!stopped.waiting());
+    assert_eq!(stopped.pc(), level_vector(2));
+    assert_eq!(stopped.run_until(&mut bus, Cycle(1_000_000)), Stop::Bus);
+    assert_eq!(stopped.cycle(), whole.cycle());
+    assert_eq!(stopped.pc(), whole.pc());
+    assert_eq!(stopped.special(Sr::Ps), whole.special(Sr::Ps));
+}
+
 /// The flat bus with an event due on every cycle it is asked about, which [`Bus::next_event`]
 /// rules out.
 struct EventNow(Flat);

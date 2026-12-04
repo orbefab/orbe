@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
 use orbe_model::{Drive, Time};
 
@@ -302,7 +303,8 @@ struct Gauge {
     active: usize,
     /// The index of its supply gate's state in a row's chip states, when it has one.
     gate: Option<usize>,
-    outputs: Vec<Pin>,
+    /// Shared with every copy, so a copy that reads a row copies only `currents`.
+    outputs: Arc<[Pin]>,
     /// The columns of its supply and ground nets and its own draw.
     supply: Option<(usize, usize, active::Supply)>,
     /// The columns of its supply and ground nets for a device's `Draw`.
@@ -310,6 +312,10 @@ struct Gauge {
     /// Each output's current out of its pin, then the current into the supply pin, then the
     /// current out of the ground pin. Set by the last sample.
     currents: Vec<f64>,
+    /// The outputs alone on their nets, each with its pin current rating in ampere. They have
+    /// no watch, since such a pin passes only Newton's residual. A debug build checks that each
+    /// stays under its rating.
+    alone: Arc<[(usize, f64)]>,
 }
 
 /// Below this absolute voltage the coil is between pulses. A peak that then sits outside
@@ -638,6 +644,14 @@ impl Ratings {
         }
         let mut windows = Vec::new();
         let mut chips = Vec::new();
+        // How many part pins each net has. A chip's output alone on its net passes only
+        // Newton's residual, so no current rating of it can be over.
+        let mut terminals = vec![0u32; netlist.nets().len()];
+        for (_, part) in netlist.parts() {
+            for net in part.model.pins() {
+                terminals[net.index()] += 1;
+            }
+        }
         for (active, chip) in actives.iter().enumerate() {
             let Some(id) = chip.part else { continue };
             let part = netlist.part(id);
@@ -654,8 +668,13 @@ impl Ratings {
                 debug_assert_eq!(rated.outputs.len(), chip.outputs.len());
                 let gauge = chips.len();
                 let default = sustained(Average::Rms);
+                let mut alone = Vec::new();
                 if let Some(rating) = &rated.pin_current {
                     for (k, &name) in rated.outputs.iter().enumerate() {
+                        if terminals[chip.outputs[k].pin.index()] == 1 {
+                            alone.push((k, rating.si.get()));
+                            continue;
+                        }
                         watch(
                             &mut watches,
                             RatingKind::Current,
@@ -689,13 +708,18 @@ impl Ratings {
                         .iter()
                         .map(|output| Pin::new(output, columns))
                         .collect(),
-                    supply: chip
-                        .supply
-                        .map(|supply| (columns.net(supply.vcc), columns.net(supply.gnd), supply)),
+                    supply: chip.supply.as_ref().map(|supply| {
+                        (
+                            columns.net(supply.vcc),
+                            columns.net(supply.gnd),
+                            supply.clone(),
+                        )
+                    }),
                     draw: chip
                         .draw
                         .map(|(vcc, gnd)| (columns.net(vcc), columns.net(gnd))),
                     currents: vec![0.0; outputs + 2],
+                    alone: alone.into(),
                 });
             }
             for window in &rated.windows {
@@ -1141,7 +1165,7 @@ impl Ratings {
         rows: Option<&mut dyn StepRows>,
     ) {
         for gauge in &mut self.chips {
-            gauge.read(row, &cores[gauge.active], states);
+            gauge.read(at, row, &cores[gauge.active], states);
         }
         self.decays.known.clear();
         let inside = rows.map(|rows| Inside {
@@ -1397,7 +1421,7 @@ impl Ratings {
     ) -> bool {
         let mut chips = self.chips.clone();
         for gauge in &mut chips {
-            gauge.read(row, &cores[gauge.active], states);
+            gauge.read(at, row, &cores[gauge.active], states);
         }
         let mut step = Step {
             at,
@@ -1482,7 +1506,7 @@ impl<'a> Step<'a> {
         flips: &mut Flips,
         row: &[Finite],
         want: bool,
-        test: impl FnMut(&[Finite]) -> (bool, f64),
+        test: impl FnMut(Time, &[Finite]) -> (bool, f64),
     ) -> Option<Time> {
         if self.timing == Timing::Point {
             return None;
@@ -1608,11 +1632,11 @@ impl Watch {
         let gauges = step.gauges();
         let (read, limit) = (self.read, self.limit_rounded);
         let edge = rounded_up(limit);
-        step.cross(&mut self.flips, row, want, |row| {
+        step.cross(&mut self.flips, row, want, |at, row| {
             let magnitude = match read {
                 Read::Column(column) => row[column].get().abs(),
                 Read::Gauge { gauge, k } => {
-                    gauges.map_or(0.0, |gauges| gauges.current(gauge, k, row))
+                    gauges.map_or(0.0, |gauges| gauges.current(gauge, k, at, row))
                 }
             };
             (exceeds_rounded(magnitude, limit), magnitude - edge)
@@ -1723,7 +1747,7 @@ impl Rated for Window {
             None
         } else {
             let mut flips = self.flips;
-            let change = step.cross(&mut flips, row, over, |row| {
+            let change = step.cross(&mut flips, row, over, |_, row| {
                 let reading = self.read(row);
                 (reading.over(), reading.margin())
             });
@@ -1850,7 +1874,7 @@ impl RegulatorLimit {
     /// Where inside the step the regulator turns to its current limit, `want`, or off it.
     fn cross_limit(&mut self, step: &mut Step, row: &[Finite], want: bool) -> Option<Time> {
         let mut flips = self.flips;
-        let change = step.cross(&mut flips, row, want, |row| {
+        let change = step.cross(&mut flips, row, want, |_, row| {
             let clamp = self.read(row);
             (clamp.clamped, clamp.margin())
         });
@@ -2021,7 +2045,7 @@ impl CoilDrive {
         test: impl Fn(f64) -> (bool, f64),
     ) -> Option<Time> {
         let column = self.column;
-        step.cross(&mut self.flips, row, want, |row| {
+        step.cross(&mut self.flips, row, want, |_, row| {
             test(row[column].get().abs())
         })
     }
@@ -2126,7 +2150,7 @@ impl Rated for SupplyCeiling {
             None
         } else {
             let mut flips = self.flips;
-            let change = step.cross(&mut flips, row, over, |row| {
+            let change = step.cross(&mut flips, row, over, |_, row| {
                 let (v, over) = self.read(row);
                 let above = v - self.max;
                 let margin = self.abs_max_rounded.map_or(above, |abs| above.min(abs - v));
@@ -2189,7 +2213,7 @@ impl BodyDiode {
     fn cross(&mut self, step: &mut Step, row: &[Finite], want: bool) -> Option<Time> {
         let mut flips = self.flips;
         let edge = rounded_up(self.vf_rounded);
-        let change = step.cross(&mut flips, row, want, |row| {
+        let change = step.cross(&mut flips, row, want, |_, row| {
             let (v, over) = self.read(row);
             (over, v - edge)
         });
@@ -2757,7 +2781,7 @@ impl SupplyWatch {
     /// Where inside the step the supply turns to the low band, `want`, or out of it.
     fn cross_low(&mut self, step: &mut Step, row: &[Finite], want: bool) -> Option<Time> {
         let mut flips = self.flips;
-        let change = step.cross(&mut flips, row, want, |row| {
+        let change = step.cross(&mut flips, row, want, |_, row| {
             let (v, band) = self.read(row);
             let margin = (v - SUPPLY_UNPOWERED_V).min(self.min - v);
             (band == SupplyBand::Low, margin)
@@ -2879,9 +2903,9 @@ impl RegulatorLimit {
 
 impl Gauges<'_> {
     /// Entry `k` of gauge `gauge`'s currents in `row`, as [`Gauge::read`] works it out.
-    fn current(&self, gauge: usize, k: usize, row: &[Finite]) -> f64 {
+    fn current(&self, gauge: usize, k: usize, at: Time, row: &[Finite]) -> f64 {
         let mut gauge = self.chips[gauge].clone();
-        gauge.read(row, &self.cores[gauge.active], self.states);
+        gauge.read(at, row, &self.cores[gauge.active], self.states);
         gauge.currents[k].abs()
     }
 }
@@ -2889,8 +2913,8 @@ impl Gauges<'_> {
 impl Gauge {
     /// Each output's current under `drive`, as `active::stamp` stamps its stage at nominal
     /// sources with its gate's state in `states`, and the sums through the supply and ground
-    /// pins.
-    fn read(&mut self, row: &[Finite], core: &active::Core, states: &[chip::State]) {
+    /// pins, at `at`.
+    fn read(&mut self, at: Time, row: &[Finite], core: &active::Core, states: &[chip::State]) {
         let released = self
             .gate
             .is_some_and(|slot| states[slot] == chip::State::Supply(active::Powered::Off));
@@ -2938,8 +2962,9 @@ impl Gauge {
             supply += from_vcc;
             ground += into_gnd;
         }
-        if let Some((vcc, gnd, own)) = self.supply {
-            let own = (row[vcc].get() - row[gnd].get()) * own.conductance(core);
+        if let Some((vcc, gnd, own)) = &self.supply {
+            let (vcc, gnd) = (*vcc, *gnd);
+            let own = (row[vcc].get() - row[gnd].get()) * own.conductance(core, at);
             supply += own;
             ground += own;
         }
@@ -2956,6 +2981,13 @@ impl Gauge {
         let outputs = self.outputs.len();
         self.currents[outputs] = supply;
         self.currents[outputs + 1] = ground;
+        for &(k, rating) in self.alone.iter() {
+            debug_assert!(
+                self.currents[k].abs() < rating,
+                "output {k}, alone on its net, passes {} A",
+                self.currents[k]
+            );
+        }
     }
 }
 

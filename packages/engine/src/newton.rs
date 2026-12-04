@@ -728,6 +728,7 @@ fn stamp(circuit: &Circuit, system: &mut System, conditions: &Conditions, iterat
             system,
             &iterate.solution,
             conditions.source_scale,
+            conditions.at,
         );
     }
 }

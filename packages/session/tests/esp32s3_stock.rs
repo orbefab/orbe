@@ -805,13 +805,15 @@ fn a_stock_melody_plays_each_note_at_its_frequency() {
     run(&mut live, path, "expect no diagnostics");
 }
 
+/// The chip's draw holds the 3.3 V rail 0.13 mV under where it sits without it, so GPIO14's 2/3
+/// divider reads 2199.816 mV, 7 uV under the step from code 2430 to 2431.
 #[test]
 fn a_stock_sketch_configures_rtc_pads_with_no_diagnostics() {
     play(
         "esp32s3-stock-rtcio",
         &[
             "step 300ms",
-            r#"expect serial contains "adc 1779 1178 2431 spi ff""#,
+            r#"expect serial contains "adc 1779 1178 2430 spi ff""#,
             r#"expect serial contains "ready""#,
             "expect @board.GPIO7 high",
             "expect @board.GPIO8 high",
@@ -1788,11 +1790,13 @@ fn a_stock_littlefs_sketch_formats_writes_appends_remounts_and_reads_back() {
     );
 }
 
-/// Written flash survives the board's supply dropping to 0 V and returning inside a session
-/// while the board's rail capacitors hold 3V3 above brown-out; this verifies the flash contents
-/// remain intact across a supply dip and subsequent button-driven read-modify-write.
+/// Written flash survives the board's USB supply dropping to 0 V for 500 us and returning inside
+/// a session, and a button-driven read-modify-write after it. The board's 3.3 V capacitors carry
+/// the chip's draw through the dip, down to about 2.93 V, above its 2.44 V brown-out. A loss of
+/// about 2 ms or more browns it out, and the run ends with `chip.power_on_restart` when the
+/// supply returns, since the `esp32s3` model does not boot again.
 #[test]
-fn written_flash_survives_a_supply_cycle_in_a_session() {
+fn written_flash_survives_a_supply_dip_in_a_session() {
     let dir = project("esp32s3-stock-preferences");
     let netlist = orbe_scene::read(&Files::disk(), &dir.path().join("scene.jsonc")).unwrap();
     let mut doc: serde_json::Value = serde_json::from_str(&netlist.json).unwrap();
@@ -1806,7 +1810,7 @@ fn written_flash_survives_a_supply_cycle_in_a_session() {
         "initial": { "value": 5.0, "unit": "V" },
         "events": [
             { "t_ps": 60_000_000_000u64, "level": { "value": 0.0, "unit": "V" } },
-            { "t_ps": 80_000_000_000u64, "level": { "value": 5.0, "unit": "V" } }
+            { "t_ps": 60_500_000_000u64, "level": { "value": 5.0, "unit": "V" } }
         ]
     });
     let btn = parts
@@ -1832,11 +1836,11 @@ fn written_flash_survives_a_supply_cycle_in_a_session() {
     let text = String::from_utf8_lossy(&bytes);
     assert!(
         text.contains("prefs count=1 signed=-42 name=orbe raw=12345678 len=4"),
-        "missing initial prefs write before supply cycle: {text:?}"
+        "missing initial prefs write before supply dip: {text:?}"
     );
     assert!(
         text.contains("press count=2"),
-        "missing incremented count after supply cycle: {text:?}"
+        "missing incremented count after supply dip: {text:?}"
     );
     assert!(
         session.fault().is_none(),

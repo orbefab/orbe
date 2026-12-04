@@ -15,12 +15,14 @@ fn findings(text: &str) -> Vec<Diagnostic> {
     orbe_scene::part_findings("sample", &files)
 }
 
-/// The catalog part `id` with its format set to `to`.
+/// The catalog part `id`, in format `from` or a later one, with its format set to `to`.
 fn in_format(id: &str, from: u32, to: u32) -> String {
     let text = fs::read_to_string(common::repo().join(format!("parts/{id}/part.jsonc"))).unwrap();
-    let needle = format!("\"format\": {from},");
-    assert!(text.contains(&needle), "{id} is not in format {from}");
-    text.replacen(&needle, &format!("\"format\": {to},"), 1)
+    let at = text.find("\"format\": ").expect("a format") + "\"format\": ".len();
+    let end = at + text[at..].find(',').expect("a comma after the format");
+    let format: u32 = text[at..end].parse().unwrap();
+    assert!(format >= from, "{id} is format {format}, before {from}");
+    format!("{}{to}{}", &text[..at], &text[end..])
 }
 
 #[test]
@@ -375,4 +377,31 @@ fn voltage_source_series_resistance_before_format_7_is_told_to_set_format_7() {
             fs::read_to_string(common::repo().join(format!("parts/{id}/part.jsonc"))).unwrap();
         assert_eq!(findings(&text), [], "{id}");
     }
+}
+
+#[test]
+fn esp32s3_draw_and_current_ratings_before_format_9_are_told_to_set_format_9() {
+    let found = findings(&in_format("esp32s3-qfn56", 9, 8));
+    let mut keys: Vec<&str> = found
+        .iter()
+        .filter_map(|d| {
+            d.message
+                .strip_prefix("the engine's `esp32s3` takes `")?
+                .strip_suffix("` only in part format 9; this file is format 8")
+        })
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["draw", "ratings.pin_current", "ratings.supply_current"],
+        "{found:#?}"
+    );
+    assert_eq!(found.len(), 3, "{found:#?}");
+    assert!(
+        found
+            .iter()
+            .all(|d| d.code == Code::Syntax && d.hint == "set \"format\": 9 in this part file")
+    );
+    let text = fs::read_to_string(common::repo().join("parts/esp32s3-qfn56/part.jsonc")).unwrap();
+    assert_eq!(findings(&text), []);
 }

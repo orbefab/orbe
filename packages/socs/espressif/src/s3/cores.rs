@@ -28,6 +28,12 @@
 //! the input's tick, where a core that polled at each run's limit would read it. A change that
 //! keeps a core parked across runs must rouse it at an input, with a test that pins its cycle.
 //!
+//! On a chip that follows its draw, each core stops where it enters `WAITI` and where it takes
+//! the interrupt that ends one, so the run sees each change of how many cores run at its cycle.
+//! The chip draws by a new count once it has held for [`SETTLE`], at that tick, which
+//! [`Cores::settle`] gives [`Soc::redraw`]. A count that holds for less, such as an interrupt
+//! that wakes an idle core for a few microseconds, leaves the draw as it was.
+//!
 //! A core that stops at a slice's limit inside a spin on one SRAM word, which it found as a
 //! [`RamSpin`], parks the same way until the spin's wake. So the other core no longer runs a
 //! step at a time while one waits on a flag, as during a flash write. Besides what rouses a
@@ -47,6 +53,7 @@ use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 
 use super::Refused;
 use super::app::Steer;
+use super::clock::{TICK_HZ, Tick};
 use super::soc::{CoreBus, Ending, Soc, Step};
 
 /// Which of the S3's two CPUs.
@@ -127,6 +134,11 @@ enum App {
     Started(Box<Lane>),
 }
 
+/// How long a new count of running cores holds before the chip draws by it, 100 us in ticks.
+/// The datasheet's current tables give steady states, so a core's few microseconds in an
+/// interrupt between waits is left out of its draw, and the run does not stop for it.
+pub(crate) const SETTLE: u64 = TICK_HZ / 10_000;
+
 #[derive(Clone, Debug)]
 pub(crate) struct Cores {
     pro: Lane,
@@ -137,6 +149,14 @@ pub(crate) struct Cores {
     /// The core the bus stopped to list an access, which runs its next step before the other
     /// core runs, while it may run.
     rerun: Option<CoreId>,
+    /// How many cores the chip draws for, as [`Cores::running`] gave it once it held for
+    /// [`SETTLE`].
+    running: u8,
+    /// A new count of running cores and the tick it started at, until it has held for
+    /// [`SETTLE`] or the count goes back.
+    pending: Option<(u8, Tick)>,
+    /// Whether each core stops where its `WAITI` starts and ends, so the run follows `running`.
+    waits: bool,
     /// How many more slices a test lets the cores run before it fails, so that a test whose run
     /// stops moving fails rather than hangs.
     #[cfg(test)]
@@ -146,6 +166,7 @@ pub(crate) struct Cores {
 impl Cores {
     /// The PRO CPU as `pro`, and the APP CPU not started.
     pub(crate) fn new(pro: Xtensa) -> Cores {
+        let running = u8::from(!pro.waiting());
         Cores {
             reached: pro.cycle(),
             pro: Lane {
@@ -154,6 +175,9 @@ impl Cores {
             },
             app: App::Unstarted { released: None },
             rerun: None,
+            running,
+            pending: None,
+            waits: false,
             #[cfg(test)]
             slices_left: 1_000_000,
         }
@@ -249,6 +273,74 @@ impl Cores {
             .any(|lane| matches!(lane.run, Run::Parked { .. } | Run::Spinning(_)))
     }
 
+    /// How many cores run instructions: the PRO CPU and a started APP CPU that its stall bits
+    /// let run, each while it is not in `WAITI`. A core at a jump to itself runs it. Table 5-9
+    /// of the ESP32-S3 Series Datasheet v2.2 gives the other core of its one-core rows as idle,
+    /// so an APP CPU that never started or is held counts as idle.
+    pub(crate) fn running(&self, soc: &Soc) -> u8 {
+        let app = match &self.app {
+            App::Started(lane) => soc.app_runs() && !lane.core.waiting(),
+            App::Unstarted { .. } => false,
+        };
+        u8::from(!self.pro.core.waiting()) + u8::from(app)
+    }
+
+    /// Each core, and the APP CPU once it starts, stops where its `WAITI` starts and ends, so
+    /// the run follows how many cores run.
+    pub(crate) fn follow_waits(&mut self, soc: &Soc) {
+        self.waits = true;
+        self.recounted(soc);
+        for id in [CoreId::Pro, CoreId::App] {
+            if let Some(lane) = self.lane_mut(id) {
+                lane.core.stop_at_waits();
+            }
+        }
+    }
+
+    /// How many cores the chip draws for.
+    pub(crate) fn counted(&self) -> u8 {
+        self.running
+    }
+
+    /// Draws for the cores that run now, with nothing pending, as after a wake from sleep.
+    pub(crate) fn recounted(&mut self, soc: &Soc) {
+        self.running = self.running(soc);
+        self.pending = None;
+    }
+
+    /// The tick a pending count of running cores has held for [`SETTLE`] by.
+    pub(crate) fn settles(&self) -> Option<Tick> {
+        self.pending.map(|(_, since)| Tick(since.0 + SETTLE))
+    }
+
+    /// Draws for a pending count that has held for [`SETTLE`] by `now`, from the tick it did,
+    /// which [`Soc::redraw`] takes.
+    pub(crate) fn settle(&mut self, now: Tick, soc: &mut Soc) {
+        if let Some(at) = self.settles()
+            && at <= now
+        {
+            self.running = self.pending.take().expect("a pending count").0;
+            soc.redraw(at);
+        }
+    }
+
+    /// After `id`'s step, which may have changed how many cores run: a new count is pending
+    /// from that step's tick, and a count back at the one the chip draws for is no longer.
+    fn recount(&mut self, id: CoreId, soc: &mut Soc) {
+        if !self.waits {
+            return;
+        }
+        let cycle = self.lane(id).expect("a core that ran").core.cycle();
+        let now = soc.clock.tick(cycle);
+        self.settle(now, soc);
+        let running = self.running(soc);
+        self.pending = match self.pending {
+            _ if running == self.running => None,
+            Some((count, since)) if count == running => Some((count, since)),
+            _ => Some((running, now)),
+        };
+    }
+
     /// Sets `reached` to the lowest key, or to `until` when no core may run.
     fn reach(&mut self, soc: &Soc, until: Cycle) {
         let keys = [self.key(CoreId::Pro, soc), self.key(CoreId::App, soc)];
@@ -337,8 +429,9 @@ impl Cores {
             let mut bus = CoreBus::new(soc, step);
             let stop = lane.core.run_until(&mut bus, limit);
             let start = bus.last_start();
-            if let Some(steer) = soc.steer.take() {
-                self.apply(pick, steer, soc);
+            let steered = soc.steer.take().map(|steer| self.apply(pick, steer, soc));
+            if steered.is_some() || stop == Stop::Wait {
+                self.recount(pick, soc);
             }
             if soc.sleep_request.is_some() {
                 let other = other_core(pick);
@@ -357,7 +450,7 @@ impl Cores {
                         lane.run = Run::Spinning(spin);
                     }
                 }
-                Stop::Yield => {}
+                Stop::Yield | Stop::Wait => {}
                 Stop::Spin if self.key(other_core(pick), soc).is_some() => {
                     if !soc.routes_to_nmi(pick) {
                         self.lane_mut(pick).expect("a key").run = Run::Halted;
@@ -387,8 +480,12 @@ impl Cores {
     fn apply(&mut self, storer: CoreId, steer: Steer, soc: &Soc) {
         match steer {
             Steer::Reset(at) => {
+                let mut core = Core::reset(CoreId::App.reset(), at);
+                if self.waits {
+                    core.stop_at_waits();
+                }
                 self.app = App::Started(Box::new(Lane {
-                    core: Core::reset(CoreId::App.reset(), at),
+                    core,
                     run: Run::Ready,
                 }));
             }

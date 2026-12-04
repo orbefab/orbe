@@ -1641,6 +1641,20 @@ impl Radio {
         self.airing.as_ref().map(|frame| frame.end)
     }
 
+    /// The start of the frame on the air or about to go on it, which the run has not reported
+    /// the end of.
+    pub(crate) fn start(&self) -> Option<Tick> {
+        self.airing.as_ref().map(|frame| frame.start)
+    }
+
+    /// The rate of the frame on the air at `at`: from its first preamble symbol up to its end.
+    pub(crate) fn on_air(&self, at: Tick) -> Option<Rate> {
+        self.airing
+            .as_ref()
+            .filter(|frame| frame.start <= at && at < frame.end)
+            .map(|frame| frame.rate)
+    }
+
     /// The run reports the end of the frame on the air, at `at`.
     pub(crate) fn report(&mut self, at: Tick) {
         if self.end() == Some(at) {

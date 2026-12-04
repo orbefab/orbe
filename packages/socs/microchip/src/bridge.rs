@@ -211,10 +211,10 @@ impl Mcu for Bridge {
         &self.image
     }
 
-    /// Held while `VCC` is under `VPOT` or the brown-out window or `RESET` is low, from the
-    /// cycle the timeline stops at for it.
-    fn held(&self) -> bool {
-        self.timeline.held()
+    /// 1 while `VCC` is under `VPOT` or the brown-out window or `RESET` is low, from the cycle
+    /// the timeline stops at for it, and 0 while it runs.
+    fn load(&self) -> u8 {
+        u8::from(self.timeline.held())
     }
 
     /// The port pins' levels in [`PORT_PINS`] order, then `VCC` above the brown-out window

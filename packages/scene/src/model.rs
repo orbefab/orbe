@@ -36,7 +36,8 @@ const SCENE_KEYS: &[&str] = &[
 /// composite part's `accepted_warnings`, `start` and `bootloader` on `atmega328p`,
 /// `body_diode_forward_voltage` on `nmos` and `pmos`, and `series_resistance` on `voltage_source`.
 /// Format 8 is format 7 plus inclusive `min`/`max`, `step`, `bool` params, the `c` prefix,
-/// units `m`, `g` and `deg/s`, and multi-body `live` params. Format 9 is format 8 plus `mate`.
+/// units `m`, `g` and `deg/s`, and multi-body `live` params. Format 9 is format 8 plus `mate`,
+/// and an `esp32s3`'s `draw`, `ratings.pin_current` and `ratings.supply_current`.
 pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9];
 /// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 is
 /// format 2 plus a layout entry's `mate`.
@@ -69,6 +70,9 @@ const RATINGS_FORMAT: u32 = 7;
 /// The oldest part format that carries inclusive `min`/`max`, `step`, `bool` params, the `c`
 /// prefix, units `m`, `g` and `deg/s`, and multi-body `live` params.
 pub(crate) const LIVE_FORMAT: u32 = 8;
+/// The oldest part format whose `esp32s3` takes `draw`, `ratings.pin_current` and
+/// `ratings.supply_current`.
+const DRAW_FORMAT: u32 = 9;
 /// The oldest part format whose readings take `"of": "angle"`.
 const ANGLE_FORMAT: u32 = 6;
 /// The oldest part format whose readings take `"of": "screen"` and whose view takes `screen`.
@@ -3786,6 +3790,27 @@ fn decode_body(
                 let key = format!("ratings.{}.characterized", rating.key);
                 gate(out, kind, &key, prop.key_span, RATINGS_FORMAT, format);
             }
+        }
+    }
+    if format < DRAW_FORMAT && kind == "esp32s3" {
+        if let Some(prop) = node
+            .props()
+            .unwrap_or_default()
+            .iter()
+            .find(|prop| prop.key == "draw")
+        {
+            gate(out, kind, "draw", prop.key_span, DRAW_FORMAT, format);
+        }
+        let ratings = node
+            .get("ratings")
+            .and_then(Node::props)
+            .unwrap_or_default();
+        for prop in ratings
+            .iter()
+            .filter(|prop| matches!(prop.key.as_str(), "pin_current" | "supply_current"))
+        {
+            let key = format!("ratings.{}", prop.key);
+            gate(out, kind, &key, prop.key_span, DRAW_FORMAT, format);
         }
     }
     let before_dout = kind == "ws2812" && format < DOUT_FORMAT;

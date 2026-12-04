@@ -200,7 +200,7 @@ fn image(core: &active::Core, out: &mut Vec<u64>) {
     }
     let draw = core.draw();
     out.extend([
-        u64::from(core.held()),
+        u64::from(core.load()),
         draw.amps.to_bits(),
         draw.holds_above_v.to_bits(),
     ]);

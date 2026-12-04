@@ -31,6 +31,16 @@ const MS: u64 = 1_000_000_000;
 /// The DevKitC-1 module's supply and the stock Wi-Fi app in `fixture`, run for `stop_ms`, with
 /// `network` after the parts.
 fn stock_wifi(fixture: &str, network: &str, stop_ms: u64) -> Netlist {
+    stock_wifi_with(fixture, network, stop_ms, |_| {})
+}
+
+/// [`stock_wifi`], its netlist changed by `edit` first.
+pub(super) fn stock_wifi_with(
+    fixture: &str,
+    network: &str,
+    stop_ms: u64,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> Netlist {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let rom = std::fs::read(root.join("parts/esp32s3-qfn56/esp32s3_rev0_rom.elf")).unwrap();
     let fixture = root.join("packages/scene/tests/fixtures").join(fixture);
@@ -78,7 +88,9 @@ fn stock_wifi(fixture: &str, network: &str, stop_ms: u64) -> Netlist {
         pull = ohm(45e3),
         leak = ohm(66e6),
     );
-    crate::netlist::parse_with(json.as_bytes(), &blobs).unwrap()
+    let mut json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    edit(&mut json);
+    crate::netlist::parse_with(json.to_string().as_bytes(), &blobs).unwrap()
 }
 
 /// The DevKitC-1 module's supply and the stock station app, run for `stop_ms`, with `network`
@@ -108,7 +120,7 @@ fn uart0(netlist: &Netlist) -> (String, Vec<Diagnostic>) {
 }
 
 /// The WPA2 network "orbe" on channel 6.
-const NETWORK: &str = r#", "network": { "ssid": "orbe", "bssid": "02:6f:72:62:65:01",
+pub(super) const NETWORK: &str = r#", "network": { "ssid": "orbe", "bssid": "02:6f:72:62:65:01",
     "channel": 6, "passphrase": "orbe-password", "epoch_s": 1773480360 }"#;
 
 #[test]

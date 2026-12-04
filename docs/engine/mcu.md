@@ -19,7 +19,7 @@ A chip is its state. `Mcu` needs `Clone`, and a copy is a checkpoint. The engine
 | `run_until(limit)` | Runs from the last time it reached. Returns the first stop in `(reached, limit]` where its drives may change, it samples, a record it sent ends, or a byte's stop bit ends on one of its USARTs, or `None` once it has done everything up to `limit`. A run split at any limit is the same run. |
 | `drive()` | One `Drive` per output, in the order the engine built its outputs. |
 | `pulled_down()` | Whether each output pulls down to the chip's own GND pin, in the order of `drive()`. Empty by default, which pulls none down. |
-| `held()` | Whether a reset holds it, which changes its own supply current. `false` by default. |
+| `load()` | Which of the currents its part names it draws from its supply now, as an index into them. The ATmega328P's is 1 while a reset holds it and 0 while it runs, and the ESP32-S3's the row of its datasheet's current tables it stands in. 0 by default. |
 | `input(at, levels)` | Its watches' levels from `at` on, in the order the engine built its watches. |
 | `sample(at, volts, world)` | The volts of its samples at a stop that asked for them, and each `WORLD` quantity the netlist declares, as it stands just before `at`. A chip that never asks keeps the default, which does nothing. |
 | `deliver(through, sent, saw)` | Hands over each USART byte whose stop bit ended at or before `through`, as a `Frame`, and each TWI phase that ended by then, as a `Phase`. |
@@ -37,7 +37,7 @@ A chip is its state. `Mcu` needs `Clone`, and a copy is a checkpoint. The engine
 
 A clocked chip runs to cycle `floor(limit_ps * f / 1e12)` and puts a stop at cycle `c` at `ceil(c * 1e12 / f)` ps, counting from its clock domain's last frequency change, as [engine.md](engine.md#active-chips) says. The chip converts between picoseconds and its own cycles.
 
-Only `run_until` changes the drives, `pulled_down()` and `held()`. `input` and `sample` leave them alone, and what they cause comes at least 1 ps later, at a stop. The ATmega328P stops where `RESET` low or a brown-out starts holding it and where the hold ends, so the engine stamps its reset draw from that stop, as it does a new drive. The engine checks this after each of those calls, in every build, and panics on a chip that breaks it.
+Only `run_until` changes the drives, `pulled_down()` and `load()`. `input` and `sample` leave them alone, and what they cause comes at least 1 ps later, at a stop. The ATmega328P stops where `RESET` low or a brown-out starts holding it and where the hold ends, so the engine stamps its reset draw from that stop, as it does a new drive. The ESP32-S3 stops where its load changes, and the engine moves its draw to the new load's from that stop, as [esp32s3.md](esp32s3.md#its-supply-draw) says. The engine checks this after each of those calls, in every build, and panics on a chip that breaks it.
 
 ## Pull-downs
 

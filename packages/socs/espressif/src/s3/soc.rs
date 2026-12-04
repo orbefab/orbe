@@ -24,6 +24,7 @@ use super::blocks;
 use super::calibration::{self, Calibration};
 use super::clock::{CpuClock, Source, Tick};
 use super::code::Code;
+use super::draw;
 use super::efuse::{Efuse, EfuseSet};
 use super::events::{Events, Peripheral};
 use super::extmem;
@@ -201,6 +202,12 @@ pub(crate) struct Soc {
     /// A store by this core wrote a UART. The run takes that core's PC, which a frame that
     /// meets a setting names.
     pub(crate) uart_started: Option<CoreId>,
+    /// The first tick, since the run last took it, at which a store or a core may have changed
+    /// what the chip draws from its supply: the CPU clock's row, the radio's receiver, or how
+    /// many cores run. A store that sets it stops the core at the next fetch.
+    pub(crate) redrawn: Option<Tick>,
+    /// Whether the run follows what the chip draws, so [`Soc::redraw`] keeps a tick.
+    pub(crate) draws: bool,
     /// A store requested light sleep, so the next fetch stops the core and the run enters sleep
     /// until `wake`.
     pub(crate) sleep_request: Option<SleepRequest>,
@@ -502,6 +509,8 @@ impl Soc {
             rmt_started: None,
             rmt_pending: false,
             uart_started: None,
+            redrawn: None,
+            draws: false,
             sleep_request: None,
             ending: None,
             app: AppControl::default(),
@@ -1957,6 +1966,9 @@ impl Soc {
         match Source::of(register(SYSCLK_CONF), register(CPU_PER_CONF)) {
             None => self.ending = Some(Ending::Clock),
             Some(source) if source != self.clock.source => {
+                if draw::Speed::of(source) != draw::Speed::of(self.clock.source) {
+                    self.redraw(tick);
+                }
                 self.clock.switch(at, source);
                 self.sync_psram_timing();
                 self.watchdogs.reclock(tick, source.apb());
@@ -2346,7 +2358,15 @@ impl Soc {
             || self.rearmed
             || self.reclocked
             || self.started
+            || self.redrawn.is_some()
             || self.sleep_request.is_some()
+    }
+
+    /// Something the chip's supply current follows may have changed at `at`.
+    pub(crate) fn redraw(&mut self, at: Tick) {
+        if self.draws {
+            self.redrawn = Some(self.redrawn.map_or(at, |first| first.min(at)));
+        }
     }
 
     fn fetch(&mut self, cycle: Cycle, addr: u32) -> Result<u32, Exit> {
@@ -2651,7 +2671,11 @@ impl Soc {
             };
             let usb_due = self.usb.next_event(now);
             self.refuse_clock_change(word, kept, now)?;
+            let tuned = self.draws.then(|| self.radio.as_deref().map(Radio::tuned));
             self.write_kept(now, word, kept);
+            if tuned.is_some_and(|tuned| self.radio.as_deref().map(Radio::tuned) != tuned) {
+                self.redraw(now);
+            }
             if clock {
                 self.switch_clock(at, now);
             }
