@@ -1732,7 +1732,8 @@ impl<'p> Circuit<'p> {
                 (false, false, true) => Rank::Required,
                 (false, false, false) => Rank::Default,
             };
-            match convert(self.project.files, decl, &arg, &mut self.blobs) {
+            let home = self.project.home(&arg.dir);
+            match convert(self.project.files, decl, &arg, &home, &mut self.blobs) {
                 Ok(sets) => {
                     let setter = Setter::new(decl, &arg);
                     let opens = decl.opens() && !arg.node.is_null();

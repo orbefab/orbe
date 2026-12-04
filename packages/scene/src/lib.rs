@@ -183,6 +183,18 @@ mod tests {
     }
 }
 
+/// `rel`, a path from the folder `root`, when it stays inside that folder the way a file param
+/// must: not absolute, with no `..` that steps out of it, and no link that leads out of it.
+/// Otherwise the message and the hint the scene reader gives for such a path.
+pub fn project_path(
+    files: &Files,
+    root: &Path,
+    rel: &str,
+) -> Result<std::path::PathBuf, (String, &'static str)> {
+    params::in_home(files, root, root, rel)
+        .ok_or_else(|| (params::outside_message(rel), params::OUTSIDE_HINT))
+}
+
 /// What [`read_paths`] gives: the findings, and each path a file param takes.
 #[derive(Clone, Debug, Default)]
 pub struct ReadPaths {

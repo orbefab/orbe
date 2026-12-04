@@ -107,6 +107,18 @@ impl Project<'_> {
         }
     }
 
+    /// The folder a file param written in a file in `dir` reads inside: the project root, or,
+    /// for a part file the project reaches outside that folder, such as a Block's part beside
+    /// `blocks/` or a part through a linked `parts/`, the folder of that part file.
+    pub(crate) fn home(&self, dir: &Path) -> PathBuf {
+        let root = self.sources.root();
+        if dir.starts_with(root) {
+            root.to_path_buf()
+        } else {
+            dir.to_path_buf()
+        }
+    }
+
     pub(crate) fn file(&self, owner: Owner) -> FileId {
         match owner {
             Owner::Scene => self.scene.file,

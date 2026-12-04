@@ -959,7 +959,9 @@ impl Open {
     /// `.` dark, as `get` writes them.
     fn picture(&self, file: &str) -> Result<Vec<String>, Error> {
         let dir = Path::new(&self.scene).parent().unwrap_or(Path::new(""));
-        let text = self.files.read_to_string(&dir.join(file)).map_err(|err| {
+        let path = orbe_scene::project_path(&self.files, dir, file)
+            .map_err(|(message, hint)| Error::new(Code::NoReading, message, hint))?;
+        let text = self.files.read_to_string(&path).map_err(|err| {
             Error::new(
                 Code::NoReading,
                 format!("cannot read `{file}`: {err}"),

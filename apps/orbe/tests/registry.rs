@@ -867,7 +867,7 @@ fn a_part_default_that_leaves_its_folder_is_not_published() {
 }
 
 #[test]
-fn a_block_file_that_leaves_its_folder_is_not_published() {
+fn a_block_file_that_leaves_its_folder_is_not_published_or_read() {
     let hex = button_hex();
     let through = hex.replacen("/build/", "/build/../build/", 1);
     assert_ne!(through, hex);
@@ -887,12 +887,22 @@ fn a_block_file_that_leaves_its_folder_is_not_published() {
             &path,
             "a Block's files must ship in its folder",
         );
-        if path == hex {
-            // `orbe check` in the author's own tree finds the file, and an install would not.
-            let project = dir.path().join("project");
-            installed_project(&project, &scene, &[("atmega328p-dip28", &folder)]);
-            check_clean(&project);
-        }
+        // `orbe check` refuses the path too, even where the file is there, and says to copy it.
+        let project = dir.path().join("project");
+        installed_project(&project, &scene, &[("atmega328p-dip28", &folder)]);
+        let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
+            .args(["check", "scene.jsonc"])
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{path}: {stdout}");
+        assert!(
+            stdout.contains(&format!(
+                "scene.jsonc:1:76: error[scene.param]: `mcu.firmware`: `{path}` is outside the project's folder, and a project reads only its own files"
+            )) && stdout.contains("hint: copy the file into the project's folder"),
+            "{path}: {stdout}"
+        );
     }
 }
 
