@@ -169,8 +169,19 @@ pub trait Bus {
         false
     }
 
-    /// Extra CPU cycles stalled by the last `load` or `store`, clearing any pending stall.
-    /// The default is 0.
+    /// Whether the time a fetch of the word at `addr` takes can differ from one fetch to the
+    /// next, as through an instruction cache in front of slow memory, so that every fetch of it
+    /// must reach the bus. The core then keeps its decode only while the fetched bytes match,
+    /// finds it by no code version, runs no straight run or spin over it, and adds the stall
+    /// cycles [`Bus::take_wait_cycles`] gives after the fetch before the op runs. The core asks
+    /// after every fetch, one that raised included, and a raise takes the stall into its
+    /// handler's time. The default is no address.
+    fn fetch_timed(&self, _addr: u32) -> bool {
+        false
+    }
+
+    /// Extra CPU cycles stalled by the last `load`, `store` or timed `fetch`, clearing any
+    /// pending stall. The default is 0.
     #[inline]
     fn take_wait_cycles(&mut self) -> u64 {
         0
