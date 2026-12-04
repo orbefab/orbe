@@ -112,6 +112,7 @@ pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
     let watch = |pin| Watch {
         rise: against(pin, dev.input_threshold.high.si.get()),
         fall: against(pin, dev.input_threshold.low.si.get()),
+        gate: None,
     };
     let watched = [SER, SRCLK, RCLK, SRCLR, OE];
     // High once the supply rises to the recommended minimum, low once it falls below the
@@ -124,6 +125,7 @@ pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
     watches.push(Watch {
         rise: supply(model::MIN_VCC_V - BOUND_INSIDE_V),
         fall: supply(model::RELEASE_VCC_V - BOUND_INSIDE_V),
+        gate: None,
     });
     let mut signals: Vec<(&'static str, usize)> = watched
         .into_iter()

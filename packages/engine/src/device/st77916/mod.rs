@@ -81,6 +81,7 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
         watches: vec![Watch {
             rise: against(threshold.high.si.get()),
             fall: against(threshold.low.si.get()),
+            gate: None,
         }],
         signals: vec![(St77916::PINS[RST], model::WATCH_RST)],
         samples: Vec::new(),

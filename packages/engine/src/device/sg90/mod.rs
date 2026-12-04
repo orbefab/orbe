@@ -43,6 +43,7 @@ pub(crate) fn chip(part: PartId, dev: &Sg90) -> Chip {
         watches: vec![Watch {
             rise: against(dev.input_threshold.high.si.get()),
             fall: against(dev.input_threshold.low.si.get()),
+            gate: None,
         }],
         signals: vec![(Sg90::PINS[SIGNAL], 0)],
         samples: vec![Signal {
