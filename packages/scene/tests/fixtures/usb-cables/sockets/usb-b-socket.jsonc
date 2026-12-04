@@ -1,0 +1,10 @@
+// The usb-b-socket with no supply of its own, its mate frame at the centre of its mouth.
+{
+  "format": 9, "part": "usb-b-socket", "version": "0.3.0", "title": "USB type-B socket", "license": "MIT OR Apache-2.0",
+  "summary": "Right-angle USB 2.0 type-B receptacle. Leads 1 to 4 are VBUS, D-, D+ and GND. Leads 5 and 6 are the shell.",
+  "tags": ["usb", "connector", "socket", "through-hole"],
+  "docs": { "USB 2.0 specification": null },
+  "real": { "generic": true, "maker": null, "number": null, "datasheet": "USB 2.0 specification" },
+  "pins": { "VBUS": [1], "DM": [2], "DP": [3], "GND": [4], "SHIELD": [5, 6] },
+  "mate": { "kind": "usb-b", "as": "socket", "at": [-7.875, 0, 5.45], "rotate": [0, -90, 0], "plug": "test-usb-cable-b" },
+}

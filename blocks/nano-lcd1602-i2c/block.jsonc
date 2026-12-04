@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-lcd1602-i2c",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "Hello on a 16x2 I2C LCD",
   "summary": "An Arduino Nano drives a blue 16 x 2 HD44780 LCD with a PCF8574 I2C backpack at 5 V using LiquidCrystal_I2C. The sketch initializes the display, turns on the backlight, and prints two lines of text.",
   "board": "nano-board",

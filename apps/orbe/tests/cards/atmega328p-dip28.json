@@ -46,6 +46,22 @@
     {
       "what": "supply current",
       "why": "A real chip's supply current moves with the sketch, sleep modes and clock, and the simulated chip draws the sheet's typical while it runs or sits in reset."
+    },
+    {
+      "what": "clock and fuses",
+      "why": "A real chip runs on the clock and fuses it is given, its 8 MHz RC among them, and the simulated chip always runs at 16 MHz, low fuse 0xFF and extended 0xFD."
+    },
+    {
+      "what": "brown-out level",
+      "why": "A real chip's brown-out level follows its extended fuse, and the simulated chip always resets below a typical 2.7 V."
+    },
+    {
+      "what": "EEPROM contents",
+      "why": "A real chip keeps its EEPROM through power cycles and uploads, and the simulated EEPROM starts erased, every byte 0xFF, in each run."
+    },
+    {
+      "what": "temperature sensor",
+      "why": "A real chip's sensor reads its own die, warmer than the room, and the simulated one reads the scene's world temperature, 25 C when the scene sets none."
     }
   ],
   "params": [
@@ -345,5 +361,5 @@
   },
   "title": "ATmega328P, PDIP-28",
   "uses": {},
-  "version": "0.2.4"
+  "version": "0.2.5"
 }

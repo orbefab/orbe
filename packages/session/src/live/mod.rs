@@ -315,6 +315,7 @@ impl Live {
             engine_parts: netlist.parts,
             nets: netlist.nets.len(),
             diagnostics: open.diagnostics(&open.engine.probe()),
+            made_up: netlist.made_up,
         };
         self.open = Some(open);
         Ok(data)

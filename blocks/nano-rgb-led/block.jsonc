@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-rgb-led",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "RGB LED colour mixing on a Nano",
   "summary": "An Arduino Nano mixes colours on a 5 mm common-cathode RGB LED using PWM on D9 (red), D10 (green) and D11 (blue) through 220 Ω and 150 Ω resistors.",
   "board": "nano-board",
