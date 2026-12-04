@@ -455,6 +455,70 @@ fn esp32s3_pin_and_supply_voltage_windows_warn_past_datasheet_limits() {
     assert_eq!(windows(&found)[0].high, Some(3.6));
 }
 
+/// The catalog ESP32-S3's `model`, without the `source` each value carries.
+fn esp32s3_model() -> serde_json::Value {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                map.remove("source");
+                map.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let text = fs::read_to_string(repo("parts/esp32s3-qfn56/part.jsonc")).unwrap();
+    let mut part =
+        jsonc_parser::parse_to_serde_value(&text, &jsonc_parser::ParseOptions::default()).unwrap();
+    strip(&mut part);
+    part["model"].take()
+}
+
+/// The blink example drives GPIO21 high. Shorted to `GND` through 1 ohm, the pin's 16.5 ohm high
+/// stage passes 3.3 V / 17.5 ohm, 189 mA, over the 40 mA its sheet characterizes, and the run
+/// names the pin. `VCC` carries that and the chip's own draw, under its 1.5 A.
+#[test]
+fn an_esp32s3_gpio_shorted_through_1_ohm_warns_its_pin_current() {
+    let mut netlist: serde_json::Value = serde_json::from_slice(
+        &fs::read(repo(
+            "packages/engine/tests/circuits/esp32s3-blink/netlist.json",
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let model = esp32s3_model();
+    let s3 = part(&mut netlist, "u1");
+    s3["ratings"] = model["ratings"].clone();
+    s3["draw"] = model["draw"].clone();
+    netlist["nets"] = serde_json::json!(["gnd", "gpio21", "vcc"]);
+    netlist["parts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|part| part["name"] == "v1" || part["name"] == "u1");
+    add(
+        &mut netlist,
+        &[],
+        serde_json::json!([resistor("r1", "gpio21", "gnd", 1.0)]),
+    );
+    let mut blobs = orbe_engine::blob::Blobs::new();
+    for entry in fs::read_dir(repo("packages/engine/tests/circuits/esp32s3-blink/blobs")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            blobs.add(fs::read(path).unwrap().into());
+        }
+    }
+    let parsed = netlist::parse_with(netlist.to_string().as_bytes(), &blobs).unwrap();
+    let found = orbe_engine::simulate(&parsed).diagnostics().to_vec();
+    assert_eq!(refs(&found), ["rating.current #u1.pin.GPIO21"]);
+    let [pin] = currents(&found)[..] else {
+        unreachable!()
+    };
+    assert_eq!((pin.limit, pin.characterized), (0.04, true));
+    let high = 3.3 / (16.5 + 1.0);
+    assert!((pin.sample - high).abs() < 1e-3, "{}", pin.sample);
+    assert!(pin.peak > 0.04 && pin.peak <= high + 1e-3, "{}", pin.peak);
+}
+
 #[test]
 fn ssd1306_hd44780_and_ws2812_pin_and_supply_voltage_windows_warn() {
     let netlist = serde_json::json!({

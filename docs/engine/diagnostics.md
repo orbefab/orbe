@@ -845,6 +845,8 @@ An `atmega328p` with `ratings.pin_current` names each port pin whose RMS reading
 
 The number is the model's. The stage is linear, 25 ohm from its rail, so a pin shorted to the other rail reads 200 mA at 5 V. A real driver saturates, and a short draws about half that. Both are far over the 40 mA rating, so the warning holds. The rating is the datasheet's absolute maximum, which [avr.md](avr.md#ratings) names. A pin held over it can be damaged.
 
+An `esp32s3` with `ratings.pin_current` names each GPIO with a net whose RMS reading is over it, such as `#u1.pin.GPIO21`, a pin's current worked out as an `atmega328p`'s is. With `ratings.supply_current`, `#u1.pin.VCC` and `#u1.pin.GND` are the sums, and with `draw` the chip's own draw is in both. The catalog chip's `pin_current` is the 40 mA `IOH` its sheet characterizes, with `"characterized": true`, since Table 5-1 gives no per-pin maximum. Its 16.5 ohm high stage shorted to `GND` through 1 ohm passes 189 mA.
+
 A Nano running a sketch that drives D9 high into 47 ohm to ground names `#nano__mcu.pin.PB1`, which carries 69 mA and crosses its 0.04 A rating 4.1 ms after the pin goes high.
 
 The time over runs through the last accepted step, which a chip's core can leave behind the session's time.

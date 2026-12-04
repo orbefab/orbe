@@ -26,8 +26,8 @@ use orbe_xtensa::Missing;
 use super::CoreId;
 
 use super::{
-    Duty, Esp32s3, Fault, FlashRefusal, Halt, InFlight, PadDrive, Pc, Refused, ResetCause, TICK_HZ,
-    Tick, Touch, Train, Transfer, adc_pad,
+    Duty, Esp32s3, Fault, FlashRefusal, Halt, InFlight, Load, PadDrive, Pc, Refused, ResetCause,
+    TICK_HZ, Tick, Touch, Train, Transfer, adc_pad,
 };
 
 /// The supply pins, the GPIOs a board can wire, and the optional `CHIP_PU` chip-enable/reset pin.
@@ -72,6 +72,8 @@ pub struct Bridge {
     served: Option<Time>,
     /// Supply and `CHIP_PU` reset state driven by the host's watches.
     power: Power,
+    /// What it draws from its supply, as [`Load::index`], from the last stop on.
+    load: u8,
     /// `CHIP_PU` released and the boot strap on GPIO0 not read yet. The first run after the
     /// release reads it, once the power-on pull-up has landed.
     strap_pending: bool,
@@ -94,6 +96,7 @@ impl Clone for Bridge {
             held: self.held,
             served: self.served,
             power: self.power,
+            load: self.load,
             strap_pending: self.strap_pending,
         }
     }
@@ -116,6 +119,7 @@ impl Clone for Bridge {
             held,
             served,
             power,
+            load,
             strap_pending,
         } = self;
         chip.copy_from(&source.chip);
@@ -134,6 +138,7 @@ impl Clone for Bridge {
         *held = source.held;
         *served = source.served;
         *power = source.power;
+        *load = source.load;
         *strap_pending = source.strap_pending;
     }
 }
@@ -168,6 +173,9 @@ enum Held {
     PowerDown,
     /// A fault ends the run at this stop.
     Fault(Fault),
+    /// What the chip draws from its supply changes with its supply state, 1 ps after the input
+    /// that changed that state.
+    Load,
 }
 
 /// The last tick at or before `at`.
@@ -239,9 +247,11 @@ impl Bridge {
             held: None,
             served: None,
             power: Power::Init,
+            load: 0,
             strap_pending: false,
         };
         bridge.refresh();
+        bridge.redraw();
         bridge
     }
 
@@ -263,6 +273,32 @@ impl Bridge {
 
     fn tick_time(&self, t: Tick) -> Time {
         Time::from_ps(self.origin().as_ps().saturating_add(time(t).as_ps()))
+    }
+
+    /// What it draws in its supply state: the chip's row while it has power, and the
+    /// power-off row while it waits for its supply, while `CHIP_PU` holds it in reset, after it
+    /// lost its supply, and after the supply came back. ESP32-S3 Series Datasheet v2.2 Table 5-10
+    /// measures the power-off row with `CHIP_PU` low.
+    fn drawn(&self) -> Load {
+        match self.power {
+            Power::Init | Power::On { .. } => self.chip.load(),
+            Power::Waiting
+            | Power::ResetHeld { .. }
+            | Power::Lost { .. }
+            | Power::Restarted { .. } => Load::Off,
+        }
+    }
+
+    /// Takes what it draws at a stop.
+    fn redraw(&mut self) {
+        self.load = self.drawn().index();
+    }
+    /// A stop 1 ps after `at` for a supply state that changed what it draws, unless a stop
+    /// there is already held.
+    fn hold_load(&mut self, at: Time) {
+        if self.chip.follows_load() && self.held.is_none() && self.drawn().index() != self.load {
+            self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Load));
+        }
     }
 
     fn any_driven(&self) -> bool {
@@ -378,7 +414,9 @@ impl Bridge {
             Held::Moved => self.refresh(),
             Held::PowerDown => self.clear_drives(),
             Held::Fault(fault) => self.fault = Some((at, fault)),
+            Held::Load => {}
         }
+        self.redraw();
         self.served = Some(at);
         Some(Stop {
             at,
@@ -615,6 +653,7 @@ impl Mcu for Bridge {
                 return self.take_held(limit);
             }
         };
+        self.redraw();
         self.served = Some(at);
         Some(Stop { at, sample, record })
     }
@@ -632,6 +671,12 @@ impl Mcu for Bridge {
     #[inline]
     fn strong_pull_up(&self) -> &[bool] {
         &self.strong_pull_up
+    }
+
+    /// The row of the datasheet's current tables it draws, as [`Load::index`].
+    #[inline]
+    fn load(&self) -> u8 {
+        self.load
     }
 
     /// Its ADC pads' voltages, in `sampled` order, and the scene's ambient temperature.
@@ -782,6 +827,7 @@ impl Mcu for Bridge {
             }
             (Power::Restarted { .. }, _, _) => {}
         }
+        self.hold_load(at);
         self.levels = levels.to_vec();
     }
 
@@ -2200,6 +2246,39 @@ mod tests {
         assert_eq!(setting, mcu::Setting::Register("download_boot"));
         assert_eq!(core.run_until(Time::from_ps(20_000_000)), None);
         assert_eq!(core.drive(), &[Drive::PullUp, Drive::PullUp]);
+    }
+
+    /// A chip that follows its load draws the power-off row while `CHIP_PU` holds it in reset,
+    /// as ESP32-S3 Series Datasheet v2.2 Table 5-10 measures it with `CHIP_PU` low, and its
+    /// running row again from 1 ps after the release, still following its load.
+    #[test]
+    fn a_chip_held_by_chip_pu_draws_the_power_off_row_and_follows_its_load_after_release() {
+        let mut chip = chip(&[2], &[]);
+        chip.follow_load();
+        let mut core = Bridge::new(chip, vec![2], []);
+        core.input(Time::ZERO, &[false, true, true]);
+        let running = core.load();
+        assert_ne!(running, Load::Off.index());
+
+        let fall = Time::from_ps(10_000_000);
+        assert_eq!(core.run_until(fall), None);
+        core.input(fall, &[false, true, false]);
+        let held = core
+            .run_until(Time::from_ps(20_000_000))
+            .expect("held stop");
+        assert_eq!(held.at, Time::from_ps(fall.as_ps() + 1));
+        assert_eq!(core.load(), Load::Off.index());
+        assert!(core.chip.follows_load());
+
+        let rise = Time::from_ps(20_000_000);
+        assert_eq!(core.run_until(rise), None);
+        core.input(rise, &[false, true, true]);
+        let released = core
+            .run_until(Time::from_ps(30_000_000))
+            .expect("release stop");
+        assert_eq!(released.at, Time::from_ps(rise.as_ps() + 1));
+        assert_eq!(core.load(), running);
+        assert!(core.chip.follows_load());
     }
 
     /// Serial frames completed before a `CHIP_PU` reset stay delivered, firmware sends its banner

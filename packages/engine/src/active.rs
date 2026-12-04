@@ -4,6 +4,7 @@
 //! its supply. `docs/engine/engine.md`, Active chips, holds the loop's protocol.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use orbe_mcu::{Frame, Phase};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal as Heard};
@@ -78,25 +79,42 @@ pub(crate) struct Output {
     pub(crate) leakage: Option<f64>,
 }
 
-/// A chip's own draw: a conductance from its supply pin to its ground pin.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A chip's own draw: a conductance from its supply pin to its ground pin, one for each load
+/// its core reports. With a `ramp`, each change of load moves the conductance linearly over
+/// `ramp` ps from where it was, and changes that overlap add.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Supply {
     pub(crate) vcc: NetId,
     pub(crate) gnd: NetId,
-    /// Siemens, greater than 0, while it runs.
-    pub(crate) conductance: f64,
-    /// Siemens, greater than 0, while a reset holds it.
-    pub(crate) held: f64,
+    /// Siemens, at least 0, by [`Core::load`]. Shared with every copy of the circuit.
+    pub(crate) conductances: Arc<[f64]>,
+    /// Picoseconds a change of load takes, or 0 when the conductance steps at the change.
+    pub(crate) ramp: u64,
 }
 
 impl Supply {
-    /// The conductance in force for `core`.
-    pub(crate) fn conductance(&self, core: &Core) -> f64 {
-        if core.held() {
-            self.held
-        } else {
-            self.conductance
+    /// The conductance in force for `core` at `at`, which is at or after its last stop.
+    pub(crate) fn conductance(&self, core: &Core, at: Time) -> f64 {
+        let g = &self.conductances;
+        let mut now = g[usize::from(core.load())];
+        if self.ramp > 0 {
+            let ramp = self.ramp as f64;
+            for change in core.load_changes() {
+                let since = at.as_ps().saturating_sub(change.at.as_ps());
+                if since < self.ramp {
+                    let left = 1.0 - since as f64 / ramp;
+                    now -= (g[usize::from(change.to)] - g[usize::from(change.from)]) * left;
+                }
+            }
         }
+        now
+    }
+
+    /// Whether a change of `core`'s load from `before` to `after` changes the conductance at
+    /// the change. One that ramps starts where the conductance was.
+    fn steps(&self, before: u8, after: u8) -> bool {
+        self.ramp == 0
+            && self.conductances[usize::from(before)] != self.conductances[usize::from(after)]
     }
 }
 
@@ -120,8 +138,8 @@ pub(crate) struct Chip {
     /// Whether its core sends records, which go to `link.csv`. A chip that also takes `Pulses`
     /// records relays them: it sends on only what it took.
     pub(crate) sends: bool,
-    /// Its own draw from its supply, one conductance while it runs and another while a reset
-    /// holds it. `None` on a chip that draws nothing but what its outputs pass.
+    /// Its own draw from its supply, one conductance for each load its core reports. `None` on
+    /// a chip that draws nothing but what its outputs pass.
     pub(crate) supply: Option<Supply>,
     /// The supply and ground nets its device's [`Draw`] runs between. `None` on a chip whose
     /// core draws nothing that way.
@@ -393,14 +411,25 @@ impl Core {
         self.strong_pull_up().get(output).copied().unwrap_or(false)
     }
 
-    /// Whether a reset holds it, which changes its own draw as a drive change does. Only a
-    /// microcontroller says so, and only at a stop.
-    pub(crate) fn held(&self) -> bool {
+    /// Which of its own supply conductances is in force, which changes its draw as a drive
+    /// change does. Only a microcontroller says so, and only at a stop.
+    pub(crate) fn load(&self) -> u8 {
         match *self {
-            Core::Mcu(ref mcu) => mcu.held(),
-            Core::Device(_) | Core::Net(_) => false,
+            Core::Mcu(ref mcu) => mcu.load(),
+            Core::Device(_) | Core::Net(_) => 0,
             #[cfg(test)]
-            Core::Script(_) => false,
+            Core::Script(_) => 0,
+        }
+    }
+
+    /// The changes of its load whose ramps may not have ended, oldest first. Empty on a core
+    /// whose supply steps.
+    pub(crate) fn load_changes(&self) -> &[crate::mcu::LoadChange] {
+        match *self {
+            Core::Mcu(ref mcu) => mcu.load_changes(),
+            Core::Device(_) | Core::Net(_) => &[],
+            #[cfg(test)]
+            Core::Script(_) => &[],
         }
     }
 
@@ -881,11 +910,12 @@ pub(crate) fn stamp(
     sys: &mut System,
     x: &Solution,
     source_scale: f64,
+    at: Time,
 ) {
     let drive = core.drive();
     debug_assert_eq!(drive.len(), chip.outputs.len());
-    if let Some(supply) = chip.supply {
-        sys.conductance(supply.vcc, supply.gnd, supply.conductance(core));
+    if let Some(supply) = &chip.supply {
+        sys.conductance(supply.vcc, supply.gnd, supply.conductance(core, at));
     }
     if let Some((vcc, gnd)) = chip.draw {
         let volts = x.voltage(vcc) - x.voltage(gnd);
@@ -1641,6 +1671,31 @@ impl Actives {
         self.ahead.iter().map(|ahead| &ahead.core)
     }
 
+    /// The first end after `at` of a chip's supply ramp, as its committed core holds them. A
+    /// step lands there, since the conductance bends there, and a try across the bend would be
+    /// rejected for its error.
+    pub(crate) fn ramp_end_after(&self, circuit: &Circuit, at: Time) -> Option<Time> {
+        self.ramps(circuit)
+            .flat_map(|(ramp, changes)| changes.iter().map(move |c| c.at.as_ps() + ramp))
+            .filter(|&end| end > at.as_ps())
+            .min()
+            .map(Time::from_ps)
+    }
+
+    /// Each committed core whose supply ramps, with its ramp in ps and its load changes.
+    fn ramps<'a>(
+        &'a self,
+        circuit: &'a Circuit,
+    ) -> impl Iterator<Item = (u64, &'a [crate::mcu::LoadChange])> {
+        self.committed
+            .iter()
+            .zip(&circuit.actives)
+            .filter_map(|(core, chip)| {
+                let ramp = chip.supply.as_ref()?.ramp;
+                (ramp > 0).then(|| (ramp, core.load_changes()))
+            })
+    }
+
     /// The first stop of any core up to `limit`, or `limit`. A step from the accepted time to
     /// here solves with every image constant. Runs a core only past where it has reached.
     /// `limit` is never past the next change of a world quantity or a device live input, so no
@@ -1732,13 +1787,14 @@ impl Actives {
             let pulled_down = ahead.core.pulled_down().to_vec();
             let strong_pull_up = ahead.core.strong_pull_up().to_vec();
             let draw = ahead.core.draw();
+            let load = ahead.core.load();
             changed |= image != committed.drive()
                 || pulled_down != committed.pulled_down()
                 || strong_pull_up != committed.strong_pull_up()
-                || (circuit.actives[k]
+                || circuit.actives[k]
                     .supply
-                    .is_some_and(|s| s.conductance != s.held)
-                    && ahead.core.held() != committed.held())
+                    .as_ref()
+                    .is_some_and(|s| s.steps(committed.load(), load))
                 || draw != committed.draw();
             if stop.is_some_and(|stop| stop.sample) || tracks {
                 let volts: Vec<f64> = circuit.actives[k]
@@ -1762,9 +1818,16 @@ impl Actives {
                     ahead.core.drive(),
                     ahead.core.pulled_down(),
                     ahead.core.strong_pull_up(),
-                    ahead.core.draw()
+                    ahead.core.draw(),
+                    ahead.core.load()
                 ),
-                (&image[..], &pulled_down[..], &strong_pull_up[..], draw),
+                (
+                    &image[..],
+                    &pulled_down[..],
+                    &strong_pull_up[..],
+                    draw,
+                    load
+                ),
                 "a sample, an input, a record or an event at a landing never changes an image"
             );
             ahead.commit(committed, &mut self.staged);

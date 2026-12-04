@@ -37,6 +37,7 @@ mod clock;
 mod code;
 mod cores;
 mod curve;
+mod draw;
 mod efuse;
 mod events;
 mod extmem;
@@ -83,6 +84,7 @@ pub use boot::Segment;
 pub use bridge::{Bridge, PINS};
 pub use clock::{TICK_HZ, Tick};
 pub use cores::CoreId;
+pub use draw::{Load, Modulation, Speed};
 pub use efuse::EfuseSet;
 pub use gpio::PadDrive;
 pub use image::{App, ImageRule};
@@ -374,6 +376,10 @@ pub struct Esp32s3 {
     /// The fault that ends the run, not reported yet.
     fault: Option<(Tick, Fault)>,
     ended: bool,
+    /// What it draws from its supply as the last halt left it.
+    drawn: Load,
+    /// The tick of a change of what it draws, not reported yet.
+    redrawn: Option<Tick>,
     /// The tick and PC of the store that reset the chip, which holds it in reset from then on.
     restarted: Option<(Tick, Pc)>,
     /// The PC after the store that started the last I2C0 or I2C1 transfer, which a setting the
@@ -535,9 +541,13 @@ impl Esp32s3 {
         let efuse = self.efuse;
         let radio = self.has_radio();
         let psram = self.psram;
+        let draws = self.follows_load();
         *self = Esp32s3::build_from(cold_boot, flash, omit_pull_down, efuse, radio, true);
         if let Some(kind) = psram {
             self.use_psram(kind);
+        }
+        if draws {
+            self.follow_load();
         }
     }
 
@@ -559,6 +569,21 @@ impl Esp32s3 {
     /// refuses them, as before.
     pub fn use_radio(&mut self) {
         self.soc.use_radio();
+        self.drawn = self.load_at(self.now());
+    }
+
+    /// The chip follows what it draws from its supply: each change of its [`load`](Self::load)
+    /// is a halt, so each core also stops where its `WAITI` starts and ends. A chip that never
+    /// asks keeps the load it started with and halts only where it did before.
+    pub fn follow_load(&mut self) {
+        self.soc.draws = true;
+        self.cores.follow_waits(&self.soc);
+        self.drawn = self.load_at(self.now());
+    }
+
+    /// Whether it follows what it draws.
+    pub fn follows_load(&self) -> bool {
+        self.soc.draws
     }
 
     /// Attaches external PSRAM on SPI0/SPI1 CS1. Without this call, CS1 commands and MMU bit 15
@@ -663,7 +688,7 @@ impl Esp32s3 {
         omit_pull_down: bool,
         efuse: EfuseSet,
     ) -> Esp32s3 {
-        Esp32s3 {
+        let mut chip = Esp32s3 {
             cores: Cores::new(core),
             shown: soc.image(),
             soc,
@@ -684,6 +709,8 @@ impl Esp32s3 {
             moves: Vec::new(),
             fault: None,
             ended: false,
+            drawn: Load::Off,
+            redrawn: None,
             restarted: None,
             i2c_pc: [Pc {
                 core: CoreId::Pro,
@@ -697,6 +724,41 @@ impl Esp32s3 {
                 core: CoreId::Pro,
                 pc: 0,
             },
+        };
+        chip.drawn = chip.load_at(Tick(0));
+        chip
+    }
+
+    /// What it draws from its supply, as a row of the datasheet's current tables, from its last
+    /// halt on. Each change of it is a halt.
+    pub fn load(&self) -> Load {
+        self.drawn
+    }
+
+    /// The row it stands in at `at`: light sleep, then a frame on the air, then the radio
+    /// receiving, then the CPUs at their clock with the cores that run.
+    fn load_at(&self, at: Tick) -> Load {
+        if self.sleeping.is_some() {
+            return Load::LightSleep;
+        }
+        if let Some(radio) = self.soc.radio() {
+            if let Some(rate) = radio.on_air(at) {
+                return Load::Tx(Modulation::of(rate));
+            }
+            if radio.tuned().is_some() {
+                return Load::Rx;
+            }
+        }
+        Load::Cpu {
+            clock: Speed::of(self.soc.clock.source),
+            running: self.cores.counted(),
+        }
+    }
+
+    /// Reports a halt at `at` when what it draws there is not what the last halt left.
+    fn note_load(&mut self, at: Tick) {
+        if self.soc.draws && self.load_at(at) != self.drawn {
+            self.redrawn = Some(self.redrawn.map_or(at, |first| first.min(at)));
         }
     }
 
@@ -760,6 +822,8 @@ impl Esp32s3 {
                 self.sleeping = None;
                 self.soc
                     .wake_from_sleep(sleep.entered, sleep.wake, sleep.cause);
+                self.cores.recounted(&self.soc);
+                self.note_load(sleep.wake);
                 continue;
             }
             let watchdog = self.soc.watchdogs.deadline();
@@ -782,6 +846,14 @@ impl Esp32s3 {
                 .get(self.reported_trains)
                 .map(|train| Tick(train.end.0 + 1));
             let frame = self.soc.radio().and_then(wifi::Radio::end);
+            let now = self.now();
+            let on_air = self
+                .soc
+                .radio()
+                .filter(|_| self.soc.draws)
+                .and_then(wifi::Radio::start)
+                .filter(|&start| start > now);
+            let settles = self.cores.settles().filter(|&at| at > now);
             let sar_fair = self.soc.sar_fair_contention();
             let packet = self.soc.usb.sent_after(self.now());
             let until = [
@@ -789,6 +861,8 @@ impl Esp32s3 {
                 due,
                 spi,
                 frame,
+                on_air,
+                settles,
                 sar_fair,
                 packet,
                 ledc.map(|at| Tick(at.0 + 1)),
@@ -811,6 +885,15 @@ impl Esp32s3 {
             if let Some(at) = self.soc.sampled.take() {
                 debug_assert!(self.sampled.is_none(), "a sample stops the core");
                 self.sampled = Some(at);
+            }
+            self.cores.settle(self.now(), &mut self.soc);
+            if let Some(at) = self.soc.redrawn.take() {
+                self.note_load(at);
+            }
+            if let Some(start) = self.soc.radio().and_then(wifi::Radio::start)
+                && start <= self.now()
+            {
+                self.note_load(start);
             }
             self.soc.rearmed = false;
             self.soc.reclocked = false;
@@ -862,6 +945,7 @@ impl Esp32s3 {
                     wake,
                     cause: req.cause,
                 });
+                self.note_load(entered);
                 continue;
             }
             let core = self.cores.core(id);
@@ -871,7 +955,7 @@ impl Esp32s3 {
             };
             let now = self.soc.clock.tick(core.cycle());
             match stop {
-                Stop::Limit | Stop::Yield => {}
+                Stop::Limit | Stop::Yield | Stop::Wait => {}
                 Stop::Bus => {
                     if let Some(addr) = self.soc.first_touch.take() {
                         self.soc.unmodeled.get_mut(&addr).expect("touched").pc = pc;
@@ -1151,7 +1235,8 @@ impl Esp32s3 {
         .flatten()
         .filter(|&end| end <= self.now())
         .min();
-        let change = [self.changed, record, self.sampled, serial]
+        let redrawn = self.redrawn.filter(|&at| at <= self.now());
+        let change = [self.changed, record, self.sampled, serial, redrawn]
             .into_iter()
             .flatten()
             .min();
@@ -1189,6 +1274,17 @@ impl Esp32s3 {
     }
 
     fn report(&mut self, halt: Halt) {
+        let at = halt.at();
+        self.report_halt(halt);
+        if self.soc.draws {
+            if self.redrawn.is_some_and(|redrawn| redrawn <= at) {
+                self.redrawn = None;
+            }
+            self.drawn = self.load_at(at);
+        }
+    }
+
+    fn report_halt(&mut self, halt: Halt) {
         match halt {
             Halt::Change {
                 at,
@@ -5011,6 +5107,73 @@ mod tests {
         }
         assert_eq!(chunked_halts, straight_halts);
         assert_eq!(chunked.soc.gpio.pending() & (1 << 6), 0);
+    }
+
+    /// Each halt and the load after it, through `limit`, taking limits from `step`.
+    fn loads(chip: &mut Esp32s3, limit: Tick, step: u64) -> Vec<(Halt, Load)> {
+        let mut seen = Vec::new();
+        let mut t = 0;
+        while t < limit.0 {
+            t = (t + step).min(limit.0);
+            while let Some(halt) = chip.run_until(Tick(t)) {
+                seen.push((halt, chip.load()));
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn a_chip_that_follows_its_load_halts_where_it_sleeps_and_wakes() {
+        let program = light_sleep_program(1000, (20 << 14) | (5 << 6), 2 << 8, 0);
+        let mut chip = program.chip_on(&[4, 5]);
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        let mut plain = chip.clone();
+        chip.follow_load();
+        let one = Load::Cpu {
+            clock: Speed::Mhz40,
+            running: 1,
+        };
+        assert_eq!(chip.load(), one);
+        let mut chunked = chip.clone();
+
+        let limit = Tick(4_800_000);
+        let seen = loads(&mut chip, limit, limit.0);
+        let entered = seen
+            .iter()
+            .position(|&(_, load)| load == Load::LightSleep)
+            .expect("a halt where it sleeps");
+        assert_eq!(seen[entered - 1].1, one, "{seen:?}");
+        assert_eq!(seen[entered + 1].1, one, "{seen:?}");
+        assert!(seen[entered + 1].0.at() > c(1000), "{seen:?}");
+        assert_eq!(loads(&mut chunked, limit, 240_000), seen);
+
+        // Without following its load it halts only where the pins move.
+        let plain = loads(&mut plain, limit, limit.0);
+        assert_eq!(plain.len(), 3, "{plain:?}");
+        assert!(plain.iter().all(|&(_, load)| load == one));
+    }
+
+    /// The core waits from its second step on, so the chip draws for no running core from
+    /// [`cores::SETTLE`] after that step, however the run splits.
+    #[test]
+    fn a_chip_that_follows_its_load_halts_where_its_core_has_waited_100_us() {
+        let mut program = Program::new(&[]);
+        program.movi(2, 1).raw(&WAITI).raw(&LOOP);
+        let mut chip = program.chip();
+        let mut plain = chip.clone();
+        chip.follow_load();
+        let mut chunked = chip.clone();
+        let limit = Tick(2 * cores::SETTLE);
+        let seen = loads(&mut chip, limit, limit.0);
+        let idle = Load::Cpu {
+            clock: Speed::Mhz40,
+            running: 0,
+        };
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert_eq!(seen[0].1, idle);
+        assert_eq!(seen[0].0.at(), Tick(c(2).0 + cores::SETTLE));
+        assert_eq!(loads(&mut chunked, limit, 997), seen);
+        assert_eq!(loads(&mut plain, limit, limit.0), []);
     }
 
     #[test]
