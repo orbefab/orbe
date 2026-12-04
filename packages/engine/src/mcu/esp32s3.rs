@@ -45,12 +45,6 @@ pub(crate) fn dc_paths(mcu: &Esp32s3) -> &'static [(usize, usize)] {
 /// Margin inside the strict rising supply comparator so an exact 3.0 V supply reads high.
 const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
 
-/// How far outside its 0.25 * VDD to 0.75 * VDD band each `CHIP_PU` threshold sits. Unpowered,
-/// both thresholds are 0 V, and a `CHIP_PU` net solved to within `VNTOL` (1 nV) of 0 V would flip
-/// the watch on every step, landing the run each picosecond. 1 uV is a thousand times that
-/// floor and moves the release on the DevKitC-1's 10 kohm, 1 uF EN ramp by about 12 ns.
-const CHIP_PU_BAND_OUTSIDE_V: f64 = 1e-6;
-
 /// USB Serial/JTAG internal PHY Full-Speed D+ pull-up on GPIO20 at `PULLUP_VALUE = 0` (reset):
 /// typical 2.4 kohm per ESP-IDF v5.5.5 `soc/esp32s3/register/soc/usb_wrap_struct.h` and
 /// `hal/esp32s3/include/hal/usb_serial_jtag_ll.h` (the internal FSLS PHY shared by USB
@@ -68,6 +62,9 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         gnd,
         output: &mcu.output,
         leakage: mcu.leakage_resistance.si.get(),
+        // The supply watch below turns low at the brown-out threshold, where the chip powers
+        // down, so its pads read low there.
+        off: s3::MIN_SUPPLY_V,
         pads: pins
             .iter()
             .zip(&gpios)
@@ -97,6 +94,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     watches.push(Watch {
         rise: supply(s3::OPERATING_SUPPLY_MIN_V - SUPPLY_BOUND_INSIDE_V),
         fall: supply(s3::MIN_SUPPLY_V),
+        gate: None,
     });
     let mut signals: Vec<(&'static str, usize)> = mcu.names[2..2 + gpio_count]
         .iter()
@@ -106,22 +104,11 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     // Optional CHIP_PU watch. ESP32-S3 Series Datasheet v2.2 Table 5-4: `VIH_nRST` (chip reset
     // release) is at least 0.75 * VDD and `VIL_nRST` (chip reset) at most 0.25 * VDD, the same
     // fractions as the GPIOs' `input_threshold`. The sheet gives no hysteresis figure, so the
-    // band between the two is the hysteresis, and each side sits `CHIP_PU_BAND_OUTSIDE_V`
-    // outside it so the band never closes at VDD = 0.
+    // band between the two is the hysteresis. Like a pad, it reads low, reset held, while the
+    // supply is at or below the brown-out threshold, where the chip is powered down.
     if let Some(chip_pu) = mcu.chip_pu() {
-        let against = |fraction: f64, offset: f64| Signal {
-            terms: vec![
-                (Node::from(chip_pu), 1.0),
-                (Node::from(vcc), -fraction),
-                (Node::from(gnd), fraction - 1.0),
-            ],
-            offset,
-        };
         signals.push(("CHIP_PU", watches.len()));
-        watches.push(Watch {
-            rise: against(mcu.input_threshold.high.si.get(), CHIP_PU_BAND_OUTSIDE_V),
-            fall: against(mcu.input_threshold.low.si.get(), -CHIP_PU_BAND_OUTSIDE_V),
-        });
+        watches.push(pads.input(chip_pu, &mcu.input_threshold));
     }
     // V(pin) - V(GND) of each ADC pad, in the order the bridge reads them.
     let samples = pins

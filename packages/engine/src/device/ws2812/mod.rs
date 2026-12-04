@@ -86,6 +86,7 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
     let mut watches = vec![Watch {
         rise: against(threshold.high.si.get()),
         fall: against(threshold.low.si.get()),
+        gate: None,
     }];
     if let Some(min_supply) = &chain.min_supply {
         let min = min_supply.si.get();
@@ -98,6 +99,7 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
         watches.push(Watch {
             rise: supply(min),
             fall: supply(release),
+            gate: None,
         });
     }
     Chip {

@@ -65,6 +65,7 @@ pub(crate) fn chip(part: PartId, dev: &Ds18b20) -> Chip {
         Watch {
             rise: above_gnd(DQ, rise_v),
             fall: above_gnd(DQ, fall_v),
+            gate: None,
         },
         Watch::comparator(above_gnd(VDD, SUPPLY_UNPOWERED_V)),
     ];

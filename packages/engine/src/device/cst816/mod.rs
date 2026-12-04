@@ -95,6 +95,7 @@ pub(crate) fn chip(part: PartId, dev: &Cst816) -> Chip {
     let watch = |pin: usize| Watch {
         rise: against(pin, dev.input_threshold.high.si.get()),
         fall: against(pin, dev.input_threshold.low.si.get()),
+        gate: None,
     };
     let mut signals = [
         (Cst816::PINS[SCL], model::WATCH_SCL),

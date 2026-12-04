@@ -166,6 +166,10 @@ pub(crate) struct Pads<'a> {
     pub(crate) output: &'a OutputStage,
     /// Ohm. Every pad's to `vcc` and again to `gnd`, in every drive state.
     pub(crate) leakage: f64,
+    /// Volt. The supply, `V(vcc) - V(gnd)`, at or below which the chip is off: its own
+    /// power-down point, under which it is held whatever its pins read. Every pad reads low
+    /// there.
+    pub(crate) off: f64,
     pub(crate) pads: Vec<Pad<'a>>,
 }
 
@@ -185,7 +189,7 @@ pub(crate) struct Pad<'a> {
 impl Pads<'_> {
     /// One output and one watch per pad, in its order. A pad drives through the output stage
     /// from `vcc` and into `gnd`, and reads high above `threshold.high` of its supply and low
-    /// below `threshold.low`.
+    /// below `threshold.low`, while the supply is above `off`.
     pub(crate) fn build(&self) -> (Vec<Output>, Vec<Watch>) {
         let stage = |drop: &crate::netlist::Value, resistance: &crate::netlist::Value| Stage {
             drop: drop.si.get(),
@@ -208,8 +212,19 @@ impl Pads<'_> {
                 leakage: Some(self.leakage),
             })
             .collect();
-        // V(pin) - f * V(VCC) - (1 - f) * V(GND): the pin against a fraction of its own supply.
-        let against = |net, fraction: f64| Signal {
+        let watches = self
+            .pads
+            .iter()
+            .map(|pad| self.input(pad.net, pad.threshold))
+            .collect();
+        (outputs, watches)
+    }
+
+    /// The watch of an input on `net` that reads high above `threshold.high` of the supply and
+    /// low below `threshold.low`, while the supply is above `off`, and low at or below it.
+    pub(crate) fn input(&self, net: NetId, threshold: &Threshold) -> Watch {
+        // V(net) - f * V(VCC) - (1 - f) * V(GND): the input against a fraction of its own supply.
+        let against = |fraction: f64| Signal {
             terms: vec![
                 (Node::from(net), 1.0),
                 (Node::from(self.vcc), -fraction),
@@ -217,15 +232,18 @@ impl Pads<'_> {
             ],
             offset: 0.0,
         };
-        let watches = self
-            .pads
-            .iter()
-            .map(|pad| Watch {
-                rise: against(pad.net, pad.threshold.high.si.get()),
-                fall: against(pad.net, pad.threshold.low.si.get()),
-            })
-            .collect();
-        (outputs, watches)
+        // V(VCC) - V(GND) - off. A chip with no supply reads nothing, so its inputs read low.
+        // Against fractions of a supply at or near 0 V the band closes to nothing, and an input
+        // would read whichever side of a nanovolt rail it was solved on.
+        let powered = Signal {
+            terms: vec![(Node::from(self.vcc), 1.0), (Node::from(self.gnd), -1.0)],
+            offset: self.off,
+        };
+        Watch {
+            rise: against(threshold.high.si.get()),
+            fall: against(threshold.low.si.get()),
+            gate: Some(powered),
+        }
     }
 }
 
