@@ -8,14 +8,15 @@
 //! by the digital signature reset bit too (and SHA by the HMAC reset bit), as IDF's
 //! `aes_ll_reset_register`, `sha_ll_reset_register` and `mpi_ll_reset_register` say.
 //!
-//! The clock bits of TIMG0, TIMG1, SYSTIMER and `SYSTEM_WDG` stay reported. Their reset bits
-//! run. `SYSTIMER_RST` puts the system timer back to its power-on registers, count and alarms
-//! included. A timer-group reset does that for the group's general timers, its watchdog and its
-//! interrupt enable. `SYSTEM_WDG_RST` does it for the RTC watchdog. `esp_perip_clk_init` sets
-//! that bit by copying the inverted clock word into the reset word after a CPU reset, and leaves
-//! it set, so the RTC watchdog stays there while the timer-group watchdogs keep running. While a
-//! timer-group clock bit is clear the general timers keep their count and do not advance. A load
-//! or a store of one is not refused while the group is gated.
+//! The clock bits of SYSTIMER and `SYSTEM_WDG` stay reported. TIMG0 and TIMG1 run both their
+//! clock and reset bits, and SYSTIMER and `SYSTEM_WDG` run their reset bits. `SYSTIMER_RST` puts
+//! the system timer back to its power-on registers, count and alarms included. A timer-group reset
+//! does that for the group's general timers, its watchdog and its interrupt enable.
+//! `SYSTEM_WDG_RST` does it for the RTC watchdog. `esp_perip_clk_init` sets that bit by copying
+//! the inverted clock word into the reset word after a CPU reset, and leaves it set, so the RTC
+//! watchdog stays there while the timer-group watchdogs keep running. While a timer-group clock
+//! bit is clear its general timers and watchdog keep their counts and do not advance. A load or a
+//! store of one is not refused while the group is gated.
 //!
 //! The clock and reset bits of SPI0 and SPI1, the eFuse controller, and the bits IDF names
 //! `SYSTEM_TIMERS_*` are kept and not run, and every write that changes one is reported.
@@ -113,12 +114,9 @@ impl Block {
 }
 
 /// In each clock word, the bits a change of which is reported. The reset word uses
-/// [`REPORTED_RESET`]. `SYSTIMER_RST`, `TIMERGROUP_RST`, `TIMERGROUP1_RST` and `SYSTEM_WDG_RST`
-/// are absent because the model runs them.
-const REPORTED_CLOCK: [u32; 2] = [
-    1 << 29 | 1 << 15 | 1 << 14 | 1 << 13 | 1 << 3 | 1 << 1 | 1 << 0,
-    0,
-];
+/// [`REPORTED_RESET`]. `TIMG0` and `TIMG1`'s clock bits, and `SYSTIMER_RST`, `TIMERGROUP_RST`,
+/// `TIMERGROUP1_RST` and `SYSTEM_WDG_RST`, are absent because the model runs them.
+const REPORTED_CLOCK: [u32; 2] = [1 << 29 | 1 << 14 | 1 << 3 | 1 << 1 | 1 << 0, 0];
 
 /// In each reset word, the bits a change of which is reported: the eFuse controller, SPI0 and
 /// SPI1, and `SYSTEM_TIMERS_RST`.
@@ -241,7 +239,9 @@ mod tests {
         let mut gates = Gates::new();
         assert!(!gates.reports(0x20, 1 << 29), "SYSTIMER_RST");
         assert!(!gates.reports(0x20, 1 << 15 | 1 << 13 | 1 << 3));
-        assert!(gates.reports(0x18, CLOCK_RESET[0] & !(1 << 13)));
+        assert!(!gates.reports(0x18, CLOCK_RESET[0] & !(1 << 13)));
+        assert!(!gates.reports(0x18, CLOCK_RESET[0] & !(1 << 15)));
+        assert!(gates.reports(0x18, CLOCK_RESET[0] & !(1 << 29)));
         assert!(!gates.reports(0x24, RESET_RESET[1] | 1 << 10));
         assert!(!gates.reports(0x1c, CLOCK_RESET[1] & !(1 << 10)));
         assert!(gates.reports(0x20, 1 << 0), "SYSTEM_TIMERS_RST");

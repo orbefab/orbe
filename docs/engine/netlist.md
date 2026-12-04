@@ -1578,7 +1578,7 @@ A `pulses_replay` has no `ratings` object and no `i`, `v`, or `p`. It has no log
 
 ### ESP32-S3
 
-`kind` is `esp32s3`, an ESP32-S3 running a bare-metal program or booting an app from its flash, as [esp32s3.md](esp32s3.md) describes. Pins are `VCC`, `GND`, and the GPIOs a board can wire: `GPIO0` to `GPIO21`, `GPIO26` to `GPIO32`, and `GPIO38` to `GPIO48`. GPIO22 to GPIO25 do not exist, and GPIO33 to GPIO37 belong to the in-package PSRAM. `VCC` and `GND` are required. Every GPIO is optional. A GPIO with no net is neither stamped nor watched, and its pad reads what it drives. A pin outside that list is `netlist.pins`.
+`kind` is `esp32s3`, an ESP32-S3 running a bare-metal program or booting an app from its flash, as [esp32s3.md](esp32s3.md) describes. Pins are `VCC`, `GND`, the GPIOs a board can wire (`GPIO0` to `GPIO21`, `GPIO26` to `GPIO32`, and `GPIO38` to `GPIO48`), and `CHIP_PU`. GPIO22 to GPIO25 do not exist, and GPIO33 to GPIO37 belong to the in-package PSRAM. `VCC` and `GND` are required. Every GPIO and `CHIP_PU` are optional. A GPIO with no net is neither stamped nor watched, and its pad reads what it drives. When `CHIP_PU` is wired, it is an input-only watch at `input_threshold` (`0.25 * VDD` / `0.75 * VDD`): pulling it low holds the chip in reset, and releasing it high restarts the chip with reset reason `POWERON_RESET` (`0x01`), preserving external flash writes. GPIO0 low at that release, the download-boot strap, ends the run with `chip.unsupported_setting`. When `CHIP_PU` is omitted, the chip behaves as if `CHIP_PU` were tied high. A pin outside that list is `netlist.pins`.
 
 `packages/engine/tests/circuits/esp32s3-blink` drives the WP7113ID of `packages/engine/tests/circuits/led-5v` from GPIO21 through 330 ohm at 3.3 V. Its part is:
 
@@ -1685,7 +1685,7 @@ The example's values are Table 5-4 of the ESP32-S3 Series Datasheet v2.2, at 3.3
 | `leakage_resistance` | 66 Mohm | `IIH` and `IIL` at most 50 nA, so 3.3 V over 50 nA. |
 | `input_threshold` | 0.25 and 0.75 | `VIL` at most 0.25 VDD and `VIH` at least 0.75 VDD. |
 
-Each GPIO with a net is a DC path to `VCC` and to `GND` in every drive state, through its leakage. An `esp32s3` has no `i`, `v`, or `p`. Its `ratings` object is optional, with `rail_margin` and `supply_voltage`. Its logic signals are its GPIOs with nets, each the level that pin reads, such as `#u1.logic.GPIO21`. Its console writes `traces/serial.csv` as usart `USB_SERIAL_JTAG`, and each UART byte as `UART0`, `UART1` or `UART2`. Its SPI2 sends each transfer as a `Spi` record with the nets of the GPIOs the matrix routed its CS, SCLK and data lines to, as [esp32s3.md](esp32s3.md#behind-the-seam) says, so an `st77916` on those nets takes it. `traces/link.csv` holds the records, and the file is written for every `esp32s3`, as the header alone when SPI2 sent none.
+Each GPIO with a net is a DC path to `VCC` and to `GND` in every drive state, through its leakage. An `esp32s3` has no `i`, `v`, or `p`. Its `ratings` object is optional, with `rail_margin` and `supply_voltage`. Its logic signals are its GPIOs with nets and `CHIP_PU` when wired, each the level that pin reads, such as `#u1.logic.GPIO21` or `#u1.logic.CHIP_PU`. Its console writes `traces/serial.csv` as usart `USB_SERIAL_JTAG`, and each UART byte as `UART0`, `UART1` or `UART2`. Its SPI2 sends each transfer as a `Spi` record with the nets of the GPIOs the matrix routed its CS, SCLK and data lines to, as [esp32s3.md](esp32s3.md#behind-the-seam) says, so an `st77916` on those nets takes it. `traces/link.csv` holds the records, and the file is written for every `esp32s3`, as the header alone when SPI2 sent none.
 
 ### Blobs
 
@@ -1714,7 +1714,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `op_amp` | optional `supply_voltage`, `supply_min`, `input_below_gnd` | `vcc` over `gnd` and `in_p`/`in_n` below `gnd` |
 | `analog_temp_sensor` | optional `supply_min`, `supply_max`, `supply_voltage` | `vs` over `gnd`, named `#<part>.pin.vs` |
 | `atmega328p` | `pin_current`, `supply_current`, `rail_margin`, `reset_voltage`, `supply_voltage`, optional `supply_min` | each port pin's current, the current through `VCC` and `GND_8`, and each pin's voltage over `GND_8`, each named `#<part>.pin.<pin>` |
-| `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC` and each wired GPIO's voltage over `GND`, each named `#<part>.pin.<pin>` |
+| `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC`, each wired GPIO, and `CHIP_PU` when wired, over `GND`, each named `#<part>.pin.<pin>` |
 | `bmp280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |

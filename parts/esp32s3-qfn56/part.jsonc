@@ -13,7 +13,7 @@
 {
   "format": 7,
   "part": "esp32s3-qfn56",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "ESP32-S3, QFN-56",
   "summary": "Espressif ESP32-S3, a dual-core Xtensa LX7 microcontroller with Wi-Fi and Bluetooth LE, in a 7 x 7 mm QFN-56.",
   "tags": ["microcontroller", "esp32-s3", "qfn"],
@@ -71,7 +71,7 @@
   "not_simulated": [
     { "what": "clamp diodes", "why": "A real GPIO's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current." },
     { "what": "LNA_IN", "pins": ["LNA_IN"], "why": "The real chip's radio receives on this pin, and the simulated chip has no radio, so this pin does nothing." },
-    { "what": "CHIP_PU", "pins": ["CHIP_PU"], "why": "Pulling this pin low resets the real chip, and the simulated chip has no reset pin, so this pin does nothing." },
+    { "what": "download boot", "pins": ["GPIO0", "CHIP_PU"], "why": "GPIO0 low as CHIP_PU releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
     { "what": "VDD_SPI", "pins": ["VDD_SPI"], "why": "The real chip powers its flash and PSRAM from this pin, and the simulated chip has a single supply, so this pin does nothing." },
     { "what": "GPIO33 to GPIO37", "pins": ["GPIO33", "GPIO34", "GPIO35", "GPIO36", "GPIO37"], "why": "Inside the real package these pins serve the PSRAM, and the simulated chip gives them no pad." },
     { "what": "XTAL_P and XTAL_N", "pins": ["XTAL_P", "XTAL_N"], "why": "A crystal on this pin sets the real chip's clock, and the simulated chip runs from a fixed 40 MHz clock instead." },

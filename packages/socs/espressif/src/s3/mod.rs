@@ -289,6 +289,37 @@ struct Sleeping {
     cause: u32,
 }
 
+/// `RTC_CNTL_RESET_STATE_REG` (`DR_REG_RTCCNTL_BASE + 0x38`, IDF v5.5.5
+/// `components/soc/esp32s3/register/soc/rtc_cntl_reg.h`).
+const RTC_CNTL_RESET_STATE_REG: u32 = 0x6000_8038;
+
+/// Value of `RTC_CNTL_RESET_STATE_REG` after a `CHIP_PU` chip reset:
+/// `RESET_CAUSE_PROCPU` (bits `[5:0]`) = `0x01` (`POWERON_RESET` / `RESET_REASON_CHIP_POWER_ON`),
+/// `RESET_CAUSE_APPCPU` (bits `[11:6]`) = `0x01`, and vector-select / reset-flag bits `[15:12]`
+/// set (`0xf`), matching the captured boot state except with PRO CPU reset cause `0x01` instead
+/// of `0x0c` (ESP32-S3 Technical Reference Manual v1.8 Section 7.1.4, Table 7.1-1; IDF v5.5.5
+/// `components/soc/esp32s3/include/soc/reset_reasons.h` and
+/// `components/esp_system/port/soc/esp32s3/reset_reason.c`).
+const RESET_STATE_POWERON: u32 = 0x0000_f041;
+
+/// Immutable inputs needed to cold-boot the chip again after a `CHIP_PU` chip reset. Held behind
+/// an `Arc` so cloning `Esp32s3` for engine checkpoints copies only one pointer.
+#[derive(Debug)]
+enum ColdBoot {
+    Elf {
+        netted: Arc<[u8]>,
+        entry: u32,
+        segments: Arc<[(u32, Box<[u8]>)]>,
+        rom: Option<rom::Image>,
+    },
+    Flash {
+        netted: Arc<[u8]>,
+        rom: rom::Image,
+        entry: u32,
+        segments: Arc<[Segment]>,
+    },
+}
+
 /// One ESP32-S3 running its firmware, on the timeline a run sees.
 ///
 /// [`Esp32s3::run_until`] runs to a cycle and reports each image change, each SPI2 transfer's
@@ -298,6 +329,12 @@ struct Sleeping {
 pub struct Esp32s3 {
     cores: Cores,
     soc: Soc,
+    cold_boot: Arc<ColdBoot>,
+    omit_pull_down: bool,
+    efuse: EfuseSet,
+    /// The external PSRAM [`Esp32s3::use_psram`] attached, which a `CHIP_PU` restart attaches
+    /// again, empty, as the boot path finds it after a power-on.
+    psram: Option<PsramKind>,
     /// Active light-sleep interval, when the digital domain is suspended.
     sleeping: Option<Sleeping>,
     /// The drive of each netted pad, as the last reported image left it.
@@ -350,57 +387,160 @@ impl Esp32s3 {
         segments: impl IntoIterator<Item = (u32, &'a [u8])>,
         rom: Option<&[u8]>,
     ) -> Esp32s3 {
-        let mut soc = Soc::new(CpuClock::new(Source::Xtal(1)), netted, Watchdogs::new(XTAL));
-        soc.keep_crystal_clock();
-        if let Some(rom) = rom {
-            load_rom(&mut soc, rom);
-        }
-        for (addr, data) in segments {
-            assert!(
-                Soc::sram_offset(addr, false).is_some(),
-                "segment inside an SRAM window"
-            );
-            soc.poke(addr, data);
-        }
-        let mut core = Core::new(CoreId::Pro.reset());
-        core.set_pc(entry);
-        Esp32s3::with(core, soc)
+        let segments: Arc<[(u32, Box<[u8]>)]> = segments
+            .into_iter()
+            .map(|(addr, data)| {
+                assert!(
+                    Soc::sram_offset(addr, false).is_some(),
+                    "segment inside an SRAM window"
+                );
+                (addr, Box::<[u8]>::from(data))
+            })
+            .collect();
+        let rom = rom.map(parse_rom);
+        let cold_boot = Arc::new(ColdBoot::Elf {
+            netted: Arc::from(netted),
+            entry,
+            segments,
+            rom,
+        });
+        Esp32s3::build_from(cold_boot, None, false, EfuseSet::default(), false, false)
     }
 
     /// The chip booted from `boot.flash`, as the board's bootloader leaves it at the app's
     /// entry: the ROM's data in SRAM, the captured state applied, then the app's segments
     /// loaded or mapped, and the PC at `boot.entry`.
     pub fn boot(netted: &[u8], boot: Boot) -> Esp32s3 {
-        let state: Vec<boot::Value> = boot::state().collect();
-        let source = boot::clock_source(&state).expect("the captured clock is one the model runs");
-        let mut soc = Soc::new(CpuClock::new(source), netted, Watchdogs::new(source.apb()));
-        load_rom(&mut soc, boot.rom);
-        soc.attach_flash(Flash::new(boot.flash));
-        let mut core = Core::new(CoreId::Pro.reset());
-        boot::apply(&state, &mut core, &mut soc);
-        boot::program_rom_uart(&state, &mut soc);
-        for segment in boot.segments {
-            if segment.mapped() {
-                soc.map_flash(segment.addr, segment.offset, segment.len);
-            } else {
-                let bytes = soc
-                    .read_flash(segment.offset as usize, segment.len as usize)
-                    .expect("segment inside attached flash");
-                soc.poke(segment.addr, &bytes);
+        let cold_boot = Arc::new(ColdBoot::Flash {
+            netted: Arc::from(netted),
+            rom: parse_rom(boot.rom),
+            entry: boot.entry,
+            segments: Arc::from(boot.segments),
+        });
+        Esp32s3::build_from(
+            cold_boot,
+            Some(Flash::new(boot.flash)),
+            false,
+            EfuseSet::default(),
+            false,
+            false,
+        )
+    }
+
+    fn build_from(
+        cold_boot: Arc<ColdBoot>,
+        flash: Option<Flash>,
+        omit_pull_down: bool,
+        efuse: EfuseSet,
+        radio: bool,
+        chip_pu_reset: bool,
+    ) -> Esp32s3 {
+        let (core, mut soc) = match &*cold_boot {
+            ColdBoot::Elf {
+                netted,
+                entry,
+                segments,
+                rom,
+            } => {
+                let mut soc =
+                    Soc::new(CpuClock::new(Source::Xtal(1)), netted, Watchdogs::new(XTAL));
+                soc.keep_crystal_clock();
+                if let Some(rom) = rom {
+                    apply_rom(&mut soc, rom);
+                }
+                for (addr, data) in segments.iter() {
+                    soc.poke(*addr, data);
+                }
+                if chip_pu_reset {
+                    soc.restore(RTC_CNTL_RESET_STATE_REG, RESET_STATE_POWERON);
+                }
+                let mut core = Core::new(CoreId::Pro.reset());
+                core.set_pc(*entry);
+                (core, soc)
             }
+            ColdBoot::Flash {
+                netted,
+                rom,
+                entry,
+                segments,
+            } => {
+                let state: Vec<boot::Value> = boot::state().collect();
+                let source =
+                    boot::clock_source(&state).expect("the captured clock is one the model runs");
+                let mut soc = Soc::new(CpuClock::new(source), netted, Watchdogs::new(source.apb()));
+                apply_rom(&mut soc, rom);
+                soc.attach_flash(flash.expect("flash boot has flash"));
+                let mut core = Core::new(CoreId::Pro.reset());
+                boot::apply(&state, &mut core, &mut soc);
+                if chip_pu_reset {
+                    // TRM v1.8 Section 7.1.4, Table 7.1-1: a CHIP_PU release is a chip power-on,
+                    // a Chip Reset, whose cause is `RESET_REASON_CHIP_POWER_ON` (0x01,
+                    // `POWERON_RESET`).
+                    soc.restore(RTC_CNTL_RESET_STATE_REG, RESET_STATE_POWERON);
+                }
+                boot::program_rom_uart(&state, &mut soc);
+                for segment in segments.iter() {
+                    if segment.mapped() {
+                        soc.map_flash(segment.addr, segment.offset, segment.len);
+                    } else {
+                        let bytes = soc
+                            .read_flash(segment.offset as usize, segment.len as usize)
+                            .expect("segment inside attached flash");
+                        soc.poke(segment.addr, &bytes);
+                    }
+                }
+                core.set_pc(*entry);
+                (core, soc)
+            }
+        };
+        if omit_pull_down {
+            soc.gpio.omit_pull_down();
         }
-        core.set_pc(boot.entry);
-        Esp32s3::with(core, soc)
+        soc.use_efuse(efuse);
+        if radio {
+            soc.use_radio();
+        }
+        Esp32s3::with(core, soc, cold_boot, omit_pull_down, efuse)
+    }
+
+    /// Where the PRO CPU stands, as a [`Pc`].
+    pub(crate) fn pro_pc(&self) -> Pc {
+        Pc {
+            core: CoreId::Pro,
+            pc: self.cores.core(CoreId::Pro).pc(),
+        }
+    }
+
+    /// Resets the chip as a `CHIP_PU` low-to-high chip reset does: clears cores, SRAM, RTC memory
+    /// and all internal peripherals, preserves external SPI flash contents (with MMU entries
+    /// invalidated and remapped by the boot path), and sets `RTC_CNTL_RESET_STATE_REG` to
+    /// `POWERON_RESET` (`0x01`).
+    pub(crate) fn reset_chip_pu(&mut self) {
+        let mut flash = self.soc.take_flash();
+        if let Some(flash) = flash.as_mut() {
+            flash.reset_mmu();
+        }
+        let cold_boot = Arc::clone(&self.cold_boot);
+        let omit_pull_down = self.omit_pull_down;
+        let efuse = self.efuse;
+        let radio = self.has_radio();
+        let psram = self.psram;
+        *self = Esp32s3::build_from(cold_boot, flash, omit_pull_down, efuse, radio, true);
+        if let Some(kind) = psram {
+            self.use_psram(kind);
+        }
     }
 
     /// The part names no pull-down resistor. A store that sets `FUN_WPD` on a pad with a net
     /// ends the run and writes nothing. A pad with no net keeps the bit.
     pub fn omit_pull_down(&mut self) {
+        self.omit_pull_down = true;
         self.soc.gpio.omit_pull_down();
     }
 
     /// The chip has the eFuses `set` gives, in place of the default set.
     pub fn use_efuse(&mut self, set: EfuseSet) {
+        self.efuse = set;
         self.soc.use_efuse(set);
     }
 
@@ -414,6 +554,7 @@ impl Esp32s3 {
     /// Attaches external PSRAM on SPI0/SPI1 CS1. Without this call, CS1 commands and MMU bit 15
     /// mappings are refused, as on a chip with no PSRAM.
     pub fn use_psram(&mut self, kind: PsramKind) {
+        self.psram = Some(kind);
         self.soc.use_psram(kind);
     }
 
@@ -505,11 +646,21 @@ impl Esp32s3 {
         }
     }
 
-    fn with(core: Core<orbe_xtensa::Esp32s3>, soc: Soc) -> Esp32s3 {
+    fn with(
+        core: Core<orbe_xtensa::Esp32s3>,
+        soc: Soc,
+        cold_boot: Arc<ColdBoot>,
+        omit_pull_down: bool,
+        efuse: EfuseSet,
+    ) -> Esp32s3 {
         Esp32s3 {
             cores: Cores::new(core),
             shown: soc.image(),
             soc,
+            cold_boot,
+            omit_pull_down,
+            efuse,
+            psram: None,
             sleeping: None,
             changed: None,
             sampled: None,
@@ -1212,13 +1363,16 @@ pub fn adc_pad(gpio: u8) -> bool {
 }
 
 /// Adds the mask ROM from the ROM ELF `rom`, and puts its data in SRAM.
-fn load_rom(soc: &mut Soc, rom: &[u8]) {
-    let image = rom::load(rom, |addr, len| {
+fn parse_rom(rom: &[u8]) -> rom::Image {
+    rom::load(rom, |addr, len| {
         Soc::sram_offset(addr, false).is_some()
             && Soc::sram_offset(addr + len as u32 - 1, false).is_some()
     })
-    .expect("the pinned ROM ELF");
-    soc.attach_rom(image.rom);
+    .expect("the pinned ROM ELF")
+}
+
+fn apply_rom(soc: &mut Soc, image: &rom::Image) {
+    soc.attach_rom(Arc::clone(&image.rom));
     for (addr, bytes) in &image.data {
         soc.poke(*addr, bytes);
     }

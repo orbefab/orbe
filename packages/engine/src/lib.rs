@@ -60,7 +60,7 @@ pub use session::{
     Planned, Probe, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status,
     WorldApplied, WorldChange,
 };
-pub use topology::floating_nets;
+pub use topology::{Unsupplied, floating_nets, unsupplied_chips};
 
 /// What a run's steps and solves cost, counted exactly. No number is written into the run
 /// folder, and counting changes no result.
@@ -199,7 +199,7 @@ pub fn simulate_steps(netlist: &Netlist) -> Results {
 fn simulate_with(netlist: &Netlist, rows: Rows) -> (Results, RunStats) {
     match netlist.analysis() {
         Analysis::Op => {
-            let mut diagnostics = topology::floating_nets(netlist);
+            let mut diagnostics = topology::static_warnings(netlist);
             let observations = match op::run(netlist, &mut diagnostics) {
                 Some(op) => Observations::Op(op),
                 None => Observations::Nothing,

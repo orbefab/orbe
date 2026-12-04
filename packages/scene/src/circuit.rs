@@ -24,6 +24,7 @@ mod lint;
 mod map;
 mod mate;
 mod plug;
+mod supply;
 mod view;
 
 pub use board::one_part;
@@ -247,6 +248,9 @@ pub struct Netlist {
     pub view: View,
     /// The bytes of each blob the netlist names, read from the blob params' files.
     pub blobs: Blobs,
+    /// The warnings `orbe check` prints on a scene that reads, such as `scene.no_supply`,
+    /// sorted as [`crate::read`] sorts findings.
+    pub warnings: Vec<crate::Diagnostic>,
 }
 
 impl Netlist {
@@ -270,11 +274,13 @@ impl Netlist {
     }
 }
 
-/// With `lint`, the lint rules' warnings on a circuit that checks go there. With
-/// `paths`, each path a file param takes goes there.
+/// The warnings of a circuit that checks, such as `scene.no_supply`, go to `warnings`. With
+/// `lint`, the lint rules' warnings go there. With `paths`, each path a file param takes goes
+/// there.
 pub(crate) fn compile(
     project: &Project,
     out: &mut Findings,
+    warnings: &mut Findings,
     lint: Option<&mut Findings>,
     paths: Option<&mut Vec<FilePath>>,
 ) -> Option<Netlist> {
@@ -295,8 +301,12 @@ pub(crate) fn compile(
     circuit.report_long();
     let ground = circuit.ground(scene, &mut nets);
     let netlist = circuit.write(scene, &nets, ground)?;
-    if let Some(warnings) = lint {
-        circuit.lint(&nets, &netlist, warnings);
+    // Only a scene with no other finding, since a part or a wire that failed may be its supply.
+    if circuit.out.is_empty() {
+        circuit.check_supply(&nets, &netlist, warnings);
+    }
+    if let Some(lint) = lint {
+        circuit.lint(&nets, &netlist, lint);
     }
     Some(netlist)
 }
@@ -1541,6 +1551,7 @@ impl<'p> Circuit<'p> {
             refs,
             view,
             blobs: std::mem::take(&mut self.blobs),
+            warnings: Vec::new(),
         })
     }
 

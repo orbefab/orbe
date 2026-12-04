@@ -1096,3 +1096,17 @@ fn accesses_past_8mb_all_refuse_loudly_with_psram_past_end() {
         );
     }
 }
+
+/// A `CHIP_PU` restart rebuilds the chip from its cold-boot inputs and attaches its PSRAM again,
+/// so a chip with PSRAM keeps it and one without stays without.
+#[test]
+fn a_chip_pu_restart_keeps_the_attached_psram() {
+    let mut chip = setup_chip(Program::new(&[]).raw(&LOOP).chip(), true, &[]);
+    assert!(chip.soc.has_psram());
+    chip.reset_chip_pu();
+    assert!(chip.soc.has_psram(), "PSRAM lost across CHIP_PU reset");
+
+    let mut chip = setup_chip(Program::new(&[]).raw(&LOOP).chip(), false, &[]);
+    chip.reset_chip_pu();
+    assert!(!chip.soc.has_psram());
+}
