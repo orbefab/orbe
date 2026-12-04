@@ -1,0 +1,10 @@
+// The usb-micro-b socket with no supply of its own, its mate frame at the centre of its mouth.
+{
+  "format": 9, "part": "usb-micro-b", "version": "0.3.0", "title": "USB micro-B socket", "license": "MIT OR Apache-2.0",
+  "summary": "Right-angle USB micro-B receptacle. Five contacts on 0.65 mm and four shell feet. The shell feet are GND with pin 5.",
+  "tags": ["usb", "connector", "socket", "surface-mount"],
+  "docs": { "USB 2.0 specification": null },
+  "real": { "generic": true, "maker": null, "number": null, "datasheet": "USB 2.0 specification" },
+  "pins": { "VBUS": [1], "DM": [2], "DP": [3], "ID": [4], "GND": [5, 6, 7, 8, 9] },
+  "mate": { "kind": "usb-micro-b", "as": "socket", "at": [-2.8, 0, 1.55], "rotate": [0, -90, 0], "plug": "test-usb-cable-micro-b" },
+}

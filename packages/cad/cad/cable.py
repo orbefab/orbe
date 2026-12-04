@@ -278,11 +278,15 @@ def usb_cable_mate(kind: str, height: float) -> dict:
 
 
 def usb_cable_anchors(kind: str, height: float) -> list[glb.Anchor]:
-    """One pad per contact, numbered by USB pin, on the contact's face at its tip toward the socket."""
+    """One pad per contact, numbered by USB pin, at the centre of its strip's tip toward the socket.
+
+    The asset step finds a lead's end as the centre of the vertices furthest along its axis,
+    so the pad sits half the strip's thickness behind the face it touches.
+    """
     plug = _check_height(kind, height)
     zc = height
     tip = plug.seated - 0.3
     return [
-        glb.Anchor(n, f"contact-{n}", (tip, y, zc + z), axis=(1.0, 0.0, 0.0), kind="pad")
-        for n, (y, z, _) in sorted(plug.contacts.items())
+        glb.Anchor(n, f"contact-{n}", (tip, y, zc + z - facing * CONTACT_T / 2.0), axis=(1.0, 0.0, 0.0), kind="pad")
+        for n, (y, z, facing) in sorted(plug.contacts.items())
     ]
