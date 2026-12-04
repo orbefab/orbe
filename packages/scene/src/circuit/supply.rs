@@ -91,9 +91,12 @@ impl Circuit<'_> {
                 }
             }
 
+            // A supply pin shorted to ground is no place for the battery's -.
             let ground = ground_root.and_then(|root| {
-                pins_on(top, root)
-                    .first()
+                let on = pins_on(top, root);
+                on.iter()
+                    .find(|pin| !chip.pins.contains(pin))
+                    .or(on.first())
                     .map(|pin| format!("{top_name}.{pin}"))
             });
             let minus = match &ground {

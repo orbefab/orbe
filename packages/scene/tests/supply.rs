@@ -52,6 +52,23 @@ fn a_bare_chip_with_no_source_has_no_supply() {
 }
 
 #[test]
+fn a_supply_pin_shorted_to_ground_is_not_where_the_hint_puts_the_minus() {
+    let dir = project(
+        CHIP,
+        r#"    ["u1.VCC", "u1.GND"],
+    ["u1.AVCC", "u1.GND"],"#,
+        "u1.GND",
+    );
+    let found = warnings(dir.path());
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].hint.ends_with("its - to `u1.GND`"),
+        "{}",
+        found[0].hint
+    );
+}
+
+#[test]
 fn a_battery_through_a_resistor_and_a_diode_supplies_the_chip() {
     let parts = format!(
         r#"{CHIP}
