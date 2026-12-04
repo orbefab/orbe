@@ -26,8 +26,8 @@ use orbe_xtensa::Missing;
 use super::CoreId;
 
 use super::{
-    Duty, Esp32s3, Fault, FlashRefusal, Halt, Load, PadDrive, Pc, Refused, ResetCause, TICK_HZ,
-    Tick, Touch, Train, Transfer, adc_pad,
+    Duty, Esp32s3, Fault, FlashRefusal, Halt, InFlight, Load, PadDrive, Pc, Refused, ResetCause,
+    TICK_HZ, Tick, Touch, Train, Transfer, adc_pad,
 };
 
 /// The supply pins, the GPIOs a board can wire, and the optional `CHIP_PU` chip-enable/reset pin.
@@ -468,24 +468,23 @@ impl Bridge {
         }
     }
 
-    /// The copy stands at `at`, and no live or unreported transmission covers `at`. A copy
-    /// that ran past `at` is not the state at the cut.
-    fn no_train_through(&self, at: Time) -> bool {
+    /// The copy stands at `at`, and no live or unreported RMT transmission or SPI transfer
+    /// covers `at`. A copy that ran past `at` is not the state at the cut.
+    fn nothing_through(&self, at: Time) -> bool {
         self.served == Some(at) && !self.chip.transmission_open(self.to_tick(at))
     }
 
-    /// The part of a transmission still running at `at`, one record per wired pad. Each record
-    /// ends one picosecond after `at`, so a chain cut at `at` takes the pairs read by then.
+    /// What it was still sending at `at`: the part of an RMT transmission, one record per wired
+    /// pad, then each SPI transfer whole. Each pulse record ends one picosecond after `at`, so a
+    /// chain cut at `at` takes the pairs read by then. An SPI record keeps its own end, since
+    /// its target takes none of it, and is sent only for the engine to check its lines.
     fn flying(&self, at: Time) -> Vec<Sent> {
-        let Some(flight) = self.chip.in_flight(self.to_tick(at)) else {
-            return Vec::new();
-        };
+        let InFlight { train, transfers } = self.chip.in_flight(self.to_tick(at));
         let end = Time::from_ps(at.as_ps().saturating_add(1));
-        flight
-            .pads
-            .into_iter()
-            .filter_map(|pad| {
-                let output = self.output(pad)?;
+        let mut sent = Vec::new();
+        if let Some(flight) = train {
+            let pulses: std::sync::Arc<[(bool, u64)]> = std::sync::Arc::from(flight.pulses);
+            sent.extend(flight.pads.into_iter().filter_map(|pad| {
                 Some(Sent {
                     start: self.tick_time(flight.start),
                     end,
@@ -494,13 +493,15 @@ impl Bridge {
                     kind: SentKind::Pulses {
                         pulses: Pulses {
                             idle: flight.idle,
-                            pulses: std::sync::Arc::from(flight.pulses.clone()),
+                            pulses: pulses.clone(),
                         },
-                        output,
+                        output: self.output(pad)?,
                     },
                 })
-            })
-            .collect()
+            }));
+        }
+        sent.extend(transfers.into_iter().map(|transfer| self.spi(transfer)));
+        sent
     }
 
     /// `duty` as its `Duty` record, named by its pad's pin.
@@ -932,7 +933,7 @@ impl Mcu for Bridge {
     fn in_flight(&self, ahead: &Self, at: Time) -> Vec<Sent> {
         if !matches!(self.power, Power::Init | Power::On { .. })
             || !matches!(ahead.power, Power::Init | Power::On { .. })
-            || ahead.no_train_through(at)
+            || ahead.nothing_through(at)
         {
             return Vec::new();
         }
@@ -1414,8 +1415,8 @@ mod tests {
         let early = Time::from_ps(400_000);
         let mid = Time::from_ps(1_868_750);
         while core.run_until(early).is_some() {}
-        assert!(core.no_train_through(early));
-        assert!(!core.no_train_through(mid));
+        assert!(core.nothing_through(early));
+        assert!(!core.nothing_through(mid));
     }
 
     #[test]
@@ -1432,7 +1433,7 @@ mod tests {
         assert!(finished, "the copy ran to the train's end");
         assert!(ahead.served.is_some_and(|served| served > mid));
         assert!(
-            !ahead.no_train_through(mid),
+            !ahead.nothing_through(mid),
             "the finished train still covers the cut"
         );
         let mut committed = rmt_bridge(false);
@@ -1452,7 +1453,7 @@ mod tests {
             assert!(!stop.record);
         }
         assert_eq!(core.served, Some(later));
-        assert!(!core.no_train_through(early));
+        assert!(!core.nothing_through(early));
     }
 
     #[test]
@@ -1460,7 +1461,7 @@ mod tests {
         let mut core = rmt_bridge(false);
         let mid = Time::from_ps(1_868_750);
         while core.run_until(mid).is_some() {}
-        assert!(!core.no_train_through(mid));
+        assert!(!core.nothing_through(mid));
         let flying = core.in_flight(&core, mid);
         assert_eq!(flying.len(), 1);
         assert_eq!(

@@ -511,6 +511,65 @@ fn an_led_duty_from_0_to_half_and_back_sends_two_duty_rows_and_its_pwm() {
     assert_eq!(gpio21_edges(&vcd), pwm);
 }
 
+/// The same LEDC duties into an ST77916's `BLK` on GPIO21. A powered panel shows the last
+/// duty, 0 of 2, as its brightness. A panel whose VCC is on ground takes neither duty, as an
+/// unpowered module's backlight stays dark, and shows none.
+#[test]
+fn an_unpowered_panel_takes_no_backlight_duty() {
+    let ledc = 0x6001_9000;
+    let duty = |duty: u32| {
+        [
+            (ledc + 0x08, duty << 4),
+            (ledc + 0x0c, 1 << 31 | 1 << 30 | 1 << 20 | 1 << 10),
+            (ledc, 1 << 2 | 1 << 4),
+        ]
+    };
+    let setup = [
+        (0x6000_9058, 1 << 12 | 3 << 10 | 1 << 9),
+        (0x6000_45a8, 73),
+        (0x6000_4024, 1 << 21),
+        (0x600c_0018, 0xf9c1_e06f | 1 << 11),
+        (ledc + 0xd0, 3),
+        (ledc + 0xa0, 1 | 256 << 4 | 1 << 25),
+    ];
+    let (literals, code) = stores(&[&setup[..], &duty(1), &duty(0)].concat());
+    let bytes = program(&literals, &code);
+    let brightness = |panel_vcc: &str| {
+        let dir = Scratch::new();
+        let blobs = dir.join("blobs");
+        fs::create_dir_all(&blobs).unwrap();
+        fs::write(blobs.join(Sha256::of(&bytes).to_string()), &bytes).unwrap();
+        let mut netlist = netlist_for(&bytes, 10_000_000_000);
+        netlist["nets"].as_array_mut().unwrap().push("te".into());
+        netlist["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "name": "lcd1", "kind": "st77916",
+                "pins": { "VCC": panel_vcc, "GND": "gnd", "CS": "vcc", "SCLK": "gnd",
+                          "D0": "gnd", "D1": "gnd", "D2": "gnd", "D3": "gnd",
+                          "RST": "vcc", "TE": "te", "BLK": "gpio21" },
+                "output": { "high_drop": { "value": 0.0, "unit": "V" },
+                            "high_resistance": { "value": 25.0, "unit": "ohm" },
+                            "low_drop": { "value": 0.0, "unit": "V" },
+                            "low_resistance": { "value": 25.0, "unit": "ohm" } },
+                "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                                     "high": { "value": 0.7, "unit": "1" } }
+            }));
+        let (code, doc) = run(&dir, &netlist, &[]);
+        assert_eq!((code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
+        assert!(diagnostics(&doc).is_empty(), "{doc}");
+        let observations: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("out/observations.json")).unwrap()).unwrap();
+        observations["displays"]["lcd1"]["brightness"].clone()
+    };
+    assert_eq!(
+        brightness("vcc"),
+        serde_json::json!({ "duty": 0, "steps": 2, "hz": 20_000_000 })
+    );
+    assert_eq!(brightness("gnd"), serde_json::Value::Null);
+}
+
 /// The replay frame's reset latches while its record is still open, and timer group 0 runs out
 /// before that record ends. The faulted run's `leds.csv` is the file a stop just before the
 /// fault writes.

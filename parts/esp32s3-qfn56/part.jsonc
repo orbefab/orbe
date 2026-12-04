@@ -119,6 +119,7 @@
     { "what": "draw transitions", "why": "The sheet gives each state's current and not how the real chip moves between them, and the simulated draw ramps linearly over an assumed 5 us." },
     { "what": "divided clock current", "why": "A real chip draws less on the crystal divided below 40 MHz, and the simulated chip draws its 40 MHz figure." },
     { "what": "supply_current rating", "why": "The sheet's 1.5 A bounds only the real chip's summed IO output current, and the simulated rating also counts the chip's own draw on VCC and GND." },
-    { "what": "power-on restart", "why": "A real ESP32-S3 boots again when its supply returns after a brown-out, and the simulation stops the run there instead." }
+    { "what": "power-on restart", "why": "A real ESP32-S3 boots again when its supply returns after a brown-out, and the simulation stops the run there instead." },
+    { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." }
   ]
 }

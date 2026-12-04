@@ -1471,9 +1471,13 @@ impl Session {
     }
 
     /// The run ends at `at`. A record still in flight there hands its receivers what it has
-    /// sent, so the ended session and its folder show the line up to `at`.
+    /// sent, so the ended session and its folder show the line up to `at`. One on a line that
+    /// would miss it ends a run that stopped with that fault instead.
     fn ended(&mut self, at: Time, row: Vec<Finite>, end: End) -> State {
-        self.actives.cut(&self.circuit, at);
+        let end = match (self.actives.cut(&self.circuit, at), end) {
+            (Some(fault), End::Stop) => End::Fault(fault),
+            (_, end) => end,
+        };
         State::Ended { at, row, end }
     }
 

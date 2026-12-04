@@ -635,7 +635,7 @@ fn a_cut_runs_the_refill_the_lagging_copy_has_not() {
     let mut chip = program.chip_on(&[]);
     assert_eq!(chip.run_until(c(start)), None);
     let at = c(start + 30 * 8 + 2);
-    let flight = chip.in_flight(at).expect("in flight");
+    let flight = chip.in_flight(at).train.expect("in flight");
     assert!(
         flight.pulses.iter().all(|(_, ps)| *ps != 2_000_000),
         "{:?}",
@@ -726,7 +726,10 @@ fn a_cut_inside_a_zero_second_half_keeps_the_pairs() {
             "{halt:?}"
         );
     }
-    let flight = chip.in_flight(at).expect("the train is still running");
+    let flight = chip
+        .in_flight(at)
+        .train
+        .expect("the train is still running");
     assert_eq!(flight.pulses.len(), 3, "{:?}", flight.pulses);
     assert!(!flight.pulses[2].0);
     assert!(flight.pulses[2].1 > flight.pulses[0].1);

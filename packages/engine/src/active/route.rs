@@ -1,17 +1,41 @@
-//! Record-routing check: a `Pulses` or `Spi` record carries no pin edges, so any element on
-//! an active net other than the sender's own pin, a part that takes that record kind on that
-//! pin, or a pull-up or pull-down resistor to a fixed supply or ground rail would silently miss
-//! the signal. The first such record ends the run with `chip.link_unsupported`.
+//! Record routing. A `Pulses` or `Spi` record carries no pin edges, so it reaches its takers
+//! only on a line the model can read without them, and only when what those takers would read
+//! is what the record says.
+//!
+//! A line is the record's net and every net it reaches through resistors, stopping at fixed
+//! supply and ground rails. It may hold only the sender's own pin, pins that take that record
+//! kind, and resistors, so a series resistor or a pull-up or pull-down is fine. Anything else
+//! on it, such as a capacitor, a transistor or another chip's pin, would miss the edges, and
+//! the first such record ends the run with `chip.link_unsupported`.
+//!
+//! Each record that passes is then held to the levels it implies. The sender's high and low,
+//! from its output stage through the line's resistors to the rails as the solution holds them
+//! at the record's end, should each read as that level at every taker's input, within the
+//! input's rating. A level that fails warns `chip.link_levels`, which names the net, the level
+//! and the limit, and the run goes on. A taker that would not read a level as sent, past its
+//! VIH or VIL, does not take the record, as the part ignores data it cannot read. Nor does a
+//! taker whose supply is below what it reads at, as an unpowered part reads nothing, and that
+//! warns nothing but its input rating. What it reads at is its model's own floor, or else its
+//! part's rated minimum supply. The other takers on the line still take it. MISO on a read is
+//! driven by the target, so it keeps the stricter rule: its net holds only the two pins and
+//! pulls to a fixed rail.
+//!
+//! A `Duty` record drives real pin edges too, so its line is not restricted, but a taker below
+//! what it reads at does not take it either, as an unpowered module's backlight stays dark.
+
+use std::borrow::Cow;
 
 use orbe_model::{Miso, Time};
 
-use crate::diagnostic::{Diagnostic, LinkKind};
+use crate::active::{InputLevels, Output, Takes};
+use crate::diagnostic::{Diagnostic, LinkKind, LinkLevel, LinkLevels, LinkLimit};
 use crate::link::{Record, RecordKind};
+use crate::mna::Solution;
 use crate::name::{Name, Ref};
 use crate::netlist::{Model, NetId, Netlist, PartId};
-use crate::newton::Circuit;
+use crate::newton::{Circuit, Side};
 
-/// Which SPI signal an active line carries.
+/// Which signal an active line carries.
 #[derive(Clone, Copy)]
 enum Line {
     Pulses,
@@ -20,7 +44,61 @@ enum Line {
     SpiData,
 }
 
-/// Precomputed net incidence, fixed rails and record-taking pins for fast routing checks.
+/// What a sender's pin drives a line with.
+#[derive(Clone, Copy)]
+struct Drive {
+    /// Volt, the source behind `resistance`.
+    volts: f64,
+    /// Ohm.
+    resistance: f64,
+    /// Ohm to the sender's `VCC` and again to its `GND`, when the pin leaks.
+    leakage: Option<(f64, f64, f64)>,
+}
+
+/// What a netlist part that takes records reads, and the supply it reads at.
+#[derive(Clone, Copy)]
+struct Taker {
+    input: InputLevels,
+    /// Volt over `GND`: the model's own floor when it has one, or else the part's rated
+    /// minimum supply on `VCC`. Below it the part reads nothing. `None` when it has neither,
+    /// and then it reads at any supply over its ground.
+    min_supply: Option<f64>,
+}
+
+impl Taker {
+    /// Volt of its supply over its ground in `x`.
+    fn span(&self, x: &Solution) -> f64 {
+        x.voltage(self.input.vcc) - x.voltage(self.input.gnd)
+    }
+
+    /// Whether a supply of `span` over its ground lets it read at all.
+    fn reads(&self, span: f64) -> bool {
+        span > 0.0 && self.min_supply.is_none_or(|min| span >= min)
+    }
+}
+
+/// Each level a taker would not read, or its rating would not take, with the taker's net.
+pub(crate) type LevelWarnings = Vec<(NetId, LinkLevel, Diagnostic)>;
+
+/// What [`Routing::check`] found on a record's lines.
+#[derive(Default)]
+pub(crate) struct Checked {
+    /// The pin on a line that would miss the record, which ends the run.
+    pub(crate) fault: Option<Diagnostic>,
+    /// Each level a taker would not read, or its rating would not take, with the taker's net.
+    pub(crate) levels: LevelWarnings,
+    /// The takers that would not read a level as sent. They do not take the record.
+    pub(crate) refused: Vec<PartId>,
+}
+
+impl Checked {
+    /// Whether the taker on netlist part `part` takes the record.
+    pub(crate) fn takes(&self, part: Option<PartId>) -> bool {
+        part.is_none_or(|part| !self.refused.contains(&part))
+    }
+}
+
+/// Precomputed net incidence, fixed rails, lines and record-taking pins for fast routing checks.
 #[derive(Default)]
 pub(crate) struct Routing {
     /// Indexed by `NetId::index()`. True for ground, DC voltage-source pins, and linear
@@ -29,10 +107,20 @@ pub(crate) struct Routing {
     /// Indexed by `NetId::index()`. Every `(part, pin_index)` wired to that net, in part order
     /// then pin order.
     net_pins: Vec<Vec<(PartId, usize)>>,
+    /// Indexed by `NetId::index()`. The index in `lines` of the line the net is on.
+    line_of: Vec<usize>,
+    /// Each line's nets in index order. A fixed rail is a line of its own.
+    lines: Vec<Vec<NetId>>,
     /// Netlist parts that take `Spi` records, with package pin indices `[CS, SCLK, D0..D3]`.
     spi_targets: Vec<(PartId, [usize; 6])>,
     /// Netlist parts that take `Pulses` records, with their `Pulses` input package pin index.
     pulses_targets: Vec<(PartId, usize)>,
+    /// What each netlist part that takes records reads on its record inputs.
+    levels: Vec<(PartId, Taker)>,
+    /// Netlist parts that take `Duty` records, with the net of their PWM pin.
+    duty_targets: Vec<(PartId, NetId)>,
+    /// The output pins of each netlist part that sends records.
+    outputs: Vec<(PartId, Output)>,
 }
 
 impl Routing {
@@ -63,8 +151,12 @@ impl Routing {
                 net_pins[net.index()].push((part_id, pin_idx));
             }
         }
+        let (line_of, lines) = lines(&circuit.netlist, &fixed_rails);
         let mut spi_targets = Vec::new();
         let mut pulses_targets = Vec::new();
+        let mut levels = Vec::new();
+        let mut duty_targets = Vec::new();
+        let mut outputs = Vec::new();
         for chip in &circuit.actives {
             let Some(part) = chip.part else {
                 continue;
@@ -77,37 +169,102 @@ impl Routing {
             if let Some(pin) = chip.takes.pulses_pin {
                 pulses_targets.push((part, pin));
             }
+            if let Some(input) = chip.takes.levels {
+                let min_supply = chip
+                    .core
+                    .min_supply_v()
+                    .or_else(|| rated_supply_min(&circuit.netlist, part, &input));
+                levels.push((part, Taker { input, min_supply }));
+            }
+            if let Some(net) = chip.takes.duty {
+                duty_targets.push((part, net));
+            }
+            if chip.sends {
+                outputs.extend(chip.outputs.iter().map(|output| (part, output.clone())));
+            }
         }
         Routing {
             fixed_rails,
             net_pins,
+            line_of,
+            lines,
             spi_targets,
             pulses_targets,
+            levels,
+            duty_targets,
+            outputs,
         }
     }
 
-    /// Returns `Some(Diagnostic::ChipLinkUnsupported)` if any active net of `record` reaches a
-    /// pin that will not receive the record faithfully. `Duty` records also drive real pin
-    /// edges and are not restricted here.
+    /// The diagnostic that ends the run if any active net of `record` reaches a pin that will
+    /// not receive the record faithfully, and otherwise each level a taker would not read or
+    /// its rating would not take with the rails at `x`, and the takers that do not take the
+    /// record for it. Without `x` only the lines are checked. `Duty` records also drive real
+    /// pin edges, so their lines are not restricted, but a taker whose supply at `x` is under
+    /// what it reads at does not take one, as an unpowered part's backlight stays dark.
     pub(crate) fn check(
         &self,
         netlist: &Netlist,
         sender: Option<PartId>,
         record: &Record,
         at: Time,
+        x: Option<&Solution>,
+    ) -> Checked {
+        let mut checked = Checked::default();
+        let Some(sender) = sender else {
+            return checked;
+        };
+        if let RecordKind::Duty { net, .. } = &record.kind {
+            if let Some(x) = x {
+                for &(part, _) in self.duty_targets.iter().filter(|(_, own)| own == net) {
+                    if self
+                        .taker(part)
+                        .is_some_and(|taker| !taker.reads(taker.span(x)))
+                    {
+                        checked.refused.push(part);
+                    }
+                }
+            }
+            return checked;
+        }
+        checked.fault = self.check_lines(netlist, sender, record, at, x, &mut checked);
+        if checked.fault.is_some() {
+            checked.levels.clear();
+            checked.refused.clear();
+        }
+        checked
+    }
+
+    /// The first pin on `record`'s lines that would miss it, gathering into `checked` the
+    /// levels its takers would not read on the lines before.
+    fn check_lines(
+        &self,
+        netlist: &Netlist,
+        sender: PartId,
+        record: &Record,
+        at: Time,
+        x: Option<&Solution>,
+        checked: &mut Checked,
     ) -> Option<Diagnostic> {
-        let sender = sender?;
+        let mut lane = |pin: &'static str, net: NetId, line: Line, through: bool| {
+            self.check_line(
+                netlist,
+                Sent {
+                    sender,
+                    pin,
+                    net,
+                    peripheral: record.peripheral,
+                    line,
+                    at,
+                },
+                through,
+                x,
+                checked,
+            )
+        };
         match &record.kind {
             RecordKind::Duty { .. } => None,
-            RecordKind::Pulses { net, .. } => self.check_line(
-                netlist,
-                sender,
-                record.pin,
-                *net,
-                record.peripheral,
-                Line::Pulses,
-                at,
-            ),
+            RecordKind::Pulses { net, .. } => lane(record.pin, *net, Line::Pulses, true),
             RecordKind::Spi { spi, nets, pins } => {
                 let read = if spi.miso == Miso::None { 1 } else { 2 };
                 let used = spi
@@ -118,42 +275,20 @@ impl Routing {
                     .max()
                     .unwrap_or(1);
                 if let (Some(net), Some(pin)) = (nets.cs, pins.cs)
-                    && let Some(d) = self.check_line(
-                        netlist,
-                        sender,
-                        pin,
-                        net,
-                        record.peripheral,
-                        Line::SpiCs,
-                        at,
-                    )
+                    && let Some(d) = lane(pin, net, Line::SpiCs, true)
                 {
                     return Some(d);
                 }
                 if let (Some(net), Some(pin)) = (nets.sclk, pins.sclk)
-                    && let Some(d) = self.check_line(
-                        netlist,
-                        sender,
-                        pin,
-                        net,
-                        record.peripheral,
-                        Line::SpiSclk,
-                        at,
-                    )
+                    && let Some(d) = lane(pin, net, Line::SpiSclk, true)
                 {
                     return Some(d);
                 }
-                for lane in 0..usize::from(used) {
-                    if let (Some(net), Some(pin)) = (nets.data[lane], pins.data[lane])
-                        && let Some(d) = self.check_line(
-                            netlist,
-                            sender,
-                            pin,
-                            net,
-                            record.peripheral,
-                            Line::SpiData,
-                            at,
-                        )
+                for k in 0..usize::from(used) {
+                    // D1 carries what a read reads, which the target drives.
+                    let driven = !(k == 1 && spi.miso != Miso::None);
+                    if let (Some(net), Some(pin)) = (nets.data[k], pins.data[k])
+                        && let Some(d) = lane(pin, net, Line::SpiData, driven)
                     {
                         return Some(d);
                     }
@@ -163,49 +298,293 @@ impl Routing {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// `record` as the chip that `takes` it reads it, with each net it shares with the chip's
+    /// own record pin through a line's resistors put on the chip's own net. `None` when the
+    /// chip does not take it. `part` is the chip's netlist part, which names its data pins.
+    pub(crate) fn seen_by<'a>(
+        &self,
+        netlist: &Netlist,
+        part: Option<PartId>,
+        takes: Takes,
+        record: &'a Record,
+    ) -> Option<Cow<'a, Record>> {
+        let same = |a: NetId, b: NetId| a == b || self.line(a) == self.line(b);
+        match &record.kind {
+            RecordKind::Duty { net, .. } => {
+                (takes.duty == Some(*net)).then_some(Cow::Borrowed(record))
+            }
+            RecordKind::Pulses { net, .. } => {
+                let own = takes.pulses.filter(|&own| same(own, *net))?;
+                if own == *net {
+                    return Some(Cow::Borrowed(record));
+                }
+                let mut seen = record.clone();
+                if let RecordKind::Pulses { net, .. } = &mut seen.kind {
+                    *net = own;
+                }
+                Some(Cow::Owned(seen))
+            }
+            RecordKind::Spi { nets, .. } => {
+                let target = takes.spi?;
+                let (cs, sclk) = (nets.cs?, nets.sclk?);
+                if !same(target.cs, cs) || !same(target.sclk, sclk) {
+                    return None;
+                }
+                let data = match (part, target.pins) {
+                    (Some(part), Some(pins)) => {
+                        let model = netlist.part(part).model.pins();
+                        [2, 3, 4, 5].map(|k| Some(model[pins[k]]))
+                    }
+                    _ => [None; 4],
+                };
+                let mapped = data
+                    .iter()
+                    .zip(&nets.data)
+                    .map(|(&own, &sent)| match (own, sent) {
+                        (Some(own), Some(sent)) if same(own, sent) => Some(own),
+                        _ => sent,
+                    });
+                let mut seen_nets = *nets;
+                seen_nets.cs = Some(target.cs);
+                seen_nets.sclk = Some(target.sclk);
+                for (slot, net) in seen_nets.data.iter_mut().zip(mapped) {
+                    *slot = net;
+                }
+                if seen_nets == *nets {
+                    return Some(Cow::Borrowed(record));
+                }
+                let mut seen = record.clone();
+                if let RecordKind::Spi { nets, .. } = &mut seen.kind {
+                    *nets = seen_nets;
+                }
+                Some(Cow::Owned(seen))
+            }
+        }
+    }
+
+    /// Whether a netlist part that takes records reads them at levels its line is held to.
+    pub(crate) fn has_levels(&self) -> bool {
+        !self.levels.is_empty()
+    }
+
+    /// The index of `net`'s line, or the net's own index before the lines are built.
+    fn line(&self, net: NetId) -> usize {
+        self.line_of
+            .get(net.index())
+            .copied()
+            .unwrap_or(net.index())
+    }
+
+    /// The first pin on the line of `sent.net` that would miss the record. When none would,
+    /// each taker's levels go into `checked`. With `through` false, only `sent.net` itself, its
+    /// takers and pulls to a fixed rail may be there, and the levels are not checked.
     fn check_line(
         &self,
         netlist: &Netlist,
-        sender: PartId,
-        sender_pin: &'static str,
-        net: NetId,
-        peripheral: &'static str,
-        line: Line,
-        at: Time,
+        sent: Sent,
+        through: bool,
+        x: Option<&Solution>,
+        checked: &mut Checked,
     ) -> Option<Diagnostic> {
-        for &(other_part, other_pin) in &self.net_pins[net.index()] {
-            let part = netlist.part(other_part);
-            let other_pin_name = part.model.pin_names()[other_pin];
-            if other_part == sender && other_pin_name == sender_pin {
-                continue;
+        let nets = if through {
+            &self.lines[self.line(sent.net)][..]
+        } else {
+            std::slice::from_ref(&sent.net)
+        };
+        for &net in nets {
+            for &(other_part, other_pin) in &self.net_pins[net.index()] {
+                let part = netlist.part(other_part);
+                let other_pin_name = part.model.pin_names()[other_pin];
+                if other_part == sent.sender && other_pin_name == sent.pin {
+                    continue;
+                }
+                if self.takes(other_part, other_pin, sent.line) {
+                    continue;
+                }
+                let resistor = matches!(part.model, Model::Resistor(_));
+                if resistor && (through || self.is_pull_resistor(netlist, other_part, net)) {
+                    continue;
+                }
+                return Some(Diagnostic::ChipLinkUnsupported {
+                    pin: sent.pin_ref(netlist),
+                    other: pin_ref(netlist, other_part, other_pin),
+                    at: sent.at,
+                    peripheral: sent.peripheral,
+                    kind: sent.kind(),
+                });
             }
-            if self.takes(other_part, other_pin, line) {
-                continue;
-            }
-            if self.is_pull_resistor(netlist, other_part, net) {
-                continue;
-            }
-            let sender_name = netlist.part(sender).name.clone();
-            let kind = match line {
-                Line::Pulses => LinkKind::Pulses,
-                Line::SpiCs | Line::SpiSclk | Line::SpiData => LinkKind::Spi,
-            };
-            return Some(Diagnostic::ChipLinkUnsupported {
-                pin: Ref::Pin(
-                    sender_name,
-                    Name::new(sender_pin).expect("a part pin name is a valid Name"),
-                ),
-                other: Ref::Pin(
-                    part.name.clone(),
-                    Name::new(other_pin_name).expect("a part pin name is a valid Name"),
-                ),
-                at,
-                peripheral,
-                kind,
-            });
+        }
+        if through && let Some(x) = x {
+            self.check_levels(netlist, &sent, nets, x, checked);
         }
         None
+    }
+
+    /// Puts into `checked` each taker on the line's `nets` that would not read the sender's
+    /// high as high or its low as low, or whose input rating would not take one, and refuses
+    /// each taker that would read one wrong or whose supply is too low to read at all.
+    fn check_levels(
+        &self,
+        netlist: &Netlist,
+        sent: &Sent,
+        nets: &[NetId],
+        x: &Solution,
+        checked: &mut Checked,
+    ) {
+        let output = self
+            .outputs
+            .iter()
+            .find(|(part, output)| *part == sent.sender && output.pin == sent.net)
+            .map(|(_, output)| output);
+        let refuse = |checked: &mut Checked, part: PartId| {
+            if !checked.refused.contains(&part) {
+                checked.refused.push(part);
+            }
+        };
+        let mut solved: Option<(Vec<f64>, Vec<f64>)> = None;
+        for &net in nets {
+            for &(part, pin) in &self.net_pins[net.index()] {
+                if !self.takes(part, pin, sent.line) {
+                    continue;
+                }
+                let Some(taker) = self.taker(part) else {
+                    continue;
+                };
+                let input = &taker.input;
+                let gnd = x.voltage(input.gnd);
+                let span = taker.span(x);
+                // A taker under the supply it reads at reads nothing, so it takes nothing, and
+                // warns only past its input rating.
+                let reads = taker.reads(span);
+                if !reads {
+                    refuse(checked, part);
+                }
+                let Some(output) = output else {
+                    continue;
+                };
+                let (high, low) = solved.get_or_insert_with(|| {
+                    let drive = |high: bool| {
+                        let (stage, volts) = if high {
+                            (output.high, x.voltage(output.vcc) - output.high.drop)
+                        } else {
+                            (output.low, x.voltage(output.gnd) + output.low.drop)
+                        };
+                        Drive {
+                            volts,
+                            resistance: stage.resistance,
+                            leakage: output
+                                .leakage
+                                .map(|r| (r, x.voltage(output.vcc), x.voltage(output.gnd))),
+                        }
+                    };
+                    (
+                        self.solve(netlist, nets, sent, drive(true), x),
+                        self.solve(netlist, nets, sent, drive(false), x),
+                    )
+                });
+                let k = nets.binary_search(&net).expect("the net is on its line");
+                let (high, low) = (high[k] - gnd, low[k] - gnd);
+                let breaks = [
+                    (reads && high <= input.high * span).then_some((
+                        LinkLevel::High,
+                        high,
+                        LinkLimit::Vih,
+                        input.high * span,
+                    )),
+                    input
+                        .rail_margin
+                        .filter(|&margin| high > span + margin)
+                        .map(|margin| (LinkLevel::High, high, LinkLimit::Max, span + margin)),
+                    (reads && low > input.low * span).then_some((
+                        LinkLevel::Low,
+                        low,
+                        LinkLimit::Vil,
+                        input.low * span,
+                    )),
+                    input
+                        .rail_margin
+                        .filter(|&margin| low < -margin)
+                        .map(|margin| (LinkLevel::Low, low, LinkLimit::Min, -margin)),
+                ];
+                for (level, volts, limit, limit_volts) in breaks.into_iter().flatten() {
+                    if matches!(limit, LinkLimit::Vih | LinkLimit::Vil) {
+                        refuse(checked, part);
+                    }
+                    let diagnostic = Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
+                        pin: sent.pin_ref(netlist),
+                        other: pin_ref(netlist, part, pin),
+                        net: Ref::Net(netlist.net_name(net).clone()),
+                        at: sent.at,
+                        peripheral: sent.peripheral,
+                        kind: sent.kind(),
+                        level,
+                        volts,
+                        limit,
+                        limit_volts,
+                    }));
+                    checked.levels.push((net, level, diagnostic));
+                }
+            }
+        }
+    }
+
+    /// The voltage of each of the line's `nets` while the sender's pin drives `drive`: a nodal
+    /// solve of the line's resistors, with each resistor's far end on a fixed rail held where
+    /// `x` has it. Takers draw no current.
+    fn solve(
+        &self,
+        netlist: &Netlist,
+        nets: &[NetId],
+        sent: &Sent,
+        drive: Drive,
+        x: &Solution,
+    ) -> Vec<f64> {
+        let n = nets.len();
+        let mut g = vec![0.0; n * n];
+        let mut b = vec![0.0; n];
+        let index = |net: NetId| nets.binary_search(&net).ok();
+        let to = |g: &mut [f64], b: &mut [f64], i: usize, ohm: f64, volts: f64| {
+            g[i * n + i] += 1.0 / ohm;
+            b[i] += volts / ohm;
+        };
+        let s = index(sent.net).expect("the sender's net is on its line");
+        to(&mut g, &mut b, s, drive.resistance, drive.volts);
+        if let Some((ohm, vcc, gnd)) = drive.leakage {
+            to(&mut g, &mut b, s, ohm, vcc);
+            to(&mut g, &mut b, s, ohm, gnd);
+        }
+        for (i, &net) in nets.iter().enumerate() {
+            for &(part, pin) in &self.net_pins[net.index()] {
+                let Model::Resistor(resistor) = &netlist.part(part).model else {
+                    continue;
+                };
+                let far = resistor.pins[1 - pin];
+                if far == net {
+                    continue;
+                }
+                let ohm = resistor.resistance.read(Side::Before, sent.at);
+                match index(far) {
+                    // Each resistor inside the line once, from its first pin.
+                    Some(j) if pin == 0 => {
+                        g[i * n + i] += 1.0 / ohm;
+                        g[j * n + j] += 1.0 / ohm;
+                        g[i * n + j] -= 1.0 / ohm;
+                        g[j * n + i] -= 1.0 / ohm;
+                    }
+                    Some(_) => {}
+                    None => to(&mut g, &mut b, i, ohm, x.voltage(far)),
+                }
+            }
+        }
+        gauss(&mut g, &mut b, n);
+        b
+    }
+
+    fn taker(&self, part: PartId) -> Option<&Taker> {
+        self.levels
+            .iter()
+            .find(|(taker, _)| *taker == part)
+            .map(|(_, taker)| taker)
     }
 
     fn takes(&self, part: PartId, pin: usize, line: Line) -> bool {
@@ -237,5 +616,119 @@ impl Routing {
             resistor.pins[0]
         };
         other != on_net && self.fixed_rails[other.index()]
+    }
+}
+
+/// One record line: who sent it, on which pin and net, and when it ended.
+struct Sent {
+    sender: PartId,
+    pin: &'static str,
+    net: NetId,
+    peripheral: &'static str,
+    line: Line,
+    at: Time,
+}
+
+impl Sent {
+    fn pin_ref(&self, netlist: &Netlist) -> Ref {
+        Ref::Pin(
+            netlist.part(self.sender).name.clone(),
+            Name::new(self.pin).expect("a part pin name is a valid Name"),
+        )
+    }
+
+    fn kind(&self) -> LinkKind {
+        match self.line {
+            Line::Pulses => LinkKind::Pulses,
+            Line::SpiCs | Line::SpiSclk | Line::SpiData => LinkKind::Spi,
+        }
+    }
+}
+
+/// The highest minimum supply netlist part `part` rates on `input`'s `VCC` over its `GND`.
+fn rated_supply_min(netlist: &Netlist, part: PartId, input: &InputLevels) -> Option<f64> {
+    let Model::Chip(chip) = &netlist.part(part).model else {
+        return None;
+    };
+    crate::chip::pin_ratings(chip)?
+        .supply_mins
+        .iter()
+        .filter(|min| min.net == input.vcc && min.gnd == input.gnd)
+        .map(|min| min.min)
+        .reduce(f64::max)
+}
+
+fn pin_ref(netlist: &Netlist, part: PartId, pin: usize) -> Ref {
+    let part = netlist.part(part);
+    Ref::Pin(
+        part.name.clone(),
+        Name::new(part.model.pin_names()[pin]).expect("a part pin name is a valid Name"),
+    )
+}
+
+/// The line of each net and each line's nets: the nets joined through resistors whose ends
+/// are both off the fixed rails.
+fn lines(netlist: &Netlist, fixed_rails: &[bool]) -> (Vec<usize>, Vec<Vec<NetId>>) {
+    let count = fixed_rails.len();
+    let mut parent: Vec<usize> = (0..count).collect();
+    fn root(parent: &mut [usize], mut k: usize) -> usize {
+        while parent[k] != k {
+            parent[k] = parent[parent[k]];
+            k = parent[k];
+        }
+        k
+    }
+    for (_, part) in netlist.parts() {
+        let Model::Resistor(resistor) = &part.model else {
+            continue;
+        };
+        let [a, b] = resistor.pins.map(NetId::index);
+        if fixed_rails[a] || fixed_rails[b] {
+            continue;
+        }
+        let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+        parent[ra.max(rb)] = ra.min(rb);
+    }
+    let mut line_of = vec![usize::MAX; count];
+    let mut lines: Vec<Vec<NetId>> = Vec::new();
+    let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
+    for &id in &ids {
+        let r = root(&mut parent, id.index());
+        if line_of[r] == usize::MAX {
+            line_of[r] = lines.len();
+            lines.push(Vec::new());
+        }
+        line_of[id.index()] = line_of[r];
+        lines[line_of[r]].push(id);
+    }
+    for line in &mut lines {
+        line.sort_unstable();
+    }
+    (line_of, lines)
+}
+
+/// Solves `g · v = b` in place, `g` being `n` by `n` row-major, leaving `v` in `b`. A line's
+/// matrix is diagonally dominant with the sender's stage on its diagonal, so it pivots on the
+/// diagonal.
+fn gauss(g: &mut [f64], b: &mut [f64], n: usize) {
+    for col in 0..n {
+        let pivot = g[col * n + col];
+        for row in col + 1..n {
+            let factor = g[row * n + col] / pivot;
+            if factor == 0.0 {
+                continue;
+            }
+            for k in col..n {
+                g[row * n + k] -= factor * g[col * n + k];
+            }
+            b[row] -= factor * b[col];
+        }
+    }
+    for col in (0..n).rev() {
+        let mut sum = b[col];
+        for k in col + 1..n {
+            sum -= g[col * n + k] * b[k];
+        }
+        b[col] = sum / g[col * n + col];
     }
 }

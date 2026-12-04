@@ -90,6 +90,16 @@ pub use gpio::PadDrive;
 pub use image::{App, ImageRule};
 pub use psram::PsramKind;
 pub use rmt::{Flight, Train};
+
+/// What a chip was still sending at a cut.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InFlight {
+    /// The part of channel 0's RMT transmission that had started.
+    pub train: Option<Flight>,
+    /// The SPI2 then SPI3 transfers that had started and not ended, whole, each host's in the
+    /// order they started.
+    pub transfers: Vec<Transfer>,
+}
 pub use spi1::FlashRefusal;
 pub use spi2::{Pads, Phase, Setting, Transfer};
 pub use timers::{Reset, Watchdog};
@@ -1358,25 +1368,40 @@ impl Esp32s3 {
         self.trains.drain(..n)
     }
 
-    /// A transmission that started by `at` and ends after it. The chip has already run past `at`.
+    /// An RMT transmission or an SPI transfer that started by `at` and ends after it. The chip
+    /// has already run past `at`.
     pub fn transmission_open(&self, at: Tick) -> bool {
         self.soc.rmt.covers(at)
             || self
                 .trains
                 .iter()
                 .any(|train| train.start <= at && train.end > at)
+            || self
+                .soc
+                .spi
+                .iter()
+                .any(|spi| spi.running(at).next().is_some())
     }
 
-    /// The part of channel 0's transmission that had started by `at`. The chip is cloned and run
+    /// What it had started sending by `at` and not ended: the part of channel 0's RMT
+    /// transmission that had started, and each SPI transfer whole. The chip is cloned and run
     /// to `at`, which meets no halt at or before `at`.
-    pub fn in_flight(&self, at: Tick) -> Option<Flight> {
+    pub fn in_flight(&self, at: Tick) -> InFlight {
         let mut copy = self.clone();
         assert!(
             copy.run_until(at).is_none(),
             "a cut meets no halt at or before {at:?}"
         );
         copy.soc.rmt.settle(at);
-        copy.soc.rmt.flight(at)
+        InFlight {
+            train: copy.soc.rmt.flight(at),
+            transfers: copy
+                .soc
+                .spi
+                .iter()
+                .flat_map(|spi| spi.running(at).cloned())
+                .collect(),
+        }
     }
 
     /// The word at `addr`, as the core would load it at the cycle it has reached.
