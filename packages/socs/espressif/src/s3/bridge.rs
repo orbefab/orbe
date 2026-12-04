@@ -2262,7 +2262,9 @@ mod tests {
         let fall = Time::from_ps(10_000_000);
         assert_eq!(core.run_until(fall), None);
         core.input(fall, &[false, true, false]);
-        let held = core.run_until(Time::from_ps(20_000_000)).expect("held stop");
+        let held = core
+            .run_until(Time::from_ps(20_000_000))
+            .expect("held stop");
         assert_eq!(held.at, Time::from_ps(fall.as_ps() + 1));
         assert_eq!(core.load(), Load::Off.index());
         assert!(core.chip.follows_load());
@@ -2270,7 +2272,9 @@ mod tests {
         let rise = Time::from_ps(20_000_000);
         assert_eq!(core.run_until(rise), None);
         core.input(rise, &[false, true, true]);
-        let released = core.run_until(Time::from_ps(30_000_000)).expect("release stop");
+        let released = core
+            .run_until(Time::from_ps(30_000_000))
+            .expect("release stop");
         assert_eq!(released.at, Time::from_ps(rise.as_ps() + 1));
         assert_eq!(core.load(), running);
         assert!(core.chip.follows_load());
