@@ -453,6 +453,8 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
                 self.powered = false;
                 self.line = Line::Fresh;
                 self.idle_at = None;
+                self.playing = None;
+                self.low = false;
                 dev.clear_latched();
                 if let Some(relay) = &mut self.relay {
                     relay.edges.clear();
@@ -478,6 +480,8 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
         self.powered = false;
         self.line = Line::Fresh;
         self.idle_at = None;
+        self.playing = None;
+        self.low = false;
         dev.clear_latched();
         if let Some(relay) = &mut self.relay {
             relay.edges.clear();
