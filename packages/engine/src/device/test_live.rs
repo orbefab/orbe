@@ -171,6 +171,7 @@ pub(crate) fn chip(part: PartId, dev: &TestLive) -> Chip {
         watches: vec![Watch {
             rise: against(0.7),
             fall: against(0.3),
+            gate: None,
         }],
         signals: vec![(TestLive::PINS[IN], 0)],
         samples: Vec::new(),

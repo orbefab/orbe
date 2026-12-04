@@ -77,10 +77,12 @@ pub(crate) fn chip(part: PartId, dev: &Dht22) -> Chip {
             Watch {
                 rise: against(dev.input_threshold.high.si.get()),
                 fall: against(dev.input_threshold.low.si.get()),
+                gate: None,
             },
             Watch {
                 rise: supply(model::MIN_SUPPLY_V),
                 fall: supply(model::RELEASE_SUPPLY_V),
+                gate: None,
             },
         ],
         signals: vec![(Dht22::PINS[DATA], model::WATCH_DATA)],

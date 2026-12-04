@@ -72,6 +72,7 @@ pub(crate) fn chip(part: PartId, dev: &Ssd1306) -> Chip {
     let watch = |pin: usize| Watch {
         rise: against(pin, dev.input_threshold.high.si.get()),
         fall: against(pin, dev.input_threshold.low.si.get()),
+        gate: None,
     };
     let supply = Watch::comparator(Signal {
         terms: vec![(Node::from(pins[VDD]), 1.0), (Node::from(pins[VSS]), -1.0)],

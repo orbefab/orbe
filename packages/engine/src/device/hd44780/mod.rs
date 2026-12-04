@@ -113,6 +113,7 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
     let watch = |pin: usize| Watch {
         rise: against(pin, dev.input_threshold.high.si.get()),
         fall: against(pin, dev.input_threshold.low.si.get()),
+        gate: None,
     };
     let across = |plus: usize, minus: usize, volts: f64| {
         Watch::comparator(Signal {
@@ -131,6 +132,7 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
     watches.push(Watch {
         rise: powered(model::MIN_VDD_V),
         fall: powered(model::RELEASE_VDD_V),
+        gate: None,
     });
     watches.push(across(VDD, VSS, VDD_FAST_V));
     watches.push(across(VDD, V0, dev.lcd_voltage.si.get()));

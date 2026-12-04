@@ -67,6 +67,7 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780I2c) -> Chip {
     let watch = |pin: usize| Watch {
         rise: against(pin, dev.input_threshold.high.si.get()),
         fall: against(pin, dev.input_threshold.low.si.get()),
+        gate: None,
     };
     let supply = |volts: f64| {
         Watch::comparator(Signal {
