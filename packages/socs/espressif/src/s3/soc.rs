@@ -661,6 +661,12 @@ impl Soc {
         self.radio = Some(radio);
     }
 
+    /// Whether external PSRAM is attached.
+    #[cfg(test)]
+    pub(crate) fn has_psram(&self) -> bool {
+        self.psram.is_some()
+    }
+
     pub(crate) fn use_psram(&mut self, kind: PsramKind) {
         let mut psram = Box::new(Psram::new(kind));
         let spi0 = self.spi0_psram_regs();
@@ -851,6 +857,12 @@ impl Soc {
     pub(crate) fn attach_flash(&mut self, flash: Flash) {
         self.flash = Some(flash);
         self.code.moved();
+    }
+
+    /// Takes the external flash out of this SoC, preserving any programmed or erased sectors
+    /// across a `CHIP_PU` reset.
+    pub(crate) fn take_flash(&mut self) -> Option<Flash> {
+        self.flash.take()
     }
 
     /// Reads `len` bytes from flash offset `start`, on a chip that has flash.

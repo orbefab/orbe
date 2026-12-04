@@ -18,7 +18,7 @@
 {
   "format": 7,
   "part": "esp32s3-wroom-1-n16r8",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "title": "ESP32-S3-WROOM-1-N16R8",
   "summary": "Espressif ESP32-S3-WROOM-1-N16R8 module, 18 x 25.5 mm: an ESP32-S3 with 16 MB of flash, 8 MB of octal PSRAM and a PCB antenna.",
   "tags": ["microcontroller", "esp32-s3", "module"],
@@ -28,7 +28,7 @@
     "ESP32-S3 Series Datasheet v2.2": "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf"
   },
   "real": { "maker": "Espressif", "number": "ESP32-S3-WROOM-1-N16R8", "datasheet": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8" },
-  "uses": { "capacitor-0603": "0.2.0", "esp32s3-qfn56": "0.2.5" },
+  "uses": { "capacitor-0603": "0.2.0", "esp32s3-qfn56": "0.2.6" },
   "params": {
     "app": {},
     "partitions": {}
@@ -129,7 +129,6 @@
     "RXD0": [36], "TXD0": [37], "IO2": [38], "IO1": [39]
   },
   "not_simulated": [
-    { "what": "EN", "pins": ["EN"], "why": "Pulling EN low resets the real module, and the simulated chip has no reset pin, so this pin does nothing." },
     { "what": "IO35, IO36 and IO37", "pins": ["IO35", "IO36", "IO37"], "why": "On the real N16R8 these pins belong to the octal PSRAM, and the simulation leaves them unconnected." },
     { "what": "GPIOs the module does not bring out", "why": "The real module keeps some chip pins inside for its flash and PSRAM, and the simulation leaves those pins unconnected." },
     { "what": "crystal, flash, PSRAM and RF passives", "why": "The real module carries a crystal, RF matching parts and supply filters, and the simulated module runs from a fixed 40 MHz clock without them." },

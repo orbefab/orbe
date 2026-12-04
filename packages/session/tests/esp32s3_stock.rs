@@ -2480,3 +2480,301 @@ fn a_stock_light_sleep_sketch_wakes_on_timer_holds_gpio_and_prints_serial() {
         );
     }
 }
+
+/// Pressing `@board.sw_reset` on the DevKitC-1 holds the ESP32-S3 in reset while pressed,
+/// follows the schematic's R5 (10 kOhm) / C6 (1 uF) EN RC delay after release, and restarts the
+/// firmware cleanly so `setup()` runs again, serial prints the boot banner again, and outputs
+/// return to their boot state.
+#[test]
+fn devkitc_sw_reset_restarts_firmware_holds_in_reset_and_follows_en_rc_delay() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo();
+    copy_dir(&root.join("blocks/devkitc-button-led"), dir.path());
+    fs::remove_file(dir.path().join("block.jsonc")).unwrap();
+    let catalog = root.join("parts");
+    let mut ids: Vec<String> = fs::read_dir(&catalog)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|id| catalog.join(id).join("part.jsonc").is_file())
+        .collect();
+    ids.sort();
+    for id in &ids {
+        let dest = dir.path().join("parts").join(id);
+        copy_dir(&catalog.join(id), &dest);
+        layout::nest_uses(&catalog, &dest, &mut Vec::new());
+    }
+    let path = dir.path();
+    let mut live = Live::new("t", Files::disk());
+    let Data::Opened { diagnostics, .. } = run(&mut live, path, "open") else {
+        panic!("open opened nothing");
+    };
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    // Initial boot: setup() drives the onboard RGB LED red and prints "red".
+    run(&mut live, path, "step 400ms");
+    run(&mut live, path, "expect @board.led rgb(40,0,0)");
+    let Data::Snapshot(before_press) = run(&mut live, path, "snapshot") else {
+        panic!("expected snapshot");
+    };
+    assert_eq!(
+        before_press.serial.matches("red").count(),
+        1,
+        "expected one boot banner before reset: {:?}",
+        before_press.serial
+    );
+
+    // Press @btn1 to cycle the RGB LED to green.
+    run(&mut live, path, "press @btn1");
+    run(&mut live, path, "step 80ms");
+    run(&mut live, path, "expect @board.led rgb(0,40,0)");
+    run(&mut live, path, r#"expect serial contains "green""#);
+    run(&mut live, path, "release @btn1");
+    run(&mut live, path, "step 30ms");
+
+    // Press and hold @board.sw_reset: RST drops near 0 V and the chip stays held in reset, so
+    // pressing @btn1 while reset is held produces no LED change and no serial output.
+    run(&mut live, path, "press @board.sw_reset");
+    run(&mut live, path, "step 20ms");
+    let Data::Got(rst_held) = run(&mut live, path, "get @board.RST") else {
+        panic!("expected got for @board.RST");
+    };
+    let orbe_session::Reading::Pin { v: rst_held_v, .. } = rst_held.value else {
+        panic!(
+            "expected Pin reading for @board.RST, got {:?}",
+            rst_held.value
+        );
+    };
+    assert!(
+        rst_held_v < 0.05,
+        "expected board.RST near 0 V while sw_reset is held, got {rst_held_v} V",
+    );
+    run(&mut live, path, "press @btn1");
+    run(&mut live, path, "step 80ms");
+    run(&mut live, path, "release @btn1");
+    run(&mut live, path, "step 20ms");
+    let Data::Snapshot(while_held) = run(&mut live, path, "snapshot") else {
+        panic!("expected snapshot");
+    };
+    assert!(
+        !while_held.serial.contains("blue"),
+        "chip kept executing while sw_reset was held: {:?}",
+        while_held.serial
+    );
+    assert_eq!(
+        while_held.serial.matches("red").count(),
+        1,
+        "chip restarted before sw_reset was released: {:?}",
+        while_held.serial
+    );
+
+    // Release @board.sw_reset: C6 (1 uF) charges through R5 (10 kOhm, tau = 10 ms), so 5 ms
+    // after release board.RST is still below VIH (0.75 * 3.3 V = 2.475 V) and the chip is still
+    // in reset.
+    run(&mut live, path, "release @board.sw_reset");
+    run(&mut live, path, "step 5ms");
+    let Data::Got(rst_rc) = run(&mut live, path, "get @board.RST") else {
+        panic!("expected got for @board.RST");
+    };
+    let orbe_session::Reading::Pin { v: rst_rc_v, .. } = rst_rc.value else {
+        panic!(
+            "expected Pin reading for @board.RST, got {:?}",
+            rst_rc.value
+        );
+    };
+    assert!(
+        (0.8..2.3).contains(&rst_rc_v),
+        "expected board.RST on R5*C6 (10 ms) RC ramp at +5 ms (~1.3 V), got {rst_rc_v} V",
+    );
+
+    // Once RST crosses 0.75 * VDD (~13.86 ms after release), the chip restarts: setup() runs
+    // again, prints "red" a second time, and returns @board.led to rgb(40,0,0).
+    run(&mut live, path, "step 400ms");
+    let Data::Got(rst_high) = run(&mut live, path, "get @board.RST") else {
+        panic!("expected got for @board.RST");
+    };
+    let orbe_session::Reading::Pin { v: rst_high_v, .. } = rst_high.value else {
+        panic!(
+            "expected Pin reading for @board.RST, got {:?}",
+            rst_high.value
+        );
+    };
+    assert!(
+        rst_high_v > 3.2,
+        "expected board.RST near 3.3 V after RC charge, got {rst_high_v} V",
+    );
+    run(&mut live, path, "expect @board.led rgb(40,0,0)");
+    let Data::Snapshot(after_reset) = run(&mut live, path, "snapshot") else {
+        panic!("expected snapshot");
+    };
+    assert_eq!(
+        after_reset.serial.matches("red").count(),
+        2,
+        "expected setup() to print boot banner a second time after sw_reset: {:?}",
+        after_reset.serial
+    );
+    assert!(
+        !after_reset.serial.contains("blue"),
+        "unexpected 'blue' in serial: {:?}",
+        after_reset.serial
+    );
+
+    // After restart, @btn1 cycles the LED to green again.
+    run(&mut live, path, "press @btn1");
+    run(&mut live, path, "step 80ms");
+    run(&mut live, path, "expect @board.led rgb(0,40,0)");
+    let Data::Snapshot(after_btn) = run(&mut live, path, "snapshot") else {
+        panic!("expected snapshot");
+    };
+    assert_eq!(
+        after_btn.serial.matches("green").count(),
+        2,
+        "expected second green press after restart: {:?}",
+        after_btn.serial
+    );
+    run(&mut live, path, "expect no diagnostics");
+}
+
+/// Pressing `@board.sw_reset` on the DevKitC-1 sets `RTC_CNTL_RESET_STATE_REG` to `POWERON_RESET`
+/// (`0x01`, ESP32-S3 TRM v1.8 Section 7.1.4, Table 7.1-1), so ESP-IDF firmware calling
+/// `esp_reset_reason()` after a reset button press reads `ESP_RST_POWERON` (`1`).
+#[test]
+fn devkitc_sw_reset_reports_esp_rst_poweron_reset_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo();
+    let blobs_dir = root.join("packages/engine/tests/circuits/esp32s3-screen/blobs");
+    fs::copy(
+        blobs_dir.join("978d83c84af3a8b59ecf9763499ac8c18f4d4231f9499bbe4b2acd99863325be"),
+        dir.path().join("partitions.bin"),
+    )
+    .unwrap();
+    fs::copy(
+        blobs_dir.join("4834e192fe3740181c7ded0caa65a3f7d5b180553f7b1bd37e41156c0a030fdd"),
+        dir.path().join("app.bin"),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("scene.jsonc"),
+        r#"{
+  "format": 1,
+  "parts": {
+    "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" }
+  },
+  "wires": [],
+  "ground": "board.GND"
+}
+"#,
+    )
+    .unwrap();
+    let catalog = root.join("parts");
+    let mut ids: Vec<String> = fs::read_dir(&catalog)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|id| catalog.join(id).join("part.jsonc").is_file())
+        .collect();
+    ids.sort();
+    for id in &ids {
+        let dest = dir.path().join("parts").join(id);
+        copy_dir(&catalog.join(id), &dest);
+        layout::nest_uses(&catalog, &dest, &mut Vec::new());
+    }
+    let netlist = orbe_scene::read(&Files::disk(), &dir.path().join("scene.jsonc")).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&netlist.json).unwrap();
+    let parts = doc["parts"].as_array_mut().unwrap();
+    let mcu = parts
+        .iter_mut()
+        .find(|p| p["kind"] == "esp32s3")
+        .expect("devkitc has esp32s3 MCU");
+    // Send 'g' (103) to wake `knob_console_wait_go()` once before reset and once after reset.
+    mcu["console"] = serde_json::json!([
+        { "t_ps": 100_000_000_000u64, "bytes": [103] },
+        { "t_ps": 450_000_000_000u64, "bytes": [103] }
+    ]);
+    let sw_reset = parts
+        .iter_mut()
+        .find(|p| p["name"] == "board__sw_reset")
+        .expect("devkitc has board__sw_reset");
+    sw_reset["events"] = serde_json::json!([
+        { "t_ps": 200_000_000_000u64, "state": "closed" },
+        { "t_ps": 230_000_000_000u64, "state": "open" }
+    ]);
+    let json = serde_json::to_vec(&doc).unwrap();
+    let mut session = orbe_engine::Session::open_json(&json, &netlist.blobs).unwrap();
+    assert_eq!(
+        session.advance_to(orbe_model::Time::from_ps(600_000_000_000)),
+        orbe_engine::Status::Running
+    );
+    assert!(
+        session.fault().is_none(),
+        "unexpected fault: {:?}",
+        session.fault()
+    );
+    let bytes: Vec<u8> = session
+        .serial_since(orbe_engine::SerialCursor::default())
+        .map(|(slice, _)| slice.iter().map(|b| b.byte).collect())
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    assert_eq!(
+        text.matches("LCD CAPTURE START").count(),
+        2,
+        "expected boot banner twice (before and after sw_reset): {text:?}"
+    );
+    assert!(
+        text.contains("LCD INFO reset_reason 1"),
+        "expected ESP_RST_POWERON (1) after sw_reset, got: {text:?}"
+    );
+    // Only the board's accepted LED supply warning may appear; no chip/unmodeled warnings.
+    for diag in session.diagnostics() {
+        let s = serde_json::to_string(&diag).unwrap();
+        assert!(
+            s.contains("board__led") && s.contains("rating.supply_low"),
+            "unexpected diagnostic after sw_reset: {s}"
+        );
+    }
+}
+
+/// Written NVS flash contents survive a `@board.sw_reset` chip reset on the DevKitC-1.
+#[test]
+fn devkitc_sw_reset_preserves_nvs_flash_across_reset() {
+    play(
+        "esp32s3-stock-preferences",
+        &[
+            r#"step --until serial contains "prefs count=1 signed=-42 name=orbe raw=12345678 len=4" --timeout 1s"#,
+            "press @btn1",
+            r#"step --until serial contains "press count=2" --timeout 1s"#,
+            "release @btn1",
+            "step 20ms",
+            "press @board.sw_reset",
+            "step 20ms",
+            "release @board.sw_reset",
+            r#"step --until serial contains "prefs count=3 signed=-42 name=orbe raw=12345678 len=4" --timeout 1s"#,
+            "expect no diagnostics",
+        ],
+    );
+}
+
+/// Holding `@board.sw_boot` while `@board.sw_reset` releases straps GPIO0 low, which selects the
+/// ROM's download boot (ESP32-S3 Series Datasheet v2.2 Table 3-3). The model runs only the app in
+/// flash, so the run ends with `chip.unsupported_setting` instead of booting the app.
+#[test]
+fn devkitc_reset_with_boot_held_refuses_download_boot() {
+    let (project, mut live) = open("esp32s3-stock-preferences");
+    let path = project.path();
+    for line in [
+        r#"step --until serial contains "prefs count=1" --timeout 1s"#,
+        "press @board.sw_boot",
+        "press @board.sw_reset",
+        "step 20ms",
+        "release @board.sw_reset",
+    ] {
+        run(&mut live, path, line);
+    }
+    let step = live.run(&Command::parse("step 50ms", path).unwrap().unwrap());
+    let text = step.text();
+    assert!(!step.ok(), "the step should fault:\n{text}");
+    assert!(
+        text.contains("error[chip.unsupported_setting]")
+            && text
+                .contains("came out of CHIP_PU reset with GPIO0 low, the strap for download boot"),
+        "expected the download-boot refusal:\n{text}"
+    );
+}
