@@ -70,12 +70,12 @@ A new analog kind commits its `deck.cir` and `ngspice.json`, or says why it has 
 Diff the run manifest against the merge base once per PR in an independent check, not by the writer. Run it only when the change reaches circuits or Blocks that already run. An unwired change, which nothing a user runs reaches, skips it.
 
 ```sh
-git worktree add /tmp/orbe-base "$(git merge-base origin/main HEAD)"
-/tmp/orbe-base/scripts/run-hashes.sh > /tmp/hashes-base
+base=$(scripts/main-baseline.sh "$(git merge-base origin/main HEAD)")
 scripts/run-hashes.sh > /tmp/hashes-branch
-diff -u /tmp/hashes-base /tmp/hashes-branch
-git worktree remove /tmp/orbe-base
+diff -u "$base/run-hashes" /tmp/hashes-branch
 ```
+
+`scripts/main-baseline.sh` builds a commit once per machine and keeps its manifest, its release `orbe` and `orbe-run`, and each Block's `orbe test -v` output in `$base/orbe-test/`. Use it instead of building the base yourself, because a second build of main costs minutes and gigabytes, and the next check reuses the first.
 
 Every changed line is explained in the PR, because each line is a reading a user can see change. A refactor or a speed change should move none. A line that moves is an accuracy change, and the PR says which reading changed, by how much, and why the new one is closer to the sheet or to ngspice. A new example adds its own lines and changes no others.
 
@@ -93,6 +93,6 @@ Speed comes from fewer solves, never from a looser error bound. Skip idle work, 
 - Speed targets match what each use needs (`docs/wasm.md#speed`). Catalog Blocks in the browser keep Worker 1x at least 1.5x real time and first picture at most 5 s, while switched power stages may run below 1x in the browser as labelled slow motion. A catalog Block with a switched power stage that plays below the Worker bar takes a `rate` entry in `EXEMPT` in `packages/wasm/tests/speed.mjs` naming its measured rate and that it is a switched power stage. Native runs need every scene at least 0.25x real time, or 0.15x for switched power stages, so multi-second steps stay inside the step timeouts. The 4x throttled main-thread 1.25x line is a core-speed regression alarm, not a gate and never a reason for a physics shortcut.
 - Every fast path keeps a debug check that it matches the exact path. `Ratings::through` in `packages/engine/src/ratings.rs` samples a skipped probe anyway in a debug build and asserts it found nothing. The `port-skip-check` and `poll-skip-check` features check that a skipped store changes no pin and a skipped poll moves no interrupt line.
 - Measure on a quiet machine with nothing else building, at a 1-minute load under 2. The browser check has missed its bar under load and passed on a quiet rerun. `scripts/compare-throughput.sh` refuses to time above that load.
-- Run `scripts/check-speed.sh` on the merge base and the branch and compare the medians. `docs/wasm.md#speed` says how it measures. `--profile BLOCK` names the hot functions, and `scripts/run-hashes.sh --time` times each native circuit.
+- Run `scripts/check-speed.sh` on the merge base and the branch and compare the medians. `docs/wasm.md#speed` says how it measures. `--profile BLOCK` names the hot functions, and `scripts/run-hashes.sh --time` times each native circuit. `RUNNER="$base/orbe-run" scripts/run-hashes.sh --time` times the merge base's runner from `scripts/main-baseline.sh`.
 - Run `scripts/check.sh full` on any change meant to make the engine faster. It adds the browser speed check and the wasm parity check that `fast` skips.
 - An `EXEMPT` entry in `packages/wasm/tests/speed.mjs` is not a speed fix, because the check stops holding the Block to the Worker bar. The one accepted reason for a lasting `rate` entry is a switched power stage. Every entry names its measured rate, as the others do.
