@@ -79,24 +79,41 @@ pub(crate) struct Output {
 }
 
 /// A chip's own draw: a conductance from its supply pin to its ground pin, one for each load
-/// its core reports.
+/// its core reports. With a `ramp`, each change of load moves the conductance linearly over
+/// `ramp` ps from where it was, and changes that overlap add.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Supply {
     pub(crate) vcc: NetId,
     pub(crate) gnd: NetId,
     /// Siemens, at least 0, by [`Core::load`]. Shared with every copy of the circuit.
     pub(crate) conductances: Arc<[f64]>,
+    /// Picoseconds a change of load takes, or 0 when the conductance steps at the change.
+    pub(crate) ramp: u64,
 }
 
 impl Supply {
-    /// The conductance in force for `core`.
-    pub(crate) fn conductance(&self, core: &Core) -> f64 {
-        self.conductances[usize::from(core.load())]
+    /// The conductance in force for `core` at `at`, which is at or after its last stop.
+    pub(crate) fn conductance(&self, core: &Core, at: Time) -> f64 {
+        let g = &self.conductances;
+        let mut now = g[usize::from(core.load())];
+        if self.ramp > 0 {
+            let ramp = self.ramp as f64;
+            for change in core.load_changes() {
+                let since = at.as_ps().saturating_sub(change.at.as_ps());
+                if since < self.ramp {
+                    let left = 1.0 - since as f64 / ramp;
+                    now -= (g[usize::from(change.to)] - g[usize::from(change.from)]) * left;
+                }
+            }
+        }
+        now
     }
 
-    /// Whether a change of `core`'s load from `before` changes the conductance.
-    fn moves(&self, before: u8, after: u8) -> bool {
-        self.conductances[usize::from(before)] != self.conductances[usize::from(after)]
+    /// Whether a change of `core`'s load from `before` to `after` changes the conductance at
+    /// the change. One that ramps starts where the conductance was.
+    fn steps(&self, before: u8, after: u8) -> bool {
+        self.ramp == 0
+            && self.conductances[usize::from(before)] != self.conductances[usize::from(after)]
     }
 }
 
@@ -394,6 +411,17 @@ impl Core {
             Core::Device(_) | Core::Net(_) => 0,
             #[cfg(test)]
             Core::Script(_) => 0,
+        }
+    }
+
+    /// The changes of its load whose ramps may not have ended, oldest first. Empty on a core
+    /// whose supply steps.
+    pub(crate) fn load_changes(&self) -> &[crate::mcu::LoadChange] {
+        match *self {
+            Core::Mcu(ref mcu) => mcu.load_changes(),
+            Core::Device(_) | Core::Net(_) => &[],
+            #[cfg(test)]
+            Core::Script(_) => &[],
         }
     }
 
@@ -873,11 +901,12 @@ pub(crate) fn stamp(
     sys: &mut System,
     x: &Solution,
     source_scale: f64,
+    at: Time,
 ) {
     let drive = core.drive();
     debug_assert_eq!(drive.len(), chip.outputs.len());
     if let Some(supply) = &chip.supply {
-        sys.conductance(supply.vcc, supply.gnd, supply.conductance(core));
+        sys.conductance(supply.vcc, supply.gnd, supply.conductance(core, at));
     }
     if let Some((vcc, gnd)) = chip.draw {
         let volts = x.voltage(vcc) - x.voltage(gnd);
@@ -1576,6 +1605,31 @@ impl Actives {
         self.ahead.iter().map(|ahead| &ahead.core)
     }
 
+    /// The first end after `at` of a chip's supply ramp, as its committed core holds them. A
+    /// step lands there, since the conductance bends there, and a try across the bend would be
+    /// rejected for its error.
+    pub(crate) fn ramp_end_after(&self, circuit: &Circuit, at: Time) -> Option<Time> {
+        self.ramps(circuit)
+            .flat_map(|(ramp, changes)| changes.iter().map(move |c| c.at.as_ps() + ramp))
+            .filter(|&end| end > at.as_ps())
+            .min()
+            .map(Time::from_ps)
+    }
+
+    /// Each committed core whose supply ramps, with its ramp in ps and its load changes.
+    fn ramps<'a>(
+        &'a self,
+        circuit: &'a Circuit,
+    ) -> impl Iterator<Item = (u64, &'a [crate::mcu::LoadChange])> {
+        self.committed
+            .iter()
+            .zip(&circuit.actives)
+            .filter_map(|(core, chip)| {
+                let ramp = chip.supply.as_ref()?.ramp;
+                (ramp > 0).then(|| (ramp, core.load_changes()))
+            })
+    }
+
     /// The first stop of any core up to `limit`, or `limit`. A step from the accepted time to
     /// here solves with every image constant. Runs a core only past where it has reached.
     /// `limit` is never past the next change of a world quantity or a device live input, so no
@@ -1667,7 +1721,7 @@ impl Actives {
                 || circuit.actives[k]
                     .supply
                     .as_ref()
-                    .is_some_and(|s| s.moves(committed.load(), load))
+                    .is_some_and(|s| s.steps(committed.load(), load))
                 || draw != committed.draw();
             if stop.is_some_and(|stop| stop.sample) || tracks {
                 let volts: Vec<f64> = circuit.actives[k]

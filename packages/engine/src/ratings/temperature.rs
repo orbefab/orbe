@@ -142,7 +142,7 @@ impl TemperatureWatch {
                 {
                     let mut flips = self.flips;
                     let turned =
-                        locate::cross(rows, &mut flips, at, row, edge, on, |row| self.powered(row));
+                        locate::cross(rows, &mut flips, at, row, edge, on, |_, row| self.powered(row));
                     self.flips = flips;
                     Some(turned)
                 }

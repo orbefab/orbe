@@ -52,7 +52,7 @@ pub(super) fn cross(
     row: &[Finite],
     edge: bool,
     want: bool,
-    mut test: impl FnMut(&[Finite]) -> (bool, f64),
+    mut test: impl FnMut(Time, &[Finite]) -> (bool, f64),
 ) -> Time {
     let from = rows.start();
     debug_assert!(from < at, "a step from {from:?} to {at:?}");
@@ -62,21 +62,21 @@ pub(super) fn cross(
     if edge && (!solved || at.as_ps() - start == 1) {
         return from;
     }
-    let (_, f_at) = test(row);
+    let (_, f_at) = test(at, row);
     if !solved {
-        let (_, f_from) = test(rows.start_row());
+        let (_, f_from) = test(from, rows.start_row());
         return Time::from_ps(start + secant(at.as_ps() - start, f_from, f_at));
     }
     let (mut lo, mut f_lo) = if edge {
         let first = Time::from_ps(start + 1);
-        match rows.row(first).map(&mut test) {
+        match rows.row(first).map(|row| test(first, row)) {
             Some((true, _)) if want => return from,
             Some((false, _)) if !want => return from,
             Some((_, margin)) => (start + 1, margin),
             None => (start, f64::NAN),
         }
     } else {
-        (start, test(rows.start_row()).1)
+        (start, test(from, rows.start_row()).1)
     };
     let (mut hi, mut f_hi) = (at.as_ps(), f_at);
     // Which end moved last, `true` for `hi`, and how many times in a row.
@@ -87,9 +87,9 @@ pub(super) fn cross(
             Some((_, moves)) if moves >= 3 => mid,
             _ => falsi(lo, hi, f_lo, f_hi).unwrap_or(mid),
         };
-        let (probe, (answer, margin)) = match rows.row(Time::from_ps(guess)).map(&mut test) {
+        let (probe, (answer, margin)) = match rows.row(Time::from_ps(guess)).map(|row| test(Time::from_ps(guess), row)) {
             Some(read) => (guess, read),
-            None if guess != mid => match rows.row(Time::from_ps(mid)).map(&mut test) {
+            None if guess != mid => match rows.row(Time::from_ps(mid)).map(|row| test(Time::from_ps(mid), row)) {
                 Some(read) => (mid, read),
                 None => break,
             },
@@ -222,7 +222,7 @@ mod tests {
         fn cross(&mut self, flips: &mut Flips, to: u64, edge: bool, test: fn(f64) -> bool) -> u64 {
             let row = vec![finite((self.f)(to))];
             let want = test(row[0].get());
-            cross(self, flips, Time::from_ps(to), &row, edge, want, |row| {
+            cross(self, flips, Time::from_ps(to), &row, edge, want, |_, row| {
                 let x = row[0].get();
                 (test(x), x)
             })
@@ -301,7 +301,7 @@ mod tests {
             &row,
             false,
             false,
-            |row| (test(row[0].get()), row[0].get() - 0.7),
+            |_, row| (test(row[0].get()), row[0].get() - 0.7),
         );
         assert_eq!(got.as_ps(), first(3_000, 400_000, f, |x| x <= 0.7));
     }

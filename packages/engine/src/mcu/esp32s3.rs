@@ -49,6 +49,15 @@ pub(crate) fn dc_paths(mcu: &Esp32s3) -> &'static [(usize, usize)] {
 /// Series Datasheet v2.2 Section 5.6.1 measures every current with a 3.3 V supply.
 const DRAW_AT: f64 = 3.3;
 
+/// Picoseconds the chip's own draw takes to move linearly from one load's current to the next.
+/// ESP32-S3 Series Datasheet v2.2 gives each row's current and not how the chip moves between
+/// them, so this is an assumption, and the part's `not_simulated` says so. A step settles the
+/// DevKitC's 3.3 V rail, 2.5 mohm against about 43 uF, at steps of about 2 ns, and so cost about
+/// 85 to 200 steps a change. 5 us is under a sixth of the shortest frame the chip sends, about
+/// 34 us at an OFDM rate, and a twentieth of the 100 us a new count of running cores holds
+/// before its row applies. Changes inside one another's ramp add, so each row keeps its charge.
+pub(crate) const DRAW_RAMP_PS: u64 = 5_000_000;
+
 /// Margin inside the strict rising supply comparator so an exact 3.0 V supply reads high.
 const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
 
@@ -167,7 +176,11 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         conductances: s3::Load::ALL
             .map(|load| draw.current(load).si.get() / DRAW_AT)
             .into(),
+        ramp: DRAW_RAMP_PS,
     });
+    if let (Some(_), crate::active::Core::Mcu(mcu)) = (&chip.supply, &mut chip.core) {
+        mcu.ramp_load(DRAW_RAMP_PS);
+    }
     chip
 }
 

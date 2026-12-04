@@ -43,6 +43,21 @@ pub(crate) struct Host<M> {
     made: u64,
     /// The frame that ended at its last stop, until the landing there hands it on.
     aired: Option<AirFrame>,
+    /// Picoseconds its supply's conductance takes to move to a new load, or 0 when it steps.
+    ramp: u64,
+    /// The load in force since its last change.
+    load: u8,
+    /// Each change of its load that ended less than `ramp` before the latest one, oldest
+    /// first. Empty while it steps.
+    changes: Vec<LoadChange>,
+}
+
+/// A change of the load a chip reports, at the stop where it took effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoadChange {
+    pub(crate) at: Time,
+    pub(crate) from: u8,
+    pub(crate) to: u8,
 }
 
 impl<M: Clone> Clone for Host<M> {
@@ -54,6 +69,9 @@ impl<M: Clone> Clone for Host<M> {
             records: self.records.clone(),
             made: self.made,
             aired: self.aired.clone(),
+            ramp: self.ramp,
+            load: self.load,
+            changes: self.changes.clone(),
         }
     }
 
@@ -68,6 +86,9 @@ impl<M: Clone> Clone for Host<M> {
         self.records.clone_from(&source.records);
         self.made = source.made;
         self.aired.clone_from(&source.aired);
+        self.ramp = source.ramp;
+        self.load = source.load;
+        self.changes.clone_from(&source.changes);
     }
 }
 
@@ -96,7 +117,28 @@ impl<M: orbe_mcu::Mcu> Host<M> {
             let aired = &mut self.aired;
             self.mcu.take_aired(|frame| *aired = Some(frame));
         }
+        if self.ramp > 0 {
+            self.note_load(stop.at);
+        }
         Some(stop)
+    }
+
+    /// Keeps a change of its load at `at`, a stop, and drops each change whose ramp ended by
+    /// then. The contract changes the load only at a stop.
+    fn note_load(&mut self, at: Time) {
+        let load = self.mcu.load();
+        if load == self.load {
+            return;
+        }
+        let ramp = self.ramp;
+        self.changes
+            .retain(|change| change.at.as_ps().saturating_add(ramp) > at.as_ps());
+        self.changes.push(LoadChange {
+            at,
+            from: self.load,
+            to: load,
+        });
+        self.load = load;
     }
 
     fn sample(&mut self, world: &crate::world::World, at: Time, volts: &[f64]) {
@@ -245,6 +287,7 @@ where
 {
     debug_assert_eq!(outputs.len(), output_pins.len());
     let nets = outputs.iter().map(|output| output.pin).collect();
+    let load = mcu.load();
     let host = Host {
         mcu,
         nets,
@@ -252,6 +295,9 @@ where
         records: Vec::new(),
         made: 0,
         aired: None,
+        ramp: 0,
+        load,
+        changes: Vec::new(),
     };
     Chip {
         part: Some(part),
@@ -354,6 +400,18 @@ impl Mcu {
     #[inline]
     pub(crate) fn load(&self) -> u8 {
         each!(self, host => host.mcu.load())
+    }
+
+    /// Ramps its supply's conductance over `ps` picoseconds at each change of its load from
+    /// now on. Set once, when its chip is built.
+    pub(crate) fn ramp_load(&mut self, ps: u64) {
+        each!(self, host => host.ramp = ps)
+    }
+
+    /// The changes of its load whose ramps may not have ended, oldest first.
+    #[inline]
+    pub(crate) fn load_changes(&self) -> &[LoadChange] {
+        each!(self, host => &host.changes)
     }
 
     /// The volts of its samples at `at`, and each world quantity it reads that the scene

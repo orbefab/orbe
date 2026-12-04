@@ -70,8 +70,6 @@ const RATINGS_FORMAT: u32 = 7;
 /// The oldest part format that carries inclusive `min`/`max`, `step`, `bool` params, the `c`
 /// prefix, units `m`, `g` and `deg/s`, and multi-body `live` params.
 pub(crate) const LIVE_FORMAT: u32 = 8;
-/// The oldest part format whose `esp32s3` carries `draw`, `ratings.pin_current` and
-/// `ratings.supply_current`.
 /// The oldest part format whose `esp32s3` takes `draw`, `ratings.pin_current` and
 /// `ratings.supply_current`.
 const DRAW_FORMAT: u32 = 9;

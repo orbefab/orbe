@@ -116,6 +116,7 @@
     { "what": "receive current", "why": "A real chip draws more while it receives with its CPU busy, and the simulated chip draws the sheet's receive figure, rated with the CPU idle." },
     { "what": "light-sleep current", "why": "A real chip draws more in light sleep with its PSRAM or flash powered, and the simulated chip draws the sheet's 240 uA for the bare chip." },
     { "what": "short interrupt current", "why": "A real chip draws more through each interrupt that briefly wakes an idle core, and the simulated chip counts a change of running cores once it holds 100 us." },
+    { "what": "draw transitions", "why": "The sheet gives each state's current and not how the real chip moves between them, and the simulated draw ramps linearly over an assumed 5 us." },
     { "what": "divided clock current", "why": "A real chip draws less on the crystal divided below 40 MHz, and the simulated chip draws its 40 MHz figure." },
     { "what": "supply_current rating", "why": "The sheet's 1.5 A bounds only the real chip's summed IO output current, and the simulated rating also counts the chip's own draw on VCC and GND." },
     { "what": "power-on restart", "why": "A real ESP32-S3 boots again when its supply returns after a brown-out, and the simulation stops the run there instead." }

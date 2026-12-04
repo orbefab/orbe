@@ -173,6 +173,7 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         vcc: mcu.pins[VCC],
         gnd: mcu.pins[GND_8],
         conductances: [running.unwrap_or(0.0), held].into(),
+        ramp: 0,
     });
     chip
 }
