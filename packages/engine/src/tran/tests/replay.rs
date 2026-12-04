@@ -253,8 +253,9 @@ fn an_input_after_any_call_runs_no_core_again_over_more_than_one_step() {
     }
 }
 
-/// The cycles rewinds threw away over the first 300 ms in calls of `call_ps`, summed over every
-/// core: from the commit each ran again from to where its copy had reached. With
+/// The cycles thrown away or run again over the first 300 ms in calls of `call_ps`, summed over
+/// every core: from the commit each rewind ran again from to where its copy had reached, and from
+/// the snapshot or commit each commit behind its copy ran from to the commit. With
 /// `keep_every`, every core is kept at each landing within one step of a call's target.
 fn discarded_cycles(netlist: &crate::netlist::Netlist, call_ps: u64, keep_every: bool) -> u64 {
     const END_PS: u64 = 300_000_000_000;

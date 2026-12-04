@@ -4,6 +4,7 @@
 //! one pointer per page there, and a page's bytes only when one of two copies first writes it
 //! after that. So keeping a committed copy costs the pages written since, not the whole RAM.
 
+use std::fmt;
 use std::sync::Arc;
 
 use crate::bus::Width;
@@ -12,11 +13,22 @@ pub const PAGE: usize = 4096;
 
 type Page = [u8; PAGE];
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PagedRam {
     base: u32,
     pages: Vec<Arc<Page>>,
     copies: u64,
+}
+
+/// Leaves out `copies`, which counts the writes that copied a page in every RAM this one was
+/// cloned from, so two RAMs that hold the same bytes print the same.
+impl fmt::Debug for PagedRam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PagedRam")
+            .field("base", &self.base)
+            .field("pages", &self.pages)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PagedRam {
