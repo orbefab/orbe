@@ -1837,3 +1837,57 @@ fn supply_hysteresis_holds_reset_at_brownout_until_operating_range() {
         .unwrap_or_else(|| panic!("expected chip.power_on_restart in {found:?}"));
     assert_eq!(err["t_ps"], serde_json::json!(350_000_000_001u64));
 }
+
+/// Runs the example `name` into `dir`: its console, its panel's frame and the rows of `file`
+/// in its traces with their first `times` columns, the times, left out.
+fn screen_run(dir: &Path, name: &str) -> (String, Vec<u8>, Vec<String>, Vec<String>) {
+    let folder = repo(&format!("packages/engine/tests/circuits/{name}"));
+    let mut blobs = common::examples::blob_dirs(&folder);
+    blobs.push(folder.join("blobs"));
+    let out = dir.join(name);
+    let (code, doc) = run_netlist(&folder.join("netlist.json"), &out, &blobs);
+    assert_eq!((code, diagnostics(&doc)), (0, Vec::new()), "{name}: {doc}");
+    let traces = out.join("traces");
+    let rows = |file: &str, times: usize| -> Vec<String> {
+        let text = fs::read_to_string(traces.join(file)).unwrap();
+        let row = |line: &str| line.splitn(times + 1, ',').last().unwrap().to_string();
+        text.lines().map(row).collect()
+    };
+    let serial = fs::read_to_string(traces.join("serial.csv")).unwrap();
+    let console = serial
+        .lines()
+        .skip(1)
+        .filter(|row| row.split(',').nth(2) == Some("USB_SERIAL_JTAG"))
+        .map(|row| char::from(row.rsplit(',').next().unwrap().parse::<u8>().unwrap()))
+        .collect();
+    let frame = fs::read(traces.join("display-lcd1.rgb565")).unwrap();
+    (console, frame, rows("display.csv", 1), rows("link.csv", 2))
+}
+
+/// The screen app built with LVGL's draw buffer in PSRAM and `psram_dma_direct` set, so GDMA
+/// sends every colour transfer from PSRAM after `esp_cache_msync` writes it back, leaves the
+/// panel the frame the app with its buffer in internal RAM leaves, through the same flushes and
+/// the same SPI transactions, byte for byte.
+#[ignore = "full tier"]
+#[test]
+fn the_screen_app_with_its_draw_buffer_in_psram_draws_the_same_frame() {
+    let dir = Scratch::new();
+    let (internal, frame, flushes, link) = screen_run(&dir, "esp32s3-screen");
+    let (psram, psram_frame, psram_flushes, psram_link) = screen_run(&dir, "esp32s3-screen-psram");
+    let has = |console: &str, want: &str| console.lines().any(|line| line.trim_end() == want);
+    assert!(has(&psram, "LCD INFO draw buffer psram 51840"), "{psram}");
+    // wrap.c's `S` lines print each SPI transaction's flags. `SPI_TRANS_DMA_USE_PSRAM`, bit 12,
+    // marks the colour transfers GDMA sends from PSRAM.
+    let from_psram = |console: &str| {
+        let flags = |line: &str| u32::from_str_radix(line.split(' ').nth(3).unwrap(), 16).unwrap();
+        let sent = console.lines().filter(|line| line.starts_with("S "));
+        sent.filter(|line| flags(line) & 1 << 12 != 0).count()
+    };
+    assert_eq!((from_psram(&internal), from_psram(&psram)), (0, 30));
+    for console in [&internal, &psram] {
+        assert!(has(console, "LCD DONE"), "{console}");
+    }
+    assert_eq!(Sha256::of(&psram_frame), Sha256::of(&frame));
+    assert_eq!(psram_flushes, flushes);
+    assert_eq!(psram_link, link);
+}
