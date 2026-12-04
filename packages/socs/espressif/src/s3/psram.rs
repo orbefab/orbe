@@ -189,17 +189,21 @@ impl Spi0Regs {
 ///   unaccounted for.
 /// - `WRITE_TAIL`: a dirty victim adds 100 CPU cycles before the fill. The write phases sum to
 ///   98, so 2.5 cycles (5 ticks) are unaccounted for.
-/// - `WORD_LATENCY`: word `w` of a fill reaches the core `78 + 6w` cycles after the fill starts.
+/// - `WORD_LATENCY`: word `w` of a fill reaches the core `80 + 6w` cycles after the fill starts.
 ///   The 6 cycles a word are the 2 SPI clocks that carry 4 bytes. The first word leaves the
-///   wire 55.5 cycles after the start, so it takes 22.5 cycles (45 ticks) more to reach the
-///   core.
-/// - `FETCH_AHEAD_DELAY`: the instruction fetch asks for the next line 3 cycles (6 ticks) after
+///   wire 55.5 cycles after the start, so it takes 24.5 cycles (49 ticks) more to reach the
+///   core. The board's sequences put that first word at 76 to 80 cycles, as the MSPI clock's
+///   phase against the request moves it by up to 2 and the probe's own path by up to 2 more.
+///   A lone load or store miss read 80 + 6w at every word, and a streaming read 94 cycles a
+///   line over the cached loop. The model takes the latest, so firmware never times a miss
+///   faster than the board.
+/// - `FETCH_AHEAD_DELAY`: the instruction fetch asks for the next line 1 cycle (2 ticks) after
 ///   it holds word 7 of the line it runs in. Code that runs straight on through cold lines takes
 ///   123 cycles a line on the board, where fills back to back would take 121.
 const READ_TAIL_TICKS: u64 = 14;
 const WRITE_TAIL_TICKS: u64 = 5;
-const WORD_LATENCY_TICKS: u64 = 45;
-const FETCH_AHEAD_DELAY_TICKS: u64 = 6;
+const WORD_LATENCY_TICKS: u64 = 49;
+const FETCH_AHEAD_DELAY_TICKS: u64 = 2;
 
 /// The most 4-byte words a line holds: a 64-byte data cache line.
 const MAX_LINE_WORDS: usize = 16;
@@ -1151,18 +1155,18 @@ mod tests {
         // 32-byte line at 240 MHz CPU (2 ticks per CPU cycle):
         // fill = (4+1+2+16+4)*6 + (18+1+3)*3 = 162 + 66 = 228 ticks, + 14 -> 121 cycles
         // wb   = (4+1+2+16+4)*6 + (8+3)*3    = 162 + 33 = 195 ticks, + 5  -> 100 cycles
-        // word w = (4+1+2)*6 + 19*3 + 12 + 45 + 12w = 156 + 12w ticks -> 78 + 6w cycles
+        // word w = (4+1+2)*6 + 19*3 + 12 + 49 + 12w = 160 + 12w ticks -> 80 + 6w cycles
         let t = PsramTiming::compute(idf_80m_spi0(0x7), 32, 2);
         assert_eq!(t.fill_cycles, 121);
         assert_eq!(t.writeback_cycles, 100);
-        assert_eq!(t.word_ready[..8], [78, 84, 90, 96, 102, 108, 114, 120]);
-        assert_eq!(t.fetch_ahead_delay, 3);
+        assert_eq!(t.word_ready[..8], [80, 86, 92, 98, 104, 110, 116, 122]);
+        assert_eq!(t.fetch_ahead_delay, 1);
         // The tuning point orbe's sampling eye picks, extra dummy 2, costs one MSPI core clock
         // more on every read: 1.5 CPU cycles, rounded up.
         let t = PsramTiming::compute(idf_80m_spi0(0xb), 32, 2);
         assert_eq!(t.fill_cycles, 123);
         assert_eq!(t.writeback_cycles, 100);
-        assert_eq!(t.word_ready[..8], [80, 86, 92, 98, 104, 110, 116, 122]);
+        assert_eq!(t.word_ready[..8], [82, 88, 94, 100, 106, 112, 118, 124]);
         // A 16-byte line holds SPI0 8 SPI clocks less, and its words arrive as before.
         let t16 = PsramTiming::compute(idf_80m_spi0(0xb), 16, 2);
         assert_eq!(t16.fill_cycles, 123 - 24);
@@ -1181,7 +1185,7 @@ mod tests {
         };
         let miss = psram.timing().word_ready[0];
         let wb = psram.timing().writeback_cycles;
-        assert_eq!(miss, 80);
+        assert_eq!(miss, 82);
         assert_eq!(wb, 100);
 
         // First read of line 0 misses; second word in same 32-byte line hits.

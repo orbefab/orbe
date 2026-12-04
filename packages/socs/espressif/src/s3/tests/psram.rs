@@ -93,7 +93,7 @@ fn idle(p: &mut Program, cycles: usize) {
 /// At orbe's own tuning point (`TIMING_CALI` 0xb, 240 MHz CPU, 80 MHz octal DDR PSRAM), word
 /// `w` of a 32-byte line fill reaches the core this many cycles after the fill starts.
 const fn word_ready(w: u32) -> u32 {
-    80 + 6 * w
+    82 + 6 * w
 }
 /// The same line's fill keeps SPI0 busy this long.
 const FILL: u32 = 123;
@@ -930,9 +930,9 @@ fn exact_miss_cost_on_every_core_op_path_and_no_wait_leak() {
             "unaligned l32i across two cold lines",
             [3 << 4 | 2, 0x20 | 2, 0],
             0x3c00_011e,
-            // Word 7 of the first line, then word 0 of the second, whose fill waits for SPI0
-            // to finish the first.
-            FILL + word_ready(0),
+            // Word 7 of the first line, then word 0 of the second, whose fill starts once the
+            // first line's word 7 has arrived and SPI0 has finished the first.
+            FILL.max(word_ready(7)) + word_ready(0),
         ),
     ];
 
