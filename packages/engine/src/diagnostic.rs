@@ -738,6 +738,18 @@ pub enum Diagnostic {
         app: bool,
         symbol: Option<String>,
     },
+    /// A chip's core loaded from or stored to `address` from `pc`, in an MMU slot mapped past the
+    /// end of the 8 MB PSRAM. It ends the run.
+    ChipPsramPastEnd {
+        part: Ref,
+        at: Time,
+        address: u32,
+        write: bool,
+        pc: u32,
+        /// The APP CPU ran the code at `pc`, rather than the PRO CPU.
+        app: bool,
+        symbol: Option<String>,
+    },
     /// A chip's firmware read or wrote `register` at `address`, which the model keeps no state
     /// for, first at `at` from `pc`, with a write when `write` is set. A read gives 0 and a
     /// write is dropped.
@@ -1054,6 +1066,7 @@ impl Diagnostic {
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
             Diagnostic::ChipPowerOnRestart { .. } => "chip.power_on_restart",
             Diagnostic::ChipUnmappedLoad { .. } => "chip.unmapped_load",
+            Diagnostic::ChipPsramPastEnd { .. } => "chip.psram_past_end",
             Diagnostic::ChipUnmodeledRegister { .. } => "chip.unmodeled_register",
             Diagnostic::TraceTooLarge { .. } => "trace.too_large",
             Diagnostic::TraceRowInterpolated { .. } => "trace.row_interpolated",
@@ -1129,6 +1142,7 @@ impl Diagnostic {
             | Diagnostic::ChipFaultRestart { .. }
             | Diagnostic::ChipPowerOnRestart { .. }
             | Diagnostic::ChipUnmappedLoad { .. }
+            | Diagnostic::ChipPsramPastEnd { .. }
             | Diagnostic::TraceTooLarge { .. } => Severity::Error,
         }
     }
@@ -1159,6 +1173,7 @@ impl Diagnostic {
             | Diagnostic::ChipFaultRestart { at, .. }
             | Diagnostic::ChipPowerOnRestart { at, .. }
             | Diagnostic::ChipUnmappedLoad { at, .. }
+            | Diagnostic::ChipPsramPastEnd { at, .. }
             | Diagnostic::ChipUnmodeledRegister { at, .. }
             | Diagnostic::TraceRowInterpolated { at, .. } => Some(*at),
             Diagnostic::TraceTooLarge { at, .. } => *at,
@@ -1242,6 +1257,7 @@ impl Diagnostic {
             | Diagnostic::ChipFaultRestart { part, .. }
             | Diagnostic::ChipPowerOnRestart { part, .. }
             | Diagnostic::ChipUnmappedLoad { part, .. }
+            | Diagnostic::ChipPsramPastEnd { part, .. }
             | Diagnostic::ChipUnmodeledRegister { part, .. } => vec![part.clone()],
             Diagnostic::SolverTooLarge { .. }
             | Diagnostic::SolverStepLimit { .. }
@@ -2427,6 +2443,24 @@ impl Diagnostic {
                     at.as_ps()
                 )
             }
+            Diagnostic::ChipPsramPastEnd {
+                part,
+                at,
+                address,
+                write,
+                pc,
+                app,
+                symbol,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} {} {address:#010x} at {pc:#010x}{}{}, which is past the 8 MB PSRAM and not modelled, at {} ps",
+                    if *write { "stored to" } else { "loaded from" },
+                    symbol_text(symbol),
+                    core_text(*app),
+                    at.as_ps()
+                )
+            }
             Diagnostic::ChipUnmodeledRegister {
                 part,
                 at,
@@ -2530,6 +2564,7 @@ impl Diagnostic {
                 | Diagnostic::ChipRestart { app: true, .. }
                 | Diagnostic::ChipFaultRestart { app: true, .. }
                 | Diagnostic::ChipUnmappedLoad { app: true, .. }
+                | Diagnostic::ChipPsramPastEnd { app: true, .. }
                 | Diagnostic::ChipUnmodeledRegister { app: true, .. }
         )
     }
@@ -2723,6 +2758,18 @@ impl Diagnostic {
                 symbol,
                 ..
             } => serde_json::json!({ "address": address, "pc": pc, "symbol": symbol }),
+            Diagnostic::ChipPsramPastEnd {
+                address,
+                write,
+                pc,
+                symbol,
+                ..
+            } => serde_json::json!({
+                "address": address,
+                "pc": pc,
+                "symbol": symbol,
+                "write": write,
+            }),
             Diagnostic::ChipUnmodeledRegister {
                 address,
                 register,

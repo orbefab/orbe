@@ -311,6 +311,10 @@ fn each_transient_example_writes_a_trace_whose_row_0_is_the_operating_point() {
         } else if name == "esp32s3-adc" {
             // GPIO6's pad read and the start-up resets are quiet.
             assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
+        } else if name == "esp32s3-psram" {
+            // Octal PSRAM init, MSPI timing tuning, DCache sync and USB-Serial-JTAG are modeled.
+            assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
+            assert_kept_resets(&name, &doc, 0);
         } else {
             assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
         }

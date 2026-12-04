@@ -74,6 +74,26 @@ impl PagedRam {
         bytes[at..at + len].copy_from_slice(&value.to_le_bytes()[..len]);
     }
 
+    /// Copies `dst.len()` bytes out from `addr`. The range lies inside this RAM.
+    pub fn read_bytes(&self, addr: u32, dst: &mut [u8]) {
+        let offset = addr.wrapping_sub(self.base) as usize;
+        assert!(
+            self.contains(addr) && offset + dst.len() <= self.len(),
+            "{} bytes at {addr:#x} fit in RAM at {:#x}",
+            dst.len(),
+            self.base
+        );
+        let mut done = 0;
+        while done < dst.len() {
+            let at = offset + done;
+            let page = &self.pages[at / PAGE];
+            let start = at % PAGE;
+            let take = (PAGE - start).min(dst.len() - done);
+            dst[done..done + take].copy_from_slice(&page[start..start + take]);
+            done += take;
+        }
+    }
+
     /// Copies `data` in from `addr`, for loading an image. The range lies inside this RAM.
     pub fn write_bytes(&mut self, addr: u32, data: &[u8]) {
         let offset = addr.wrapping_sub(self.base) as usize;
