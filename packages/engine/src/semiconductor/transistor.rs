@@ -1628,6 +1628,16 @@ macro_rules! bjt_kind {
             fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update {
                 update(&self.0, $polarity, probe, prior, next)
             }
+            fn stamp_settled(
+                &self,
+                _before: &Probe<'_>,
+                _after: &Probe<'_>,
+                prior: &[f64],
+                next: &[f64],
+            ) -> bool {
+                crate::newton::voltage_settled(prior[BE], next[BE])
+                    && crate::newton::voltage_settled(prior[BC], next[BC])
+            }
             /// The base to each other pin, because each junction conducts.
             fn dc_paths(&self) -> &'static [(usize, usize)] {
                 &[(0, 1), (1, 2)]
@@ -1721,6 +1731,30 @@ macro_rules! mos_kind {
             }
             fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update {
                 mos_update(&self.0, $channel, probe, prior, next)
+            }
+            fn stamp_settled(
+                &self,
+                _before: &Probe<'_>,
+                _after: &Probe<'_>,
+                prior: &[f64],
+                next: &[f64],
+            ) -> bool {
+                if crate::newton::voltage_settled(prior[VGS], next[VGS])
+                    && crate::newton::voltage_settled(prior[VDS], next[VDS])
+                {
+                    return true;
+                }
+                // In cutoff both directions stamp `gm = 0`, `gds = GMIN`, and zero constant
+                // current regardless of terminal voltages.
+                let vto = self.0.threshold_voltage.si.get();
+                let cutoff = |vgs: f64, vds: f64| {
+                    if vds >= 0.0 {
+                        vgs <= vto
+                    } else {
+                        vgs - vds <= vto
+                    }
+                };
+                cutoff(prior[VGS], prior[VDS]) && cutoff(next[VGS], next[VDS])
             }
             /// The drain to the source. The gate joins nothing.
             fn dc_paths(&self) -> &'static [(usize, usize)] {

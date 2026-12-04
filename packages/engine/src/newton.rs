@@ -32,6 +32,10 @@ pub(crate) struct Circuit {
     gate_states: Vec<Option<usize>>,
     /// Every chip a netlist part builds, sorted by part, which is the order of the logic refs.
     logic: Vec<(PartId, Slot)>,
+    /// Parts whose stamp reads the Newton iterate, in part order.
+    nonlinear_parts: Vec<PartId>,
+    /// Active slots whose device stamps a [`Draw`], in active slot order.
+    draw_actives: Vec<usize>,
     /// No part's stamp reads the iterate, and no active chip draws through a [`Draw`], so one
     /// Newton call stamps one system.
     ///
@@ -98,8 +102,16 @@ impl Circuit {
             )
             .collect();
         logic.sort_unstable_by_key(|&(id, _)| id);
-        let linear = netlist.parts().all(|(_, part)| !part.model.reads_iterate())
-            && actives.iter().all(|chip| chip.draw.is_none());
+        let nonlinear_parts: Vec<PartId> = netlist
+            .parts()
+            .filter_map(|(id, part)| part.model.reads_iterate().then_some(id))
+            .collect();
+        let draw_actives: Vec<usize> = actives
+            .iter()
+            .enumerate()
+            .filter_map(|(k, chip)| chip.draw.is_some().then_some(k))
+            .collect();
+        let linear = nonlinear_parts.is_empty() && draw_actives.is_empty();
         let passives = layout.chips().len();
         let gated: Vec<(usize, Watch)> = actives
             .iter()
@@ -118,6 +130,8 @@ impl Circuit {
             gates: gated.iter().map(|&(k, _)| k).collect(),
             gate_states,
             logic,
+            nonlinear_parts,
+            draw_actives,
             linear,
         };
         let watches = circuit
@@ -476,9 +490,10 @@ impl Offender {
 /// than its tolerance, every junction's current check passed, and no junction
 /// was limited. A capacitor's current is not one of those unknowns, as `worst_row` says.
 ///
-/// On a linear circuit the second iteration would stamp the first one's system, solve it to the
-/// same bits and pass every check, so the call returns after one solve with that iteration's
-/// count.
+/// On a linear circuit, or on a step whose every nonlinear device's linearisation point stayed
+/// within Newton's tolerance and passed its device-equation check, the second iteration would
+/// stamp the first one's system and reproduce its solution within tolerance, so the call returns
+/// after one solve with that iteration's count.
 pub(crate) fn newton(
     circuit: &Circuit,
     solver: &mut Solver,
@@ -507,7 +522,8 @@ pub(crate) fn newton(
         junctions.clear();
         junctions.resize(layout.junctions(), 0.0);
         let mut worst_junction: Option<(f64, PartId)> = None;
-        for (id, part) in circuit.netlist.parts() {
+        for &id in &circuit.nonlinear_parts {
+            let part = circuit.netlist.part(id);
             let slots = layout.junction_slots(id);
             let probe = Probe {
                 layout,
@@ -538,6 +554,17 @@ pub(crate) fn newton(
                 junctions,
             },
         );
+        let settled = worst_junction.is_none()
+            && row_ratio > 1.0
+            && iteration < budget
+            && (circuit.linear
+                || nonlinear_settled(
+                    circuit,
+                    conditions,
+                    &before,
+                    &iterate.solution,
+                    &iterate.junctions,
+                ));
         spare = before.junctions;
         offender = Some(match worst_junction {
             Some((_, part)) => Offender::Junction(part),
@@ -555,7 +582,11 @@ pub(crate) fn newton(
                     moved,
                 });
             }
-            None if circuit.linear && iteration < budget => {
+            None if settled => {
+                #[cfg(debug_assertions)]
+                if !circuit.linear {
+                    debug_check_settled(circuit, solver, conditions, &iterate);
+                }
                 return Ok(Converged {
                     iterate,
                     iterations: iteration + 1,
@@ -569,6 +600,121 @@ pub(crate) fn newton(
         iterations: budget,
         offender: offender.expect("budget is at least one iteration"),
     }))
+}
+
+/// Tight "stamp unchanged" tolerances for skipping the confirmation solve. Tighter than
+/// `RELTOL`/`VNTOL`/`ABSTOL` so an actively moving exponential junction (e.g. a BJT moving by
+/// 0.5 mV on an oscillator edge) still runs its confirmation solve, while a device whose bias
+/// did not move (quadratic error below `1e-13`) skips it.
+const STAMP_RELTOL: f64 = 1e-8;
+const STAMP_VNTOL: f64 = 1e-11;
+const STAMP_ABSTOL: f64 = 1e-15;
+
+#[inline]
+pub(crate) fn voltage_settled(old: f64, new: f64) -> bool {
+    (new - old).abs() <= STAMP_RELTOL * old.abs().max(new.abs()) + STAMP_VNTOL
+}
+
+#[inline]
+pub(crate) fn current_settled(old: f64, new: f64) -> bool {
+    (new - old).abs() <= STAMP_RELTOL * old.abs().max(new.abs()) + STAMP_ABSTOL
+}
+
+/// Whether every nonlinear part's linearisation inputs and every active chip's [`Draw`] stayed
+/// settled from `before` to `after`, after every part's [`update`](crate::netlist::Model::update)
+/// already passed.
+fn nonlinear_settled(
+    circuit: &Circuit,
+    conditions: &Conditions,
+    before: &Iterate,
+    after: &Solution,
+    next_junctions: &[f64],
+) -> bool {
+    let layout = &circuit.layout;
+    for &id in &circuit.nonlinear_parts {
+        let part = circuit.netlist.part(id);
+        let slots = layout.junction_slots(id);
+        let prior_probe = Probe {
+            layout,
+            part: id,
+            x: &before.solution,
+        };
+        let after_probe = Probe {
+            layout,
+            part: id,
+            x: after,
+        };
+        if !part.model.stamp_settled(
+            &prior_probe,
+            &after_probe,
+            &before.junctions[slots.clone()],
+            &next_junctions[slots],
+        ) {
+            return false;
+        }
+    }
+    for &k in &circuit.draw_actives {
+        if !active::draw_settled(
+            &circuit.actives[k],
+            &conditions.cores[k],
+            circuit.released(conditions.chips, k),
+            &before.solution,
+            after,
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Confirms in debug builds that the skipped confirmation solve would have converged immediately
+/// with every nonlinear device equation and every unknown within tolerance.
+#[cfg(debug_assertions)]
+fn debug_check_settled(
+    circuit: &Circuit,
+    solver: &Solver,
+    conditions: &Conditions,
+    settled: &Iterate,
+) {
+    #[cfg(test)]
+    let saved_solves = crate::mna::SOLVES.with(std::cell::Cell::get);
+    let mut check = solver.scratch();
+    let layout = &circuit.layout;
+    let system = check.reset(layout, conditions.gmin);
+    stamp(circuit, system, conditions, settled);
+    let solution = check
+        .solve(false)
+        .expect("debug check: settled linear step must solve cleanly");
+    #[cfg(test)]
+    crate::mna::SOLVES.with(|solves| solves.set(saved_solves));
+    let mut next_junctions = vec![0.0; layout.junctions()];
+    for &id in &circuit.nonlinear_parts {
+        let part = circuit.netlist.part(id);
+        let slots = layout.junction_slots(id);
+        let probe = Probe {
+            layout,
+            part: id,
+            x: &solution,
+        };
+        let update = part.model.update(
+            &probe,
+            conditions.at,
+            conditions.side(),
+            &settled.junctions[slots.clone()],
+            &mut next_junctions[slots],
+        );
+        assert!(
+            !update.limited && update.mismatch <= 1.0,
+            "debug check: skipped Newton iteration had mismatch {update:?} on {:?}",
+            part.name
+        );
+    }
+    let (row, ratio) = worst_row(layout, settled.solution.components(), &solution);
+    assert!(
+        ratio <= 1.0,
+        "debug check: skipped Newton iteration moved {} by ratio {ratio}",
+        layout.describe(&circuit.netlist, row)
+    );
 }
 
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.
