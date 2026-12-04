@@ -36,10 +36,10 @@ pub(crate) const DC_PATHS: [(usize, usize); 80] = {
     }
     paths
 };
-const _: () = assert!(Esp32s3::PINS.len() == 2 + DC_PATHS.len() / 2);
+const _: () = assert!(Esp32s3::PINS.len() == 3 + DC_PATHS.len() / 2);
 
 pub(crate) fn dc_paths(mcu: &Esp32s3) -> &'static [(usize, usize)] {
-    &DC_PATHS[..2 * (mcu.pins.len() - 2)]
+    &DC_PATHS[..2 * mcu.gpio_count()]
 }
 
 /// Margin inside the strict rising supply comparator so an exact 3.0 V supply reads high.
@@ -54,8 +54,9 @@ const USB_DP_PULL_UP_OHM: f64 = 2_400.0;
 /// The chip `mcu` describes. With `radio` it keeps its Wi-Fi radio's registers.
 pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     let (vcc, gnd) = (mcu.pins[0], mcu.pins[1]);
+    let gpio_count = mcu.gpio_count();
     let gpios: Vec<u8> = mcu.gpios().collect();
-    let pins = &mcu.pins[2..];
+    let pins = &mcu.pins[2..2 + gpio_count];
     let pads = super::Pads {
         vcc,
         gnd,
@@ -95,6 +96,20 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         fall: supply(s3::MIN_SUPPLY_V),
         gate: None,
     });
+    let mut signals: Vec<(&'static str, usize)> = mcu.names[2..2 + gpio_count]
+        .iter()
+        .enumerate()
+        .map(|(n, &name)| (name, n))
+        .collect();
+    // Optional CHIP_PU watch. ESP32-S3 Series Datasheet v2.2 Table 5-4: `VIH_nRST` (chip reset
+    // release) is at least 0.75 * VDD and `VIL_nRST` (chip reset) at most 0.25 * VDD, the same
+    // fractions as the GPIOs' `input_threshold`. The sheet gives no hysteresis figure, so the
+    // band between the two is the hysteresis. Like a pad, it reads low, reset held, while the
+    // supply is at or below the brown-out threshold, where the chip is powered down.
+    if let Some(chip_pu) = mcu.chip_pu() {
+        signals.push(("CHIP_PU", watches.len()));
+        watches.push(pads.input(chip_pu, &mcu.input_threshold));
+    }
     // V(pin) - V(GND) of each ADC pad, in the order the bridge reads them.
     let samples = pins
         .iter()
@@ -104,11 +119,6 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
             terms: vec![(Node::from(pin), 1.0), (Node::from(gnd), -1.0)],
             offset: 0.0,
         })
-        .collect();
-    let mut signals: Vec<(&'static str, usize)> = mcu.names[2..]
-        .iter()
-        .enumerate()
-        .map(|(n, &name)| (name, n))
         .collect();
     signals.sort_unstable();
 
@@ -144,7 +154,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     }
     let console = mcu.console.iter().map(|send| (send.at, send.to.as_slice()));
     let bridge = Bridge::new(chip, gpios, console);
-    let output_pins = mcu.names[2..].to_vec();
+    let output_pins = mcu.names[2..2 + gpio_count].to_vec();
     super::chip(
         part,
         outputs,
@@ -298,10 +308,21 @@ impl Esp32s3 {
         949_552,
     );
 
-    /// The supply pins, then the GPIOs a board can wire, as the chip names them.
-    pub const PINS: [&'static str; 42] = s3::PINS;
+    /// The supply pins, the GPIOs a board can wire, and the optional `CHIP_PU` reset pin, as the
+    /// chip names them.
+    pub const PINS: [&'static str; 43] = s3::PINS;
     /// How many of [`PINS`](Self::PINS) a part must wire: the supply pins, `VCC` and `GND`.
     pub(crate) const REQUIRED: usize = 2;
+
+    /// The net of `CHIP_PU`, when the part wires it.
+    pub fn chip_pu(&self) -> Option<NetId> {
+        (self.names.last() == Some(&"CHIP_PU")).then(|| *self.pins.last().expect("CHIP_PU net"))
+    }
+
+    /// How many wired GPIOs `pins` holds past `VCC` and `GND` (excluding `CHIP_PU`).
+    pub fn gpio_count(&self) -> usize {
+        self.pins.len() - 2 - usize::from(self.chip_pu().is_some())
+    }
 
     /// The pin it draws its supply from, `VCC`, which joins every power pin of the package,
     /// with its net.
@@ -311,7 +332,7 @@ impl Esp32s3 {
 
     /// The GPIO number of each of `pins` past `VCC` and `GND`.
     pub fn gpios(&self) -> impl Iterator<Item = u8> + '_ {
-        self.names[2..].iter().map(|name| {
+        self.names[2..2 + self.gpio_count()].iter().map(|name| {
             name.strip_prefix("GPIO")
                 .and_then(|number| number.parse().ok())
                 .expect("a GPIO pin name")
