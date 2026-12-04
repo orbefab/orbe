@@ -77,6 +77,9 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         gnd,
         output: &mcu.output,
         leakage: mcu.leakage_resistance.si.get(),
+        // The supply watch below turns low at the brown-out threshold, where the chip powers
+        // down, so its pads read low there.
+        off: s3::MIN_SUPPLY_V,
         pads: pins
             .iter()
             .zip(&gpios)
@@ -106,6 +109,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     watches.push(Watch {
         rise: supply(s3::OPERATING_SUPPLY_MIN_V - SUPPLY_BOUND_INSIDE_V),
         fall: supply(s3::MIN_SUPPLY_V),
+        gate: None,
     });
     // V(pin) - V(GND) of each ADC pad, in the order the bridge reads them.
     let samples = pins
@@ -372,6 +376,12 @@ impl Esp32s3 {
     pub const PINS: [&'static str; 42] = s3::PINS;
     /// How many of [`PINS`](Self::PINS) a part must wire: the supply pins, `VCC` and `GND`.
     pub(crate) const REQUIRED: usize = 2;
+
+    /// The pin it draws its supply from, `VCC`, which joins every power pin of the package,
+    /// with its net.
+    pub(crate) fn supply_pins(&self) -> Vec<(&'static str, NetId)> {
+        vec![(Esp32s3::PINS[0], self.pins[0])]
+    }
 
     /// The GPIO number of each of `pins` past `VCC` and `GND`.
     pub fn gpios(&self) -> impl Iterator<Item = u8> + '_ {
