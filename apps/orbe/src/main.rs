@@ -845,6 +845,8 @@ fn check(scene: &Path, json: bool) -> ExitCode {
         Ok(netlist) => netlist,
         Err(errors) => return invalid(scene, errors, json),
     };
+    // A warning, such as `scene.no_supply`, never fails the check.
+    let warnings = placed(scene, netlist.warnings.clone());
     if json {
         print_json(&json!({
             "ok": true,
@@ -853,9 +855,13 @@ fn check(scene: &Path, json: bool) -> ExitCode {
                 "parts": netlist.parts,
                 "nets": netlist.nets.len(),
                 "ground": netlist.ground,
+                "diagnostics": warnings.iter().map(diagnostic_json).collect::<Vec<_>>(),
             },
         }));
     } else {
+        for warning in &warnings {
+            println!("{warning}");
+        }
         println!(
             "{}: ok, {}, {} nets, ground {}",
             scene.display(),

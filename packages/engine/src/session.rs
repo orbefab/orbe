@@ -375,7 +375,7 @@ pub struct Session {
     /// Hosts already warned as `network.tls` `client_alert`.
     alerted: BTreeSet<String>,
     pub(crate) record: Option<Record>,
-    /// `net.floating` warnings. `start` fills this from the netlist.
+    /// `net.floating` and `scene.no_supply` warnings. `start` fills this from the netlist.
     pub(crate) warnings: Vec<Diagnostic>,
     /// Rated quantities, sampled at t = 0 and on each accepted step.
     ratings: Ratings,
@@ -541,7 +541,7 @@ impl Probe<'_> {
     }
 }
 
-/// Why `start` returned no session. `warnings` are the floating-net warnings a run reports
+/// Why `start` returned no session. `warnings` are the static warnings a run reports
 /// beside `error`.
 #[derive(Debug)]
 pub(crate) struct StartFailure {
@@ -570,7 +570,7 @@ impl Session {
     }
 
     /// Solves t = 0 and records it when `rows` is set, then solves the step after it. Fails only
-    /// when t = 0 fails. The error carries the netlist's floating-net warnings.
+    /// when t = 0 fails. The error carries the netlist's static warnings.
     pub(crate) fn start(
         netlist: Netlist,
         transient: &Transient,
@@ -579,7 +579,7 @@ impl Session {
         columns: Columns,
         rows: Option<Rows>,
     ) -> Result<Session, Box<StartFailure>> {
-        let warnings = crate::topology::floating_nets(&netlist);
+        let warnings = crate::topology::static_warnings(&netlist);
         let fail = |error| {
             Box::new(StartFailure {
                 error,
