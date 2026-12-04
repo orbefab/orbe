@@ -25,15 +25,16 @@ TOL = 1e-6
 HEIGHTS = (7.0, 24.0)
 # Each shell's cross-section, restated from its drawing: width, height, the narrow side's
 # flat (at the bottom, or for B the top between its cut corners) and the sheet. ECN #1
-# Figure 6-15; Micro-USB 1.01 Figure 4-7 (sheet 0.25 MAX REF); USB 2.0 Figure 6-10.
+# Figure 6-15; Micro-USB 1.01 Figure 4-7, which gives no sheet; USB 2.0 Figure 6-10,
+# and Section 6.5.4.2 for the sheet.
 SECTION = {
     "mini-b": {"width": 6.8, "height": 3.0, "flat": ("bottom", 5.67), "wall": 0.3},
-    "micro-b": {"width": 6.85, "height": 1.8, "flat": ("bottom", 5.3), "wall": 0.25},
-    "b": {"width": 8.00, "height": 7.26, "flat": ("top", 8.00 - 2 * 1.46), "wall": 0.25},
+    "micro-b": {"width": 6.85, "height": 1.8, "flat": ("bottom", 5.3), "wall": 0.20},
+    "b": {"width": 8.00, "height": 7.26, "flat": ("top", 8.00 - 2 * 1.46), "wall": 0.30},
 }
-# Where each contact's face meets the socket's, measured from the shell's top, and which way
-# it faces: ECN #1 Figure 6-15, 0.9 down; Micro-USB 1.01 Figure 4-8, 0.85 MIN up; USB 2.0
-# Figure 6-10, 3.29 apart about the centre and facing in, pins 1 and 2 on top.
+# Each contact's face at its tip, measured from the shell's top, and which way it faces:
+# ECN #1 Figure 6-15, 0.9 down; Micro-USB 1.01 Figure 4-8, 0.85 MIN up to the flat of the
+# front tip; USB 2.0 Figure 6-10, 3.29 apart about the centre and facing in, pins 1 and 2 on top.
 FACES = {
     "mini-b": {n: (0.9, -1) for n in range(1, 6)},
     "micro-b": {n: (0.85, 1) for n in range(1, 6)},

@@ -28,7 +28,8 @@ at +Y, the pins in a row along the shell's wide side, and a B plug's pins 1
 and 2 on top with pin 1 at -Y.
 
 Shell outlines and depths come from the USB 2.0 specification, revision 2.0
-(27 April 2000), Figures 6-2, 6-8 and 6-10 and Table 6-5; its ECN #1, Mini-B
+(27 April 2000), Figures 6-2, 6-8 and 6-10, Table 6-5 and Section 6.5.4.2;
+its ECN #1, Mini-B
 connector (20 October 2000), Figures 6-3, 6-8, 6-11 and 6-15; and the
 Micro-USB Cables and Connectors Specification, revision 1.01 (4 April 2007),
 Figures 4-1, 4-2, 4-5, 4-7, 4-8 and 4-10.
@@ -65,9 +66,9 @@ class Plug:
     past the socket's face when fully in.
     ``boot`` is the moulding's width, height and length, ``boot_round`` the
     radius of its long edges, and ``relief`` the strain relief's length.
-    ``contacts`` maps each USB pin number to the (y, z) of the face where the
-    contact touches the socket's, in the shell's outline, and which way that
-    face points: +1 up, -1 down. ``contact_width`` is a contact's width
+    ``contacts`` maps each USB pin number to the (y, z) of the contact's face
+    at its tip, in the shell's outline, and which way that face points: +1
+    up, -1 down. ``contact_width`` is a contact's width
     across the row, and ``insulator`` is the plastic that holds them.
     """
 
@@ -126,15 +127,17 @@ PLUGS: dict[str, Plug] = {
         insulator="#1E1F22",
     ),
     # Micro-USB 1.01 Figure 4-7: 6.85 wide, 1.8 high, upright 1.03 below the
-    # top, then in to 5.3 wide, sheet 0.25 MAX REF; contacts on 0.65 (2.6 for
-    # four pitches), below a slot under the top. Figure 4-8: shell 5.4 MIN to
-    # the boot, each contact's face up 0.85 MIN below the shell's top where it
-    # meets the socket's. Figure 4-10: the socket's mouth 3.5 deep. Figure
-    # 4-5: boot 10.6 MAX wide, 8.5 MAX high. Figures 4-1 and 4-2, Detail B-B:
-    # boot 18.5 long, typical.
+    # top, then in to 5.3 wide; contacts on 0.65 (2.6 for four pitches), below
+    # a slot under the top. The specification gives no sheet; the drawing's
+    # wall scales to about 0.2. Figure 4-8: shell 5.4 MIN to the boot, each
+    # contact's face up 0.85 MIN below the shell's top at the flat of its
+    # front tip, ahead of the raised peak that meets the socket's contact.
+    # Figure 4-10: the socket's mouth 3.5 deep. Figure 4-5: boot 10.6 MAX
+    # wide, 8.5 MAX high. Figures 4-1 and 4-2, Detail B-B: boot 18.5 long,
+    # typical.
     "micro-b": Plug(
         outline=_trapezoid(6.85, 1.8, 5.3, 1.03),
-        wall=0.25,
+        wall=0.20,  # verify
         shell=5.4,
         seated=3.5,  # verify
         boot=(10.6, 8.5, 18.5),
@@ -145,15 +148,15 @@ PLUGS: dict[str, Plug] = {
         insulator="#1E1F22",
     ),
     # USB 2.0 Figure 6-10: 8.00 wide, 7.26 high, the top corners cut 1.46 at
-    # 45 degrees, sheet 0.25 +/- 0.05, shell 11.75 MIN to the boot; contacts 1
-    # and 2 over 4 and 3, 1.25 each side of the centre, their faces 3.29 +/-
-    # 0.05 apart about it and facing in; Section A-A: 1.16 MAX wide. Figure
-    # 6-8: the socket takes the plug 8.88 deep, and 2.67 MIN stays between its
-    # face and the boot, which is 11.5 MAX wide and 10.5 MAX high.
-    # Figure 6-2: boot 32.0 long, strain relief 9.0.
+    # 45 degrees, shell 11.75 MIN to the boot; contacts 1 and 2 over 4 and 3,
+    # 1.25 each side of the centre, their faces 3.29 +/- 0.05 apart about it
+    # and facing in; Section A-A: 1.16 MAX wide. Section 6.5.4.2: sheet 0.30
+    # +/- 0.05. Figure 6-8: the socket takes the plug 8.88 deep, and 2.67 MIN
+    # stays between its face and the boot, which is 11.5 MAX wide and 10.5
+    # MAX high. Figure 6-2: boot 32.0 long, strain relief 9.0.
     "b": Plug(
         outline=_chamfered_top(8.00, 7.26, 1.46),
-        wall=0.25,
+        wall=0.30,
         shell=11.75,
         seated=8.88,
         boot=(11.5, 10.5, 32.0),
