@@ -234,6 +234,8 @@ pub enum Data {
         engine_parts: usize,
         nets: usize,
         diagnostics: Vec<Diagnostic>,
+        /// Each world quantity a part reads that the scene does not set.
+        made_up: Vec<orbe_scene::MadeUp>,
     },
     /// The findings `orbe check` reports, for an `open` it refused.
     Invalid(Vec<Finding>),
@@ -1365,13 +1367,30 @@ impl Data {
                 engine_parts,
                 nets,
                 diagnostics,
-            } => json!({
-                "scene": scene,
-                "parts": parts,
-                "engine_parts": engine_parts,
-                "nets": nets,
-                "diagnostics": diagnostics.iter().map(|d| &d.json).collect::<Vec<_>>(),
-            }),
+                made_up,
+            } => {
+                let mut body = json!({
+                    "scene": scene,
+                    "parts": parts,
+                    "engine_parts": engine_parts,
+                    "nets": nets,
+                    "diagnostics": diagnostics.iter().map(|d| &d.json).collect::<Vec<_>>(),
+                });
+                if !made_up.is_empty() {
+                    body["made_up"] = made_up
+                        .iter()
+                        .map(|m| {
+                            json!({
+                                "quantity": m.quantity.name(),
+                                "value": m.quantity.row().default,
+                                "unit": m.quantity.unit(),
+                                "parts": m.parts.iter().map(|p| format!("@{p}")).collect::<Vec<_>>(),
+                            })
+                        })
+                        .collect();
+                }
+                body
+            }
             Data::Invalid(found) => json!({
                 "diagnostics": found.iter().map(|d| json!({
                     "code": d.code.as_str(), "file": d.file, "line": d.line,
@@ -1485,6 +1504,7 @@ impl Data {
                 engine_parts,
                 nets,
                 diagnostics,
+                made_up,
             } => {
                 let _ = write!(
                     out,
@@ -1492,6 +1512,9 @@ impl Data {
                     parts.join(", "),
                     orbe_scene::part_counts(parts.len(), *engine_parts)
                 );
+                if !made_up.is_empty() {
+                    let _ = write!(out, "\n  {}", made_up_note(made_up));
+                }
                 for d in diagnostics {
                     let _ = write!(out, "\n  {}", d.text());
                 }
@@ -1764,6 +1787,48 @@ impl Reply {
     }
 }
 
+/// The line `open` prints for the world quantities parts read that the scene leaves unset,
+/// such as `note: the scene sets no temperature, so s1 reads the default 25 degC; set it in
+/// the scene's "world", as in "world": { "temperature": 25 }`.
+fn made_up_note(made_up: &[orbe_scene::MadeUp]) -> String {
+    let list = |items: Vec<String>, last_word: &str| match items.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} {last_word} {last}", rest.join(", ")),
+    };
+    let and = |items: Vec<String>| list(items, "and");
+    let mut readers: Vec<&str> = Vec::new();
+    for name in made_up.iter().flat_map(|m| &m.parts) {
+        if !readers.contains(&name.as_str()) {
+            readers.push(name);
+        }
+    }
+    let one = made_up.len() == 1;
+    let names = list(
+        made_up
+            .iter()
+            .map(|m| m.quantity.name().to_string())
+            .collect(),
+        "or",
+    );
+    let values = and(made_up
+        .iter()
+        .map(|m| format!("{} {}", m.quantity.row().default, m.quantity.unit()))
+        .collect());
+    let world = made_up
+        .iter()
+        .map(|m| format!("\"{}\": {}", m.quantity.name(), m.quantity.row().default))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "note: the scene sets no {names}, so {} {} the {} {values}; set {} in the scene's \"world\", as in \"world\": {{ {world} }}",
+        and(readers.iter().map(|r| r.to_string()).collect()),
+        if readers.len() == 1 { "reads" } else { "read" },
+        if one { "default" } else { "defaults" },
+        if one { "it" } else { "them" },
+    )
+}
+
 fn with_crash(mut text: String, note: Option<&str>) -> String {
     if let Some(note) = note {
         if !text.is_empty() {
@@ -1803,6 +1868,28 @@ mod tests {
             assert_eq!(parsed.unit, Unit::Ampere, "{text}");
             assert_eq!(parsed.value, amperes, "{text}");
         }
+    }
+
+    #[test]
+    fn the_made_up_note_names_each_quantity_its_readers_and_how_to_set_it() {
+        use orbe_engine::world::Quantity;
+        use orbe_scene::MadeUp;
+        let made_up = |quantity, parts: &[&str]| MadeUp {
+            quantity,
+            parts: parts.iter().map(|p| p.to_string()).collect(),
+        };
+        assert_eq!(
+            super::made_up_note(&[made_up(Quantity::Light, &["ldr"])]),
+            "note: the scene sets no light, so ldr reads the default 300 lx; set it in the scene's \"world\", as in \"world\": { \"light\": 300 }"
+        );
+        assert_eq!(
+            super::made_up_note(&[
+                made_up(Quantity::Temperature, &["s1", "s2"]),
+                made_up(Quantity::Humidity, &["s2"]),
+                made_up(Quantity::Pressure, &["baro"]),
+            ]),
+            "note: the scene sets no temperature, humidity or pressure, so s1, s2 and baro read the defaults 25 degC, 50 %RH and 101325 Pa; set them in the scene's \"world\", as in \"world\": { \"temperature\": 25, \"humidity\": 50, \"pressure\": 101325 }"
+        );
     }
 
     #[test]

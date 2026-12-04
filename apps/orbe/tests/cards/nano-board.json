@@ -248,7 +248,7 @@
   "title": "Nano (CH340 clone)",
   "uses": {
     "ams1117-sot223": "0.2.3",
-    "atmega328p-tqfp32": "0.2.4",
+    "atmega328p-tqfp32": "0.2.5",
     "capacitor-0603": "0.2.0",
     "capacitor-tantalum-3216": "0.2.3",
     "ch340g": "0.2.4",
@@ -262,5 +262,5 @@
     "tactile-switch-smd": "0.2.0",
     "usb-mini-b": "0.2.2"
   },
-  "version": "0.2.6"
+  "version": "0.2.7"
 }

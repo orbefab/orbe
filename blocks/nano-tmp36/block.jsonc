@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-tmp36",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "TMP36 thermometer on a Nano",
   "summary": "Move the temperature slider. A TMP36 analog temperature sensor drives A0 with 750 mV at 25 °C and 10 mV/°C; the Nano converts it to voltage and °C and prints both over Serial.",
   "board": "nano-board",

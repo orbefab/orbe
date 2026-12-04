@@ -251,6 +251,18 @@ pub struct Netlist {
     /// The warnings `orbe check` prints on a scene that reads, such as `scene.no_supply`,
     /// sorted as [`crate::read`] sorts findings.
     pub warnings: Vec<crate::Diagnostic>,
+    /// Each world quantity a part's model reads that the scene does not set, in table order.
+    /// The netlist holds the table's default for it.
+    pub made_up: Vec<MadeUp>,
+}
+
+/// A world quantity the scene leaves unset while a part reads it, so the part reads the
+/// table's default.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MadeUp {
+    pub quantity: Quantity,
+    /// The scene's own parts that read it, in scene order.
+    pub parts: Vec<String>,
 }
 
 impl Netlist {
@@ -1482,6 +1494,7 @@ impl<'p> Circuit<'p> {
         if let Some(world) = world(scene, parts.iter().map(|part| &part.fields)) {
             head["world"] = world;
         }
+        let made_up = self.made_up(scene, &parts);
         if let Some(network) = &scene.network {
             head["network"] = network.netlist();
         }
@@ -1552,7 +1565,42 @@ impl<'p> Circuit<'p> {
             view,
             blobs: std::mem::take(&mut self.blobs),
             warnings: Vec::new(),
+            made_up,
         })
+    }
+
+    /// Each quantity the scene does not set that a written part reads, with the scene's own
+    /// parts that hold a reader.
+    fn made_up(&self, scene: &Scene, parts: &[Written]) -> Vec<MadeUp> {
+        let mut out: Vec<MadeUp> = Vec::new();
+        for quantity in Quantity::ALL {
+            if scene
+                .world
+                .iter()
+                .any(|ambient| ambient.quantity == quantity)
+            {
+                continue;
+            }
+            let mut names: Vec<String> = Vec::new();
+            for part in parts {
+                let mut read = BTreeSet::new();
+                reads(&part.fields, &mut read);
+                if !read.contains(&quantity) {
+                    continue;
+                }
+                let top = &self.insts[part.inst].path[0];
+                if !names.contains(top) {
+                    names.push(top.clone());
+                }
+            }
+            if !names.is_empty() {
+                out.push(MadeUp {
+                    quantity,
+                    parts: names,
+                });
+            }
+        }
+        out
     }
 
     /// Params are converted even when a wire is wrong, so one run reports both.

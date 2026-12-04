@@ -7,6 +7,15 @@ use std::fs;
 use orbe_scene::Files;
 use serde_json::{Value, json};
 
+fn made_up(project: &std::path::Path) -> Vec<(&'static str, Vec<String>)> {
+    let netlist = orbe_scene::read(&Files::disk(), &project.join("scene.jsonc")).unwrap();
+    netlist
+        .made_up
+        .into_iter()
+        .map(|m| (m.quantity.name(), m.parts))
+        .collect()
+}
+
 fn world_of(project: &std::path::Path) -> Option<Value> {
     let netlist = orbe_scene::read(&Files::disk(), &project.join("scene.jsonc")).unwrap();
     let json: Value = serde_json::from_str(&netlist.json).unwrap();
@@ -48,10 +57,21 @@ fn a_quantity_a_part_reads_is_declared_at_its_default() {
         world_of(project.path()),
         Some(json!({ "light": level(300.0, "lx") }))
     );
+    assert_eq!(
+        made_up(project.path()),
+        vec![("light", vec!["ldr".to_string()])]
+    );
+}
+
+#[test]
+fn a_quantity_the_scene_sets_is_not_made_up() {
+    let project = ldr_case();
+    assert!(made_up(project.path()).is_empty());
 }
 
 #[test]
 fn a_scene_with_no_world_writes_none() {
     let project = common::project("nano-button");
     assert_eq!(world_of(project.path()), None);
+    assert!(made_up(project.path()).is_empty());
 }
