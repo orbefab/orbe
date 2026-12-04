@@ -46,6 +46,7 @@ mod gates;
 mod gdma;
 mod gpio;
 mod i2c;
+mod icache;
 mod image;
 mod keys;
 mod ledc;

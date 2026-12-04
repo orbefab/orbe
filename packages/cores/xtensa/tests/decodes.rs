@@ -16,7 +16,8 @@ const LIMIT: Cycle = Cycle(10_000);
 /// maps a second window onto the same bytes, the way the data-bus window aliases the
 /// instruction-bus window. `banks` swaps which array the fetch reads, as a remap of the MMU
 /// would. A versioned memory moves its code version at every store, poke, remap and new fetch
-/// fault, and counts its fetches.
+/// fault, and counts its fetches. A timed memory says every fetch is timed, as one behind an
+/// instruction cache does, and each fetch stalls `stall` cycles.
 struct Memory {
     banks: Vec<Vec<u8>>,
     bank: usize,
@@ -25,6 +26,9 @@ struct Memory {
     version: Option<u64>,
     held: bool,
     fetches: u64,
+    timed: bool,
+    stall: u64,
+    stalled: u64,
 }
 
 impl Memory {
@@ -37,6 +41,9 @@ impl Memory {
             version: None,
             held: false,
             fetches: 0,
+            timed: false,
+            stall: 0,
+            stalled: 0,
         }
     }
 
@@ -101,6 +108,9 @@ impl Bus for Memory {
         }
         let range = self.offset(addr, 4).ok_or(Exit::Stop)?;
         let word = &self.banks[self.bank][range];
+        if self.timed {
+            self.stalled += self.stall;
+        }
         Ok(u32::from_le_bytes(word.try_into().unwrap()))
     }
 
@@ -137,6 +147,14 @@ impl Bus for Memory {
 
     fn fetch_held(&self) -> bool {
         self.held
+    }
+
+    fn fetch_timed(&self, _addr: u32) -> bool {
+        self.timed
+    }
+
+    fn take_wait_cycles(&mut self) -> u64 {
+        std::mem::take(&mut self.stalled)
     }
 }
 
@@ -423,4 +441,43 @@ fn every_instruction_length_is_from_one_to_four() {
             );
         }
     }
+}
+
+/// A timed fetch reaches the bus every time, so the bytes it reads now run even when the code
+/// version has not moved, as when an instruction cache refills a line from memory that changed
+/// under it. An untimed bus with the same unmoved version runs the kept op, which is why the
+/// core cannot keep a timed decode by version.
+#[test]
+fn a_timed_fetch_runs_the_bytes_it_reads_now_and_stalls_before_the_op() {
+    for timed in [true, false] {
+        let [_, mut bus] = Memory::both("1b330000");
+        bus.timed = timed;
+        let mut core = core_at::<Esp32s3>(CODE);
+        assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
+        assert_eq!(core.a(3), 1);
+        // New bytes with no version move.
+        bus.banks[0][..2].copy_from_slice(&bytes("2b33")[..2]);
+        let fetches = bus.fetches;
+        assert_eq!(again(&mut core, &mut bus), Stop::Bus);
+        if timed {
+            assert_eq!(core.a(3), 3, "the fetched addi.n a3, a3, 2 ran");
+            assert!(bus.fetches > fetches, "the timed op was fetched again");
+        } else {
+            assert_eq!(core.a(3), 2, "the kept addi.n a3, a3, 1 ran");
+        }
+    }
+
+    // Each timed fetch's stall passes before its op: the op reads `CCOUNT` after it.
+    // `rsr.ccount a4` is `40ea03`, and the fetch after it stops the run.
+    says("40ea03", CODE, "rsr.ccount\ta4");
+    let read = |stall: u64| {
+        let [_, mut bus] = Memory::both("40ea03");
+        bus.timed = true;
+        bus.stall = stall;
+        let mut core = core_at::<Esp32s3>(CODE);
+        assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
+        (core.a(4), core.cycle().0)
+    };
+    let (ccount, cycle) = read(0);
+    assert_eq!(read(7), (ccount + 7, cycle + 7));
 }

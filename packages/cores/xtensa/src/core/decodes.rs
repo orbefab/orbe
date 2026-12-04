@@ -47,6 +47,10 @@ pub(super) struct Kept {
     pub(super) spinless: bool,
     /// A `beqz` or `bnez` a few bytes back, which a spin on RAM can end with.
     pub(super) ram_back: bool,
+    /// The bus times each fetch of these bytes, as [`Bus::fetch_timed`](crate::Bus::fetch_timed)
+    /// says. No lookup by version finds the slot, so the core fetches the op every time it runs
+    /// it and keeps the decode only while the fetched bytes match.
+    pub(super) timed: bool,
 }
 
 impl Kept {
@@ -68,6 +72,7 @@ impl Kept {
             back: super::spin::closes(&insn, pc),
             spinless: false,
             ram_back: super::ram::closes(&insn, pc),
+            timed: false,
             insn,
         }
     }
@@ -133,6 +138,7 @@ const EMPTY: Slot = Slot {
         back: false,
         spinless: false,
         ram_back: false,
+        timed: false,
     },
 };
 
@@ -190,13 +196,19 @@ fn stamp(version: Option<u64>) -> u64 {
     version.map_or(0, |version| version.wrapping_add(1))
 }
 
-/// The slot of `slots` that keeps `pc` at code version `version`.
+/// The slot of `slots` that keeps `pc` at code version `version`. A timed slot is never found
+/// this way, so neither a step nor a straight run runs it without a fetch.
 #[inline]
 fn find(slots: &[Slot], pc: u32, version: u64) -> Option<usize> {
     let at = index(pc);
     let slot = &slots[at];
     let stamp = version.wrapping_add(1);
-    (slot.pc == pc && slot.stamp == stamp && stamp != 0 && slot.kept.insn.len != 0).then_some(at)
+    (slot.pc == pc
+        && slot.stamp == stamp
+        && stamp != 0
+        && slot.kept.insn.len != 0
+        && !slot.kept.timed)
+        .then_some(at)
 }
 
 impl Decodes {
@@ -207,14 +219,15 @@ impl Decodes {
     }
 
     /// The slot of the `len` bytes `raw` at `pc`, holding `decode`'s op when it did not hold
-    /// these bytes, kept with `version`. `decode` returning `None` stores nothing. A slot never
-    /// filled has length 0, which no instruction has.
+    /// these bytes, kept with `version` and marked `timed` as the fetch was. `decode` returning
+    /// `None` stores nothing. A slot never filled has length 0, which no instruction has.
     pub(super) fn get_or<C: Config>(
         &mut self,
         pc: u32,
         len: u8,
         raw: u32,
         version: Option<u64>,
+        timed: bool,
         decode: impl FnOnce() -> Option<Insn>,
     ) -> Option<usize> {
         let slots = self
@@ -229,14 +242,17 @@ impl Decodes {
                 slot.kept.spinless = false;
                 slot.stamp = stamp;
             }
+            slot.kept.timed = timed;
             return Some(at);
         }
         let insn = decode()?;
+        let mut kept = Kept::new::<C>(insn, pc);
+        kept.timed = timed;
         *slot = Slot {
             pc,
             raw,
             stamp: stamp(version),
-            kept: Kept::new::<C>(insn, pc),
+            kept,
         };
         Some(at)
     }

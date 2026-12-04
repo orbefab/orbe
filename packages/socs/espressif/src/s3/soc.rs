@@ -33,6 +33,7 @@ use super::gates::{self, Block, Gates};
 use super::gdma::{self, Gdma};
 use super::gpio::{self, Gpio, PADS, PadDrive};
 use super::i2c::{self, I2C0, I2C1, I2c};
+use super::icache;
 use super::ledc::{self, Ledc};
 use super::matrix::{self, Matrix};
 use super::pcnt::{self, Pcnt};
@@ -667,6 +668,11 @@ impl Soc {
         self.psram.is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn psram(&self) -> Option<&Psram> {
+        self.psram.as_deref()
+    }
+
     pub(crate) fn use_psram(&mut self, kind: PsramKind) {
         let mut psram = Box::new(Psram::new(kind));
         let spi0 = self.spi0_psram_regs();
@@ -675,6 +681,9 @@ impl Soc {
             psram.set_dcache_ctrl(ctrl, spi0, cpu_ticks);
         } else {
             psram.recompute_timing(spi0, cpu_ticks);
+        }
+        if let Some(&ctrl) = self.plain.get(&(EXTMEM + icache::EXTMEM_ICACHE_CTRL)) {
+            psram.set_icache_ctrl(ctrl, spi0, cpu_ticks);
         }
         self.psram = Some(psram);
     }
@@ -714,6 +723,89 @@ impl Soc {
         if let Some(psram) = self.psram.as_mut() {
             psram.set_dcache_ctrl(ctrl, spi0, cpu_ticks);
         }
+    }
+
+    fn sync_psram_icache_ctrl(&mut self, ctrl: u32) {
+        let spi0 = self.spi0_psram_regs();
+        let cpu_ticks = self.clock.source.cpu();
+        if let Some(psram) = self.psram.as_mut() {
+            psram.set_icache_ctrl(ctrl, spi0, cpu_ticks);
+        }
+    }
+
+    fn sync_psram_icache(&mut self, sync_ctrl: u32) {
+        let reg = |off| self.plain.get(&(EXTMEM + off)).copied().unwrap_or(0);
+        let addr = reg(icache::EXTMEM_ICACHE_SYNC_ADDR);
+        let size = reg(icache::EXTMEM_ICACHE_SYNC_SIZE);
+        if let Some(psram) = self.psram.as_mut() {
+            psram.sync_icache(sync_ctrl, addr, size);
+        }
+    }
+
+    /// The word at instruction-bus address `addr`, a multiple of 4, through the instruction
+    /// cache. A chip with PSRAM runs the cache from the first instruction-bus access to a PSRAM
+    /// page on, for flash pages too. `None` when the cache does not run and `addr` reaches no
+    /// PSRAM, or when `addr` reaches nothing, so the caller reads the flash as before. A miss on a
+    /// PSRAM line adds its fill time to the wait cycles. A miss on a flash line adds none, as a
+    /// flash fetch costs none.
+    fn ibus_word(&mut self, addr: u32) -> Result<Option<u32>, Exit> {
+        let Some(psram) = self.psram.as_deref_mut() else {
+            return Ok(None);
+        };
+        let phys = self.flash.as_ref().and_then(|flash| flash.psram_addr(addr));
+        if !psram.icache_runs() {
+            if phys.is_none() {
+                return Ok(None);
+            }
+            psram.start_icache();
+            // The cores kept their flash decodes untimed. A move makes them fetch those again,
+            // through the cache.
+            self.code.moved();
+        }
+        if let Some(word) = psram.icache_hit(addr) {
+            return Ok(Some(word));
+        }
+        let line = psram.icache_line_bytes();
+        let start = addr & !(line - 1);
+        let Some(phys) = phys else {
+            let Some(flash) = self.flash.as_ref() else {
+                return Ok(None);
+            };
+            if flash.word(addr).is_none() {
+                return Ok(None);
+            }
+            let mut bytes = [0u8; 32];
+            for (k, chunk) in bytes[..line as usize].chunks_mut(4).enumerate() {
+                // A line lies in one page. Only a flash image cut inside a line leaves a word of
+                // it out, and that word reads erased.
+                let word = flash.word(start + 4 * k as u32).unwrap_or(u32::MAX);
+                chunk.copy_from_slice(&word.to_le_bytes());
+            }
+            return Ok(Some(psram.icache_fill(addr, &bytes[..line as usize])));
+        };
+        if self.spi0_psram_regs().unsupported_mode() {
+            self.ending = Some(Ending::Refused(Refused::Register("SPI0", "psram_mode")));
+            return Err(Exit::Stop);
+        }
+        let psram = self.psram.as_deref_mut().expect("psram enabled");
+        let first = phys & !(line - 1);
+        if first as usize + line as usize > psram.size() {
+            self.ending = Some(Ending::PsramPastEnd {
+                address: addr,
+                write: false,
+            });
+            return Err(Exit::Stop);
+        }
+        let (word, wait) = psram.icache_fill_psram(addr, first);
+        self.wait_cycles += wait;
+        Ok(Some(word))
+    }
+
+    /// Whether a fetch at `addr` goes through the running instruction cache, so its time can
+    /// differ from one fetch to the next.
+    #[inline]
+    fn fetch_timed(&self, addr: u32) -> bool {
+        flash::IROM.contains(&addr) && self.psram.as_deref().is_some_and(Psram::icache_runs)
     }
 
     fn sync_psram_dcache(&mut self, raw_sync_ctrl: u32) {
@@ -959,6 +1051,8 @@ impl Soc {
         } else if self.psram.is_some() {
             if addr == EXTMEM + psram::EXTMEM_DCACHE_CTRL {
                 self.sync_psram_dcache_ctrl(value);
+            } else if addr == EXTMEM + icache::EXTMEM_ICACHE_CTRL {
+                self.sync_psram_icache_ctrl(value);
             } else if matches!(
                 addr,
                 a if (SPI0..SPI0 + BLOCK).contains(&a)
@@ -1897,6 +1991,9 @@ impl Soc {
             if base == EXTMEM && offset == psram::EXTMEM_DCACHE_SYNC_CTRL {
                 self.sync_psram_dcache(raw_value);
             }
+            if base == EXTMEM && offset == icache::EXTMEM_ICACHE_SYNC_CTRL {
+                self.sync_psram_icache(raw_value);
+            }
             self.wrote_plain(now, addr, value);
         }
         kept
@@ -2385,15 +2482,8 @@ impl Soc {
                     return Err(Exit::Stop);
                 }
             }
-            if self.psram.is_some()
-                && self
-                    .flash
-                    .as_ref()
-                    .and_then(|flash| flash.psram_addr(addr))
-                    .is_some()
-            {
-                self.ending = Some(Ending::Refused(Refused::Register("EXTMEM", "psram_fetch")));
-                return Err(Exit::Stop);
+            if let Some(word) = self.ibus_word(addr)? {
+                return Ok(word);
             }
         }
         let word = if flash::IROM.contains(&addr) || rom::ROM.contains(&addr) {
@@ -2441,15 +2531,11 @@ impl Soc {
                 });
                 return Err(Exit::Stop);
             }
-            if flash::IROM.contains(&addr)
-                && self
-                    .flash
-                    .as_ref()
-                    .and_then(|flash| flash.psram_addr(addr))
-                    .is_some()
-            {
-                self.ending = Some(Ending::Refused(Refused::Register("EXTMEM", "psram_ibus")));
-                return Err(Exit::Stop);
+            if flash::IROM.contains(&addr) {
+                let (word, shift, mask) = word_of(addr, width);
+                if let Some(value) = self.ibus_word(word)? {
+                    return Ok((value >> shift) & mask);
+                }
             }
         }
         let (word, shift, mask) = word_of(addr, width);
@@ -2903,6 +2989,10 @@ impl Bus for CoreBus<'_> {
 
     fn fetch(&mut self, now: Cycle, addr: u32) -> Result<u32, Exit> {
         self.soc.fetch(now, addr)
+    }
+
+    fn fetch_timed(&self, addr: u32) -> bool {
+        self.soc.fetch_timed(addr)
     }
 
     fn load(&mut self, now: Cycle, addr: u32, width: Width) -> Result<u32, Exit> {

@@ -897,7 +897,9 @@ impl<C: Config> Core<C> {
 
     /// The table's slot that holds the instruction at the PC. When the bus keeps a code version
     /// and the table holds the PC at that version, the core runs the kept decode without
-    /// fetching, and stops where the fetch would.
+    /// fetching, and stops where the fetch would. A fetch the bus times, as
+    /// [`Bus::fetch_timed`] says, is made every time, and its stall cycles pass before the op
+    /// runs.
     fn fetch<B: Bus>(&mut self, bus: &mut B) -> Result<usize, Trap> {
         let pc = self.pc;
         let version = bus.code_version();
@@ -925,8 +927,12 @@ impl<C: Config> Core<C> {
             both |= u64::from(high) << 32;
         }
         let raw = ((both >> (8 * offset)) as u32) & (u32::MAX >> (32 - 8 * u32::from(len)));
+        let timed = bus.fetch_timed(word) || (end > 4 && bus.fetch_timed(word.wrapping_add(4)));
+        if timed {
+            self.cycle.0 += bus.take_wait_cycles();
+        }
         self.decodes
-            .get_or::<C>(pc, len, raw, version, || {
+            .get_or::<C>(pc, len, raw, version, timed, || {
                 match C::decode(&raw.to_le_bytes()[..usize::from(len)], pc) {
                     Some(Decoded::Insn(insn)) => Some(insn),
                     _ => None,
