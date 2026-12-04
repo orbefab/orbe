@@ -3,7 +3,8 @@
 //!
 //! The ESP32-S3 instruction cache is 16 KB or 32 KB, 4-way or 8-way, with 16-byte or 32-byte
 //! lines, as `EXTMEM_ICACHE_CTRL_REG` sets (IDF v5.5.5 `extmem_reg.h` lines 371–392, and
-//! `esp32s3/rom/cache.h`, `MIN_ICACHE_WAYS = 4`, `MAX_ICACHE_WAYS = 8`). It is read-only, and it
+//! `esp32s3/rom/cache.h`, `MIN_ICACHE_WAYS = 4`, `MAX_ICACHE_WAYS = 8`), except that a 32 KB cache
+//! has no 16-byte lines (TRM v1.8 §4.3.3.2). It is read-only, and it
 //! reads external memory through the MMU on a miss, so a store the data cache still holds is not
 //! seen until the data cache writes it back. Its lines are found by virtual address:
 //! `EXTMEM_ICACHE_SYNC_ADDR_REG` takes "the start virtual address" (`extmem_reg.h` line 537),
@@ -33,6 +34,14 @@ pub(crate) const GEOMETRY: u32 = WAY_MODE | SIZE_MODE | BLOCKSIZE_MODE;
 const SPACE: u32 = 0x01ff_ffff;
 const INVALID: u32 = u32::MAX;
 
+/// Whether the chip has the geometry `EXTMEM_ICACHE_CTRL_REG` value `ctrl` sets. A 32 KB
+/// instruction cache has no 16-byte lines (ESP32-S3 TRM v1.8 §4.3.3.2, and IDF v5.5.1
+/// `Kconfig.cache`, where `ESP32S3_INSTRUCTION_CACHE_LINE_16B` depends on
+/// `ESP32S3_INSTRUCTION_CACHE_16KB`).
+pub(crate) fn geometry_exists(ctrl: u32) -> bool {
+    ctrl & SIZE_MODE == 0 || ctrl & BLOCKSIZE_MODE != 0
+}
+
 /// The line size `EXTMEM_ICACHE_CTRL_REG` value `ctrl` sets.
 pub(crate) fn line_bytes(ctrl: u32) -> u32 {
     if ctrl & BLOCKSIZE_MODE != 0 { 32 } else { 16 }
@@ -54,7 +63,9 @@ pub(crate) struct ICache {
 }
 
 impl ICache {
-    /// An empty cache of the geometry `EXTMEM_ICACHE_CTRL_REG` value `ctrl` sets.
+    /// An empty cache of the geometry `EXTMEM_ICACHE_CTRL_REG` value `ctrl` sets. A geometry
+    /// the chip lacks, as [`geometry_exists`] says, is built too, since firmware can pass
+    /// through one while it sets the register, and the chip refuses the first fetch through it.
     pub(crate) fn new(ctrl: u32) -> ICache {
         let size: usize = if ctrl & SIZE_MODE != 0 {
             32 * 1024
@@ -211,6 +222,21 @@ mod tests {
         assert_eq!(cache.hit(0x4200_4000), Some(0x5555_5555));
         cache.sync(SYNC_INVALIDATE, 0, 0);
         assert_eq!(cache.hit(0x4200_4000), None);
+    }
+
+    #[test]
+    fn a_32_kb_cache_has_no_16_byte_lines() {
+        assert!(!geometry_exists(SIZE_MODE));
+        assert!(!geometry_exists(SIZE_MODE | WAY_MODE));
+        for ctrl in [
+            0,
+            WAY_MODE,
+            BLOCKSIZE_MODE,
+            SIZE_MODE | BLOCKSIZE_MODE,
+            GEOMETRY,
+        ] {
+            assert!(geometry_exists(ctrl), "{ctrl:#x}");
+        }
     }
 
     #[test]

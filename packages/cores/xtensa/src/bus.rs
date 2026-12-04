@@ -174,7 +174,8 @@ pub trait Bus {
     /// must reach the bus. The core then keeps its decode only while the fetched bytes match,
     /// finds it by no code version, runs no straight run or spin over it, and adds the stall
     /// cycles [`Bus::take_wait_cycles`] gives after the fetch before the op runs. The core asks
-    /// after a fetch that returned a word. The default is no address.
+    /// after every fetch, one that raised included, and a raise takes the stall into its
+    /// handler's time. The default is no address.
     fn fetch_timed(&self, _addr: u32) -> bool {
         false
     }

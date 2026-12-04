@@ -16,8 +16,8 @@ const LIMIT: Cycle = Cycle(10_000);
 /// maps a second window onto the same bytes, the way the data-bus window aliases the
 /// instruction-bus window. `banks` swaps which array the fetch reads, as a remap of the MMU
 /// would. A versioned memory moves its code version at every store, poke, remap and new fetch
-/// fault, and counts its fetches. A timed memory says every fetch is timed, as one behind an
-/// instruction cache does, and each fetch stalls `stall` cycles.
+/// fault, and counts its fetches. A fetch of a word in `timed` is timed, as one behind an
+/// instruction cache is, and stalls `stall` cycles, one that then faults included.
 struct Memory {
     banks: Vec<Vec<u8>>,
     bank: usize,
@@ -26,7 +26,7 @@ struct Memory {
     version: Option<u64>,
     held: bool,
     fetches: u64,
-    timed: bool,
+    timed: Range<u32>,
     stall: u64,
     stalled: u64,
 }
@@ -41,7 +41,7 @@ impl Memory {
             version: None,
             held: false,
             fetches: 0,
-            timed: false,
+            timed: 0..0,
             stall: 0,
             stalled: 0,
         }
@@ -103,14 +103,14 @@ impl Bus for Memory {
         if self.held {
             return Err(Exit::Stop);
         }
+        let range = self.offset(addr, 4).ok_or(Exit::Stop)?;
+        if self.timed.contains(&addr) {
+            self.stalled += self.stall;
+        }
         if self.fetch_fault == Some(addr) {
             return Err(Exit::Fault(Cause::InstructionFetchError));
         }
-        let range = self.offset(addr, 4).ok_or(Exit::Stop)?;
         let word = &self.banks[self.bank][range];
-        if self.timed {
-            self.stalled += self.stall;
-        }
         Ok(u32::from_le_bytes(word.try_into().unwrap()))
     }
 
@@ -149,8 +149,8 @@ impl Bus for Memory {
         self.held
     }
 
-    fn fetch_timed(&self, _addr: u32) -> bool {
-        self.timed
+    fn fetch_timed(&self, addr: u32) -> bool {
+        self.timed.contains(&addr)
     }
 
     fn take_wait_cycles(&mut self) -> u64 {
@@ -451,7 +451,9 @@ fn every_instruction_length_is_from_one_to_four() {
 fn a_timed_fetch_runs_the_bytes_it_reads_now_and_stalls_before_the_op() {
     for timed in [true, false] {
         let [_, mut bus] = Memory::both("1b330000");
-        bus.timed = timed;
+        if timed {
+            bus.timed = CODE..u32::MAX;
+        }
         let mut core = core_at::<Esp32s3>(CODE);
         assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
         assert_eq!(core.a(3), 1);
@@ -468,16 +470,131 @@ fn a_timed_fetch_runs_the_bytes_it_reads_now_and_stalls_before_the_op() {
     }
 
     // Each timed fetch's stall passes before its op: the op reads `CCOUNT` after it.
-    // `rsr.ccount a4` is `40ea03`, and the fetch after it stops the run.
+    // `rsr.ccount a4` is `40ea03`. The next op's fetch reads the first word again and stalls,
+    // and its second word stops the run.
     says("40ea03", CODE, "rsr.ccount\ta4");
     let read = |stall: u64| {
         let [_, mut bus] = Memory::both("40ea03");
-        bus.timed = true;
+        bus.timed = CODE..u32::MAX;
         bus.stall = stall;
         let mut core = core_at::<Esp32s3>(CODE);
         assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
         (core.a(4), core.cycle().0)
     };
     let (ccount, cycle) = read(0);
-    assert_eq!(read(7), (ccount + 7, cycle + 7));
+    assert_eq!(read(7), (ccount + 7, cycle + 14));
+}
+
+const PS_EXCM: u32 = 1 << 4;
+const PS_UM: u32 = 1 << 5;
+const KERNEL_VECTOR: u32 = 0x300;
+const USER_VECTOR: u32 = 0x340;
+const DOUBLE_VECTOR: u32 = 0x3c0;
+/// `rsr.ccount a4` and `rsr.ccount a5`.
+const READ_TWICE: &str = "40ea0350ea03";
+
+/// Runs `code` from `CODE + at` with `VECBASE` at `CODE`, `PS` at `ps`, a fetch fault at
+/// `fault`, and each `(offset, hex)` of `vectors` at `CODE + offset`. Each fetch of the code's
+/// first 0x100 bytes stalls `stall` cycles. The vectors' fetches are untimed, as a handler in
+/// internal RAM is. The run stops past the handler's ops. Returns `a4`, `a5` and the cycle.
+fn handler_reads<C: Config>(
+    code: &str,
+    at: u32,
+    fault: Option<u32>,
+    ps: u32,
+    vectors: &[(u32, &str)],
+    stall: u64,
+) -> (u32, u32, u64) {
+    let mut image = bytes(code);
+    for &(offset, hex) in vectors {
+        let at = offset as usize;
+        let new = bytes(hex);
+        if image.len() < at + new.len() {
+            image.resize(at + new.len(), 0);
+        }
+        image[at..at + new.len()].copy_from_slice(&new);
+    }
+    let mut bus = Memory::new("");
+    bus.banks = vec![image];
+    bus.fetch_fault = fault;
+    bus.timed = CODE..CODE + 0x100;
+    bus.stall = stall;
+    let mut core = core_at::<C>(CODE + at);
+    core.set_special(Sr::Vecbase, CODE);
+    core.set_special(Sr::Ps, ps);
+    assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
+    (core.a(4), core.a(5), core.cycle().0)
+}
+
+/// What a handler reads after a timed fetch raises: run with no stall, then with 7 cycles
+/// for each fetch. Each case names the timed fetches it makes before it raises.
+type Raise = fn(u32, &[(u32, &str)], u64) -> (u32, u32, u64);
+const RAISES: [(&str, Raise, u64); 4] = [
+    (
+        "a first byte with no length",
+        |ps, vectors, stall| handler_reads::<Esp32>("0e0000", 0, None, ps, vectors, stall),
+        1,
+    ),
+    (
+        "a second word that faults",
+        |ps, vectors, stall| {
+            handler_reads::<Esp32s3>("00000000", 2, Some(CODE + 4), ps, vectors, stall)
+        },
+        2,
+    ),
+    (
+        "a word that faults",
+        |ps, vectors, stall| handler_reads::<Esp32s3>("000000", 0, Some(CODE), ps, vectors, stall),
+        1,
+    ),
+    (
+        "an ill the fetch read",
+        |ps, vectors, stall| handler_reads::<Esp32s3>("000000", 0, None, ps, vectors, stall),
+        1,
+    ),
+];
+const STALL: u64 = 7;
+
+/// A timed fetch that raises stalls before the handler, as one that reads an op stalls before
+/// the op. The handler's first `CCOUNT` read holds the stall, the gap to its second read stays
+/// one op, and the run ends that much later. A stall left in the bus would land in a later op
+/// or be dropped by a later raise.
+#[test]
+fn a_timed_fetch_that_raises_stalls_before_the_handler() {
+    assert_eq!(Esp32::insn_len(0x0e), None);
+    says("40ea03", CODE, "rsr.ccount\ta4");
+    says("50ea03", CODE, "rsr.ccount\ta5");
+    for (ps, vector) in [
+        (0, KERNEL_VECTOR),
+        (PS_UM, USER_VECTOR),
+        (PS_EXCM, DOUBLE_VECTOR),
+    ] {
+        for (name, raise, fetches) in RAISES {
+            let vectors = [(vector, READ_TWICE)];
+            let (ccount, next, cycle) = raise(ps, &vectors, 0);
+            let stall = fetches * STALL;
+            assert_eq!(
+                raise(ps, &vectors, STALL),
+                (ccount + stall as u32, next + stall as u32, cycle + stall),
+                "{name}, PS {ps:#x}"
+            );
+        }
+    }
+}
+
+/// When the handler's first op raises too, the first fetch's stall is still in the time the
+/// second handler reads.
+#[test]
+fn a_timed_fetch_stall_outlasts_a_raise_in_the_handler() {
+    says("000000", CODE, "ill");
+    for (name, raise, fetches) in RAISES {
+        let vectors = [(KERNEL_VECTOR, "000000"), (DOUBLE_VECTOR, READ_TWICE)];
+        let (ccount, next, cycle) = raise(0, &vectors, 0);
+        let stall = fetches * STALL;
+        assert_eq!(
+            raise(0, &vectors, STALL),
+            (ccount + stall as u32, next + stall as u32, cycle + stall),
+            "{name}"
+        );
+    }
 }

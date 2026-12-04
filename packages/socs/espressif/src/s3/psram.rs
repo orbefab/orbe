@@ -313,6 +313,13 @@ struct DCache {
     plru: Vec<u8>,
 }
 
+/// Whether the chip has the geometry `EXTMEM_DCACHE_CTRL_REG` value `ctrl` sets. A 64 KB data
+/// cache has no 16-byte lines (ESP32-S3 TRM v1.8 §4.3.3.2, and IDF v5.5.1 `Kconfig.cache`, where
+/// `ESP32S3_DATA_CACHE_LINE_16B` depends on a 16 KB or 32 KB data cache).
+fn dcache_geometry_exists(ctrl: u32) -> bool {
+    ctrl & (1 << 2) == 0 || (ctrl >> 3) & 0x3 != 0
+}
+
 impl DCache {
     fn from_ctrl(dcache_ctrl: u32) -> DCache {
         let size_bytes = if dcache_ctrl & (1 << 2) != 0 {
@@ -658,6 +665,20 @@ impl Psram {
         self.timing = PsramTiming::compute(spi0, self.dcache.line_bytes, cpu_ticks);
         self.icache_fill_cycles =
             PsramTiming::compute(spi0, icache::line_bytes(self.icache_ctrl), cpu_ticks).fill_cycles;
+    }
+
+    /// Whether the chip has the data cache geometry `EXTMEM_DCACHE_CTRL_REG` sets. A PSRAM
+    /// access through one it lacks ends the run.
+    #[inline]
+    pub(crate) fn dcache_geometry_exists(&self) -> bool {
+        dcache_geometry_exists(self.dcache_ctrl_geom)
+    }
+
+    /// Whether the chip has the instruction cache geometry `EXTMEM_ICACHE_CTRL_REG` sets. A
+    /// fetch or load through the running instruction cache in one it lacks ends the run.
+    #[inline]
+    pub(crate) fn icache_geometry_exists(&self) -> bool {
+        icache::geometry_exists(self.icache_ctrl)
     }
 
     /// Takes a write of `ctrl` to `EXTMEM_ICACHE_CTRL_REG`. A new geometry empties a running

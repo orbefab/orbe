@@ -1305,3 +1305,108 @@ fn code_from_psram_is_chunk_and_rewind_invariant() {
         assert_eq!(results(&mut live), expected, "rewound at {at}");
     }
 }
+
+/// Writes `ctrl` to `EXTMEM_ICACHE_CTRL_REG`, copies a function returning 0x11 into PSRAM
+/// through the data bus, writes it back and calls it at the instruction bus, storing what it
+/// returns at `DATA_SRAM`.
+fn icache_geometry_chip(ctrl: u32) -> Esp32s3 {
+    let f1 = returns(0x11);
+    let extra = [
+        DATA_SRAM,               // +0
+        0x3c00_0000,             // +1: data bus, MMU entry 0
+        0x4200_0000,             // +2: instruction bus, MMU entry 0
+        EXTMEM_DCACHE_SYNC_CTRL, // +3
+        EXTMEM_ICACHE_CTRL,      // +4
+        ctrl,                    // +5
+        f1[0],                   // +6
+        f1[1],                   // +7
+    ];
+    let (mut p, b) = begin_psram_program(&extra);
+    p.l32r(7, b + 4).l32r(8, b + 5).rri8(6, 8, 7, 0);
+    p.l32r(6, b).l32r(10, b + 1).l32r(11, b + 3).l32r(9, b + 2);
+    p.l32r(3, b + 6)
+        .rri8(6, 3, 10, 0)
+        .l32r(3, b + 7)
+        .rri8(6, 3, 10, 4);
+    p.movi(8, 2).rri8(6, 8, 11, 0); // DCache WRITEBACK, every line
+    p.raw(&callx0(9)).rri8(6, 2, 6, 0).raw(&LOOP);
+    setup_chip(p.chip(), true, &[(0, 0x8000)])
+}
+
+/// ESP32-S3 TRM v1.8 §4.3.3.2 and IDF v5.5.1 `Kconfig.cache`
+/// (`ESP32S3_INSTRUCTION_CACHE_LINE_16B` depends on `ESP32S3_INSTRUCTION_CACHE_16KB`): a 32 KB
+/// ICache has no 16-byte lines. Code fetched through one ends the run, and every geometry the
+/// chip has runs.
+#[test]
+fn an_icache_geometry_the_chip_lacks_refuses() {
+    const WAY_MODE: u32 = 1 << 1;
+    const SIZE_MODE: u32 = 1 << 2;
+    const BLOCKSIZE_MODE: u32 = 1 << 3;
+    for ways in [0, WAY_MODE] {
+        let mut chip = icache_geometry_chip(SIZE_MODE | ways);
+        let halt = chip.run_until(c(2000));
+        assert!(
+            matches!(
+                halt,
+                Some(Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register("EXTMEM", "icache_geometry"), _)
+                ))
+            ),
+            "32 KB ICache, 16 B lines, ways bit {ways:#x}: got {halt:?}"
+        );
+    }
+    for ctrl in [
+        0,
+        WAY_MODE,
+        BLOCKSIZE_MODE,
+        WAY_MODE | BLOCKSIZE_MODE,
+        SIZE_MODE | BLOCKSIZE_MODE,
+        SIZE_MODE | WAY_MODE | BLOCKSIZE_MODE,
+    ] {
+        let mut chip = icache_geometry_chip(ctrl);
+        assert_eq!(chip.run_until(c(2000)), None, "ctrl {ctrl:#x}");
+        assert_eq!(chip.load_word(DATA_SRAM).unwrap(), 0x11, "ctrl {ctrl:#x}");
+    }
+}
+
+/// ESP32-S3 TRM v1.8 §4.3.3.2 and IDF v5.5.1 `Kconfig.cache`
+/// (`ESP32S3_DATA_CACHE_LINE_16B` depends on a 16 KB or 32 KB data cache): a 64 KB DCache has
+/// no 16-byte lines. A PSRAM load or store through one ends the run, and the 32 KB DCache with
+/// 16-byte lines runs.
+#[test]
+fn a_dcache_geometry_the_chip_lacks_refuses() {
+    let chip = |ctrl: u32, store: bool| {
+        let (mut p, b) = begin_psram_program(&[EXTMEM_DCACHE_CTRL, ctrl, 0x3c00_0000]);
+        p.l32r(7, b).l32r(8, b + 1).rri8(6, 8, 7, 0).l32r(4, b + 2);
+        if store {
+            p.rri8(6, 8, 4, 0);
+        } else {
+            p.rri8(2, 5, 4, 0);
+        }
+        p.raw(&LOOP);
+        setup_chip(p.chip(), true, &[(0, 0x8000)])
+    };
+    // Enable, `SIZE_MODE` 64 KB, `BLOCKSIZE_MODE` 16 B.
+    for store in [false, true] {
+        let halt = chip(1 | 1 << 2, store).run_until(c(1000));
+        assert!(
+            matches!(
+                halt,
+                Some(Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register("EXTMEM", "dcache_geometry"), _)
+                ))
+            ),
+            "64 KB DCache, 16 B lines, store {store}: got {halt:?}"
+        );
+        // 32 KB with 16 B lines, and 64 KB with 32 B and 64 B lines.
+        for ctrl in [1, 1 | 1 << 2 | 1 << 3, 1 | 1 << 2 | 2 << 3] {
+            assert_eq!(
+                chip(ctrl, store).run_until(c(1000)),
+                None,
+                "ctrl {ctrl:#x}, store {store}"
+            );
+        }
+    }
+}

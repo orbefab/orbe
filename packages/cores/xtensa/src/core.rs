@@ -899,7 +899,7 @@ impl<C: Config> Core<C> {
     /// and the table holds the PC at that version, the core runs the kept decode without
     /// fetching, and stops where the fetch would. A fetch the bus times, as
     /// [`Bus::fetch_timed`] says, is made every time, and its stall cycles pass before the op
-    /// runs.
+    /// runs, or before the handler when the fetch or the decode raises.
     fn fetch<B: Bus>(&mut self, bus: &mut B) -> Result<usize, Trap> {
         let pc = self.pc;
         let version = bus.code_version();
@@ -910,9 +910,9 @@ impl<C: Config> Core<C> {
             return Ok(slot);
         }
         let word = pc & !3;
-        let low = bus
-            .fetch(self.cycle, word)
-            .map_err(|exit| exit_trap(exit, pc))?;
+        let low = bus.fetch(self.cycle, word);
+        let mut timed = self.stall_fetch(bus, word);
+        let low = low.map_err(|exit| exit_trap(exit, pc))?;
         let offset = pc & 3;
         let Some(len) = C::insn_len((low >> (8 * offset)) as u8) else {
             return Err(Trap::Exception(Cause::IllegalInstruction, None));
@@ -921,16 +921,12 @@ impl<C: Config> Core<C> {
         let mut both = u64::from(low);
         if end > 4 {
             let next = word.wrapping_add(4);
-            let high = bus
-                .fetch(self.cycle, next)
-                .map_err(|exit| exit_trap(exit, next))?;
+            let high = bus.fetch(self.cycle, next);
+            timed |= self.stall_fetch(bus, next);
+            let high = high.map_err(|exit| exit_trap(exit, next))?;
             both |= u64::from(high) << 32;
         }
         let raw = ((both >> (8 * offset)) as u32) & (u32::MAX >> (32 - 8 * u32::from(len)));
-        let timed = bus.fetch_timed(word) || (end > 4 && bus.fetch_timed(word.wrapping_add(4)));
-        if timed {
-            self.cycle.0 += bus.take_wait_cycles();
-        }
         self.decodes
             .get_or::<C>(pc, len, raw, version, timed, || {
                 match C::decode(&raw.to_le_bytes()[..usize::from(len)], pc) {
@@ -939,6 +935,19 @@ impl<C: Config> Core<C> {
                 }
             })
             .ok_or(Trap::Exception(Cause::IllegalInstruction, None))
+    }
+
+    /// Adds the stall cycles of the fetch of the word at `word` the bus just made, when the bus
+    /// times that fetch, and returns whether it does. The core calls it after every fetch,
+    /// whether the fetch returned the word or raised, so the stall passes before the op the
+    /// fetch reads or before the handler its raise enters, and none is left for a later access.
+    #[inline]
+    fn stall_fetch<B: Bus>(&mut self, bus: &mut B, word: u32) -> bool {
+        let timed = bus.fetch_timed(word);
+        if timed {
+            self.cycle.0 += bus.take_wait_cycles();
+        }
+        timed
     }
 
     /// Loads the bytes from `addr`, little-endian, one bus access per aligned part.

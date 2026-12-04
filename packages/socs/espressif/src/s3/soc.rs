@@ -762,6 +762,13 @@ impl Soc {
             // through the cache.
             self.code.moved();
         }
+        if !psram.icache_geometry_exists() {
+            self.ending = Some(Ending::Refused(Refused::Register(
+                "EXTMEM",
+                "icache_geometry",
+            )));
+            return Err(Exit::Stop);
+        }
         if let Some(word) = psram.icache_hit(addr) {
             return Ok(Some(word));
         }
@@ -2520,6 +2527,13 @@ impl Soc {
                     return Err(Exit::Stop);
                 }
                 let psram = self.psram.as_deref_mut().expect("psram enabled");
+                if !psram.dcache_geometry_exists() {
+                    self.ending = Some(Ending::Refused(Refused::Register(
+                        "EXTMEM",
+                        "dcache_geometry",
+                    )));
+                    return Err(Exit::Stop);
+                }
                 if (phys as usize) + (width.bytes() as usize) <= psram.size() {
                     let (value, wait) = psram.load(phys, width);
                     self.wait_cycles += wait;
@@ -2636,6 +2650,13 @@ impl Soc {
                     return Err(Exit::Stop);
                 }
                 let psram = self.psram.as_deref_mut().expect("psram enabled");
+                if !psram.dcache_geometry_exists() {
+                    self.ending = Some(Ending::Refused(Refused::Register(
+                        "EXTMEM",
+                        "dcache_geometry",
+                    )));
+                    return Err(Exit::Stop);
+                }
                 if (phys as usize) + (width.bytes() as usize) <= psram.size() {
                     let wait = psram.store(phys, width, value);
                     self.wait_cycles += wait;
