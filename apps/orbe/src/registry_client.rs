@@ -454,7 +454,7 @@ fn install_block(
     }
     let owned: Vec<(String, Vec<u8>)> = files
         .iter()
-        .filter(|(path, _)| *path != "block.jsonc" && !path.starts_with("parts/"))
+        .filter(|(path, _)| *path != "block.jsonc")
         .map(|(path, bytes)| (path.clone(), bytes.clone()))
         .collect();
     let kept = block_conflicts(root, dir, &block.head.name, &owned)?;
@@ -1896,15 +1896,22 @@ impl Client {
         let got = self.fetch(&url, MAX_BYTES)?;
         self.index_url.clone_from(&got.url);
         let url = got.url;
-        serde_json::from_slice(&got.bytes)
-            .map_err(|error| registry(&url, &format!("is not a registry index: {error}"), NETWORK))
+        orbe_registry::read_index(&got.bytes).map_err(|detail| {
+            // A cut-off download does not parse. Text the registry wrote is not the network's.
+            let hint = if detail.starts_with("is not ") {
+                NETWORK
+            } else {
+                ""
+            };
+            registry(&url, &detail, hint)
+        })
     }
 
     fn record(&mut self, row: &Row) -> Result<(String, Item), Fail> {
         let url = resolve(&self.index_url, &row.url)?;
         let bytes = self.checked(&url, &row.sha256, row.bytes, "its index row")?;
-        let item: Item = serde_json::from_slice(&bytes)
-            .map_err(|error| registry(&url, &format!("is not a registry record: {error}"), ""))?;
+        let item =
+            orbe_registry::read_item(&bytes).map_err(|detail| registry(&url, &detail, ""))?;
         if item.kind() != row.kind {
             return Err(registry(
                 &url,
@@ -1929,6 +1936,7 @@ impl Client {
         for file in &head.files {
             let url = resolve(record_url, &file.url)?;
             let bytes = self.checked(&url, &file.sha256, file.bytes, "its record")?;
+            clean_text(&url, &file.path, &bytes)?;
             files.insert(file.path.clone(), bytes);
         }
         orbe_registry::validate_record(&head.files, Some(&files), &head.hash)
@@ -1960,6 +1968,7 @@ impl Client {
         let part_url = resolve(&url, &part_file.url)?;
         let part_bytes =
             self.checked(&part_url, &part_file.sha256, part_file.bytes, "its record")?;
+        clean_text(&part_url, &part_file.path, &part_bytes)?;
         let value =
             jsonc_value(&part_bytes).ok_or_else(|| registry(&part_url, "is not JSON", ""))?;
         let anchors_name = format!("{id}.anchors.json");
@@ -1971,6 +1980,7 @@ impl Client {
         {
             let anchors_url = resolve(&url, &file.url)?;
             let bytes = self.checked(&anchors_url, &file.sha256, file.bytes, "its record")?;
+            clean_text(&anchors_url, &file.path, &bytes)?;
             jsonc_value(&bytes)
                 .and_then(|value| value.get("anchors").and_then(Value::as_array).cloned())
                 .unwrap_or_default()
@@ -2078,7 +2088,7 @@ impl Client {
             }
             got.bytes.clone()
         };
-        let item: Item = serde_json::from_slice(&bytes).ok()?;
+        let item = orbe_registry::read_item(&bytes).ok()?;
         if item.kind() != row.kind {
             return None;
         }
@@ -2172,6 +2182,15 @@ struct Blob {
     url: String,
     sha: String,
     size: u64,
+}
+
+/// Step 6 of "Verify what you fetch": a text file holds no control character, so nothing
+/// orbe prints from it, or a project shows, drives a terminal.
+fn clean_text(url: &str, path: &str, bytes: &[u8]) -> Result<(), Fail> {
+    match orbe_registry::text_problem(path, bytes) {
+        Some(problem) => Err(registry(url, &format!("is `{path}`, which {problem}"), "")),
+        None => Ok(()),
+    }
 }
 
 /// Steps 5 and 6 of "Verify what you fetch". Nothing is fetched here.

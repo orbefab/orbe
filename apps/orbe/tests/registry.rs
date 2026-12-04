@@ -938,12 +938,14 @@ fn a_file_that_ships_in_its_folder_is_published() {
     manifest(&src);
     let folder = src.join("parts/atmega328p-dip28");
     copy_tree(&repo().join("parts/atmega328p-dip28"), &folder);
-    let scene = "{ \"format\": 1, \"parts\": { \"mcu\": { \"type\": \"atmega328p-dip28\", \"firmware\": \"sketch.hex\" } }, \"ground\": \"mcu.GND\" }\n";
+    let scene = "{ \"format\": 1, \"parts\": { \"mcu\": { \"type\": \"atmega328p-dip28\", \"firmware\": \"build/sketch.hex\" } }, \"ground\": \"mcu.GND\" }\n";
     put_block(&src, "blink", "atmega328p-dip28", scene);
-    std::fs::write(src.join("blocks/blink/sketch.hex"), &hex).unwrap();
+    std::fs::create_dir_all(src.join("blocks/blink/build")).unwrap();
+    std::fs::write(src.join("blocks/blink/build/sketch.hex"), &hex).unwrap();
     let project = dir.path().join("project");
     installed_project(&project, scene, &[("atmega328p-dip28", &folder)]);
-    std::fs::write(project.join("sketch.hex"), &hex).unwrap();
+    std::fs::create_dir_all(project.join("build")).unwrap();
+    std::fs::write(project.join("build/sketch.hex"), &hex).unwrap();
     assert_published(
         &src,
         &project,

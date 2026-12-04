@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use orbe_scene::{Diagnostic, Folder, Missing, Version};
 use schemars::generate::SchemaSettings;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub use installed::place_part;
@@ -340,6 +341,10 @@ pub fn build(src: &Path) -> Result<Registry, Error> {
     };
     let mut items: Vec<Item> = cards.into_iter().map(Item::from).collect();
     items.extend(block_cards.into_iter().map(Item::from));
+    for item in &items {
+        validate_item(item)
+            .map_err(|detail| Error::Invalid(format!("{} {detail}", item.address())))?;
+    }
     items.sort_by(|a, b| a.head().name.cmp(&b.head().name));
 
     let mut output = BTreeMap::new();
@@ -544,6 +549,155 @@ pub fn path_problem(path: &str) -> Option<&'static str> {
     None
 }
 
+/// The files a Block ships, for a message that names them.
+pub const BLOCK_FILES: &str = "block.jsonc, scene.jsonc, README.md, firmware/NOTICE, firmware/LICENSE-<name>, the sketch's .ino, .h, .c and .cpp files in firmware/<sketch>/, its .hex and .bin images in build/, and .test and .screen files in tests/";
+
+/// Whether `path` is a file a Block ships: [`BLOCK_FILES`]. Every name in it starts with a
+/// letter, a digit or `_`, and holds only those, `-` and `.`. `orbe add` writes every file of
+/// a Block but `block.jsonc` into the project, so a Block can write nothing else there.
+pub fn is_block_file(path: &str) -> bool {
+    let names: Vec<&str> = path.split('/').collect();
+    if !names.iter().all(|name| is_plain_name(name)) {
+        return false;
+    }
+    let ends = |name: &str, extensions: &[&str]| {
+        name.rsplit_once('.')
+            .is_some_and(|(stem, extension)| !stem.is_empty() && extensions.contains(&extension))
+    };
+    match names.as_slice() {
+        ["block.jsonc" | "scene.jsonc" | "README.md"] | ["firmware", "NOTICE"] => true,
+        ["firmware", name] => name.len() > "LICENSE-".len() && name.starts_with("LICENSE-"),
+        ["firmware", _, name] => ends(name, &["ino", "h", "c", "cpp"]),
+        ["build", name] => ends(name, &["hex", "bin"]),
+        ["tests", name] => ends(name, &["test", "screen"]),
+        _ => false,
+    }
+}
+
+fn is_plain_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
+}
+
+/// The first control character in `text` other than a newline or a tab. Text a registry
+/// serves holds none, so no terminal that shows it runs an escape sequence from it.
+pub fn control_char(text: &str) -> Option<char> {
+    text.chars()
+        .find(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+}
+
+/// Where in `value` a string or a key holds a [`control_char`], such as
+/// `` `notSimulated[0].text` ``. `None` when nothing does. What it names holds only clean keys.
+fn control_at(value: &Value, at: &str) -> Option<String> {
+    match value {
+        Value::String(text) => control_char(text).map(|_| format!("`{at}`")),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .find_map(|(i, item)| control_at(item, &format!("{at}[{i}]"))),
+        Value::Object(fields) => fields.iter().find_map(|(key, item)| {
+            if control_char(key).is_some() {
+                return Some(if at.is_empty() {
+                    "a key".to_string()
+                } else {
+                    format!("a key of `{at}`")
+                });
+            }
+            let path = if at.is_empty() {
+                key.clone()
+            } else {
+                format!("{at}.{key}")
+            };
+            control_at(item, &path)
+        }),
+        _ => None,
+    }
+}
+
+fn control_problem(value: &Value) -> Result<(), String> {
+    match control_at(value, "") {
+        Some(at) => Err(format!(
+            "holds a control character in {at}, and registry text holds none but newline and tab"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Parses `bytes` as JSON, refusing any control character [`control_char`] names before the
+/// fields are read, so no message about a field can carry one.
+fn parse_clean<T: serde::de::DeserializeOwned>(bytes: &[u8], what: &str) -> Result<T, String> {
+    let value: Value =
+        serde_json::from_slice(bytes).map_err(|error| format!("is not {what}: {error}"))?;
+    control_problem(&value)?;
+    serde_json::from_slice(bytes).map_err(|error| format!("is not {what}: {error}"))
+}
+
+/// The index in `bytes`. The error is the detail after the index URL.
+pub fn read_index(bytes: &[u8]) -> Result<Index, String> {
+    parse_clean(bytes, "a registry index")
+}
+
+/// The record in `bytes`, when [`validate_item`] accepts it. The error is the detail after the
+/// record URL.
+pub fn read_item(bytes: &[u8]) -> Result<Item, String> {
+    let item: Item = parse_clean(bytes, "a registry record")?;
+    block_files_problem(&item)?;
+    Ok(item)
+}
+
+/// Why a client would refuse `item`: a text field holds a control character, or a Block lists
+/// a file a Block does not ship. The sentence is the detail after the record URL.
+pub fn validate_item(item: &Item) -> Result<(), String> {
+    control_problem(&serde_json::to_value(item).expect("a record serializes"))?;
+    block_files_problem(item)
+}
+
+fn block_files_problem(item: &Item) -> Result<(), String> {
+    let Item::Block(block) = item else {
+        return Ok(());
+    };
+    match block
+        .head
+        .files
+        .iter()
+        .find(|file| !is_block_file(&file.path))
+    {
+        Some(file) => Err(format!(
+            "lists `{}`, and a Block ships only {BLOCK_FILES}",
+            file.path
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Why the file at `path`, with `bytes`, is not text a registry serves. A `.jsonc`, `.json`,
+/// `.md`, `.test` or `.screen` file is text orbe reads or a project shows, so it is UTF-8 with
+/// no [`control_char`], written or, in JSON, escaped. `None` for every other file.
+pub fn text_problem(path: &str, bytes: &[u8]) -> Option<String> {
+    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    if !["jsonc", "json", "md", "test", "screen"].contains(&extension) {
+        return None;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Some("is not UTF-8 text".to_string());
+    };
+    if control_char(text).is_some() {
+        return Some(
+            "holds a control character, and registry text holds none but newline and tab"
+                .to_string(),
+        );
+    }
+    if matches!(extension, "jsonc" | "json")
+        && let Ok(Some(value)) =
+            jsonc_parser::parse_to_serde_value(text, &jsonc_parser::ParseOptions::default())
+    {
+        return control_problem(&value).err();
+    }
+    None
+}
+
 /// The item folders in `src/<kind>/`, by id, each with every published file below it.
 /// Build output is left out. A missing `src/<kind>/` holds none.
 fn folders(src: &Path, kind: &str) -> Result<BTreeMap<String, Folder>, Error> {
@@ -588,6 +742,14 @@ fn folders(src: &Path, kind: &str) -> Result<BTreeMap<String, Folder>, Error> {
                 return Err(Error::Invalid(format!(
                     "{kind}/{id} holds `{other}` and `{rel}`, which are one file on a disk that ignores case"
                 )));
+            }
+            if kind == "blocks" && !is_block_file(rel) {
+                return Err(Error::Invalid(format!(
+                    "{kind}/{id}/{rel} is not a file a Block ships. A Block ships only {BLOCK_FILES}"
+                )));
+            }
+            if let Some(problem) = text_problem(rel, &files[rel]) {
+                return Err(Error::Invalid(format!("{kind}/{id}/{rel} {problem}")));
             }
         }
         found.insert(id, files);

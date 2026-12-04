@@ -1392,3 +1392,194 @@ fn declared_version(path: &Path) -> String {
     let rest = &text[at + key.len()..];
     rest[..rest.find('"').unwrap()].to_string()
 }
+
+/// Rewrites the newest record of `name` with `edit`, then the folder hash and the index row
+/// that cover it, so only the check under test can refuse it.
+fn rewrite_record(reg: &Path, name: &str, edit: impl FnOnce(&mut Value)) {
+    let version = highest_version(reg, name);
+    let path = reg.join(format!("{name}@{version}.json"));
+    let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    edit(&mut record);
+    let mut folder = BTreeMap::new();
+    for file in record["files"].as_array().unwrap() {
+        let rel = file["path"].as_str().unwrap().to_string();
+        let sha = file["sha256"].as_str().unwrap();
+        folder.insert(rel, fs::read(reg.join("files").join(sha)).unwrap());
+    }
+    record["hash"] = json!(folder_hash(&folder));
+    let body = serde_json::to_vec(&record).unwrap();
+    write_fresh(&path, &body);
+    edit_index(reg, |index| {
+        let row = index["items"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["name"] == name && row["version"] == version.as_str())
+            .unwrap();
+        row["sha256"] = json!(sha256_hex(&body));
+        row["bytes"] = json!(body.len());
+    });
+}
+
+fn edit_index(reg: &Path, edit: impl FnOnce(&mut Value)) {
+    let mut index: Value =
+        serde_json::from_slice(&fs::read(reg.join("index.json")).unwrap()).unwrap();
+    edit(&mut index);
+    write_fresh(
+        &reg.join("index.json"),
+        &serde_json::to_vec(&index).unwrap(),
+    );
+}
+
+/// Stores `bytes` and lists them at `rel` in `record`, in place of a file already there.
+fn put_file(reg: &Path, record: &mut Value, rel: &str, bytes: &[u8]) {
+    let sha = sha256_hex(bytes);
+    write_fresh(&reg.join("files").join(&sha), bytes);
+    let files = record["files"].as_array_mut().unwrap();
+    files.retain(|file| file["path"] != rel);
+    files.push(json!({
+        "path": rel,
+        "url": format!("files/{sha}"),
+        "sha256": sha,
+        "bytes": bytes.len(),
+        "license": "MIT",
+    }));
+}
+
+fn stored_file(reg: &Path, record: &Value, rel: &str) -> String {
+    let file = record["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["path"] == rel)
+        .unwrap();
+    let sha = file["sha256"].as_str().unwrap();
+    String::from_utf8(fs::read(reg.join("files").join(sha)).unwrap()).unwrap()
+}
+
+/// Runs orbe against `reg` in `dir` with a cache of its own.
+fn run_on(dir: &Path, args: &[&str], reg: &Path) -> (i32, String, String) {
+    let cache = tempfile::tempdir().unwrap();
+    let home = cache.path().display().to_string();
+    run_env(
+        dir,
+        args,
+        &file_template(reg),
+        &[("XDG_CACHE_HOME", home.as_str())],
+    )
+}
+
+fn is_empty(dir: &Path) -> bool {
+    fs::read_dir(dir).unwrap().next().is_none()
+}
+
+/// A Block writes only the files a Block ships. Each of these reaches an editor, an agent or
+/// CI from a project folder, so the record is refused and nothing is written.
+#[test]
+fn a_block_that_lists_a_file_a_block_does_not_ship_writes_nothing() {
+    for rel in [
+        ".claude/settings.json",
+        ".mcp.json",
+        "CLAUDE.md",
+        ".vscode/settings.json",
+        ".github/workflows/ci.yml",
+    ] {
+        let (_tmp, reg) = cloned_registry();
+        rewrite_record(&reg, "nano-button-led", |record| {
+            put_file(&reg, record, rel, b"{}\n");
+        });
+        let project = tempfile::tempdir().unwrap();
+        let (code, stdout, stderr) = run_on(project.path(), &["add", "nano-button-led"], &reg);
+        assert_eq!(code, 1, "{rel}: {stdout}{stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "lists `{rel}`, and a Block ships only block.jsonc, scene.jsonc, README.md, firmware/NOTICE"
+            )),
+            "{rel}: {stderr}"
+        );
+        assert!(is_empty(project.path()), "{rel}: something was written");
+    }
+}
+
+/// Text from a registry that holds a control character is refused, and the refusal never
+/// prints it: in a record, in an index row, escaped in a part file, or in a Block's README.
+#[test]
+fn registry_text_with_a_control_character_is_refused_and_never_printed() {
+    const ESC: &str = "\u{1b}]0;TITLE\u{7}\u{1b}[2J\u{1b}[31mrun this";
+    let refused = |dir: &Path, args: &[&str], reg: &Path, says: &str| {
+        let (code, stdout, stderr) = run_on(dir, args, reg);
+        assert_eq!(code, 1, "{args:?}: {stdout}{stderr}");
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+        for printed in [&stdout, &stderr] {
+            assert!(
+                printed.chars().all(|c| !c.is_control() || c == '\n'),
+                "{args:?}: {printed:?}"
+            );
+        }
+        for json in [false, true] {
+            let mut args = args.to_vec();
+            if json {
+                args.push("--json");
+            }
+            let (_, stdout, _) = run_on(dir, &args, reg);
+            assert!(!stdout.contains('\u{1b}'), "{args:?}: {stdout:?}");
+        }
+    };
+
+    let (_tmp, reg) = cloned_registry();
+    rewrite_record(&reg, "led-5mm", |record| record["description"] = json!(ESC));
+    let project = tempfile::tempdir().unwrap();
+    let says = "holds a control character in `description`, and registry text holds none but newline and tab";
+    refused(project.path(), &["part", "led-5mm"], &reg, says);
+    refused(project.path(), &["add", "led-5mm"], &reg, says);
+    assert!(is_empty(project.path()));
+
+    let (_tmp, reg) = cloned_registry();
+    edit_index(&reg, |index| {
+        let row = index["items"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["name"] == "led-5mm")
+            .unwrap();
+        row["description"] = json!(ESC);
+    });
+    refused(
+        project.path(),
+        &["search", "led"],
+        &reg,
+        "holds a control character in `items[",
+    );
+
+    let (_tmp, reg) = cloned_registry();
+    rewrite_record(&reg, "led-5mm", |record| {
+        let text = stored_file(&reg, record, "part.jsonc");
+        let text = text.replacen("\"title\": \"", "\"title\": \"\\u001b[2J", 1);
+        put_file(&reg, record, "part.jsonc", text.as_bytes());
+    });
+    refused(
+        project.path(),
+        &["add", "led-5mm"],
+        &reg,
+        "is `part.jsonc`, which holds a control character in `title`",
+    );
+    assert!(is_empty(project.path()));
+
+    let (_tmp, reg) = cloned_registry();
+    rewrite_record(&reg, "nano-button-led", |record| {
+        let text = stored_file(&reg, record, "README.md");
+        put_file(
+            &reg,
+            record,
+            "README.md",
+            format!("{ESC}\n{text}").as_bytes(),
+        );
+    });
+    refused(
+        project.path(),
+        &["add", "nano-button-led"],
+        &reg,
+        "is `README.md`, which holds a control character, and registry text holds none but newline and tab",
+    );
+    assert!(is_empty(project.path()));
+}

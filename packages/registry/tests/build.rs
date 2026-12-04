@@ -748,3 +748,80 @@ fn a_listed_parts_description_is_one_or_two_short_sentences() {
         over.join("\n")
     );
 }
+
+/// Files that reach an editor, an agent or CI from a project folder. A Block that holds one is
+/// refused, so the registry never serves a record that lists it.
+const NOT_BLOCK_FILES: [&str; 5] = [
+    ".claude/settings.json",
+    ".mcp.json",
+    "CLAUDE.md",
+    ".vscode/settings.json",
+    ".github/workflows/ci.yml",
+];
+
+#[test]
+fn a_block_that_holds_a_file_a_block_does_not_ship_does_not_build() {
+    for rel in NOT_BLOCK_FILES {
+        let src = third_party();
+        put(src.path(), &format!("blocks/lamp-demo/{rel}"), "{}\n");
+        let message = invalid(src.path());
+        assert!(
+            message.starts_with(&format!(
+                "blocks/lamp-demo/{rel} is not a file a Block ships. A Block ships only block.jsonc, scene.jsonc, README.md"
+            )),
+            "{rel}: {message}"
+        );
+    }
+    let src = third_party();
+    for rel in [
+        "README.md",
+        "firmware/NOTICE",
+        "firmware/LICENSE-runtime",
+        "firmware/lamp/lamp.ino",
+        "firmware/lamp/pins.h",
+        "build/lamp.ino.hex",
+        "tests/lamp.test",
+        "tests/lamp.screen",
+    ] {
+        put(src.path(), &format!("blocks/lamp-demo/{rel}"), "text\n");
+    }
+    build(src.path()).expect("a Block of the files a Block ships builds");
+}
+
+/// Text that orbe prints or a project shows holds no control character, written or escaped.
+#[test]
+fn text_with_a_control_character_does_not_build() {
+    let src = third_party();
+    put(
+        src.path(),
+        "parts/lamp/part.jsonc",
+        &LAMP.replace(
+            "\"title\": \"Lamp\",",
+            "\"title\": \"Lamp\",\n  \"summary\": \"\\u001b]0;title\\u0007\\u001b[2JA lamp.\",",
+        ),
+    );
+    assert_eq!(
+        invalid(src.path()),
+        "parts/lamp/part.jsonc holds a control character in `summary`, and registry text holds none but newline and tab"
+    );
+    let src = third_party();
+    put(
+        src.path(),
+        "blocks/lamp-demo/README.md",
+        "# Lamp\u{1b}[2J\n",
+    );
+    assert_eq!(
+        invalid(src.path()),
+        "blocks/lamp-demo/README.md holds a control character, and registry text holds none but newline and tab"
+    );
+    let src = third_party();
+    put(
+        src.path(),
+        "blocks/lamp-demo/tests/lamp.test",
+        "\u{9b}31m\n",
+    );
+    assert!(
+        invalid(src.path())
+            .starts_with("blocks/lamp-demo/tests/lamp.test holds a control character")
+    );
+}
