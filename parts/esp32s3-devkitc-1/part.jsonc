@@ -14,12 +14,13 @@
 // R7, R8, R9, R13 and R17 are 0 ohm, 1%, and resistor-0603 cannot be 0, so
 // each is a wire. R24, the sheet's 0 ohm on the module's 3V3 feed, is the
 // wire from the regulator output to the module.
-// The sheet also shows R11 5.1k and D5, the red power LED, C6 1 uF on
-// CHIP_PU, R16 1k on the bridge RSTb, R14 10k marked NC, C13, C14 and C15
-// marked NC, and R19 22.1k with R18 47.5k and C12 1 uF on the bridge VBUS
-// pin. None of those is placed: the chip model has no reset pin, and the
-// bridge model does not read RSTb or VBUS. The populated rail capacitors
-// on VCC_3V3 (C1, C2, C9, C10, C11) and VCC_5V (C3, C7, C8) are placed:
+// The sheet also shows R11 5.1k and D5, the red power LED, R16 1k on the
+// bridge RSTb, R14 10k marked NC, C13, C14 and C15 marked NC, and R19
+// 22.1k with R18 47.5k and C12 1 uF on the bridge VBUS pin. None of those
+// is placed: the bridge model does not read RSTb or VBUS. C6 1 uF sits on
+// CHIP_PU to GND with R5 10k from ESP_3V3 for the EN RC reset delay. The
+// populated rail capacitors on VCC_3V3 (C1, C2, C9, C10, C11) and VCC_5V
+// (C3, C7, C8) are placed:
 // they hold the rails up through a fast load step or a supply loss, and
 // VCC_5V can also be fed from the 5V header pin. Q1 and Q2 with R10 and
 // R12, the auto-program circuit from the bridge's DTR and RTS to CHIP_PU
@@ -28,7 +29,7 @@
 {
   "format": 7,
   "part": "esp32s3-devkitc-1",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "title": "ESP32-S3-DevKitC-1 v1.1",
   "summary": "ESP32-S3-DevKitC-1 v1.1 with the N16R8 module. Two 1x22 headers, USB-UART on U0RXD, and the addressable RGB LED on GPIO38.",
   "tags": ["board", "microcontroller", "esp32-s3", "usb", "esp32", "esp32s3", "devkit"],
@@ -72,6 +73,7 @@
     "c1": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C1, 10uF/25V(20%), VCC_3V3 to GND at U4 3V3", "basis": "nominal" } } } },
     "c2": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C2, 0.1uF/50V(10%), VCC_3V3 to GND at U4 3V3", "basis": "nominal" } } } },
     "c3": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C3, 10uF/25V(20%), VCC_5V to GND at J2", "basis": "nominal" } } } },
+    "c6": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C6, 1uF/16V(10%), CHIP_PU to GND", "basis": "nominal" } } } },
     "c7": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C7, 10uF/25V(20%), VCC_5V to GND at U2 VIN", "basis": "nominal" } } } },
     "c8": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C8, 0.1uF/50V(10%), VCC_5V to GND at U2 VIN", "basis": "nominal" } } } },
     "c9": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C9, 0.1uF/50V(10%), VCC_3V3 to GND at U2 VOUT", "basis": "nominal" } } } },
@@ -115,6 +117,8 @@
     ["ldo.OUT", "c11.a", { "kind": "trace" }],
     ["j2.GND", "c11.b", { "kind": "trace" }],
     ["r_en.b", "mod.EN", { "kind": "trace" }],
+    ["mod.EN", "c6.a", { "kind": "trace" }],
+    ["j2.GND", "c6.b", { "kind": "trace" }],
     ["mod.EN", "sw_reset.a", { "kind": "trace" }],
     ["mod.IO0", "sw_boot.a", { "kind": "trace" }],
     ["bridge.TXD", "mod.RXD0", { "kind": "trace" }],
@@ -214,8 +218,9 @@
   // sheet prints 10K(1%) and does not name the body. Length along X.
   // c1, c3, c7, c10 and c11 are the centres of the 0.8 by 0.9 mm 0603 lands
   // on a 1.65 mm pitch (C1 runs along Y; C3, C7, C10 and C11 run along X).
-  // c2, c8 and c9 are the centres of the 0.508 squares on a 1.016 pitch
-  // running along Y; those lands are smaller than this 0603.
+  // c2, c6, c8 and c9 are the centres of the 0.508 squares on a 1.016 pitch
+  // (c6 runs along X beside R5; c2, c8 and c9 run along Y); those lands are
+  // smaller than this 0603.
   "layout": {
     "mod": { "at": [0.05, 24.9575, 1.6] },
     "j1": { "at": [-11.43, 3.1975, 1.6], "rotate": [0, 0, 270] },
@@ -241,6 +246,7 @@
     "c1": { "at": [-6.1700, 8.2466, 1.6], "rotate": [0, 0, 90] },
     "c2": { "at": [-5.6618, 4.1832, 1.6], "rotate": [0, 0, 90] },
     "c3": { "at": [0.0222, -18.3725, 1.6] },
+    "c6": { "at": [-0.2032, 9.0043, 1.6] },
     "c7": { "at": [-5.4078, 2.4074, 1.6] },
     "c8": { "at": [-4.3948, 4.1832, 1.6], "rotate": [0, 0, 90] },
     "c9": { "at": [-6.5529, 4.1832, 1.6], "rotate": [0, 0, 90] },
@@ -267,12 +273,12 @@
     }
   ],
   "not_simulated": [
-    { "what": "RST", "pins": ["RST"], "why": "On the real board RST resets the ESP32-S3, and the simulated chip has no reset pin, so this pin does nothing." },
     { "what": "GPIO35, GPIO36 and GPIO37", "pins": ["GPIO35", "GPIO36", "GPIO37"], "why": "On the real octal-PSRAM module these pins belong to the PSRAM, so the simulation leaves them unconnected though the header brings them out." },
     { "what": "the second USB 5 V", "why": "The real board feeds 5 V from either USB port through diodes, and the simulated board feeds it from the UART port only." },
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32-S3 into its bootloader for an upload, and the simulated board runs no upload." },
+    { "what": "download boot", "pins": ["GPIO0"], "why": "Holding BOOT while RST releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
     { "what": "the auto-program circuit's hold on GPIO0", "pins": ["GPIO0"], "why": "On the real board the upload circuit holds an idle GPIO0 near 3 V, so pinMode INPUT reads it high there and it floats here; INPUT_PULLUP works on both." },
-    { "what": "parts the sheet shows and this board does not place", "why": "The real board also carries a red power LED, a reset delay capacitor and a few bridge parts, and the simulated board leaves them out." },
+    { "what": "parts the sheet shows and this board does not place", "why": "The real board also carries a red power LED and a few bridge parts, and the simulated board leaves them out." },
     { "what": "supply current draw", "why": "The real board's current changes with CPU load, Wi-Fi and light sleep, and the simulated chip draws no active or sleep supply current." },
     { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." }
   ]

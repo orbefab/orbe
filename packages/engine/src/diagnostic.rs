@@ -2252,6 +2252,10 @@ impl Diagnostic {
                     ("RTC_CNTL", Setting::Register("pin_hold")) => {
                         "enabled pin hold (gpio_hold_en)".to_string()
                     }
+                    ("CHIP_PU", Setting::Register("download_boot")) => {
+                        "came out of CHIP_PU reset with GPIO0 low, the strap for download boot,"
+                            .to_string()
+                    }
                     (_, Setting::Transfer(setting)) => {
                         format!("started a {peripheral} transfer with setting {setting}")
                     }
@@ -2268,6 +2272,9 @@ impl Diagnostic {
                     }
                     ("GDMA", Setting::Register("reset_while_sending")) => {
                         "which the model does not run; ESP-IDF sets GDMA's reset when it restarts or panics, so the console holds any panic text"
+                    }
+                    ("CHIP_PU", Setting::Register("download_boot")) => {
+                        "and the model runs only the app in flash, not the ROM's download boot"
                     }
                     _ => "which the model does not run",
                 };

@@ -750,9 +750,10 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
     let (code, stdout, stderr) = orbe(&["part", "esp32s3-devkitc-1"]);
     assert_eq!(code, 0, "{stderr}");
     let gaps = not_simulated_of(&stdout);
-    assert!(gaps.starts_with("  RST (RST): "), "{gaps}");
+    assert!(gaps.starts_with("  GPIO35, GPIO36 and GPIO37 ("), "{gaps}");
+    assert!(!gaps.contains("RST (RST)"), "{gaps}");
     assert!(
-        gaps.contains("\n  mod  esp32s3-wroom-1-n16r8\n    EN (EN): "),
+        gaps.contains("\n  mod  esp32s3-wroom-1-n16r8\n    IO35, IO36 and IO37 ("),
         "{gaps}"
     );
     assert!(

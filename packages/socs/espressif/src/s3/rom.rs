@@ -19,6 +19,7 @@ pub(crate) const DROM_AT: u32 = 0x4004_0000;
 
 /// The ROM's bytes, and the SRAM bytes its `.data` sections hold, each as an address and its
 /// bytes.
+#[derive(Debug)]
 pub(crate) struct Image {
     pub(crate) rom: Arc<[u8]>,
     pub(crate) data: Vec<(u32, Vec<u8>)>,
