@@ -1,6 +1,7 @@
 //! Whole-chip tests for 8 MB octal DDR PSRAM over SPI0/SPI1 CS1, MMU bit 15 data-bus mapping,
-//! DCache timing and sync, chunk/rewind invariance, and loud refusals for ungated or unmodeled
-//! paths (instruction fetch/load from PSRAM, GDMA to/from PSRAM, ECC, and non-octal modes).
+//! DCache timing and sync, code run from PSRAM through the ICache, chunk/rewind invariance, and
+//! loud refusals for ungated or unmodeled paths (instruction-bus stores to PSRAM, GDMA to/from
+//! PSRAM, ECC, and non-octal modes).
 
 use super::*;
 
@@ -33,6 +34,11 @@ const EXTMEM_DCACHE_CTRL: u32 = EXTMEM + crate::s3::psram::EXTMEM_DCACHE_CTRL;
 const EXTMEM_DCACHE_SYNC_CTRL: u32 = EXTMEM + crate::s3::psram::EXTMEM_DCACHE_SYNC_CTRL;
 const EXTMEM_DCACHE_SYNC_ADDR: u32 = EXTMEM + crate::s3::psram::EXTMEM_DCACHE_SYNC_ADDR;
 const EXTMEM_DCACHE_SYNC_SIZE: u32 = EXTMEM + crate::s3::psram::EXTMEM_DCACHE_SYNC_SIZE;
+const EXTMEM_ICACHE_CTRL: u32 = EXTMEM + crate::s3::icache::EXTMEM_ICACHE_CTRL;
+const EXTMEM_ICACHE_SYNC_CTRL: u32 = EXTMEM + crate::s3::icache::EXTMEM_ICACHE_SYNC_CTRL;
+const EXTMEM_ICACHE_SYNC_ADDR: u32 = EXTMEM + crate::s3::icache::EXTMEM_ICACHE_SYNC_ADDR;
+const EXTMEM_ICACHE_SYNC_SIZE: u32 = EXTMEM + crate::s3::icache::EXTMEM_ICACHE_SYNC_SIZE;
+const MMU_TABLE: u32 = 0x600c_5000;
 
 const SYSCON_SRAM_ACE0_ATTR: u32 = SYSCON + 0x5c;
 
@@ -76,16 +82,31 @@ fn s32ri(t: u8, s: u8, offset_words: u8) -> [u8; 3] {
 /// 24-bit `NOP` (`0x0020f0`).
 const NOP24: [u8; 3] = [0xf0, 0x20, 0x00];
 
-/// 24-bit `JX as` (`op0=0, r=0, s=as, t=0, op1=0, op2=0, n=2` -> `0x0000_a0 | (s << 8)`).
-fn jx(s: u8) -> [u8; 3] {
-    [0xa0, s, 0x00]
+/// 24-bit `CALLX0 as` (`op0=0, n=0, m=3, s=as, r=0, op1=0, op2=0`).
+fn callx0(s: u8) -> [u8; 3] {
+    [0xc0, s, 0x00]
+}
+
+/// `movi a2, imm` then `ret`, as two little-endian words, the second padded with zeros.
+fn returns(imm: u8) -> [u32; 2] {
+    [u32::from_le_bytes([0x22, 0xa0, imm, 0x80]), 0]
 }
 
 /// Attaches a 64 KB blank flash, seeds the SPI0/EXTMEM/SYSCON registers that flash boot leaves
 /// present, maps the given MMU slots, optionally enables 8 MB octal PSRAM, and disables the
 /// flashboot watchdog.
-fn setup_chip(mut chip: Esp32s3, with_psram: bool, mmu_entries: &[(u32, u32)]) -> Esp32s3 {
-    let mut flash = Flash::new(vec![0xff; 0x1_0000].into());
+fn setup_chip(chip: Esp32s3, with_psram: bool, mmu_entries: &[(u32, u32)]) -> Esp32s3 {
+    setup_chip_with_flash(chip, vec![0xff; 0x1_0000], with_psram, mmu_entries)
+}
+
+/// [`setup_chip`] with `flash` as the flash's bytes.
+fn setup_chip_with_flash(
+    mut chip: Esp32s3,
+    flash: Vec<u8>,
+    with_psram: bool,
+    mmu_entries: &[(u32, u32)],
+) -> Esp32s3 {
+    let mut flash = Flash::new(flash.into());
     for &(slot, entry) in mmu_entries {
         flash.write_mmu(slot * 4, entry);
     }
@@ -103,6 +124,10 @@ fn setup_chip(mut chip: Esp32s3, with_psram: bool, mmu_entries: &[(u32, u32)]) -
         EXTMEM_DCACHE_SYNC_CTRL,
         EXTMEM_DCACHE_SYNC_ADDR,
         EXTMEM_DCACHE_SYNC_SIZE,
+        EXTMEM_ICACHE_CTRL,
+        EXTMEM_ICACHE_SYNC_CTRL,
+        EXTMEM_ICACHE_SYNC_ADDR,
+        EXTMEM_ICACHE_SYNC_SIZE,
         SYSCON_SRAM_ACE0_ATTR,
     ] {
         chip.soc.restore(addr, 0);
@@ -498,26 +523,11 @@ fn ungated_psram_is_refused_as_on_main() {
 
 #[test]
 fn unmodeled_psram_paths_refuse_loudly() {
-    // 1. Fetching instructions from IROM mapped to PSRAM (MMU bit 15) refuses loudly.
-    let mut jump = Program::new(&[0x4200_0000]);
-    jump.l32r(2, 0).raw(&jx(2));
-    let mut chip = setup_chip(jump.chip(), true, &[(0, 0x8000)]);
-    let halt = chip.run_until(c(200));
-    assert!(
-        matches!(
-            halt,
-            Some(Halt::Fault(
-                _,
-                Fault::Refused(Refused::Register("EXTMEM", "psram_fetch"), _)
-            ))
-        ),
-        "IROM PSRAM fetch: got {halt:?}"
-    );
-
-    // 2. Loading data through the IROM window mapped to PSRAM refuses loudly.
-    let mut iload = Program::new(&[0x4200_0000]);
-    iload.l32r(2, 0).rri8(2, 3, 2, 0).raw(&LOOP);
-    let mut chip = setup_chip(iload.chip(), true, &[(0, 0x8000)]);
+    // 1. Storing through the IROM window mapped to PSRAM refuses loudly. (Fetching and loading
+    //    through it run through the ICache; see `code_runs_from_psram_through_the_icache`.)
+    let mut istore = Program::new(&[0x4200_0000]);
+    istore.l32r(2, 0).rri8(6, 3, 2, 0).raw(&LOOP);
+    let mut chip = setup_chip(istore.chip(), true, &[(0, 0x8000)]);
     let halt = chip.run_until(c(200));
     assert!(
         matches!(
@@ -527,7 +537,7 @@ fn unmodeled_psram_paths_refuse_loudly() {
                 Fault::Refused(Refused::Register("EXTMEM", "psram_ibus"), _)
             ))
         ),
-        "IROM PSRAM load: got {halt:?}"
+        "IROM PSRAM store: got {halt:?}"
     );
 
     // 3. GDMA OUT transfer whose descriptor buffer points into PSRAM refuses loudly.
@@ -1109,4 +1119,294 @@ fn a_chip_pu_restart_keeps_the_attached_psram() {
     let mut chip = setup_chip(Program::new(&[]).raw(&LOOP).chip(), false, &[]);
     chip.reset_chip_pu();
     assert!(!chip.soc.has_psram());
+}
+
+/// The program of `code_runs_from_psram_through_the_icache`, and where it leaves its results:
+/// the word each call returned, from `DATA_SRAM`, then the `CCOUNT` before and after the first
+/// and the second call from `DATA_SRAM + 0x40`.
+fn psram_code_program() -> Program {
+    let f1 = returns(0x11);
+    let f2 = returns(0x22);
+    // A literal, then `l32r a2, <literal>` (`imm16 = -1`) and `ret`: the function loads its
+    // result through the instruction bus.
+    let f3 = [0x33, u32::from_le_bytes([0x21, 0xff, 0xff, 0x80]), 0];
+    let extra = [
+        DATA_SRAM,               // +0
+        0x3c00_0000,             // +1: data bus, MMU entry 0
+        0x3c01_0000,             // +2: data bus, MMU entry 1, PSRAM page 1
+        0x4200_0000,             // +3: instruction bus, MMU entry 0
+        EXTMEM_DCACHE_SYNC_CTRL, // +4
+        EXTMEM_ICACHE_SYNC_CTRL, // +5
+        f1[0],                   // +6
+        f2[0],                   // +7
+        f3[0],                   // +8
+        f3[1],                   // +9
+        0x4200_0004,             // +10: the third function's entry
+        MMU_TABLE,               // +11: MMU entry 0
+        0x8001,                  // +12: PSRAM page 1
+        EXTMEM_ICACHE_CTRL,      // +13
+        0x4202_0000,             // +14: instruction bus, MMU entry 2, flash page 0
+    ];
+    let (mut p, b) = begin_psram_program(&extra);
+    // ICache on: 16 KB, 8-way, 32-byte lines, as IDF's defaults for the S3 set it.
+    p.l32r(7, b + 13).movi(8, 0b1011).rri8(6, 8, 7, 0);
+    p.l32r(6, b) // a6 = DATA_SRAM
+        .l32r(10, b + 1) // a10 = the data bus at MMU entry 0
+        .l32r(11, b + 4) // a11 = DCACHE_SYNC_CTRL
+        .l32r(12, b + 5) // a12 = ICACHE_SYNC_CTRL
+        .l32r(9, b + 3); // a9 = the code address
+    let writeback = |p: &mut Program| {
+        p.movi(8, 2).rri8(6, 8, 11, 0); // DCache WRITEBACK, every line
+    };
+    let invalidate = |p: &mut Program| {
+        p.movi(8, 1).rri8(6, 8, 12, 0); // ICache INVALIDATE, every line
+    };
+    let call = |p: &mut Program, slot: u8| {
+        p.raw(&callx0(9)).rri8(6, 2, 6, slot);
+    };
+
+    // A flash function before the ICache runs: the flash costs no wait.
+    p.l32r(9, b + 14);
+    call(&mut p, 0); // +0: 0x55
+    p.l32r(9, b + 3);
+
+    // 1. Copy f1 into PSRAM through the data bus, write it back, invalidate the ICache and call
+    //    it twice, timing both calls.
+    p.l32r(3, b + 6).rri8(6, 3, 10, 0);
+    writeback(&mut p);
+    invalidate(&mut p);
+    p.raw(&rsr_ccount(4))
+        .raw(&callx0(9))
+        .raw(&rsr_ccount(5))
+        .rri8(6, 2, 6, 4) // +4: 0x11
+        .rri8(6, 4, 6, 0x40)
+        .rri8(6, 5, 6, 0x44)
+        // `nop.n`, so the second call sits at the first's word alignment and its return pays
+        // the same refetch cycle.
+        .raw(&[0x3d, 0xf0])
+        .raw(&rsr_ccount(4))
+        .raw(&callx0(9))
+        .raw(&rsr_ccount(5))
+        .rri8(6, 4, 6, 0x48)
+        .rri8(6, 5, 6, 0x4c);
+
+    // 2. Overwrite it in place with f2, write back, invalidate: the new function runs.
+    p.l32r(3, b + 7).rri8(6, 3, 10, 0);
+    writeback(&mut p);
+    invalidate(&mut p);
+    call(&mut p, 8); // +8: 0x22
+
+    // 3. As on the chip, the ICache keeps the line it holds: f1 written back with no ICache
+    //    invalidate still runs f2, and the invalidate brings f1 in.
+    p.l32r(3, b + 6).rri8(6, 3, 10, 0);
+    writeback(&mut p);
+    call(&mut p, 12); // +12: 0x22
+    invalidate(&mut p);
+    call(&mut p, 16); // +16: 0x11
+
+    // 4. The ICache reads PSRAM, not the DCache: f2 stored but not written back is not seen.
+    p.l32r(3, b + 7).rri8(6, 3, 10, 0);
+    invalidate(&mut p);
+    call(&mut p, 20); // +20: 0x11
+    writeback(&mut p);
+    invalidate(&mut p);
+    call(&mut p, 24); // +24: 0x22
+
+    // 5. Copy f3 into PSRAM page 1, remap the code address's MMU entry to it, invalidate, and
+    //    call: it runs, and its literal load through the instruction bus reads page 1.
+    p.l32r(13, b + 2)
+        .l32r(3, b + 8)
+        .rri8(6, 3, 13, 0)
+        .l32r(3, b + 9)
+        .rri8(6, 3, 13, 4);
+    writeback(&mut p);
+    p.l32r(7, b + 11).l32r(3, b + 12).rri8(6, 3, 7, 0);
+    invalidate(&mut p);
+    p.l32r(9, b + 10);
+    call(&mut p, 28); // +28: 0x33
+
+    // 6. The flash function again, through the running ICache.
+    p.l32r(9, b + 14);
+    call(&mut p, 32); // +32: 0x55
+    p.raw(&LOOP);
+    p
+}
+
+/// A flash holding `movi a2, 0x55; ret` at its start.
+fn psram_code_flash() -> Vec<u8> {
+    let mut flash = vec![0xff; 0x1_0000];
+    let f = returns(0x55);
+    flash[..4].copy_from_slice(&f[0].to_le_bytes());
+    flash[4..8].copy_from_slice(&f[1].to_le_bytes());
+    flash
+}
+
+fn psram_code_chip() -> Esp32s3 {
+    setup_chip_with_flash(
+        psram_code_program().chip(),
+        psram_code_flash(),
+        true,
+        &[(0, 0x8000), (1, 0x8001), (2, 0)],
+    )
+}
+
+const PSRAM_CODE_RUN: u64 = 6000;
+
+/// Copies a function into PSRAM, maps it at an instruction-bus address, calls it, overwrites
+/// and remaps it, and calls it again, each call returning what the code there now does.
+#[test]
+fn code_runs_from_psram_through_the_icache() {
+    let mut chip = psram_code_chip();
+    assert_eq!(chip.run_until(c(PSRAM_CODE_RUN)), None);
+    assert_eq!(chip.unmodeled().count(), 0);
+    let w = |chip: &mut Esp32s3, off: u32| chip.load_word(DATA_SRAM + off).unwrap();
+    let returned: Vec<u32> = (0..9).map(|k| w(&mut chip, 4 * k)).collect();
+    assert_eq!(
+        returned,
+        [0x55, 0x11, 0x22, 0x22, 0x11, 0x11, 0x22, 0x33, 0x55],
+        "flash, f1, f2 in place, f2 kept by the ICache, f1, f1 from PSRAM under a dirty \
+         DCache line, f2, f3 remapped, flash"
+    );
+    // The first call misses the ICache once, one 32-byte line from 80 MHz octal DDR PSRAM at
+    // 240 MHz: the 116 cycles a DCache line fill of the same size costs.
+    let cold = w(&mut chip, 0x44).wrapping_sub(w(&mut chip, 0x40));
+    let warm = w(&mut chip, 0x4c).wrapping_sub(w(&mut chip, 0x48));
+    assert_eq!(cold - warm, 116, "cold {cold} warm {warm}");
+    assert_eq!(chip.soc.psram().unwrap().icache_fill_cycles(), 116);
+}
+
+#[test]
+fn code_from_psram_is_chunk_and_rewind_invariant() {
+    let results = |chip: &mut Esp32s3| -> Vec<u32> {
+        (0..20)
+            .map(|k| chip.load_word(DATA_SRAM + 4 * k).unwrap())
+            .collect()
+    };
+    let mut whole = psram_code_chip();
+    assert_eq!(whole.run_until(c(PSRAM_CODE_RUN)), None);
+    let expected = results(&mut whole);
+    for step in [1, 7, 31, 250] {
+        let mut split = psram_code_chip();
+        let mut t = 0;
+        while t < PSRAM_CODE_RUN {
+            t = (t + step).min(PSRAM_CODE_RUN);
+            assert_eq!(split.run_until(c(t)), None, "step {step}");
+        }
+        assert_eq!(results(&mut split), expected, "step {step}");
+    }
+    // Rewinds from inside each phase replay the same calls and cycles.
+    for at in [300, 1200, 2500, 4000] {
+        let mut live = psram_code_chip();
+        assert_eq!(live.run_until(c(at)), None);
+        let snapshot = live.clone();
+        assert_eq!(live.run_until(c(PSRAM_CODE_RUN)), None);
+        live.copy_from(&snapshot);
+        assert_eq!(live.run_until(c(PSRAM_CODE_RUN)), None);
+        assert_eq!(results(&mut live), expected, "rewound at {at}");
+    }
+}
+
+/// Writes `ctrl` to `EXTMEM_ICACHE_CTRL_REG`, copies a function returning 0x11 into PSRAM
+/// through the data bus, writes it back and calls it at the instruction bus, storing what it
+/// returns at `DATA_SRAM`.
+fn icache_geometry_chip(ctrl: u32) -> Esp32s3 {
+    let f1 = returns(0x11);
+    let extra = [
+        DATA_SRAM,               // +0
+        0x3c00_0000,             // +1: data bus, MMU entry 0
+        0x4200_0000,             // +2: instruction bus, MMU entry 0
+        EXTMEM_DCACHE_SYNC_CTRL, // +3
+        EXTMEM_ICACHE_CTRL,      // +4
+        ctrl,                    // +5
+        f1[0],                   // +6
+        f1[1],                   // +7
+    ];
+    let (mut p, b) = begin_psram_program(&extra);
+    p.l32r(7, b + 4).l32r(8, b + 5).rri8(6, 8, 7, 0);
+    p.l32r(6, b).l32r(10, b + 1).l32r(11, b + 3).l32r(9, b + 2);
+    p.l32r(3, b + 6)
+        .rri8(6, 3, 10, 0)
+        .l32r(3, b + 7)
+        .rri8(6, 3, 10, 4);
+    p.movi(8, 2).rri8(6, 8, 11, 0); // DCache WRITEBACK, every line
+    p.raw(&callx0(9)).rri8(6, 2, 6, 0).raw(&LOOP);
+    setup_chip(p.chip(), true, &[(0, 0x8000)])
+}
+
+/// ESP32-S3 TRM v1.8 §4.3.3.2 and IDF v5.5.1 `Kconfig.cache`
+/// (`ESP32S3_INSTRUCTION_CACHE_LINE_16B` depends on `ESP32S3_INSTRUCTION_CACHE_16KB`): a 32 KB
+/// ICache has no 16-byte lines. Code fetched through one ends the run, and every geometry the
+/// chip has runs.
+#[test]
+fn an_icache_geometry_the_chip_lacks_refuses() {
+    const WAY_MODE: u32 = 1 << 1;
+    const SIZE_MODE: u32 = 1 << 2;
+    const BLOCKSIZE_MODE: u32 = 1 << 3;
+    for ways in [0, WAY_MODE] {
+        let mut chip = icache_geometry_chip(SIZE_MODE | ways);
+        let halt = chip.run_until(c(2000));
+        assert!(
+            matches!(
+                halt,
+                Some(Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register("EXTMEM", "icache_geometry"), _)
+                ))
+            ),
+            "32 KB ICache, 16 B lines, ways bit {ways:#x}: got {halt:?}"
+        );
+    }
+    for ctrl in [
+        0,
+        WAY_MODE,
+        BLOCKSIZE_MODE,
+        WAY_MODE | BLOCKSIZE_MODE,
+        SIZE_MODE | BLOCKSIZE_MODE,
+        SIZE_MODE | WAY_MODE | BLOCKSIZE_MODE,
+    ] {
+        let mut chip = icache_geometry_chip(ctrl);
+        assert_eq!(chip.run_until(c(2000)), None, "ctrl {ctrl:#x}");
+        assert_eq!(chip.load_word(DATA_SRAM).unwrap(), 0x11, "ctrl {ctrl:#x}");
+    }
+}
+
+/// ESP32-S3 TRM v1.8 §4.3.3.2 and IDF v5.5.1 `Kconfig.cache`
+/// (`ESP32S3_DATA_CACHE_LINE_16B` depends on a 16 KB or 32 KB data cache): a 64 KB DCache has
+/// no 16-byte lines. A PSRAM load or store through one ends the run, and the 32 KB DCache with
+/// 16-byte lines runs.
+#[test]
+fn a_dcache_geometry_the_chip_lacks_refuses() {
+    let chip = |ctrl: u32, store: bool| {
+        let (mut p, b) = begin_psram_program(&[EXTMEM_DCACHE_CTRL, ctrl, 0x3c00_0000]);
+        p.l32r(7, b).l32r(8, b + 1).rri8(6, 8, 7, 0).l32r(4, b + 2);
+        if store {
+            p.rri8(6, 8, 4, 0);
+        } else {
+            p.rri8(2, 5, 4, 0);
+        }
+        p.raw(&LOOP);
+        setup_chip(p.chip(), true, &[(0, 0x8000)])
+    };
+    // Enable, `SIZE_MODE` 64 KB, `BLOCKSIZE_MODE` 16 B.
+    for store in [false, true] {
+        let halt = chip(1 | 1 << 2, store).run_until(c(1000));
+        assert!(
+            matches!(
+                halt,
+                Some(Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register("EXTMEM", "dcache_geometry"), _)
+                ))
+            ),
+            "64 KB DCache, 16 B lines, store {store}: got {halt:?}"
+        );
+        // 32 KB with 16 B lines, and 64 KB with 32 B and 64 B lines.
+        for ctrl in [1, 1 | 1 << 2 | 1 << 3, 1 | 1 << 2 | 2 << 3] {
+            assert_eq!(
+                chip(ctrl, store).run_until(c(1000)),
+                None,
+                "ctrl {ctrl:#x}, store {store}"
+            );
+        }
+    }
 }

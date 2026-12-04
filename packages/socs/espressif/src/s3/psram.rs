@@ -32,6 +32,7 @@ use std::sync::Arc;
 use orbe_xtensa::{PagedRam, Width};
 
 use super::flash::Flash;
+use super::icache::{self, ICache};
 
 /// External PSRAM attached to SPI0/SPI1 CS1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,6 +313,13 @@ struct DCache {
     plru: Vec<u8>,
 }
 
+/// Whether the chip has the geometry `EXTMEM_DCACHE_CTRL_REG` value `ctrl` sets. A 64 KB data
+/// cache has no 16-byte lines (ESP32-S3 TRM v1.8 §4.3.3.2, and IDF v5.5.1 `Kconfig.cache`, where
+/// `ESP32S3_DATA_CACHE_LINE_16B` depends on a 16 KB or 32 KB data cache).
+fn dcache_geometry_exists(ctrl: u32) -> bool {
+    ctrl & (1 << 2) == 0 || (ctrl >> 3) & 0x3 != 0
+}
+
 impl DCache {
     fn from_ctrl(dcache_ctrl: u32) -> DCache {
         let size_bytes = if dcache_ctrl & (1 << 2) != 0 {
@@ -581,6 +589,13 @@ pub(crate) struct Psram {
     dcache: Arc<DCache>,
     /// Cached CPU wait cycles for line fills and dirty writebacks.
     timing: PsramTiming,
+    /// The last `EXTMEM_ICACHE_CTRL_REG` value written.
+    icache_ctrl: u32,
+    /// The instruction cache, from the first instruction-bus access to a PSRAM page on. Behind
+    /// `Arc` so checkpoints share it until it changes.
+    icache: Option<Arc<ICache>>,
+    /// CPU wait cycles for an instruction cache line fill from PSRAM.
+    icache_fill_cycles: u64,
 }
 
 impl Psram {
@@ -605,6 +620,8 @@ impl Psram {
         let default_ctrl = 1 << 3;
         let dcache = DCache::from_ctrl(default_ctrl);
         let timing = PsramTiming::compute(Spi0Regs::default(), dcache.line_bytes, 2);
+        let icache_fill_cycles =
+            PsramTiming::compute(Spi0Regs::default(), icache::line_bytes(0), 2).fill_cycles;
         Psram {
             kind,
             ram: PagedRam::new(0, kind.size_bytes()),
@@ -612,6 +629,9 @@ impl Psram {
             dcache_ctrl_geom: default_ctrl & 0x1c,
             dcache: Arc::new(dcache),
             timing,
+            icache_ctrl: 0,
+            icache: None,
+            icache_fill_cycles,
         }
     }
 
@@ -643,6 +663,92 @@ impl Psram {
     /// Recomputes cached fill and writeback CPU cycle costs from SPI0 registers and CPU clock.
     pub(crate) fn recompute_timing(&mut self, spi0: Spi0Regs, cpu_ticks: u64) {
         self.timing = PsramTiming::compute(spi0, self.dcache.line_bytes, cpu_ticks);
+        self.icache_fill_cycles =
+            PsramTiming::compute(spi0, icache::line_bytes(self.icache_ctrl), cpu_ticks).fill_cycles;
+    }
+
+    /// Whether the chip has the data cache geometry `EXTMEM_DCACHE_CTRL_REG` sets. A PSRAM
+    /// access through one it lacks ends the run.
+    #[inline]
+    pub(crate) fn dcache_geometry_exists(&self) -> bool {
+        dcache_geometry_exists(self.dcache_ctrl_geom)
+    }
+
+    /// Whether the chip has the instruction cache geometry `EXTMEM_ICACHE_CTRL_REG` sets. A
+    /// fetch or load through the running instruction cache in one it lacks ends the run.
+    #[inline]
+    pub(crate) fn icache_geometry_exists(&self) -> bool {
+        icache::geometry_exists(self.icache_ctrl)
+    }
+
+    /// Takes a write of `ctrl` to `EXTMEM_ICACHE_CTRL_REG`. A new geometry empties a running
+    /// instruction cache.
+    pub(crate) fn set_icache_ctrl(&mut self, ctrl: u32, spi0: Spi0Regs, cpu_ticks: u64) {
+        let reshaped = (ctrl ^ self.icache_ctrl) & icache::GEOMETRY != 0;
+        self.icache_ctrl = ctrl;
+        if reshaped && self.icache.is_some() {
+            self.icache = Some(Arc::new(ICache::new(ctrl)));
+        }
+        self.recompute_timing(spi0, cpu_ticks);
+    }
+
+    /// Whether the instruction cache runs, which it does from the first instruction-bus access
+    /// to a PSRAM page on.
+    #[inline]
+    pub(crate) fn icache_runs(&self) -> bool {
+        self.icache.is_some()
+    }
+
+    /// Starts the instruction cache, empty.
+    pub(crate) fn start_icache(&mut self) {
+        if self.icache.is_none() {
+            self.icache = Some(Arc::new(ICache::new(self.icache_ctrl)));
+        }
+    }
+
+    /// Applies a write of `ctrl` to `EXTMEM_ICACHE_SYNC_CTRL_REG` to a running instruction cache.
+    pub(crate) fn sync_icache(&mut self, ctrl: u32, addr: u32, size: u32) {
+        if let Some(cache) = self.icache.as_mut() {
+            Arc::make_mut(cache).sync(ctrl, addr, size);
+        }
+    }
+
+    /// The word at instruction-bus address `addr`, a multiple of 4, when the running instruction
+    /// cache holds its line.
+    #[inline]
+    pub(crate) fn icache_hit(&mut self, addr: u32) -> Option<u32> {
+        Arc::make_mut(self.icache.as_mut()?).hit(addr)
+    }
+
+    /// The running instruction cache's line size, in bytes.
+    pub(crate) fn icache_line_bytes(&self) -> u32 {
+        self.icache
+            .as_deref()
+            .map_or(icache::line_bytes(self.icache_ctrl), ICache::line_bytes)
+    }
+
+    /// Fills the line of instruction-bus address `addr` from `bytes`, read through the MMU, and
+    /// returns the word at `addr`.
+    pub(crate) fn icache_fill(&mut self, addr: u32, bytes: &[u8]) -> u32 {
+        let cache = self.icache.as_mut().expect("a running instruction cache");
+        Arc::make_mut(cache).fill(addr, bytes)
+    }
+
+    /// Fills the line of instruction-bus address `addr` from PSRAM at `phys`, the line's first
+    /// byte, and returns the word at `addr` and the CPU cycles the fill stalls. The fill reads
+    /// PSRAM itself, not the data cache, so a store the data cache has not written back is not
+    /// in it.
+    pub(crate) fn icache_fill_psram(&mut self, addr: u32, phys: u32) -> (u32, u64) {
+        let mut line = [0u8; 32];
+        let line = &mut line[..self.icache_line_bytes() as usize];
+        self.ram.read_bytes(phys, line);
+        let word = self.icache_fill(addr, line);
+        (word, self.icache_fill_cycles)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn icache_fill_cycles(&self) -> u64 {
+        self.icache_fill_cycles
     }
 
     /// Applies an `EXTMEM_DCACHE_SYNC_CTRL_REG` invalidate / writeback / clean operation per
