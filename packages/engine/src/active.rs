@@ -1079,14 +1079,31 @@ pub(crate) struct Actives {
     pub(crate) keep_every: bool,
 }
 
+/// How many snapshots a chip's copy takes per `max_step` it runs in a near-horizon step.
+const SNAPSHOTS_PER_STEP: u64 = 4;
+
+/// How many snapshots a chip's copy keeps, the newest. A commit near the horizon comes at most
+/// `max_step` behind the step's end, so two steps' worth covers it.
+const SNAPSHOTS: usize = 2 * SNAPSHOTS_PER_STEP as usize;
+
 struct Ahead {
     core: Core,
     reach: Reach,
     delivered: Delivered,
     /// Where the committed core is: the time of the last commit, or t = 0.
     kept: Time,
+    /// A chip's copy as it stood at times after `kept`, oldest first, each with its time. A
+    /// commit behind where the copy reached runs from the latest one at or before it, not from
+    /// `kept`. A commit drops them.
+    snapshots: Vec<(Time, Core)>,
+    /// Dropped snapshots, kept for their buffers.
+    spares: Vec<Core>,
+    /// The core a commit behind the copy runs to the commit on, kept for its buffers and the
+    /// instructions it decoded. Snapshots and the committed core never run, so they decode none.
+    runner: Option<Core>,
     /// How far, in ps, rewinds threw away a run the copy had done: from the commit it runs
-    /// again from to where it had reached.
+    /// again from to where it had reached. A commit behind the copy adds what it runs again:
+    /// from the snapshot or commit it starts at to the commit.
     #[cfg(test)]
     discarded: u64,
 }
@@ -1227,8 +1244,15 @@ impl Delivered {
         self.through = Some(to);
     }
 
+    /// Stages what `core` sent through `at` and drops it from `core`, which commits there.
+    fn commit(&mut self, core: &mut Core, at: Time, staged: &mut Staging) {
+        self.deliver(core, at, staged);
+        self.take_records(core, at, staged);
+        self.take_rows(core, at, staged);
+    }
+
     /// Stages each record the copy holds that ended at or before `to`, drops it from the copy,
-    /// and moves `records` to `to`. Only `Ahead::commit` calls this, never the session's
+    /// and moves `records` to `to`. Only `Delivered::commit` calls this, never the session's
     /// delivery.
     fn take_records(&mut self, core: &mut Core, to: Time, staged: &mut Staging) {
         let (after, sender) = (self.records, self.sender);
@@ -1241,7 +1265,7 @@ impl Delivered {
     }
 
     /// Stages each display row the copy made, each at its own time, at or before `at`, and drops
-    /// it from the copy. Only `Ahead::commit` calls this.
+    /// it from the copy. Only `Delivered::commit` calls this.
     fn take_rows(&self, core: &mut Core, at: Time, staged: &mut Staging) {
         let part = self.display;
         core.drain_rows(|made, row| {
@@ -1297,12 +1321,16 @@ impl Ahead {
         let Reach::Done(at) = self.reach else {
             panic!("a copy commits only where it was rewound");
         };
-        self.delivered.deliver(&mut self.core, at, staged);
-        self.delivered.take_records(&mut self.core, at, staged);
-        self.delivered.take_rows(&mut self.core, at, staged);
+        self.delivered.commit(&mut self.core, at, staged);
         committed.clone_from(&self.core);
         self.reach = Reach::Twin(at);
         self.kept = at;
+        self.drop_snapshots();
+    }
+
+    fn drop_snapshots(&mut self) {
+        self.spares
+            .extend(self.snapshots.drain(..).map(|(_, core)| core));
     }
 
     /// Its watches' levels from `at` on, after the landing at `at`, then committed. A twin of
@@ -1351,10 +1379,83 @@ impl Ahead {
         self.core.input(env, at, levels);
     }
 
-    /// Commits the copy at `at`, after running it again from its last commit when it ran past.
+    /// Commits the copy at `at`. A chip's copy that ran past `at` keeps its run, since it is
+    /// the committed core run on with no input since, and a run split at any limit is the same
+    /// run. The commit is run to `at` on the runner instead, from the latest snapshot at or
+    /// before `at`, or else from the committed core. `Delivered` stages each byte and phase
+    /// once, and the records the commit staged are dropped from the copy. A device's copy runs
+    /// again from its last commit, because its display rows carry no time to drop them by.
     fn keep(&mut self, env: Env<'_>, committed: &mut Core, at: Time, staged: &mut Staging) {
-        self.rewind(env, committed, at);
-        self.commit(committed, staged);
+        if !matches!(self.core, Core::Mcu(_)) || !self.has_done_past(at) {
+            self.rewind(env, committed, at);
+            self.commit(committed, staged);
+            return;
+        }
+        let latest = self.snapshots.iter().rposition(|&(made, _)| made <= at);
+        #[cfg(test)]
+        {
+            let from = latest.map_or(self.kept, |latest| self.snapshots[latest].0);
+            self.discarded += at.as_ps() - from.as_ps();
+        }
+        let from = latest.map_or(&*committed, |latest| &self.snapshots[latest].1);
+        let runner = match &mut self.runner {
+            Some(runner) => {
+                runner.clone_from(from);
+                runner
+            }
+            None => self.runner.insert(from.clone()),
+        };
+        let early = runner.run_until(env, at);
+        assert_eq!(early, None, "a core stopped where its copy did not");
+        #[cfg(debug_assertions)]
+        {
+            let mut exact = committed.clone();
+            let early = exact.run_until(env, at);
+            assert_eq!(early, None, "a core stopped where its copy did not");
+            let (Core::Mcu(runner), Core::Mcu(exact)) = (&*runner, &exact) else {
+                unreachable!("only a chip's commit runs from a snapshot");
+            };
+            assert!(
+                runner.same_run(exact),
+                "a commit from a snapshot is the run from the last commit"
+            );
+        }
+        self.delivered.commit(runner, at, staged);
+        committed.clone_from(runner);
+        self.core.drain_records(at, |_| {});
+        self.kept = at;
+        self.drop_snapshots();
+    }
+
+    /// Runs the copy to `limit` as [`Ahead::run_to`] does, in pieces of at most `every` ps for
+    /// a chip, and keeps a snapshot of the copy every `every` ps after its last commit, so a
+    /// later commit behind the copy runs from near it.
+    fn run_snapshotted(&mut self, env: Env<'_>, limit: Time, every: u64) -> Time {
+        if !matches!(self.core, Core::Mcu(_)) || every == 0 {
+            return self.run_to(env, limit);
+        }
+        while let Reach::Done(reached) | Reach::Twin(reached) = self.reach
+            && reached < limit
+        {
+            let last = self.snapshots.last().map_or(self.kept, |&(made, _)| made);
+            let due = Time::from_ps(last.as_ps().saturating_add(every));
+            if reached < due {
+                self.run_to(env, due.min(limit));
+                continue;
+            }
+            let snapshot = if self.snapshots.len() == SNAPSHOTS {
+                let mut oldest = self.snapshots.remove(0).1;
+                oldest.clone_from(&self.core);
+                oldest
+            } else if let Some(mut spare) = self.spares.pop() {
+                spare.clone_from(&self.core);
+                spare
+            } else {
+                self.core.clone()
+            };
+            self.snapshots.push((reached, snapshot));
+        }
+        self.run_to(env, limit)
     }
 
     /// Runs the copy on to `limit` from where it reached, if it has not. Returns its stop, or
@@ -1380,6 +1481,14 @@ impl Ahead {
         match self.reach {
             Reach::Stopped(stop) => stop.at,
             Reach::Done(_) | Reach::Twin(_) => limit,
+        }
+    }
+
+    /// Whether the copy has run past `at`.
+    fn has_done_past(&self, at: Time) -> bool {
+        match self.reach {
+            Reach::Done(reached) | Reach::Twin(reached) => reached > at,
+            Reach::Stopped(stop) => stop.at > at,
         }
     }
 
@@ -1458,6 +1567,9 @@ impl Actives {
                     reach: Reach::Done(Time::ZERO),
                     delivered,
                     kept: Time::ZERO,
+                    snapshots: Vec::new(),
+                    spares: Vec::new(),
+                    runner: None,
                     #[cfg(test)]
                     discarded: 0,
                 }
@@ -1892,8 +2004,9 @@ impl Actives {
     /// and either the step may reach `to` or it was last committed more than `max_step` ps
     /// before the first stop found so far, or than `reach` when that is later. Once the first
     /// stop is known, each core still last committed more than `max_step` ps before it, or
-    /// before `reach`, is committed at `at` too, running again from its last commit when its
-    /// copy is past, and then runs to that stop. An input after the step lands no later than
+    /// before `reach`, is committed at `at` too, as [`Ahead::keep`] does, and then runs to that
+    /// stop. A chip's copy runs in pieces with snapshots between, so a later commit behind it
+    /// starts near it. An input after the step lands no later than
     /// its end, or than `reach`, so it runs no core again over more than `max_step` ps. No core
     /// committed here took anything at `at`, so its commit there is the one a landing would
     /// have made. Returns the first stop, which `horizon` from `at` to `limit` would.
@@ -1921,10 +2034,11 @@ impl Actives {
         let stale = |kept: Time, by: Time| {
             kept < at && kept.as_ps().saturating_add(max_step) < by.max(reach).as_ps()
         };
+        let every = max_step / SNAPSHOTS_PER_STEP;
         let mut horizon = limit;
         for (k, ahead) in self.ahead.iter_mut().enumerate() {
             if ahead.kept == at {
-                horizon = horizon.min(ahead.run_to(env(circuit, k), limit));
+                horizon = horizon.min(ahead.run_snapshotted(env(circuit, k), limit, every));
             }
         }
         let cores = self.committed.iter_mut().zip(&mut self.ahead).enumerate();
@@ -1937,7 +2051,7 @@ impl Actives {
             if there && (last || stale(ahead.kept, horizon)) {
                 ahead.keep(env(circuit, k), committed, at, &mut self.staged);
             }
-            horizon = horizon.min(ahead.run_to(env(circuit, k), horizon));
+            horizon = horizon.min(ahead.run_snapshotted(env(circuit, k), horizon, every));
         }
         let cores = self.committed.iter_mut().zip(&mut self.ahead).enumerate();
         for (k, (committed, ahead)) in cores {

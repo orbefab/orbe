@@ -5,11 +5,11 @@
 //! that address. A section the boot ROM copies into SRAM, its `.data`, lands in SRAM. The ROM's
 //! program headers place some data twice and some nowhere, so sections are the reliable map.
 
-use std::sync::Arc;
-
 use object::LittleEndian as Le;
 use object::elf::{FileHeader32, SHT_PROGBITS};
 use object::read::elf::{FileHeader, SectionHeader};
+
+use super::fixed::Fixed;
 
 /// The instruction-bus window.
 pub(crate) const ROM: std::ops::Range<u32> = 0x4000_0000..0x4006_0000;
@@ -21,7 +21,7 @@ pub(crate) const DROM_AT: u32 = 0x4004_0000;
 /// bytes.
 #[derive(Debug)]
 pub(crate) struct Image {
-    pub(crate) rom: Arc<[u8]>,
+    pub(crate) rom: Fixed,
     pub(crate) data: Vec<(u32, Vec<u8>)>,
 }
 
