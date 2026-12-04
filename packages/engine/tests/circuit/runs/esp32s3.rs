@@ -511,11 +511,9 @@ fn an_led_duty_from_0_to_half_and_back_sends_two_duty_rows_and_its_pwm() {
     assert_eq!(gpio21_edges(&vcd), pwm);
 }
 
-/// The same LEDC duties into an ST77916's `BLK` on GPIO21. A powered panel shows the last
-/// duty, 0 of 2, as its brightness. A panel whose VCC is on ground takes neither duty, as an
-/// unpowered module's backlight stays dark, and shows none.
-#[test]
-fn an_unpowered_panel_takes_no_backlight_duty() {
+/// LEDC channel 0 on GPIO21, as in the test above, setting each of `duties`, of 2 steps, in
+/// turn from store 8: the program and its literals.
+fn ledc_duties(duties: &[u32]) -> Vec<u8> {
     let ledc = 0x6001_9000;
     let duty = |duty: u32| {
         [
@@ -532,42 +530,142 @@ fn an_unpowered_panel_takes_no_backlight_duty() {
         (ledc + 0xd0, 3),
         (ledc + 0xa0, 1 | 256 << 4 | 1 << 25),
     ];
-    let (literals, code) = stores(&[&setup[..], &duty(1), &duty(0)].concat());
-    let bytes = program(&literals, &code);
+    let mut pairs = setup.to_vec();
+    for &d in duties {
+        pairs.extend(duty(d));
+    }
+    let (literals, code) = stores(&pairs);
+    program(&literals, &code)
+}
+
+/// Runs `bytes` for `stop_ps` on the example board with an ST77916 whose VCC is on `panel_vcc`
+/// and BLK on `blk`, and `extra` parts on the extra `nets`: the run's doc and the panel's
+/// brightness.
+fn backlight(
+    bytes: &[u8],
+    stop_ps: u64,
+    panel_vcc: &str,
+    blk: &str,
+    nets: &[&str],
+    extra: &[serde_json::Value],
+) -> (serde_json::Value, serde_json::Value) {
+    let dir = Scratch::new();
+    let blobs = dir.join("blobs");
+    fs::create_dir_all(&blobs).unwrap();
+    fs::write(blobs.join(Sha256::of(bytes).to_string()), bytes).unwrap();
+    let mut netlist = netlist_for(bytes, stop_ps);
+    let transient = &mut netlist["analysis"]["transient"];
+    for field in ["max_step_ps", "grid_ps"] {
+        let step = transient[field].as_u64().unwrap().min(stop_ps);
+        transient[field] = step.into();
+    }
+    let all = netlist["nets"].as_array_mut().unwrap();
+    all.extend(["te"].iter().chain(nets).map(|&net| net.into()));
+    let parts = netlist["parts"].as_array_mut().unwrap();
+    parts.push(serde_json::json!({
+        "name": "lcd1", "kind": "st77916",
+        "pins": { "VCC": panel_vcc, "GND": "gnd", "CS": "vcc", "SCLK": "gnd",
+                  "D0": "gnd", "D1": "gnd", "D2": "gnd", "D3": "gnd",
+                  "RST": "vcc", "TE": "te", "BLK": blk },
+        "output": { "high_drop": { "value": 0.0, "unit": "V" },
+                    "high_resistance": { "value": 25.0, "unit": "ohm" },
+                    "low_drop": { "value": 0.0, "unit": "V" },
+                    "low_resistance": { "value": 25.0, "unit": "ohm" } },
+        "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                             "high": { "value": 0.7, "unit": "1" } }
+    }));
+    parts.extend(extra.iter().cloned());
+    let (code, doc) = run(&dir, &netlist, &[]);
+    assert_eq!((code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
+    let observations: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("out/observations.json")).unwrap()).unwrap();
+    (doc, observations["displays"]["lcd1"]["brightness"].clone())
+}
+
+/// A stop 2 us in, past the duties and off the 25 ns period's boundaries.
+const SHORT: u64 = 2_012_345;
+
+fn resistor(name: &str, a: &str, b: &str, ohm: f64) -> serde_json::Value {
+    serde_json::json!({
+        "name": name, "kind": "resistor", "pins": { "a": a, "b": b },
+        "resistance": { "value": ohm, "unit": "ohm" }, "ratings": { "power": null }
+    })
+}
+
+/// The same LEDC duties into an ST77916's `BLK` on GPIO21. A powered panel shows the last
+/// duty, 0 of 2, as its brightness. A panel whose VCC is on ground takes neither duty, as an
+/// unpowered module's backlight stays dark, and shows none.
+#[test]
+fn an_unpowered_panel_takes_no_backlight_duty() {
+    let bytes = ledc_duties(&[1, 0]);
     let brightness = |panel_vcc: &str| {
-        let dir = Scratch::new();
-        let blobs = dir.join("blobs");
-        fs::create_dir_all(&blobs).unwrap();
-        fs::write(blobs.join(Sha256::of(&bytes).to_string()), &bytes).unwrap();
-        let mut netlist = netlist_for(&bytes, 10_000_000_000);
-        netlist["nets"].as_array_mut().unwrap().push("te".into());
-        netlist["parts"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!({
-                "name": "lcd1", "kind": "st77916",
-                "pins": { "VCC": panel_vcc, "GND": "gnd", "CS": "vcc", "SCLK": "gnd",
-                          "D0": "gnd", "D1": "gnd", "D2": "gnd", "D3": "gnd",
-                          "RST": "vcc", "TE": "te", "BLK": "gpio21" },
-                "output": { "high_drop": { "value": 0.0, "unit": "V" },
-                            "high_resistance": { "value": 25.0, "unit": "ohm" },
-                            "low_drop": { "value": 0.0, "unit": "V" },
-                            "low_resistance": { "value": 25.0, "unit": "ohm" } },
-                "input_threshold": { "low": { "value": 0.3, "unit": "1" },
-                                     "high": { "value": 0.7, "unit": "1" } }
-            }));
-        let (code, doc) = run(&dir, &netlist, &[]);
-        assert_eq!((code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
+        let (doc, brightness) = backlight(&bytes, 10_000_000_000, panel_vcc, "gpio21", &[], &[]);
         assert!(diagnostics(&doc).is_empty(), "{doc}");
-        let observations: serde_json::Value =
-            serde_json::from_slice(&fs::read(dir.join("out/observations.json")).unwrap()).unwrap();
-        observations["displays"]["lcd1"]["brightness"].clone()
+        brightness
     };
     assert_eq!(
         brightness("vcc"),
         serde_json::json!({ "duty": 0, "steps": 2, "hz": 20_000_000 })
     );
     assert_eq!(brightness("gnd"), serde_json::Value::Null);
+}
+
+/// A duty reaches a `BLK` behind a 330 ohm series resistor from GPIO21 as it reaches one on the
+/// pin's own net, as its PWM does.
+#[test]
+fn a_duty_through_a_series_resistor_reaches_the_panel_as_a_direct_line_does() {
+    let bytes = ledc_duties(&[1]);
+    let half = serde_json::json!({ "duty": 1, "steps": 2, "hz": 20_000_000 });
+    let (doc, direct) = backlight(&bytes, SHORT, "vcc", "gpio21", &[], &[]);
+    assert!(diagnostics(&doc).is_empty(), "{doc}");
+    assert_eq!(direct, half);
+    let series = [resistor("rblk", "gpio21", "blk", 330.0)];
+    let (doc, behind) = backlight(&bytes, SHORT, "vcc", "blk", &["blk"], &series);
+    assert!(diagnostics(&doc).is_empty(), "{doc}");
+    assert_eq!(behind, half);
+}
+
+/// A 10 ohm pull-down on `BLK` holds GPIO21's high at 3.3 * 10 / 26.5 = 1.25 V, under the
+/// panel's 0.7 * 3.3 = 2.31 V. So a 50% duty never reads high there: it warns
+/// `chip.link_levels` once, and the panel ignores it and stays dark, as its backlight would.
+/// A duty of 0 has no high to hold under, so the panel takes it after one that warned.
+#[test]
+fn a_half_duty_on_a_pulled_down_blk_warns_once_and_the_panel_ignores_it() {
+    let pull_down = [resistor("rpd", "gpio21", "gnd", 10.0)];
+    let levels = |doc: &serde_json::Value| -> Vec<serde_json::Value> {
+        diagnostics(doc)
+            .into_iter()
+            .filter(|d| d["code"] == "chip.link_levels")
+            .collect()
+    };
+    let (doc, brightness) = backlight(&ledc_duties(&[1]), SHORT, "vcc", "gpio21", &[], &pull_down);
+    assert_eq!(brightness, serde_json::Value::Null);
+    let [warned] = &levels(&doc)[..] else {
+        panic!("one chip.link_levels: {doc}");
+    };
+    assert_eq!(warned["t_ps"], 675_000);
+    assert_eq!(
+        warned["message"],
+        "#u1.pin.GPIO21 sent a duty record from LEDC at 675000 ps, but #lcd1.pin.BLK on #net.gpio21 sees its high at 1.25 V, at or under the 2.31 V it reads as high, so it ignores the duty, as the part ignores a level it cannot read; warned once per net and level"
+    );
+    let codes: Vec<String> = diagnostics(&doc)
+        .into_iter()
+        .map(|d| d["code"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(codes, ["chip.link_levels"], "{doc}");
+    let (doc, brightness) = backlight(
+        &ledc_duties(&[1, 0]),
+        SHORT,
+        "vcc",
+        "gpio21",
+        &[],
+        &pull_down,
+    );
+    assert_eq!(
+        brightness,
+        serde_json::json!({ "duty": 0, "steps": 2, "hz": 20_000_000 })
+    );
+    assert_eq!(levels(&doc).len(), 1, "{doc}");
 }
 
 /// The replay frame's reset latches while its record is still open, and timer group 0 runs out

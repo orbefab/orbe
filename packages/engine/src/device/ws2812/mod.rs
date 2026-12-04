@@ -9,7 +9,7 @@ use orbe_model::{Device, Fields, Value as FieldValue};
 
 use crate::active::native::{Hosted, Native};
 use crate::active::pulse::{Pulse, Relay};
-use crate::active::{Chip, Core, InputLevels, Output, Stage, Takes};
+use crate::active::{Chip, Core, Floor, InputLevels, Output, Stage, Takes};
 use crate::diagnostic::{Diagnostic, ValueRule};
 use crate::mna::Node;
 use crate::netlist::json::ParseCtx;
@@ -116,6 +116,7 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
         takes: Takes {
             spi: None,
             duty: None,
+            duty_pin: None,
             pulses: Some(pins[DIN]),
             pulses_pin: Some(DIN),
             levels: Some(InputLevels {
@@ -128,6 +129,12 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
                     .as_ref()
                     .and_then(|ratings| ratings.rail_margin.as_ref())
                     .map(|margin| margin.si.get()),
+                // The chain powers on and off by its own supply watch, so a pixel that powered
+                // up reads on down to its release supply.
+                floor: match chain.min_supply {
+                    Some(_) => Floor::Watch(model::WATCH_SUPPLY),
+                    None => Floor::Rated,
+                },
             }),
         },
         core: Core::Device(core(

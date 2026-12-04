@@ -57,6 +57,9 @@ const WARN_BELOW_MV: i32 = 4_500;
 const FAST_MV: i32 = 6_000;
 /// Below this the shaft does not follow and the draw is none. 4tronix lists 3.0 V to 7.2 V.
 const FLOOR_MV: i32 = 3_000;
+/// Volt. The least supply a sample reads as [`FLOOR_MV`], since it rounds to the millivolt. A
+/// pulse that ends under it is not followed.
+pub const FLOOR_V: f64 = (FLOOR_MV as f64 - 0.5) * 1e-3;
 /// After a call changes the draw, look at the rail again this much later. The host applies a
 /// draw change 1 ps after the call that made it, on the solution the old draw produced, so the
 /// rail under the new draw is the sample one step after that. Without this stop that step is
@@ -607,6 +610,17 @@ mod tests {
         assert_eq!(cx.broken().map(|broken| broken.0), Some("supply"));
         pulse(&mut dev, MS, 500);
         assert!(dev.moving);
+    }
+
+    /// [`FLOOR_V`], which the record gate reads the supply against, is where the shaft starts
+    /// to follow, as a sample rounds it.
+    #[test]
+    fn it_follows_from_floor_v_and_not_a_microvolt_under() {
+        let mut dev = servo();
+        power(&mut dev, FLOOR_V);
+        assert!(dev.powered());
+        power(&mut dev, FLOOR_V - 1e-6);
+        assert!(!dev.powered());
     }
 
     #[test]

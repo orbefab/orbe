@@ -167,12 +167,14 @@ pub(crate) struct SpiTarget {
 pub(crate) struct Takes {
     pub(crate) spi: Option<SpiTarget>,
     pub(crate) duty: Option<NetId>,
+    /// Package pin index of the `Duty` input on a netlist part (`BLK`).
+    pub(crate) duty_pin: Option<usize>,
     pub(crate) pulses: Option<NetId>,
     /// Package pin index of the `Pulses` input on a netlist part (`DIN`, `SIGNAL`).
     pub(crate) pulses_pin: Option<usize>,
-    /// What its `Pulses` and `Spi` inputs read and take. A record reaches them only when the
-    /// sender's levels, through the resistors on the line, meet these. `None` on a test-only
-    /// chip, which takes whatever level it is sent.
+    /// What its `Pulses`, `Spi` and `Duty` inputs read and take. A record reaches them only
+    /// when the sender's levels, through the resistors on the line, meet these. `None` on a
+    /// test-only chip, which takes whatever level it is sent.
     pub(crate) levels: Option<InputLevels>,
 }
 
@@ -189,6 +191,23 @@ pub(crate) struct InputLevels {
     /// Volt past `VCC` above and past `GND` below that the input's absolute maximum rating
     /// takes. `None` when the part rates no input voltage.
     pub(crate) rail_margin: Option<f64>,
+    /// The supply it reads at, as its model has it.
+    pub(crate) floor: Floor,
+}
+
+/// The supply a record-taking input reads at: as its model has it, so a record taken and the
+/// same edges in full physics agree. Under it the part reads nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Floor {
+    /// The model keeps no floor of its own. It reads at its part's rated minimum supply, or at
+    /// any supply over its ground when the part rates none.
+    Rated,
+    /// While the chip's own watch at this index reads high: a supply watch the model powers on
+    /// and off by, release band and all.
+    Watch(usize),
+    /// At and above this many volts over its ground: a floor the model reads on each landing's
+    /// supply, with no band.
+    Volts(f64),
 }
 
 /// A core's state, everything it remembers. `Clone` is the checkpoint.
@@ -1048,9 +1067,10 @@ pub(crate) struct Actives {
     routing_fault: Option<(Time, Diagnostic)>,
     /// The first `chip.link_levels` warning on each taker's net for each level.
     link_levels: BTreeMap<(NetId, LinkLevel), Diagnostic>,
-    /// The solution at the last landing, which the levels of a `Pulses` record still in flight
-    /// when the run ends are read on. Kept only when a record line has takers with levels.
-    landed_x: Option<Solution>,
+    /// The solution and the watch levels at the last landing, which the levels of a `Pulses`
+    /// record still in flight when the run ends are read on. Kept only when a record line has
+    /// takers with levels.
+    landed: Option<(Solution, Levels)>,
     /// The stations on the air, or `None` when no core is one.
     air: Option<Air>,
     /// Whether `near_horizon` keeps every core at each step within one step limit of a call's
@@ -1459,7 +1479,7 @@ impl Actives {
             routing,
             routing_fault: None,
             link_levels: BTreeMap::new(),
-            landed_x: None,
+            landed: None,
             air,
             #[cfg(test)]
             keep_every: false,
@@ -1734,15 +1754,19 @@ impl Actives {
         after: &Levels,
     ) -> (bool, u64) {
         let world = circuit.netlist.world();
-        let (mut incoming, mut answers, routing_fault, levels) = self.incoming(circuit, at, x);
+        let landed = route::Landed { x, levels: after };
+        let (mut incoming, mut answers, routing_fault, levels) = self.incoming(circuit, at, landed);
         if let Some(fault) = routing_fault {
             self.routing_fault.get_or_insert((at, fault));
         }
         self.warn_levels(levels);
         if self.routing.has_levels() {
-            match &mut self.landed_x {
-                Some(landed) => landed.clone_from(x),
-                None => self.landed_x = Some(x.clone()),
+            match &mut self.landed {
+                Some((landed_x, landed_levels)) => {
+                    landed_x.clone_from(x);
+                    landed_levels.clone_from(after);
+                }
+                None => self.landed = Some((x.clone(), after.clone())),
             }
         }
         let on_air = self.air.is_some() && self.air(world, at);
@@ -2181,7 +2205,9 @@ impl Actives {
                         *sender,
                         record,
                         at,
-                        self.landed_x.as_ref(),
+                        self.landed
+                            .as_ref()
+                            .map(|(x, levels)| route::Landed { x, levels }),
                     )
                 })
                 .collect();
@@ -2244,7 +2270,7 @@ impl Actives {
         &self,
         circuit: &Circuit,
         at: Time,
-        x: &Solution,
+        landed: route::Landed<'_>,
     ) -> (
         Vec<Vec<LinkRow>>,
         Answers,
@@ -2288,7 +2314,7 @@ impl Actives {
                 );
                 let mut checked =
                     self.routing
-                        .check(&circuit.netlist, sender_part, record, at, Some(x));
+                        .check(&circuit.netlist, sender_part, record, at, Some(landed));
                 if let Some(fault) = checked.fault.take() {
                     let key = (sender_name, record.seq);
                     if routing_fault.as_ref().is_none_or(|(best, _)| key < *best) {
