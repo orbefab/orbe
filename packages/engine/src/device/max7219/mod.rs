@@ -112,6 +112,7 @@ pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
     let watch = |pin: usize| Watch {
         rise: above_gnd(pin, rise_v),
         fall: above_gnd(pin, fall_v),
+        gate: None,
     };
     let supply = |offset: f64| Signal {
         terms: vec![(Node::from(pins[VCC]), 1.0), (Node::from(pins[GND]), -1.0)],
@@ -122,6 +123,7 @@ pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
     watches.push(Watch {
         rise: supply(model::RETENTION_VCC_V - BOUND_INSIDE_V),
         fall: supply(model::RELEASE_VCC_V - BOUND_INSIDE_V),
+        gate: None,
     });
     let mut signals: Vec<(&'static str, usize)> = watched
         .into_iter()

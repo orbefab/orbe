@@ -87,6 +87,7 @@ pub(crate) fn chip(part: PartId, dev: &HcSr04) -> Chip {
     let watches = vec![Watch {
         rise: above_gnd(TRIG, rise_v),
         fall: above_gnd(TRIG, fall_v),
+        gate: None,
     }];
     let device = model::HcSr04::new(&Fields::NONE).expect("an hc_sr04 takes no params");
     Chip {

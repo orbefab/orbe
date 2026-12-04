@@ -61,6 +61,9 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         gnd,
         output: &mcu.output,
         leakage: mcu.leakage_resistance.si.get(),
+        // The supply watch below turns low at the brown-out threshold, where the chip powers
+        // down, so its pads read low there.
+        off: s3::MIN_SUPPLY_V,
         pads: pins
             .iter()
             .zip(&gpios)
@@ -90,6 +93,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     watches.push(Watch {
         rise: supply(s3::OPERATING_SUPPLY_MIN_V - SUPPLY_BOUND_INSIDE_V),
         fall: supply(s3::MIN_SUPPLY_V),
+        gate: None,
     });
     // V(pin) - V(GND) of each ADC pad, in the order the bridge reads them.
     let samples = pins
