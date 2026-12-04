@@ -520,7 +520,7 @@ The message is `{part} dropped an SPI transaction from #{sender} whose data lane
 
 ## chip.link_unsupported
 
-Severity `error`. Refs are the sender's pin, then the pin on the record's line that does not take that record kind. `t_ps` is the end of the first such record. It ends the run.
+Severity `error`. Refs are the sender's pin, then the pin on the record's line that does not take that record kind. `t_ps` is the end of the first such record, or the run's stop for a `Pulses` record still in flight there. It ends the run, and no part takes that record.
 
 The message depends on `kind`. For `spi`, it is `{pin} sent an SPI record from {peripheral} at {t_ps} ps, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output as records rather than pin edges and runs hardware SPI only into parts that take SPI directly, so use shiftOut or bit-banged SPI instead`. For `pulses`, it is `{pin} sent a pulse record from {peripheral} at {t_ps} ps, but its net reaches {other}, which does not take pulse records there; the model sends {peripheral} output as records rather than pin edges, so the data line may carry only resistors between the pin and the pixel's data input`.
 

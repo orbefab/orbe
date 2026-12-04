@@ -2041,8 +2041,9 @@ impl Actives {
     /// part sent by then of each `Pulses` record still in flight on its line, unless it would
     /// not read the record's levels on the last landing's solution. A target that relays what
     /// it takes hands the part it relayed by then on to the next, until a part relays nothing
-    /// sent by `at`.
-    pub(crate) fn cut(&mut self, circuit: &Circuit, at: Time) {
+    /// sent by `at`. A part on a line that would miss it is the fault this returns, which ends
+    /// the run on it, as a record that ends at a landing does, and no target takes that round.
+    pub(crate) fn cut(&mut self, circuit: &Circuit, at: Time) -> Option<Diagnostic> {
         let mut flying: Vec<(Option<PartId>, Record)> = self
             .committed
             .iter()
@@ -2068,13 +2069,29 @@ impl Actives {
             .filter(|(_, record)| matches!(record.kind, RecordKind::Pulses { .. }))
             .collect();
         while !flying.is_empty() {
-            let checked: Vec<route::Checked> = flying
+            let mut checked: Vec<route::Checked> = flying
                 .iter()
-                .map(|(sender, record)| match &self.landed_x {
-                    Some(x) => self.routing.check(&circuit.netlist, *sender, record, at, x),
-                    None => route::Checked::default(),
+                .map(|(sender, record)| {
+                    self.routing.check(
+                        &circuit.netlist,
+                        *sender,
+                        record,
+                        at,
+                        self.landed_x.as_ref(),
+                    )
                 })
                 .collect();
+            let fault = flying
+                .iter()
+                .zip(&mut checked)
+                .filter_map(|((sender, record), checked)| {
+                    let name = sender.map(|part| &circuit.netlist.part(part).name);
+                    Some(((name, record.seq), checked.fault.take()?))
+                })
+                .min_by(|(a, _), (b, _)| a.cmp(b));
+            if let Some((_, fault)) = fault {
+                return Some(fault);
+            }
             let mut relayed = Vec::new();
             for (k, (core, chip)) in self.committed.iter_mut().zip(&circuit.actives).enumerate() {
                 if chip.takes.pulses.is_some() {
@@ -2101,6 +2118,7 @@ impl Actives {
             }
             flying = relayed;
         }
+        None
     }
 
     /// The event whose time is this landing, on the device in this slot.
@@ -2162,9 +2180,9 @@ impl Actives {
                     record.end > after && record.end == at,
                     "a held record ends at its sender's stop"
                 );
-                let mut checked = self
-                    .routing
-                    .check(&circuit.netlist, sender_part, record, at, x);
+                let mut checked =
+                    self.routing
+                        .check(&circuit.netlist, sender_part, record, at, Some(x));
                 if let Some(fault) = checked.fault.take() {
                     let key = (sender_name, record.seq);
                     if routing_fault.as_ref().is_none_or(|(best, _)| key < *best) {

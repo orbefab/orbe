@@ -18,7 +18,7 @@ use super::fixtures::*;
 use super::session::{Rng, example, finish};
 use crate::active::script::{self, Op, Taken};
 use crate::active::{Core, SpiTarget};
-use crate::session::{DeviceEvent, Input, Rejected, Setting, State};
+use crate::session::{DeviceEvent, Input, Rejected, Setting, State, Status};
 
 const STOP: u64 = 20 * US;
 /// One byte on one lane at 10 MHz.
@@ -103,6 +103,11 @@ fn data(at: u64, bytes: &[u8], cs: &str) -> String {
 /// through 10 kohm, and a switch `sw1` from `rst` to ground, open. Steps are at most
 /// `max_step` long.
 fn panel_netlist(events: &[String], d1: &str, max_step: u64) -> Netlist {
+    panel_netlist_on(events, d1, max_step, "vcc")
+}
+
+/// [`panel_netlist`] with the panel's VCC on `panel_vcc`.
+fn panel_netlist_on(events: &[String], d1: &str, max_step: u64, panel_vcc: &str) -> Netlist {
     let stage = r#"{
         "high_drop": { "value": 0.0, "unit": "V" },
         "high_resistance": { "value": 25.0, "unit": "ohm" },
@@ -124,7 +129,7 @@ fn panel_netlist(events: &[String], d1: &str, max_step: u64) -> Netlist {
               "clock_hz": {{ "value": 10000000, "unit": "Hz" }},
               "output": {stage}, "events": [{}] }},
             {{ "name": "lcd1", "kind": "st77916",
-              "pins": {{ "VCC": "vcc", "GND": "gnd", "CS": "cs", "SCLK": "sclk", "D0": "d0",
+              "pins": {{ "VCC": "{panel_vcc}", "GND": "gnd", "CS": "cs", "SCLK": "sclk", "D0": "d0",
                         "D1": "d1", "D2": "d2", "D3": "d3", "RST": "rst", "TE": "te",
                         "BLK": "blk" }},
               "output": {stage},
@@ -244,6 +249,42 @@ fn a_reset_drops_the_open_write_and_a_sender_watching_rst_delivers_once() {
         folder.file("traces/display.csv").unwrap(),
         b"t_ps,part,x0,y0,x1,y1,bytes,hash\n"
     );
+}
+
+/// A panel whose VCC is on ground reads nothing on its bus, as on the bench. It takes neither
+/// COLMOD, display on nor the pixel write a powered panel takes, makes no row, warns nothing,
+/// and the run ends.
+#[test]
+fn an_unpowered_panel_takes_nothing_on_its_bus() {
+    let events = [
+        command(US, 0x02, 0x3a, 1, &[0x55], "released"),
+        command(6 * US, 0x02, 0x29, 1, &[], "released"),
+        command(10 * US, 0x32, 0x2c, 4, &[1, 2], "released"),
+    ];
+    let run = |panel_vcc| {
+        let netlist = panel_netlist_on(&events, "d1", US, panel_vcc);
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        session.advance_to(Time::from_ps(STOP));
+        assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
+        let panel = session.display(&lcd1()).unwrap().panel();
+        let shown = (
+            panel.flags.display_on,
+            panel.settings.get("colmod"),
+            image(&session)[..4].to_vec(),
+        );
+        let diagnostics = session.diagnostics();
+        let folder = folder(session);
+        let rows = folder.file("traces/display.csv").unwrap().to_vec();
+        (shown, rows, diagnostics)
+    };
+    let (shown, rows, _) = run("vcc");
+    assert_eq!(shown, (true, Some(0x55), vec![1, 2, 0, 0]));
+    assert_ne!(rows, b"t_ps,part,x0,y0,x1,y1,bytes,hash\n");
+    let (shown, rows, diagnostics) = run("gnd");
+    // COLMOD keeps its reset value, 0x66.
+    assert_eq!(shown, (false, Some(0x66), vec![0, 0, 0, 0]));
+    assert_eq!(rows, b"t_ps,part,x0,y0,x1,y1,bytes,hash\n");
+    assert_eq!(diagnostics, []);
 }
 
 /// A script on BLK's net sets a duty, and the panel reports it as its brightness.

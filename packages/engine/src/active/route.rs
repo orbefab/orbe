@@ -13,8 +13,9 @@
 //! at the record's end, should each read as that level at every taker's input, within the
 //! input's rating. A level that fails warns `chip.link_levels`, which names the net, the level
 //! and the limit, and the run goes on. A taker that would not read a level as sent, past its
-//! VIH or VIL, does not take the record, as the part ignores data it cannot read. The other
-//! takers on the line still take it. MISO on a read is driven by the target, so it keeps the
+//! VIH or VIL, does not take the record, as the part ignores data it cannot read. Nor does a
+//! taker whose supply is below what it reads at, as an unpowered part reads nothing, and that
+//! warns nothing. The other takers on the line still take it. MISO on a read is driven by the target, so it keeps the
 //! stricter rule: its net holds only the two pins and pulls to a fixed rail.
 
 use std::borrow::Cow;
@@ -160,14 +161,15 @@ impl Routing {
     /// The diagnostic that ends the run if any active net of `record` reaches a pin that will
     /// not receive the record faithfully, and otherwise each level a taker would not read or
     /// its rating would not take with the rails at `x`, and the takers that do not take the
-    /// record for it. `Duty` records also drive real pin edges and are not restricted here.
+    /// record for it. Without `x` only the lines are checked. `Duty` records also drive real
+    /// pin edges and are not restricted here.
     pub(crate) fn check(
         &self,
         netlist: &Netlist,
         sender: Option<PartId>,
         record: &Record,
         at: Time,
-        x: &Solution,
+        x: Option<&Solution>,
     ) -> Checked {
         let mut checked = Checked::default();
         let Some(sender) = sender else {
@@ -189,7 +191,7 @@ impl Routing {
         sender: PartId,
         record: &Record,
         at: Time,
-        x: &Solution,
+        x: Option<&Solution>,
         checked: &mut Checked,
     ) -> Option<Diagnostic> {
         let mut lane = |pin: &'static str, net: NetId, line: Line, through: bool| {
@@ -329,7 +331,7 @@ impl Routing {
         netlist: &Netlist,
         sent: Sent,
         through: bool,
-        x: &Solution,
+        x: Option<&Solution>,
         checked: &mut Checked,
     ) -> Option<Diagnostic> {
         let nets = if through {
@@ -360,7 +362,7 @@ impl Routing {
                 });
             }
         }
-        if through {
+        if through && let Some(x) = x {
             self.check_levels(netlist, &sent, nets, x, checked);
         }
         None
@@ -368,7 +370,7 @@ impl Routing {
 
     /// Puts into `checked` each taker on the line's `nets` that would not read the sender's
     /// high as high or its low as low, or whose input rating would not take one, and refuses
-    /// each taker that would read one wrong.
+    /// each taker that would read one wrong or whose supply is too low to read at all.
     fn check_levels(
         &self,
         netlist: &Netlist,
@@ -377,13 +379,15 @@ impl Routing {
         x: &Solution,
         checked: &mut Checked,
     ) {
-        let Some(output) = self
+        let output = self
             .outputs
             .iter()
             .find(|(part, output)| *part == sent.sender && output.pin == sent.net)
-            .map(|(_, output)| output)
-        else {
-            return;
+            .map(|(_, output)| output);
+        let refuse = |checked: &mut Checked, part: PartId| {
+            if !checked.refused.contains(&part) {
+                checked.refused.push(part);
+            }
         };
         let mut solved: Option<(Vec<f64>, Vec<f64>)> = None;
         for &net in nets {
@@ -392,6 +396,16 @@ impl Routing {
                     continue;
                 }
                 let Some(input) = self.input(part) else {
+                    continue;
+                };
+                let gnd = x.voltage(input.gnd);
+                let span = x.voltage(input.vcc) - gnd;
+                // An unpowered taker reads nothing, so it takes nothing, and warns nothing.
+                let reads = span > 0.0 && input.min_supply.is_none_or(|min| span >= min);
+                if !reads {
+                    refuse(checked, part);
+                }
+                let Some(output) = output else {
                     continue;
                 };
                 let (high, low) = solved.get_or_insert_with(|| {
@@ -415,10 +429,7 @@ impl Routing {
                     )
                 });
                 let k = nets.binary_search(&net).expect("the net is on its line");
-                let gnd = x.voltage(input.gnd);
-                let span = x.voltage(input.vcc) - gnd;
                 let (high, low) = (high[k] - gnd, low[k] - gnd);
-                let reads = span > 0.0 && input.min_supply.is_none_or(|min| span >= min);
                 let breaks = [
                     (reads && high <= input.high * span).then_some((
                         LinkLevel::High,
@@ -442,10 +453,8 @@ impl Routing {
                         .map(|margin| (LinkLevel::Low, low, LinkLimit::Min, -margin)),
                 ];
                 for (level, volts, limit, limit_volts) in breaks.into_iter().flatten() {
-                    if matches!(limit, LinkLimit::Vih | LinkLimit::Vil)
-                        && !checked.refused.contains(&part)
-                    {
-                        checked.refused.push(part);
+                    if matches!(limit, LinkLimit::Vih | LinkLimit::Vil) {
+                        refuse(checked, part);
                     }
                     let diagnostic = Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
                         pin: sent.pin_ref(netlist),

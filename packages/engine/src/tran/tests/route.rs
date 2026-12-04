@@ -352,6 +352,47 @@ fn pulses_with_a_capacitor_to_ground_faults() {
     ));
 }
 
+/// A record the stop cuts on a line with a capacitor ends the run with `chip.link_unsupported`
+/// at the stop, as the same record ending before it does, and the pixel takes none of it.
+#[test]
+fn a_record_cut_at_the_stop_on_a_line_with_a_capacitor_faults() {
+    let mut train = colour_train([0x12, 0x34, 0x56]);
+    // The reset low runs past the stop, so the record is still in flight there.
+    train.push((false, 500 * US));
+    let netlist = |parts: &[String]| {
+        let mut all = vec![colour_replay("din", &train), ws2812("px1", "din", None)];
+        all.extend_from_slice(parts);
+        circuit(LATCH_STOP, &["din"], &all)
+    };
+    let (pixels, _) = latched(&netlist(&[]));
+    assert_eq!(pixels, vec![[0x12, 0x34, 0x56]], "the cut record latches");
+    let mut session = open(
+        &netlist(&[capacitor("c1", "din", 1e-9)]),
+        Vec::new(),
+        BUDGET,
+    );
+    session.advance_to(Time::from_ps(LATCH_STOP));
+    assert_eq!(session.status(), Status::Faulted);
+    assert!(
+        matches!(
+            session.fault(),
+            Some(Diagnostic::ChipLinkUnsupported {
+                other,
+                at,
+                kind: LinkKind::Pulses,
+                ..
+            }) if other.to_string() == "#c1.pin.a" && *at == Time::from_ps(LATCH_STOP)
+        ),
+        "{:?}",
+        session.fault()
+    );
+    let leds = session.leds(&Name::new("px1").unwrap()).unwrap();
+    assert_eq!(
+        (leds.chain().pixels, leds.latched()),
+        (vec![[0, 0, 0]], None)
+    );
+}
+
 #[test]
 fn ws2812_relayed_dout_through_a_series_resistor_reaches_the_next_pixel() {
     // 25 bits: 24 for px1, 1 relayed on DOUT.
@@ -628,6 +669,30 @@ fn s3_spi2_into_an_st77916_behind_a_pull_down_on_sclk_warns_and_takes_nothing() 
         "{}",
         levels.volts
     );
+}
+
+/// An ST77916 whose VCC is on ground takes nothing from SPI2: it reads no 0x9F to warn on,
+/// nothing warns, and the run ends.
+#[test]
+fn s3_spi2_into_an_unpowered_st77916_takes_nothing() {
+    let panel = r#"{ "name": "lcd1", "kind": "st77916",
+          "pins": { "VCC": "gnd", "GND": "gnd", "CS": "cs", "SCLK": "sclk",
+                    "D0": "mosi", "D1": "miso", "D2": "d2", "D3": "d3",
+                    "RST": "vdd", "TE": "te", "BLK": "gnd" },
+          "output": {STAGE}, "input_threshold": {THRESHOLD} }"#
+        .replace("{STAGE}", STAGE)
+        .replace("{THRESHOLD}", THRESHOLD);
+    let netlist = s3_spi_netlist(&["d2", "d3", "te"], "cs", "mosi", "sclk", "miso", &[panel]);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.advance_to(Time::from_ps(STOP));
+    assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
+    let diagnostics = super::session::finish(session).diagnostics().to_vec();
+    let lcd1: Vec<&Diagnostic> = diagnostics
+        .iter()
+        .filter(|d| d.refs().iter().any(|r| r.to_string().starts_with("#lcd1")))
+        .collect();
+    assert_eq!(lcd1, Vec::<&Diagnostic>::new());
+    assert_eq!(link_levels(&diagnostics), Vec::<&LinkLevels>::new());
 }
 
 #[test]
