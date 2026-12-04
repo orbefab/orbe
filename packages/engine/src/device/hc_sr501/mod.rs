@@ -91,6 +91,7 @@ pub(crate) fn chip(part: PartId, dev: &HcSr501) -> Chip {
         watches: vec![Watch {
             rise: supply(model::MIN_SUPPLY_V - BOUND_INSIDE_V),
             fall: supply(model::RELEASE_SUPPLY_V - BOUND_INSIDE_V),
+            gate: None,
         }],
         signals: Vec::new(),
         samples: Vec::new(),

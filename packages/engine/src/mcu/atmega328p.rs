@@ -91,11 +91,15 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 
     // `RSTDISBL` unprogrammed: `PC6` is `RESET`, with its own pull-up and thresholds.
     let reset = fuses.has_reset().then(|| port_index(RESET));
+    // `VPOT` falling and rising, Table 29-11. Under `VPOT` falling the power-on reset holds the
+    // chip whatever its pins read, so its pads read low there.
+    let (vpot_below, vpot_above) = bridge.cpu().power_on_window();
     let pads = super::Pads {
         vcc: mcu.pins[package_pin(Pad::Vcc)],
         gnd: mcu.pins[package_pin(Pad::Gnd)],
         output: &mcu.output,
         leakage: mcu.leakage_resistance.si.get(),
+        off: f64::from(vpot_below) / 1000.0,
         pads: PORT_PINS
             .iter()
             .enumerate()
@@ -130,14 +134,15 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         watches.push(Watch {
             rise: supply(above),
             fall: supply(below),
+            gate: None,
         });
     }
     // The power-on reset's comparator, `VCC` against `VPOT` (Table 29-11). It has no signal:
     // below it the chip is held whatever its pins read, which `#net.vcc` shows.
-    let (below, above) = bridge.cpu().power_on_window();
     watches.push(Watch {
-        rise: supply(above),
-        fall: supply(below),
+        rise: supply(vpot_above),
+        fall: supply(vpot_below),
+        gate: None,
     });
     signals.sort_unstable();
 

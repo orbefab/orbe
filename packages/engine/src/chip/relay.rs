@@ -67,6 +67,7 @@ pub(crate) fn watches(relay: &Relay, x: Node) -> Vec<Watch> {
         .map(|sign| Watch {
             rise: current(sign, pull_in),
             fall: current(sign, drop_out),
+            gate: None,
         })
         .to_vec()
 }

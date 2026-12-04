@@ -67,6 +67,7 @@ pub(crate) fn chip(part: PartId, dev: &Dht22) -> Chip {
         watches: vec![Watch {
             rise: against(dev.input_threshold.high.si.get()),
             fall: against(dev.input_threshold.low.si.get()),
+            gate: None,
         }],
         signals: vec![(Dht22::PINS[DATA], 0)],
         samples: Vec::new(),

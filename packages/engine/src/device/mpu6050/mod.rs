@@ -114,6 +114,7 @@ pub(crate) fn chip(part: PartId, dev: &Mpu6050) -> Chip {
     let watch = |pin: usize| Watch {
         rise: against(pin, dev.input_threshold.high.si.get()),
         fall: against(pin, dev.input_threshold.low.si.get()),
+        gate: None,
     };
     let mut signals = [
         (Mpu6050::PINS[SCL], model::WATCH_SCL),

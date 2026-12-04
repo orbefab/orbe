@@ -36,10 +36,14 @@ impl Signal {
 /// `fall`, the band is inside out and the level holds. A pad's thresholds are fractions of its
 /// chip's supply, so a dead rail a few nanovolts under the chip's ground turns its band inside
 /// out. Read with one form, its pads would flip at every read of the same solution.
+///
+/// A `gate` at or below 0 holds the level low, whatever the forms read: an input whose chip
+/// has no supply reads nothing. While the gate is above 0 the forms alone decide.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Watch {
     pub(crate) rise: Signal,
     pub(crate) fall: Signal,
+    pub(crate) gate: Option<Signal>,
 }
 
 impl Watch {
@@ -47,13 +51,20 @@ impl Watch {
         Watch {
             rise: signal.clone(),
             fall: signal,
+            gate: None,
         }
     }
 
     /// The value that decides the level next, from the level `high` in force: the level is
     /// high on `x` when it is above 0. From low it is the lower form, which is `rise` on an
-    /// ordered band, and from high the higher, `fall` on an ordered band.
+    /// ordered band, and from high the higher, `fall` on an ordered band. A closed gate decides
+    /// with its own value, at or below 0.
     fn decider(&self, x: &Solution, high: bool) -> f64 {
+        if let Some(gate) = self.gate.as_ref().map(|gate| gate.at(x))
+            && gate <= 0.0
+        {
+            return gate;
+        }
         let (rise, fall) = (self.rise.at(x), self.fall.at(x));
         if high { rise.max(fall) } else { rise.min(fall) }
     }
@@ -247,6 +258,7 @@ mod tests {
         let watch = Watch {
             rise: above(2.0).rise,
             fall: above(1.0).fall,
+            gate: None,
         };
         let watches = Watches::new(vec![vec![watch]]);
         let (low, high) = (Levels(vec![false]), Levels(vec![true]));
@@ -268,6 +280,7 @@ mod tests {
         let watch = Watch {
             rise: against(0.52),
             fall: against(0.42),
+            gate: None,
         };
         let watches = Watches::new(vec![vec![watch]]);
         let dead = Solution::from(vec![-3.1e-9, -6.2e-9]);
@@ -281,6 +294,47 @@ mod tests {
         assert_eq!(watches.levels(&at(2.5), Some(&high)), high);
         assert_eq!(watches.levels(&at(2.7), Some(&low)), high);
         assert_eq!(watches.levels(&at(2.0), Some(&high)), low);
+    }
+
+    /// A pad gated on its chip's supply over 1.3 V reads low on any rail at or under it, a
+    /// little under ground or a little over, from either level, and reads its band above it.
+    #[test]
+    fn a_closed_gate_reads_low() {
+        let against = |fraction: f64| Signal {
+            terms: vec![(Node::Row(0), 1.0), (Node::Row(1), -fraction)],
+            offset: 0.0,
+        };
+        let watch = Watch {
+            rise: against(0.52),
+            fall: against(0.42),
+            gate: Some(Signal {
+                terms: vec![(Node::Row(1), 1.0)],
+                offset: 1.3,
+            }),
+        };
+        let watches = Watches::new(vec![vec![watch]]);
+        let (low, high) = (Levels(vec![false]), Levels(vec![true]));
+        let at = |pad: f64, vcc: f64| Solution::from(vec![pad, vcc]);
+        for (pad, vcc) in [
+            (-1.2e-11, -6.2e-9),
+            (-1e-6, -1e-6),
+            (0.0, 0.0),
+            (1e-6, 1e-6),
+            (1.3, 1.3),
+        ] {
+            for prior in [None, Some(&low), Some(&high)] {
+                assert_eq!(
+                    watches.levels(&at(pad, vcc), prior),
+                    low,
+                    "{pad} V on {vcc} V"
+                );
+            }
+        }
+        assert_eq!(watches.levels(&at(1.4, 1.4), Some(&low)), high);
+        assert_eq!(watches.levels(&at(2.5, 5.0), Some(&low)), low);
+        assert_eq!(watches.levels(&at(2.5, 5.0), Some(&high)), high);
+        assert_eq!(watches.levels(&at(2.7, 5.0), Some(&low)), high);
+        assert_eq!(watches.levels(&at(2.0, 5.0), Some(&high)), low);
     }
 
     #[test]
@@ -417,6 +471,7 @@ mod tests {
         let watch = Watch {
             rise: above(2.0).rise,
             fall: above(1.0).fall,
+            gate: None,
         };
         let watches = Watches::new(vec![vec![watch]]);
         let v = |t: u64| if t < 5_000 { t as f64 / 1000.0 } else { 1.5 };
