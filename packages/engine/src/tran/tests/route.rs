@@ -111,11 +111,16 @@ fn colour_replays(out: &str, train: &[(bool, u64)], starts: &[u64]) -> String {
 /// The same `train` as the steps of a source on `src`, 0 V then 5 V for each high, in full
 /// physics. A 25 ohm resistor from `src` to `out` stands for `STAGE`.
 fn colour_source(train: &[(bool, u64)]) -> [String; 2] {
-    let mut t = 5 * US;
+    colour_source_from(train, 5 * US, 5.0)
+}
+
+/// [`colour_source`] from `start`, with each high at `high` volts.
+fn colour_source_from(train: &[(bool, u64)], start: u64, high: f64) -> [String; 2] {
+    let mut t = start;
     let steps: Vec<String> = train
         .iter()
         .map(|&(level, ps)| {
-            let volts = if level { 5.0 } else { 0.0 };
+            let volts = if level { high } else { 0.0 };
             let step =
                 format!(r#"{{ "t_ps": {t}, "level": {{ "value": {volts:?}, "unit": "V" }} }}"#);
             t += ps;
@@ -924,6 +929,16 @@ fn a_replayed_spi_record_cut_at_the_stop_on_a_line_with_a_capacitor_faults() {
 /// An SG90 on `vservo` volts, rated down to 3 V, under 0.5 V pulses from a replay on a 0.5 V
 /// rail: the codes and refs of the run's warnings.
 fn servo_under_half_volt_pulses(vservo: f64) -> Vec<(String, String)> {
+    servo_pulses(
+        vservo,
+        r#", "ratings": { "supply_min": { "value": 3.0, "unit": "V" } }"#,
+    )
+    .0
+}
+
+/// [`servo_under_half_volt_pulses`] with `ratings` after the servo's `input_threshold`, and the
+/// shaft's angle at the end, in degrees.
+fn servo_pulses(vservo: f64, ratings: &str) -> (Vec<(String, String)>, f64) {
     let source = |name: &str, net: &str, volts: f64| {
         format!(
             r#"{{ "name": "{name}", "kind": "voltage_source", "pins": {{ "p": "{net}", "n": "gnd" }},
@@ -944,9 +959,8 @@ fn servo_under_half_volt_pulses(vservo: f64) -> Vec<(String, String)> {
         r#"{ "name": "servo", "kind": "sg90",
           "pins": { "VCC": "vservo", "GND": "gnd", "SIGNAL": "sig" },
           "input_threshold": { "low": { "value": 0.3, "unit": "1" },
-                               "high": { "value": 0.5, "unit": "1" } },
-          "ratings": { "supply_min": { "value": 3.0, "unit": "V" } } }"#
-            .to_string(),
+                               "high": { "value": 0.5, "unit": "1" } }RATINGS }"#
+            .replace("RATINGS", ratings),
     ];
     let stop = 2_000 * US;
     let netlist = circuit(stop, &["vsig", "vservo", "sig"], &parts);
@@ -962,7 +976,10 @@ fn servo_under_half_volt_pulses(vservo: f64) -> Vec<(String, String)> {
         })
         .collect();
     found.dedup();
-    found
+    let angle = session
+        .angle(&Name::new("servo").unwrap())
+        .expect("a servo shows an angle");
+    (found, angle)
 }
 
 /// A servo under the 3 V its part rates reads nothing, so 0.5 V pulses warn only its supply.
@@ -985,4 +1002,107 @@ fn an_under_supplied_servo_takes_nothing_and_warns_only_its_supply() {
         ["chip.link_levels"],
         "{powered:?}"
     );
+}
+
+/// `chain` on `vpx`, which holds `volts` and steps to each `(t_ps, volts)` of `steps`.
+fn pixel_supply(volts: f64, steps: &[(u64, f64)]) -> String {
+    let events: Vec<String> = steps
+        .iter()
+        .map(|(t, v)| format!(r#"{{ "t_ps": {t}, "level": {{ "value": {v:?}, "unit": "V" }} }}"#))
+        .collect();
+    format!(
+        r#"{{ "name": "vpx", "kind": "voltage_source", "pins": {{ "p": "vpx", "n": "gnd" }},
+          "voltage": {{ "kind": "steps", "initial": {{ "value": {volts:?}, "unit": "V" }},
+            "events": [{}] }} }}"#,
+        events.join(", ")
+    )
+}
+
+/// One WS2812 on `vpx` reading `din`, powered from 3.0 V and released under 0.9 of that.
+fn ws2812_from_3v(din: &str) -> String {
+    format!(
+        r#"{{ "name": "px1", "kind": "ws2812",
+          "pins": {{ "VCC": "vpx", "GND": "gnd", "DIN": "{din}" }},
+          "leds": 1, "input_threshold": {THRESHOLD},
+          "min_supply": {{ "value": 3.0, "unit": "V" }} }}"#
+    )
+}
+
+/// What a pixel powered from 3.0 V latches from a frame at 60 us whose high is its own
+/// supply, which starts at `volts` and steps to each of `steps`: as a record from a replay on
+/// that supply, and as a source stepping the same frame in full physics.
+fn latched_on(volts: f64, steps: &[(u64, f64)], frame: f64) -> (Latched, Latched) {
+    let train = colour_train([0x34, 0x12, 0x56]);
+    let start = 60 * US;
+    let replay =
+        colour_replays("din", &train, &[start]).replace(r#""VCC": "vcc""#, r#""VCC": "vpx""#);
+    let records = circuit(
+        LATCH_STOP,
+        &["vpx", "din"],
+        &[pixel_supply(volts, steps), replay, ws2812_from_3v("din")],
+    );
+    let [source, stage] = colour_source_from(&train, start, frame);
+    let physics = circuit(
+        LATCH_STOP,
+        &["vpx", "src", "din"],
+        &[
+            pixel_supply(volts, steps),
+            source,
+            stage.replace("\"out\"", "\"din\""),
+            ws2812_from_3v("din"),
+        ],
+    );
+    (latched(&records), latched(&physics))
+}
+
+/// A pixel powers up at its 3.0 V minimum and powers down only under 0.9 of it, 2.7 V. One
+/// that powered up at 3.3 V and sagged to 2.85 V still takes a 2.85 V frame, as a record and
+/// as the same edges in full physics alike. One that starts at 2.85 V never powered up, so it
+/// takes nothing either way.
+#[test]
+fn a_pixel_that_sagged_inside_its_release_band_takes_a_record_as_full_physics_does() {
+    let (records, physics) = latched_on(3.3, &[(50 * US, 2.85)], 2.85);
+    assert_eq!(records.0, vec![[0x34, 0x12, 0x56]]);
+    assert!(records.1.is_some());
+    assert_eq!(records, physics);
+    let (records, physics) = latched_on(2.85, &[], 2.85);
+    assert_eq!(records, (vec![[0, 0, 0]], None));
+    assert_eq!(records, physics);
+}
+
+/// The servo's model follows no pulse under its own 3.0 V floor, rating or none. So a servo
+/// with no rated minimum at 2.0 V takes nothing either, and its 0.5 V pulses warn nothing,
+/// where they would sit under its VIH were it powered. A source stepping the same pulse in
+/// full physics leaves the shaft where it was too.
+#[test]
+fn an_unrated_servo_under_its_own_floor_takes_nothing_and_warns_nothing() {
+    let (found, angle) = servo_pulses(2.0, "");
+    assert_eq!(found, []);
+    let physics = circuit(
+        2_000 * US,
+        &["vservo", "sig"],
+        &[
+            r#"{ "name": "vservo", "kind": "voltage_source", "pins": { "p": "vservo", "n": "gnd" },
+              "voltage": { "value": 2.0, "unit": "V" } }"#
+                .to_string(),
+            format!(
+                r#"{{ "name": "vsig", "kind": "voltage_source", "pins": {{ "p": "sig", "n": "gnd" }},
+                  "voltage": {{ "kind": "steps", "initial": {{ "value": 0.0, "unit": "V" }},
+                    "events": [{{ "t_ps": {}, "level": {{ "value": 0.5, "unit": "V" }} }},
+                               {{ "t_ps": {}, "level": {{ "value": 0.0, "unit": "V" }} }}] }} }}"#,
+                5 * US,
+                5 * US + 1_500_000_000,
+            ),
+            r#"{ "name": "servo", "kind": "sg90",
+              "pins": { "VCC": "vservo", "GND": "gnd", "SIGNAL": "sig" },
+              "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                                   "high": { "value": 0.5, "unit": "1" } } }"#
+                .to_string(),
+        ],
+    );
+    let mut session = open(&physics, Vec::new(), BUDGET);
+    session.advance_to(Time::from_ps(2_000 * US));
+    assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
+    assert_eq!(session.diagnostics(), []);
+    assert_eq!(session.angle(&Name::new("servo").unwrap()), Some(angle));
 }

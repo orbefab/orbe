@@ -15,25 +15,32 @@
 //! and the limit, and the run goes on. A taker that would not read a level as sent, past its
 //! VIH or VIL, does not take the record, as the part ignores data it cannot read. Nor does a
 //! taker whose supply is below what it reads at, as an unpowered part reads nothing, and that
-//! warns nothing but its input rating. What it reads at is its model's own floor, or else its
-//! part's rated minimum supply. The other takers on the line still take it. MISO on a read is
-//! driven by the target, so it keeps the stricter rule: its net holds only the two pins and
-//! pulls to a fixed rail.
+//! warns nothing but its input rating. What it reads at is its model's own powered state:
+//! the level of the supply watch it powers on and off by, release band and all, or the floor
+//! it reads its supply against at each landing. A model with neither reads at its part's rated
+//! minimum supply. The other takers on the line still take it. MISO on a read is driven by the
+//! target, so it keeps the stricter rule: its net holds only the two pins and pulls to a fixed
+//! rail.
 //!
-//! A `Duty` record drives real pin edges too, so its line is not restricted, but a taker below
-//! what it reads at does not take it either, as an unpowered module's backlight stays dark.
+//! A `Duty` record drives real pin edges too, so its line is not restricted, and it reaches a
+//! taker anywhere on its line, as a pulse record does. It is held to the same levels, each
+//! level it carries alone: a duty of 0 has no high and a full duty no low. A taker that would
+//! not read one, or whose supply is under what it reads at, does not take it, as an unpowered
+//! module's backlight stays dark. Parts other than resistors on its line are left out of the
+//! levels.
 
 use std::borrow::Cow;
 
 use orbe_model::{Miso, Time};
 
-use crate::active::{InputLevels, Output, Takes};
+use crate::active::{Floor, InputLevels, Output, Takes};
 use crate::diagnostic::{Diagnostic, LinkKind, LinkLevel, LinkLevels, LinkLimit};
 use crate::link::{Record, RecordKind};
 use crate::mna::Solution;
 use crate::name::{Name, Ref};
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::newton::{Circuit, Side};
+use crate::watch::Levels;
 
 /// Which signal an active line carries.
 #[derive(Clone, Copy)]
@@ -42,6 +49,7 @@ enum Line {
     SpiCs,
     SpiSclk,
     SpiData,
+    Duty,
 }
 
 /// What a sender's pin drives a line with.
@@ -59,10 +67,26 @@ struct Drive {
 #[derive(Clone, Copy)]
 struct Taker {
     input: InputLevels,
-    /// Volt over `GND`: the model's own floor when it has one, or else the part's rated
-    /// minimum supply on `VCC`. Below it the part reads nothing. `None` when it has neither,
-    /// and then it reads at any supply over its ground.
-    min_supply: Option<f64>,
+    reads_at: ReadsAt,
+}
+
+/// The supply a taker reads at, as its model powers on and off.
+#[derive(Clone, Copy)]
+enum ReadsAt {
+    /// While the watch at this index, in the circuit's order, reads high.
+    Watch(usize),
+    /// At and above this many volts over its ground: the model's own floor, or else its part's
+    /// rated minimum supply on `VCC`.
+    Volts(f64),
+    /// At any supply over its ground, when it has neither.
+    Any,
+}
+
+/// The solution and the watch levels a landing settled on.
+#[derive(Clone, Copy)]
+pub(crate) struct Landed<'a> {
+    pub(crate) x: &'a Solution,
+    pub(crate) levels: &'a Levels,
 }
 
 impl Taker {
@@ -71,9 +95,13 @@ impl Taker {
         x.voltage(self.input.vcc) - x.voltage(self.input.gnd)
     }
 
-    /// Whether a supply of `span` over its ground lets it read at all.
-    fn reads(&self, span: f64) -> bool {
-        span > 0.0 && self.min_supply.is_none_or(|min| span >= min)
+    /// Whether its supply at `landed` lets it read at all, as its model has it.
+    fn reads(&self, landed: Landed<'_>) -> bool {
+        match self.reads_at {
+            ReadsAt::Watch(k) => landed.levels.of(k..k + 1)[0],
+            ReadsAt::Volts(min) => self.span(landed.x) >= min,
+            ReadsAt::Any => self.span(landed.x) > 0.0,
+        }
     }
 }
 
@@ -117,8 +145,8 @@ pub(crate) struct Routing {
     pulses_targets: Vec<(PartId, usize)>,
     /// What each netlist part that takes records reads on its record inputs.
     levels: Vec<(PartId, Taker)>,
-    /// Netlist parts that take `Duty` records, with the net of their PWM pin.
-    duty_targets: Vec<(PartId, NetId)>,
+    /// Netlist parts that take `Duty` records, with their `Duty` input package pin index.
+    duty_targets: Vec<(PartId, usize)>,
     /// The output pins of each netlist part that sends records.
     outputs: Vec<(PartId, Output)>,
 }
@@ -157,7 +185,7 @@ impl Routing {
         let mut levels = Vec::new();
         let mut duty_targets = Vec::new();
         let mut outputs = Vec::new();
-        for chip in &circuit.actives {
+        for (k, chip) in circuit.actives.iter().enumerate() {
             let Some(part) = chip.part else {
                 continue;
             };
@@ -170,14 +198,16 @@ impl Routing {
                 pulses_targets.push((part, pin));
             }
             if let Some(input) = chip.takes.levels {
-                let min_supply = chip
-                    .core
-                    .min_supply_v()
-                    .or_else(|| rated_supply_min(&circuit.netlist, part, &input));
-                levels.push((part, Taker { input, min_supply }));
+                let reads_at = match input.floor {
+                    Floor::Watch(own) => ReadsAt::Watch(circuit.active_watches(k).start + own),
+                    Floor::Volts(min) => ReadsAt::Volts(min),
+                    Floor::Rated => rated_supply_min(&circuit.netlist, part, &input)
+                        .map_or(ReadsAt::Any, ReadsAt::Volts),
+                };
+                levels.push((part, Taker { input, reads_at }));
             }
-            if let Some(net) = chip.takes.duty {
-                duty_targets.push((part, net));
+            if let Some(pin) = chip.takes.duty_pin {
+                duty_targets.push((part, pin));
             }
             if chip.sends {
                 outputs.extend(chip.outputs.iter().map(|output| (part, output.clone())));
@@ -198,36 +228,40 @@ impl Routing {
 
     /// The diagnostic that ends the run if any active net of `record` reaches a pin that will
     /// not receive the record faithfully, and otherwise each level a taker would not read or
-    /// its rating would not take with the rails at `x`, and the takers that do not take the
-    /// record for it. Without `x` only the lines are checked. `Duty` records also drive real
-    /// pin edges, so their lines are not restricted, but a taker whose supply at `x` is under
-    /// what it reads at does not take one, as an unpowered part's backlight stays dark.
+    /// its rating would not take with the rails at `landed`, and the takers that do not take
+    /// the record for it. Without `landed` only the lines are checked. `Duty` records also
+    /// drive real pin edges, so their lines are not restricted, but their levels are checked
+    /// as the others' are.
     pub(crate) fn check(
         &self,
         netlist: &Netlist,
         sender: Option<PartId>,
         record: &Record,
         at: Time,
-        x: Option<&Solution>,
+        landed: Option<Landed<'_>>,
     ) -> Checked {
         let mut checked = Checked::default();
         let Some(sender) = sender else {
             return checked;
         };
-        if let RecordKind::Duty { net, .. } = &record.kind {
-            if let Some(x) = x {
-                for &(part, _) in self.duty_targets.iter().filter(|(_, own)| own == net) {
-                    if self
-                        .taker(part)
-                        .is_some_and(|taker| !taker.reads(taker.span(x)))
-                    {
-                        checked.refused.push(part);
-                    }
-                }
+        if let RecordKind::Duty { duty, net } = &record.kind {
+            if let Some(landed) = landed {
+                let sent = Sent {
+                    sender,
+                    pin: record.pin,
+                    net: *net,
+                    peripheral: record.peripheral,
+                    line: Line::Duty,
+                    at,
+                    high: duty.duty > 0,
+                    low: u64::from(duty.duty) < 1 << duty.resolution,
+                };
+                let nets = &self.lines[self.line(*net)][..];
+                self.check_levels(netlist, &sent, nets, landed, &mut checked);
             }
             return checked;
         }
-        checked.fault = self.check_lines(netlist, sender, record, at, x, &mut checked);
+        checked.fault = self.check_lines(netlist, sender, record, at, landed, &mut checked);
         if checked.fault.is_some() {
             checked.levels.clear();
             checked.refused.clear();
@@ -243,7 +277,7 @@ impl Routing {
         sender: PartId,
         record: &Record,
         at: Time,
-        x: Option<&Solution>,
+        landed: Option<Landed<'_>>,
         checked: &mut Checked,
     ) -> Option<Diagnostic> {
         let mut lane = |pin: &'static str, net: NetId, line: Line, through: bool| {
@@ -256,14 +290,16 @@ impl Routing {
                     peripheral: record.peripheral,
                     line,
                     at,
+                    high: true,
+                    low: true,
                 },
                 through,
-                x,
+                landed,
                 checked,
             )
         };
         match &record.kind {
-            RecordKind::Duty { .. } => None,
+            RecordKind::Duty { .. } => unreachable!("a duty record's line is not restricted"),
             RecordKind::Pulses { net, .. } => lane(record.pin, *net, Line::Pulses, true),
             RecordKind::Spi { spi, nets, pins } => {
                 let read = if spi.miso == Miso::None { 1 } else { 2 };
@@ -311,7 +347,15 @@ impl Routing {
         let same = |a: NetId, b: NetId| a == b || self.line(a) == self.line(b);
         match &record.kind {
             RecordKind::Duty { net, .. } => {
-                (takes.duty == Some(*net)).then_some(Cow::Borrowed(record))
+                let own = takes.duty.filter(|&own| same(own, *net))?;
+                if own == *net {
+                    return Some(Cow::Borrowed(record));
+                }
+                let mut seen = record.clone();
+                if let RecordKind::Duty { net, .. } = &mut seen.kind {
+                    *net = own;
+                }
+                Some(Cow::Owned(seen))
             }
             RecordKind::Pulses { net, .. } => {
                 let own = takes.pulses.filter(|&own| same(own, *net))?;
@@ -383,7 +427,7 @@ impl Routing {
         netlist: &Netlist,
         sent: Sent,
         through: bool,
-        x: Option<&Solution>,
+        landed: Option<Landed<'_>>,
         checked: &mut Checked,
     ) -> Option<Diagnostic> {
         let nets = if through {
@@ -414,23 +458,25 @@ impl Routing {
                 });
             }
         }
-        if through && let Some(x) = x {
-            self.check_levels(netlist, &sent, nets, x, checked);
+        if through && let Some(landed) = landed {
+            self.check_levels(netlist, &sent, nets, landed, checked);
         }
         None
     }
 
     /// Puts into `checked` each taker on the line's `nets` that would not read the sender's
-    /// high as high or its low as low, or whose input rating would not take one, and refuses
-    /// each taker that would read one wrong or whose supply is too low to read at all.
+    /// high as high or its low as low, of the levels `sent` carries, or whose input rating
+    /// would not take one, and refuses each taker that would read one wrong or whose supply is
+    /// too low to read at all.
     fn check_levels(
         &self,
         netlist: &Netlist,
         sent: &Sent,
         nets: &[NetId],
-        x: &Solution,
+        landed: Landed<'_>,
         checked: &mut Checked,
     ) {
+        let x = landed.x;
         let output = self
             .outputs
             .iter()
@@ -455,7 +501,7 @@ impl Routing {
                 let span = taker.span(x);
                 // A taker under the supply it reads at reads nothing, so it takes nothing, and
                 // warns only past its input rating.
-                let reads = taker.reads(span);
+                let reads = taker.reads(landed);
                 if !reads {
                     refuse(checked, part);
                 }
@@ -484,8 +530,9 @@ impl Routing {
                 });
                 let k = nets.binary_search(&net).expect("the net is on its line");
                 let (high, low) = (high[k] - gnd, low[k] - gnd);
+                let (reads_high, reads_low) = (reads && sent.high, reads && sent.low);
                 let breaks = [
-                    (reads && high <= input.high * span).then_some((
+                    (reads_high && high <= input.high * span).then_some((
                         LinkLevel::High,
                         high,
                         LinkLimit::Vih,
@@ -493,9 +540,9 @@ impl Routing {
                     )),
                     input
                         .rail_margin
-                        .filter(|&margin| high > span + margin)
+                        .filter(|&margin| sent.high && high > span + margin)
                         .map(|margin| (LinkLevel::High, high, LinkLimit::Max, span + margin)),
-                    (reads && low > input.low * span).then_some((
+                    (reads_low && low > input.low * span).then_some((
                         LinkLevel::Low,
                         low,
                         LinkLimit::Vil,
@@ -503,7 +550,7 @@ impl Routing {
                     )),
                     input
                         .rail_margin
-                        .filter(|&margin| low < -margin)
+                        .filter(|&margin| sent.low && low < -margin)
                         .map(|margin| (LinkLevel::Low, low, LinkLimit::Min, -margin)),
                 ];
                 for (level, volts, limit, limit_volts) in breaks.into_iter().flatten() {
@@ -602,6 +649,7 @@ impl Routing {
                 .spi_targets
                 .iter()
                 .any(|&(target, pins)| target == part && pins[2..6].contains(&pin)),
+            Line::Duty => self.duty_targets.contains(&(part, pin)),
         }
     }
 
@@ -627,6 +675,10 @@ struct Sent {
     peripheral: &'static str,
     line: Line,
     at: Time,
+    /// Whether the record carries a high, and a low. A duty of 0 carries no high, and a full
+    /// duty no low.
+    high: bool,
+    low: bool,
 }
 
 impl Sent {
@@ -641,6 +693,7 @@ impl Sent {
         match self.line {
             Line::Pulses => LinkKind::Pulses,
             Line::SpiCs | Line::SpiSclk | Line::SpiData => LinkKind::Spi,
+            Line::Duty => LinkKind::Duty,
         }
     }
 }

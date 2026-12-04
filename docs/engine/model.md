@@ -100,7 +100,7 @@ The engine walks a landing's records on the concrete device, so a transaction's 
 
 ## PWM pins
 
-A `DutyTarget` has a PWM input pin. The engine gives it each `Duty` record on that pin's net. The ST77916's `BLK` is one, and its duty is the backlight in the screen's `Panel`.
+A `DutyTarget` has a PWM input pin. The engine gives it each `Duty` record on that pin's line whose levels it reads, as [diagnostics.md](diagnostics.md#chiplink_levels) says. The ST77916's `BLK` is one, and its duty is the backlight in the screen's `Panel`.
 
 | Method | What it does |
 | --- | --- |

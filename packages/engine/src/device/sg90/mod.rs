@@ -7,7 +7,7 @@ use orbe_model::{Device, Fields};
 
 use crate::active::native::Native;
 use crate::active::pulse::Pulse;
-use crate::active::{Chip, Core, InputLevels, Takes};
+use crate::active::{Chip, Core, Floor, InputLevels, Takes};
 use crate::mna::Node;
 use crate::netlist::json::ParseCtx;
 use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
@@ -58,6 +58,7 @@ pub(crate) fn chip(part: PartId, dev: &Sg90) -> Chip {
         takes: Takes {
             spi: None,
             duty: None,
+            duty_pin: None,
             pulses: Some(pins[SIGNAL]),
             pulses_pin: Some(SIGNAL),
             levels: Some(InputLevels {
@@ -66,6 +67,9 @@ pub(crate) fn chip(part: PartId, dev: &Sg90) -> Chip {
                 low: dev.input_threshold.low.si.get(),
                 high: dev.input_threshold.high.si.get(),
                 rail_margin: None,
+                // The model samples its supply at every landing, before it takes the landing's
+                // pulses, and follows none under its floor.
+                floor: Floor::Volts(model::FLOOR_V),
             }),
         },
         core: Core::Device(Box::new(Native::new(device, Pulse::new(), 0))),

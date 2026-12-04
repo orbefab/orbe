@@ -9,7 +9,7 @@ use serde::Deserialize;
 use orbe_model::{Device, Fields};
 
 use crate::active::native::Native;
-use crate::active::{Chip, Core, InputLevels, Output, SpiTarget, Stage, Takes, duty, spi};
+use crate::active::{Chip, Core, Floor, InputLevels, Output, SpiTarget, Stage, Takes, duty, spi};
 use crate::mna::Node;
 use crate::netlist::NetId;
 use crate::netlist::PartId;
@@ -97,6 +97,7 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
                 pins: Some([CS, SCLK, D0, D0 + 1, D0 + 2, D0 + 3]),
             }),
             duty: Some(pins[BLK]),
+            duty_pin: Some(BLK),
             pulses: None,
             pulses_pin: None,
             levels: Some(InputLevels {
@@ -105,6 +106,7 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
                 low: threshold.low.si.get(),
                 high: threshold.high.si.get(),
                 rail_margin: None,
+                floor: Floor::Rated,
             }),
         },
         core: Core::Device(Box::new(Native::new(

@@ -830,12 +830,15 @@ pub enum Diagnostic {
     NetworkJoin { at: Time, part: Option<Ref> },
 }
 
-/// Which record kind [`Diagnostic::ChipLinkUnsupported`] could not route faithfully.
+/// Which record kind [`Diagnostic::ChipLinkUnsupported`] could not route faithfully, or
+/// [`Diagnostic::ChipLinkLevels`] found a level of. A `Duty` record drives real pin edges, so
+/// only its levels warn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkKind {
     Spi,
     Pulses,
+    Duty,
 }
 
 /// A record level [`Diagnostic::ChipLinkLevels`] found an input would not read.
@@ -2126,6 +2129,10 @@ impl Diagnostic {
                         "{pin} sent a pulse record from {peripheral} at {} ps, but its net reaches {other}, which does not take pulse records there; the model sends {peripheral} output as records rather than pin edges, so the data line may carry only resistors between the pin and the pixel's data input",
                         at.as_ps()
                     ),
+                    LinkKind::Duty => format!(
+                        "{pin} sent a duty record from {peripheral} at {} ps, but its net reaches {other}, which does not take duty records there",
+                        at.as_ps()
+                    ),
                 }
             }
             Diagnostic::ChipLinkLevels(levels) => {
@@ -2147,6 +2154,11 @@ impl Diagnostic {
                 let record = match kind {
                     LinkKind::Spi => "an SPI record",
                     LinkKind::Pulses => "a pulse record",
+                    LinkKind::Duty => "a duty record",
+                };
+                let data = match kind {
+                    LinkKind::Duty => "the duty",
+                    LinkKind::Spi | LinkKind::Pulses => "the data",
                 };
                 let level = match level {
                     LinkLevel::High => "high",
@@ -2157,19 +2169,23 @@ impl Diagnostic {
                 let (breaks, then) = match limit {
                     LinkLimit::Vih => (
                         format!("at or under the {bound} V it reads as high"),
-                        "so it ignores the data, as the part ignores a level it cannot read",
+                        format!("so it ignores {data}, as the part ignores a level it cannot read"),
                     ),
                     LinkLimit::Vil => (
                         format!("over the {bound} V it reads as low"),
-                        "so it ignores the data, as the part ignores a level it cannot read",
+                        format!("so it ignores {data}, as the part ignores a level it cannot read"),
                     ),
                     LinkLimit::Max => (
                         format!("over the {bound} V its input rating takes"),
-                        "so the input may be damaged; it still takes the data while it is powered",
+                        format!(
+                            "so the input may be damaged; it still takes {data} while it is powered"
+                        ),
                     ),
                     LinkLimit::Min => (
                         format!("under the {bound} V its input rating takes"),
-                        "so the input may be damaged; it still takes the data while it is powered",
+                        format!(
+                            "so the input may be damaged; it still takes {data} while it is powered"
+                        ),
                     ),
                 };
                 format!(
