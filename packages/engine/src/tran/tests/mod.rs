@@ -3,6 +3,7 @@ mod air;
 mod avr;
 mod breakpoints;
 mod declared;
+mod detent_knob;
 mod display;
 mod draw;
 mod events;
