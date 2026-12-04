@@ -171,9 +171,6 @@ pub(crate) struct InputLevels {
     /// Volt past `VCC` above and past `GND` below that the input's absolute maximum rating
     /// takes. `None` when the part rates no input voltage.
     pub(crate) rail_margin: Option<f64>,
-    /// Volt over `GND`. Below it the part reads nothing, so its thresholds do not apply.
-    /// `None` when it has no minimum supply.
-    pub(crate) min_supply: Option<f64>,
 }
 
 /// A core's state, everything it remembers. `Clone` is the checkpoint.
@@ -2038,12 +2035,14 @@ impl Actives {
         None
     }
 
-    /// The run ends at `at`, where every stop up to `at` has landed. Each pulse target takes the
-    /// part sent by then of each `Pulses` record still in flight on its line, unless it would
-    /// not read the record's levels on the last landing's solution. A target that relays what
-    /// it takes hands the part it relayed by then on to the next, until a part relays nothing
-    /// sent by `at`. A part on a line that would miss it is the fault this returns, which ends
-    /// the run on it, as a record that ends at a landing does, and no target takes that round.
+    /// The run ends at `at`, where every stop up to `at` has landed. Every record still in
+    /// flight there, of any kind, is held to its lines and its levels on the last landing's
+    /// solution, as a record that ends at a landing is. A part on a line that would miss it is
+    /// the fault this returns, which ends the run on it, and no target takes that round.
+    /// Otherwise each pulse target takes the part sent by then of each `Pulses` record on its
+    /// line, unless it would not read the record's levels, and a target that relays what it
+    /// takes hands the part it relayed by then on to the next, until a part relays nothing
+    /// sent by `at`. No target takes part of an `Spi` record, which it takes only whole.
     pub(crate) fn cut(&mut self, circuit: &Circuit, at: Time) -> Option<Diagnostic> {
         let mut flying: Vec<(Option<PartId>, Record)> = self
             .committed
@@ -2067,7 +2066,6 @@ impl Actives {
                 };
                 records.into_iter().map(move |record| (chip.part, record))
             })
-            .filter(|(_, record)| matches!(record.kind, RecordKind::Pulses { .. }))
             .collect();
         while !flying.is_empty() {
             let mut checked: Vec<route::Checked> = flying
@@ -2098,7 +2096,9 @@ impl Actives {
                 if chip.takes.pulses.is_some() {
                     let env = env(circuit, k);
                     for ((_, record), checked) in flying.iter().zip(&checked) {
-                        if !checked.takes(chip.part) {
+                        if !matches!(record.kind, RecordKind::Pulses { .. })
+                            || !checked.takes(chip.part)
+                        {
                             continue;
                         }
                         if let Some(seen) =

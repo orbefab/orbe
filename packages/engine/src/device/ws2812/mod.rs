@@ -128,7 +128,6 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
                     .as_ref()
                     .and_then(|ratings| ratings.rail_margin.as_ref())
                     .map(|margin| margin.si.get()),
-                min_supply: chain.min_supply.as_ref().map(|min| min.si.get()),
             }),
         },
         core: Core::Device(core(

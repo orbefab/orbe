@@ -453,6 +453,23 @@ fn s3_spi_netlist_with(
     gpio13: &str,
     extra_parts: &[String],
 ) -> Netlist {
+    s3_spi_netlist_until(
+        20 * US,
+        elf,
+        extra_nets,
+        [gpio10, gpio11, gpio12, gpio13],
+        extra_parts,
+    )
+}
+
+/// [`s3_spi_netlist_with`] whose run stops at `stop`, with GPIO10 to GPIO13 on `gpios`.
+fn s3_spi_netlist_until(
+    stop: u64,
+    elf: Vec<u8>,
+    extra_nets: &[&str],
+    [gpio10, gpio11, gpio12, gpio13]: [&str; 4],
+    extra_parts: &[String],
+) -> Netlist {
     let mut blobs = Blobs::new();
     let bytes = elf.len();
     let sha256 = blobs.add(Arc::from(elf));
@@ -490,7 +507,6 @@ fn s3_spi_netlist_with(
           "nets": [{nets}],
           "parts": [{parts}]
         }}"#,
-        stop = 20 * US,
         nets = nets_json.join(", "),
         parts = parts.join(", "),
     );
@@ -777,4 +793,196 @@ fn s3_spi3_routing_faults_name_spi3_and_direct_st77916_succeeds() {
     let session = run_session(&direct);
     assert_eq!(session.status(), Status::Stopped);
     assert_eq!(session.fault(), None);
+}
+
+/// SPI2 into a panel straight on its pins, with `extra` parts, stopped at `stop`.
+fn s3_spi2_into_st77916_until(stop: u64, extra: &[String]) -> Session {
+    let panel = format!(
+        r#"{{ "name": "lcd1", "kind": "st77916",
+          "pins": {{ "VCC": "vdd", "GND": "gnd", "CS": "cs", "SCLK": "sclk",
+                    "D0": "mosi", "D1": "miso", "D2": "d2", "D3": "d3",
+                    "RST": "vdd", "TE": "te", "BLK": "gnd" }},
+          "output": {STAGE}, "input_threshold": {THRESHOLD} }}"#
+    );
+    let mut parts = vec![panel];
+    parts.extend(extra.iter().cloned());
+    let netlist = s3_spi_netlist_until(
+        stop,
+        jedec_id_program().elf(),
+        &["d2", "d3", "te"],
+        ["cs", "mosi", "sclk", "miso"],
+        &parts,
+    );
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.advance_to(Time::from_ps(stop));
+    session
+}
+
+/// An SPI2 transfer the stop cuts on an SCLK line with a capacitor ends the run with
+/// `chip.link_unsupported` at the stop, as the whole transfer ending before the stop does. The
+/// same cut with nothing on SCLK runs clean.
+#[test]
+fn an_s3_spi_transfer_cut_at_the_stop_on_a_line_with_a_capacitor_faults() {
+    let session = s3_spi2_into_st77916_until(20 * US, &[]);
+    assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
+    let folder = crate::run_folder::render(
+        b"{}",
+        None,
+        &super::session::finish(session),
+        crate::timestamp::Timestamp::from_unix_seconds(0),
+    );
+    let link = String::from_utf8(folder.file("traces/link.csv").unwrap().to_vec()).unwrap();
+    let row: Vec<&str> = link.lines().nth(1).expect("SPI2 sent").split(',').collect();
+    let (end, start): (u64, u64) = (row[0].parse().unwrap(), row[1].parse().unwrap());
+    assert!(start < end, "{link}");
+    let mid = start + (end - start) / 2;
+
+    let cut = s3_spi2_into_st77916_until(mid, &[]);
+    assert_eq!(cut.status(), Status::Stopped, "{:?}", cut.fault());
+
+    let cut = s3_spi2_into_st77916_until(mid, &[capacitor("c1", "sclk", 1e-9)]);
+    assert_eq!(cut.status(), Status::Faulted);
+    assert!(
+        matches!(
+            cut.fault(),
+            Some(Diagnostic::ChipLinkUnsupported {
+                other,
+                at,
+                peripheral: "SPI2",
+                kind: LinkKind::Spi,
+                ..
+            }) if other.to_string() == "#c1.pin.a" && *at == Time::from_ps(mid)
+        ),
+        "{:?}",
+        cut.fault()
+    );
+    let whole = s3_spi2_into_st77916_until(20 * US, &[capacitor("c1", "sclk", 1e-9)]);
+    assert!(
+        matches!(
+            whole.fault(),
+            Some(Diagnostic::ChipLinkUnsupported { other, at, .. })
+                if other.to_string() == "#c1.pin.a" && *at == Time::from_ps(end)
+        ),
+        "{:?}",
+        whole.fault()
+    );
+}
+
+/// A 1 MHz replay of one write from 5 us to 437 us, with `extra` parts, stopped at `stop`.
+fn spi_replay_until(stop: u64, extra: &[String]) -> Session {
+    let bytes: Vec<u8> = (0..54).collect();
+    let mut parts = vec![format!(
+        r#"{{ "name": "rp1", "kind": "spi_replay",
+          "pins": {{ "VCC": "vcc", "GND": "gnd", "CS": "cs", "SCLK": "sclk",
+                    "D0": "d0", "D1": "d1", "D2": "d2", "D3": "d3" }},
+          "clock_hz": {{ "value": 1000000, "unit": "Hz" }},
+          "output": {STAGE},
+          "events": [{{ "t_ps": {start}, "phases": [], "lanes": 1, "bytes": {bytes:?},
+                        "cs": "released" }}] }}"#,
+        start = 5 * US,
+    )];
+    for net in ["cs", "sclk", "d0", "d1", "d2", "d3"] {
+        parts.push(resistor(&format!("r{net}"), net, "gnd", 1e6));
+    }
+    parts.extend(extra.iter().cloned());
+    let netlist = circuit(stop, &["cs", "sclk", "d0", "d1", "d2", "d3"], &parts);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.advance_to(Time::from_ps(stop));
+    session
+}
+
+/// A replayed SPI record the stop cuts on a line with a capacitor faults at the stop, as the
+/// record ending before the stop does.
+#[test]
+fn a_replayed_spi_record_cut_at_the_stop_on_a_line_with_a_capacitor_faults() {
+    let cap = [capacitor("c1", "sclk", 1e-9)];
+    let whole = spi_replay_until(500 * US, &cap);
+    assert!(
+        matches!(
+            whole.fault(),
+            Some(Diagnostic::ChipLinkUnsupported { at, kind: LinkKind::Spi, .. })
+                if *at == Time::from_ps(437 * US)
+        ),
+        "{:?}",
+        whole.fault()
+    );
+    let cut = spi_replay_until(200 * US, &[]);
+    assert_eq!(cut.status(), Status::Stopped, "{:?}", cut.fault());
+    let cut = spi_replay_until(200 * US, &cap);
+    assert_eq!(cut.status(), Status::Faulted);
+    assert!(
+        matches!(
+            cut.fault(),
+            Some(Diagnostic::ChipLinkUnsupported { other, at, kind: LinkKind::Spi, .. })
+                if other.to_string() == "#c1.pin.a" && *at == Time::from_ps(200 * US)
+        ),
+        "{:?}",
+        cut.fault()
+    );
+}
+
+/// An SG90 on `vservo` volts, rated down to 3 V, under 0.5 V pulses from a replay on a 0.5 V
+/// rail: the codes and refs of the run's warnings.
+fn servo_under_half_volt_pulses(vservo: f64) -> Vec<(String, String)> {
+    let source = |name: &str, net: &str, volts: f64| {
+        format!(
+            r#"{{ "name": "{name}", "kind": "voltage_source", "pins": {{ "p": "{net}", "n": "gnd" }},
+              "voltage": {{ "value": {volts:?}, "unit": "V" }} }}"#
+        )
+    };
+    let parts = [
+        source("vsig", "vsig", 0.5),
+        source("vservo", "vservo", vservo),
+        format!(
+            r#"{{ "name": "rp1", "kind": "pulses_replay",
+              "pins": {{ "VCC": "vsig", "GND": "gnd", "OUT": "sig" }},
+              "idle": false, "output": {STAGE},
+              "events": [{{ "t_ps": {at}, "pulses": [{{ "level": true, "ps": 1500000000 }},
+                                                    {{ "level": false, "ps": 1000000 }}] }}] }}"#,
+            at = 5 * US,
+        ),
+        r#"{ "name": "servo", "kind": "sg90",
+          "pins": { "VCC": "vservo", "GND": "gnd", "SIGNAL": "sig" },
+          "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                               "high": { "value": 0.5, "unit": "1" } },
+          "ratings": { "supply_min": { "value": 3.0, "unit": "V" } } }"#
+            .to_string(),
+    ];
+    let stop = 2_000 * US;
+    let netlist = circuit(stop, &["vsig", "vservo", "sig"], &parts);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.advance_to(Time::from_ps(stop));
+    assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
+    let mut found: Vec<(String, String)> = session
+        .diagnostics()
+        .iter()
+        .map(|d| {
+            let refs: Vec<String> = d.refs().iter().map(|r| r.to_string()).collect();
+            (d.code().to_string(), refs.join(" "))
+        })
+        .collect();
+    found.dedup();
+    found
+}
+
+/// A servo under the 3 V its part rates reads nothing, so 0.5 V pulses warn only its supply.
+/// At 5 V the same pulses sit under its VIH and warn `chip.link_levels`.
+#[test]
+fn an_under_supplied_servo_takes_nothing_and_warns_only_its_supply() {
+    assert_eq!(
+        servo_under_half_volt_pulses(2.0),
+        [(
+            "rating.supply_low".to_string(),
+            "#servo.pin.VCC".to_string()
+        )]
+    );
+    let powered = servo_under_half_volt_pulses(5.0);
+    assert_eq!(
+        powered
+            .iter()
+            .map(|(code, _)| code.as_str())
+            .collect::<Vec<_>>(),
+        ["chip.link_levels"],
+        "{powered:?}"
+    );
 }

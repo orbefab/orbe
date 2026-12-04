@@ -105,7 +105,6 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
                 low: threshold.low.si.get(),
                 high: threshold.high.si.get(),
                 rail_margin: None,
-                min_supply: None,
             }),
         },
         core: Core::Device(Box::new(Native::new(

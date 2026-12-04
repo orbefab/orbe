@@ -108,6 +108,18 @@ fn panel_netlist(events: &[String], d1: &str, max_step: u64) -> Netlist {
 
 /// [`panel_netlist`] with the panel's VCC on `panel_vcc`.
 fn panel_netlist_on(events: &[String], d1: &str, max_step: u64, panel_vcc: &str) -> Netlist {
+    panel_netlist_rated(events, d1, max_step, panel_vcc, "")
+}
+
+/// [`panel_netlist_on`] with `ratings`, a field list after the panel's `input_threshold`, and a
+/// source `v2` holding net `v1v0` at 1.0 V.
+fn panel_netlist_rated(
+    events: &[String],
+    d1: &str,
+    max_step: u64,
+    panel_vcc: &str,
+    ratings: &str,
+) -> Netlist {
     let stage = r#"{
         "high_drop": { "value": 0.0, "unit": "V" },
         "high_resistance": { "value": 25.0, "unit": "ohm" },
@@ -119,10 +131,12 @@ fn panel_netlist_on(events: &[String], d1: &str, max_step: u64, panel_vcc: &str)
           "seed": 0,
           "analysis": {{ "transient": {{ "stop_ps": {STOP}, "max_step_ps": {max_step}, "grid_ps": {max_step} }} }},
           "ground": "gnd",
-          "nets": ["gnd", "vcc", "cs", "sclk", "d0", "d1", "d2", "d3", "dx", "rst", "blk", "te", "o1", "o2", "x"],
+          "nets": ["gnd", "vcc", "v1v0", "cs", "sclk", "d0", "d1", "d2", "d3", "dx", "rst", "blk", "te", "o1", "o2", "x"],
           "parts": [
             {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "vcc", "n": "gnd" }},
               "voltage": {{ "value": 3.3, "unit": "V" }} }},
+            {{ "name": "v2", "kind": "voltage_source", "pins": {{ "p": "v1v0", "n": "gnd" }},
+              "voltage": {{ "value": 1.0, "unit": "V" }} }},
             {{ "name": "rp1", "kind": "spi_replay",
               "pins": {{ "VCC": "vcc", "GND": "gnd", "CS": "cs", "SCLK": "sclk",
                         "D0": "d0", "D1": "{d1}", "D2": "d2", "D3": "d3" }},
@@ -134,7 +148,7 @@ fn panel_netlist_on(events: &[String], d1: &str, max_step: u64, panel_vcc: &str)
                         "BLK": "blk" }},
               "output": {stage},
               "input_threshold": {{ "low": {{ "value": 0.3, "unit": "1" }},
-                                   "high": {{ "value": 0.7, "unit": "1" }} }} }},
+                                   "high": {{ "value": 0.7, "unit": "1" }} }}{ratings} }},
             {{ "name": "rrst", "kind": "resistor", "pins": {{ "a": "vcc", "b": "rst" }},
               "resistance": {{ "value": 10000.0, "unit": "ohm" }},
               "ratings": {{ "power": null }} }},
@@ -253,7 +267,8 @@ fn a_reset_drops_the_open_write_and_a_sender_watching_rst_delivers_once() {
 
 /// A panel whose VCC is on ground reads nothing on its bus, as on the bench. It takes neither
 /// COLMOD, display on nor the pixel write a powered panel takes, makes no row, warns nothing,
-/// and the run ends.
+/// and the run ends. So does a panel under the minimum supply its part rates, which warns only
+/// its supply.
 #[test]
 fn an_unpowered_panel_takes_nothing_on_its_bus() {
     let events = [
@@ -261,8 +276,8 @@ fn an_unpowered_panel_takes_nothing_on_its_bus() {
         command(6 * US, 0x02, 0x29, 1, &[], "released"),
         command(10 * US, 0x32, 0x2c, 4, &[1, 2], "released"),
     ];
-    let run = |panel_vcc| {
-        let netlist = panel_netlist_on(&events, "d1", US, panel_vcc);
+    let run = |panel_vcc, ratings| {
+        let netlist = panel_netlist_rated(&events, "d1", US, panel_vcc, ratings);
         let mut session = open(&netlist, Vec::new(), BUDGET);
         session.advance_to(Time::from_ps(STOP));
         assert_eq!(session.status(), Status::Stopped, "{:?}", session.fault());
@@ -277,14 +292,27 @@ fn an_unpowered_panel_takes_nothing_on_its_bus() {
         let rows = folder.file("traces/display.csv").unwrap().to_vec();
         (shown, rows, diagnostics)
     };
-    let (shown, rows, _) = run("vcc");
+    let rated = r#", "ratings": { "supply_min": { "value": 2.5, "unit": "V" } }"#;
+    let (shown, rows, _) = run("vcc", rated);
     assert_eq!(shown, (true, Some(0x55), vec![1, 2, 0, 0]));
     assert_ne!(rows, b"t_ps,part,x0,y0,x1,y1,bytes,hash\n");
-    let (shown, rows, diagnostics) = run("gnd");
+    let (shown, rows, diagnostics) = run("gnd", "");
     // COLMOD keeps its reset value, 0x66.
     assert_eq!(shown, (false, Some(0x66), vec![0, 0, 0, 0]));
     assert_eq!(rows, b"t_ps,part,x0,y0,x1,y1,bytes,hash\n");
     assert_eq!(diagnostics, []);
+    // At 1.0 V, under the 2.5 V its part rates, it reads nothing either, and warns only that.
+    let (shown, rows, diagnostics) = run("v1v0", rated);
+    assert_eq!(shown, (false, Some(0x66), vec![0, 0, 0, 0]));
+    assert_eq!(rows, b"t_ps,part,x0,y0,x1,y1,bytes,hash\n");
+    let found: Vec<(&str, String)> = diagnostics
+        .iter()
+        .map(|d| {
+            let refs: Vec<String> = d.refs().iter().map(|r| r.to_string()).collect();
+            (d.code(), refs.join(" "))
+        })
+        .collect();
+    assert_eq!(found, [("rating.supply_low", "#lcd1.pin.VCC".to_string())]);
 }
 
 /// A script on BLK's net sets a duty, and the panel reports it as its brightness.

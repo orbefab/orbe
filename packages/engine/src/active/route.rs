@@ -15,8 +15,13 @@
 //! and the limit, and the run goes on. A taker that would not read a level as sent, past its
 //! VIH or VIL, does not take the record, as the part ignores data it cannot read. Nor does a
 //! taker whose supply is below what it reads at, as an unpowered part reads nothing, and that
-//! warns nothing. The other takers on the line still take it. MISO on a read is driven by the target, so it keeps the
-//! stricter rule: its net holds only the two pins and pulls to a fixed rail.
+//! warns nothing but its input rating. What it reads at is its model's own floor, or else its
+//! part's rated minimum supply. The other takers on the line still take it. MISO on a read is
+//! driven by the target, so it keeps the stricter rule: its net holds only the two pins and
+//! pulls to a fixed rail.
+//!
+//! A `Duty` record drives real pin edges too, so its line is not restricted, but a taker below
+//! what it reads at does not take it either, as an unpowered module's backlight stays dark.
 
 use std::borrow::Cow;
 
@@ -48,6 +53,28 @@ struct Drive {
     resistance: f64,
     /// Ohm to the sender's `VCC` and again to its `GND`, when the pin leaks.
     leakage: Option<(f64, f64, f64)>,
+}
+
+/// What a netlist part that takes records reads, and the supply it reads at.
+#[derive(Clone, Copy)]
+struct Taker {
+    input: InputLevels,
+    /// Volt over `GND`: the model's own floor when it has one, or else the part's rated
+    /// minimum supply on `VCC`. Below it the part reads nothing. `None` when it has neither,
+    /// and then it reads at any supply over its ground.
+    min_supply: Option<f64>,
+}
+
+impl Taker {
+    /// Volt of its supply over its ground in `x`.
+    fn span(&self, x: &Solution) -> f64 {
+        x.voltage(self.input.vcc) - x.voltage(self.input.gnd)
+    }
+
+    /// Whether a supply of `span` over its ground lets it read at all.
+    fn reads(&self, span: f64) -> bool {
+        span > 0.0 && self.min_supply.is_none_or(|min| span >= min)
+    }
 }
 
 /// Each level a taker would not read, or its rating would not take, with the taker's net.
@@ -89,7 +116,9 @@ pub(crate) struct Routing {
     /// Netlist parts that take `Pulses` records, with their `Pulses` input package pin index.
     pulses_targets: Vec<(PartId, usize)>,
     /// What each netlist part that takes records reads on its record inputs.
-    levels: Vec<(PartId, InputLevels)>,
+    levels: Vec<(PartId, Taker)>,
+    /// Netlist parts that take `Duty` records, with the net of their PWM pin.
+    duty_targets: Vec<(PartId, NetId)>,
     /// The output pins of each netlist part that sends records.
     outputs: Vec<(PartId, Output)>,
 }
@@ -126,6 +155,7 @@ impl Routing {
         let mut spi_targets = Vec::new();
         let mut pulses_targets = Vec::new();
         let mut levels = Vec::new();
+        let mut duty_targets = Vec::new();
         let mut outputs = Vec::new();
         for chip in &circuit.actives {
             let Some(part) = chip.part else {
@@ -140,7 +170,14 @@ impl Routing {
                 pulses_targets.push((part, pin));
             }
             if let Some(input) = chip.takes.levels {
-                levels.push((part, input));
+                let min_supply = chip
+                    .core
+                    .min_supply_v()
+                    .or_else(|| rated_supply_min(&circuit.netlist, part, &input));
+                levels.push((part, Taker { input, min_supply }));
+            }
+            if let Some(net) = chip.takes.duty {
+                duty_targets.push((part, net));
             }
             if chip.sends {
                 outputs.extend(chip.outputs.iter().map(|output| (part, output.clone())));
@@ -154,6 +191,7 @@ impl Routing {
             spi_targets,
             pulses_targets,
             levels,
+            duty_targets,
             outputs,
         }
     }
@@ -162,7 +200,8 @@ impl Routing {
     /// not receive the record faithfully, and otherwise each level a taker would not read or
     /// its rating would not take with the rails at `x`, and the takers that do not take the
     /// record for it. Without `x` only the lines are checked. `Duty` records also drive real
-    /// pin edges and are not restricted here.
+    /// pin edges, so their lines are not restricted, but a taker whose supply at `x` is under
+    /// what it reads at does not take one, as an unpowered part's backlight stays dark.
     pub(crate) fn check(
         &self,
         netlist: &Netlist,
@@ -175,6 +214,19 @@ impl Routing {
         let Some(sender) = sender else {
             return checked;
         };
+        if let RecordKind::Duty { net, .. } = &record.kind {
+            if let Some(x) = x {
+                for &(part, _) in self.duty_targets.iter().filter(|(_, own)| own == net) {
+                    if self
+                        .taker(part)
+                        .is_some_and(|taker| !taker.reads(taker.span(x)))
+                    {
+                        checked.refused.push(part);
+                    }
+                }
+            }
+            return checked;
+        }
         checked.fault = self.check_lines(netlist, sender, record, at, x, &mut checked);
         if checked.fault.is_some() {
             checked.levels.clear();
@@ -395,13 +447,15 @@ impl Routing {
                 if !self.takes(part, pin, sent.line) {
                     continue;
                 }
-                let Some(input) = self.input(part) else {
+                let Some(taker) = self.taker(part) else {
                     continue;
                 };
+                let input = &taker.input;
                 let gnd = x.voltage(input.gnd);
-                let span = x.voltage(input.vcc) - gnd;
-                // An unpowered taker reads nothing, so it takes nothing, and warns nothing.
-                let reads = span > 0.0 && input.min_supply.is_none_or(|min| span >= min);
+                let span = taker.span(x);
+                // A taker under the supply it reads at reads nothing, so it takes nothing, and
+                // warns only past its input rating.
+                let reads = taker.reads(span);
                 if !reads {
                     refuse(checked, part);
                 }
@@ -526,11 +580,11 @@ impl Routing {
         b
     }
 
-    fn input(&self, part: PartId) -> Option<&InputLevels> {
+    fn taker(&self, part: PartId) -> Option<&Taker> {
         self.levels
             .iter()
             .find(|(taker, _)| *taker == part)
-            .map(|(_, input)| input)
+            .map(|(_, taker)| taker)
     }
 
     fn takes(&self, part: PartId, pin: usize, line: Line) -> bool {
@@ -589,6 +643,19 @@ impl Sent {
             Line::SpiCs | Line::SpiSclk | Line::SpiData => LinkKind::Spi,
         }
     }
+}
+
+/// The highest minimum supply netlist part `part` rates on `input`'s `VCC` over its `GND`.
+fn rated_supply_min(netlist: &Netlist, part: PartId, input: &InputLevels) -> Option<f64> {
+    let Model::Chip(chip) = &netlist.part(part).model else {
+        return None;
+    };
+    crate::chip::pin_ratings(chip)?
+        .supply_mins
+        .iter()
+        .filter(|min| min.net == input.vcc && min.gnd == input.gnd)
+        .map(|min| min.min)
+        .reduce(f64::max)
 }
 
 fn pin_ref(netlist: &Netlist, part: PartId, pin: usize) -> Ref {

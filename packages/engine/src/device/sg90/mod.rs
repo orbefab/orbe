@@ -66,7 +66,6 @@ pub(crate) fn chip(part: PartId, dev: &Sg90) -> Chip {
                 low: dev.input_threshold.low.si.get(),
                 high: dev.input_threshold.high.si.get(),
                 rail_margin: None,
-                min_supply: None,
             }),
         },
         core: Core::Device(Box::new(Native::new(device, Pulse::new(), 0))),
