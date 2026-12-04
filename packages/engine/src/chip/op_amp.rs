@@ -385,6 +385,39 @@ impl Kind for OpAmp {
             },
         }
     }
+    fn stamp_settled(
+        &self,
+        before: &Probe<'_>,
+        after: &Probe<'_>,
+        _prior: &[f64],
+        _next: &[f64],
+    ) -> bool {
+        let read = |probe: &Probe<'_>| {
+            let vg = probe.v(self.pins[GND]);
+            let vp = probe.v(self.pins[IN_P]);
+            let vn = probe.v(self.pins[IN_N]);
+            let vx = probe.internal(0);
+            let vs = probe.v(self.pins[VCC]);
+            (
+                vg,
+                vp - vn,
+                vp - vg,
+                vn - vg,
+                vx - vg,
+                vs - vg,
+                probe.branch(1),
+            )
+        };
+        let (g0, d0, p0, n0, u0, s0, i0) = read(before);
+        let (g1, d1, p1, n1, u1, s1, i1) = read(after);
+        crate::newton::voltage_settled(g0, g1)
+            && crate::newton::voltage_settled(d0, d1)
+            && crate::newton::voltage_settled(p0, p1)
+            && crate::newton::voltage_settled(n0, n1)
+            && crate::newton::voltage_settled(u0, u1)
+            && crate::newton::voltage_settled(s0, s1)
+            && crate::newton::current_settled(i0, i1)
+    }
     /// `out` reaches `vcc` and `gnd`, and the supply conductance joins those two. An input
     /// carries only its bias current.
     fn dc_paths(&self) -> &'static [(usize, usize)] {

@@ -349,6 +349,19 @@ impl Kind for AnalogTempSensor {
             mismatch: if finite { voltage } else { f64::INFINITY },
         }
     }
+    fn stamp_settled(
+        &self,
+        before: &Probe<'_>,
+        after: &Probe<'_>,
+        _prior: &[f64],
+        _next: &[f64],
+    ) -> bool {
+        let [pin_vs, _, pin_gnd] = self.pins;
+        let vs_old = before.v(pin_vs) - before.v(pin_gnd);
+        let vs_new = after.v(pin_vs) - after.v(pin_gnd);
+        crate::newton::current_settled(before.branch(0), after.branch(0))
+            && crate::newton::voltage_settled(vs_old, vs_new)
+    }
     fn dc_paths(&self) -> &'static [(usize, usize)] {
         &[(0, 2), (1, 2)]
     }
