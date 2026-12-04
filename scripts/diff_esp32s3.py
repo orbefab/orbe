@@ -373,6 +373,9 @@ EXCLUDED_APPS: dict[str, str] = {
     "packages/engine/tests/circuits/esp32s3-screen": (
         "waits for 'g' over USB-Serial-JTAG and drives external SPI2 ST77916 display"
     ),
+    "packages/engine/tests/circuits/esp32s3-screen-psram": (
+        "waits for 'g' over USB-Serial-JTAG and drives external SPI2 ST77916 display from octal PSRAM by GDMA"
+    ),
     "packages/engine/tests/circuits/esp32s3-touch": (
         "waits for 'g' over USB-Serial-JTAG and reads external I2C0 CST816S touch controller"
     ),

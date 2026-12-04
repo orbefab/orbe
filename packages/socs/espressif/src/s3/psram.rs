@@ -31,6 +31,7 @@
 //!   `components/soc/esp32s3/register/soc/extmem_reg.h`, and
 //!   `components/esp_rom/esp32s3/include/esp32s3/rom/cache.h`.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use orbe_xtensa::{PagedRam, Width};
@@ -351,6 +352,29 @@ impl Spi0Queue {
     }
 }
 
+/// The PSRAM array as the data cache and SPI1 write it, which notes each write that reaches a
+/// byte GDMA sends from while a transfer runs.
+struct Backing<'a> {
+    ram: &'a mut PagedRam,
+    watch: &'a [Range<u32>],
+    hits: &'a mut Vec<Range<u32>>,
+}
+
+impl Backing<'_> {
+    #[inline]
+    fn read_bytes(&self, phys: u32, out: &mut [u8]) {
+        self.ram.read_bytes(phys, out);
+    }
+
+    fn write_bytes(&mut self, phys: u32, bytes: &[u8]) {
+        let end = phys + bytes.len() as u32;
+        if self.watch.iter().any(|r| phys < r.end && r.start < end) {
+            self.hits.push(phys..end);
+        }
+        self.ram.write_bytes(phys, bytes);
+    }
+}
+
 /// One line in the DCache tag array. Its cached bytes live at the matching slot in `DCache::data`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Line {
@@ -450,7 +474,7 @@ impl DCache {
         &mut self,
         set: usize,
         slot_idx: usize,
-        ram: &mut PagedRam,
+        ram: &mut Backing<'_>,
         writeback: bool,
         clean: bool,
         invalidate: bool,
@@ -476,7 +500,7 @@ impl DCache {
 
     /// Applies an EXTMEM sync operation to every line in the DCache (`SYNC_SIZE == 0`, i.e.
     /// `Cache_Invalidate_DCache_All`, `Cache_WriteBack_All`, `Cache_Clean_All`).
-    fn sync_all(&mut self, ram: &mut PagedRam, writeback: bool, clean: bool, invalidate: bool) {
+    fn sync_all(&mut self, ram: &mut Backing<'_>, writeback: bool, clean: bool, invalidate: bool) {
         for set in 0..self.sets {
             let base = set * DCACHE_WAYS;
             for way in 0..DCACHE_WAYS {
@@ -490,7 +514,7 @@ impl DCache {
     fn sync_phys_intervals(
         &mut self,
         intervals: &[(u32, u32)],
-        ram: &mut PagedRam,
+        ram: &mut Backing<'_>,
         writeback: bool,
         clean: bool,
         invalidate: bool,
@@ -567,7 +591,7 @@ impl DCache {
         &mut self,
         phys_addr: u32,
         write: bool,
-        ram: &mut PagedRam,
+        ram: &mut Backing<'_>,
         timing: &PsramTiming,
         queue: &mut Spi0Queue,
         now: u64,
@@ -660,7 +684,7 @@ impl DCache {
         &mut self,
         phys_addr: u32,
         width: Width,
-        ram: &mut PagedRam,
+        ram: &mut Backing<'_>,
         timing: &PsramTiming,
         queue: &mut Spi0Queue,
         now: u64,
@@ -703,6 +727,10 @@ pub(crate) struct Psram {
     icache: Option<Arc<ICache>>,
     /// SPI0 time of an instruction cache line fill.
     icache_timing: PsramTiming,
+    /// The physical ranges that running SPI2 and SPI3 transfers send from through GDMA.
+    watch: Vec<Range<u32>>,
+    /// The writes from the data cache or SPI1 that reached a range of `watch`, until taken.
+    hits: Vec<Range<u32>>,
 }
 
 impl Psram {
@@ -739,7 +767,55 @@ impl Psram {
             icache_ctrl: 0,
             icache: None,
             icache_timing,
+            watch: Vec::new(),
+            hits: Vec::new(),
         }
+    }
+
+    /// The data cache and the PSRAM array behind it.
+    fn split(&mut self) -> (&mut DCache, Backing<'_>) {
+        let backing = Backing {
+            ram: &mut self.ram,
+            watch: &self.watch,
+            hits: &mut self.hits,
+        };
+        (Arc::make_mut(&mut self.dcache), backing)
+    }
+
+    /// Appends the `len` bytes at physical `phys` to `data` as GDMA reads them: from the PSRAM
+    /// array, not the data cache, so a store the cache holds dirty is not among them (ESP32-S3
+    /// TRM v1.8 §4.3.4, where software keeps the two consistent, as IDF's `esp_cache_msync`
+    /// does before a transfer). `None` when the range runs past the PSRAM.
+    pub(crate) fn dma_read(&self, phys: u32, len: u32, data: &mut Vec<u8>) -> Option<()> {
+        let end = u64::from(phys) + u64::from(len);
+        if end > self.size() as u64 {
+            return None;
+        }
+        let at = data.len();
+        data.resize(at + len as usize, 0);
+        self.ram.read_bytes(phys, &mut data[at..]);
+        Some(())
+    }
+
+    /// Sets the physical ranges that running transfers send from, whose writes [`Self::take_hits`]
+    /// returns.
+    pub(crate) fn watch(&mut self, ranges: Vec<Range<u32>>) {
+        self.watch = ranges;
+    }
+
+    /// Whether a write reached a watched range since the last [`Self::take_hits`].
+    #[inline]
+    pub(crate) fn has_hits(&self) -> bool {
+        !self.hits.is_empty()
+    }
+
+    /// The writes into a watched range since the last call.
+    #[inline]
+    pub(crate) fn take_hits(&mut self) -> Option<Vec<Range<u32>>> {
+        if self.hits.is_empty() {
+            return None;
+        }
+        Some(std::mem::take(&mut self.hits))
     }
 
     pub(crate) fn size(&self) -> usize {
@@ -907,15 +983,15 @@ impl Psram {
             return;
         }
         let blocks = sync_size & 0x7f_ffff;
-        let dcache = Arc::make_mut(&mut self.dcache);
         if blocks == 0 {
-            dcache.sync_all(&mut self.ram, writeback, clean, invalidate);
+            let (dcache, mut ram) = self.split();
+            dcache.sync_all(&mut ram, writeback, clean, invalidate);
             return;
         }
         let Some(flash) = flash else {
             return;
         };
-        let line_bytes = dcache.line_bytes;
+        let line_bytes = self.dcache.line_bytes;
         let mut at = vaddr & !(line_bytes - 1);
         let mut left = u64::from(blocks) * u64::from(line_bytes);
         let psram_size = self.kind.size_bytes() as u32;
@@ -944,7 +1020,8 @@ impl Psram {
                 None => break,
             }
         }
-        dcache.sync_phys_intervals(&intervals, &mut self.ram, writeback, clean, invalidate);
+        let (dcache, mut ram) = self.split();
+        dcache.sync_phys_intervals(&intervals, &mut ram, writeback, clean, invalidate);
     }
 
     /// Reads `len` mode register bytes starting at `addr` (`OPI_PSRAM_REG_READ`, `0x4040`).
@@ -1015,16 +1092,11 @@ impl Psram {
         if end > self.size() {
             return Err("psram_past_end");
         }
-        self.ram.write_bytes(addr, data);
+        let (dcache, mut ram) = self.split();
+        ram.write_bytes(addr, data);
         if !data.is_empty() {
             let range = [(addr, end as u32)];
-            Arc::make_mut(&mut self.dcache).sync_phys_intervals(
-                &range,
-                &mut self.ram,
-                false,
-                false,
-                true,
-            );
+            dcache.sync_phys_intervals(&range, &mut ram, false, false, true);
         }
         Ok(())
     }
@@ -1036,30 +1108,24 @@ impl Psram {
         if let Some(hit) = self.dcache.load_hit(phys_addr, width, &self.timing, now) {
             return hit;
         }
-        Arc::make_mut(&mut self.dcache).load(
-            phys_addr,
-            width,
-            &mut self.ram,
-            &self.timing,
-            &mut self.queue,
-            now,
-        )
+        let timing = self.timing;
+        let mut queue = self.queue;
+        let (dcache, mut ram) = self.split();
+        let out = dcache.load(phys_addr, width, &mut ram, &timing, &mut queue, now);
+        self.queue = queue;
+        out
     }
 
     /// Cached data-bus store to physical PSRAM address `phys_addr` at CPU cycle `now`. Returns
     /// `wait_cycles`.
     #[inline]
     pub(crate) fn store(&mut self, phys_addr: u32, width: Width, value: u32, now: u64) -> u64 {
-        let dcache = Arc::make_mut(&mut self.dcache);
-        let (slot_idx, wait) = dcache.resolve(
-            phys_addr,
-            true,
-            &mut self.ram,
-            &self.timing,
-            &mut self.queue,
-            now,
-        );
+        let timing = self.timing;
+        let mut queue = self.queue;
+        let (dcache, mut ram) = self.split();
+        let (slot_idx, wait) = dcache.resolve(phys_addr, true, &mut ram, &timing, &mut queue, now);
         dcache.write(slot_idx, phys_addr, width, value);
+        self.queue = queue;
         wait
     }
 }

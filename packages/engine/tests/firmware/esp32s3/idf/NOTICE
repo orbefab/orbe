@@ -1,10 +1,12 @@
 The app images and partition tables in packages/engine/tests/circuits/esp32s3-hello/blobs, packages/engine/tests/circuits/esp32s3-screen/blobs,
 packages/engine/tests/circuits/esp32s3-encoder/blobs, packages/engine/tests/circuits/esp32s3-touch/blobs, packages/engine/tests/circuits/esp32s3-dualcore/blobs and
-packages/engine/tests/circuits/esp32s3-echo/blobs are built from this directory by packages/engine/scripts/esp32s3-firmware.sh
+packages/engine/tests/circuits/esp32s3-echo/blobs, and the screen_psram app's in
+packages/engine/tests/circuits/esp32s3-screen-psram/blobs, are built from this directory by packages/engine/scripts/esp32s3-firmware.sh
 with ESP-IDF v5.5.5, the tag v5.5.5 of https://github.com/espressif/esp-idf, and its toolchain
 esp-14.2.0_20260121. Their source is not kept in this repository, and that tag and toolchain give
-it. The screen app also links three components from the ESP Component Registry,
-https://components.espressif.com, at the versions and hashes screen/dependencies.lock pins:
+it. The screen app, and the screen_psram app built from its sources, also link three components
+from the ESP Component Registry, https://components.espressif.com, at the versions and hashes
+screen/dependencies.lock and screen_psram/dependencies.lock pin:
 lvgl/lvgl 9.3.0, espressif/esp_lcd_st77916 2.0.2, and espressif/cmake_utilities 0.5.3, which only
 the build uses.
 
@@ -20,14 +22,14 @@ LICENSE-ubsan. The images also hold routines of the toolchain's C library, newli
 notices of LICENSE-newlib, and of the compiler's support library, under the GCC Runtime Library
 Exception.
 
-The screen app links more. Its SHA-256 routines come from Mbed TLS, Copyright The Mbed TLS
+The screen and screen_psram apps link more. Their SHA-256 routines come from Mbed TLS, Copyright The Mbed TLS
 Contributors, which ESP-IDF carries under Apache-2.0 OR GPL-2.0-or-later, used here under the
 Apache License 2.0. esp_lcd_st77916 is under the Apache License 2.0, Copyright 2023-2024 Espressif
 Systems (Shanghai) CO LTD. LVGL is under the MIT License, reproduced with its notice in
 LICENSE-lvgl. LVGL's memory allocator is the same TLSF allocator, under LICENSE-tlsf, and its
 printf is Marco Paland's, under the MIT License reproduced with its notice in LICENSE-printf.
 The cubic-bezier routine of LVGL's src/misc/lv_math.c comes from the bezier-easing project, under
-the MIT License reproduced with its notice in LICENSE-bezier-easing. The image holds LVGL's
+the MIT License reproduced with its notice in LICENSE-bezier-easing. The images hold LVGL's
 Montserrat fonts at 14 and 48 px. Their Montserrat glyphs are under the SIL Open Font License 1.1,
 reproduced with the Montserrat Project Authors' notice in LICENSE-montserrat, and their symbol
 glyphs come from Font Awesome Free 5, whose fonts are under the same licence, reproduced with the

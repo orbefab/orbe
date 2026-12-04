@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 2500000000000,
+      "max_step_ps": 10000000000,
+      "grid_ps": 10000000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "blk",
+    "cs",
+    "d0",
+    "d1",
+    "d2",
+    "d3",
+    "gnd",
+    "rst",
+    "sclk",
+    "te",
+    "v3v3"
+  ],
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v3v3",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 3.3,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "u1",
+      "kind": "esp32s3",
+      "pins": {
+        "VCC": "v3v3",
+        "GND": "gnd",
+        "GPIO11": "sclk",
+        "GPIO12": "cs",
+        "GPIO13": "d0",
+        "GPIO14": "d1",
+        "GPIO15": "d2",
+        "GPIO16": "d3",
+        "GPIO17": "rst",
+        "GPIO18": "te",
+        "GPIO21": "blk"
+      },
+      "psram": "octal_8mb",
+      "output": {
+        "high_drop": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "high_resistance": {
+          "value": 16.5,
+          "unit": "ohm"
+        },
+        "low_drop": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "low_resistance": {
+          "value": 17.68,
+          "unit": "ohm"
+        }
+      },
+      "pull_up_resistance": {
+        "value": 45000.0,
+        "unit": "ohm"
+      },
+      "leakage_resistance": {
+        "value": 66000000.0,
+        "unit": "ohm"
+      },
+      "input_threshold": {
+        "low": {
+          "value": 0.25,
+          "unit": "1"
+        },
+        "high": {
+          "value": 0.75,
+          "unit": "1"
+        }
+      },
+      "rom": {
+        "sha256": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+        "bytes": 949552
+      },
+      "firmware": {
+        "flash": [
+          {
+            "offset": 32768,
+            "sha256": "978d83c84af3a8b59ecf9763499ac8c18f4d4231f9499bbe4b2acd99863325be",
+            "bytes": 3072
+          },
+          {
+            "offset": 65536,
+            "sha256": "d405bd08bf4714909f2bdf24af6db83dcc730332bc093b9f946216b6e4aec48d",
+            "bytes": 575664
+          }
+        ]
+      },
+      "console": [
+        {
+          "t_ps": 100000000000,
+          "bytes": [
+            103
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lcd1",
+      "kind": "st77916",
+      "pins": {
+        "VCC": "v3v3",
+        "GND": "gnd",
+        "CS": "cs",
+        "SCLK": "sclk",
+        "D0": "d0",
+        "D1": "d1",
+        "D2": "d2",
+        "D3": "d3",
+        "RST": "rst",
+        "TE": "te",
+        "BLK": "blk"
+      },
+      "output": {
+        "high_drop": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "high_resistance": {
+          "value": 25.0,
+          "unit": "ohm"
+        },
+        "low_drop": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "low_resistance": {
+          "value": 25.0,
+          "unit": "ohm"
+        }
+      },
+      "input_threshold": {
+        "low": {
+          "value": 0.3,
+          "unit": "1"
+        },
+        "high": {
+          "value": 0.7,
+          "unit": "1"
+        }
+      }
+    }
+  ]
+}

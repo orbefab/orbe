@@ -99,6 +99,75 @@ pub(crate) const EXTMEM: u32 = 0x600c_4000;
 const MMU_TABLE: Range<u32> = flash::MMU_TABLE..flash::MMU_TABLE + 4 * flash::ENTRIES as u32;
 const BLOCK: u32 = 0x1000;
 
+/// What a GDMA OUT channel read: the SRAM offsets of its descriptors and buffers, and the
+/// physical PSRAM ranges of its buffers in external RAM.
+#[derive(Default)]
+struct Read {
+    sram: Vec<Range<u32>>,
+    psram: Vec<Range<u32>>,
+}
+
+/// What GDMA reads a buffer in external RAM through: the MMU, the PSRAM array behind it, and the
+/// EDMA permission registers. GDMA reaches external RAM on its own AHB bus through SPI0, not
+/// through the data cache (ESP32-S3 TRM v1.8 §3.3 and §4.3.4).
+struct External<'a> {
+    flash: Option<&'a Flash>,
+    psram: Option<&'a Psram>,
+    /// SPI0 is set for octal PSRAM and no flash command holds SPI1 busy, as a data-bus access
+    /// to PSRAM needs too.
+    runs: bool,
+    boundaries: [u32; 3],
+    /// Each fed peripheral's `SENSITIVE_EDMA_PMS_<peripheral>_REG`.
+    attrs: [(u32, u32); 4],
+}
+
+impl External<'_> {
+    fn edma(&self, peripheral: u32) -> gdma::Edma {
+        let attr = self
+            .attrs
+            .iter()
+            .find(|&&(fed, _)| fed == peripheral)
+            .map_or(0, |&(_, attr)| attr);
+        gdma::Edma {
+            boundaries: self.boundaries,
+            attr,
+        }
+    }
+
+    /// Appends the `len` bytes at `addr` in the external RAM window to `data`, through the MMU
+    /// page by page, with their physical ranges added to `read`.
+    fn read(
+        &self,
+        edma: gdma::Edma,
+        addr: u32,
+        len: u32,
+        data: &mut Vec<u8>,
+        read: &mut Vec<Range<u32>>,
+    ) -> Result<(), Setting> {
+        if !edma.reads(addr, len) {
+            return Err(Setting::DmaPermission);
+        }
+        let (Some(flash), Some(psram), true) = (self.flash, self.psram, self.runs) else {
+            return Err(Setting::DmaExternal);
+        };
+        let end = addr + len;
+        let mut at = addr;
+        while at < end {
+            let chunk = (end - at).min(flash::PAGE - (at & (flash::PAGE - 1)));
+            let phys = flash.psram_addr(at).ok_or(Setting::DmaExternal)?;
+            psram
+                .dma_read(phys, chunk, data)
+                .ok_or(Setting::DmaExternal)?;
+            match read.last_mut() {
+                Some(last) if last.end == phys => last.end += chunk,
+                _ => read.push(phys..phys + chunk),
+            }
+            at += chunk;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Soc {
     pub(crate) clock: CpuClock,
@@ -170,6 +239,9 @@ pub(crate) struct Soc {
     /// The SRAM offsets of the descriptors and buffers the last SPI2 or SPI3 transfer read
     /// through GDMA, which a store may not reach while it runs.
     in_flight: [Vec<Range<u32>>; 2],
+    /// The physical PSRAM ranges of the buffers the last SPI2 or SPI3 transfer read through
+    /// GDMA, which a write into PSRAM may not reach while it runs.
+    in_flight_psram: [Vec<Range<u32>>; 2],
     /// A store changed a netted pad's drive at this tick, so the next fetch stops the core.
     pub(crate) changed: Option<Tick>,
     /// A store started an ADC conversion that samples its pad at this tick, so the next fetch
@@ -501,6 +573,7 @@ impl Soc {
             changes: Vec::new(),
             pending: None,
             in_flight: [Vec::new(), Vec::new()],
+            in_flight_psram: [Vec::new(), Vec::new()],
             changed: None,
             sampled: None,
             rearmed: false,
@@ -698,7 +771,11 @@ impl Soc {
 
     /// Reads the SPI0 PSRAM configuration and timing registers from `self.plain`.
     fn spi0_psram_regs(&self) -> Spi0Regs {
-        let reg = |off| self.plain.get(&(SPI0 + off)).copied().unwrap_or(0);
+        Self::spi0_regs_of(&self.plain)
+    }
+
+    fn spi0_regs_of(plain: &BTreeMap<u32, u32>) -> Spi0Regs {
+        let reg = |off| plain.get(&(SPI0 + off)).copied().unwrap_or(0);
         Spi0Regs {
             cache_sctrl: reg(psram::SPI0_CACHE_SCTRL),
             sram_drd_cmd: reg(psram::SPI0_SRAM_DRD_CMD),
@@ -1197,20 +1274,80 @@ impl Soc {
         sram.read(offset, Width::Byte) as u8
     }
 
-    /// The `bytes` bytes GDMA's channel started on `peripheral` sends, with the SRAM offsets of
-    /// the bytes it read added to `read`. While GDMA's clock is off no channel feeds it.
+    /// The `bytes` bytes GDMA's channel started on `peripheral` sends, with what it read added
+    /// to `read`. While GDMA's clock is off no channel feeds it.
     fn feed(
         gdma: &mut Gdma,
         sram: &PagedRam,
         gates: &Gates,
+        external: &External<'_>,
         peripheral: u32,
         bytes: usize,
-        read: &mut Vec<Range<u32>>,
+        read: &mut Read,
     ) -> Result<Vec<u8>, Setting> {
         if !gates.clocked(Block::Gdma) {
             return Err(Setting::DmaLink);
         }
-        gdma.send(peripheral, bytes, |addr| Self::dma_byte(sram, read, addr))
+        let edma = external.edma(peripheral);
+        let Read {
+            sram: offsets,
+            psram: ranges,
+        } = read;
+        gdma.send(
+            peripheral,
+            bytes,
+            |addr| Self::dma_byte(sram, offsets, addr),
+            |addr, len, data| external.read(edma, addr, len, data, ranges),
+        )
+    }
+
+    /// What GDMA reads external RAM through, from these parts of the chip.
+    fn external_of<'a>(
+        flash: Option<&'a Flash>,
+        psram: Option<&'a Psram>,
+        plain: &BTreeMap<u32, u32>,
+        spi1: &Spi1,
+        now: Tick,
+    ) -> External<'a> {
+        let sensitive = |offset, reset| plain.get(&(SENSITIVE + offset)).copied().unwrap_or(reset);
+        External {
+            flash,
+            psram,
+            runs: !Self::spi0_regs_of(plain).unsupported_mode()
+                && !(spi1.has_busy() && spi1.is_busy(now)),
+            boundaries: gdma::EDMA_BOUNDARIES.map(|(offset, reset)| sensitive(offset, reset)),
+            attrs: [gdma::SPI2, gdma::SPI3, aes::PERIPHERAL, sha::PERIPHERAL].map(|peripheral| {
+                let offset = gdma::edma_attr(peripheral).expect("a peripheral GDMA feeds");
+                (peripheral, sensitive(offset, gdma::EDMA_ATTR_RESET))
+            }),
+        }
+    }
+
+    /// Ends the run when a write into PSRAM, by the data cache or SPI1, reached a byte of a
+    /// buffer that a running SPI2 or SPI3 transfer sends from through GDMA, as a store into one
+    /// in SRAM does. On the board GDMA reads the buffer as the transfer runs, so what it sends
+    /// would hang on when the write lands. Returns whether it ended the run.
+    fn psram_written(&mut self, now: Tick) -> bool {
+        let Some(hits) = self.psram.as_deref_mut().and_then(Psram::take_hits) else {
+            return false;
+        };
+        let mut hit = false;
+        for port in 0..2 {
+            if !self.spi[port].busy(now) {
+                self.in_flight_psram[port].clear();
+            } else if self.in_flight_psram[port].iter().any(|range| {
+                hits.iter()
+                    .any(|h| h.start < range.end && range.start < h.end)
+            }) {
+                hit = true;
+            }
+        }
+        let watch = self.in_flight_psram.concat();
+        self.psram.as_deref_mut().expect("psram").watch(watch);
+        if hit {
+            self.ending = Some(Ending::Refused(Refused::Register("GDMA", "buffer_write")));
+        }
+        hit
     }
 
     /// Whether a `width` store at SRAM offset `offset` reaches a descriptor or a buffer that a
@@ -1696,8 +1833,25 @@ impl Soc {
             SHA => {
                 let apb = self.clock.source.apb();
                 let (gdma, sram, gates) = (&mut self.gdma, &self.sram, &self.gates);
-                let mut read = Vec::new();
-                let dma = |bytes| Self::feed(gdma, sram, gates, sha::PERIPHERAL, bytes, &mut read);
+                let (flash, psram, plain, spi1) = (
+                    self.flash.as_ref(),
+                    self.psram.as_deref(),
+                    &self.plain,
+                    &self.spi1,
+                );
+                let mut read = Read::default();
+                let dma = |bytes| {
+                    let external = Self::external_of(flash, psram, plain, spi1, now);
+                    Self::feed(
+                        gdma,
+                        sram,
+                        gates,
+                        &external,
+                        sha::PERIPHERAL,
+                        bytes,
+                        &mut read,
+                    )
+                };
                 self.sha
                     .write(now, apb, offset, value, dma)
                     .unwrap_or_else(|setting| {
@@ -1729,7 +1883,9 @@ impl Soc {
                             .prepare_receive(aes::PERIPHERAL, bytes, read_byte)
                             .map_err(map_err)?;
                         let (out_ch, input) = gdma
-                            .read_out_list(aes::PERIPHERAL, bytes, read_byte)
+                            .read_out_list(aes::PERIPHERAL, bytes, read_byte, |_, _, _| {
+                                Err(Setting::DmaDescriptor)
+                            })
                             .map_err(map_err)?;
                         Ok((out_ch, input, plan))
                     };
@@ -2011,6 +2167,7 @@ impl Soc {
                         if outcome.mutated {
                             self.code.moved();
                         }
+                        self.psram_written(now);
                         outcome.handled
                     }
                     Err(Spi1Error::Flash(refusal)) => {
@@ -2027,14 +2184,30 @@ impl Soc {
                 let port = spi2::index(base).expect("an spi host");
                 let cpu = self.clock.source.cpu();
                 let (gdma, sram, gates) = (&mut self.gdma, &self.sram, &self.gates);
-                let mut read = Vec::new();
+                let (flash, psram, plain, spi1) = (
+                    self.flash.as_ref(),
+                    self.psram.as_deref(),
+                    &self.plain,
+                    &self.spi1,
+                );
+                let mut read = Read::default();
                 let peripheral = spi2::DMA_PERIPHERALS[port];
-                let dma = |bytes| Self::feed(gdma, sram, gates, peripheral, bytes, &mut read);
+                let dma = |bytes| {
+                    let external = Self::external_of(flash, psram, plain, spi1, now);
+                    Self::feed(gdma, sram, gates, &external, peripheral, bytes, &mut read)
+                };
                 match self.spi[port].write(now, cpu, offset, value, &self.gpio, dma) {
                     Ok(started) => {
                         self.started |= started;
                         if started {
-                            self.in_flight[port] = read;
+                            self.in_flight[port] = read.sram;
+                            if self.in_flight_psram[port] != read.psram {
+                                self.in_flight_psram[port] = read.psram;
+                                let watch = self.in_flight_psram.concat();
+                                if let Some(psram) = self.psram.as_deref_mut() {
+                                    psram.watch(watch);
+                                }
+                            }
                         }
                     }
                     Err(setting) => self.ending = Some(Ending::Setting(spi2::NAMES[port], setting)),
@@ -2079,6 +2252,7 @@ impl Soc {
         if kept {
             if base == EXTMEM && offset == psram::EXTMEM_DCACHE_SYNC_CTRL {
                 self.sync_psram_dcache(raw_value);
+                self.psram_written(now);
             }
             if base == EXTMEM && offset == icache::EXTMEM_ICACHE_SYNC_CTRL {
                 self.sync_psram_icache(raw_value);
@@ -2619,6 +2793,12 @@ impl Soc {
                 if (phys as usize) + (width.bytes() as usize) <= psram.size() {
                     let (value, wait) = psram.load(phys, width, cycle.0 + self.wait_cycles);
                     self.wait_cycles += wait;
+                    if psram.has_hits() {
+                        let now = self.clock.tick(cycle).max(self.latest);
+                        if self.psram_written(now) {
+                            return Err(Exit::Stop);
+                        }
+                    }
                     return Ok(value);
                 }
                 self.ending = Some(Ending::PsramPastEnd {
@@ -2742,6 +2922,12 @@ impl Soc {
                 if (phys as usize) + (width.bytes() as usize) <= psram.size() {
                     let wait = psram.store(phys, width, value, cycle.0 + self.wait_cycles);
                     self.wait_cycles += wait;
+                    if psram.has_hits() {
+                        let now = self.clock.tick(cycle).max(self.latest);
+                        if self.psram_written(now) {
+                            return Err(Exit::Stop);
+                        }
+                    }
                     return Ok(());
                 }
                 self.ending = Some(Ending::PsramPastEnd {
