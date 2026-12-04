@@ -29,9 +29,9 @@ and 2 on top with pin 1 at -Y.
 
 Shell outlines and depths come from the USB 2.0 specification, revision 2.0
 (27 April 2000), Figures 6-2, 6-8 and 6-10 and Table 6-5; its ECN #1, Mini-B
-connector (20 October 2000), Figures 6-3, 6-11 and 6-15; and the Micro-USB
-Cables and Connectors Specification, revision 1.01 (4 April 2007), Figures
-4-5, 4-7, 4-8 and 4-10.
+connector (20 October 2000), Figures 6-3, 6-8, 6-11 and 6-15; and the
+Micro-USB Cables and Connectors Specification, revision 1.01 (4 April 2007),
+Figures 4-1, 4-2, 4-5, 4-7, 4-8 and 4-10.
 """
 
 from __future__ import annotations
@@ -48,7 +48,6 @@ from cad.geom import fillet_polyline
 CABLE_D = 4.06  # USB 2.0 Table 6-5, the 28/28 shielded cable's nominal outer diameter
 LEAD = 2.0  # straight cable out of the strain relief before the bend  # verify
 BEND = 10.0  # bend radius of the cable's centreline  # verify
-WALL = 0.25  # shell sheet  # verify
 
 _SHELL = nickel("#C9CCD1")
 _BOOT = plastic("#1E1F22")
@@ -61,21 +60,26 @@ class Plug:
     """One USB plug's sizes, in mm, from the drawings named on each kind below.
 
     ``outline`` is the shell's cross-section as (y, z) corners around its
-    centre, wide side up. ``shell`` is the shell's length from its tip to the
-    boot, and ``seated`` how deep it sits past the socket's face when fully in.
-    ``boot`` is the moulding's width, height and length, and ``relief`` the
-    strain relief's length. ``contacts`` maps each USB pin number to the (y, z)
-    of its contact in the shell's outline, and ``insulator`` is the plastic
-    that holds them.
+    centre, wide side up, and ``wall`` the shell's sheet. ``shell`` is the
+    shell's length from its tip to the boot, and ``seated`` how deep it sits
+    past the socket's face when fully in.
+    ``boot`` is the moulding's width, height and length, ``boot_round`` the
+    radius of its long edges, and ``relief`` the strain relief's length.
+    ``contacts`` maps each USB pin number to the (y, z) of the face where the
+    contact touches the socket's, in the shell's outline, and which way that
+    face points: +1 up, -1 down. ``contact_width`` is a contact's width
+    across the row, and ``insulator`` is the plastic that holds them.
     """
 
     outline: tuple[tuple[float, float], ...]
+    wall: float
     shell: float
     seated: float
     boot: tuple[float, float, float]
     boot_round: float
     relief: float
-    contacts: dict[int, tuple[float, float]]
+    contacts: dict[int, tuple[float, float, int]]
+    contact_width: float
     insulator: str
 
 
@@ -101,52 +105,72 @@ def _chamfered_top(width, height, cut):
 
 PLUGS: dict[str, Plug] = {
     # ECN #1 Figure 6-15: 6.8 wide, 3.0 high, the sides upright for 1.08 below
-    # the top, then in at 45 degrees to 5.67 wide (1.65 below the top), shell
-    # 6.8 MIN to the boot; contacts on 0.8. Figure 6-11: the socket's mouth is
-    # 5.5 deep, and 1.2 MIN stays between its face and the boot. Figure 6-3:
-    # boot 20.0 long. The boot's width and height have no drawing.
+    # the top, then in at 45 degrees to 5.67 wide (1.65 below the top), sheet
+    # t 0.3, shell 6.8 MIN to the boot; contacts on 0.8, under the top, their
+    # faces down 0.9 +/- 0.05 below the shell's top. Figure 6-11: the socket's
+    # mouth is 5.5 deep, and 1.2 MIN stays between its face and the boot.
+    # Figure 6-8: boot 11.0 MAX along the shell's wide side, 8.5 MAX across
+    # it, 20.0 REF long, R0.5 REF on its edges, 27.0 REF with the strain
+    # relief. Like the other kinds, the boot takes the MAX sizes, the only
+    # ones drawn.
     "mini-b": Plug(
         outline=_trapezoid(6.8, 3.0, 5.67, 1.08),
+        wall=0.3,
         shell=6.8,
         seated=5.5,
-        boot=(9.0, 6.6, 20.0),  # width, height  # verify
-        boot_round=1.2,
-        relief=6.0,  # verify
-        contacts={n: ((3 - n) * 0.8, 0.55) for n in range(1, 6)},  # height  # verify
+        boot=(11.0, 8.5, 20.0),
+        boot_round=0.5,
+        relief=27.0 - 20.0,
+        contacts={n: ((3 - n) * 0.8, 1.5 - 0.9, -1) for n in range(1, 6)},
+        contact_width=0.3,  # verify
         insulator="#1E1F22",
     ),
     # Micro-USB 1.01 Figure 4-7: 6.85 wide, 1.8 high, upright 1.03 below the
-    # top, then in to 5.3 wide; contacts on 0.65 (2.6 for four pitches).
-    # Figure 4-8: shell 5.4 MIN to the boot. Figure 4-10: the socket's mouth
-    # 3.5 deep. Figure 4-5: boot 10.6 MAX wide, 8.5 MAX high.
+    # top, then in to 5.3 wide, sheet 0.25 MAX REF; contacts on 0.65 (2.6 for
+    # four pitches), below a slot under the top. Figure 4-8: shell 5.4 MIN to
+    # the boot, each contact's face up 0.85 MIN below the shell's top where it
+    # meets the socket's. Figure 4-10: the socket's mouth 3.5 deep. Figure
+    # 4-5: boot 10.6 MAX wide, 8.5 MAX high. Figures 4-1 and 4-2, Detail B-B:
+    # boot 18.5 long, typical.
     "micro-b": Plug(
         outline=_trapezoid(6.85, 1.8, 5.3, 1.03),
+        wall=0.25,
         shell=5.4,
         seated=3.5,  # verify
-        boot=(10.6, 8.5, 16.0),  # length  # verify
-        boot_round=1.6,
+        boot=(10.6, 8.5, 18.5),
+        boot_round=1.6,  # verify
         relief=6.0,  # verify
-        contacts={n: ((3 - n) * 0.65, 0.2) for n in range(1, 6)},  # height  # verify
+        contacts={n: ((3 - n) * 0.65, 0.9 - 0.85, 1) for n in range(1, 6)},
+        contact_width=0.3,  # verify
         insulator="#1E1F22",
     ),
     # USB 2.0 Figure 6-10: 8.00 wide, 7.26 high, the top corners cut 1.46 at
-    # 45 degrees, shell 11.75 MIN to the boot, contacts 1 and 2 over 4 and 3.
-    # Figure 6-8: the socket takes the plug 8.88 deep, and 2.67 MIN stays
-    # between its face and the boot, which is 11.5 MAX wide and 10.5 MAX high.
+    # 45 degrees, sheet 0.25 +/- 0.05, shell 11.75 MIN to the boot; contacts 1
+    # and 2 over 4 and 3, 1.25 each side of the centre, their faces 3.29 +/-
+    # 0.05 apart about it and facing in; Section A-A: 1.16 MAX wide. Figure
+    # 6-8: the socket takes the plug 8.88 deep, and 2.67 MIN stays between its
+    # face and the boot, which is 11.5 MAX wide and 10.5 MAX high.
     # Figure 6-2: boot 32.0 long, strain relief 9.0.
     "b": Plug(
         outline=_chamfered_top(8.00, 7.26, 1.46),
+        wall=0.25,
         shell=11.75,
         seated=8.88,
         boot=(11.5, 10.5, 32.0),
-        boot_round=2.0,
+        boot_round=2.0,  # verify
         relief=9.0,
-        contacts={1: (-1.25, 1.6), 2: (1.25, 1.6), 3: (1.25, -1.6), 4: (-1.25, -1.6)},  # height  # verify
+        contacts={
+            1: (-1.25, 3.29 / 2.0, -1),
+            2: (1.25, 3.29 / 2.0, -1),
+            3: (1.25, -3.29 / 2.0, 1),
+            4: (-1.25, -3.29 / 2.0, 1),
+        },
+        contact_width=1.16,
         insulator="#F2F1EC",
     ),
 }
 
-CONTACT = (0.3, 0.12)  # width, thickness of a contact's visible strip  # verify
+CONTACT_T = 0.12  # thickness of a contact's visible strip  # verify
 
 
 def _plug(kind: str) -> Plug:
@@ -210,12 +234,15 @@ def usb_cable_shape(kind: str, height: float, stub: float = 40.0):
     tip = plug.seated
     back = _x_at_boot(plug)
 
-    shell = _prism(plug.outline, back, tip, zc) - _prism(_inset(plug.outline, WALL), back + 1.0, tip + 0.1, zc)
-    insulator = _prism(_inset(plug.outline, WALL + 0.05), back + 1.0, tip - 0.4, zc)
+    inner = _inset(plug.outline, plug.wall)
+    shell = _prism(plug.outline, back, tip, zc) - _prism(inner, back + 1.0, tip + 0.1, zc)
+    insulator = _prism(_inset(plug.outline, plug.wall + 0.05), back + 1.0, tip - 0.4, zc)
     children = [paint(shell, "shell", _SHELL), paint(insulator, "insulator", plastic(plug.insulator))]
-    for n, (y, z) in sorted(plug.contacts.items()):
-        w, t = CONTACT
-        strip = bd.Pos((back + 1.0 + tip - 0.3) / 2.0, y, zc + z) * bd.Box(tip - 0.3 - back - 1.0, w, t)
+    for n, (y, z, facing) in sorted(plug.contacts.items()):
+        # The strip lies behind its face, away from the side it touches.
+        centre = zc + z - facing * CONTACT_T / 2.0
+        size = (tip - 0.3 - back - 1.0, plug.contact_width, CONTACT_T)
+        strip = bd.Pos((back + 1.0 + tip - 0.3) / 2.0, y, centre) * bd.Box(*size)
         children.append(paint(strip, f"contact-{n}", _CONTACT))
 
     wide, tall, length = plug.boot
@@ -248,11 +275,11 @@ def usb_cable_mate(kind: str, height: float) -> dict:
 
 
 def usb_cable_anchors(kind: str, height: float) -> list[glb.Anchor]:
-    """One pad per contact, numbered by USB pin, at the contact's tip toward the socket."""
+    """One pad per contact, numbered by USB pin, on the contact's face at its tip toward the socket."""
     plug = _check_height(kind, height)
     zc = height
     tip = plug.seated - 0.3
     return [
         glb.Anchor(n, f"contact-{n}", (tip, y, zc + z), axis=(1.0, 0.0, 0.0), kind="pad")
-        for n, (y, z) in sorted(plug.contacts.items())
+        for n, (y, z, _) in sorted(plug.contacts.items())
     ]

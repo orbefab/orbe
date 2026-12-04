@@ -11,7 +11,7 @@ from pathlib import Path
 import build123d as bd
 import pytest
 
-from cad.cable import PLUGS, _cable_path, usb_cable_anchors, usb_cable_mate, usb_cable_shape
+from cad.cable import CABLE_D, PLUGS, _cable_path, usb_cable_anchors, usb_cable_mate, usb_cable_shape
 
 REPO = Path(__file__).resolve().parents[3]
 SOCKETS = {"mini-b": "usb-mini-b", "micro-b": "usb-micro-b", "b": "usb-b-socket"}
@@ -23,6 +23,22 @@ BOOT_GAP = {"mini-b": 1.2, "micro-b": 0.0, "b": 2.67}
 TOL = 1e-6
 # An Uno lying on the table holds its B socket's axis about 7 mm up; a board on a breadboard, higher.
 HEIGHTS = (7.0, 24.0)
+# Each shell's cross-section, restated from its drawing: width, height, the narrow side's
+# flat (at the bottom, or for B the top between its cut corners) and the sheet. ECN #1
+# Figure 6-15; Micro-USB 1.01 Figure 4-7 (sheet 0.25 MAX REF); USB 2.0 Figure 6-10.
+SECTION = {
+    "mini-b": {"width": 6.8, "height": 3.0, "flat": ("bottom", 5.67), "wall": 0.3},
+    "micro-b": {"width": 6.85, "height": 1.8, "flat": ("bottom", 5.3), "wall": 0.25},
+    "b": {"width": 8.00, "height": 7.26, "flat": ("top", 8.00 - 2 * 1.46), "wall": 0.25},
+}
+# Where each contact's face meets the socket's, measured from the shell's top, and which way
+# it faces: ECN #1 Figure 6-15, 0.9 down; Micro-USB 1.01 Figure 4-8, 0.85 MIN up; USB 2.0
+# Figure 6-10, 3.29 apart about the centre and facing in, pins 1 and 2 on top.
+FACES = {
+    "mini-b": {n: (0.9, -1) for n in range(1, 6)},
+    "micro-b": {n: (0.85, 1) for n in range(1, 6)},
+    "b": {1: (3.63 - 1.645, -1), 2: (3.63 - 1.645, -1), 3: (3.63 + 1.645, 1), 4: (3.63 + 1.645, 1)},
+}
 
 
 def socket_shape(kind):
@@ -152,15 +168,58 @@ def test_stub_length(height, stub):
 
 
 @pytest.mark.parametrize("kind", sorted(PLUGS))
-def test_anchors_are_contact_tips(kind):
+def test_shell_section_matches_drawing(kind):
+    """Cut halfway along the shell, its outline and its hole have the drawing's sizes."""
+    spec = SECTION[kind]
+    shape = usb_cable_shape(kind, 24.0)
+    shell = node(shape, "shell")
+    box = shell.bounding_box()
+    cut = shell & (bd.Pos((box.min.X + box.max.X) / 2, 0, 24.0) * bd.Box(0.01, 40.0, 40.0))
+    faces = cut.faces().filter_by(bd.Axis.X)
+    assert faces, kind
+    face = faces.sort_by(bd.Axis.X)[0]
+    outer, inner = face.outer_wire().bounding_box(), face.inner_wires()[0].bounding_box()
+    assert len(face.inner_wires()) == 1, kind
+    assert abs(outer.size.Y - spec["width"]) < TOL and abs(outer.size.Z - spec["height"]) < TOL, (kind, outer)
+    wall = spec["wall"]
+    assert abs(inner.size.Y - (spec["width"] - 2 * wall)) < TOL, (kind, inner)
+    assert abs(inner.size.Z - (spec["height"] - 2 * wall)) < TOL, (kind, inner)
+    side, flat = spec["flat"]
+    edge_z = outer.min.Z if side == "bottom" else outer.max.Z
+    ys = [v.Y for v in face.outer_wire().vertices() if abs(v.Z - edge_z) < TOL]
+    assert abs(max(ys) - min(ys) - flat) < TOL, (kind, ys)
+
+
+@pytest.mark.parametrize("kind", sorted(PLUGS))
+def test_anchors_are_contact_faces(kind):
+    """Each pad sits on its contact's face at the tip, as deep under the shell's top as its drawing says."""
     shape = usb_cable_shape(kind, 24.0)
     anchors = usb_cable_anchors(kind, 24.0)
-    assert [a.lead for a in anchors] == sorted(PLUGS[kind].contacts)
+    top = node(shape, "shell").bounding_box().max.Z
+    assert [a.lead for a in anchors] == sorted(FACES[kind])
     for anchor in anchors:
         box = node(shape, anchor.node).bounding_box()
+        depth, facing = FACES[kind][anchor.lead]
         assert anchor.kind == "pad" and anchor.axis == (1.0, 0.0, 0.0)
         assert abs(box.max.X - anchor.at[0]) < TOL
-        assert abs(box.center().Y - anchor.at[1]) < TOL and abs(box.center().Z - anchor.at[2]) < TOL
+        assert abs(box.center().Y - anchor.at[1]) < TOL
+        assert abs(top - depth - anchor.at[2]) < TOL, (kind, anchor)
+        face = box.max.Z if facing > 0 else box.min.Z
+        assert abs(face - anchor.at[2]) < TOL, (kind, anchor, box)
+
+
+@pytest.mark.parametrize("kind", sorted(PLUGS))
+def test_lowest_plug_sweeps_whole(kind):
+    """At the lowest height a kind takes, no bend is tighter than the cable's radius, which would pinch it."""
+    plug = PLUGS[kind]
+    height = max(plug.boot[1], CABLE_D) / 2.0
+    path = _cable_path(kind, 0.0, height, 40.0)
+    bends = [edge.radius for edge in path.edges() if edge.geom_type == bd.GeomType.CIRCLE]
+    assert bends and min(bends) >= CABLE_D / 2.0, (kind, height, bends)
+    cable = node(usb_cable_shape(kind, height), "cable")
+    assert cable.is_valid
+    expected = math.pi * (CABLE_D / 2.0) ** 2 * path.length
+    assert abs(cable.volume - expected) < 0.01 * expected, (kind, cable.volume, expected)
 
 
 def test_refusals():
