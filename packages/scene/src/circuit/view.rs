@@ -182,6 +182,13 @@ impl Circuit<'_> {
                 color: None,
             }));
         }
+        for mated in self.mated.values() {
+            wires.extend(mated.contacts.iter().map(|c| Wire {
+                ends: c.ends.clone(),
+                kind: "contact".into(),
+                color: None,
+            }));
+        }
         let mut idle: BTreeMap<String, String> = BTreeMap::new();
         for (&key, why) in &self.unsimulated {
             if !self.pins[key].label {
@@ -231,7 +238,11 @@ impl Circuit<'_> {
                 let inst = &self.insts[id];
                 let part = self.part(id)?;
                 let name = inst.path.last().cloned().unwrap_or_default();
-                let seated = self.seated.get(&id).map(|s| s.placement);
+                let seated = self
+                    .seated
+                    .get(&id)
+                    .map(|s| s.placement)
+                    .or_else(|| self.mated.get(&id).map(|m| m.placement));
                 let placement = match (
                     seated.or_else(|| placement(&owner["layout"][&name])),
                     parent,

@@ -93,6 +93,10 @@ pub(crate) struct Project<'f> {
     pub(crate) catalog_ids: BTreeSet<String>,
     /// A `type` names an id the catalog does not have.
     pub(crate) unknown_part: bool,
+    /// `orbe add`, run from where the scene was named, as hints print it.
+    pub(crate) add: String,
+    /// The project folder as the user named it, when that is not the current folder.
+    pub(crate) hint_at: Option<PathBuf>,
 }
 
 impl Project<'_> {
@@ -244,6 +248,8 @@ pub(crate) fn load<'f>(
         types: loader.types,
         catalog_ids,
         unknown_part,
+        add: loader.add,
+        hint_at: loader.hint_at,
     })
 }
 
@@ -889,7 +895,7 @@ pub(crate) fn chmod_hint(dir: Option<&Path>, rel: &Path, directory: bool) -> Str
 
 /// `rel` joined onto the project folder, from where `orbe` ran. A path that starts with `-`
 /// gets `./` first, so `chmod` does not read it as an option.
-fn chmod_path(dir: Option<&Path>, rel: &Path) -> PathBuf {
+pub(crate) fn chmod_path(dir: Option<&Path>, rel: &Path) -> PathBuf {
     let dir = dir.filter(|dir| !dir.as_os_str().is_empty() && *dir != Path::new("."));
     let path = match dir {
         Some(dir) => dir.join(rel),
@@ -902,7 +908,7 @@ fn chmod_path(dir: Option<&Path>, rel: &Path) -> PathBuf {
     }
 }
 
-fn quote_path(path: &Path) -> String {
+pub(crate) fn quote_path(path: &Path) -> String {
     #[cfg(unix)]
     {
         shell_path(path.as_os_str())

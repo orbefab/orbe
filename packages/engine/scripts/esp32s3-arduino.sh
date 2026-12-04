@@ -10,6 +10,8 @@
 #   packages/engine/scripts/esp32s3-arduino.sh --check uart
 #   packages/engine/scripts/esp32s3-arduino.sh adc
 #   packages/engine/scripts/esp32s3-arduino.sh --check adc
+#   packages/engine/scripts/esp32s3-arduino.sh psram
+#   packages/engine/scripts/esp32s3-arduino.sh --check psram
 #   packages/engine/scripts/esp32s3-arduino.sh knob LVGL_DIR
 #   packages/engine/scripts/esp32s3-arduino.sh --check knob LVGL_DIR
 #
@@ -28,6 +30,7 @@ if [[ $# -lt 1 ]]; then
   echo "usage: packages/engine/scripts/esp32s3-arduino.sh [--check] console" >&2
   echo "       packages/engine/scripts/esp32s3-arduino.sh [--check] uart" >&2
   echo "       packages/engine/scripts/esp32s3-arduino.sh [--check] adc" >&2
+  echo "       packages/engine/scripts/esp32s3-arduino.sh [--check] psram" >&2
   echo "       packages/engine/scripts/esp32s3-arduino.sh [--check] knob LVGL_DIR" >&2
   exit 2
 fi
@@ -36,7 +39,7 @@ if [[ $name == knob && $# -ne 2 ]]; then
   echo "usage: packages/engine/scripts/esp32s3-arduino.sh [--check] knob LVGL_DIR" >&2
   exit 2
 fi
-if [[ $name != console && $name != uart && $name != adc && $name != knob ]]; then
+if [[ $name != console && $name != uart && $name != adc && $name != psram && $name != knob ]]; then
   echo "esp32s3-arduino.sh: unknown sketch $name" >&2
   exit 2
 fi
@@ -53,9 +56,14 @@ fi
 
 sdkconfig=$HOME/.arduino15/packages/esp32/tools/esp32s3-libs/3.3.12/qio_qspi/include/sdkconfig.h
 sdkconfig_sha=f44c8812a67ab0c3c25704efd4aac3be2389119c65fc6179349aa7475a8405fa
+if [[ $name == psram ]]; then
+  sdkconfig=$HOME/.arduino15/packages/esp32/tools/esp32s3-libs/3.3.12/qio_opi/include/sdkconfig.h
+  sdkconfig_sha=4be8419250c4b7cd4a4ae668e3adb56c713a4c2fc7e63f25c5e437e3aa569ab2
+fi
 console_elf_sha=143e2e2f6b5f77c152b48c5b2b516d66c9d7ce09a9671821a78dd0c1818be0b7
 uart_elf_sha=5eeadc754a1a6927e851ba825290858c4a0c519edbfaa0daa50746ec258d34fc
 adc_elf_sha=7a53bc870b2488f32ec1597eed047ef8e820c2fd66686ae1ea26575723f1b5b3
+psram_elf_sha=ec180bb3a7e4c1a77a56792ddcb7587a5a5bc5c41e3419a77122e330ed65c92e
 knob_elf_sha=cadfaa8b24a34ebfbb04e4ba36ee74e4104de31ef98220a2c94ec68dd2a176b8
 lvgl_tree_sha=5734ad146cf77713982329c7712d30b765c761207b3caf5d55a431cf7ea3dc18
 version=$(arduino-cli version)
@@ -122,9 +130,11 @@ out=$work/out
 fqbn=esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=disabled
 if [[ $name == uart ]]; then
   fqbn=esp32:esp32:esp32s3:CDCOnBoot=default,USBMode=hwcdc,FlashSize=16M,PSRAM=disabled
+elif [[ $name == psram ]]; then
+  fqbn=esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi
 fi
 map="-ffile-prefix-map=$work=/src -ffile-prefix-map=$build=/build -ffile-prefix-map=$HOME/.arduino15=/arduino15"
-if [[ $name == console || $name == adc ]]; then
+if [[ $name == console || $name == adc || $name == psram ]]; then
   cp "$root/packages/engine/tests/firmware/esp32s3/arduino/$name/$name.ino" "$sketch/"
 elif [[ $name == uart ]]; then
   cp "$root/packages/engine/tests/firmware/esp32s3/arduino/console/console.ino" "$sketch/uart.ino"
@@ -170,6 +180,8 @@ if [[ $name == uart ]]; then
   elf_sha=$uart_elf_sha
 elif [[ $name == adc ]]; then
   elf_sha=$adc_elf_sha
+elif [[ $name == psram ]]; then
+  elf_sha=$psram_elf_sha
 elif [[ $name == knob ]]; then
   elf_sha=$knob_elf_sha
   python3 -I - "$bin" "$elf" "$HOME" "$work" <<'PY'
@@ -230,6 +242,8 @@ if ((check)); then
     uv run "$root/packages/engine/scripts/esp32s3_arduino_uart.py" --check "$run"
   elif [[ $name == adc ]]; then
     uv run "$root/packages/engine/scripts/esp32s3_arduino_adc.py" --check "$run"
+  elif [[ $name == psram ]]; then
+    uv run "$root/packages/engine/scripts/esp32s3_arduino_psram.py" --check "$run"
   else
     uv run "$root/packages/engine/scripts/esp32s3_knob.py" --check "$run" "$refs"
   fi

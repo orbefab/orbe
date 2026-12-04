@@ -110,7 +110,7 @@ fn pin_owner(leaf: &str) -> &str {
 }
 
 /// The rotation about fixed X, then Y, then Z, in degrees, as a matrix.
-fn rotation([rx, ry, rz]: [f64; 3]) -> [[f64; 3]; 3] {
+pub(super) fn rotation([rx, ry, rz]: [f64; 3]) -> [[f64; 3]; 3] {
     let (sx, cx) = libm::sincos(rx.to_radians());
     let (sy, cy) = libm::sincos(ry.to_radians());
     let (sz, cz) = libm::sincos(rz.to_radians());
@@ -121,7 +121,7 @@ fn rotation([rx, ry, rz]: [f64; 3]) -> [[f64; 3]; 3] {
     ]
 }
 
-fn turn(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+pub(super) fn turn(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
 }
 
@@ -138,7 +138,7 @@ fn on_pin(part: &str, leg: &Leg) -> String {
         .to_string()
 }
 
-fn compose(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+pub(super) fn compose(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     [0, 1, 2].map(|r| [0, 1, 2].map(|c| (0..3).map(|k| a[r][k] * b[k][c]).sum()))
 }
 
@@ -147,7 +147,7 @@ fn flat(a: [f64; 3], b: [f64; 2]) -> f64 {
 }
 
 /// Rounded to a micrometre, so a placement reads the same however its sums ran.
-fn round(v: f64) -> f64 {
+pub(super) fn round(v: f64) -> f64 {
     let r = (v * 1e6).round() / 1e6;
     if r == 0.0 { 0.0 } else { r }
 }

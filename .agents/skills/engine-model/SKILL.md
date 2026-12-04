@@ -55,12 +55,12 @@ The engine copies a device or chip on every landing and rewind. Write `State::co
 
 ## The check loop
 
-Run only the checks your change touches before each commit.
+Run only the checks your change touches before each commit. Run each cargo command through `scripts/queue.sh`, which waits for the shared per-user check lock, because builds and test runs that overlap on one machine run it out of memory.
 
 ```sh
-cargo nextest run -p orbe-engine                                           # or the crate you touched
-cargo nextest run -p orbe-engine --test circuit --run-ignored only <name>  # or another touched test target
-uv run packages/engine/scripts/ngspice_refs.py --check [path ...]          # only for an analog kind, ne555, or a checked circuit (needs ngspice-42)
+scripts/queue.sh cargo nextest run -p orbe-engine                                           # or the crate you touched
+scripts/queue.sh cargo nextest run -p orbe-engine --test circuit --run-ignored only <name>  # or another touched test target
+uv run packages/engine/scripts/ngspice_refs.py --check [path ...]                           # only for an analog kind, ne555, or a checked circuit (needs ngspice-42)
 ```
 
 Limit `--run-ignored only` to the test targets the change touches, not every target, because CI's `engine-circuits` job runs the full ignored circuit suite. Run `ngspice_refs.py --check` only when the change touches an analog kind, `ne555`, or a checked circuit under `packages/engine/tests/circuits/`, `packages/engine/tests/circuit/fixtures/` or `packages/engine/tests/circuit/catalog/`. Leave `scripts/core-deps.sh` to CI, which runs it in `lint`.

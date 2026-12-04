@@ -168,4 +168,11 @@ pub trait Bus {
     fn fetch_held(&self) -> bool {
         false
     }
+
+    /// Extra CPU cycles stalled by the last `load` or `store`, clearing any pending stall.
+    /// The default is 0.
+    #[inline]
+    fn take_wait_cycles(&mut self) -> u64 {
+        0
+    }
 }

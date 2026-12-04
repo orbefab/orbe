@@ -2,11 +2,11 @@
 //! names the next plan.
 //!
 //! A segment starts at t = 0 and at every restart solve. Its first step is `EDGE_STEP`, or
-//! after a chip's or a core's edge the time its stores take to move their tolerance at their
-//! slopes when that is longer. From then on the local truncation error sets it. An accepted
-//! step grows by `0.9 * ratio^(-1/(p+1))`, at most 2, and a rejected one shrinks by the same
-//! rule, between 0.25 and 0.9. p is the order of the step's formula, 1 for backward Euler and
-//! 2 for BDF2.
+//! after a chip's or a core's edge the step its stores allow, from their slopes and the jump
+//! the edge gave them, when that is longer. From then on the local truncation error sets it. An
+//! accepted step grows by `0.9 * ratio^(-1/(p+1))`, at most 2, and a rejected one shrinks by
+//! the same rule, between 0.25 and 0.9. p is the order of the step's formula, 1 for backward
+//! Euler and 2 for BDF2.
 
 use orbe_model::Time;
 
@@ -47,7 +47,7 @@ impl Plan {
     }
 
     /// The first step of a segment a chip's or a core's edge starts, from `estimate` ps, the
-    /// time its stores take to move their tolerance at their slopes. At least `EDGE_STEP`: a
+    /// step its stores allow, as `Stores::restart_step` says. At least `EDGE_STEP`: a
     /// rejection shrinks a step by up to 4 and an accepted step grows by at most 2, so a
     /// first step too long costs fewer solves than one too short. At most `max_step`.
     pub(crate) fn driven(estimate: u64, max_step: u64) -> Plan {

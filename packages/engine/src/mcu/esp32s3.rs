@@ -61,6 +61,9 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         gnd,
         output: &mcu.output,
         leakage: mcu.leakage_resistance.si.get(),
+        // The supply watch below turns low at the brown-out threshold, where the chip powers
+        // down, so its pads read low there.
+        off: s3::MIN_SUPPLY_V,
         pads: pins
             .iter()
             .zip(&gpios)
@@ -90,6 +93,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     watches.push(Watch {
         rise: supply(s3::OPERATING_SUPPLY_MIN_V - SUPPLY_BOUND_INSIDE_V),
         fall: supply(s3::MIN_SUPPLY_V),
+        gate: None,
     });
     // V(pin) - V(GND) of each ADC pad, in the order the bridge reads them.
     let samples = pins
@@ -132,6 +136,9 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         chip.omit_pull_down();
     }
     chip.use_efuse(mcu.efuse);
+    if let Some(psram) = mcu.psram {
+        chip.use_psram(psram);
+    }
     if radio {
         chip.use_radio();
     }
@@ -230,6 +237,9 @@ pub struct Esp32s3 {
     pub input_threshold: Threshold,
     /// The chip's eFuses, by the name of a set the chip crate holds.
     pub efuse: s3::EfuseSet,
+    /// External PSRAM attached on SPI0/SPI1 CS1. `None` (the default) leaves PSRAM disabled and
+    /// refused; catalog parts omit this until PSRAM is wired into the catalog.
+    pub psram: Option<s3::PsramKind>,
     pub console: Vec<Event<Vec<u8>>>,
     /// The pin voltage ratings the run checks. `None` when the part has no `ratings` object,
     /// which leaves the chip unrated.
@@ -320,6 +330,8 @@ pub(crate) struct WireEsp32s3 {
     #[serde(default = "default_efuse", deserialize_with = "efuse")]
     efuse: s3::EfuseSet,
     #[serde(default)]
+    psram: Option<WirePsram>,
+    #[serde(default)]
     console: Vec<WireSend>,
     /// Optional, so a netlist written before the chip had ratings keeps its meaning.
     #[serde(default)]
@@ -336,6 +348,20 @@ struct WireRatings {
     supply_voltage: Option<WireValue>,
     #[serde(default)]
     supply_min: Option<WireValue>,
+}
+
+#[derive(Deserialize)]
+enum WirePsram {
+    #[serde(rename = "octal_8mb")]
+    Octal8mb,
+}
+
+impl From<WirePsram> for s3::PsramKind {
+    fn from(wire: WirePsram) -> Self {
+        match wire {
+            WirePsram::Octal8mb => s3::PsramKind::Octal8Mb,
+        }
+    }
 }
 
 fn default_efuse() -> s3::EfuseSet {
@@ -462,6 +488,7 @@ pub(crate) fn resolve_esp32s3(ctx: ParseCtx<'_>, wire: WireEsp32s3) -> Option<Es
         leakage_resistance: leakage?,
         input_threshold: input_threshold?,
         efuse: wire.efuse,
+        psram: wire.psram.map(Into::into),
         console: console?,
         ratings: ratings?,
     })
