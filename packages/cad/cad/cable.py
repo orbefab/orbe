@@ -1,0 +1,258 @@
+# Copyright (c) 2026 Orbefab. SPDX-License-Identifier: MIT OR Apache-2.0
+"""A USB cable's plug, its moulded boot and strain relief, and a stub of cable bending down.
+
+`usb_cable_shape(kind, height, stub)` draws the plug end of a cable for a
+``mini-b``, ``micro-b`` or ``b`` socket whose mouth is `height` mm over the
+table. `usb_cable_mate(kind, height)` gives the `mate` that its part file
+declares, and `usb_cable_anchors(kind, height)` one pad anchor per contact,
+numbered by USB pin.
+
+Part frame: the table is z = 0, and nothing sits below it. The plug points
+along +X with the wide side of its shell up, the way it enters a socket whose
+mouth faces -X, its axis along y = 0 at z = `height`. The boot and the strain
+relief lie toward -X, where the cable leaves. It runs `LEAD` straight, bends
+down to the table and lies on it toward -X until `stub` mm of cable are out
+of the strain relief. It falls straight down through two quarter bends of
+radius `BEND` when the height leaves room for both, and at 45 degrees with
+tighter bends when it does not, as beside an Uno lying on the table.
+
+The mate frame's origin is the centre of the shell's outline in the plane
+of the socket's face when the plug is fully in. Its +Z points along +X, into
+the socket, its +Y along +Y, and its +X down: ``rotate: [0, 90, 0]``. A
+socket whose mouth faces -X declares its mate at the centre of its mouth
+with ``rotate: [0, -90, 0]``, so that +Z points out of the mouth, +Y along
++Y and +X up. Mated, the two part frames then agree.
+
+The face views of the plugs and sockets put a mini-B or micro-B plug's pin 1
+at +Y, the pins in a row along the shell's wide side, and a B plug's pins 1
+and 2 on top with pin 1 at -Y.
+
+Shell outlines and depths come from the USB 2.0 specification, revision 2.0
+(27 April 2000), Figures 6-2, 6-8 and 6-10 and Table 6-5; its ECN #1, Mini-B
+connector (20 October 2000), Figures 6-3, 6-11 and 6-15; and the Micro-USB
+Cables and Connectors Specification, revision 1.01 (4 April 2007), Figures
+4-5, 4-7, 4-8 and 4-10.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import build123d as bd
+
+from cad import glb, paint
+from cad.color import gold, nickel, plastic
+from cad.geom import fillet_polyline
+
+CABLE_D = 4.06  # USB 2.0 Table 6-5, the 28/28 shielded cable's nominal outer diameter
+LEAD = 2.0  # straight cable out of the strain relief before the bend  # verify
+BEND = 10.0  # bend radius of the cable's centreline  # verify
+WALL = 0.25  # shell sheet  # verify
+
+_SHELL = nickel("#C9CCD1")
+_BOOT = plastic("#1E1F22")
+_JACKET = plastic("#2A2B2F")
+_CONTACT = gold()
+
+
+@dataclass(frozen=True)
+class Plug:
+    """One USB plug's sizes, in mm, from the drawings named on each kind below.
+
+    ``outline`` is the shell's cross-section as (y, z) corners around its
+    centre, wide side up. ``shell`` is the shell's length from its tip to the
+    boot, and ``seated`` how deep it sits past the socket's face when fully in.
+    ``boot`` is the moulding's width, height and length, and ``relief`` the
+    strain relief's length. ``contacts`` maps each USB pin number to the (y, z)
+    of its contact in the shell's outline, and ``insulator`` is the plastic
+    that holds them.
+    """
+
+    outline: tuple[tuple[float, float], ...]
+    shell: float
+    seated: float
+    boot: tuple[float, float, float]
+    boot_round: float
+    relief: float
+    contacts: dict[int, tuple[float, float]]
+    insulator: str
+
+
+def _trapezoid(width, height, bottom, side):
+    """Wide at the top, upright for `side`, then in at 45 degrees to `bottom` wide.
+
+    When the 45-degree cut would pass the bottom, as micro-B's does by 0.005,
+    it ends on the bottom's corner instead.
+    """
+    w, b, h = width / 2.0, bottom / 2.0, height / 2.0
+    knee = h - side
+    foot = knee - (w - b)
+    if foot <= -h:
+        return ((-w, h), (w, h), (w, knee), (b, -h), (-b, -h), (-w, knee))
+    return ((-w, h), (w, h), (w, knee), (b, foot), (b, -h), (-b, -h), (-b, foot), (-w, knee))
+
+
+def _chamfered_top(width, height, cut):
+    """A rectangle with its two upper corners cut at 45 degrees, `cut` along each side."""
+    w, h = width / 2.0, height / 2.0
+    return ((-w, -h), (w, -h), (w, h - cut), (w - cut, h), (-w + cut, h), (-w, h - cut))
+
+
+PLUGS: dict[str, Plug] = {
+    # ECN #1 Figure 6-15: 6.8 wide, 3.0 high, the sides upright for 1.08 below
+    # the top, then in at 45 degrees to 5.67 wide (1.65 below the top), shell
+    # 6.8 MIN to the boot; contacts on 0.8. Figure 6-11: the socket's mouth is
+    # 5.5 deep, and 1.2 MIN stays between its face and the boot. Figure 6-3:
+    # boot 20.0 long. The boot's width and height have no drawing.
+    "mini-b": Plug(
+        outline=_trapezoid(6.8, 3.0, 5.67, 1.08),
+        shell=6.8,
+        seated=5.5,
+        boot=(9.0, 6.6, 20.0),  # width, height  # verify
+        boot_round=1.2,
+        relief=6.0,  # verify
+        contacts={n: ((3 - n) * 0.8, 0.55) for n in range(1, 6)},  # height  # verify
+        insulator="#1E1F22",
+    ),
+    # Micro-USB 1.01 Figure 4-7: 6.85 wide, 1.8 high, upright 1.03 below the
+    # top, then in to 5.3 wide; contacts on 0.65 (2.6 for four pitches).
+    # Figure 4-8: shell 5.4 MIN to the boot. Figure 4-10: the socket's mouth
+    # 3.5 deep. Figure 4-5: boot 10.6 MAX wide, 8.5 MAX high.
+    "micro-b": Plug(
+        outline=_trapezoid(6.85, 1.8, 5.3, 1.03),
+        shell=5.4,
+        seated=3.5,  # verify
+        boot=(10.6, 8.5, 16.0),  # length  # verify
+        boot_round=1.6,
+        relief=6.0,  # verify
+        contacts={n: ((3 - n) * 0.65, 0.2) for n in range(1, 6)},  # height  # verify
+        insulator="#1E1F22",
+    ),
+    # USB 2.0 Figure 6-10: 8.00 wide, 7.26 high, the top corners cut 1.46 at
+    # 45 degrees, shell 11.75 MIN to the boot, contacts 1 and 2 over 4 and 3.
+    # Figure 6-8: the socket takes the plug 8.88 deep, and 2.67 MIN stays
+    # between its face and the boot, which is 11.5 MAX wide and 10.5 MAX high.
+    # Figure 6-2: boot 32.0 long, strain relief 9.0.
+    "b": Plug(
+        outline=_chamfered_top(8.00, 7.26, 1.46),
+        shell=11.75,
+        seated=8.88,
+        boot=(11.5, 10.5, 32.0),
+        boot_round=2.0,
+        relief=9.0,
+        contacts={1: (-1.25, 1.6), 2: (1.25, 1.6), 3: (1.25, -1.6), 4: (-1.25, -1.6)},  # height  # verify
+        insulator="#F2F1EC",
+    ),
+}
+
+CONTACT = (0.3, 0.12)  # width, thickness of a contact's visible strip  # verify
+
+
+def _plug(kind: str) -> Plug:
+    try:
+        return PLUGS[kind]
+    except KeyError:
+        raise ValueError(f"{kind!r} is not a USB plug kind; use one of {', '.join(sorted(PLUGS))}") from None
+
+
+def _check_height(kind: str, height: float) -> Plug:
+    plug = _plug(kind)
+    low = max(plug.boot[1], CABLE_D) / 2.0
+    if height < low:
+        raise ValueError(f"{kind}: a plug {height} mm over the table puts its boot into it; it needs {low} mm")
+    return plug
+
+
+def _cable_path(kind: str, x: float, height: float, stub: float):
+    """The cable's centreline from x along the plug's axis, down to the table, then along it to `stub` mm."""
+    r = CABLE_D / 2.0
+    fall = height - r
+    if fall > 2.0 * BEND + 0.5:
+        bend, slope, run = BEND, math.pi / 2.0, 0.0
+    else:
+        # A 45-degree fall, its bends small enough to leave a straight between them.
+        slope, run = math.pi / 4.0, fall
+        bend = min(BEND, 0.9 * fall / (2.0 * math.tan(slope / 2.0) * math.sin(slope)))
+    turn = bend * math.tan(slope / 2.0)
+    lying = stub - (LEAD + 2.0 * bend * slope + fall / math.sin(slope) - 2.0 * turn)
+    if lying < 0.5:
+        raise ValueError(f"{kind}: a {stub} mm stub does not reach the table {height} mm below the plug")
+    corner = x - LEAD - turn
+    points = [(x + 0.2, 0, height), (corner, 0, height), (corner - run, 0, r), (corner - run - turn - lying, 0, r)]
+    return fillet_polyline(points, bend)
+
+
+def _prism(outline, x0: float, x1: float, zc: float):
+    """The (y, z) outline, centred at height `zc`, extruded from x0 to x1."""
+    plane = bd.Plane(origin=(x0, 0, zc), x_dir=(0, 1, 0), z_dir=(1, 0, 0))
+    return bd.extrude(plane * bd.Polygon(*outline, align=None), amount=x1 - x0, dir=(1, 0, 0))
+
+
+def _inset(outline, by: float):
+    """The outline shrunk by `by` toward its centre, as its bounding box shrinks."""
+    ys = [y for y, _ in outline]
+    zs = [z for _, z in outline]
+    sy = 1.0 - 2.0 * by / (max(ys) - min(ys))
+    sz = 1.0 - 2.0 * by / (max(zs) - min(zs))
+    return tuple((y * sy, z * sz) for y, z in outline)
+
+
+def _x_at_boot(plug: Plug) -> float:
+    """Where the shell meets the boot, behind the mate origin at x = 0."""
+    return plug.seated - plug.shell
+
+
+def usb_cable_shape(kind: str, height: float, stub: float = 40.0):
+    """The plug end of a USB cable for a `kind` socket `height` mm over the table, with `stub` mm of cable."""
+    plug = _check_height(kind, height)
+    zc = height
+    tip = plug.seated
+    back = _x_at_boot(plug)
+
+    shell = _prism(plug.outline, back, tip, zc) - _prism(_inset(plug.outline, WALL), back + 1.0, tip + 0.1, zc)
+    insulator = _prism(_inset(plug.outline, WALL + 0.05), back + 1.0, tip - 0.4, zc)
+    children = [paint(shell, "shell", _SHELL), paint(insulator, "insulator", plastic(plug.insulator))]
+    for n, (y, z) in sorted(plug.contacts.items()):
+        w, t = CONTACT
+        strip = bd.Pos((back + 1.0 + tip - 0.3) / 2.0, y, zc + z) * bd.Box(tip - 0.3 - back - 1.0, w, t)
+        children.append(paint(strip, f"contact-{n}", _CONTACT))
+
+    wide, tall, length = plug.boot
+    boot = bd.Pos(back - length / 2.0, 0, zc) * bd.Box(length, wide, tall)
+    boot = bd.fillet(boot.edges().filter_by(bd.Axis.X), plug.boot_round)
+    end = back - length
+    relief_r0 = max(min(wide, tall) * 0.31, CABLE_D / 2.0 + 0.9)
+    relief = (
+        bd.Plane(origin=(end, 0, zc), x_dir=(0, 1, 0), z_dir=(-1, 0, 0))
+        * bd.Pos(0, 0, plug.relief / 2.0)
+        * bd.Cone(relief_r0, CABLE_D / 2.0 + 0.35, plug.relief)
+    )
+    children.append(paint(boot + relief, "boot", _BOOT))
+
+    path = _cable_path(kind, end - plug.relief, zc, stub)
+    plane = bd.Plane(origin=path @ 0, z_dir=path % 0)
+    children.append(paint(bd.sweep(plane * bd.Circle(CABLE_D / 2.0), path), "cable", _JACKET))
+    return bd.Compound(children=children, label=f"usb_cable_{kind.replace('-', '_')}")
+
+
+def usb_cable_mate(kind: str, height: float) -> dict:
+    """The `mate` a cable part declares. Its connector kind is ``usb-mini-b``, ``usb-micro-b`` or ``usb-b``."""
+    _check_height(kind, height)
+    return {
+        "kind": f"usb-{kind}",
+        "as": "plug",
+        "at": [0.0, 0.0, float(height)],
+        "rotate": [0.0, 90.0, 0.0],
+    }
+
+
+def usb_cable_anchors(kind: str, height: float) -> list[glb.Anchor]:
+    """One pad per contact, numbered by USB pin, at the contact's tip toward the socket."""
+    plug = _check_height(kind, height)
+    zc = height
+    tip = plug.seated - 0.3
+    return [
+        glb.Anchor(n, f"contact-{n}", (tip, y, zc + z), axis=(1.0, 0.0, 0.0), kind="pad")
+        for n, (y, z) in sorted(plug.contacts.items())
+    ]
