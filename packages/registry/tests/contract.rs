@@ -9,7 +9,10 @@ use std::fs;
 
 use common::{record, repo, third_party};
 use jsonschema::Validator;
-use orbe_registry::{Dependency, INDEX_SCHEMA, ITEM_SCHEMA, build, path_problem, pattern};
+use orbe_registry::{
+    Dependency, INDEX_SCHEMA, ITEM_SCHEMA, build, control_char, is_block_file, path_problem,
+    pattern, read_index, read_item,
+};
 use serde_json::{Value, json};
 
 fn validator(output: &BTreeMap<String, Vec<u8>>, name: &str) -> Validator {
@@ -485,5 +488,107 @@ fn the_schema_patterns_say_what_the_build_checks() {
     assert!(
         path_problem("firmware/AUX.c").is_some(),
         "the build also refuses device names"
+    );
+}
+
+/// Every file of every Block in this repo is a file a Block ships, and nothing that reaches an
+/// editor, an agent or CI from a project folder is.
+#[test]
+fn a_block_ships_only_its_scene_firmware_readme_and_tests() {
+    let blocks = repo().join("blocks");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&blocks).unwrap() {
+        let dir = entry.unwrap().path();
+        if !dir.join("block.jsonc").is_file() {
+            continue;
+        }
+        let mut stack = vec![dir.clone()];
+        while let Some(at) = stack.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let rel = path
+                    .strip_prefix(&dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                assert!(is_block_file(&rel), "{}", path.display());
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 100, "{seen}");
+    for path in [
+        "firmware/button/pins.h",
+        "firmware/button/util.c",
+        "firmware/button/util.cpp",
+        "build/button.ino.partitions.bin",
+    ] {
+        assert!(is_block_file(path), "{path}");
+    }
+    for path in [
+        ".claude/settings.json",
+        ".mcp.json",
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".vscode/settings.json",
+        ".github/workflows/ci.yml",
+        ".envrc",
+        "parts/led-5mm/part.jsonc",
+        "README.md.sh",
+        "firmware/LICENSE-",
+        "firmware/button/sketch.yaml",
+        "firmware/button/.hidden.ino",
+        "firmware/a/b/c.ino",
+        "build/.hex",
+        "build/button.ino.elf",
+        "tests/run.sh",
+        "tests/sub/a.test",
+    ] {
+        assert!(!is_block_file(path), "{path}");
+    }
+}
+
+/// A record or an index that holds a control character in any string or key is refused before
+/// any field is read, and the message names where without echoing it.
+#[test]
+fn registry_text_holds_no_control_character_but_newline_and_tab() {
+    assert_eq!(control_char("two\nlines\tand a tab"), None);
+    for c in ['\u{1b}', '\u{7}', '\r', '\u{0}', '\u{7f}', '\u{9b}'] {
+        assert_eq!(control_char(&format!("a{c}b")), Some(c), "{c:?}");
+    }
+    let src = repo();
+    let registry = build(&src).unwrap();
+    let led = registry
+        .output
+        .iter()
+        .find(|(path, _)| path.starts_with("led-5mm@"))
+        .map(|(_, bytes)| bytes.clone())
+        .unwrap();
+    read_item(&led).unwrap();
+    let mut value: Value = serde_json::from_slice(&led).unwrap();
+    value["description"] = Value::String("\u{1b}]0;title\u{7}\u{1b}[2Jred".into());
+    let bytes = serde_json::to_vec(&value).unwrap();
+    let message = read_item(&bytes).unwrap_err();
+    assert_eq!(
+        message,
+        "holds a control character in `description`, and registry text holds none but newline and tab"
+    );
+    let mut value: Value = serde_json::from_slice(&led).unwrap();
+    value["type"] = Value::String("\u{1b}[2J".into());
+    let message = read_item(&serde_json::to_vec(&value).unwrap()).unwrap_err();
+    assert!(!message.contains('\u{1b}'), "{message}");
+    assert!(message.contains("`type`"), "{message}");
+
+    let index = &registry.output["index.json"];
+    read_index(index).unwrap();
+    let mut value: Value = serde_json::from_slice(index).unwrap();
+    value["items"][0]["title"] = Value::String("\u{1b}[31mred".into());
+    assert_eq!(
+        read_index(&serde_json::to_vec(&value).unwrap()).unwrap_err(),
+        "holds a control character in `items[0].title`, and registry text holds none but newline and tab"
     );
 }

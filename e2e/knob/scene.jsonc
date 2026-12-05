@@ -1,11 +1,13 @@
 // A potentiometer on A0 of a Nano, from GND at `a` to 5V at `b`, and an LED on D13 that lights
 // while A0 reads above half scale. The Nano straddles the center channel over columns 1 to 15,
 // so A0 is column 4, 5V column 12 and GND column 14 on the a to e side.
+// build/pot_threshold.hex is a copy of packages/engine/tests/firmware/sketch/pot_threshold.hex,
+// since a scene reads only files inside its folder.
 {
   "format": 1,
   "parts": {
     "bb": { "type": "breadboard-400" },
-    "nano": { "type": "nano-board", "firmware": "../../packages/engine/tests/firmware/sketch/pot_threshold.hex" },
+    "nano": { "type": "nano-board", "firmware": "build/pot_threshold.hex" },
     "pot1": { "type": "potentiometer-wh148", "resistance": "10k", "position": 0.2 },
     "r1": { "type": "resistor-axial", "resistance": "220" },
     "led1": { "type": "led-5mm" },

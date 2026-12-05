@@ -867,7 +867,7 @@ fn a_part_default_that_leaves_its_folder_is_not_published() {
 }
 
 #[test]
-fn a_block_file_that_leaves_its_folder_is_not_published() {
+fn a_block_file_that_leaves_its_folder_is_not_published_or_read() {
     let hex = button_hex();
     let through = hex.replacen("/build/", "/build/../build/", 1);
     assert_ne!(through, hex);
@@ -887,12 +887,22 @@ fn a_block_file_that_leaves_its_folder_is_not_published() {
             &path,
             "a Block's files must ship in its folder",
         );
-        if path == hex {
-            // `orbe check` in the author's own tree finds the file, and an install would not.
-            let project = dir.path().join("project");
-            installed_project(&project, &scene, &[("atmega328p-dip28", &folder)]);
-            check_clean(&project);
-        }
+        // `orbe check` refuses the path too, even where the file is there, and says to copy it.
+        let project = dir.path().join("project");
+        installed_project(&project, &scene, &[("atmega328p-dip28", &folder)]);
+        let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
+            .args(["check", "scene.jsonc"])
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{path}: {stdout}");
+        assert!(
+            stdout.contains(&format!(
+                "scene.jsonc:1:76: error[scene.param]: `mcu.firmware`: `{path}` is outside the project's folder, and a project reads only its own files"
+            )) && stdout.contains("hint: copy the file into the project's folder"),
+            "{path}: {stdout}"
+        );
     }
 }
 
@@ -938,12 +948,14 @@ fn a_file_that_ships_in_its_folder_is_published() {
     manifest(&src);
     let folder = src.join("parts/atmega328p-dip28");
     copy_tree(&repo().join("parts/atmega328p-dip28"), &folder);
-    let scene = "{ \"format\": 1, \"parts\": { \"mcu\": { \"type\": \"atmega328p-dip28\", \"firmware\": \"sketch.hex\" } }, \"ground\": \"mcu.GND\" }\n";
+    let scene = "{ \"format\": 1, \"parts\": { \"mcu\": { \"type\": \"atmega328p-dip28\", \"firmware\": \"build/sketch.hex\" } }, \"ground\": \"mcu.GND\" }\n";
     put_block(&src, "blink", "atmega328p-dip28", scene);
-    std::fs::write(src.join("blocks/blink/sketch.hex"), &hex).unwrap();
+    std::fs::create_dir_all(src.join("blocks/blink/build")).unwrap();
+    std::fs::write(src.join("blocks/blink/build/sketch.hex"), &hex).unwrap();
     let project = dir.path().join("project");
     installed_project(&project, scene, &[("atmega328p-dip28", &folder)]);
-    std::fs::write(project.join("sketch.hex"), &hex).unwrap();
+    std::fs::create_dir_all(project.join("build")).unwrap();
+    std::fs::write(project.join("build/sketch.hex"), &hex).unwrap();
     assert_published(
         &src,
         &project,

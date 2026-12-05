@@ -1,6 +1,7 @@
 //! A param's value, as an instance or a default writes it, turned into what it sets in the
 //! part's model.
 
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use orbe_engine::blob::Blobs;
@@ -35,8 +36,15 @@ fn fail(message: impl Into<String>, hint: impl Into<String>) -> (Code, String, S
 }
 
 /// The pointers a param's value sets in the model, and what goes at each. A blob param's bytes
-/// go into `blobs`, under their SHA-256.
-pub(crate) fn convert(files: &Files, decl: &ParamDecl, arg: &Arg, blobs: &mut Blobs) -> Converted {
+/// go into `blobs`, under their SHA-256. A file param reads only inside `home`, the folder
+/// `Project::home` gives for the file that wrote it.
+pub(crate) fn convert(
+    files: &Files,
+    decl: &ParamDecl,
+    arg: &Arg,
+    home: &Path,
+    blobs: &mut Blobs,
+) -> Converted {
     let node = &arg.node;
     let pointer = decl.sets.clone().unwrap_or_default();
     match &decl.kind {
@@ -101,7 +109,10 @@ pub(crate) fn convert(files: &Files, decl: &ParamDecl, arg: &Arg, blobs: &mut Bl
             };
             let bytes = match &arg.catalog {
                 Some(id) => catalog_bytes(files, id, rel),
-                None => files.read(&arg.dir.join(rel)).ok(),
+                None => match read_in_home(files, home, &arg.dir, rel) {
+                    Some(read) => read.ok(),
+                    None => return Err(fail(outside_message(rel), OUTSIDE_HINT)),
+                },
             };
             match bytes {
                 Some(bytes) if *file_as == FileAs::Blob => {
@@ -128,6 +139,75 @@ pub(crate) fn convert(files: &Files, decl: &ParamDecl, arg: &Arg, blobs: &mut Bl
         }
         ParamKind::Through => Ok(Vec::new()),
     }
+}
+
+/// How to fix a path a project reads from outside its folder.
+pub(crate) const OUTSIDE_HINT: &str = "copy the file into the project's folder, such as build/, and write its path from the file that names it";
+
+pub(crate) fn outside_message(rel: &str) -> String {
+    format!("`{rel}` is outside the project's folder, and a project reads only its own files")
+}
+
+/// `rel`, written in a file in `dir`, as a path inside `home`. `None` when it leaves `home`:
+/// an absolute path, a `..` that steps out of `home` at any point, or a link that leads out of
+/// it. A path that names nothing is returned, so reading it reports the missing file. A read
+/// goes through [`read_in_home`], since what this path names can change after the check.
+pub(crate) fn in_home(files: &Files, home: &Path, dir: &Path, rel: &str) -> Option<PathBuf> {
+    let path = written_in_home(home, dir, rel)?;
+    let here = if home.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        home
+    };
+    if let (Ok(real), Ok(real_home)) = (files.real(&path), files.real(here))
+        && !real.starts_with(&real_home)
+    {
+        return None;
+    }
+    Some(path)
+}
+
+/// The bytes of `rel`, written in a file in `dir`, from the file inside `home` it names when
+/// it is read. `None` when it leaves `home` the way [`in_home`] refuses, checked on the file
+/// the bytes come from.
+pub(crate) fn read_in_home(
+    files: &Files,
+    home: &Path,
+    dir: &Path,
+    rel: &str,
+) -> Option<std::io::Result<Vec<u8>>> {
+    let path = written_in_home(home, dir, rel)?;
+    files.read_inside(&path, home).transpose()
+}
+
+/// `rel`, written in a file in `dir`, joined onto `home` with every `.` and `..` applied, or
+/// `None` when it is absolute or a `..` steps out of `home`. Links are not followed.
+fn written_in_home(home: &Path, dir: &Path, rel: &str) -> Option<PathBuf> {
+    let written = Path::new(rel);
+    if written.has_root() || written.is_absolute() {
+        return None;
+    }
+    let mut names: Vec<&OsStr> = Vec::new();
+    for component in dir
+        .strip_prefix(home)
+        .ok()?
+        .components()
+        .chain(written.components())
+    {
+        match component {
+            Component::Normal(name) => names.push(name),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                names.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(
+        names
+            .iter()
+            .fold(home.to_path_buf(), |path, name| path.join(name)),
+    )
 }
 
 /// The bytes of `rel` in the catalog copy of `id`. The path stays inside that part's folder.

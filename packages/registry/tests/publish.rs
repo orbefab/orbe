@@ -3,7 +3,7 @@
 mod common;
 
 use common::{put, record};
-use orbe_registry::{Release, build, publish, unbumped};
+use orbe_registry::{Error, Release, build, publish, read_built, unbumped};
 
 const GLOW: &str = r#"{
   "format": 4,
@@ -357,4 +357,45 @@ fn a_changed_item_at_a_published_version_is_named() {
         lines[0].contains("blocks/lamp-demo/block.jsonc"),
         "{lines:?}"
     );
+}
+
+/// A release whose record carries a control character in its text, or a Block that lists a
+/// file a Block does not ship, is not merged, so the site never serves it.
+#[test]
+fn a_built_record_a_client_would_refuse_is_not_published() {
+    type Edit = fn(&mut serde_json::Value);
+    let cases: [(&str, Edit); 2] = [
+        ("lamp@1.2.0", |record| {
+            record["title"] = "Lamp\u{1b}[2J".into();
+        }),
+        ("lamp-demo@0.1.0", |record| {
+            let mut file = record["files"][0].clone();
+            file["path"] = ".mcp.json".into();
+            record["files"].as_array_mut().unwrap().push(file);
+        }),
+    ];
+    for (address, edit) in cases {
+        let src = common::third_party();
+        let out = src.path().join("out");
+        build(src.path()).unwrap().write(&out).unwrap();
+        let path = out.join(format!("{address}.json"));
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        edit(&mut record);
+        std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let message = match read_built(&out) {
+            Err(Error::Invalid(message)) => message,
+            Err(other) => panic!("{address}: {other}"),
+            Ok(_) => panic!("{address}: read"),
+        };
+        let says = if address.starts_with("lamp@") {
+            "holds a control character in `title`"
+        } else {
+            "lists `.mcp.json`, and a Block ships only"
+        };
+        assert!(
+            message.starts_with(&format!("{address}.json {says}")),
+            "{message}"
+        );
+    }
 }

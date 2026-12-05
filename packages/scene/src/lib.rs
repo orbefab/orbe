@@ -183,6 +183,19 @@ mod tests {
     }
 }
 
+/// The bytes of `rel`, a path from the folder `root`, read only inside that folder the way a
+/// file param reads: not absolute, with no `..` that steps out of it, and no link that leads
+/// out of it, checked on the file the bytes come from. `Err` holds the message and the hint
+/// the scene reader gives for a path that leaves the folder, and `Ok` the read itself.
+pub fn read_project_file(
+    files: &Files,
+    root: &Path,
+    rel: &str,
+) -> Result<std::io::Result<Vec<u8>>, (String, &'static str)> {
+    params::read_in_home(files, root, root, rel)
+        .ok_or_else(|| (params::outside_message(rel), params::OUTSIDE_HINT))
+}
+
 /// What [`read_paths`] gives: the findings, and each path a file param takes.
 #[derive(Clone, Debug, Default)]
 pub struct ReadPaths {
