@@ -1048,6 +1048,7 @@ dependencies = [
  "orbe-engine",
  "orbe-model",
  "orbe-scratch",
+ "rustix",
  "schemars",
  "serde",
  "serde_json",

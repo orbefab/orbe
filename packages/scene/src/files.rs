@@ -3,8 +3,9 @@
 //! A Block in memory reads the part folders handed in with [`Files::with_catalog`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use crate::catalog;
@@ -116,41 +117,34 @@ impl Files {
     }
 
     /// The bytes of the file at `path` when that file is inside the folder `home`, after every
-    /// link. `Ok(None)` when it is not. On disk the file is opened once, and the check and the
-    /// read both use that handle, so a link swapped after the check cannot hand over another
-    /// file.
+    /// link. `Ok(None)` when it is not. `path` is `home` joined with the names inside it.
+    ///
+    /// On disk the read opens `home`, then each name from the directory opened before it,
+    /// never following a link. A link's target is read and walked the same way, and a target
+    /// that leaves `home` is refused, so a folder swapped for a link at any moment cannot lead
+    /// the read out. Only Unix systems can open a name in a directory that way, so elsewhere
+    /// a read from disk is an error.
     pub(crate) fn read_inside(&self, path: &Path, home: &Path) -> io::Result<Option<Vec<u8>>> {
-        self.read_inside_with(path, home, || {})
+        self.read_inside_with(path, home, |_| {})
     }
 
-    /// [`Files::read_inside`], calling `opened` between the open and the check.
+    /// [`Files::read_inside`], calling `step` with each name on disk before it is opened.
     fn read_inside_with(
         &self,
         path: &Path,
         home: &Path,
-        opened: impl FnOnce(),
+        step: impl FnMut(&OsStr),
     ) -> io::Result<Option<Vec<u8>>> {
+        let Ok(rel) = path.strip_prefix(home) else {
+            return Ok(None);
+        };
         let home = if home.as_os_str().is_empty() {
             Path::new(".")
         } else {
             home
         };
         match &self.store {
-            Store::Disk => {
-                let mut file = fs::File::open(path)?;
-                opened();
-                // The handle is the file `path` names now only when the file at its real path,
-                // inside `home`, has the handle's device and inode.
-                let real = path.canonicalize()?;
-                if !real.starts_with(home.canonicalize()?)
-                    || !same_file(&file.metadata()?, &fs::metadata(&real)?)
-                {
-                    return Ok(None);
-                }
-                let mut bytes = Vec::new();
-                file.read_to_end(&mut bytes)?;
-                Ok(Some(bytes))
-            }
+            Store::Disk => beneath::read(home, rel, step),
             Store::Memory(_) => {
                 let real = self.real(path)?;
                 if !real.starts_with(self.real(home)?) {
@@ -223,17 +217,145 @@ pub(crate) fn strip_bom(text: String) -> String {
     }
 }
 
-/// Whether two opens reached the same file: the same device and inode.
+/// A read that walks down from a folder one name at a time.
 #[cfg(unix)]
-fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    a.dev() == b.dev() && a.ino() == b.ino()
+mod beneath {
+    use std::collections::VecDeque;
+    use std::ffi::{OsStr, OsString};
+    use std::fs;
+    use std::io::{self, Read};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::ffi::OsStringExt;
+    use std::path::{Component, Path};
+
+    use rustix::fs::{Mode, OFlags};
+    use rustix::io::Errno;
+
+    /// As many links as Linux follows in one path.
+    const MAX_LINKS: usize = 40;
+
+    /// The bytes of `rel` in `home`, or `None` when a `..` or a link's target leaves `home`.
+    pub(super) fn read(
+        home: &Path,
+        rel: &Path,
+        mut step: impl FnMut(&OsStr),
+    ) -> io::Result<Option<Vec<u8>>> {
+        let dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        // The folders from `home` down to the one the next name is in.
+        let mut dirs: Vec<OwnedFd> = vec![rustix::fs::open(home, dir, Mode::empty())?];
+        let mut names: VecDeque<OsString> = VecDeque::new();
+        if !push_front(&mut names, rel) {
+            return Ok(None);
+        }
+        // A link's absolute target stays inside when it starts with `home`, as written or
+        // with every link in it resolved.
+        let homes = [std::path::absolute(home)?, home.canonicalize()?];
+        let mut links = 0;
+        while let Some(name) = names.pop_front() {
+            if name == ".." {
+                if dirs.len() == 1 {
+                    return Ok(None);
+                }
+                dirs.pop();
+                continue;
+            }
+            let last = names.is_empty();
+            step(&name);
+            let at = dirs.last().expect("home is always open");
+            let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NOCTTY | OFlags::CLOEXEC;
+            let flags = if last {
+                flags
+            } else {
+                flags | OFlags::DIRECTORY
+            };
+            match rustix::fs::openat(at, name.as_os_str(), flags, Mode::empty()) {
+                Ok(fd) if last => {
+                    let mut bytes = Vec::new();
+                    fs::File::from(fd).read_to_end(&mut bytes)?;
+                    return Ok(Some(bytes));
+                }
+                Ok(fd) => dirs.push(fd),
+                // `O_NOFOLLOW` on a link fails with ELOOP, or EMLINK on some BSDs, and with
+                // ENOTDIR on Linux when a folder was asked for, as it does on a file. Only a
+                // link has a target.
+                Err(error @ (Errno::LOOP | Errno::MLINK | Errno::NOTDIR)) => {
+                    if links == MAX_LINKS {
+                        return Err(if error == Errno::NOTDIR {
+                            error
+                        } else {
+                            Errno::LOOP
+                        }
+                        .into());
+                    }
+                    links += 1;
+                    let target = match rustix::fs::readlinkat(at, name.as_os_str(), Vec::new()) {
+                        Ok(target) => target,
+                        // Not a link now: a file where a folder was asked for, or a folder
+                        // another program swapped back in since the open. Open the name again,
+                        // at most as many times as links are followed.
+                        Err(Errno::INVAL) => {
+                            names.push_front(name);
+                            continue;
+                        }
+                        Err(_) => return Err(error.into()),
+                    };
+                    let target = OsString::from_vec(target.into_bytes());
+                    let mut target = Path::new(&target);
+                    if target.has_root() {
+                        let Some(inside) = homes.iter().find_map(|h| target.strip_prefix(h).ok())
+                        else {
+                            return Ok(None);
+                        };
+                        target = inside;
+                        dirs.truncate(1);
+                    }
+                    if !push_front(&mut names, target) {
+                        return Ok(None);
+                    }
+                    if names.is_empty() {
+                        // A link to `home` itself, last in the path: a folder, not a file.
+                        return Err(io::ErrorKind::IsADirectory.into());
+                    }
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        // `rel` named `home` itself.
+        Err(io::ErrorKind::IsADirectory.into())
+    }
+
+    /// Puts the names of `rel` before `names`. `false` when `rel` has a root.
+    fn push_front(names: &mut VecDeque<OsString>, rel: &Path) -> bool {
+        let mut parts = Vec::new();
+        for part in rel.components() {
+            match part {
+                Component::Normal(name) => parts.push(name.to_os_string()),
+                Component::ParentDir => parts.push(OsString::from("..")),
+                Component::CurDir => {}
+                Component::RootDir | Component::Prefix(_) => return false,
+            }
+        }
+        for part in parts.into_iter().rev() {
+            names.push_front(part);
+        }
+        true
+    }
 }
 
-/// Without a device and inode to compare, no two opens are known to reach the same file.
+/// Without a way to open a name inside a held folder without following a link, no read is
+/// known to stay inside its folder, so none is made.
 #[cfg(not(unix))]
-fn same_file(_: &fs::Metadata, _: &fs::Metadata) -> bool {
-    false
+mod beneath {
+    use std::ffi::OsStr;
+    use std::io;
+    use std::path::Path;
+
+    pub(super) fn read(_: &Path, _: &Path, _: impl FnMut(&OsStr)) -> io::Result<Option<Vec<u8>>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a scene reads its own files from disk only on Linux and macOS",
+        ))
+    }
 }
 
 fn disk_kind(meta: &fs::Metadata) -> Kind {
@@ -464,39 +586,184 @@ mod tests {
         assert_eq!(disk.real(&through).unwrap(), memory.real(&through).unwrap());
     }
 
-    /// A link swapped between the open and the check never hands over the file outside: the
-    /// check is on the file the handle opened, not on whatever the path names by then.
+    /// Points the link `at` to `target` in one rename, so the name is never missing.
+    #[cfg(unix)]
+    fn point(at: &Path, target: &Path) {
+        let next = at.with_extension("next");
+        let _ = fs::remove_file(&next);
+        std::os::unix::fs::symlink(target, &next).unwrap();
+        fs::rename(&next, at).unwrap();
+    }
+
+    /// A file link swapped for one out of the folder, before or during the read, never hands
+    /// over the file outside.
     #[cfg(unix)]
     #[test]
-    fn a_link_swapped_after_the_open_never_reads_outside() {
-        use std::os::unix::fs::symlink;
+    fn a_link_swapped_during_the_read_never_reads_outside() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("project");
         fs::create_dir(&home).unwrap();
         fs::write(home.join("inside.hex"), b"IN").unwrap();
         fs::write(tmp.path().join("outside.hex"), b"OUT").unwrap();
         let alias = home.join("alias.hex");
-        let point = |target: &Path| {
-            let next = home.join("next.hex");
-            symlink(target, &next).unwrap();
-            fs::rename(&next, &alias).unwrap();
-        };
         let disk = Files::disk();
         let inside = home.join("inside.hex");
         let outside = tmp.path().join("outside.hex");
 
-        point(&inside);
+        point(&alias, &inside);
         assert_eq!(disk.read_inside(&alias, &home).unwrap().unwrap(), b"IN");
-        point(&outside);
+        point(&alias, &outside);
         assert_eq!(disk.read_inside(&alias, &home).unwrap(), None);
 
-        // Opened outside, then pointed back inside before the check.
-        point(&outside);
-        let read = disk.read_inside_with(&alias, &home, || point(&inside));
+        // Pointed back inside just before its name is opened.
+        point(&alias, &outside);
+        let read = disk.read_inside_with(&alias, &home, |_| point(&alias, &inside));
+        assert_eq!(read.unwrap().unwrap(), b"IN");
+        // Pointed outside just before its name is opened.
+        point(&alias, &inside);
+        let read = disk.read_inside_with(&alias, &home, |_| point(&alias, &outside));
         assert_eq!(read.unwrap(), None);
-        // Opened inside, then pointed outside before the check.
-        point(&inside);
-        let read = disk.read_inside_with(&alias, &home, || point(&outside));
+    }
+
+    /// A folder in the path swapped for a link out of `home`, before its name is opened, after
+    /// it, or back and forth all through the read, never hands over the file outside.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_swapped_for_a_link_out_never_reads_outside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("project");
+        let away = tmp.path().join("away");
+        let real = home.join("real-build");
+        let build = home.join("build");
+        fs::create_dir_all(&real).unwrap();
+        fs::create_dir(&away).unwrap();
+        fs::write(real.join("alias.hex"), b"IN").unwrap();
+        fs::write(away.join("alias.hex"), b"OUT").unwrap();
+        let alias = build.join("alias.hex");
+        let disk = Files::disk();
+        let swap = |to_away: bool| {
+            // A real folder that holds the file, or a link to the folder outside.
+            let parked = home.join("parked");
+            if to_away {
+                let _ = fs::rename(&build, &parked);
+                point(&build, &away);
+            } else {
+                fs::remove_file(&build).ok();
+                fs::rename(&parked, &build).ok();
+            }
+        };
+        fs::rename(&real, &build).unwrap();
+        assert_eq!(disk.read_inside(&alias, &home).unwrap().unwrap(), b"IN");
+
+        // Swapped out just before `build` is opened.
+        let read = disk.read_inside_with(&alias, &home, |name| {
+            if name == "build" {
+                swap(true);
+            }
+        });
+        assert_eq!(read.unwrap(), None);
+        swap(false);
+        // Swapped out after `build` is opened: the folder already open still holds the file.
+        let read = disk.read_inside_with(&alias, &home, |name| {
+            if name == "alias.hex" {
+                swap(true);
+            }
+        });
+        assert_eq!(read.unwrap().unwrap(), b"IN");
+        swap(false);
+
+        // Exchanged with a link out in one step, over and over by another thread, while the
+        // read repeats.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use rustix::fs::{CWD, RenameFlags, renameat_with};
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let link = home.join("build.out");
+            std::os::unix::fs::symlink(&away, &link).unwrap();
+            let stop = AtomicBool::new(false);
+            let (mut inside, mut outside) = (0, 0);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    while !stop.load(Ordering::Relaxed) {
+                        renameat_with(CWD, &build, CWD, &link, RenameFlags::EXCHANGE).unwrap();
+                    }
+                });
+                for _ in 0..20_000 {
+                    match disk.read_inside(&alias, &home) {
+                        Ok(Some(bytes)) if bytes == b"OUT" => outside += 1,
+                        Ok(Some(_)) => inside += 1,
+                        _ => {}
+                    }
+                }
+                stop.store(true, Ordering::Relaxed);
+            });
+            assert_eq!(outside, 0, "{inside} reads inside");
+            assert!(inside > 0);
+        }
+    }
+
+    /// Links that stay inside `home` read: relative, absolute, through a linked folder and
+    /// through a `..` in a link's target. A `..` or a link out of `home` does not.
+    #[cfg(unix)]
+    #[test]
+    fn links_that_stay_inside_read() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("project");
+        fs::create_dir_all(home.join("build")).unwrap();
+        fs::create_dir(home.join("other")).unwrap();
+        fs::write(home.join("build").join("a.hex"), b"A").unwrap();
+        fs::write(tmp.path().join("out.hex"), b"OUT").unwrap();
+        symlink("a.hex", home.join("build").join("rel.hex")).unwrap();
+        symlink(home.join("build").join("a.hex"), home.join("abs.hex")).unwrap();
+        symlink("../build", home.join("other").join("up")).unwrap();
+        symlink("other/up/rel.hex", home.join("chain.hex")).unwrap();
+        symlink(
+            tmp.path().join("project").join("build"),
+            home.join("abs-dir"),
+        )
+        .unwrap();
+        symlink("../out.hex", home.join("escape.hex")).unwrap();
+        symlink("..", home.join("parent")).unwrap();
+        symlink(tmp.path(), home.join("above")).unwrap();
+        let disk = Files::disk();
+        let read = |rel: &str| disk.read_inside(&home.join(rel), &home).unwrap();
+        for rel in [
+            "build/a.hex",
+            "build/rel.hex",
+            "abs.hex",
+            "other/up/a.hex",
+            "chain.hex",
+            "abs-dir/rel.hex",
+        ] {
+            assert_eq!(read(rel).as_deref(), Some(&b"A"[..]), "{rel}");
+        }
+        for rel in [
+            "escape.hex",
+            "parent/out.hex",
+            "above/out.hex",
+            "../out.hex",
+        ] {
+            assert_eq!(read(rel), None, "{rel}");
+        }
+        symlink("loop", home.join("loop")).unwrap();
+        assert!(disk.read_inside(&home.join("loop"), &home).is_err());
+        let past_a_file = disk.read_inside(&home.join("build/a.hex/x"), &home);
+        assert_eq!(
+            past_a_file.unwrap_err().kind(),
+            io::ErrorKind::NotADirectory
+        );
+    }
+
+    /// An empty `home` is the current folder, as for a scene named from its own folder. Tests
+    /// run in the package's folder.
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_home_is_the_current_folder() {
+        let disk = Files::disk();
+        let read = disk.read_inside(Path::new("Cargo.toml"), Path::new(""));
+        assert_eq!(read.unwrap().unwrap(), fs::read("Cargo.toml").unwrap());
+        let read = disk.read_inside(Path::new("../Cargo.toml"), Path::new(""));
         assert_eq!(read.unwrap(), None);
     }
 
