@@ -1,0 +1,44 @@
+{
+  "part": "eta6003q3q",
+  "source": {
+    "script": "model.py",
+    "sha256": "171a9cdc498bcc0662e1a480ebd5d65966ebb1acd3cf73af0d018d915b82d4fd",
+    "bytes": 1336
+  },
+  "files": {
+    "eta6003q3q.glb": {
+      "sha256": "a6c4d06594c041c262954c2c9d0a6575deed10b498ce75d7274bb935c330166d",
+      "bytes": 13932
+    },
+    "eta6003q3q.anchors.json": {
+      "sha256": "635fc4c83b139e9a8e3cb17059941d29def4970f86bdb3f2c5af3a0bfafae917",
+      "bytes": 1885
+    }
+  },
+  "box": {
+    "min": [-1.5, -1.5, 0],
+    "max": [1.5, 1.5, 0.79]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 16,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.05
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 18,
+      "primitives_out": 3
+    }
+  }
+}

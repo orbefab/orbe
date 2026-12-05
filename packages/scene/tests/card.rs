@@ -180,6 +180,7 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
             "neopixel-stick-8",
             "sk68xxmini-hs",
             "ws2812b-5050",
+            "ws2812e-1313",
         ]
     );
     let rest: Vec<&str> = led
@@ -209,7 +210,7 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let switches = search(&parts_dir(), "switch");
     let names: Vec<&str> = switches.iter().map(|card| card.name.as_str()).collect();
     assert_eq!(
-        &names[..15],
+        &names[..16],
         [
             "ec11-switch",
             "joystick-ky023",
@@ -222,6 +223,7 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
             "npn-l8050-sot23",
             "pmos-irf9540n-to220",
             "pnp-2n3906-to92",
+            "sscm110100",
             "tactile-switch-6mm",
             "tactile-switch-ntc013",
             "tactile-switch-smd",
@@ -237,8 +239,8 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let boards = search(&parts_dir(), "board");
     let names: Vec<&str> = boards.iter().map(|card| card.name.as_str()).collect();
     assert_eq!(
-        &names[..3],
-        ["esp32s3-devkitc-1", "nano-board", "uno-board"]
+        &names[..4],
+        ["esp32s3-devkitc-1", "jc3636k718", "nano-board", "uno-board"]
     );
     let diode = names
         .iter()

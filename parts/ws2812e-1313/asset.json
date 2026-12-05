@@ -1,0 +1,44 @@
+{
+  "part": "ws2812e-1313",
+  "source": {
+    "script": "model.py",
+    "sha256": "eb6232821f7ee806fbac5a941fab7ed6283e095bac548d3369cfd4aff195d671",
+    "bytes": 1916
+  },
+  "files": {
+    "ws2812e-1313.glb": {
+      "sha256": "b5efaaa1523052e440cbdb63b3f018d53b8397c178154f10972802e525536557",
+      "bytes": 7268
+    },
+    "ws2812e-1313.anchors.json": {
+      "sha256": "701af3187c47b1f003a9de081c014522e7090bc1df98d2f7f571373543449438",
+      "bytes": 513
+    }
+  },
+  "box": {
+    "min": [-0.65, -0.65, 0],
+    "max": [0.65, 0.65, 0.65]
+  },
+  "kept_nodes": ["lens"],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.04
+    },
+    "names": {
+      "nodes": ["lens"]
+    },
+    "merge": {
+      "primitives_in": 6,
+      "primitives_out": 3
+    }
+  }
+}

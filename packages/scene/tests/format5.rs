@@ -405,3 +405,30 @@ fn esp32s3_draw_and_current_ratings_before_format_9_are_told_to_set_format_9() {
     let text = fs::read_to_string(common::repo().join("parts/esp32s3-qfn56/part.jsonc")).unwrap();
     assert_eq!(findings(&text), []);
 }
+
+#[test]
+fn psram_and_the_detent_knob_before_format_9_are_told_to_set_format_9() {
+    let chip = findings(&in_format("esp32s3r8-qfn56", 9, 8));
+    let keys: Vec<&str> = chip
+        .iter()
+        .filter_map(|d| {
+            d.message
+                .strip_prefix("the engine's `esp32s3` takes `")?
+                .strip_suffix("` only in part format 9; this file is format 8")
+        })
+        .collect();
+    assert!(keys.contains(&"psram"), "{chip:#?}");
+    let knob = findings(&in_format("sscm110100", 9, 8));
+    assert_eq!(knob.len(), 1, "{knob:#?}");
+    assert_eq!(knob[0].code, Code::Syntax);
+    assert_eq!(
+        knob[0].message,
+        "the engine model `detent_knob` needs part format 9; this file is format 8"
+    );
+    assert_eq!(knob[0].hint, "set \"format\": 9 in this part file");
+    for part in ["esp32s3r8-qfn56", "sscm110100"] {
+        let text =
+            fs::read_to_string(common::repo().join(format!("parts/{part}/part.jsonc"))).unwrap();
+        assert_eq!(findings(&text), [], "{part}");
+    }
+}

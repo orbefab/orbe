@@ -1,0 +1,44 @@
+{
+  "part": "tlv62569-sot23-5",
+  "source": {
+    "script": "model.py",
+    "sha256": "7608aa57be90aa83d883d021224dd82f4b100c7577c08d211e3451cda8a9adf9",
+    "bytes": 1458
+  },
+  "files": {
+    "tlv62569-sot23-5.glb": {
+      "sha256": "eb2f51f893fa1dcb87641721b2efbe1bf14bf14e41e9e4781b74f4fd1b5d6200",
+      "bytes": 11792
+    },
+    "tlv62569-sot23-5.anchors.json": {
+      "sha256": "7b11207ae1f2780540f1b58611deb5e0a67aff1adec9756fc20606e334963a85",
+      "bytes": 633
+    }
+  },
+  "box": {
+    "min": [-1.45, -1.4, 0],
+    "max": [1.45, 1.4, 1.24]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 5,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.1
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 7,
+      "primitives_out": 3
+    }
+  }
+}

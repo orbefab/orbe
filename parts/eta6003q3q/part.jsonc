@@ -1,0 +1,44 @@
+// ETA Solutions ETA6003Q3Q, a Li-ion switching charger with a dynamic power path, in a
+// QFN3x3-16. Pins are the sheet's Pin Configuration and Pin Description. Its SYS output is
+// the system rail of a battery device, here the Guition JC3636K718's VCC_OUT. The engine has no
+// charger or cell, so the model is SYS as an ideal source at the charged cell's 4.2 V, the
+// sheet's charge voltage: with a full cell, the power path holds SYS on the cell.
+{
+  "format": 7,
+  "part": "eta6003q3q",
+  "version": "0.1.0",
+  "title": "ETA6003 Li-ion charger with power path, QFN3x3-16",
+  "summary": "ETA Solutions ETA6003, a 2 A switching Li-ion charger whose SYS output feeds the system. Modelled as SYS held at a full cell's 4.2 V; charging is not simulated.",
+  "tags": ["charger", "li-ion", "battery", "power-path", "qfn", "power"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "ETA6003 2.5A, 3MHz Switching Charger with Dynamic Power Path Management": "https://files.waveshare.com/upload/3/3f/ETA6003.pdf",
+  },
+  "real": {
+    "maker": "ETA Solutions",
+    "number": "ETA6003Q3Q",
+    "datasheet": "ETA6003 2.5A, 3MHz Switching Charger with Dynamic Power Path Management",
+  },
+  "pins": {
+    "SYS": [1, 15], "IN": [2], "SW": [3, 4], "PGND": [5], "ENB": [6], "NTC": [7], "ENPPB": [8],
+    "STAT": [9], "GND": [10], "ISET1": [11], "ISET2": [12], "USB_DET": [13], "BATT": [14, 16],
+  },
+  "model": {
+    "kind": "voltage_source",
+    "pins": { "p": "SYS", "n": "GND" },
+    "voltage": {
+      "value": 4.2,
+      "unit": "V",
+      "source": { "datasheet": { "doc": "ETA6003 2.5A, 3MHz Switching Charger with Dynamic Power Path Management", "at": "p. 5, Electrical Characteristics, Battery CV voltage 4.2 V typical at IBAT = 0 mA; SYS sits on a full cell through the 50 mohm power path", "basis": "typical" } },
+    },
+    "ratings": {
+      // The sheet's absolute maximums call the SYS current internally limited and give no figure.
+      "current": null,
+    },
+  },
+  "not_simulated": [
+    { "what": "charging and the cell", "pins": ["BATT", "IN", "STAT", "ISET1", "ISET2", "USB_DET", "NTC"], "why": "The real charger charges a cell from IN and drives STAT, and the simulated one has no cell and no input, so these pins do nothing." },
+    { "what": "the SYS voltage", "why": "The real SYS sits between 3.6 V and 4.5 V as the cell charges and drains, and the simulated SYS holds a full cell's 4.2 V." },
+    { "what": "switching", "pins": ["SW", "PGND", "ENB", "ENPPB"], "why": "The real charger switches SW at 3 MHz and can be disabled, and the simulated one holds SYS whatever these pins do." },
+  ],
+}

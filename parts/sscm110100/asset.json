@@ -1,0 +1,44 @@
+{
+  "part": "sscm110100",
+  "source": {
+    "script": "model.py",
+    "sha256": "4cc2ee7314024bc8e386d5bd47653ad47ccdc4d3818d9fd1e7f45c8464334e86",
+    "bytes": 2468
+  },
+  "files": {
+    "sscm110100.glb": {
+      "sha256": "42c855203da9d27027f746203a29b055a4f3fe2bfcdfd7a1e6a3a5d2b066362c",
+      "bytes": 7056
+    },
+    "sscm110100.anchors.json": {
+      "sha256": "859019681492d2b0ad90e5c06facd5afc184809e85585630ed8cf428c71be260",
+      "bytes": 511
+    }
+  },
+  "box": {
+    "min": [-3, -1.8, 0],
+    "max": [3, 2.09, 1.5]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.05
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 7,
+      "primitives_out": 4
+    }
+  }
+}

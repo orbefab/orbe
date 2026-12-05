@@ -20,6 +20,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   // Boards and microcontrollers
   "atmega328p-dip28": "Boards and microcontrollers",
   "esp32s3-devkitc-1": "Boards and microcontrollers",
+  jc3636k718: "Boards and microcontrollers",
   "nano-board": "Boards and microcontrollers",
   "uno-board": "Boards and microcontrollers",
 
