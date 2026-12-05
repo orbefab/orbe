@@ -633,7 +633,10 @@ fn atmega328p_minimum_follows_clock_frequency_and_stock_boards_stay_silent() {
     );
 
     // Stock USB Nano (~4.76 V) and stock Uno, each on a USB cable, stay silent.
-    for (board, cable) in [("nano-board", "usb-cable-mini-b"), ("uno-board", "usb-cable-b")] {
+    for (board, cable) in [
+        ("nano-board", "usb-cable-mini-b"),
+        ("uno-board", "usb-cable-b"),
+    ] {
         let dir = setup_project(
             json!({
                 "format": 3,

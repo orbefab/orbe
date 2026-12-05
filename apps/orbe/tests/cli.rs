@@ -596,7 +596,9 @@ fn a_scene_id_the_registry_lacks_is_named_in_the_add_command() {
     );
     assert!(!stdout.contains("did you mean"), "{stdout}");
     assert!(
-        stdout.contains("run `orbe add led-5mn nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b`"),
+        stdout.contains(
+            "run `orbe add led-5mn nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b`"
+        ),
         "{stdout}"
     );
     let (output, stdout, stderr) = orbe_in(&proj, &["add", "led-5mn"]);

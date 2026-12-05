@@ -75,7 +75,9 @@ fn unplug(scene: &str) -> String {
         .filter(|line| !line.contains("\"type\": \"usb-cable-"))
         .map(|line| format!("{line}\n"))
         .collect();
-    let start = text.find("\"usb\": { \"mate\": ").expect("the cable is mated");
+    let start = text
+        .find("\"usb\": { \"mate\": ")
+        .expect("the cable is mated");
     let mut end = start + text[start..].find('}').unwrap() + 1;
     if text[end..].starts_with(',') {
         end += 1;

@@ -146,10 +146,7 @@ fn eight_white_pixels_stay_under_the_usb_rating_and_sixteen_go_over() {
     // starts.
     let (full, over) = settled("ws2812-white", 8, "rgb(255,255,255)", "step 186ms");
     assert!(full > 0.5, "sixteen pixels draw {full} A");
-    for part in [
-        "#usb__host.i (usb.host)",
-        "#nano__diode.i (nano.diode)",
-    ] {
+    for part in ["#usb__host.i (usb.host)", "#nano__diode.i (nano.diode)"] {
         assert!(
             over.iter().any(|message| message.starts_with(part)),
             "{part} missing from {over:?} at {full} A"
