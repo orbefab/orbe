@@ -153,7 +153,7 @@ impl Trap {
 }
 
 /// Where a core stands in `WAITI`.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wait {
     No,
     /// It has not idled since `WAITI`, so it has not polled at its cycle.
@@ -227,14 +227,58 @@ pub struct Core<C: Config> {
     chip: PhantomData<C>,
 }
 
+/// Prints everything a later instruction, poll or timer reads, so two cores that print the same
+/// run the same from here. It leaves out what only speeds a run: the decoded instructions, the
+/// spins found, and when the lines can next change, which each run reads again.
 impl<C: Config> fmt::Debug for Core<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Core {
+            prid,
+            ar,
+            sr,
+            pc,
+            cycle,
+            refetch,
+            wait,
+            pace,
+            lines,
+            lines_until: _,
+            timer_due,
+            timer_next,
+            fr,
+            q,
+            disabled,
+            spun,
+            regions,
+            watches,
+            watching,
+            decodes: _,
+            spins: _,
+            wait_stops,
+            chip: _,
+        } = self;
         f.debug_struct("Core")
             .field("chip", &C::NAME)
-            .field("prid", &format_args!("{:#06x}", self.prid))
-            .field("pc", &format_args!("{:#010x}", self.pc))
-            .field("cycle", &self.cycle.0)
-            .finish_non_exhaustive()
+            .field("prid", &format_args!("{prid:#06x}"))
+            .field("pc", &format_args!("{pc:#010x}"))
+            .field("cycle", &cycle.0)
+            .field("ar", &format_args!("{ar:x?}"))
+            .field("sr", &format_args!("{sr:x?}"))
+            .field("refetch", refetch)
+            .field("wait", wait)
+            .field("pace", pace)
+            .field("lines", &format_args!("{lines:#x}"))
+            .field("timer_due", timer_due)
+            .field("timer_next", timer_next)
+            .field("fr", &format_args!("{fr:x?}"))
+            .field("q", &format_args!("{q:x?}"))
+            .field("disabled", disabled)
+            .field("spun", spun)
+            .field("regions", regions)
+            .field("watches", watches)
+            .field("watching", watching)
+            .field("wait_stops", wait_stops)
+            .finish()
     }
 }
 
@@ -1668,5 +1712,60 @@ fn exit_trap(exit: Exit, addr: u32) -> Trap {
     match exit {
         Exit::Stop => Trap::Stop(Stop::Bus),
         Exit::Fault(cause) => Trap::Exception(cause, Some(addr)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Esp32s3;
+
+    fn core() -> Core<Esp32s3> {
+        Core::new(Reset {
+            pc: 0x4000_0400,
+            vecbase: 0x4000_0000,
+            prid: 0xcdcd,
+        })
+    }
+
+    /// A chip compares two runs by their Debug text, so state that differs and prints the same
+    /// would let a wrong run pass as the same run.
+    #[test]
+    fn everything_a_later_instruction_reads_shows_in_the_debug_text() {
+        type Change = fn(&mut Core<Esp32s3>, usize);
+        let text = format!("{:?}", core());
+        let changes: [(&str, usize, Change); 18] = [
+            ("ar", 64, |core, i| core.ar[i] ^= 1),
+            ("sr", Sr::COUNT, |core, i| core.sr[i] ^= 1),
+            ("fr", 16, |core, i| core.fr[i] ^= 1),
+            ("q", 32, |core, i| core.q[i / 4][i % 4] ^= 1),
+            ("timer_due", 3, |core, i| core.timer_due[i].0 ^= 1),
+            ("regions", 16, |core, i| core.regions[i / 8][i % 8] ^= 1),
+            ("watches", 2, |core, i| core.watches[i].addr ^= 1),
+            ("prid", 1, |core, _| core.prid ^= 1),
+            ("pc", 1, |core, _| core.pc ^= 1),
+            ("cycle", 1, |core, _| core.cycle.0 ^= 1),
+            ("refetch", 1, |core, _| core.refetch ^= true),
+            ("wait", 1, |core, _| core.wait = Wait::Entered),
+            ("pace", 1, |core, _| core.pace ^= 1),
+            ("lines", 1, |core, _| core.lines ^= 1),
+            ("timer_next", 1, |core, _| core.timer_next.0 ^= 1),
+            ("spun", 1, |core, _| core.spun ^= true),
+            ("watching", 1, |core, _| core.watching ^= true),
+            ("disabled", 1, |core, _| {
+                core.disabled = Some(CoprocessorDisabled {
+                    coprocessor: 0,
+                    op: Op::NOP,
+                    pc: 0,
+                });
+            }),
+        ];
+        for (name, count, change) in changes {
+            for i in 0..count {
+                let mut changed = core();
+                change(&mut changed, i);
+                assert_ne!(format!("{changed:?}"), text, "{name}[{i}] does not show");
+            }
+        }
     }
 }

@@ -532,3 +532,20 @@ fn serial_sends_read_the_same_in_any_split() {
     let read = splits_read_the_same("atmega-serial-echo", &input, 500_000_000, script);
     assert!(read.len() > 4, "an echo of an applied send");
 }
+
+/// A commit behind its copy runs from the latest snapshot after the last commit, or from that
+/// commit, never from a snapshot the copy took before it. A run from there would be the same
+/// run, only longer. With the quiet chip beside a fading one, in 1 ms calls, a press at 21 ms
+/// and a release at 22 ms leave a snapshot from before a commit that a later commit would
+/// find.
+#[test]
+fn a_commit_behind_its_copy_runs_from_no_snapshot_before_its_last_commit() {
+    let netlist = crate::netlist::parse(&fading_button()).unwrap();
+    let script: &[(u64, &[Ask])] = &[
+        (21, &[Ask::Contact(Contact::Closed)]),
+        (22, &[Ask::Contact(Contact::Open)]),
+    ];
+    let mut session = Session::open(netlist).unwrap();
+    frames(&mut session, 1_000_000_000, script, whole);
+    assert_eq!(session.actives.behind_kept(), [0, 0]);
+}
