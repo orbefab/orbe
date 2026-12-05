@@ -1,7 +1,7 @@
 // The OLED module on Wire's default pins, SDA on GPIO8 and SCL on GPIO9, fed from 3V3.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/oled.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

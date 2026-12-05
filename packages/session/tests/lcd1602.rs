@@ -80,7 +80,7 @@ fn open_with(
     }
     all.extend_from_slice(wires);
     let layout = json!({ "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } });
-    let scene = json!({ "format": 3, "parts": parts, "layout": layout, "wires": all });
+    let scene = json!({ "format": 4, "parts": parts, "layout": layout, "wires": all });
     let block = json!({
         "format": 1,
         "block": "test",

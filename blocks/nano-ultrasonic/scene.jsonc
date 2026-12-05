@@ -4,7 +4,7 @@
 // facing forward (-Y) over empty columns 17 to 30: VCC in f24, TRIG in f25, ECHO in f26 and
 // GND in f27, leaving rows g to j behind the board free for jumpers.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/ultrasonic.ino.hex" },

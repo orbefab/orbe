@@ -4,7 +4,7 @@
 // 4-pin header points sideways parallel to its board, so it lies beside the breadboard and
 // connects with four jumper wires.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/hello.ino.hex" },

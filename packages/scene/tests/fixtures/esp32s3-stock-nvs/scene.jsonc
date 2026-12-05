@@ -1,7 +1,7 @@
 // nvs_flash_init, nvs_flash_erase, and key readback. The app is the stock sketch
 // packages/engine/tests/firmware/esp32s3/arduino/stock/nvs.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

@@ -41,7 +41,7 @@ fn board_alone(board: &str, wires: &str, test: &str) -> tempfile::TempDir {
     fs::write(
         dir.path().join("scene.jsonc"),
         format!(
-            r#"{{ "format": 3, "parts": {{ "b": {{ "type": "{board}", "firmware": "build/button.ino.hex" }}, "usb": {{ "type": "{cable}" }} }}, "layout": {{ "b": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "b.usb" }} }}, "wires": [{wires}] }}"#
+            r#"{{ "format": 4, "parts": {{ "b": {{ "type": "{board}", "firmware": "build/button.ino.hex" }}, "usb": {{ "type": "{cable}" }} }}, "layout": {{ "b": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "b.usb" }} }}, "wires": [{wires}] }}"#
         ),
     )
     .unwrap();
@@ -97,7 +97,7 @@ fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
     let scene = |extra: &str, wires: &str| {
         format!(
             r#"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
     "usb": {{ "type": "usb-cable-mini-b" }},
@@ -176,7 +176,7 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
     let scene = |ohms: &str| {
         format!(
             r#"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
     "usb": {{ "type": "usb-cable-mini-b" }},
@@ -270,7 +270,7 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
     fs::write(
         vin_startup.path().join("scene.jsonc"),
         r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },
@@ -342,7 +342,7 @@ fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
     let scene = |extra: &str, wires: &str| {
         format!(
             r#"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
     "usb": {{ "type": "usb-cable-mini-b" }},
@@ -413,7 +413,7 @@ fn pressed_overload(test: &str) -> tempfile::TempDir {
     fs::write(
         dir.path().join("scene.jsonc"),
         r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },
@@ -1368,7 +1368,7 @@ expect no diagnostics
     fs::write(
         dir.path().join("scene.jsonc"),
         r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/analog_a6_a7.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },
@@ -1422,7 +1422,7 @@ expect no diagnostics
     fs::write(
         dir.path().join("scene.jsonc"),
         r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/dht22.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },
@@ -1462,7 +1462,7 @@ fn bmp_scene(dir: &std::path::Path, extra_parts: &str, wires: &str) {
         dir.join("scene.jsonc"),
         format!(
             r#"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "build/bmp280.ino.hex" }},
     "usb": {{ "type": "usb-cable-mini-b" }},
@@ -1613,7 +1613,7 @@ fn a_bmp280_back_powered_through_oled_pullups_warns_supply_low_and_powered_stays
             dir.path().join("scene.jsonc"),
             format!(
                 r#"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "board": {{
       "type": "esp32s3-devkitc-1",

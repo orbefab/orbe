@@ -1064,7 +1064,7 @@ fn a_resistor_over_its_power_rating_warns() {
         dir,
         "hot.jsonc",
         r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },
@@ -1197,7 +1197,7 @@ fn expect_no_diagnostics_names_how_late_a_chip_warning_can_show() {
     let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
     let runtime = Runtime::new();
     for (sim, max_step) in [("", "10ms"), ("\"sim\": { \"max_step\": \"1ms\" },", "1ms")] {
-        let set = scene.replacen("\"format\": 3,", &format!("\"format\": 3, {sim}"), 1);
+        let set = scene.replacen("\"format\": 4,", &format!("\"format\": 4, {sim}"), 1);
         fs::write(dir.join("scene.jsonc"), set).unwrap();
         runtime.orbe(dir, &["open"]).ok();
         let reply = runtime

@@ -1,7 +1,7 @@
 // GPIO4 runs ledcAttach(4, 1000, 10), ledcWrite(4, 256), then ledcChangeFrequency(4, 2000, 10).
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/ledcfreq.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

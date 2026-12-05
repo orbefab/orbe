@@ -1,7 +1,7 @@
 // GPIO4 starts a hardware fade, detaches mid-fade to plain GPIO, then reattaches with no stale fade callback.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/ledcfadedetach.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

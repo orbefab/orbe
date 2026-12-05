@@ -639,7 +639,7 @@ fn atmega328p_minimum_follows_clock_frequency_and_stock_boards_stay_silent() {
     ] {
         let dir = setup_project(
             json!({
-                "format": 3,
+                "format": 4,
                 "parts": {
                     "b": { "type": board, "firmware": "fw/button.ino.hex" },
                     "usb": { "type": cable }
@@ -788,7 +788,7 @@ fn sk6812_warns_below_3v7_and_devkitc_accepts_only_its_onboard_led() {
     fs::write(
         devkit.path().join("scene.jsonc"),
         serde_json::to_string_pretty(&json!({
-            "format": 3,
+            "format": 4,
             "parts": {
                 "board": {
                     "type": "esp32s3-devkitc-1",

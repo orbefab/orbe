@@ -184,7 +184,7 @@ fn a_stock_sketch_latches_the_board_rgb_led() {
 #[test]
 fn a_stock_rgb_led_write_through_a_10_ohm_pull_down_warns_and_latches_nothing() {
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
         "usb": { "type": "usb-cable-micro-b" },
@@ -246,7 +246,7 @@ const SECOND: [&str; 8] = [
 fn stick_scene(power: &str, parts: &str, din: &str) -> String {
     format!(
         r#"{{
-      "format": 3,
+      "format": 4,
       "parts": {{
         "board": {{ "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" }},
         "usb": {{ "type": "usb-cable-micro-b" }},
@@ -910,7 +910,7 @@ fn expect_link_levels(
 #[test]
 fn a_stock_neopixel_through_a_capacitor_stops_with_link_unsupported() {
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
         "usb": { "type": "usb-cable-micro-b" },
@@ -945,7 +945,7 @@ fn a_stock_neopixel_through_a_capacitor_stops_with_link_unsupported() {
 #[test]
 fn a_stock_neopixel_through_a_bss138_level_shifter_stops_with_link_unsupported() {
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
         "usb": { "type": "usb-cable-micro-b" },
@@ -982,7 +982,7 @@ fn a_stock_neopixel_through_a_bss138_level_shifter_stops_with_link_unsupported()
 #[test]
 fn a_stock_neopixel_with_a_pull_down_resistor_still_works() {
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
         "usb": { "type": "usb-cable-micro-b" },
@@ -1016,7 +1016,7 @@ fn a_stock_neopixel_with_a_pull_down_resistor_still_works() {
 #[test]
 fn a_stock_spi_loopback_stops_with_link_unsupported() {
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
         "usb": { "type": "usb-cable-micro-b" }
@@ -1044,7 +1044,7 @@ fn a_stock_spi_loopback_stops_with_link_unsupported() {
 #[test]
 fn a_stock_spi_into_hc595_stops_with_link_unsupported() {
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
         "usb": { "type": "usb-cable-micro-b" },
@@ -1454,7 +1454,7 @@ fn a_stock_wire_nack_with_a_device_at_another_address_still_talks_to_the_oled() 
 #[test]
 fn a_stock_adafruit_ssd1306_sketch_with_no_oled_finishes_with_no_diagnostics() {
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
         "usb": { "type": "usb-cable-micro-b" },
@@ -1590,7 +1590,7 @@ fn gpio20_is_pulled_up_by_usb_phy_on_both_cores_and_drives_external_load() {
     }
 
     let load_scene = r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",
@@ -2465,7 +2465,7 @@ fn a_stock_fspi_and_hspi_sketch_runs_both_buses_with_no_diagnostics() {
 #[test]
 fn a_stock_hspi_into_hc595_stops_with_link_unsupported() {
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
         "usb": { "type": "usb-cable-micro-b" },
@@ -2731,7 +2731,7 @@ fn devkitc_sw_reset_reports_esp_rst_poweron_reset_reason() {
     fs::write(
         dir.path().join("scene.jsonc"),
         r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
     "usb": { "type": "usb-cable-micro-b" }

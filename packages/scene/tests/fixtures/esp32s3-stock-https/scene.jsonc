@@ -3,7 +3,7 @@
 // address, and a plain request to an HTTPS-only host. The app is the stock sketch
 // packages/engine/tests/firmware/esp32s3/arduino/stock/https.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

@@ -2,7 +2,7 @@
 // from packages/engine/tests/circuits/esp32s3-hello. The ROM is the chip
 // part's default file.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

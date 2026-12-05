@@ -2,7 +2,7 @@
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/wirenackother,
 // which probes, writes and reads absent address 0x3D before initializing and drawing on 0x3C.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

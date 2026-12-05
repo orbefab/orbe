@@ -632,7 +632,7 @@ fn a_part_below_the_board_is_not_an_unseated_leg() {
 fn a_hole_that_only_seats_an_open_pin_is_quiet_and_another_part_in_the_strip_warns() {
     let nano = r#""type": "nano-board", "firmware": "build/button.ino.hex""#;
     let seated = project(&format!(
-        "{{ \"format\": 3, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }}, \"usb\": {{ \"type\": \"usb-cable-mini-b\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }}, \"nano\": {{ \"on\": {{ \"D13\": \"bb.d1\" }} }}, \"usb\": {{ \"mate\": \"nano.usb\" }} }} }}\n"
+        "{{ \"format\": 4, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }}, \"usb\": {{ \"type\": \"usb-cable-mini-b\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }}, \"nano\": {{ \"on\": {{ \"D13\": \"bb.d1\" }} }}, \"usb\": {{ \"mate\": \"nano.usb\" }} }} }}\n"
     ));
     let run = orbe(seated.path(), &["lint", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
@@ -643,7 +643,7 @@ fn a_hole_that_only_seats_an_open_pin_is_quiet_and_another_part_in_the_strip_war
     );
 
     let shared = project(&format!(
-        "{{ \"format\": 3, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }}, \"usb\": {{ \"type\": \"usb-cable-mini-b\" }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }}, \"nano\": {{ \"on\": {{ \"D13\": \"bb.d1\" }} }}, \"usb\": {{ \"mate\": \"nano.usb\" }}, \"r\": {{ \"on\": {{ \"a\": \"bb.b3\" }}, \"rotate\": [0, 0, -90] }} }} }}\n"
+        "{{ \"format\": 4, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }}, \"usb\": {{ \"type\": \"usb-cable-mini-b\" }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }}, \"nano\": {{ \"on\": {{ \"D13\": \"bb.d1\" }} }}, \"usb\": {{ \"mate\": \"nano.usb\" }}, \"r\": {{ \"on\": {{ \"a\": \"bb.b3\" }}, \"rotate\": [0, 0, -90] }} }} }}\n"
     ));
     let run = orbe(shared.path(), &["lint", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
@@ -876,7 +876,7 @@ fn lint_on_a_scene_that_does_not_check_prints_and_exits_as_check_does() {
 #[test]
 fn each_rule_warns_where_the_scene_goes_wrong() {
     let scene = r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },
@@ -1339,7 +1339,7 @@ fn a_relay_contact_into_an_led_warns_without_a_series_resistor() {
 #[test]
 fn an_led_on_the_other_relay_contact_from_the_supply_stays_quiet() {
     let scene = r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },
@@ -1407,7 +1407,7 @@ fn lint_stays_fast_with_twenty_four_relays() {
         layout.push(format!(r#"    "led{i}": {{ "at": [{x}, 60, 0] }}"#));
     }
     let scene = format!(
-        "{{\n  \"format\": 3,\n  \"parts\": {{\n{}\n  }},\n  \"nets\": {{ \"GND\": \"nano.GND\" }},\n  \"wires\": [\n{}\n  ],\n  \"layout\": {{\n{}\n  }}\n}}\n",
+        "{{\n  \"format\": 4,\n  \"parts\": {{\n{}\n  }},\n  \"nets\": {{ \"GND\": \"nano.GND\" }},\n  \"wires\": [\n{}\n  ],\n  \"layout\": {{\n{}\n  }}\n}}\n",
         parts.join(",\n"),
         wires.join(",\n"),
         layout.join(",\n"),
@@ -1435,7 +1435,7 @@ fn a_2n2222_formed_to_the_breadboard_pitch_seats_one_leg_per_strip() {
     for (rotate, shorted) in [("0", false), ("90", true)] {
         let scene = format!(
             r#"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "bb": {{ "type": "breadboard-400" }},
     "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
@@ -1482,7 +1482,7 @@ fn two_pins_of_a_part_in_one_breadboard_strip_warn_shorted() {
     for (rotate, shorted) in [("90", true), ("0", false)] {
         let scene = format!(
             r#"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "bb": {{ "type": "breadboard-830" }},
     "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
@@ -1534,7 +1534,7 @@ fn a_wire_or_lead_in_a_covered_breadboard_hole_warns() {
     let scene_with = |wire_end: &str, extra_part: &str, extra_layout: &str| {
         format!(
             r##"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "bb": {{ "type": "breadboard-830" }},
     "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
@@ -1649,7 +1649,7 @@ fn overlapping_placed_parts_warn_until_moved_apart() {
     let devkit = |board_x: i32| {
         format!(
             r#"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "bb": {{ "type": "breadboard-830" }},
     "board": {{
@@ -1713,7 +1713,7 @@ fn overlapping_placed_parts_warn_until_moved_apart() {
     let two_at = |x2: f64| {
         format!(
             r#"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
     "usb": {{ "type": "usb-cable-mini-b" }},
@@ -1772,7 +1772,7 @@ fn overlapping_placed_parts_warn_until_moved_apart() {
 #[test]
 fn tight_valid_placements_and_good_fixtures_stay_clean() {
     let tight = r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-830" },
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },

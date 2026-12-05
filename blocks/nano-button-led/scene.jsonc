@@ -2,7 +2,7 @@
 // The Nano straddles the center channel over columns 1 to 15, so each of its pins has a strip of
 // free holes beside it: D13 is column 1 on the a to e side, D2 column 11 on the f to j side.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },

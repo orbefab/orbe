@@ -690,7 +690,7 @@ fn a_faulted_session_s_frame_carries_the_fault() {
         )
     };
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
         "usb": { "type": "usb-cable-mini-b" },

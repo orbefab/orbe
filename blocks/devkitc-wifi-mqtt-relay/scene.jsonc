@@ -7,7 +7,7 @@
 // resistor. The LED's cathode goes to the - rail. The module's IN takes the 3.3 V GPIO through
 // its 1 kohm base resistor.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "board": {

@@ -1,6 +1,6 @@
 // The button project, and a light sensor: 10 kohm from 5V over an LDR to GND.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },

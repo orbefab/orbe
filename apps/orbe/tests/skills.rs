@@ -125,7 +125,7 @@ fn the_uno_d13_with_its_pull_up_reads_low() {
     write_file(
         dir,
         "scene.jsonc",
-        r#"{ "format": 3, "parts": { "uno": { "type": "uno-board", "firmware": "pullup.hex" }, "usb": { "type": "usb-cable-b" } }, "layout": { "uno": { "at": [0, 0, 0] }, "usb": { "mate": "uno.usb" } } }"#,
+        r#"{ "format": 4, "parts": { "uno": { "type": "uno-board", "firmware": "pullup.hex" }, "usb": { "type": "usb-cable-b" } }, "layout": { "uno": { "at": [0, 0, 0] }, "usb": { "mate": "uno.usb" } } }"#,
     );
     write_file(
         dir,

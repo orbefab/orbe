@@ -1,7 +1,7 @@
 // Starts Wi-Fi as a station, scans, joins a WPA2 access point and sets the clock over SNTP.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/station.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

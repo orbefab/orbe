@@ -5,7 +5,7 @@
 // h30 (SDO, CSB, SDA, SCL, GND, VCC) so its board extends toward the centre channel and leaves
 // row j open for the jumper wires. The module pulls SDO to ground, so the I2C address is 0x76.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "board": {

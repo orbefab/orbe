@@ -59,7 +59,7 @@ This is the core example on a breadboard.
 
 ```jsonc breadboard.jsonc
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },

@@ -3,7 +3,7 @@
 // The Nano occupies columns 1 to 15. The display's five pins sit in columns 20 to 24, so each
 // resistor runs away from those columns.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/count.ino.hex" },

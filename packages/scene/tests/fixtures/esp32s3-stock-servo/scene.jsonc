@@ -1,7 +1,7 @@
 // GPIO18 drives an LED through LEDC: a 50 Hz, 14-bit signal of 1.0, 1.5 and 2.0 ms pulses.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/servo.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

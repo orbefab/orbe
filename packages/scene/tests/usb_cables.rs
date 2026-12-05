@@ -128,7 +128,7 @@ impl Board {
             &dir.path().join("parts").join(&cable),
         );
         let text = format!(
-            "{{\n  \"format\": 3,\n  \"parts\": {{\n    {}\n    {}\n    \"usb\": {{ \"type\": \"{cable}\" }},\n{parts}\n  }},\n  \"layout\": {{ {layout}, \"usb\": {{ \"mate\": \"{}\" }} }},\n}}\n",
+            "{{\n  \"format\": 4,\n  \"parts\": {{\n    {}\n    {}\n    \"usb\": {{ \"type\": \"{cable}\" }},\n{parts}\n  }},\n  \"layout\": {{ {layout}, \"usb\": {{ \"mate\": \"{}\" }} }},\n}}\n",
             self.under, self.entry, self.socket
         );
         fs::write(dir.path().join("scene.jsonc"), text).unwrap();

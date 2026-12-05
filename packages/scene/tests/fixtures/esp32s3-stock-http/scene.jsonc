@@ -2,7 +2,7 @@
 // plain HTTP on one reused HTTPClient and on separate connections. The app is the stock sketch
 // packages/engine/tests/firmware/esp32s3/arduino/stock/http.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

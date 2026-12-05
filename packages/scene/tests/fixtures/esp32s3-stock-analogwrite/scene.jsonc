@@ -1,7 +1,7 @@
 // GPIO18 drives an LED through LEDC: analogWrite(18, 128) at the core's default 1 kHz and 8 bits.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/analogwrite.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

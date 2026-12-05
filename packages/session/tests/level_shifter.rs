@@ -17,7 +17,7 @@ fn repo() -> PathBuf {
 }
 
 const SCENE: &str = r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/hello.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },

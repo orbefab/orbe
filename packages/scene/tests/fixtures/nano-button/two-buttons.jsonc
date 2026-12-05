@@ -1,6 +1,6 @@
 // two-buttons.jsonc
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },

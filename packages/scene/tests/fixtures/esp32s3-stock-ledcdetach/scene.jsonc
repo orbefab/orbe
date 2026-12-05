@@ -1,7 +1,7 @@
 // GPIO4 drives 5 kHz PWM via ledcAttach(4, 5000, 10), then ledcDetach(4) returns it to GPIO.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/ledcdetach.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

@@ -3,7 +3,7 @@
 // The ring sits beside the right end of the breadboard with its right-angle header facing
 // the board, so GND, 5V and DIN jumper cleanly from Z29, Y29 and f29 with no crossings.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/ring.ino.hex" },

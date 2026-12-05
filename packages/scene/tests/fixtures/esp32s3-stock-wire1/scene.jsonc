@@ -2,7 +2,7 @@
 // SCL GPIO18), both fed from 3V3.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/wire1.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

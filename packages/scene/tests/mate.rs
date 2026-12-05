@@ -147,7 +147,7 @@ fn a_plug_sits_on_its_socket_facing_it() {
         ([-5.0, 7.5, 12.0], [30.0, -20.0, 135.0]),
     ] {
         let dir = project(
-            3,
+            4,
             r#"    "usb": { "type": "test-usb-cable" },"#,
             &format!(
                 r#""nano": {{ "at": {at:?}, "rotate": {rotate:?} }}, "usb": {{ "mate": "nano.usb" }}"#
@@ -171,7 +171,7 @@ fn a_plug_sits_on_its_socket_facing_it() {
 #[test]
 fn a_plug_on_an_unturned_board_reads_as_a_layout_writes_it() {
     let dir = project(
-        3,
+        4,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
         SOCKET,
@@ -185,7 +185,7 @@ fn a_plug_on_an_unturned_board_reads_as_a_layout_writes_it() {
 #[test]
 fn a_plug_follows_a_board_seated_on_a_breadboard() {
     let dir = project(
-        3,
+        4,
         r#"    "bb": { "type": "breadboard-830" },
     "usb": { "type": "test-usb-cable" },"#,
         r#""bb": { "at": [10, 20, 0], "rotate": [0, 0, 90] }, "nano": { "on": { "D13": "bb.d1" } }, "usb": { "mate": "nano.usb" }"#,
@@ -206,7 +206,7 @@ fn a_plug_follows_a_board_seated_on_a_breadboard() {
 #[test]
 fn a_mate_joins_each_pin_to_the_pin_of_the_same_name() {
     let dir = project(
-        3,
+        4,
         r#"    "sock": { "type": "usb-mini-b" },
     "usb": { "type": "test-usb-cable" },"#,
         r#""sock": { "at": [50, 0, 0] }, "usb": { "mate": "sock" }"#,
@@ -239,7 +239,7 @@ fn a_mate_joins_each_pin_to_the_pin_of_the_same_name() {
 fn a_cable_in_the_socket_runs_the_netlist_of_the_socket_that_supplied_itself() {
     let old = project(1, "", r#""nano": { "at": [0, 0, 0] }"#, SUPPLIED);
     let new = project(
-        3,
+        4,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
         SOCKET,
@@ -268,7 +268,7 @@ fn a_cable_in_the_socket_runs_the_netlist_of_the_socket_that_supplied_itself() {
 #[test]
 fn lint_takes_a_mated_part_as_placed_and_inside_its_socket() {
     let dir = project(
-        3,
+        4,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [0, 0, 0] }, "btn1": { "at": [0, 40, 0] }, "r1": { "at": [20, 40, 0] }, "r2": { "at": [40, 40, 0] }, "led1": { "at": [60, 40, 0] }, "usb": { "mate": "nano.usb" }"#,
         SOCKET,
@@ -293,7 +293,7 @@ fn lint_takes_a_mated_part_as_placed_and_inside_its_socket() {
 #[test]
 fn a_board_whose_socket_has_no_mate_is_refused_with_its_update() {
     let dir = project(
-        3,
+        4,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
         SUPPLIED,
@@ -430,7 +430,7 @@ fn each_refusal_names_what_to_change() {
         ),
     ];
     for Refusal(label, parts, layout, extra, message, hint) in cases {
-        let dir = project(3, &parts, &layout, SOCKET);
+        let dir = project(4, &parts, &layout, SOCKET);
         if let Some((id, text)) = extra {
             add_part(dir.path(), id, &text);
         }
@@ -448,9 +448,11 @@ fn each_refusal_names_what_to_change() {
 }
 
 #[test]
-fn mate_needs_scene_format_3() {
+/// orbe 0.6.0 reads scene format 3 and refuses `mate`, so a scene that mates is format 4 and
+/// that release refuses it by its format.
+fn mate_needs_scene_format_4() {
     let dir = project(
-        2,
+        3,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
         SOCKET,
@@ -459,9 +461,9 @@ fn mate_needs_scene_format_3() {
     assert_eq!(found.code, Code::Layout);
     assert_eq!(
         found.message,
-        "`mate` needs scene format 3; this scene is format 2"
+        "`mate` needs scene format 4; this scene is format 3"
     );
-    assert_eq!(found.hint, "set \"format\": 3 at the top of the scene");
+    assert_eq!(found.hint, "set \"format\": 4 at the top of the scene");
 }
 
 fn part_findings(text: &str) -> Vec<Diagnostic> {
@@ -548,7 +550,7 @@ fn a_part_layout_does_not_mate() {
 #[test]
 fn a_view_places_a_mated_part_as_a_read_does() {
     let dir = project(
-        3,
+        4,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [10, 20, 0], "rotate": [0, 0, 90] }, "usb": { "mate": "nano.usb" }"#,
         SOCKET,
@@ -583,7 +585,7 @@ fn a_mate_on_a_mated_part_is_refused_in_any_order() {
     "leaf": { "type": "test-usb-cable" },"#;
     for order in [[0, 1, 2], [0, 2, 1], [2, 1, 0], [1, 2, 0]] {
         let layout: Vec<&str> = order.iter().map(|&k| chain[k].0).collect();
-        let dir = project(3, parts, &layout.join(", "), SOCKET);
+        let dir = project(4, parts, &layout.join(", "), SOCKET);
         let found = one(dir.path());
         assert_eq!(
             (found.code, found.message.as_str(), found.hint.as_str()),
@@ -600,7 +602,7 @@ fn a_mate_on_a_mated_part_is_refused_in_any_order() {
         r#""sock1": { "mate": "plug1" }, "plug1": { "mate": "sock1" }"#,
     ] {
         let dir = project(
-            3,
+            4,
             r#"    "sock1": { "type": "usb-mini-b" },
     "plug1": { "type": "test-usb-cable" },"#,
             layout,
@@ -657,7 +659,7 @@ fn a_mate_value_that_is_not_a_part_names_a_part() {
         ),
     ] {
         let dir = project(
-            3,
+            4,
             r#"    "usb": { "type": "test-usb-cable" },"#,
             &format!(r#""nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": {value} }}"#),
             SOCKET,

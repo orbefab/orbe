@@ -4,7 +4,7 @@
 // D10 (CS) at column 3 on the f-j side. The 4-in-1 module sits to the left so
 // its 5-pin IN header faces the breadboard directly, and 24 mm toward -Y, clear of the USB cable.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/scroll.ino.hex" },

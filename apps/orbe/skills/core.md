@@ -28,7 +28,7 @@ A button on D2 lights an LED on D13 of a Nano. A board's sockets hold no supply,
 
 ```jsonc scene.jsonc
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" }, // USB power, its plug in the Nano's socket

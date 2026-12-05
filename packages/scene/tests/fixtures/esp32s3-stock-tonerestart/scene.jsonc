@@ -1,7 +1,7 @@
 // GPIO4 plays 1 kHz through tone(), goes quiet with noTone(), then plays 2.5 kHz.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/tonerestart.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

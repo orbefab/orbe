@@ -1,7 +1,7 @@
 // GPIO4 and GPIO5 share one LEDC timer at 1000 Hz, then ledcChangeFrequency moves both to 2000 Hz.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/ledcshared.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

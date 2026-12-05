@@ -1,7 +1,7 @@
 // Serial.println on UART0. The app is the stock sketch
 // packages/engine/tests/firmware/esp32s3/arduino/stock/serial.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

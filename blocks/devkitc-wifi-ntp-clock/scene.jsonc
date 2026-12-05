@@ -5,7 +5,7 @@
 // The OLED's header, GND, VCC, SCL, SDA, plugs into a27 to a30, and jumpers from row j reach it
 // in row e: 3V3 to VCC, GND to GND, and Wire's default pins, GPIO9 (SCL) and GPIO8 (SDA).
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "board": {

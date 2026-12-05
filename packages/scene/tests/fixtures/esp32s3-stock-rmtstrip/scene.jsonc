@@ -1,7 +1,7 @@
 // The core's own rmtWrite on GPIO4 drives an 8-pixel NeoPixel stick from 5V.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/rmtstrip.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

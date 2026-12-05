@@ -3,7 +3,7 @@
 // SIGNAL to j4, the column of D9, VCC to the + rail at Y5 and GND to the - rail at Z7.
 // The rails on that side take 5V and GND from the Nano's side at column 20.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/sweep.ino.hex" },

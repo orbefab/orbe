@@ -236,7 +236,7 @@ fn keypad_reproduces_real_unprotected_matrix_ghosting_with_three_keys_held() {
 fn keypad_viewer_channels_expose_all_16_keys_and_accept_clicks() {
     let hex = std::fs::read(repo().join("blocks/nano-keypad/build/keypad.ino.hex")).unwrap();
     let scene = json!({
-        "format": 3,
+        "format": 4,
         "parts": {
             "nano": { "type": "nano-board", "firmware": "build/keypad.ino.hex" },
             "usb": { "type": "usb-cable-mini-b" },

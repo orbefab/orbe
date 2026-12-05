@@ -85,7 +85,7 @@ fn scene(drive: Drive, load: Load) -> String {
         }
     }
     format!(
-        r#"{{ "format": 3, "parts": {{ {} }}, "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }}, "wires": [{}], "nets": {{ "GND": "nano.GND", "gate": "m1.gate", "drain": "m1.drain" }} }}"#,
+        r#"{{ "format": 4, "parts": {{ {} }}, "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }}, "wires": [{}], "nets": {{ "GND": "nano.GND", "gate": "m1.gate", "drain": "m1.drain" }} }}"#,
         parts.join(", "),
         wires.join(", ")
     )

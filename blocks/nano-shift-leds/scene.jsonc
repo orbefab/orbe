@@ -2,7 +2,7 @@
 // channel over columns 1 to 15. The 595 straddles it from column 18: QB in e18,
 // VCC across in f18. Each LED has a 220 ohm resistor past the chip.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-830" },
     "nano": { "type": "nano-board", "firmware": "build/shift.ino.hex" },

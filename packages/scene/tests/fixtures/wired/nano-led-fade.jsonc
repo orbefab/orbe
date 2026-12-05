@@ -1,6 +1,6 @@
 // An LED on D9 of a Nano fades up and down by PWM.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/fade.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },

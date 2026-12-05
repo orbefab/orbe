@@ -2,7 +2,7 @@
 // GPIO17 and GPIO21; SPI starts on its default pins. The app is the stock sketch
 // packages/engine/tests/firmware/esp32s3/arduino/stock/rtcio.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

@@ -1,6 +1,6 @@
 // A Nano drives a 0.96 inch SSD1306 OLED module over I2C.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/hello.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },

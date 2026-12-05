@@ -3,7 +3,7 @@
 // 5V is a12 and GND is a14. The coil wants 3 V to 5 V peak. A 2N2222 switches it from the 5 V
 // rail through 10 ohm, so the coil sees about 3.5 V and D8 only drives the base.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/tune.ino.hex" },

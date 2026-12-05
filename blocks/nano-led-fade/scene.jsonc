@@ -1,7 +1,7 @@
 // An LED on D9 of a Nano fades up and down by PWM, built on a half-size breadboard.
 // The Nano straddles the center channel over columns 1 to 15. D9 is column 4 on the f to j side.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/fade.ino.hex" },

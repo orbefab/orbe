@@ -5,7 +5,7 @@
 // off the board's a edge, over the rails there. A 10 kohm trimmer across the rails sets V0 near
 // 0.9 V, and 220 ohm feeds the backlight from 5V.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-830" },
     "nano": { "type": "nano-board", "firmware": "build/hello.ino.hex" },

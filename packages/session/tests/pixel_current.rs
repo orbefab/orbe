@@ -32,7 +32,7 @@ fn catalog() -> Vec<(String, Vec<u8>)> {
 fn scene(extra: usize) -> String {
     let mut parts = String::from(
         r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "firmware/frame.hex" },
     "usb": { "type": "usb-cable-mini-b" },

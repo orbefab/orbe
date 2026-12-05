@@ -5,7 +5,7 @@
 // IN header faces the breadboard directly without wires crossing the matrix, and 24 mm
 // toward -Y, clear of the USB cable.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/matrix.ino.hex" },

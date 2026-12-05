@@ -5,7 +5,7 @@
 // columns 25 to 27 and s2 in 28 to 30, GND, DQ and VDD from left to right. The pull-up joins
 // s1's DQ (column 26) to s2's VDD (column 30) along row i.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "board": {

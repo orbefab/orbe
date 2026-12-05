@@ -9,7 +9,7 @@ use orbe_session::{Code, Command, Files, Live};
 use serde_json::json;
 
 const SCENE: &str = r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/pot.hex" },
     "usb": { "type": "usb-cable-mini-b" },

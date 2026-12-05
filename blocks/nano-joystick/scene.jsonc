@@ -3,7 +3,7 @@
 // The joystick sits beside the right end of the breadboard with its 5-pin header facing the
 // board so GND, VCC, VRX, VRY and SW jumper cleanly in vertical order with no crossings.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/joystick.ino.hex" },

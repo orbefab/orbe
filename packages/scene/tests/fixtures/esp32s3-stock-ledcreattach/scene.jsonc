@@ -1,7 +1,7 @@
 // GPIO4 drives 5 kHz 10-bit PWM, detaches, then reattaches at 2 kHz 8-bit duty 64/256.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/ledcreattach.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

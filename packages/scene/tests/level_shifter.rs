@@ -125,7 +125,7 @@ fn scl_period_ps(trace: &Trace) -> u64 {
 fn touch_scene() -> serde_json::Value {
     let mut json = expand(
         r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/level_shift.hex" },
     "usb": { "type": "usb-cable-mini-b" },

@@ -3,7 +3,7 @@
 // publish, publishes a QoS 1 reply, and stays alive across PINGREQ/PINGRESP rounds. The app is
 // the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/mqtt.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

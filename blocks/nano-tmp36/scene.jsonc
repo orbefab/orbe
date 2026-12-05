@@ -3,7 +3,7 @@
 // The TMP36 sits in columns 19 to 21 on row c with its flat face forward:
 // VS in c19, VOUT in c20, GND in c21.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/tmp36.ino.hex" },

@@ -4,7 +4,7 @@
 // columns 17 to 19 and s2 in 20 to 22, GND, DQ and VDD from left to right. The pull-up joins
 // s1's DQ (column 18) to s2's VDD (column 22) along row i.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/ds18b20.ino.hex" },

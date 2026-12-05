@@ -12,7 +12,7 @@ fn repo() -> PathBuf {
 }
 
 const SCENE: &str = r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "firmware/ws2812.hex" },
     "usb": { "type": "usb-cable-mini-b" },
@@ -171,7 +171,7 @@ fn stick_scene(supply_wire: Option<&str>) -> String {
         .unwrap_or_default();
     format!(
         r#"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "firmware/rainbow.hex" }},
     "usb": {{ "type": "usb-cable-mini-b" }},
@@ -224,7 +224,7 @@ fn an_unpowered_or_floating_stick_latches_nothing_and_stays_off() {
 
     // A supply well below what the pixel needs (2 V) must also latch nothing on a 5 V Nano.
     let low_supply_scene = r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "firmware/rainbow.hex" },
     "usb": { "type": "usb-cable-mini-b" },
@@ -275,7 +275,7 @@ fn an_unpowered_or_floating_stick_latches_nothing_and_stays_off() {
 #[test]
 fn power_loss_clears_latch_time_until_a_new_frame_latches() {
     let scene = r#"{
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "firmware/rainbow.hex" },
     "usb": { "type": "usb-cable-mini-b" },

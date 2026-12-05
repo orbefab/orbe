@@ -1,7 +1,7 @@
 // GPIO4 plays five tone(4, f, 200) notes back to back with no noTone() between.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/tonemelody.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

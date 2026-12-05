@@ -2,7 +2,7 @@
 // over columns 1 to 15. On the a to e side A4 (SDA) is column 8, A5 (SCL) column 9, 5V column 12
 // and GND column 14. The module's header, GND, VCC, SCL, SDA, plugs into a20 to a23.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/hello.ino.hex" },

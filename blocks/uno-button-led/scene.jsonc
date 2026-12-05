@@ -1,7 +1,7 @@
 // A button on D2 lights an LED on D13 of an Uno, and the board's own L LED with it.
 // The Uno sits beside a half-size breadboard, and jumpers run from its headers to the holes.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "uno": { "type": "uno-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-b" }, // a USB cable from the host, its type-B plug in `uno.usb`

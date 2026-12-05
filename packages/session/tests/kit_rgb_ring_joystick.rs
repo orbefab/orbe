@@ -401,7 +401,7 @@ fn neopixel_ring_16_full_white_current_matches_ws2812b_sheet_and_unpowered_does_
     // 1. Powered from an external 5 V supply, all 16 chained pixels latch rgb(255,255,255)
     //    and draw 16 * (0.6 mA idle + 3 * 12 mA) = 585.6 mA (WS2812B-V5 p3).
     let ext_scene = json!({
-        "format": 3,
+        "format": 4,
         "parts": {
             "nano": { "type": "nano-board", "firmware": "firmware/white16.hex" },
             "usb": { "type": "usb-cable-mini-b" },
@@ -436,7 +436,7 @@ fn neopixel_ring_16_full_white_current_matches_ws2812b_sheet_and_unpowered_does_
 
     // 2. Same 16 full-white pixels powered from Nano 5V exceed the 500 mA USB supply and warn.
     let usb_scene = json!({
-        "format": 3,
+        "format": 4,
         "parts": {
             "nano": { "type": "nano-board", "firmware": "firmware/white16.hex" },
             "usb": { "type": "usb-cable-mini-b" },
@@ -478,7 +478,7 @@ fn neopixel_ring_16_full_white_current_matches_ws2812b_sheet_and_unpowered_does_
 
     // 3. Unpowered ring (5V = 0 V): does not latch pixels and draws 0 A.
     let unpowered = json!({
-        "format": 3,
+        "format": 4,
         "parts": {
             "nano": { "type": "nano-board", "firmware": "firmware/white16.hex" },
             "usb": { "type": "usb-cable-mini-b" },

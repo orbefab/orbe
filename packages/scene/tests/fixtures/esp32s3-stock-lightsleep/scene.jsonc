@@ -3,7 +3,7 @@
 // two more light-sleep intervals while sending UDP packets.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/lightsleep.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

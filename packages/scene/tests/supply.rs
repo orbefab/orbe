@@ -182,7 +182,7 @@ fn a_board_whose_socket_holds_no_supply_has_none_until_a_cable_mates() {
             )
         };
         let text = format!(
-            "{{\n  \"format\": 3,\n  \"parts\": {{\n    \"nano\": {{ \"type\": \"nano-board\", \"firmware\": \"build/button.ino.hex\" }},\n{part}\n  }},\n  \"layout\": {{ {layout} }},\n}}\n"
+            "{{\n  \"format\": 4,\n  \"parts\": {{\n    \"nano\": {{ \"type\": \"nano-board\", \"firmware\": \"build/button.ino.hex\" }},\n{part}\n  }},\n  \"layout\": {{ {layout} }},\n}}\n"
         );
         fs::write(dir.path().join("scene.jsonc"), text).unwrap();
         dir

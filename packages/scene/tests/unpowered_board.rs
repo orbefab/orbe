@@ -53,7 +53,7 @@ fn project(board: &str) -> (TempDir, &'static str) {
                 project.path().join("alone.jsonc"),
                 format!(
                     r#"{{
-  "format": 3,
+  "format": 4,
   "parts": {{
     "b": {{ "type": "{board}", "firmware": "build/button.ino.hex" }},
     "usb": {{ "type": "{cable}" }}

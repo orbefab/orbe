@@ -3,7 +3,7 @@
 // GPIO4 in h19). The button stands across the centre channel past the board: a in f30 and e30,
 // b in f28 and e28. A USB cable in the board's USB-UART socket powers it.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "board": {

@@ -3,7 +3,7 @@
 // The thermistor sits between 5V and column 18, above a 10 kohm resistor to ground, so A0 rises
 // as temperature rises. D9 drives a red alarm LED through 220 ohm when temperature >= 30 C.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/thermistor.ino.hex" },

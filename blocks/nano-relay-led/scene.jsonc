@@ -4,7 +4,7 @@
 // from the holes to the header and the screw terminal: D2 to IN, the rails to VCC and GND,
 // the + rail to COM, and NO to the resistor. The LED's cathode goes to the - rail.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/relay.ino.hex" },

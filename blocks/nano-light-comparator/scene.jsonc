@@ -3,7 +3,7 @@
 // The LM358 sits with pin 1 (OUT1) in e28, so IN1- is e29, IN1+ is e30, GND is e31, and VCC is f28.
 // Dark makes the LDR node fall below the trimmer, the output goes high, and the LED lights.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-830" },
     "nano": { "type": "nano-board", "firmware": "build/light.ino.hex" },

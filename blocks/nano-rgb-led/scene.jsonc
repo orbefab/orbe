@@ -3,7 +3,7 @@
 // The RGB LED sits in row c (R in c24, COM in c25, B in c26, G in c27), and the three
 // current-limiting resistors bridge the centre channel into the same columns.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/rgb.ino.hex" },

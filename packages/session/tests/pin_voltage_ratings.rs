@@ -84,7 +84,7 @@ fn devkit_files(scene: &str, extra: Vec<(PathBuf, Vec<u8>)>) -> Files {
 #[test]
 fn a_nano_driving_an_esp32s3_gpio_at_5v_warns_and_the_s3_still_reads_high() {
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "nano": { "type": "nano-board", "firmware": "build/d2_high.hex" },
         "usb": { "type": "usb-cable-mini-b" },
@@ -160,7 +160,7 @@ fn a_nano_driving_an_esp32s3_gpio_at_5v_warns_and_the_s3_still_reads_high() {
 #[test]
 fn a_3v3_drive_into_an_esp32s3_gpio_reads_high_without_warning() {
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "s3": {
           "type": "esp32s3-devkitc-1",
@@ -206,7 +206,7 @@ fn a_negative_drive_below_ground_on_an_esp32s3_gpio_warns() {
       }
     }"#;
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "s3": {
           "type": "esp32s3-devkitc-1",
@@ -253,7 +253,7 @@ fn an_oled_on_a_5v_i2c_bus_warns_and_keeps_drawing() {
     let block = repo().join("blocks/nano-oled");
     let read = |path: &str| fs::read(block.join(path)).unwrap();
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "nano": { "type": "nano-board", "firmware": "build/hello.ino.hex" },
         "usb": { "type": "usb-cable-mini-b" },
@@ -449,7 +449,7 @@ fn a_bss138_level_shifter_between_esp32s3_and_5v_runs_both_ways_with_no_warning(
       }
     }"#;
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "s3": {
           "type": "esp32s3-devkitc-1",
@@ -562,7 +562,7 @@ fn a_bss138_level_shifter_on_a_nano_3v3_rail_runs_with_no_warning() {
       }
     }"#;
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "nano": { "type": "nano-board", "firmware": "build/idle.hex" },
         "usb": { "type": "usb-cable-mini-b" },
@@ -629,7 +629,7 @@ fn a_brief_5v_pulse_into_an_esp32s3_gpio_still_warns() {
       }
     }"#;
     let scene = r#"{
-      "format": 3,
+      "format": 4,
       "parts": {
         "s3": {
           "type": "esp32s3-devkitc-1",

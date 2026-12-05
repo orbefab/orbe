@@ -1,6 +1,6 @@
 // two-buttons.jsonc with its ground and 5 V nets named.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },

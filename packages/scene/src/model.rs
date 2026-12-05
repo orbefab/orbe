@@ -40,13 +40,14 @@ const SCENE_KEYS: &[&str] = &[
 /// `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
 /// `detent_knob` model. Format 10 is format 9 plus `mate`.
 pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-/// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 is
-/// format 2 plus a layout entry's `mate`.
-pub const SCENE_FORMATS: &[u32] = &[1, 2, 3];
+/// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 adds
+/// nothing a scene can use: orbe 0.6.0 reads it and refuses `mate`. Format 4 is format 3 plus a
+/// layout entry's `mate`, so orbe 0.6.0 refuses a scene that mates by its format.
+pub const SCENE_FORMATS: &[u32] = &[1, 2, 3, 4];
 /// The oldest part format that declares a connector's `mate`.
 const MATE_FORMAT: u32 = 10;
 /// The oldest scene format whose layout mates a part with `mate`.
-const SCENE_MATE_FORMAT: u32 = 3;
+const SCENE_MATE_FORMAT: u32 = 4;
 /// The oldest part format whose file params take `"as": "blob"`.
 const BLOB_FORMAT: u32 = 2;
 /// The oldest part format whose `ws2812` has `DOUT`, and whose readings take `"of": "rgb"`.

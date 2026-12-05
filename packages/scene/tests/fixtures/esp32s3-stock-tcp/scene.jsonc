@@ -2,7 +2,7 @@
 // and checks immediate refusal on a closed port. The app is the stock sketch
 // packages/engine/tests/firmware/esp32s3/arduino/stock/tcp.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

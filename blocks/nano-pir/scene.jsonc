@@ -3,7 +3,7 @@
 // side. The sensor's header stands in row j, GND, OUT and VCC in columns 20 to 22, with its lens
 // over the edge of the board beyond the rails. Its OUT is 3.3 V high, which D2 reads as high.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/pir.ino.hex" },

@@ -6,7 +6,7 @@
 // The keypad sits directly above the Nano's digital edge with its 8-pin header facing
 // the breadboard so all eight jumpers run straight and parallel with no crossings.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/keypad.ino.hex" },

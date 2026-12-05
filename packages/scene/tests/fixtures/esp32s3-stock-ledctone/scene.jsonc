@@ -1,7 +1,7 @@
 // GPIO4 runs ledcAttach(4, 1000, 10), then ledcWriteTone(4, 440), then ledcWriteTone(4, 880).
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/ledctone.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

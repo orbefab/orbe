@@ -1,7 +1,7 @@
 // GPIO4 plays a 1 kHz tone for 50 ms through LEDC, then noTone(4) stops it.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/tone.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",

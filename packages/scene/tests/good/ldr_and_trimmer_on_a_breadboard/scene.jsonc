@@ -2,7 +2,7 @@
 // from the + rail to column 22, and the LDR from column 22 to 23, which joins the - rail. The
 // trimmer's ends sit in columns 28 and 30, joined to the + and - rails, and its wiper in 29.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-830" },
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },

@@ -2,7 +2,7 @@
 // with a Nano on USB. D9 drives the servo signal, and a 10k/10k divider monitors the 6 V pack
 // into A0. The Nano's 5V pin stays unconnected to the 6 V battery rail.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/pack.ino.hex" },

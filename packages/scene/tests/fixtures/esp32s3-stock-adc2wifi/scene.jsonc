@@ -2,7 +2,7 @@
 // dozing, and while transmitting UDP frames.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/adc2wifi.
 {
-  "format": 3,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",
