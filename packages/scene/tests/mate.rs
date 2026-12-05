@@ -138,6 +138,7 @@ const SOCKET_UP: [f64; 3] = [0.0, 1.0, 0.0];
 /// The cable's frame sits on the socket's, its +Z into the mouth and its +Y along the
 /// socket's, wherever the board is and however it turns.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_plug_sits_on_its_socket_facing_it() {
     for (at, rotate) in [
         ([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
@@ -167,6 +168,7 @@ fn a_plug_sits_on_its_socket_facing_it() {
 /// On an unturned board the placement reads as written: the cable turns a quarter about Y to
 /// point +X into the socket.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_plug_on_an_unturned_board_reads_as_a_layout_writes_it() {
     let dir = project(
         3,
@@ -181,6 +183,7 @@ fn a_plug_on_an_unturned_board_reads_as_a_layout_writes_it() {
 
 /// A board plugged into a breadboard with `on` takes its cable with it.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_plug_follows_a_board_seated_on_a_breadboard() {
     let dir = project(
         3,
@@ -202,6 +205,7 @@ fn a_plug_follows_a_board_seated_on_a_breadboard() {
 /// A socket that is a scene part of its own mates too, and each pin joins the socket's pin
 /// of the same name as a drawn `contact` wire.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_mate_joins_each_pin_to_the_pin_of_the_same_name() {
     let dir = project(
         3,
@@ -234,6 +238,7 @@ fn a_mate_joins_each_pin_to_the_pin_of_the_same_name() {
 /// A cable in the board's socket supplies the 5 V that the old socket's own source did. The
 /// netlists match but for that source's name, which is the cable's now.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_cable_in_the_socket_runs_the_netlist_of_the_socket_that_supplied_itself() {
     let old = project(1, "", r#""nano": { "at": [0, 0, 0] }"#, false);
     let new = project(
@@ -264,6 +269,7 @@ fn a_cable_in_the_socket_runs_the_netlist_of_the_socket_that_supplied_itself() {
 
 /// A mated part has a position, and its body inside the socket's is no overlap.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn lint_takes_a_mated_part_as_placed_and_inside_its_socket() {
     let dir = project(
         3,
@@ -289,6 +295,7 @@ fn lint_takes_a_mated_part_as_placed_and_inside_its_socket() {
 /// A board copy from before its socket declared `mate` keeps its own supply. Mating a cable
 /// with it would add a second, so it is refused with the version and the update.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_board_whose_socket_has_no_mate_is_refused_with_its_update() {
     let dir = project(
         3,
@@ -323,6 +330,7 @@ struct Refusal(
 );
 
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn each_refusal_names_what_to_change() {
     let plug = r#"    "usb": { "type": "test-usb-cable" },"#;
     let nano = r#""nano": { "at": [0, 0, 0] }"#;
@@ -446,6 +454,7 @@ fn each_refusal_names_what_to_change() {
 }
 
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn mate_needs_scene_format_3() {
     let dir = project(
         2,
@@ -469,6 +478,7 @@ fn part_findings(text: &str) -> Vec<Diagnostic> {
 }
 
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_part_declares_mate_from_part_format_9() {
     assert!(part_findings(&fixture("cable.jsonc")).is_empty());
     assert!(part_findings(&fixture("socket.jsonc")).is_empty());
@@ -483,6 +493,7 @@ fn a_part_declares_mate_from_part_format_9() {
 }
 
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_part_mate_is_checked() {
     let cable = fixture("cable.jsonc");
     let decl =
@@ -525,6 +536,7 @@ fn a_part_mate_is_checked() {
 
 /// Only a scene mates; a part places its children with `at`.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_part_layout_does_not_mate() {
     let board = r#"{
   "format": 9,
@@ -544,6 +556,7 @@ fn a_part_layout_does_not_mate() {
 /// A viewer that reads only the layout places a mated part and draws its contact wires as the
 /// full read does.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_view_places_a_mated_part_as_a_read_does() {
     let dir = project(
         3,
@@ -570,6 +583,7 @@ fn a_view_places_a_mated_part_as_a_read_does() {
 /// A part that is mated has no place of its own for another to mate with, whether the mates
 /// form a chain or a cycle and whatever order the layout lists them in.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_mate_on_a_mated_part_is_refused_in_any_order() {
     let chain = [
         (r#""anchor": { "at": [0, 0, 0] }"#, "anchor"),
@@ -619,6 +633,7 @@ fn a_mate_on_a_mated_part_is_refused_in_any_order() {
 
 /// A connector's `kind` is an id, as a socket's `plug` is.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_part_mate_kind_is_an_id() {
     let cable = fixture("cable.jsonc");
     let kind = r#""kind": "usb-mini-b""#;
@@ -636,6 +651,7 @@ fn a_part_mate_kind_is_an_id() {
 
 /// `mate` names a part, so a value that is not one says so.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_mate_value_that_is_not_a_part_names_a_part() {
     for (value, message, hint) in [
         (
