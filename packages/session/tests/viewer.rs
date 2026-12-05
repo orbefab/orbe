@@ -912,3 +912,38 @@ fn a_second_viewer_joins_mid_run_and_sees_the_current_log() {
         }
     }
 }
+
+fn oled() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-oled")
+}
+
+/// A screen whose frame memory has not moved since the last sample shares that sample's pixels,
+/// so a tick with no new frame draws, copies and compares no pixels, and its frame carries no
+/// glass. The OLED's sketch draws once, by 266 ms, and then writes nothing.
+#[test]
+fn a_screen_with_no_new_frame_draws_no_pixels() {
+    let root = oled();
+    let mut live = Live::new("t", Files::disk());
+    assert!(live.run(&parse_at("open", &root)).ok());
+    let mut feed = Feed::default();
+    feed.join(&live);
+    let blank = live.sample().unwrap();
+    assert!(live.run(&parse_at("step 300ms", &root)).ok());
+    let drawn = live.sample().unwrap();
+    let frame = feed.frame(drawn.clone(), "", 0, None).unwrap();
+    assert_eq!(frame["screens"][0]["lit"], true, "{frame}");
+    assert_eq!(frame["screen_light"], json!([1.0]));
+    assert!(!std::sync::Arc::ptr_eq(
+        &blank.screens[0].rgba,
+        &drawn.screens[0].rgba
+    ));
+    assert!(live.run(&parse_at("step 100ms", &root)).ok());
+    let still = live.sample().unwrap();
+    assert!(std::sync::Arc::ptr_eq(
+        &drawn.screens[0].rgba,
+        &still.screens[0].rgba
+    ));
+    assert_eq!(drawn.screens, still.screens);
+    let frame = feed.frame(still, "", 0, None).unwrap();
+    assert!(frame.get("screens").is_none(), "{frame}");
+}

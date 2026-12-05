@@ -1,11 +1,12 @@
 // Poses a built scene as one frame of its session shows it: each LED's glow, each screen's
-// glass, each switch's slide and each turn joint, such as a servo horn or a knob. The viewer runs
-// it on every drawn frame, and the site's Block pictures run it once on the frame they draw.
+// glass and its light, each switch's slide and each turn joint, such as a servo horn or a knob.
+// The viewer runs it on every drawn frame, and the site's Block pictures run it once on the frame
+// they draw.
 import { Quaternion } from "three";
 import type { BuiltScene } from "./build";
 import { glowIntensity, litColour, pixelGlow, shownCurrent } from "./glow";
 import type { FrameMessage, ScreenImage } from "./protocol";
-import { showScreen } from "./screen";
+import { lightScreen, showScreen } from "./screen";
 
 const TAU = 2 * Math.PI;
 
@@ -43,6 +44,7 @@ export function poseFrame(
   for (const screen of built.screens) {
     const image = screens[screen.channel];
     if (image !== undefined && image !== screen.shown) showScreen(screen, image);
+    lightScreen(screen, live?.screen_light?.[screen.channel] ?? 1);
   }
   for (const slide of built.slides) {
     slide.node.position.copy(slide.rest);

@@ -120,6 +120,42 @@ pub(crate) fn frame(view: View<'_>) -> &[u8] {
     frame
 }
 
+/// The generation of the frame memory a screen shows in `view`, as
+/// [`View::Screen`](orbe_model::View::Screen) carries it.
+pub(crate) fn generation(view: View<'_>) -> Option<u64> {
+    let View::Screen { generation, .. } = view else {
+        panic!("only a screen has a frame memory");
+    };
+    generation
+}
+
+/// The pin of a `kind` panel that lights its glass from behind, `BLK` on an `st77916`. `None`
+/// for a kind whose glass gives its own light, as an OLED's does, or whose glass already draws
+/// its backlight, as a character LCD's and an LED matrix's do.
+pub fn backlight_pin(kind: &str) -> Option<&'static str> {
+    (kind == "st77916").then_some("BLK")
+}
+
+/// How much of its full light the glass of `panel` gives, from 0, dark, to 1, full. A kind
+/// with no [`backlight_pin`] gives 1, because its [`glass`] already shows its light.
+///
+/// A panel lit through its backlight pin gives the share of each PWM period the pin is high:
+/// the duty of the last `Duty` record the pin took, so 0 of 4096 steps is dark and 4096 of 4096
+/// full. A PWM far above the frame rate looks steady to an eye, so the duty is the light and no
+/// edge is read. Before its first record the pin's level is the light, from `pin_high`: 1 while
+/// high, 0 while low, and 1 when no chip pin reads the pin's net, as a pin tied to the supply is.
+/// High lights the glass, as a low-side N-channel switch on the backlight's return does.
+pub fn light(panel: &Panel, pin_high: Option<bool>) -> f64 {
+    if backlight_pin(panel.kind).is_none() {
+        return 1.0;
+    }
+    match (panel.brightness, pin_high) {
+        (Some(duty), _) => (f64::from(duty.duty) / duty.steps as f64).min(1.0),
+        (None, Some(false)) => 0.0,
+        (None, Some(true) | None) => 1.0,
+    }
+}
+
 /// What the glass of a display part shows of `frame` under `panel`: `panel.width` by
 /// `panel.height` pixels of red, green, blue and alpha, a byte each, rows top to bottom and each
 /// row left to right. Each kind draws its own: [`st77916::glass`](crate::device::st77916::glass)
@@ -355,6 +391,31 @@ mod tests {
             registers: 3,
             brightness: None,
         }
+    }
+
+    /// A backlit panel's light is its backlight duty: full at every step, about 30% at 1229 of
+    /// 4096 and dark at 0, whatever the pin's level. Before any duty the level lights it. A panel
+    /// with no backlight pin is always full, because its glass shows its light.
+    #[test]
+    fn a_backlit_panel_gives_the_light_of_its_duty_and_else_its_level() {
+        let at = |duty: u32| Panel {
+            brightness: Some(Brightness {
+                duty,
+                steps: 4096,
+                hz: 5000,
+            }),
+            ..panel()
+        };
+        assert_eq!(light(&at(4096), Some(false)), 1.0);
+        assert_eq!(light(&at(4095), None), 4095.0 / 4096.0);
+        assert_eq!(light(&at(1229), Some(true)), 1229.0 / 4096.0);
+        assert_eq!(light(&at(0), Some(true)), 0.0);
+        assert_eq!(light(&panel(), Some(true)), 1.0);
+        assert_eq!(light(&panel(), Some(false)), 0.0);
+        assert_eq!(light(&panel(), None), 1.0);
+        assert_eq!(backlight_pin("st77916"), Some("BLK"));
+        assert_eq!(light(&oled(), Some(false)), 1.0);
+        assert_eq!(backlight_pin("ssd1306"), None);
     }
 
     #[test]

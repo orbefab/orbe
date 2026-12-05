@@ -193,6 +193,67 @@ fn a_copy_after_a_write_over_three_bands_copies_three_bands() {
     assert_eq!(pixel(frame, 0, 20), [0xab, 0xab]);
 }
 
+fn generation(native: &Native<St77916, Port>) -> Option<u64> {
+    let View::Screen { generation, .. } = native.view() else {
+        panic!("a panel shows a screen");
+    };
+    generation
+}
+
+fn duty(duty: u32) -> LinkRow {
+    LinkRow {
+        sender: 0,
+        record: Record {
+            seq: 0,
+            start: Time::ZERO,
+            end: Time::ZERO,
+            peripheral: "LEDC",
+            pin: "GPIO21",
+            kind: RecordKind::Duty {
+                duty: orbe_model::Duty {
+                    duty,
+                    resolution: 12,
+                    hz: 5000,
+                },
+                net: NetId::GROUND,
+            },
+        },
+    }
+}
+
+/// The frame memory's generation moves with a pixel write and with nothing else: not with a
+/// register command, a backlight duty or a reset, which keep the frame memory. A copy takes
+/// its source's generation, so a reader that saw a count saw that frame memory.
+#[test]
+fn the_generation_moves_with_a_pixel_write_alone() {
+    let mut core = ready();
+    let start = generation(&core.native).expect("an st77916 counts its writes");
+    core.take(
+        Time::from_ps(1),
+        &[
+            write(0x02, RASET, &[0, 0, 0, 0]),
+            write(0x02, CASET, &[0, 0, 0, 0]),
+            write(0x02, MADCTL, &[0]),
+            write(0x02, DISPON, &[]),
+            duty(1228),
+        ],
+    );
+    assert_eq!(core.panel().backlight.map(|d| d.duty), Some(1228));
+    assert_eq!(generation(&core.native), Some(start));
+    let committed = core.native.clone();
+    core.take(Time::from_ps(2), &[write(0x32, RAMWR, &[0x12, 0x34])]);
+    let drawn = generation(&core.native).unwrap();
+    assert!(drawn > start, "{drawn} after {start}");
+    core.input(Time::from_ps(3), &[false]);
+    core.input(Time::from_ps(4), &[true]);
+    assert_eq!(generation(&core.native), Some(drawn));
+    let mut copy = committed.clone();
+    copy.copy_from(&core.native);
+    assert_eq!(generation(&copy), Some(drawn));
+    core.native.copy_from(&committed);
+    assert_eq!(generation(&core.native), Some(start));
+}
+
 #[test]
 fn a_held_write_continues_in_the_next_data_only_transaction() {
     let mut core = ready();

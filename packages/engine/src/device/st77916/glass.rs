@@ -18,7 +18,8 @@ const RGBA: usize = 4;
 ///   by bit replication. This panel shows the frame memory as written with the inverted flag
 ///   set, and each channel inverted with it clear.
 ///
-/// The backlight dims nothing here. Its duty stays in the panel state for a viewer to apply.
+/// The backlight dims nothing here. Its duty stays in the panel state, and
+/// [`light`](crate::display::light) gives the share of full light a viewer applies.
 ///
 /// Panics when `frame` is not `WIDTH * HEIGHT * 2` bytes.
 pub fn glass(flags: Flags, frame: &[u8]) -> Vec<u8> {

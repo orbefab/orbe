@@ -133,6 +133,7 @@ impl Device for Hd44780I2c {
         let display_on = self.controller.display_on();
         View::Screen {
             frame: self.controller.ram(),
+            generation: None,
             panel: Panel {
                 on: powered && display_on,
                 inverted: false,

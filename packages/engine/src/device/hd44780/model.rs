@@ -287,6 +287,7 @@ impl Device for Hd44780 {
         let display_on = self.controller.display_on();
         View::Screen {
             frame: self.controller.ram(),
+            generation: None,
             panel: Panel {
                 on: powered && display_on,
                 inverted: false,

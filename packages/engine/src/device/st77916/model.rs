@@ -69,6 +69,8 @@ const PIXEL_FORMAT: &str = "pixel_format";
 struct Frame {
     bytes: Box<[u8]>,
     generations: [u64; BANDS],
+    /// The newest page's generation. Each write moves it, and a copy takes the source's, so
+    /// it is the frame memory's own generation, which the view reports.
     newest: u64,
 }
 
@@ -260,6 +262,7 @@ impl Device for St77916 {
         let stored: u32 = registers.stored.iter().map(|word| word.count_ones()).sum();
         View::Screen {
             frame: self.frame.bytes(),
+            generation: Some(self.frame.newest),
             panel: Panel {
                 on: registers.display_on,
                 inverted: registers.inverted,
