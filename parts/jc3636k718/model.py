@@ -6,14 +6,16 @@ the screen up +Z, the base's ports toward -Y. The instructions give the
 module as 66 x 66 x 26 mm: a round housing 66 across and 26 tall. From the
 bottom up:
 
-- the base, a black disc 10.5 tall (# verify). Its ports face -Y. Seen from
+- the base, a black disc 12 tall (# verify). Its ports face -Y. Seen from
   -Y, left to right: the audio jack, the BOOT slot, USB-C in the middle with
   a row of 7 speaker holes under it, the microphone hole, and the slide
   switch. Their places and sizes are this model's own (# verify).
-- the light band, a milky ring 2 tall (# verify) over the 12 ring LEDs. The
-  LEDs face out right behind it, so the viewer shows each one's glow through
-  it. On the real base they sit on the base board under a light guide.
-- the turning ring, 13.5 tall (# verify), its wall cut in 36 ridges that
+- the light band, a milky ring 2 tall and 0.45 thick (# verify), flush with
+  the wall, over the 12 ring LEDs. The LEDs sit just behind it, tilted 35
+  degrees up from facing straight out, so the viewer shows each one's glow
+  through it from the side and from above. On the real base they sit on the
+  base board under a light guide.
+- the turning ring, 12 tall (# verify), its wall cut in 22 ridges that
   slope down to the right at about 40 degrees (# verify). Its flat top is a
   metal rim about 5 wide around the 55.0 mm cover glass, the LCD module's
   cover glass diameter. The glass sits 0.74 below the rim.
@@ -35,7 +37,7 @@ from cad.geom import box, cyl_z, fuse
 HOUSING_D = 66.0  # instructions, module size 66 x 66 x 26
 HEIGHT = 26.0  # instructions
 R = HOUSING_D / 2.0
-BASE_H = 10.5  # verify
+BASE_H = 12.0  # verify
 BAND_H = 2.0  # verify
 RING_Z = BASE_H + BAND_H
 GLASS_D = 55.0  # LCD module drawing, cover glass
@@ -44,28 +46,27 @@ GLASS_TOP = 25.26  # the ST77916 part's glass: placed at 22.9, 2.36 tall
 GLASS_T = 1.0  # verify
 RIM_CHAMFER = 0.4  # verify
 EDGE_CHAMFER = 1.0  # verify
-RIDGES = 36  # verify
-RIDGE_DEPTH = 0.45  # verify
-RIDGE_DROP = 1.5  # degrees of each ridge's steep face, verify
+RIDGES = 22  # verify
+RIDGE_DEPTH = 0.9  # verify
+RIDGE_DROP = 2.5  # degrees of each ridge's steep face, verify
 RIDGE_SLOPE = 40.0  # degrees from horizontal, verify
-BAND_OUT = 32.4  # a little inside the ring, verify
-BAND_IN = 31.0  # verify
-CORE_R = 30.3  # the LEDs' pads sit on it, verify
+BAND_OUT = R - 0.1  # flush with the wall, verify
+BAND_IN = 32.45  # verify
+CORE_R = 31.5  # the LEDs' pads sit on it, verify
 PCB_R = 25.5  # verify
 PCB_Z = (19.0, 20.6)  # verify
-DECK_Z = 14.0  # the base board's top, verify
 
 # Ports on the base's wall: the angle from -Y toward +X in degrees, the
 # height of the centre, and the size (# verify all).
-JACK = (-74.0, 6.6, 3.6)  # angle, z, diameter
-BOOT = (-29.0, 6.6, 2.8, 1.1)  # angle, z, width, height
-USB = (0.0, 6.4, 9.0, 3.3)  # USB-C receptacle opening 8.94 x 3.26
-SPEAKER = (2.8, 2.8, 1.3, 7)  # z, pitch along the wall, diameter, count
-MIC = (42.0, 6.8, 1.0)
-SWITCH = (76.0, 7.8, 4.0, 1.6)  # angle, z, slot width, slot height
+JACK = (-74.0, 8.1, 3.6)  # angle, z, diameter
+BOOT = (-29.0, 7.4, 2.8, 1.1)  # angle, z, width, height
+USB = (0.0, 7.0, 9.0, 3.3)  # USB-C receptacle opening 8.94 x 3.26
+SPEAKER = (3.6, 2.5, 1.2, 7)  # z, pitch along the wall, diameter, count
+MIC = (42.0, 7.9, 1.0)
+SWITCH = (76.0, 8.5, 4.0, 1.6)  # angle, z, slot width, slot height
 
 _BASE = plastic("#1C1D20")
-_BAND = plastic("#F2EFE6", alpha=0.6, roughness=0.6)
+_BAND = plastic("#F2EFE6", alpha=0.3, roughness=0.6)
 _CORE = plastic("#ECEAE4")
 _RING = srgb("#55585E", finish=Finish.METAL, roughness=0.6)
 _GLASS = plastic("#0B0B0C")  # the ST77916 part's mask, so the border reads as one
@@ -160,7 +161,7 @@ def _ring():
 def jc3636k718_shape():
     base, adds = _base()
     band = cyl_z(0, 0, BASE_H, RING_Z, BAND_OUT) - cyl_z(0, 0, BASE_H, RING_Z, BAND_IN)
-    core = cyl_z(0, 0, BASE_H, RING_Z, CORE_R) + cyl_z(0, 0, RING_Z, DECK_Z, GLASS_D / 2.0)
+    core = cyl_z(0, 0, BASE_H, RING_Z, CORE_R)
     glass = cyl_z(0, 0, GLASS_TOP - GLASS_T, GLASS_TOP, GLASS_D / 2.0) - cyl_z(
         0, 0, GLASS_TOP - GLASS_T - 1.0, GLASS_TOP + 1.0, LCD_D / 2.0
     )

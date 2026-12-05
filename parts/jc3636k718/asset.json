@@ -2,18 +2,18 @@
   "part": "jc3636k718",
   "source": {
     "script": "model.py",
-    "sha256": "d35f614f738fcc71a268d38bfc7cf51a53905747a0575657fffddc794fa3238e",
-    "bytes": 7575
+    "sha256": "0580641fdd6f099f881ca42f3824ce8bbfbfdae18a6de745347282e1b245ab2b",
+    "bytes": 7589
   },
   "files": {
     "jc3636k718.glb": {
-      "sha256": "69ec11535bc7785059cd61be9e9d9ff202792deca049d309c1de0ba9f5a0e048",
-      "bytes": 177052
+      "sha256": "bcb0ebc30c99044191ab6d3f838decf86fe37e2e6cc904a880994528e8454f1e",
+      "bytes": 159316
     }
   },
   "box": {
-    "min": [-33, -32.999992, 0],
-    "max": [33.110496, 32.999922, 26.000001]
+    "min": [-33, -32.999996, 0],
+    "max": [33.110496, 32.997426, 26.000001]
   },
   "kept_nodes": [],
   "draw_calls": 8,
