@@ -3,8 +3,9 @@
 // (catalog Circuit Diagram). On a knob whose ring flicks the lever once a detent, it is the
 // engine's detent_knob: each detent closes one contact for a while and opens it again, and the
 // two are never closed together. It is not a quadrature encoder.
-// Turn it with `@<id>.detents`, a count from where it started, clockwise positive. Which way
-// is clockwise is not verified on a board: the part closes A (terminal 2) for a clockwise detent.
+// Turn it with `@<id>.detents`, a count from where it started, clockwise positive. A clockwise
+// detent closes B (terminal 3) and a counter-clockwise one A (terminal 2), as on a Guition
+// JC3636K718's knob, so the engine's clockwise contact is B.
 // The low time and the detent time are a hand's pace, read on a Guition JC3636K718's knob, not
 // sheet values.
 {
@@ -12,7 +13,7 @@
   "part": "sscm110100",
   "version": "0.1.0",
   "title": "Two-way detector switch, Alps SSCM110100 (knob contacts)",
-  "summary": "Alps SSCM110100 two-way detector switch as a knob's detent contacts: each detent closes A or B to C for low_time, one contact a direction. Set @<id>.detents to turn it.",
+  "summary": "Alps SSCM110100 two-way detector switch as a knob's detent contacts: each detent closes B (clockwise) or A (counter-clockwise) to C for low_time. Set @<id>.detents to turn it.",
   "tags": ["switch", "detector", "knob", "detent", "alps", "sscm", "internal"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -31,7 +32,7 @@
   },
   "model": {
     "kind": "detent_knob",
-    "pins": { "A": "A", "B": "B", "C": "C" },
+    "pins": { "A": "B", "B": "A", "C": "C" },
     "detents": { "value": 0, "unit": "1", "source": "user" },
     "low_time": {
       "value": 80000000000,
@@ -63,9 +64,8 @@
     },
   },
   "not_simulated": [
-    { "what": "which way is clockwise", "why": "No board has shown which contact a clockwise turn closes, and the simulated knob closes A clockwise." },
     { "what": "turning by hand", "why": "A real knob's contact stays closed as long as the hand takes, and the simulated one closes for low_time each detent, one every detent_time." },
-    { "what": "contact bounce", "why": "The catalog gives no bounce, and the simulated contacts change cleanly, as the board captures showed." },
+    { "what": "contact bounce", "why": "After each detent the real knob's other contact bounces for a few microseconds, and the simulated contacts change cleanly." },
     { "what": "50 uA minimum current", "why": "The real switch is rated down to 50 uA at 3 V, and the simulated contacts work at any current and warn only above 1 mA." },
   ],
 }

@@ -10,9 +10,12 @@ expect @knob.lcd.screen shows tests/rest.screen
 expect @knob.px1 rgb(0,0,0)
 expect @knob.px12 rgb(0,0,0)
 # Seven detents clockwise, one every 130 ms, take the value to 35: 35 of 100 is 4.2 of the 12
-# LEDs, so four light in full and the fifth at a fifth.
+# LEDs, so four light in full and the fifth at a fifth. A clockwise detent pulls GPIO1 low.
 set @knob.detents 7
-step 1s
+step 100ms
+expect @knob.GPIO1 low
+expect @knob.GPIO2 high
+step 900ms
 expect serial contains "value=35 mode=warm"
 expect @knob.px4 rgb(255,96,0)
 expect @knob.px5 rgb(51,19,0)
@@ -27,9 +30,13 @@ expect serial contains "value=35 mode=cool"
 expect @knob.px1 rgb(0,128,255)
 expect @knob.px5 rgb(0,25,51)
 expect @knob.lcd.screen shows tests/dial.screen
-# Four detents back take the value to 15, 1.8 LEDs, and the ring dims behind it.
+# Four detents back take the value to 15, 1.8 LEDs, and the ring dims behind it. A
+# counter-clockwise detent pulls GPIO2 low.
 set @knob.detents 3
-step 700ms
+step 100ms
+expect @knob.GPIO2 low
+expect @knob.GPIO1 high
+step 600ms
 expect serial contains "value=15 mode=cool"
 expect @knob.px2 rgb(0,102,204)
 expect @knob.px3 rgb(0,0,0)

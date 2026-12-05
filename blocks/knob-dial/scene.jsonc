@@ -1,8 +1,8 @@
 // A Guition JC3636K718 runs the dial sketch. The board holds everything it drives: the round
 // ST77916 screen on QSPI (GPIO11 to GPIO17), the CST816S touch controller on I2C (GPIO9 SDA,
-// GPIO10 SCL, GPIO7 INT, GPIO8 RST), the backlight on GPIO21, the knob's contacts on GPIO2 and
-// GPIO1, and the ring of 12 WS2812 LEDs on GPIO0. Turn the knob with @knob.detents and touch
-// the glass at @knob.tp.
+// GPIO10 SCL, GPIO7 INT, GPIO8 RST), the backlight on GPIO21, lit while high, the knob's contacts
+// on GPIO1 (clockwise) and GPIO2 (counter-clockwise), and the ring of 12 WS2812 LEDs on GPIO0.
+// Turn the knob with @knob.detents and touch the glass at @knob.tp.
 {
   "format": 1,
   "parts": {

@@ -10,9 +10,10 @@
 // on GPIO21, with R54 10 kohm pulling the gate down. The catalog has no AO3400A, so Q2, R30 and
 // the gate's R54 are not placed and LEDK is wired straight to GPIO21: the panel reads it as the
 // backlight, lit while high, as the switch would light it.
-// The knob: SW2, an Alps SSCM110100, closes EC1_A (GPIO2) or EC1_B (GPIO1) to ground, each with
-// a 10 kohm pull-up (R52, R53). SW1, a second footprint whose contacts reach only the base
-// connector, is not placed.
+// The knob: SW2, an Alps SSCM110100, closes EC1_B (GPIO1) to ground for a clockwise detent and
+// EC1_A (GPIO2) for a counter-clockwise one, as the board shows, each line with a 10 kohm pull-up
+// (R52, R53). SW1, a second footprint whose contacts reach only the base connector, is not
+// placed.
 // Power: the base's ETA6003 charger feeds VCC_OUT, the "5V" pins of the base connector, and a
 // TLV62569 buck makes 3V3 from it, set by R7 100 kohm and R8 22.1 kohm. Both are ideal sources
 // here, so L4, R7, R8, the base's USB-C socket, cell, slide switch and the rail capacitors are
@@ -26,7 +27,7 @@
   "part": "jc3636k718",
   "version": "0.1.0",
   "title": "Guition JC3636K718 round knob display (ESP32-S3)",
-  "summary": "Guition JC3636K718: ESP32-S3R8 with 8 MB PSRAM, 1.8 inch round 360 x 360 ST77916 touch screen, detent knob on GPIO2/GPIO1 and 12 RGB LEDs on GPIO0. Turn @<id>.detents.",
+  "summary": "Guition JC3636K718: ESP32-S3R8 with 8 MB PSRAM, 1.8 inch round 360 x 360 ST77916 touch screen, detent knob on GPIO1 (clockwise)/GPIO2 and 12 RGB LEDs on GPIO0. Turn @<id>.detents.",
   "tags": ["board", "microcontroller", "esp32-s3", "esp32", "esp32s3", "display", "round", "touch", "knob", "st77916", "cst816", "psram", "guition"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -199,8 +200,8 @@
     "GPIO21": "u1.GPIO21",
   },
   "not_simulated": [
-    { "what": "the backlight switch", "why": "The real board lights the backlight through an AO3400A on GPIO21, and the simulated panel reads GPIO21 itself, lit while high. Not verified on a board." },
-    { "what": "which way the knob turns", "why": "No board has shown which contact a clockwise turn closes; the simulated knob closes EC1_A on GPIO2 clockwise." },
+    { "what": "the backlight switch", "why": "The real board lights the backlight through an AO3400A on GPIO21, and the simulated panel reads GPIO21 itself, lit while high as on the board." },
+    { "what": "contact bounce", "why": "After each detent the real knob's other contact bounces for a few microseconds, and the simulated contacts change cleanly." },
     { "what": "detent timing", "why": "A real detent holds its contact as long as a hand takes, and the simulated one holds 80 ms and turns one detent every 130 ms, not verified as typical." },
     { "what": "battery, charging and USB", "why": "The real base charges a cell from USB-C and VCC_OUT follows it from 3.6 V to 4.5 V, and the simulated VCC_OUT holds a full cell's 4.2 V." },
     { "what": "USB serial", "why": "The real board's only port is the S3's own USB through the base, and the simulated console reaches the chip without a socket." },

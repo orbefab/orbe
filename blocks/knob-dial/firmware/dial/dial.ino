@@ -9,17 +9,10 @@
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
 
-// Which knob contact a clockwise turn closes. No board has shown it yet; EC1_A on GPIO2 is
-// assumed. Set it to false if the value runs the wrong way.
-constexpr bool CLOCKWISE_IS_A = true;
-// The level on GPIO21 that lights the backlight. The board drives its backlight switch's gate
-// from GPIO21, so high is assumed to light it.
-constexpr uint8_t BACKLIGHT_ON = HIGH;
-
-constexpr int KNOB_A = 2;
-constexpr int KNOB_B = 1;
-constexpr int CW_PIN = CLOCKWISE_IS_A ? KNOB_A : KNOB_B;
-constexpr int CCW_PIN = CLOCKWISE_IS_A ? KNOB_B : KNOB_A;
+// A clockwise detent pulls the knob's EC1_B contact on GPIO1 low, and a counter-clockwise one
+// its EC1_A contact on GPIO2.
+constexpr int CW_PIN = 1;
+constexpr int CCW_PIN = 2;
 
 constexpr int LCD_SCK = 11;
 constexpr int LCD_CS = 12;
@@ -28,7 +21,7 @@ constexpr int LCD_D1 = 14;
 constexpr int LCD_D2 = 15;
 constexpr int LCD_D3 = 16;
 constexpr int LCD_RST = 17;
-constexpr int LCD_BL = 21;
+constexpr int LCD_BL = 21;  // high lights the backlight
 constexpr int LCD_SIZE = 360;
 constexpr int BUF_ROWS = 36;
 
@@ -130,7 +123,7 @@ static void flush(lv_display_t *d, const lv_area_t *area, uint8_t *pixels)
 static void lcd_begin()
 {
   pinMode(LCD_BL, OUTPUT);
-  digitalWrite(LCD_BL, !BACKLIGHT_ON);
+  digitalWrite(LCD_BL, LOW);
 
   spi_bus_config_t bus = {};
   bus.sclk_io_num = LCD_SCK;
@@ -295,7 +288,7 @@ void setup()
 
   dial_build();
   dial_show();
-  digitalWrite(LCD_BL, BACKLIGHT_ON);
+  digitalWrite(LCD_BL, HIGH);
 
   pinMode(CW_PIN, INPUT_PULLUP);
   pinMode(CCW_PIN, INPUT_PULLUP);
