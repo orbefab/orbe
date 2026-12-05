@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -372,7 +373,7 @@ def main() -> int:
     failed = 0
     with tempfile.TemporaryDirectory(prefix="orbe-client-") as raw:
         work = Path(raw)
-        os.symlink(ROOT / "parts", work / "parts")
+        shutil.copytree(ROOT / "parts", work / "parts")
         (work / "probe-ground.jsonc").write_text(json.dumps(PROBE_GROUND))
         for part_id in parts:
             scene = work / "scene.jsonc"
