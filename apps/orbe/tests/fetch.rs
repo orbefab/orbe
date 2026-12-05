@@ -1501,6 +1501,34 @@ fn a_block_that_lists_a_file_a_block_does_not_ship_writes_nothing() {
     }
 }
 
+/// A record the disk cannot hold as written, with a name too long for it or a name that is a
+/// file and a folder at once, is refused before anything is written.
+#[test]
+fn a_block_whose_files_cannot_all_be_written_writes_nothing() {
+    let long = format!("build/{}.hex", "a".repeat(300));
+    for (rel, said) in [
+        (
+            long.as_str(),
+            "a name longer than the 255 bytes a disk holds",
+        ),
+        (
+            "firmware/NOTICE/x.ino",
+            "lists `firmware/NOTICE` as a file and `firmware/NOTICE/x.ino` inside it as a folder",
+        ),
+    ] {
+        let (_tmp, reg) = cloned_registry();
+        rewrite_record(&reg, "nano-button-led", |record| {
+            put_file(&reg, record, "firmware/NOTICE", b"notice\n");
+            put_file(&reg, record, rel, b"x\n");
+        });
+        let project = tempfile::tempdir().unwrap();
+        let (code, stdout, stderr) = run_on(project.path(), &["add", "nano-button-led"], &reg);
+        assert_eq!(code, 1, "{rel}: {stdout}{stderr}");
+        assert!(stderr.contains(said), "{rel}: {stderr}");
+        assert!(is_empty(project.path()), "{rel}: something was written");
+    }
+}
+
 /// Text from a registry that holds a control character is refused, and the refusal never
 /// prints it: in a record, in an index row, escaped in a part file, or in a Block's README.
 #[test]

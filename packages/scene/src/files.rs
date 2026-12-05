@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use crate::catalog;
@@ -115,6 +115,52 @@ impl Files {
         }
     }
 
+    /// The bytes of the file at `path` when that file is inside the folder `home`, after every
+    /// link. `Ok(None)` when it is not. On disk the file is opened once, and the check and the
+    /// read both use that handle, so a link swapped after the check cannot hand over another
+    /// file.
+    pub(crate) fn read_inside(&self, path: &Path, home: &Path) -> io::Result<Option<Vec<u8>>> {
+        self.read_inside_with(path, home, || {})
+    }
+
+    /// [`Files::read_inside`], calling `opened` between the open and the check.
+    fn read_inside_with(
+        &self,
+        path: &Path,
+        home: &Path,
+        opened: impl FnOnce(),
+    ) -> io::Result<Option<Vec<u8>>> {
+        let home = if home.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            home
+        };
+        match &self.store {
+            Store::Disk => {
+                let mut file = fs::File::open(path)?;
+                opened();
+                // The handle is the file `path` names now only when the file at its real path,
+                // inside `home`, has the handle's device and inode.
+                let real = path.canonicalize()?;
+                if !real.starts_with(home.canonicalize()?)
+                    || !same_file(&file.metadata()?, &fs::metadata(&real)?)
+                {
+                    return Ok(None);
+                }
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)?;
+                Ok(Some(bytes))
+            }
+            Store::Memory(_) => {
+                let real = self.real(path)?;
+                if !real.starts_with(self.real(home)?) {
+                    return Ok(None);
+                }
+                self.read(&real).map(Some)
+            }
+        }
+    }
+
     /// The file as UTF-8 text. A leading byte order mark is dropped, so a scene or a test
     /// an editor saved with one still parses.
     pub fn read_to_string(&self, path: &Path) -> io::Result<String> {
@@ -175,6 +221,19 @@ pub(crate) fn strip_bom(text: String) -> String {
         Some(rest) => rest.to_string(),
         None => text,
     }
+}
+
+/// Whether two opens reached the same file: the same device and inode.
+#[cfg(unix)]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+/// Without a device and inode to compare, no two opens are known to reach the same file.
+#[cfg(not(unix))]
+fn same_file(_: &fs::Metadata, _: &fs::Metadata) -> bool {
+    false
 }
 
 fn disk_kind(meta: &fs::Metadata) -> Kind {
@@ -403,6 +462,42 @@ mod tests {
         );
         assert_eq!(memory.read(&through).unwrap(), b"A");
         assert_eq!(disk.real(&through).unwrap(), memory.real(&through).unwrap());
+    }
+
+    /// A link swapped between the open and the check never hands over the file outside: the
+    /// check is on the file the handle opened, not on whatever the path names by then.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_swapped_after_the_open_never_reads_outside() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("project");
+        fs::create_dir(&home).unwrap();
+        fs::write(home.join("inside.hex"), b"IN").unwrap();
+        fs::write(tmp.path().join("outside.hex"), b"OUT").unwrap();
+        let alias = home.join("alias.hex");
+        let point = |target: &Path| {
+            let next = home.join("next.hex");
+            symlink(target, &next).unwrap();
+            fs::rename(&next, &alias).unwrap();
+        };
+        let disk = Files::disk();
+        let inside = home.join("inside.hex");
+        let outside = tmp.path().join("outside.hex");
+
+        point(&inside);
+        assert_eq!(disk.read_inside(&alias, &home).unwrap().unwrap(), b"IN");
+        point(&outside);
+        assert_eq!(disk.read_inside(&alias, &home).unwrap(), None);
+
+        // Opened outside, then pointed back inside before the check.
+        point(&outside);
+        let read = disk.read_inside_with(&alias, &home, || point(&inside));
+        assert_eq!(read.unwrap(), None);
+        // Opened inside, then pointed outside before the check.
+        point(&inside);
+        let read = disk.read_inside_with(&alias, &home, || point(&outside));
+        assert_eq!(read.unwrap(), None);
     }
 
     fn outcome(result: io::Result<impl Sized>) -> Result<(), io::ErrorKind> {

@@ -109,8 +109,8 @@ pub(crate) fn convert(
             };
             let bytes = match &arg.catalog {
                 Some(id) => catalog_bytes(files, id, rel),
-                None => match in_home(files, home, &arg.dir, rel) {
-                    Some(path) => files.read(&path).ok(),
+                None => match read_in_home(files, home, &arg.dir, rel) {
+                    Some(read) => read.ok(),
                     None => return Err(fail(outside_message(rel), OUTSIDE_HINT)),
                 },
             };
@@ -150,8 +150,39 @@ pub(crate) fn outside_message(rel: &str) -> String {
 
 /// `rel`, written in a file in `dir`, as a path inside `home`. `None` when it leaves `home`:
 /// an absolute path, a `..` that steps out of `home` at any point, or a link that leads out of
-/// it. A path that names nothing is returned, so reading it reports the missing file.
+/// it. A path that names nothing is returned, so reading it reports the missing file. A read
+/// goes through [`read_in_home`], since what this path names can change after the check.
 pub(crate) fn in_home(files: &Files, home: &Path, dir: &Path, rel: &str) -> Option<PathBuf> {
+    let path = written_in_home(home, dir, rel)?;
+    let here = if home.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        home
+    };
+    if let (Ok(real), Ok(real_home)) = (files.real(&path), files.real(here))
+        && !real.starts_with(&real_home)
+    {
+        return None;
+    }
+    Some(path)
+}
+
+/// The bytes of `rel`, written in a file in `dir`, from the file inside `home` it names when
+/// it is read. `None` when it leaves `home` the way [`in_home`] refuses, checked on the file
+/// the bytes come from.
+pub(crate) fn read_in_home(
+    files: &Files,
+    home: &Path,
+    dir: &Path,
+    rel: &str,
+) -> Option<std::io::Result<Vec<u8>>> {
+    let path = written_in_home(home, dir, rel)?;
+    files.read_inside(&path, home).transpose()
+}
+
+/// `rel`, written in a file in `dir`, joined onto `home` with every `.` and `..` applied, or
+/// `None` when it is absolute or a `..` steps out of `home`. Links are not followed.
+fn written_in_home(home: &Path, dir: &Path, rel: &str) -> Option<PathBuf> {
     let written = Path::new(rel);
     if written.has_root() || written.is_absolute() {
         return None;
@@ -172,20 +203,11 @@ pub(crate) fn in_home(files: &Files, home: &Path, dir: &Path, rel: &str) -> Opti
             Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    let path = names
-        .iter()
-        .fold(home.to_path_buf(), |path, name| path.join(name));
-    let here = if home.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        home
-    };
-    if let (Ok(real), Ok(real_home)) = (files.real(&path), files.real(here))
-        && !real.starts_with(&real_home)
-    {
-        return None;
-    }
-    Some(path)
+    Some(
+        names
+            .iter()
+            .fold(home.to_path_buf(), |path, name| path.join(name)),
+    )
 }
 
 /// The bytes of `rel` in the catalog copy of `id`. The path stays inside that part's folder.

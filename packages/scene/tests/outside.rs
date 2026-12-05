@@ -161,15 +161,24 @@ fn a_scene_in_memory_reads_only_inside_its_folder() {
 }
 
 #[test]
-fn project_path_gives_the_same_refusal() {
+fn read_project_file_gives_the_same_refusal() {
     let outer = project();
     let root = outer.path().join("project");
     let files = Files::disk();
     assert_eq!(
-        orbe_scene::project_path(&files, &root, "build/button.ino.hex").unwrap(),
-        root.join("build/button.ino.hex")
+        orbe_scene::read_project_file(&files, &root, "build/button.ino.hex")
+            .unwrap()
+            .unwrap(),
+        fs::read(root.join("build/button.ino.hex")).unwrap()
     );
-    let (message, hint) = orbe_scene::project_path(&files, &root, "../outside.hex").unwrap_err();
+    symlink(
+        outer.path().join("outside.hex"),
+        root.join("build/link.hex"),
+    )
+    .unwrap();
+    assert!(orbe_scene::read_project_file(&files, &root, "build/link.hex").is_err());
+    let (message, hint) =
+        orbe_scene::read_project_file(&files, &root, "../outside.hex").unwrap_err();
     assert_eq!(
         message,
         "`../outside.hex` is outside the project's folder, and a project reads only its own files"

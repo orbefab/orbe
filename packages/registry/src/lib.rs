@@ -542,6 +542,9 @@ pub fn path_problem(path: &str) -> Option<&'static str> {
         if segment.ends_with(['.', ' ']) {
             return Some("a name that ends in a dot or a space");
         }
+        if segment.len() > 255 {
+            return Some("a name longer than the 255 bytes a disk holds");
+        }
         if is_device(segment.split('.').next().unwrap_or(segment)) {
             return Some("a name Windows keeps for a device");
         }
@@ -853,6 +856,16 @@ pub fn validate_record(
                 "lists `{}` at `{}`, and the file's url is `{want}`",
                 file.path, file.url
             ));
+        }
+    }
+    // A name is a file or a folder, not both, so writing the record cannot stop part way.
+    for path in &paths {
+        for (at, _) in path.match_indices('/') {
+            if let Some(file) = folded.get(&path[..at].to_lowercase()) {
+                return Err(format!(
+                    "lists `{file}` as a file and `{path}` inside it as a folder"
+                ));
+            }
         }
     }
     if let Some(folder) = folder {
