@@ -391,3 +391,46 @@ fn a_block_installs_alone() {
     );
     assert_eq!(fs::read_dir(project.path()).unwrap().count(), 0);
 }
+
+/// A test reads a screen file by its path from the scene's folder, and only inside that folder,
+/// the way the scene reader reads a file param.
+#[test]
+fn a_screen_file_outside_the_project_is_refused() {
+    let outer = tempfile::tempdir().unwrap();
+    let dir = outer.path().join("project");
+    fs::create_dir(&dir).unwrap();
+    let run = orbe(&dir, &["add", "nano-oled"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    fs::copy(
+        dir.join("tests/hello.screen"),
+        outer.path().join("hello.screen"),
+    )
+    .unwrap();
+    let test = dir.join("tests/hello.test");
+    let text = fs::read_to_string(&test).unwrap();
+    let written = "shows tests/hello.screen";
+    assert!(text.contains(written), "{text}");
+    for (path, link) in [("../hello.screen", false), ("tests/link.screen", true)] {
+        if link {
+            symlink(
+                outer.path().join("hello.screen"),
+                dir.join("tests/link.screen"),
+            )
+            .unwrap();
+        }
+        fs::write(&test, text.replace(written, &format!("shows {path}"))).unwrap();
+        let run = orbe(&dir, &["test"]);
+        assert_eq!(run.code, 1, "{path}: {}{}", run.stdout, run.stderr);
+        let printed = format!("{}{}", run.stdout, run.stderr);
+        assert!(
+            printed.contains(&format!(
+                "`{path}` is outside the project's folder, and a project reads only its own files"
+            )) && printed.contains("copy the file into the project's folder"),
+            "{path}: {printed}"
+        );
+    }
+    fs::remove_file(dir.join("tests/link.screen")).unwrap();
+    fs::write(&test, &text).unwrap();
+    let run = orbe(&dir, &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}

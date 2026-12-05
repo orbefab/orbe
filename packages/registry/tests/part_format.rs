@@ -42,7 +42,7 @@ fn every_part_under_parts_loads_in_a_format_this_binary_reads() {
             .iter()
             .find(|card| card.name == *id)
             .unwrap_or_else(|| panic!("{id} is in parts/ and has no card"));
-        let scene = scene_for(&root, card, has_ground(&text));
+        let scene = scene_for(&root, dir.path(), card, has_ground(&text));
         let path = dir.path().join("scene.jsonc");
         fs::write(&path, &scene).unwrap();
         match orbe_scene::read(&Files::disk(), &path) {
@@ -152,9 +152,9 @@ fn top_level<'a>(text: &'a str, key: &str) -> Option<JsonValue<'a>> {
         .map(|(_, value)| value)
 }
 
-fn scene_for(root: &Path, card: &orbe_scene::Card, own_ground: bool) -> String {
+fn scene_for(root: &Path, probe: &Path, card: &orbe_scene::Card, own_ground: bool) -> String {
     let mut parts = Map::new();
-    parts.insert("u1".into(), Value::Object(instance(root, card)));
+    parts.insert("u1".into(), Value::Object(instance(root, probe, card)));
     let mut scene = Map::new();
     scene.insert("format".into(), json!(scene_format()));
     if !own_ground {
@@ -167,7 +167,7 @@ fn scene_for(root: &Path, card: &orbe_scene::Card, own_ground: bool) -> String {
     serde_json::to_string_pretty(&Value::Object(scene)).unwrap()
 }
 
-fn instance(root: &Path, card: &orbe_scene::Card) -> Map<String, Value> {
+fn instance(root: &Path, probe: &Path, card: &orbe_scene::Card) -> Map<String, Value> {
     let mut object = Map::new();
     object.insert("type".into(), Value::String(card.name.clone()));
     for param in card.params.iter().filter(|param| param.required) {
@@ -179,7 +179,7 @@ fn instance(root: &Path, card: &orbe_scene::Card) -> Map<String, Value> {
                 serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.clone()))
             }
             Literal::Name(name) if param.file.is_some() => {
-                Value::String(flat_example(root, &card.name, &param.name, name))
+                Value::String(flat_example(root, probe, &card.name, &param.name, name))
             }
             Literal::Name(name) => Value::String(name.clone()),
             Literal::Bool(value) => Value::Bool(*value),
@@ -189,9 +189,11 @@ fn instance(root: &Path, card: &orbe_scene::Card) -> Map<String, Value> {
     object
 }
 
-/// `parts/<id>/<file>` in this test's flat catalog. A param that only passes its value on
-/// names the file in the folder of the part that declares it.
-fn flat_example(root: &Path, id: &str, param: &str, file: &str) -> String {
+/// The example `<file>` of `parts/<id>/` in this test's flat catalog, copied into the probe
+/// project as `examples/<id>/<file>`, since a scene reads only files inside its folder and the
+/// probe's `parts/` is a link out of it. A param that only passes its value on names the file
+/// in the folder of the part that declares it.
+fn flat_example(root: &Path, probe: &Path, id: &str, param: &str, file: &str) -> String {
     let mut current = id.to_string();
     let mut name = param.to_string();
     for _ in 0..16 {
@@ -203,7 +205,7 @@ fn flat_example(root: &Path, id: &str, param: &str, file: &str) -> String {
             break;
         };
         if owns_param(&value, &name) {
-            return format!("parts/{current}/{file}");
+            break;
         }
         let Some((child, child_param)) = passed_to(&value, &name) else {
             break;
@@ -211,7 +213,10 @@ fn flat_example(root: &Path, id: &str, param: &str, file: &str) -> String {
         current = child;
         name = child_param;
     }
-    format!("parts/{current}/{file}")
+    let copy = probe.join("examples").join(&current).join(file);
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    fs::copy(root.join("parts").join(&current).join(file), &copy).unwrap();
+    format!("examples/{current}/{file}")
 }
 
 fn owns_param(part: &Value, name: &str) -> bool {

@@ -2,6 +2,7 @@
 //! whether it holds now.
 
 use std::fmt::Write;
+use std::io;
 use std::path::Path;
 
 use orbe_engine::name::Ref as EngineRef;
@@ -959,13 +960,22 @@ impl Open {
     /// `.` dark, as `get` writes them.
     fn picture(&self, file: &str) -> Result<Vec<String>, Error> {
         let dir = Path::new(&self.scene).parent().unwrap_or(Path::new(""));
-        let text = self.files.read_to_string(&dir.join(file)).map_err(|err| {
-            Error::new(
-                Code::NoReading,
-                format!("cannot read `{file}`: {err}"),
-                "name a file by its path from the scene's folder, with the rows `get` prints for the screen",
-            )
-        })?;
+        let read = orbe_scene::read_project_file(&self.files, dir, file)
+            .map_err(|(message, hint)| Error::new(Code::NoReading, message, hint))?;
+        let text = read
+            .and_then(|bytes| {
+                String::from_utf8(bytes)
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))
+            })
+            .map_err(|err| {
+                Error::new(
+                    Code::NoReading,
+                    format!("cannot read `{file}`: {err}"),
+                    "name a file by its path from the scene's folder, with the rows `get` prints for the screen",
+                )
+            })?;
+        // An editor may save a byte order mark first. It is not a row.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         Ok(text
             .lines()
             .map(|row| row.trim_end().to_string())

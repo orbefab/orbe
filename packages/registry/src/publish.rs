@@ -15,7 +15,7 @@ use orbe_scene::{Missing, Version};
 use crate::item::{Index, Item, Kind};
 use crate::{
     BlockGaps, Error, Gaps, INDEX, INDEX_SCHEMA, ITEM_SCHEMA, Notice, Registry, Report, json,
-    validate_index,
+    read_item, validate_index,
 };
 
 /// One release tag: the orbe version it shipped, the part formats that orbe reads, and the
@@ -289,8 +289,7 @@ pub fn read_built(dir: &Path) -> Result<Registry, Error> {
         if path.contains('/') || !path.ends_with(".json") || !path.contains('@') {
             continue;
         }
-        let item: Item = serde_json::from_slice(bytes)
-            .map_err(|error| Error::Invalid(format!("{path} is not a registry record: {error}")))?;
+        let item = read_item(bytes).map_err(|detail| Error::Invalid(format!("{path} {detail}")))?;
         items.push(item);
     }
     if items.is_empty() {
