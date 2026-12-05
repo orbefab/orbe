@@ -45,6 +45,7 @@ A command does what it names and nothing in the background. Where `orbe` could g
 - `joints` say what moves, such as a button's plunger, and `controls.press` names the joint it drives. Joints between two parts come later.
 - A number param with `"live": true` changes while a session runs, as a person turns a potentiometer's knob. The part file says so, not the session, so a later part opts in the same way. A live param has both bounds, or none and a `step`, as an encoder's detent count, sets the one field the engine moves in place on its kind, such as a potentiometer's `/position`, and sits on a part whose model is one engine part. A joint that turns `by` that param follows it, half its `range` each way from where the model draws it at the middle of the param's range.
 - Versions are three numbers. A patch or minor version can't change a passing test.
+- A release is a patch when nothing under `packages/` and `Cargo.lock` changed since the last tag, and a minor otherwise. `scripts/next-version.sh` prints the next version by that rule. The release takes it, and the registry names it on a part whose format no tag reads, so the catalog never asks for a patch that will not ship.
 - Parts that share an engine model, such as two packages of one chip, each hold a copy of its values. A check keeps the copies equal.
 
 ## Catalog and projects (Nov 4 2026)

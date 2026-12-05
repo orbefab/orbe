@@ -2,9 +2,10 @@
 //!
 //! The manifest is a JSON array. Each entry names one release:
 //! `{"version":"0.2.0","formats":[1,2,3],"dir":"/path/to/registry"}`.
-//! `dir` is the folder `orbe registry build` wrote for that tag. One entry may add
-//! `"tree": true`: the registry of the working tree, named as the next release. It fails the
-//! run when it changes an item a tag published without raising that item's version. It is
+//! `dir` is the folder `orbe registry build` wrote for that tag. One entry adds
+//! `"tree": true`: the registry of the working tree, named as the next release, the version
+//! `scripts/next-version.sh` prints. A format no tag reads names that version. The tree fails
+//! the run when it changes an item a tag published without raising that item's version. It is
 //! merged as a release only with `--with-tree`.
 
 use std::env;
@@ -50,8 +51,10 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    if entries.iter().filter(|entry| entry.tree).count() > 1 {
-        eprintln!("publish: {manifest} names more than one working tree");
+    if entries.iter().filter(|entry| entry.tree).count() != 1 {
+        eprintln!(
+            "publish: {manifest} names no working tree, or more than one. The tree entry names the next release"
+        );
         return ExitCode::from(1);
     }
     let mut releases = Vec::new();
@@ -75,23 +78,23 @@ fn main() -> ExitCode {
             releases.push(release);
         }
     }
-    if let Some(tree) = tree {
-        let stale = unbumped(&releases, &tree.registry);
-        if !stale.is_empty() {
-            for line in &stale {
-                eprintln!("publish: {line}");
-            }
-            eprintln!(
-                "publish: {} items changed without a new version, so `orbe add` would keep installing the published bytes",
-                stale.len()
-            );
-            return ExitCode::from(1);
+    let tree = tree.expect("the manifest names one working tree");
+    let next = tree.version.clone();
+    let stale = unbumped(&releases, &tree.registry);
+    if !stale.is_empty() {
+        for line in &stale {
+            eprintln!("publish: {line}");
         }
-        if with_tree {
-            releases.push(tree);
-        }
+        eprintln!(
+            "publish: {} items changed without a new version, so `orbe add` would keep installing the published bytes",
+            stale.len()
+        );
+        return ExitCode::from(1);
     }
-    let merged = match publish(&releases) {
+    if with_tree {
+        releases.push(tree);
+    }
+    let merged = match publish(&releases, &next) {
         Ok(merged) => merged,
         Err(error) => {
             eprintln!("publish: {error}");
