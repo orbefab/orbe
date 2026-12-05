@@ -13,6 +13,12 @@ export interface Channels {
   /** Each screen part, by its reading `"of": "screen"`. Absent when the scene has none. */
   readonly screens?: readonly Ref[];
   readonly switches: readonly Ref[];
+  /** Per `screens`, the touch controller a finger on that glass presses, as `orbe press <ref>
+   * <x> <y>` names it, else null. A screen's controller is the one touch controller in the
+   * nearest part that holds the screen and any touch controller, or in the scene when no part
+   * does. A point is a pixel of the glass, from 0 at the left and top. Absent when no screen has
+   * one. */
+  readonly touch?: readonly (Ref | null)[];
 }
 
 /** The session ended, with why, such as `` `orbe close` ended the session``. Nothing follows. */
@@ -25,6 +31,9 @@ export interface ClosedMessage {
  * @btn1` would be. */
 export type Command =
   | { readonly cmd: "press"; readonly ref: Ref }
+  /** A finger at a point on a touch controller, such as `@tp`, in its own coordinates, as `orbe
+   * press @tp 180 90`. A press while the finger is down moves it there. `release` lifts it. */
+  | { readonly cmd: "press"; readonly ref: Ref; readonly x: number; readonly y: number }
   | { readonly cmd: "release"; readonly ref: Ref }
   | { readonly cmd: "play" }
   | { readonly cmd: "pause" }

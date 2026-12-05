@@ -107,6 +107,21 @@ const suites: Record<string, PlaywrightTestConfig> = {
       reuseExistingServer: false,
     },
   },
+  touch: {
+    ...shared,
+    testDir: "apps/viewer/e2e",
+    testMatch: "touch.spec.ts",
+    use: { ...shared.use, viewport: { width: 1280, height: 720 } },
+    webServer: {
+      command: "node e2e/headed-server.mjs",
+      env: { ...process.env, ORBE_SCENE: "e2e/touch/scene.jsonc" },
+      wait: { stdout: /ORBE_SHOW_READY=1/ },
+      stdout: "pipe",
+      gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
+      timeout: 60_000,
+      reuseExistingServer: false,
+    },
+  },
   site: siteSuite(),
 };
 

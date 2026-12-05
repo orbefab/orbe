@@ -22,13 +22,13 @@ use orbe_engine::name::{Name, Quantity, Ref as EngineRef};
 
 use orbe_engine::finite::Finite;
 use orbe_engine::{
-    EdgeCursor, Input, Planned, Probe, Refused, Rejected, Session, Setting, Status, SupplyMark,
-    WorldChange,
+    DeviceEvent, EdgeCursor, Input, Planned, Probe, Refused, Rejected, Session, Setting, Status,
+    SupplyMark, WorldChange,
 };
-use orbe_model::Time;
+use orbe_model::{Time, Value as FieldValue};
 use orbe_scene::{Files, MapParam, RefMap, View};
 
-use crate::command::{Command, ParamSet, Step, WorldSet};
+use crate::command::{Command, ParamSet, Step, Touch, WorldSet};
 use crate::condition::Unit;
 use crate::duration::Duration;
 use crate::reply::{
@@ -38,6 +38,7 @@ use crate::reply::{
 use crate::target::{
     Ref, Target, angle_reading, digit_reading, hz_reading, lcd_engine, live_params,
     missing_quantity_hint, names, one_engine, reports_hint, resolve, rgb_reading, text_reading,
+    touch_engine,
 };
 
 mod bound;
@@ -81,6 +82,9 @@ struct Open {
     /// Each switch's contact edges, as `(at_ps, closed)`, after its initial contact: the
     /// scene's events and each input `apply` landed. Bounce is left out.
     contacts: BTreeMap<String, (bool, Vec<(u64, bool)>)>,
+    /// Each touch controller's finger after its last input, by engine part. A controller starts
+    /// with no finger on it.
+    fingers: Fingers,
     /// Time runs at real speed between commands, since a `play`.
     playing: bool,
     /// What `play`'s ticks ran, from where that stretch started. The CLI's next `pause` or
@@ -128,6 +132,25 @@ struct Open {
     /// only when that moves.
     glass: frame::Drawn,
 }
+
+/// Each touch controller's finger, by engine part.
+type Fingers = BTreeMap<String, Finger>;
+
+/// Where a touch controller's finger is: down at `(x, y)`, or lifted from there, and where its
+/// last report landed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Finger {
+    x: u16,
+    y: u16,
+    down: bool,
+    at: Option<Time>,
+}
+
+/// How often a touch controller reports its finger: 10 ms. Hynitron's CST816S datasheet V1.3
+/// gives a refresh rate above 100 Hz and no closer figure. A controller scans the panel and
+/// reports what a scan saw, so a touch lands at least this long after the controller's
+/// previous one, and a press and a release sent together read as a tap of this length.
+pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
@@ -185,7 +208,11 @@ impl Live {
                 Data::None,
             )),
             (Command::Press(r), Some(open)) => open.contact(r, true),
-            (Command::Release(r), Some(open)) => open.contact(r, false),
+            (Command::Touch(touch), Some(open)) => open.touch(&touch.target, Some(touch)),
+            (Command::Release(r), Some(open)) => match open.touch_part(r) {
+                Some(_) => open.touch(r, None),
+                None => open.contact(r, false),
+            },
             (Command::Set(set), Some(open)) => open.set(set),
             (Command::SetParam(set), Some(open)) => open.set_param(set),
             (Command::Get(r), Some(open)) => open.get(r).map(Data::Got).map_err(fail),
@@ -610,6 +637,7 @@ impl Open {
             refs,
             view,
             channels: frame::Bound::default(),
+            fingers: Fingers::new(),
             contacts,
             playing: false,
             unlisted: None,
@@ -633,6 +661,13 @@ impl Open {
             network_names,
             glass: frame::Drawn::default(),
         };
+        open.fingers = open
+            .refs
+            .parts
+            .values()
+            .filter_map(touch_engine)
+            .map(|engine| (engine.to_string(), Finger::default()))
+            .collect();
         open.channels = open.bind_channels();
         open.listed_supply = open.engine.supply_marks(&open.engine.probe());
         Ok(open)
@@ -789,12 +824,21 @@ impl Open {
     }
 
     fn declare(&mut self, planned: &[(Command, Duration)]) {
+        let mut fingers = self.fingers.clone();
         let planned: Vec<Planned> = planned
             .iter()
             .filter_map(|(command, at)| {
                 let at = Time::from_ps(at.as_ps());
+                let mut finger = |r: &Ref, touch: Option<&Touch>| {
+                    let (_, engine, finger, input) =
+                        self.touch_input(r, touch, at, &fingers).ok()?;
+                    fingers.insert(engine, finger);
+                    Some(input)
+                };
                 let input = match command {
                     Command::Press(r) => self.contact_input(r, true, at).ok()?.1,
+                    Command::Touch(touch) => finger(&touch.target, Some(touch))?,
+                    Command::Release(r) if self.touch_part(r).is_some() => finger(r, None)?,
                     Command::Release(r) => self.contact_input(r, false, at).ok()?.1,
                     Command::SetParam(set) => self.param_input(set, at).ok()?.1,
                     Command::Set(set) => return Some(Planned::World(world_change(set, at))),
@@ -830,6 +874,13 @@ impl Open {
     }
 
     fn contact(&mut self, r: &Ref, pressed: bool) -> Outcome {
+        if pressed && let Some((path, _)) = self.touch_part(r) {
+            return Err(fail(Error::new(
+                Code::Usage,
+                format!("`{path}` is a touch controller, which a finger presses at a point"),
+                format!("press it at a point in its coordinates, such as `press @{path} 180 90`"),
+            )));
+        }
         let (path, input) = self
             .contact_input(r, pressed, self.engine.now())
             .map_err(fail)?;
@@ -844,6 +895,119 @@ impl Open {
         let data = Data::Landed {
             target: path,
             pressed,
+            landed_ps: applied.at.as_ps(),
+        };
+        match applied.status {
+            Status::Faulted => Err(failed(self.faulted(), data)),
+            _ => Ok(data),
+        }
+    }
+
+    /// The part `r` names and its engine part, when that part is a touch controller.
+    fn touch_part(&self, r: &Ref) -> Option<(String, String)> {
+        let Ok(Target::Part(path)) = self.resolve(r) else {
+            return None;
+        };
+        let engine = touch_engine(&self.refs.parts[&path])?.to_string();
+        Some((path, engine))
+    }
+
+    /// The input a finger on the touch controller `r` makes at `at`, or a report period after
+    /// the controller's last report when that is later: down at `touch`'s point, or lifted from
+    /// where `fingers` holds it when `touch` is `None`. Returns the part's path, its engine part
+    /// and the finger after the input.
+    fn touch_input(
+        &self,
+        r: &Ref,
+        touch: Option<&Touch>,
+        at: Time,
+        fingers: &Fingers,
+    ) -> Result<(String, String, Finger, Input), Error> {
+        let Some((path, engine)) = self.touch_part(r) else {
+            let Target::Part(path) = self.resolve(r)? else {
+                return Err(Error::new(
+                    Code::NotSettable,
+                    format!("{r} is not a part"),
+                    "press a touch controller by its part name at a point, such as `press @tp 180 90`",
+                ));
+            };
+            return Err(Error::new(
+                Code::NotSettable,
+                format!("`{path}` is not a touch controller, so it takes no point"),
+                "only a touch controller, such as a CST816, takes a point",
+            ));
+        };
+        let last = fingers.get(&engine).copied().unwrap_or_default();
+        let at = last.at.map_or(at, |last| {
+            at.max(Time::from_ps(
+                last.as_ps().saturating_add(TOUCH_REPORT.as_ps()),
+            ))
+        });
+        let finger = match touch {
+            Some(touch) => Finger {
+                x: touch.x,
+                y: touch.y,
+                down: true,
+                at: Some(at),
+            },
+            None if last.down => Finger {
+                down: false,
+                at: Some(at),
+                ..last
+            },
+            None => {
+                return Err(Error::new(
+                    Code::NoChange,
+                    format!("no finger is on `{path}`"),
+                    format!("put one down first, such as `press @{path} 180 90`"),
+                ));
+            }
+        };
+        let input = Input {
+            part: engine_name(&engine),
+            at,
+            setting: Setting::Event(DeviceEvent {
+                name: "touch".into(),
+                fields: vec![
+                    ("x".into(), FieldValue::Int(finger.x.into())),
+                    ("y".into(), FieldValue::Int(finger.y.into())),
+                    ("down".into(), FieldValue::Bool(finger.down)),
+                ],
+            }),
+        };
+        Ok((path, engine, finger, input))
+    }
+
+    /// Puts a finger down on the touch controller `r` at `touch`'s point, or moves it there, or
+    /// lifts it when `touch` is `None`.
+    fn touch(&mut self, r: &Ref, touch: Option<&Touch>) -> Outcome {
+        let (path, engine, finger, input) = self
+            .touch_input(r, touch, self.engine.now(), &self.fingers)
+            .map_err(fail)?;
+        let applied = self.engine.apply(&input).map_err(|e| {
+            let error = match e {
+                Rejected::Value(_) => Error::new(
+                    Code::Value,
+                    format!(
+                        "the engine refused the point ({}, {}) for `{path}`",
+                        finger.x, finger.y
+                    ),
+                    "a touch controller takes x and y from 0 to 4095",
+                ),
+                other => rejected(other, &path),
+            };
+            fail(error)
+        })?;
+        let finger = Finger {
+            at: Some(applied.at),
+            ..finger
+        };
+        self.fingers.insert(engine, finger);
+        let data = Data::Touched {
+            target: path,
+            x: finger.x,
+            y: finger.y,
+            down: finger.down,
             landed_ps: applied.at.as_ps(),
         };
         match applied.status {

@@ -1,0 +1,15 @@
+// A test CST816 touch controller with the values of packages/engine/tests/circuits/esp32s3-touch.
+{
+  "format": 7,
+  "pins": { "VCC": [1], "GND": [2], "SCL": [3], "SDA": [4], "INT": [5], "RST": [6] },
+  "model": {
+    "kind": "cst816",
+    "pins": { "VCC": "VCC", "GND": "GND", "SCL": "SCL", "SDA": "SDA", "INT": "INT", "RST": "RST" },
+    "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "the open-drain low stage as a resistance into GND" } } },
+    "low_resistance": { "value": 133.3, "unit": "ohm", "source": { "closed_form": { "note": "the value of packages/engine/tests/circuits/esp32s3-touch" } } },
+    "input_threshold": {
+      "low": { "value": 0.3, "unit": "1", "source": { "closed_form": { "note": "the value of packages/engine/tests/circuits/esp32s3-touch" } } },
+      "high": { "value": 0.7, "unit": "1", "source": { "closed_form": { "note": "the value of packages/engine/tests/circuits/esp32s3-touch" } } }
+    }
+  }
+}

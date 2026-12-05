@@ -283,7 +283,8 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
     planarUv(glass);
     const materials = ownMaterials(glass);
     darkGlass(materials);
-    screens.push({ materials, channel, shown: undefined, texture: undefined });
+    const touch = scene.channels.touch?.[channel] ?? undefined;
+    screens.push({ materials, channel, glass, ...(touch === undefined || touch === null ? {} : { touch }), shown: undefined, texture: undefined });
   }
   const press = part.controls.press;
   const switchChannel = scene.channels.switches.indexOf(ref);
