@@ -47,7 +47,10 @@ def cylinder(radius, height):
 
 
 def main():
-    meshes = [("body", cylinder(BODY_R, BODY_H), [0.08, 0.08, 0.09, 1.0], 0.6), ("glass", disc(GLASS_R, GLASS_Z), [0.02, 0.02, 0.02, 1.0], 0.1)]
+    meshes = [
+        ("body", cylinder(BODY_R, BODY_H), [0.08, 0.08, 0.09, 1.0], 0.6),
+        ("glass", disc(GLASS_R, GLASS_Z), [0.02, 0.02, 0.02, 1.0], 0.1),
+    ]
     binary = bytearray()
     gltf = {
         "asset": {"version": "2.0", "generator": "e2e/touch/parts/round-panel/glb.py"},
@@ -71,19 +74,44 @@ def main():
     for name, (positions, normals, indices), colour, roughness in meshes:
         flat = [v for p in positions for v in p]
         pos = view(struct.pack(f"<{len(flat)}f", *flat), 34962)
-        gltf["accessors"].append({
-            "bufferView": pos, "componentType": 5126, "count": len(positions), "type": "VEC3",
-            "min": [min(p[i] for p in positions) for i in range(3)],
-            "max": [max(p[i] for p in positions) for i in range(3)],
-        })
+        gltf["accessors"].append(
+            {
+                "bufferView": pos,
+                "componentType": 5126,
+                "count": len(positions),
+                "type": "VEC3",
+                "min": [min(p[i] for p in positions) for i in range(3)],
+                "max": [max(p[i] for p in positions) for i in range(3)],
+            }
+        )
         flat = [v for n in normals for v in n]
         nor = view(struct.pack(f"<{len(flat)}f", *flat), 34962)
         gltf["accessors"].append({"bufferView": nor, "componentType": 5126, "count": len(normals), "type": "VEC3"})
         idx = view(struct.pack(f"<{len(indices)}H", *indices), 34963)
         gltf["accessors"].append({"bufferView": idx, "componentType": 5123, "count": len(indices), "type": "SCALAR"})
         a = len(gltf["accessors"])
-        gltf["materials"].append({"name": name, "pbrMetallicRoughness": {"baseColorFactor": colour, "metallicFactor": 0.0, "roughnessFactor": roughness}})
-        gltf["meshes"].append({"name": name, "primitives": [{"attributes": {"POSITION": a - 3, "NORMAL": a - 2}, "indices": a - 1, "material": len(gltf["materials"]) - 1}]})
+        gltf["materials"].append(
+            {
+                "name": name,
+                "pbrMetallicRoughness": {
+                    "baseColorFactor": colour,
+                    "metallicFactor": 0.0,
+                    "roughnessFactor": roughness,
+                },
+            }
+        )
+        gltf["meshes"].append(
+            {
+                "name": name,
+                "primitives": [
+                    {
+                        "attributes": {"POSITION": a - 3, "NORMAL": a - 2},
+                        "indices": a - 1,
+                        "material": len(gltf["materials"]) - 1,
+                    }
+                ],
+            }
+        )
         gltf["nodes"].append({"name": name, "mesh": len(gltf["meshes"]) - 1})
     while len(binary) % 4:
         binary.append(0)
