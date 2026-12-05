@@ -84,11 +84,13 @@ def _y_slot(x, z, y0, y1, width, height):
     """A stadium along Y from y0 to y1, `width` along X and `height` along Z."""
     r = height / 2.0
     half = (width - height) / 2.0
-    return fuse([
-        box(x, (y0 + y1) / 2.0, z, width - height, y1 - y0, height),
-        _y_cyl(x - half, z, y0, y1, r),
-        _y_cyl(x + half, z, y0, y1, r),
-    ])
+    return fuse(
+        [
+            box(x, (y0 + y1) / 2.0, z, width - height, y1 - y0, height),
+            _y_cyl(x - half, z, y0, y1, r),
+            _y_cyl(x + half, z, y0, y1, r),
+        ]
+    )
 
 
 def _at(angle, shape):
@@ -149,12 +151,14 @@ def _ring():
     section = bd.Face(_ridge_section(RING_Z, 0.0))
     ridged = bd.Solid.extrude_linear_with_rotation(section, (0, 0, RING_Z), (0, 0, height), twist)
     # The outer top edge is chamfered, so the ridges end on a cone below the flat rim.
-    cone = bd.Solid.make_cone(R + 1.0, R - EDGE_CHAMFER, EDGE_CHAMFER + 1.0, bd.Plane.XY.offset(HEIGHT - EDGE_CHAMFER - 1.0))
+    cone_at = bd.Plane.XY.offset(HEIGHT - EDGE_CHAMFER - 1.0)
+    cone = bd.Solid.make_cone(R + 1.0, R - EDGE_CHAMFER, EDGE_CHAMFER + 1.0, cone_at)
     envelope = cyl_z(0, 0, RING_Z, HEIGHT - EDGE_CHAMFER, R + 1.0) + cone
     ring = ridged & envelope
     opening = GLASS_D / 2.0
     ring = ring - cyl_z(0, 0, RING_Z - 1.0, HEIGHT + 1.0, opening)
-    lip = bd.Solid.make_cone(opening, opening + RIM_CHAMFER + 1.0, RIM_CHAMFER + 1.0, bd.Plane.XY.offset(HEIGHT - RIM_CHAMFER))
+    lip_at = bd.Plane.XY.offset(HEIGHT - RIM_CHAMFER)
+    lip = bd.Solid.make_cone(opening, opening + RIM_CHAMFER + 1.0, RIM_CHAMFER + 1.0, lip_at)
     return ring - lip
 
 

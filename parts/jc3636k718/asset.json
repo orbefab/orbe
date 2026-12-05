@@ -2,8 +2,8 @@
   "part": "jc3636k718",
   "source": {
     "script": "model.py",
-    "sha256": "0580641fdd6f099f881ca42f3824ce8bbfbfdae18a6de745347282e1b245ab2b",
-    "bytes": 7589
+    "sha256": "e5fc54ae4fc794af92a7e57a40f0c9c4bf6b0e578965c6ed8ceeeee3a286eba1",
+    "bytes": 7661
   },
   "files": {
     "jc3636k718.glb": {
