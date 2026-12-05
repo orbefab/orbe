@@ -3,15 +3,20 @@
 // RST on GPIO8, with 2.2 kohm pull-ups on SDA and SCL. The chip runs the app of
 // packages/engine/tests/circuits/esp32s3-touch, which prints `touch f=<n> x=<x> y=<y>` for
 // each touch. The panel's own lines are tied off: the chip draws nothing on it.
+// A scene reads only files inside its folder, so build/ holds copies: esp32s3_rev0_rom.elf of
+// parts/esp32s3-qfn56/esp32s3_rev0_rom.elf, under that part's LICENSE-rom and NOTICE, and
+// partition-table.bin and touch.bin of the partition table and app in
+// packages/engine/tests/circuits/esp32s3-touch/blobs. The catalog ESP32-S3 cannot take the
+// console `g` that starts the app, so the test chip here brings its own ROM.
 {
   "format": 1,
   "parts": {
     "v1": { "type": "test-supply", "voltage": "3.3" },
     "u1": {
       "type": "esp32s3-touch-chip",
-      "rom": "../../parts/esp32s3-qfn56/esp32s3_rev0_rom.elf",
-      "partition_table": "../../packages/engine/tests/circuits/esp32s3-touch/blobs/978d83c84af3a8b59ecf9763499ac8c18f4d4231f9499bbe4b2acd99863325be",
-      "app": "../../packages/engine/tests/circuits/esp32s3-touch/blobs/8f9c7e4984597024de26e5ded490527f6d5ae6356c4153a0340f032b01a89a86",
+      "rom": "build/esp32s3_rev0_rom.elf",
+      "partition_table": "build/partition-table.bin",
+      "app": "build/touch.bin",
     },
     "rsda": { "type": "test-resistor", "resistance": "2.2k" },
     "rscl": { "type": "test-resistor", "resistance": "2.2k" },
