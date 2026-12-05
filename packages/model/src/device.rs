@@ -197,7 +197,8 @@ pub struct Panel {
     pub settings: Settings,
     /// How many registers hold a write it stores and does not run.
     pub registers: u16,
-    /// The last duty its backlight pin took, `None` before the first.
+    /// The last duty its backlight pin took, `None` before the first and after the chip's pin
+    /// stops carrying the PWM.
     pub backlight: Option<Duty>,
 }
 
@@ -350,8 +351,9 @@ pub trait SpiTarget: Device {
 
 /// A device with a PWM input pin. The host gives it each duty a chip sets on that pin.
 pub trait DutyTarget: Device {
-    /// The duty set at `at`.
-    fn duty(&mut self, cx: &mut Cx, at: Time, duty: Duty);
+    /// The duty set at `at`, or `None` when the chip's pin stopped carrying the PWM at `at`
+    /// and the pin is a plain level again.
+    fn duty(&mut self, cx: &mut Cx, at: Time, duty: Option<Duty>);
 }
 
 /// When a pulsed line is idle: after it holds `level` for `after` picoseconds.

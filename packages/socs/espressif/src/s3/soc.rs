@@ -2607,13 +2607,15 @@ fn duty(effect: ledc::Effect, pad: u8, inverted: bool) -> Duty {
     Duty {
         at: effect.at,
         pad,
-        duty: if inverted {
-            steps - effect.duty
-        } else {
-            effect.duty
-        },
-        resolution: effect.resolution,
-        hz: effect.hz,
+        duty: Some(orbe_model::Duty {
+            duty: if inverted {
+                steps - effect.duty
+            } else {
+                effect.duty
+            },
+            resolution: effect.resolution,
+            hz: effect.hz,
+        }),
     }
 }
 
@@ -3134,12 +3136,27 @@ impl Soc {
             !uart || pads == carried,
             "a UART store routed a pad to LEDC"
         );
-        for (pad, channel, inverted) in pads {
+        for &(pad, channel, inverted) in &pads {
             if let Some(effect) = self.ledc.sent(usize::from(channel))
                 && !carried.contains(&(pad, channel, inverted))
             {
                 self.duties
                     .push(duty(ledc::Effect { at: now, ..effect }, pad, inverted));
+                self.rearmed = true;
+            }
+        }
+        // A pad that took a duty and now carries no channel with one is a plain level again.
+        let has_duty = |channel: u8| self.ledc.sent(usize::from(channel)).is_some();
+        for &(pad, channel, _) in &carried {
+            let kept = pads
+                .iter()
+                .any(|&(on, channel, _)| on == pad && has_duty(channel));
+            if has_duty(channel) && !kept {
+                self.duties.push(Duty {
+                    at: now,
+                    pad,
+                    duty: None,
+                });
                 self.rearmed = true;
             }
         }

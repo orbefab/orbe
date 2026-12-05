@@ -590,11 +590,7 @@ impl Bridge {
             peripheral: "LEDC",
             pin: pin(duty.pad).expect("a pad with a net has a pin"),
             kind: SentKind::Duty {
-                duty: orbe_model::Duty {
-                    duty: duty.duty,
-                    resolution: duty.resolution,
-                    hz: duty.hz,
-                },
+                duty: duty.duty,
                 output: self.output(duty.pad).expect("a duty's pad has a net"),
             },
         }
