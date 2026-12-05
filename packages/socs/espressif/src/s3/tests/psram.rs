@@ -45,7 +45,7 @@ const SYSCON_SRAM_ACE0_ATTR: u32 = SYSCON + 0x5c;
 const DATA_SRAM: u32 = 0x3fcb_0000;
 
 /// 24-bit `RSR at, CCOUNT` (`op0=0, t=at, sr=234 (0xea), op1=3, op2=0`).
-fn rsr_ccount(t: u8) -> [u8; 3] {
+pub(super) fn rsr_ccount(t: u8) -> [u8; 3] {
     [t << 4, 234, 0x03]
 }
 
@@ -82,8 +82,26 @@ fn s32ri(t: u8, s: u8, offset_words: u8) -> [u8; 3] {
 /// 24-bit `NOP` (`0x0020f0`).
 const NOP24: [u8; 3] = [0xf0, 0x20, 0x00];
 
+/// Runs `cycles` `NOP`s from internal SRAM, long enough for every SPI0 transfer queued before
+/// them to finish, so the next PSRAM miss starts on an idle bus.
+fn idle(p: &mut Program, cycles: usize) {
+    for _ in 0..cycles {
+        p.raw(&NOP24);
+    }
+}
+
+/// At orbe's own tuning point (`TIMING_CALI` 0xb, 240 MHz CPU, 80 MHz octal DDR PSRAM), word
+/// `w` of a 32-byte line fill reaches the core this many cycles after the fill starts.
+const fn word_ready(w: u32) -> u32 {
+    82 + 6 * w
+}
+/// The same line's fill keeps SPI0 busy this long.
+const FILL: u32 = 123;
+/// A dirty victim's writeback keeps SPI0 busy this long, ahead of the fill.
+const WRITEBACK: u32 = 100;
+
 /// 24-bit `CALLX0 as` (`op0=0, n=0, m=3, s=as, r=0, op1=0, op2=0`).
-fn callx0(s: u8) -> [u8; 3] {
+pub(super) fn callx0(s: u8) -> [u8; 3] {
     [0xc0, s, 0x00]
 }
 
@@ -95,7 +113,7 @@ fn returns(imm: u8) -> [u32; 2] {
 /// Attaches a 64 KB blank flash, seeds the SPI0/EXTMEM/SYSCON registers that flash boot leaves
 /// present, maps the given MMU slots, optionally enables 8 MB octal PSRAM, and disables the
 /// flashboot watchdog.
-fn setup_chip(chip: Esp32s3, with_psram: bool, mmu_entries: &[(u32, u32)]) -> Esp32s3 {
+pub(super) fn setup_chip(chip: Esp32s3, with_psram: bool, mmu_entries: &[(u32, u32)]) -> Esp32s3 {
     setup_chip_with_flash(chip, vec![0xff; 0x1_0000], with_psram, mmu_entries)
 }
 
@@ -291,11 +309,13 @@ fn spi1_cs1_octal_ddr_mode_registers_direct_rw_and_timing_eye() {
 fn mmu_bit15_data_bus_rw_dcache_hit_miss_eviction_and_sync_cycles() {
     // Configure 240 MHz + 80 MHz Octal DDR PSRAM + 32 KB 4-way 32 B DCache (256 sets, stride 8 KB),
     // then:
-    //  1. Cold load at 0x3c00_0000 -> miss (+116 cycles)
-    //  2. Warm load at 0x3c00_0004 (same 32 B line) -> hit (+0 cycles)
-    //  3. Invalidate 1 cache block (32 B) at 0x3c00_0000 -> next load misses (+116 cycles)
+    //  1. Cold load at 0x3c00_0000 -> miss, waits for word 0 (+80 cycles)
+    //  2. Warm load at 0x3c00_0004 (same 32 B line) -> hit, but word 1 lands 6 cycles after
+    //     word 0, one cycle after this load asks (+1 cycle)
+    //  3. Invalidate 1 cache block (32 B) at 0x3c00_0000 -> next load misses (+80 cycles)
     //  4. Store 4 dirty lines in set 0 (stride 8192 B across 0x3c00_0000..0x3c00_6000), then
-    //     load 5th line in set 0 (0x3c00_8000) -> dirty eviction (+116 + 98 = +214 cycles)
+    //     load 5th line in set 0 (0x3c00_8000) -> the oldest line, dirty, is written back
+    //     before the fill (+100 + 80 = +180 cycles)
     //  5. Byte and word stores/loads on page 1 (0x3c01_0000) work properly.
     let mut setup_pairs = Vec::new();
     push_idf_80m_psram_regs(&mut setup_pairs);
@@ -341,7 +361,9 @@ fn mmu_bit15_data_bus_rw_dcache_hit_miss_eviction_and_sync_cycles() {
         .rri8(6, 4, 6, 8)
         .rri8(6, 5, 6, 12);
 
-    // Invalidate 1 cache block (32 B) at 0x3c00_0000 via EXTMEM_DCACHE_SYNC_CTRL.
+    // Invalidate 1 cache block (32 B) at 0x3c00_0000 via EXTMEM_DCACHE_SYNC_CTRL, after the
+    // first fill has left SPI0.
+    idle(&mut program, 150);
     program
         .l32r(7, base_idx + 1)
         .rri8(6, 2, 7, 0) // SYNC_ADDR = 0x3c00_0000
@@ -368,6 +390,7 @@ fn mmu_bit15_data_bus_rw_dcache_hit_miss_eviction_and_sync_cycles() {
     }
 
     // Sample 4: load 5th address in set 0 (0x3c00_8000) -> dirty eviction + fill -> [DATA_SRAM + 24..28]
+    idle(&mut program, 150);
     program
         .l32r(7, base_idx + 10) // 0x3c00_8000
         .raw(&rsr_ccount(4))
@@ -386,7 +409,7 @@ fn mmu_bit15_data_bus_rw_dcache_hit_miss_eviction_and_sync_cycles() {
         .raw(&LOOP);
 
     let mut chip = setup_chip(program.chip(), true, &[(0, 0x8000), (1, 0x8001)]);
-    assert_eq!(chip.run_until(c(2000)), None);
+    assert_eq!(chip.run_until(c(3000)), None);
     assert_eq!(chip.unmodeled().count(), 0);
 
     let delta = |chip: &mut Esp32s3, slot: u32| -> u32 {
@@ -399,15 +422,15 @@ fn mmu_bit15_data_bus_rw_dcache_hit_miss_eviction_and_sync_cycles() {
     let after_inv_miss = delta(&mut chip, 2);
     let dirty_evict = delta(&mut chip, 3);
 
-    // Warm hit executes just `rsr` + `l32i` (2 cycles, 0 wait cycles).
-    assert_eq!(warm_hit, 2, "DCache hit cycles");
-    // Clean miss adds 116 CPU cycles at 240 MHz / 80 MHz Octal DDR.
-    assert_eq!(cold_miss - warm_hit, 116, "cold miss wait cycles");
+    // `rsr` + `l32i` take 2 cycles; every wait is on top of them.
+    let hit = 2;
+    // Word 1 lands one cycle after the warm load asks for it.
+    assert_eq!(warm_hit, hit + 1, "DCache hit on a word still arriving");
+    assert_eq!(cold_miss - hit, word_ready(0), "cold miss wait cycles");
     assert_eq!(after_inv_miss, cold_miss, "invalidate restores miss cost");
-    // Dirty eviction adds writeback (98) + fill (116) = 214 CPU cycles.
     assert_eq!(
-        dirty_evict - warm_hit,
-        116 + 98,
+        dirty_evict - hit,
+        WRITEBACK + word_ready(0),
         "dirty eviction wait cycles"
     );
     // Page 1 word + byte overwrite verified.
@@ -638,7 +661,7 @@ fn dcache_sync_writeback_invalidate_clean_and_eviction_data_coherence() {
     //  1. Store X, WRITEBACK + INVALIDATE -> reload sees X.
     //  2. Store Y, INVALIDATE only -> dirty line is discarded; reload sees X.
     //  3. Store Z, CLEAN only -> line stays valid (hit sees Z, 0 wait cycles), then evicting it
-    //     costs 116 (clean fill only, no 98-cycle writeback) and reloading sees X.
+    //     costs the fill's first word only, no 100-cycle writeback, and reloading sees X.
     //  4. Single-block INVALIDATE (SYNC_SIZE = 1) at line 0 leaves dirty line 1 (+32 B) intact.
     //  5. Evict 16 dirty lines through a single 4-way set and reload all 16 intact.
     let mut extra = vec![
@@ -694,6 +717,7 @@ fn dcache_sync_writeback_invalidate_clean_and_eviction_data_coherence() {
     for k in 0..3 {
         p.l32r(3, b + 9 + k).rri8(2, 4, 3, 0);
     }
+    idle(&mut p, 150);
     p.l32r(3, b + 12)
         .raw(&rsr_ccount(9))
         .rri8(2, 4, 3, 0)
@@ -754,8 +778,8 @@ fn dcache_sync_writeback_invalidate_clean_and_eviction_data_coherence() {
     );
     assert_eq!(
         w(&mut chip, 24).wrapping_sub(w(&mut chip, 20)) - 2,
-        116,
-        "evicting CLEANed line skips writeback (116 fill only)"
+        word_ready(0),
+        "evicting CLEANed line skips writeback (fill only)"
     );
     assert_eq!(
         w(&mut chip, 28),
@@ -808,14 +832,17 @@ fn dcache_geometry_tracks_extmem_dcache_ctrl_reg() {
 
     // Switch to 32 KB, 4-way, 64 B lines (BLOCKSIZE_MODE = 2).
     p.l32r(7, b + 1).l32r(8, b + 3).rri8(6, 8, 7, 0);
-    // Cold load at 0x3c00_0000 fills 64 B -> [DATA_SRAM + 8..12].
+    // Cold load of the last word of the 64 B line at 0x3c00_0000, word 15, which only a 64 B
+    // line has -> [DATA_SRAM + 8..12].
+    idle(&mut p, 150);
     p.l32r(2, b + 4)
         .raw(&rsr_ccount(4))
-        .rri8(2, 3, 2, 0)
+        .rri8(2, 3, 2, 60)
         .raw(&rsr_ccount(5))
         .rri8(6, 4, 6, 8)
         .rri8(6, 5, 6, 12);
-    // Load at +32 B (0x3c00_0020) hits the same 64 B line -> [DATA_SRAM + 16..20].
+    // Load at +32 B (0x3c00_0020), word 8, hits the same 64 B line, which has arrived by
+    // then -> [DATA_SRAM + 16..20].
     p.raw(&rsr_ccount(4))
         .rri8(2, 3, 2, 32)
         .raw(&rsr_ccount(5))
@@ -824,7 +851,7 @@ fn dcache_geometry_tracks_extmem_dcache_ctrl_reg() {
         .raw(&LOOP);
 
     let mut chip = setup_chip(p.chip(), true, &[(0, 0x8000)]);
-    assert_eq!(chip.run_until(c(4000)), None);
+    assert_eq!(chip.run_until(c(5000)), None);
     let delta = |chip: &mut Esp32s3, slot: u32| {
         let t0 = chip.load_word(DATA_SRAM + slot * 8).unwrap();
         let t1 = chip.load_word(DATA_SRAM + slot * 8 + 4).unwrap();
@@ -835,12 +862,12 @@ fn dcache_geometry_tracks_extmem_dcache_ctrl_reg() {
         2,
         "64 KB 4-way keeps all 4 ways + set 256"
     );
-    // 64 B octal DDR fill adds 32 extra data bytes = 16 SPI clocks = 96 ticks = 48 CPU cycles
-    // on top of the 116-cycle 32 B fill: (4+1+2+32+4)*6 + (18+2+3)*3 = 327 ticks -> ceil(327/2) = 164.
+    // Each word of a line takes 2 SPI clocks, 6 CPU cycles, so word 15 of a 64 B line arrives
+    // 90 cycles after word 0.
     assert_eq!(
         delta(&mut chip, 1) - 2,
-        164,
-        "64 B cold line fill wait cycles"
+        word_ready(15),
+        "64 B cold line, last word wait cycles"
     );
     assert_eq!(delta(&mut chip, 2), 2, "+32 B hits within the 64 B line");
 }
@@ -848,19 +875,31 @@ fn dcache_geometry_tracks_extmem_dcache_ctrl_reg() {
 #[test]
 fn exact_miss_cost_on_every_core_op_path_and_no_wait_leak() {
     let ops: [(&str, [u8; 3], u32, u32); 9] = [
-        ("l32i", [3 << 4 | 2, 0x20 | 2, 0], 0x3c00_0000, 116),
-        ("l8ui", l8ui(3, 2, 0), 0x3c00_0020, 116),
-        ("l16ui", l16ui(3, 2, 0), 0x3c00_0040, 116),
-        ("s32i", [3 << 4 | 2, 0x60 | 2, 0], 0x3c00_0060, 116),
-        ("s8i", s8i(3, 2, 0), 0x3c00_0080, 116),
-        ("s16i", s16i(3, 2, 0), 0x3c00_00a0, 116),
-        ("l32ai", l32ai(3, 2, 0), 0x3c00_00c0, 116),
-        ("s32ri", s32ri(3, 2, 0), 0x3c00_00e0, 116),
+        (
+            "l32i",
+            [3 << 4 | 2, 0x20 | 2, 0],
+            0x3c00_0000,
+            word_ready(0),
+        ),
+        ("l8ui", l8ui(3, 2, 0), 0x3c00_0020, word_ready(0)),
+        ("l16ui", l16ui(3, 2, 0), 0x3c00_0040, word_ready(0)),
+        (
+            "s32i",
+            [3 << 4 | 2, 0x60 | 2, 0],
+            0x3c00_0060,
+            word_ready(0),
+        ),
+        ("s8i", s8i(3, 2, 0), 0x3c00_0080, word_ready(0)),
+        ("s16i", s16i(3, 2, 0), 0x3c00_00a0, word_ready(0)),
+        ("l32ai", l32ai(3, 2, 0), 0x3c00_00c0, word_ready(0)),
+        ("s32ri", s32ri(3, 2, 0), 0x3c00_00e0, word_ready(0)),
         (
             "unaligned l32i across two cold lines",
             [3 << 4 | 2, 0x20 | 2, 0],
             0x3c00_011e,
-            2 * 116,
+            // Word 7 of the first line, then word 0 of the second, whose fill starts once the
+            // first line's word 7 has arrived and SPI0 has finished the first.
+            FILL.max(word_ready(7)) + word_ready(0),
         ),
     ];
 
@@ -1138,10 +1177,11 @@ fn psram_code_program() -> Program {
     p.l32r(9, b + 3);
 
     // 1. Copy f1 into PSRAM through the data bus, write it back, invalidate the ICache and call
-    //    it twice, timing both calls.
+    //    it twice, timing both calls, the first once the writeback has left SPI0.
     p.l32r(3, b + 6).rri8(6, 3, 10, 0);
     writeback(&mut p);
     invalidate(&mut p);
+    idle(&mut p, 150);
     p.raw(&rsr_ccount(4))
         .raw(&callx0(9))
         .raw(&rsr_ccount(5))
@@ -1235,11 +1275,13 @@ fn code_runs_from_psram_through_the_icache() {
          DCache line, f2, f3 remapped, flash"
     );
     // The first call misses the ICache once, one 32-byte line from 80 MHz octal DDR PSRAM at
-    // 240 MHz: the 116 cycles a DCache line fill of the same size costs.
+    // 240 MHz. The fetch runs one word ahead: `movi` in word 0 issues once word 1 lands, and
+    // `ret` in word 1 once word 2 lands, 92 cycles after the fill starts, where the warm call
+    // issues it 1 cycle in.
     let cold = w(&mut chip, 0x44).wrapping_sub(w(&mut chip, 0x40));
     let warm = w(&mut chip, 0x4c).wrapping_sub(w(&mut chip, 0x48));
-    assert_eq!(cold - warm, 116, "cold {cold} warm {warm}");
-    assert_eq!(chip.soc.psram().unwrap().icache_fill_cycles(), 116);
+    assert_eq!(cold - warm, word_ready(2) - 1, "cold {cold} warm {warm}");
+    assert_eq!(chip.soc.psram().unwrap().icache_timing().fill_cycles, 123);
 }
 
 #[test]
