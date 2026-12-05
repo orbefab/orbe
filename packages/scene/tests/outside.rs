@@ -212,3 +212,168 @@ fn a_part_through_a_linked_parts_folder_reads_only_inside_its_own_folder() {
         "{found:#?}"
     );
 }
+
+const PART: &str = "\"type\": \"./parts/pulled-button.jsonc\", \"resistance\"";
+
+/// The `nano-button` project in `outer/project`, with a copy of its own part file at
+/// `outer/x.jsonc` and in `outer/away/part.jsonc`.
+fn part_project() -> tempfile::TempDir {
+    let outer = project();
+    let part = outer.path().join("project/parts/pulled-button.jsonc");
+    fs::copy(&part, outer.path().join("x.jsonc")).unwrap();
+    fs::create_dir(outer.path().join("away")).unwrap();
+    fs::copy(&part, outer.path().join("away/part.jsonc")).unwrap();
+    outer
+}
+
+/// Reads `two-buttons.jsonc` with its second button's `type` set to `ty`.
+fn read_part(outer: &Path, ty: &str) -> Result<(), Vec<Diagnostic>> {
+    let scene = outer.join("project/two-buttons.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    assert!(text.contains(PART));
+    let text = text.replace(PART, &format!("\"type\": \"{ty}\", \"resistance\""));
+    let edited = outer.join("project/edited.jsonc");
+    fs::write(&edited, text).unwrap();
+    orbe_scene::read(&Files::disk(), &edited).map(|_| ())
+}
+
+fn assert_part_outside(found: &[Diagnostic], ty: &str) {
+    assert_eq!(found.len(), 1, "{ty}: {found:#?}");
+    let found = &found[0];
+    assert_eq!(found.code, Code::Type, "{ty}");
+    assert_eq!(found.file, "edited.jsonc", "{ty}");
+    assert_eq!(
+        found.message,
+        format!("`{ty}` is outside the project's folder, and a project reads only its own files"),
+        "{ty}"
+    );
+    assert!(
+        found
+            .hint
+            .starts_with("copy the part into the project's folder"),
+        "{ty}: {}",
+        found.hint
+    );
+}
+
+#[test]
+fn a_part_path_that_leaves_the_project_is_refused_even_where_the_file_is() {
+    let outer = part_project();
+    for ty in [
+        "../x.jsonc",
+        "./../x.jsonc",
+        "./parts/../../x.jsonc",
+        "../away",
+        "../away/part.jsonc",
+        "../project/parts/pulled-button.jsonc",
+    ] {
+        let found = read_part(outer.path(), ty).unwrap_err();
+        assert_part_outside(&found, ty);
+    }
+}
+
+#[test]
+fn an_absolute_part_path_is_refused() {
+    let outer = part_project();
+    let absolute = outer.path().join("x.jsonc");
+    for ty in [absolute.to_str().unwrap(), "/etc/passwd"] {
+        let found = read_part(outer.path(), ty).unwrap_err();
+        assert_eq!(found.len(), 1, "{ty}: {found:#?}");
+        assert_eq!(found[0].code, Code::Type, "{ty}");
+        assert_eq!(
+            found[0].message,
+            format!("`{ty}` is neither a part id nor a ./ or ../ path"),
+        );
+    }
+}
+
+#[test]
+fn a_part_path_through_a_link_that_leads_out_is_refused() {
+    let outer = part_project();
+    let project = outer.path().join("project");
+    symlink(outer.path().join("x.jsonc"), project.join("link.jsonc")).unwrap();
+    symlink(outer.path().join("away"), project.join("linked")).unwrap();
+    fs::create_dir(project.join("mine")).unwrap();
+    symlink(
+        outer.path().join("away/part.jsonc"),
+        project.join("mine/part.jsonc"),
+    )
+    .unwrap();
+    for ty in [
+        "./link.jsonc",
+        "./linked",
+        "./linked/part.jsonc",
+        "./mine",
+        "./mine/part.jsonc",
+        "./linked/../x.jsonc",
+    ] {
+        let found = read_part(outer.path(), ty).unwrap_err();
+        assert_part_outside(&found, ty);
+    }
+}
+
+/// A part file inside the project names its own children only inside the project too.
+#[test]
+fn a_part_file_cannot_name_a_child_outside_the_project() {
+    let outer = part_project();
+    let project = outer.path().join("project");
+    fs::create_dir(project.join("mine")).unwrap();
+    fs::write(
+        project.join("mine/part.jsonc"),
+        r#"{
+  "format": 1,
+  "pins": ["vcc", "out", "gnd"],
+  "parts": { "inner": { "type": "../../x.jsonc" } },
+  "wires": [["inner.vcc", "vcc"], ["inner.out", "out"], ["inner.gnd", "gnd"]],
+}
+"#,
+    )
+    .unwrap();
+    let scene = project.join("two-buttons.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    let edited = project.join("edited.jsonc");
+    fs::write(
+        &edited,
+        text.replace(PART, "\"type\": \"./mine\", \"resistance\""),
+    )
+    .unwrap();
+    let Err(found) = orbe_scene::read(&Files::disk(), &edited) else {
+        panic!("read");
+    };
+    assert!(
+        found.iter().any(|d| d.code == Code::Type
+            && d.file == "mine/part.jsonc"
+            && d.message
+                == "`../../x.jsonc` is outside the project's folder, and a project reads only its own files"),
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn a_part_path_inside_the_project_reads_through_dot_dot_and_links_that_stay_inside() {
+    let outer = part_project();
+    let project = outer.path().join("project");
+    fs::create_dir(project.join("mine")).unwrap();
+    fs::copy(
+        project.join("parts/pulled-button.jsonc"),
+        project.join("mine/part.jsonc"),
+    )
+    .unwrap();
+    symlink(
+        project.join("parts/pulled-button.jsonc"),
+        project.join("alias.jsonc"),
+    )
+    .unwrap();
+    symlink(project.join("mine"), project.join("same")).unwrap();
+    for ty in [
+        "./parts/pulled-button.jsonc",
+        "./parts/../parts/pulled-button.jsonc",
+        "./mine",
+        "./mine/",
+        "./mine/part.jsonc",
+        "./alias.jsonc",
+        "./same",
+    ] {
+        read_part(outer.path(), ty).unwrap_or_else(|found| panic!("{ty}: {found:#?}"));
+    }
+}

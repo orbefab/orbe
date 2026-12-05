@@ -111,12 +111,7 @@ impl Project<'_> {
     /// for a part file the project reaches outside that folder, such as a Block's part beside
     /// `blocks/` or a part through a linked `parts/`, the folder of that part file.
     pub(crate) fn home(&self, dir: &Path) -> PathBuf {
-        let root = self.sources.root();
-        if dir.starts_with(root) {
-            root.to_path_buf()
-        } else {
-            dir.to_path_buf()
-        }
+        home(self.sources.root(), dir)
     }
 
     pub(crate) fn file(&self, owner: Owner) -> FileId {
@@ -126,6 +121,19 @@ impl Project<'_> {
         }
     }
 }
+
+/// [`Project::home`], for the project root `root`.
+fn home(root: &Path, dir: &Path) -> PathBuf {
+    if dir.starts_with(root) {
+        root.to_path_buf()
+    } else {
+        dir.to_path_buf()
+    }
+}
+
+/// How to fix a part path that leaves the project's folder.
+const PART_OUTSIDE_HINT: &str =
+    "copy the part into the project's folder, and write its path from the file that names it";
 
 struct Loader<'a> {
     files: &'a Files,
@@ -439,10 +447,32 @@ impl Loader<'_> {
         }
     }
 
+    /// The part file `rel` names, written in the file at `owner_path`. It reads only where a
+    /// file param written there reads, inside [`Project::home`], and the file it opens is the
+    /// one that check passed, so a `..` after a link cannot step out.
     fn part_path(&mut self, owner_path: &Path, rel: &str, span: Span) -> Option<PathBuf> {
-        let mut path = owner_path.parent().unwrap_or(Path::new(".")).join(rel);
+        let dir = owner_path.parent().unwrap_or(Path::new("."));
+        let mut path = dir.join(rel);
+        let mut written = rel.to_string();
         if self.files.is_dir(&path) {
             path = path.join("part.jsonc");
+            written = format!("{}/part.jsonc", rel.trim_end_matches('/'));
+        }
+        let home = home(self.sources.root(), dir);
+        let inside = crate::params::in_home(self.files, &home, dir, &written);
+        let real = |path: &Path| self.files.real(path).ok();
+        let same = match &inside {
+            Some(checked) => !self.files.is_file(&path) || real(&path) == real(checked),
+            None => false,
+        };
+        if !same {
+            self.out.push(
+                Code::Type,
+                span,
+                crate::params::outside_message(rel),
+                PART_OUTSIDE_HINT.into(),
+            );
+            return None;
         }
         let is_json = path
             .extension()
