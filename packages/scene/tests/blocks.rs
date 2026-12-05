@@ -273,10 +273,11 @@ fn each_block_notice_names_the_runtime_sketches_sh_pins_and_where_the_site_serve
             .as_str()
             .unwrap()
             .to_string();
-        if board == "esp32s3-devkitc-1" {
+        // An ESP32-S3 board's image links the Arduino-ESP32 core, not the AVR runtime.
+        if matches!(board.as_str(), "esp32s3-devkitc-1" | "jc3636k718") {
             assert!(
                 notice.contains("esp32:esp32 3.3.12") && notice.contains("esp32:esp32:esp32s3"),
-                "{} notice does not name the ESP32S3 Dev Module core and fqbn",
+                "{} notice does not name the esp32:esp32 core and an esp32s3 fqbn",
                 dir.display()
             );
             continue;

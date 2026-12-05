@@ -73,6 +73,7 @@ static int touch_fingers;
 
 static int value;
 static int mode;
+static int shown_mode = -1;
 static rmt_data_t ring_bits[RING_LEDS * 24];
 
 static void wake_from_isr()
@@ -249,14 +250,19 @@ static void dial_build()
   lv_obj_align(mode_label, LV_ALIGN_CENTER, 0, 50);
 }
 
+// Sets only what changed, so LVGL redraws only the areas that changed: a turn redraws the arc's
+// moved span and the value, and a tap the arc and the mode text.
 static void dial_show()
 {
   const Mode &m = MODES[mode];
   lv_arc_set_value(arc, value);
-  lv_obj_set_style_arc_color(arc, lv_color_hex(m.screen), LV_PART_INDICATOR);
   lv_label_set_text_fmt(value_label, "%d", value);
-  lv_label_set_text(mode_label, m.name);
-  lv_obj_set_style_text_color(mode_label, lv_color_hex(m.screen), 0);
+  if (mode != shown_mode) {
+    lv_obj_set_style_arc_color(arc, lv_color_hex(m.screen), LV_PART_INDICATOR);
+    lv_label_set_text(mode_label, m.name);
+    lv_obj_set_style_text_color(mode_label, lv_color_hex(m.screen), 0);
+    shown_mode = mode;
+  }
   lv_refr_now(display);
   ring_show();
   Serial.printf("value=%d mode=%s\n", value, m.name);

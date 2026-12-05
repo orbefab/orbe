@@ -1,0 +1,72 @@
+`build/dial.ino.bin` and `build/dial.ino.partitions.bin` are built from
+`firmware/dial/dial.ino` and `firmware/dial/lv_conf.h` with Arduino CLI 1.5.1 and esp32:esp32
+3.3.12, fqbn `esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi`. That is
+the ESP32S3 Dev Module with USB CDC on boot over the chip's own USB serial, 16MB flash and octal
+PSRAM, as the JC3636K718 carries them, and the other options at their defaults: the default
+partition table, QIO 80MHz, and the sketch on core 1. The sketch folder is copied into an empty
+temporary directory, LVGL 9.3.0's `library.properties`, `LICENCE.txt`, `lvgl.h`,
+`lvgl_private.h`, `lv_version.h` and `src/` are unpacked into `$work/libs/lvgl`, and `lv_conf.h`
+is copied to `$work/libs/lv_conf.h`, beside the lvgl folder, where LVGL looks for it. It is
+compiled from there, with `SOURCE_DATE_EPOCH=1767225600` and
+`-ffile-prefix-map=$work=/src -ffile-prefix-map=$build=/build -ffile-prefix-map=$HOME/.arduino15=/arduino15 -ffile-prefix-map=$work/libs=/arduino`
+on the C, C++ and assembler flags. `$work` is that directory, `$sketch` is `$work/dial`,
+`$build` is the build directory and `$out` is the output directory. The command, run with `$work`
+as the working directory, is `SOURCE_DATE_EPOCH=1767225600 arduino-cli compile --clean --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi --jobs 2 --libraries "$work/libs" --build-path "$build" --output-dir "$out" --build-property "compiler.c.extra_flags=$map" --build-property "compiler.cpp.extra_flags=$map" --build-property "compiler.S.extra_flags=$map" "$sketch"`.
+Two such builds in different directories are the same bytes. The app is 717216 bytes,
+32ca6222e33ba6f0332057e69dd725a01a0bdd7065e0ff7e810b4716e90268f9. The ELF is 10932624 bytes,
+94505ec6420070b1efe8446ec9d4a7fc75536f8d15ff951edc124128e8f65e7b. The partition table is 3072
+bytes, 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1. The chip starts where
+the bootloader leaves the app, so the image needs neither the bootloader nor the merged binary.
+
+The sketch links the Arduino-ESP32 core. The core is free software under the GNU Lesser General
+Public License, version 2.1 or any later version, whose text is in LICENSE-runtime. Its package
+is the one Arduino publishes as esp32:esp32 3.3.12. The sketch is under MIT or Apache-2.0, and
+those terms permit modifying the image and reverse engineering it to debug such modifications.
+
+The image also links LVGL 9.3.0, which is free software under the MIT license. Its text is in
+LICENSE-lvgl. Its source is the archive at
+https://github.com/lvgl/lvgl/archive/refs/tags/v9.3.0.tar.gz
+with SHA-256 4933becfd3603b29158a5d04138139582836ef2bc17beb6c39dccda9cb0d32e7. LVGL carries
+code of other projects, and the image holds these of them. Its cubic Bezier routine in
+`src/misc/lv_math.c` comes from bezier-easing, under the MIT license reproduced with its notice
+in LICENSE-bezier-easing. Its `lv_snprintf` in `src/stdlib/builtin` comes from Marco Paland's
+printf, under the MIT license reproduced with its notice in LICENSE-printf. Its memory allocator
+in `src/stdlib/builtin` is Matthew Conte's TLSF, under the BSD-3-Clause License reproduced with
+its notice in LICENSE-tlsf. Its Montserrat 14, 28 and 48 fonts are drawn from the Montserrat
+typeface, under the SIL Open Font License 1.1, whose text is in LICENSE-montserrat, and their
+symbols from Font Awesome Free 5, whose font is under the SIL Open Font License 1.1, as
+LICENSE-fontawesome states.
+
+The image also links ESP-IDF's components, the ones that core builds with. They are under the
+Apache License 2.0, whose text is in LICENSE-apache, apart from the files whose headers name
+other terms. Among those, the FreeRTOS kernel is under the MIT License, reproduced with its
+notice in LICENSE-freertos, and the Xtensa core HAL under the notice reproduced in
+LICENSE-xtensa. The FreeRTOS Xtensa port and the Xtensa interrupt, context and vector files are
+under that same notice, with the line Copyright (c) 2015-2019 Cadence Design Systems, Inc. The
+TLSF heap allocator is under the BSD-3-Clause License, reproduced with its notice in
+LICENSE-tlsf, and the undefined behaviour sanitizer hooks under the BSD-2-Clause terms
+reproduced with their notice in LICENSE-ubsan. The image also holds routines of the toolchain's
+C library, newlib, under the notices of LICENSE-newlib, and of GCC's runtime libraries
+(`libgcc` and `libstdc++`), under GPL-3.0-or-later with the GCC Runtime Library Exception 3.1,
+whose text is in LICENSE-gcc-exception. That exception lets the compiled runtime ship inside
+the program under the program's own terms. The image also links Mbed TLS's platform_util.c from
+libmbedcrypto.a (mbedtls_platform_zeroize), Copyright The Mbed TLS Contributors, which ESP-IDF
+carries under Apache-2.0 OR GPL-2.0-or-later, used here under the Apache License 2.0.
+
+These files and their licences:
+
+`block.jsonc`, `README.md`, `scene.jsonc`, `firmware/NOTICE`, `firmware/dial/dial.ino`,
+`firmware/dial/lv_conf.h`, `tests/dial.test`, `tests/rest.screen` and `tests/dial.screen` are
+under MIT OR Apache-2.0.
+
+`build/dial.ino.bin`, `build/dial.ino.partitions.bin` and `firmware/LICENSE-runtime` are under
+LGPL-2.1-or-later.
+
+`firmware/LICENSE-apache` is under Apache-2.0. `firmware/LICENSE-lvgl`,
+`firmware/LICENSE-bezier-easing`, `firmware/LICENSE-printf` and `firmware/LICENSE-freertos` are
+under MIT. `firmware/LICENSE-tlsf` is under BSD-3-Clause. `firmware/LICENSE-montserrat` and
+`firmware/LICENSE-fontawesome` are under OFL-1.1. `firmware/LICENSE-newlib` holds newlib's
+notices. `firmware/LICENSE-ubsan` is under BSD-2-Clause. `firmware/LICENSE-xtensa` is under the
+notice in that file. `firmware/LICENSE-gcc-exception` holds the GCC Runtime Library Exception
+3.1 (GPL-3.0-or-later WITH GCC-exception-3.1). In `block.jsonc`, `LicenseRef-newlib` names
+`firmware/LICENSE-newlib`.
