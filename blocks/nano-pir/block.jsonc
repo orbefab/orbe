@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-pir",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "title": "PIR motion sensor and LED on a Nano",
   "summary": "An HC-SR501 PIR sensor on D2 lights an LED on D13 of an Arduino Nano while it sees motion. The scene shortens its one-minute warm-up to 2 s.",
   "board": "nano-board",

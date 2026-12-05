@@ -3,10 +3,11 @@
 // The RGB LED sits in row c (R in c24, COM in c25, B in c26, G in c27), and the three
 // current-limiting resistors bridge the centre channel into the same columns.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/rgb.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "r_red": { "type": "resistor-axial", "resistance": "220" },
     "r_blue": { "type": "resistor-axial", "resistance": "150" },
     "r_green": { "type": "resistor-axial", "resistance": "150" },
@@ -15,6 +16,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "r_red": { "on": { "a": "bb.f24" }, "rotate": [0, 0, -90] }, // b lands in d24 (R)
     "r_blue": { "on": { "a": "bb.f26" }, "rotate": [0, 0, -90] }, // b lands in d26 (B)
     "r_green": { "on": { "a": "bb.f27" }, "rotate": [0, 0, -90] }, // b lands in d27 (G)

@@ -28,6 +28,10 @@ const SCENE_WIRES: &str = r#"  "wires": [
   ],
 "#;
 
+const SOCKET: &str = "socket.jsonc";
+
+const SUPPLIED: &str = "supplied-socket.jsonc";
+
 fn fixture(name: &str) -> String {
     fs::read_to_string(common::fixture("mate").join(name)).unwrap()
 }
@@ -57,14 +61,12 @@ fn add_part(dir: &Path, id: &str, text: &str) {
     fs::write(dir.join("parts").join(id).join("part.jsonc"), text).unwrap();
 }
 
-/// The Nano project with `parts` added to its scene and `layout` as its layout. With
-/// `swap`, the board's USB socket is the fixture socket, which declares `mate` and holds no
-/// supply, and the fixture cable is in `parts/test-usb-cable`.
-fn project(format: u32, parts: &str, layout: &str, swap: bool) -> tempfile::TempDir {
+/// The Nano project with `parts` added to its scene and `layout` as its layout. The board's USB
+/// socket is the fixture `socket`: `SOCKET`, which declares `mate` and holds no supply, or
+/// `SUPPLIED`, which supplies its own 5 V. The fixture cable is in `parts/test-usb-cable`.
+fn project(format: u32, parts: &str, layout: &str, socket: &str) -> tempfile::TempDir {
     let dir = common::project("nano-button");
-    if swap {
-        replace_part(dir.path(), "usb-mini-b", &fixture("socket.jsonc"));
-    }
+    replace_part(dir.path(), "usb-mini-b", &fixture(socket));
     add_part(dir.path(), "test-usb-cable", &fixture("cable.jsonc"));
     let text = format!(
         "{{\n  \"format\": {format},\n{SCENE_HEAD}{parts}\n  }},\n{SCENE_WIRES}  \"layout\": {{ {layout} }},\n}}\n"
@@ -150,7 +152,7 @@ fn a_plug_sits_on_its_socket_facing_it() {
             &format!(
                 r#""nano": {{ "at": {at:?}, "rotate": {rotate:?} }}, "usb": {{ "mate": "nano.usb" }}"#
             ),
-            true,
+            SOCKET,
         );
         let netlist = read(dir.path());
         let nano = placed(&netlist, "nano");
@@ -172,7 +174,7 @@ fn a_plug_on_an_unturned_board_reads_as_a_layout_writes_it() {
         3,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
-        true,
+        SOCKET,
     );
     let usb = placed(&read(dir.path()), "usb");
     near(usb.at, SOCKET_AT);
@@ -187,7 +189,7 @@ fn a_plug_follows_a_board_seated_on_a_breadboard() {
         r#"    "bb": { "type": "breadboard-830" },
     "usb": { "type": "test-usb-cable" },"#,
         r#""bb": { "at": [10, 20, 0], "rotate": [0, 0, 90] }, "nano": { "on": { "D13": "bb.d1" } }, "usb": { "mate": "nano.usb" }"#,
-        true,
+        SOCKET,
     );
     let netlist = read(dir.path());
     let nano = placed(&netlist, "nano");
@@ -208,7 +210,7 @@ fn a_mate_joins_each_pin_to_the_pin_of_the_same_name() {
         r#"    "sock": { "type": "usb-mini-b" },
     "usb": { "type": "test-usb-cable" },"#,
         r#""sock": { "at": [50, 0, 0] }, "usb": { "mate": "sock" }"#,
-        true,
+        SOCKET,
     );
     let netlist = read(dir.path());
     let net = |part: &str, pin: &str| netlist.refs.parts[part].pins[pin].clone();
@@ -235,12 +237,12 @@ fn a_mate_joins_each_pin_to_the_pin_of_the_same_name() {
 /// netlists match but for that source's name, which is the cable's now.
 #[test]
 fn a_cable_in_the_socket_runs_the_netlist_of_the_socket_that_supplied_itself() {
-    let old = project(1, "", r#""nano": { "at": [0, 0, 0] }"#, false);
+    let old = project(1, "", r#""nano": { "at": [0, 0, 0] }"#, SUPPLIED);
     let new = project(
         3,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
-        true,
+        SOCKET,
     );
     let sorted = |netlist: &Netlist, rename: (&str, &str)| -> Value {
         let mut value: Value = serde_json::from_str(&netlist.json).unwrap();
@@ -269,7 +271,7 @@ fn lint_takes_a_mated_part_as_placed_and_inside_its_socket() {
         3,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [0, 0, 0] }, "btn1": { "at": [0, 40, 0] }, "r1": { "at": [20, 40, 0] }, "r2": { "at": [40, 40, 0] }, "led1": { "at": [60, 40, 0] }, "usb": { "mate": "nano.usb" }"#,
-        true,
+        SOCKET,
     );
     let found = orbe_scene::lint(&Files::disk(), &dir.path().join("scene.jsonc")).unwrap();
     let about_usb: Vec<&Diagnostic> = found
@@ -294,7 +296,7 @@ fn a_board_whose_socket_has_no_mate_is_refused_with_its_update() {
         3,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
-        false,
+        SUPPLIED,
     );
     let found = one(dir.path());
     assert_eq!(found.code, Code::Layout);
@@ -405,7 +407,7 @@ fn each_refusal_names_what_to_change() {
             r#""odd": { "at": [0, 0, 0] }, "usb": { "mate": "odd" }"#.into(),
             Some((
                 "test-odd-socket",
-                r#"{ "format": 9, "pins": { "A": [1], "B": [2] }, "mate": { "kind": "usb-mini-b", "as": "socket" } }"#.into(),
+                r#"{ "format": 10, "pins": { "A": [1], "B": [2] }, "mate": { "kind": "usb-mini-b", "as": "socket" } }"#.into(),
             )),
             "`usb` and `odd` share no pin name, so the mate joins nothing",
             "`usb`'s pins: VBUS, DM, DP, ID, GND. `odd`'s pins: A, B",
@@ -428,7 +430,7 @@ fn each_refusal_names_what_to_change() {
         ),
     ];
     for Refusal(label, parts, layout, extra, message, hint) in cases {
-        let dir = project(3, &parts, &layout, true);
+        let dir = project(3, &parts, &layout, SOCKET);
         if let Some((id, text)) = extra {
             add_part(dir.path(), id, &text);
         }
@@ -451,7 +453,7 @@ fn mate_needs_scene_format_3() {
         2,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
-        true,
+        SOCKET,
     );
     let found = one(dir.path());
     assert_eq!(found.code, Code::Layout);
@@ -469,17 +471,17 @@ fn part_findings(text: &str) -> Vec<Diagnostic> {
 }
 
 #[test]
-fn a_part_declares_mate_from_part_format_9() {
+fn a_part_declares_mate_from_part_format_10() {
     assert!(part_findings(&fixture("cable.jsonc")).is_empty());
     assert!(part_findings(&fixture("socket.jsonc")).is_empty());
-    let older = fixture("cable.jsonc").replace("\"format\": 9", "\"format\": 8");
+    let older = fixture("cable.jsonc").replace("\"format\": 10", "\"format\": 9");
     let found = part_findings(&older);
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(
         found[0].message,
-        "`mate` needs part format 9; this file is format 8"
+        "`mate` needs part format 10; this file is format 9"
     );
-    assert_eq!(found[0].hint, "set \"format\": 9 in this part file");
+    assert_eq!(found[0].hint, "set \"format\": 10 in this part file");
 }
 
 #[test]
@@ -527,7 +529,7 @@ fn a_part_mate_is_checked() {
 #[test]
 fn a_part_layout_does_not_mate() {
     let board = r#"{
-  "format": 9,
+  "format": 10,
   "pins": { "VBUS": "usb.VBUS" },
   "parts": { "usb": { "type": "usb-mini-b" }, "plug": { "type": "test-usb-cable" } },
   "layout": { "plug": { "mate": "usb" } }
@@ -549,7 +551,7 @@ fn a_view_places_a_mated_part_as_a_read_does() {
         3,
         r#"    "usb": { "type": "test-usb-cable" },"#,
         r#""nano": { "at": [10, 20, 0], "rotate": [0, 0, 90] }, "usb": { "mate": "nano.usb" }"#,
-        true,
+        SOCKET,
     );
     let view = orbe_scene::view(&Files::disk(), &dir.path().join("scene.jsonc"))
         .unwrap_or_else(|e| panic!("{e:#?}"));
@@ -581,7 +583,7 @@ fn a_mate_on_a_mated_part_is_refused_in_any_order() {
     "leaf": { "type": "test-usb-cable" },"#;
     for order in [[0, 1, 2], [0, 2, 1], [2, 1, 0], [1, 2, 0]] {
         let layout: Vec<&str> = order.iter().map(|&k| chain[k].0).collect();
-        let dir = project(3, parts, &layout.join(", "), true);
+        let dir = project(3, parts, &layout.join(", "), SOCKET);
         let found = one(dir.path());
         assert_eq!(
             (found.code, found.message.as_str(), found.hint.as_str()),
@@ -602,7 +604,7 @@ fn a_mate_on_a_mated_part_is_refused_in_any_order() {
             r#"    "sock1": { "type": "usb-mini-b" },
     "plug1": { "type": "test-usb-cable" },"#,
             layout,
-            true,
+            SOCKET,
         );
         let mut found: Vec<String> = refused(dir.path()).into_iter().map(|d| d.message).collect();
         found.sort();
@@ -658,7 +660,7 @@ fn a_mate_value_that_is_not_a_part_names_a_part() {
             3,
             r#"    "usb": { "type": "test-usb-cable" },"#,
             &format!(r#""nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": {value} }}"#),
-            true,
+            SOCKET,
         );
         let found = one(dir.path());
         assert_eq!(

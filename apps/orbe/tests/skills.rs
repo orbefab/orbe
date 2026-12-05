@@ -116,7 +116,7 @@ fn the_uno_pins_the_skills_call_not_simulated_are_the_ones_the_reader_leaves_out
 fn the_uno_d13_with_its_pull_up_reads_low() {
     let project = tempfile::tempdir().unwrap();
     let dir = project.path();
-    add_parts(dir, &["uno-board"]);
+    add_parts(dir, &["uno-board", "usb-cable-b"]);
     fs::copy(
         common::repo().join("packages/engine/tests/firmware/pullup.hex"),
         dir.join("pullup.hex"),
@@ -125,7 +125,7 @@ fn the_uno_d13_with_its_pull_up_reads_low() {
     write_file(
         dir,
         "scene.jsonc",
-        r#"{ "format": 1, "parts": { "uno": { "type": "uno-board", "firmware": "pullup.hex" } } }"#,
+        r#"{ "format": 3, "parts": { "uno": { "type": "uno-board", "firmware": "pullup.hex" }, "usb": { "type": "usb-cable-b" } }, "layout": { "uno": { "at": [0, 0, 0] }, "usb": { "mate": "uno.usb" } } }"#,
     );
     write_file(
         dir,

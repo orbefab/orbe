@@ -1,13 +1,14 @@
 // GPIO18 drives an LED through LEDC: ledcWrite at 5 kHz and 8 bits, 5 steps brighter every 30 ms.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/fade.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",
       "app": "app.bin",
       "partitions": "partitions.bin"
     },
+    "usb": { "type": "usb-cable-micro-b" },
     "r1": { "type": "resistor-axial", "resistance": "220" },
     "led1": { "type": "led-5mm" }
   },
@@ -16,5 +17,6 @@
     ["r1.b", "led1.anode"],
     ["led1.cathode", "board.GND"]
   ],
-  "ground": "board.GND"
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
 }

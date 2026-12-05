@@ -3,15 +3,17 @@
 // The joystick sits beside the right end of the breadboard with its 5-pin header facing the
 // board so GND, VCC, VRX, VRY and SW jumper cleanly in vertical order with no crossings.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/joystick.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "joy": { "type": "joystick-ky023" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "joy": { "at": [83, 0, 0] }, // 5-pin header faces -X with clearance for jumper boots past the breadboard edge
   },
   "nets": { "GND": "nano.GND" },

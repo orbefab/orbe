@@ -4,10 +4,11 @@
 // columns 17 to 19 and s2 in 20 to 22, GND, DQ and VDD from left to right. The pull-up joins
 // s1's DQ (column 18) to s2's VDD (column 22) along row i.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/ds18b20.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "s1": { "type": "ds18b20" },
     "s2": { "type": "ds18b20" },
     "r1": { "type": "resistor-axial", "resistance": "4.7k" }, // the bus pull-up
@@ -15,6 +16,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "s1": { "on": { "GND": "bb.g17" } }, // DQ in g18, VDD in g19
     "s2": { "on": { "GND": "bb.g20" } }, // DQ in g21, VDD in g22
     "r1": { "on": { "a": "bb.i18" } }, // b lands in i22

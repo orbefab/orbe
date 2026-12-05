@@ -2,13 +2,15 @@
 // from packages/engine/tests/circuits/esp32s3-hello. The ROM is the chip
 // part's default file.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",
       "app": "app.bin",
       "partitions": "partitions.bin"
-    }
+    },
+    "usb": { "type": "usb-cable-micro-b" }
   },
-  "ground": "board.GND"
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
 }

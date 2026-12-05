@@ -1,5 +1,5 @@
 {
-  "format": 5, "part": "usb-b-socket", "version": "0.2.2", "title": "USB type-B socket", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "usb-b-socket", "version": "0.3.0", "title": "USB type-B socket", "license": "MIT OR Apache-2.0",
   "summary": "Right-angle USB 2.0 type-B receptacle. Leads 1 to 4 are VBUS, D-, D+ and GND. Leads 5 and 6 are the shell.",
   "tags": ["usb", "connector", "socket", "through-hole"],
   "docs": {
@@ -8,15 +8,8 @@
   },
   "real": { "generic": true, "maker": "Amphenol", "number": "61729", "datasheet": "Amphenol 61729" },
   "pins": { "VBUS": [1], "DM": [2], "DP": [3], "GND": [4], "SHIELD": [5, 6] },
-  "model": {
-    "host": {
-      "kind": "voltage_source",
-      "voltage": { "value": 5.0, "unit": "V", "source": { "datasheet": { "doc": "USB 2.0 specification", "at": "VBUS nominal 5.0 V, the center of the high-power range 4.75 V to 5.25 V", "basis": "nominal" } } },
-      // The current is the host's, out of VBUS. The board is a high-power function, which may draw
-      // 500 mA once configured. A port's over-current protection removes power somewhere above that.
-      "ratings": { "current": { "value": 0.5, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "USB 2.0 specification", "at": "Table 7-7, page 178: ICCHPF, High-power Function (in), 500 mA max. Section 7.2.1 calls a unit load an absolute maximum, not an average over time.", "basis": "max" } } } },
-      "pins": { "p": "VBUS", "n": "GND" },
-    },
-  },
-  "not_simulated": [{ "what": "USB data and shield", "pins": ["DM", "DP", "SHIELD"], "why": "The real socket carries USB data and a shield, and the simulation gives only the host's 5 V, so this pin does nothing." }],
+  // The mate frame sits at the centre of the mouth, its +Z out of it. The socket holds no supply:
+  // a usb-cable-b mated into it brings the host's 5 V.
+  "mate": { "kind": "usb-b", "as": "socket", "at": [-7.875, 0, 5.45], "rotate": [0, -90, 0], "plug": "usb-cable-b" },
+  "not_simulated": [{ "what": "USB data and shield", "pins": ["DM", "DP", "SHIELD"], "why": "The real socket carries USB data and a shield, and the simulation joins these pins to a mated cable's and carries neither." }],
 }

@@ -51,6 +51,7 @@ const LOADS: [Load; 4] = [
 fn scene(drive: Drive, load: Load) -> String {
     let mut parts = vec![
         r#""nano": { "type": "nano-board", "firmware": "build/gate_hold.hex" }"#.to_string(),
+        r#""usb": { "type": "usb-cable-mini-b" }"#.to_string(),
         r#""m1": { "type": "nmos-irf520-to220" }"#.to_string(),
     ];
     let mut wires = vec![r#"["m1.source", "nano.GND"]"#.to_string()];
@@ -84,7 +85,7 @@ fn scene(drive: Drive, load: Load) -> String {
         }
     }
     format!(
-        r#"{{ "format": 1, "parts": {{ {} }}, "wires": [{}], "nets": {{ "GND": "nano.GND", "gate": "m1.gate", "drain": "m1.drain" }} }}"#,
+        r#"{{ "format": 3, "parts": {{ {} }}, "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }}, "wires": [{}], "nets": {{ "GND": "nano.GND", "gate": "m1.gate", "drain": "m1.drain" }} }}"#,
         parts.join(", "),
         wires.join(", ")
     )

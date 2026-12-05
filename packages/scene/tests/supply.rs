@@ -198,7 +198,7 @@ fn a_board_whose_socket_holds_no_supply_has_none_until_a_cable_mates() {
     );
     assert_eq!(
         found[0].hint,
-        "feed `nano.5V`, the usb-mini-b socket `nano.usb` or `nano.VIN`: wire the + of a battery or supply that suits that input to one of them, and its - to `nano.GND`"
+        "mate a `test-usb-cable` into `nano.usb`, or feed `nano.5V` or `nano.VIN`: wire the + of a battery or supply that suits that input to one of them, and its - to `nano.GND`"
     );
 
     let cabled = scene(r#"    "usb": { "type": "test-usb-cable" },"#);

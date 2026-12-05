@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-joystick",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "title": "2-axis thumb joystick on a Nano",
   "summary": "Move the X and Y sliders or click the thumbstick cap. The Nano reads VRX on A0, VRY on A1 and SW on D2 (INPUT_PULLUP), prints X, Y and the button over Serial, and lights LED L when pressed.",
   "board": "nano-board",

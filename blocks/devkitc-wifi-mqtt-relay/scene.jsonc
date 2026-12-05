@@ -7,7 +7,7 @@
 // resistor. The LED's cathode goes to the - rail. The module's IN takes the 3.3 V GPIO through
 // its 1 kohm base resistor.
 {
-  "format": 2,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "board": {
@@ -15,6 +15,7 @@
       "app": "build/relay.ino.bin",
       "partitions": "build/relay.ino.partitions.bin",
     },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j2`
     "relay": { "type": "relay-module-1ch" },
     "r1": { "type": "resistor-axial", "resistance": "220" },
     "led1": { "type": "led-5mm" },
@@ -22,6 +23,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j2" },
     "relay": { "at": [-6, 46, 0] },
     "r1": { "on": { "a": "bb.g25" } }, // b lands in g29
     "led1": { "on": { "anode": "bb.h29" } }, // cathode lands in h30

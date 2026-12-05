@@ -54,6 +54,7 @@ fn open_with(
 ) -> Live {
     let mut parts = json!({
         "nano": { "type": "nano-board", "firmware": "build/lcd.hex" },
+        "usb": { "type": "usb-cable-mini-b" },
         "lcd": { "type": "lcd1602" },
         "r1": { "type": "resistor-axial", "resistance": "220" },
     });
@@ -78,7 +79,8 @@ fn open_with(
         ]);
     }
     all.extend_from_slice(wires);
-    let scene = json!({ "format": 1, "parts": parts, "wires": all });
+    let layout = json!({ "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } });
+    let scene = json!({ "format": 3, "parts": parts, "layout": layout, "wires": all });
     let block = json!({
         "format": 1,
         "block": "test",

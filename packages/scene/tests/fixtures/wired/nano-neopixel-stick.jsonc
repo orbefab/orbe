@@ -1,8 +1,9 @@
 // A Nano drives an 8-pixel NeoPixel stick through a 470 ohm resistor on DIN.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/rainbow.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "r1": { "type": "resistor-axial", "resistance": "470" },
     "stick": { "type": "neopixel-stick-8" },
   },
@@ -13,4 +14,5 @@
     ["nano.5V", "stick.5V"],
     ["stick.GND", "nano.GND"],
   ],
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } }
 }

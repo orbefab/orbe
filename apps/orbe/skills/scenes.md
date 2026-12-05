@@ -6,11 +6,11 @@ Load this to write a scene, lay it out on a breadboard, keep parts in `parts/`, 
 
 A scene is JSONC, which is JSON plus `//` comments and trailing commas.
 
-- `format` is `1`, or `2` for a scene with `network`.
+- `format` is `1`, `2` for a scene with `network`, or `3` for a scene that mates a part with `mate`.
 - `parts` names each instance. `type` is a part id or a `./` path to a part folder of your own. Other keys are that part's params. `"not_simulated": "<why>"` keeps a part for drawing only, and a wire to it is `error[not_simulated]`.
 - `wires` pairs pins, as `["nano.D2", "btn1.a"]`. Wired pins join into nets.
 - `nets` (optional) names a net by one of its pins, as `"GND": "nano.GND"`. The ground net is `GND` unless `nets` gives that name to another net. Every other net takes its smallest pin that is not a breadboard hole, with `.` written `__`.
-- `layout` (optional) seats and places parts, as below.
+- `layout` (optional) seats, places and mates parts, as below.
 - `ground` (optional) is a pin on the ground net, as `"ground": "bb.X1"`, when no board names one.
 - `sim` (optional) is `{ "max_step": "1ms" }`. The engine's largest step is 10 ms by default.
 - `world` (optional) is the room, the same for every part. Each quantity is a number, or `{ "initial": 25, "steps": [{ "at": "2s", "to": 30 }] }`.
@@ -49,6 +49,8 @@ Give the breadboard or a board beside it an `at`, `[x, y, z]` in mm, and a `rota
 
 A pin on two or more legs goes in by its lowest lead, and `orbe part` lists each pin's leads. Naming the hole another of its legs would land in moves the whole part. A pin on legs of two parts, such as the Nano's `GND`, names no one hole, so `on` refuses it.
 
+`"usb": { "mate": "nano.usb" }` plugs a cable into a board's socket. orbe puts the plug in the socket's mouth, wherever the board sits, and joins each plug pin to the socket's pin of the same name. A board's sockets hold no supply, so a board with no cable and no wired supply warns `scene.no_supply`, and its hint names the cable that fits. The cable takes no `at`, `rotate` or `on`.
+
 `at` alone only draws a part, and its leads join no hole. When a leg lands in a hole it does not join, `orbe lint` warns `scene.unplaced` and the hint seats it.
 
 A lead in the channel, off the board, between holes or in a taken hole is an error. A hole holds one lead or one wire end. The hint names a fit, or the free holes in that strip. Two pins of one part in one strip warn `scene.shorted`.
@@ -57,10 +59,11 @@ This is the core example on a breadboard.
 
 ```jsonc breadboard.jsonc
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "btn1": { "type": "tactile-switch-6mm" },
     "r2": { "type": "resistor-axial", "resistance": "10k" },
     "r1": { "type": "resistor-axial", "resistance": "220" },
@@ -69,6 +72,7 @@ This is the core example on a breadboard.
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } }, // D2 lands in j11, 5V in a12, GND in a14
+    "usb": { "mate": "nano.usb" },
     "btn1": { "on": { "a": "bb.f22" }, "rotate": [0, 0, 90] }, // a's lead 1 in f22, its lead 2 in e22; b in f20 and e20
     "r2": { "on": { "a": "bb.b22" }, "rotate": [0, 0, -90] }, // b lands in X22, the - rail
     "r1": { "on": { "a": "bb.d25" } }, // b lands in d29
@@ -89,7 +93,7 @@ This is the core example on a breadboard.
 $ orbe add breadboard-400
 ...
 $ orbe check breadboard.jsonc
-breadboard.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND
+breadboard.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, ground GND
 ```
 
 ## Ratings
@@ -98,7 +102,7 @@ breadboard.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, grou
 
 An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down. `orbe lint` warns `scene.led_no_resistor` first.
 
-A board's USB supply is rated 500 mA peak, and a load past that warns on the USB source. A wire from 5V to GND is `net.short`.
+A USB cable's host supply is rated 500 mA peak, and a load past that warns on the cable's host source. A wire from 5V to GND is `net.short`.
 
 An LED's `brightness` is its average current over the last 20 ms, or since t = 0 when the session is younger. `orbe part` prints the current each state needs. `step` lists a new state once it has held 2 ms, and `step --until` stops where the average crosses. Right after that, `i` is the full current and `brightness` still lags. `step 20ms` fills the window. Under PWM, `brightness` reads the duty. A value near a threshold can read either state.
 

@@ -2,10 +2,11 @@
 // channel over columns 1 to 15. The 595 straddles it from column 18: QB in e18,
 // VCC across in f18. Each LED has a 220 ohm resistor past the chip.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-830" },
     "nano": { "type": "nano-board", "firmware": "build/shift.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "u1": { "type": "hc595-dip16" },
     "r1": { "type": "resistor-axial", "resistance": "220" },
     "r2": { "type": "resistor-axial", "resistance": "220" },
@@ -27,6 +28,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "u1": { "on": { "QB": "bb.e18" } },
     "r1": { "on": { "a": "bb.a32" } },
     "led1": { "on": { "anode": "bb.b36" } },

@@ -632,14 +632,16 @@ fn atmega328p_minimum_follows_clock_frequency_and_stock_boards_stay_silent() {
         run.stdout
     );
 
-    // Stock USB Nano (~4.76 V) and stock Uno stay silent.
-    for board in ["nano-board", "uno-board"] {
+    // Stock USB Nano (~4.76 V) and stock Uno, each on a USB cable, stay silent.
+    for (board, cable) in [("nano-board", "usb-cable-mini-b"), ("uno-board", "usb-cable-b")] {
         let dir = setup_project(
             json!({
-                "format": 1,
+                "format": 3,
                 "parts": {
-                    "b": { "type": board, "firmware": "fw/button.ino.hex" }
+                    "b": { "type": board, "firmware": "fw/button.ino.hex" },
+                    "usb": { "type": cable }
                 },
+                "layout": { "b": { "at": [0, 0, 0] }, "usb": { "mate": "b.usb" } },
                 "wires": [],
                 "ground": "b.GND"
             }),
@@ -783,15 +785,17 @@ fn sk6812_warns_below_3v7_and_devkitc_accepts_only_its_onboard_led() {
     fs::write(
         devkit.path().join("scene.jsonc"),
         serde_json::to_string_pretty(&json!({
-            "format": 1,
+            "format": 3,
             "parts": {
                 "board": {
                     "type": "esp32s3-devkitc-1",
                     "app": "build/button.ino.bin",
                     "partitions": "build/button.ino.partitions.bin"
                 },
+                "usb": { "type": "usb-cable-micro-b" },
                 "ext": { "type": "sk68xxmini-hs" }
             },
+            "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
             "nets": { "GND": "board.GND" },
             "wires": [
                 ["board.3V3", "ext.VDD"],

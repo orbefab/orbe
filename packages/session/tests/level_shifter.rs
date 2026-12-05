@@ -17,12 +17,14 @@ fn repo() -> PathBuf {
 }
 
 const SCENE: &str = r#"{
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/hello.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "oled": { "type": "oled-ssd1306-128x64" },
     "shifter": { "type": "bss138-level-shifter" }
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "nets": { "GND": "nano.GND" },
   "wires": [
     ["nano.GND", "oled.GND"],

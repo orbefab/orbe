@@ -3,10 +3,11 @@
 // The Nano occupies columns 1 to 15. The display's five pins sit in columns 20 to 24, so each
 // resistor runs away from those columns.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/count.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "disp": { "type": "display-7seg-cc" },
     "ra": { "type": "resistor-axial", "resistance": "330" },
     "rb": { "type": "resistor-axial", "resistance": "330" },
@@ -19,6 +20,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "disp": { "on": { "e": "bb.d20" } },
     "ra": { "on": { "a": "bb.j23" } }, // b in j27, segment a
     "rb": { "on": { "a": "bb.i24" } }, // b in i28, segment b

@@ -3,10 +3,11 @@
 // side. The sensor's header stands in row j, GND, OUT and VCC in columns 20 to 22, with its lens
 // over the edge of the board beyond the rails. Its OUT is 3.3 V high, which D2 reads as high.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/pir.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     // A real module takes about a minute to warm up after power-up. This one takes 2 s, so the
     // demo and its test start sooner. `orbe set @pir.motion true` is someone walking past.
     "pir": { "type": "hc-sr501", "warmup": "2s" },
@@ -16,6 +17,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "pir": { "on": { "VCC": "bb.j22" }, "rotate": [0, 0, 180] }, // OUT in j21, GND in j20
     "r1": { "on": { "a": "bb.d25" } }, // b in column 29
     "led1": { "on": { "anode": "bb.c29" } }, // cathode in column 30

@@ -1,8 +1,9 @@
 // two-buttons.jsonc
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "btn1": { "type": "./parts/pulled-button.jsonc" },
     "btn2": { "type": "./parts/pulled-button.jsonc", "resistance": "4.7k" },
   },
@@ -10,4 +11,5 @@
     ["btn1.out", "nano.D2"], ["btn1.vcc", "nano.5V"], ["btn1.gnd", "nano.GND"],
     ["btn2.out", "nano.D3"], ["btn2.vcc", "nano.5V"], ["btn2.gnd", "nano.GND"],
   ],
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } }
 }

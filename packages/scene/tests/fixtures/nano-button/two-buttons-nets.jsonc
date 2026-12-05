@@ -1,8 +1,9 @@
 // two-buttons.jsonc with its ground and 5 V nets named.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "btn1": { "type": "./parts/pulled-button.jsonc" },
     "btn2": { "type": "./parts/pulled-button.jsonc", "resistance": "4.7k" },
   },
@@ -11,4 +12,5 @@
     ["btn2.out", "nano.D3"], ["btn2.vcc", "nano.5V"], ["btn2.gnd", "nano.GND"],
   ],
   "nets": { "GND": "nano.GND", "VCC": "nano.5V" },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } }
 }

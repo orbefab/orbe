@@ -1,13 +1,14 @@
 // GPIO4 and GPIO5 share one LEDC timer at 1000 Hz, then ledcChangeFrequency moves both to 2000 Hz.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/ledcshared.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",
       "app": "app.bin",
       "partitions": "partitions.bin"
     },
+    "usb": { "type": "usb-cable-micro-b" },
     "r1": { "type": "resistor-axial", "resistance": "220" },
     "led1": { "type": "led-5mm" },
     "r2": { "type": "resistor-axial", "resistance": "220" },
@@ -21,5 +22,6 @@
     ["r2.b", "led2.anode"],
     ["led2.cathode", "board.GND"]
   ],
-  "ground": "board.GND"
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
 }

@@ -36,15 +36,15 @@ const SCENE_KEYS: &[&str] = &[
 /// composite part's `accepted_warnings`, `start` and `bootloader` on `atmega328p`,
 /// `body_diode_forward_voltage` on `nmos` and `pmos`, and `series_resistance` on `voltage_source`.
 /// Format 8 is format 7 plus inclusive `min`/`max`, `step`, `bool` params, the `c` prefix,
-/// units `m`, `g` and `deg/s`, and multi-body `live` params. Format 9 is format 8 plus `mate`,
-/// an `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
-/// `detent_knob` model.
-pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9];
+/// units `m`, `g` and `deg/s`, and multi-body `live` params. Format 9 is format 8 plus an
+/// `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
+/// `detent_knob` model. Format 10 is format 9 plus `mate`.
+pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 /// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 is
 /// format 2 plus a layout entry's `mate`.
 pub const SCENE_FORMATS: &[u32] = &[1, 2, 3];
 /// The oldest part format that declares a connector's `mate`.
-const MATE_FORMAT: u32 = 9;
+const MATE_FORMAT: u32 = 10;
 /// The oldest scene format whose layout mates a part with `mate`.
 const SCENE_MATE_FORMAT: u32 = 3;
 /// The oldest part format whose file params take `"as": "blob"`.

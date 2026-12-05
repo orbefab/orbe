@@ -14,7 +14,7 @@
 {
   "format": 7,
   "part": "uno-board",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "title": "Uno R3 compatible board",
   "summary": "Uno R3 compatible board: an ATmega328P in a DIP-28 socket at 16 MHz and a CH340G USB-serial chip on 68.6 x 53.3 mm, with female headers in the Uno positions.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "ch340g", "arduino", "uno", "r3"],
@@ -37,7 +37,7 @@
     "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.0", "led-0805": "0.2.3", "lp2985-sot23-5": "0.2.3",
     "pin-header-2x3": "0.2.0", "pmos-fdn340p-sot23": "0.2.3", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
     "socket-strip-1x10": "0.2.0", "socket-strip-1x6": "0.2.0", "socket-strip-1x8": "0.2.1",
-    "tactile-switch-ts42": "0.2.1", "usb-b-socket": "0.2.2",
+    "tactile-switch-ts42": "0.2.1", "usb-b-socket": "0.3.0",
   },
   "params": {
     "firmware": {}, // the scene must set it, as `"firmware": "build/button.ino.hex"`

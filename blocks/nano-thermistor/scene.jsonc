@@ -3,10 +3,11 @@
 // The thermistor sits between 5V and column 18, above a 10 kohm resistor to ground, so A0 rises
 // as temperature rises. D9 drives a red alarm LED through 220 ohm when temperature >= 30 C.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/thermistor.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "ntc": { "type": "thermistor-ntc-10k" },
     "r1": { "type": "resistor-axial", "resistance": "10k" },
     "r2": { "type": "resistor-axial", "resistance": "220" },
@@ -15,6 +16,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "ntc": { "on": { "a": "bb.c17" } }, // b lands in c18
     "r1": { "on": { "a": "bb.b18" } }, // b lands in b22
     "r2": { "on": { "a": "bb.g18" } }, // b lands in g22

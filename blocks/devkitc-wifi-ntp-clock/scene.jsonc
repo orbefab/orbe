@@ -5,7 +5,7 @@
 // The OLED's header, GND, VCC, SCL, SDA, plugs into a27 to a30, and jumpers from row j reach it
 // in row e: 3V3 to VCC, GND to GND, and Wire's default pins, GPIO9 (SCL) and GPIO8 (SDA).
 {
-  "format": 2,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "board": {
@@ -13,11 +13,13 @@
       "app": "build/clock.ino.bin",
       "partitions": "build/clock.ino.partitions.bin",
     },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j2`
     "oled": { "type": "oled-ssd1306-128x64" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j2" },
     "oled": { "on": { "GND": "bb.a27" } }, // VCC in a28, SCL in a29, SDA in a30
   },
   "nets": { "GND": "board.GND" },

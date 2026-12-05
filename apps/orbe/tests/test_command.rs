@@ -31,12 +31,17 @@ mod each_block_passes {
     }
 }
 
+/// `board` and its USB cable alone, with `wires`.
 fn board_alone(board: &str, wires: &str, test: &str) -> tempfile::TempDir {
     let dir = project(test);
+    let cable = match board {
+        "uno-board" => "usb-cable-b",
+        _ => "usb-cable-mini-b",
+    };
     fs::write(
         dir.path().join("scene.jsonc"),
         format!(
-            r#"{{ "format": 1, "parts": {{ "b": {{ "type": "{board}", "firmware": "build/button.ino.hex" }} }}, "wires": [{wires}] }}"#
+            r#"{{ "format": 3, "parts": {{ "b": {{ "type": "{board}", "firmware": "build/button.ino.hex" }}, "usb": {{ "type": "{cable}" }} }}, "layout": {{ "b": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "b.usb" }} }}, "wires": [{wires}] }}"#
         ),
     )
     .unwrap();
@@ -92,11 +97,13 @@ fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
     let scene = |extra: &str, wires: &str| {
         format!(
             r#"{{
-  "format": 1,
+  "format": 3,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
     "jack": {{ "type": "barrel-jack-dc21", "voltage": 9 }}{extra}
   }},
+  "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }},
   "wires": [{wires}]
 }}"#
         )
@@ -169,11 +176,13 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
     let scene = |ohms: &str| {
         format!(
             r#"{{
-  "format": 1,
+  "format": 3,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
     "load": {{ "type": "resistor-axial", "resistance": "{ohms}" }}
   }},
+  "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }},
   "wires": [["nano.3V3", "load.a"], ["load.b", "nano.GND"]]
 }}"#
         )
@@ -261,12 +270,14 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
     fs::write(
         vin_startup.path().join("scene.jsonc"),
         r#"{
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "jack": { "type": "barrel-jack-dc21", "voltage": 9 },
     "c_bypass": { "type": "capacitor-tantalum-3216", "capacitance": "10u", "initial": "0" }
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [
     ["jack.center", "nano.VIN"], ["jack.sleeve", "nano.GND"],
     ["c_bypass.pos", "nano.5V"], ["c_bypass.neg", "nano.GND"]
@@ -286,17 +297,13 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
         vin_power_on.stdout
     );
 
+    // With no USB cable, nothing powers the board.
     let dead = project("open\nstep 10ms\nget @nano.3V3\nexpect @nano.3V3 < 1V\n");
-    fs::write(dead.path().join("scene.jsonc"), scene("3300")).unwrap();
-    let usb = dead
-        .path()
-        .join("parts/nano-board/parts/usb-mini-b/part.jsonc");
-    let text = fs::read_to_string(&usb).unwrap();
-    assert!(
-        text.contains("\"value\": 5.0"),
-        "the host source is not 5.0 V:\n{text}"
-    );
-    fs::write(&usb, text.replace("\"value\": 5.0", "\"value\": 0.0")).unwrap();
+    let unplugged = scene("3300")
+        .replace("    \"usb\": { \"type\": \"usb-cable-mini-b\" },\n", "")
+        .replace(", \"usb\": { \"mate\": \"nano.usb\" }", "");
+    assert!(!unplugged.contains("usb-cable"), "{unplugged}");
+    fs::write(dead.path().join("scene.jsonc"), unplugged).unwrap();
     let off = orbe(dead.path(), &["test", "-v"]);
     assert_eq!(off.code, 0, "{}{}", off.stdout, off.stderr);
     let v = labeled(&off.stdout, "nano.3V3");
@@ -335,11 +342,13 @@ fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
     let scene = |extra: &str, wires: &str| {
         format!(
             r#"{{
-  "format": 1,
+  "format": 3,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
     "c1": {{ "type": "capacitor-tantalum-3216", "capacitance": "10u" }}{extra}
   }},
+  "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }},
   "wires": [{wires}]
 }}"#
         )
@@ -404,12 +413,14 @@ fn pressed_overload(test: &str) -> tempfile::TempDir {
     fs::write(
         dir.path().join("scene.jsonc"),
         r#"{
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "btn1": { "type": "tactile-switch-6mm" },
     "r1": { "type": "resistor-axial", "resistance": "22" }
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [["nano.5V", "btn1.a"], ["btn1.b", "r1.a"], ["r1.b", "nano.GND"]]
 }"#,
     )
@@ -554,7 +565,7 @@ fn each_command_replies_in_text() {
         block(0),
         [
             "2> open",
-            "  opened scene.jsonc at t=0: nano, btn1, r2, r1, led1 (5 scene parts, expanding to 23 engine parts, 36 nets)",
+            "  opened scene.jsonc at t=0: nano, usb, btn1, r2, r1, led1 (6 scene parts, expanding to 23 engine parts, 36 nets)",
         ]
     );
     assert_eq!(block(1)[0], "3> step 100ms");
@@ -630,28 +641,29 @@ fn each_command_replies_in_text() {
         snapshot[2],
         "  nano  nano-board          5V=high  D13=high  D2=high  GND=0.0V"
     );
+    assert_eq!(snapshot[3], "  usb   usb-cable-mini-b    GND=0.0V");
     assert!(
-        snapshot[3].starts_with("  btn1  tactile-switch-6mm  i="),
-        "{}",
-        snapshot[3]
-    );
-    assert!(
-        snapshot[4].starts_with("  r2    resistor-axial      i="),
+        snapshot[4].starts_with("  btn1  tactile-switch-6mm  i="),
         "{}",
         snapshot[4]
     );
     assert!(
-        snapshot[5].starts_with("  r1    resistor-axial      i="),
+        snapshot[5].starts_with("  r2    resistor-axial      i="),
         "{}",
         snapshot[5]
     );
     assert!(
-        snapshot[6].contains("led1") && snapshot[6].contains("lit") && snapshot[6].contains(" mA"),
+        snapshot[6].starts_with("  r1    resistor-axial      i="),
         "{}",
         snapshot[6]
     );
-    assert_eq!(snapshot[7], "  diagnostics  none");
-    assert_eq!(snapshot.len(), 8, "{}", snapshot.join("\n"));
+    assert!(
+        snapshot[7].contains("led1") && snapshot[7].contains("lit") && snapshot[7].contains(" mA"),
+        "{}",
+        snapshot[7]
+    );
+    assert_eq!(snapshot[8], "  diagnostics  none");
+    assert_eq!(snapshot.len(), 9, "{}", snapshot.join("\n"));
 
     assert_eq!(
         block(8),
@@ -717,7 +729,7 @@ fn each_command_replies_with_one_json_envelope() {
     assert_eq!(open["data"]["scene"], "scene.jsonc");
     assert_eq!(
         open["data"]["parts"],
-        serde_json::json!(["nano", "btn1", "r2", "r1", "led1"])
+        serde_json::json!(["nano", "usb", "btn1", "r2", "r1", "led1"])
     );
     assert_eq!(
         (
@@ -776,8 +788,8 @@ fn each_command_replies_with_one_json_envelope() {
     assert_eq!(parts[0]["ref"], "@nano");
     assert_eq!(parts[0]["type"], "nano-board");
     assert_eq!(parts[0]["pins"]["D13"]["level"], "high");
-    assert_eq!(parts[4]["value"]["state"], "lit");
-    assert!(parts[4]["value"]["brightness"].as_f64().unwrap() > 0.001);
+    assert_eq!(parts[5]["value"]["state"], "lit");
+    assert!(parts[5]["value"]["brightness"].as_f64().unwrap() > 0.001);
     assert_eq!(snapshot["data"]["serial"], "");
     assert_eq!(snapshot["data"]["diagnostics"].as_array().unwrap().len(), 0);
 
@@ -989,7 +1001,7 @@ fn each_error_code() {
         );
     }
     let (error, _) = failed("open\npress @btn2");
-    assert_eq!(error["hint"], "parts: nano, btn1, r2, r1, led1");
+    assert_eq!(error["hint"], "parts: nano, usb, btn1, r2, r1, led1");
     let (_, entry) = failed("open\nexpect serial contains \"ready\"");
     assert_eq!(
         entry["actual"],
@@ -1356,14 +1368,16 @@ expect no diagnostics
     fs::write(
         dir.path().join("scene.jsonc"),
         r#"{
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/analog_a6_a7.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "r6a": { "type": "resistor-axial", "resistance": "10k" },
     "r6b": { "type": "resistor-axial", "resistance": "20k" },
     "r7a": { "type": "resistor-axial", "resistance": "20k" },
     "r7b": { "type": "resistor-axial", "resistance": "10k" },
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [
     ["nano.5V", "r6a.a"],
     ["r6a.b", "nano.A6"],
@@ -1408,12 +1422,14 @@ expect no diagnostics
     fs::write(
         dir.path().join("scene.jsonc"),
         r#"{
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/dht22.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "dht": { "type": "dht22" },
     "rp": { "type": "resistor-axial", "resistance": "5.1k" },
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [
     ["nano.5V", "dht.VDD"],
     ["nano.GND", "dht.GND"],
@@ -1446,12 +1462,14 @@ fn bmp_scene(dir: &std::path::Path, extra_parts: &str, wires: &str) {
         dir.join("scene.jsonc"),
         format!(
             r#"{{
-  "format": 1,
+  "format": 3,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "build/bmp280.ino.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
     {extra_parts}
     "mod": {{ "type": "gy-bmp280" }}
   }},
+  "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }},
   "wires": [{wires}]
 }}"#
         ),
@@ -1595,16 +1613,18 @@ fn a_bmp280_back_powered_through_oled_pullups_warns_supply_low_and_powered_stays
             dir.path().join("scene.jsonc"),
             format!(
                 r#"{{
-  "format": 1,
+  "format": 3,
   "parts": {{
     "board": {{
       "type": "esp32s3-devkitc-1",
       "app": "build/bmp280.ino.bin",
       "partitions": "build/bmp280.ino.partitions.bin",
     }},
+    "usb": {{ "type": "usb-cable-micro-b" }},
     "oled": {{ "type": "oled-ssd1306-128x64" }},
     "mod": {{ "type": "gy-bmp280" }},
   }},
+  "layout": {{ "board": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "board.j2" }} }},
   "nets": {{ "GND": "board.GND" }},
   "wires": [
     ["board.3V3", "oled.VCC"],
@@ -1782,7 +1802,7 @@ fn get_on_servo_and_oled_reads_their_part_readings() {
     assert_eq!(json[2]["data"]["kind"], "part");
     assert_eq!(json[2]["data"]["value"]["angle"], json[3]["data"]["value"]);
     assert_eq!(
-        json[4]["data"]["parts"][2]["value"]["angle"],
+        json[4]["data"]["parts"][3]["value"]["angle"],
         json[3]["data"]["value"]
     );
 

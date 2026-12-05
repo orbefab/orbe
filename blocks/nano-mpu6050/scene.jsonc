@@ -5,15 +5,17 @@
 // regulator takes VCC from 5V, and its pull-ups hold SCL and SDA at 3.3 V. AD0 is left open, so
 // its pull-down picks address 0x68.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/mpu6050.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "imu": { "type": "gy-521" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "imu": { "on": { "VCC": "bb.a27" }, "rotate": [0, 0, 180] }, // GND a26, SCL a25, SDA a24
   },
   "nets": { "GND": "nano.GND" },

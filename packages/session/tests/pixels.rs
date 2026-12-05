@@ -12,15 +12,17 @@ fn repo() -> PathBuf {
 }
 
 const SCENE: &str = r#"{
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "firmware/ws2812.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "rpd": { "type": "resistor-axial", "resistance": "10k" },
     "led1": { "type": "sk68xxmini-hs" },
     "led2": { "type": "sk68xxmini-hs" },
     "led3": { "type": "sk68xxmini-hs" },
     "led4": { "type": "sk68xxmini-hs" },
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [
     ["nano.5V", "led1.VDD"], ["nano.GND", "led1.GND"],
     ["nano.5V", "led2.VDD"], ["nano.GND", "led2.GND"],
@@ -169,12 +171,14 @@ fn stick_scene(supply_wire: Option<&str>) -> String {
         .unwrap_or_default();
     format!(
         r#"{{
-  "format": 1,
+  "format": 3,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "firmware/rainbow.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
     "r1": {{ "type": "resistor-axial", "resistance": "470" }},
     "stick": {{ "type": "neopixel-stick-8" }},
   }},
+  "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }},
   "wires": [
     ["nano.D6", "r1.a"], ["r1.b", "stick.DIN"],
     ["nano.GND", "stick.GND"]{power}
@@ -220,14 +224,16 @@ fn an_unpowered_or_floating_stick_latches_nothing_and_stays_off() {
 
     // A supply well below what the pixel needs (2 V) must also latch nothing on a 5 V Nano.
     let low_supply_scene = r#"{
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "firmware/rainbow.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "r_top": { "type": "resistor-axial", "resistance": "1.5k" },
     "r_bot": { "type": "resistor-axial", "resistance": "1k" },
     "r1": { "type": "resistor-axial", "resistance": "470" },
     "stick": { "type": "neopixel-stick-8" },
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [
     ["nano.5V", "r_top.a"], ["r_top.b", "r_bot.a"], ["r_bot.b", "nano.GND"],
     ["r_top.b", "stick.5V"], ["nano.GND", "stick.GND"],
@@ -269,13 +275,15 @@ fn an_unpowered_or_floating_stick_latches_nothing_and_stays_off() {
 #[test]
 fn power_loss_clears_latch_time_until_a_new_frame_latches() {
     let scene = r#"{
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "firmware/rainbow.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "sw": { "type": "tactile-switch-6mm" },
     "r1": { "type": "resistor-axial", "resistance": "470" },
     "stick": { "type": "neopixel-stick-8" },
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [
     ["nano.D6", "r1.a"], ["r1.b", "stick.DIN"],
     ["nano.5V", "sw.a"], ["sw.b", "stick.5V"],

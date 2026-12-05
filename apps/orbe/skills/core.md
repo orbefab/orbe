@@ -24,13 +24,14 @@ Before hand-back, run `orbe play` and paste the address if a page is open, else 
 
 ## Worked example
 
-A button on D2 lights an LED on D13 of a Nano. The folder holds `scene.jsonc`, the sketch from `orbe skills get arduino`, `build/button.ino.hex` and `tests/button.test`.
+A button on D2 lights an LED on D13 of a Nano. A board's sockets hold no supply, so a USB cable mated into its socket powers it, as `usb` does here. The folder holds `scene.jsonc`, the sketch from `orbe skills get arduino`, `build/button.ino.hex` and `tests/button.test`.
 
 ```jsonc scene.jsonc
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // USB power, its plug in the Nano's socket
     "btn1": { "type": "tactile-switch-6mm" },
     "r2": { "type": "resistor-axial", "resistance": "10k" }, // pull-down, so D2 reads low while open
     "r1": { "type": "resistor-axial", "resistance": "220" }, // in series, so led1 stays under its rating
@@ -45,6 +46,10 @@ A button on D2 lights an LED on D13 of a Nano. The folder holds `scene.jsonc`, t
     ["r1.b", "led1.anode"],
     ["led1.cathode", "nano.GND"],
   ],
+  "layout": {
+    "nano": { "at": [0, 0, 0] },
+    "usb": { "mate": "nano.usb" },
+  },
 }
 ```
 
@@ -65,19 +70,19 @@ expect no diagnostics
 ```console
 $ orbe check scene.jsonc
 scene.jsonc:4:23: error[part_missing]: part `nano-board` is not in parts/
-  hint: run `orbe add led-5mm nano-board resistor-axial tactile-switch-6mm`
+  hint: run `orbe add led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b`
 ...
-$ orbe add led-5mm nano-board resistor-axial tactile-switch-6mm
+$ orbe add led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b
 ...
 wrote parts/led-5mm 0.3.3
 ...
 $ orbe check scene.jsonc
-scene.jsonc: ok, 5 scene parts, expanding to 23 engine parts, 36 nets, ground GND
+scene.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND
 $ orbe lint scene.jsonc
 ...
 1 warning in scene.jsonc
 $ orbe open
-opened scene.jsonc at t=0: nano, btn1, r2, r1, led1 (5 scene parts, expanding to 23 engine parts, 36 nets)
+opened scene.jsonc at t=0: nano, usb, btn1, r2, r1, led1 (6 scene parts, expanding to 23 engine parts, 36 nets)
 $ orbe step 100ms
 t=100ms (from 0s)
 ...
@@ -93,7 +98,7 @@ $ orbe close
 closed at t=104ms
 ```
 
-The warning is `scene.unplaced`, since this example has no `layout`.
+The warning is `scene.unplaced`, since this example places only the board and its cable.
 
 A ref starts with `@`. `@led1` is a part (`lit`, `dim` or `off`, plus `i`, `v` and `p`). `@led1.i` is one quantity of a part, the `<ref>.<quantity>` form. `@nano.D13` is a pin (`high` or `low` only when a chip pin is on that net, plus the voltage). A ref can name a part inside a part, as `@nano.mcu.PB5` (the chip pin; on a Nano or Uno the chip is `mcu`). Quote `<` and `>` in a shell, as `orbe expect @led1.i '>' 5mA`. Time moves only in `step` or `play`. A read is from just before that time, so step after an input. `step --until` waits 10s unless you pass `--timeout`.
 
@@ -111,6 +116,7 @@ An error prints `error[<code>]: <message>` and usually a `hint:`. Do what the hi
 | `error[no_session]` | Nothing is open under this name. Run the `orbe open` in the hint. |
 | `warning[rating.current]`, `warning[rating.power]`, `warning[rating.voltage]` or `warning[rating.temperature]` | A part or a pin went past its rating. Load `orbe skills get scenes`. |
 | `warning[chip.floating_input]` | An input nothing drives. Add a pull-down, or use `INPUT_PULLUP` to GND. Load `orbe skills get arduino`. |
+| `warning[scene.no_supply]` | The board has no power, so its firmware does not run. Mate the cable the hint names, or wire a supply. |
 | `error[scene.layout]` | A bad seating. Load `orbe skills get scenes`. |
 | `warning[scene.unplaced]` | A part has no `layout`, or a leg sits in a hole it does not join. Place every part cleanly. Load `orbe skills get scenes`. |
 

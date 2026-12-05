@@ -3,16 +3,18 @@
 // The ring sits beside the right end of the breadboard with its right-angle header facing
 // the board, so GND, 5V and DIN jumper cleanly from Z29, Y29 and f29 with no crossings.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/ring.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "r1": { "type": "resistor-axial", "resistance": "470" },
     "ring": { "type": "neopixel-ring-16" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "r1": { "on": { "a": "bb.f25" } }, // b lands in f29
     "ring": { "at": [92, 0, 0] }, // header faces -X with clearance for jumper boots past the breadboard edge
   },

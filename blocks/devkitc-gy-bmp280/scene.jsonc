@@ -5,7 +5,7 @@
 // h30 (SDO, CSB, SDA, SCL, GND, VCC) so its board extends toward the centre channel and leaves
 // row j open for the jumper wires. The module pulls SDO to ground, so the I2C address is 0x76.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "board": {
@@ -13,11 +13,13 @@
       "app": "build/bmp280.ino.bin",
       "partitions": "build/bmp280.ino.partitions.bin",
     },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j2`
     "mod": { "type": "gy-bmp280" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j2" },
     "mod": { "on": { "VCC": "bb.h30" }, "rotate": [0, 0, 180] },
   },
   "nets": { "GND": "board.GND" },

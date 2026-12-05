@@ -2,13 +2,14 @@
 // SCL GPIO18), both fed from 3V3.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/wire1.
 {
-  "format": 1,
+  "format": 3,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",
       "app": "app.bin",
       "partitions": "partitions.bin"
     },
+    "usb": { "type": "usb-cable-micro-b" },
     "bmp": { "type": "gy-bmp280" },
     "oled": { "type": "oled-ssd1306-128x64" }
   },
@@ -22,5 +23,6 @@
     ["board.GPIO17", "oled.SDA"],
     ["board.GPIO18", "oled.SCL"]
   ],
-  "ground": "board.GND"
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
 }
