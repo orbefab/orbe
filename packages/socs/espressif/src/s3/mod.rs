@@ -1701,6 +1701,7 @@ mod tests {
     mod pads;
     mod pcnt;
     mod psram;
+    mod psram_timing;
     mod radio;
     mod rmt;
     mod tsens;

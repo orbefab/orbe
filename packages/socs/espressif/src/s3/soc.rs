@@ -749,6 +749,11 @@ impl Soc {
         self.psram.as_deref()
     }
 
+    #[cfg(test)]
+    pub(crate) fn psram_mut(&mut self) -> Option<&mut Psram> {
+        self.psram.as_deref_mut()
+    }
+
     pub(crate) fn use_psram(&mut self, kind: PsramKind) {
         let mut psram = Box::new(Psram::new(kind));
         let spi0 = self.spi0_psram_regs();
@@ -823,12 +828,19 @@ impl Soc {
     }
 
     /// The word at instruction-bus address `addr`, a multiple of 4, through the instruction
-    /// cache. A chip with PSRAM runs the cache from the first instruction-bus access to a PSRAM
-    /// page on, for flash pages too. `None` when the cache does not run and `addr` reaches no
-    /// PSRAM, or when `addr` reaches nothing, so the caller reads the flash as before. A miss on a
-    /// PSRAM line adds its fill time to the wait cycles. A miss on a flash line adds none, as a
-    /// flash fetch costs none.
-    fn ibus_word(&mut self, addr: u32) -> Result<Option<u32>, Exit> {
+    /// cache, asked for at CPU cycle `now`. A chip with PSRAM runs the cache from the first
+    /// instruction-bus access to a PSRAM page on, for flash pages too. `None` when the cache does
+    /// not run and `addr` reaches no PSRAM, or when `addr` reaches nothing, so the caller reads
+    /// the flash as before.
+    ///
+    /// A miss on a PSRAM line fills it on SPI0's queue, and the access waits until its word
+    /// arrives, as does an access to a line still filling. A miss on a flash line fills it at
+    /// once, as a flash fetch costs none. A `fetch` of word `k` of its line also follows the
+    /// fetch-ahead measured on the JC3636K718 board: it waits for word `k + 1`, which is word 0
+    /// of the next line when `k` is the last word, and when word `k + 2` is word 0 of the next
+    /// line it asks for that line [`Psram::fetch_ahead_delay`] after it holds word `k + 1`. A
+    /// taken branch does not cancel the fill.
+    fn ibus_word(&mut self, addr: u32, now: u64, fetch: bool) -> Result<Option<u32>, Exit> {
         let Some(psram) = self.psram.as_deref_mut() else {
             return Ok(None);
         };
@@ -849,9 +861,44 @@ impl Soc {
             )));
             return Err(Exit::Stop);
         }
-        if let Some(word) = psram.icache_hit(addr) {
-            return Ok(Some(word));
+        let line = psram.icache_line_bytes();
+        let last = addr & (line - 1) == line - 4;
+        // The word whose arrival the access waits for in this line.
+        let needs = if fetch && !last { addr + 4 } else { addr };
+        let (word, ready) = match psram.icache_hit(addr, needs) {
+            Some(hit) => hit,
+            None => match self.icache_miss(addr, phys, needs, now)? {
+                Some(miss) => miss,
+                None => return Ok(None),
+            },
+        };
+        let mut at = now.max(ready);
+        if fetch && addr & (line - 1) >= line - 8 {
+            let next = (addr | (line - 1)).wrapping_add(1);
+            if last {
+                if let Some(ready) = self.icache_ask(next, at) {
+                    at = at.max(ready);
+                }
+            } else {
+                let delay = self.psram.as_deref().map_or(0, Psram::fetch_ahead_delay);
+                self.icache_ask(next, at + delay);
+            }
         }
+        self.wait_cycles += at - now;
+        Ok(Some(word))
+    }
+
+    /// Fills the line of `addr`, which the running instruction cache misses, asked for at CPU
+    /// cycle `now`, and returns the word at `addr` and the cycle the word at `needs` reaches the
+    /// core. `phys` is where the MMU maps `addr` in PSRAM. `None` when `addr` reaches nothing.
+    fn icache_miss(
+        &mut self,
+        addr: u32,
+        phys: Option<u32>,
+        needs: u32,
+        now: u64,
+    ) -> Result<Option<(u32, u64)>, Exit> {
+        let psram = self.psram.as_deref_mut().expect("psram enabled");
         let line = psram.icache_line_bytes();
         let start = addr & !(line - 1);
         let Some(phys) = phys else {
@@ -868,7 +915,7 @@ impl Soc {
                 let word = flash.word(start + 4 * k as u32).unwrap_or(u32::MAX);
                 chunk.copy_from_slice(&word.to_le_bytes());
             }
-            return Ok(Some(psram.icache_fill(addr, &bytes[..line as usize])));
+            return Ok(Some((psram.icache_fill(addr, &bytes[..line as usize]), 0)));
         };
         if self.spi0_psram_regs().unsupported_mode() {
             self.ending = Some(Ending::Refused(Refused::Register("SPI0", "psram_mode")));
@@ -883,9 +930,31 @@ impl Soc {
             });
             return Err(Exit::Stop);
         }
-        let (word, wait) = psram.icache_fill_psram(addr, first);
-        self.wait_cycles += wait;
-        Ok(Some(word))
+        Ok(Some(psram.icache_fill_psram(addr, first, needs, now)))
+    }
+
+    /// The cycle word 0 of the instruction-bus line at `next` reaches the core, when the
+    /// instruction fetch asks for it at CPU cycle `at`. A line the running cache does not hold
+    /// fills from PSRAM on SPI0's queue. `None` when the line is not in PSRAM, as a flash line
+    /// costs no time, or when the MMU maps it nowhere the fetch could read, which a later fetch
+    /// from that line refuses.
+    fn icache_ask(&mut self, next: u32, at: u64) -> Option<u64> {
+        if !flash::IROM.contains(&next) {
+            return None;
+        }
+        let psram = self.psram.as_deref()?;
+        if let Some(ready) = psram.icache_ready(next) {
+            return Some(ready);
+        }
+        let phys = self.flash.as_ref()?.psram_addr(next)?;
+        if self.spi0_psram_regs().unsupported_mode() {
+            return None;
+        }
+        let psram = self.psram.as_deref_mut()?;
+        if phys as usize + psram.icache_line_bytes() as usize > psram.size() {
+            return None;
+        }
+        Some(psram.icache_fill_psram(next, phys, next, at).1)
     }
 
     /// Whether a fetch at `addr` goes through the running instruction cache, so its time can
@@ -2676,7 +2745,7 @@ impl Soc {
                     return Err(Exit::Stop);
                 }
             }
-            if let Some(word) = self.ibus_word(addr)? {
+            if let Some(word) = self.ibus_word(addr, cycle.0 + self.wait_cycles, true)? {
                 return Ok(word);
             }
         }
@@ -2722,7 +2791,7 @@ impl Soc {
                     return Err(Exit::Stop);
                 }
                 if (phys as usize) + (width.bytes() as usize) <= psram.size() {
-                    let (value, wait) = psram.load(phys, width);
+                    let (value, wait) = psram.load(phys, width, cycle.0 + self.wait_cycles);
                     self.wait_cycles += wait;
                     if psram.has_hits() {
                         let now = self.clock.tick(cycle).max(self.latest);
@@ -2740,7 +2809,7 @@ impl Soc {
             }
             if flash::IROM.contains(&addr) {
                 let (word, shift, mask) = word_of(addr, width);
-                if let Some(value) = self.ibus_word(word)? {
+                if let Some(value) = self.ibus_word(word, cycle.0 + self.wait_cycles, false)? {
                     return Ok((value >> shift) & mask);
                 }
             }
@@ -2851,7 +2920,7 @@ impl Soc {
                     return Err(Exit::Stop);
                 }
                 if (phys as usize) + (width.bytes() as usize) <= psram.size() {
-                    let wait = psram.store(phys, width, value);
+                    let wait = psram.store(phys, width, value, cycle.0 + self.wait_cycles);
                     self.wait_cycles += wait;
                     if psram.has_hits() {
                         let now = self.clock.tick(cycle).max(self.latest);
