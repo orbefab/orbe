@@ -234,7 +234,10 @@ fn a_round_glass_shows_the_rows_get_prints_for_it() {
     let rows: Vec<&str> = got.lines().skip(1).collect();
     assert_eq!(rows.len(), 360);
     assert!(rows[0].ends_with(' ') && rows[180].contains('.'), "{got}");
-    let saved: String = rows.iter().map(|row| format!("{}\n", row.trim_end())).collect();
+    let saved: String = rows
+        .iter()
+        .map(|row| format!("{}\n", row.trim_end()))
+        .collect();
     std::fs::create_dir_all(root.join("tests")).unwrap();
     std::fs::write(root.join("tests/glass.screen"), saved).unwrap();
     let report = test::run(
