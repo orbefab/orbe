@@ -2,21 +2,21 @@
   "part": "jc3636k718",
   "source": {
     "script": "model.py",
-    "sha256": "1f0e0876cca5e8b6edc574c183d1b1554f9a030ca70c6fc7da026664cf7fa697",
-    "bytes": 1692
+    "sha256": "d35f614f738fcc71a268d38bfc7cf51a53905747a0575657fffddc794fa3238e",
+    "bytes": 7575
   },
   "files": {
     "jc3636k718.glb": {
-      "sha256": "fcac559dc33d68d3d2de5ef87ac86aeb2a0f9aa38c3952695e33b556ab5dcb9f",
-      "bytes": 20868
+      "sha256": "69ec11535bc7785059cd61be9e9d9ff202792deca049d309c1de0ba9f5a0e048",
+      "bytes": 177052
     }
   },
   "box": {
-    "min": [-33, -32.907724, 0],
-    "max": [33, 32.907724, 26.000001]
+    "min": [-33, -32.999992, 0],
+    "max": [33.110496, 32.999922, 26.000001]
   },
   "kept_nodes": [],
-  "draw_calls": 3,
+  "draw_calls": 8,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -33,14 +33,14 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 3,
-      "primitives_out": 3
+      "primitives_in": 9,
+      "primitives_out": 8
     },
     "composition": {
       "children": 28,
       "lowest_node": "base",
       "z_mm": 0,
-      "draw_calls": 80
+      "draw_calls": 85
     }
   }
 }
