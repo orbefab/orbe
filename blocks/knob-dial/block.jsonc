@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add knob-dial` installs it into a project.
+{
+  "format": 1,
+  "block": "knob-dial",
+  "version": "0.1.0",
+  "title": "Dial on a round knob display",
+  "summary": "A Guition JC3636K718 draws a dial with LVGL on its round 360 x 360 screen. Turning the knob moves the arc and the value, the ring of 12 LEDs follows it, and a tap on the glass switches the colour.",
+  "board": "jc3636k718",
+  "tags": ["knob", "display", "round", "touch", "lvgl", "ws2812", "esp32-s3", "psram"],
+  "license": "(MIT OR Apache-2.0)",
+}

@@ -1,0 +1,36 @@
+# The sketch draws the dial at 0 in warm orange, lights the backlight and prints "dial ready".
+# Each detent moves the value by 5 and the ring of 12 LEDs follows it, and a tap on the glass
+# switches to cool blue.
+open
+step --until serial contains "dial ready" --timeout 2s
+step 20ms
+expect serial contains "value=0 mode=warm"
+expect @knob.GPIO21 high
+expect @knob.lcd.screen shows tests/rest.screen
+expect @knob.px1 rgb(0,0,0)
+expect @knob.px12 rgb(0,0,0)
+# Seven detents clockwise, one every 130 ms, take the value to 35: 35 of 100 is 4.2 of the 12
+# LEDs, so four light in full and the fifth at a fifth.
+set @knob.detents 7
+step 1s
+expect serial contains "value=35 mode=warm"
+expect @knob.px4 rgb(255,96,0)
+expect @knob.px5 rgb(51,19,0)
+expect @knob.px6 rgb(0,0,0)
+# A tap at the bottom of the glass switches the arc, the mode text and the LEDs to cool.
+press @knob.tp 180 300
+step 50ms
+expect serial contains "tap x=180 y=300"
+release @knob.tp
+step 50ms
+expect serial contains "value=35 mode=cool"
+expect @knob.px1 rgb(0,128,255)
+expect @knob.px5 rgb(0,25,51)
+expect @knob.lcd.screen shows tests/dial.screen
+# Four detents back take the value to 15, 1.8 LEDs, and the ring dims behind it.
+set @knob.detents 3
+step 700ms
+expect serial contains "value=15 mode=cool"
+expect @knob.px2 rgb(0,102,204)
+expect @knob.px3 rgb(0,0,0)
+expect no diagnostics

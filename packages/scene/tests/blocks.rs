@@ -319,6 +319,7 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         "LICENSE-ubsan" | "LICENSE-gfx" => Some("BSD-2-Clause"),
         "LICENSE-apache" | "LICENSE-sensor" => Some("Apache-2.0"),
         "LICENSE-freertos"
+        | "LICENSE-bezier-easing"
         | "LICENSE-bmp280"
         | "LICENSE-busio"
         | "LICENSE-cjson"
@@ -326,8 +327,11 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-http-parser"
         | "LICENSE-ledcontrol"
         | "LICENSE-liquidcrystal-i2c"
+        | "LICENSE-lvgl"
         | "LICENSE-onewire"
+        | "LICENSE-printf"
         | "LICENSE-xtensa" => Some("MIT"),
+        "LICENSE-montserrat" | "LICENSE-fontawesome" => Some("OFL-1.1"),
         "LICENSE-newlib" => Some("LicenseRef-newlib"),
         "LICENSE-gcc-exception" => Some("GPL-3.0-or-later WITH GCC-exception-3.1"),
         _ => None,
