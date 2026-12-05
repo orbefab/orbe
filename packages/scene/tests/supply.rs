@@ -162,6 +162,7 @@ fn replace_part(dir: &Path, id: &str, text: &str) {
 /// brings the host's 5 V. With nothing mated, the board has no supply, and the hint names its
 /// inputs. A cable mated into the socket supplies it.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn a_board_whose_socket_holds_no_supply_has_none_until_a_cable_mates() {
     let fixture = |name: &str| fs::read_to_string(common::fixture("mate").join(name)).unwrap();
     let scene = |cable: &str| {

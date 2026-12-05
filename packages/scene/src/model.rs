@@ -702,6 +702,7 @@ pub(crate) fn decode_part(
                 }
             }
             "holes" => part.holes = Some(decode_holes(value)),
+            // Unreached until USB cables launch: `shape::PART` leaves `mate` out.
             "mate" => {
                 if format < MATE_FORMAT {
                     out.push(
@@ -1068,7 +1069,8 @@ fn decode_layout(
         return (plugs, mates);
     };
     let keys: &[&str] = match scene {
-        Some(_) => &["at", "rotate", "on", "mate"],
+        // `mate` is refused until USB cables launch: the arms below take it only from this list.
+        Some(_) => &["at", "rotate", "on"],
         None => &["at", "rotate"],
     };
     for prop in props {
@@ -1090,7 +1092,7 @@ fn decode_layout(
             );
             continue;
         };
-        let mated = fields.iter().any(|f| f.key == "mate");
+        let mated = keys.contains(&"mate") && fields.iter().any(|f| f.key == "mate");
         for field in fields {
             let numbers = |lens: &[usize]| {
                 field.value.items().is_some_and(|i| {
@@ -1125,12 +1127,12 @@ fn decode_layout(
                     "only a scene's layout plugs a part in with `on`",
                     "place a part's child with `at` and `rotate`".into(),
                 ),
-                ("mate", Some(format)) => {
+                ("mate", Some(format)) if keys.contains(&"mate") => {
                     if let Some(mate) = decode_mate(&prop.key, &prop.value, field, format, out) {
                         mates.push(mate);
                     }
                 }
-                ("mate", None) => out.push(
+                ("mate", None) if keys.contains(&"mate") => out.push(
                     Code::Layout,
                     field.key_span,
                     "only a scene's layout mates a part with `mate`",

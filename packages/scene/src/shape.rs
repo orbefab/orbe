@@ -265,6 +265,7 @@ const HOLES: Shape = Shape::Obj(
     ],
 );
 
+#[expect(dead_code, reason = "mate is refused until USB cables launch")]
 const MATE: Shape = Shape::Obj(
     "`mate`",
     &[
@@ -311,7 +312,6 @@ pub(crate) const PART: &[(&str, Shape)] = &[
     ("joins_only", Shape::Bool),
     ("open", Shape::List(&Shape::Str)),
     ("holes", HOLES),
-    ("mate", MATE),
 ];
 
 pub(crate) fn keys(fields: &[(&'static str, Shape)]) -> Vec<&'static str> {

@@ -52,6 +52,7 @@ fn unpowered(test: &str) -> TempDir {
 const MESSAGE: &str = "`nano.mcu` has no supply: no source reaches its `VCC` or `AVCC`, so it stays off and its firmware will not run";
 
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn check_and_lint_warn_and_pass() {
     let dir = unpowered("open\n");
 
@@ -93,6 +94,7 @@ fn check_and_lint_warn_and_pass() {
 /// `expect no diagnostics` counts what a run finds while time runs, as it does for
 /// `net.floating`.
 #[test]
+#[ignore = "mate is refused until USB cables launch"]
 fn an_unpowered_nano_runs_to_its_end_with_the_warning() {
     let dir = unpowered("open\nstep 10ms\nexpect @led1 off\nexpect no diagnostics\n");
     let run = orbe(dir.path(), &["test", "--json", "-v"]);
