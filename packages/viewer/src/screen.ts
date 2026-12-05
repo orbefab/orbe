@@ -1,5 +1,6 @@
 // A screen part's glass on its model: the node `view.screen` names shows the image each frame
-// carries for it on `channels.screens`.
+// carries for it on `channels.screens`, as bright as the frame's `screen_light` says. A round
+// panel's glass is transparent black off its circle, so its corners emit nothing.
 
 import { Box3, BufferAttribute, DataTexture, Mesh, type MeshStandardMaterial, type Object3D, RGBAFormat, SRGBColorSpace } from "three";
 import type { ScreenImage } from "./protocol";
@@ -78,4 +79,12 @@ export function showScreen(binding: ScreenBinding, image: ScreenImage): void {
   }
   texture.needsUpdate = true;
   binding.shown = image;
+}
+
+/** Gives the binding's glass `light` of its full light, from 0, dark, to 1, full, as a frame's
+ * `screen_light` says, such as a backlight's PWM duty. The glass emits its image's colour times
+ * the light in linear space, as an LED's light output scales with its duty. */
+export function lightScreen(binding: ScreenBinding, light: number): void {
+  const intensity = Math.min(Math.max(light, 0), 1);
+  for (const material of binding.materials) material.emissiveIntensity = intensity;
 }

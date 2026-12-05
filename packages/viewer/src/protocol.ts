@@ -61,6 +61,11 @@ export interface FrameMessage {
   /** On a frame from a `play` tick: simulated time over wall time in that tick, as the session
    * achieved it. Under 1 when the engine runs slower than real time. */
   readonly ratio?: number;
+  /** How much of its full light each screen's glass gives, per `channels.screens`, from 0, dark,
+   * to 1, full. A panel lit from behind gives its backlight's PWM duty, the share of each period
+   * its backlight pin is high, so a page dims the glass by it. Every other screen gives 1,
+   * because its glass already shows its light. Absent when the scene has no screen. */
+  readonly screen_light?: readonly number[];
   /** Per `channels.screens`, the glass of each screen that shows something new since the
    * previous frame, else null. Absent when no screen changed. The first frame a page gets
    * carries every screen. */

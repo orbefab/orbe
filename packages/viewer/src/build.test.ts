@@ -197,6 +197,33 @@ describe("buildScene", () => {
     expect(plain.screens).toEqual([]);
   });
 
+  test("a frame's screen light dims the glass, and the image stays until a new one comes", () => {
+    const oled = { name: "oled", part: "oled", params: {}, placement: at, children: [] };
+    const built = buildScene(
+      scene([oled], { channels: { pins: [], leds: [], switches: [], pixels: [], horns: [], screens: ["@oled"] } }),
+      models
+    );
+    const screen = built.screens[0];
+    if (screen === undefined) throw new Error("no screen");
+    const material = screen.materials[0];
+    const image = { width: 1, height: 1, rgba: "////fw==", lit: true };
+    const live = (light: number[] | undefined) => ({ ...frame([]), ...(light === undefined ? {} : { screen_light: light }) });
+    poseFrame(built, live([1]), [], [image]);
+    const texture = screen.texture;
+    const version = texture?.version;
+    expect(screen.shown).toBe(image);
+    expect(material?.emissiveIntensity).toBe(1);
+    poseFrame(built, live([0.3]), [], [image]);
+    expect(material?.emissiveIntensity).toBe(0.3);
+    expect(screen.texture).toBe(texture);
+    expect(screen.texture?.version).toBe(version);
+    poseFrame(built, live([0]), [], [image]);
+    expect(material?.emissiveIntensity).toBe(0);
+    poseFrame(built, live(undefined), [], [image]);
+    expect(material?.emissiveIntensity).toBe(1);
+    expect(screen.shown).toBe(image);
+  });
+
   test("an addressable LED the scene sends no colour for does not glow", () => {
     const built = buildScene(scene([{ name: "pixel0", part: "pixel", params: {}, placement: at, children: [] }]), models);
     expect(built.errors).toEqual([]);

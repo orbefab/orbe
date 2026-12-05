@@ -304,6 +304,13 @@ impl Display<'_> {
     pub fn pixels(&self) -> Vec<u8> {
         crate::display::glass(&self.panel(), crate::display::frame(self.screen.view()))
     }
+
+    /// Its frame memory's generation: a count that moves with each write to the frame memory
+    /// and with nothing else, so two reads with the same count read the same frame memory.
+    /// `None` for a kind that keeps no count.
+    pub fn generation(&self) -> Option<u64> {
+        crate::display::generation(self.screen.view())
+    }
 }
 
 /// A transient run held between calls. `advance_to` accepts every step that lands by its time.

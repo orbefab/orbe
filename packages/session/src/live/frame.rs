@@ -2,9 +2,12 @@
 //! which a `frame` message shows. A sample reads the probe, the levels and the switch edges only,
 //! so it never lands a step, and a run gives the same result with a viewer or without one.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use orbe_engine::Status;
+use orbe_engine::display::Panel;
 use orbe_engine::world::Quantity;
 use serde::Serialize;
 use serde_json::Value;
@@ -46,9 +49,20 @@ pub(super) struct Bound {
     switches: Vec<String>,
     pixels: Vec<String>,
     horns: Vec<String>,
-    screens: Vec<String>,
+    screens: Vec<Screen>,
     /// Each live param, as `@pot1.position`, with its engine part and the param.
     params: Vec<(String, String, orbe_scene::MapParam)>,
+}
+
+/// Each screen channel's last glass: its source and its pixels. A sample reads the session
+/// only, so this is the one thing it writes, and it changes nothing a reader sees.
+pub(super) type Drawn = RefCell<Vec<Option<(Source, Arc<[u8]>)>>>;
+
+/// A screen channel: its engine part, and the logic signal on the net of the pin that lights
+/// its glass from behind, when it has one and a chip pin reads that net.
+pub(super) struct Screen {
+    engine: String,
+    backlight: Option<usize>,
 }
 
 /// A world quantity's name: `temperature`, `humidity`, `light` or `pressure`.
@@ -194,13 +208,50 @@ pub struct Sample {
 }
 
 /// A screen's glass: `width` by `height` pixels of red, green, blue and alpha, a byte each, rows
-/// top to bottom and each row left to right.
-#[derive(Clone, Debug, PartialEq)]
+/// top to bottom and each row left to right, and how much of its full light it gives.
+///
+/// Two glasses are equal when they are drawn from the same [`Source`] and give the same light.
+/// The pixels follow from the source, so a comparison never reads them.
+#[derive(Clone, Debug)]
 pub struct Glass {
     pub kind: &'static str,
     pub width: u16,
     pub height: u16,
-    pub rgba: Vec<u8>,
+    pub(crate) source: Source,
+    /// Shared with the samples before it while its source stays the same.
+    pub rgba: Arc<[u8]>,
+    /// From 0, dark, to 1, full, as [`orbe_engine::display::light`] gives it.
+    pub light: f64,
+}
+
+impl Glass {
+    /// Whether `other` shows the same pixels: it is drawn from the same source.
+    pub(crate) fn same_pixels(&self, other: &Glass) -> bool {
+        (self.kind, self.width, self.height, &self.source)
+            == (other.kind, other.width, other.height, &other.source)
+    }
+}
+
+impl PartialEq for Glass {
+    fn eq(&self, other: &Glass) -> bool {
+        self.same_pixels(other) && self.light == other.light
+    }
+}
+
+/// What a glass is drawn from: the panel's state and its frame memory.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Source {
+    pub(crate) panel: Panel,
+    pub(crate) frame: FrameMemory,
+}
+
+/// A frame memory, by the generation its panel model counts, or by its bytes for a kind that
+/// counts none. Each such kind's frame memory is a few hundred bytes, and an `st77916`'s, which
+/// is 259,200, has a generation.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum FrameMemory {
+    Generation(u64),
+    Bytes(Vec<u8>),
 }
 
 /// `play`'s pace for a frame: simulated time over wall time as the session achieved it.
@@ -394,8 +445,17 @@ impl Open {
             let screen =
                 screen_reading(part).and_then(|_| one_engine(path, part, Code::NoReading).ok());
             if let Some(engine) = screen {
+                let display = self
+                    .engine
+                    .display(&super::engine_name(&engine))
+                    .expect("a part with a reading of screen is a display");
+                let backlight =
+                    orbe_engine::display::backlight_pin(display.panel().kind).and_then(|pin| {
+                        let own = part.engine.iter().find(|e| e.name == engine)?;
+                        self.signals.get(own.pins.get(pin)?).copied()
+                    });
                 bound.names.screens.push(format!("@{path}"));
-                bound.screens.push(engine);
+                bound.screens.push(Screen { engine, backlight });
             }
         }
         let mut live_by_target: BTreeMap<(String, String), (String, String, orbe_scene::MapParam)> =
@@ -468,6 +528,48 @@ impl Open {
         bound
     }
 
+    /// What screen `k` of the channels shows now. The pixels are drawn only when the panel's
+    /// state or its frame memory moved since the last glass of that screen, and are shared with
+    /// it otherwise, so a tick with no new frame copies and compares no pixels.
+    fn glass(&self, k: usize, screen: &Screen) -> Glass {
+        let display = self
+            .engine
+            .display(&super::engine_name(&screen.engine))
+            .expect("a part with a reading of screen is a display");
+        let panel = display.panel();
+        let source = Source {
+            frame: match display.generation() {
+                Some(generation) => FrameMemory::Generation(generation),
+                None => FrameMemory::Bytes(display.image()),
+            },
+            panel,
+        };
+        let pin_high = screen
+            .backlight
+            .map(|signal| self.level_before_now(signal) == Level::High);
+        let light = orbe_engine::display::light(&source.panel, pin_high);
+        let mut drawn = self.glass.borrow_mut();
+        if drawn.len() <= k {
+            drawn.resize(k + 1, None);
+        }
+        let rgba = match &drawn[k] {
+            Some((before, rgba)) if *before == source => Arc::clone(rgba),
+            _ => {
+                let rgba: Arc<[u8]> = display.pixels().into();
+                drawn[k] = Some((source.clone(), Arc::clone(&rgba)));
+                rgba
+            }
+        };
+        Glass {
+            kind: source.panel.kind,
+            width: source.panel.width,
+            height: source.panel.height,
+            source,
+            rgba,
+            light,
+        }
+    }
+
     /// A switch's contact at `now`: the state after every edge strictly before it.
     fn closed(&self, engine: &str) -> bool {
         let now = self.engine.now().as_ps();
@@ -524,19 +626,8 @@ impl Open {
             screens: bound
                 .screens
                 .iter()
-                .map(|engine| {
-                    let display = self
-                        .engine
-                        .display(&super::engine_name(engine))
-                        .expect("a part with a reading of screen is a display");
-                    let panel = display.panel();
-                    Glass {
-                        kind: panel.kind,
-                        width: panel.width,
-                        height: panel.height,
-                        rgba: display.pixels(),
-                    }
-                })
+                .enumerate()
+                .map(|(k, screen)| self.glass(k, screen))
                 .collect(),
             world: self
                 .engine

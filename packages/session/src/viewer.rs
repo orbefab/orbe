@@ -115,6 +115,12 @@ pub(crate) struct FrameMessage<'a> {
     /// carries every screen.
     #[serde(skip_serializing_if = "Option::is_none")]
     screens: Option<Vec<Option<ScreenImage>>>,
+    /// How much of its full light each screen's glass gives, per `channels.screens`, from 0,
+    /// dark, to 1, full. A panel lit from behind gives its backlight's PWM duty, the share of
+    /// each period its backlight pin is high, so a page dims the glass by it. Every other screen
+    /// gives 1, because its glass already shows its light. Absent when the scene has no screen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    screen_light: Option<&'a [f64]>,
     /// Each value per the scene's `world`: the value from `t_ps` on, or from where the
     /// quantity's last `set` lands when that is later, so a `set` shows while paused. Absent
     /// when the scene declares none.
@@ -454,6 +460,7 @@ impl Feed {
             }
             _ => sample.leds.iter().map(|(i, _)| *i).collect(),
         };
+        let light: Vec<f64> = sample.screens.iter().map(|glass| glass.light).collect();
         let frame = FrameMessage {
             r#type: FrameTag::Tag,
             seq: self.seq,
@@ -465,6 +472,7 @@ impl Feed {
             pixel_rgb: &sample.pixels,
             horn_deg: (!sample.horns.is_empty()).then_some(sample.horns.as_slice()),
             screens: screens(self.last.as_ref(), &sample),
+            screen_light: (!light.is_empty()).then_some(light.as_slice()),
             world: (!sample.world.is_empty()).then_some(sample.world.as_slice()),
             params: (!sample.params.is_empty()).then_some(sample.params.as_slice()),
             ratio: pace.map(|pace| pace.ratio),
@@ -479,8 +487,8 @@ impl Feed {
     }
 }
 
-/// Each screen of `sample` whose glass differs from the one `last` holds, or every screen when
-/// there is no last sample to tell. `None` when the scene has no screen or none changed.
+/// Each screen of `sample` whose pixels differ from the ones `last` holds, or every screen when
+/// there is no last sample to tell. A new light alone sends no pixels. `None` when the scene has no screen or none changed.
 fn screens(last: Option<&Sample>, sample: &Sample) -> Option<Vec<Option<ScreenImage>>> {
     let before = last
         .map(|last| &last.screens)
@@ -490,7 +498,7 @@ fn screens(last: Option<&Sample>, sample: &Sample) -> Option<Vec<Option<ScreenIm
         .iter()
         .enumerate()
         .map(|(k, glass)| {
-            let same = before.is_some_and(|before| &before[k] == glass);
+            let same = before.is_some_and(|before| before[k].same_pixels(glass));
             (!same).then(|| ScreenImage::of(glass))
         })
         .collect();
@@ -791,17 +799,41 @@ mod tests {
         assert!(serial_snapshot("").is_none());
     }
 
-    #[test]
-    fn a_screen_arrives_on_the_first_frame_and_again_only_when_its_glass_changes() {
-        let glass = |byte: u8| Glass {
-            kind: "ssd1306",
+    /// A 1 by 2 glass of `byte` drawn from the frame memory of `generation`, giving `light`.
+    fn glass(byte: u8, generation: u64, light: f64) -> Glass {
+        let panel = orbe_engine::display::Panel {
+            kind: "st77916",
             width: 1,
             height: 2,
-            rgba: vec![byte; 8],
+            format: "rgb565",
+            flags: orbe_engine::display::Flags {
+                display_on: true,
+                inverted: true,
+                reset: false,
+                sleep: false,
+            },
+            settings: orbe_model::Settings::new(&["madctl", "colmod"], [0, 0x55]),
+            registers: 0,
+            brightness: None,
         };
+        Glass {
+            kind: "st77916",
+            width: 1,
+            height: 2,
+            source: crate::live::Source {
+                panel,
+                frame: crate::live::FrameMemory::Generation(generation),
+            },
+            rgba: vec![byte; 8].into(),
+            light,
+        }
+    }
+
+    #[test]
+    fn a_screen_arrives_on_the_first_frame_and_again_only_when_its_glass_changes() {
         let mut feed = Feed::default();
         let first = Sample {
-            screens: vec![glass(0)],
+            screens: vec![glass(0, 1, 1.0)],
             ..paused()
         };
         let frame = feed.frame(first.clone(), "", 0, None).unwrap();
@@ -809,6 +841,7 @@ mod tests {
             frame["screens"],
             json!([{ "width": 1, "height": 2, "rgba": "AAAAAAAAAAA=", "lit": false }])
         );
+        assert_eq!(frame["screen_light"], json!([1.0]));
         let later = Sample {
             t_ps: 1,
             ..first.clone()
@@ -817,7 +850,7 @@ mod tests {
         assert!(same.get("screens").is_none(), "{same}");
         let changed = Sample {
             t_ps: 2,
-            screens: vec![glass(255)],
+            screens: vec![glass(255, 2, 1.0)],
             ..first
         };
         let frame = feed.frame(changed, "", 0, None).unwrap();
@@ -826,6 +859,36 @@ mod tests {
         assert!(paused().screens.is_empty());
         let bare = Feed::default().frame(paused(), "", 0, None).unwrap();
         assert!(bare.get("screens").is_none(), "{bare}");
+        assert!(bare.get("screen_light").is_none(), "{bare}");
+    }
+
+    /// The glass of one generation is the same glass whatever its pixels hold, because the
+    /// pixels follow from the frame memory it names. A new light alone sends no pixels and the
+    /// new light.
+    #[test]
+    fn a_screen_sends_pixels_only_for_a_new_generation_and_its_light_on_every_frame() {
+        let mut feed = Feed::default();
+        let first = Sample {
+            screens: vec![glass(0, 7, 1.0)],
+            ..paused()
+        };
+        feed.frame(first.clone(), "", 0, None).unwrap();
+        let same_generation = Sample {
+            t_ps: 1,
+            screens: vec![glass(255, 7, 1.0)],
+            ..first.clone()
+        };
+        let frame = feed.frame(same_generation, "", 0, None).unwrap();
+        assert!(frame.get("screens").is_none(), "{frame}");
+        let dimmed = Sample {
+            t_ps: 2,
+            screens: vec![glass(0, 7, 0.3)],
+            ..first
+        };
+        let frame = feed.frame(dimmed.clone(), "", 0, None).unwrap();
+        assert!(frame.get("screens").is_none(), "{frame}");
+        assert_eq!(frame["screen_light"], json!([0.3]));
+        assert!(feed.frame(dimmed, "", 0, None).is_none());
     }
 
     #[test]

@@ -55,6 +55,8 @@ pub use light::BRIGHTNESS_WINDOW;
 #[cfg(test)]
 pub(crate) use frame::WorldName;
 pub use frame::{Channels, FrameState, Glass, Pace, Sample};
+#[cfg(test)]
+pub(crate) use frame::{FrameMemory, Source};
 pub(crate) use frame::{LiveParam, WorldQuantity};
 pub use step::{CHANGES, Progress};
 
@@ -122,6 +124,9 @@ struct Open {
     network: network::Log,
     /// How the network's lines name each board and the access point.
     network_names: network::Names,
+    /// Each screen channel's last glass, by what it was drawn from, so a sample draws a glass
+    /// only when that moves.
+    glass: frame::Drawn,
 }
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
@@ -626,6 +631,7 @@ impl Open {
             files,
             network,
             network_names,
+            glass: frame::Drawn::default(),
         };
         open.channels = open.bind_channels();
         open.listed_supply = open.engine.supply_marks(&open.engine.probe());

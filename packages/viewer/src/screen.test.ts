@@ -1,6 +1,6 @@
 import { BoxGeometry, Mesh, MeshStandardMaterial } from "three";
 import { describe, expect, test } from "vitest";
-import { darkGlass, decodeBase64, type ScreenBinding, showScreen } from "./screen";
+import { darkGlass, decodeBase64, lightScreen, type ScreenBinding, showScreen } from "./screen";
 
 function binding(): ScreenBinding {
   const material = new MeshStandardMaterial();
@@ -36,4 +36,34 @@ describe("showScreen", () => {
     expect(screen.texture).toBeUndefined();
     expect((screen.materials[0] as MeshStandardMaterial).emissiveMap).toBeNull();
   });
+
+  test("a round glass's corner emits nothing and its centre emits the frame's colour", () => {
+    // 3 by 3 pixels as an st77916's glass draws a round panel: off the circle transparent black,
+    // on it opaque. The centre is the frame's colour.
+    const off = [0, 0, 0, 0];
+    const on = [10, 20, 30, 255];
+    const centre = [200, 100, 50, 255];
+    const pixels = [off, on, off, on, centre, on, off, on, off].flat();
+    const rgba = btoa(String.fromCharCode(...pixels));
+    const screen = binding();
+    showScreen(screen, { width: 3, height: 3, rgba, lit: true });
+    const texel = (x: number, y: number) => [...(screen.texture?.image.data as Uint8Array).slice((y * 3 + x) * 4, (y * 3 + x) * 4 + 4)];
+    const material = screen.materials[0] as MeshStandardMaterial;
+    expect(`#${material.color.getHexString()}`).toBe("#000000");
+    for (const [x, y] of [[0, 0], [2, 0], [0, 2], [2, 2]]) expect(texel(x ?? 0, y ?? 0)).toEqual(off);
+    expect(texel(1, 1)).toEqual(centre);
+  });
 });
+
+describe("lightScreen", () => {
+  test("dims the glass by the light, dark at 0 and full at 1", () => {
+    const screen = binding();
+    showScreen(screen, { width: 1, height: 1, rgba: "////fw==", lit: true });
+    const material = screen.materials[0] as MeshStandardMaterial;
+    for (const [light, intensity] of [[1, 1], [1229 / 4096, 1229 / 4096], [0, 0], [1.5, 1], [-1, 0]]) {
+      lightScreen(screen, light ?? 0);
+      expect(material.emissiveIntensity).toBe(intensity);
+    }
+  });
+});
+

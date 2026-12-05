@@ -173,6 +173,10 @@ pub enum View<'a> {
     Screen {
         frame: &'a [u8],
         panel: Panel,
+        /// A count the device moves on each write to its frame memory and on nothing else, or
+        /// `None` when it keeps none. A reader that saw a count has seen this frame memory, so
+        /// it need not read the frame again.
+        generation: Option<u64>,
     },
     /// The shaft angle in millidegrees. On a servo 0 is one end of the travel and 180_000 the
     /// other. On an encoder it is unbounded, positive clockwise from where the shaft started.
