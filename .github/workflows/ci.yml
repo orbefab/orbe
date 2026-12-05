@@ -27,7 +27,10 @@
 # job downloads the build too, builds the install-line site for `install.spec.ts`,
 # and runs the `@vite-smoke` subset of `site.spec.ts` on `vite preview`. The
 # Firefox and WebKit smoke also downloads the build. Those two
-# jobs run on main and nightly. ci-ok requires every job. A job this run did
+# jobs run on main and nightly. scope runs on pull requests only, so each job
+# below it, directly or through another job, starts its `if` with
+# `always() && !cancelled()`. Without that, GitHub skips a job whenever any job
+# up its chain was skipped. ci-ok requires every job. A job this run did
 # not ask for is skipped, and any other result fails ci-ok. The released-client job
 # downloads the newest published Linux binary and requires that it read every
 # part and Block, or refuse the item because the format is newer than that
@@ -258,6 +261,7 @@ jobs:
   site:
     name: site ${{ matrix.shard }}
     needs: site-build
+    if: always() && !cancelled() && needs.site-build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -375,7 +379,9 @@ jobs:
   site-vite:
     name: site vite
     needs: site-build
-    if: github.event_name == 'schedule' || github.ref == 'refs/heads/main'
+    if: >-
+      always() && !cancelled() && needs.site-build.result == 'success' &&
+      (github.event_name == 'schedule' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -404,7 +410,9 @@ jobs:
   engines:
     name: engines
     needs: site-build
-    if: github.event_name == 'schedule' || github.ref == 'refs/heads/main'
+    if: >-
+      always() && !cancelled() && needs.site-build.result == 'success' &&
+      (github.event_name == 'schedule' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
