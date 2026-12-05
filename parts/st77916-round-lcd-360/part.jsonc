@@ -7,7 +7,7 @@
 // No ST77916 sheet was in hand: the drive values are the engine's screen example's, and the
 // glass rules (round, INVON, backlight) are the engine's, read on a JC3636K718.
 {
-  "format": 7,
+  "format": 9,
   "part": "st77916-round-lcd-360",
   "version": "0.1.0",
   "title": "Round TFT touch panel, 1.8 inch 360 x 360, ST77916, QSPI",

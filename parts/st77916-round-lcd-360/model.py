@@ -56,7 +56,11 @@ def st77916_round_lcd_360_shape():
     ylo, yhi = FPC_Y
     children = [
         paint(cyl_z(0, 0, base, top - BEZEL_T, OUTLINE_D / 2.0), "body", _FRAME),
-        paint(cyl_z(0, 0, top - BEZEL_T, top, OUTLINE_D / 2.0) - cyl_z(0, 0, top - BEZEL_T, top, ACTIVE_D / 2.0), "mask", _MASK),
+        paint(
+            cyl_z(0, 0, top - BEZEL_T, top, OUTLINE_D / 2.0) - cyl_z(0, 0, top - BEZEL_T, top, ACTIVE_D / 2.0),
+            "mask",
+            _MASK,
+        ),
         paint(cyl_z(0, 0, top - BEZEL_T, top, ACTIVE_D / 2.0), "glass", _GLASS),
         paint(box(0, (ylo + yhi) / 2.0, PAD_T + FPC_T / 2.0, FPC_W, yhi - ylo, FPC_T), "fpc", _FPC),
     ]

@@ -2,8 +2,8 @@
   "part": "st77916-round-lcd-360",
   "source": {
     "script": "model.py",
-    "sha256": "8fdaeedf7cede419715f60affd1365a7ab157a0cfbd96de44d527552885dd77b",
-    "bytes": 2939
+    "sha256": "ffcb5b1b6f1d1d2f2cb6a3404965b8691612b39726f210cc043b6364779b8cfe",
+    "bytes": 2986
   },
   "files": {
     "st77916-round-lcd-360.glb": {
