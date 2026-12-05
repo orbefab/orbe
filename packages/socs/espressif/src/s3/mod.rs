@@ -4009,8 +4009,9 @@ mod tests {
         on[5].1 = conf | 1 << 25;
         // Period = 4 crystal cycles, duty 1 -> high [29, 30), low [30, 33).
         // Store 9 at cycle 29: already in high; wait until cycle 32 (low half) via one dummy store,
-        // pause at cycle 32 (low), assert RST at cycle 35 (drives high!), release RST at cycle 38
-        // (restarts: fall at 39, rise at 42, fall at 43).
+        // pause at cycle 32 (low, so the pad's record becomes 0 of 4), assert RST at cycle 35
+        // (drives high!), release RST at cycle 38 (sends the duty again and restarts: fall at 39,
+        // rise at 42, fall at 43).
         let pairs = [
             on,
             duty(1).to_vec(),
@@ -4027,7 +4028,9 @@ mod tests {
             (record_at(c(29)), PadDrive::Low),
             (Halt::Moved(c(29)), PadDrive::High),
             (Halt::Moved(c(30)), PadDrive::Low),
+            (record_at(c(32)), PadDrive::Low),
             (Halt::Moved(c(35)), PadDrive::High),
+            (record_at(c(38)), PadDrive::High),
             (Halt::Moved(c(39)), PadDrive::Low),
             (Halt::Moved(c(42)), PadDrive::High),
             (Halt::Moved(c(43)), PadDrive::Low),

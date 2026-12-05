@@ -773,6 +773,47 @@ fn a_backlight_detached_from_ledc_follows_its_pin() {
     );
 }
 
+/// The duty 1 of 2 into `BLK` on GPIO21 takes effect at cycle 27. Store 9 at cycle 29 pauses
+/// timer 0 while the pin is high and stays routed to the channel, so the glass goes from the
+/// duty's half to full. Store 10 at cycle 32 lets the timer run, and the glass returns to the
+/// half. Midway through cycle 33 the pin is in the duty's low half, so the light is the duty
+/// and not the pin.
+#[test]
+fn a_backlight_paused_on_ledc_follows_the_held_pin_and_resumes_its_duty() {
+    let ledc = 0x6001_9000;
+    let conf = 1 | 256 << 4;
+    let mut pairs = ledc_pairs(&[1]);
+    pairs.push((ledc + 0xa0, conf | 1 << 22));
+    pairs.push((ledc + 0xa0, conf));
+    let (literals, code) = stores(&pairs);
+    let bytes = program(&literals, &code);
+    let stop = 1_000_000;
+    let netlist = backlit(&bytes, stop, "vcc", "gpio21", &[], &[]);
+    let mut blobs = Blobs::new();
+    blobs.add(bytes.into());
+    let mut session = Session::open_json(&serde_json::to_vec(&netlist).unwrap(), &blobs).unwrap();
+    let lcd = Name::new("lcd1").unwrap();
+    let blk = Ref::Logic(Name::new("u1").unwrap(), Name::new("GPIO21").unwrap());
+    let mut seen = Vec::new();
+    for cycle in [28, 31, 33] {
+        session.advance_to(Time::from_ps(cycle * 25_000 + 12_500));
+        let panel = session.display(&lcd).unwrap().panel();
+        let high = session.level(&blk).map(|level| level == Level::High);
+        seen.push((high, display::light(&panel, high)));
+    }
+    assert_eq!(
+        seen,
+        [(Some(false), 0.5), (Some(true), 1.0), (Some(false), 0.5)],
+        "{:?}",
+        session.diagnostics()
+    );
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+}
+
 /// A 10 ohm pull-down on `BLK` holds GPIO21's high at 3.3 * 10 / 26.5 = 1.25 V, under the
 /// panel's 0.7 * 3.3 = 2.31 V. So a 50% duty never reads high there: it warns
 /// `chip.link_levels` once, and the panel ignores it and stays dark, as its backlight would.
