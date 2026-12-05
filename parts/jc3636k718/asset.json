@@ -1,0 +1,46 @@
+{
+  "part": "jc3636k718",
+  "source": {
+    "script": "model.py",
+    "sha256": "1f0e0876cca5e8b6edc574c183d1b1554f9a030ca70c6fc7da026664cf7fa697",
+    "bytes": 1692
+  },
+  "files": {
+    "jc3636k718.glb": {
+      "sha256": "fcac559dc33d68d3d2de5ef87ac86aeb2a0f9aa38c3952695e33b556ab5dcb9f",
+      "bytes": 20868
+    }
+  },
+  "box": {
+    "min": [-33, -32.907724, 0],
+    "max": [33, 32.907724, 26.000001]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "base",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 3,
+      "primitives_out": 3
+    },
+    "composition": {
+      "children": 28,
+      "lowest_node": "base",
+      "z_mm": 0,
+      "draw_calls": 80
+    }
+  }
+}

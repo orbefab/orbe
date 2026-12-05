@@ -479,8 +479,8 @@ fn search_lists_switches_and_boards_before_summary_matches() {
     assert_eq!(code, 0, "{stderr}");
     let names = names_of(&stdout);
     assert_eq!(
-        &names[..3],
-        ["esp32s3-devkitc-1", "nano-board", "uno-board"]
+        &names[..4],
+        ["esp32s3-devkitc-1", "jc3636k718", "nano-board", "uno-board"]
     );
 }
 

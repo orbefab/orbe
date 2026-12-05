@@ -1,0 +1,44 @@
+{
+  "part": "st77916-round-lcd-360",
+  "source": {
+    "script": "model.py",
+    "sha256": "8fdaeedf7cede419715f60affd1365a7ab157a0cfbd96de44d527552885dd77b",
+    "bytes": 2939
+  },
+  "files": {
+    "st77916-round-lcd-360.glb": {
+      "sha256": "a66919acf74b8cc7511a385c16e7000a8332ff14994874881a67d98403627716",
+      "bytes": 36152
+    },
+    "st77916-round-lcd-360.anchors.json": {
+      "sha256": "3661c04a12711246dde69a43be39ef7e3c9f65329b5eb92621dd8176b5ca48af",
+      "bytes": 2386
+    }
+  },
+  "box": {
+    "min": [-24.800001, -24.730654, 0],
+    "max": [24.800001, 24.730654, 2.36]
+  },
+  "kept_nodes": ["glass"],
+  "draw_calls": 5,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 20,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "fpc",
+      "z_mm": 0.04
+    },
+    "names": {
+      "nodes": ["glass"]
+    },
+    "merge": {
+      "primitives_in": 24,
+      "primitives_out": 5
+    }
+  }
+}

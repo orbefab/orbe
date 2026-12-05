@@ -1,0 +1,44 @@
+{
+  "part": "esp32s3r8-qfn56",
+  "source": {
+    "script": "model.py",
+    "sha256": "2d28babceb0681a874745ff1a7fafe8c92cf1f6e7698f934cacf36c98a87f5e9",
+    "bytes": 1623
+  },
+  "files": {
+    "esp32s3r8-qfn56.glb": {
+      "sha256": "baa577044d80e350886d0f93aeeed1230019130853605b62286a5b16211c218b",
+      "bytes": 40504
+    },
+    "esp32s3r8-qfn56.anchors.json": {
+      "sha256": "717cd53bfec48382eb145efcaa931ac14c6dc7c6e603ba2b4ebc08c182cc1048",
+      "bytes": 6547
+    }
+  },
+  "box": {
+    "min": [-3.5, -3.5, 0],
+    "max": [3.5, 3.5, 0.89]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 57,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.05
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 59,
+      "primitives_out": 3
+    }
+  }
+}

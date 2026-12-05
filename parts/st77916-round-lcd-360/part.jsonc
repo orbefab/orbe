@@ -1,0 +1,62 @@
+// A 1.8 inch round 360 x 360 TFT touch panel with an ST77916 driver on QSPI, as the Guition
+// JC3636K718 carries it. The pins are its 20-pin FPC, numbered as FPC2 on the board's
+// schematic: the touch lines on 1 to 5, the panel's QSPI on 8 to 15, VCI on 16 and the
+// backlight LED on 18 (anode) and 19 (cathode). Contacts 6, 7, 17 and 20 are ground. The
+// touch layer's controller sits on this FPC and is the catalog's cst816s-qfn20, which a board
+// places beside the panel on the TP lines, so this part's TP pins reach nothing of its own.
+// No ST77916 sheet was in hand: the drive values are the engine's screen example's, and the
+// glass rules (round, INVON, backlight) are the engine's, read on a JC3636K718.
+{
+  "format": 7,
+  "part": "st77916-round-lcd-360",
+  "version": "0.1.0",
+  "title": "Round TFT touch panel, 1.8 inch 360 x 360, ST77916, QSPI",
+  "summary": "1.8 inch round 360 x 360 TFT with an ST77916 on QSPI and a 20-pin FPC. Big-endian RGB565; INVON shows true colours. LEDK high lights the backlight.",
+  "tags": ["display", "screen", "tft", "lcd", "round", "st77916", "qspi", "360x360", "1.8"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Guition JC3636K718 schematic V1.0, 2025-10-18": "https://github.com/Sandjab/Waveshare-ESP32/blob/dc53184688ee50c8c5374d287e83bcc9048b4096/devices/guition_knob/docs/schematics/JC3636K718.pdf",
+    "Guition JC3636K718 Instructions": "https://github.com/Sandjab/Waveshare-ESP32/blob/dc53184688ee50c8c5374d287e83bcc9048b4096/devices/guition_knob/docs/instructions/JC3636K718%20Instructions-EN.pdf",
+  },
+  "real": {
+    "generic": true,
+    "maker": "Sitronix",
+    "number": "ST77916",
+    "datasheet": "Guition JC3636K718 Instructions",
+  },
+  "pins": {
+    "TP_INT": [1], "TP_RST": [2], "TP_SDA": [3], "TP_SCL": [4], "TP_VDD": [5],
+    "GND": [6, 7, 17, 20],
+    "SCL": [8], "CS": [9], "D0": [10], "D1": [11], "D2": [12], "D3": [13], "RESET": [14], "TE": [15],
+    "VCI": [16], "LEDA": [18], "LEDK": [19],
+  },
+  "model": {
+    "kind": "st77916",
+    "pins": {
+      "VCC": "VCI", "GND": "GND", "CS": "CS", "SCLK": "SCL",
+      "D0": "D0", "D1": "D1", "D2": "D2", "D3": "D3",
+      "RST": "RESET", "TE": "TE", "BLK": "LEDK",
+    },
+    "output": {
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "a linear stage from VCI, its drop folded into its resistance" } } },
+      "high_resistance": { "value": 25.0, "unit": "ohm", "source": { "closed_form": { "note": "No ST77916 sheet was in hand. 25 ohm is the value of the engine's ST77916 examples; only TE drives, and it stays low" } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "a linear stage into GND, its drop folded into its resistance" } } },
+      "low_resistance": { "value": 25.0, "unit": "ohm", "source": { "closed_form": { "note": "No ST77916 sheet was in hand. 25 ohm is the value of the engine's ST77916 examples; only TE drives, and it stays low" } } },
+    },
+    "input_threshold": {
+      "low": { "value": 0.3, "unit": "1", "source": { "closed_form": { "note": "No ST77916 sheet was in hand. 0.3 of VCI is the value of the engine's ST77916 examples, read only on RESET" } } },
+      "high": { "value": 0.7, "unit": "1", "source": { "closed_form": { "note": "No ST77916 sheet was in hand. 0.7 of VCI is the value of the engine's ST77916 examples, read only on RESET" } } },
+    },
+  },
+  "readings": { "screen": { "of": "screen" } },
+  "view": { "screen": [{ "node": "glass", "by": "screen" }] },
+  "not_simulated": [
+    { "what": "the touch lines", "pins": ["TP_INT", "TP_RST", "TP_SDA", "TP_SCL", "TP_VDD"], "why": "On the real panel these reach the touch controller on its FPC, and here they reach only the cst816s-qfn20 a board wires to them." },
+    { "what": "the backlight LED", "pins": ["LEDA"], "why": "The real panel lights from current through LEDA to LEDK, and the simulated one reads LEDK as a level, lit while high, as a low-side switch's gate." },
+    { "what": "tearing effect", "pins": ["TE"], "why": "The real panel pulses TE once a frame, and the simulated one holds it low, so firmware that waits on TE stalls." },
+    { "what": "start-up waits", "why": "The real panel needs 120 ms after SWRESET and SLPOUT, and the simulated one takes commands at once." },
+    { "what": "reading the panel", "why": "The real ST77916 answers read commands, and the simulated one takes writes only." },
+    { "what": "supply current", "why": "The real panel and its backlight draw current from VCI and LEDA, and the simulated one draws nothing." },
+    { "what": "the colour sense under INVON", "why": "The simulated panel shows true colours under INVON, as a JC3636K718 showed; no sheet confirms it for every glass." },
+  ],
+}
