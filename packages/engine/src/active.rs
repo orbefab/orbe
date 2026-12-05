@@ -729,6 +729,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool) -> Chip {
         Active::Ws2812(chain) => ws2812::chip(part, chain),
         Active::Sg90(dev) => sg90::chip(part, dev),
         Active::QuadratureEncoder(dev) => crate::device::quadrature_encoder::chip(part, dev),
+        Active::DetentKnob(dev) => crate::device::detent_knob::chip(part, dev),
         #[cfg(any(test, feature = "test-live"))]
         Active::TestLive(dev) => crate::device::test_live::chip(part, dev),
     }
@@ -1079,12 +1080,11 @@ pub(crate) struct Actives {
     pub(crate) keep_every: bool,
 }
 
-/// How many snapshots a chip's copy takes per `max_step` it runs in a near-horizon step.
+/// How many snapshots a chip's copy takes per `max_step` it runs in a near-horizon step. A
+/// near-horizon step at `at` runs a copy no further than `max_step` past `at`, and a core not
+/// committed there was last committed no more than `max_step` before `at`. So between commits
+/// a copy takes at most twice this many.
 const SNAPSHOTS_PER_STEP: u64 = 4;
-
-/// How many snapshots a chip's copy keeps, the newest. A commit near the horizon comes at most
-/// `max_step` behind the step's end, so two steps' worth covers it.
-const SNAPSHOTS: usize = 2 * SNAPSHOTS_PER_STEP as usize;
 
 struct Ahead {
     core: Core,
@@ -1094,7 +1094,8 @@ struct Ahead {
     kept: Time,
     /// A chip's copy as it stood at times after `kept`, oldest first, each with its time. A
     /// commit behind where the copy reached runs from the latest one at or before it, not from
-    /// `kept`. A commit drops them.
+    /// `kept`. A commit drops them: after an input they hold another run, and after a commit
+    /// behind the copy a run from one before the commit is the same run, only longer.
     snapshots: Vec<(Time, Core)>,
     /// Dropped snapshots, kept for their buffers.
     spares: Vec<Core>,
@@ -1106,6 +1107,10 @@ struct Ahead {
     /// from the snapshot or commit it starts at to the commit.
     #[cfg(test)]
     discarded: u64,
+    /// How far, in ps, commits behind the copy ran from before the last commit, from a snapshot
+    /// the commit left.
+    #[cfg(test)]
+    behind_kept: u64,
 }
 
 /// A delivered byte, the end of its stop bit, and how many bytes its chip staged before it.
@@ -1383,7 +1388,8 @@ impl Ahead {
     /// the committed core run on with no input since, and a run split at any limit is the same
     /// run. The commit is run to `at` on the runner instead, from the latest snapshot at or
     /// before `at`, or else from the committed core. `Delivered` stages each byte and phase
-    /// once, and the records the commit staged are dropped from the copy. A device's copy runs
+    /// once. The copy holds no record that ended by `at`, because a record ends at a stop of
+    /// its sender, which lands and commits it. A device's copy runs
     /// again from its last commit, because its display rows carry no time to drop them by.
     fn keep(&mut self, env: Env<'_>, committed: &mut Core, at: Time, staged: &mut Staging) {
         if !matches!(self.core, Core::Mcu(_)) || !self.has_done_past(at) {
@@ -1396,6 +1402,7 @@ impl Ahead {
         {
             let from = latest.map_or(self.kept, |latest| self.snapshots[latest].0);
             self.discarded += at.as_ps() - from.as_ps();
+            self.behind_kept += self.kept.as_ps().saturating_sub(from.as_ps());
         }
         let from = latest.map_or(&*committed, |latest| &self.snapshots[latest].1);
         let runner = match &mut self.runner {
@@ -1422,7 +1429,6 @@ impl Ahead {
         }
         self.delivered.commit(runner, at, staged);
         committed.clone_from(runner);
-        self.core.drain_records(at, |_| {});
         self.kept = at;
         self.drop_snapshots();
     }
@@ -1443,15 +1449,12 @@ impl Ahead {
                 self.run_to(env, due.min(limit));
                 continue;
             }
-            let snapshot = if self.snapshots.len() == SNAPSHOTS {
-                let mut oldest = self.snapshots.remove(0).1;
-                oldest.clone_from(&self.core);
-                oldest
-            } else if let Some(mut spare) = self.spares.pop() {
-                spare.clone_from(&self.core);
-                spare
-            } else {
-                self.core.clone()
+            let snapshot = match self.spares.pop() {
+                Some(mut spare) => {
+                    spare.clone_from(&self.core);
+                    spare
+                }
+                None => self.core.clone(),
             };
             self.snapshots.push((reached, snapshot));
         }
@@ -1572,6 +1575,8 @@ impl Actives {
                     runner: None,
                     #[cfg(test)]
                     discarded: 0,
+                    #[cfg(test)]
+                    behind_kept: 0,
                 }
             })
             .collect();
@@ -1795,6 +1800,12 @@ impl Actives {
     #[cfg(test)]
     pub(crate) fn discarded(&self) -> Vec<u64> {
         self.ahead.iter().map(|ahead| ahead.discarded).collect()
+    }
+
+    /// How far, in ps, commits behind each core's copy ran from before its last commit.
+    #[cfg(test)]
+    pub(crate) fn behind_kept(&self) -> Vec<u64> {
+        self.ahead.iter().map(|ahead| ahead.behind_kept).collect()
     }
 
     /// The copies each core runs ahead on. The next kept copy is cloned from these.
