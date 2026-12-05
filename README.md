@@ -4,7 +4,7 @@ A hardware simulator for the AI agent you already use.
 
 orbe runs real firmware on simulated Arduino boards, so your agent can test a circuit before you build it. Your agent drives it from the command line, headless. You can watch the same circuit live in 3D. It works with any agent, on your own subscription. orbe is made by [Orbefab](https://orbefab.com), and its parts and Blocks are at [orbefab.com/orbe](https://orbefab.com/orbe/).
 
-It runs the Arduino Nano, the Arduino Uno and the ESP32-S3 DevKitC-1.
+It runs the Arduino Nano, the Arduino Uno, the ESP32-S3 DevKitC-1 and the Guition JC3636K718 round knob display. `orbe add knob-dial` draws a dial with LVGL on the knob's round screen.
 
 The ESP32-S3 joins Wi-Fi on a network the scene describes: an access point, DHCP, DNS, SNTP time, HTTP and HTTPS servers, and an MQTT broker. `orbe add devkitc-wifi-mqtt-relay` switches a relay from MQTT, and `orbe skills get wifi` says how.
 

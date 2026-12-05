@@ -685,8 +685,16 @@ impl Open {
                 rows,
             } => {
                 let screen = self.screens(engines);
-                let differs = (0..rows.len().max(screen.rows.len()))
-                    .find(|&k| rows.get(k) != screen.rows.get(k));
+                // The glass is read as the file is: a round screen's rows end in the spaces of
+                // pixels off its glass, which a file's rows drop, and an empty row is no row.
+                let shown: Vec<&str> = screen
+                    .rows
+                    .iter()
+                    .map(|row| row.trim_end())
+                    .filter(|row| !row.is_empty())
+                    .collect();
+                let differs = (0..rows.len().max(shown.len()))
+                    .find(|&k| rows.get(k).map(String::as_str) != shown.get(k).copied());
                 match differs {
                     None => (true, format!("{label} {}, as {file}", screen.brief())),
                     Some(k) => (
@@ -694,7 +702,7 @@ impl Open {
                         format!(
                             "{label} {}; row {k} is `{}`, and {file} has `{}`",
                             screen.brief(),
-                            screen.rows.get(k).map_or("", String::as_str),
+                            shown.get(k).copied().unwrap_or(""),
                             rows.get(k).map_or("", String::as_str),
                         ),
                     ),
