@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::diagnostic::{Code, Diagnostic, Findings};
-use crate::files::{Files, Kind};
+use crate::files::{Files, Kind, strip_bom};
 use crate::model::{Comp, ParamKind, Part, Scene, TypeRef, decode_part, decode_scene};
 use crate::source::{FileId, Sources, Span, display};
 use crate::syntax;
@@ -275,7 +275,38 @@ pub(crate) fn load<'f>(
 
 impl Loader<'_> {
     fn read(&mut self, path: &Path) -> Option<FileId> {
-        match self.files.read_to_string(path) {
+        let text = self.files.read_to_string(path);
+        self.add_read(path, text)
+    }
+
+    /// The part file at `path`, read only inside `home` the way [`Files::read_inside`] reads.
+    /// A file that [`Loader::part_path`] found inside and that leaves `home` by the time it
+    /// is read is refused as one outside.
+    fn read_inside(&mut self, path: &Path, home: &Path, shown: &str, span: Span) -> Option<FileId> {
+        let text = match self.files.read_inside(path, home) {
+            Ok(Some(bytes)) => String::from_utf8(bytes).map(strip_bom).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "stream did not contain valid UTF-8",
+                )
+            }),
+            Ok(None) => {
+                self.out.push(
+                    Code::Type,
+                    span,
+                    crate::params::outside_message(shown),
+                    PART_OUTSIDE_HINT.into(),
+                );
+                return None;
+            }
+            Err(error) => Err(error),
+        };
+        self.add_read(path, text)
+    }
+
+    /// The file at `path` as read, or a finding for the error.
+    fn add_read(&mut self, path: &Path, text: io::Result<String>) -> Option<FileId> {
+        match text {
             Ok(text) => Some(self.sources.add(path, text)),
             Err(error) => {
                 let file = self.sources.add(path, String::new());
@@ -435,10 +466,10 @@ impl Loader<'_> {
                         );
                         continue;
                     }
-                    let Some(path) = self.part_path(owner_path, &rel, span) else {
+                    let Some((path, home)) = self.part_path(owner_path, &rel, span) else {
                         continue;
                     };
-                    self.load_part(&path, display(&root, &path), false, span)
+                    self.load_part_inside(&path, &home, display(&root, &path), span)
                 }
             };
             if let Some(part) = found {
@@ -447,10 +478,16 @@ impl Loader<'_> {
         }
     }
 
-    /// The part file `rel` names, written in the file at `owner_path`. It reads only where a
-    /// file param written there reads, inside [`Project::home`], and the file it opens is the
-    /// one that check passed, so a `..` after a link cannot step out.
-    fn part_path(&mut self, owner_path: &Path, rel: &str, span: Span) -> Option<PathBuf> {
+    /// The part file `rel` names, written in the file at `owner_path`, and the folder it is
+    /// read inside, [`Project::home`], where a file param written there reads. The path is
+    /// the one that check passed, so a `..` after a link cannot step out, and
+    /// [`Loader::load_part_inside`] reads it without leaving that folder.
+    fn part_path(
+        &mut self,
+        owner_path: &Path,
+        rel: &str,
+        span: Span,
+    ) -> Option<(PathBuf, PathBuf)> {
         let dir = owner_path.parent().unwrap_or(Path::new("."));
         let mut path = dir.join(rel);
         let mut written = rel.to_string();
@@ -513,12 +550,34 @@ impl Loader<'_> {
                 return None;
             }
         }
-        Some(path)
+        Some((path, home))
     }
 
     fn load_part(
         &mut self,
         path: &Path,
+        label: String,
+        catalog: bool,
+        span: Span,
+    ) -> Option<usize> {
+        self.load_part_from(path, None, label, catalog, span)
+    }
+
+    /// [`Loader::load_part`] for a part path, read only inside `home`.
+    fn load_part_inside(
+        &mut self,
+        path: &Path,
+        home: &Path,
+        label: String,
+        span: Span,
+    ) -> Option<usize> {
+        self.load_part_from(path, Some(home), label, false, span)
+    }
+
+    fn load_part_from(
+        &mut self,
+        path: &Path,
+        home: Option<&Path>,
         label: String,
         catalog: bool,
         span: Span,
@@ -542,9 +601,10 @@ impl Loader<'_> {
             return *loaded;
         }
         let id = label.clone();
-        let file = match self.store {
-            Store::Catalog if catalog => self.read_catalog(path, &id),
-            _ => self.read(path),
+        let file = match (self.store, home) {
+            (Store::Catalog, _) if catalog => self.read_catalog(path, &id),
+            (_, Some(home)) => self.read_inside(path, home, &id, span),
+            (_, None) => self.read(path),
         };
         let part = file.and_then(|file| {
             let before = self.out.len();
