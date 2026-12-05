@@ -2,7 +2,9 @@
 // ST77916 screen on QSPI (GPIO11 to GPIO17), the CST816S touch controller on I2C (GPIO9 SDA,
 // GPIO10 SCL, GPIO7 INT, GPIO8 RST), the backlight on GPIO21, lit while high, the knob's contacts
 // on GPIO1 (clockwise) and GPIO2 (counter-clockwise), and the ring of 12 WS2812 LEDs on GPIO0.
-// Turn the knob with @knob.detents and touch the glass at @knob.tp.
+// Turn the knob with @knob.detents and touch the glass at @knob.tp. The knob stands as a person
+// uses it, its USB-C cable at the back, so the dial, drawn with its top toward the USB-C side,
+// reads upright from the front.
 {
   "format": 1,
   "parts": {
@@ -13,6 +15,6 @@
     },
   },
   "layout": {
-    "knob": { "at": [0, 0, 0] },
+    "knob": { "at": [0, 0, 0], "rotate": [0, 0, 180] },
   },
 }

@@ -3,7 +3,9 @@
 // with a ring of 12 RGB LEDs. Parts and values are the main board's schematic, V1.0
 // 2025-10-18, and the base's, v1.3. Placements inside the housing are this model's own.
 //
-// The screen: FPC2 carries the ST77916 panel on SPI2 in QSPI (GPIO11 SCLK, GPIO12 CS, GPIO13
+// The screen: the panel is turned so that, with MADCTL 0x00, its row 0 lies toward the base's
+// USB-C side and column 0 at the right as seen from that side, as the board shows it.
+// FPC2 carries the ST77916 panel on SPI2 in QSPI (GPIO11 SCLK, GPIO12 CS, GPIO13
 // to GPIO16 D0 to D3, GPIO17 RESET, GPIO18 TE) and the CST816S touch controller on I2C (GPIO9
 // SDA, GPIO10 SCL, GPIO7 INT, GPIO8 RST) with R56 and R57, 2.2 kohm, to 3V3. The backlight is
 // LEDA on 3V3 and LEDK through R30 10 ohm to an AO3400A low-side switch whose gate is LCD_BLK
@@ -163,7 +165,7 @@
   ],
   "layout": {
     "u1": { "at": [-9, 6, 20.6] },
-    "lcd": { "at": [0, 0, 22.9] },
+    "lcd": { "at": [0, 0, 22.9], "rotate": [0, 0, 180] },
     "tp": { "at": [6, -15, 20.6] },
     "ec1": { "at": [0, -21, 20.6], "rotate": [0, 0, 180] },
     "dcdc": { "at": [11, 7, 20.6] },
