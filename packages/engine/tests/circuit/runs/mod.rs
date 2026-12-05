@@ -10,6 +10,7 @@ mod board;
 mod button;
 mod chip_ratings;
 mod cst816;
+mod detent_knob;
 mod dht22;
 mod ds18b20;
 mod esp32s3;

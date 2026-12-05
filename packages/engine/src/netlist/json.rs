@@ -229,7 +229,8 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             | WirePart::HcSr04(_)
             | WirePart::Max7219(_)
             | WirePart::Sg90(_)
-            | WirePart::QuadratureEncoder(_) => Vec::new(),
+            | WirePart::QuadratureEncoder(_)
+            | WirePart::DetentKnob(_) => Vec::new(),
             #[cfg(feature = "test-live")]
             WirePart::TestLive(_) => Vec::new(),
         })

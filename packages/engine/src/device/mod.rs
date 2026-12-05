@@ -6,6 +6,7 @@
 
 pub(crate) mod bmp280;
 pub(crate) mod cst816;
+pub(crate) mod detent_knob;
 pub(crate) mod dht22;
 pub(crate) mod ds18b20;
 pub(crate) mod hc595;
@@ -27,6 +28,7 @@ pub(crate) mod ws2812;
 
 pub use bmp280::Bmp280;
 pub use cst816::Cst816;
+pub use detent_knob::DetentKnob;
 pub use dht22::Dht22;
 pub use ds18b20::Ds18b20;
 pub use hc_sr04::HcSr04;

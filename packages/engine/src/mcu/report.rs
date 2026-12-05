@@ -32,7 +32,8 @@ pub(crate) fn symbolize(chip: &Chip, pc: u32) -> Option<String> {
         | Chip::Ws2812(_)
         | Chip::PulsesReplay(_)
         | Chip::Sg90(_)
-        | Chip::QuadratureEncoder(_) => None,
+        | Chip::QuadratureEncoder(_)
+        | Chip::DetentKnob(_) => None,
         #[cfg(any(test, feature = "test-live"))]
         Chip::TestLive(_) => None,
     }

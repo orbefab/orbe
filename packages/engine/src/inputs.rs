@@ -110,7 +110,8 @@ impl Inputs {
                     | Chip::PulsesReplay(_)
                     | Chip::Esp32s3(_)
                     | Chip::Sg90(_)
-                    | Chip::QuadratureEncoder(_) => {
+                    | Chip::QuadratureEncoder(_)
+                    | Chip::DetentKnob(_) => {
                         debug_assert!(is_active(id));
                     }
                     #[cfg(any(test, feature = "test-live"))]
