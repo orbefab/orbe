@@ -4000,8 +4000,9 @@ mod tests {
     }
 
     /// Resetting a paused timer while a routed channel is low drives the pad high at the `RST`
-    /// store (`Timer0_cnt == Hpoint == 0`, TRM 35.3.3), and releasing `RST` restarts the cycle
-    /// from that store, matching across any `run_until` split.
+    /// store (`Timer0_cnt == Hpoint == 0`, TRM 35.3.3), with a record of that held level first,
+    /// and releasing `RST` restarts the cycle from that store, matching across any `run_until`
+    /// split.
     #[test]
     fn an_led_timer_reset_drives_the_pad_high_and_restarts_its_pwm() {
         let mut on = ledc_on(3);
@@ -4010,8 +4011,8 @@ mod tests {
         // Period = 4 crystal cycles, duty 1 -> high [29, 30), low [30, 33).
         // Store 9 at cycle 29: already in high; wait until cycle 32 (low half) via one dummy store,
         // pause at cycle 32 (low, so the pad's record becomes 0 of 4), assert RST at cycle 35
-        // (drives high!), release RST at cycle 38 (sends the duty again and restarts: fall at 39,
-        // rise at 42, fall at 43).
+        // (drives high, so the record becomes 4 of 4), release RST at cycle 38 (sends the duty
+        // again and restarts: fall at 39, rise at 42, fall at 43).
         let pairs = [
             on,
             duty(1).to_vec(),
@@ -4029,6 +4030,7 @@ mod tests {
             (Halt::Moved(c(29)), PadDrive::High),
             (Halt::Moved(c(30)), PadDrive::Low),
             (record_at(c(32)), PadDrive::Low),
+            (record_at(c(35)), PadDrive::Low),
             (Halt::Moved(c(35)), PadDrive::High),
             (record_at(c(38)), PadDrive::High),
             (Halt::Moved(c(39)), PadDrive::Low),

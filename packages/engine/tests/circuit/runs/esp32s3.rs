@@ -773,6 +773,36 @@ fn a_backlight_detached_from_ledc_follows_its_pin() {
     );
 }
 
+/// The example board with an ST77916 on GPIO21 running `pairs` until the end of the last of
+/// `cycles`: at the middle of each, whether GPIO21 reads high and the glass's light. The run
+/// warns nothing.
+fn backlight_by_cycle(pairs: &[(u32, u32)], cycles: &[u64]) -> Vec<(Option<bool>, f64)> {
+    let (literals, code) = stores(pairs);
+    let bytes = program(&literals, &code);
+    let stop = (cycles.iter().max().unwrap() + 1) * 25_000;
+    let netlist = backlit(&bytes, stop, "vcc", "gpio21", &[], &[]);
+    let mut blobs = Blobs::new();
+    blobs.add(bytes.into());
+    let mut session = Session::open_json(&serde_json::to_vec(&netlist).unwrap(), &blobs).unwrap();
+    let lcd = Name::new("lcd1").unwrap();
+    let blk = Ref::Logic(Name::new("u1").unwrap(), Name::new("GPIO21").unwrap());
+    let seen = cycles
+        .iter()
+        .map(|&cycle| {
+            session.advance_to(Time::from_ps(cycle * 25_000 + 12_500));
+            let panel = session.display(&lcd).unwrap().panel();
+            let high = session.level(&blk).map(|level| level == Level::High);
+            (high, display::light(&panel, high))
+        })
+        .collect();
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+    seen
+}
+
 /// The duty 1 of 2 into `BLK` on GPIO21 takes effect at cycle 27. Store 9 at cycle 29 pauses
 /// timer 0 while the pin is high and stays routed to the channel, so the glass goes from the
 /// duty's half to full. Store 10 at cycle 32 lets the timer run, and the glass returns to the
@@ -785,32 +815,82 @@ fn a_backlight_paused_on_ledc_follows_the_held_pin_and_resumes_its_duty() {
     let mut pairs = ledc_pairs(&[1]);
     pairs.push((ledc + 0xa0, conf | 1 << 22));
     pairs.push((ledc + 0xa0, conf));
-    let (literals, code) = stores(&pairs);
-    let bytes = program(&literals, &code);
-    let stop = 1_000_000;
-    let netlist = backlit(&bytes, stop, "vcc", "gpio21", &[], &[]);
-    let mut blobs = Blobs::new();
-    blobs.add(bytes.into());
-    let mut session = Session::open_json(&serde_json::to_vec(&netlist).unwrap(), &blobs).unwrap();
-    let lcd = Name::new("lcd1").unwrap();
-    let blk = Ref::Logic(Name::new("u1").unwrap(), Name::new("GPIO21").unwrap());
-    let mut seen = Vec::new();
-    for cycle in [28, 31, 33] {
-        session.advance_to(Time::from_ps(cycle * 25_000 + 12_500));
-        let panel = session.display(&lcd).unwrap().panel();
-        let high = session.level(&blk).map(|level| level == Level::High);
-        seen.push((high, display::light(&panel, high)));
-    }
     assert_eq!(
-        seen,
-        [(Some(false), 0.5), (Some(true), 1.0), (Some(false), 0.5)],
-        "{:?}",
-        session.diagnostics()
+        backlight_by_cycle(&pairs, &[28, 31, 33]),
+        [(Some(false), 0.5), (Some(true), 1.0), (Some(false), 0.5)]
     );
-    assert!(
-        session.diagnostics().is_empty(),
-        "{:?}",
-        session.diagnostics()
+}
+
+/// The duty 1 of 2 into `BLK` on GPIO21 takes effect at cycle 27, so the pin is high in odd
+/// cycles. Store 9 at cycle 29 leaves timer 0 as it is, store 10 at cycle 32 pauses it low, and
+/// store 11 at cycle 35 holds it in reset, which drives the pin high (TRM v1.8, 35.3.3: the
+/// counter shows 0, its `Hpoint`). Store 12 at cycle 38 clears the reset with the pause still
+/// set, and the pin stays high. Store 13 at cycle 41 lets the timer run from 0. While the timer
+/// does not run the glass follows the pin, dark then full, and then the duty's half again.
+#[test]
+fn a_backlight_reset_on_a_paused_ledc_timer_follows_the_held_pin() {
+    let ledc = 0x6001_9000;
+    let conf = 1 | 256 << 4;
+    let mut pairs = ledc_pairs(&[1]);
+    for timer in [
+        conf,
+        conf | 1 << 22,
+        conf | 1 << 22 | 1 << 23,
+        conf | 1 << 22,
+        conf,
+    ] {
+        pairs.push((ledc + 0xa0, timer));
+    }
+    let run = |high| (Some(high), 0.5);
+    let held = |high| (Some(high), if high { 1.0 } else { 0.0 });
+    assert_eq!(
+        backlight_by_cycle(&pairs, &(28..=44).collect::<Vec<_>>()),
+        [
+            run(false),
+            run(true),
+            run(false),
+            run(true),
+            held(false),
+            held(false),
+            held(false),
+            held(true),
+            held(true),
+            held(true),
+            held(true),
+            held(true),
+            held(true),
+            run(true),
+            run(false),
+            run(true),
+            run(false),
+        ]
+    );
+}
+
+/// The duty 1 of 2 into `BLK` on GPIO21 takes effect at cycle 27, so the pin is high in odd
+/// cycles. Store 9 at cycle 29 holds timer 0 in reset, which keeps the pin high (TRM v1.8,
+/// 35.3.3: the counter shows 0, its `Hpoint`), and the glass is full. Store 10 at cycle 32
+/// lets the timer run from 0, and the glass returns to the duty's half.
+#[test]
+fn a_backlight_reset_on_a_running_ledc_timer_follows_the_held_pin() {
+    let ledc = 0x6001_9000;
+    let conf = 1 | 256 << 4;
+    let mut pairs = ledc_pairs(&[1]);
+    pairs.push((ledc + 0xa0, conf | 1 << 23));
+    pairs.push((ledc + 0xa0, conf));
+    let run = |high| (Some(high), 0.5);
+    assert_eq!(
+        backlight_by_cycle(&pairs, &(28..=35).collect::<Vec<_>>()),
+        [
+            run(false),
+            (Some(true), 1.0),
+            (Some(true), 1.0),
+            (Some(true), 1.0),
+            run(true),
+            run(false),
+            run(true),
+            run(false),
+        ]
     );
 }
 

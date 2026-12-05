@@ -38,9 +38,9 @@
 //! step that is not whole ticks of 480 MHz rounds the high time to the nearest tick. A duty of 0
 //! is low throughout and a duty at or above `2^DUTY_RES` (and below the 14-bit counter limit
 //! `2^14`) is high throughout. While `LEDC_SIG_OUT_EN_LSCHn` is clear the channel sends its idle
-//! level, a duty of 0 or of every step. A paused timer's enabled channels send the level they
-//! hold the same way, and send their duty again when the timer runs. At power-on every signal
-//! is low.
+//! level, a duty of 0 or of every step. The enabled channels of a timer that is paused or held
+//! in reset send the level they hold the same way, and send their duty again when the timer
+//! runs. At power-on every signal is low.
 //!
 //! `LEDC_LSCHn_DUTY_R_REG` reads the duty in force, from the last update or fade step that took
 //! effect, with its 4 fraction bits clear, and 0 before the first (TRM 35.5, Register 35.6).
@@ -595,7 +595,7 @@ impl Ledc {
                     self.timer_conf[timer] = pending.conf;
                 }
                 self.timers[timer] = Timer::Reset;
-                self.drive_timer_reset(timer, now);
+                self.drive_timer_reset(timer, now, apb);
             } else if pause {
                 match was {
                     Timer::Running { since } => {
@@ -696,8 +696,10 @@ impl Ledc {
     }
 
     /// Resets `timer`'s counter to 0: each enabled channel on `timer` with nonzero duty sees
-    /// `Timerx_cnt == Hpoint` (0) and drives high (TRM v1.8, 35.3.3 and Register 35.7).
-    fn drive_timer_reset(&mut self, timer: usize, now: Tick) {
+    /// `Timerx_cnt == Hpoint` (0) and drives high (TRM v1.8, 35.3.3 and Register 35.7). The
+    /// counter stays at 0 while `RST` is set, so each enabled channel holds that level and sends
+    /// it as a paused one does.
+    fn drive_timer_reset(&mut self, timer: usize, now: Tick, apb: u64) {
         for ch in 0..CHANNELS {
             if let Some(applied) = self.applied[ch]
                 && applied.timer == timer
@@ -707,11 +709,12 @@ impl Ledc {
                 self.drive(now, ch, true);
             }
         }
+        self.hold_outputs(timer, now, apb);
     }
 
-    /// Each enabled channel on `timer` holds its level while the counter is paused, so it sends
-    /// that level as a duty of 0 or of every step, as a stop sends its idle level. The PWM
-    /// underneath stays where it froze.
+    /// Each enabled channel on `timer` holds its level while the counter is paused or held in
+    /// reset, so it sends that level as a duty of 0 or of every step, as a stop sends its idle
+    /// level. The PWM underneath stays where it froze.
     fn hold_outputs(&mut self, timer: usize, now: Tick, apb: u64) {
         let Ok((period, resolution)) = self.period(timer, apb) else {
             return;
@@ -2250,5 +2253,123 @@ mod tests {
         ledc.write(Tick(500), TIMER_BASE, 256 << 4 | 4 | TIMER_STROBE, APB)
             .unwrap();
         assert_eq!(edges(&mut ledc, 650), [(576, false), (624, true)]);
+    }
+
+    /// What channel `ch` sends, against its signal: while its PWM runs, the duty in force; while
+    /// it does not (its signal is off, or its timer is paused or held in reset), the level it
+    /// holds, as 0 or every step. `None` when they agree.
+    fn sent_against_signal(ledc: &Ledc, ch: usize) -> Option<String> {
+        let (sent, applied) = (ledc.sent[ch]?, ledc.applied[ch]?);
+        let steps = 1 << sent.resolution;
+        let runs = applied.out && matches!(ledc.timers[applied.timer], Timer::Running { .. });
+        let want = if runs {
+            ledc.duty[ch].min(steps)
+        } else if ledc.level[ch] {
+            steps
+        } else {
+            0
+        };
+        (sent.duty != want).then(|| {
+            format!(
+                "channel {ch} sends {} of {steps}, not {want}: {:?}, signal {}",
+                sent.duty, ledc.timers[applied.timer], ledc.level[ch]
+            )
+        })
+    }
+
+    /// Seeded sequences of timer resets, pauses, runs and reconfigurations on two timers, and
+    /// duty updates, idle levels and fades on three channels. At each store, and between stores,
+    /// every channel sends its duty while its PWM runs and the level its signal holds while it
+    /// does not.
+    #[test]
+    fn a_channel_sends_the_level_its_signal_holds_through_any_timer_sequence() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % below
+        };
+        let mut failures = Vec::new();
+        for sequence in 0..2000 {
+            let mut ledc = Ledc::new();
+            ledc.write(Tick(0), CONF, 1, APB).unwrap();
+            for t in 0..2 {
+                let offset = TIMER_BASE + t * TIMER;
+                let conf = 256 << 4 | 4;
+                ledc.write(Tick(0), offset, conf | RST | TIMER_STROBE, APB)
+                    .unwrap();
+                ledc.write(Tick(0), offset, conf, APB).unwrap();
+            }
+            let mut now = 0;
+            let mut found = None;
+            'ops: for _ in 0..40 {
+                let gap = next(200);
+                let mid = Tick(now + next(gap + 1));
+                now += gap;
+                let mut stores = Vec::new();
+                if next(2) == 0 {
+                    let timer = next(2) as u32;
+                    let mut value = (256 << next(2)) << 4 | (3 + next(2)) as u32;
+                    for bit in [RST, PAUSE, TIMER_STROBE] {
+                        if next(3) == 0 {
+                            value |= bit;
+                        }
+                    }
+                    stores.push((TIMER_BASE + timer * TIMER, value));
+                } else {
+                    let ch = next(3) as u32;
+                    let duty = next(18) as u32;
+                    let mut conf1 = DUTY_START;
+                    if next(3) == 0 {
+                        let (num, cycle) = (1 + next(3) as u32, 1 + next(2) as u32);
+                        let inc = next(2) == 0;
+                        let room = if inc { 17 - duty } else { duty };
+                        let scale = next(u64::from(room / num + 1)) as u32;
+                        conf1 |= u32::from(inc) << 30 | num << DUTY_NUM_SHIFT;
+                        conf1 |= cycle << DUTY_CYCLE_SHIFT | scale;
+                    }
+                    let mut conf0 = next(2) as u32 | PARA_UP;
+                    if next(5) != 0 {
+                        conf0 |= SIG_OUT_EN;
+                    }
+                    if next(2) == 0 {
+                        conf0 |= IDLE_LV;
+                    }
+                    stores.extend([
+                        (ch * CHANNEL + 0x08, duty << 4),
+                        (ch * CHANNEL + 0x0c, conf1),
+                        (ch * CHANNEL, conf0),
+                    ]);
+                }
+                for at in [mid, Tick(now)] {
+                    ledc.settle(at, APB);
+                    found = (0..3).find_map(|ch| sent_against_signal(&ledc, ch));
+                    if found.is_some() {
+                        break 'ops;
+                    }
+                }
+                for (offset, value) in stores {
+                    if ledc.write(Tick(now), offset, value, APB).is_err() {
+                        break 'ops;
+                    }
+                }
+                found = (0..3).find_map(|ch| sent_against_signal(&ledc, ch));
+                if found.is_some() {
+                    break;
+                }
+                ledc.take_done();
+                ledc.take_edges();
+            }
+            if let Some(found) = found {
+                failures.push(format!("sequence {sequence} at tick {now}: {found}"));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} of 2000: {:?}",
+            failures.len(),
+            failures.first()
+        );
     }
 }
