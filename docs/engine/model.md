@@ -104,7 +104,7 @@ A `DutyTarget` has a PWM input pin. The engine gives it each `Duty` record on th
 
 | Method | What it does |
 | --- | --- |
-| `duty(cx, at, duty)` | The duty a chip set at `at`: `duty` of `2^resolution` steps at `hz`. |
+| `duty(cx, at, duty)` | The duty a chip set at `at`: `duty` of `2^resolution` steps at `hz`. `None` when the chip's pin stopped carrying the PWM at `at` and is a plain level again. |
 
 A device on two buses takes a pair of engines. The ST77916 takes the SPI engine and the PWM pin.
 

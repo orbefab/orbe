@@ -289,8 +289,8 @@ impl St77916 {
 }
 
 impl DutyTarget for St77916 {
-    fn duty(&mut self, _cx: &mut Cx, _at: Time, duty: Duty) {
-        self.controller.backlight = Some(duty);
+    fn duty(&mut self, _cx: &mut Cx, _at: Time, duty: Option<Duty>) {
+        self.controller.backlight = duty;
     }
 }
 

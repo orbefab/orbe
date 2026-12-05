@@ -245,7 +245,8 @@ impl Routing {
             return checked;
         };
         if let RecordKind::Duty { duty, net } = &record.kind {
-            if let Some(landed) = landed {
+            // A released pin is a plain level again, whose levels the pins themselves carry.
+            if let (Some(landed), Some(duty)) = (landed, duty) {
                 let sent = Sent {
                     sender,
                     pin: record.pin,

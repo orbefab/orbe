@@ -251,7 +251,7 @@ impl Core {
                     self.send(
                         at,
                         RecordKind::Duty {
-                            duty,
+                            duty: Some(duty),
                             net: self.out,
                         },
                     );

@@ -250,16 +250,14 @@ impl Halt {
 }
 
 /// An LEDC update that took effect at `at`, or a route that put a netted pad on a channel at
-/// `at`: `pad` sends `duty` of `2^resolution` steps at `hz`. Every netted pad that carries the
-/// channel gets its own record, and an inverted pad's duty is the steps the channel does not
-/// send.
+/// `at`: `pad` sends `duty`. Every netted pad that carries the channel gets its own record, and
+/// an inverted pad's duty is the steps the channel does not send. `duty` is `None` when a route
+/// took `pad` off the channel at `at`, so the pad is a plain level again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Duty {
     pub at: Tick,
     pub pad: u8,
-    pub duty: u32,
-    pub resolution: u8,
-    pub hz: u32,
+    pub duty: Option<orbe_model::Duty>,
 }
 
 /// The first access to a peripheral register the model does not keep, or the first write that
@@ -3635,9 +3633,11 @@ mod tests {
             let sent = |at, duty| Duty {
                 at,
                 pad: 21,
-                duty,
-                resolution: 1,
-                hz: 20_000_000,
+                duty: Some(orbe_model::Duty {
+                    duty,
+                    resolution: 1,
+                    hz: 20_000_000,
+                }),
             };
             assert_eq!(duties, [sent(c(27), 2), sent(c(37), 0)]);
         }
@@ -3667,9 +3667,12 @@ mod tests {
         ]
     }
 
-    fn pads_and_duties(chip: &mut Esp32s3) -> Vec<(Tick, u8, u32)> {
+    /// Each record's tick, pad and duty, `None` for a release.
+    fn pads_and_duties(chip: &mut Esp32s3) -> Vec<(Tick, u8, Option<u32>)> {
         halts(chip, 1000, 1000);
-        chip.take_duties().map(|d| (d.at, d.pad, d.duty)).collect()
+        chip.take_duties()
+            .map(|d| (d.at, d.pad, d.duty.map(|duty| duty.duty)))
+            .collect()
     }
 
     /// Each netted pad that carries the channel gets its own record, and a pad with no net or on
@@ -3678,20 +3681,20 @@ mod tests {
     fn every_netted_pad_on_a_channel_gets_its_duty() {
         let other = stores(&[ledc_on(3), pad22(1).to_vec(), duty(1).to_vec()].concat());
         let pads = pads_and_duties(&mut other.chip_on(&[21, 22]));
-        assert_eq!(pads, [(c(37), 21, 1)]);
+        assert_eq!(pads, [(c(37), 21, Some(1))]);
         let program = stores(&[ledc_on(3), pad22(0).to_vec(), duty(1).to_vec()].concat());
         let both = pads_and_duties(&mut program.chip_on(&[21, 22]));
-        assert_eq!(both, [(c(37), 21, 1), (c(37), 22, 1)]);
+        assert_eq!(both, [(c(37), 21, Some(1)), (c(37), 22, Some(1))]);
         assert_eq!(
             pads_and_duties(&mut program.chip_on(&[22])),
-            [(c(37), 22, 1)]
+            [(c(37), 22, Some(1))]
         );
         assert_eq!(pads_and_duties(&mut program.chip_on(&[])), []);
     }
 
     /// A pad routed to the channel after its update took effect gets the channel's duty at the
-    /// store that routes it, cycle 32, since LEDC enables its own output. A route away from the
-    /// channel sends nothing.
+    /// store that routes it, cycle 32, since LEDC enables its own output. The route away from the
+    /// channel at cycle 38 sends the pad a release, so it is a plain level again.
     #[test]
     fn a_pad_routed_to_a_running_channel_gets_its_duty_at_the_route() {
         let off = [(GPIO + 0x554 + 4 * 22, 0x100)];
@@ -3703,7 +3706,14 @@ mod tests {
         ];
         let program = stores(&pairs.concat());
         let mut chip = program.chip_on(&[21, 22]);
-        assert_eq!(pads_and_duties(&mut chip), [(c(27), 21, 1), (c(32), 22, 1)]);
+        assert_eq!(
+            pads_and_duties(&mut chip),
+            [
+                (c(27), 21, Some(1)),
+                (c(32), 22, Some(1)),
+                (c(38), 22, None)
+            ]
+        );
     }
 
     /// GPIO22 drives its own `GPIO_OUT` low from cycle 23, and channel 0 sends 0 from cycle 33.
@@ -3734,7 +3744,7 @@ mod tests {
 
     /// A timer of three cycles a period, from cycle 17, overflows at every store. The update sent
     /// at cycle 35 takes effect at cycle 38, before the store there that routes GPIO22 away, so
-    /// both pads get it.
+    /// both pads get it, and GPIO22 then gets its release.
     #[test]
     fn an_update_due_at_a_route_store_goes_on_the_pads_from_before_it() {
         let mut on = ledc_on(3);
@@ -3747,7 +3757,14 @@ mod tests {
         ];
         let program = stores(&pairs.concat());
         let pads = pads_and_duties(&mut program.chip_on(&[21, 22]));
-        assert_eq!(pads, [(c(38), 21, 1), (c(38), 22, 1)]);
+        assert_eq!(
+            pads,
+            [
+                (c(38), 21, Some(1)),
+                (c(38), 22, Some(1)),
+                (c(38), 22, None)
+            ]
+        );
     }
 
     /// `OUT_INV_SEL` on the pad: at full duty the pad drives low, and the record sends 0 of the
@@ -3780,8 +3797,8 @@ mod tests {
                 ),
             ]
         );
-        let duties: Vec<u32> = chip.take_duties().map(|d| d.duty).collect();
-        assert_eq!(duties, [0, 2]);
+        let duties: Vec<Option<u32>> = chip.take_duties().map(|d| d.duty.map(|d| d.duty)).collect();
+        assert_eq!(duties, [Some(0), Some(2)]);
     }
 
     /// Duty 1 of the 4 steps of a 2-bit timer, a period of 4 crystal cycles, from the overflow
@@ -3806,8 +3823,8 @@ mod tests {
                 (Halt::Moved(c(38)), PadDrive::Low),
             ]
         );
-        let duties: Vec<u32> = chip.take_duties().map(|d| d.duty).collect();
-        assert_eq!(duties, [1]);
+        let duties: Vec<Option<u32>> = chip.take_duties().map(|d| d.duty.map(|d| d.duty)).collect();
+        assert_eq!(duties, [Some(1)]);
     }
 
     /// An inverted pad drives the PWM inverted, and the record sends the steps the channel does
@@ -3830,12 +3847,12 @@ mod tests {
                 (Halt::Moved(c(34)), PadDrive::High),
             ]
         );
-        let duties: Vec<u32> = chip.take_duties().map(|d| d.duty).collect();
-        assert_eq!(duties, [3]);
+        let duties: Vec<Option<u32>> = chip.take_duties().map(|d| d.duty.map(|d| d.duty)).collect();
+        assert_eq!(duties, [Some(3)]);
     }
 
     /// LEDC's reset bit, set at cycle 32 once GPIO21 is routed away from channel 0 at cycle 29,
-    /// puts the signal back at its power-on level, low. Routing the pad back to the channel at
+    /// which sends the pad its release, puts the signal back at its power-on level, low. Routing the pad back to the channel at
     /// cycle 35 then keeps it low and sends no record, since the channel has no duty.
     #[test]
     fn an_led_reset_with_no_pad_on_a_channel_drives_its_signals_low() {
@@ -3855,10 +3872,19 @@ mod tests {
                 (image_at(c(5)), PadDrive::Low),
                 (record_at(c(27)), PadDrive::Low),
                 (Halt::Moved(c(27)), PadDrive::High),
-                (image_at(c(29)), PadDrive::Low),
+                (
+                    Halt::Change {
+                        at: c(29),
+                        image: true,
+                        record: true,
+                        sample: false,
+                    },
+                    PadDrive::Low
+                ),
             ]
         );
-        assert_eq!(chip.take_duties().count(), 1);
+        let duties: Vec<Option<u32>> = chip.take_duties().map(|d| d.duty.map(|d| d.duty)).collect();
+        assert_eq!(duties, [Some(2), None]);
     }
 
     /// LEDC's reset bit ends the run at its store while a netted pad carries a channel, while an
@@ -3974,8 +4000,9 @@ mod tests {
     }
 
     /// Resetting a paused timer while a routed channel is low drives the pad high at the `RST`
-    /// store (`Timer0_cnt == Hpoint == 0`, TRM 35.3.3), and releasing `RST` restarts the cycle
-    /// from that store, matching across any `run_until` split.
+    /// store (`Timer0_cnt == Hpoint == 0`, TRM 35.3.3), with a record of that held level first,
+    /// and releasing `RST` restarts the cycle from that store, matching across any `run_until`
+    /// split.
     #[test]
     fn an_led_timer_reset_drives_the_pad_high_and_restarts_its_pwm() {
         let mut on = ledc_on(3);
@@ -3983,8 +4010,9 @@ mod tests {
         on[5].1 = conf | 1 << 25;
         // Period = 4 crystal cycles, duty 1 -> high [29, 30), low [30, 33).
         // Store 9 at cycle 29: already in high; wait until cycle 32 (low half) via one dummy store,
-        // pause at cycle 32 (low), assert RST at cycle 35 (drives high!), release RST at cycle 38
-        // (restarts: fall at 39, rise at 42, fall at 43).
+        // pause at cycle 32 (low, so the pad's record becomes 0 of 4), assert RST at cycle 35
+        // (drives high, so the record becomes 4 of 4), release RST at cycle 38 (sends the duty
+        // again and restarts: fall at 39, rise at 42, fall at 43).
         let pairs = [
             on,
             duty(1).to_vec(),
@@ -4001,7 +4029,10 @@ mod tests {
             (record_at(c(29)), PadDrive::Low),
             (Halt::Moved(c(29)), PadDrive::High),
             (Halt::Moved(c(30)), PadDrive::Low),
+            (record_at(c(32)), PadDrive::Low),
+            (record_at(c(35)), PadDrive::Low),
             (Halt::Moved(c(35)), PadDrive::High),
+            (record_at(c(38)), PadDrive::High),
             (Halt::Moved(c(39)), PadDrive::Low),
             (Halt::Moved(c(42)), PadDrive::High),
             (Halt::Moved(c(43)), PadDrive::Low),
