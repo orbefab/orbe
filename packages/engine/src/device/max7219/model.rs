@@ -541,6 +541,7 @@ impl Device for Max7219 {
         let dot_ua = (self.dot_a * 1e6).round().clamp(0.0, f64::from(u32::MAX)) as u32;
         View::Screen {
             frame: &self.frame,
+            generation: None,
             panel: Panel {
                 on: self.active(),
                 inverted: false,

@@ -316,6 +316,7 @@ impl Device for Ssd1306 {
         let registers = &self.registers;
         View::Screen {
             frame: &self.ram,
+            generation: None,
             panel: Panel {
                 on: self.powered && registers.display_on,
                 inverted: registers.inverted,
