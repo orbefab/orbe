@@ -1,0 +1,24 @@
+// A test round 360 x 360 ST77916 panel with the values of
+// packages/engine/tests/circuits/esp32s3-screen, drawn as round-panel.glb, whose `glass` shows
+// the panel's image.
+{
+  "format": 9,
+  "part": "round-panel",
+  "pins": { "VCC": [1], "GND": [2], "CS": [3], "SCLK": [4], "D0": [5], "D1": [6], "D2": [7], "D3": [8], "RST": [9], "TE": [10], "BLK": [11] },
+  "model": {
+    "kind": "st77916",
+    "pins": { "VCC": "VCC", "GND": "GND", "CS": "CS", "SCLK": "SCLK", "D0": "D0", "D1": "D1", "D2": "D2", "D3": "D3", "RST": "RST", "TE": "TE", "BLK": "BLK" },
+    "output": {
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "the value of packages/engine/tests/circuits/esp32s3-screen" } } },
+      "high_resistance": { "value": 25.0, "unit": "ohm", "source": { "closed_form": { "note": "the value of packages/engine/tests/circuits/esp32s3-screen" } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "the value of packages/engine/tests/circuits/esp32s3-screen" } } },
+      "low_resistance": { "value": 25.0, "unit": "ohm", "source": { "closed_form": { "note": "the value of packages/engine/tests/circuits/esp32s3-screen" } } }
+    },
+    "input_threshold": {
+      "low": { "value": 0.3, "unit": "1", "source": { "closed_form": { "note": "the value of packages/engine/tests/circuits/esp32s3-screen" } } },
+      "high": { "value": 0.7, "unit": "1", "source": { "closed_form": { "note": "the value of packages/engine/tests/circuits/esp32s3-screen" } } }
+    }
+  },
+  "readings": { "screen": { "of": "screen" } },
+  "view": { "screen": [{ "node": "glass", "by": "screen" }] }
+}

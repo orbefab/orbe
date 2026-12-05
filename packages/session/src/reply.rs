@@ -259,6 +259,14 @@ pub enum Data {
         pressed: bool,
         landed_ps: u64,
     },
+    /// A touch controller's finger from `landed_ps` on: down at `(x, y)`, or lifted from there.
+    Touched {
+        target: String,
+        x: u16,
+        y: u16,
+        down: bool,
+        landed_ps: u64,
+    },
     /// A world quantity's value from `landed_ps` on, in its unit. `already` is set when that
     /// value was already in force from the landing on, whether or not later steps were dropped.
     /// It is left out of the JSON when false. When that change has not landed yet, `landed_ps`
@@ -1410,6 +1418,19 @@ impl Data {
             Data::Landed {
                 target, landed_ps, ..
             } => json!({ "ref": format!("@{target}"), "landed_ps": landed_ps }),
+            Data::Touched {
+                target,
+                x,
+                y,
+                down,
+                landed_ps,
+            } => json!({
+                "ref": format!("@{target}"),
+                "x": x,
+                "y": y,
+                "down": down,
+                "landed_ps": landed_ps,
+            }),
             Data::Set {
                 quantity,
                 value,
@@ -1547,6 +1568,21 @@ impl Data {
                 let verb = if *pressed { "pressed" } else { "released" };
                 let at = t(*landed_ps);
                 let _ = write!(out, "{verb} {target} at t={at}; reads show it after t={at}");
+            }
+            Data::Touched {
+                target,
+                x,
+                y,
+                down,
+                landed_ps,
+            } => {
+                let verb = if *down {
+                    "touched"
+                } else {
+                    "lifted the finger off"
+                };
+                let at = t(*landed_ps);
+                let _ = write!(out, "{verb} {target} at ({x}, {y}) at t={at}");
             }
             Data::Set {
                 quantity,

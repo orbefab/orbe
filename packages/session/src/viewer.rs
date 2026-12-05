@@ -258,7 +258,7 @@ pub fn command(text: &str) -> (Option<u64>, Result<Command, Error>) {
 }
 
 /// The words after the command name. `set` takes `quantity` or a param's `ref`, and `value`. The
-/// others take `ref`.
+/// others take `ref`, and a `press` on a touch controller also takes the point's `x` and `y`.
 fn viewer_args(name: &str, message: &Value) -> Vec<String> {
     if name == "set" {
         let quantity = message["ref"]
@@ -274,11 +274,21 @@ fn viewer_args(name: &str, message: &Value) -> Vec<String> {
         };
         return vec![quantity, value];
     }
-    message["ref"]
+    let mut words: Vec<String> = message["ref"]
         .as_str()
         .map(String::from)
         .into_iter()
-        .collect()
+        .collect();
+    if name == "press" && (message.get("x").is_some() || message.get("y").is_some()) {
+        for axis in ["x", "y"] {
+            words.push(match &message[axis] {
+                Value::Number(number) => number.to_string(),
+                Value::String(text) => text.clone(),
+                _ => String::new(),
+            });
+        }
+    }
+    words
 }
 
 /// Runs a viewer's command text on `live`: the reply, and the message that carries it back to

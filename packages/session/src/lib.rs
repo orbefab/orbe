@@ -23,12 +23,12 @@ pub const EXIT_IO: u8 = 3;
 /// The session's process is gone.
 pub const EXIT_LOST: u8 = 4;
 
-pub use command::{COMMANDS, Command, ParamSet, Spec, Step, UNTIL_TIMEOUT, WorldSet, spec};
+pub use command::{COMMANDS, Command, ParamSet, Spec, Step, Touch, UNTIL_TIMEOUT, WorldSet, spec};
 pub use condition::{Amount, Condition, Needle, Op, Rgb, State as Want, Unit};
 pub use duration::Duration;
 pub use live::{
     BRIGHTNESS_WINDOW, CHANGES, Channels, FrameState, Glass, Live, Pace, Progress, SERIAL_LINES,
-    STEP_BUDGET, Sample, StepTimeoutHint, TEST_STEP_BUDGET, test_step_budget,
+    STEP_BUDGET, Sample, StepTimeoutHint, TEST_STEP_BUDGET, TOUCH_REPORT, test_step_budget,
 };
 pub use orbe_scene::Files;
 pub use reply::{

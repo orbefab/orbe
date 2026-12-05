@@ -3,17 +3,19 @@ import { type ThreeEvent, useFrame, useLoader, useThree } from "@react-three/fib
 import { EffectComposer, Outline } from "@react-three/postprocessing";
 import { BlendFunction, SelectiveBloomEffect } from "postprocessing";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { BackSide, Box3, type Group, Mesh, MeshStandardMaterial, type Object3D } from "three";
+import { BackSide, Box3, type Group, Mesh, MeshStandardMaterial, type Object3D, Raycaster, Vector2 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { type BuiltScene, buildScene, fromGltf, type Tag, tagOf } from "./build";
 import type { CameraMode } from "./camera-frame";
 import { CameraRig } from "./camera-rig";
 import type { Hovered, HoverStore } from "./hover";
-import type { Command, FrameMessage, Ref, SceneMessage, ScreenImage, Vec3 } from "./protocol";
+import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage, Vec3 } from "./protocol";
 import { poseFrame } from "./pose";
 import { holeAt, instanceAt, refOf, stripText } from "./refs";
+import type { ScreenBinding } from "./screen";
 import { applyRoom, roomTexture, StageFloor, StageLights, StageRoom } from "./stage";
 import type { StageTheme } from "./stage-theme";
+import { type Finger, glassPixel, TouchPacer } from "./touch";
 import type { Box } from "./wire-geometry";
 import { WireMesh } from "./wire-mesh";
 
@@ -162,6 +164,19 @@ function endsPress(event: PointerEvent): boolean {
   return (event.buttons & 1) === 0;
 }
 
+/** A finger a pointer holds on a screen's glass, and how to stop listening to the pointer. */
+interface Touching {
+  readonly pointerId: number;
+  readonly screen: ScreenBinding;
+  readonly pacer: TouchPacer;
+  readonly stop: () => void;
+}
+
+const within = (object: Object3D, node: Object3D) => {
+  for (let at: Object3D | null = object; at !== null; at = at.parent) if (at === node) return true;
+  return false;
+};
+
 export function SceneView({
   scene,
   frame,
@@ -180,7 +195,7 @@ export function SceneView({
   ledPeak: RefObject<number[]>;
   /** Each screen's last glass, per `channels.screens`. */
   screens: RefObject<(ScreenImage | undefined)[]>;
-  send: (command: Command) => void;
+  send: (command: Command) => Promise<Reply | null>;
   hover: HoverStore;
   mode: CameraMode;
   onBuilt: (built: BuiltScene) => void;
@@ -262,15 +277,106 @@ export function SceneView({
     () => () => {
       held.current?.stop();
       held.current = null;
+      touching.current?.stop();
+      touching.current = null;
     },
     [scene]
   );
+
+  // A finger on a screen's glass that a touch controller covers. The pointer's place on the
+  // glass is a pixel of the panel. Each touch controller's commands go through its own pacer,
+  // which a tick also pumps, so a move held back for the report period goes once time runs.
+  const camera = useThree((state) => state.camera);
+  const controls = useThree((state) => state.controls) as { enabled: boolean } | null;
+  const touchable = useMemo(() => built.screens.filter((screen) => screen.touch !== undefined && screen.glass !== undefined), [built]);
+  const pacers = useMemo(() => new Map(touchable.map((screen) => [screen.touch as Ref, new TouchPacer(screen.touch as Ref)])), [touchable]);
+  const touching = useRef<Touching | null>(null);
+  const pump = useCallback(
+    (pacer: TouchPacer) => {
+      const command = pacer.next(frame.current?.t_ps ?? 0);
+      if (command === null) return;
+      void send(command).then((reply) => {
+        pacer.replied(reply);
+        pump(pacer);
+      });
+    },
+    [frame, send]
+  );
+  useFrame(() => {
+    for (const pacer of pacers.values()) pump(pacer);
+  });
+  const glassAt = useCallback(
+    (screen: ScreenBinding, clientX: number, clientY: number): Finger => {
+      const rgba = screen.texture?.image.data as Uint8Array | undefined;
+      const image = screen.shown;
+      if (screen.glass === undefined || rgba === undefined || image === undefined) return null;
+      const box = canvas.getBoundingClientRect();
+      const ndc = new Vector2(((clientX - box.left) / box.width) * 2 - 1, -((clientY - box.top) / box.height) * 2 + 1);
+      const ray = new Raycaster();
+      ray.setFromCamera(ndc, camera);
+      const uv = ray.intersectObject(screen.glass, true)[0]?.uv;
+      return uv === undefined ? null : glassPixel(uv.x, uv.y, image.width, image.height, rgba);
+    },
+    [camera, canvas]
+  );
+  const lift = useCallback(() => {
+    const held = touching.current;
+    if (held === null) return;
+    touching.current = null;
+    held.stop();
+    held.pacer.want(null);
+    pump(held.pacer);
+  }, [pump]);
+  useEffect(() => {
+    window.addEventListener("blur", lift);
+    return () => {
+      window.removeEventListener("blur", lift);
+      lift();
+    };
+  }, [lift]);
+  const touch = (event: ThreeEvent<PointerEvent>, screen: ScreenBinding) => {
+    const pacer = pacers.get(screen.touch as Ref);
+    const at = glassAt(screen, event.nativeEvent.clientX, event.nativeEvent.clientY);
+    if (pacer === undefined || at === null || touching.current !== null || held.current !== null) return;
+    const { pointerId } = event;
+    const follow = (native: PointerEvent) => {
+      if (native.pointerId !== pointerId) return;
+      if (endsPress(native)) {
+        lift();
+        return;
+      }
+      // A finger dragged off the glass leaves the panel, and the controller reports it lifted.
+      pacer.want(glassAt(screen, native.clientX, native.clientY));
+      pump(pacer);
+    };
+    for (const kind of PRESS_ENDS) canvas.addEventListener(kind, follow);
+    // The camera stays still while a finger is on the glass, so a drag is a drag on the panel.
+    const orbit = controls?.enabled ?? false;
+    if (controls !== null) controls.enabled = false;
+    touching.current = {
+      pointerId,
+      screen,
+      pacer,
+      stop: () => {
+        for (const kind of PRESS_ENDS) canvas.removeEventListener(kind, follow);
+        if (controls !== null) controls.enabled = orbit;
+      },
+    };
+    (event.target as Element).setPointerCapture(pointerId);
+    pacer.want(at);
+    pump(pacer);
+  };
 
   // React Three Fiber never calls an object's onPointerCancel or onLostPointerCapture, so
   // the press listens for its own pointer's end on the canvas.
   const press = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
     if (event.button !== 0) return;
+    const glass = touchable.find((screen) => screen.glass !== undefined && within(event.object, screen.glass));
+    if (glass !== undefined) {
+      touch(event, glass);
+      return;
+    }
     const instance = nearest(event.object, (tag) => tag.instance !== undefined);
     if (instance?.tag.instance?.pressable !== true || held.current !== null) return;
     const { ref } = instance.tag;

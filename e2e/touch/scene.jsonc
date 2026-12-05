@@ -1,0 +1,52 @@
+// A round 360 x 360 ST77916 panel and a CST816 touch controller on an ESP32-S3, wired as the
+// Guition JC3636K718 wires its touch controller: SDA on GPIO9, SCL on GPIO10, INT on GPIO7 and
+// RST on GPIO8, with 2.2 kohm pull-ups on SDA and SCL. The chip runs the app of
+// packages/engine/tests/circuits/esp32s3-touch, which prints `touch f=<n> x=<x> y=<y>` for
+// each touch. The panel's own lines are tied off: the chip draws nothing on it.
+// A scene reads only files inside its folder, so build/ holds copies: esp32s3_rev0_rom.elf of
+// parts/esp32s3-qfn56/esp32s3_rev0_rom.elf, under that part's LICENSE-rom and NOTICE, and
+// partition-table.bin and touch.bin of the partition table and app in
+// packages/engine/tests/circuits/esp32s3-touch/blobs. The catalog ESP32-S3 cannot take the
+// console `g` that starts the app, so the test chip here brings its own ROM.
+{
+  "format": 1,
+  "parts": {
+    "v1": { "type": "test-supply", "voltage": "3.3" },
+    "u1": {
+      "type": "esp32s3-touch-chip",
+      "rom": "build/esp32s3_rev0_rom.elf",
+      "partition_table": "build/partition-table.bin",
+      "app": "build/touch.bin",
+    },
+    "rsda": { "type": "test-resistor", "resistance": "2.2k" },
+    "rscl": { "type": "test-resistor", "resistance": "2.2k" },
+    "lcd": { "type": "round-panel" },
+    "tp": { "type": "cst816-touch" },
+  },
+  "layout": { "lcd": { "at": [0, 0, 0] } },
+  "wires": [
+    ["v1.pos", "u1.VCC", { "kind": "trace" }],
+    ["v1.neg", "u1.GND", { "kind": "trace" }],
+    ["rsda.a", "v1.pos", { "kind": "trace" }],
+    ["rsda.b", "u1.GPIO9", { "kind": "trace" }],
+    ["rscl.a", "v1.pos", { "kind": "trace" }],
+    ["rscl.b", "u1.GPIO10", { "kind": "trace" }],
+    ["tp.VCC", "v1.pos", { "kind": "trace" }],
+    ["tp.GND", "v1.neg", { "kind": "trace" }],
+    ["tp.SDA", "u1.GPIO9", { "kind": "trace" }],
+    ["tp.SCL", "u1.GPIO10", { "kind": "trace" }],
+    ["tp.INT", "u1.GPIO7", { "kind": "trace" }],
+    ["tp.RST", "u1.GPIO8", { "kind": "trace" }],
+    ["lcd.VCC", "v1.pos", { "kind": "trace" }],
+    ["lcd.GND", "v1.neg", { "kind": "trace" }],
+    ["lcd.BLK", "v1.pos", { "kind": "trace" }],
+    ["lcd.RST", "v1.pos", { "kind": "trace" }],
+    ["lcd.CS", "v1.pos", { "kind": "trace" }],
+    ["lcd.SCLK", "v1.neg", { "kind": "trace" }],
+    ["lcd.D0", "v1.neg", { "kind": "trace" }],
+    ["lcd.D1", "v1.neg", { "kind": "trace" }],
+    ["lcd.D2", "v1.neg", { "kind": "trace" }],
+    ["lcd.D3", "v1.neg", { "kind": "trace" }],
+  ],
+  "ground": "v1.neg",
+}
