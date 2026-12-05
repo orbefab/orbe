@@ -51,8 +51,10 @@ pub enum RecordKind {
         pulses: Pulses,
         net: NetId,
     },
+    /// `duty` is `None` when the sender's pin stopped carrying the PWM and is a plain level
+    /// again.
     Duty {
-        duty: Duty,
+        duty: Option<Duty>,
         net: NetId,
     },
 }
@@ -193,13 +195,16 @@ impl Link {
                         hash(&payload)
                     )
                 }
-                RecordKind::Duty { duty, .. } => writeln!(
+                RecordKind::Duty {
+                    duty: Some(duty), ..
+                } => writeln!(
                     text,
                     "duty,,{}/{}@{},,,",
                     duty.duty,
                     duty_steps(duty.resolution)?,
                     duty.hz
                 ),
+                RecordKind::Duty { duty: None, .. } => writeln!(text, "duty,,released,,,"),
             }
             .expect("a String takes every write");
         }
@@ -331,11 +336,25 @@ mod tests {
                     peripheral: "LEDC",
                     pin: "GPIO21",
                     kind: RecordKind::Duty {
-                        duty: Duty {
+                        duty: Some(Duty {
                             duty: 512,
                             resolution: 10,
                             hz: 5000,
-                        },
+                        }),
+                        net: NetId::GROUND,
+                    },
+                },
+            },
+            LinkRow {
+                sender: 1,
+                record: Record {
+                    seq: 2,
+                    start: Time::from_ps(1100),
+                    end: Time::from_ps(1100),
+                    peripheral: "LEDC",
+                    pin: "GPIO21",
+                    kind: RecordKind::Duty {
+                        duty: None,
                         net: NetId::GROUND,
                     },
                 },
@@ -349,7 +368,8 @@ mod tests {
                 "t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes\n\
                  500,400,rp1,CS,spi,held,8/1:02 24/1:002c00,3,{},4\n\
                  900,600,u2,GPIO0,pulses,,idle=0,18,{},\n\
-                 1000,1000,u2,GPIO21,duty,,512/1024@5000,,,\n",
+                 1000,1000,u2,GPIO21,duty,,512/1024@5000,,,\n\
+                 1100,1100,u2,GPIO21,duty,,released,,,\n",
                 hash(b"abc"),
                 hash(&pulses),
             )
@@ -383,11 +403,11 @@ mod tests {
                     peripheral: "LEDC",
                     pin: "GPIO21",
                     kind: RecordKind::Duty {
-                        duty: Duty {
+                        duty: Some(Duty {
                             duty: 1,
                             resolution,
                             hz: 1,
-                        },
+                        }),
                         net: NetId::GROUND,
                     },
                 },

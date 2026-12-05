@@ -53,7 +53,8 @@ pub struct Panel {
     pub settings: Settings,
     /// How many registers hold a stored last write. At most 256.
     pub registers: u64,
-    /// The last duty its backlight pin took, `None` before the first.
+    /// The last duty its backlight pin took, `None` before the first and after the pin stops
+    /// carrying the PWM.
     pub brightness: Option<Brightness>,
 }
 
@@ -142,8 +143,9 @@ pub fn backlight_pin(kind: &str) -> Option<&'static str> {
 /// A panel lit through its backlight pin gives the share of each PWM period the pin is high:
 /// the duty of the last `Duty` record the pin took, so 0 of 4096 steps is dark and 4096 of 4096
 /// full. A PWM far above the frame rate looks steady to an eye, so the duty is the light and no
-/// edge is read. Before its first record the pin's level is the light, from `pin_high`: 1 while
-/// high, 0 while low, and 1 when no chip pin reads the pin's net, as a pin tied to the supply is.
+/// edge is read. Before its first record, and after a record that releases the pin from its PWM,
+/// the pin's level is the light, from `pin_high`: 1 while high, 0 while low, and 1 when no chip
+/// pin reads the pin's net, as a pin tied to the supply is.
 /// High lights the glass, as a low-side N-channel switch on the backlight's return does.
 pub fn light(panel: &Panel, pin_high: Option<bool>) -> f64 {
     if backlight_pin(panel.kind).is_none() {

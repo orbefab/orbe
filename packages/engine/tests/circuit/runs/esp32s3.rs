@@ -13,6 +13,9 @@ use orbe_scratch::Scratch;
 use crate::runs::common;
 use common::{repo, run_netlist};
 use orbe_engine::blob::{Blobs, Sha256};
+use orbe_engine::display;
+use orbe_engine::logic::Level;
+use orbe_engine::name::{Name, Ref};
 use orbe_engine::{Refused, Session, Status};
 
 fn example() -> serde_json::Value {
@@ -514,6 +517,12 @@ fn an_led_duty_from_0_to_half_and_back_sends_two_duty_rows_and_its_pwm() {
 /// LEDC channel 0 on GPIO21, as in the test above, setting each of `duties`, of 2 steps, in
 /// turn from store 8: the program and its literals.
 fn ledc_duties(duties: &[u32]) -> Vec<u8> {
+    let (literals, code) = stores(&ledc_pairs(duties));
+    program(&literals, &code)
+}
+
+/// The stores of [`ledc_duties`].
+fn ledc_pairs(duties: &[u32]) -> Vec<(u32, u32)> {
     let ledc = 0x6001_9000;
     let duty = |duty: u32| {
         [
@@ -534,8 +543,7 @@ fn ledc_duties(duties: &[u32]) -> Vec<u8> {
     for &d in duties {
         pairs.extend(duty(d));
     }
-    let (literals, code) = stores(&pairs);
-    program(&literals, &code)
+    pairs
 }
 
 /// `netlist` stopping at `stop_ps`, with its step and grid no longer than the run.
@@ -627,21 +635,16 @@ fn the_screen_example_stopped_on_a_backlight_edge_ends_there() {
     }
 }
 
-/// Runs `bytes` for `stop_ps` on the example board with an ST77916 whose VCC is on `panel_vcc`
-/// and BLK on `blk`, and `extra` parts on the extra `nets`: the run's doc and the panel's
-/// brightness.
-fn backlight(
+/// The example board running `bytes` for `stop_ps`, with an ST77916 whose VCC is on
+/// `panel_vcc` and BLK on `blk`, and `extra` parts on the extra `nets`.
+fn backlit(
     bytes: &[u8],
     stop_ps: u64,
     panel_vcc: &str,
     blk: &str,
     nets: &[&str],
     extra: &[serde_json::Value],
-) -> (serde_json::Value, serde_json::Value) {
-    let dir = Scratch::new();
-    let blobs = dir.join("blobs");
-    fs::create_dir_all(&blobs).unwrap();
-    fs::write(blobs.join(Sha256::of(bytes).to_string()), bytes).unwrap();
+) -> serde_json::Value {
     let mut netlist = netlist_for(bytes, stop_ps);
     let transient = &mut netlist["analysis"]["transient"];
     for field in ["max_step_ps", "grid_ps"] {
@@ -664,6 +667,23 @@ fn backlight(
                              "high": { "value": 0.7, "unit": "1" } }
     }));
     parts.extend(extra.iter().cloned());
+    netlist
+}
+
+/// Runs [`backlit`]: the run's doc and the panel's brightness.
+fn backlight(
+    bytes: &[u8],
+    stop_ps: u64,
+    panel_vcc: &str,
+    blk: &str,
+    nets: &[&str],
+    extra: &[serde_json::Value],
+) -> (serde_json::Value, serde_json::Value) {
+    let dir = Scratch::new();
+    let blobs = dir.join("blobs");
+    fs::create_dir_all(&blobs).unwrap();
+    fs::write(blobs.join(Sha256::of(bytes).to_string()), bytes).unwrap();
+    let netlist = backlit(bytes, stop_ps, panel_vcc, blk, nets, extra);
     let (code, doc) = run(&dir, &netlist, &[]);
     assert_eq!((code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
     let observations: serde_json::Value =
@@ -712,6 +732,45 @@ fn a_duty_through_a_series_resistor_reaches_the_panel_as_a_direct_line_does() {
     let (doc, behind) = backlight(&bytes, SHORT, "vcc", "blk", &["blk"], &series);
     assert!(diagnostics(&doc).is_empty(), "{doc}");
     assert_eq!(behind, half);
+}
+
+/// The duty 1 of 2 into `BLK` on GPIO21 takes effect at cycle 27, store 9 at cycle 29 routes
+/// GPIO21 back to its own `GPIO_OUT`, as Arduino's `ledcDetach` does, store 10 at cycle 32 sets
+/// it high and store 11 at cycle 35 sets it low. The glass gives the duty's half of its light,
+/// then follows the pin: full, then dark.
+#[test]
+fn a_backlight_detached_from_ledc_follows_its_pin() {
+    let gpio = 0x6000_4000;
+    let detach = [
+        (gpio + 0x554 + 4 * 21, 0x100),
+        (gpio + 0x08, 1 << 21),
+        (gpio + 0x0c, 1 << 21),
+    ];
+    let mut pairs = ledc_pairs(&[1]);
+    pairs.extend(detach);
+    let (literals, code) = stores(&pairs);
+    let bytes = program(&literals, &code);
+    let stop = 1_000_000;
+    let netlist = backlit(&bytes, stop, "vcc", "gpio21", &[], &[]);
+    let mut blobs = Blobs::new();
+    blobs.add(bytes.into());
+    let mut session = Session::open_json(&serde_json::to_vec(&netlist).unwrap(), &blobs).unwrap();
+    let lcd = Name::new("lcd1").unwrap();
+    // The level on BLK's net, as the chip pin that reads it gives it.
+    let blk = Ref::Logic(Name::new("u1").unwrap(), Name::new("GPIO21").unwrap());
+    let mut lights = Vec::new();
+    for cycle in [28, 33, 36, 40] {
+        session.advance_to(Time::from_ps(cycle * 25_000 + 12_500));
+        let panel = session.display(&lcd).unwrap().panel();
+        let high = session.level(&blk).map(|level| level == Level::High);
+        lights.push(display::light(&panel, high));
+    }
+    assert_eq!(lights, [0.5, 1.0, 0.0, 0.0], "{:?}", session.diagnostics());
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
 }
 
 /// A 10 ohm pull-down on `BLK` holds GPIO21's high at 3.3 * 10 / 26.5 = 1.25 V, under the

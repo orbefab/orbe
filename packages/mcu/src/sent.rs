@@ -13,11 +13,13 @@ pub struct Sent {
     pub kind: SentKind,
 }
 
+/// A `Duty` whose `duty` is `None` says the pin stopped carrying the PWM and is a plain level
+/// again.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SentKind {
     Spi { spi: Spi, pins: SpiPins },
     Pulses { pulses: Pulses, output: usize },
-    Duty { duty: Duty, output: usize },
+    Duty { duty: Option<Duty>, output: usize },
 }
 
 /// The outputs of an SPI host's CS, SCLK and data pins. `None` for a signal on a pad that is
