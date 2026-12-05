@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks the repo, in tiers. This header is where the tiers are written down: what each one runs
 # and what it needs. The header of .github/workflows/ci.yml says what CI runs, and when.
-# `lint` runs shellcheck on every tracked shell script, `scripts/main-baseline.test.sh`, ruff
-# on every tracked Python file, `scripts/core-deps.sh`, rustfmt, clippy, and clippy on
+# `lint` runs shellcheck on every shell script git tracks or would add, `scripts/main-baseline.test.sh`,
+# ruff on every such Python file, `scripts/core-deps.sh`, rustfmt, clippy, and clippy on
 # orbe-model, orbe-scene, orbe-session and orbe-wasm for wasm32.
 # `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
 # prints `engine=false` (including uncommitted and untracked edits), in which case it skips
@@ -66,9 +66,9 @@ lint_tracked() {
     exit 1
   fi
   local -a scripts py
-  mapfile -t scripts < <(git ls-files '*.sh')
+  mapfile -t scripts < <(git ls-files --cached --others --exclude-standard '*.sh')
   if [[ ${#scripts[@]} -eq 0 ]]; then
-    echo "scripts/check.sh: no tracked shell script" >&2
+    echo "scripts/check.sh: no shell script" >&2
     exit 1
   fi
   shellcheck -x "${scripts[@]}"
@@ -79,9 +79,9 @@ lint_tracked() {
     echo "scripts/check.sh: scripts/install.sh must end with the line: main \"\$@\"" >&2
     exit 1
   }
-  mapfile -t py < <(git ls-files '*.py')
+  mapfile -t py < <(git ls-files --cached --others --exclude-standard '*.py')
   if [[ ${#py[@]} -eq 0 ]]; then
-    echo "scripts/check.sh: no tracked Python file" >&2
+    echo "scripts/check.sh: no Python file" >&2
     exit 1
   fi
   # uvx fetches this one ruff on its own, without the CAD project's dependencies.
