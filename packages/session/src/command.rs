@@ -17,6 +17,10 @@ pub enum Command {
     Open(PathBuf),
     Close,
     Press(Ref),
+    /// A finger down on a touch controller at a point, or moved there while down, such as
+    /// `press @tp 180 90`.
+    Touch(Touch),
+    /// Opens a switch, or lifts the finger off a touch controller.
     Release(Ref),
     Set(WorldSet),
     /// A part's live param, such as `set @pot1.position 0.8`.
@@ -45,6 +49,14 @@ pub enum Command {
     Pause,
     Snapshot,
     Expect(Condition),
+}
+
+/// A finger at `(x, y)` on the touch controller `target`, in the controller's own coordinates.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Touch {
+    pub target: Ref,
+    pub x: u16,
+    pub y: u16,
 }
 
 /// A world quantity's new value, in its unit, inside its range.
@@ -107,14 +119,14 @@ pub const COMMANDS: &[Spec] = &[
     },
     Spec {
         name: "press",
-        usage: "press <ref>",
-        about: "Closes a switch, named by its part, such as @btn1.",
-        parse: |args, _| one_ref(args).map(Command::Press),
+        usage: "press <ref> [<x> <y>]",
+        about: "Closes a switch, named by its part, such as @btn1. On a touch controller, puts a finger down at a point in the controller's coordinates, such as `press @tp 180 90`. A press while the finger is down moves it there.",
+        parse: |args, _| parse_press(args),
     },
     Spec {
         name: "release",
         usage: "release <ref>",
-        about: "Opens a switch, named by its part, such as @btn1.",
+        about: "Opens a switch, named by its part, such as @btn1, or lifts the finger off a touch controller.",
         parse: |args, _| one_ref(args).map(Command::Release),
     },
     Spec {
@@ -228,6 +240,29 @@ fn one_ref(args: &[String]) -> Result<Ref, String> {
     match args {
         [r] => Ref::parse(r),
         _ => Err("takes one ref, such as `@btn1`".into()),
+    }
+}
+
+fn parse_press(args: &[String]) -> Result<Command, String> {
+    match args {
+        [r] => Ref::parse(r).map(Command::Press),
+        [r, x, y] => {
+            let target = Ref::parse(r)?;
+            let coordinate = |text: &str| {
+                text.parse::<u16>().map_err(|_| {
+                    format!("`{text}` is not a coordinate; write a whole number from 0, such as 180")
+                })
+            };
+            Ok(Command::Touch(Touch {
+                target,
+                x: coordinate(x)?,
+                y: coordinate(y)?,
+            }))
+        }
+        _ => Err(
+            "takes one ref, such as `@btn1`, or a touch controller and a point, such as `@tp 180 90`"
+                .into(),
+        ),
     }
 }
 

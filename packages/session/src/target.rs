@@ -178,6 +178,17 @@ pub(crate) fn screen_reading(part: &MapPart) -> Option<&str> {
         .map(|(name, _)| name.as_str())
 }
 
+/// The engine kinds that take a finger: a `touch` event with a point `x`, `y` and `down`.
+pub(crate) const TOUCH_KINDS: [&str; 1] = ["cst816"];
+
+/// The part's own engine part when it is a touch controller.
+pub(crate) fn touch_engine(part: &MapPart) -> Option<&str> {
+    match part.engine.as_slice() {
+        [one] if TOUCH_KINDS.contains(&one.kind.as_str()) => Some(one.name.as_str()),
+        _ => None,
+    }
+}
+
 /// The name of the part's reading `"of": "text"`, the visible text on its character LCD.
 pub(crate) fn text_reading(part: &MapPart) -> Option<&str> {
     part.readings

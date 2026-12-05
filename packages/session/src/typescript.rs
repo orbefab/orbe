@@ -65,6 +65,15 @@ enum Command {
     Press {
         r#ref: Ref,
     },
+    /// A finger at a point on a touch controller, such as `@tp`, in its own coordinates, as
+    /// `orbe press @tp 180 90`. A press while the finger is down moves it there. `release` lifts
+    /// it.
+    #[serde(rename = "press")]
+    Touch {
+        r#ref: Ref,
+        x: u16,
+        y: u16,
+    },
     Release {
         r#ref: Ref,
     },
@@ -359,6 +368,14 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
     let btn = Ref::parse("@btn1").unwrap();
     let commands = [
         (Command::Press { r#ref: btn.clone() }, "press @btn1"),
+        (
+            Command::Touch {
+                r#ref: Ref::parse("@tp").unwrap(),
+                x: 180,
+                y: 90,
+            },
+            "press @tp 180 90",
+        ),
         (Command::Release { r#ref: btn }, "release @btn1"),
         (Command::Play, "play"),
         (Command::Pause, "pause"),

@@ -195,6 +195,18 @@ describe("buildScene", () => {
     }
     const plain = buildScene(scene([oled]), models);
     expect(plain.screens).toEqual([]);
+    expect(built.screens[0]?.glass).toBe(glass);
+    expect(built.screens[0]?.touch).toBeUndefined();
+  });
+
+  test("a screen whose channel names a touch controller takes touches on its glass", () => {
+    const oled = { name: "oled", part: "oled", params: {}, placement: at, children: [] };
+    const channels = { pins: [], leds: [], switches: [], pixels: [], horns: [] };
+    const touched = buildScene(scene([oled], { channels: { ...channels, screens: ["@oled"], touch: ["@tp"] } }), models);
+    expect(touched.screens[0]?.touch).toBe("@tp");
+    expect(touched.screens[0]?.glass).toBe(touched.root.getObjectByName("@oled")?.getObjectByName("glass"));
+    const untouched = buildScene(scene([oled], { channels: { ...channels, screens: ["@oled"], touch: [null] } }), models);
+    expect(untouched.screens[0]?.touch).toBeUndefined();
   });
 
   test("a frame's screen light dims the glass, and the image stays until a new one comes", () => {

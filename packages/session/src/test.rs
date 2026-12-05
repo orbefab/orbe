@@ -185,6 +185,7 @@ fn ahead(lines: &[Result<Option<Command>, String>], now_ps: u64) -> Vec<(Command
             }
             Ok(Some(
                 command @ (Command::Press(_)
+                | Command::Touch(_)
                 | Command::Release(_)
                 | Command::Set(_)
                 | Command::SetParam(_)),
