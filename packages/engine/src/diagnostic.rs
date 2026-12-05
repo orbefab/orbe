@@ -2272,6 +2272,9 @@ impl Diagnostic {
                         "came out of CHIP_PU reset with GPIO0 low, the strap for download boot,"
                             .to_string()
                     }
+                    (_, Setting::Transfer("dma_underflow")) => format!(
+                        "started a {peripheral} transfer from PSRAM that GDMA fell behind (dma_underflow)"
+                    ),
                     (_, Setting::Transfer(setting)) => {
                         format!("started a {peripheral} transfer with setting {setting}")
                     }
@@ -2285,6 +2288,9 @@ impl Diagnostic {
                     (_, Setting::Unsimulated(_)) => "which the model does not simulate",
                     ("AC", Setting::Register("aco_read")) => {
                         "which the model works out from the logic level on each input pin, not its voltage"
+                    }
+                    (_, Setting::Transfer("dma_underflow")) => {
+                        "which the model does not run, as it does not say what the bus sends after an underflow"
                     }
                     ("GDMA", Setting::Register("reset_while_sending")) => {
                         "which the model does not run; ESP-IDF sets GDMA's reset when it restarts or panics, so the console holds any panic text"

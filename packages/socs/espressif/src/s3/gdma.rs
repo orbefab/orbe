@@ -34,6 +34,7 @@
 use std::ops::Range;
 
 use super::aes;
+use super::clock::Tick;
 use super::sha;
 use super::spi2::Setting;
 
@@ -195,6 +196,8 @@ pub(crate) struct Gdma {
     /// The descriptor each OUT channel's link started at, until a transfer takes it, or a stop
     /// or a channel reset drops it.
     started: [Option<u32>; CHANNELS],
+    /// The tick each OUT channel's link last started, from which it fills its FIFO.
+    linked: [Tick; CHANNELS],
     /// The descriptor each IN channel's link started at in SRAM, until a transfer completes, or a
     /// stop or a channel reset drops it.
     in_started: [Option<u32>; CHANNELS],
@@ -209,8 +212,35 @@ impl Gdma {
         Gdma {
             regs: [pair; CHANNELS],
             started: [None; CHANNELS],
+            linked: [Tick(0); CHANNELS],
             in_started: [None; CHANNELS],
         }
+    }
+
+    /// Notes that a write of `value` at `offset`, which [`Self::write`] took, landed at `now`.
+    pub(crate) fn wrote_at(&mut self, offset: u32, value: u32, now: Tick) {
+        if let Some((channel, at)) = Self::kept(offset)
+            && at == OUT + IN_LINK
+            && value & OUTLINK_START != 0
+        {
+            self.linked[channel] = now;
+        }
+    }
+
+    /// The tick the unique OUT channel started for `peripheral` started its link, and the bytes
+    /// of each burst it reads from external RAM, `GDMA_OUT_EXT_MEM_BK_SIZE_CHn`'s 16, 32 or 64
+    /// (TRM v1.8 Table 3.4-4).
+    pub(crate) fn out_link(&self, peripheral: u32) -> Option<(Tick, u32)> {
+        let mut feeding = (0..CHANNELS).filter(|&channel| {
+            self.started[channel].is_some()
+                && self.regs[channel][((OUT + IN_PERI_SEL) / 4) as usize] & 0x3f == peripheral
+        });
+        let (Some(channel), None) = (feeding.next(), feeding.next()) else {
+            return None;
+        };
+        let conf1 = self.regs[channel][((OUT + IN_CONF1) / 4) as usize];
+        let block = 16 << ((conf1 >> OUT_EXT_MEM_BK_SIZE_SHIFT) & 0x3).min(2);
+        Some((self.linked[channel], block))
     }
 
     /// Interrupt source bitmask for GDMA IN CH0..CH4 and OUT CH0..CH4.

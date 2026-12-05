@@ -99,12 +99,15 @@ pub(crate) const EXTMEM: u32 = 0x600c_4000;
 const MMU_TABLE: Range<u32> = flash::MMU_TABLE..flash::MMU_TABLE + 4 * flash::ENTRIES as u32;
 const BLOCK: u32 = 0x1000;
 
-/// What a GDMA OUT channel read: the SRAM offsets of its descriptors and buffers, and the
-/// physical PSRAM ranges of its buffers in external RAM.
+/// What a GDMA OUT channel read: the SRAM offsets of its descriptors and buffers, the
+/// physical PSRAM ranges of its buffers in external RAM, the same in the order sent with each
+/// one's place in the data, and when its link started with its burst size.
 #[derive(Default)]
 struct Read {
     sram: Vec<Range<u32>>,
     psram: Vec<Range<u32>>,
+    segments: Vec<psram::Segment>,
+    link: Option<(Tick, u32)>,
 }
 
 /// What GDMA reads a buffer in external RAM through: the MMU, the PSRAM array behind it, and the
@@ -135,7 +138,8 @@ impl External<'_> {
     }
 
     /// Appends the `len` bytes at `addr` in the external RAM window to `data`, through the MMU
-    /// page by page, with their physical ranges added to `read`.
+    /// page by page, with their physical ranges added to `read` and, with their place in
+    /// `data`, to `segments`.
     fn read(
         &self,
         edma: gdma::Edma,
@@ -143,6 +147,7 @@ impl External<'_> {
         len: u32,
         data: &mut Vec<u8>,
         read: &mut Vec<Range<u32>>,
+        segments: &mut Vec<psram::Segment>,
     ) -> Result<(), Setting> {
         if !edma.reads(addr, len) {
             return Err(Setting::DmaPermission);
@@ -155,9 +160,20 @@ impl External<'_> {
         while at < end {
             let chunk = (end - at).min(flash::PAGE - (at & (flash::PAGE - 1)));
             let phys = flash.psram_addr(at).ok_or(Setting::DmaExternal)?;
+            let sent = data.len() as u32;
             psram
                 .dma_read(phys, chunk, data)
                 .ok_or(Setting::DmaExternal)?;
+            match segments.last_mut() {
+                Some(last) if last.at + last.len == sent && last.phys + last.len == phys => {
+                    last.len += chunk;
+                }
+                _ => segments.push(psram::Segment {
+                    at: sent,
+                    len: chunk,
+                    phys,
+                }),
+            }
             match read.last_mut() {
                 Some(last) if last.end == phys => last.end += chunk,
                 _ => read.push(phys..phys + chunk),
@@ -267,6 +283,12 @@ pub(crate) struct Soc {
     /// A store by this core started an I2C0 or I2C1 transfer, so the run takes that core's PC as
     /// the transfer's.
     pub(crate) i2c_started: [Option<CoreId>; 2],
+    /// `write_kept` started an SPI2 or SPI3 transfer that GDMA feeds from PSRAM, and has not
+    /// handed the core to `spi_started`.
+    spi_streamed: [bool; 2],
+    /// A store by this core started an SPI2 or SPI3 transfer that GDMA feeds from PSRAM. The
+    /// run takes that core's PC, which an underflow names.
+    pub(crate) spi_started: [Option<CoreId>; 2],
     /// A store by this core started an RMT transmission. The run takes that core's PC, which a
     /// transmission that never ends names.
     pub(crate) rmt_started: Option<CoreId>,
@@ -583,6 +605,8 @@ impl Soc {
             unmapped_fetch: false,
             started: false,
             i2c_started: [None; 2],
+            spi_streamed: [false; 2],
+            spi_started: [None; 2],
             rmt_started: None,
             rmt_pending: false,
             uart_started: None,
@@ -736,6 +760,12 @@ impl Soc {
             .unwrap_or(0);
         radio.set_domain(Tick(0), dig_pwc, dig_iso);
         self.radio = Some(radio);
+    }
+
+    /// Ends the GDMA streams from PSRAM whose SPI2 or SPI3 transfers ended by `now`, and
+    /// returns the first that underflowed, as its port and its transfer's start and end.
+    pub(crate) fn finish_spi_dma(&mut self, now: Tick) -> Option<(usize, Tick, Tick)> {
+        self.psram.as_deref_mut()?.finish_streams(now)
     }
 
     /// Whether external PSRAM is attached.
@@ -1292,12 +1322,15 @@ impl Soc {
         let Read {
             sram: offsets,
             psram: ranges,
+            segments,
+            link,
         } = read;
+        *link = gdma.out_link(peripheral);
         gdma.send(
             peripheral,
             bytes,
             |addr| Self::dma_byte(sram, offsets, addr),
-            |addr, len, data| external.read(edma, addr, len, data, ranges),
+            |addr, len, data| external.read(edma, addr, len, data, ranges, segments),
         )
     }
 
@@ -1348,6 +1381,33 @@ impl Soc {
             self.ending = Some(Ending::Refused(Refused::Register("GDMA", "buffer_write")));
         }
         hit
+    }
+
+    /// Starts the GDMA stream that feeds the transfer SPI2 or SPI3 (`port`) started at `now`
+    /// from the PSRAM `read` lists.
+    fn stream_psram(&mut self, port: usize, now: Tick, read: &mut Read) {
+        let transfer = self.spi[port].running(now).last().expect("just started");
+        let (start, end, total) = (transfer.start, transfer.end, transfer.data.len() as u32);
+        let wire = self.spi[port].wire().expect("just started");
+        let (linked, block) = read.link.expect("a started OUT link");
+        let clock = self.clock;
+        let plan = psram::StreamPlan {
+            port,
+            start,
+            end,
+            end_cycle: clock.cycle_after(end).0,
+            segments: std::mem::take(&mut read.segments),
+            total,
+            block,
+            linked: clock.cycle_after(linked).0,
+            data: clock.cycle_after(wire.data).0,
+            ticks_per_byte: wire.ticks_per_byte,
+            cpu_ticks: clock.source.cpu(),
+        };
+        if let Some(psram) = self.psram.as_deref_mut() {
+            psram.stream(plan);
+            self.spi_streamed[port] = true;
+        }
     }
 
     /// Whether a `width` store at SRAM offset `offset` reaches a descriptor or a buffer that a
@@ -1825,10 +1885,16 @@ impl Soc {
             ANALOG => self.analog.write(offset, value),
             GDMA => {
                 self.settle_aes(now);
-                self.gdma.write(offset, value).unwrap_or_else(|setting| {
-                    self.ending = Some(Ending::Refused(Refused::Register("GDMA", setting)));
-                    true
-                })
+                match self.gdma.write(offset, value) {
+                    Ok(kept) => {
+                        self.gdma.wrote_at(offset, value, now);
+                        kept
+                    }
+                    Err(setting) => {
+                        self.ending = Some(Ending::Refused(Refused::Register("GDMA", setting)));
+                        true
+                    }
+                }
             }
             SHA => {
                 let apb = self.clock.source.apb();
@@ -2199,6 +2265,9 @@ impl Soc {
                 match self.spi[port].write(now, cpu, offset, value, &self.gpio, dma) {
                     Ok(started) => {
                         self.started |= started;
+                        if started && !read.segments.is_empty() {
+                            self.stream_psram(port, now, &mut read);
+                        }
                         if started {
                             self.in_flight[port] = read.sram;
                             if self.in_flight_psram[port] != read.psram {
@@ -2552,6 +2621,17 @@ impl Soc {
         let Some(source) = Source::of(sysclk, cpu) else {
             return Ok(());
         };
+        if source != self.clock.source
+            && let Some(port) = self
+                .psram
+                .as_deref()
+                .and_then(|psram| psram.streams_at(now))
+        {
+            // A GDMA stream from PSRAM keeps its transfer's wire times in CPU cycles.
+            let refused = Refused::Register(spi2::NAMES[port], "clock_change_while_sending");
+            self.ending = Some(Ending::Refused(refused));
+            return Err(Exit::Stop);
+        }
         if source.apb() == self.clock.source.apb() {
             return Ok(());
         }
@@ -3050,6 +3130,11 @@ impl Soc {
             self.refuse_clock_change(word, kept, now)?;
             let tuned = self.draws.then(|| self.radio.as_deref().map(Radio::tuned));
             self.write_kept(now, word, kept);
+            for port in 0..2 {
+                if std::mem::take(&mut self.spi_streamed[port]) {
+                    self.spi_started[port] = Some(step.core);
+                }
+            }
             if tuned.is_some_and(|tuned| self.radio.as_deref().map(Radio::tuned) != tuned) {
                 self.redraw(now);
             }

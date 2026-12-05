@@ -103,6 +103,8 @@ struct Probe {
     saved: usize,
     /// Code to place in PSRAM: (offset in page 0, bytes).
     code: Vec<(u32, Vec<u8>)>,
+    /// Bytes to place in SRAM: (data-bus address, bytes).
+    sram: Vec<(u32, Vec<u8>)>,
 }
 
 impl Probe {
@@ -113,6 +115,7 @@ impl Probe {
             len: 0,
             saved: 0,
             code: vec![(STUB - CODE, RET_N.to_vec())],
+            sram: Vec::new(),
         };
         for (addr, value) in [
             // 240 MHz CPU from the PLL.
@@ -245,8 +248,8 @@ impl Probe {
         self.code.push((at - CODE, bytes));
     }
 
-    /// Runs the program and returns the result slots.
-    fn run(&self) -> Vec<u32> {
+    /// The chip, ready to run the program. MMU slot `k` maps PSRAM page `k`, for the first 64.
+    fn chip(&self) -> Esp32s3 {
         let mut program = Program::new(&self.literals);
         for item in &self.items {
             match item {
@@ -258,14 +261,28 @@ impl Probe {
         let mut chip = setup_chip(
             program.chip(),
             true,
-            &(0..9).map(|k| (k, 0x8000 + k)).collect::<Vec<_>>(),
+            &(0..64).map(|k| (k, 0x8000 + k)).collect::<Vec<_>>(),
         );
         let psram = chip.soc.psram_mut().expect("PSRAM");
         for (offset, bytes) in &self.code {
             psram.spi_write(*offset, bytes).unwrap();
         }
+        for (addr, bytes) in &self.sram {
+            chip.soc.poke(*addr, bytes);
+        }
+        chip
+    }
+
+    /// Runs the program and returns the result slots.
+    fn run(&self) -> Vec<u32> {
+        let mut chip = self.chip();
         assert_eq!(chip.run_until(c(100_000)), None);
         assert_eq!(chip.unmodeled().count(), 0);
+        self.results(&mut chip)
+    }
+
+    /// The result slots `chip` holds.
+    fn results(&self, chip: &mut Esp32s3) -> Vec<u32> {
         (0..self.saved)
             .map(|k| chip.load_word(DATA_SRAM + 4 * k as u32).unwrap())
             .collect()
@@ -626,7 +643,10 @@ fn the_instruction_fetch_runs_ahead_into_the_next_line_as_on_the_board() {
         // cold lines differ. The board's `j` ending at byte 28 cost 20 over its byte-16 one
         // (22 in one capture), 2 more than the words it waits for, which are those of the `j`
         // ending at byte 26 and the `ret.n` ending at byte 28, and those cost the board what
-        // their words say. The model costs it what its words say, so it alone may lie 2 under.
+        // their words say. Three later captures, of 512 calls each over 8 sets of fresh lines,
+        // gave 20 in every set. Called straight after another function, it cost only 1 over the
+        // `j` ending at byte 26, so the 2 hang on the calling code, not on the `j`. The model
+        // costs it what its words say, so it alone may lie 2 under.
         let (model16, board16) = if name.ends_with("j") {
             (model_j16, 117)
         } else {
@@ -891,4 +911,466 @@ fn a_dirty_victim_adds_its_writeback_as_on_the_board() {
         203 - 103,
     );
     checks.verify();
+}
+
+/// The bytes of each GDMA transfer the board's probe sent: 32 KB on SPI2's four lanes, from
+/// PSRAM or, for the control, from internal SRAM, through GDMA OUT channel 0 in 32-byte bursts.
+const TXN: u32 = 32 * 1024;
+const TX_PSRAM: u32 = 0x3c20_0000;
+const TX_SRAM: u32 = 0x3fc9_0000;
+/// The GDMA descriptor lists for the two buffers, in SRAM.
+const LIST_PSRAM: u32 = 0x3fca_0000;
+const LIST_SRAM: u32 = 0x3fca_1000;
+/// The data the misses read: MMU slots 16 to 31, 1 MB of PSRAM.
+const MISSES: u32 = 0x3c10_0000;
+/// Where the timed misses keep their `CCOUNT` pairs, 2 KB a run.
+const RAW: u32 = 0x3fcc_0000;
+/// The board's misses back to back, and its misses after an idle gap, a run.
+const B2B: u32 = 128;
+const IDLE: u32 = 32;
+
+/// `l32i at, as, offset`, as bytes.
+fn l32i(t: u8, s: u8, offset: u8) -> [u8; 3] {
+    [t << 4 | 2, 0x20 | s, offset / 4]
+}
+
+/// `addi at, as, imm`.
+fn addi(t: u8, s: u8, imm: i8) -> [u8; 3] {
+    [t << 4 | 2, 0xc0 | s, imm as u8]
+}
+
+/// `bbsi as, bit, target`, at `pc`.
+fn bbsi(s: u8, bit: u8, pc: u32, target: u32) -> [u8; 3] {
+    let imm = target.wrapping_sub(pc).wrapping_sub(4) as u8;
+    [(bit & 0xf) << 4 | 7, (0xe | bit >> 4) << 4 | s, imm]
+}
+
+/// A GDMA OUT descriptor list at `at` for the [`TXN`] bytes at `buffer`, 4,092 bytes a
+/// descriptor, as ESP-IDF's driver builds it.
+fn list(at: u32, buffer: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut sent = 0;
+    while sent < TXN {
+        let len = (TXN - sent).min(4092);
+        let last = sent + len == TXN;
+        let head = 1 << 31 | u32::from(last) << 30 | len << 12 | len;
+        let next = if last {
+            0
+        } else {
+            at + bytes.len() as u32 + 12
+        };
+        bytes.extend(
+            [head, buffer + sent, next]
+                .iter()
+                .flat_map(|w| w.to_le_bytes()),
+        );
+        sent += len;
+    }
+    bytes
+}
+
+impl Probe {
+    /// Pads with `cycles` cycles of `nop` and `nop.n`, ending at a word boundary.
+    fn pad(&mut self, cycles: u32) -> &mut Probe {
+        let threes = (0..4)
+            .find(|&a| a <= cycles && (self.len + 3 * a + 2 * (cycles - a)).is_multiple_of(4))
+            .expect("a padding that ends on a word");
+        for _ in 0..threes {
+            self.raw(&NOP3);
+        }
+        for _ in threes..cycles {
+            self.raw(&NOP_N);
+        }
+        self
+    }
+
+    /// Sets SPI2 as the board's probe did: a half-duplex transfer of [`TXN`] bytes on four
+    /// lanes at `mhz` from the 80 MHz PLL clock, its data from GDMA OUT channel 0, which reads
+    /// external RAM in 32-byte bursts.
+    fn spi2(&mut self, mhz: u32) -> &mut Probe {
+        let clock = match mhz {
+            80 => 1 << 31,
+            40 => 1 << 12,
+            20 => 3 << 12,
+            _ => unreachable!("{mhz} MHz"),
+        };
+        self.set(SYSTEM + 0x1c, 0x640)
+            .set(SYSTEM + 0x24, 0x1be)
+            .set(SPI2 + 0xe8, 0x7)
+            .set(SPI2 + 0x0c, clock)
+            .set(SPI2 + 0x10, 1 << 27 | 1 << 13)
+            .set(SPI2 + 0x1c, TXN * 8 - 1)
+            .set(SPI2 + 0x30, 1 << 28)
+            .set(SPI2, 1 << 23)
+            .set(GDMA + 0xa8, 0)
+            .set(GDMA + 0x64, 1 << 13)
+    }
+
+    /// Drops every data cache line, so each miss of the next run is cold.
+    fn dcache_drop(&mut self) -> &mut Probe {
+        self.set(EXTMEM + crate::s3::psram::EXTMEM_DCACHE_SYNC_SIZE, 0)
+            .set(EXTMEM + crate::s3::psram::EXTMEM_DCACHE_SYNC_CTRL, 1)
+    }
+
+    /// Starts SPI2 sending the list at `list`: starts GDMA's link, waits about 1,000 cycles for
+    /// its FIFOs to fill, as ESP-IDF's driver waits `SPI_EDMA_SETUP_TIME_US`, and sets
+    /// `SPI_USR`.
+    fn send(&mut self, list: u32) -> &mut Probe {
+        self.set(GDMA + 0x80, list & 0xf_ffff | 1 << 21)
+            .idle(250)
+            .set(SPI2, 1 << 24)
+    }
+
+    /// Waits for `SPI_USR` to clear.
+    fn wait_sent(&mut self) -> &mut Probe {
+        self.l32r(10, SPI2);
+        let top = self.len;
+        self.raw(&l32i(11, 10, 0));
+        let at = self.len;
+        self.raw(&bbsi(11, 24, at, top))
+    }
+
+    /// One timed miss on the line at `line`, its `CCOUNT` before and after stored at a14, which
+    /// moves on 8 bytes: `pad` cycles first, and the whole a whole number of words long, so every
+    /// one runs alike.
+    fn timed_miss(&mut self, line: u32, pad: u32) -> &mut Probe {
+        self.l32r(5, line).pad(pad);
+        self.rsr(12).l32i(3, 5, 0).raw(&add(3, 3, 3)).rsr(13);
+        self.s32i(12, 14, 0).s32i(13, 14, 4).raw(&addi(14, 14, 8))
+    }
+
+    /// The board's contention body: [`B2B`] misses back to back, each on its own line 1,056
+    /// bytes on, then [`IDLE`] misses each after an idle gap, their `CCOUNT` pairs from `raw`.
+    /// `b2b_pad` and `idle_gap` tune the model's loops to the board's.
+    fn contention(&mut self, raw: u32, b2b_pad: u32, idle_gap: (u8, u32)) -> &mut Probe {
+        self.l32r(14, raw).align();
+        for k in 0..B2B {
+            self.timed_miss(MISSES + k * 1056, b2b_pad);
+        }
+        for k in 0..IDLE {
+            self.counted(idle_gap.0);
+            self.timed_miss(MISSES + 0x4_0000 + k * 1056, idle_gap.1);
+        }
+        self
+    }
+
+    /// The board's stream: while SPI2 sends, a load of a new line each pass, then a read of
+    /// `SPI_CMD`. Saves the passes and the `CCOUNT` before and after, and returns the first slot.
+    fn stream(&mut self) -> usize {
+        self.l32r(5, MISSES + 0x8_0000)
+            .l32r(10, SPI2)
+            .raw(&[0x42, 0xa0, 0x00]);
+        self.align().rsr(12);
+        let top = self.len;
+        self.raw(&l32i(3, 5, 0))
+            .raw(&[0x30, 0x77, 0x30])
+            .raw(&addi(5, 5, 32))
+            .raw(&addi(4, 4, 1))
+            .raw(&l32i(11, 10, 0));
+        let at = self.len;
+        self.raw(&bbsi(11, 24, at, top)).rsr(13);
+        let k = self.save(4);
+        self.save(12);
+        self.save(13);
+        k
+    }
+}
+
+/// The `CCOUNT` pairs of `n` timed misses from `raw`.
+fn pairs(chip: &mut Esp32s3, raw: u32, n: u32) -> Vec<(i64, i64)> {
+    (0..n)
+        .map(|k| {
+            let mut at = |o| i64::from(chip.load_word(raw + 8 * k + o).unwrap());
+            (at(0), at(4))
+        })
+        .collect()
+}
+
+/// Runs `chip` through crystal cycle `limit`, taking the transfers it sends, and returns the
+/// fault that ended it, if one did, and the transfers.
+fn run_sending(chip: &mut Esp32s3, limit: u64) -> (Option<Halt>, usize) {
+    let mut sent = 0;
+    while let Some(halt) = chip.run_until(c(limit)) {
+        match halt {
+            Halt::Change { record: true, .. } => sent += chip.take_transfers().count(),
+            Halt::Change { .. } => {}
+            halt => return (Some(halt), sent),
+        }
+    }
+    (None, sent)
+}
+
+/// The median of `values`.
+fn median(values: &[i64]) -> i64 {
+    let mut sorted = values.to_vec();
+    sorted.sort_unstable();
+    sorted[sorted.len() / 2]
+}
+
+/// The board's GDMA contention measurements at 40 and 20 MHz, the median of three captures of
+/// 16 runs each: misses back to back while SPI2 sends 32 KB from PSRAM (`b2b`: of each 128,
+/// those that met a burst, 880 and 368 of 2,048, and what each waited, 191 cycles against 83),
+/// misses after an idle gap (`idle`: what a miss that waited waited, 109 and 133 cycles against
+/// 85), and the misses a stream of them lost to the transfer against one from SRAM over the
+/// whole transfer (`stream`).
+const GDMA_BOARD: [(u32, i64, i64, i64, i64); 2] = [
+    // (MHz, b2b misses that met a burst, b2b wait, idle wait, stream misses lost)
+    (40, 56, 108, 24, 3258 - 2339),
+    (20, 23, 108, 48, 6535 - 5613),
+];
+/// The idle misses of 32 that wait in the model, which locks to the burst grid: every one at
+/// 40 MHz, where 1,128 cycles fall 24 short of 3 bursts, and every second at 20 MHz, where
+/// 2 * 1,128 fall 48 short of 3 bursts. The board's loop drifts by a few cycles, and slipped out
+/// of the lock on 53 of its 512 misses at 40 MHz, and waited on 165 of 512 at 20 MHz, a third,
+/// so its median there is no wait, where the model's 32 misses split evenly.
+const GDMA_IDLE_LOCK: [i64; 2] = [32, 16];
+/// The board's stream from SRAM: its misses over the transfer's cycles, 120.0 cycles a miss.
+const GDMA_BOARD_STREAM: [(u32, i64, i64); 2] = [(40, 3258, 390_981), (20, 6535, 784_221)];
+
+/// Model padding that puts the model's loops where the board's ran: misses back to back
+/// 121 cycles apart, so each asks for SPI0 as the last fill leaves it, as the board's base run
+/// shows (each costs its first word and no wait), and misses after an idle gap 1,128 cycles
+/// apart, which the board's idle waits put at 360 past a multiple of 384.
+const B2B_PAD: u32 = 33;
+const IDLE_GAP: (u8, u32) = (250, 41);
+
+/// GDMA's bursts from PSRAM take SPI0 time, first come first served against the data cache's
+/// fills: a miss that meets one waits its 108 cycles, misses back to back meet one a burst,
+/// misses after an idle gap lock to the burst grid, and a stream of misses loses one every
+/// 121 cycles a burst holds SPI0.
+#[test]
+fn gdma_bursts_from_psram_take_spi0_as_on_the_board() {
+    let mut probe = Probe::new();
+    probe.sram.push((LIST_PSRAM, list(LIST_PSRAM, TX_PSRAM)));
+    probe.sram.push((LIST_SRAM, list(LIST_SRAM, TX_SRAM)));
+    probe.dcache_drop().contention(RAW, B2B_PAD, IDLE_GAP);
+    let mut streams = Vec::new();
+    for (k, &(mhz, ..)) in GDMA_BOARD.iter().enumerate() {
+        probe.spi2(mhz).dcache_drop().send(LIST_PSRAM);
+        probe.contention(RAW + 0x800 * (k as u32 + 1), B2B_PAD, IDLE_GAP);
+        probe.wait_sent();
+        let control = probe.dcache_drop().send(LIST_SRAM).stream();
+        let psram = probe.dcache_drop().send(LIST_PSRAM).stream();
+        streams.push((control, psram));
+    }
+    let mut chip = probe.chip();
+    assert_eq!(
+        run_sending(&mut chip, 800_000),
+        (None, 3 * GDMA_BOARD.len())
+    );
+    assert_eq!(chip.unmodeled().count(), 0);
+    let r = probe.results(&mut chip);
+    let runs: Vec<Vec<(i64, i64)>> = (0..=GDMA_BOARD.len() as u32)
+        .map(|k| pairs(&mut chip, RAW + 0x800 * k, B2B + IDLE))
+        .collect();
+    let base = &runs[0];
+    let cost = |&(start, end): &(i64, i64)| end - start;
+    let b2b_base = cost(&base[0]);
+    let idle_base = cost(&base[B2B as usize]);
+    let apart = |misses: &[(i64, i64)]| -> Vec<i64> {
+        misses.windows(2).map(|w| w[1].0 - w[0].0).collect()
+    };
+    if std::env::var_os("PSRAM_TIMING_REPORT").is_some() {
+        eprintln!(
+            "base: b2b cost {b2b_base}, apart {:?}; idle cost {idle_base}, apart {:?}",
+            apart(&base[..B2B as usize]),
+            apart(&base[B2B as usize..])
+        );
+    }
+    let mut checks = Checks::default();
+    // The probe's loops as the board ran them, which the board's numbers hang on.
+    for (name, misses, want) in [
+        ("b2b", &base[..B2B as usize], 121),
+        ("idle", &base[B2B as usize..], 1128),
+    ] {
+        for (k, gap) in apart(misses).into_iter().enumerate() {
+            checks.within(
+                format!("no DMA: {name} misses {k} and {} apart", k + 1),
+                gap,
+                want,
+                0,
+                0,
+            );
+        }
+    }
+    for (k, &(mhz, met, wait, idle_wait, lost)) in GDMA_BOARD.iter().enumerate() {
+        let run = &runs[k + 1];
+        let waits: Vec<i64> = run[..B2B as usize]
+            .iter()
+            .map(|m| cost(m) - b2b_base)
+            .collect();
+        let met_waits: Vec<i64> = waits.iter().copied().filter(|&w| w > 0).collect();
+        checks.within(
+            format!("{mhz} MHz: b2b misses that met a burst"),
+            met_waits.len() as i64,
+            met,
+            4,
+            4,
+        );
+        checks.check(
+            format!("{mhz} MHz: b2b wait of a miss that met a burst, median"),
+            median(&met_waits),
+            wait,
+        );
+        let idle: Vec<i64> = run[B2B as usize..]
+            .iter()
+            .map(|m| cost(m) - idle_base)
+            .collect();
+        let idle_waits: Vec<i64> = idle.iter().copied().filter(|&w| w > 0).collect();
+        checks.check(
+            format!("{mhz} MHz: idle wait of a miss that waited, median"),
+            median(&idle_waits),
+            idle_wait,
+        );
+        checks.within(
+            format!("{mhz} MHz: idle misses that waited, against the model's lock"),
+            idle_waits.len() as i64,
+            GDMA_IDLE_LOCK[k],
+            0,
+            0,
+        );
+        // The misses the stream lost, as SPI0 cycles a burst at the stream's own cycles a miss.
+        let (control, psram) = streams[k];
+        let misses = |slot: usize| i64::from(r[slot]);
+        let length = |slot: usize| span(&r, slot + 1);
+        let (_, board_misses, board_length) = GDMA_BOARD_STREAM[k];
+        let per_burst =
+            |lost: i64, misses: i64, length: i64| (lost * length + misses * 512) / (misses * 1024);
+        if std::env::var_os("PSRAM_TIMING_REPORT").is_some() {
+            eprintln!(
+                "{mhz} MHz: stream from SRAM {} misses in {}, from PSRAM {} in {}; b2b waits {waits:?}; idle waits {idle:?}",
+                misses(control),
+                length(control),
+                misses(psram),
+                length(psram)
+            );
+        }
+        checks.check(
+            format!("{mhz} MHz: stream misses lost, as SPI0 cycles a burst"),
+            per_burst(
+                misses(control) - misses(psram),
+                misses(control),
+                length(control),
+            ),
+            per_burst(lost, board_misses, board_length),
+        );
+    }
+    checks.verify();
+}
+
+/// At 80 MHz on four lanes SPI2 takes a 32-byte burst every 192 cycles. Alone, GDMA's bursts
+/// keep up, as on the board, where a transfer with the CPU spinning failed once in 48. Against
+/// misses back to back each burst waits for a fill, one every 230 cycles, and the FIFOs drain:
+/// on the board every such transfer underflowed, after about 18 bursts (298 of 16 runs' misses
+/// met one), and ESP-IDF reported `DMA TX underflow`. The model ends the run at the transfer's
+/// end with SPI2's `dma_underflow` and sends nothing. From SRAM nothing underflows.
+#[test]
+fn gdma_falling_behind_spi2_at_80_mhz_ends_the_run() {
+    let probe = |list_at: u32, misses: bool| {
+        let mut probe = Probe::new();
+        probe.sram.push((LIST_PSRAM, list(LIST_PSRAM, TX_PSRAM)));
+        probe.sram.push((LIST_SRAM, list(LIST_SRAM, TX_SRAM)));
+        probe.spi2(80).dcache_drop().send(list_at);
+        if misses {
+            probe.contention(RAW, B2B_PAD, IDLE_GAP);
+        }
+        probe.wait_sent();
+        probe
+    };
+    // From PSRAM against misses back to back, or a stream of them: the run ends at the
+    // transfer's end.
+    let mut streamed = Probe::new();
+    streamed.sram.push((LIST_PSRAM, list(LIST_PSRAM, TX_PSRAM)));
+    streamed.spi2(80).dcache_drop().send(LIST_PSRAM).stream();
+    let (halt, sent) = run_sending(&mut streamed.chip(), 100_000);
+    assert!(
+        matches!(
+            halt,
+            Some(Halt::Fault(
+                _,
+                Fault::Setting("SPI2", Setting::DmaUnderflow, _)
+            ))
+        ),
+        "{halt:?}"
+    );
+    assert_eq!(sent, 0);
+    let mut chip = probe(LIST_PSRAM, true).chip();
+    let (halt, sent) = run_sending(&mut chip, 100_000);
+    let Some(Halt::Fault(at, Fault::Setting("SPI2", Setting::DmaUnderflow, pc))) = halt else {
+        panic!("{halt:?}");
+    };
+    assert_eq!(
+        sent, 0,
+        "the transfer that underflowed never reaches the bus"
+    );
+    assert_eq!(pc.core, CoreId::Pro);
+    // 32,768 bytes, 2 clocks each at 80 MHz, after the probe's setup.
+    assert!(at > c(32_768 * 2 / 2), "{at:?}");
+    let waits: Vec<i64> = pairs(&mut chip, RAW, B2B)
+        .iter()
+        .map(|&(start, end)| end - start - 83)
+        .collect();
+    let met = waits.iter().filter(|&&w| w > 0).count() as i64;
+    if std::env::var_os("PSRAM_TIMING_REPORT").is_some() {
+        eprintln!("80 MHz: underflow at {at:?}, b2b waits {waits:?}");
+    }
+    // The board's bursts before the underflow, which the misses that met one count: 18.6 a run.
+    // Its FIFOs' depth, from the TRM, is not fitted to it.
+    let mut checks = Checks::default();
+    checks.within(
+        "80 MHz: b2b misses that met a burst before the underflow",
+        met,
+        19,
+        3,
+        3,
+    );
+    checks.verify();
+
+    // Alone, from PSRAM, and against misses, from SRAM, the transfer runs to its end and goes.
+    for (list_at, misses) in [(LIST_PSRAM, false), (LIST_SRAM, true)] {
+        let mut chip = probe(list_at, misses).chip();
+        assert_eq!(
+            run_sending(&mut chip, 100_000),
+            (None, 1),
+            "{list_at:#x}, {misses}"
+        );
+    }
+}
+
+/// The bursts land the same however the run is split or rewound: a transfer from PSRAM against
+/// misses at 40 MHz, and one at 80 MHz that underflows.
+#[test]
+fn gdma_bursts_land_the_same_however_the_run_splits() {
+    for mhz in [40, 80] {
+        let mut probe = Probe::new();
+        probe.sram.push((LIST_PSRAM, list(LIST_PSRAM, TX_PSRAM)));
+        probe.spi2(mhz).dcache_drop().send(LIST_PSRAM);
+        probe.contention(RAW, B2B_PAD, IDLE_GAP).wait_sent();
+        let limit = 150_000;
+        let mut whole = probe.chip();
+        let whole_halt = run_sending(&mut whole, limit);
+        let whole_pairs = pairs(&mut whole, RAW, B2B + IDLE);
+        for step in [997, 4_099] {
+            let mut split = probe.chip();
+            let mut halts = (None, 0);
+            let mut t = 0;
+            while t < limit && halts.0.is_none() {
+                t = (t + step).min(limit);
+                let (halt, sent) = run_sending(&mut split, t);
+                halts = (halt, halts.1 + sent);
+                if t == 2 * step && halts.0.is_none() {
+                    // Rewind to a copy and run the same stretch again.
+                    let snapshot = split.clone();
+                    run_sending(&mut split, t + step);
+                    split.copy_from(&snapshot);
+                }
+            }
+            assert_eq!(halts, whole_halt, "{mhz} MHz, step {step}");
+            assert_eq!(
+                pairs(&mut split, RAW, B2B + IDLE),
+                whole_pairs,
+                "{mhz} MHz, step {step}"
+            );
+        }
+    }
 }
