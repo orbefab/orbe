@@ -38,7 +38,9 @@
 //! step that is not whole ticks of 480 MHz rounds the high time to the nearest tick. A duty of 0
 //! is low throughout and a duty at or above `2^DUTY_RES` (and below the 14-bit counter limit
 //! `2^14`) is high throughout. While `LEDC_SIG_OUT_EN_LSCHn` is clear the channel sends its idle
-//! level, a duty of 0 or of every step. At power-on every signal is low.
+//! level, a duty of 0 or of every step. A paused timer's enabled channels send the level they
+//! hold the same way, and send their duty again when the timer runs. At power-on every signal
+//! is low.
 //!
 //! `LEDC_LSCHn_DUTY_R_REG` reads the duty in force, from the last update or fade step that took
 //! effect, with its 4 fraction bits clear, and 0 before the first (TRM 35.5, Register 35.6).
@@ -182,7 +184,7 @@ pub(crate) struct Ledc {
     applied: [Option<Applied>; CHANNELS],
     /// Each channel's duty, as its last update or fade step that took effect set it.
     duty: [u32; CHANNELS],
-    /// What each channel sends, as its last update or fade step that took effect set it.
+    /// What each channel sends, as its last update, fade step or held level set it.
     sent: [Option<Effect>; CHANNELS],
     /// The updates that took effect and that the chip has not taken.
     done: Vec<Effect>,
@@ -602,6 +604,7 @@ impl Ledc {
                         if para_up {
                             self.latch_timer_update(timer, now, setup);
                         }
+                        self.hold_outputs(timer, now, apb);
                     }
                     Timer::Reset => {
                         self.timer_conf[timer] = setup;
@@ -706,9 +709,46 @@ impl Ledc {
         }
     }
 
+    /// Each enabled channel on `timer` holds its level while the counter is paused, so it sends
+    /// that level as a duty of 0 or of every step, as a stop sends its idle level. The PWM
+    /// underneath stays where it froze.
+    fn hold_outputs(&mut self, timer: usize, now: Tick, apb: u64) {
+        let Ok((period, resolution)) = self.period(timer, apb) else {
+            return;
+        };
+        let steps = 1u32 << resolution;
+        let hz = u32::try_from((TICK_HZ + period / 2) / period).expect("at most 480 MHz");
+        for ch in 0..CHANNELS {
+            let Some(applied) = self.applied[ch] else {
+                continue;
+            };
+            if applied.timer != timer || !applied.out {
+                continue;
+            }
+            let duty = if self.level[ch] { steps } else { 0 };
+            let effect = Effect {
+                at: now,
+                channel: ch as u8,
+                duty,
+                resolution,
+                hz,
+            };
+            let changed = self.sent[ch].is_none_or(|prev| {
+                prev.duty != effect.duty
+                    || prev.resolution != effect.resolution
+                    || prev.hz != effect.hz
+            });
+            if changed {
+                self.sent[ch] = Some(effect);
+                self.done.push(effect);
+            }
+        }
+    }
+
     /// Re-anchors channels and active fades on `timer` as it enters `Running { since }`.
     /// `resume_delta` is `Some(now - paused_at)` when resuming from `Paused` with `elapsed > 0`
-    /// and an unchanged timer setup, preserving the saved phase and output level.
+    /// and an unchanged timer setup, preserving the saved phase and output level. A duty record
+    /// left by [`Self::hold_outputs`] is replaced by the running duty without restarting that phase.
     fn start_timer(
         &mut self,
         timer: usize,
@@ -734,7 +774,8 @@ impl Ledc {
                     resolution,
                     hz,
                 };
-                let changed = self.sent[ch].is_none_or(|prev| {
+                let prev = self.sent[ch];
+                let changed = prev.is_none_or(|prev| {
                     prev.duty != effect.duty
                         || prev.resolution != effect.resolution
                         || prev.hz != effect.hz
@@ -743,6 +784,13 @@ impl Ledc {
                     self.sent[ch] = Some(effect);
                     self.done.push(effect);
                 }
+                // A pause records 0 or every step and leaves the PWM where it froze.
+                let held = prev.is_some_and(|prev| {
+                    prev.resolution == resolution
+                        && prev.hz == hz
+                        && prev.duty != duty
+                        && (prev.duty == 0 || prev.duty == steps)
+                });
                 if duty == 0 {
                     self.pwm[ch] = None;
                     self.drive(now, ch, false);
@@ -751,7 +799,7 @@ impl Ledc {
                     self.drive(now, ch, true);
                 } else if let (Some(delta), Some(pwm)) = (resume_delta, self.pwm[ch])
                     && pwm.period == period
-                    && !changed
+                    && (!changed || held)
                 {
                     self.pwm[ch] = Some(Pwm {
                         start: Tick(pwm.start.0 + delta),
@@ -1798,6 +1846,83 @@ mod tests {
             edges(&mut ledc, 620),
             [(516, false), (582, true), (612, false)]
         );
+    }
+
+    /// Pausing timer 0 freezes each enabled channel on it at the level it holds, and that level
+    /// is the duty it sends: 0 while low, every step while high. Resuming sends the running duty
+    /// again and keeps the frozen phase. A channel whose signal is off, and one on another
+    /// timer, keep the duty they already send.
+    #[test]
+    fn a_paused_timer_sends_the_level_it_holds_and_resumes_its_duty() {
+        let mut ledc = Ledc::new();
+        let conf = 256 << 4 | 4;
+        timer(&mut ledc, Tick(0), 256, 4);
+        let timer1 = TIMER_BASE + TIMER;
+        ledc.write(Tick(0), timer1, conf | RST | TIMER_STROBE, APB)
+            .unwrap();
+        ledc.write(Tick(0), timer1, conf, APB).unwrap();
+        // Period 96. Channel 0 duty 5 is high for 30 ticks; channel 1 duty 8 for 48.
+        duty(&mut ledc, Tick(1), 5).unwrap();
+        ledc.write(Tick(1), CHANNEL + 0x08, 8 << 4, APB).unwrap();
+        ledc.write(Tick(1), CHANNEL + 0x0c, DUTY_START, APB)
+            .unwrap();
+        ledc.write(Tick(1), CHANNEL, SIG_OUT_EN | PARA_UP, APB)
+            .unwrap();
+        // Channel 2's signal is off, so it sends idle low and a pause does not replace it.
+        ledc.write(Tick(1), 2 * CHANNEL + 0x08, 3 << 4, APB)
+            .unwrap();
+        ledc.write(Tick(1), 2 * CHANNEL + 0x0c, DUTY_START, APB)
+            .unwrap();
+        ledc.write(Tick(1), 2 * CHANNEL, PARA_UP, APB).unwrap();
+        // Channel 3 runs on timer 1, which this pause does not stop.
+        ledc.write(Tick(1), 3 * CHANNEL + 0x08, 4 << 4, APB)
+            .unwrap();
+        ledc.write(Tick(1), 3 * CHANNEL + 0x0c, DUTY_START, APB)
+            .unwrap();
+        ledc.write(Tick(1), 3 * CHANNEL, 1 | SIG_OUT_EN | PARA_UP, APB)
+            .unwrap();
+
+        // At tick 130 channel 0 is low (fell at 126) and channel 1 is still high (until 144).
+        ledc.write(Tick(130), TIMER_BASE, conf | PAUSE, APB)
+            .unwrap();
+        let duties: Vec<(u8, u32)> = ledc
+            .take_done()
+            .iter()
+            .map(|e| (e.channel, e.duty))
+            .collect();
+        assert_eq!(duties, [(0, 5), (1, 8), (2, 0), (3, 4), (0, 0), (1, 16)]);
+        let held: Vec<(u64, u8, bool)> = ledc
+            .take_edges()
+            .iter()
+            .filter(|e| e.channel < 2)
+            .map(|e| (e.at.0, e.channel, e.level))
+            .collect();
+        assert_eq!(held, [(96, 0, true), (96, 1, true), (126, 0, false)]);
+
+        ledc.write(Tick(200), TIMER_BASE, conf, APB).unwrap();
+        let resumed: Vec<(u8, u32)> = ledc
+            .take_done()
+            .iter()
+            .map(|e| (e.channel, e.duty))
+            .collect();
+        assert_eq!(resumed, [(0, 5), (1, 8)]);
+        let during: Vec<(u64, u8)> = ledc
+            .take_edges()
+            .iter()
+            .filter(|e| e.channel < 2)
+            .map(|e| (e.at.0, e.channel))
+            .collect();
+        assert_eq!(during, [], "no edge while paused or at the resume");
+        // Channel 0 stays low until 262. Channel 1 falls at 214, then both rise at 262.
+        // A restarted cycle would drive channel 0 high at 200.
+        ledc.settle(Tick(270), APB);
+        let after: Vec<(u64, u8, bool)> = ledc
+            .take_edges()
+            .iter()
+            .filter(|e| e.channel < 2)
+            .map(|e| (e.at.0, e.channel, e.level))
+            .collect();
+        assert_eq!(after, [(214, 1, false), (262, 0, true), (262, 1, true)]);
     }
 
     #[test]

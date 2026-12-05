@@ -201,6 +201,14 @@ fn generation(native: &Native<St77916, Port>) -> Option<u64> {
 }
 
 fn duty(duty: u32) -> LinkRow {
+    pwm(Some(orbe_model::Duty {
+        duty,
+        resolution: 12,
+        hz: 5000,
+    }))
+}
+
+fn pwm(duty: Option<orbe_model::Duty>) -> LinkRow {
     LinkRow {
         sender: 0,
         record: Record {
@@ -210,11 +218,7 @@ fn duty(duty: u32) -> LinkRow {
             peripheral: "LEDC",
             pin: "GPIO21",
             kind: RecordKind::Duty {
-                duty: orbe_model::Duty {
-                    duty,
-                    resolution: 12,
-                    hz: 5000,
-                },
+                duty,
                 net: NetId::GROUND,
             },
         },
@@ -724,4 +728,17 @@ fn a_continuation_on_the_wrong_lanes_drops_its_bytes() {
         core.broke_rules().collect::<Vec<_>>(),
         [(ProtocolRule::Command, Time::from_ps(2))]
     );
+}
+
+/// A record that releases `BLK` from its PWM drops the duty, so the glass follows the pin's
+/// level again until the next duty.
+#[test]
+fn a_released_backlight_drops_its_duty() {
+    let mut core = ready();
+    core.take(Time::from_ps(1), &[duty(1228)]);
+    assert_eq!(core.panel().backlight.map(|d| d.duty), Some(1228));
+    core.take(Time::from_ps(2), &[pwm(None)]);
+    assert_eq!(core.panel().backlight, None);
+    core.take(Time::from_ps(3), &[duty(4096)]);
+    assert_eq!(core.panel().backlight.map(|d| d.duty), Some(4096));
 }
