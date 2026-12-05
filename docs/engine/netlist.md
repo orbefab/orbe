@@ -442,7 +442,7 @@ The contact on the interval that ends at time `t` is the state after every edge 
 
 `ratings` is optional. When present it holds `current`, a positive rating in `A` or `null` (checked against `#<part>.i`), and `voltage`, a positive value object in `V` or `null`, which bounds `|V(a) - V(b)|` on every sample and warns `rating.voltage` past it. A switch is a DC path in either state, because its off resistance is finite.
 
-A detent knob whose two lines each pull low on their own is two switches. On a round display board's knob, each detent pulled exactly one of its two lines low and then released it, and the two lines were never low at the same time. So that knob is not a quadrature encoder, which is its own kind, [Quadrature encoder](#quadrature-encoder). Over two captures sampled about every 100 us, line A was low for 51.2 ms to 130.4 ms over 13 detents and line B for 29.4 ms to 331.7 ms over 18, and the idle time from one release to the next press was 41.7 ms to 9185.6 ms, each to 0.1 ms. Those times are board observations, and they follow how fast a hand turned the knob. Model each line as a `switch` from its pin to `gnd`, beside a 10 kohm pull-up from the pin to the supply. The 10 kohm is read from the board's schematic, R52 and R53, not measured. A detent is one switch's `closed` event and its `open` event the low time later, with `bounce` `null`. The board did not show which line turns clockwise, so the lines are A and B. Swapping them is swapping the two switches' pins. In a session a detent is two contact inputs on one switch, closed at its time and open at its time plus the low time. An input may ask for a time after now, so both can go in before the detent starts. `packages/engine/tests/circuits/atmega-board-knob` is this model.
+A detent knob whose two lines each pull low on their own is two switches. On a round display board's knob, each detent pulled exactly one of its two lines low and then released it, and the two lines were never low at the same time. So that knob is not a quadrature encoder, which is its own kind, [Quadrature encoder](#quadrature-encoder). Over two captures sampled about every 100 us, line A was low for 51.2 ms to 130.4 ms over 13 detents and line B for 29.4 ms to 331.7 ms over 18, and the idle time from one release to the next press was 41.7 ms to 9185.6 ms, each to 0.1 ms. Those times are board observations, and they follow how fast a hand turned the knob. Model each line as a `switch` from its pin to `gnd`, beside a 10 kohm pull-up from the pin to the supply. The 10 kohm is read from the board's schematic, R52 and R53, not measured. A detent is one switch's `closed` event and its `open` event the low time later, with `bounce` `null`. The board did not show which line turns clockwise, so the lines are A and B. Swapping them is swapping the two switches' pins. In a session a detent is two contact inputs on one switch, closed at its time and open at its time plus the low time. An input may ask for a time after now, so both can go in before the detent starts. `packages/engine/tests/circuits/atmega-board-knob` is this model. The [Detent knob](#detent-knob) kind models the same knob as one part that a session turns by detents, with one fixed low time a detent.
 
 ### Diode and LED
 
@@ -1560,6 +1560,43 @@ A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` wi
 
 `ratings` is optional. When present it holds `current`, the most a closed contact may carry, a rating in `A` or `null`, and `voltage`, the most `A` or `B` may sit above `C`, a value object in `V` or `null`. `parts/ec11-encoder` carries the sheet's 10 mA at 5 V DC rating. A contact past `current` warns `rating.current` and a pin past `voltage` warns `rating.voltage`, both named `#<part>.pin.<pin>`. It has no `i`, `v` or `p`. Its logic signals are `A` and `B`. It joins `A` and `B` to `C` through the contacts.
 
+### Detent knob
+
+`kind` is `detent_knob`, a knob whose two contacts each close for one detent, one contact a direction, such as the knob on a round display board that [Switch](#switch) describes. It is not a quadrature encoder, whose two contacts both change on every detent. It is an active chip with no clock of its own. Pins are `A`, `B` and `C`. Every pin is required. `A` and `B` each close to the common `C` through `on_resistance` and are open otherwise, so each is open drain into `C`. The pull-ups are not part of this kind. It has no supply and draws nothing.
+
+```json
+{
+  "name": "knob",
+  "kind": "detent_knob",
+  "pins": { "A": "ec_a", "B": "ec_b", "C": "gnd" },
+  "detents": { "value": 0, "unit": "1" },
+  "low_time": { "value": 80000000000, "unit": "ps" },
+  "detent_time": { "value": 130000000000, "unit": "ps" },
+  "on_resistance": { "value": 0.1, "unit": "ohm" }
+}
+```
+
+A detent clockwise closes `A` and a detent counterclockwise closes `B`, each for `low_time`, and the other contact stays open. **Which contact is clockwise is not verified.** The board captures that [Switch](#switch) cites saw one line low a detent but did not record which way the knob turned, so the kind names `A` clockwise until a board shows otherwise. A board whose knob turns the other way swaps the two pins.
+
+`detents` is where the knob is, in detents from where it started, clockwise positive, with no bounds. It is a value in `1` or a `steps` waveform in `1`, described in [Source waveforms](#source-waveforms), and a session's `set` changes it. Without `detents` the knob starts at 0. The knob starts on the detent nearest `detents`, half away from zero, with both contacts open. A new value turns the knob one detent every `detent_time` toward the detent nearest that value. Each detent is both contacts open for `detent_time - low_time`, then its contact closed for `low_time`. So from rest the first contact closes `detent_time - low_time` after the change, and `n` detents end with the last contact opening `n * detent_time` after it.
+
+A value that runs ahead of the knob queues. The knob keeps its cadence and plays every detent, each a full close and open, as a hand turning the real knob makes one close and one open a detent and the captures never saw two detents merge into one low. A change while a contact is closed lets it open at its time, then heads for the new value from the detent that close counted, so the two contacts are never closed at once. A change during the open part of a detent that leaves the knob where it is ends the turn there with no close.
+
+The captures saw each low last from 29.4 ms to 331.7 ms, as fast as a hand turned. `low_time` is one fixed time a detent, so a model of that knob picks one inside both lines' ranges, such as 80 ms, and a `detent_time` whose open part is inside the captured idle times, such as 130 ms, which leaves 50 ms open. The captures, sampled about every 100 us, saw one fall and one rise a detent, so the kind has no bounce.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `detents` | `1` | finite; optional |
+| `low_time` | `ps` | a positive integer at most `9223372036854775807`, else rule `range` |
+| `detent_time` | `ps` | an integer above `low_time` and at most `9223372036854775807`, else rule `range` |
+| `on_resistance` | `ohm` | the resistor's |
+
+A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` with the same field. A `low_time` or `detent_time` of 0 breaks `positive`.
+
+`ratings` is optional. When present it holds `current`, the most a closed contact may carry, a rating in `A` or `null`, and `voltage`, the most `A` or `B` may sit above `C`, a value object in `V` or `null`. A contact past `current` warns `rating.current` and a pin past `voltage` warns `rating.voltage`, both named `#<part>.pin.<pin>`. It has no `i`, `v` or `p`, and no logic signals of its own. The pins its contacts pull read in the trace of the chip that watches them. It joins `A` and `B` to `C` through the contacts.
+
+`packages/engine/tests/circuit/runs/detent_knob.rs` puts the knob on the ESP32-S3 of `packages/engine/tests/circuits/esp32s3-encoder` in place of its two switches, `A` on GPIO2 and `B` on GPIO1, each with its 10 kohm pull-up to 3.3 V, at the 80 ms and 130 ms above. Three detents clockwise, two back and one clockwise pull GPIO2 low four times and GPIO1 twice, each for 80 ms, the app counts each line's falls by interrupt and by its 3 ms poll, and a session that turns the knob live in uneven calls reads the edges and serial rows a batch run writes.
+
 ### Pulses replay
 
 `kind` is `pulses_replay`, a pin that replays a list of timed levels. It is an active chip with no clock of its own, and its records are the trains, as [engine.md](engine.md#records) says. Pins are `VCC`, `GND` and `OUT`. Every pin is required.
@@ -1699,7 +1736,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280` and `mpu6050`), `temperature` on `dht22`, `bmp280` and `mpu6050`, `supply_max` on `mpu6050`, and every `ds18b20`, `hc_sr04`, `hc_sr501` and `quadrature_encoder` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280` and `mpu6050`), `temperature` on `dht22`, `bmp280` and `mpu6050`, `supply_max` on `mpu6050`, and every `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1730,7 +1767,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `hc_sr04` | optional `supply_min`, `supply_max` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `hc_sr501` | optional `supply_min`, `supply_max` | `VCC` voltage over `GND`, named `#<part>.pin.VCC` |
 | `sg90`, `cst816`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
-| `quadrature_encoder` | optional `current`, `voltage` | each closed contact's current, and `A` and `B` over `C`, each named `#<part>.pin.<pin>` |
+| `quadrature_encoder`, `detent_knob` | optional `current`, `voltage` | each closed contact's current, and `A` and `B` over `C`, each named `#<part>.pin.<pin>` |
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |
 | `current_source`, `inductor`, `relay`, `spi_replay`, `pulses_replay` | none | |
 
