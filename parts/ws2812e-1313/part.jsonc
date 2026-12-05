@@ -1,0 +1,181 @@
+// Worldsemi WS2812E-1313 (V1.1, 2022-04-29) addressable RGB LED in a 1.3 x 1.3 mm package, one
+// pixel. Unlisted SMD leaf part, the ring LEDs of the Guition JC3636K718's base.
+{
+  "format": 7,
+  "part": "ws2812e-1313",
+  "version": "0.1.0",
+  "title": "WS2812E-1313 addressable RGB LED, 1313",
+  "summary": "Worldsemi WS2812E-1313 addressable RGB LED, 1.3 x 1.3 mm. Latches 24-bit GRB on DIN, passes the rest to DOUT; VDD 3.7 to 5.3 V, 12 mA a channel.",
+  "tags": ["led", "rgb", "addressable", "ws2812", "ws2812e", "1313", "smd"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Worldsemi WS2812E-1313 Datasheet, V1.1": "https://datasheet.lcsc.com/datasheet/pdf/fc9c55e1fb56f86f06e7c5857daffb35.pdf",
+  },
+  "real": {
+    "maker": "Worldsemi",
+    "number": "WS2812E-1313",
+    "datasheet": "Worldsemi WS2812E-1313 Datasheet, V1.1",
+  },
+  "pins": { "VDD": [1], "DOUT": [2], "GND": [3], "DIN": [4] },
+  "model": {
+    "kind": "ws2812",
+    "leds": 1,
+    "pins": { "VCC": "VDD", "GND": "GND", "DIN": "DIN", "DOUT": "DOUT" },
+    "input_threshold": {
+      "low": {
+        "value": 0.14,
+        "unit": "1",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812E-1313 Datasheet, V1.1",
+            "at": "p2 Electrical Characteristics (TA = 25 C, VDD = 5 V): VIL max = 0.7 V, which is 0.14 VDD at 5 V",
+            "basis": "max",
+          },
+        },
+      },
+      "high": {
+        "value": 0.7,
+        "unit": "1",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812E-1313 Datasheet, V1.1",
+            "at": "p2 Electrical Characteristics (TA = 25 C, VDD = 5 V): VIH min = 0.7 VDD",
+            "basis": "min",
+          },
+        },
+      },
+    },
+    "draw": {
+      "channel_current": {
+        "value": 0.012,
+        "unit": "A",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812E-1313 Datasheet, V1.1",
+            "at": "p3 LED Characteristics, Condition (Working current): 12 mA",
+            "basis": "typical",
+          },
+        },
+      },
+      "idle_current": {
+        "value": 0.0006,
+        "unit": "A",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812E-1313 Datasheet, V1.1",
+            "at": "p3 LED Characteristics, Quiescent Current: <0.6 mA",
+            "basis": "max",
+          },
+        },
+      },
+      "holds_above": {
+        "value": 3.7,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812E-1313 Datasheet, V1.1",
+            "at": "p2 Absolute Maximum Ratings, Power supply voltage VDD: +3.7~+5.3 V",
+            "basis": "min",
+          },
+        },
+      },
+    },
+    "min_supply": {
+      "value": 3.7,
+      "unit": "V",
+      "source": {
+        "datasheet": {
+          "doc": "Worldsemi WS2812E-1313 Datasheet, V1.1",
+          "at": "p2 Absolute Maximum Ratings, Power supply voltage VDD: +3.7~+5.3 V",
+          "basis": "min",
+        },
+      },
+    },
+    "dout": {
+      "output": {
+        "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "The sheet gives no DOUT output voltage. DOUT drives the next pixel's DIN (II = +/-1 uA max on p2), so high sits at VDD." } } },
+        "high_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "The sheet gives no DOUT drive strength; 100 ohm keeps a shorted DOUT near 50 mA at 5 V without changing logic levels into DIN." } } },
+        "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "The sheet gives no DOUT output voltage; low sits at VSS." } } },
+        "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "The sheet gives no DOUT drive strength; 100 ohm keeps a shorted DOUT near 50 mA at 5 V." } } },
+      },
+      "delay": {
+        "value": 300000,
+        "unit": "ps",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812E-1313 Datasheet, V1.1",
+            "at": "p2 Switching Characteristics (TA = 25 C, VDD = 5 V): Transmission delay time tPLZ (DIN to DOUT, CL = 15 pF, RL = 10 kohm) = 300 ns max",
+            "basis": "max",
+          },
+        },
+      },
+    },
+    "ratings": {
+      "rail_margin": {
+        "value": 0.3,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812E-1313 Datasheet, V1.1",
+            "at": "p2 Absolute Maximum Ratings: Logical Input Voltage VI -0.3 V to VDD + 0.7 V; rail_margin is symmetric so 0.3 V is the tighter bound",
+            "basis": "absolute_max",
+          },
+        },
+      },
+      "supply_voltage": {
+        "value": 5.3,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812E-1313 Datasheet, V1.1",
+            "at": "p2 Absolute Maximum Ratings, Power supply voltage VDD: +3.7~+5.3 V",
+            "basis": "absolute_max",
+          },
+        },
+      },
+      "supply_min": {
+        "value": 3.7,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812E-1313 Datasheet, V1.1",
+            "at": "p2 Absolute Maximum Ratings, Power supply voltage VDD: +3.7~+5.3 V, the lower end of the supply range",
+            "basis": "min",
+          },
+        },
+      },
+    },
+  },
+  "readings": {
+    "color": { "of": "rgb" },
+  },
+  "view": {
+    "glow": [{ "node": "lens", "by": "color" }],
+  },
+  "not_simulated": [
+    {
+      "what": "data output",
+      "why": "The sheet gives the real WS2812E's output delay only as a maximum and no drive strength, and the simulated one uses that 300 ns maximum.",
+    },
+    {
+      "what": "light",
+      "why": "Each real colour glows with its own brightness, and the simulation reports the latched 8-bit colour, not how bright it looks.",
+    },
+    {
+      "what": "supply voltage",
+      "why": "The real WS2812E's behaviour below 3.7 V is unspecified, and the simulated one turns off below about 3.3 V until a frame follows recovery.",
+    },
+    {
+      "what": "input thresholds at non-5 V supply",
+      "why": "The sheet gives the real WS2812E's input levels only at a 5 V supply, and the simulated levels scale with the supply.",
+    },
+    {
+      "what": "upper DIN margin",
+      "why": "The real DIN accepts up to 0.7 V above VDD, and the simulation warns past 0.3 V above VDD.",
+    },
+    {
+      "what": "data from an ESP32-S3 RMT",
+      "why": "An ESP32-S3 RMT train arrives whole, not as edges; a level past VIH or VIL warns and the pixels ignore the train, and one past the input rating warns.",
+    },
+  ],
+}

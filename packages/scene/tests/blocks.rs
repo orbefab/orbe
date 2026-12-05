@@ -273,10 +273,11 @@ fn each_block_notice_names_the_runtime_sketches_sh_pins_and_where_the_site_serve
             .as_str()
             .unwrap()
             .to_string();
-        if board == "esp32s3-devkitc-1" {
+        // An ESP32-S3 board's image links the Arduino-ESP32 core, not the AVR runtime.
+        if matches!(board.as_str(), "esp32s3-devkitc-1" | "jc3636k718") {
             assert!(
                 notice.contains("esp32:esp32 3.3.12") && notice.contains("esp32:esp32:esp32s3"),
-                "{} notice does not name the ESP32S3 Dev Module core and fqbn",
+                "{} notice does not name the esp32:esp32 core and an esp32s3 fqbn",
                 dir.display()
             );
             continue;
@@ -319,6 +320,7 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         "LICENSE-ubsan" | "LICENSE-gfx" => Some("BSD-2-Clause"),
         "LICENSE-apache" | "LICENSE-sensor" => Some("Apache-2.0"),
         "LICENSE-freertos"
+        | "LICENSE-bezier-easing"
         | "LICENSE-bmp280"
         | "LICENSE-busio"
         | "LICENSE-cjson"
@@ -326,8 +328,11 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-http-parser"
         | "LICENSE-ledcontrol"
         | "LICENSE-liquidcrystal-i2c"
+        | "LICENSE-lvgl"
         | "LICENSE-onewire"
+        | "LICENSE-printf"
         | "LICENSE-xtensa" => Some("MIT"),
+        "LICENSE-montserrat" | "LICENSE-fontawesome" => Some("OFL-1.1"),
         "LICENSE-newlib" => Some("LicenseRef-newlib"),
         "LICENSE-gcc-exception" => Some("GPL-3.0-or-later WITH GCC-exception-3.1"),
         _ => None,

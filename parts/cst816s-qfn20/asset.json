@@ -1,0 +1,44 @@
+{
+  "part": "cst816s-qfn20",
+  "source": {
+    "script": "model.py",
+    "sha256": "dad243bd682fcd2f0c8d6abe8dee25c6a8af06b9807a06ef14d6acd5e60e38ad",
+    "bytes": 1490
+  },
+  "files": {
+    "cst816s-qfn20.glb": {
+      "sha256": "bc39233bd9611bbee403778e0e792a961de06d788ae7caef078bc87763983081",
+      "bytes": 17140
+    },
+    "cst816s-qfn20.anchors.json": {
+      "sha256": "8f6640da7d531faf7553d415f9b29949952adde183deae29c048a38131ee9cd9",
+      "bytes": 2459
+    }
+  },
+  "box": {
+    "min": [-1.5, -1.5, 0],
+    "max": [1.5, 1.5, 0.59]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 21,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.05
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 23,
+      "primitives_out": 3
+    }
+  }
+}

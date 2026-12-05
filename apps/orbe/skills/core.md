@@ -121,6 +121,6 @@ Load a topic only when you need it.
 | Load | When you need |
 | --- | --- |
 | `orbe skills get arduino` | Nano or Uno firmware, the board, or its chip's warnings |
-| `orbe skills get esp32` | ESP32-S3 firmware for an `esp32s3-devkitc-1`, the board, or its chip's warnings |
+| `orbe skills get esp32` | ESP32-S3 firmware for an `esp32s3-devkitc-1` or a `jc3636k718`, the boards, or the chip's warnings |
 | `orbe skills get scenes` | A scene key, `world`, layout and seating, the copy in `parts/`, a rating, or what is not simulated |
 | `orbe skills get testing` | A test file, when a step or a set lands, a session, the page, or a session error |

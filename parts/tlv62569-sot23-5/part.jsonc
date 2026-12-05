@@ -1,0 +1,44 @@
+// TI TLV62569DBV, a 2 A synchronous buck converter in SOT-23-5. Pins are SLVSDG1C Pin Functions,
+// SOT23-5 column. The engine has no switching converter, so the model is the converter's
+// regulated output as an ideal source from SW to GND: a board leaves the output inductor out
+// and wires its output rail to SW. The source draws nothing from VIN. Its voltage is the one
+// the Guition JC3636K718 sets with its feedback divider; a board with another divider needs
+// another part.
+{
+  "format": 7,
+  "part": "tlv62569-sot23-5",
+  "version": "0.1.0",
+  "title": "TLV62569 buck converter, SOT-23-5, 3.3 V output",
+  "summary": "TI TLV62569, a 2 A synchronous buck converter in SOT-23-5, set to 3.31 V by a 100k/22.1k divider. Modelled as an ideal 3.31 V source on SW.",
+  "tags": ["regulator", "buck", "dc-dc", "sot-23", "power"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "TI SLVSDG1C": "https://www.ti.com/lit/ds/symlink/tlv62569.pdf",
+    "Guition JC3636K718 schematic V1.0, 2025-10-18": "https://github.com/Sandjab/Waveshare-ESP32/blob/dc53184688ee50c8c5374d287e83bcc9048b4096/devices/guition_knob/docs/schematics/JC3636K718.pdf",
+  },
+  "real": { "maker": "Texas Instruments", "number": "TLV62569DBVT", "datasheet": "TI SLVSDG1C" },
+  "pins": { "EN": [1], "GND": [2], "SW": [3], "VIN": [4], "FB": [5] },
+  "model": {
+    "kind": "voltage_source",
+    "pins": { "p": "SW", "n": "GND" },
+    "voltage": {
+      "value": 3.3149321266968323,
+      "unit": "V",
+      "source": { "closed_form": { "note": "SLVSDG1C section 6.5, VFB 0.6 V typical, times 1 + 100 kohm / 22.1 kohm, R7 over R8 on the JC3636K718 schematic's DCDC FOR 3V3 sheet" } },
+    },
+    "ratings": {
+      "current": {
+        "value": 2.0,
+        "unit": "A",
+        "characterized": true,
+        "basis": "peak",
+        "source": { "datasheet": { "doc": "TI SLVSDG1C", "at": "section 6.3 Recommended Operating Conditions, IOUT output current 0 to 2 A; the sheet gives no absolute maximum for it", "basis": "max" } },
+      },
+    },
+  },
+  "not_simulated": [
+    { "what": "switching", "pins": ["SW", "FB", "EN"], "why": "The real converter switches SW at about 1.5 MHz through an inductor and regulates on FB, and the simulated one holds SW at its output voltage." },
+    { "what": "input current", "pins": ["VIN"], "why": "The real converter draws its output power over its efficiency from VIN, and the simulated one draws nothing there." },
+    { "what": "dropout and enable", "why": "The real converter needs VIN above its output and EN high, and the simulated one holds its output whatever VIN and EN do." },
+  ],
+}

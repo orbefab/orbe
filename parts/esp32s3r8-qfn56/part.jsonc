@@ -1,0 +1,137 @@
+// ESP32-S3R8 in QFN-56: the ESP32-S3 with 8 MB of octal SPI PSRAM in its package
+// (ESP32-S3 Series Datasheet v2.2 Table 1-1). Its values copy esp32s3-qfn56's, and
+// `psram` attaches the in-package PSRAM. Pin numbers are ESP32-S3 Series Datasheet v2.2 Table 2-1.
+// GPIO numbers for the function-named pins are Table 2-4. Power pins are Table 2-11:
+// pins 2, 3, 20, 46, 55 and 56 are power inputs and join VCC. Pin 29, VDD_SPI, is
+// its own pin: Table 2-11 says it is an input or an output for the flash and PSRAM,
+// and this model has one supply rail. Pin 57 is the exposed pad, GND.
+// The electrical values are Table 5-4 at 3.3 V and 25 C, the field table in
+// docs/engine/netlist.md. There is no efuse field. The draw is Tables 5-7, 5-9
+// and 5-10, measured at 3.3 V and 25 C (Section 5.6.1).
+// The ROM ELF is Apache-2.0. LICENSE-rom is Espressif's licence, unchanged, and
+// NOTICE quotes the ROM's third-party notices. hello_world.bin and
+// partition-table.bin are an ESP-IDF app and its partition table. NOTICE-hello
+// quotes their notices, and the LICENSE files beside them are those texts.
+// The part's other files stay MIT OR Apache-2.0.
+{
+  "format": 9,
+  "part": "esp32s3r8-qfn56",
+  "version": "0.1.0",
+  "title": "ESP32-S3R8, QFN-56, 8 MB PSRAM",
+  "summary": "Espressif ESP32-S3R8: an ESP32-S3 dual-core LX7 with Wi-Fi, Bluetooth LE and 8 MB of octal PSRAM in a 7 x 7 mm QFN-56. GPIO33 to GPIO37 belong to the PSRAM.",
+  "tags": ["microcontroller", "esp32-s3", "esp32-s3r8", "psram", "qfn"],
+  "license": "(MIT OR Apache-2.0) AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-Cadence-Xtensa AND LicenseRef-newlib AND LicenseRef-GCC-Runtime-Library-Exception",
+  "docs": {
+    "ESP32-S3 Series Datasheet v2.2": "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf"
+  },
+  "real": { "maker": "Espressif", "number": "ESP32-S3R8", "datasheet": "ESP32-S3 Series Datasheet v2.2" },
+  "pins": {
+    "LNA_IN": [1],
+    "VCC": [2, 3, 20, 46, 55, 56],
+    "CHIP_PU": [4],
+    "GPIO0": [5], "GPIO1": [6], "GPIO2": [7], "GPIO3": [8], "GPIO4": [9], "GPIO5": [10],
+    "GPIO6": [11], "GPIO7": [12], "GPIO8": [13], "GPIO9": [14], "GPIO10": [15], "GPIO11": [16],
+    "GPIO12": [17], "GPIO13": [18], "GPIO14": [19],
+    "GPIO15": [21], "GPIO16": [22], "GPIO17": [23], "GPIO18": [24], "GPIO19": [25], "GPIO20": [26],
+    "GPIO21": [27],
+    "GPIO26": [28],
+    "VDD_SPI": [29],
+    "GPIO27": [30], "GPIO28": [31], "GPIO29": [32], "GPIO30": [33], "GPIO31": [34], "GPIO32": [35],
+    "GPIO48": [36], "GPIO47": [37],
+    "GPIO33": [38], "GPIO34": [39], "GPIO35": [40], "GPIO36": [41], "GPIO37": [42],
+    "GPIO38": [43], "GPIO39": [44], "GPIO40": [45],
+    "GPIO41": [47], "GPIO42": [48], "GPIO43": [49], "GPIO44": [50], "GPIO45": [51], "GPIO46": [52],
+    "XTAL_N": [53], "XTAL_P": [54],
+    "GND": [57]
+  },
+  "params": {
+    "app": { "file": "bin", "as": "blob", "required": true, "example": "hello_world.bin", "sets": "/firmware/flash/1" },
+    "partitions": { "file": "bin", "as": "blob", "required": true, "example": "partition-table.bin", "sets": "/firmware/flash/0" },
+    "rom": { "file": "elf", "as": "blob", "default": "esp32s3_rev0_rom.elf", "sets": "/rom" }
+  },
+  "model": {
+    "kind": "esp32s3",
+    // Table 1-1: 8 MB of octal SPI PSRAM in the package.
+    "psram": "octal_8mb",
+    "firmware": { "flash": [{ "offset": 32768 }, { "offset": 65536 }] },
+    "output": {
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "the high stage as a resistance from VCC. Table 5-4 footnote 2: VOH is measured with a high-impedance load." } } },
+      "high_resistance": { "value": 16.5, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-4: IOH 40 mA typical at VOH >= 2.64 V, VDD = 3.3 V and PAD_DRIVER = 3, so 0.66 V / 40 mA" } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "the low stage as a resistance into GND. Table 5-4 footnote 2: VOL is measured with a high-impedance load." } } },
+      "low_resistance": { "value": 17.68, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-4: IOL 28 mA typical at VOL = 0.495 V, VDD = 3.3 V and PAD_DRIVER = 3, so 0.495 V / 28 mA" } } }
+    },
+    "pull_up_resistance": { "value": 45000.0, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, RPU, DC Characteristics (3.3 V, 25 C)", "basis": "typical" } } },
+    "pull_down_resistance": { "value": 45000.0, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, RPD, DC Characteristics (3.3 V, 25 C)", "basis": "typical" } } },
+    "leakage_resistance": { "value": 66000000.0, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-4: IIH and IIL at most 50 nA, so 3.3 V / 50 nA" } } },
+    "input_threshold": {
+      "low": { "value": 0.25, "unit": "1", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, VIL at most 0.25 x VDD", "basis": "max" } } },
+      "high": { "value": 0.75, "unit": "1", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, VIH at least 0.75 x VDD", "basis": "min" } } }
+    },
+    "draw": {
+      "off": { "value": 1e-6, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-10, Current Consumption in Low-Power Modes, p. 68: Power off, CHIP_PU set to low level and the chip shut down, 1 uA", "basis": "typical" } } },
+      "light_sleep": { "value": 0.00024, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-10, Current Consumption in Low-Power Modes, p. 68: Light-sleep with VDD_SPI and Wi-Fi powered down and all GPIOs high-impedance, 240 uA", "basis": "typical" } } },
+      "wifi_rx": { "value": 0.088, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-7, Current Consumption for Wi-Fi (2.4 GHz) in Active Mode, p. 66, Peak column: RX, 802.11b/g/n HT20, 88 mA, rated with the peripherals disabled and the CPU idle (Section 5.6.1)", "basis": "typical" } } },
+      "wifi_tx": {
+        "dsss": { "value": 0.34, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-7, Current Consumption for Wi-Fi (2.4 GHz) in Active Mode, p. 66, Peak column, TX rated at a 100% duty cycle (Section 5.6.1): 802.11b, 1 Mbps, @21 dBm, 340 mA", "basis": "typical" } } },
+        "ofdm": { "value": 0.291, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-7, Current Consumption for Wi-Fi (2.4 GHz) in Active Mode, p. 66, Peak column, TX rated at a 100% duty cycle (Section 5.6.1): 802.11g, 54 Mbps, @19 dBm, 291 mA", "basis": "typical" } } },
+        "ht": { "value": 0.283, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-7, Current Consumption for Wi-Fi (2.4 GHz) in Active Mode, p. 66, Peak column, TX rated at a 100% duty cycle (Section 5.6.1): 802.11n, HT20, MCS7, @18.5 dBm, 283 mA", "basis": "typical" } } }
+      },
+      "cpu": {
+        "mhz_40": {
+          "idle": { "value": 0.0132, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 40 MHz, WAITI (dual core in idle state), 13.2 mA", "basis": "typical" } } },
+          "one_core": { "value": 0.0162, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 40 MHz, single core running 32-bit data access instructions, the other core in idle state, 16.2 mA", "basis": "typical" } } },
+          "two_cores": { "value": 0.0187, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 40 MHz, dual core running 32-bit data access instructions, 18.7 mA", "basis": "typical" } } }
+        },
+        "mhz_80": {
+          "idle": { "value": 0.022, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 80 MHz, WAITI (dual core in idle state), 22.0 mA", "basis": "typical" } } },
+          "one_core": { "value": 0.0284, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 80 MHz, single core running 32-bit data access instructions, the other core in idle state, 28.4 mA", "basis": "typical" } } },
+          "two_cores": { "value": 0.0331, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 80 MHz, dual core running 32-bit data access instructions, 33.1 mA", "basis": "typical" } } }
+        },
+        "mhz_160": {
+          "idle": { "value": 0.0276, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 160 MHz, WAITI (dual core in idle state), 27.6 mA", "basis": "typical" } } },
+          "one_core": { "value": 0.0399, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 160 MHz, single core running 32-bit data access instructions, the other core in idle state, 39.9 mA", "basis": "typical" } } },
+          "two_cores": { "value": 0.0496, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 160 MHz, dual core running 32-bit data access instructions, 49.6 mA", "basis": "typical" } } }
+        },
+        "mhz_240": {
+          "idle": { "value": 0.0329, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 240 MHz, WAITI (dual core in idle state), 32.9 mA", "basis": "typical" } } },
+          "one_core": { "value": 0.0512, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 240 MHz, single core running 32-bit data access instructions, the other core in idle state, 51.2 mA", "basis": "typical" } } },
+          "two_cores": { "value": 0.0662, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-9, Current Consumption in Modem-sleep Mode, p. 67, Typ column with all peripheral clocks disabled (footnote 1): 240 MHz, dual core running 32-bit data access instructions, 66.2 mA", "basis": "typical" } } }
+        }
+      }
+    },
+    "ratings": {
+      "pin_current": { "value": 0.04, "unit": "A", "characterized": true, "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, DC Characteristics (3.3 V, 25 C), p. 65: IOH 40 mA typical at VOH >= 2.64 V with PAD_DRIVER = 3, the largest pin load the sheet characterizes; Table 5-1 gives no per-pin maximum", "basis": "typical" } } },
+      "supply_current": { "value": 1.5, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-1, Absolute Maximum Ratings, p. 64: Cumulative IO output current, 1500 mA; VCC and GND carry it here with the chip's own draw", "basis": "absolute_max" } } },
+      "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, DC Characteristics (3.3 V, 25 C), p. 65: VIH max VDD + 0.3 V and VIL min -0.3 V (footnote 1: VDD is the power pin of a respective power domain, VDD3P3_RTC, VDD3P3_CPU or VDD_SPI, joined into VCC here); Table 5-1 also gives -0.3 V min on input power pins", "basis": "absolute_max" } } },
+      "supply_voltage": { "value": 3.6, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-1, Absolute Maximum Ratings, p. 64: Input power pins, Allowed input voltage, -0.3 V to 3.6 V", "basis": "absolute_max" } } },
+      "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-2, Recommended Operating Conditions, p. 64: VDD3P3, VDD3P3_RTC, VDD3P3_CPU, VDDA minimum 3.0 V", "basis": "min" } } }
+    }
+  },
+  "not_simulated": [
+    { "what": "clamp diodes", "why": "A real GPIO's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current." },
+    { "what": "LNA_IN", "pins": ["LNA_IN"], "why": "The real chip's radio works through this pin, and the simulated radio reaches the netlist's network without it, so this pin does nothing." },
+    { "what": "download boot", "pins": ["GPIO0", "CHIP_PU"], "why": "GPIO0 low as CHIP_PU releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
+    { "what": "VDD_SPI", "pins": ["VDD_SPI"], "why": "The real chip powers its flash and PSRAM from this pin, and the simulated chip has a single supply, so this pin does nothing." },
+    { "what": "GPIO33 to GPIO37", "pins": ["GPIO33", "GPIO34", "GPIO35", "GPIO36", "GPIO37"], "why": "Inside the real package these pins serve the PSRAM, and the simulated chip gives them no pad." },
+    { "what": "XTAL_P and XTAL_N", "pins": ["XTAL_P", "XTAL_N"], "why": "A crystal on this pin sets the real chip's clock, and the simulated chip runs from a fixed 40 MHz clock instead." },
+    { "what": "peripheral current", "why": "A real chip draws up to about 15 mA more with its peripheral clocks on, and the simulated chip draws the sheet's figure with every one off." },
+    { "what": "flash and 128-bit current", "why": "A real chip draws more while it reads flash or runs 128-bit loads, and the simulated chip draws its 32-bit figure throughout." },
+    { "what": "transmit current", "why": "A real chip's transmit current follows its power and rate, and the simulated chip draws the sheet's full-power figure for the rate's kind." },
+    { "what": "receive current", "why": "A real chip draws more while it receives with its CPU busy, and the simulated chip draws the sheet's receive figure, rated with the CPU idle." },
+    { "what": "light-sleep current", "why": "A real chip draws more in light sleep with its PSRAM or flash powered, and the simulated chip draws the sheet's 240 uA for the bare chip." },
+    { "what": "short interrupt current", "why": "A real chip draws more through each interrupt that briefly wakes an idle core, and the simulated chip counts a change of running cores once it holds 100 us." },
+    { "what": "draw transitions", "why": "The sheet gives each state's current and not how the real chip moves between them, and the simulated draw ramps linearly over an assumed 5 us." },
+    { "what": "divided clock current", "why": "A real chip draws less on the crystal divided below 40 MHz, and the simulated chip draws its 40 MHz figure." },
+    { "what": "supply_current rating", "why": "The sheet's 1.5 A bounds only the real chip's summed IO output current, and the simulated rating also counts the chip's own draw on VCC and GND." },
+    { "what": "power-on restart", "why": "A real ESP32-S3 boots again when its supply returns after a brown-out, and the simulation stops the run there instead." },
+    { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." },
+    { "what": "reset reason at first boot", "why": "A real chip's first boot reports a power-on reset, and the simulated chip's reports ESP_RST_SW; a reset through CHIP_PU reports a power-on reset." },
+    { "what": "USB host", "pins": ["GPIO19", "GPIO20"], "why": "A real chip's USB Serial/JTAG port has a host only while a cable is plugged in, and the simulated port always has one attached." },
+    { "what": "flash layout", "why": "A real chip boots from the flash offsets its build sets, and the simulated chip reads the partition table at 0x8000 and places the app at 0x10000." },
+    { "what": "random numbers", "why": "A real chip's random numbers differ on every board and boot, and every simulated chip gives the same stream in each run, whatever the scene's sim.seed." },
+    { "what": "PSRAM current", "why": "The real chip's in-package PSRAM draws supply current of its own, and the simulated chip draws only the chip's." },
+    { "what": "65 C ambient limit", "why": "Table 1-1 rates the real ESP32-S3R8 to 65 C ambient, and the simulated chip runs at any world temperature without a warning." },
+    { "what": "temperature sensor", "why": "A real chip's sensor reads its own die, warmer than the room, and the simulated one reads the scene's world temperature, 25 C when the scene sets none." },
+    { "what": "weak Wi-Fi signal", "why": "A real station loses frames and fails to join as the signal fades, and the simulated one hears every frame at any rssi, down to -100 dBm." }
+  ]
+}

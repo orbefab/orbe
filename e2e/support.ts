@@ -239,7 +239,7 @@ export function headedSession(): { ok: boolean; url: string | null; error: unkno
   return JSON.parse(readFileSync(HEADED_SESSION, "utf8"));
 }
 
-export type BlockKind = "battery" | "button" | "digit" | "ds18b20" | "encoder" | "fade" | "joystick" | "keypad" | "lcd" | "light" | "matrix" | "mpu6050" | "network" | "pir" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone" | "ultrasonic";
+export type BlockKind = "battery" | "button" | "digit" | "ds18b20" | "encoder" | "fade" | "joystick" | "keypad" | "knob" | "lcd" | "light" | "matrix" | "mpu6050" | "network" | "pir" | "pixels" | "relay" | "rgb" | "rgbled" | "ring" | "screen" | "serial" | "servo" | "shift" | "temperature" | "tmp36" | "tone" | "ultrasonic";
 
 export interface RepoBlock {
   id: string;
@@ -287,12 +287,13 @@ export function blockKind(scene: string, id: string): BlockKind {
   if (/"type"\s*:\s*"hc-sr04"/.test(code)) return "ultrasonic";
   if (/"type"\s*:\s*"hc-sr501"/.test(code)) return "pir";
   if (/"type"\s*:\s*"esp32s3-devkitc-1"/.test(code)) return "rgb";
+  if (/"type"\s*:\s*"jc3636k718"/.test(code)) return "knob";
   if (/"world"\s*:\s*\{[^}]*"light"\s*:/.test(code)) return "light";
   if (/"btn1"\s*:/.test(code)) return "button";
   if (/"type"\s*:\s*"buzzer-12mm"/.test(code)) return "tone";
   if (/"led1"\s*:/.test(code)) return "fade";
   throw new Error(
-    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no servo, no serial sensor, no DS18B20, no HC-SR04, no PIR sensor, no GY-521, no rotary encoder and no network`,
+    `${id} names no button, no fading LED, no light, no pixel stick, no screen, no LCD, no LED matrix, no 7-segment display, no relay module, no 74HC595, no buzzer, no DevKitC-1, no JC3636K718, no servo, no serial sensor, no DS18B20, no HC-SR04, no PIR sensor, no GY-521, no rotary encoder and no network`,
   );
 }
 
@@ -305,6 +306,7 @@ const READY_NODES: Record<BlockKind, readonly (readonly [string, string?])[]> = 
   fade: [["@led1", "body"]],
   joystick: [["@joy.sw", "plunger"], ["@joy.x", "rotor"]],
   keypad: [["@pad.k1", "cap"], ["@pad.k5", "cap"], ["@pad.khash", "cap"]],
+  knob: [["@knob.lcd", "glass"], ["@knob.px1", "lens"], ["@knob.px12", "lens"]],
   lcd: [["@lcd.display", "glass"]],
   light: [["@led1", "body"]],
   matrix: [["@matrix", "glass"]],
@@ -724,6 +726,104 @@ async function showEncoder(page: Page, block: RepoBlock, canvas: boolean, shotNa
   await expect(strip, `${block.id} released`).toContainText(/count=0 btn=0\s*$/, { timeout: 30_000 });
 }
 
+/** Where pixel (x, y) of the 360 x 360 image on `ref`'s glass is on the page: the centre of that
+ * pixel on the glass node's top face, which the image spans from its +y edge down. */
+function glassPixel(page: Page, ref: string, x: number, y: number, canvas: boolean): Promise<{ x: number; y: number }> {
+  return page.evaluate(
+    ([ref, x, y, canvas]) => {
+      const { scene, camera, size } = window.orbeViewer.get();
+      let mesh;
+      scene
+        .getObjectByName(ref)
+        ?.getObjectByName("glass")
+        ?.traverse((object) => {
+          if (object.isMesh && mesh === undefined) mesh = object;
+        });
+      if (mesh === undefined) throw new Error(`no ${ref} glass`);
+      mesh.geometry.computeBoundingBox();
+      const box = mesh.geometry.boundingBox;
+      const local = box.max.clone();
+      local.x = box.min.x + ((x + 0.5) / 360) * (box.max.x - box.min.x);
+      local.y = box.max.y - ((y + 0.5) / 360) * (box.max.y - box.min.y);
+      const at = mesh.localToWorld(local).project(camera);
+      const origin = canvas ? document.querySelector("canvas").getBoundingClientRect() : { left: 0, top: 0 };
+      return { x: origin.left + ((at.x + 1) / 2) * size.width, y: origin.top + ((1 - at.y) / 2) * size.height };
+    },
+    [ref, x, y, canvas] as const,
+  );
+}
+
+/** The red, green and blue glow of each of the knob's 12 ring LEDs, 0 to 1 times its intensity. */
+function knobRing(page: Page): Promise<number[][]> {
+  return page.evaluate(() =>
+    Array.from({ length: 12 }, (_, k) => {
+      const lens = window.orbeViewer.get().scene.getObjectByName(`@knob.px${k + 1}`)?.getObjectByName("lens");
+      const material = lens?.material ?? lens?.children?.[0]?.material;
+      if (material === undefined) return [0, 0, 0];
+      const i = material.emissiveIntensity;
+      return [material.emissive.r * i, material.emissive.g * i, material.emissive.b * i];
+    }),
+  );
+}
+
+/** Types `to` into `@knob.detents`, which turns the knob there one detent at a time. */
+async function turnKnob(page: Page, block: RepoBlock, to: number): Promise<void> {
+  const value = page.locator('[data-testid="param-knob-detents-value"]');
+  await value.scrollIntoViewIfNeeded();
+  await value.fill(String(to));
+  await value.press("Enter");
+  await expect(value, `${block.id} detents`).toHaveAttribute("data-frame", String(to), { timeout: 30_000 });
+}
+
+/** A point on the page's empty floor, away from the part and the panels. */
+const VIEW_CORNER = { x: 1200, y: 680 };
+
+/** The knob-dial Block: the dial draws, the knob moves the value and the ring, and a tap on the
+ * glass switches the colour. The top view shows the glass square on, row 0 at the top. */
+async function showKnob(page: Page, block: RepoBlock, canvas: boolean, shotName: string | null): Promise<void> {
+  const strip = page.locator(SERIAL);
+  // Each state's picture, which `shot` saves only when renders are asked for.
+  const name = shotName ?? block.id;
+  const glassLit = () =>
+    page.waitForFunction(
+      () => {
+        const glass = window.orbeViewer.get().scene.getObjectByName("@knob.lcd")?.getObjectByName("glass");
+        const material = glass?.material ?? glass?.children?.[0]?.material;
+        return material?.emissiveMap !== undefined && material.emissiveMap !== null && material.emissiveIntensity > 0.5;
+      },
+      null,
+      { timeout: SCREEN_WAIT_MS },
+    );
+  await page.keyboard.press("t");
+  await expect(strip, `${block.id} ready`).toContainText(/value=0 mode=warm[\s\S]*dial ready/, { timeout: 60_000 });
+  await glassLit();
+  expect(await knobRing(page), `${block.id} ring dark`).toEqual(Array.from({ length: 12 }, () => [0, 0, 0]));
+  await shot(page, `${name}-rest`);
+  await turnKnob(page, block, 7);
+  await expect(strip, `${block.id} turned`).toContainText(/value=35 mode=warm/, { timeout: 30_000 });
+  await expect.poll(async () => (await knobRing(page)).map(([r]) => r > 0.5), { timeout: 30_000 }).toEqual([
+    true, true, true, true, false, false, false, false, false, false, false, false,
+  ]);
+  await shot(page, `${name}-turned`);
+  const at = await glassPixel(page, "@knob.lcd", 180, 300, canvas);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await expect(strip, `${block.id} tapped`).toContainText(/tap x=180 y=300\nvalue=35 mode=cool/, { timeout: 30_000 });
+  await page.mouse.up();
+  // Off the glass, so the picture shows no hover outline.
+  await page.mouse.move(VIEW_CORNER.x, VIEW_CORNER.y);
+  await expect.poll(async () => (await knobRing(page)).slice(0, 4).every(([r, , b]) => r < 0.05 && b > 0.5), { timeout: 30_000 }).toBe(true);
+  await shot(page, `${name}-tapped`);
+  await turnKnob(page, block, 20);
+  await expect(strip, `${block.id} full`).toContainText(/value=100 mode=cool/, { timeout: 60_000 });
+  await expect.poll(async () => (await knobRing(page)).every(([r, , b]) => r < 0.05 && b > 0.5), { timeout: 30_000 }).toBe(true);
+  await shot(page, `${name}-ring-lit`);
+  // The viewer takes `t` only while no field has the focus.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("t");
+  await shot(page, `${name}-tilted`);
+}
+
 /** Play, require simulated time to move, and check the behaviour the scene declares. */
 export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, shotName: string | null): Promise<void> {
   await page.locator("canvas").scrollIntoViewIfNeeded();
@@ -883,6 +983,10 @@ export async function showBlock(page: Page, block: RepoBlock, canvas: boolean, s
   }
   if (block.kind === "encoder") {
     await showEncoder(page, block, canvas, shotName);
+    return;
+  }
+  if (block.kind === "knob") {
+    await showKnob(page, block, canvas, shotName);
     return;
   }
   if (block.kind === "joystick") {

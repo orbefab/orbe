@@ -1,5 +1,5 @@
-//! A `detent_knob` on an ESP32-S3, wired as a round display board wires its knob: contact `A`
-//! on GPIO2 and `B` on GPIO1, each pulled up by 10 kohm to 3V3. The netlist is
+//! A `detent_knob` on an ESP32-S3, with contact `A`, the kind's clockwise contact, on GPIO2 and
+//! `B` on GPIO1, each pulled up by 10 kohm to 3V3. The netlist is
 //! `packages/engine/tests/circuits/esp32s3-encoder` with its two switches replaced by the knob,
 //! so the S3 runs that example's app, which counts each line's falls with an interrupt and with
 //! a 3 ms poll. A turn clockwise pulls GPIO2 low for the low time each detent, a turn back pulls
@@ -144,7 +144,7 @@ fn each_detent_pulls_its_line_low_for_the_low_time_and_the_app_counts_both_ways(
     );
 
     // The pins the contacts pull read low from each close for the low time, at the knob's
-    // times: GPIO2 for each detent clockwise and GPIO1 for each detent back.
+    // times: GPIO2, on `A`, for each detent clockwise and GPIO1, on `B`, for each detent back.
     let logic = done.results.trace().unwrap().logic().unwrap();
     let signals: Vec<String> = logic.signals().iter().map(ToString::to_string).collect();
     for (gpio, contact) in [("GPIO2", 'a'), ("GPIO1", 'b')] {

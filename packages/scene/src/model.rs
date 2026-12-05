@@ -37,7 +37,8 @@ const SCENE_KEYS: &[&str] = &[
 /// `body_diode_forward_voltage` on `nmos` and `pmos`, and `series_resistance` on `voltage_source`.
 /// Format 8 is format 7 plus inclusive `min`/`max`, `step`, `bool` params, the `c` prefix,
 /// units `m`, `g` and `deg/s`, and multi-body `live` params. Format 9 is format 8 plus `mate`,
-/// and an `esp32s3`'s `draw`, `ratings.pin_current` and `ratings.supply_current`.
+/// an `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
+/// `detent_knob` model.
 pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9];
 /// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 is
 /// format 2 plus a layout entry's `mate`.
@@ -70,8 +71,8 @@ const RATINGS_FORMAT: u32 = 7;
 /// The oldest part format that carries inclusive `min`/`max`, `step`, `bool` params, the `c`
 /// prefix, units `m`, `g` and `deg/s`, and multi-body `live` params.
 pub(crate) const LIVE_FORMAT: u32 = 8;
-/// The oldest part format whose `esp32s3` takes `draw`, `ratings.pin_current` and
-/// `ratings.supply_current`.
+/// The oldest part format whose `esp32s3` takes `draw`, `ratings.pin_current`,
+/// `ratings.supply_current` and `psram`, and that has the `detent_knob` model.
 const DRAW_FORMAT: u32 = 9;
 /// The oldest part format whose readings take `"of": "angle"`.
 const ANGLE_FORMAT: u32 = 6;
@@ -3792,14 +3793,22 @@ fn decode_body(
             }
         }
     }
+    if format < DRAW_FORMAT && kind == "detent_knob" {
+        out.push(
+            Code::Syntax,
+            kind_node.span,
+            format!("the engine model `{kind}` needs part format {DRAW_FORMAT}; this file is format {format}"),
+            format!("set \"format\": {DRAW_FORMAT} in this part file"),
+        );
+    }
     if format < DRAW_FORMAT && kind == "esp32s3" {
-        if let Some(prop) = node
+        for prop in node
             .props()
             .unwrap_or_default()
             .iter()
-            .find(|prop| prop.key == "draw")
+            .filter(|prop| matches!(prop.key.as_str(), "draw" | "psram"))
         {
-            gate(out, kind, "draw", prop.key_span, DRAW_FORMAT, format);
+            gate(out, kind, &prop.key, prop.key_span, DRAW_FORMAT, format);
         }
         let ratings = node
             .get("ratings")

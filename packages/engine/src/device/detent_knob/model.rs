@@ -4,10 +4,10 @@
 //! never closed at once. It is not a quadrature encoder, whose two contacts both change on
 //! every detent.
 //!
-//! Which contact is clockwise is a guess. Two captures of a round display board's knob
-//! (`docs/engine/netlist.md`, the switch section) saw each detent pull exactly one of its two
-//! lines low and release it, and never both lines low at once, but did not record which way
-//! the knob turned. This model names A clockwise.
+//! This model names A clockwise. On a Guition JC3636K718 (`docs/engine/netlist.md`, the switch
+//! and detent knob sections) each detent pulls exactly one of the knob's two lines low and
+//! releases it, a clockwise detent the line on GPIO1, EC1_B, so a part for that knob maps A onto
+//! the switch's B pin.
 //!
 //! The knob turns toward the detent its live input `detents` names, one detent every
 //! `detent_ps`. Each detent is the contact open for `detent_ps - low_ps`, then closed for

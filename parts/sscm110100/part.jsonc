@@ -1,0 +1,71 @@
+// Alps Alpine SSCM110100, a two-way detector switch: a lever that closes terminal 2 to the
+// common when swung one way and terminal 3 when swung the other, 1 and 4 being the common
+// (catalog Circuit Diagram). On a knob whose ring flicks the lever once a detent, it is the
+// engine's detent_knob: each detent closes one contact for a while and opens it again, and the
+// two are never closed together. It is not a quadrature encoder.
+// Turn it with `@<id>.detents`, a count from where it started, clockwise positive. A clockwise
+// detent closes B (terminal 3) and a counter-clockwise one A (terminal 2), as on a Guition
+// JC3636K718's knob, so the engine's clockwise contact is B.
+// The low time and the detent time are a hand's pace, read on a Guition JC3636K718's knob, not
+// sheet values.
+{
+  "format": 9,
+  "part": "sscm110100",
+  "version": "0.1.0",
+  "title": "Two-way detector switch, Alps SSCM110100 (knob contacts)",
+  "summary": "Alps SSCM110100 two-way detector switch as a knob's detent contacts: each detent closes B (clockwise) or A (counter-clockwise) to C for low_time. Set @<id>.detents to turn it.",
+  "tags": ["switch", "detector", "knob", "detent", "alps", "sscm", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Alps Alpine SSCM Series catalog, update 2510": "https://tech.alpsalpine.com/cms.media/product_catalog_sw_01_sscm_en_90b44d6d7f.pdf",
+  },
+  "real": {
+    "maker": "Alps Alpine",
+    "number": "SSCM110100",
+    "datasheet": "Alps Alpine SSCM Series catalog, update 2510",
+  },
+  "pins": { "C": [1, 4], "A": [2], "B": [3] },
+  "params": {
+    "detents": { "unit": "1", "default": 0, "step": 1, "sets": "/detents", "live": true },
+    "low_time": { "unit": "s", "default": "80ms", "min_exclusive": 0, "sets": "/low_time" },
+    "detent_time": { "unit": "s", "default": "130ms", "min_exclusive": 0, "sets": "/detent_time" },
+  },
+  "model": {
+    "kind": "detent_knob",
+    "pins": { "A": "B", "B": "A", "C": "C" },
+    "detents": { "value": 0, "unit": "1", "source": "user" },
+    "low_time": {
+      "value": 80000000000,
+      "unit": "ps",
+      "source": { "closed_form": { "note": "Not verified as a typical figure. Two captures of a JC3636K718's knob saw each low last 29.4 ms to 331.7 ms with a hand's pace; 80 ms sits inside both lines' ranges" } },
+    },
+    "detent_time": {
+      "value": 130000000000,
+      "unit": "ps",
+      "source": { "closed_form": { "note": "Not verified as a typical figure. 80 ms low plus 50 ms open; the same captures saw 41.7 ms to 9185.6 ms open between detents" } },
+    },
+    "on_resistance": {
+      "value": 2.0,
+      "unit": "ohm",
+      "source": { "datasheet": { "doc": "Alps Alpine SSCM Series catalog, update 2510", "at": "p. 1, Contact resistance (Initial/After operating life): 2 ohm max./5 ohm max.", "basis": "max" } },
+    },
+    "ratings": {
+      "current": {
+        "value": 0.001,
+        "unit": "A",
+        "basis": "peak",
+        "source": { "datasheet": { "doc": "Alps Alpine SSCM Series catalog, update 2510", "at": "p. 1, Rating (max.)/(min.) (Resistive load): 1mA 5V DC/50uA 3V DC", "basis": "max" } },
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V",
+        "source": { "datasheet": { "doc": "Alps Alpine SSCM Series catalog, update 2510", "at": "p. 1, Rating (max.)/(min.) (Resistive load): 1mA 5V DC/50uA 3V DC", "basis": "max" } },
+      },
+    },
+  },
+  "not_simulated": [
+    { "what": "turning by hand", "why": "A real knob's contact stays closed as long as the hand takes, and the simulated one closes for low_time each detent, one every detent_time." },
+    { "what": "contact bounce", "why": "After each detent the real knob's other contact bounces for a few microseconds, and the simulated contacts change cleanly." },
+    { "what": "50 uA minimum current", "why": "The real switch is rated down to 50 uA at 3 V, and the simulated contacts work at any current and warn only above 1 mA." },
+  ],
+}

@@ -1,0 +1,46 @@
+// Hynitron CST816S, the self-capacitance touch controller of a small round touch panel, in a
+// QFN-20. Pin numbers are section 3 of the CST816S Datasheet Rev V1.4; lead 21 is the exposed
+// pad, which that pinout marks GND. The model is the engine's cst816 at I2C address 0x15
+// (section 4.7). The sheet gives no logic levels or output drive, so those values are the I2C
+// specification's. S1 to S13 and CMOD1/S14 sense the panel's electrodes, which the simulation
+// replaces with the touches a session sends.
+{
+  "format": 7,
+  "part": "cst816s-qfn20",
+  "version": "0.1.0",
+  "title": "CST816S touch controller, QFN-20",
+  "summary": "Hynitron CST816S capacitive touch controller in a 3 x 3 mm QFN-20, an I2C target at 0x15. IRQ pulses low on each touch; RST is active low.",
+  "tags": ["touch", "touchscreen", "cst816", "cst816s", "i2c", "qfn"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "CST816S Datasheet Rev V1.4": "https://files.waveshare.com/upload/5/51/CST816S_Datasheet_EN.pdf",
+    "NXP UM10204 Rev. 7.0": "https://www.nxp.com/docs/en/user-guide/UM10204.pdf",
+  },
+  "real": { "maker": "Hynitron", "number": "CST816S", "datasheet": "CST816S Datasheet Rev V1.4" },
+  "pins": {
+    "CMOD0": [1], "S1": [2], "S2": [3], "S3": [4], "S4": [5], "S5": [6], "S6": [7], "S7": [8],
+    "S8": [9], "S9": [10], "S10": [11], "S11": [12], "S12": [13], "S13": [14], "CMOD1": [15],
+    "VDDA": [16], "RST": [17], "SCL": [18], "SDA": [19], "IRQ": [20], "GND": [21],
+  },
+  "model": {
+    "kind": "cst816",
+    "pins": { "VCC": "VDDA", "GND": "GND", "SCL": "SCL", "SDA": "SDA", "INT": "IRQ", "RST": "RST" },
+    "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "an open drain pulls SDA and IRQ to GND through its resistance alone" } } },
+    "low_resistance": { "value": 133.33333333333334, "unit": "ohm", "source": { "closed_form": { "note": "UM10204 Rev. 7.0 Table 9, VOL1 0.4 V at 3 mA for a Fast-mode device, so 0.4 V / 3 mA. The CST816S sheet gives no output levels" } } },
+    "input_threshold": {
+      "low": { "value": 0.3, "unit": "1", "source": { "datasheet": { "doc": "NXP UM10204 Rev. 7.0", "at": "Table 9, VIL 0.3 VDD maximum; the CST816S sheet gives no input levels", "basis": "max" } } },
+      "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "NXP UM10204 Rev. 7.0", "at": "Table 9, VIH 0.7 VDD minimum; the CST816S sheet gives no input levels", "basis": "min" } } },
+    },
+    "ratings": {
+      "supply_min": { "value": 2.7, "unit": "V", "source": { "datasheet": { "doc": "CST816S Datasheet Rev V1.4", "at": "section 6, Electrical Characteristics, operating voltage 2.7 V minimum", "basis": "min" } } },
+    },
+  },
+  "not_simulated": [
+    { "what": "the sensing channels", "pins": ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11", "S12", "S13", "CMOD0", "CMOD1"], "why": "The real chip senses a finger through the panel's electrodes, and the simulated one reports the touches a session sends, so these pins do nothing." },
+    { "what": "gestures", "why": "The real chip reports swipes and taps in register 0x01, and the simulated one always reports no gesture there." },
+    { "what": "standby and sleep", "why": "The real chip drops to a slow scan 2 s after the last touch and can sleep, and the simulated one answers at once at any time." },
+    { "what": "IRQ pulse width", "why": "The sheet gives no width for the real chip's IRQ pulse, and the simulated IRQ stays low for 100 us after each touch." },
+    { "what": "supply current", "why": "The real chip draws about 1.6 mA while scanning, and the simulated one draws nothing." },
+    { "what": "the 3.6 V supply limit", "why": "The sheet runs the real chip from 2.7 V to 3.6 V and gives no absolute maximum, and the simulated one warns only below 2.7 V." },
+  ],
+}

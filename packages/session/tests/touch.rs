@@ -205,3 +205,47 @@ fn a_page_learns_which_controller_the_glass_takes_and_presses_it_by_point() {
         1 + TOUCH_REPORT.as_ps()
     );
 }
+
+/// Copies the folder `from` into `to`, files and folders alike.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if path.is_dir() {
+            copy_tree(&path, &to.join(entry.file_name()));
+        } else {
+            std::fs::copy(&path, to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_round_glass_shows_the_rows_get_prints_for_it() {
+    // Pixels off the round glass print as spaces, so its rows end in spaces a saved file drops.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    copy_tree(&project(), root);
+    let mut live = Live::new("t", Files::disk());
+    let line = |text: &str| Command::parse(text, root).unwrap().unwrap();
+    assert!(live.run(&line("open")).ok());
+    assert!(live.run(&line("step 10ms")).ok());
+    let got = live.run(&line("get @lcd")).text();
+    let rows: Vec<&str> = got.lines().skip(1).collect();
+    assert_eq!(rows.len(), 360);
+    assert!(rows[0].ends_with(' ') && rows[180].contains('.'), "{got}");
+    let saved: String = rows
+        .iter()
+        .map(|row| format!("{}\n", row.trim_end()))
+        .collect();
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(root.join("tests/glass.screen"), saved).unwrap();
+    let report = test::run(
+        Files::disk(),
+        &root.join("tests/glass.test"),
+        "open\nstep 10ms\nexpect @lcd.screen shows tests/glass.screen",
+        root,
+    );
+    let lines: Vec<String> = report.lines.iter().map(|line| line.reply.text()).collect();
+    assert!(report.passed(), "{}", lines.join("\n"));
+}

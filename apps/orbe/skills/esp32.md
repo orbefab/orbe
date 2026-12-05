@@ -1,6 +1,6 @@
 # orbe: esp32
 
-Load this to build `esp32s3-devkitc-1` firmware, to read the board, or for a chip error. orbe never compiles. Build with arduino-cli and name the app and its partition table in the scene.
+Load this to build `esp32s3-devkitc-1` or `jc3636k718` firmware, to read a board, or for a chip error. orbe never compiles. Build with arduino-cli and name the app and its partition table in the scene.
 
 ## Install
 
@@ -59,9 +59,9 @@ step 500ms
 expect @led1 off
 ```
 
-## The board
+## The boards
 
-`orbe search devkitc` lists the Blocks for this board.
+`orbe search devkitc` lists the Blocks for the DevKitC-1, and `orbe search knob` those for the JC3636K718.
 
 ### `esp32s3-devkitc-1`
 
@@ -73,6 +73,16 @@ expect @led1 off
 - Strapping pins GPIO0, 3, 45 and 46 act as normal GPIOs, since orbe skips the boot ROM. GPIO39 to GPIO42 are normal GPIOs once configured. GPIO26 to GPIO32 are the flash and stop the run with `chip.flash_command`.
 - Supplies: 5V is USB VBUS, rated 500 mA peak. 3V3 is an SGM2212 LDO. The chip is 3.3 V logic with a 3.6 V maximum, and a pin's current is unrated.
 - Not simulated: `RST`, `GPIO35`, `GPIO36` and `GPIO37`, which `orbe part` explains. Also the second USB port's 5 V, the power LED and the clamp diodes.
+
+### `jc3636k718`
+
+- Guition JC3636K718, a round knob display on an ESP32-S3R8 with 16 MB flash and 8 MB octal PSRAM in the package. `orbe part jc3636k718` prints its GPIOs and what each drives. It is the whole device, so a scene holds the board alone.
+- Build with `--fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi`. `Serial` reaches `serial` over USB Serial/JTAG, the board's only port.
+- The screen is a 360 x 360 ST77916 on SPI2 in QSPI, and `@knob.lcd.screen` reads it. Drive it with `esp_lcd_panel_io_spi` in quad mode and 32-bit commands. GPIO21 high lights the backlight.
+- `orbe set @knob.detents 3` turns the knob to detent 3, one detent each 130 ms. Each detent holds GPIO1 low for 80 ms on a clockwise turn, or GPIO2 on a counterclockwise one.
+- `orbe press @knob.tp 180 300` puts a finger on the CST816S at that pixel, and `orbe release @knob.tp` lifts it. The controller pulls GPIO7 low on each report.
+- The 12 WS2812 LEDs are `@knob.px1` to `@knob.px12` on GPIO0, in chain order.
+- Not simulated: the BOOT button on `GPIO0`, which `orbe part` explains. Also haptics, the microSD slot, audio, the microphone and battery charging.
 
 ## The chip
 
@@ -88,7 +98,7 @@ expect @led1 off
 - `SPI` runs on SPI2 and `SPIClass(HSPI)` on SPI3. `transfer` returns what an SPI part answers, and `0xFF` when none does. `Wire` runs on I2C0 and `Wire1` on I2C1. Hardware SPI runs only into a part that takes SPI directly. Any other part on that net makes the run fault, so use `shiftOut` or bit-banged SPI for it.
 - `Adafruit_NeoPixel` and `rmtWrite` send each frame over RMT. Only resistors may sit between the pin and DIN. A part on that line that would not read the levels the pin sends through them warns `warning[chip.link_levels]` and ignores the data, and the run goes on. `orbe part <id>` gives each part's input levels.
 - A stock sketch's boot touches some registers the model does not keep, quietly, so `expect no diagnostics` passes. Another register the model does not keep, in a peripheral it runs, is `warning[chip.unmodeled_register]`.
-- Keep PSRAM off, the FQBN's default. With `PSRAM=opi` the run stops at boot with `error[chip.flash_command]`.
+- Keep PSRAM off on an `esp32s3-devkitc-1`, the FQBN's default. Its module runs without PSRAM, so `PSRAM=opi` stops the run at boot with `error[chip.flash_command]`.
 - A peripheral the model does not run stops the run at its first access with `error[chip.unsupported_setting]` that names it. These are Bluetooth, MCPWM, I2S, TWAI and USB OTG. ESP32Servo uses MCPWM, so drive a servo with `ledcAttach`. `touchRead` returns before it reaches the touch sensor, so nothing flags it.
 - Flash writes work, so `Preferences`, `EEPROM`, `nvs_flash_init` and `LittleFS` save and read back data. A status register write stops the run with `error[chip.flash_command]`.
 - `3V3` at 2.44 V or below stops the chip and releases its pins. When it rises back to 3.0 V, the run stops with `error[chip.power_on_restart]`, since power-on restart is not simulated yet.
