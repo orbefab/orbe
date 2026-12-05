@@ -14,7 +14,9 @@ use serde_json::Value;
 
 use super::{Live, Open, Progress};
 use crate::reply::{Code, Diagnostic, Level};
-use crate::target::{QUANTITIES, angle_reading, one_engine, rgb_reading, screen_reading};
+use crate::target::{
+    QUANTITIES, angle_reading, one_engine, rgb_reading, screen_reading, touch_engine,
+};
 use crate::viewer;
 
 /// The refs each frame array follows, in order.
@@ -37,6 +39,38 @@ pub struct Channels {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, schemars(with = "Vec<crate::Ref>"))]
     pub screens: Vec<String>,
+    /// Per `screens`, the touch controller a finger on that glass presses, as `orbe press <ref>
+    /// <x> <y>` names it, else null. A screen's controller is the one touch controller in the
+    /// nearest part that holds the screen and any touch controller, or in the scene when no
+    /// part does. A point is a pixel of the glass, from 0 at the left and top. Absent when no
+    /// screen has one.
+    #[serde(skip_serializing_if = "no_touch")]
+    #[cfg_attr(test, schemars(with = "Vec<Option<crate::Ref>>"))]
+    pub touch: Vec<Option<String>>,
+}
+
+fn no_touch(touch: &[Option<String>]) -> bool {
+    touch.iter().all(Option::is_none)
+}
+
+/// The touch controller part a finger on the screen at `screen` presses: the one touch
+/// controller in the nearest part above or at `screen` that holds any, or in the whole scene.
+/// `None` when that level holds none or more than one.
+pub(super) fn screen_touch<'a>(screen: &str, touch: &'a [String]) -> Option<&'a String> {
+    let mut level = Some(screen);
+    loop {
+        let mut found = touch.iter().filter(|path| match level {
+            Some(level) => path
+                .strip_prefix(level)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.')),
+            None => true,
+        });
+        match (found.next(), found.next()) {
+            (Some(one), None) => return Some(one),
+            (Some(_), Some(_)) => return None,
+            (None, _) => level = level?.rsplit_once('.').map(|(up, _)| up),
+        }
+    }
 }
 
 /// The channels with what reads each: a logic signal, a probe column, a switch's engine name,
@@ -458,6 +492,19 @@ impl Open {
                 bound.screens.push(Screen { engine, backlight });
             }
         }
+        let touch: Vec<String> = self
+            .refs
+            .parts
+            .iter()
+            .filter(|(_, part)| touch_engine(part).is_some())
+            .map(|(path, _)| path.clone())
+            .collect();
+        bound.names.touch = bound
+            .names
+            .screens
+            .iter()
+            .map(|screen| screen_touch(&screen[1..], &touch).map(|path| format!("@{path}")))
+            .collect();
         let mut live_by_target: BTreeMap<(String, String), (String, String, orbe_scene::MapParam)> =
             BTreeMap::new();
         for (path, part) in &self.refs.parts {
@@ -673,6 +720,40 @@ impl Open {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_takes_the_one_touch_controller_of_the_nearest_part_that_holds_one() {
+        let touch = |paths: &[&str]| paths.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        let two_modules = touch(&["left.tp", "right.tp"]);
+        assert_eq!(
+            screen_touch("left.lcd", &two_modules),
+            Some(&two_modules[0])
+        );
+        assert_eq!(
+            screen_touch("right.lcd", &two_modules),
+            Some(&two_modules[1])
+        );
+        // A screen on its own takes the scene's one controller, and none when there are two.
+        assert_eq!(
+            screen_touch("lcd", &touch(&["tp"])),
+            Some(&"tp".to_string())
+        );
+        assert_eq!(screen_touch("lcd", &two_modules), None);
+        // Two controllers in the nearest part that holds any is no pairing, not a guess.
+        assert_eq!(
+            screen_touch("board.lcd", &touch(&["board.a", "board.b"])),
+            None
+        );
+        // A deeper controller counts for the part that holds it.
+        let deep = touch(&["board.panel.ctp.ic"]);
+        assert_eq!(screen_touch("board.lcd", &deep), Some(&deep[0]));
+        // `board` is no prefix of `boardx`.
+        assert_eq!(
+            screen_touch("board.lcd", &touch(&["boardx.tp", "other.tp"])),
+            None
+        );
+        assert_eq!(screen_touch("lcd", &[]), None);
+    }
 
     #[test]
     fn world_names_are_the_table() {

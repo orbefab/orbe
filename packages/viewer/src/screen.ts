@@ -3,13 +3,17 @@
 // panel's glass is transparent black off its circle, so its corners emit nothing.
 
 import { Box3, BufferAttribute, DataTexture, Mesh, type MeshStandardMaterial, type Object3D, RGBAFormat, SRGBColorSpace } from "three";
-import type { ScreenImage } from "./protocol";
+import type { Ref, ScreenImage } from "./protocol";
 
 /** A screen node's materials and the image they show. */
 export interface ScreenBinding {
   readonly materials: readonly MeshStandardMaterial[];
   /** The screen's index on `channels.screens`. */
   readonly channel: number;
+  /** The node whose top face shows the image. */
+  readonly glass?: Object3D;
+  /** The touch controller a finger on the glass presses, per `channels.touch`. */
+  readonly touch?: Ref;
   /** The image the materials show, or undefined before the first. */
   shown: ScreenImage | undefined;
   texture: DataTexture | undefined;

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use orbe_session::{
-    Command, Condition, Duration, Needle, Op, ParamSet, Ref, Step, UNTIL_TIMEOUT, Unit, Want,
+    Command, Condition, Duration, Needle, Op, ParamSet, Ref, Step, Touch, UNTIL_TIMEOUT, Unit, Want,
 };
 
 fn ps(text: &str) -> u64 {
@@ -305,8 +305,14 @@ fn a_bad_line_names_the_command_and_its_usage() {
         ),
         (
             "press",
-            "takes one ref, such as `@btn1`; usage: press <ref>",
+            "takes one ref, such as `@btn1`, or a touch controller and a point, such as `@tp 180 90`; usage: press <ref> [<x> <y>]",
         ),
+        ("press @tp 180", "or a touch controller and a point"),
+        (
+            "press @tp 180 -1",
+            "`-1` is not a coordinate; write a whole number from 0, such as 180",
+        ),
+        ("press @tp 1.5 2", "`1.5` is not a coordinate"),
         ("press btn1", "`btn1` is not a ref"),
         ("close now", "takes no arguments; usage: close"),
         (
@@ -383,4 +389,20 @@ fn set_takes_a_world_quantity_or_a_part_s_param() {
         })
     );
     assert_eq!(line_ok("set @world.light 50"), line_ok("set light 50"));
+}
+
+#[test]
+fn press_takes_a_point_for_a_touch_controller() {
+    assert_eq!(
+        line_ok("press @tp 180 90"),
+        Command::Touch(Touch {
+            target: Ref::parse("@tp").unwrap(),
+            x: 180,
+            y: 90,
+        })
+    );
+    assert_eq!(
+        line_ok("press @btn1"),
+        Command::Press(Ref::parse("@btn1").unwrap())
+    );
 }
