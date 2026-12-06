@@ -276,12 +276,13 @@ A Block's sketch is `blocks/<id>/firmware/<name>/<name>.ino`, and its image is `
 - `melody` plays random notes from 31 Hz to 4 kHz with `tone()` on D8, rests, `noTone`, repeats, leaps of more than an octave, and `analogWrite` at duties 1, 4, 128 and 254 on D3, D5 and D9, drawn from a fixed xorshift32 seed. It toggles D12 as each event starts, and ends each `tone(pin, f, ms)` with `noTone`, since a `tone()` call as a timed tone expires races the interrupt that stops it. The buzzer tests draw the same events and check `hz` at every 1 ms.
 - `ws2812` bit-bangs PB0 for 13 LEDs and then holds the pin low. A 0 is high for 5 cycles and low for 15, and a 1 is high for 10 and low for 10, which sits in the WS2812E-1313 windows. `packages/engine/tests/circuit/runs/ws2812.rs` checks the colours. The bare-core tests above do not decode the chain.
 
-`packages/engine/tests/circuit/runs/nano_sketches.rs` runs five more on the development board fragment of `packages/engine/tests/circuits/atmega-board-blink` in a live session, and reads the serial text and when it arrived.
+`packages/engine/tests/circuit/runs/nano_sketches.rs` runs six more on the development board fragment of `packages/engine/tests/circuits/atmega-board-blink` in a live session, and reads the serial text and when it arrived.
 
 - `eeprom_boots` counts its starts in EEPROM byte 0 with `EEPROM.read` and `EEPROM.write`. The count goes on across a press of `sw_reset` and a cut of `usb_vbus`.
 - `watchdog_hang` arms `WDTO_250MS`, feeds the watchdog five times and hangs. The chip resets 256 ms after the last feed and the sketch reads `WDRF`.
 - `sleep_wake` powers down until a button pulls D2 low on a `LOW` `attachInterrupt`. It wakes 16K CK after the press, and `millis()` counts no time asleep.
 - `pulse_width` times each low on D8 with Timer1's input capture at 0.5 us a tick, without the noise canceler.
+- `pulse_width_filtered` is `pulse_width` with the noise canceler on, set while the pull-up holds D8 high, and prints the same widths.
 - `mpcm_send` and `mpcm_receive` run on two boards. One sends 9-bit address and data frames, and the other keeps only the frames for its address with `MPCM0`.
 
 The timing windows are hundreds of cycles wide, and the serial tests also check frame spacing to the cycle. They catch a wrong timer, prescaler, `millis()` or baud, which moves an edge by hundreds to thousands of cycles. An interrupt entry one cycle late moves edges a few dozen cycles and stays inside the windows. The unit tests in `packages/socs/microchip/src/irq.rs` and the `oc_pin`, `system`, `timeline`, `timers` and `timing` suites in `packages/socs/microchip/tests` are cycle-exact and catch that.

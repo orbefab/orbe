@@ -412,6 +412,147 @@ fn icp1_noise_canceler_adds_four_clocks_and_rejects_a_short_pulse() {
     );
 }
 
+/// Holds `ICP1` at `level` from cycle 0, and stores `tccr1b` into `TCCR1B` at cycle 19 with
+/// `STS`, so the pin has held its level for far more than four samples by then.
+fn store_tccr1b_over_a_steady_icp1(level: Level, tccr1b: u8) -> Cpu {
+    let mut cpu = Cpu::new();
+    let mut program = nops(16);
+    program.push(ldi(16, u16::from(tccr1b)));
+    program.extend(sts(16, TCCR1B));
+    program.extend(nops(40));
+    cpu.load_words(&program);
+    cpu.drive_pin(0, level);
+    cpu.run_until(20);
+    assert_eq!(cpu.peek(TCCR1B), tccr1b, "the store has landed by cycle 20");
+    cpu
+}
+
+/// §16.6.3. The noise canceler's output changes only after four equal samples of its input, so
+/// a pin that has held high for longer than that is high at the canceler's output when `ICNC1`
+/// turns on. The first fall is then an edge to the falling-edge detector (§16.6.1), and `ICF1`
+/// sets at T+8 as for any filtered edge (§16.6.2). Turning the canceler on is no edge itself.
+#[test]
+fn icnc1_turned_on_over_a_high_icp1_captures_the_first_fall() {
+    let mut cpu = store_tccr1b_over_a_steady_icp1(Level::High, 0x80);
+    cpu.run_until(30);
+    assert_eq!(
+        cpu.peek(TIFR1) & 0x20,
+        0,
+        "turning ICNC1 on captures nothing"
+    );
+    let at = cpu.cycles();
+    cpu.drive_pin(0, Level::Low);
+    cpu.run_until(at + 7);
+    assert_eq!(
+        cpu.peek(TIFR1) & 0x20,
+        0,
+        "T+7 is before the canceler delay"
+    );
+    cpu.run_until(at + 8);
+    assert_eq!(
+        cpu.peek(TIFR1) & 0x20,
+        0x20,
+        "the first fall captures at T+8"
+    );
+}
+
+/// §16.6.3, §16.6.1. The mirror case: a pin held low when `ICNC1` turns on with `ICES1` set is
+/// low at the canceler's output, so its first rise captures at T+8, and turning the canceler on
+/// over a high pin with `ICES1` set is no rising edge.
+#[test]
+fn icnc1_turned_on_over_a_low_icp1_captures_the_first_rise() {
+    let mut cpu = store_tccr1b_over_a_steady_icp1(Level::Low, 0xC0);
+    cpu.run_until(30);
+    assert_eq!(
+        cpu.peek(TIFR1) & 0x20,
+        0,
+        "turning ICNC1 on captures nothing"
+    );
+    let at = cpu.cycles();
+    cpu.drive_pin(0, Level::High);
+    cpu.run_until(at + 7);
+    assert_eq!(
+        cpu.peek(TIFR1) & 0x20,
+        0,
+        "T+7 is before the canceler delay"
+    );
+    cpu.run_until(at + 8);
+    assert_eq!(
+        cpu.peek(TIFR1) & 0x20,
+        0x20,
+        "the first rise captures at T+8"
+    );
+
+    let mut high = store_tccr1b_over_a_steady_icp1(Level::High, 0xC0);
+    high.run_until(40);
+    assert_eq!(
+        high.peek(TIFR1) & 0x20,
+        0,
+        "a pin already high is no rise at the canceler's output"
+    );
+}
+
+/// §16.6.3. The canceler's output follows its input while `ICNC1` is off too. A fall of
+/// `ICP1` with the canceler off, then a rise with it back on, is a rising edge at its output.
+#[test]
+fn a_level_taken_with_icnc1_off_is_the_canceler_output_when_it_turns_back_on() {
+    let mut cpu = Cpu::new();
+    cpu.load_words(&nops(80));
+    cpu.poke(TCCR1B, 0xC0);
+    cpu.drive_pin(0, Level::High);
+    cpu.run_until(10);
+    assert_eq!(cpu.peek(TIFR1) & 0x20, 0x20, "the first rise captures");
+    cpu.poke(TIFR1, 0);
+    cpu.poke(TCCR1B, 0x40);
+    cpu.drive_pin(0, Level::Low);
+    cpu.run_until(20);
+    cpu.poke(TCCR1B, 0xC0);
+    cpu.run_until(30);
+    let at = cpu.cycles();
+    cpu.drive_pin(0, Level::High);
+    cpu.run_until(at + 7);
+    assert_eq!(
+        cpu.peek(TIFR1) & 0x20,
+        0,
+        "T+7 is before the canceler delay"
+    );
+    cpu.run_until(at + 8);
+    assert_eq!(
+        cpu.peek(TIFR1) & 0x20,
+        0x20,
+        "the rise after the canceler comes back on captures at T+8"
+    );
+}
+
+/// §16.6.1, §16.6.3. While `ICR1` is TOP the capture is disconnected, and a rise then captures
+/// nothing. The canceler still takes the pin, so after a switch back to normal mode the pin's
+/// first fall captures at T+8.
+#[test]
+fn a_rise_while_icr1_is_top_is_the_canceler_output_after_the_switch_back() {
+    let mut cpu = Cpu::new();
+    cpu.load_words(&nops(80));
+    cpu.poke(TCCR1B, 0x98);
+    cpu.drive_pin(0, Level::High);
+    cpu.run_until(20);
+    cpu.poke(TCCR1B, 0x80);
+    cpu.run_until(30);
+    assert_eq!(
+        cpu.peek(TIFR1) & 0x20,
+        0,
+        "nothing captured while disconnected"
+    );
+    let at = cpu.cycles();
+    cpu.drive_pin(0, Level::Low);
+    cpu.run_until(at + 7);
+    assert_eq!(
+        cpu.peek(TIFR1) & 0x20,
+        0,
+        "T+7 is before the canceler delay"
+    );
+    cpu.run_until(at + 8);
+    assert_eq!(cpu.peek(TIFR1) & 0x20, 0x20, "the fall captures at T+8");
+}
+
 /// §17.3. Rising `T0` increments `TCNT0` at T+4, not at T+3. Falling is clock-select 6.
 /// The stepped loop and `run_until` both match that count.
 #[test]

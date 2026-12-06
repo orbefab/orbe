@@ -137,8 +137,13 @@ pub(crate) struct Timer {
     /// Last synchronized comparator level fed to the capture front-end.
     aco_level: bool,
     /// Noise-canceler output. The edge detector watches this when `ICNC1` is set.
+    /// It follows the selected input whether or not `ICNC1` is set, so the
+    /// canceler is never behind the pin when it turns on (§16.6.3).
     filtered: bool,
+    /// Last input level, and the cycle its fourth equal sample makes it the output.
     filter_level: bool,
+    /// An event only while the canceler feeds the edge detector ([`Timer::filter_live`]).
+    /// Otherwise the level is taken at the next input change or when it goes live.
     filter_due: u64,
     /// Extra delay after the noise canceler. The pin adds §17.3; `ACO` does not.
     filter_extra: u64,
@@ -386,6 +391,7 @@ impl Timer {
         };
         match reg {
             TCCR_A => {
+                self.settle_idle_filter(cycle);
                 self.tccra = value & TCCRA_MASK;
                 self.publish(mux, ctx, None, cycle);
             }
@@ -447,8 +453,12 @@ impl Timer {
         }
         let mut schedule = true;
         match reg {
-            TCCR_A => self.tccra = value & TCCRA_MASK,
+            TCCR_A => {
+                self.settle_idle_filter(cycle);
+                self.tccra = value & TCCRA_MASK;
+            }
             TCCR_B => {
+                self.settle_idle_filter(cycle);
                 self.tccrb = value & self.tccrb_mask();
                 self.apply_cs(value);
             }
@@ -552,7 +562,7 @@ impl Timer {
     pub(crate) fn on_aco(&mut self, high: bool, at: u64) -> bool {
         let prev = self.aco_level;
         self.aco_level = high;
-        if !self.acic || self.icp_disconnected() || !self.io_clock() {
+        if !self.acic || !self.io_clock() {
             return false;
         }
         self.detect_edge(prev, high, at, 0)
@@ -814,7 +824,9 @@ impl Timer {
         if self.cap_len > 0 {
             next = next.min(self.edges.cap[0]);
         }
-        next = next.min(self.filter_due);
+        if self.filter_live() {
+            next = next.min(self.filter_due);
+        }
         if let Some(select) = self.select {
             next = next.min(select.at);
         }
@@ -864,21 +876,29 @@ impl Timer {
     }
 
     fn note_icp(&mut self, high: bool, at: u64) -> bool {
-        if self.acic || self.icp_disconnected() {
-            self.icp_prev = high;
-            return false;
-        }
         let prev = self.icp_prev;
         self.icp_prev = high;
+        if self.acic {
+            return false;
+        }
         self.detect_edge(prev, high, at, EXT_SAMPLE_DELAY)
     }
 
+    /// A change of the selected capture input. The noise canceler takes it
+    /// whether or not it feeds the edge detector (§16.6.3).
     fn detect_edge(&mut self, prev: bool, high: bool, at: u64, extra: u64) -> bool {
-        if self.tccrb & 0x80 != 0 {
-            self.filter_level = high;
-            self.filter_due = at.saturating_add(NOISE_SAMPLES);
-            self.filter_extra = extra;
+        let live = self.filter_live();
+        if !live {
+            self.settle_idle_filter(at);
+        }
+        self.filter_level = high;
+        self.filter_due = at.saturating_add(NOISE_SAMPLES);
+        self.filter_extra = extra;
+        if live {
             return true;
+        }
+        if self.tccrb & 0x80 != 0 || self.icp_disconnected() {
+            return false;
         }
         let rising = self.tccrb & 0x40 != 0;
         let edge = if rising { !prev && high } else { prev && !high };
@@ -896,14 +916,11 @@ impl Timer {
 
     fn apply_filter(&mut self, at: u64) {
         self.filter_due = u64::MAX;
-        if self.icp_disconnected() || self.tccrb & 0x80 == 0 {
-            return;
-        }
-        if self.filter_level == self.filtered {
-            return;
-        }
         let was = self.filtered;
         self.filtered = self.filter_level;
+        if !self.filter_live() || was == self.filtered {
+            return;
+        }
         let rising = self.tccrb & 0x40 != 0;
         let edge = if rising {
             !was && self.filtered
@@ -928,6 +945,22 @@ impl Timer {
         self.materialize(at, clock);
         self.icr = self.tcnt;
         self.raise_flags(ICF);
+    }
+
+    /// `ICNC1` is set and capture is connected, so the canceler's output is
+    /// an edge the detector sees on its cycle (§16.6.1, §16.6.3).
+    fn filter_live(&self) -> bool {
+        self.tccrb & 0x80 != 0 && !self.icp_disconnected()
+    }
+
+    /// While the canceler feeds nothing, its output is taken when it is next
+    /// needed: four equal samples make the input its output (§16.6.3). Call
+    /// before a change that can make it live, so it starts from the input's level.
+    fn settle_idle_filter(&mut self, at: u64) {
+        if !self.filter_live() && self.filter_due <= at {
+            self.filtered = self.filter_level;
+            self.filter_due = u64::MAX;
+        }
     }
 
     fn icp_disconnected(&self) -> bool {
@@ -1232,6 +1265,7 @@ impl Timer {
 
     fn apply_tccrb(&mut self, value: u8, mux: &mut PinMux, ctx: &mut Ctx<'_>, at: u64) {
         let wave = decode(self.wgm_with(self.tccra, value), self.is16());
+        self.settle_idle_filter(at);
         self.tccrb = value & self.tccrb_mask();
         self.apply_cs(value);
         if !self.is16() {
