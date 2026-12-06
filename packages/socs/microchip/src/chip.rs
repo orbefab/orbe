@@ -17,8 +17,8 @@ use crate::periph::system::{
 };
 use crate::periph::timer::Timer;
 use crate::periph::{
-    AcmpCfg, AdcCfg, EepromCfg, ExtIntCfg, IntLine, PcGroup, REG_EICRA, REG_EICRB, REG_EIFR,
-    REG_EIMSK, REG_MCUCR, REG_PCICR, REG_PCIFR, REG_PCMSK0, REG_PCMSK1, REG_PCMSK2, SystemCfg,
+    AcmpCfg, AdcCfg, EepromCfg, ExtIntCfg, IntLine, PcGroup, REG_EICRA, REG_EIFR, REG_EIMSK,
+    REG_MCUCR, REG_PCICR, REG_PCIFR, REG_PCMSK0, REG_PCMSK1, REG_PCMSK2, SystemCfg,
 };
 use crate::regs::{
     ASSR, GPIO_DDR, GPIO_PIN, GPIO_PORT, GTCCR, ICR_H, ICR_L, OCR_A, OCR_AH, OCR_B, OCR_BH,
@@ -635,8 +635,6 @@ const fn extint_cfg(
     groups: &'static [PcGroup],
     mcucr_mask: u8,
     eicra_mask: u8,
-    eicrb: u16,
-    eicrb_mask: u8,
     eimsk_mask: u8,
     eifr_mask: u8,
     pcicr_mask: u8,
@@ -647,9 +645,6 @@ const fn extint_cfg(
     let mut regs = reg_block();
     push_reg(&mut regs, owned(0x0055, REG_MCUCR, 0));
     push_reg(&mut regs, owned(0x0069, REG_EICRA, 0));
-    if eicrb != 0 {
-        push_reg(&mut regs, owned(eicrb, REG_EICRB, 0));
-    }
     push_reg(&mut regs, owned(0x003D, REG_EIMSK, 0));
     push_reg(&mut regs, owned(0x003C, REG_EIFR, eifr_mask));
     push_reg(&mut regs, owned(0x0068, REG_PCICR, 0));
@@ -670,7 +665,6 @@ const fn extint_cfg(
         eimsk_mask,
         pcicr_mask,
         eicra_mask,
-        eicrb_mask,
         regs,
     }
 }
@@ -681,14 +675,12 @@ const INTS_328: &[IntLine] = &[
         pin: 18,
         bit: 0,
         isc_shift: 0,
-        in_b: false,
         vector: 2,
     },
     IntLine {
         pin: 19,
         bit: 1,
         isc_shift: 2,
-        in_b: false,
         vector: 3,
     },
 ];
@@ -720,7 +712,7 @@ const GROUPS_328: &[PcGroup] = &[
 
 /// 328P `MCUCR` read mask is `BODS|BODSE|PUD|IVSEL|IVCE`. Reserved bits read as zero.
 const EXTINT_328: DeviceSpec = DeviceSpec::ExtInt(extint_cfg(
-    INTS_328, GROUPS_328, 0x73, 0x0F, 0, 0, 0x03, 0x03, 0x07, 0x07, 0x006C, 0x006D,
+    INTS_328, GROUPS_328, 0x73, 0x0F, 0x03, 0x03, 0x07, 0x07, 0x006C, 0x006D,
 ));
 
 pub(crate) const DEVICES: &[DeviceSpec] = &[
