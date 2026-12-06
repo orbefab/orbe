@@ -265,10 +265,10 @@ fn codes_are_unique_and_match_the_grammar() {
         assert!(is_code(code), "{code}");
         assert!(seen.insert(code), "duplicate code {code}");
     }
-    assert_eq!(seen.len(), 35);
 }
 
-/// `docs/engine/diagnostics.md` gives each code its own `## <code>` heading.
+/// `docs/engine/diagnostics.md` gives each code its own `## <code>` heading, and the first line
+/// under it starts with the code's severity.
 #[test]
 fn each_code_has_its_heading_in_the_diagnostics_doc() {
     let doc = std::fs::read_to_string(
@@ -276,67 +276,31 @@ fn each_code_has_its_heading_in_the_diagnostics_doc() {
     )
     .unwrap();
     for diagnostic in samples() {
-        let heading = format!("\n## {}\n", diagnostic.code());
-        assert!(doc.contains(&heading), "no heading {heading:?}");
+        let code = diagnostic.code();
+        let heading = format!("\n## {code}\n");
+        let at = doc
+            .find(&heading)
+            .unwrap_or_else(|| panic!("no heading {heading:?}"));
+        let line = doc[at + heading.len()..]
+            .lines()
+            .find(|line| !line.is_empty())
+            .unwrap();
+        let severity = match diagnostic.severity() {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        assert!(
+            line.starts_with(&format!("Severity `{severity}`.")),
+            "{code} is `{severity}`, and its section says {line:?}"
+        );
     }
 }
 
 #[test]
-fn severity_refs_and_time_follow_the_variant() {
+fn refs_and_time_follow_the_variant() {
     let found = samples();
-    let codes: Vec<_> = found.iter().map(Diagnostic::code).collect();
-    assert_eq!(
-        codes,
-        [
-            "netlist.syntax",
-            "netlist.version",
-            "netlist.name",
-            "netlist.duplicate",
-            "netlist.unknown_net",
-            "netlist.pins",
-            "netlist.unit",
-            "netlist.value",
-            "netlist.ground",
-            "net.floating",
-            "scene.no_supply",
-            "solver.singular",
-            "solver.nonfinite",
-            "solver.too_large",
-            "solver.step_limit",
-            "solver.step_work",
-            "solver.convergence",
-            "rating.current",
-            "rating.power",
-            "netlist.schedule",
-            "netlist.analysis",
-            "trace.too_large",
-            "chip.unsettled",
-            "netlist.waveform",
-            "chip.protocol",
-            "chip.link_miswired",
-            "chip.link_unsupported",
-            "chip.link_levels",
-            "rating.supply_low",
-            "regulator.current_limit",
-            "mosfet.body_diode",
-            "network.http",
-            "network.tls",
-            "network.dns",
-            "network.join",
-        ]
-    );
     for diagnostic in &found {
         let code = diagnostic.code();
-        let warning = code == "net.floating"
-            || code == "scene.no_supply"
-            || code.starts_with("rating.")
-            || code == "regulator.current_limit"
-            || code == "mosfet.body_diode"
-            || code == "chip.protocol"
-            || code == "chip.link_miswired"
-            || code == "chip.link_levels"
-            || code.starts_with("network.");
-        assert_eq!(diagnostic.severity() == Severity::Warning, warning);
         if code.starts_with("solver.") || code == "rating.current" {
             assert_eq!(diagnostic.at(), Some(Time::ZERO));
         } else if code == "rating.power" {

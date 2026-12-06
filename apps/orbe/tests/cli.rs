@@ -316,35 +316,30 @@ fn open_prints_a_missing_part_once() {
     assert_eq!(found[0]["hint"], reply["error"]["hint"]);
 }
 
+/// The CLI prints what the scene reader finds, so one bad fixture proves the exit code and the
+/// `error[…]` and `hint:` lines. `packages/scene/tests/bad.rs` checks every fixture's findings.
 #[test]
-fn every_bad_fixture_exits_1_and_prints_its_findings() {
-    for case in common::cases("bad") {
-        let name = case.file_name().unwrap().to_string_lossy().to_string();
-        let project = common::overlaid(&case);
-        let scene = project.path().join("scene.jsonc");
-        let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
-        assert_eq!(output.status.code(), Some(1), "{name}: {stdout}");
-        let printed: Vec<&str> = stdout.lines().collect();
-        for line in fs::read_to_string(case.join("expect")).unwrap().lines() {
-            let mut fields = line.splitn(3, " | ");
-            let (code, place) = fields.next().unwrap().split_once(' ').unwrap();
-            let head = format!("{}/{place}: error[{code}]: ", project.path().display());
-            let at = printed
-                .iter()
-                .position(|l| l.starts_with(&head))
-                .unwrap_or_else(|| panic!("{name}: no `{head}` in\n{stdout}"));
-            if let Some(message) = fields.next() {
-                assert!(printed[at].contains(message), "{name}: {}", printed[at]);
-            }
-            let hint = printed[at + 1]
-                .strip_prefix("  hint: ")
-                .unwrap_or_else(|| panic!("{name}: no hint after {}", printed[at]));
-            assert!(!hint.is_empty(), "{name}: an empty hint");
-            if let Some(want) = fields.next() {
-                assert!(hint.contains(want), "{name}: {hint}");
-            }
-        }
-    }
+fn a_bad_fixture_exits_1_and_prints_its_finding_and_hint() {
+    let case = common::repo().join("packages/scene/tests/bad/ground");
+    let project = common::overlaid(&case);
+    let scene = project.path().join("scene.jsonc");
+    let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    let expect = fs::read_to_string(case.join("expect")).unwrap();
+    let mut fields = expect.trim_end().splitn(3, " | ");
+    let (code, place) = fields.next().unwrap().split_once(' ').unwrap();
+    let (message, want) = (fields.next().unwrap(), fields.next().unwrap());
+    let head = format!("{}/{place}: error[{code}]: ", project.path().display());
+    let printed: Vec<&str> = stdout.lines().collect();
+    let at = printed
+        .iter()
+        .position(|l| l.starts_with(&head))
+        .unwrap_or_else(|| panic!("no `{head}` in\n{stdout}"));
+    assert!(printed[at].contains(message), "{}", printed[at]);
+    let hint = printed[at + 1]
+        .strip_prefix("  hint: ")
+        .unwrap_or_else(|| panic!("no hint after {}", printed[at]));
+    assert!(hint.contains(want), "{hint}");
 }
 
 #[test]

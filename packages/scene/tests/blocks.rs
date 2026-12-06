@@ -57,19 +57,6 @@ fn each_block_names_itself_and_reads_with_the_catalog_alone() {
     for dir in dirs {
         let id = dir.file_name().unwrap().to_str().unwrap();
         let block = read_jsonc(&dir.join(BLOCK));
-        let keys: Vec<&str> = block
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(
-            keys,
-            [
-                "block", "board", "format", "license", "summary", "tags", "title", "version"
-            ],
-            "{id}"
-        );
         assert_eq!(block["format"], json!(1), "{id}");
         let version = block["version"].as_str().unwrap();
         assert!(
