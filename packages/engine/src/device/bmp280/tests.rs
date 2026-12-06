@@ -231,3 +231,39 @@ fn filter_x16_and_500ms_standby_step_response_matches_table_6_and_11() {
         samples[21]
     );
 }
+
+/// BST-BMP280-DS001-26 §4.3.2: writing `0xB6` to `reset` runs "the complete power-on-reset
+/// procedure". The supplies stay up, so the part keeps answering I2C, and every register reads
+/// its Table 18 reset state.
+#[test]
+fn soft_reset_restores_table_18_and_keeps_answering() {
+    let mut b = Bench::new(20.0, 101_325.0);
+    assert_eq!(b.write_reg(0xF5, 0x90), None);
+    assert_eq!(b.write_reg(0xF4, 0x57), None);
+    b.run_to(40_000_000_000);
+    assert_eq!(b.read_temp_c100(), 2_000);
+
+    assert_eq!(b.write_reg(0xE0, 0xB6), None);
+    assert!(b.dev.awake(), "the supplies are up, so I2C still answers");
+    for (reg, reset) in [
+        (0xD0, 0x58),
+        (0xE0, 0x00),
+        (0xF3, 0x00),
+        (0xF4, 0x00),
+        (0xF5, 0x00),
+        (0xF7, 0x80),
+        (0xF8, 0x00),
+        (0xF9, 0x00),
+        (0xFA, 0x80),
+        (0xFB, 0x00),
+        (0xFC, 0x00),
+    ] {
+        assert_eq!(b.read_reg(reg), reset, "{reg:#04x}");
+    }
+
+    // A forced measurement after the reset runs as after power-on.
+    b.temp_c = 25.0;
+    assert_eq!(b.write_reg(0xF4, 0x25), None);
+    b.run_to(80_000_000_000);
+    assert_eq!(b.read_temp_c100(), 2_500);
+}

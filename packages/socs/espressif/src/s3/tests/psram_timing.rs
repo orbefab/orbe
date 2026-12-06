@@ -1271,11 +1271,13 @@ fn gdma_falling_behind_spi2_at_80_mhz_ends_the_run() {
         probe.sram.push((LIST_PSRAM, list(LIST_PSRAM, TX_PSRAM)));
         probe.sram.push((LIST_SRAM, list(LIST_SRAM, TX_SRAM)));
         probe.spi2(80).dcache_drop().send(list_at);
+        // The program offset just past the store that sets `SPI_USR`.
+        let usr = probe.len;
         if misses {
             probe.contention(RAW, B2B_PAD, IDLE_GAP);
         }
         probe.wait_sent();
-        probe
+        (probe, usr)
     };
     // From PSRAM against misses back to back, or a stream of them: the run ends at the
     // transfer's end.
@@ -1294,7 +1296,8 @@ fn gdma_falling_behind_spi2_at_80_mhz_ends_the_run() {
         "{halt:?}"
     );
     assert_eq!(sent, 0);
-    let mut chip = probe(LIST_PSRAM, true).chip();
+    let (faulting, usr) = probe(LIST_PSRAM, true);
+    let mut chip = faulting.chip();
     let (halt, sent) = run_sending(&mut chip, 100_000);
     let Some(Halt::Fault(at, Fault::Setting("SPI2", Setting::DmaUnderflow, pc))) = halt else {
         panic!("{halt:?}");
@@ -1303,7 +1306,17 @@ fn gdma_falling_behind_spi2_at_80_mhz_ends_the_run() {
         sent, 0,
         "the transfer that underflowed never reaches the bus"
     );
-    assert_eq!(pc.core, CoreId::Pro);
+    // The underflow names the store that set `SPI_USR`: the PC is the instruction after it.
+    let entry = BASE + 4 * faulting.literals.len() as u32;
+    assert_eq!(
+        pc,
+        Pc {
+            core: CoreId::Pro,
+            pc: entry + usr
+        },
+        "{:#x}",
+        pc.pc
+    );
     // 32,768 bytes, 2 clocks each at 80 MHz, after the probe's setup.
     assert!(at > c(32_768 * 2 / 2), "{at:?}");
     let waits: Vec<i64> = pairs(&mut chip, RAW, B2B)
@@ -1328,7 +1341,7 @@ fn gdma_falling_behind_spi2_at_80_mhz_ends_the_run() {
 
     // Alone, from PSRAM, and against misses, from SRAM, the transfer runs to its end and goes.
     for (list_at, misses) in [(LIST_PSRAM, false), (LIST_SRAM, true)] {
-        let mut chip = probe(list_at, misses).chip();
+        let mut chip = probe(list_at, misses).0.chip();
         assert_eq!(
             run_sending(&mut chip, 100_000),
             (None, 1),
