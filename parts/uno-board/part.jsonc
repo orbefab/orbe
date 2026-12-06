@@ -42,7 +42,7 @@
   "params": {
     "firmware": {}, // the scene must set it, as `"firmware": "build/button.ino.hex"`
   },
-  "ground": "usb.GND",
+  "ground": "mcu.GND", // on the net every ground trace joins
   "parts": {
     "usb": { "type": "usb-b-socket" }, // CN1
     "usb_fuse": { "type": "ptc-fuse-1812" }, // F1

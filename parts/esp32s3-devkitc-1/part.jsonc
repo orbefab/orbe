@@ -49,7 +49,7 @@
     "tactile-switch-ntc013": "0.2.2", "usb-micro-b": "0.3.0"
   },
   "params": { "app": {}, "partitions": {} },
-  "ground": "j2.GND",
+  "ground": "mod.GND", // on the net every ground trace joins
   "parts": {
     "mod": { "type": "esp32s3-wroom-1-n16r8", "app": { "param": "app" }, "partitions": { "param": "partitions" } },
     "ldo": { "type": "sgm2212-sot223" },

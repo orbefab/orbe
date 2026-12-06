@@ -29,7 +29,7 @@
   "params": {
     "firmware": {}, // the scene must set it, as `"firmware": "build/button.ino.hex"`
   },
-  "ground": "usb.GND",
+  "ground": "mcu.GND", // on the net every ground trace joins
   "parts": {
     "usb": { "type": "usb-mini-b" },
     "j1": { "type": "pin-header-1x15" }, // right row, Nano leads 1 to 15
