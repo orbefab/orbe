@@ -240,11 +240,7 @@ mod tests {
     fn every_orbe_command_in_the_skills_and_the_stub_parses() {
         let stub = include_str!("../../../skills/orbe/SKILL.md");
         let mut seen = 0;
-        for text in SKILLS
-            .iter()
-            .map(|skill| skill.text())
-            .chain([stub])
-        {
+        for text in SKILLS.iter().map(|skill| skill.text()).chain([stub]) {
             for line in command_lines(text) {
                 check_line(&line);
                 seen += 1;
@@ -604,11 +600,7 @@ mod tests {
     }
 
     fn drawn(id: &str) -> orbe_scene::View {
-        orbe_scene::view(
-            &one_part(id),
-            Path::new("scene.jsonc"),
-        )
-        .unwrap_or_else(|found| {
+        orbe_scene::view(&one_part(id), Path::new("scene.jsonc")).unwrap_or_else(|found| {
             panic!(
                 "{id}: {}",
                 found
