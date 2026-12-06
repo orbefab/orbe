@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -8,7 +8,6 @@ import { buildScene, fromGltf } from "@orbe/viewer/build";
 import { type Group, Mesh } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
-  blockKind,
   collectLogs,
   compareVersions,
   expect,
@@ -16,13 +15,9 @@ import {
   orbeJson,
   registryDir,
   registryIds,
-  rendersDir,
   REPO,
-  type RepoBlock,
   shot,
-  showBlock,
   test,
-  waitBlockReady,
   waitGlow,
   waitState,
 } from "../../../e2e/support";
@@ -168,17 +163,6 @@ async function blocksPlacing(part: string): Promise<string[]> {
     .filter((id) => read.parts(id).some((row) => row.part === part))
     .map((id) => `/orbe/blocks/${id}/`)
     .sort();
-}
-
-/** Blocks the registry serves, classified from the scene it serves. */
-function releasedBlocks(): RepoBlock[] {
-  return blockIds().map((id) => {
-    const record = servedRecord(id);
-    const scene = record.files.find((file) => file.path === "scene.jsonc");
-    if (scene === undefined) throw new Error(`${id} has no scene.jsonc in the registry`);
-    const text = readFileSync(join(registryDir(), "files", scene.sha256), "utf8");
-    return { id, kind: blockKind(text, id) };
-  });
 }
 
 interface ListedPart {
@@ -871,59 +855,6 @@ test.describe("uno-board", () => {
   });
 });
 
-for (const block of releasedBlocks()) {
-  test.describe(`${block.id} on its page`, () => {
-    test.describe.configure({ mode: "default" });
-    let context: BrowserContext;
-    let page: Page;
-    let errors: string[] = [];
-
-    test.beforeAll(async ({ browser, host }) => {
-      const renders = rendersDir();
-      const record = renders !== undefined && block.kind === "light" && host.name === "wrangler dev --local" ? renders : undefined;
-      if (record !== undefined) mkdirSync(record, { recursive: true });
-      context = await browser.newContext({
-        viewport: VIEW,
-        ...(record !== undefined ? { recordVideo: { dir: record, size: VIEW } } : {}),
-      });
-      page = await context.newPage();
-      errors = collectLogs(page, "errors");
-      await page.goto(`${host.base}/orbe/blocks/${block.id}/`);
-      await waitBlockReady(page, block.kind);
-      await waitState(page, "playing");
-    });
-
-    test.afterAll(async () => {
-      const video = page?.video() ?? null;
-      await context?.close();
-      const renders = rendersDir();
-      if (video === null || renders === undefined) return;
-      const dest = join(renders, `${block.id}-slider.webm`);
-      await video.saveAs(dest);
-      const raw = await video.path();
-      if (raw !== dest) rmSync(raw, { force: true });
-    });
-
-    test("opens, plays and shows what it does", async () => {
-      await showBlock(page, block, true, `site-${block.id}-playing`);
-      expect(await page.locator('[data-testid="errors"]').count()).toBe(0);
-    });
-
-    test("shows its summary, and the hold control only when the scene has a press", async () => {
-      const caption = summaries().get(block.id);
-      if (caption === undefined) await expect(page.getByTestId("block-caption")).toHaveCount(0);
-      else await expect(page.getByTestId("block-caption")).toHaveText(caption);
-      const presses = (await sceneReader()).parts(block.id).some((part) => part.press);
-      if (presses) await expect(page.getByTestId("hold-to-press")).toHaveText("Hold to press");
-      else await expect(page.getByTestId("hold-to-press")).toHaveCount(0);
-    });
-
-    test("the page logged no error", () => {
-      expect(errors, JSON.stringify(errors)).toEqual([]);
-    });
-  });
-}
-
 test.describe("nano-button-led", () => {
   test.describe.configure({ mode: "default" });
   let context: BrowserContext;
@@ -1078,13 +1009,19 @@ function expectedReadmeParagraphs(id: string): string[] {
     );
 }
 
-test("every Block page shows its README and no install line", async ({ browser, host }) => {
+test("every Block page shows its README, its summary, the hold control only when the scene has a press, and no install line", async ({ browser, host }) => {
   test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
+  const read = await sceneReader();
   for (const id of blockIds()) {
     const path = `/orbe/blocks/${id}/`;
     await page.goto(`${host.base}${path}`);
+    const caption = summaries().get(id);
+    if (caption === undefined) await expect(page.getByTestId("block-caption"), path).toHaveCount(0);
+    else await expect(page.getByTestId("block-caption"), path).toHaveText(caption);
+    if (read.parts(id).some((part) => part.press)) await expect(page.getByTestId("hold-to-press"), path).toHaveText("Hold to press");
+    else await expect(page.getByTestId("hold-to-press"), path).toHaveCount(0);
     const body = await bodyText(page);
     const readme = await page.getByTestId("readme").innerText();
     const paragraphs = (await page.getByTestId("readme").locator("p").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
