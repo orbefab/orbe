@@ -973,6 +973,66 @@ mod tests {
     }
 
     #[test]
+    fn sector_block_and_chip_erase_work_with_sheet_times_and_pms_split_address() {
+        let mut f = flash(vec![0x5a; flash::BLOCK_64K * 2]);
+        let mut spi1 = spi1();
+
+        // Sector erase via ESP32-S3 PMS split address (16-bit ADDR + 1-byte MOSI).
+        let t = Tick(0);
+        spi1.write(t, CMD, FLASH_WREN, Some(&mut f)).unwrap();
+        spi1.write(t, USER1, 15 << 26, Some(&mut f)).unwrap();
+        spi1.write(t, ADDR, 0x0010, Some(&mut f)).unwrap();
+        spi1.write(t, MOSI_DLEN, 7, Some(&mut f)).unwrap();
+        spi1.write(t, W0, 0x34, Some(&mut f)).unwrap();
+        spi1.write(t, USER, USR_COMMAND | USR_ADDR | USR_MOSI, Some(&mut f))
+            .unwrap();
+        spi1.write(t, USER2, 7 << 28 | 0x20, Some(&mut f)).unwrap();
+        assert!(
+            spi1.write(t, CMD, USR | 1 << 17, Some(&mut f))
+                .unwrap()
+                .mutated
+        );
+        assert!(spi1.is_busy(Tick(T_SE - 1)));
+        assert!(!spi1.is_busy(Tick(T_SE)));
+        assert_eq!(f.read(0x1000, 4), Some(vec![0xff; 4]));
+        assert_eq!(f.read(0x0ffc, 4), Some(vec![0x5a; 4]));
+        assert_eq!(f.read(0x2000, 4), Some(vec![0x5a; 4]));
+
+        // 32 KB block erase (0x52) via 24-bit user command.
+        let t = Tick(T_SE);
+        spi1.write(t, CMD, FLASH_WREN, Some(&mut f)).unwrap();
+        spi1.write(t, USER1, 23 << 26, Some(&mut f)).unwrap();
+        spi1.write(t, ADDR, 0x0000_0100, Some(&mut f)).unwrap();
+        spi1.write(t, USER, USR_COMMAND | USR_ADDR, Some(&mut f))
+            .unwrap();
+        spi1.write(t, USER2, 7 << 28 | 0x52, Some(&mut f)).unwrap();
+        assert!(spi1.write(t, CMD, USR, Some(&mut f)).unwrap().mutated);
+        assert!(spi1.is_busy(Tick(t.0 + T_BE_32K - 1)));
+        assert!(!spi1.is_busy(Tick(t.0 + T_BE_32K)));
+        assert_eq!(f.read(0x0000, 1), Some(vec![0xff]));
+        assert_eq!(f.read(0x7fff, 1), Some(vec![0xff]));
+        assert_eq!(f.read(0x8000, 1), Some(vec![0x5a]));
+
+        // 64 KB block erase via fixed FLASH_BE.
+        let t = Tick(t.0 + T_BE_32K);
+        spi1.write(t, CMD, FLASH_WREN, Some(&mut f)).unwrap();
+        spi1.write(t, ADDR, 0x0000_9000, Some(&mut f)).unwrap();
+        assert!(spi1.write(t, CMD, FLASH_BE, Some(&mut f)).unwrap().mutated);
+        assert!(spi1.is_busy(Tick(t.0 + T_BE_64K - 1)));
+        assert!(!spi1.is_busy(Tick(t.0 + T_BE_64K)));
+        assert_eq!(f.read(0x8000, 1), Some(vec![0xff]));
+        assert_eq!(f.read(flash::BLOCK_64K, 1), Some(vec![0x5a]));
+
+        // Chip erase via fixed FLASH_CE.
+        let t = Tick(t.0 + T_BE_64K);
+        spi1.write(t, CMD, FLASH_WREN, Some(&mut f)).unwrap();
+        assert!(spi1.write(t, CMD, FLASH_CE, Some(&mut f)).unwrap().mutated);
+        assert!(spi1.is_busy(Tick(t.0 + T_CE - 1)));
+        assert!(!spi1.is_busy(Tick(t.0 + T_CE)));
+        assert_eq!(f.read(flash::BLOCK_64K, 1), Some(vec![0xff]));
+    }
+
+    #[test]
     fn unsupported_fixed_commands_lengths_and_modes_fail_loudly() {
         let mut f = flash(vec![0xff; flash::SECTOR]);
         assert_eq!(

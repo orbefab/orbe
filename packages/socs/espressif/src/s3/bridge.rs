@@ -2124,6 +2124,96 @@ mod tests {
         }
     }
 
+    /// When one UART's TX idle gap ends on the exact tick another UART has a moving TX edge,
+    /// `settle_uart` must also queue the newly started byte's start-bit edge in the same `Moved`
+    /// halt rather than leaving it for a second stop at the same time.
+    #[test]
+    fn a_uart_idle_gap_start_on_another_uarts_edge_tick_lands_in_one_stop() {
+        const UART0: u32 = 0x6000_0000;
+        const UART1: u32 = 0x6001_0000;
+        const GPIO: u32 = 0x6000_4000;
+        const IO_MUX: u32 = 0x6000_9000;
+        const SYSTEM: u32 = 0x600c_0000;
+        // UART1 starts two stores (72 ticks) before UART0. UART0 finishes byte 1 at t0 + 3600 and
+        // holds a 3-bit idle gap through t0 + 4680 == t1 + 4752 == t1 + 12*396 (UART1 byte 2's
+        // bit-1 falling edge). The tail waits into the idle gap and queues UART0's second byte.
+        let stores = [
+            (SYSTEM + 0x18, 0xf9c1_e06f),
+            (IO_MUX + 4 + 4 * 43, 1 << 12),
+            (GPIO + 0x554 + 4 * 43, 12),
+            (IO_MUX + 4 + 4 * 16, 1 << 12),
+            (GPIO + 0x554 + 4 * 16, 15),
+            (UART0 + 0x78, (3 << 20) | (1 << 22) | (1 << 24) | (1 << 25)),
+            (UART0 + 0x14, 30),
+            (UART0 + 0x48, 256 | (3 << 10)),
+            (UART1 + 0x78, (3 << 20) | (1 << 22) | (1 << 24) | (1 << 25)),
+            (UART1 + 0x14, 33),
+            (UART1 + 0x48, 256),
+            (UART1, 0x55),
+            (UART1, 0x55),
+            (UART0, 0x55),
+        ];
+        // `a2` holds `UART0` from the last store. Wait 85 loop iterations (~4080 ticks, inside
+        // UART0's idle gap [t0+3600, t0+4680]), then write `0xaa` to `UART0` and spin.
+        // `movi a7, 85`, `addi a7, a7, -1`, `bnez a7, -3`, `movi a6, 0xaa`, `s32i a6, a2, 0`, `j .`
+        let tail = [
+            0x72, 0xa0, 0x55, 0x72, 0xc7, 0xff, 0x56, 0x97, 0xff, 0x62, 0xa0, 0xaa, 0x62, 0x62,
+            0x00, 0x06, 0xff, 0xff,
+        ];
+        let build = || {
+            Bridge::new(
+                chip_with_tail(&[43, 16], &[], &stores, &tail),
+                vec![43, 16],
+                [],
+            )
+        };
+        let end = Time::from_ps(30_000_000);
+        let straight = run_two_pin(build(), &[], end);
+
+        let u0_frames: Vec<(u8, Time, Time)> = straight
+            .1
+            .iter()
+            .filter(|&&(usart, ..)| usart == 1)
+            .map(|&(_, b, start, end)| (b, start, end))
+            .collect();
+        let u1_frames: Vec<(u8, Time, Time)> = straight
+            .1
+            .iter()
+            .filter(|&&(usart, ..)| usart == 2)
+            .map(|&(_, b, start, end)| (b, start, end))
+            .collect();
+        assert_eq!(
+            u0_frames.iter().map(|&(b, ..)| b).collect::<Vec<_>>(),
+            vec![0x55, 0xaa]
+        );
+        assert_eq!(
+            u1_frames.iter().map(|&(b, ..)| b).collect::<Vec<_>>(),
+            vec![0x55, 0x55]
+        );
+
+        let both_moved: Vec<Time> = straight
+            .0
+            .windows(2)
+            .filter(|w| w[0].1[0] != w[1].1[0] && w[0].1[1] != w[1].1[1])
+            .map(|w| w[1].0)
+            .collect();
+        let idle_start = u0_frames[1].1;
+        assert!(
+            both_moved.contains(&idle_start),
+            "expected UART0 idle-gap start ({idle_start:?}) to tie with UART1 edge: {both_moved:?}"
+        );
+        for &tie in &both_moved {
+            for delta in [2085u64, 2084, 2083, 1, 0] {
+                let split = Time::from_ps(tie.as_ps().saturating_sub(delta));
+                assert_eq!(
+                    run_two_pin(build(), &[split], end),
+                    straight,
+                    "split at {split:?} near tie {tie:?}"
+                );
+            }
+        }
+    }
+
     /// Pulling `CHIP_PU` low holds the chip in reset and releases all drives 1 ps later without
     /// mutating drives inside `input`; releasing `CHIP_PU` high restarts the firmware from entry
     /// with `RTC_CNTL_RESET_STATE_REG` holding `POWERON_RESET` (`0x01`).
