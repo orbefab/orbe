@@ -11,6 +11,10 @@
 # `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`.
 # `orbe-avr` and `orbe-microchip` are in that workspace run. Pass `--partition <spec>` (such as
 # `hash:1/2`) after `rust` to run one nextest shard.
+# `rust-archive <file>` builds those test binaries once into a nextest archive and runs nothing.
+# `rust --archive-file <file>` runs them from that archive without building. It extracts into
+# `target/` here, where the binaries the tests start were built, so build and run it from the
+# same checkout path with the default target folder, as CI does.
 # `full` first fetches the capture orbe-net's WPA2-PSK replay test reads, which skips without it.
 # `viewer` runs `check-viewer.sh`, `check-viewer-e2e.sh`, `check-block.sh` and `check-headed.sh`.
 # `web` runs `viewer`, then `site-port.test.sh`, `check-site.sh` and `check-engines.sh`,
@@ -40,7 +44,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "usage: scripts/check.sh lint|fast|rust [--partition <spec>]|full|web|viewer|engine-circuits|engine-wasm" >&2
+  echo "usage: scripts/check.sh lint|fast|rust [--partition <spec>] [--archive-file <file>]|rust-archive <file>|full|web|viewer|engine-circuits|engine-wasm" >&2
   exit 2
 }
 
@@ -99,7 +103,18 @@ lint() {
 
 rust() {
   blobs=$(packages/engine/scripts/blobs.sh)
-  rust_tests --workspace "$@"
+  if [[ -n $archive ]]; then
+    # Cargo makes the folder CARGO_TARGET_TMPDIR names when it builds, and the archive leaves it out.
+    mkdir -p target/tmp
+    cargo nextest run --profile ci --archive-file "$archive" --workspace-remap "$PWD" \
+      --extract-to "$PWD" --extract-overwrite "$@"
+  else
+    rust_tests --workspace "$@"
+  fi
+}
+
+rust_archive() {
+  cargo nextest archive --workspace --locked --archive-file "$1"
 }
 
 engine_changed() {
@@ -205,6 +220,7 @@ web() {
 cmd=$1
 shift
 partition=""
+archive=""
 case "$cmd" in
   lint | fast | full | web | viewer | engine-circuits | engine-wasm)
     [[ $# -eq 0 ]] || usage
@@ -227,16 +243,28 @@ case "$cmd" in
           partition=$2
           shift 2
           ;;
+        --archive-file)
+          [[ $# -ge 2 && -f $2 ]] || {
+            echo "scripts/check.sh: --archive-file needs an archive that scripts/check.sh rust-archive wrote" >&2
+            exit 2
+          }
+          archive=$2
+          shift 2
+          ;;
         *) usage ;;
       esac
     done
+    ;;
+  rust-archive)
+    [[ $# -eq 1 ]] || usage
+    archive=$1
     ;;
   *) usage ;;
 esac
 
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
-check_lock "scripts/check.sh" "scripts/check.sh $cmd${partition:+ --partition $partition}"
+check_lock "scripts/check.sh" "scripts/check.sh $cmd${partition:+ --partition $partition}${archive:+ $archive}"
 
 case "$cmd" in
   lint) lint ;;
@@ -248,6 +276,10 @@ case "$cmd" in
     else
       rust
     fi
+    ;;
+  rust-archive)
+    need_nextest
+    rust_archive "$archive"
     ;;
   full) full ;;
   web) web ;;

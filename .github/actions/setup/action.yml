@@ -12,6 +12,9 @@ inputs:
   rust-targets:
     description: More rustup targets to add, separated by spaces.
     default: ""
+  cargo-cache:
+    description: Restore and save the cargo cache. A job that builds nothing turns it off.
+    default: "true"
   cargo-cache-key:
     description: rust-cache shared-key, for jobs that build the same crates.
     default: ""
@@ -132,7 +135,7 @@ runs:
         done
 
     - name: Cache cargo
-      if: inputs.rust == 'true'
+      if: inputs.rust == 'true' && inputs.cargo-cache == 'true'
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ". -> target"
