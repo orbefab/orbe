@@ -538,9 +538,74 @@ mod tests {
             .collect()
     }
 
+    /// Files of a Block whose scene holds one catalog part `id`. The scene file is
+    /// `scene.jsonc`. The Block reads `id` and the parts it uses from the repo's `parts/`.
+    fn one_part(id: &str) -> orbe_scene::Files {
+        let name = id.replace('-', "_");
+        let block = format!(
+            r#"{{ "format": 1, "block": "{id}", "version": "0.0.0", "title": "{id}", "board": "{id}", "license": "MIT" }}"#
+        );
+        let scene = format!(r#"{{ "format": 1, "parts": {{ "{name}": {{ "type": "{id}" }} }} }}"#);
+        orbe_scene::Files::memory([
+            (orbe_scene::BLOCK, block.into_bytes()),
+            ("scene.jsonc", scene.into_bytes()),
+        ])
+        .with_catalog(catalog_of(id))
+    }
+
+    /// The part `id` and every part its `uses` names, flat, as a Block's catalog.
+    fn catalog_of(root_id: &str) -> Vec<(String, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut pending = vec![root_id.to_string()];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let mut files = Vec::new();
+            published(&repo_parts().join(&id), "", &mut files);
+            if let Some((_, bytes)) = files.iter().find(|(rel, _)| rel == "part.jsonc") {
+                let text = std::str::from_utf8(bytes).unwrap();
+                let part = jsonc_parser::parse_to_serde_value::<serde_json::Value>(
+                    text,
+                    &jsonc_parser::ParseOptions::default(),
+                )
+                .unwrap();
+                if let Some(uses) = part.get("uses").and_then(serde_json::Value::as_object) {
+                    pending.extend(uses.keys().cloned());
+                }
+            }
+            out.extend(
+                files
+                    .into_iter()
+                    .map(|(rel, bytes)| (format!("{id}/{rel}"), bytes)),
+            );
+        }
+        out
+    }
+
+    /// The published files under `dir`, each by its `/`-separated path below `dir`.
+    fn published(dir: &Path, prefix: &str, files: &mut Vec<(String, Vec<u8>)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            let rel = format!("{prefix}{}", path.file_name().unwrap().to_str().unwrap());
+            if !orbe_scene::is_published(&rel) {
+                continue;
+            }
+            if path.is_dir() {
+                published(&path, &format!("{rel}/"), files);
+            } else {
+                files.push((rel, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+
     fn drawn(id: &str) -> orbe_scene::View {
         orbe_scene::view(
-            &orbe_scene::one_part(&repo_parts(), id),
+            &one_part(id),
             Path::new("scene.jsonc"),
         )
         .unwrap_or_else(|found| {

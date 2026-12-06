@@ -17,7 +17,6 @@ use crate::source::Span;
 use crate::syntax::Node;
 use crate::units::Unit;
 
-mod board;
 mod engine;
 mod footprint;
 mod lint;
@@ -27,7 +26,6 @@ mod plug;
 mod supply;
 mod view;
 
-pub use board::one_part;
 pub use map::{Amount, EnginePart, MapParam, MapPart, Reading, RefMap};
 pub use view::{Instance, PartData, PinWhy, Placement, View, Wire};
 

@@ -38,7 +38,7 @@ pub use breadboard::{PlugPart, breadboard_line};
 pub use catalog::Version;
 pub use circuit::{
     Amount, EnginePart, FilePath, Instance, MadeUp, MapParam, MapPart, Netlist, PartData, PinWhy,
-    Placement, Reading, RefMap, View, Wire, one_part,
+    Placement, Reading, RefMap, View, Wire,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
 pub use files::Files;
@@ -53,8 +53,7 @@ pub use outline::{
 };
 pub use params::on_step;
 pub use project::{
-    BLOCK, REGISTRY, folder_hash, hash_files, hex, is_registry_name, part_file, shell_join,
-    shell_word,
+    BLOCK, REGISTRY, hash_files, hex, is_registry_name, part_file, shell_word,
 };
 pub use published::is_published;
 /// The SI value of `text` in `unit`, using the grammar a scene param uses: `220`, `10k`,
@@ -110,27 +109,6 @@ fn utf8_file(files: &Folder, rel: &str) -> Option<String> {
 /// every error, sorted by file, line and column.
 pub fn read(files: &Files, scene: &Path) -> Result<Netlist, Vec<Diagnostic>> {
     compile(files, scene, false, None).map(|(netlist, _)| netlist)
-}
-
-/// The catalog part ids a scene names, including ids reached through other parts.
-/// A comment is not a name. The ids are in order. A missing catalog part is one of
-/// the ids. An id the catalog does not have, and any other finding, is the error.
-pub fn catalog_ids(files: &Files, scene: &Path) -> Result<Vec<String>, Vec<Diagnostic>> {
-    let mut findings = diagnostic::Findings::default();
-    let project = match project::load(files, scene, &mut findings) {
-        Ok(project) => project,
-        Err(sources) => return Err(findings.into_diagnostics(&sources)),
-    };
-    let diagnostics = findings.into_diagnostics(&project.sources);
-    let blocked = project.unknown_part
-        || diagnostics
-            .iter()
-            .any(|d| !matches!(d.code, Code::PartMissing));
-    if blocked {
-        Err(diagnostics)
-    } else {
-        Ok(project.catalog_ids.into_iter().collect())
-    }
 }
 
 /// What a viewer draws of a scene, read only as far as its instances, their params and its

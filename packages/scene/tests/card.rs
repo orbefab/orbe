@@ -9,7 +9,7 @@ use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 use sha2::{Digest, Sha256};
 
 use orbe_scene::{
-    builtin_blocks, card, catalog_cards, folder_hash, ids_with_segment, missing_fields, near_names,
+    builtin_blocks, card, catalog_cards, ids_with_segment, missing_fields, near_names,
     param_sentence, search, search_blocks,
 };
 
@@ -257,7 +257,7 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
 fn file_hashes_and_the_folder_hash_match_the_catalog() {
     for card in catalog_cards(&parts_dir()) {
         let dir = parts_dir().join(&card.name);
-        assert_eq!(card.hash, folder_hash(&dir).unwrap(), "{}", card.name);
+        assert_eq!(card.hash, common::folder_hash(&dir), "{}", card.name);
         for file in &card.files {
             let bytes = fs::read(dir.join(&file.path)).unwrap();
             assert_eq!(
