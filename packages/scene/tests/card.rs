@@ -1,4 +1,4 @@
-//! A card for every catalog part, and how search ranks them.
+//! A card for every catalog part.
 
 mod common;
 
@@ -8,10 +8,7 @@ use std::path::{Path, PathBuf};
 use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 use sha2::{Digest, Sha256};
 
-use orbe_scene::{
-    builtin_blocks, card, catalog_cards, ids_with_segment, missing_fields, near_names,
-    param_sentence, search, search_blocks,
-};
+use orbe_scene::{card, catalog_cards, missing_fields, param_sentence};
 
 fn parts_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../parts")
@@ -19,12 +16,6 @@ fn parts_dir() -> PathBuf {
 
 fn blocks_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../blocks")
-}
-
-fn title_word(title: &str, word: &str) -> bool {
-    title
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|have| have.eq_ignore_ascii_case(word))
 }
 
 #[test]
@@ -140,117 +131,6 @@ fn a_passive_a_chip_and_a_board_keep_only_what_their_files_say() {
     assert!(docs.iter().any(|doc| doc.url.is_some()));
     assert!(board.pins.iter().any(|pin| pin.refs.is_some()));
     assert!(board.buy.is_none());
-}
-
-#[test]
-fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
-    let led = search(&parts_dir(), "led");
-    let mut saw_rest = false;
-    let mut title_hits = Vec::new();
-    for card in &led {
-        if title_word(&card.title, "led") {
-            assert!(!saw_rest, "{}", card.name);
-            title_hits.push(card.name.as_str());
-        } else {
-            saw_rest = true;
-        }
-    }
-    assert_eq!(
-        title_hits,
-        [
-            "lcd1602-backlight",
-            "led-0603",
-            "led-0805",
-            "led-3mm",
-            "led-3mm-blue",
-            "led-3mm-green",
-            "led-3mm-white",
-            "led-3mm-yellow",
-            "led-5mm",
-            "led-5mm-blue",
-            "led-5mm-green",
-            "led-5mm-rgb-ca",
-            "led-5mm-rgb-cc",
-            "led-5mm-white",
-            "led-5mm-yellow",
-            "max7219-8x8",
-            "max7219-matrix-4in1",
-            "max7219-matrix-8x8",
-            "neopixel-ring-16",
-            "neopixel-stick-8",
-            "sk68xxmini-hs",
-            "ws2812b-5050",
-            "ws2812e-1313",
-        ]
-    );
-    let rest: Vec<&str> = led
-        .iter()
-        .skip(title_hits.len())
-        .map(|card| card.name.as_str())
-        .collect();
-    assert!(rest.contains(&"display-7seg-ca"));
-    assert!(rest.contains(&"esp32s3-devkitc-1"));
-    assert!(rest.windows(2).all(|pair| pair[0] < pair[1]));
-
-    assert_eq!(search(&parts_dir(), "led-5mm")[0].name, "led-5mm");
-    assert_eq!(search(&parts_dir(), "LED-5MM")[0].name, "led-5mm");
-
-    let resistors = search(&parts_dir(), "resistor");
-    let names: Vec<&str> = resistors.iter().map(|card| card.name.as_str()).collect();
-    assert_eq!(
-        &names[..4],
-        [
-            "potentiometer-wh148",
-            "resistor-0603",
-            "resistor-array-4x0603",
-            "resistor-axial",
-        ]
-    );
-
-    let switches = search(&parts_dir(), "switch");
-    let names: Vec<&str> = switches.iter().map(|card| card.name.as_str()).collect();
-    assert_eq!(
-        &names[..16],
-        [
-            "ec11-switch",
-            "joystick-ky023",
-            "joystick-ky023-switch",
-            "keypad-4x4",
-            "keypad-4x4-key",
-            "ky-040",
-            "nmos-irf520-to220",
-            "npn-2n2222-to92",
-            "npn-l8050-sot23",
-            "pmos-irf9540n-to220",
-            "pnp-2n3906-to92",
-            "sscm110100",
-            "tactile-switch-6mm",
-            "tactile-switch-ntc013",
-            "tactile-switch-smd",
-            "tactile-switch-ts42",
-        ]
-    );
-    let diode = names
-        .iter()
-        .position(|name| *name == "diode-cd1206")
-        .unwrap();
-    assert!(diode > 12, "{names:?}");
-
-    let boards = search(&parts_dir(), "board");
-    let names: Vec<&str> = boards.iter().map(|card| card.name.as_str()).collect();
-    assert_eq!(
-        &names[..4],
-        ["esp32s3-devkitc-1", "jc3636k718", "nano-board", "uno-board"]
-    );
-    let diode = names
-        .iter()
-        .position(|name| *name == "diode-1n4007")
-        .unwrap();
-    let resistor = names
-        .iter()
-        .position(|name| *name == "resistor-axial")
-        .unwrap();
-    assert!(diode > 1 && resistor > 1, "{names:?}");
 }
 
 #[test]
@@ -380,76 +260,6 @@ fn a_null_rating_stays_on_the_card_and_a_number_default_keeps_its_unit() {
 }
 
 #[test]
-fn one_id_segment_names_that_part_and_several_stay_a_list() {
-    let owned = |ids: &[&str]| -> Vec<String> { ids.iter().map(|id| (*id).to_string()).collect() };
-    assert_eq!(
-        ids_with_segment("1n4007", &parts_dir(), &blocks_dir()),
-        owned(&["diode-1n4007"])
-    );
-    assert_eq!(
-        ids_with_segment("1N4007", &parts_dir(), &blocks_dir()),
-        owned(&["diode-1n4007"])
-    );
-    assert_eq!(
-        ids_with_segment("switch", &parts_dir(), &blocks_dir()),
-        owned(&[
-            "ec11-switch",
-            "joystick-ky023-switch",
-            "tactile-switch-6mm",
-            "tactile-switch-ntc013",
-            "tactile-switch-smd",
-            "tactile-switch-ts42",
-        ])
-    );
-    assert!(ids_with_segment("not-a-part-zzzz", &parts_dir(), &blocks_dir()).is_empty());
-    assert_eq!(
-        ids_with_segment("fade", &parts_dir(), &blocks_dir()),
-        owned(&["nano-led-fade"])
-    );
-}
-
-#[test]
-fn search_finds_a_block_by_a_word_of_its_id() {
-    let fade = search_blocks(&parts_dir(), &blocks_dir(), "fade");
-    assert_eq!(fade.len(), 1);
-    assert_eq!(fade[0].name, "nano-led-fade");
-    assert_eq!(
-        near_names("nano-led-fad", &parts_dir(), &blocks_dir())
-            .first()
-            .map(String::as_str),
-        Some("nano-led-fade")
-    );
-    let names: Vec<String> = builtin_blocks(&parts_dir(), &blocks_dir())
-        .into_iter()
-        .map(|card| card.name)
-        .collect();
-    assert_eq!(names, common::block_ids());
-}
-
-#[test]
-fn an_unknown_id_names_the_closest_parts() {
-    assert!(card(&parts_dir(), "LED-5MM").is_none());
-    assert_eq!(
-        near_names("LED-5MM", &parts_dir(), &blocks_dir())
-            .first()
-            .map(String::as_str),
-        Some("led-5mm")
-    );
-    assert_eq!(
-        near_names("resistor-axil", &parts_dir(), &blocks_dir())
-            .first()
-            .map(String::as_str),
-        Some("resistor-axial")
-    );
-    assert!(
-        near_names("resistor-axial", &parts_dir(), &blocks_dir())
-            .iter()
-            .all(|id| id != "resistor-axial")
-    );
-    assert!(near_names("not-a-part-zzzz", &parts_dir(), &blocks_dir()).len() <= 8);
-}
-
-#[test]
 fn every_file_of_a_board_is_mit_or_apache() {
     let uno = card(&parts_dir(), "uno-board").unwrap();
     let licence = |path: &str| {
@@ -534,7 +344,7 @@ fn lcd1602_i2c_card_describes_its_pins_params_parts_and_readings() {
 }
 
 #[test]
-fn starter_kit_thermistor_and_batteries_show_ratings_and_match_search() {
+fn starter_kit_thermistor_and_batteries_show_ratings() {
     let ntc = card(&parts_dir(), "thermistor-ntc-10k").unwrap();
     assert!(ntc.ratings.iter().any(|rating| {
         rating.name == "power" && rating.value == Some(0.005) && rating.characterized
@@ -562,27 +372,10 @@ fn starter_kit_thermistor_and_batteries_show_ratings_and_match_search() {
                 == Some(0.25)
             && sustained.and_then(|s| s.get("peak")).is_none()
     }));
-    for (query, want) in [
-        ("thermistor", "thermistor-ntc-10k"),
-        ("NTC", "thermistor-ntc-10k"),
-        ("9V", "battery-9v"),
-        ("9 volt", "battery-9v"),
-        ("battery", "battery-9v"),
-        ("battery", "battery-aa-4x"),
-        ("AA", "battery-aa-4x"),
-        ("6 volt", "battery-aa-4x"),
-        ("double a", "battery-aa-4x"),
-    ] {
-        let hits = search(&parts_dir(), query);
-        assert!(
-            hits.iter().any(|card| card.name == want),
-            "query `{query}` missed `{want}`"
-        );
-    }
 }
 
 #[test]
-fn max7219_modules_show_pins_and_match_search() {
+fn max7219_modules_show_pins() {
     for id in ["max7219-matrix-8x8", "max7219-matrix-4in1"] {
         let module = card(&parts_dir(), id).unwrap();
         let pins: Vec<&str> = module.pins.iter().map(|p| p.name.as_str()).collect();
@@ -591,28 +384,10 @@ fn max7219_modules_show_pins_and_match_search() {
         }
         assert_eq!(module.license, "MIT OR Apache-2.0");
     }
-    for (query, want) in [
-        ("max7219", "max7219-matrix-8x8"),
-        ("max7219", "max7219-matrix-4in1"),
-        ("led matrix", "max7219-matrix-8x8"),
-        ("led matrix", "max7219-matrix-4in1"),
-        ("dot matrix", "max7219-matrix-8x8"),
-        ("dot matrix", "max7219-matrix-4in1"),
-        ("8x8", "max7219-matrix-8x8"),
-        ("8x8", "max7219-matrix-4in1"),
-        ("fc-16", "max7219-matrix-8x8"),
-        ("fc-16", "max7219-matrix-4in1"),
-    ] {
-        let hits = search(&parts_dir(), query);
-        assert!(
-            hits.iter().any(|card| card.name == want),
-            "query `{query}` missed `{want}`"
-        );
-    }
 }
 
 #[test]
-fn starter_kit_rgb_ring_and_joystick_show_ratings_and_match_search() {
+fn starter_kit_rgb_ring_and_joystick_show_ratings() {
     for id in ["led-5mm-rgb-cc", "led-5mm-rgb-ca"] {
         let rgb = card(&parts_dir(), id).unwrap();
         let pin_names: Vec<&str> = rgb.pins.iter().map(|pin| pin.name.as_str()).collect();
@@ -665,27 +440,10 @@ fn starter_kit_rgb_ring_and_joystick_show_ratings_and_match_search() {
         "joystick-ky023 ratings: {:?}",
         joy.ratings
     );
-
-    for (query, want) in [
-        ("rgb led", "led-5mm-rgb-cc"),
-        ("rgb led", "led-5mm-rgb-ca"),
-        ("common anode", "led-5mm-rgb-ca"),
-        ("common cathode", "led-5mm-rgb-cc"),
-        ("neopixel ring", "neopixel-ring-16"),
-        ("ws2812 ring", "neopixel-ring-16"),
-        ("joystick", "joystick-ky023"),
-        ("thumbstick", "joystick-ky023"),
-    ] {
-        let hits = search(&parts_dir(), query);
-        assert!(
-            hits.iter().any(|card| card.name == want),
-            "query `{query}` missed `{want}`"
-        );
-    }
 }
 
 #[test]
-fn tmp36_shows_ratings_pins_and_matches_search() {
+fn tmp36_shows_ratings_and_pins() {
     let tmp = card(&parts_dir(), "tmp36").unwrap();
     let pin_names: Vec<&str> = tmp.pins.iter().map(|pin| pin.name.as_str()).collect();
     assert_eq!(pin_names, ["VS", "VOUT", "GND"]);
@@ -704,25 +462,10 @@ fn tmp36_shows_ratings_pins_and_matches_search() {
             tmp.ratings
         );
     }
-    for query in [
-        "tmp36",
-        "temperature",
-        "thermometer",
-        "sensor",
-        "analog",
-        "to-92",
-        "through-hole",
-    ] {
-        let hits = search(&parts_dir(), query);
-        assert!(
-            hits.iter().any(|card| card.name == "tmp36"),
-            "query `{query}` missed `tmp36`"
-        );
-    }
 }
 
 #[test]
-fn keypad_and_search_aliases_show_ratings_and_normalize_separators() {
+fn keypad_shows_pins_and_ratings() {
     let pad = card(&parts_dir(), "keypad-4x4").unwrap();
     let pin_names: Vec<&str> = pad.pins.iter().map(|pin| pin.name.as_str()).collect();
     assert_eq!(pin_names, ["R1", "R2", "R3", "R4", "C1", "C2", "C3", "C4"]);
@@ -740,70 +483,6 @@ fn keypad_and_search_aliases_show_ratings_and_normalize_separators() {
             .any(|r| r.name == "voltage" && r.value == Some(24.0) && !r.characterized),
         "keypad-4x4 ratings: {:?}",
         pad.ratings
-    );
-
-    for (query, want) in [
-        ("keypad", "keypad-4x4"),
-        ("4x4", "keypad-4x4"),
-        ("membrane", "keypad-4x4"),
-        ("ws2812b", "neopixel-stick-8"),
-        ("sk6812", "neopixel-stick-8"),
-        ("arduino", "uno-board"),
-        ("arduino", "nano-board"),
-        ("pushbutton", "tactile-switch-6mm"),
-        ("push-button", "tactile-switch-6mm"),
-        ("opamp", "lm358-dip8"),
-        ("op-amp", "lm358-dip8"),
-        ("comparator", "lm358-dip8"),
-        ("photocell", "ldr-5mm"),
-        ("barometer", "gy-bmp280"),
-        ("altimeter", "bmp280"),
-        ("thermometer", "dht22"),
-        ("thermometer", "gy-bmp280"),
-        ("hygrometer", "dht22"),
-        ("pot", "potentiometer-wh148"),
-        ("dial", "potentiometer-wh148"),
-        ("speaker", "buzzer-12mm"),
-        ("beeper", "buzzer-12mm"),
-        ("595", "hc595-dip16"),
-        ("shiftregister", "hc595-dip16"),
-        ("dc-jack", "barrel-jack-dc21"),
-        ("dcjack", "barrel-jack-dc21"),
-        ("liquidcrystal", "lcd1602-i2c"),
-        ("7seg", "display-7seg-cc"),
-        ("7-seg", "display-7seg-cc"),
-        ("ky023", "joystick-ky023"),
-        ("ky040", "ky-040"),
-        ("rotary encoder", "ky-040"),
-        ("quadrature", "ky-040"),
-        ("esp32", "esp32s3-devkitc-1"),
-        ("esp32s3", "esp32s3-devkitc-1"),
-        ("board", "esp32s3-devkitc-1"),
-    ] {
-        let hits = search(&parts_dir(), query);
-        assert!(
-            hits.iter().any(|card| card.name == want),
-            "query `{query}` missed `{want}` (got: {:?})",
-            hits.iter().map(|c| &c.name).collect::<Vec<_>>()
-        );
-    }
-    // Honest negatives: BMP280 has no humidity and magnetic buzzer is not piezo.
-    assert!(
-        !search(&parts_dir(), "bme280")
-            .iter()
-            .any(|c| c.name == "gy-bmp280" || c.name == "bmp280")
-    );
-    assert!(
-        !search(&parts_dir(), "piezo")
-            .iter()
-            .any(|c| c.name == "buzzer-12mm")
-    );
-    // Normalization must not glue across a space boundary to create false substring hits
-    // (for example "common anode" must not match "nano").
-    assert!(
-        !search(&parts_dir(), "nano")
-            .iter()
-            .any(|c| c.name == "display-7seg-ca" || c.name == "led-5mm-rgb-ca")
     );
 }
 

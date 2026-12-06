@@ -9,7 +9,6 @@
 //!
 //! [`Files`] says where those files are read from.
 
-mod blocks;
 mod breadboard;
 mod buy;
 mod catalog;
@@ -52,9 +51,7 @@ pub use outline::{
     passed_to,
 };
 pub use params::on_step;
-pub use project::{
-    BLOCK, REGISTRY, hash_files, hex, is_registry_name, part_file, shell_word,
-};
+pub use project::{BLOCK, REGISTRY, hash_files, hex, is_registry_name, part_file, shell_word};
 pub use published::is_published;
 /// The SI value of `text` in `unit`, using the grammar a scene param uses: `220`, `10k`,
 /// `10kohm`, `4.7 kΩ`, `3.3V`. `unit` is the part file's unit, such as `V`, `ohm` or `1`.
@@ -76,9 +73,8 @@ pub fn quantity_example(unit: &str) -> &'static str {
 
 pub use summary::{
     BlockCard, Buy, Card, CardFile, Choice, Doc, Folder, Holes, Literal, Missing, NotSimulated,
-    Param, Pin, Rating, Real, Threshold, block_card, builtin_block, builtin_blocks, card, cards,
-    catalog_cards, folders_in, ids_with_segment, missing_fields, near_names, param_sentence,
-    search, search_blocks, si_amount,
+    Param, Pin, Rating, Real, Threshold, block_card, card, cards, catalog_cards, folders_in,
+    missing_fields, param_sentence, si_amount,
 };
 
 /// Findings the part-file reader reports for `parts/<id>/part.jsonc` in `files`. [`read`] uses
