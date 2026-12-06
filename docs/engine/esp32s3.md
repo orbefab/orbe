@@ -305,5 +305,3 @@ Run `scripts/diff-esp32s3.sh --list` to print the current table. The check cover
 - **GPIO pull-up inputs:** `esp32s3-stock-button` (`esp32s3.iomux` is unimplemented in QEMU, so `INPUT_PULLUP` reads LOW).
 - **Wi-Fi radio:** `esp32s3-stock-station`, `esp32s3-stock-adc2wifi`, `esp32s3-stock-tcp`, `esp32s3-stock-http`, `esp32s3-stock-https` and `esp32s3-stock-mqtt` (`-nic none` has no Wi-Fi radio or access point).
 - **Duplicate `hello_world` fixtures:** `packages/scene/tests/fixtures/esp32s3-devkitc` and `packages/scene/tests/fixtures/esp32s3-hello` carry the exact same `app.bin` and `partitions.bin` as `packages/engine/tests/circuits/esp32s3-hello`.
-
-`packages/engine/scripts/tests/test_diff_esp32s3.py` checks the normalization, panic/watchdog/reboot detection, periodic rate tolerance, timeout handling, and that every ESP32-S3 fixture, circuit, and DevKitC Block in the repo is either covered or listed as excluded.
