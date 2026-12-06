@@ -545,7 +545,14 @@ pub fn path_problem(path: &str) -> Option<&'static str> {
         if segment.len() > 255 {
             return Some("a name longer than the 255 bytes a disk holds");
         }
-        if is_device(segment.split('.').next().unwrap_or(segment)) {
+        // Windows drops the spaces before the first dot too, so `con .txt` is the device.
+        if is_device(
+            segment
+                .split('.')
+                .next()
+                .unwrap_or(segment)
+                .trim_end_matches(' '),
+        ) {
             return Some("a name Windows keeps for a device");
         }
     }
@@ -646,15 +653,45 @@ pub fn read_index(bytes: &[u8]) -> Result<Index, String> {
 /// record URL.
 pub fn read_item(bytes: &[u8]) -> Result<Item, String> {
     let item: Item = parse_clean(bytes, "a registry record")?;
+    head_problem(&item)?;
     block_files_problem(&item)?;
     Ok(item)
 }
 
-/// Why a client would refuse `item`: a text field holds a control character, or a Block lists
-/// a file a Block does not ship. The sentence is the detail after the record URL.
+/// Why a client would refuse `item`: a text field holds a control character, its name is not an
+/// id, its hash is not a folder hash, or a Block lists a file a Block does not ship. The
+/// sentence is the detail after the record URL.
 pub fn validate_item(item: &Item) -> Result<(), String> {
     control_problem(&serde_json::to_value(item).expect("a record serializes"))?;
+    head_problem(item)?;
     block_files_problem(item)
+}
+
+/// Whether `name` is an item's id: [`orbe_scene::is_id`] and none of [`RESERVED`].
+fn is_item_id(name: &str) -> bool {
+    orbe_scene::is_id(name) && !RESERVED.contains(&name)
+}
+
+/// Whether `text` is a SHA-256 in lowercase hex.
+fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn head_problem(item: &Item) -> Result<(), String> {
+    let head = item.head();
+    if !is_item_id(&head.name) {
+        return Err(format!(
+            "is named `{}`, which is not an id: kebab case, starting with a letter, at most 64 characters",
+            head.name
+        ));
+    }
+    if !head.hash.strip_prefix("sha256:").is_some_and(is_sha256) {
+        return Err(format!(
+            "has the hash `{}`, and a folder hash is `sha256:` and 64 lowercase hex digits",
+            head.hash
+        ));
+    }
+    Ok(())
 }
 
 fn block_files_problem(item: &Item) -> Result<(), String> {
@@ -676,11 +713,20 @@ fn block_files_problem(item: &Item) -> Result<(), String> {
 }
 
 /// Why the file at `path`, with `bytes`, is not text a registry serves. A `.jsonc`, `.json`,
-/// `.md`, `.test` or `.screen` file is text orbe reads or a project shows, so it is UTF-8 with
-/// no [`control_char`], written or, in JSON, escaped. `None` for every other file.
+/// `.md`, `.test`, `.screen`, `.ino`, `.h`, `.c` or `.cpp` file, in any case, and a `NOTICE`,
+/// is text orbe reads or a project shows, so it is UTF-8 with no [`control_char`], written or,
+/// in JSON, escaped. A `.json` or `.jsonc` file parses. `None` for every other file.
 pub fn text_problem(path: &str, bytes: &[u8]) -> Option<String> {
-    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
-    if !["jsonc", "json", "md", "test", "screen"].contains(&extension) {
+    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    let extension = name
+        .rsplit_once('.')
+        .map_or(String::new(), |(_, extension)| {
+            extension.to_ascii_lowercase()
+        });
+    let text_kinds = [
+        "jsonc", "json", "md", "test", "screen", "ino", "h", "c", "cpp",
+    ];
+    if !text_kinds.contains(&extension.as_str()) && name != "NOTICE" {
         return None;
     }
     let Ok(text) = std::str::from_utf8(bytes) else {
@@ -692,11 +738,16 @@ pub fn text_problem(path: &str, bytes: &[u8]) -> Option<String> {
                 .to_string(),
         );
     }
-    if matches!(extension, "jsonc" | "json")
-        && let Ok(Some(value)) =
-            jsonc_parser::parse_to_serde_value(text, &jsonc_parser::ParseOptions::default())
-    {
-        return control_problem(&value).err();
+    if matches!(extension.as_str(), "jsonc" | "json") {
+        // A file that does not parse is refused here, since its escapes were never read.
+        return match jsonc_parser::parse_to_serde_value(
+            text,
+            &jsonc_parser::ParseOptions::default(),
+        ) {
+            Ok(Some(value)) => control_problem(&value).err(),
+            Ok(None) => None,
+            Err(error) => Some(format!("is not JSON: {error}")),
+        };
     }
     None
 }
@@ -797,8 +848,33 @@ fn linked(path: &Path) -> Error {
 /// Why an index is not one a client can install from. The sentence is the detail after the
 /// index URL: `lists …`.
 pub fn validate_index(index: &Index) -> Result<(), String> {
+    if !orbe_scene::is_registry_name(&index.name) {
+        return Err(format!(
+            "names the registry `{}`, and a registry's name is `@` and an id",
+            index.name
+        ));
+    }
+    if let Some(homepage) = &index.homepage
+        && !homepage.starts_with("https://")
+    {
+        return Err(format!(
+            "gives the homepage `{homepage}`, which is not an https URL"
+        ));
+    }
     let mut seen = BTreeSet::new();
     for row in &index.items {
+        if !is_item_id(&row.name) {
+            return Err(format!(
+                "lists `{}`, which is not an id: kebab case, starting with a letter, at most 64 characters",
+                row.name
+            ));
+        }
+        if !is_sha256(&row.sha256) {
+            return Err(format!(
+                "lists `{}` with the SHA-256 `{}`, which is not 64 lowercase hex digits",
+                row.name, row.sha256
+            ));
+        }
         if !seen.insert((row.name.clone(), row.version.clone())) {
             return Err(format!("lists `{}@{}` twice", row.name, row.version));
         }
@@ -848,6 +924,13 @@ pub fn validate_record(
             return Err(format!(
                 "lists `{other}` and `{}`, which are one file on a disk that ignores case",
                 file.path
+            ));
+        }
+        // A hash that is not hex could put `..` in the file's URL.
+        if !is_sha256(&file.sha256) {
+            return Err(format!(
+                "lists `{}` with the SHA-256 `{}`, which is not 64 lowercase hex digits",
+                file.path, file.sha256
             ));
         }
         let want = file_url(&file.sha256);

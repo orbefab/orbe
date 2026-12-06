@@ -2456,16 +2456,19 @@ fn index_url() -> String {
     template.replacen("{name}", "index", 1)
 }
 
+/// `rel`, a URL a registry document gives, resolved against `base`, the document's URL. A
+/// registry names only URLs beside its own, so a `rel` with a scheme or a host is refused.
 fn resolve(base: &str, rel: &str) -> Result<String, Fail> {
-    if rel.contains("://") {
-        return Ok(rel.to_string());
+    if rel.contains("://") || rel.starts_with("//") {
+        return Err(registry(
+            base,
+            &format!("names `{rel}`, and a registry's URLs are relative to its own"),
+            "",
+        ));
     }
     let (scheme, rest) = base
         .split_once("://")
         .ok_or_else(|| registry(base, "is not a URL", ""))?;
-    if rel.starts_with("//") {
-        return Ok(format!("{scheme}:{rel}"));
-    }
     let rest = rest.split(['?', '#']).next().unwrap_or(rest);
     let (authority, path) = match rest.find('/') {
         Some(index) => (&rest[..index], &rest[index + 1..]),
@@ -2664,11 +2667,16 @@ mod tests {
     }
 
     #[test]
-    fn an_absolute_url_is_kept() {
-        assert_eq!(
-            resolve("http://h/r/index.json", "https://other/x").unwrap(),
-            "https://other/x"
-        );
+    fn a_url_with_a_scheme_or_a_host_is_refused() {
+        for rel in [
+            "https://other/x",
+            "file:///etc/hosts?@1.0.0.json",
+            "//other/x",
+        ] {
+            let fail = resolve("http://h/r/index.json", rel).unwrap_err();
+            assert_eq!(fail.code, "registry", "{rel}");
+            assert!(fail.message.contains(rel), "{rel}: {}", fail.message);
+        }
     }
 
     #[test]

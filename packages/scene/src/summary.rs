@@ -885,9 +885,9 @@ fn build<'a>(
             .and_then(Node::props)
             .unwrap_or_default()
             .iter()
-            .filter_map(|prop| param(tree, &prop.key, tree_of))
+            .filter_map(|prop| param(tree, &prop.key, tree_of, &[id]))
             .collect(),
-        ratings: ratings(tree, tree_of),
+        ratings: ratings(tree, tree_of, &[id]),
         not_simulated: gaps(tree),
         docs: docs(tree),
         files: card_files(id, &license, files)?,
@@ -995,10 +995,13 @@ enum OwnDefault {
     Inherit,
 }
 
+/// The param `name` of the part `tree`. `inside` holds the ids of the part and of each part
+/// it was reached through, so a part that is built from itself, at any depth, stops there.
 fn param<'t>(
     tree: &'t Node,
     name: &str,
     tree_of: &dyn Fn(&str) -> Option<&'t Node>,
+    inside: &[&str],
 ) -> Option<Param> {
     let decl = tree.get("params")?.get(name)?;
     let unit = decl.get("unit").and_then(Node::str);
@@ -1132,7 +1135,11 @@ fn param<'t>(
             .find(|prop| passed(&prop.value) == Some(name))?;
         Some((inst.value.get("type")?.str()?, key.key.clone()))
     })?;
-    let mut inner = param(tree_of(child.0)?, &child.1, tree_of)?;
+    if inside.contains(&child.0) {
+        return None;
+    }
+    let inside = [inside, &[child.0]].concat();
+    let mut inner = param(tree_of(child.0)?, &child.1, tree_of, &inside)?;
     inner.name = name.to_string();
     if !matches!(own, OwnDefault::Inherit) {
         apply_default(&mut inner, own);
@@ -1177,7 +1184,13 @@ fn literal_or_none(node: &Node) -> Option<Literal> {
     node.str().map(|text| Literal::Name(text.to_string()))
 }
 
-fn ratings<'a>(tree: &'a Node, tree_of: &dyn Fn(&str) -> Option<&'a Node>) -> Vec<Rating> {
+/// The ratings of the part `tree`, its own or else the ones its children share. `inside` is as
+/// in [`param`].
+fn ratings<'a>(
+    tree: &'a Node,
+    tree_of: &dyn Fn(&str) -> Option<&'a Node>,
+    inside: &[&str],
+) -> Vec<Rating> {
     let own = own_ratings(tree);
     if !own.is_empty() || tree.get("model").is_some() {
         return own;
@@ -1190,8 +1203,11 @@ fn ratings<'a>(tree: &'a Node, tree_of: &dyn Fn(&str) -> Option<&'a Node>) -> Ve
         let Some(ty) = inst.value.get("type").and_then(Node::str) else {
             continue;
         };
+        if inside.contains(&ty) {
+            continue;
+        }
         let Some(child) = tree_of(ty) else { continue };
-        let child_ratings = ratings(child, tree_of);
+        let child_ratings = ratings(child, tree_of, &[inside, &[ty]].concat());
         if !child_ratings.iter().any(|r| r.value.is_some()) {
             continue;
         }
@@ -1530,7 +1546,7 @@ mod tests {
             crate::syntax::parse(&sources, file, &mut crate::diagnostic::Findings::default())
                 .expect("fixture parses");
         let none = |_name: &str| None;
-        let delay = param(&tree, "delay", &none).unwrap();
+        let delay = param(&tree, "delay", &none, &[]).unwrap();
         let json = serde_json::to_value(&delay).unwrap();
         assert_eq!(json["default"], serde_json::json!(0.001));
         assert_eq!(json["above"], serde_json::json!(0));
@@ -1543,20 +1559,20 @@ mod tests {
             "a value in s above 0 and below 1, 0.001 s by default"
         );
 
-        let resistance = param(&tree, "resistance", &none).unwrap();
+        let resistance = param(&tree, "resistance", &none, &[]).unwrap();
         let json = serde_json::to_value(&resistance).unwrap();
         assert_eq!(json["example"], serde_json::json!(220));
         assert_eq!(
             param_sentence(&resistance),
             "a value in ohm above 0, required, example 220 ohm"
         );
-        let tint = param(&tree, "tint", &none).unwrap();
+        let tint = param(&tree, "tint", &none, &[]).unwrap();
         assert_eq!(
             param_sentence(&tint),
             "one of `red`, `green`, required, example red"
         );
 
-        let color = param(&tree, "color", &none).unwrap();
+        let color = param(&tree, "color", &none, &[]).unwrap();
         let json = serde_json::to_value(&color).unwrap();
         assert_eq!(json["default"], "red");
         assert_eq!(
@@ -1564,7 +1580,7 @@ mod tests {
             "one of `red`, `green`, \"red\" by default"
         );
 
-        let initial = param(&tree, "initial", &none).unwrap();
+        let initial = param(&tree, "initial", &none, &[]).unwrap();
         let json = serde_json::to_value(&initial).unwrap();
         assert!(json["default"].is_null());
         assert_eq!(param_sentence(&initial), "a value in V, not set by default");

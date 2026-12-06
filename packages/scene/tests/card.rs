@@ -9,8 +9,8 @@ use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 use sha2::{Digest, Sha256};
 
 use orbe_scene::{
-    builtin_blocks, card, catalog_cards, folder_hash, ids_with_segment, missing_fields, near_names,
-    param_sentence, search, search_blocks,
+    builtin_blocks, card, cards, catalog_cards, folder_hash, ids_with_segment, missing_fields,
+    near_names, param_sentence, search, search_blocks,
 };
 
 fn parts_dir() -> PathBuf {
@@ -251,6 +251,43 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
         .position(|name| *name == "resistor-axial")
         .unwrap();
     assert!(diode > 1 && resistor > 1, "{names:?}");
+}
+
+/// A part that is built from itself, here or through another part, as a folder fetched from
+/// someone's registry can be: its card stops at the loop instead of recursing until the stack
+/// runs out.
+#[test]
+fn parts_built_from_each_other_still_give_cards() {
+    let part = |id: &str, other: &str| {
+        let text = format!(
+            r#"{{
+  "format": 11,
+  "part": "{id}",
+  "version": "0.1.0",
+  "title": "{id}",
+  "license": "MIT",
+  "uses": {{ "{other}": "0.1.0" }},
+  "params": {{ "x": {{}} }},
+  "parts": {{ "c": {{ "type": "{other}", "x": {{ "param": "x" }} }} }},
+  "pins": {{ "a": [1] }}
+}}"#
+        );
+        let files =
+            std::collections::BTreeMap::from([("part.jsonc".to_string(), text.into_bytes())]);
+        (id.to_string(), files)
+    };
+    for folders in [
+        vec![part("aa", "bb"), part("bb", "aa")],
+        vec![part("self", "self")],
+    ] {
+        let parts = folders.into_iter().collect();
+        let found = cards(&parts).unwrap();
+        assert_eq!(found.len(), parts.len());
+        for card in found {
+            assert!(card.params.is_empty(), "{}", card.name);
+            assert!(card.ratings.is_empty(), "{}", card.name);
+        }
+    }
 }
 
 #[test]

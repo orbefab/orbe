@@ -23,6 +23,8 @@ const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
 // The id and version grammar of docs/registry.md, so a row cannot name a URL outside the index.
 const ID = /^(?!(index|con|prn|aux|nul|com[0-9]|lpt[0-9])$)[a-z][a-z0-9-]{0,63}$/;
 const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+// A SHA-256 in lowercase hex, so a hash cannot put `..` in a URL built from it.
+const SHA256 = /^[0-9a-f]{64}$/;
 
 interface Row {
   readonly name: string;
@@ -59,6 +61,9 @@ export async function loadBlock(index: URL, id: string, get: Get = fetchBytes): 
   for (const row of doc.items) {
     if (!ID.test(row.name) || !VERSION.test(row.version)) {
       throw new Error(`the index lists ${JSON.stringify(row.name)}@${JSON.stringify(row.version)}, which is not an id and a version`);
+    }
+    if (!SHA256.test(row.sha256)) {
+      throw new Error(`the index lists ${row.name}@${row.version} with the SHA-256 ${JSON.stringify(row.sha256)}`);
     }
     const key = `${row.name}@${row.version}`;
     if (seen.has(key)) throw new Error(`the index lists ${key} twice`);
@@ -106,7 +111,7 @@ async function load(
   const files = new Map<string, Uint8Array>();
   await Promise.all(
     record.files.map(async (file) => {
-      if (file.url !== `files/${file.sha256}`) throw new Error(`${row.url} puts ${file.path} at ${file.url}`);
+      if (!SHA256.test(file.sha256) || file.url !== `files/${file.sha256}`) throw new Error(`${row.url} puts ${file.path} at ${file.url}`);
       const url = new URL(file.url, at);
       files.set(file.path, await checked(get, url, file, `${row.url}'s ${file.path}`));
     })
@@ -159,7 +164,8 @@ function checkPaths(paths: readonly string[], record: string): void {
       path.startsWith("/") ||
       /[\\:*?"<>|\u0000-\u001f\u007f]/.test(path) ||
       path.split("/").some((segment) => {
-        const stem = segment.split(".")[0]?.toLowerCase() ?? "";
+        // Windows drops the spaces before the first dot too, so `con .txt` is the device.
+        const stem = segment.split(".")[0]?.trimEnd().toLowerCase() ?? "";
         return segment === "" || segment === "." || segment === ".." || /[. ]$/.test(segment) || RESERVED.test(stem);
       });
     if (bad) throw new Error(`${record} lists a file at ${JSON.stringify(path)}, which some platform cannot hold`);

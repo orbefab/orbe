@@ -249,18 +249,32 @@ fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
     }
 
     let mut out = Vec::new();
-    let mut stack: Vec<(usize, Mat4)> = root
+    // Each entry is a node, its parent's matrix and how many ancestors it has. glTF nodes form
+    // trees, so a node that is its own ancestor is skipped, and a walk that visits more nodes
+    // than the file has, through nodes shared by two parents, stops there.
+    let mut stack: Vec<(usize, Mat4, usize)> = root
         .get("children")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|v| v.as_u64().map(|i| (i as usize, Mat4::IDENTITY)))
+        .filter_map(|v| v.as_u64().map(|i| (i as usize, Mat4::IDENTITY, 1)))
         .collect();
+    let mut ancestors = vec![root_idx];
+    let mut visits = 0;
 
-    while let Some((idx, parent_m)) = stack.pop() {
+    while let Some((idx, parent_m, depth)) = stack.pop() {
+        ancestors.truncate(depth);
+        if ancestors.contains(&idx) {
+            continue;
+        }
         let Some(node) = nodes.get(idx) else {
             continue;
         };
+        visits += 1;
+        if visits > nodes.len() {
+            break;
+        }
+        ancestors.push(idx);
         let world = parent_m.mul(&Mat4::from_gltf_node(node));
         let skipped = node
             .get("name")
@@ -311,7 +325,7 @@ fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
         if let Some(children) = node.get("children").and_then(Value::as_array) {
             for child in children {
                 if let Some(c) = child.as_u64() {
-                    stack.push((c as usize, world));
+                    stack.push((c as usize, world, depth + 1));
                 }
             }
         }
@@ -385,5 +399,76 @@ impl Circuit<'_> {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::*;
+
+    /// A GLB that holds only `gltf`, its JSON chunk.
+    fn glb(gltf: &Value) -> Vec<u8> {
+        let mut chunk = serde_json::to_vec(gltf).unwrap();
+        while !chunk.len().is_multiple_of(4) {
+            chunk.push(b' ');
+        }
+        let mut out = b"glTF".to_vec();
+        out.extend(2u32.to_le_bytes());
+        out.extend(u32::try_from(20 + chunk.len()).unwrap().to_le_bytes());
+        out.extend(u32::try_from(chunk.len()).unwrap().to_le_bytes());
+        out.extend(b"JSON");
+        out.extend(chunk);
+        out
+    }
+
+    /// How many body boxes `gltf` gives, read on a thread of its own, so a walk that never
+    /// ends fails the test instead of holding it.
+    fn box_count(gltf: &Value) -> usize {
+        let bytes = glb(gltf);
+        let (sent, got) = mpsc::channel();
+        std::thread::spawn(move || sent.send(glb_body_boxes(&bytes, &[]).len()));
+        got.recv_timeout(Duration::from_secs(10))
+            .expect("reading the GLB's body boxes ends")
+    }
+
+    fn with_nodes(nodes: Value) -> Value {
+        json!({
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": nodes,
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+            "accessors": [{ "min": [0, 0, 0], "max": [0.001, 0.001, 0.001] }],
+        })
+    }
+
+    #[test]
+    fn a_node_that_is_its_own_ancestor_is_read_once() {
+        // Node 1 has the mesh. Nodes 2 and 3 are each other's child, and node 4 its own.
+        let gltf = with_nodes(json!([
+            { "children": [1, 2, 4] },
+            { "mesh": 0, "children": [0] },
+            { "children": [3] },
+            { "children": [2] },
+            { "children": [4] },
+        ]));
+        assert_eq!(box_count(&gltf), 1);
+    }
+
+    #[test]
+    fn nodes_shared_by_many_parents_stop_at_the_node_count() {
+        // Node 1 has the mesh, and each node after it lists the next twice, so a full walk
+        // would visit 2^40 nodes.
+        let mut nodes = vec![
+            json!({ "children": [1] }),
+            json!({ "mesh": 0, "children": [2, 2] }),
+        ];
+        nodes.extend((3..=41).map(|next| json!({ "children": [next, next] })));
+        nodes.push(json!({}));
+        assert_eq!(box_count(&with_nodes(Value::Array(nodes))), 1);
     }
 }
