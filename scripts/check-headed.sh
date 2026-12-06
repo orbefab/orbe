@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Builds the viewer page, builds orbe with the page in it, then drives four live headed sessions
+# Builds the viewer page, builds orbe with the page in it, then drives five live headed sessions
 # in headless Chromium. The first is the first target: play, hold @btn1, see @led1 lit as
 # `orbe get` reads it, close. The second is the light divider: move the light slider, read the
 # new light on the next frame and the divider voltage with `orbe get`. The third is a Nano
 # reading a potentiometer: turn it with its slider and with `orbe set`, and see the knob turn
 # and the LED follow. The fourth is a round touch panel on an ESP32-S3: tap, hold and drag on
-# its glass, and read the points the firmware prints. Needs Node 24, pnpm, cargo and a Chromium,
+# its glass, and read the points the firmware prints. The fifth is the knob-dial Block: drag its
+# ring a quarter turn clockwise and half a turn back, see the session turn @knob.detents and the
+# dial show its value, and tap its glass. Needs Node 24, pnpm, cargo and a Chromium,
 # found as check-viewer-e2e.sh finds it. It never opens a desktop browser. Pass
 # `--renders <dir>` to also save screenshots there. An unknown argument is an error.
 # It runs the orbe cargo just built. cargo metadata names that target directory, so
@@ -49,4 +51,6 @@ pnpm exec playwright test 9>&-
 export ORBE_E2E=knob
 pnpm exec playwright test 9>&-
 export ORBE_E2E=touch
+pnpm exec playwright test 9>&-
+export ORBE_E2E=dial
 pnpm exec playwright test 9>&-

@@ -1,4 +1,4 @@
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from "three";
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { buildScene, fromGltf, tagOf } from "./build";
@@ -419,6 +419,30 @@ describe("poseFrame turns", () => {
     expect(atNeg1.rotated.y).toBeCloseTo(-at1.rotated.y);
   });
 
+  test("a continuous joint on a live param counted in steps is a dial, and a bounded or shown one is not", () => {
+    const knobPart = partData("knob.glb", {
+      joints: {
+        ring: { node: "ring", turn: [0, 0, -1], range: 18, continuous: true, by: { param: "detents", min: 0, max: 0 } },
+        shaft: { node: "shaft", turn: [0, 0, -1], range: 300, by: { param: "position", min: 0, max: 1 } },
+      },
+    });
+    const built = buildScene(
+      scene([{ name: "knob", part: "knob", params: { position: 0.5 }, placement: at, children: [] }], {
+        parts: { ...parts, knob: knobPart },
+        params: [
+          { ref: "@knob.position", unit: "1", above: 0, below: 1, start: 0.5 },
+          { ref: "@knob.detents", unit: "1", step: 1, start: 0 },
+        ],
+      }),
+      new Map([...models, ["knob.glb", body("ring", "shaft")]])
+    );
+    expect(built.errors).toEqual([]);
+    expect(built.dials.map((dial) => [dial.node.name, dial.param.ref, dial.channel, dial.perStep, dial.axis.toArray()])).toEqual([
+      ["ring", "@knob.detents", 1, (18 * Math.PI) / 180, [0, 0, -1]],
+    ]);
+    expect(tagOf(built.dials[0]?.node as Object3D)).toEqual({ ref: "@knob.detents" });
+  });
+
   test("a continuous joint by a shown angle starts at 0 and turns by the frame's degrees", () => {
     const encoderPart = partData("ec11.glb", {
       joints: { shaft: { node: "shaft", turn: [0, 0, -1], range: 1, continuous: true, by: { param: "angle", min: 0, max: 180 } } },
@@ -433,6 +457,7 @@ describe("poseFrame turns", () => {
     expect(built.errors).toEqual([]);
     const [turn] = built.turns;
     expect([turn?.horn, turn?.channel, turn?.value]).toEqual([true, 0, 0]);
+    expect(built.dials).toEqual([]);
     const shaft = built.root.getObjectByName("@enc1")?.getObjectByName("shaft");
     if (shaft === undefined) throw new Error("no shaft");
     poseFrame(built, { ...frame([]), horn_deg: [-372] }, [], []);
