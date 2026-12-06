@@ -949,3 +949,28 @@ fn a_screen_with_no_new_frame_draws_no_pixels() {
     let frame = feed.frame(still, "", 0, None).unwrap();
     assert!(frame.get("screens").is_none(), "{frame}");
 }
+
+/// A servo's shaft angle reaches the viewer in each frame's `horn_deg`. The sweep's shaft is near
+/// 0° at 200 ms and near 178° at 2.7 s.
+#[test]
+fn a_frame_carries_the_servo_s_horn_angle() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-servo-sweep");
+    let mut live = Live::new("t", Files::disk());
+    assert!(live.run(&parse_at("open", &root)).ok());
+    assert_eq!(
+        live.scene().unwrap()["channels"]["horns"],
+        json!(["@servo"])
+    );
+    let mut feed = Feed::default();
+    feed.join(&live);
+    let mut horn = |live: &mut Live, line: &str| {
+        assert!(live.run(&parse_at(line, &root)).ok());
+        let frame = feed.frame(live.sample().unwrap(), "", 0, None).unwrap();
+        frame["horn_deg"][0]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{frame}"))
+    };
+    let low = horn(&mut live, "step 200ms");
+    let high = horn(&mut live, "step 2500ms");
+    assert!(high - low > 20.0, "{low}° then {high}°");
+}
