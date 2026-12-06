@@ -1,5 +1,3 @@
-import type { Param } from "./records";
-
 const PREFIXES: readonly (readonly [number, string])[] = [
   [1e6, "M"],
   [1e3, "k"],
@@ -20,37 +18,10 @@ export function si(value: number, unit = "1"): string {
   return `${scaled} ${prefix}${unit === "ohm" ? "Ω" : unit}`;
 }
 
-const value = (v: number | string, unit?: string) => (typeof v === "number" ? si(v, unit) : `\`${v}\``);
-
 /** A rating's name in words: `pin_current` is "Pin current". */
 export function ratingName(name: string): string {
   const words = name.replaceAll("_", " ").toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** What a param takes, as the part page says it. */
-export function paramSentence(param: Param): string {
-  let takes: string;
-  if (param.choices !== undefined) {
-    const names = param.choices.map((choice) => choice.name);
-    takes = names.length === 1 ? (names[0] ?? "") : `one of ${names.join(", ")}`;
-  } else if (param.file !== undefined) {
-    takes = param.file === "" ? "a file" : `.${param.file} file`;
-  } else {
-    takes = param.unit === undefined || param.unit === "1" ? "a number" : `a value in ${param.unit === "ohm" ? "Ω" : param.unit}`;
-    if (param.above !== undefined) takes += ` above ${si(param.above, param.unit)}`;
-    if (param.below !== undefined) takes += `${param.above === undefined ? "" : " and"} below ${si(param.below, param.unit)}`;
-  }
-  let sentence: string;
-  if (param.required) sentence = `${takes} (required)`;
-  else if (param.default === null) sentence = `${takes}, not set by default`;
-  else if (param.default !== undefined) sentence = `${takes}, ${value(param.default, param.unit)} by default`;
-  else sentence = takes;
-  if (param.example !== undefined) {
-    const shown = typeof param.example === "number" ? si(param.example, param.unit) : param.example;
-    sentence += `, example ${shown}`;
-  }
-  return sentence;
 }
 
 /** A byte count in B, kB or MB. */

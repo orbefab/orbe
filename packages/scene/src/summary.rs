@@ -111,7 +111,13 @@ pub struct Param {
     pub choices: Option<Vec<Choice>>,
     #[serde(default, skip_serializing_if = "skip_false")]
     pub required: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `Some(None)` is a param that is not set by default, written `"default": null`. Absent
+    /// when the param has no default.
+    #[serde(
+        default,
+        deserialize_with = "null_default",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "Option<Literal>"))]
     pub default: Option<Option<Literal>>,
     /// A value a scene could set, on a required param. Absent when the param has none.
@@ -707,6 +713,45 @@ pub fn param_sentence(param: &Param) -> String {
         text.push_str(", and `set` changes it while a session runs");
     }
     text
+}
+
+/// What `orbe part` prints after a rating's value: how the datasheet means it, such as `, peak`
+/// or `, mean with a 54.5 ms time constant, peak 5.5 A`, then ` (characterized load)` when the
+/// sheet states no absolute maximum. Empty when it says neither.
+pub fn rating_note(rating: &Rating) -> String {
+    let basis = rating.basis.as_ref().map(basis_text).unwrap_or_default();
+    let note = if rating.characterized {
+        " (characterized load)"
+    } else {
+        ""
+    };
+    format!("{basis}{note}")
+}
+
+/// `, peak`, `, mean with a 54.5 ms time constant`, or that and `, peak 5.5 A`, from a
+/// rating's `basis`.
+fn basis_text(basis: &Value) -> String {
+    if basis.as_str() == Some("peak") {
+        return ", peak".into();
+    }
+    let sustained = &basis["sustained"];
+    let average = match sustained["average"].as_str() {
+        Some("rms") => "RMS",
+        Some("mean") => "mean",
+        _ => return String::new(),
+    };
+    let Some(seconds) = sustained["tau"]["value"].as_f64() else {
+        return String::new();
+    };
+    let peak = &sustained["peak"];
+    let peak = match (peak["value"].as_f64(), peak["unit"].as_str()) {
+        (Some(value), Some(unit)) => format!(", peak {}", si_amount(value, unit)),
+        _ => String::new(),
+    };
+    format!(
+        ", {average} with a {} time constant{peak}",
+        si_amount(seconds, "s")
+    )
 }
 
 /// How `orbe part` prints an example: a number in its SI prefix, a boolean, or a choice or file
@@ -1472,6 +1517,15 @@ fn quoted(names: &[String]) -> String {
         .map(|name| format!("`{name}`"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// A present `"default"` reads as `Some`, so `null` stays `Some(None)` rather than reading as
+/// absent.
+fn null_default<'de, D>(deserializer: D) -> Result<Option<Option<Literal>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<Literal>::deserialize(deserializer).map(Some)
 }
 
 fn skip_false(value: &bool) -> bool {

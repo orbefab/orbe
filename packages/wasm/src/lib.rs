@@ -146,3 +146,25 @@ pub fn scene_parts(block: Block) -> Result<String, JsError> {
 pub fn tick_ms() -> f64 {
     TICK.as_secs_f64() * 1000.0
 }
+
+/// The JSON text `{"params": [...], "ratings": [...]}` of what `orbe part` prints for a part's
+/// registry record, given as its JSON text: each param's sentence, and what follows each
+/// rating's value, such as `, peak`, in the record's order. Throws an `Error` when the record's
+/// params or ratings do not read.
+#[wasm_bindgen(js_name = partText)]
+pub fn part_text(record: &str) -> Result<String, JsError> {
+    part_lines(record).map_err(|text| JsError::new(&text))
+}
+
+/// `partText`, with the refusal as text.
+pub fn part_lines(record: &str) -> Result<String, String> {
+    let record: serde_json::Value =
+        serde_json::from_str(record).map_err(|error| error.to_string())?;
+    let params: Vec<orbe_scene::Param> = serde_json::from_value(record["params"].clone())
+        .map_err(|error| format!("params: {error}"))?;
+    let ratings: Vec<orbe_scene::Rating> = serde_json::from_value(record["ratings"].clone())
+        .map_err(|error| format!("ratings: {error}"))?;
+    let params: Vec<String> = params.iter().map(orbe_scene::param_sentence).collect();
+    let ratings: Vec<String> = ratings.iter().map(orbe_scene::rating_note).collect();
+    Ok(serde_json::json!({ "params": params, "ratings": ratings }).to_string())
+}
