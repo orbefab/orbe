@@ -82,8 +82,11 @@ fn eeprom_read_halts_four_cycles() {
         in_io(17, io(EEDR)),
     ]);
     // LDI 1, OUT 1, SBI 2 (DS40002198) plus the 4-cycle halt.
-    cpu.run_until(8);
-    assert_eq!(cpu.cycles(), 8);
+    for _ in 0..3 {
+        cpu.step();
+    }
+    assert_eq!(cpu.cycles(), 8, "SBI retires after the 4-cycle halt");
+    assert_eq!(cpu.reg(17), 0, "IN has not run yet");
     assert_eq!(cpu.peek(EEDR), 0xA5);
     assert_eq!(cpu.peek(EECR) & EERE, 0, "EERE is a strobe");
     cpu.step();
@@ -102,6 +105,10 @@ fn eeprom_write_halts_two_cycles_and_takes_table_8_2() {
         cpu.step();
     }
     let retire = cpu.cycles();
+    assert_eq!(
+        retire, 10,
+        "eight one-cycle instructions plus the 2-cycle halt"
+    );
     cpu.run_until(retire + ATOMIC_CPU - 1);
     assert_eq!(cpu.peek(EECR) & EEPE, EEPE, "one cycle early");
     cpu.run_until(retire + ATOMIC_CPU);
