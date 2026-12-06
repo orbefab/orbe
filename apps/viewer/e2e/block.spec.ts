@@ -2,15 +2,24 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, orbeJson, REPO, repoBlocks, shot, showBlock, showsWorld, test, textOf, waitBlockReady, waitState } from "../../../e2e/support";
+import { collectLogs, expect, orbeJson, REPO, type RepoBlock, shot, showBlock, test, textOf, waitBlockReady, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 
-// Parallel, so CI can shard single Blocks. Each describe shares one page and stays in default
-// mode, so its tests stay together on one shard.
+// One Block per runtime the page drives: AVR in the Worker, the ESP32-S3, and the ESP32-S3 on a
+// network. Each Block's own behaviour is its `orbe test` transcript's job, which the Rust tests
+// run for every Block.
+const BLOCKS: RepoBlock[] = [
+  { id: "nano-button-led", kind: "button" },
+  { id: "devkitc-button-led", kind: "rgb" },
+  { id: "devkitc-wifi-mqtt-relay", kind: "network" },
+];
+
+// Parallel, so the Blocks run side by side. Each describe shares one page and stays in default
+// mode, so its tests stay together on one worker.
 test.describe.configure({ mode: "parallel" });
 
-for (const block of repoBlocks()) {
+for (const block of BLOCKS) {
   test.describe(block.id, () => {
     test.describe.configure({ mode: "default" });
     let context: BrowserContext;
@@ -32,10 +41,10 @@ for (const block of repoBlocks()) {
 
     test("opens paused in the Worker, plays, and shows what it does", async () => {
       expect(await textOf(page, "time")).toBe("t = 0.000000 s");
-      expect(await page.locator('[data-testid="world"]').count()).toBe(showsWorld(block) ? 1 : 0);
+      expect(await page.locator('[data-testid="world"]').count()).toBe(0);
       expect(await page.evaluate(() => !("orbeFixture" in window))).toBe(true);
       await shot(page, `${block.id}-opened`);
-      await showBlock(page, block, false, null);
+      await showBlock(page, block, null);
       expect(await textOf(page, "errors")).toBeNull();
     });
 

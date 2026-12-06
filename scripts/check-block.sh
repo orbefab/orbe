@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds the viewer page, orbe-wasm's package and this repo's registry, then drives the page in
-# `?block=` mode in headless Chromium. Every Block under blocks/ opens in the Worker, plays, and
-# shows what it does: a button lights @led1 while it is held, the fade's LED changes brightness,
-# the light comparator's slider lights @led1 in the dark and turns it off in the light, and a
-# 7-segment count lights a segment.
+# `?block=` mode in headless Chromium. One Block per runtime opens in the Worker, plays, and shows
+# what it does: nano-button-led (AVR) lights @led1 while its button is held, devkitc-button-led
+# (ESP32-S3) turns @board.led from red to green on a press, and devkitc-wifi-mqtt-relay (ESP32-S3
+# on the network) prints its DHCP lease and the relay state it took from MQTT.
 # The package and the registry go to .scratch/wasm/pkg and .scratch/wasm/registry, where the
 # page's dev and preview servers serve them. Needs what scripts/wasm.sh needs, Node 24, pnpm,
 # cargo and a Chromium, found as check-viewer-e2e.sh finds it. It installs nothing.
