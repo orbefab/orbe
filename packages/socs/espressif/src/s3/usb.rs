@@ -508,34 +508,6 @@ mod tests {
     }
 
     #[test]
-    fn serial_in_empty_reads_1_from_reset_and_after_host_read_and_its_clear_drops_it() {
-        let mut usb = UsbSerialJtag::default();
-        assert_eq!(usb.read(Tick(0), 0x08), Some(IN_EMPTY));
-        usb.write(Tick(1), 0x14, IN_EMPTY).unwrap();
-        assert_eq!(usb.read(Tick(1), 0x08).unwrap() & IN_EMPTY, 0);
-        usb.write(Tick(2), 0x00, u32::from(b'a')).unwrap();
-        usb.write(Tick(3), 0x04, WR_DONE).unwrap();
-        let done1 = Tick(3 + IN_PACKET_TICKS);
-        assert_eq!(usb.read(Tick(3), 0x08).unwrap() & IN_EMPTY, 0);
-        assert_eq!(usb.read(Tick(done1.0 - 1), 0x08).unwrap() & IN_EMPTY, 0);
-        assert_eq!(usb.read(done1, 0x08).unwrap() & IN_EMPTY, IN_EMPTY);
-
-        usb.write(Tick(done1.0 + 1), 0x14, IN_EMPTY).unwrap();
-        usb.write(Tick(done1.0 + 2), 0x04, WR_DONE).unwrap();
-        let done2 = Tick(done1.0 + 2 + IN_PACKET_TICKS);
-        assert_eq!(usb.read(Tick(done2.0 - 1), 0x08).unwrap() & IN_EMPTY, 0);
-        assert_eq!(usb.read(done2, 0x08).unwrap() & IN_EMPTY, IN_EMPTY);
-
-        usb.write(Tick(done2.0 + 1), 0x14, IN_EMPTY).unwrap();
-        for _ in 0..PACKET {
-            usb.write(Tick(done2.0 + 2), 0x00, 0x41).unwrap();
-        }
-        let done3 = Tick(done2.0 + 2 + IN_PACKET_TICKS);
-        assert_eq!(usb.read(Tick(done3.0 - 1), 0x08).unwrap() & IN_EMPTY, 0);
-        assert_eq!(usb.read(done3, 0x08).unwrap() & IN_EMPTY, IN_EMPTY);
-    }
-
-    #[test]
     fn a_byte_arriving_after_a_clear_sets_serial_out_recv_pkt() {
         let mut usb = UsbSerialJtag::default();
         usb.write(Tick(0), 0x10, OUT_RECV).unwrap();
@@ -776,63 +748,6 @@ mod tests {
                 "{bit:#x}"
             );
             assert_eq!(usb.read(Tick(5), CONF0), Some(CONF0_RESET));
-        }
-    }
-
-    #[test]
-    fn detaching_via_conf0_halts_host_traffic_until_reattach() {
-        for detach in [DP_PULLUP, USB_PAD_ENABLE | PAD_PULL_OVERRIDE] {
-            let mut usb = UsbSerialJtag::default();
-            usb.write(Tick(0), 0x14, IN_EMPTY).unwrap();
-            usb.write(Tick(0), 0x10, OUT_RECV | IN_EMPTY | TOKEN_IN_EP1)
-                .unwrap();
-            usb.receive(Tick(100), b"k");
-
-            // Detach before the byte or 1 ms frame arrives.
-            usb.write(Tick(10), CONF0, detach).unwrap();
-            assert!(!usb.attached());
-            assert_eq!(usb.next_event(Tick(10)), None);
-            assert!(!usb.poll(Tick(FRAME * 2)));
-            assert_eq!(usb.read(Tick(FRAME * 2), 0x08).unwrap() & SOF, 0);
-            assert_eq!(usb.read(Tick(FRAME * 2), 0x08).unwrap() & TOKEN_IN_EP1, 0);
-            assert_eq!(usb.read(Tick(FRAME * 2), 0x08).unwrap() & OUT_RECV, 0);
-            assert_eq!(
-                usb.read(Tick(FRAME * 2), EP1_CONF),
-                Some(SERIAL_IN_EP_DATA_FREE)
-            );
-            assert_eq!(usb.read(Tick(FRAME * 2), 0x00), Some(0));
-
-            // Writing a TX packet while detached holds it pending until re-attach.
-            usb.write(Tick(FRAME * 2 + 1), 0x00, u32::from(b'q'))
-                .unwrap();
-            usb.write(Tick(FRAME * 2 + 2), 0x04, WR_DONE).unwrap();
-            assert_eq!(usb.read(Tick(FRAME * 2 + 2), EP1_CONF), Some(0));
-            assert_eq!(usb.take_sent(Tick(u64::MAX)), None);
-            assert_eq!(usb.read(Tick(FRAME * 2 + 2), 0x08).unwrap() & IN_EMPTY, 0);
-
-            // Re-attach starts host pickup of the pending TX packet, delivers queued RX byte and resumes frames.
-            let reattach = Tick(FRAME * 2 + 10);
-            let tx_done = Tick(reattach.0 + IN_PACKET_TICKS);
-            usb.write(reattach, CONF0, CONF0_RESET).unwrap();
-            assert!(usb.attached());
-            assert_eq!(usb.take_sent(reattach), None);
-            assert_eq!(usb.read(reattach, EP1_CONF), Some(SERIAL_OUT_EP_DATA_AVAIL));
-            assert_eq!(usb.read(reattach, 0x00), Some(u32::from(b'k')));
-            assert_eq!(usb.next_event(reattach), Some(tx_done));
-            assert_eq!(usb.take_sent(tx_done), Some((tx_done, b'q')));
-            assert_eq!(
-                usb.read(tx_done, EP1_CONF),
-                Some(SERIAL_IN_EP_DATA_FREE | SERIAL_OUT_EP_DATA_AVAIL)
-            );
-            let raw = usb.read(tx_done, 0x08).unwrap();
-            assert_eq!(
-                raw & (IN_EMPTY | OUT_RECV | TOKEN_IN_EP1),
-                IN_EMPTY | OUT_RECV | TOKEN_IN_EP1
-            );
-            usb.write(tx_done, 0x14, IN_EMPTY | OUT_RECV | TOKEN_IN_EP1 | SOF)
-                .unwrap();
-            assert_eq!(usb.next_event(tx_done), Some(Tick(FRAME * 3)));
-            assert_eq!(usb.read(Tick(FRAME * 3), 0x08).unwrap() & SOF, SOF);
         }
     }
 

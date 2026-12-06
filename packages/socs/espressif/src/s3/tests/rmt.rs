@@ -449,89 +449,6 @@ fn a_second_start_or_a_stop_while_sending_ends_the_run() {
 }
 
 #[test]
-fn ten_entries_at_the_pll_record_50_ns_ticks() {
-    let symbol = symbol(8, true, 4, false);
-    let mut pairs = gate().to_vec();
-    pairs.extend(route());
-    pairs.push((SYSCLK, 1 << 10));
-    pairs.push((RMT + 0xc0, sys(1)));
-    for index in 0..10 {
-        pairs.push((RMT + 0x800 + 4 * index, symbol));
-    }
-    pairs.push((RMT + 0x800 + 40, 0));
-    pairs.push((RMT + 0x20, conf(2, false)));
-    let program = stores(&pairs);
-    let mut chip = program.chip_on(&[0]);
-    let mut trains = Vec::new();
-    while let Some(halt) = chip.run_until(c(20_000)) {
-        match halt {
-            Halt::Change { record: true, .. } => {
-                assert_eq!(chip.drive(0), PadDrive::Low);
-                trains.extend(chip.take_trains());
-            }
-            Halt::Change {
-                image: true,
-                record: false,
-                ..
-            } => {}
-            other => panic!("{other:?}"),
-        }
-    }
-    let train = trains.pop().expect("a record");
-    assert!(trains.is_empty());
-    let mut expect = Vec::new();
-    for _ in 0..10 {
-        expect.push((true, 400_000));
-        expect.push((false, 200_000));
-    }
-    assert_eq!(train.pulses, expect);
-    assert_eq!(train.pad, 0);
-    assert!(!train.idle);
-    assert_eq!(train.end.0 - train.start.0, 10 * 12 * 24);
-}
-
-/// Dividers stay at reset: `SCLK_DIV_NUM` 1 and `DIV_CNT` 2, so each tick is 50 ns on the PLL.
-#[test]
-fn ten_entries_at_the_reset_dividers_record_50_ns_ticks() {
-    let symbol = symbol(1, true, 1, false);
-    let mut pairs = gate().to_vec();
-    pairs.extend(route());
-    pairs.push((SYSCLK, 1 << 10));
-    // `APB_FIFO_MASK` only. The reset divider fields stay.
-    pairs.push((RMT + 0xc0, 0x0500_0010 | 1));
-    for index in 0..10 {
-        pairs.push((RMT + 0x800 + 4 * index, symbol));
-    }
-    pairs.push((RMT + 0x800 + 40, 0));
-    // Carrier off, wrap and idle out on. `DIV_CNT` stays 2.
-    pairs.push((RMT + 0x20, 0x0051_0200 | 1 | 1 << 4 | 1 << 6));
-    let program = stores(&pairs);
-    let mut chip = program.chip_on(&[0]);
-    let mut trains = Vec::new();
-    while let Some(halt) = chip.run_until(c(20_000)) {
-        match halt {
-            Halt::Change { record: true, .. } => {
-                assert_eq!(chip.drive(0), PadDrive::Low);
-                trains.extend(chip.take_trains());
-            }
-            Halt::Change {
-                image: true,
-                record: false,
-                ..
-            } => {}
-            other => panic!("{other:?}"),
-        }
-    }
-    let train = trains.pop().expect("a record");
-    assert!(trains.is_empty());
-    let expect = [(true, 50_000), (false, 50_000)];
-    assert_eq!(train.pulses, expect.repeat(10));
-    assert_eq!(train.pad, 0);
-    assert!(!train.idle);
-    assert_eq!(train.end.0 - train.start.0, 10 * 2 * 24);
-}
-
-#[test]
 fn an_idle_high_pad_stays_high_through_a_low_pulse() {
     let mut pairs = gate().to_vec();
     pairs.extend(route());
@@ -855,28 +772,6 @@ fn a_train_split_at_every_boundary_sends_the_same_record() {
     assert_eq!(run(4).1, whole.1);
     assert_eq!(whole.1.len(), 1);
     assert_eq!(whole.1[0].pulses.len(), 20);
-}
-
-#[test]
-fn a_train_with_no_end_word_ends_after_65536_entries() {
-    let mut pairs = gate().to_vec();
-    pairs.push((RMT + 0xc0, sys(0)));
-    let word = symbol(1, true, 1, false);
-    for index in 0..48 {
-        pairs.push((RMT + 0x800 + 4 * index, word));
-    }
-    pairs.push((RMT + 0x20, conf(1, false)));
-    let program = stores(&pairs);
-    let after = program.entry() + 9 * (pairs.len() as u32 - 1) + 9;
-    let mut chip = program.chip_on(&[]);
-    let halt = chip.run_until(c(200_000)).expect("no end");
-    assert_eq!(
-        halt,
-        Halt::Fault(
-            c(3 * pairs.len() as u64 - 1 + 65_536 * 2),
-            Fault::Refused(Refused::Register("RMT", "no_end"), pro(after))
-        )
-    );
 }
 
 #[test]

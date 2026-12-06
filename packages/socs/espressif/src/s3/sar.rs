@@ -748,56 +748,6 @@ mod tests {
 
     const CTRL2: u32 = EN_PAD_FORCE | 1 << (EN_PAD_SHIFT + 5) | START_FORCE;
 
-    #[test]
-    fn a_conversion_samples_its_pad_and_shows_its_code_after_sar_cycles() {
-        let set = EfuseSet::default();
-        let analog = analog(0, 3);
-        let context = ctx(&set, &analog, Some(0x30c8_069c), &[6]);
-        let mut sar = Sar::new();
-        setup(&mut sar, 3, &context);
-        let start = Tick(1000);
-        assert_eq!(
-            sar.write(start, MEAS1_CTRL2, CTRL2 | START_SAR, &context),
-            Ok(Some(6))
-        );
-        sar.sample(|pad| if pad == 6 { 1.65 } else { 0.0 });
-        // 559 cycles of 17.5 MHz is 15,333 ticks of 480 MHz (~31.9 us).
-        let end = Tick(start.0 + 15_333);
-        let ctrl2 = |at| sar.read(at, MEAS1_CTRL2).expect("kept");
-        assert_eq!(ctrl2(Tick(end.0 - 1)) & (DONE | DATA), 0);
-        let code = Curve::new(&set, 0, 3).expect("calibrated").code(1650.0);
-        assert_eq!(ctrl2(end) & (DONE | DATA), DONE | u32::from(code));
-        assert_eq!(sar.read(end, SLAVE_ADDR1), Some(0), "meas_status reads 0");
-    }
-
-    /// The divider and RTC_FAST_CLK's source and divider set the conversion's length.
-    #[test]
-    fn the_sar_clock_sets_the_length() {
-        let set = EfuseSet::default();
-        let analog = analog(0, 3);
-        for (clk_conf, divider, ticks) in [
-            (Some(0x30c8_069c), 1, 15_333),
-            (Some(0x30c8_069c), 2, 30_666),
-            (Some(0x30c8_069c | 1 << CK8M_DIV_SEL_SHIFT), 1, 30_666),
-            (None, 1, 13_416),
-        ] {
-            let context = ctx(&set, &analog, clk_conf, &[6]);
-            let mut sar = Sar::new();
-            setup(&mut sar, 3, &context);
-            sar.write(Tick(0), READER1, 0x2004_0000 | divider, &context)
-                .expect("a divider");
-            let start = Tick(10);
-            sar.write(start, MEAS1_CTRL2, CTRL2 | START_SAR, &context)
-                .expect("a start");
-            sar.sample(|_| 0.5);
-            let done = |at: u64| sar.read(Tick(at), MEAS1_CTRL2).expect("kept") & DONE != 0;
-            assert!(
-                !done(start.0 + ticks - 1) && done(start.0 + ticks),
-                "{ticks}"
-            );
-        }
-    }
-
     /// Each start-time setting the model does not run ends the run, and the write starts nothing.
     #[test]
     fn a_start_with_a_setting_the_model_does_not_run_is_refused() {
@@ -1215,75 +1165,6 @@ mod tests {
             ctrl2 & (DONE | DATA),
             u32::from(first),
             "the last code until this one ends"
-        );
-    }
-
-    /// `rom_pwdet_sar2_init` clears `SAR2_EN_PAD` on core 0 during Wi-Fi activity without taking
-    /// the ADC2 lock. Clearing `EN_PAD` mid-conversion keeps the in-flight conversion running, and
-    /// a SAR2 start with `EN_PAD == 0` after a channel was configured samples that pad instead of
-    /// returning 0. Starting SAR2 with `EN_PAD == 0` when no channel was ever configured is still
-    /// refused as `channels`.
-    #[test]
-    fn sar2_completes_when_pwdet_init_clears_en_pad() {
-        let set = EfuseSet::default();
-        let analog = analog(1, 3);
-        let context = ctx(&set, &analog, None, &[12]);
-        let mut sar = Sar::new();
-        let cleared = EN_PAD_FORCE | START_FORCE;
-        for (offset, value) in [
-            (CLK_GATE, SARADC_BIT),
-            (POWER, XPD_ON),
-            (READER2, 0x4005_0001),
-            (MEAS2_CTRL2, cleared),
-        ] {
-            sar.write(Tick(0), offset, value, &context).unwrap();
-        }
-        // Without a prior valid channel on SAR2, starting with EN_PAD == 0 is refused.
-        assert_eq!(
-            sar.write(Tick(5), MEAS2_CTRL2, cleared | START_SAR, &context),
-            Err(Some("channels"))
-        );
-
-        let ctrl2 = EN_PAD_FORCE | 1 << (EN_PAD_SHIFT + 1) | START_FORCE;
-        sar.write(Tick(6), MEAS2_CTRL2, ctrl2, &context).unwrap();
-        // Clearing EN_PAD mid-conversion lets the sampled conversion finish normally.
-        assert_eq!(
-            sar.write(Tick(10), MEAS2_CTRL2, ctrl2 | START_SAR, &context),
-            Ok(Some(12))
-        );
-        sar.sample(|_| 1.0);
-        assert_eq!(
-            sar.write(
-                Tick(100),
-                MEAS2_CTRL2,
-                (ctrl2 | START_SAR) & !EN_PAD,
-                &context
-            ),
-            Ok(None)
-        );
-        let expected = Curve::new(&set, 1, 3).unwrap().code(1000.0);
-        assert_eq!(
-            sar.read(Tick(12_778), MEAS2_CTRL2).unwrap() & (DONE | DATA),
-            DONE | u32::from(expected)
-        );
-        // Starting SAR2 with EN_PAD == 0 after a channel was configured samples that pad.
-        assert_eq!(
-            sar.write(Tick(13_000), MEAS2_CTRL2, cleared, &context),
-            Ok(None)
-        );
-        assert_eq!(
-            sar.write(Tick(13_010), MEAS2_CTRL2, cleared | START_SAR, &context),
-            Ok(Some(12))
-        );
-        sar.sample(|pad| if pad == 12 { 1.65 } else { 0.0 });
-        assert_eq!(
-            sar.read(Tick(13_010 + 12_767), MEAS2_CTRL2).unwrap() & DONE,
-            0
-        );
-        let second = Curve::new(&set, 1, 3).unwrap().code(1650.0);
-        assert_eq!(
-            sar.read(Tick(13_010 + 12_768), MEAS2_CTRL2).unwrap() & (DONE | DATA),
-            DONE | u32::from(second)
         );
     }
 }

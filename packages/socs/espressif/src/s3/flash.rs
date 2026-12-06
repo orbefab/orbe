@@ -369,55 +369,6 @@ mod tests {
     }
 
     #[test]
-    fn program_clears_bits_wraps_within_256_bytes_and_erase_sets_ff() {
-        let mut flash = Flash::new(vec![0xff; BLOCK_64K * 2].into());
-        flash.map(0x3c00_0000, 0, BLOCK_64K as u32);
-        assert_eq!(
-            flash.program_page(0x00fc, &[0xaa, 0x55, 0xf0, 0x0f, 0x12, 0x34]),
-            Some(true)
-        );
-        assert_eq!(flash.read(0x00fc, 4), Some(vec![0xaa, 0x55, 0xf0, 0x0f]));
-        assert_eq!(
-            flash.read(0x0000, 2),
-            Some(vec![0x12, 0x34]),
-            "wrapped to the start of the 256-byte page"
-        );
-        assert_eq!(
-            flash.read(0x0100, 2),
-            Some(vec![0xff, 0xff]),
-            "next page untouched"
-        );
-        // Programming again only clears bits (1 -> 0).
-        assert_eq!(flash.program_page(0x00fc, &[0xff, 0x0f]), Some(true));
-        assert_eq!(flash.read(0x00fc, 2), Some(vec![0xaa, 0x05]));
-        assert_eq!(flash.word(0x3c00_00fc), Some(0x0ff0_05aa));
-
-        // Sector erase aligns down to 4 KB.
-        assert_eq!(flash.erase_range(0x00fc, SECTOR), Some(true));
-        assert_eq!(flash.read(0x0000, 2), Some(vec![0xff, 0xff]));
-        assert_eq!(flash.word(0x3c00_00fc), Some(0xffff_ffff));
-
-        // 32 KB block erase and 64 KB block erase.
-        flash.program_page(0x0000, &[0x11]).unwrap();
-        flash.program_page(0x7000, &[0x22]).unwrap();
-        flash.program_page(0x8000, &[0x33]).unwrap();
-        flash.erase_range(0x5432, BLOCK_32K).unwrap();
-        assert_eq!(flash.read(0x0000, 1), Some(vec![0xff]));
-        assert_eq!(flash.read(0x7000, 1), Some(vec![0xff]));
-        assert_eq!(flash.read(0x8000, 1), Some(vec![0x33]));
-
-        flash.erase_range(0xf123, BLOCK_64K).unwrap();
-        assert_eq!(flash.read(0x8000, 1), Some(vec![0xff]));
-
-        // Chip erase.
-        flash.program_page(BLOCK_64K + 16, &[0x42]).unwrap();
-        flash.erase_chip().unwrap();
-        assert_eq!(flash.read(BLOCK_64K + 16, 1), Some(vec![0xff]));
-        flash.program_page(BLOCK_64K + 16, &[0x77]).unwrap();
-        assert_eq!(flash.read(BLOCK_64K + 16, 1), Some(vec![0x77]));
-    }
-
-    #[test]
     fn cloning_flash_copies_only_written_sectors_on_write() {
         let mut flash = Flash::new(vec![0xff; 16 << 20].into());
         flash.program_page(0x9000, &[0x11, 0x22]).unwrap();

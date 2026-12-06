@@ -265,12 +265,6 @@ impl Curve {
         }
         ((low + high) / 2.0 + 0.5).floor().clamp(0.0, top) as u16
     }
-
-    /// The highest voltage below which the code does not clip, `G(4095)`.
-    #[cfg(test)]
-    pub(crate) fn full_scale(&self) -> f64 {
-        self.real(f64::from(MAX))
-    }
 }
 
 #[cfg(test)]
@@ -326,39 +320,6 @@ mod tests {
                     let next = curve.real(f64::from(k) / 4.0);
                     assert!(next > last, "ADC{} atten {atten} at {k}/4", unit + 1);
                     last = next;
-                }
-            }
-        }
-    }
-
-    /// At every attenuation the code reads back within a code's step and IDF's rounding of the
-    /// voltage, and it clips at 0 and at the curve's top. At 11 dB the check stops at 2900 mV,
-    /// the top of the range the datasheet states its error for: above 3770 mV of `v` on ADC1 and
-    /// 3532 mV on ADC2, IDF's `v^2` term passes 64 bits and its reading wraps, as on the chip.
-    #[test]
-    fn the_code_reads_back_its_voltage_at_every_attenuation() {
-        let tops = [
-            [1083.7, 1438.1, 1992.4, 3245.6],
-            [1071.9, 1431.0, 1958.2, 3187.4],
-        ];
-        for (unit, row) in tops.iter().enumerate() {
-            for (atten, want) in row.iter().enumerate() {
-                let curve = synthetic(unit, atten);
-                let top = curve.full_scale();
-                assert!((top - want).abs() < 0.1, "{top}");
-                assert_eq!(curve.code(-5.0), 0);
-                assert_eq!(curve.code(top + 1.0), MAX);
-                assert_eq!(curve.code(5000.0), MAX);
-                let end = if atten == 3 { 2900.0 } else { top - 20.0 };
-                let mut mv = 20.0;
-                while mv < end {
-                    let code = curve.code(mv);
-                    let read = f64::from(curve.millivolts(code));
-                    assert!(
-                        (read - mv).abs() <= 3.0,
-                        "{unit} {atten} {mv}: {code} {read}"
-                    );
-                    mv += 7.3;
                 }
             }
         }

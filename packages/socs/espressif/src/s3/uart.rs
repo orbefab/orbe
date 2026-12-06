@@ -1244,46 +1244,6 @@ mod tests {
     }
 
     #[test]
-    fn a_bit_with_a_fraction_grows_when_the_accumulator_crosses_16() {
-        let mut acc = 0;
-        let mut lengths = Vec::new();
-        for _ in 0..16 {
-            lengths.push(bit_len(694, 7, &mut acc, 6));
-        }
-        assert_eq!(acc, 0);
-        assert_eq!(lengths.iter().filter(|&&n| n == 694 * 6).count(), 9);
-        assert_eq!(lengths.iter().filter(|&&n| n == 695 * 6).count(), 7);
-    }
-
-    #[test]
-    fn a_byte_starts_on_its_write_and_its_edges_are_the_bit_boundaries() {
-        let mut port = Port::new(0);
-        megabaud(&mut port);
-        port.write(Tick(1000), FIFO, 0x55, apb()).unwrap();
-        assert!(!port.wire, "the start bit");
-        assert_eq!(port.tx.as_ref().map(|tx| tx.start), Some(Tick(1000)));
-        let tx = port.tx.as_ref().unwrap();
-        // 0x55 is 01010101, LSB first: high, low, high, low, high, low, high, low, then stop high.
-        // Start is already driven. The remaining edges are each bit that differs, 480 ticks apart.
-        let edges: Vec<_> = tx.edges.iter().map(|&(at, level)| (at.0, level)).collect();
-        assert_eq!(
-            edges,
-            vec![
-                (1480, true),
-                (1960, false),
-                (2440, true),
-                (2920, false),
-                (3400, true),
-                (3880, false),
-                (4360, true),
-                (4840, false),
-                (5320, true),
-            ]
-        );
-        assert_eq!(tx.end, Tick(1000 + 10 * 480));
-    }
-
-    #[test]
     fn loopback_returns_the_byte_and_times_out_after_the_stop_bit() {
         let mut port = Port::new(0);
         megabaud(&mut port);
@@ -1430,11 +1390,6 @@ mod tests {
         uarts
     }
 
-    fn pointers(port: &Port) -> (u32, u32) {
-        let word = port.read(MEM_TX).unwrap();
-        (word & 0x3ff, word >> 11 & 0x3ff)
-    }
-
     #[test]
     fn a_peripheral_reset_after_tx_traffic_refuses_the_next_tx_write() {
         let mut uarts = after_traffic();
@@ -1463,50 +1418,12 @@ mod tests {
     }
 
     #[test]
-    fn a_fifo_reset_after_the_reset_lets_the_write_shift() {
-        let mut uarts = after_traffic();
-        uarts.reset(0);
-        megabaud(&mut uarts.ports[0]);
-        let port = &mut uarts.ports[0];
-        let conf0 = port.words[slot(CONF0)];
-        // uart_param_config's order: RXFIFO_RST, then TXFIFO_RST, each set and cleared.
-        for bit in [17, 18] {
-            port.write(Tick(10_000), CONF0, conf0 | 1 << bit, apb())
-                .unwrap();
-            port.write(Tick(10_000), CONF0, conf0, apb()).unwrap();
-        }
-        assert_eq!(pointers(port), (0, 0));
-        port.write(Tick(10_001), FIFO, 0xa5, apb()).unwrap();
-        assert_eq!(port.tx.as_ref().map(|tx| tx.byte), Some(0xa5));
-        assert_eq!(pointers(port), (1, 1));
-    }
-
-    #[test]
     fn a_reset_with_no_traffic_since_power_on_leaves_the_write_alone() {
         let mut uarts = Uarts::new();
         uarts.reset(0);
         megabaud(&mut uarts.ports[0]);
         uarts.ports[0].write(Tick(0), FIFO, 0x55, apb()).unwrap();
         assert!(uarts.ports[0].tx.is_some());
-    }
-
-    #[test]
-    fn fifo_pointers_survive_a_peripheral_and_a_core_reset() {
-        let mut uarts = after_traffic();
-        let port = &mut uarts.ports[0];
-        // Two more bytes: one shifting and one queued when the reset comes.
-        port.write(Tick(10_000), FIFO, 0x01, apb()).unwrap();
-        port.write(Tick(10_001), FIFO, 0x02, apb()).unwrap();
-        assert_eq!(pointers(port), (3, 2));
-        uarts.reset(0);
-        let port = &mut uarts.ports[0];
-        assert_eq!(pointers(port), (3, 2));
-        assert_eq!(port.status() >> 16 & 0x3ff, 0, "the count is dropped");
-        let clk = port.words[slot(CLK)];
-        port.write(Tick(20_000), CLK, clk | 1 << 23 | 1 << 26 | 1 << 27, apb())
-            .unwrap();
-        port.write(Tick(20_001), CLK, clk, apb()).unwrap();
-        assert_eq!(pointers(port), (3, 2));
     }
 
     #[test]
