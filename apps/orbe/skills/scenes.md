@@ -6,7 +6,7 @@ Load this to write a scene, lay it out on a breadboard, keep parts in `parts/`, 
 
 A scene is JSONC, which is JSON plus `//` comments and trailing commas.
 
-- `format` is `1`, `2` for a scene with `network`, or `3` for a scene that mates a part with `mate`.
+- `format` is `1`, `2` for a scene with `network`, or `4` for a scene that mates a part with `mate`, with or without `network`.
 - `parts` names each instance. `type` is a part id or a `./` path to a part folder of your own. Other keys are that part's params. `"not_simulated": "<why>"` keeps a part for drawing only, and a wire to it is `error[not_simulated]`.
 - `wires` pairs pins, as `["nano.D2", "btn1.a"]`. Wired pins join into nets.
 - `nets` (optional) names a net by one of its pins, as `"GND": "nano.GND"`. The ground net is `GND` unless `nets` gives that name to another net. Every other net takes its smallest pin that is not a breadboard hole, with `.` written `__`.
