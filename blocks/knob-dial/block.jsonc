@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "knob-dial",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Dial on a round knob display",
   "summary": "A Guition JC3636K718 draws a dial with LVGL on its round 360 x 360 screen. Turning the knob moves the arc and the value, the ring of 12 LEDs follows it, and a tap on the glass switches the colour.",
   "board": "jc3636k718",

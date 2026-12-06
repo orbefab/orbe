@@ -122,6 +122,21 @@ const suites: Record<string, PlaywrightTestConfig> = {
       reuseExistingServer: false,
     },
   },
+  dial: {
+    ...shared,
+    testDir: "apps/viewer/e2e",
+    testMatch: "dial.spec.ts",
+    use: { ...shared.use, viewport: { width: 1280, height: 720 } },
+    webServer: {
+      command: "node e2e/headed-server.mjs",
+      env: { ...process.env, ORBE_SCENE: "blocks/knob-dial/scene.jsonc" },
+      wait: { stdout: /ORBE_SHOW_READY=1/ },
+      stdout: "pipe",
+      gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
+      timeout: 60_000,
+      reuseExistingServer: false,
+    },
+  },
   site: siteSuite(),
 };
 
@@ -237,7 +252,7 @@ function enginesSuite(): PlaywrightTestConfig {
 }
 
 if (suite === undefined || (suite !== "engines" && !(suite in suites))) {
-  console.error("usage: ORBE_E2E=viewer|block|headed|world|knob|site|engines pnpm exec playwright test");
+  console.error("usage: ORBE_E2E=viewer|block|headed|world|knob|touch|dial|site|engines pnpm exec playwright test");
   process.exit(2);
 }
 
@@ -255,7 +270,7 @@ if (suite === "viewer" || suite === "block") {
   }
 }
 
-if (suite === "headed" || suite === "world" || suite === "knob") {
+if (suite === "headed" || suite === "world" || suite === "knob" || suite === "touch" || suite === "dial") {
   const orbe = process.env.ORBE ?? "";
   if (orbe === "" || !existsSync(orbe)) {
     console.error(`No orbe at ${orbe}. Usage: scripts/check-headed.sh [--renders <dir>]`);

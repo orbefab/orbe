@@ -38,8 +38,9 @@ const SCENE_KEYS: &[&str] = &[
 /// Format 8 is format 7 plus inclusive `min`/`max`, `step`, `bool` params, the `c` prefix,
 /// units `m`, `g` and `deg/s`, and multi-body `live` params. Format 9 is format 8 plus an
 /// `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
-/// `detent_knob` model. Format 10 is format 9 plus `mate`.
-pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+/// `detent_knob` model. Format 10 is format 9 plus `mate`. Format 11 is format 10 plus a
+/// continuous joint that follows a param the part hands to a child.
+pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 /// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 adds
 /// nothing a scene can use: orbe 0.6.0 reads it and refuses `mate`. Format 4 is format 3 plus a
 /// layout entry's `mate`, so orbe 0.6.0 refuses a scene that mates by its format.
@@ -48,6 +49,8 @@ pub const SCENE_FORMATS: &[u32] = &[1, 2, 3, 4];
 const MATE_FORMAT: u32 = 10;
 /// The oldest scene format whose layout mates a part with `mate`.
 const SCENE_MATE_FORMAT: u32 = 4;
+/// The oldest part format whose continuous joint follows a param the part hands to a child.
+const HANDED_JOINT_FORMAT: u32 = 11;
 /// The oldest part format whose file params take `"as": "blob"`.
 const BLOB_FORMAT: u32 = 2;
 /// The oldest part format whose `ws2812` has `DOUT`, and whose readings take `"of": "rgb"`.
@@ -1965,8 +1968,9 @@ fn check_live_target(part: &Part, decl: &ParamDecl, format: u32) -> Option<(Stri
 /// bounds. A `continuous` joint turns `range` degrees for each unit of its param or reading,
 /// with no ends, so its param needs no bounds, and it is a part format 8 key on a joint that
 /// turns. A joint that turns has its `range` in degrees. From part format 8 a composite part's
-/// joint may follow a child's param and move a child's node. Returns those joints that follow a
-/// child's param, whose bounds the loader checks once it has read the child.
+/// joint may follow a child's param and move a child's node. From part format 11 a continuous
+/// joint may follow a param the part hands to a child, which stands for that child's param. Returns those
+/// joints that follow a child's param, whose bounds the loader checks once it has read the child.
 fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) -> Vec<ChildJoint> {
     let mut child_joints = Vec::new();
     for joint in joints.props().unwrap_or_default() {
@@ -2063,6 +2067,39 @@ fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) -> 
             );
         }
         if let Some(by) = joint.value.get("by")
+            && let Some(name) = by.str()
+            && let Some(decl) = part.param(name)
+            && matches!(decl.kind, ParamKind::Through)
+            && continuous
+        {
+            if format < HANDED_JOINT_FORMAT {
+                out.push(
+                    Code::Param,
+                    by.span,
+                    format!(
+                        "joint `{}` follows `{name}`, a param this part hands to a child, only in part format {HANDED_JOINT_FORMAT}; this file is format {format}",
+                        joint.key
+                    ),
+                    format!("set \"format\": {HANDED_JOINT_FORMAT} in this part file"),
+                );
+                continue;
+            }
+            // A param the part hands to a child stands for that child's param, which the loader
+            // checks once it has read the child.
+            for child in &part.comp.parts {
+                for prop in &child.params {
+                    if passed(&prop.value) == Some(name) {
+                        child_joints.push(ChildJoint {
+                            joint: joint.key.clone(),
+                            child: child.name.clone(),
+                            param: prop.key.clone(),
+                            continuous,
+                            span: by.span,
+                        });
+                    }
+                }
+            }
+        } else if let Some(by) = joint.value.get("by")
             && let Some(name) = by.str()
             && let Some(decl) = part.param(name)
         {

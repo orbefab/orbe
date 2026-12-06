@@ -25,9 +25,9 @@
 // The 16 MB flash is the esp32s3 kind's own. The haptic driver, the microSD slot, the audio
 // DAC and amplifier, the microphone and the BOOT button are not placed.
 {
-  "format": 9,
+  "format": 11,
   "part": "jc3636k718",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Guition JC3636K718 round knob display (ESP32-S3)",
   "summary": "Guition JC3636K718: ESP32-S3R8 with 8 MB PSRAM, 1.8 inch round 360 x 360 ST77916 touch screen, detent knob on GPIO1 (clockwise)/GPIO2 and 12 RGB LEDs on GPIO0. Turn @<id>.detents.",
   "tags": ["board", "microcontroller", "esp32-s3", "esp32", "esp32s3", "display", "round", "touch", "knob", "st77916", "cst816", "psram", "guition"],
@@ -192,6 +192,11 @@
     "r54": { "at": [6, -6, 14] },
     "r18": { "at": [-6, -6, 14] },
     "r21": { "at": [-6, -8, 14] },
+  },
+  // The product's spec gives no count of detents per turn, so the ring's 18 degrees a detent,
+  // 20 a turn, is this model's own (verify).
+  "joints": {
+    "ring": { "node": "ring", "turn": [0, 0, -1], "range": { "value": 18, "unit": "deg" }, "by": "detents", "continuous": true },
   },
   "pins": {
     "GND": "u1.GND", "3V3": "dcdc.SW", "VSYS": "chg.SYS",
