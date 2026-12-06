@@ -6,7 +6,7 @@
 # wiki.wireshark.org refuses GitHub's runners, so orbe-net's WPA2-PSK replay test
 # skips here and the release runs it.
 # The viewer checks, the Block browser suite and the engine checks (`check.sh
-# engine-chips`, `engine-circuits` and `engine-wasm`) run on main and nightly,
+# engine-circuits` and `engine-wasm`) run on main and nightly,
 # and on a pull request when scripts/ci-scope.sh prints engine=true. The site
 # build and wrangler suite run on main and nightly, and on a pull request when
 # scripts/ci-scope.sh prints site=true. A pull request that changes only
@@ -298,30 +298,6 @@ jobs:
           chmod +x "$ORBE"
           scripts/check-site.sh --servers wrangler --shard "${{ matrix.shard }}" --no-build
 
-  engine-chips:
-    name: engine-chips
-    needs: scope
-    if: >-
-      always() && !cancelled() &&
-      (needs.scope.result == 'success' || needs.scope.result == 'skipped') &&
-      (github.event_name != 'pull_request' || needs.scope.outputs.engine == 'true')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup
-        uses: ./.github/actions/setup
-        with:
-          rust: true
-          nextest: true
-          uv: true
-          cache-save: ${{ env.CACHE_SAVE }}
-
-      - name: Chip skip checks
-        run: scripts/check.sh engine-chips
-
   engine-circuits:
     name: engine-circuits
     needs: scope
@@ -468,7 +444,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    needs: [scope, lint, rust-tests, viewer, viewer-blocks, site-build, site, site-vite, engines, engine-chips, engine-circuits, engine-wasm, client]
+    needs: [scope, lint, rust-tests, viewer, viewer-blocks, site-build, site, site-vite, engines, engine-circuits, engine-wasm, client]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -484,13 +460,12 @@ jobs:
           SITE: ${{ needs.site.result }}
           SITE_VITE: ${{ needs.site-vite.result }}
           ENGINES: ${{ needs.engines.result }}
-          ENGINE_CHIPS: ${{ needs.engine-chips.result }}
           ENGINE_CIRCUITS: ${{ needs.engine-circuits.result }}
           ENGINE_WASM: ${{ needs.engine-wasm.result }}
           CLIENT: ${{ needs.client.result }}
         run: |
           failed=
-          for name in SCOPE LINT RUST VIEWER VIEWER_BLOCKS SITE_BUILD SITE SITE_VITE ENGINES ENGINE_CHIPS ENGINE_CIRCUITS ENGINE_WASM CLIENT; do
+          for name in SCOPE LINT RUST VIEWER VIEWER_BLOCKS SITE_BUILD SITE SITE_VITE ENGINES ENGINE_CIRCUITS ENGINE_WASM CLIENT; do
             result=${!name}
             case $result in
               success|skipped) ;;

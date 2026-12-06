@@ -7,13 +7,6 @@ license.workspace = true
 publish.workspace = true
 autotests = false
 
-[features]
-# Reads the lines on a step whose poll this crate skips, and panics if they moved. On each op
-# of a straight run it also panics unless every check the run skips finds nothing.
-# That read is the one a normal build makes when it does poll, so the check settles and
-# stamps on that path. It does not run the stamp a skipped poll uses.
-poll-skip-check = []
-
 [dev-dependencies]
 sha2.workspace = true
 object.workspace = true

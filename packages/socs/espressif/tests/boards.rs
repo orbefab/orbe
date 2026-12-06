@@ -491,7 +491,6 @@ fn the_classic_probes_run_the_same_straight() {
         assert_eq!(kept.stop, plain.stop, "{probe}");
         assert_eq!(kept.core, plain.core, "{probe}");
         assert_eq!(kept.trace, plain.trace, "{probe}");
-        #[cfg(not(feature = "poll-skip-check"))]
         assert!(kept.steps < plain.steps, "{probe}");
         println!(
             "{probe}: {} full steps kept, {} plain, to cycle {}",
@@ -536,7 +535,6 @@ fn the_s3_probes_run_the_same_straight() {
         assert_eq!(kept.stop, plain.stop, "{probe}");
         assert_eq!(kept.core, plain.core, "{probe}");
         assert_eq!(kept.trace, plain.trace, "{probe}");
-        #[cfg(not(feature = "poll-skip-check"))]
         assert!(kept.steps < plain.steps, "{probe}");
         println!(
             "s3 {probe}: {} full steps kept, {} plain, to cycle {}",

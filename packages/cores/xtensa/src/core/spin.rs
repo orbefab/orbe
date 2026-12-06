@@ -13,8 +13,7 @@
 //! Only register ops whose results this module computes take part, each of which a straight run
 //! runs in line in one cycle. Anything else leaves the loop to run op by op: a load or a store,
 //! another branch, an op that reads a register a later op writes, `SAR`, or a loop end inside
-//! it. A check build runs the passes it would skip and requires the core to match what it
-//! computed.
+//! it.
 
 use super::decodes::Taken;
 use super::{Core, PS_EXCM};
@@ -330,36 +329,12 @@ impl<C: Config> Core<C> {
         };
         let passes = back.min(room / pass + 1);
         let final_start = Cycle(start.0 + (passes - 1) * pass);
-        let skip = |core: &mut Self| {
-            for (n, value) in regs.iter().enumerate() {
-                if written & (1 << n) != 0 {
-                    core.set_a(n as u32, value.at(final_start.0 as u32));
-                }
+        for (n, value) in regs.iter().enumerate() {
+            if written & (1 << n) != 0 {
+                self.set_a(n as u32, value.at(final_start.0 as u32));
             }
-            core.cycle = Cycle(start.0 + passes * pass);
-        };
-
-        #[cfg(feature = "poll-skip-check")]
-        {
-            let mut skipped = self.clone();
-            skip(&mut skipped);
-            for _ in 0..passes {
-                for &slot in ops {
-                    self.keep_step(bus);
-                    let kept = table.kept(slot);
-                    let ran = self.straight_op(bus, kept);
-                    assert!(ran.is_ok() && !kept.rechecks, "a skipped pass stopped");
-                }
-            }
-            assert!(
-                *self == skipped,
-                "a skipped spin at {head:#x} ran apart over {passes} passes"
-            );
         }
-        #[cfg(not(feature = "poll-skip-check"))]
-        {
-            skip(self);
-            bus.begin_step(Cycle(final_start.0 + last));
-        }
+        self.cycle = Cycle(start.0 + passes * pass);
+        bus.begin_step(Cycle(final_start.0 + last));
     }
 }

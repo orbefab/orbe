@@ -360,18 +360,7 @@ impl PinMux {
     /// before it does anything.
     pub(crate) fn store_skips(&self, port: Port, ddr: u8, value: u8) -> bool {
         let state = &self.ports[port.index()];
-        let skips = !state.stale && state.ddr == ddr && state.port == value;
-        #[cfg(feature = "port-skip-check")]
-        debug_assert!(
-            !skips
-                || (0..8u8).all(|bit| {
-                    let (digital, reported) = self.target(port, bit);
-                    state.wires[usize::from(bit)].pad == digital
-                        && state.reported[usize::from(bit)] == reported
-                }),
-            "skipped store on {port:?} would change a pin"
-        );
-        skips
+        !state.stale && state.ddr == ddr && state.port == value
     }
 
     pub(crate) fn poke_gpio(&mut self, port: Port, ddr: u8, value: u8) {

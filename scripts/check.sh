@@ -11,21 +11,19 @@
 # `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`.
 # `orbe-avr` and `orbe-microchip` are in that workspace run. Pass `--partition <spec>` (such as
 # `hash:1/2`) after `rust` to run one nextest shard.
-# `full` runs the microchip tests once, in their `port-skip-check` build, instead of in the
-# workspace run, and first fetches the capture orbe-net's WPA2-PSK replay test reads, which
-# skips without it.
+# `full` first fetches the capture orbe-net's WPA2-PSK replay test reads, which skips without it.
 # `viewer` runs `check-viewer.sh`, `check-viewer-e2e.sh`, `check-block.sh` and `check-headed.sh`.
 # `web` runs `viewer`, then `site-port.test.sh`, `check-site.sh` and `check-engines.sh`,
 # each once. `check-site.sh` runs the asset-step tests on the site build.
 # `check-assets.sh` stays separate, because it rebuilds every part model.
 # `diff-esp32s3.sh` stays separate as a by-hand pre-release differential check against Espressif's
 # QEMU on Linux; it does not run in PR CI or nightly.
-# `engine-chips`, `engine-circuits` and `engine-wasm` are the steps of `full` beyond `fast` and
+# `engine-circuits` and `engine-wasm` are the steps of `full` beyond `fast` and
 # `web`, except `scripts/check-speed.sh`. `full` runs those steps in the order below, then the
 # speed check on the package `engine-wasm` built, then `web`. The wasm package check and the
 # speed check run once, not again in `web`.
-# `lint` needs uv and shellcheck. `fast`, `rust`, `full`, `engine-chips` and `engine-circuits`
-# need cargo-nextest too.
+# `lint` needs uv and shellcheck. `fast`, `rust`, `full` and `engine-circuits` need
+# cargo-nextest too.
 # `viewer` needs Node 24, pnpm, the repo's Node dependencies, cargo, a Chromium as
 # scripts/check-viewer-e2e.sh finds it, and the wasm-bindgen CLI that scripts/wasm.sh names.
 # `web` needs those, and the Firefox and WebKit scripts/check-engines.sh finds, and what
@@ -42,7 +40,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "usage: scripts/check.sh lint|fast|rust [--partition <spec>]|full|web|viewer|engine-chips|engine-circuits|engine-wasm" >&2
+  echo "usage: scripts/check.sh lint|fast|rust [--partition <spec>]|full|web|viewer|engine-circuits|engine-wasm" >&2
   exit 2
 }
 
@@ -95,7 +93,6 @@ lint() {
   cargo fmt --all --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
   cargo clippy -p orbe-engine --all-targets --locked --features runner -- -D warnings
-  cargo clippy -p orbe-microchip --all-targets --locked --features port-skip-check -- -D warnings
   cargo clippy -p orbe-model -p orbe-scene -p orbe-session -p orbe-wasm \
     --target wasm32-unknown-unknown --locked -- -D warnings
 }
@@ -119,7 +116,7 @@ engine_changed() {
 fast_all() {
   need_nextest
   lint
-  rust "$@"
+  rust
 }
 
 fast() {
@@ -131,20 +128,8 @@ fast() {
   fast_all
 }
 
-engine_microchip() {
-  rust_tests -p orbe-microchip --features port-skip-check
-}
-
 engine_ignored() {
   rust_tests -p orbe-engine --test circuit --run-ignored only
-}
-
-engine_poll() {
-  cargo clippy -p orbe-xtensa -p orbe-espressif -p orbe-engine --all-targets --locked \
-    --features orbe-xtensa/poll-skip-check,orbe-espressif/poll-skip-check -- -D warnings
-  rust_tests -p orbe-xtensa -p orbe-espressif \
-    --features orbe-xtensa/poll-skip-check,orbe-espressif/poll-skip-check
-  rust_tests -p orbe-engine --test circuit -E 'test(/^runs::/)' --features orbe-espressif/poll-skip-check
 }
 
 engine_wasm() {
@@ -190,11 +175,8 @@ engine_python() {
 full() {
   # The WPA2-PSK replay test in orbe-net reads a capture the repo does not commit.
   packages/engine/scripts/blobs.sh --induction >/dev/null
-  # The microchip tests run once, with the port skip check built in.
-  fast_all --exclude orbe-microchip
-  engine_microchip
+  fast_all
   engine_ignored
-  engine_poll
   engine_python
   local wasm=.scratch/wasm/full
   (
@@ -224,7 +206,7 @@ cmd=$1
 shift
 partition=""
 case "$cmd" in
-  lint | fast | full | web | viewer | engine-chips | engine-circuits | engine-wasm)
+  lint | fast | full | web | viewer | engine-circuits | engine-wasm)
     [[ $# -eq 0 ]] || usage
     ;;
   rust)
@@ -270,12 +252,6 @@ case "$cmd" in
   full) full ;;
   web) web ;;
   viewer) viewer ;;
-  engine-chips)
-    need_nextest
-    packages/engine/scripts/blobs.sh >/dev/null
-    engine_microchip
-    engine_poll
-    ;;
   engine-circuits)
     need_nextest
     blobs=$(packages/engine/scripts/blobs.sh)

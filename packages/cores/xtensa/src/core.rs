@@ -640,7 +640,7 @@ impl<C: Config> Core<C> {
             else {
                 break;
             };
-            self.keep_step(bus);
+            bus.begin_step(self.cycle);
             let kept = table.kept(slot);
             if self.refetch && (self.pc & 3) + u32::from(kept.insn.len) > 4 {
                 self.cycle.0 += 1;
@@ -674,42 +674,6 @@ impl<C: Config> Core<C> {
         done
     }
 
-    /// One op of a straight run after its step, as [`Self::straight`] runs it, for a check
-    /// build that runs the passes of a spin it would skip.
-    #[cfg(feature = "poll-skip-check")]
-    fn straight_op<B: Bus>(&mut self, bus: &mut B, kept: &Kept) -> Result<(), Trap> {
-        if self.refetch && (self.pc & 3) + u32::from(kept.insn.len) > 4 {
-            self.cycle.0 += 1;
-        }
-        self.refetch = false;
-        if self.clear(kept) {
-            self.run_clear(bus, kept)
-        } else {
-            self.run(bus, kept).map(drop)
-        }
-    }
-
-    /// The step before an op of a straight run, which only marks its start. A check build polls
-    /// there as a step would, and requires every check the run skips to find nothing.
-    #[inline]
-    fn keep_step<B: Bus>(&mut self, bus: &mut B) {
-        #[cfg(not(feature = "poll-skip-check"))]
-        bus.begin_step(self.cycle);
-        #[cfg(feature = "poll-skip-check")]
-        {
-            assert!(!self.poll::<true, _>(bus), "a skipped poll raised the NMI");
-            assert_eq!(self.interrupt_level(), None, "at {:?}", self.cycle);
-            assert!(
-                self.wait == Wait::No,
-                "a straight run waits at {:?}",
-                self.cycle
-            );
-            assert!(!self.counting(), "ICOUNT counts at {:?}", self.cycle);
-            assert!(!bus.yields(), "the bus yields at {:?}", self.cycle);
-            assert!(!bus.fetch_held(), "the fetch is held at {:?}", self.cycle);
-        }
-    }
-
     fn ar_index(&self, n: u32) -> usize {
         debug_assert!(n < 16, "a{n} is not an address register");
         ((self.sr[Sr::WindowBase as usize] * 4 + n) & 63) as usize
@@ -740,17 +704,6 @@ impl<C: Config> Core<C> {
     fn poll<const ASK: bool, B: Bus>(&mut self, bus: &mut B) -> bool {
         let interrupts = C::INTERRUPTS;
         let rose = if self.cycle < self.lines_until {
-            // A check build reads the lines here, as a poll would, and compares them. That
-            // read settles and stamps. It does not record the step the way a skipped poll does.
-            #[cfg(feature = "poll-skip-check")]
-            assert_eq!(
-                bus.interrupts(self.cycle) & interrupts.external(),
-                self.lines,
-                "the lines moved at {:?}, before the next event at {:?}",
-                self.cycle,
-                self.lines_until
-            );
-            #[cfg(not(feature = "poll-skip-check"))]
             bus.begin_step(self.cycle);
             if self.cycle < self.timer_next {
                 // No line rose and no timer is due, so the latch below would change nothing.

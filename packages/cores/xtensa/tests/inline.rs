@@ -115,16 +115,12 @@ fn matches(kept: &Ran, plain: &Ran) {
     assert_eq!(kept.stop, plain.stop, "the stop");
     assert_eq!(kept.core, plain.core, "the core");
     assert_eq!(kept.bus.trace, plain.bus.trace, "the loads and stores");
-    if cfg!(feature = "poll-skip-check") {
-        assert_eq!(kept.bus.steps, plain.bus.steps, "the asks of a check build");
-    } else {
-        assert!(
-            kept.bus.steps < plain.bus.steps,
-            "{} full steps kept, {} plain",
-            kept.bus.steps.get(),
-            plain.bus.steps.get()
-        );
-    }
+    assert!(
+        kept.bus.steps < plain.bus.steps,
+        "{} full steps kept, {} plain",
+        kept.bus.steps.get(),
+        plain.bus.steps.get()
+    );
 }
 
 fn word(ran: &Ran, addr: u32) -> u32 {

@@ -191,7 +191,6 @@ fn waiti_skips_to_the_next_event_and_wakes_there() {
     assert_eq!(core.special(Sr::Eps2), WOE);
     assert_eq!(core.special(Sr::Ps), WOE | EXCM | 2);
     assert_eq!(core.cycle(), Cycle(5000 + 4));
-    #[cfg(not(feature = "poll-skip-check"))]
     assert_eq!(bus.polls, 2);
 }
 
@@ -330,7 +329,6 @@ fn a_masked_wait_runs_to_the_limit() {
     assert_eq!(core.cycle(), Cycle(1_000_000));
     assert_eq!(core.pc(), CODE + 3);
     assert_eq!(core.special(Sr::Ps), WOE | 3);
-    #[cfg(not(feature = "poll-skip-check"))]
     assert_eq!(bus.polls, 2);
 }
 
