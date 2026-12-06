@@ -2268,6 +2268,32 @@ mod tests {
         radio
     }
 
+    #[test]
+    fn the_words_are_sorted_and_lie_in_the_radio_blocks() {
+        assert!(WORDS.windows(2).all(|pair| pair[0] < pair[1]));
+        for addr in WORDS {
+            assert_eq!(addr % 4, 0, "{addr:#x}");
+            let name = blocks::name(addr);
+            let block = name.split('+').next().unwrap();
+            match block {
+                "FE2" | "FE" | "BT" | "NRX" | "BB" | "RADIO" => {}
+                // Past `I2C_MST_ANA_CONF0_REG` to `ANA_CONFIG2_REG`, which `Analog` keeps.
+                "I2C_MST" => assert!(addr > 0x6000_e048, "{name}"),
+                "RESERVED" => assert!((0x6001_c000..0x6001_cc00).contains(&addr), "{name}"),
+                _ => panic!("{name}"),
+            }
+            assert_ne!(addr, rng::WDEV_RND_REG);
+        }
+        for (addr, _) in STATUS {
+            assert!(Radio::slot(addr).is_some(), "{addr:#x}");
+        }
+        assert!(POWER_UP.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for (addr, _) in POWER_UP {
+            assert!(Radio::slot(addr).is_some(), "{addr:#x}");
+        }
+        assert!(Radio::slot(HAL_INIT).is_some());
+    }
+
     fn read(radio: &mut Radio, addr: u32) -> Option<u32> {
         radio.read(Tick(0), addr)
     }
