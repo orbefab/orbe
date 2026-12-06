@@ -1,13 +1,14 @@
 // A 10k/10k divider from 3V3 to GND feeds GPIO6. The app is the stock sketch
 // packages/engine/tests/firmware/esp32s3/arduino/stock/adc.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",
       "app": "app.bin",
       "partitions": "partitions.bin"
     },
+    "usb": { "type": "usb-cable-micro-b" },
     "rhi": { "type": "resistor-axial", "resistance": "10k" },
     "rlo": { "type": "resistor-axial", "resistance": "10k" }
   },
@@ -17,5 +18,6 @@
     ["board.GPIO6", "rlo.a"],
     ["rlo.b", "board.GND"]
   ],
-  "ground": "board.GND"
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
 }

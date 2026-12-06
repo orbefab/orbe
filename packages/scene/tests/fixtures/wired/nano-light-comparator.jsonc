@@ -1,8 +1,9 @@
 // An LDR divider and a trimmer divider feed an LM358. Dark lights an LED and drives D2 high.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/light.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "u1": { "type": "lm358-dip8" },
     "ldr": { "type": "ldr-5mm" },
     "trim": { "type": "trimmer-3362p", "resistance": "10k", "position": "0.5" },
@@ -34,4 +35,5 @@
     ["u1.IN2_P", "nano.GND"],
     ["u1.IN2_N", "nano.GND"],
   ],
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } }
 }

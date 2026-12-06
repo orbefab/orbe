@@ -1,0 +1,44 @@
+{
+  "part": "usb-host-5v",
+  "source": {
+    "script": "model.py",
+    "sha256": "065b5c7fbcf7d0e81a31fc1a17e299a7c5209d1ff657b48248046ced6dbdab25",
+    "bytes": 827
+  },
+  "files": {
+    "usb-host-5v.glb": {
+      "sha256": "45629d333db9c56b7f67ccc77372c047078bab081af29e9e6b2f91209ac753aa",
+      "bytes": 3884
+    },
+    "usb-host-5v.anchors.json": {
+      "sha256": "8c040a1df72e1ea6e16882011455bcce2abd384caf6270e8e1926aa6c2240eeb",
+      "bytes": 289
+    }
+  },
+  "box": {
+    "min": [-2, -1, 0],
+    "max": [2, 1, 2.03]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 3,
+      "primitives_out": 2
+    }
+  }
+}

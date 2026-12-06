@@ -1,4 +1,4 @@
-//! A board whose USB sockets have no host source, as a board with no cable plugged in is.
+//! A board with no USB cable in its socket, so no host feeds it.
 //!
 //! Its chips sit on a dead rail. The Uno's rail settles a few nanovolts under its ground, which
 //! turns each pad's band inside out: the high threshold, 0.52 of the supply, falls under the low
@@ -12,7 +12,6 @@
 mod common;
 
 use std::fs;
-use std::path::Path;
 
 use orbe_engine::logic::Level;
 use orbe_engine::name::{Name, Ref};
@@ -27,10 +26,8 @@ const STOP_PS: u64 = 1_000_000_000;
 /// Long enough for the old inside-out band to flip ten thousand times, at a picosecond each.
 const FIRST_PS: u64 = 10_000;
 
-const SOCKETS: [&str; 3] = ["usb-b-socket", "usb-mini-b", "usb-micro-b"];
-
-/// The board's own fixture, with the board alone in its scene, or a Block's scene beside the
-/// sketch it runs for `blocks/<id>`.
+/// The board's own fixture, with the board and its cable alone in its scene, or a Block's scene
+/// beside the sketch it runs for `blocks/<id>`.
 fn project(board: &str) -> (TempDir, &'static str) {
     if let Some(block) = board.strip_prefix("blocks/") {
         let project = common::project("nano-button");
@@ -48,10 +45,21 @@ fn project(board: &str) -> (TempDir, &'static str) {
         "esp32s3-devkitc-1" => (common::project("esp32s3-devkitc"), "scene.jsonc"),
         _ => {
             let project = common::project("nano-button");
+            let cable = match board {
+                "uno-board" => "usb-cable-b",
+                _ => "usb-cable-mini-b",
+            };
             fs::write(
                 project.path().join("alone.jsonc"),
                 format!(
-                    r#"{{ "format": 1, "parts": {{ "b": {{ "type": "{board}", "firmware": "build/button.ino.hex" }} }} }}"#
+                    r#"{{
+  "format": 4,
+  "parts": {{
+    "b": {{ "type": "{board}", "firmware": "build/button.ino.hex" }},
+    "usb": {{ "type": "{cable}" }}
+  }},
+  "layout": {{ "b": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "b.usb" }} }}
+}}"#
                 ),
             )
             .unwrap();
@@ -60,47 +68,22 @@ fn project(board: &str) -> (TempDir, &'static str) {
     }
 }
 
-/// Drops the `model` object, the host's 5 V source, from every copy of a USB socket under `dir`.
-fn unplug(dir: &Path) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if !path.is_dir() {
-            continue;
-        }
-        let file = path.join("part.jsonc");
-        let socket = path
-            .file_name()
-            .is_some_and(|name| SOCKETS.iter().any(|id| name == *id));
-        if socket && file.is_file() {
-            let text = fs::read_to_string(&file).unwrap();
-            fs::write(&file, without_model(&text)).unwrap();
-        }
-        unplug(&path);
+/// `scene` with its USB cable left out: the cable's part line and its `mate`.
+fn unplug(scene: &str) -> String {
+    let mut text: String = scene
+        .lines()
+        .filter(|line| !line.contains("\"type\": \"usb-cable-"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let start = text
+        .find("\"usb\": { \"mate\": ")
+        .expect("the cable is mated");
+    let mut end = start + text[start..].find('}').unwrap() + 1;
+    if text[end..].starts_with(',') {
+        end += 1;
     }
-}
-
-fn without_model(text: &str) -> String {
-    let start = text.find("\"model\": {").expect("a socket has a model");
-    let open = start + text[start..].find('{').unwrap();
-    let mut depth = 0;
-    let mut end = open;
-    for (k, c) in text[open..].char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 {
-            end = open + k + 1;
-            break;
-        }
-    }
-    let end = if text[end..].starts_with(',') {
-        end + 1
-    } else {
-        end
-    };
-    format!("{}{}", &text[..start], &text[end..])
+    text.replace_range(start..end, "");
+    text
 }
 
 /// The board's netlist, cut to `STOP_PS`, with its host or without.
@@ -109,7 +92,7 @@ fn netlist(board: &str, host: bool) -> Netlist {
     netlist_with(board, host, STOP_PS)
 }
 
-/// What feeds a board's USB sockets.
+/// What feeds a board's USB socket.
 #[derive(Clone, Copy, Debug)]
 enum Host {
     Plugged,
@@ -122,11 +105,13 @@ enum Host {
 }
 
 /// The netlist of `board`, a board or `blocks/<id>`, cut to `stop_ps`, with `host` on its
-/// sockets.
+/// socket.
 fn netlist_with(board: &str, host: Host, stop_ps: u64) -> Netlist {
     let (project, scene) = project(board);
     if !matches!(host, Host::Plugged) {
-        unplug(&project.path().join("parts"));
+        let path = project.path().join(scene);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, unplug(&text)).unwrap();
     }
     let read = orbe_scene::read(&orbe_scene::Files::disk(), &project.path().join(scene))
         .unwrap_or_else(|found| panic!("{board}: {found:#?}"));
@@ -197,7 +182,7 @@ fn readings(session: &Session, mcu: &str) -> Vec<(String, Level)> {
         .collect()
 }
 
-/// `block`'s board, its sockets fed by `host`, reads every input of `mcu` low over its first
+/// `block`'s board, its socket fed by `host`, reads every input of `mcu` low over its first
 /// millisecond, and still does while `btn1` is held and after it is let go. Returns the rail
 /// `vcc` net it ran on.
 fn reads_every_input_low(block: &str, mcu: &str, vcc: &str, host: Host) -> f64 {

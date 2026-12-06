@@ -125,6 +125,8 @@ impl Circuit<'_> {
             let here = *path.last().expect("the path starts at the scene");
             match self.insts[here].children.get(seg) {
                 Some(&child) => path.push(child),
+                // A part that did not load names no parts inside it, and its own finding says why.
+                None if here != ROOT && self.part(here).is_none() => return None,
                 None => {
                     let names = self.insts[here].children.keys().map(String::as_str);
                     let shown = mate.target.segs[..=depth].join(".");

@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-servo-sweep",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "title": "SG90 servo sweep on a Nano",
   "summary": "An SG90 on D9 of an Arduino Nano sweeps from 0° to 180° and back, over and over, with the Servo library.",
   "board": "nano-board",

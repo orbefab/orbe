@@ -881,7 +881,7 @@ fn two_sessions_with_different_names_run_side_by_side() {
         (&b["session"], &b["t_ps"]),
         (&"b".into(), &21_000_000_000u64.into())
     );
-    let pressed = |s: &Value| s["data"]["parts"][1]["value"]["i"].as_f64().unwrap().abs() > 1e-6;
+    let pressed = |s: &Value| s["data"]["parts"][2]["value"]["i"].as_f64().unwrap().abs() > 1e-6;
     assert!(!pressed(&a) && pressed(&b), "{a}\n{b}");
 
     runtime.orbe(dir.path(), &["close", "--session", "a"]).ok();

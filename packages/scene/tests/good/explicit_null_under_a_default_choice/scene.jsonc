@@ -1,8 +1,9 @@
 // Button and LED on a Nano. D2 reads the button, D13 drives the LED.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "btn1": { "type": "./parts/sw.jsonc", "bounce": null },
     "r2": { "type": "resistor-axial", "resistance": "10k" }, // pull-down, so D2 reads low while open
     "r1": { "type": "resistor-axial", "resistance": "220" },
@@ -17,4 +18,5 @@
     ["r1.b", "led1.anode"],
     ["led1.cathode", "nano.GND"],
   ],
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } }
 }

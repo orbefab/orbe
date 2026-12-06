@@ -208,22 +208,30 @@ fn a_locked_part_this_orbe_does_not_carry_in_a_newer_format_needs_a_newer_orbe()
 }
 
 #[test]
-fn a_scene_in_format_4_needs_a_newer_orbe() {
+fn a_scene_past_the_newest_format_needs_a_newer_orbe() {
     let project = project();
+    let newer = orbe_scene::SCENE_FORMATS.iter().max().unwrap() + 1;
     edit(
         project.path(),
         "scene.jsonc",
         "\"format\": 1",
-        "\"format\": 4",
+        &format!("\"format\": {newer}"),
     );
     let found = errors(project.path());
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].code, Code::Format);
     assert_eq!(
         found[0].message,
-        "format 4 is newer than this binary reads; this project needs a newer orbe"
+        format!("format {newer} is newer than this binary reads; this project needs a newer orbe")
     );
-    assert_eq!(found[0].hint, "this binary reads format 1, 2, 3");
+    let reads: Vec<String> = orbe_scene::SCENE_FORMATS
+        .iter()
+        .map(|format| format.to_string())
+        .collect();
+    assert_eq!(
+        found[0].hint,
+        format!("this binary reads format {}", reads.join(", "))
+    );
 }
 
 /// The engine says only that the flash holds no app it would start, so the finding goes to each

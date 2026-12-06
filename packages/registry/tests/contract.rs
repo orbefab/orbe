@@ -62,7 +62,7 @@ fn the_schemas_refuse_what_the_contract_forbids_and_allow_new_fields() {
     let items = validator(&registry.output, ITEM_SCHEMA);
     let index = validator(&registry.output, INDEX_SCHEMA);
     let led = record(&registry.output, "led-5mm@0.3.3");
-    let block = record(&registry.output, "nano-button-led@0.3.6");
+    let block = record(&registry.output, "nano-button-led@0.4.0");
     let row: Value = serde_json::from_slice::<Value>(&registry.output["index.json"]).unwrap();
 
     let mutated = |base: &Value, pointer: &str, value: Value| {
@@ -338,6 +338,7 @@ const HIDDEN: &[&str] = &[
     "tactile-switch-smd",
     "tactile-switch-ts42",
     "tlv62569-sot23-5",
+    "usb-host-5v",
     "usb-micro-b",
     "usb-mini-b",
     "ws2812e-1313",

@@ -1,8 +1,9 @@
 // The counter Block wired pin to pin, the same circuit as its breadboard scene.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/count.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "disp": { "type": "display-7seg-cc" },
     "ra": { "type": "resistor-axial", "resistance": "330" },
     "rb": { "type": "resistor-axial", "resistance": "330" },
@@ -30,4 +31,5 @@
     ["rg.b", "nano.D8"],
     ["disp.com", "nano.GND"],
   ],
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } }
 }

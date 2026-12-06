@@ -7,52 +7,28 @@ mod live;
 mod registry_env;
 
 use std::fs;
-use std::path::Path;
 
 use live::{common, orbe, project};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-/// Writes `text` to every copy of part `id` in the project, the board's nested copy included.
-fn replace_part(dir: &Path, id: &str, text: &str) {
-    let mut stack = vec![dir.join("parts")];
-    while let Some(folder) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries {
-            let path = entry.unwrap().path();
-            if !path.is_dir() {
-                continue;
-            }
-            if path.file_name().unwrap() == id {
-                fs::write(path.join("part.jsonc"), text).unwrap();
-            }
-            stack.push(path.join("parts"));
-        }
-    }
-}
-
-/// The `nano-button` project with `test` as its one test, its Nano running the button sketch,
-/// and the Nano's USB socket holding no supply of its own, as a socket with no cable mated.
-/// Nothing powers the board.
+/// The `nano-button` project with `test` as its one test and its Nano running the button
+/// sketch, with no USB cable in the Nano's socket. Nothing powers the board.
 fn unpowered(test: &str) -> TempDir {
     let dir = project(test);
-    let fixture = |name: &str| fs::read_to_string(common::fixture("mate").join(name)).unwrap();
-    replace_part(dir.path(), "usb-mini-b", &fixture("socket.jsonc"));
-    fs::create_dir_all(dir.path().join("parts/test-usb-cable")).unwrap();
-    fs::write(
-        dir.path().join("parts/test-usb-cable/part.jsonc"),
-        fixture("cable.jsonc"),
-    )
-    .unwrap();
+    let scene = dir.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    let text = text
+        .replace("    \"usb\": { \"type\": \"usb-cable-mini-b\" },\n", "")
+        .replace(", \"usb\": { \"mate\": \"nano.usb\" }", "");
+    assert!(!text.contains("usb-cable"), "{text}");
+    fs::write(&scene, text).unwrap();
     dir
 }
 
 const MESSAGE: &str = "`nano.mcu` has no supply: no source reaches its `VCC` or `AVCC`, so it stays off and its firmware will not run";
 
 #[test]
-#[ignore = "mate is refused until USB cables launch"]
 fn check_and_lint_warn_and_pass() {
     let dir = unpowered("open\n");
 
@@ -60,7 +36,7 @@ fn check_and_lint_warn_and_pass() {
     assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
     assert!(
         check.stdout.contains(&format!(
-            "warning[scene.no_supply]: {MESSAGE}\n  hint: feed `nano.5V`, the usb-mini-b socket `nano.usb` or `nano.VIN`"
+            "warning[scene.no_supply]: {MESSAGE}\n  hint: mate a `usb-cable-mini-b` into `nano.usb`, or feed `nano.5V` or `nano.VIN`"
         )),
         "{}",
         check.stdout
@@ -94,7 +70,6 @@ fn check_and_lint_warn_and_pass() {
 /// `expect no diagnostics` counts what a run finds while time runs, as it does for
 /// `net.floating`.
 #[test]
-#[ignore = "mate is refused until USB cables launch"]
 fn an_unpowered_nano_runs_to_its_end_with_the_warning() {
     let dir = unpowered("open\nstep 10ms\nexpect @led1 off\nexpect no diagnostics\n");
     let run = orbe(dir.path(), &["test", "--json", "-v"]);

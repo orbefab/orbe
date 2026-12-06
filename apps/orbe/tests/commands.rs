@@ -854,7 +854,7 @@ fn a_load_over_the_usb_supply_warns_and_a_wire_across_it_is_a_short() {
     // time constant beside its 5.5 A surge peak, so it is not over now and warns once its filter
     // crosses, `55 ms * ln(1.82 / 1.32)`, about 18 ms, after open.
     let open = orbe(&["open", "--json"]).ok().json();
-    let supply = found(&open, "#nano__usb__host.i (nano.usb) ").unwrap_or_else(|| panic!("{open}"));
+    let supply = found(&open, "#usb__host.i (usb.host) ").unwrap_or_else(|| panic!("{open}"));
     assert!(
         found(&open, "#nano__diode.i (nano.diode) ").is_none(),
         "{open}"
@@ -883,7 +883,7 @@ fn a_load_over_the_usb_supply_warns_and_a_wire_across_it_is_a_short() {
     let check = orbe(&["check", "scene.jsonc"]);
     assert_eq!(check.code, 1);
     for said in [
-        "error[net.short]: the wire from `nano.5V` to `nano.GND` shorts the supply `nano.usb`, which holds the two apart",
+        "error[net.short]: the wire from `nano.5V` to `nano.GND` shorts the supply `usb.host`, which holds the two apart",
         "hint: remove the wire; a load from `nano.5V` to `nano.GND` needs a part that limits its current, such as a resistor",
     ] {
         assert!(check.stdout.contains(said), "{}", check.stdout);
@@ -1064,11 +1064,13 @@ fn a_resistor_over_its_power_rating_warns() {
         dir,
         "hot.jsonc",
         r#"{
-  "format": 1,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "r9": { "type": "resistor-axial", "resistance": "10" },
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [["nano.5V", "r9.a"], ["r9.b", "nano.GND"]],
 }
 "#,
@@ -1195,7 +1197,7 @@ fn expect_no_diagnostics_names_how_late_a_chip_warning_can_show() {
     let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
     let runtime = Runtime::new();
     for (sim, max_step) in [("", "10ms"), ("\"sim\": { \"max_step\": \"1ms\" },", "1ms")] {
-        let set = scene.replacen("\"format\": 1,", &format!("\"format\": 1, {sim}"), 1);
+        let set = scene.replacen("\"format\": 4,", &format!("\"format\": 4, {sim}"), 1);
         fs::write(dir.join("scene.jsonc"), set).unwrap();
         runtime.orbe(dir, &["open"]).ok();
         let reply = runtime
@@ -1260,9 +1262,10 @@ fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_only_the_engine
             "\"parts\": {\n    \"jump\": { \"type\": \"./jumper.jsonc\" },\n    \"bb\": { \"type\": \"breadboard-400\" },",
         )
         .replace(
-            "\"wires\": [",
-            "\"layout\": {\n    \"btn1\": { \"at\": [0, 0, 0], \"rotate\": [0, 0, 270] },\n    \"bb\": { \"at\": [0, 0, 0] },\n    \"r1\": { \"on\": { \"a\": \"bb.a5\" }, \"rotate\": [0, 0, 90] },\n  },\n  \"wires\": [\n    [\"bb.c5\", \"bb.j5\"],",
-        );
+            "\"layout\": {",
+            "\"layout\": {\n    \"btn1\": { \"at\": [0, 0, 0], \"rotate\": [0, 0, 270] },\n    \"bb\": { \"at\": [0, 0, 0] },\n    \"r1\": { \"on\": { \"a\": \"bb.a5\" }, \"rotate\": [0, 0, 90] },",
+        )
+        .replace("\"wires\": [", "\"wires\": [\n    [\"bb.c5\", \"bb.j5\"],");
     assert_ne!(broken, scene);
     fs::write(dir.join("scene.jsonc"), &broken).unwrap();
     fs::write(

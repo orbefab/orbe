@@ -3,10 +3,10 @@
 # An older tag's record at id@version stays. The newest tag supplies the index
 # name and the schemas. Each index row names the lowest orbe whose part formats
 # include that record's format and the formats of every part it depends on,
-# all the way down. A format no tag reads names the patch after the newest tag.
+# all the way down. A format no tag reads names the next release.
 #
-# The working tree is built too, as the next release, the patch after the newest
-# tag. A part or Block it changes at a version a tag published fails the run,
+# The working tree is built too, as the next release, the version
+# scripts/next-version.sh prints for it. A part or Block it changes at a version a tag published fails the run,
 # since the site keeps serving the tag's bytes at that version. --with-tree also
 # merges the working tree into <out>, as the next release would serve it.
 #
@@ -80,8 +80,7 @@ for tag in "${tags[@]}"; do
   comma=$',\n'
 done
 
-newest=${tags[-1]#v}
-next="${newest%.*}.$(( ${newest##*.} + 1 ))"
+next=$(scripts/next-version.sh)
 tree_formats=$(formats . "the working tree")
 "$orbe" registry build . "$work/reg-tree"
 printf '%s{"version":"%s","formats":[%s],"dir":"%s","tree":true}' "$comma" "$next" "$tree_formats" "$work/reg-tree" >> "$manifest"

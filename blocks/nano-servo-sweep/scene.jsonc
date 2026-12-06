@@ -3,15 +3,17 @@
 // SIGNAL to j4, the column of D9, VCC to the + rail at Y5 and GND to the - rail at Z7.
 // The rails on that side take 5V and GND from the Nano's side at column 20.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/sweep.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "servo": { "type": "servo-sg90" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "servo": { "at": [-26.67, 86, 0], "rotate": [0, 0, 90] },
   },
   "wires": [

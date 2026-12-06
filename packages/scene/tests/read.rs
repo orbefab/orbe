@@ -59,7 +59,7 @@ fn first_target_has_23_parts_and_36_nets() {
         "r2",
         "led1",
         "nano__mcu",
-        "nano__usb__host",
+        "usb__host",
         "nano__usb_serial__host_tx",
         "nano__usb_serial__host_dtr",
         "nano__usb_serial__supply",
@@ -281,7 +281,7 @@ fn max_bounces_without_bounce_is_a_finding() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].code, orbe_scene::Code::Param);
     assert_eq!(found[0].file, "scene.jsonc");
-    assert_eq!((found[0].line, found[0].column), (6, 60));
+    assert_eq!((found[0].line, found[0].column), (7, 60));
     assert_eq!(
         found[0].message,
         "`btn1.max_bounces` has no effect while `bounce` is off; set `bounce` too"
@@ -458,7 +458,7 @@ fn a_deleted_copy_is_only_part_missing() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].code, orbe_scene::Code::PartMissing);
     assert_eq!(found[0].file, "scene.jsonc");
-    assert_eq!((found[0].line, found[0].column), (9, 23));
+    assert_eq!((found[0].line, found[0].column), (10, 23));
     assert_eq!(found[0].message, "part `led-5mm` is not in parts/");
     assert_eq!(
         found[0].hint,

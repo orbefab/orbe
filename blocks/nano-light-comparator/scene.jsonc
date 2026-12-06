@@ -3,10 +3,11 @@
 // The LM358 sits with pin 1 (OUT1) in e28, so IN1- is e29, IN1+ is e30, GND is e31, and VCC is f28.
 // Dark makes the LDR node fall below the trimmer, the output goes high, and the LED lights.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-830" },
     "nano": { "type": "nano-board", "firmware": "build/light.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "u1": { "type": "lm358-dip8" },
     "ldr": { "type": "ldr-5mm" },
     "trim": { "type": "trimmer-3362p", "resistance": "10k", "position": "0.5" },
@@ -19,6 +20,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "u1": { "on": { "OUT1": "bb.e28" } }, // IN1- e29, IN1+ e30, GND e31, VCC f28, OUT2 f29, IN2- f30, IN2+ f31
     "ldr": { "on": { "a": "bb.c21" } }, // b in c22
     "rbot": { "on": { "a": "bb.b22" }, "rotate": [0, 0, -90] }, // b in X22, the - rail
