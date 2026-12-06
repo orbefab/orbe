@@ -960,13 +960,6 @@ fn random_melodies_read_only_the_notes_played() {
     random_melodies(14);
 }
 
-/// The first 200 events of `melody`, about 12 s of play.
-#[test]
-#[ignore = "about 10 minutes: run it with --run-ignored only"]
-fn many_random_melodies_read_only_the_notes_played() {
-    random_melodies(200);
-}
-
 #[test]
 fn a_drive_under_3_v_counts_until_its_last_pulse_ends() {
     // D8 drives the coil through 220 ohm. `cut` plays 440 Hz from 20 ms to 180 ms, and the

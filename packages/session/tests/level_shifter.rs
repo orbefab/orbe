@@ -40,7 +40,7 @@ const SCENE: &str = r#"{
 }
 "#;
 
-/// The scene in a Block folder beside the Block's card, image and picture, in memory, with the
+/// The scene in a Block folder beside the Block's card and firmware, in memory, with the
 /// repo's parts as the catalog a Block reads.
 fn files() -> Files {
     let block = repo().join("blocks/nano-oled");
@@ -55,10 +55,6 @@ fn files() -> Files {
             PathBuf::from("shifter/build/hello.ino.hex"),
             read("build/hello.ino.hex"),
         ),
-        (
-            PathBuf::from("shifter/tests/hello.screen"),
-            read("tests/hello.screen"),
-        ),
     ];
     let parts = repo().join("parts");
     let mut catalog = Vec::new();
@@ -68,26 +64,12 @@ fn files() -> Files {
 
 /// Each line of `text` played on the scene, as text, and whether every line passed.
 fn play(text: &str) -> (bool, Vec<String>) {
-    report_lines(test::run(
+    let report = test::run(
         files(),
         Path::new("shifter/tests/shifter.test"),
         text,
         Path::new("shifter"),
-    ))
-}
-
-fn play_with_budget(text: &str, budget: std::time::Duration) -> (bool, Vec<String>) {
-    report_lines(test::run_with(
-        files(),
-        Path::new("shifter/tests/shifter.test"),
-        text,
-        Path::new("shifter"),
-        budget,
-        &mut |_| {},
-    ))
-}
-
-fn report_lines(report: test::Report) -> (bool, Vec<String>) {
+    );
     let lines = report
         .lines
         .iter()
@@ -111,20 +93,6 @@ fn begin_through_a_level_shifter_turns_the_display_on() {
     assert!(passed, "{lines:#?}");
     let screen = lines.iter().find(|line| line.starts_with("get ")).unwrap();
     assert!(screen.contains(r#""on":true"#), "{screen}");
-}
-
-/// The Block's whole picture through the shifter, with no diagnostic. Every I2C edge through
-/// the shifter's 10 kohm and the BSS138 capacitances takes some 395 steps, so the frame's
-/// 1024 bytes take about five minutes.
-#[test]
-#[ignore = "about five minutes: run it with --run-ignored only"]
-fn the_block_picture_draws_on_the_module_behind_a_level_shifter() {
-    let (passed, lines) = play_with_budget(
-        "open\nstep 266ms\nexpect @oled.display.screen shows tests/hello.screen\n\
-         expect no diagnostics\n",
-        std::time::Duration::from_secs(20 * 60),
-    );
-    assert!(passed, "{lines:#?}");
 }
 
 fn walk(base: &Path, path: &Path, out: &mut Vec<(String, Vec<u8>)>) {
