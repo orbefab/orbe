@@ -83,6 +83,29 @@ fn a_record_from_before_bool_and_ranges_still_reads() {
 }
 
 #[test]
+fn a_null_default_reads_as_not_set_by_default() {
+    assert_eq!(
+        lines("tactile-switch-6mm")["params"][0],
+        "a value in s, not set by default"
+    );
+    let record = json!({
+        "params": [
+            { "name": "initial", "unit": "V", "default": null },
+            { "name": "resistance", "unit": "ohm", "required": true, "above": 0, "example": 220 },
+        ],
+        "ratings": [],
+    });
+    let text: Value = serde_json::from_str(&part_lines(&record.to_string()).unwrap()).unwrap();
+    assert_eq!(
+        text["params"],
+        json!([
+            "a value in V, not set by default",
+            "a value in ohm above 0, required, example 220 ohm",
+        ])
+    );
+}
+
+#[test]
 fn a_record_whose_params_do_not_read_is_refused() {
     let error = part_lines(r#"{"params": 3, "ratings": []}"#).unwrap_err();
     assert!(error.starts_with("params: "), "{error}");

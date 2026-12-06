@@ -111,7 +111,13 @@ pub struct Param {
     pub choices: Option<Vec<Choice>>,
     #[serde(default, skip_serializing_if = "skip_false")]
     pub required: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `Some(None)` is a param that is not set by default, written `"default": null`. Absent
+    /// when the param has no default.
+    #[serde(
+        default,
+        deserialize_with = "null_default",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "Option<Literal>"))]
     pub default: Option<Option<Literal>>,
     /// A value a scene could set, on a required param. Absent when the param has none.
@@ -1511,6 +1517,15 @@ fn quoted(names: &[String]) -> String {
         .map(|name| format!("`{name}`"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// A present `"default"` reads as `Some`, so `null` stays `Some(None)` rather than reading as
+/// absent.
+fn null_default<'de, D>(deserializer: D) -> Result<Option<Option<Literal>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<Literal>::deserialize(deserializer).map(Some)
 }
 
 fn skip_false(value: &bool) -> bool {
