@@ -248,6 +248,18 @@ fn a_button_wakes_a_sketch_from_power_down() {
 /// synchronizer, and each hold is a whole number of ticks, so each width is the hold exactly.
 #[test]
 fn input_capture_times_a_button_hold() {
+    assert_times_three_holds("pulse_width");
+}
+
+/// The same holds with Timer1's noise canceler on. The sketch sets `ICNC1` while the pull-up
+/// holds D8 high, so the canceler's output is already high and the first press is a falling
+/// edge (§16.6.3). Both edges also pass the same four samples, so each width is still the hold.
+#[test]
+fn input_capture_with_the_noise_canceler_times_the_first_hold() {
+    assert_times_three_holds("pulse_width_filtered");
+}
+
+fn assert_times_three_holds(sketch: &str) {
     let holds_ps: [u64; 3] = [12_500_000_000, 3_200_000_000, 1_234_500_000];
     let mut events = Vec::new();
     for (k, hold) in (0..).zip(holds_ps) {
@@ -257,7 +269,7 @@ fn input_capture_times_a_button_hold() {
     }
     let mut sw1 = button("sw1", "d8");
     sw1["events"] = events.into();
-    let mut parts = board("pulse_width", "", &[]);
+    let mut parts = board(sketch, "", &[]);
     parts.push(sw1);
     parts.push(serde_json::json!({
         "name": "r_up",
