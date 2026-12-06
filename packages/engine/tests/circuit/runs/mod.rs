@@ -24,6 +24,7 @@ mod link;
 mod lm358;
 mod max7219;
 mod mpu6050;
+mod nano_sketches;
 mod ne555;
 mod ngspice;
 mod op_amp;

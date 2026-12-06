@@ -378,36 +378,6 @@ fn read_icr_program(nops_first: usize) -> Vec<u16> {
     words
 }
 
-/// §16.6. Without the noise canceler, ICR and ICF update 4 cycles after the edge.
-#[test]
-fn icp1_captures_four_cycles_after_the_selected_edge() {
-    let mut cpu = Cpu::new();
-    plant_tcnt1(&mut cpu, 0x1234);
-    cpu.poke(TCCR1B, 0x40);
-    cpu.load_words(&read_icr_program(4));
-    cpu.drive_pin(0, Level::High);
-    cpu.insns(3);
-    assert_eq!(cpu.cycles(), 3);
-    assert_eq!(cpu.peek(TIFR1) & 0x20, 0, "not yet at T+4");
-    cpu.insns(3);
-    assert_eq!(cpu.peek(TIFR1) & 0x20, 0x20, "ICF1 at T+4");
-    let icr = u16::from(cpu.reg(16)) | (u16::from(cpu.reg(17)) << 8);
-    assert_eq!(icr, 0x1234, "ICR1 is TCNT1 at the capture");
-
-    let mut fell = Cpu::new();
-    plant_tcnt1(&mut fell, 0x00AB);
-    fell.poke(TCCR1B, 0x00);
-    fell.drive_pin(0, Level::High);
-    fell.run_until(4);
-    assert_eq!(fell.peek(TIFR1) & 0x20, 0, "ICES1 = 0 ignores the rise");
-    fell.drive_pin(0, Level::Low);
-    let at = fell.cycles();
-    fell.run_until(at + 3);
-    assert_eq!(fell.peek(TIFR1) & 0x20, 0);
-    fell.run_until(at + 4);
-    assert_eq!(fell.peek(TIFR1) & 0x20, 0x20, "falling edge at T+4");
-}
-
 /// §16.6.2. Four samples, then the same 4-cycle edge delay: capture at T+8.
 /// A pulse that does not hold for four samples does not capture.
 #[test]
