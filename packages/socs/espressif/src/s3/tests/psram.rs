@@ -1427,9 +1427,11 @@ const SENSITIVE: u32 = 0x600c_1000;
 
 /// A chip with PSRAM on MMU slot 0 unless `psram` is false, the 8 bytes 1 to 8 stored at
 /// `PSRAM_BUFFER` through the data cache, which holds them dirty, written back first when
-/// `writeback` is set, GDMA's and SPI2's clocks on, the stores of `before`, and then an SPI2 transfer of the 8 bytes from the
-/// GDMA descriptor at `GDMA_DESCRIPTOR` naming `buffer`, started at cycle 20, at the crystal,
-/// sending until cycle 84. A start that ends the run is refused at its store.
+/// `writeback` is set, GDMA's and SPI2's clocks on, the stores of `before`, and then an SPI2
+/// transfer of the 8 bytes from the GDMA descriptor at `GDMA_DESCRIPTOR` naming `buffer`, started
+/// at cycle 60, at the crystal, sending until cycle 124. GDMA's link starts at least 40 cycles
+/// before, which gives its first burst from PSRAM time to land, as ESP-IDF's
+/// `SPI_EDMA_SETUP_TIME_US` does. A start that ends the run is refused at its store.
 fn psram_transfer(psram: bool, writeback: bool, buffer: u32, before: &[(u32, u32)]) -> Esp32s3 {
     let mut program = Program::new(&[]);
     program.raw(&LOOP);
@@ -1472,7 +1474,7 @@ fn psram_transfer(psram: bool, writeback: bool, buffer: u32, before: &[(u32, u32
             "{address:#x}"
         );
     }
-    let start = soc.bus().store(Cycle(20), SPI2, Width::Word, 1 << 24);
+    let start = soc.bus().store(Cycle(60), SPI2, Width::Word, 1 << 24);
     let ended = soc.ending.is_some();
     assert_eq!(start, if ended { Err(Exit::Stop) } else { Ok(()) });
     chip
@@ -1539,13 +1541,13 @@ fn a_write_back_into_a_psram_buffer_a_transfer_sends_from_ends_the_run() {
         last
     };
     let mut chip = psram_transfer(true, true, PSRAM_BUFFER, &[]);
-    assert_eq!(sync(&mut chip, 21, PSRAM_BUFFER + 4), Err(Exit::Stop));
+    assert_eq!(sync(&mut chip, 61, PSRAM_BUFFER + 4), Err(Exit::Stop));
     let refused = Refused::Register("GDMA", "buffer_write");
     assert_eq!(chip.soc.ending, Some(Ending::Refused(refused)));
 
     let mut chip = psram_transfer(true, true, PSRAM_BUFFER, &[]);
-    assert_eq!(sync(&mut chip, 21, PSRAM_BUFFER + 0x100), Ok(()));
-    assert_eq!(sync(&mut chip, 90, PSRAM_BUFFER), Ok(()));
+    assert_eq!(sync(&mut chip, 61, PSRAM_BUFFER + 0x100), Ok(()));
+    assert_eq!(sync(&mut chip, 130, PSRAM_BUFFER), Ok(()));
     assert_eq!(sent(&mut chip), [vec![1, 2, 3, 4, 5, 6, 7, 8]]);
 }
 
