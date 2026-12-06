@@ -5,7 +5,7 @@ import { BlendFunction, SelectiveBloomEffect } from "postprocessing";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { BackSide, Box3, type Group, Mesh, MeshStandardMaterial, type Object3D, Plane, Raycaster, Vector2, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { type BuiltScene, buildScene, type DialBinding, fromGltf, type Tag, tagOf } from "./build";
+import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, type Tag, tagOf } from "./build";
 import type { CameraMode } from "./camera-frame";
 import { CameraRig } from "./camera-rig";
 import { DialPacer, DragAngle, stepsOf } from "./dial";
@@ -232,6 +232,7 @@ export function SceneView({
     return buildScene(scene, models);
   }, [gltfs, scene, urls]);
   useEffect(() => onBuilt(built), [built, onBuilt]);
+  useEffect(() => () => disposeBuilt(built), [built]);
 
   const gl = useThree((state) => state.gl);
   const stage = useThree((state) => state.scene);

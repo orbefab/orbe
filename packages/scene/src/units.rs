@@ -155,7 +155,9 @@ pub(crate) fn parse(text: &str, unit: Unit, shift: i32, format: u32) -> Result<f
         ),
         None => (digits, 0),
     };
-    format!("{mantissa}e{}", written_exponent + exponent + shift)
+    // In i64, so an exponent written near i32's edge cannot wrap into a small one.
+    let total = i64::from(written_exponent) + i64::from(exponent) + i64::from(shift);
+    format!("{mantissa}e{total}")
         .parse()
         .map_err(|_| format!("`{text}` is not a number"))
 }
@@ -229,5 +231,15 @@ mod tests {
         assert!(!uses_centi_prefix("2m", Unit::Meter));
         assert!(parse("10kV", Unit::Ohm, 0, 1).is_err());
         assert!(parse("k10", Unit::Ohm, 0, 1).is_err());
+    }
+
+    #[test]
+    fn an_exponent_at_the_i32_edge_does_not_wrap() {
+        assert_eq!(parse("1e2147483647k", Unit::Ohm, 0, 1), Ok(f64::INFINITY));
+        assert_eq!(
+            parse("1e2147483647ms", Unit::Second, 12, 1),
+            Ok(f64::INFINITY)
+        );
+        assert_eq!(parse("1e-2147483648p", Unit::Ohm, 0, 1), Ok(0.0));
     }
 }

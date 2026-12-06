@@ -25,8 +25,9 @@ export function errorText(error: ReplyError): string {
 export function commandLine(command: Command): string {
   switch (command.cmd) {
     case "press":
+      return "x" in command ? `press ${command.ref} ${command.x} ${command.y}` : `press ${command.ref}`;
     case "release":
-      return `${command.cmd} ${command.ref}`;
+      return `release ${command.ref}`;
     case "play":
     case "pause":
       return command.cmd;
