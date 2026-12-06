@@ -140,6 +140,8 @@ export interface BuiltScene {
   /** One line per instance or wire the viewer could not draw as the scene says, each
    * starting with its ref. The rest of the scene still draws. */
   readonly errors: readonly string[];
+  /** The materials the build cloned for its instances. No model shares them. */
+  readonly materials: readonly MeshStandardMaterial[];
 }
 
 function place(object: Object3D, placement: Placement): void {
@@ -151,14 +153,15 @@ function place(object: Object3D, placement: Placement): void {
 }
 
 /** Gives every mesh under `node` a material of its own, so one instance's colour or glow
- * leaves the others alone. */
-function ownMaterials(node: Object3D): MeshStandardMaterial[] {
+ * leaves the others alone. Each clone it makes goes on `cloned`. */
+function ownMaterials(node: Object3D, cloned: MeshStandardMaterial[]): MeshStandardMaterial[] {
   const materials: MeshStandardMaterial[] = [];
   node.traverse((object) => {
     if (!(object instanceof Mesh) || !(object.material instanceof MeshStandardMaterial)) return;
     if (object.userData.ownMaterial !== true) {
       object.material = object.material.clone();
       object.userData.ownMaterial = true;
+      cloned.push(object.material);
     }
     materials.push(object.material);
   });
@@ -233,6 +236,7 @@ interface Builder {
   /** Each drawn body, by its instance's path joined by dots. */
   readonly bodies: Map<string, Object3D>;
   readonly errors: string[];
+  readonly materials: MeshStandardMaterial[];
 }
 
 /** The instance's value of `name`, its own param or a child's as `"x.position"`. */
@@ -256,6 +260,7 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
   const body = template.clone(true);
   const glows: GlowBinding[] = [];
   const presses: Press[] = [];
+  const cloned: MeshStandardMaterial[] = [];
 
   for (const anchor of part.anchors) {
     const hover = leadRef(scene, { path, lead: anchor.lead });
@@ -269,7 +274,7 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
   for (const { node, by } of part.view.tint ?? []) {
     const tint = part.tints[by]?.[String(instance.params[by])];
     if (tint === undefined) continue;
-    for (const material of ownMaterials(namedNode(body, node, instance.part))) material.color.set(tint);
+    for (const material of ownMaterials(namedNode(body, node, instance.part), cloned)) material.color.set(tint);
   }
   for (const { nodes, by } of part.view.recolour ?? []) {
     const ohms = instance.params[by];
@@ -280,7 +285,7 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
       continue;
     }
     nodes.forEach((node, index) => {
-      for (const material of ownMaterials(namedNode(body, node, instance.part))) {
+      for (const material of ownMaterials(namedNode(body, node, instance.part), cloned)) {
         material.color.set(bands[index] ?? "#000000");
       }
     });
@@ -288,7 +293,7 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
   for (const { node, by } of part.view.glow ?? []) {
     const drive = glowDrive(scene, ref, part, by);
     if (drive === undefined) continue;
-    for (const material of ownMaterials(namedNode(body, node, instance.part))) {
+    for (const material of ownMaterials(namedNode(body, node, instance.part), cloned)) {
       material.emissive.copy(glowColour(material.color));
       material.emissiveIntensity = 0;
       material.toneMapped = false;
@@ -301,7 +306,7 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
     if (channel < 0) continue;
     const glass = namedNode(body, node, instance.part);
     planarUv(glass);
-    const materials = ownMaterials(glass);
+    const materials = ownMaterials(glass, cloned);
     darkGlass(materials);
     const touch = scene.channels.touch?.[channel] ?? undefined;
     screens.push({ materials, channel, glass, ...(touch === undefined || touch === null ? {} : { touch }), shown: undefined, texture: undefined });
@@ -361,6 +366,7 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
   builder.presses.push(...presses);
   builder.turns.push(...turns);
   builder.childTurns.push(...childTurns);
+  builder.materials.push(...cloned);
 }
 
 function build(builder: Builder, instance: InstanceBase, path: readonly string[]): Group {
@@ -457,6 +463,7 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     childTurns: [],
     bodies: new Map(),
     errors: [],
+    materials: [],
   };
   const root = new Group();
   root.rotation.copy(TO_THREE);
@@ -532,5 +539,23 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     return { min: box.min.toArray(), max: box.max.toArray() };
   });
   if (builder.errors.length > 0) console.error(`the viewer could not draw all of the scene:\n${builder.errors.join("\n")}`);
-  return { root, glows: builder.glows, screens: builder.screens, slides, turns, dials, wires, boxes: [...boxes, ...wireBoxes], errors: builder.errors };
+  return {
+    root,
+    glows: builder.glows,
+    screens: builder.screens,
+    slides,
+    turns,
+    dials,
+    wires,
+    boxes: [...boxes, ...wireBoxes],
+    errors: builder.errors,
+    materials: builder.materials,
+  };
+}
+
+/** Frees what `built` made for itself: its cloned materials and its screens' textures. The
+ * models' geometry and textures stay, since every build of the scene shares them. */
+export function disposeBuilt(built: BuiltScene): void {
+  for (const material of built.materials) material.dispose();
+  for (const screen of built.screens) screen.texture?.dispose();
 }

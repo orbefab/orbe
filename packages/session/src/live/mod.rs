@@ -575,14 +575,6 @@ fn quantity_hint(unit: &str) -> String {
     )
 }
 
-fn number_error(label: &str, text: &str, unit: &str) -> Error {
-    Error::new(
-        Code::Usage,
-        format!("`{text}` is not a number; {}", quantity_hint(unit)),
-        format!("write {label} in its unit"),
-    )
-}
-
 impl Open {
     fn new(
         json: &str,
@@ -1092,8 +1084,7 @@ impl Open {
             };
         }
         let value = match orbe_scene::parse_quantity(&set.text, &spec.unit, spec.format) {
-            Ok(value) if value.is_finite() => value,
-            Ok(_) => return Err(number_error(label, &set.text, &spec.unit)),
+            Ok(value) => value,
             Err(reason) => {
                 return Err(Error::new(
                     Code::Usage,

@@ -1,7 +1,7 @@
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { buildScene, fromGltf, tagOf } from "./build";
+import { buildScene, disposeBuilt, fromGltf, tagOf } from "./build";
 import { poseFrame, wrapAngle } from "./pose";
 import type { FrameMessage, Instance, PartData, SceneMessage } from "./protocol";
 
@@ -234,6 +234,33 @@ describe("buildScene", () => {
     poseFrame(built, live(undefined), [], [image]);
     expect(material?.emissiveIntensity).toBe(1);
     expect(screen.shown).toBe(image);
+  });
+
+  test("disposing a built scene frees its own materials and screen textures, not the model's", () => {
+    const oled = { name: "oled", part: "oled", params: {}, placement: at, children: [] };
+    const pixel = { name: "pixel0", part: "pixel", params: {}, placement: at, children: [] };
+    const channels = { pins: [], leds: [], switches: [], pixels: ["@pixel0" as const], horns: [], screens: ["@oled" as const] };
+    const built = buildScene(scene([oled, pixel], { channels }), models);
+    expect(built.errors).toEqual([]);
+    poseFrame(built, frame([0]), [], [{ width: 1, height: 1, rgba: "////fw==", lit: true }]);
+    const freed = new Set<unknown>();
+    const watch = (item: { addEventListener(type: "dispose", listener: () => void): void }) =>
+      item.addEventListener("dispose", () => freed.add(item));
+    const texture = built.screens[0]?.texture;
+    if (texture === undefined) throw new Error("no screen texture");
+    const own = [...(built.screens[0]?.materials ?? []), ...built.glows.map((glow) => glow.material)];
+    expect(own).toHaveLength(2);
+    const shared: (MeshStandardMaterial | BoxGeometry)[] = [];
+    for (const model of models.values()) {
+      model.traverse((object) => {
+        if (object instanceof Mesh) shared.push(object.material, object.geometry);
+      });
+    }
+    for (const item of [texture, ...own, ...shared]) watch(item);
+    disposeBuilt(built);
+    expect(freed.has(texture)).toBe(true);
+    for (const material of own) expect(freed.has(material)).toBe(true);
+    for (const item of shared) expect(freed.has(item)).toBe(false);
   });
 
   test("an addressable LED the scene sends no colour for does not glow", () => {

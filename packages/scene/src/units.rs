@@ -126,7 +126,8 @@ pub(crate) fn uses_centi_prefix(text: &str, unit: Unit) -> bool {
 
 /// The value of `text` in `unit`, with `shift` added to its decimal exponent, so a duration can
 /// come back in picoseconds with no rounding from a multiplication. `format` is the declaring
-/// part's `format`, which gates prefixes added in newer formats (such as `c` in format 8).
+/// part's `format`, which gates prefixes added in newer formats (such as `c` in format 8). A
+/// non-zero number an f64 cannot hold, rounding to 0 or to infinity, is an error.
 pub(crate) fn parse(text: &str, unit: Unit, shift: i32, format: u32) -> Result<f64, String> {
     let text = text.trim();
     let digits = number_prefix(text);
@@ -149,15 +150,29 @@ pub(crate) fn parse(text: &str, unit: Unit, shift: i32, format: u32) -> Result<f
             .ok_or_else(|| format!("`{rest}` is not a prefix or unit of {}", unit.as_str()))?
     };
     let (mantissa, written_exponent) = match digits.find(['e', 'E']) {
-        Some(i) => (
-            &digits[..i],
-            digits[i + 1..].parse::<i32>().map_err(|e| e.to_string())?,
-        ),
-        None => (digits, 0),
+        Some(i) => (&digits[..i], &digits[i + 1..]),
+        None => (digits, "0"),
     };
-    format!("{mantissa}e{}", written_exponent + exponent + shift)
+    // An exponent past i64 is far past what an f64 holds either way, so it is pinned to an
+    // i64 edge of its sign, and the sum is in i128 so no exponent can wrap into a small one.
+    let edge = if written_exponent.starts_with('-') {
+        i64::MIN
+    } else {
+        i64::MAX
+    };
+    let written_exponent = written_exponent.parse::<i64>().unwrap_or(edge);
+    let total = i128::from(written_exponent) + i128::from(exponent) + i128::from(shift);
+    let value: f64 = format!("{mantissa}e{total}")
         .parse()
-        .map_err(|_| format!("`{text}` is not a number"))
+        .map_err(|_| format!("`{text}` is not a number"))?;
+    let written_zero = !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b));
+    if value.is_infinite() {
+        Err(format!("`{text}` is too large to represent"))
+    } else if value == 0.0 && !written_zero {
+        Err(format!("`{text}` is too small to represent"))
+    } else {
+        Ok(value)
+    }
 }
 
 fn number_prefix(text: &str) -> &str {
@@ -229,5 +244,73 @@ mod tests {
         assert!(!uses_centi_prefix("2m", Unit::Meter));
         assert!(parse("10kV", Unit::Ohm, 0, 1).is_err());
         assert!(parse("k10", Unit::Ohm, 0, 1).is_err());
+    }
+
+    fn too_small(text: &str) -> Result<f64, String> {
+        Err(format!("`{text}` is too small to represent"))
+    }
+
+    fn too_large(text: &str) -> Result<f64, String> {
+        Err(format!("`{text}` is too large to represent"))
+    }
+
+    #[test]
+    fn a_number_too_small_for_an_f64_is_refused_not_read_as_zero() {
+        for text in ["1e-2147483648m", "1e-400", "1e-325", "-1e-400m"] {
+            assert_eq!(parse(text, Unit::Meter, 0, 8), too_small(text));
+        }
+        assert_eq!(parse("1e-400s", Unit::Second, 12, 8), too_small("1e-400s"));
+        assert_eq!(parse("1e-320p", Unit::Ohm, 0, 1), too_small("1e-320p"));
+        assert_eq!(
+            parse("1e-2147483648p", Unit::Ohm, 0, 1),
+            too_small("1e-2147483648p")
+        );
+        assert_eq!(parse("1e-310", Unit::Ohm, 0, 1), Ok(1e-310));
+    }
+
+    #[test]
+    fn a_number_too_large_for_an_f64_is_refused() {
+        assert_eq!(parse("1e400", Unit::Ohm, 0, 1), too_large("1e400"));
+        assert_eq!(parse("-1e400", Unit::Volt, 0, 1), too_large("-1e400"));
+        assert_eq!(parse("1e308k", Unit::Ohm, 0, 1), too_large("1e308k"));
+        assert_eq!(
+            parse("1e2147483647k", Unit::Ohm, 0, 1),
+            too_large("1e2147483647k")
+        );
+        assert_eq!(
+            parse("1e2147483647ms", Unit::Second, 12, 1),
+            too_large("1e2147483647ms")
+        );
+        let digits = format!("1{}", "0".repeat(400));
+        assert_eq!(parse(&digits, Unit::Ohm, 0, 1), too_large(&digits));
+    }
+
+    #[test]
+    fn an_exponent_past_any_integer_is_too_small_or_too_large() {
+        assert_eq!(
+            parse("1e-2147483649m", Unit::Meter, 0, 8),
+            too_small("1e-2147483649m")
+        );
+        assert_eq!(
+            parse("1e2147483648k", Unit::Ohm, 0, 1),
+            too_large("1e2147483648k")
+        );
+        let huge = format!("1e-{}", "9".repeat(40));
+        assert_eq!(parse(&huge, Unit::Ohm, 0, 1), too_small(&huge));
+        let huge = format!("1e+{}", "9".repeat(40));
+        assert_eq!(parse(&huge, Unit::Ohm, 0, 1), too_large(&huge));
+    }
+
+    #[test]
+    fn a_written_zero_still_reads_as_zero() {
+        assert_eq!(parse("0", Unit::Meter, 0, 8), Ok(0.0));
+        assert_eq!(parse("0m", Unit::Meter, 0, 8), Ok(0.0));
+        assert_eq!(parse("0e-400", Unit::Meter, 0, 8), Ok(0.0));
+        assert_eq!(parse("0.000e400k", Unit::Ohm, 0, 1), Ok(0.0));
+        assert_eq!(parse("0e-2147483649s", Unit::Second, 12, 8), Ok(0.0));
+        assert_eq!(
+            parse(&format!("0e{}", "9".repeat(40)), Unit::Ohm, 0, 1),
+            Ok(0.0)
+        );
     }
 }
