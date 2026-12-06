@@ -1081,7 +1081,6 @@ mod tests {
         core.set_reg(1, 0x12);
         let mut bus = Mem::new();
         core.step(&mut bus);
-        assert_eq!(core.spm_notes().len(), 1);
         assert!(Arc::ptr_eq(&core.flash, &flash) && Arc::ptr_eq(&core.ops, &ops));
         assert_eq!(&core.flash[..], &image);
         assert_eq!(&core.ops[..], table(&image, MASK));

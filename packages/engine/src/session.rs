@@ -944,6 +944,7 @@ impl Session {
 
     /// What the network did at or before the last accepted step, in the order it did it, that
     /// [`Session::forget_network`] has not dropped. Empty when the netlist has no `network`.
+    #[cfg(test)]
     pub fn network_rows(&self) -> &[orbe_net::Row] {
         &self.network
     }
@@ -971,7 +972,7 @@ impl Session {
     }
 
     /// The part whose chip has `mac`, when one chip has it.
-    pub fn station_part(&self, mac: [u8; 6]) -> Option<&str> {
+    fn station_part(&self, mac: [u8; 6]) -> Option<&str> {
         self.stations.get(&mac)?.as_deref()
     }
 
@@ -1045,6 +1046,7 @@ impl Session {
     }
 
     /// The request body of the last HTTP exchange.
+    #[cfg(test)]
     pub fn http_last_body(&self) -> Option<&[u8]> {
         self.http_last().map(|record| record.body.as_slice())
     }
@@ -1063,6 +1065,7 @@ impl Session {
 
     /// The retained payload a later subscriber is given for `topic`. A live publish without
     /// `RETAIN` does not change it.
+    #[cfg(test)]
     pub fn mqtt_retained(&self, topic: &str) -> Option<&[u8]> {
         self.actives
             .network()
@@ -1276,8 +1279,6 @@ impl Session {
         Some(Display { screen })
     }
 
-    /// The LED chain `part` as it stands after the last accepted step, which is its colours at
-    /// `now`. `None` when `part` is no chain.
     /// The shaft angle of `part`, in degrees, at [`now`](Self::now). `None` when `part` is
     /// not a servo. The shaft keeps moving between stops, so the angle is where it is at the
     /// read and not where it was at the last stop.
@@ -1285,6 +1286,8 @@ impl Session {
         self.actives.horn_degrees(part, self.now())
     }
 
+    /// The LED chain `part` as it stands after the last accepted step, which is its colours at
+    /// `now`. `None` when `part` is no chain.
     pub fn leds(&self, part: &Name) -> Option<Leds<'_>> {
         let k = self
             .actives

@@ -89,7 +89,7 @@ pub struct OpAmp {
     pub swing_high: Value,
     /// Volt, at least 0. How far above `gnd` the output stops with no load.
     pub swing_low: Value,
-    /// Ohm, at least 0. The output's fall per ampere it sources, and rise per ampere it sinks.
+    /// Ohm, greater than 0. The output's fall per ampere it sources, and rise per ampere it sinks.
     pub output_resistance: Value,
     /// Ampere, greater than 0. The output current the limit holds, sourcing and sinking.
     pub short_circuit_current: Value,

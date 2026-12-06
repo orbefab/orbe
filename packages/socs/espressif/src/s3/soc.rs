@@ -120,8 +120,8 @@ struct External<'a> {
     /// to PSRAM needs too.
     runs: bool,
     boundaries: [u32; 3],
-    /// Each fed peripheral's `SENSITIVE_EDMA_PMS_<peripheral>_REG`.
-    attrs: [(u32, u32); 4],
+    /// `SENSITIVE_EDMA_PMS_<peripheral>_REG` of each peripheral fed from external RAM.
+    attrs: [(u32, u32); 3],
 }
 
 impl External<'_> {
@@ -1349,7 +1349,7 @@ impl Soc {
             runs: !Self::spi0_regs_of(plain).unsupported_mode()
                 && !(spi1.has_busy() && spi1.is_busy(now)),
             boundaries: gdma::EDMA_BOUNDARIES.map(|(offset, reset)| sensitive(offset, reset)),
-            attrs: [gdma::SPI2, gdma::SPI3, aes::PERIPHERAL, sha::PERIPHERAL].map(|peripheral| {
+            attrs: [gdma::SPI2, gdma::SPI3, sha::PERIPHERAL].map(|peripheral| {
                 let offset = gdma::edma_attr(peripheral).expect("a peripheral GDMA feeds");
                 (peripheral, sensitive(offset, gdma::EDMA_ATTR_RESET))
             }),

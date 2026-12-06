@@ -5,7 +5,7 @@
 //! mask is set. While the core is sleeping, [`Cpu::run_until`] jumps to the
 //! next event. A budget is a cycle: there is no instruction-count run.
 
-use orbe_avr::{Activity, Core, PassProbe, SpmNote};
+use orbe_avr::{Activity, Core, PassProbe};
 
 use crate::boot::{
     Access, Bootloader, GETCH_WORD, OPTIBOOT_MCUSR_AT, OPTIBOOT_TO_APP, OPTIBOOT_WDCE_AT,
@@ -432,10 +432,6 @@ impl Cpu {
 
     pub fn cycles(&self) -> u64 {
         self.core.cycles()
-    }
-
-    pub fn spm_notes(&self) -> &[SpmNote] {
-        self.core.spm_notes()
     }
 
     /// How many `WDR` instructions have executed. This is not a reset count.
