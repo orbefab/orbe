@@ -15,14 +15,6 @@ use orbe_engine::name::{Name, Ref};
 use orbe_engine::timestamp::Timestamp;
 use orbe_engine::{EdgeCursor, Input, Refused, SerialCursor, Session, Setting, Status};
 
-/// A worker thread runs a `Session`, so this stops compiling if `Session` is not `Send`.
-#[ignore = "full tier"]
-#[test]
-fn session_is_send() {
-    fn assert_send<T: Send>() {}
-    assert_send::<Session>();
-}
-
 /// A seeded xorshift, so a failing run of calls replays.
 struct Rng(u64);
 

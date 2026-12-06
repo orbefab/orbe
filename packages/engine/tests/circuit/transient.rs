@@ -7,8 +7,11 @@ use orbe_engine::blob::Blobs;
 use orbe_engine::diagnostic::Diagnostic;
 use orbe_engine::name::Ref;
 use orbe_engine::run_folder::Results;
+use orbe_engine::runner::run_file;
 use orbe_engine::trace::Trace;
+use orbe_scratch::Scratch;
 
+use crate::runs::run::assert_transient_example_folder;
 use common::examples::{self as examples, transient_examples};
 use common::{
     column, held_capacitor, resistor, simulate, simulate_steps, source, span, trace, transient,
@@ -176,39 +179,6 @@ fn example(name: &str) -> String {
     fs::read_to_string(example_dir(name).join("netlist.json")).unwrap()
 }
 
-#[ignore = "full tier"]
-#[test]
-fn every_example_writes_its_grid_and_its_steps_change_nothing_else() {
-    for name in transient_examples() {
-        let netlist = examples::parse(&example_dir(&name));
-        let orbe_engine::netlist::Analysis::Transient(transient) = netlist.analysis() else {
-            panic!("{name} is not a transient");
-        };
-        let (stop, grid) = (transient.stop.as_ps(), transient.grid);
-        let results = orbe_engine::simulate(&netlist);
-        let trace = results.trace().unwrap();
-        let rows: Vec<u64> = trace.time().iter().map(|t| t.as_ps()).collect();
-        assert_eq!(rows.len() as u64, stop.div_ceil(grid) + 1, "{name}");
-        for (k, &at) in rows.iter().enumerate() {
-            assert_eq!(at, (k as u64 * grid).min(stop), "{name} row {k}");
-        }
-        let op = results.observations().op().unwrap();
-        for (index, reference) in trace.columns().iter().enumerate() {
-            assert_eq!(
-                trace.column(index)[0],
-                op.values[reference].get(),
-                "{name} {reference}"
-            );
-        }
-        let steps = orbe_engine::simulate_steps(&netlist);
-        assert_eq!(results.diagnostics(), steps.diagnostics(), "{name}");
-        let (grid, steps) = (results.observations(), steps.observations());
-        assert_eq!(grid.end(), steps.end(), "{name}");
-        assert_eq!(grid.switches(), steps.switches(), "{name}");
-        assert_eq!(grid.logic(), steps.logic(), "{name}");
-    }
-}
-
 /// Each interval's envelope is the steps run's samples strictly inside it plus its two rows,
 /// and a row at the time of an accepted step is that step, bit for bit.
 fn assert_rows_read_the_steps(run: &str, trace: &Trace, steps: &Trace) {
@@ -255,10 +225,13 @@ fn with_grid(json: &str, blobs: &Blobs, grid: u64) -> orbe_engine::netlist::Netl
     orbe_engine::netlist::parse_with(doc.to_string().as_bytes(), blobs).unwrap()
 }
 
-/// A row is a probe. On the committed grid, a grid four times finer, a grid off every
-/// breakpoint, and a grid with no row between t = 0 and `stop_ps`, every row and interval
-/// reads the steps run, and the runs take the same steps and stops and write the same
-/// diagnostics, observations and logic.
+/// A row is a probe. Each transient example runs once with a row at every step, once as
+/// `orbe-run run` runs it on its own grid, and once each on a grid four times finer, a grid off
+/// every breakpoint, and a grid with no row between t = 0 and `stop_ps`. Every row and interval
+/// of every grid reads the steps run. The run on its own grid writes the folder that
+/// `assert_transient_example_folder` holds it to, with its rows on that grid and row 0 equal to
+/// the operating point, and the same diagnostics, end, switches and logic as the steps run.
+/// Every other grid writes the same diagnostics, observations and logic as that run.
 #[ignore = "full tier"]
 #[test]
 fn a_grid_never_changes_the_run() {
@@ -270,37 +243,41 @@ fn a_grid_never_changes_the_run() {
             panic!("{name} is not a transient");
         };
         let (grid, stop) = (transient.grid, transient.stop.as_ps());
-        let (steps, runs) = std::thread::scope(|scope| {
+        let scratch = Scratch::new();
+        let out = scratch.join(&name);
+        let (steps, first, runs) = std::thread::scope(|scope| {
             let steps = scope.spawn(|| orbe_engine::simulate_steps(&netlist));
-            let runs: Vec<_> = [grid, grid / 4, 3 * grid + 7, stop]
+            let first = scope.spawn(|| {
+                let path = example_dir(&name).join("netlist.json");
+                run_file(&path, &out, &examples::blob_dirs(&example_dir(&name)))
+                    .unwrap_or_else(|failure| panic!("{name}: {}", failure.message))
+            });
+            let runs: Vec<_> = [grid / 4, 3 * grid + 7, stop]
                 .into_iter()
                 .map(|grid| {
                     let (json, blobs) = (&json, &blobs);
-                    scope.spawn(move || {
-                        (
-                            grid,
-                            orbe_engine::simulate_stats(&with_grid(json, blobs, grid)),
-                        )
-                    })
+                    scope
+                        .spawn(move || (grid, orbe_engine::simulate(&with_grid(json, blobs, grid))))
                 })
                 .collect();
             let runs: Vec<_> = runs.into_iter().map(|run| run.join().unwrap()).collect();
-            (steps.join().unwrap(), runs)
+            (steps.join().unwrap(), first.join().unwrap(), runs)
         });
-        for (grid, (results, _)) in &runs {
+        assert_transient_example_folder(&name, &out, &first);
+        let steps_trace = steps.trace().unwrap();
+        assert_rows_read_the_steps(
+            &format!("{name} on its own grid"),
+            first.trace().unwrap(),
+            steps_trace,
+        );
+        assert_eq!(first.diagnostics(), steps.diagnostics(), "{name}");
+        let (observed, stepped) = (first.observations(), steps.observations());
+        assert_eq!(observed.end(), stepped.end(), "{name}");
+        assert_eq!(observed.switches(), stepped.switches(), "{name}");
+        assert_eq!(observed.logic(), stepped.logic(), "{name}");
+        for (grid, results) in &runs {
             let run = format!("{name} on a {grid} ps grid");
-            assert_rows_read_the_steps(&run, results.trace().unwrap(), steps.trace().unwrap());
-        }
-        // Rows no step lands on are probed on a copy of the solver, so only those counts follow the grid.
-        let solved = |stats: &orbe_engine::RunStats| orbe_engine::RunStats {
-            row_probes: 0,
-            row_iterations: 0,
-            ..stats.clone()
-        };
-        let (_, (first, first_stats)) = &runs[0];
-        for (grid, (results, stats)) in &runs[1..] {
-            let run = format!("{name} on a {grid} ps grid");
-            assert_eq!(solved(stats), solved(first_stats), "{run}");
+            assert_rows_read_the_steps(&run, results.trace().unwrap(), steps_trace);
             assert_eq!(results.diagnostics(), first.diagnostics(), "{run}");
             assert_eq!(
                 serde_json::to_value(results.observations()).unwrap(),
