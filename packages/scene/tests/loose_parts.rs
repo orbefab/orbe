@@ -1,6 +1,7 @@
 //! Two catalog parts that no board holds, each placed alone in a scene as a user would place
-//! it: the 4-resistor array follows Ohm's law at the values the scene gives it, and the
-//! ATmega16U2 stub drives its TX and DTR pins and refuses a wire to any other pin.
+//! it: each resistor of the 4-resistor array sits on the leads its card names and takes the
+//! value the scene gives it, and the ATmega16U2 stub drives its TX and DTR pins and refuses a
+//! wire to any other pin.
 
 mod common;
 
@@ -65,30 +66,46 @@ fn close(found: f64, want: f64, what: &str) {
     );
 }
 
-/// Resistor k joins lead k to lead 9-k. The four in series from 5 V, each a different value,
-/// so a resistor on the wrong leads or with another's value moves every reading.
+/// Resistor k joins lead k to lead 9-k. Each lead is held at its own voltage from ground, and
+/// no two pairs of leads differ by the same voltage, so a resistor's voltage tells which pair it
+/// sits on and its current tells its value.
 #[test]
-fn each_resistor_of_the_array_follows_ohm_s_law_at_its_own_value() {
-    let ohms = [("a", 100.0), ("b", 220.0), ("c", 1000.0), ("d", 4700.0)];
+fn each_resistor_of_the_array_sits_on_its_own_leads_at_its_own_value() {
+    // Lead n is held at `lead_volts[n - 1]`. The marks of a Golomb ruler, so every pair of
+    // leads differs by a voltage no other pair does. Lead 8 is ground.
+    let lead_volts = [0.1, 0.4, 0.9, 1.5, 2.2, 3.2, 3.4, 0.0];
     let netlist = read(
         &["resistor-array-4x0603"],
-        r#""v1": { "type": "./supply/part.jsonc", "voltage": "5" },
+        r#""v1": { "type": "./supply/part.jsonc", "voltage": "0.1" },
+        "v2": { "type": "./supply/part.jsonc", "voltage": "0.4" },
+        "v3": { "type": "./supply/part.jsonc", "voltage": "0.9" },
+        "v4": { "type": "./supply/part.jsonc", "voltage": "1.5" },
+        "v5": { "type": "./supply/part.jsonc", "voltage": "2.2" },
+        "v6": { "type": "./supply/part.jsonc", "voltage": "3.2" },
+        "v7": { "type": "./supply/part.jsonc", "voltage": "3.4" },
         "rn1": { "type": "resistor-array-4x0603", "resistance_a": "100", "resistance_b": "220",
                  "resistance_c": "1k", "resistance_d": "4.7k" }"#,
-        r#"["v1.pos", "rn1.1"], ["rn1.8", "rn1.2"], ["rn1.7", "rn1.3"], ["rn1.6", "rn1.4"],
-        ["rn1.5", "v1.neg"]"#,
+        r#"["v1.pos", "rn1.1"], ["v2.pos", "rn1.2"], ["v3.pos", "rn1.3"], ["v4.pos", "rn1.4"],
+        ["v5.pos", "rn1.5"], ["v6.pos", "rn1.6"], ["v7.pos", "rn1.7"], ["rn1.8", "v1.neg"],
+        ["v2.neg", "v1.neg"], ["v3.neg", "v1.neg"], ["v4.neg", "v1.neg"], ["v5.neg", "v1.neg"],
+        ["v6.neg", "v1.neg"], ["v7.neg", "v1.neg"]"#,
         "v1.neg",
     )
     .unwrap_or_else(|found| panic!("{found:#?}"));
     let session = run(&netlist);
-    let total: f64 = ohms.iter().map(|(_, r)| r).sum();
-    let amps = 5.0 / total;
-    for (name, r) in ohms {
+    // A on leads 1 and 8 sees 0.1 V, B on 2 and 7 sees 3.0 V, C on 3 and 6 sees 2.3 V, D on 4
+    // and 5 sees 0.7 V.
+    for (name, lead, ohms) in [
+        ("a", 1, 100.0),
+        ("b", 2, 220.0),
+        ("c", 3, 1000.0),
+        ("d", 4, 4700.0),
+    ] {
+        let volts: f64 = lead_volts[lead - 1] - lead_volts[8 - lead];
         let v = get(&session, &format!("#rn1__{name}.v"));
         let i = get(&session, &format!("#rn1__{name}.i"));
-        close(i, amps, &format!("{name} current"));
-        close(v, amps * r, &format!("{name} voltage"));
-        close(v / i, r, &format!("{name} resistance"));
+        close(v.abs(), volts.abs(), &format!("{name} voltage"));
+        close(i.abs(), volts.abs() / ohms, &format!("{name} current"));
     }
 }
 
