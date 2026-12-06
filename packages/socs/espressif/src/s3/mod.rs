@@ -2556,7 +2556,6 @@ mod tests {
         let stop = core.run_until(&mut bus, Cycle(500));
         assert_eq!(stop, orbe_xtensa::Stop::Spin);
         assert!(core.a(4) > 0, "snapshot latched a nonzero count");
-        #[cfg(not(feature = "poll-skip-check"))]
         assert!(
             bus.polls < 15,
             "80 OP stores stayed in one straight run (polls = {})",

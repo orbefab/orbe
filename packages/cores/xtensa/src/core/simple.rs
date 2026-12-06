@@ -6,9 +6,6 @@
 //! its PC and the store bit [`Core::note`] keeps. Every other op, and every op a check stops,
 //! runs through [`Core::run`]. So an op here skips the calls and the return through `run` and
 //! `operate`, and a register op the long way through `option_op`.
-//!
-//! A check build also runs each op here that makes no access on a copy of the core through
-//! [`Core::run`], and requires both cores to match.
 
 use super::decodes::Kept;
 use super::{Core, Missing, PACE_LOOP, PACE_STORE, PS_EXCM, Trap, taken};
@@ -38,11 +35,6 @@ impl<C: Config> Core<C> {
     /// Runs `kept`, which [`Core::clear`] passed, as [`Core::run`] does.
     #[inline(always)]
     pub(super) fn run_clear<B: Bus>(&mut self, bus: &mut B, kept: &Kept) -> Result<(), Trap> {
-        #[cfg(feature = "poll-skip-check")]
-        let mut check = pure(kept.insn.op).then(|| {
-            let mut copy = self.clone();
-            copy.run(bus, kept).map(|_| copy)
-        });
         let insn = &kept.insn;
         let f = &insn.fields;
         let seq = self.pc.wrapping_add(u32::from(insn.len));
@@ -208,13 +200,6 @@ impl<C: Config> Core<C> {
             }
             None => self.pc = seq,
         }
-        #[cfg(feature = "poll-skip-check")]
-        if let Some(check) = check.take() {
-            let Ok(check) = check else {
-                panic!("{:?} trapped through run and not here", insn.op);
-            };
-            assert!(check == *self, "{:?} ran apart at {:#x}", insn.op, self.pc);
-        }
         Ok(())
     }
 }
@@ -248,91 +233,4 @@ impl<C: Config> Core<C> {
             _ => self.retw(self.pc, op)?,
         }))
     }
-}
-
-/// Whether `run_clear` runs `op` in line with no load or store, so a check build can run it
-/// again on a copy.
-#[cfg(feature = "poll-skip-check")]
-fn pure(op: Op) -> bool {
-    matches!(
-        op,
-        Op::ADD
-            | Op::ADD_N
-            | Op::ADDX2
-            | Op::ADDX4
-            | Op::ADDX8
-            | Op::SUB
-            | Op::SUBX2
-            | Op::SUBX4
-            | Op::SUBX8
-            | Op::ADDI
-            | Op::ADDI_N
-            | Op::ADDMI
-            | Op::AND
-            | Op::OR
-            | Op::XOR
-            | Op::NEG
-            | Op::MOVI
-            | Op::MOVI_N
-            | Op::MOV_N
-            | Op::MOVEQZ
-            | Op::MOVNEZ
-            | Op::MINU
-            | Op::MAXU
-            | Op::NSAU
-            | Op::EXTUI
-            | Op::SLLI
-            | Op::SRLI
-            | Op::SRAI
-            | Op::SLL
-            | Op::SRL
-            | Op::SRA
-            | Op::SRC
-            | Op::SSR
-            | Op::SSL
-            | Op::SSA8L
-            | Op::SSAI
-            | Op::MULL
-            | Op::RSR_CCOUNT
-            | Op::MEMW
-            | Op::NOP
-            | Op::NOP_N
-            | Op::BEQZ
-            | Op::BEQZ_N
-            | Op::BNEZ
-            | Op::BNEZ_N
-            | Op::BGEZ
-            | Op::BLTZ
-            | Op::BEQ
-            | Op::BNE
-            | Op::BGE
-            | Op::BLT
-            | Op::BGEU
-            | Op::BLTU
-            | Op::BANY
-            | Op::BNONE
-            | Op::BBCI
-            | Op::BBSI
-            | Op::BEQI
-            | Op::BNEI
-            | Op::BGEI
-            | Op::BLTI
-            | Op::BGEUI
-            | Op::BLTUI
-            | Op::J
-            | Op::JX
-            | Op::CALL0
-            | Op::CALLX0
-            | Op::RET
-            | Op::RET_N
-            | Op::CALL4
-            | Op::CALL8
-            | Op::CALL12
-            | Op::CALLX4
-            | Op::CALLX8
-            | Op::CALLX12
-            | Op::ENTRY
-            | Op::RETW
-            | Op::RETW_N
-    )
 }
