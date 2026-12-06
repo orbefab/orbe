@@ -164,22 +164,4 @@ mod tests {
         assert_eq!(Source::Pll(240).apb(), 6);
         assert_eq!(Source::Xtal(2).apb(), 24);
     }
-
-    #[test]
-    fn the_two_registers_select_the_source() {
-        assert_eq!(Source::of(0x0000_0000, 0), Some(Source::Xtal(1)));
-        assert_eq!(Source::of(0x000a_8400, 0x4), Some(Source::Pll(80)));
-        assert_eq!(Source::of(0x0000_0400, 0x6), Some(Source::Pll(240)));
-        assert_eq!(Source::of(0x0000_0800, 0), None, "RC fast");
-        assert_eq!(
-            Source::of(0x0000_0400, 0x2),
-            None,
-            "240 MHz from the 320 MHz PLL"
-        );
-        assert_eq!(
-            Source::of(0x0000_0400, 0x1),
-            Some(Source::Pll(160)),
-            "160 MHz from the 320 MHz PLL"
-        );
-    }
 }

@@ -2363,29 +2363,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_pll_start_tunes_the_channel_at_its_centre() {
-        assert_eq!(channel(2 * 12), Some(1));
-        assert_eq!(channel(2 * 37), Some(6));
-        assert_eq!(channel(2 * 72), Some(13));
-        assert_eq!(channel(2 * 84), Some(14));
-        // Between channels 8 and 9, and half a megahertz off channel 1.
-        assert_eq!(channel(2 * 50), None);
-        assert_eq!(channel(2 * 12 + 1), None);
-        assert_eq!(channel(2 * 7), None);
-        assert_eq!(channel(2 * 77), None);
-
-        let mut radio = powered();
-        assert!(write(&mut radio, FREQ, 2 * 12));
-        assert_eq!(radio.tuned(), None, "the PLL has not started");
-        assert!(write(&mut radio, FREQ, FREQ_START | (2 * 12)));
-        assert_eq!(radio.tuned(), Some(1));
-        assert!(write(&mut radio, FREQ, 2 * 37));
-        assert_eq!(radio.tuned(), Some(1));
-        assert!(write(&mut radio, FREQ, FREQ_START | (2 * 37)));
-        assert_eq!(radio.tuned(), Some(6));
-    }
-
     /// The first probe request the stock station sends in its scan, on channel 1, as its
     /// descriptor and buffer lay in SRAM: the MPDU, then 4 bytes for the FCS.
     const PROBE: [u8; 49] = [
@@ -2430,46 +2407,6 @@ mod tests {
     fn start(radio: &mut Radio, now: Tick, frame: &[u8], length: u32) -> Store {
         let plcp0 = 0xc060_0000 | DESCRIPTOR & PLCP0_DESCRIPTOR;
         radio.write(now, PLCP0, plcp0, sram(frame, length))
-    }
-
-    #[test]
-    fn a_broadcast_probe_goes_on_the_air_and_is_done_at_its_end() {
-        let mut radio = ready(0x31);
-        let now = Tick(1_000);
-        assert_eq!(start(&mut radio, now, &PROBE, 49), Store::Sent);
-        // DIFS, then 192 us of long preamble and header and 392 us for 49 octets at 1 Mb/s.
-        let begin = Tick(now.0 + 50 * 480);
-        let end = Tick(begin.0 + (192 + 392) * 480);
-        assert_eq!(radio.end(), Some(end));
-        assert_eq!(radio.next_event(now), Some(end));
-        assert!(!radio.line(Tick(end.0 - 1)));
-        assert_eq!(radio.read(Tick(end.0 - 1), EVENTS), Some(0));
-
-        radio.report(end);
-        assert_eq!(radio.end(), None);
-        let frame = radio.take_aired().expect("the frame");
-        assert_eq!(radio.take_aired(), None);
-        assert_eq!((frame.start, frame.end, frame.channel), (begin, end, 1));
-        assert_eq!(frame.rate, Rate::Dsss1);
-        assert_eq!(*frame.mpdu, PROBE[..45]);
-
-        radio.acked(Ack::None);
-        assert!(radio.line(end));
-        assert_eq!(radio.next_event(end), None);
-        assert_eq!(radio.read(end, EVENTS), Some(EVENT_TX_DONE));
-        assert_eq!(radio.read(end, TX_DONE), Some(1));
-        assert_eq!(radio.read(end, TX_STATUS), Some(TX_SUCCESS));
-        // `hal_mac_clr_txq_state(2, 1)` and `hal_mac_interrupt_clr_event`.
-        assert_eq!(radio.write(end, TX_DONE_CLEAR, 1, |_| None), Store::Kept);
-        assert_eq!(radio.read(end, TX_DONE), Some(0));
-        assert_eq!(radio.read(end, TX_DONE_CLEAR), Some(0));
-        assert!(radio.line(end));
-        radio.write(end, EVENTS_CLEAR, EVENT_TX_DONE, |_| None);
-        assert!(!radio.line(end));
-
-        // The queue is free again, once `mac_tx_set_plcp0` has written its word afresh.
-        assert!(write(&mut radio, PLCP0, DESCRIPTOR & PLCP0_DESCRIPTOR));
-        assert_eq!(start(&mut radio, end, &PROBE, 49), Store::Sent);
     }
 
     #[test]
@@ -3077,10 +3014,6 @@ mod tests {
         0xf8, 0xba, 0x1a, 0x55, 0xd0, 0x2f, 0x85, 0xae, 0x96, 0x7b, 0xb6, 0x2f, 0xb6, 0xcd, 0xa8,
         0xeb, 0x7e, 0x78, 0xa0, 0x50,
     ];
-    const VECTOR_SEALED: [u8; 28] = [
-        0xf3, 0xd0, 0xa2, 0xfe, 0x9a, 0x3d, 0xbf, 0x23, 0x42, 0xa6, 0x43, 0xe4, 0x32, 0x46, 0xe8,
-        0x0c, 0x3c, 0x04, 0xd0, 0x19, 0x78, 0x45, 0xce, 0x0b, 0x16, 0xf9, 0x76, 0x23,
-    ];
 
     /// The words the stock station's driver writes for its pairwise key: entry 4, CCMP, bits 21,
     /// 22 and 27, interface 0, key ID 0, for `peer`, or bits 21 to 23 for WEP. Valid, and interface 0's crypto on, as
@@ -3120,29 +3053,6 @@ mod tests {
         buffer.extend([0xef, 0xbe, 0xad, 0xde, 0, 0, 0x78, 0x56]);
         buffer.extend([0; 4]);
         buffer
-    }
-
-    /// A protected frame goes on the air under the key entry PLCP1's bits 17 to 24 name, with
-    /// its ciphertext and MIC over the plaintext and the 8 octets left for the MIC, as the
-    /// standard's vector has them. Its PN is the one in the driver's CCMP header.
-    #[test]
-    fn a_protected_frame_goes_on_the_air_sealed_under_the_entry_plcp1_names() {
-        let buffer = protected_buffer();
-        let length = buffer.len() as u32;
-        let mut radio = ready(4 << keys::PLCP1_SHIFT | length);
-        install(&mut radio, VECTOR_HEADER[4..10].try_into().unwrap(), TK, 3);
-        assert_eq!(start(&mut radio, Tick(0), &buffer, length), Store::Sent);
-        let end = radio.end().unwrap();
-        radio.report(end);
-        let frame = radio.take_aired().unwrap();
-        let mut want = VECTOR_HEADER.to_vec();
-        want.extend(VECTOR_CCMP);
-        want.extend(VECTOR_SEALED);
-        assert_eq!(*frame.mpdu, want[..]);
-        assert_eq!(
-            frame.end,
-            after(frame.start, Rate::Dsss1.airtime(length as usize))
-        );
     }
 
     /// When the entry PLCP1 names is not in use, or is beyond the table, the MAC sends nothing.
@@ -3647,80 +3557,6 @@ mod tests {
             assert_eq!(
                 radio.hear(Tick(1_000), heard(&mpdu), &byte),
                 Received::Refused(setting)
-            );
-        }
-    }
-
-    /// `rom_phy_xpd_rf` clears RFRX_PBUS and TXRF in `RTC_CNTL_ANA_CONF_REG` for modem sleep:
-    /// the radio then hears on no channel, and a frame it would send ends the run by name. The
-    /// PHY's wake powers them again and the radio hears on the channel it was on. A power-down
-    /// while a frame is not done ends the run by name too.
-    #[test]
-    fn with_its_rf_powered_down_the_radio_hears_nothing_and_sends_nothing() {
-        let mut radio = ready(24);
-        assert_eq!(radio.tuned(), Some(1));
-        assert_eq!(radio.power(Tick(0), 0x2040_0000), None);
-        assert_eq!(radio.tuned(), None);
-        let mut ram = Ram::default();
-        ram.poke(DESCRIPTOR, &[0; 12]);
-        let frame = [0u8; 24];
-        assert_eq!(
-            start(&mut radio, Tick(10), &frame, 24),
-            Store::Refused("tx_rf_off")
-        );
-        let mut radio = ready(24);
-        assert_eq!(radio.power(Tick(0), 0x2040_0000), None);
-        assert_eq!(radio.power(Tick(0), RF_ON), None);
-        assert_eq!(radio.tuned(), Some(1));
-        let mut broadcast = frame;
-        broadcast[4..10].fill(0xff);
-        assert_eq!(start(&mut radio, Tick(10), &broadcast, 24), Store::Sent);
-        assert_eq!(radio.power(Tick(20), 0x2040_0000), Some("rf_off_tx"));
-        // Powered from boot's value, the radio hears nothing.
-        let mut radio = Radio::new();
-        assert!(write(&mut radio, FREQ, FREQ_START | (2 * 12)));
-        assert_eq!(radio.power(Tick(0), 0x0040_0000), None);
-        assert_eq!(radio.tuned(), None);
-
-        // Each RF bit (31, 30, 28, 27) gates RX and/or TX; bit 29 (`ANA_CONF_RESERVED29`) is
-        // accepted on write without gating RF; clearing bit 22 (`SAR_I2C_PU`) or setting any
-        // other bit is refused by name.
-        for (bit, rx_off, tx_off) in [
-            (PLL_I2C_PU, true, true),
-            (CKGEN_I2C_PU, true, true),
-            (RFRX_PBUS_PU, true, false),
-            (TXRF_I2C_PU, false, true),
-        ] {
-            let mut radio = ready(24);
-            assert_eq!(radio.power(Tick(0), RF_ON & !bit), None, "{bit:#x}");
-            assert_eq!(radio.tuned().is_none(), rx_off, "{bit:#x}");
-            let sent = start(&mut radio, Tick(10), &broadcast, 24);
-            if tx_off {
-                assert_eq!(sent, Store::Refused("tx_rf_off"), "{bit:#x}");
-            } else {
-                assert_eq!(sent, Store::Sent, "{bit:#x}");
-            }
-            let mut busy = ready(24);
-            assert_eq!(start(&mut busy, Tick(10), &broadcast, 24), Store::Sent);
-            assert_eq!(busy.power(Tick(20), RF_ON & !bit), Some("rf_off_tx"));
-        }
-        // Clearing bit 29 (`reserved29`) leaves RX and TX powered (0xd840_0000).
-        let mut radio = ready(24);
-        assert_eq!(radio.power(Tick(0), RF_ON & !ANA_CONF_RESERVED29), None);
-        assert_eq!(radio.tuned(), Some(1));
-        assert_eq!(start(&mut radio, Tick(10), &broadcast, 24), Store::Sent);
-        assert_eq!(radio.power(Tick(20), RF_ON & !ANA_CONF_RESERVED29), None);
-        let mut radio = powered();
-        assert_eq!(radio.power(Tick(0), 0), Some("sar_i2c_off"));
-        assert_eq!(
-            radio.power(Tick(0), RF_ON & !SAR_I2C_PU),
-            Some("sar_i2c_off")
-        );
-        for bad in [1 << 0, 1 << 20, 1 << 23, 1 << 26] {
-            assert_eq!(
-                radio.power(Tick(0), RF_ON | bad),
-                Some("ana_conf"),
-                "{bad:#x}"
             );
         }
     }

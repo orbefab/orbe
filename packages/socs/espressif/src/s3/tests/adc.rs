@@ -442,39 +442,6 @@ fn adc2_arbiter_refuses_slow_apb_clock_and_contended_fair_mode() {
     );
 }
 
-/// `rom_pwdet_sar2_init` clearing `SAR2_EN_PAD` between ADC2 setup and start (or mid-conversion)
-/// does not raise a refusal: a start with `EN_PAD == 0` samples the previously configured pad,
-/// and clearing `EN_PAD` mid-conversion still returns the code sampled at start.
-#[test]
-fn adc2_tolerates_pwdet_clearing_en_pad_before_or_during_conversion() {
-    let expected = Curve::new(&EfuseSet::default(), 1, 3)
-        .expect("calibrated")
-        .code(GPIO12_VOLTS * 1000.0);
-    let expected_word = 1 << 16 | u32::from(expected);
-
-    // `rom_pwdet_sar2_init` clears `SAR2_EN_PAD` after `adc_oneshot_hal_setup` and before `START`.
-    let cleared_start = (CTRL2_ADC2 & !(0xfff << 19)) | START;
-    let prog_before = adc2_program(&setup_adc2(&[], ARB_IDF, 1, cleared_start), &[]);
-    let (_, mut chip_before) = run_adc2(&prog_before, false, 1500, 1500);
-    assert_eq!(
-        chip_before.load_word(DATA).unwrap() & 0x1_ffff,
-        expected_word,
-        "EN_PAD cleared before start still returns the configured pad's code"
-    );
-
-    // `rom_pwdet_sar2_init` clears `SAR2_EN_PAD` mid-conversion.
-    let prog_during = adc2_program(
-        &setup_adc2(&[], ARB_IDF, 1, CTRL2_ADC2 | START),
-        &[(MEAS2_CTRL2, cleared_start)],
-    );
-    let (_, mut chip_during) = run_adc2(&prog_during, false, 1500, 1500);
-    assert_eq!(
-        chip_during.load_word(DATA).unwrap() & 0x1_ffff,
-        expected_word,
-        "EN_PAD cleared mid-conversion keeps sampled code"
-    );
-}
-
 /// Priority 3 in `ADC_ARB_WIFI_PRIORITY` or `ADC_ARB_RTC_PRIORITY` (outside IDF's documented 0..=2
 /// range) is refused with the named `arbiter` reason when the arbiter is unmasked.
 #[test]

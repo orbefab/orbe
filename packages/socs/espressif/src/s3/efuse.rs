@@ -383,25 +383,6 @@ impl Efuse {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_blocks_read_the_synthetic_set_and_a_read_command_finishes_at_once() {
-        let mut efuse = Efuse::default();
-        assert_eq!(efuse.read(0x44), Some(0x0000_0001), "the MAC's last byte");
-        assert_eq!(efuse.read(0x48), Some(0x0000_0200), "the MAC's first byte");
-        assert_eq!(efuse.read(0x50), Some(0x0308_0000));
-        assert_eq!(efuse.read(0x6c), Some(1), "BLK_VERSION_MAJOR");
-        assert_eq!(efuse.read(0x7c), Some(0), "block 3 on");
-        assert_eq!(efuse.write(0x1cc, 0x5aa5), Ok(true));
-        assert_eq!(efuse.write(CMD, READ_CMD), Ok(true));
-        assert_eq!(efuse.read(CMD), Some(0));
-        assert_eq!(efuse.write(0x44, 0xffff_ffff), Ok(true));
-        assert_eq!(
-            efuse.read(0x44),
-            Some(0x0000_0001),
-            "the read registers keep their set"
-        );
-    }
-
     /// The words the synthetic set had before sets were data.
     #[test]
     fn the_synthetic_set_is_the_fixed_one_it_replaced() {

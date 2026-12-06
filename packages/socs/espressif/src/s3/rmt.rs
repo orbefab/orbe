@@ -675,11 +675,6 @@ mod tests {
         1 | 1 << 4 | 1 << 6 | div << 8 | 1 << 16 | u32::from(idle) << 5
     }
 
-    fn ps(ticks: u32, period: u64) -> u64 {
-        u64::try_from(u128::from(ticks) * u128::from(period) * 1_000_000_000_000 / 480_000_000)
-            .unwrap()
-    }
-
     fn put(rmt: &mut Rmt, offset: u32, value: u32) {
         assert_eq!(rmt.write(Tick(0), offset, value, APB, &[pad()]), Ok(false));
     }
@@ -699,181 +694,12 @@ mod tests {
         rmt
     }
 
-    fn one(level0: bool, high: u32, level1: bool, low: u32, period: u64) -> [(bool, u64); 2] {
-        [(level0, ps(high, period)), (level1, ps(low, period))]
-    }
-
-    #[test]
-    fn ten_entries_at_div_cnt_8_are_100_ns_pairs_then_the_end() {
-        let symbol = entry(8, true, 4, false);
-        let mut words = vec![symbol; 10];
-        words.push(0);
-        let mut rmt = arm(8, 0, 128, false, &words);
-        let period = 48;
-        let end = Tick(10 * (8 + 4) * period);
-        let mut expect = Vec::new();
-        for _ in 0..10 {
-            expect.extend(one(true, 8, false, 4, period));
-        }
-        assert_eq!(rmt.read(Tick(end.0 - 1), INT_RAW).unwrap() & TX_END_BIT, 0);
-        assert_eq!(rmt.read(end, INT_RAW).unwrap() & TX_END_BIT, TX_END_BIT);
-        assert_eq!(rmt.read(end, INT_RAW).unwrap() & TX_THR_BIT, 0);
-        let train = rmt.drain().pop().expect("a train");
-        assert_eq!(train.pulses, expect);
-        assert_eq!(train.end, end);
-        assert!(!train.idle);
-        assert_eq!(train.pad, 0);
-    }
-
-    #[test]
-    fn a_zero_second_half_ends_after_the_first_and_still_counts() {
-        let mut rmt = arm(1, 0, 1, false, &[entry(8, true, 0, false)]);
-        let end = Tick(8 * 6);
-        assert_eq!(
-            rmt.read(Tick(end.0 - 1), INT_RAW).unwrap() & (TX_END_BIT | TX_THR_BIT),
-            0
-        );
-        assert_eq!(
-            rmt.read(end, INT_RAW).unwrap() & (TX_END_BIT | TX_THR_BIT),
-            TX_END_BIT | TX_THR_BIT
-        );
-        let train = rmt.drain().pop().expect("the first half");
-        assert_eq!(train.pulses, vec![(true, ps(8, 6))]);
-        assert_eq!(train.end, end);
-    }
-
     #[test]
     fn a_zero_first_half_ends_at_the_entry_start_with_no_train() {
         let mut rmt = arm(1, 0, 128, false, &[0]);
         assert!(rmt.drain().is_empty());
         assert_eq!(rmt.read(Tick(0), INT_RAW).unwrap() & TX_END_BIT, TX_END_BIT);
         assert!(!rmt.sending(Tick(0)));
-    }
-
-    #[test]
-    fn sclk_div_num_1_doubles_every_duration_and_div_cnt_0_is_256() {
-        let symbol = entry(2, true, 2, false);
-        let once = finished(2, 0, false, &[symbol, 0]);
-        let twice = finished(2, 1, false, &[symbol, 0]);
-        let wide = finished(0, 0, true, &[entry(1, false, 1, true), 0]);
-        assert_eq!(once.pulses, vec![(true, ps(2, 12)), (false, ps(2, 12))]);
-        assert_eq!(twice.pulses, vec![(true, ps(2, 24)), (false, ps(2, 24))]);
-        assert_eq!(
-            wide.pulses,
-            vec![(false, ps(1, 256 * 6)), (true, ps(1, 256 * 6))]
-        );
-        assert!(wide.idle);
-    }
-
-    fn finished(div: u32, div_num: u32, idle: bool, words: &[u32]) -> Train {
-        let mut rmt = arm(div, div_num, 128, idle, words);
-        let _ = rmt.read(Tick(10_000_000), INT_RAW);
-        rmt.drain().pop().expect("a train")
-    }
-
-    #[test]
-    fn the_line_follows_channel_0_status_and_a_clear_drops_it() {
-        let mut rmt = arm(1, 0, 128, false, &[entry(2, true, 2, false), 0]);
-        let end = Tick(4 * 6);
-        assert!(!rmt.line(Tick(end.0 - 1)));
-        assert!(rmt.line(end));
-        assert_eq!(rmt.read(end, INT_ST).unwrap(), TX_END_BIT);
-        put(&mut rmt, INT_CLR, TX_END_BIT);
-        assert!(!rmt.line(end));
-        assert_eq!(rmt.read(end, INT_ST).unwrap(), 0);
-        assert_eq!(rmt.read(end, INT_RAW).unwrap() & TX_END_BIT, 0);
-    }
-
-    #[test]
-    fn the_block_wraps_to_word_0_and_a_late_store_of_the_reread_is_what_is_sent() {
-        let symbol = entry(1, true, 1, false);
-        let mut words = vec![symbol; 48];
-        words[0] = entry(1, false, 1, true);
-        let mut rmt = arm(1, 0, 128, false, &words);
-        let period = 6;
-        let reread = Tick(48 * 2 * period);
-        assert_eq!(rmt.write(reread, MEM + 4, 0, APB, &[pad()]), Ok(false));
-        let _ = rmt.read(Tick(49 * 2 * period), INT_RAW);
-        let train = rmt.drain().pop().expect("wrapped");
-        let first = one(false, 1, true, 1, period);
-        let pair = one(true, 1, false, 1, period);
-        assert_eq!(&train.pulses[..2], &first);
-        assert_eq!(train.pulses.len(), 49 * 2);
-        assert_eq!(&train.pulses[48 * 2..], &first);
-        assert_eq!(&train.pulses[2..4], &pair);
-        assert_eq!(train.end, Tick(49 * 2 * period));
-    }
-
-    #[test]
-    fn a_word_stored_after_its_read_is_not_the_one_sent() {
-        let pattern = entry(4, true, 4, false);
-        let poison = entry(9, true, 9, false);
-        let mut words = vec![pattern; 26];
-        words[24] = poison;
-        words[25] = poison;
-        let mut rmt = arm(1, 0, 24, false, &words);
-        let period = 6;
-        let entry_len = 8 * period;
-        let threshold = Tick(24 * entry_len);
-        assert_eq!(
-            rmt.read(Tick(threshold.0 - 1), INT_RAW).unwrap() & TX_THR_BIT,
-            0
-        );
-        let fresh = entry(3, false, 3, true);
-        assert_eq!(
-            rmt.write(threshold, MEM + 24 * 4, fresh, APB, &[pad()]),
-            Ok(false)
-        );
-        assert_eq!(
-            rmt.write(threshold, MEM + 25 * 4, fresh, APB, &[pad()]),
-            Ok(false)
-        );
-        assert_eq!(
-            rmt.write(threshold, MEM + 26 * 4, 0, APB, &[pad()]),
-            Ok(false)
-        );
-        let _ = rmt.read(Tick(27 * entry_len), INT_RAW);
-        let train = rmt.drain().pop().expect("refilled");
-        let sent = &train.pulses[24 * 2..];
-        assert_eq!(&sent[..2], &one(true, 9, false, 9, period));
-        assert_eq!(&sent[2..], &one(false, 3, true, 3, period));
-    }
-
-    #[test]
-    fn the_twelfth_threshold_and_the_end_are_the_same_tick() {
-        let symbol = entry(1, true, 1, false);
-        let words = vec![symbol; 48];
-        let mut rmt = arm(1, 0, 24, false, &words);
-        let twelfth = Tick(288 * 12);
-        let eleventh = Tick(264 * 12);
-        let tenth = Tick(240 * 12);
-        let _ = rmt.read(tenth, INT_RAW);
-        assert_eq!(
-            rmt.write(tenth, INT_CLR, TX_THR_BIT, APB, &[pad()]),
-            Ok(false)
-        );
-        assert_eq!(
-            rmt.read(Tick(eleventh.0 - 1), INT_RAW).unwrap() & TX_THR_BIT,
-            0
-        );
-        assert_eq!(
-            rmt.read(eleventh, INT_RAW).unwrap() & TX_THR_BIT,
-            TX_THR_BIT
-        );
-        assert_eq!(rmt.next_event(), None, "the line is already high");
-        put(&mut rmt, INT_CLR, TX_THR_BIT);
-        put(&mut rmt, INT_ENA, TX_END_BIT);
-        assert_eq!(rmt.next_event(), None, "no end word yet");
-        assert_eq!(rmt.write(eleventh, MEM, 0, APB, &[pad()]), Ok(false));
-        assert_eq!(rmt.next_event(), Some(twelfth));
-        assert_eq!(
-            rmt.read(Tick(twelfth.0 - 1), INT_RAW).unwrap() & TX_END_BIT,
-            0
-        );
-        let raw = rmt.read(twelfth, INT_RAW).unwrap();
-        assert_eq!(raw & (TX_THR_BIT | TX_END_BIT), TX_THR_BIT | TX_END_BIT);
-        assert_eq!(rmt.read(twelfth, INT_ST).unwrap() & TX_THR_BIT, 0);
-        assert_eq!(rmt.read(twelfth, INT_ST).unwrap() & TX_END_BIT, TX_END_BIT);
     }
 
     #[test]

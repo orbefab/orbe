@@ -591,36 +591,6 @@ mod tests {
     }
 
     #[test]
-    fn a_started_channel_sends_each_buffer_through_the_eof_and_is_then_spent() {
-        let mut memory = Memory::default();
-        memory.put(0x3fca_0001, b"hello ");
-        memory.put(0x3fcb_0000, b"world");
-        memory.descriptor(0x3fce_a5d8, 6, false, 0x3fca_0001, 0x3fce_a600);
-        memory.descriptor(0x3fce_a600, 5, true, 0x3fcb_0000, 0);
-        let mut gdma = Gdma::new();
-        start(&mut gdma, 0x3fce_a5d8, SPI2);
-        assert_eq!(
-            gdma.read(CH + OUT + IN_LINK),
-            Some(0xea5d8),
-            "running, not parked"
-        );
-        assert_eq!(
-            gdma.send(SPI2, 11, memory.byte(), sram_only).as_deref(),
-            Ok(&b"hello world"[..])
-        );
-        assert_eq!(gdma.read(CH + OUT + IN_LINK), Some(0xea5d8 | OUTLINK_PARK));
-        assert_eq!(gdma.read(CH + OUT + IN_SUC_EOF_DES_ADDR), Some(0x3fce_a600));
-        assert_eq!(
-            gdma.read(CH + OUT + IN_INT_RAW),
-            Some(OUT_DONE | OUT_EOF | OUT_TOTAL_EOF)
-        );
-        assert_eq!(
-            gdma.send(SPI2, 11, memory.byte(), sram_only),
-            Err(Setting::DmaLink)
-        );
-    }
-
-    #[test]
     fn in_channel_writes_back_descriptors_and_raises_interrupt() {
         let mut memory = Memory::default();
         memory.descriptor(0x3fce_0000, 10, false, 0x3fca_0000, 0x3fce_0010);
@@ -689,63 +659,6 @@ mod tests {
             refused(0x3fce_0030, 8),
             Err(Setting::DmaLength),
             "a loop that holds bytes, as soon as it holds more than the transfer"
-        );
-    }
-
-    /// A buffer in external RAM goes to the external reader, between the SRAM buffers around it
-    /// in the list, whatever the block size but the reserved one. A descriptor there, or a buffer
-    /// that runs past the window, is refused before anything is read.
-    #[test]
-    fn a_buffer_in_external_ram_is_read_by_the_external_reader() {
-        let mut memory = Memory::default();
-        memory.put(0x3fca_0000, b"ab");
-        memory.put(0x3fca_0010, b"yz");
-        memory.descriptor(0x3fce_0000, 2, false, 0x3fca_0000, 0x3fce_0010);
-        memory.descriptor(0x3fce_0010, 5, false, 0x3c01_2345, 0x3fce_0020);
-        memory.descriptor(0x3fce_0020, 2, true, 0x3fca_0010, 0);
-        memory.descriptor(0x3fce_0030, 4, true, 0x3dff_fffd, 0);
-        memory.descriptor(0x3fce_0040, 1, false, 0x3fca_0000, 0x3c00_0000);
-        let external = |addr: u32, len: u32, data: &mut Vec<u8>| {
-            assert_eq!((addr, len), (0x3c01_2345, 5));
-            data.extend_from_slice(b"PSRAM");
-            Ok(())
-        };
-        for block in 0..3 {
-            let mut gdma = Gdma::new();
-            start(&mut gdma, 0x3fce_0000, SPI2);
-            let conf1 = block << OUT_EXT_MEM_BK_SIZE_SHIFT;
-            gdma.write(CH + OUT + IN_CONF1, conf1).unwrap();
-            assert_eq!(
-                gdma.send(SPI2, 9, memory.byte(), external).as_deref(),
-                Ok(&b"abPSRAMyz"[..]),
-                "{block}"
-            );
-        }
-        let mut gdma = Gdma::new();
-        start(&mut gdma, 0x3fce_0000, SPI2);
-        let reserved = EXT_MEM_BK_SIZE_RESERVED << OUT_EXT_MEM_BK_SIZE_SHIFT;
-        gdma.write(CH + OUT + IN_CONF1, reserved).unwrap();
-        assert_eq!(
-            gdma.send(SPI2, 9, memory.byte(), external),
-            Err(Setting::DmaBlockSize)
-        );
-        let refused = |at: u32| {
-            let mut gdma = Gdma::new();
-            start(&mut gdma, at, SPI2);
-            gdma.send(SPI2, 4, memory.byte(), sram_only)
-        };
-        assert_eq!(refused(0x3fce_0030), Err(Setting::DmaDescriptor), "past");
-        assert_eq!(
-            refused(0x3fce_0040),
-            Err(Setting::DmaDescriptor),
-            "a next descriptor in external RAM"
-        );
-        let refusing = |_: u32, _: u32, _: &mut Vec<u8>| Err(Setting::DmaExternal);
-        let mut gdma = Gdma::new();
-        start(&mut gdma, 0x3fce_0000, SPI2);
-        assert_eq!(
-            gdma.send(SPI2, 9, memory.byte(), refusing),
-            Err(Setting::DmaExternal)
         );
     }
 

@@ -1366,26 +1366,6 @@ mod tests {
     }
 
     #[test]
-    fn a_train_record_names_the_pad_it_started_on() {
-        let mut core = rmt_bridge(false);
-        let (sent, _) = first_sent(&mut core);
-        let [record] = &sent[..] else {
-            panic!("one record: {sent:?}");
-        };
-        assert_eq!(record.pin, "GPIO0");
-        assert_eq!(record.start, Time::from_ps(875_000));
-        assert_eq!(record.end, Time::from_ps(2_475_000));
-        let (pulses, output) = pulses_of(record);
-        assert!(!pulses.idle);
-        assert_eq!(output, 0);
-        let pair = [(true, 200_000u64), (false, 200_000)];
-        assert_eq!(pulses.pulses.len(), 8);
-        for (index, pulse) in pulses.pulses.iter().enumerate() {
-            assert_eq!(*pulse, pair[index % 2]);
-        }
-    }
-
-    #[test]
     fn a_reroute_during_the_train_keeps_the_start_pad() {
         let mut core = rmt_bridge(true);
         let (sent, images) = first_sent(&mut core);

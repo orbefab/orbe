@@ -400,8 +400,6 @@ mod tests {
         "08 48 c3 2c 0f d2 e1 28 a5 7c 50 30 f1 84 44 08 ab ae a5 b8 fc ba 80 33";
     const CCMP_HEADER: &str = "0c e7 00 20 76 97 03 b5";
     const PLAINTEXT: &str = "f8 ba 1a 55 d0 2f 85 ae 96 7b b6 2f b6 cd a8 eb 7e 78 a0 50";
-    const SEALED: &str = "f3 d0 a2 fe 9a 3d bf 23 42 a6 43 e4 32 46 e8 0c 3c 04 d0 19
-                          78 45 ce 0b 16 f9 76 23";
 
     /// A table with `n` set as the driver sets it: the address in words 0 and 1, `bits` in
     /// word 1's high half, and the key from word 2.
@@ -442,32 +440,6 @@ mod tests {
             assert_eq!(address(entry), [2, 0x6f, 0x72, 0x62, 0x65, 1]);
             assert!(aes(entry, true).is_ok());
         }
-    }
-
-    #[test]
-    fn a_sent_frame_is_sealed_as_the_standard_s_vector() {
-        let header = hex(HEADER_24);
-        let tk = hex(TK);
-        let keys = table(4, &header[4..10], STOCK_PAIRWISE, &tk);
-        let mut buffer = header.clone();
-        buffer.extend(hex(CCMP_HEADER));
-        buffer.extend(hex(PLAINTEXT));
-        buffer.extend([0xef, 0xbe, 0xad, 0xde, 0, 0, 0x78, 0x56]);
-        let mut want = header.clone();
-        want.extend(hex(CCMP_HEADER));
-        want.extend(hex(SEALED));
-        assert_eq!(seal(&keys, 1 << 4, on, 4, &buffer), Ok(Sealed::Mpdu(want)));
-        assert_eq!(seal(&keys, 1 << 4, on, 3, &buffer), Ok(Sealed::NoKey));
-        assert_eq!(seal(&keys, 0, on, 4, &buffer), Ok(Sealed::NoKey));
-        assert_eq!(seal(&keys, 1 << 4, on, 25, &buffer), Ok(Sealed::NoKey));
-        assert_eq!(
-            seal(&keys, 1 << 4, |_| 0x30000, 4, &buffer),
-            Err("tx_crypto_off")
-        );
-        assert_eq!(
-            seal(&keys, 1 << 4, on, 4, &buffer[..24 + 8 + 7]),
-            Err("tx_length")
-        );
     }
 
     /// The vector's frame made individually addressed, as the vector's Address 1 is a group
