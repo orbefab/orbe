@@ -7,7 +7,8 @@
 # line. Then it runs the build as it deploys, whose own files must show no install line.
 # The footer links the repo either way. The build must serve the AVR runtime source every
 # Block's NOTICE names, and every listed part and every Block must have a current picture in
-# apps/site/pictures.
+# apps/site/pictures. scripts/check-released-blocks.sh then runs `orbe test` on each released
+# Block the tree has raised or removed, installed from the registry that build wrote.
 # Playwright then drives that build in headless Chromium: a short `@vite-smoke` subset on
 # `vite preview` (home, one part page, one Block page) and the full site suite on
 # `wrangler dev --local`.
@@ -176,6 +177,14 @@ echo "check-site: the build serves sources/$archive, the runtime source each Blo
 # registry it reads is the one scripts/site.sh just built, so a --no-build shard skips it.
 if [[ $no_build -eq 0 ]]; then
   node apps/site/scripts/pictures.ts check || fail "a card's picture is missing or stale, as the lines above say"
+fi
+# Each released Block the tree has since raised or removed must still pass its own tests on this
+# tree's engine. Those are the Blocks `each_block_passes` does not play.
+if [[ $no_build -eq 0 ]]; then
+  target=$(cargo metadata --format-version 1 --no-deps |
+    sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+  scripts/check-released-blocks.sh "$target/debug/orbe" "$dist/r" ||
+    fail "a released Block fails on this tree's engine, as the lines above say"
 fi
 [[ -f apps/site/dist/wrangler-deploy.json ]] ||
   fail "the build has no wrangler deploy pointer at apps/site/dist/wrangler-deploy.json"

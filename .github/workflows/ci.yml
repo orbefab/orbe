@@ -15,15 +15,16 @@
 # jobs; an apps/site/-only pull request skips the engine and viewer jobs while
 # still running the site build and wrangler suite.
 # The viewer fixture is two shards of one Playwright run;
-# `scripts/check-viewer.sh` runs in shard 1/2 only. The browser Block suite is
-# two shards too; `scripts/check-headed.sh` runs in shard 2/2 only.
-# Each shard plays the page with no session, which runs a Block, so those jobs
+# `scripts/check-viewer.sh` runs in shard 1/2 only. The browser Block suite
+# plays one Block per runtime and runs in one job with `scripts/check-headed.sh`.
+# Each of those jobs plays the page with no session, which runs a Block, so they
 # install Rust and wasm-bindgen. The page build itself does not. The site is
-# built once, which also runs `scripts/site-port.test.sh` and the asset-step
-# tests, and that build is shared, including the wrangler deploy pointer.
+# built once, which also runs `scripts/site-port.test.sh`, the asset-step
+# tests and `scripts/check-released-blocks.sh`, and that build is shared,
+# including the wrangler deploy pointer.
 # Every job that downloads the site puts that pointer back before `wrangler` or
 # `vite preview` starts; neither server starts without it. The wrangler suite is
-# three shards that download it and run the full site suite. The vite preview
+# two shards that download it and run the full site suite. The vite preview
 # job downloads the build too, builds the install-line site for `install.spec.ts`,
 # and runs the `@vite-smoke` subset of `site.spec.ts` on `vite preview`. The
 # Firefox and WebKit smoke also downloads the build. Those two
@@ -180,7 +181,7 @@ jobs:
         run: scripts/check-viewer-e2e.sh --shard "${{ matrix.shard }}"
 
   viewer-blocks:
-    name: block, headed, world ${{ matrix.shard }}
+    name: block, headed, world
     needs: scope
     if: >-
       always() && !cancelled() &&
@@ -188,10 +189,6 @@ jobs:
       (github.event_name != 'pull_request' || needs.scope.outputs.engine == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ["1/2", "2/2"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -207,10 +204,9 @@ jobs:
           cache-save: ${{ env.CACHE_SAVE }}
 
       - name: Block
-        run: scripts/check-block.sh --shard "${{ matrix.shard }}"
+        run: scripts/check-block.sh
 
       - name: Headed and world
-        if: matrix.shard == '2/2'
         run: scripts/check-headed.sh
 
   site-build:
@@ -267,7 +263,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/3", "2/3", "3/3"]
+        shard: ["1/2", "2/2"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
