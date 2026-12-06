@@ -4,10 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::runs::common;
-use common::examples::{blob_dirs, transient_examples};
-use common::{
-    display_parts, files, has_kind, led_parts, repo, run_netlist, sends_records, transient_folder,
-};
+use common::{repo, report, run_netlist, transient_folder};
+use orbe_engine::run_folder::Results;
 
 /// A path inside a fresh temp folder, which is removed when the test ends, even on a panic.
 fn scratch(name: &str) -> (Scratch, PathBuf) {
@@ -235,91 +233,89 @@ fn the_5v_led_is_within_its_ratings() {
     assert!(observations["op"]["#led1.i"].as_f64().unwrap() < 0.03);
 }
 
-#[ignore = "full tier"]
-#[test]
-fn each_transient_example_writes_a_trace_whose_row_0_is_the_operating_point() {
-    for name in transient_examples() {
-        let (_out_scratch, out) = scratch(&format!("tran-{name}"));
-        let netlist = named_example(&name);
-        let (code, doc) = run_netlist(&netlist, &out, &blob_dirs(netlist.parent().unwrap()));
-        assert_eq!(code, 0, "{doc}");
-        let found = codes_and_refs(&doc);
-        if name == "regulator-load-step" {
-            assert_eq!(
-                found,
-                vec![("rating.current".to_string(), "#u1.iout".to_string())],
-                "{name}: {}",
-                doc["diagnostics"]
-            );
-        } else if name == "esp32s3-dualcore" {
-            // Start-up's radio, debug-trace and reset writes are quiet.
-            assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
-        } else if name == "esp32s3-echo" || name == "esp32s3-uart" {
-            // The driver's USB_SERIAL_JTAG_CONF0_REG access is modeled.
-            assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
-            assert_kept_resets(&name, &doc, 0);
-        } else if name == "esp32s3-encoder" {
-            // GPIO1 and GPIO2 pad reads and start-up's radio and reset writes are quiet.
-            assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
-            // The ISR prints one `edge` line for each of the 7 closings, so it fails when the
-            // seam hands the chip no pad.
-            let serial = fs::read_to_string(out.join("traces/serial.csv")).unwrap();
-            let console: String = serial
-                .lines()
-                .skip(1)
-                .filter(|row| row.split(',').nth(2) == Some("USB_SERIAL_JTAG"))
-                .map(|row| char::from(row.rsplit(',').next().unwrap().parse::<u8>().unwrap()))
-                .collect();
-            let edges = console.lines().filter(|line| line.starts_with("edge "));
-            assert_eq!(edges.count(), 7, "{name}: {console}");
-        } else if name == "esp32s3-hello" {
-            // The restart sets SYSTEM_PERIP_RST_EN0_REG, then writes 0. Both stores change
-            // TIMERS_RST and SPI01_RST, which the model keeps and does not run, then the restart.
-            let mut want = vec![("chip.unmodeled_register".to_string(), "#u1".to_string()); 2];
-            want.push(("chip.restart".to_string(), "#u1".to_string()));
-            assert_eq!(found, want, "{name}: {}", doc["diagnostics"]);
-            assert_kept_resets(&name, &doc, 2);
-        } else if name == "esp32s3-screen" || name == "esp32s3-screen-psram" {
-            // GPIO17's pad read and start-up's radio and reset writes are quiet.
-            assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
-        } else if name == "esp32s3-touch" {
-            // GPIO7 and GPIO8 pad reads are quiet, and IDF's write of `I2C_CTR_REG` clears
-            // `RX_FULL_ACK_LEVEL`, which the model runs.
-            let want: Vec<(String, String)> = Vec::new();
-            assert_eq!(found, want, "{name}: {}", doc["diagnostics"]);
-            assert_kept_resets(&name, &doc, 0);
-        } else if name == "esp32s3-timers" {
-            // USB_SERIAL_JTAG_CONF0_REG, UART0's early log, the general timers, the RNG and the
-            // SAR ADC are modeled, so arming T0, reading `WDEV_RND_REG` and the SENS start-up add
-            // no warning.
-            assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
-            assert_kept_resets(&name, &doc, 0);
-        } else if name == "esp32s3-ring" {
-            // Start-up's radio and reset writes are quiet.
-            assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
-        } else if name == "esp32s3-pulls" {
-            // The sketch reads GPIO44 once with both pulls off on a pad that holds only 2 pF.
-            assert_eq!(
-                found,
-                vec![(
-                    "chip.floating_input".to_string(),
-                    "#u1.pin.GPIO44 #net.pad".to_string()
-                )],
-                "{name}: {}",
-                doc["diagnostics"]
-            );
-        } else if name == "esp32s3-adc" {
-            // GPIO6's pad read and the start-up resets are quiet.
-            assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
-        } else if name == "esp32s3-psram" {
-            // Octal PSRAM init, MSPI timing tuning, DCache sync and USB-Serial-JTAG are modeled.
-            assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
-            assert_kept_resets(&name, &doc, 0);
-        } else {
-            assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
-        }
-        transient_folder(&name, &out);
+/// That the run folder `out`, written for the transient example `name` with `results`, exits 0,
+/// reports the diagnostics that example expects, and keeps every file, row and row 0 that
+/// `transient_folder` holds a transient to. `a_grid_never_changes_the_run` in
+/// `packages/engine/tests/circuit/transient.rs` calls this on its run on each example's own grid.
+pub(crate) fn assert_transient_example_folder(name: &str, out: &Path, results: &Results) {
+    let (code, doc) = report(out, results);
+    assert_eq!(code, 0, "{doc}");
+    let found = codes_and_refs(&doc);
+    if name == "regulator-load-step" {
+        assert_eq!(
+            found,
+            vec![("rating.current".to_string(), "#u1.iout".to_string())],
+            "{name}: {}",
+            doc["diagnostics"]
+        );
+    } else if name == "esp32s3-dualcore" {
+        // Start-up's radio, debug-trace and reset writes are quiet.
+        assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
+    } else if name == "esp32s3-echo" || name == "esp32s3-uart" {
+        // The driver's USB_SERIAL_JTAG_CONF0_REG access is modeled.
+        assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
+        assert_kept_resets(name, &doc, 0);
+    } else if name == "esp32s3-encoder" {
+        // GPIO1 and GPIO2 pad reads and start-up's radio and reset writes are quiet.
+        assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
+        // The ISR prints one `edge` line for each of the 7 closings, so it fails when the
+        // seam hands the chip no pad.
+        let serial = fs::read_to_string(out.join("traces/serial.csv")).unwrap();
+        let console: String = serial
+            .lines()
+            .skip(1)
+            .filter(|row| row.split(',').nth(2) == Some("USB_SERIAL_JTAG"))
+            .map(|row| char::from(row.rsplit(',').next().unwrap().parse::<u8>().unwrap()))
+            .collect();
+        let edges = console.lines().filter(|line| line.starts_with("edge "));
+        assert_eq!(edges.count(), 7, "{name}: {console}");
+    } else if name == "esp32s3-hello" {
+        // The restart sets SYSTEM_PERIP_RST_EN0_REG, then writes 0. Both stores change
+        // TIMERS_RST and SPI01_RST, which the model keeps and does not run, then the restart.
+        let mut want = vec![("chip.unmodeled_register".to_string(), "#u1".to_string()); 2];
+        want.push(("chip.restart".to_string(), "#u1".to_string()));
+        assert_eq!(found, want, "{name}: {}", doc["diagnostics"]);
+        assert_kept_resets(name, &doc, 2);
+    } else if name == "esp32s3-screen" || name == "esp32s3-screen-psram" {
+        // GPIO17's pad read and start-up's radio and reset writes are quiet.
+        assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
+    } else if name == "esp32s3-touch" {
+        // GPIO7 and GPIO8 pad reads are quiet, and IDF's write of `I2C_CTR_REG` clears
+        // `RX_FULL_ACK_LEVEL`, which the model runs.
+        let want: Vec<(String, String)> = Vec::new();
+        assert_eq!(found, want, "{name}: {}", doc["diagnostics"]);
+        assert_kept_resets(name, &doc, 0);
+    } else if name == "esp32s3-timers" {
+        // USB_SERIAL_JTAG_CONF0_REG, UART0's early log, the general timers, the RNG and the
+        // SAR ADC are modeled, so arming T0, reading `WDEV_RND_REG` and the SENS start-up add
+        // no warning.
+        assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
+        assert_kept_resets(name, &doc, 0);
+    } else if name == "esp32s3-ring" {
+        // Start-up's radio and reset writes are quiet.
+        assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
+    } else if name == "esp32s3-pulls" {
+        // The sketch reads GPIO44 once with both pulls off on a pad that holds only 2 pF.
+        assert_eq!(
+            found,
+            vec![(
+                "chip.floating_input".to_string(),
+                "#u1.pin.GPIO44 #net.pad".to_string()
+            )],
+            "{name}: {}",
+            doc["diagnostics"]
+        );
+    } else if name == "esp32s3-adc" {
+        // GPIO6's pad read and the start-up resets are quiet.
+        assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
+    } else if name == "esp32s3-psram" {
+        // Octal PSRAM init, MSPI timing tuning, DCache sync and USB-Serial-JTAG are modeled.
+        assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
+        assert_kept_resets(name, &doc, 0);
+    } else {
+        assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
     }
+    transient_folder(name, out);
 }
 
 /// That `doc` reports `count` writes to `SYSTEM_PERIP_RST_EN0_REG` whose effect the model does
@@ -339,56 +335,6 @@ fn assert_kept_resets(name: &str, doc: &serde_json::Value, count: usize) {
             "{message}"
         );
         assert_eq!(d["data"]["register"], "SYSTEM+0x20", "{message}");
-    }
-}
-
-#[ignore = "full tier"]
-#[test]
-fn two_runs_of_each_transient_example_differ_only_in_created_at() {
-    let names = transient_examples();
-    let outs = |round: &str| -> Vec<(Scratch, PathBuf)> {
-        names
-            .iter()
-            .map(|name| {
-                let (scratch, out) = scratch(&format!("tran-twice-{name}-{round}"));
-                let netlist = named_example(name);
-                let (code, doc) =
-                    run_netlist(&netlist, &out, &blob_dirs(netlist.parent().unwrap()));
-                assert_eq!(code, 0, "{doc}");
-                (scratch, out)
-            })
-            .collect()
-    };
-    let first = outs("a");
-    std::thread::sleep(Duration::from_millis(1100));
-    let second = outs("b");
-    for (((_, left), (_, right)), name) in first.iter().zip(&second).zip(names) {
-        let mut left_files = files(left);
-        let mut right_files = files(right);
-        let manifest = |files: &mut std::collections::BTreeMap<String, Vec<u8>>| {
-            let mut doc: serde_json::Value =
-                serde_json::from_slice(&files.remove("manifest.json").unwrap()).unwrap();
-            doc.as_object_mut().unwrap().remove("created_at").unwrap()
-        };
-        assert_ne!(manifest(&mut left_files), manifest(&mut right_files));
-        let observations: serde_json::Value =
-            serde_json::from_slice(&left_files["observations.json"]).unwrap();
-        let logic = usize::from(observations.get("logic").is_some());
-        let netlist: serde_json::Value =
-            serde_json::from_slice(&left_files["netlist.json"]).unwrap();
-        // An ATmega328P writes `serial.csv` for its USART and `i2c.csv` for its TWI, an
-        // ESP32-S3 writes `serial.csv` for its console, a replay or an ESP32-S3 writes
-        // `link.csv`, display parts write `display.csv`, one frame memory file and one PNG
-        // each, and a `ws2812` writes `leds.csv`.
-        let displays = display_parts(&netlist).len();
-        let chip = 2 * usize::from(has_kind(&netlist, "atmega328p"))
-            + usize::from(has_kind(&netlist, "esp32s3") && !has_kind(&netlist, "atmega328p"))
-            + usize::from(sends_records(&netlist))
-            + usize::from(displays > 0)
-            + 2 * displays
-            + usize::from(led_parts(&netlist));
-        assert_eq!(left_files.len(), 7 + logic + chip, "{name}");
-        assert_eq!(left_files, right_files, "{}", left.display());
     }
 }
 

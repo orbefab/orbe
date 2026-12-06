@@ -30,7 +30,7 @@ mod op_amp;
 mod op_amp_sheet;
 mod regulator;
 mod relay;
-mod run;
+pub(crate) mod run;
 mod serial_echo;
 mod session;
 mod ssd1306;

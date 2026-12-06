@@ -15,29 +15,27 @@ pub mod atmega;
 /// What `orbe-run run <netlist> --out <out>` with `--blobs` for each of `blobs` exits with and
 /// prints, run in this process.
 pub fn run_netlist(netlist: &Path, out: &Path, blobs: &[PathBuf]) -> (u8, serde_json::Value) {
-    let (status, doc) = match run_file(netlist, out, blobs) {
-        Ok(results) => {
-            let report = RunReport::new(out, &results);
-            let status = report.status();
-            (
-                status,
-                serde_json::to_value(Envelope {
-                    status,
-                    body: &report,
-                }),
-            )
-        }
+    match run_file(netlist, out, blobs) {
+        Ok(results) => report(out, &results),
         Err(failure) => {
             let status = Status::IoError;
-            (
+            let doc = serde_json::to_value(Envelope {
                 status,
-                serde_json::to_value(Envelope {
-                    status,
-                    body: &failure,
-                }),
-            )
+                body: &failure,
+            });
+            (status.exit_code(), doc.unwrap())
         }
-    };
+    }
+}
+
+/// What `orbe-run run` exits with and prints for `results` it wrote to `out`.
+pub fn report(out: &Path, results: &orbe_engine::run_folder::Results) -> (u8, serde_json::Value) {
+    let report = RunReport::new(out, results);
+    let status = report.status();
+    let doc = serde_json::to_value(Envelope {
+        status,
+        body: &report,
+    });
     (status.exit_code(), doc.unwrap())
 }
 
