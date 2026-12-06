@@ -12,6 +12,7 @@ import {
   type Item,
   type ItemRecord,
   type PartRecord,
+  type PartText,
   type ScenePart,
   type Site,
   type SiteData,
@@ -66,6 +67,7 @@ export function siteData(
   site: Site,
   shown: Readonly<Record<string, string>>,
   scenes: Readonly<Record<string, readonly ScenePart[]>>,
+  described: Readonly<Record<string, PartText>>,
   pictures: SiteData["pictures"] = { parts: [], blocks: [] },
 ): SiteData {
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -73,7 +75,18 @@ export function siteData(
   for (const { record } of catalog.blocks) {
     for (const file of record.files) if (isText(file.path)) texts[file.sha256] = decoder.decode(catalog.bytes(file.sha256));
   }
-  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, pictures };
+  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, pictures };
+}
+
+/** What `orbe part` prints for a part's params and ratings: orbe-wasm's `partText` on the
+ * record's JSON text. */
+export type DescribePart = (record: string) => string;
+
+/** Each part's params and ratings in the words `orbe part` prints, by part id. */
+export function partTexts(catalog: Catalog, describe: DescribePart): Record<string, PartText> {
+  const texts: Record<string, PartText> = {};
+  for (const { record } of catalog.parts) texts[record.name] = JSON.parse(describe(JSON.stringify(record))) as PartText;
+  return texts;
 }
 
 /** Reads one Block's placed parts. `files` is `[path, bytes]`: the Block's own files, and every

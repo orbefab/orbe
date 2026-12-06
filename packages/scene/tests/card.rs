@@ -9,7 +9,8 @@ use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 use sha2::{Digest, Sha256};
 
 use orbe_scene::{
-    builtin_blocks, card, cards, catalog_cards, folder_hash, ids_with_segment, missing_fields,
+    Param, builtin_blocks, card, cards, catalog_cards, folder_hash, ids_with_segment,
+    missing_fields,
     near_names, param_sentence, search, search_blocks,
 };
 
@@ -414,6 +415,27 @@ fn a_null_rating_stays_on_the_card_and_a_number_default_keeps_its_unit() {
     );
     assert_eq!(param_sentence(bounce), "a value in s, not set by default");
     assert_eq!(param_sentence(max_bounces), "a number, 2 by default");
+}
+
+#[test]
+fn a_null_default_reads_back_from_the_json_a_record_carries() {
+    let switch = card(&parts_dir(), "tactile-switch-6mm").unwrap();
+    let json = serde_json::to_string(&switch.params).unwrap();
+    let params: Vec<Param> = serde_json::from_str(&json).unwrap();
+    assert_eq!(params, switch.params);
+    let bounce = params.iter().find(|param| param.name == "bounce").unwrap();
+    assert_eq!(bounce.default, Some(None));
+    assert_eq!(param_sentence(bounce), "a value in s, not set by default");
+
+    let resistor = card(&parts_dir(), "resistor-axial").unwrap();
+    let json = serde_json::to_string(&resistor.params).unwrap();
+    let params: Vec<Param> = serde_json::from_str(&json).unwrap();
+    assert_eq!(params, resistor.params);
+    let resistance = params
+        .iter()
+        .find(|param| param.name == "resistance")
+        .unwrap();
+    assert_eq!(resistance.default, None);
 }
 
 #[test]
