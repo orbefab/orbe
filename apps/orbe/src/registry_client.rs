@@ -313,7 +313,7 @@ fn install(
     let mut chosen = Vec::new();
     for id in ids {
         let Some(row) = rows.get(id).copied() else {
-            if let Some(fail) = needs_newer(index, id) {
+            if let Some(fail) = needs_newer(index, id, ". nothing was written") {
                 return Err(fail);
             }
             return Err(unknown(id, &rows, false));
@@ -522,6 +522,8 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
     let rows = highest(index)?;
     let row = if let Some(row) = rows.get(id) {
         *row
+    } else if let Some(fail) = needs_newer(index, id, "") {
+        return Err(fail);
     } else {
         let names = listed_names(&rows);
         let matches = segments(id, &names);
@@ -1123,8 +1125,9 @@ fn newer_note(index: &Index, id: &str, installed: &str) -> Option<String> {
     newer.then(|| format!("`{id}` has a newer version. {UPDATE}"))
 }
 
-/// Every version of `id` needs a newer orbe. `None` when the index has no such id.
-fn needs_newer(index: &Index, id: &str) -> Option<Fail> {
+/// Every version of `id` needs a newer orbe. `None` when the index has no such id. `ending`
+/// follows the message, such as ". nothing was written" for `orbe add`.
+fn needs_newer(index: &Index, id: &str, ending: &str) -> Option<Fail> {
     let mut versions: Vec<&Row> = index.items.iter().filter(|row| row.name == id).collect();
     if versions.is_empty() {
         return None;
@@ -1133,10 +1136,7 @@ fn needs_newer(index: &Index, id: &str) -> Option<Fail> {
     let row = versions.last().copied()?;
     Some(fail(
         "part_format",
-        format!(
-            "`{id}` {} needs a newer orbe. nothing was written",
-            row.version
-        ),
+        format!("`{id}` {} needs a newer orbe{ending}", row.version),
         UPDATE,
         FAILED,
     ))

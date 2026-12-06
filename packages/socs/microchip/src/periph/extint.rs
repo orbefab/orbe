@@ -21,7 +21,6 @@ use crate::regs::RegBlock;
 
 pub(crate) const REG_MCUCR: u8 = 0;
 pub(crate) const REG_EICRA: u8 = 1;
-pub(crate) const REG_EICRB: u8 = 2;
 pub(crate) const REG_EIMSK: u8 = 3;
 pub(crate) const REG_EIFR: u8 = 4;
 pub(crate) const REG_PCICR: u8 = 5;
@@ -37,9 +36,8 @@ const PUD: u8 = 1 << 4;
 pub(crate) struct IntLine {
     pub pin: u8,
     pub bit: u8,
-    /// Shift of `ISCn1:0` inside `EICRA`, or inside `EICRB` when `in_b`.
+    /// Shift of `ISCn1:0` inside `EICRA`.
     pub isc_shift: u8,
-    pub in_b: bool,
     pub vector: u8,
 }
 
@@ -64,7 +62,6 @@ pub(crate) struct ExtIntCfg {
     pub eimsk_mask: u8,
     pub pcicr_mask: u8,
     pub eicra_mask: u8,
-    pub eicrb_mask: u8,
     pub regs: RegBlock,
 }
 
@@ -80,7 +77,6 @@ pub(crate) struct ExtInt {
     cfg: ExtIntCfg,
     mcucr: u8,
     eicra: u8,
-    eicrb: u8,
     eimsk: u8,
     eifr: u8,
     pcicr: u8,
@@ -117,7 +113,6 @@ clone_fields!(ExtInt {
     cfg,
     mcucr,
     eicra,
-    eicrb,
     eimsk,
     eifr,
     pcicr,
@@ -160,7 +155,6 @@ impl ExtInt {
             cfg,
             mcucr: 0,
             eicra: 0,
-            eicrb: 0,
             eimsk: 0,
             eifr: 0,
             pcicr: 0,
@@ -262,7 +256,6 @@ impl ExtInt {
             reg,
             REG_MCUCR
                 | REG_EICRA
-                | REG_EICRB
                 | REG_EIMSK
                 | REG_EIFR
                 | REG_PCICR
@@ -277,7 +270,6 @@ impl ExtInt {
         match reg {
             REG_MCUCR => self.mcucr,
             REG_EICRA => self.eicra,
-            REG_EICRB => self.eicrb,
             REG_EIMSK => self.eimsk,
             REG_EIFR => self.eifr,
             REG_PCICR => self.pcicr,
@@ -317,10 +309,6 @@ impl ExtInt {
                 self.eicra = value & self.cfg.eicra_mask;
                 self.hold_level_flags();
             }
-            REG_EICRB => {
-                self.eicrb = value & self.cfg.eicrb_mask;
-                self.hold_level_flags();
-            }
             REG_EIMSK => self.eimsk = value & self.cfg.eimsk_mask,
             REG_EIFR => {
                 self.clear_written(value & self.cfg.eifr_mask);
@@ -351,7 +339,6 @@ impl ExtInt {
                 mux.set_pud(self.mcucr & PUD != 0, ctx, at, false);
             }
             REG_EICRA => self.eicra = value & self.cfg.eicra_mask,
-            REG_EICRB => self.eicrb = value & self.cfg.eicrb_mask,
             REG_EIMSK => self.eimsk = value & self.cfg.eimsk_mask,
             REG_EIFR => self.plant_eifr(value & self.cfg.eifr_mask),
             REG_PCICR => self.pcicr = value & self.cfg.pcicr_mask,
@@ -567,8 +554,7 @@ impl ExtInt {
     }
 
     fn isc(&self, line: IntLine) -> u8 {
-        let word = if line.in_b { self.eicrb } else { self.eicra };
-        (word >> line.isc_shift) & 0x03
+        (self.eicra >> line.isc_shift) & 0x03
     }
 
     fn watches(&self, pin: u8) -> bool {

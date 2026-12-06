@@ -478,6 +478,34 @@ fn a_part_this_orbe_reads_is_installed() {
 }
 
 #[test]
+fn orbe_part_on_a_part_for_a_newer_orbe_says_it_needs_one() {
+    let (major, rest) = env!("CARGO_PKG_VERSION").split_once('.').unwrap();
+    let (minor, patch) = rest.split_once('.').unwrap();
+    let newer = format!("{major}.{minor}.{}", patch.parse::<u64>().unwrap() + 1);
+    let (dir, _) = led_index(|row| {
+        row["orbe"] = json!(newer);
+    });
+    let project = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run(
+        project.path(),
+        &["part", "led-5mm"],
+        &file_template(dir.path()),
+    );
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.starts_with("error[part_format]:"), "{stderr}");
+    assert!(
+        stderr.contains("`led-5mm`") && stderr.contains("needs a newer orbe\n"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("nothing was written"), "{stderr}");
+    assert!(
+        stderr.contains("hint: curl -fsSL https://orbefab.com/orbe/install.sh | sh\n"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_format_5_part_named_for_a_newer_orbe_is_not_written() {
     let (major, rest) = env!("CARGO_PKG_VERSION").split_once('.').unwrap();
     let (minor, patch) = rest.split_once('.').unwrap();

@@ -31,8 +31,8 @@ pub(crate) use acmp::{Acmp, AcmpCfg};
 pub(crate) use adc::{Adc, AdcCfg};
 pub(crate) use eeprom::{Eeprom, EepromCfg};
 pub(crate) use extint::{
-    ExtInt, ExtIntCfg, IntLine, PcGroup, REG_EICRA, REG_EICRB, REG_EIFR, REG_EIMSK, REG_MCUCR,
-    REG_PCICR, REG_PCIFR, REG_PCMSK0, REG_PCMSK1, REG_PCMSK2,
+    ExtInt, ExtIntCfg, IntLine, PcGroup, REG_EICRA, REG_EIFR, REG_EIMSK, REG_MCUCR, REG_PCICR,
+    REG_PCIFR, REG_PCMSK0, REG_PCMSK1, REG_PCMSK2,
 };
 pub(crate) use gpio::GpioPort;
 pub(crate) use prescaler::{ClockView, Prescaler};

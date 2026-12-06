@@ -278,12 +278,6 @@ pub(crate) fn number(
             example(),
         )
     })?;
-    if !value.is_finite() {
-        return Err(fail(
-            format!("{text} is not a finite number"),
-            format!("write a finite number, such as {}", unit.example()),
-        ));
-    }
     bounded(unit, range, &text, value)
 }
 
@@ -303,11 +297,13 @@ fn value_object(unit: Unit, range: Range, node: &Node) -> Result<Value, (Code, S
     if !keys_ok {
         return Err(fail(shape, shape_hint));
     }
-    let value_node = node.get("value").expect("value is one of the three keys");
-    let Some(unit_text) = node.get("unit").and_then(Node::str) else {
+    let (Some(value_node), Some(unit_text), Some(source)) = (
+        node.get("value"),
+        node.get("unit").and_then(Node::str),
+        node.get("source"),
+    ) else {
         return Err(fail(shape, shape_hint));
     };
-    let source = node.get("source").expect("source is one of the three keys");
     if !source_ok(source) {
         let shown = source
             .raw_number()

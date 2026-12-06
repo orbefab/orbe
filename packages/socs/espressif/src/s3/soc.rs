@@ -120,8 +120,8 @@ struct External<'a> {
     /// to PSRAM needs too.
     runs: bool,
     boundaries: [u32; 3],
-    /// Each fed peripheral's `SENSITIVE_EDMA_PMS_<peripheral>_REG`.
-    attrs: [(u32, u32); 4],
+    /// `SENSITIVE_EDMA_PMS_<peripheral>_REG` of each peripheral fed from external RAM.
+    attrs: [(u32, u32); 3],
 }
 
 impl External<'_> {
@@ -1349,7 +1349,7 @@ impl Soc {
             runs: !Self::spi0_regs_of(plain).unsupported_mode()
                 && !(spi1.has_busy() && spi1.is_busy(now)),
             boundaries: gdma::EDMA_BOUNDARIES.map(|(offset, reset)| sensitive(offset, reset)),
-            attrs: [gdma::SPI2, gdma::SPI3, aes::PERIPHERAL, sha::PERIPHERAL].map(|peripheral| {
+            attrs: [gdma::SPI2, gdma::SPI3, sha::PERIPHERAL].map(|peripheral| {
                 let offset = gdma::edma_attr(peripheral).expect("a peripheral GDMA feeds");
                 (peripheral, sensitive(offset, gdma::EDMA_ATTR_RESET))
             }),
@@ -1407,6 +1407,16 @@ impl Soc {
         if let Some(psram) = self.psram.as_deref_mut() {
             psram.stream(plan);
             self.spi_streamed[port] = true;
+        }
+    }
+
+    /// Hands each SPI2 or SPI3 transfer that `write_kept` just streamed to `core`, whose store
+    /// started it.
+    fn claim_spi_streamed(&mut self, core: CoreId) {
+        for port in 0..2 {
+            if std::mem::take(&mut self.spi_streamed[port]) {
+                self.spi_started[port] = Some(core);
+            }
         }
     }
 
@@ -3130,11 +3140,7 @@ impl Soc {
             self.refuse_clock_change(word, kept, now)?;
             let tuned = self.draws.then(|| self.radio.as_deref().map(Radio::tuned));
             self.write_kept(now, word, kept);
-            for port in 0..2 {
-                if std::mem::take(&mut self.spi_streamed[port]) {
-                    self.spi_started[port] = Some(step.core);
-                }
-            }
+            self.claim_spi_streamed(step.core);
             if tuned.is_some_and(|tuned| self.radio.as_deref().map(Radio::tuned) != tuned) {
                 self.redraw(now);
             }
@@ -3185,6 +3191,7 @@ impl Soc {
         let before = self.image();
         let carried = compared.then(|| self.ledc_pads());
         self.write_kept(now, word, value);
+        self.claim_spi_streamed(step.core);
         if self.rmt_pending {
             self.rmt_started = Some(step.core);
             self.rmt_pending = false;

@@ -163,10 +163,15 @@ impl Place {
 
 /// `kill(pid, 0)`: the process exists and is not a zombie. A zombie has ended; its parent
 /// has not reaped it yet. A client that sees the socket close must still keep the crash log.
+/// A child of this process that has ended is reaped here, which needs no `/proc`, so it reads
+/// as dead on macOS too.
 pub(super) fn pid_alive(pid: u32) -> bool {
     let Some(raw) = rustix::process::Pid::from_raw(pid as i32) else {
         return false;
     };
+    if let Ok(Some(_)) = rustix::process::waitpid(Some(raw), rustix::process::WaitOptions::NOHANG) {
+        return false;
+    }
     rustix::process::test_kill_process(raw).is_ok() && !zombie(pid)
 }
 
@@ -242,4 +247,26 @@ fn private(dir: &Path) -> Result<(), (String, String)> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+
+    use super::*;
+
+    /// A child of this process that has ended is reaped, so it reads as dead with no `/proc`.
+    #[test]
+    fn an_ended_child_is_reaped_and_reads_as_dead() {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = Pid::from_raw(child.id() as i32).unwrap();
+        // Blocks until the child ends, and leaves it a zombie for `pid_alive` to find.
+        waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+        )
+        .unwrap();
+        assert!(!pid_alive(child.id()), "the ended child reads as alive");
+        assert!(child.try_wait().is_err(), "the child was not reaped");
+    }
 }

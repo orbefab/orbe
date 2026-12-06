@@ -333,7 +333,12 @@ fn relay(
         let mut frame: Option<Arc<str>> = None;
         for out in queue.try_iter() {
             match out {
-                Out::Text(text) => socket.write(Message::text(&*text))?,
+                Out::Text(text) => {
+                    if let Some(pending) = frame.take() {
+                        socket.write(Message::text(&*pending))?;
+                    }
+                    socket.write(Message::text(&*text))?;
+                }
                 Out::Frame(text) => {
                     if text.contains("\"serial\":") {
                         if let Some(pending) = frame.take() {
@@ -496,5 +501,33 @@ mod tests {
         drop(client);
         served.join().unwrap();
         assert_eq!(command.as_deref(), Some("hi"));
+    }
+
+    /// A frame queued before a reply goes out before it.
+    #[test]
+    fn a_waiting_frame_goes_out_before_a_later_text() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let host = listener.local_addr().unwrap();
+        let client = thread::spawn(move || {
+            let stream = TcpStream::connect(host).unwrap();
+            let (mut socket, _) =
+                tungstenite::client(format!("ws://{host}/session"), stream).unwrap();
+            let mut got = Vec::new();
+            while let Ok(Message::Text(text)) = socket.read() {
+                got.push(text.to_string());
+            }
+            got
+        });
+        let (server, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept(server).unwrap();
+        let (out, queue) = mpsc::channel();
+        let (done, _heard) = mpsc::channel();
+        out.send(Out::Frame("frame".into())).unwrap();
+        out.send(Out::Text("reply".into())).unwrap();
+        out.send(Out::Close("last".into(), done)).unwrap();
+        let (events, _inbox) = mpsc::channel();
+        relay(&mut socket, 0, &queue, &events).unwrap();
+        drop(socket);
+        assert_eq!(client.join().unwrap(), ["frame", "reply", "last"]);
     }
 }

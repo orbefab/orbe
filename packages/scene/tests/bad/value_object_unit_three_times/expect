@@ -1,0 +1,3 @@
+scene.param scene.jsonc:8:53 | a value object is { "value", "unit", "source" } | write value, unit and source
+scene.duplicate scene.jsonc:8:70 | `unit` is listed twice
+scene.duplicate scene.jsonc:8:85 | `unit` is listed twice

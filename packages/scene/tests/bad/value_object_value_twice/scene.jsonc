@@ -1,0 +1,22 @@
+// A value object with value twice, so it lacks source.
+{
+  "format": 4,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "btn1": { "type": "tactile-switch-6mm" },
+    "r2": { "type": "resistor-axial", "resistance": { "value": 10000, "value": 10000, "unit": "ohm" } },
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "wires": [
+    ["nano.D2", "btn1.a"],
+    ["btn1.b", "nano.5V"],
+    ["nano.D2", "r2.a"],
+    ["r2.b", "nano.GND"],
+    ["nano.D13", "r1.a"],
+    ["r1.b", "led1.anode"],
+    ["led1.cathode", "nano.GND"],
+  ],
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } }
+}
