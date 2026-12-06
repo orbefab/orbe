@@ -125,10 +125,9 @@ fn both(core: &Core<Esp32s3>, bus: &Flat, limit: Cycle, seed: Option<u64>) -> (R
 }
 
 /// A plain run marks each op's start twice, at its step's poll and at its ask whether to yield,
-/// and a kept one at least once unless it skips the op. A check build runs each pass it would
-/// skip, and requires the core to match the skip, so it skips nothing.
+/// and a kept one at least once unless it skips the op.
 fn skipped(plain: &Ran, kept: &Ran) -> bool {
-    kept.starts * 10 < plain.starts || cfg!(feature = "poll-skip-check")
+    kept.starts * 10 < plain.starts
 }
 
 fn ran_each_op(plain: &Ran, kept: &Ran) -> bool {

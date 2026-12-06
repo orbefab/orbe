@@ -50,17 +50,12 @@ fn same<B: Bus>(core: &Core<Esp32s3>, make: impl Fn() -> B, code: Range<u32>, st
     assert_eq!(kept.stop, plain.stop, "the stop");
     assert_eq!(kept.core, plain.core, "the core");
     assert_eq!(kept.trace, plain.trace, "the loads and stores");
-    // A check build asks whether to yield before each op of a straight run too, as a step does.
-    if cfg!(feature = "poll-skip-check") {
-        assert_eq!(kept.steps, plain.steps, "the asks of a check build");
-    } else {
-        assert!(
-            kept.steps < plain.steps,
-            "{} full steps kept, {} plain",
-            kept.steps,
-            plain.steps
-        );
-    }
+    assert!(
+        kept.steps < plain.steps,
+        "{} full steps kept, {} plain",
+        kept.steps,
+        plain.steps
+    );
     kept
 }
 

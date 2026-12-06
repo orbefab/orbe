@@ -112,8 +112,6 @@ fn a_load_that_raises_a_line_is_seen_at_the_next_step() {
     core.run_until(&mut bus, Cycle(4));
     assert_eq!(core.special(Sr::Epc2), CODE + 3, "taken after the load");
     assert_eq!(core.pc(), 0x4020_0100 + 0x40 * 2);
-    // A check build reads the lines on the steps this one skips.
-    #[cfg(not(feature = "poll-skip-check"))]
     assert_eq!(
         bus.polls, 2,
         "the run's first step and the step after the load"
@@ -127,7 +125,6 @@ fn a_load_that_moves_no_line_keeps_the_lines() {
     let mut core = setup(RAM);
     core.run_until(&mut bus, Cycle(3));
     assert_eq!(core.pc(), CODE + 9);
-    #[cfg(not(feature = "poll-skip-check"))]
     assert_eq!(bus.polls, 1);
 }
 
@@ -138,7 +135,6 @@ fn a_load_of_a_register_only_a_store_to_which_moves_the_lines_keeps_them() {
     let mut core = setup(STATUS);
     core.run_until(&mut bus, Cycle(3));
     assert_eq!(core.pc(), CODE + 9);
-    #[cfg(not(feature = "poll-skip-check"))]
     assert_eq!(bus.polls, 1);
 }
 
@@ -181,7 +177,6 @@ fn a_longer_run_asks_once() {
     core.run_until(&mut bus, Cycle(4));
     assert_eq!(core.pc(), CODE + 12);
     assert_eq!(bus.events, 1);
-    #[cfg(not(feature = "poll-skip-check"))]
     assert_eq!(bus.polls, 1);
 }
 
