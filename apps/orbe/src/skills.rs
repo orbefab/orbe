@@ -48,8 +48,8 @@ pub fn names() -> String {
 }
 
 impl Skill {
-    pub fn text(&self) -> Result<String, String> {
-        Ok(self.text.to_string())
+    pub fn text(&self) -> &'static str {
+        self.text
     }
 }
 
@@ -242,10 +242,10 @@ mod tests {
         let mut seen = 0;
         for text in SKILLS
             .iter()
-            .map(|skill| skill.text().unwrap())
-            .chain([stub.to_string()])
+            .map(|skill| skill.text())
+            .chain([stub])
         {
-            for line in command_lines(&text) {
+            for line in command_lines(text) {
                 check_line(&line);
                 seen += 1;
             }
@@ -339,7 +339,7 @@ mod tests {
             .chain(scene.into_iter().map(|code| code.as_str()))
             .chain(added)
             .collect();
-        let texts: Vec<String> = SKILLS.iter().map(|skill| skill.text().unwrap()).collect();
+        let texts: Vec<&str> = SKILLS.iter().map(|skill| skill.text()).collect();
         let mut listed = std::collections::BTreeSet::new();
         let mut tables = 0;
         for text in &texts {
@@ -364,7 +364,7 @@ mod tests {
     /// both ends set, and a value past either end is refused with the row's range and unit.
     #[test]
     fn the_scenes_world_table_is_the_one_set_reads() {
-        let scenes = find("scenes").unwrap().text().unwrap();
+        let scenes = find("scenes").unwrap().text();
         let rows: Vec<Vec<&str>> = scenes
             .lines()
             .map(str::trim_start)
@@ -444,8 +444,8 @@ mod tests {
         ]
         .map(code)
         .into();
-        let scenes = find("scenes").unwrap().text().unwrap();
-        let listed: Vec<&str> = table_in(&scenes, "## Warnings")
+        let scenes = find("scenes").unwrap().text();
+        let listed: Vec<&str> = table_in(scenes, "## Warnings")
             .into_iter()
             .filter_map(|row| row.split('`').nth(1))
             .collect();
@@ -469,8 +469,8 @@ mod tests {
             ("esp32", "esp32s3-devkitc-1", "esp32s3-wroom"),
             ("esp32", "jc3636k718", "esp32s3r8"),
         ] {
-            let text = find(skill).unwrap().text().unwrap();
-            let block = section(&text, id);
+            let text = find(skill).unwrap().text();
+            let block = section(text, id);
             let bullets = bullet_list(block);
             let view = drawn(id);
             let pins: Vec<_> = view
@@ -503,8 +503,8 @@ mod tests {
             let number = orbe_scene::card(&parts, used).unwrap().real.number.unwrap();
             assert!(block.contains(&number), "{id} omits {number}");
         }
-        let esp32 = find("esp32").unwrap().text().unwrap();
-        let block = section(&esp32, "esp32s3-devkitc-1");
+        let esp32 = find("esp32").unwrap().text();
+        let block = section(esp32, "esp32s3-devkitc-1");
         assert!(
             block.contains("`GPIO38`") && block.contains("`LED_BUILTIN`"),
             "esp32 must state the GPIO38 versus LED_BUILTIN difference"
@@ -559,7 +559,7 @@ mod tests {
     /// would push it past what an agent reads in one output.
     #[test]
     fn the_core_skill_pastes_no_catalog() {
-        let core = find("core").unwrap().text().unwrap();
+        let core = find("core").unwrap().text();
         assert!(!core.contains("<!--"), "core holds a marker");
         assert!(!core.contains("\n### `"), "core holds a part's section");
         for line in ["`orbe search <words>`", "`orbe part <id>`"] {
