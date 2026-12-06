@@ -1,6 +1,6 @@
 //! RFC 4231 §4.2–4.8, the HMAC-SHA256 test cases.
 
-use orbe_crypto::hmac::{HmacSha256, hmac_sha256};
+use orbe_crypto::hmac::HmacSha256;
 
 use super::decode;
 
@@ -54,7 +54,9 @@ fn hmac_sha256_matches_rfc_4231() {
 
     for (i, (key, data, expected)) in cases.into_iter().enumerate() {
         let expected = decode(expected);
-        let got = hmac_sha256(key, data);
+        let mut whole = HmacSha256::new(key);
+        whole.update(data);
+        let got = whole.finish();
         assert_eq!(
             &got[..expected.len()],
             expected.as_slice(),
