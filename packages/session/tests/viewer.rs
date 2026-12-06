@@ -136,7 +136,7 @@ fn the_scene_message_names_each_channel() {
             "horns": [],
         })
     );
-    assert_eq!(scene["instances"][2]["name"], "btn1");
+    assert_eq!(scene["instances"][3]["name"], "btn1");
     assert!(
         scene.get("world").is_none(),
         "a scene with no world omits world"
@@ -690,11 +690,13 @@ fn a_faulted_session_s_frame_carries_the_fault() {
         )
     };
     let scene = r#"{
-      "format": 1,
+      "format": 4,
       "parts": {
         "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+        "usb": { "type": "usb-cable-mini-b" },
         "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1e300" },
       },
+      "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
       "wires": [["c1.a", "nano.D13"], ["c1.b", "nano.GND"]],
     }"#;
     let files = Files::memory([

@@ -2,12 +2,13 @@
 // while A0 reads above half scale. The Nano straddles the center channel over columns 1 to 15,
 // so A0 is column 4, 5V column 12 and GND column 14 on the a to e side.
 // build/pot_threshold.hex is a copy of packages/engine/tests/firmware/sketch/pot_threshold.hex,
-// since a scene reads only files inside its folder.
+// since a scene reads only files inside its folder. A USB cable in the Nano's socket powers it.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/pot_threshold.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "pot1": { "type": "potentiometer-wh148", "resistance": "10k", "position": 0.2 },
     "r1": { "type": "resistor-axial", "resistance": "220" },
     "led1": { "type": "led-5mm" },
@@ -15,6 +16,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "pot1": { "on": { "a": "bb.c18" } },
     "r1": { "on": { "a": "bb.d25" } }, // b in column 29
     "led1": { "on": { "anode": "bb.c29" } }, // cathode in column 30

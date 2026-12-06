@@ -3,15 +3,17 @@
 // The TMP36 sits in columns 19 to 21 on row c with its flat face forward:
 // VS in c19, VOUT in c20, GND in c21.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/tmp36.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "tmp": { "type": "tmp36" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "tmp": { "on": { "VS": "bb.c19" } }, // VOUT lands in c20, GND in c21
   },
   "nets": { "GND": "nano.GND" },

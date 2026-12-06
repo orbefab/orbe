@@ -5,7 +5,7 @@
 // module sits past the board's j edge with its header facing it, so its GND, VCC, SW, DT and
 // CLK pins line up with columns 15 to 19 and every jumper runs straight.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "board": {
@@ -13,11 +13,13 @@
       "app": "build/encoder.ino.bin",
       "partitions": "build/encoder.ino.partitions.bin",
     },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j2`
     "enc": { "type": "ky-040" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j2" },
     "enc": { "at": [1.91, 52, 0], "rotate": [0, 0, -90] }, // header pins point -Y, toward the board
   },
   "nets": { "GND": "board.GND" },

@@ -1,6 +1,6 @@
 // The usb-mini-b socket with no supply of its own: a cable mated into it brings the host's 5 V.
 {
-  "format": 9, "part": "usb-mini-b", "version": "0.3.0", "title": "USB mini-B socket", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "usb-mini-b", "version": "0.3.0", "title": "USB mini-B socket", "license": "MIT OR Apache-2.0",
   "summary": "Right-angle USB mini-B receptacle. Five contacts: lead 1 is VBUS and lead 5 is GND.",
   "tags": ["usb", "connector", "socket", "surface-mount"],
   "docs": { "USB 2.0 specification": null },

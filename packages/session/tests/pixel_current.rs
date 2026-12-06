@@ -32,9 +32,10 @@ fn catalog() -> Vec<(String, Vec<u8>)> {
 fn scene(extra: usize) -> String {
     let mut parts = String::from(
         r#"{
-  "format": 1,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "firmware/frame.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "r1": { "type": "resistor-axial", "resistance": "470" },
     "stick": { "type": "neopixel-stick-8" }"#,
     );
@@ -46,6 +47,7 @@ fn scene(extra: usize) -> String {
     parts.push_str(
         r#"
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [
     ["nano.D8", "r1.a"], ["r1.b", "stick.DIN"],
     ["nano.5V", "stick.5V"], ["nano.GND", "stick.GND"]"#,
@@ -81,7 +83,7 @@ fn run(live: &mut Live, line: &str) -> orbe_session::Reply {
 }
 
 fn usb_amps(live: &mut Live) -> f64 {
-    let reply = run(live, "get @nano.usb.i");
+    let reply = run(live, "get @usb.host.i");
     assert!(reply.ok(), "{}", reply.text());
     reply.json()["data"]["value"]
         .as_f64()
@@ -144,10 +146,7 @@ fn eight_white_pixels_stay_under_the_usb_rating_and_sixteen_go_over() {
     // starts.
     let (full, over) = settled("ws2812-white", 8, "rgb(255,255,255)", "step 186ms");
     assert!(full > 0.5, "sixteen pixels draw {full} A");
-    for part in [
-        "#nano__usb__host.i (nano.usb)",
-        "#nano__diode.i (nano.diode)",
-    ] {
+    for part in ["#usb__host.i (usb.host)", "#nano__diode.i (nano.diode)"] {
         assert!(
             over.iter().any(|message| message.starts_with(part)),
             "{part} missing from {over:?} at {full} A"

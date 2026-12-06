@@ -10,12 +10,13 @@ metadata:
 
 Follow these steps in order for every release tag `vX.Y.Z`.
 
-A release is a patch when, since the last release tag, nothing under `packages/` changed and `Cargo.lock` did not change. A patch bumps only the last number of the version. It skips the speed check in step 3 and step 4, because CI runs the engine, viewer and site checks on main and those two checks only catch engine or viewer changes. It also skips step 8 when no part or Block changed since the last tag. Every other step still runs, including main CI, the draft's Linux check, the Mac check, the release draft, publishing and the newcomer install.
+A release is a patch when, since the last release tag, nothing under `packages/` changed and `Cargo.lock` did not change, and a minor otherwise. `scripts/next-version.sh` holds that rule. A patch bumps only the last number of the version, and a minor bumps the middle number and zeroes the last. A patch skips the speed check in step 3 and step 4, because CI runs the engine, viewer and site checks on main and those two checks only catch engine or viewer changes. It also skips step 8 when no part or Block changed since the last tag. Every other step still runs, including main CI, the draft's Linux check, the Mac check, the release draft, publishing and the newcomer install.
 
-The release is a patch when this exits 0, run before step 5. `vPREV` is the last release tag.
+Run this before step 5. It prints `X.Y.Z`, the version this release takes by that rule. The registry names the same version on a part whose format no tag reads, so the release must take it.
 
 ```sh
-git diff --quiet vPREV origin/main -- packages/ Cargo.lock
+git fetch origin --tags
+scripts/next-version.sh origin/main
 ```
 
 ## Before the tag

@@ -3,16 +3,18 @@
 // across the board width, so the stick turns a quarter turn and hangs off the a side,
 // in a18, a19 and a20.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/rainbow.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "r1": { "type": "resistor-axial", "resistance": "470" },
     "stick": { "type": "neopixel-stick-8" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "r1": { "on": { "a": "bb.j16" } }, // b in column 20
     "stick": { "on": { "GND": "bb.a18" }, "rotate": [0, 0, -90] }, // 5V in a19, DIN in a20
   },

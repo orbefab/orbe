@@ -1,0 +1,50 @@
+{
+  "part": "usb-cable-micro-b",
+  "source": {
+    "script": "model.py",
+    "sha256": "a9b62372b6804322b1df47edffeb9a9ebb671226a8a98f339f8296fdde2a55a5",
+    "bytes": 759
+  },
+  "files": {
+    "usb-cable-micro-b.glb": {
+      "sha256": "d0656695c350bc469b4b089bd127978b671a9612f76aeba4259e8ce5340b28e1",
+      "bytes": 53932
+    },
+    "usb-cable-micro-b.anchors.json": {
+      "sha256": "c374e1cf52286c4026e2741180429091f0c01bd8ae3ec4127ffb0433023ecef0",
+      "bytes": 649
+    }
+  },
+  "box": {
+    "min": [-63.275844, -5.3, 0],
+    "max": [3.5, 5.3, 15.900001]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 5,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "cable",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 9,
+      "primitives_out": 4
+    },
+    "composition": {
+      "children": 1,
+      "lowest_node": "cable",
+      "z_mm": 0,
+      "draw_calls": 6
+    }
+  }
+}

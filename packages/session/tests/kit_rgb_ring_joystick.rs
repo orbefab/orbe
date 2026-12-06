@@ -401,13 +401,15 @@ fn neopixel_ring_16_full_white_current_matches_ws2812b_sheet_and_unpowered_does_
     // 1. Powered from an external 5 V supply, all 16 chained pixels latch rgb(255,255,255)
     //    and draw 16 * (0.6 mA idle + 3 * 12 mA) = 585.6 mA (WS2812B-V5 p3).
     let ext_scene = json!({
-        "format": 1,
+        "format": 4,
         "parts": {
             "nano": { "type": "nano-board", "firmware": "firmware/white16.hex" },
+            "usb": { "type": "usb-cable-mini-b" },
             "vext": { "type": "./source.jsonc", "voltage": "5" },
             "r1": { "type": "resistor-axial", "resistance": "470" },
             "ring": { "type": "neopixel-ring-16" },
         },
+        "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
         "wires": [
             ["nano.D8", "r1.a"], ["r1.b", "ring.DIN"],
             ["vext.pos", "ring.5V"],
@@ -434,12 +436,14 @@ fn neopixel_ring_16_full_white_current_matches_ws2812b_sheet_and_unpowered_does_
 
     // 2. Same 16 full-white pixels powered from Nano 5V exceed the 500 mA USB supply and warn.
     let usb_scene = json!({
-        "format": 1,
+        "format": 4,
         "parts": {
             "nano": { "type": "nano-board", "firmware": "firmware/white16.hex" },
+            "usb": { "type": "usb-cable-mini-b" },
             "r1": { "type": "resistor-axial", "resistance": "470" },
             "ring": { "type": "neopixel-ring-16" },
         },
+        "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
         "wires": [
             ["nano.D8", "r1.a"], ["r1.b", "ring.DIN"],
             ["nano.5V", "ring.5V"],
@@ -454,7 +458,7 @@ fn neopixel_ring_16_full_white_current_matches_ws2812b_sheet_and_unpowered_does_
         )],
     );
     run(&mut live, "step 120ms");
-    let i_usb = number(&mut live, "@nano.usb.i").abs();
+    let i_usb = number(&mut live, "@usb.host.i").abs();
     assert!(
         i_usb > 0.55,
         "USB draw with 16 full-white pixels: {i_usb} A"
@@ -468,19 +472,21 @@ fn neopixel_ring_16_full_white_current_matches_ws2812b_sheet_and_unpowered_does_
             && d["message"]
                 .as_str()
                 .unwrap_or("")
-                .starts_with("#nano__usb__host.i")),
+                .starts_with("#usb__host.i")),
         "expected USB supply rating.current warning at {i_usb} A, got {diags:?}"
     );
 
     // 3. Unpowered ring (5V = 0 V): does not latch pixels and draws 0 A.
     let unpowered = json!({
-        "format": 1,
+        "format": 4,
         "parts": {
             "nano": { "type": "nano-board", "firmware": "firmware/white16.hex" },
+            "usb": { "type": "usb-cable-mini-b" },
             "vext": { "type": "./source.jsonc", "voltage": "0" },
             "r1": { "type": "resistor-axial", "resistance": "470" },
             "ring": { "type": "neopixel-ring-16" },
         },
+        "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
         "wires": [
             ["nano.D8", "r1.a"], ["r1.b", "ring.DIN"],
             ["vext.pos", "ring.5V"],

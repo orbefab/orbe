@@ -1,9 +1,10 @@
 // A button on D2 lights an LED on D13 of an Uno, and the board's own L LED with it.
 // The Uno sits beside a half-size breadboard, and jumpers run from its headers to the holes.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "uno": { "type": "uno-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-b" }, // a USB cable from the host, its type-B plug in `uno.usb`
     "bb": { "type": "breadboard-400" },
     "btn1": { "type": "tactile-switch-6mm" },
     "r2": { "type": "resistor-axial", "resistance": "10k" }, // pull-down, so D2 reads low while open
@@ -12,6 +13,7 @@
   },
   "layout": {
     "uno": { "at": [-90, 0, 0] },
+    "usb": { "mate": "uno.usb" },
     "bb": { "at": [0, 0, 0] },
     "btn1": { "on": { "a": "bb.f16" }, "rotate": [0, 0, 90] }, // across the channel: a in column 16, b in 14
     "r2": { "on": { "a": "bb.b16" }, "rotate": [0, 0, -90] }, // b in X16, the - rail

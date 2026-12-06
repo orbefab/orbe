@@ -68,10 +68,8 @@ EXCLUSIONS = {
     "barrel-jack-dc21": "parameterized supply voltage source stub",
     "cp2102n-qfn28": "USB-serial host stub (idle serial/steps voltage sources only)",
     "eta6003q3q": "fixed 4.2 V charger output voltage source stub",
-    "usb-b-socket": "fixed 5 V USB supply voltage source stub",
     "tlv62569-sot23-5": "fixed 3.31 V buck output voltage source stub",
-    "usb-micro-b": "fixed 5 V USB supply voltage source stub",
-    "usb-mini-b": "fixed 5 V USB supply voltage source stub",
+    "usb-host-5v": "fixed 5 V USB host voltage source stub",
 }
 
 

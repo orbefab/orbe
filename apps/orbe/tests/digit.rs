@@ -45,7 +45,7 @@ fn display(
     fs::write(
         dir.path().join("scene.jsonc"),
         format!(
-            r#"{{ "format": 1, "parts": {{ "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }}, "disp": {{ "type": "{display}" }}, {parts} }}, "wires": [{wires}] }}"#
+            r#"{{ "format": 4, "parts": {{ "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }}, "usb": {{ "type": "usb-cable-mini-b" }}, "disp": {{ "type": "{display}" }}, {parts} }}, "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }}, "wires": [{wires}] }}"#
         ),
     )
     .unwrap();

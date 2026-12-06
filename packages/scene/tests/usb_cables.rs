@@ -128,7 +128,7 @@ impl Board {
             &dir.path().join("parts").join(&cable),
         );
         let text = format!(
-            "{{\n  \"format\": 3,\n  \"parts\": {{\n    {}\n    {}\n    \"usb\": {{ \"type\": \"{cable}\" }},\n{parts}\n  }},\n  \"layout\": {{ {layout}, \"usb\": {{ \"mate\": \"{}\" }} }},\n}}\n",
+            "{{\n  \"format\": 4,\n  \"parts\": {{\n    {}\n    {}\n    \"usb\": {{ \"type\": \"{cable}\" }},\n{parts}\n  }},\n  \"layout\": {{ {layout}, \"usb\": {{ \"mate\": \"{}\" }} }},\n}}\n",
             self.under, self.entry, self.socket
         );
         fs::write(dir.path().join("scene.jsonc"), text).unwrap();
@@ -229,7 +229,6 @@ fn three(value: &Value) -> [f64; 3] {
 /// into it, its wide side up as the socket's is, and each contact's tip inside the socket's
 /// body, on each board however it is turned.
 #[test]
-#[ignore = "mate is refused until USB cables launch"]
 fn each_plug_sits_in_its_sockets_mouth() {
     for board in BOARDS {
         let anchors: Value = serde_json::from_str(
@@ -291,7 +290,6 @@ fn each_plug_sits_in_its_sockets_mouth() {
 /// A cable in its socket, on a board however it is turned, gives lint no overlap: the plug
 /// inside the socket and the board around it are where a seated plug is.
 #[test]
-#[ignore = "mate is refused until USB cables launch"]
 fn lint_finds_no_overlap_in_a_mated_scene() {
     for board in BOARDS {
         for turn in TURNS {
@@ -309,7 +307,6 @@ fn lint_finds_no_overlap_in_a_mated_scene() {
 
 /// A part where the plug's boot is, or where the cable lies on the table, overlaps the cable.
 #[test]
-#[ignore = "mate is refused until USB cables launch"]
 fn lint_reports_a_part_in_the_way_of_the_plug_or_the_cable() {
     // Out of the socket's mouth: over the boot, and 8 mm short of the far end of the cable's
     // model, where the cable lies on the table. In the board's frame.

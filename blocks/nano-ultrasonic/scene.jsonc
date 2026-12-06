@@ -4,15 +4,17 @@
 // facing forward (-Y) over empty columns 17 to 30: VCC in f24, TRIG in f25, ECHO in f26 and
 // GND in f27, leaving rows g to j behind the board free for jumpers.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/ultrasonic.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "us": { "type": "hc-sr04" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "us": { "on": { "VCC": "bb.f24" } }, // TRIG in f25, ECHO in f26, GND in f27
   },
   "nets": { "GND": "nano.GND" },

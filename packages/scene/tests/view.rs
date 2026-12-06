@@ -33,7 +33,7 @@ fn instances_carry_their_parsed_params_and_placements() {
         .collect();
     assert_eq!(
         names,
-        ["bb", "nano", "btn1", "r2", "r1", "led1", "header"],
+        ["bb", "nano", "usb", "btn1", "r2", "r1", "led1", "header"],
         "the scene's order"
     );
     assert_eq!(

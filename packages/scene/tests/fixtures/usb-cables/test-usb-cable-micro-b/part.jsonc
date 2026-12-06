@@ -1,6 +1,6 @@
 // A test USB micro-B cable with the host's 5 V behind it. Its plug sits 9.55 mm over the table, as on a DevKitC-1 on its header pins.
 {
-  "format": 9, "part": "test-usb-cable-micro-b", "version": "0.1.0", "title": "USB micro-B cable", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "test-usb-cable-micro-b", "version": "0.1.0", "title": "USB micro-B cable", "license": "MIT OR Apache-2.0",
   "summary": "USB cable from a host to a micro-B plug. It supplies the host's 5 V on VBUS.",
   "tags": ["usb", "cable"],
   "docs": { "USB 2.0 specification": null },

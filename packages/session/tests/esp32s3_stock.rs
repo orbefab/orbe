@@ -184,11 +184,13 @@ fn a_stock_sketch_latches_the_board_rgb_led() {
 #[test]
 fn a_stock_rgb_led_write_through_a_10_ohm_pull_down_warns_and_latches_nothing() {
     let scene = r#"{
-      "format": 1,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
+        "usb": { "type": "usb-cable-micro-b" },
         "rpd": { "type": "resistor-axial", "resistance": "10ohm" }
       },
+      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
       "wires": [
         ["board.GPIO38", "rpd.a"],
         ["rpd.b", "board.GND"]
@@ -244,12 +246,14 @@ const SECOND: [&str; 8] = [
 fn stick_scene(power: &str, parts: &str, din: &str) -> String {
     format!(
         r#"{{
-      "format": 1,
+      "format": 4,
       "parts": {{
         "board": {{ "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" }},
+        "usb": {{ "type": "usb-cable-micro-b" }},
         {parts}
         "stick": {{ "type": "neopixel-stick-8" }}
       }},
+      "layout": {{ "board": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "board.j2" }} }},
       "wires": [
         {din},
         ["{power}", "stick.5V"],
@@ -906,12 +910,14 @@ fn expect_link_levels(
 #[test]
 fn a_stock_neopixel_through_a_capacitor_stops_with_link_unsupported() {
     let scene = r#"{
-      "format": 1,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
+        "usb": { "type": "usb-cable-micro-b" },
         "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1nF" },
         "stick": { "type": "neopixel-stick-8" }
       },
+      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
       "wires": [
         ["board.GPIO4", "stick.DIN"],
         ["board.GPIO4", "c1.a"],
@@ -939,12 +945,14 @@ fn a_stock_neopixel_through_a_capacitor_stops_with_link_unsupported() {
 #[test]
 fn a_stock_neopixel_through_a_bss138_level_shifter_stops_with_link_unsupported() {
     let scene = r#"{
-      "format": 1,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
+        "usb": { "type": "usb-cable-micro-b" },
         "shifter": { "type": "bss138-level-shifter" },
         "stick": { "type": "neopixel-stick-8" }
       },
+      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
       "wires": [
         ["board.3V3", "shifter.LV"],
         ["board.5V", "shifter.HV"],
@@ -974,12 +982,14 @@ fn a_stock_neopixel_through_a_bss138_level_shifter_stops_with_link_unsupported()
 #[test]
 fn a_stock_neopixel_with_a_pull_down_resistor_still_works() {
     let scene = r#"{
-      "format": 1,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
+        "usb": { "type": "usb-cable-micro-b" },
         "rpd": { "type": "resistor-axial", "resistance": "10k" },
         "stick": { "type": "neopixel-stick-8" }
       },
+      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
       "wires": [
         ["board.GPIO4", "stick.DIN"],
         ["board.GPIO4", "rpd.a"],
@@ -1006,10 +1016,12 @@ fn a_stock_neopixel_with_a_pull_down_resistor_still_works() {
 #[test]
 fn a_stock_spi_loopback_stops_with_link_unsupported() {
     let scene = r#"{
-      "format": 1,
+      "format": 4,
       "parts": {
-        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" }
+        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
+        "usb": { "type": "usb-cable-micro-b" }
       },
+      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
       "wires": [
         ["board.GPIO11", "board.GPIO13"]
       ],
@@ -1032,11 +1044,13 @@ fn a_stock_spi_loopback_stops_with_link_unsupported() {
 #[test]
 fn a_stock_spi_into_hc595_stops_with_link_unsupported() {
     let scene = r#"{
-      "format": 1,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
+        "usb": { "type": "usb-cable-micro-b" },
         "sr": { "type": "hc595-dip16" }
       },
+      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
       "wires": [
         ["board.3V3", "sr.VCC"],
         ["board.3V3", "sr.SRCLR"],
@@ -1440,12 +1454,14 @@ fn a_stock_wire_nack_with_a_device_at_another_address_still_talks_to_the_oled() 
 #[test]
 fn a_stock_adafruit_ssd1306_sketch_with_no_oled_finishes_with_no_diagnostics() {
     let scene = r#"{
-      "format": 1,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
+        "usb": { "type": "usb-cable-micro-b" },
         "r_sda": { "type": "resistor-axial", "resistance": "4.7k" },
         "r_scl": { "type": "resistor-axial", "resistance": "4.7k" }
       },
+      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
       "wires": [
         ["board.3V3", "r_sda.a"],
         ["r_sda.b", "board.GPIO8"],
@@ -1574,15 +1590,17 @@ fn gpio20_is_pulled_up_by_usb_phy_on_both_cores_and_drives_external_load() {
     }
 
     let load_scene = r#"{
-  "format": 1,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",
       "app": "app.bin",
       "partitions": "partitions.bin"
     },
+    "usb": { "type": "usb-cable-micro-b" },
     "r_dp": { "type": "resistor-axial", "resistance": "10k" }
   },
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
   "wires": [
     ["board.GPIO20", "r_dp.a"],
     ["r_dp.b", "board.GND"]
@@ -1803,8 +1821,8 @@ fn written_flash_survives_a_supply_dip_in_a_session() {
     let parts = doc["parts"].as_array_mut().unwrap();
     let usb = parts
         .iter_mut()
-        .find(|p| p["name"] == "board__j2__host")
-        .expect("devkitc has board__j2__host voltage source");
+        .find(|p| p["name"] == "usb__host")
+        .expect("the devkitc's cable has a usb__host voltage source");
     usb["voltage"] = serde_json::json!({
         "kind": "steps",
         "initial": { "value": 5.0, "unit": "V" },
@@ -1956,15 +1974,15 @@ fn a_stock_temp_sketch_reads_ambient_and_default_temperature_across_ranges() {
     run(&mut live, dir.path(), "expect no diagnostics");
 }
 
-/// Replaces the DevKitC-1's USB host 5 V source in a temporary test project with a step waveform
-/// that drops 5 V to 0 V at `drop_ps` and restores it to 5 V at `restore_ps`.
+/// Replaces the 5 V host source of the DevKitC-1's USB cable in a temporary test project with a
+/// step waveform that drops 5 V to 0 V at `drop_ps` and restores it to 5 V at `restore_ps`.
 fn schedule_devkit_usb_brownout(project_dir: &Path, drop_ps: u64, restore_ps: u64) {
-    let usb_path = project_dir.join("parts/esp32s3-devkitc-1/parts/usb-micro-b/part.jsonc");
+    let usb_path = project_dir.join("parts/usb-cable-micro-b/parts/usb-host-5v/part.jsonc");
     let text = fs::read_to_string(&usb_path).unwrap();
     let needle = r#""voltage": { "value": 5.0, "unit": "V", "source": { "datasheet": { "doc": "USB 2.0 specification", "at": "VBUS nominal 5.0 V, the center of the high-power range 4.75 V to 5.25 V", "basis": "nominal" } } }"#;
     assert!(
         text.contains(needle),
-        "unexpected usb-micro-b voltage field:\n{text}"
+        "unexpected usb-host-5v voltage field:\n{text}"
     );
     let replacement = format!(
         r#""voltage": {{ "kind": "steps", "initial": {{ "value": 5.0, "unit": "V", "source": {{ "closed_form": {{ "note": "test" }} }} }}, "events": [{{ "t_ps": {drop_ps}, "level": {{ "value": 0.0, "unit": "V", "source": {{ "closed_form": {{ "note": "test" }} }} }} }}, {{ "t_ps": {restore_ps}, "level": {{ "value": 5.0, "unit": "V", "source": {{ "closed_form": {{ "note": "test" }} }} }} }}] }}"#
@@ -2117,26 +2135,6 @@ fn devkitc_supply_drop_stops_led_serial_and_pins_and_return_faults() {
     );
 }
 
-/// Removes the built-in USB host 5 V source from a temporary DevKitC-1 test project so an external
-/// source can drive `board.5V` or `board.3V3` directly.
-fn detach_devkit_usb_host(project_dir: &Path) {
-    let usb_path = project_dir.join("parts/esp32s3-devkitc-1/parts/usb-micro-b/part.jsonc");
-    fs::write(
-        &usb_path,
-        r#"{
-  "format": 5, "part": "usb-micro-b", "version": "0.2.2", "title": "USB micro-B socket", "license": "MIT OR Apache-2.0",
-  "summary": "Unpowered USB micro-B receptacle for external supply tests.",
-  "tags": ["usb", "connector", "socket", "surface-mount"],
-  "docs": { "USB 2.0 specification": null },
-  "real": { "generic": true, "maker": null, "number": null, "datasheet": "USB 2.0 specification" },
-  "pins": { "VBUS": [1], "DM": [2], "DP": [3], "ID": [4], "GND": [5, 6, 7, 8, 9] },
-  "joins_only": true
-}
-"#,
-    )
-    .unwrap();
-}
-
 /// Stepping `3V3` to the exact 2.44 V brown-out level and holding it there stops the ESP32-S3
 /// without raising `chip.power_on_restart`; opening an external 5 V feed lets `3V3` discharge
 /// monotonically through 2.44 V toward 0 V without a spurious restart; re-applying 5 V after the
@@ -2145,7 +2143,6 @@ fn detach_devkit_usb_host(project_dir: &Path) {
 fn devkitc_exact_brownout_and_monotonic_fall_do_not_false_restart() {
     // Part 1: 3V3 steps from 3.3 V to exact 2.44 V at 200 ms and stays there through 600 ms.
     let sag_dir = project("esp32s3-stock-blink");
-    detach_devkit_usb_host(sag_dir.path());
     fs::create_dir_all(sag_dir.path().join("v3")).unwrap();
     fs::write(
         sag_dir.path().join("v3/part.jsonc"),
@@ -2229,7 +2226,6 @@ fn devkitc_exact_brownout_and_monotonic_fall_do_not_false_restart() {
     // Part 2: external 5 V feed switched onto board.5V, opened to let 3V3 fall monotonically
     // through 2.44 V to near 0 V, then closed again to confirm restart fault on power return.
     let ext_dir = project("esp32s3-stock-blink");
-    detach_devkit_usb_host(ext_dir.path());
     fs::create_dir_all(ext_dir.path().join("vext")).unwrap();
     fs::write(
         ext_dir.path().join("vext/part.jsonc"),
@@ -2320,24 +2316,7 @@ fn devkitc_exact_brownout_and_monotonic_fall_do_not_false_restart() {
 #[test]
 fn devkitc_cold_start_step_to_exact_3v_boots_and_ticks() {
     let dir = project("esp32s3-stock-serial");
-    // Hold the DevKitC-1 USB VBUS at 0 V so the ideal `v3` source alone drives 3V3.
-    let usb_path = dir
-        .path()
-        .join("parts/esp32s3-devkitc-1/parts/usb-micro-b/part.jsonc");
-    let usb_text = fs::read_to_string(&usb_path).unwrap();
-    let needle = r#""voltage": { "value": 5.0, "unit": "V", "source": { "datasheet": { "doc": "USB 2.0 specification", "at": "VBUS nominal 5.0 V, the center of the high-power range 4.75 V to 5.25 V", "basis": "nominal" } } }"#;
-    assert!(
-        usb_text.contains(needle),
-        "unexpected usb-micro-b voltage field:\n{usb_text}"
-    );
-    fs::write(
-        &usb_path,
-        usb_text.replace(
-            needle,
-            r#""voltage": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "test" } } }"#,
-        ),
-    )
-    .unwrap();
+    // No USB cable, so the ideal `v3` source alone drives 3V3.
     fs::create_dir_all(dir.path().join("v3")).unwrap();
     fs::write(
         dir.path().join("v3/part.jsonc"),
@@ -2486,11 +2465,13 @@ fn a_stock_fspi_and_hspi_sketch_runs_both_buses_with_no_diagnostics() {
 #[test]
 fn a_stock_hspi_into_hc595_stops_with_link_unsupported() {
     let scene = r#"{
-      "format": 1,
+      "format": 4,
       "parts": {
         "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
+        "usb": { "type": "usb-cable-micro-b" },
         "sr": { "type": "hc595-dip16" }
       },
+      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
       "wires": [
         ["board.3V3", "sr.VCC"],
         ["board.3V3", "sr.SRCLR"],
@@ -2750,10 +2731,12 @@ fn devkitc_sw_reset_reports_esp_rst_poweron_reset_reason() {
     fs::write(
         dir.path().join("scene.jsonc"),
         r#"{
-  "format": 1,
+  "format": 4,
   "parts": {
-    "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" }
+    "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
+    "usb": { "type": "usb-cable-micro-b" }
   },
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
   "wires": [],
   "ground": "board.GND"
 }

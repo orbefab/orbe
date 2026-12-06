@@ -69,14 +69,14 @@ arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/fade
 - ATmega328P-AU. Two 1x15 rows straddle a breadboard's channel. Seat it by a pin on one leg, such as `D13`, since `RESET` and `GND` each have two.
 - On-board: D13 drives `led_l` (`@nano.led_l`) through `r_l`, 1 kohm. `sw_reset` pulls RESET to GND. D0 joins the CH340G's TXD, which idles at 5 V, through 1 kohm.
 - Functions: 10-bit ADC on A0 to A7, and channel 8 is the temperature sensor. PWM on D3, D5, D6, D9, D10 and D11. I2C master on A4 (SDA) and A5 (SCL). SPI on D10 to D13. UART0 on D0 and D1. INT0 on D2, INT1 on D3, and a pin change interrupt on D0 to D13 and A0 to A5.
-- Supplies: USB gives 5 V, rated 500 mA peak, through a Schottky diode. VIN feeds an AMS1117-5.0, which holds 5V from 6.1 V up to 15 V. 3V3 comes from the CH340G and warns `regulator.current_limit` past 30 mA.
+- Supplies: a `usb-cable-mini-b` mated into `nano.usb` gives 5 V, rated 500 mA peak, through a Schottky diode. VIN feeds an AMS1117-5.0, which holds 5V from 6.1 V up to 15 V. 3V3 comes from the CH340G and warns `regulator.current_limit` past 30 mA.
 - Not simulated: USB data, DTR auto-reset, the TX and RX LEDs, and the chip's clamp diodes.
 
 ### `uno-board`
 
 - ATmega328P-PU in a socket. Its female headers sit beside a breadboard with `at`. SDA and SCL are A4 and A5, and IOREF is 5V. It has A0 to A5 only.
 - On-board: D13 drives `led_l` (`@uno.led_l`) through `r_l`, 1 kohm, with no op-amp buffer. `sw_reset` pulls RESET to GND. D0 joins the CH340G's TXD through 1 kohm.
-- Supplies: USB gives 5 V, rated 500 mA peak, through a PTC and a PMOS switch. 3V3 comes from an LP2985-33 rated 150 mA.
+- Supplies: a `usb-cable-b` mated into `uno.usb` gives 5 V, rated 500 mA peak, through a PTC and a PMOS switch. 3V3 comes from an LP2985-33 rated 150 mA.
 - Not simulated: `VIN` and the barrel jack, so the board runs from USB only. Also the 5 V regulator, the PTC trip, USB data and the TX and RX LEDs.
 
 ## The chip

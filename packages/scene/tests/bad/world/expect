@@ -1,6 +1,6 @@
-scene.world scene.jsonc:19:17 | `lite` is not a world quantity | the quantities are temperature, humidity, light and pressure
-scene.world scene.jsonc:19:39 | light is from 0 to 100000 lx, not 200000
-scene.world scene.jsonc:19:112 | step 1 of `humidity` is not at least 2 ns after the step before it
-scene.world scene.jsonc:19:138 | step 2 of `humidity` does not change humidity
-scene.syntax scene.jsonc:19:182 | `temperature` has no `initial` | add "initial": 25
-scene.world scene.jsonc:19:202 | a step's `at` is after 0 and before the 2-hour stop
+scene.world scene.jsonc:20:17 | `lite` is not a world quantity | the quantities are temperature, humidity, light and pressure
+scene.world scene.jsonc:20:39 | light is from 0 to 100000 lx, not 200000
+scene.world scene.jsonc:20:112 | step 1 of `humidity` is not at least 2 ns after the step before it
+scene.world scene.jsonc:20:138 | step 2 of `humidity` does not change humidity
+scene.syntax scene.jsonc:20:182 | `temperature` has no `initial` | add "initial": 25
+scene.world scene.jsonc:20:202 | a step's `at` is after 0 and before the 2-hour stop

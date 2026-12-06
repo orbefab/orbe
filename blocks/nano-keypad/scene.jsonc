@@ -6,15 +6,17 @@
 // The keypad sits directly above the Nano's digital edge with its 8-pin header facing
 // the breadboard so all eight jumpers run straight and parallel with no crossings.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/keypad.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "pad": { "type": "keypad-4x4" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "pad": { "at": [-23, 98, 0] },
   },
   "nets": { "GND": "nano.GND" },
