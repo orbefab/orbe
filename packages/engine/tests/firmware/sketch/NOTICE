@@ -8,7 +8,9 @@ https://downloads.arduino.cc/cores/staging/avr-1.8.6.tar.bz2
 with SHA-256 ff1d17274b5a952f172074bd36c3924336baefded0232e10982f8999c2f7c3b6. Each sketch's
 source sits beside its image, and packages/engine/scripts/sketches.sh relinks every image from the sketch and
 the runtime, so an image can be rebuilt against a modified runtime. A sketch that includes
-Wire.h also links the runtime's Wire library, from the same archive and under the same license. The sketch sources and scripts in this
+Wire.h also links the runtime's Wire library, from the same archive and under the same license. A sketch that
+includes EEPROM.h, as `eeprom_boots` does, compiles the runtime's EEPROM library, a header from the
+same archive under the same license, into its image. The sketch sources and scripts in this
 directory are under the repository's MIT or Apache-2.0 terms, and those terms permit modifying
 each image and reverse engineering it to debug such modifications.
 

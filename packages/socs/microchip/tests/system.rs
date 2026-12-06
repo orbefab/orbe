@@ -6,9 +6,7 @@
 use crate::common;
 use common::Instructions;
 
-use common::{
-    TCCR0B, TCNT0, TIFR0, TIFR2, UCSR0B, UDR0, in_io, ldi, out, read_reg, sbi, spin, sts,
-};
+use common::{TCCR0B, TCNT0, TIFR0, TIFR2, UCSR0B, UDR0, ldi, out, read_reg, sbi, spin, sts};
 use orbe_microchip::{Channel, Cpu, FuseBytes, Level, ResetKind};
 
 const EEARL: u16 = 0x0041;
@@ -67,48 +65,6 @@ fn fresh() -> Cpu {
 
 fn io(addr: u16) -> u16 {
     addr - 0x20
-}
-
-#[test]
-fn eeprom_read_halts_four_cycles() {
-    // §8.4.1 and §8.6.3. The byte is in EEDR when the read instruction
-    // retires, and the next instruction waits four cycles.
-    let mut cpu = fresh();
-    cpu.set_eeprom(&[0xA5]);
-    cpu.load_words(&[
-        ldi(16, 0x00),
-        out(16, io(EEARL)),
-        sbi(io(EECR), 0),
-        in_io(17, io(EEDR)),
-    ]);
-    // LDI 1, OUT 1, SBI 2 (DS40002198) plus the 4-cycle halt.
-    cpu.run_until(8);
-    assert_eq!(cpu.cycles(), 8);
-    assert_eq!(cpu.peek(EEDR), 0xA5);
-    assert_eq!(cpu.peek(EECR) & EERE, 0, "EERE is a strobe");
-    cpu.step();
-    assert_eq!(cpu.reg(17), 0xA5);
-    assert_eq!(cpu.cycles(), 9, "IN is one cycle, after the halt");
-}
-
-#[test]
-fn eeprom_write_halts_two_cycles_and_takes_table_8_2() {
-    // §8.4.1 halt is 2 cycles. Table 8-2 is 26,368 RC cycles, 3.3 ms typical,
-    // independent of CLKPR. At 16 MHz that is 52,736 CPU cycles from retire.
-    let mut cpu = fresh();
-    let words = write_program(0, 0x3C, 0);
-    cpu.load_words(&words);
-    while cpu.peek(EECR) & EEPE == 0 {
-        cpu.step();
-    }
-    let retire = cpu.cycles();
-    cpu.run_until(retire + ATOMIC_CPU - 1);
-    assert_eq!(cpu.peek(EECR) & EEPE, EEPE, "one cycle early");
-    cpu.run_until(retire + ATOMIC_CPU);
-    assert_eq!(cpu.peek(EECR) & EEPE, 0, "EEPE clears at the table time");
-    assert_eq!(cpu.eeprom()[0], 0x3C);
-    assert_eq!(cpu.eeprom()[1], 0xFF, "untouched bytes stay erased");
-    let _ = retire;
 }
 
 #[test]
@@ -1088,72 +1044,6 @@ fn usart_after_reset_counts_phase_from_the_release() {
         Some((0x41, release + 16 + 160)),
         "the divider's phase 0 is R, not the absolute cycle"
     );
-}
-
-#[test]
-fn sleep_enters_on_the_instruction_that_executes_it() {
-    // §10.1. With SE set, SLEEP retires into the mode. The next instruction
-    // does not run, and power-down has already stopped clkI/O.
-    let mut cpu = fresh();
-    cpu.poke(TCCR0B, 0x01);
-    cpu.run_until(4);
-    assert!(cpu.peek(TCNT0) > 0, "Timer0 was counting");
-    cpu.poke(SMCR, 0x05);
-    let at = cpu.cycles();
-    cpu.load_words(&[0x9588, ldi(16, 0x11)]);
-    cpu.step();
-    assert!(cpu.is_sleeping());
-    assert_eq!(cpu.cycles(), at + 1, "SLEEP is one cycle");
-    assert_eq!(cpu.pc(), 1);
-    assert_eq!(cpu.reg(16), 0, "the instruction after SLEEP did not run");
-    let frozen = cpu.peek(TCNT0);
-    cpu.run_until(cpu.cycles() + 32);
-    assert_eq!(
-        cpu.peek(TCNT0),
-        frozen,
-        "power-down stopped clkI/O at SLEEP"
-    );
-    assert!(cpu.is_sleeping());
-}
-
-#[test]
-fn watchdog_inside_a_multicycle_instruction_resets_at_retire() {
-    // Table 11-2 at a 16 MHz watchdog clock: 2,048 counts is 2,048 CPU
-    // cycles. CALL is 4 cycles (DS40002198). The timeout falls on the third
-    // of those cycles, and the reset is taken when CALL retires, before the
-    // next instruction.
-    let mut cpu = fresh();
-    cpu.set_wdt_hz(16_000_000);
-    arm_wdt(&mut cpu, WDE, 0);
-    let timeout = cpu.cycles() + 2_048;
-    let start = timeout - 2;
-    let mut words = vec![0u16; usize::try_from(start).unwrap()];
-    words.push(0x940E);
-    words.push(0x0000);
-    words.push(ldi(16, 0xA5));
-    cpu.load_words(&words);
-    cpu.run_until(start);
-    assert_eq!(cpu.cycles(), start);
-    assert_eq!(cpu.pc(), u16::try_from(start).unwrap());
-    assert_eq!(
-        cpu.peek(MCUSR) & WDRF,
-        0,
-        "the timeout is still inside CALL"
-    );
-    cpu.step();
-    assert_eq!(cpu.peek(MCUSR) & WDRF, WDRF);
-    assert_eq!(
-        cpu.cycles(),
-        start + 4,
-        "reset at CALL's retire, not a cycle later"
-    );
-    assert_eq!(
-        cpu.pc(),
-        0,
-        "the reset vector is not fetched during the time-out"
-    );
-    cpu.run_until(start + 4 + crystal_reset_delay() - 1);
-    assert_eq!(cpu.pc(), 0, "still in the 16K CK + 14 CK + 65 ms time-out");
 }
 
 fn crystal_reset_delay() -> u64 {

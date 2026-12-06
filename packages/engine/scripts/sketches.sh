@@ -8,6 +8,7 @@
 # The runtime's core is compiled into an archive and linked with each sketch, and main() comes
 # from the core. A Block whose board is not nano-board or uno-board is skipped. The runtime's
 # Wire library is compiled into a second archive, which a sketch that includes Wire.h also links.
+# A sketch that includes EEPROM.h compiles against the runtime's EEPROM library, which is a header.
 # A sketch that includes Servo.h also links the Arduino Servo library, pinned below. A sketch that
 # includes Adafruit_NeoPixel.h also links that
 # library, pinned below, compiled for the sketch's clock. A sketch that includes
@@ -217,6 +218,9 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
   if grep -q '^#include <Wire.h>' "$dir/$name.ino"; then
     library=(-I"$wire")
     archives=("$wire_a")
+  fi
+  if grep -q '^#include <EEPROM.h>' "$dir/$name.ino"; then
+    library+=(-I"$runtime/libraries/EEPROM/src")
   fi
   if grep -q '^#include <Servo.h>' "$dir/$name.ino"; then
     "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" -DARDUINO=10806 -DARDUINO_ARCH_AVR -I"$servo" \

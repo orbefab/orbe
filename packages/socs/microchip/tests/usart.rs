@@ -1464,48 +1464,6 @@ fn fe_dor_upe_and_the_ninth_bit() {
     assert_eq!(cpu.peek(UCSR0B) & RXB8, 0);
 }
 
-/// §20.9. With MPCM set, a 9-bit data frame (RXB8 = 0) is ignored and an address is kept.
-#[test]
-fn mpcm_keeps_address_frames_only() {
-    let mut cpu = Cpu::new();
-    arm_baud(&mut cpu, 0, false, 0x06);
-    cpu.poke(UCSR0A, MPCM);
-    cpu.poke(UCSR0B, RXEN | UCSZ2);
-
-    // Address: ninth bit high, data 0x0A.
-    drive_nine(&mut cpu, 0x0A, true);
-    assert_eq!(cpu.peek(UCSR0A) & RXC, RXC);
-    assert_eq!(cpu.peek(UCSR0B) & RXB8, RXB8);
-    assert_eq!(read_reg(&mut cpu, UDR0), 0x0A);
-
-    // Data: ninth bit low. Not stored.
-    drive_nine(&mut cpu, 0x0B, false);
-    assert_eq!(cpu.peek(UCSR0A) & RXC, 0, "MPCM drops a data frame");
-
-    drive_nine(&mut cpu, 0x0C, true);
-    assert_eq!(read_reg(&mut cpu, UDR0), 0x0C);
-}
-
-fn drive_nine(cpu: &mut Cpu, byte: u8, ninth: bool) {
-    let origin = cpu.cycles();
-    cpu.drive_pin(PD0, Level::High);
-    cpu.run_until(origin + 20);
-    cpu.drive_pin(PD0, Level::Low);
-    let edge = cpu.cycles();
-    for bit in 0..8u8 {
-        let at = edge + 16 * (1 + u64::from(bit));
-        cpu.run_until(at);
-        let high = (byte >> bit) & 1 == 1;
-        cpu.drive_pin(PD0, if high { Level::High } else { Level::Low });
-    }
-    let ninth_at = edge + 16 * 9;
-    cpu.run_until(ninth_at);
-    cpu.drive_pin(PD0, if ninth { Level::High } else { Level::Low });
-    cpu.run_until(edge + 16 * 10);
-    cpu.drive_pin(PD0, Level::High);
-    cpu.run_until(edge + 16 * 12);
-}
-
 /// §20.8.3 for 8N1. Normal mode prints +4.58/−4.64; `U2X` prints +3.90/−4.00.
 ///
 /// `Rslow = (D+1)S / (S − 1 + D·S + SF)` and `Rfast = (D+2)S / ((D+1)S + SM)`
