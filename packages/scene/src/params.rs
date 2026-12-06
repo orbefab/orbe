@@ -278,12 +278,6 @@ pub(crate) fn number(
             example(),
         )
     })?;
-    if !value.is_finite() {
-        return Err(fail(
-            format!("{text} is not a finite number"),
-            format!("write a finite number, such as {}", unit.example()),
-        ));
-    }
     bounded(unit, range, &text, value)
 }
 

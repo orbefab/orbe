@@ -1,1 +1,1 @@
-scene.param scene.jsonc:8:53 | 1e9999 is not a finite number | finite number
+scene.param scene.jsonc:8:53 | `1e9999` is too large to represent | "220" or "10k"
