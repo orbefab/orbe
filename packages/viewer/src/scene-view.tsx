@@ -3,11 +3,12 @@ import { type ThreeEvent, useFrame, useLoader, useThree } from "@react-three/fib
 import { EffectComposer, Outline } from "@react-three/postprocessing";
 import { BlendFunction, SelectiveBloomEffect } from "postprocessing";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { BackSide, Box3, type Group, Mesh, MeshStandardMaterial, type Object3D, Raycaster, Vector2 } from "three";
+import { BackSide, Box3, type Group, Mesh, MeshStandardMaterial, type Object3D, Plane, Raycaster, Vector2, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { type BuiltScene, buildScene, fromGltf, type Tag, tagOf } from "./build";
+import { type BuiltScene, buildScene, type DialBinding, fromGltf, type Tag, tagOf } from "./build";
 import type { CameraMode } from "./camera-frame";
 import { CameraRig } from "./camera-rig";
+import { DialPacer, DragAngle, stepsOf } from "./dial";
 import type { Hovered, HoverStore } from "./hover";
 import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage, Vec3 } from "./protocol";
 import { poseFrame } from "./pose";
@@ -172,6 +173,16 @@ interface Touching {
   readonly stop: () => void;
 }
 
+/** A drag a pointer holds on a dial, and how to stop listening to the pointer. */
+interface Turning {
+  readonly pointerId: number;
+  readonly stop: () => void;
+}
+
+/** The cursor over a dial, and while a drag turns it. */
+const GRAB = "grab";
+const GRABBING = "grabbing";
+
 const within = (object: Object3D, node: Object3D) => {
   for (let at: Object3D | null = object; at !== null; at = at.parent) if (at === node) return true;
   return false;
@@ -279,6 +290,8 @@ export function SceneView({
       held.current = null;
       touching.current?.stop();
       touching.current = null;
+      turning.current?.stop();
+      turning.current = null;
     },
     [scene]
   );
@@ -337,7 +350,7 @@ export function SceneView({
   const touch = (event: ThreeEvent<PointerEvent>, screen: ScreenBinding) => {
     const pacer = pacers.get(screen.touch as Ref);
     const at = glassAt(screen, event.nativeEvent.clientX, event.nativeEvent.clientY);
-    if (pacer === undefined || at === null || touching.current !== null || held.current !== null) return;
+    if (pacer === undefined || at === null || touching.current !== null || turning.current !== null || held.current !== null) return;
     const { pointerId } = event;
     const follow = (native: PointerEvent) => {
       if (native.pointerId !== pointerId) return;
@@ -367,6 +380,101 @@ export function SceneView({
     pump(pacer);
   };
 
+  // A drag around a dial, such as a knob display's ring, turns it. The angle the pointer travels
+  // about the ring's axis, on the plane square to that axis through the point the press landed
+  // on, is a count of steps from where the drag began, and goes to the session as the param's
+  // `set`, one in flight at a time. The session turns the part toward that count at its own pace.
+  const dials = useMemo(() => new Map(built.dials.map((dial) => [dial, new DialPacer(dial.param)])), [built]);
+  const turning = useRef<Turning | null>(null);
+  const pumpDial = useCallback(
+    (pacer: DialPacer) => {
+      const command = pacer.next();
+      if (command === null) return;
+      void send(command).then((reply) => {
+        pacer.replied(reply);
+        pumpDial(pacer);
+      });
+    },
+    [send]
+  );
+  /** How to read the pointer's angle about `dial`'s axis, right-handed, on the plane square to
+   * the axis through `at`, a world point the press landed on. The angle is null when the
+   * pointer's ray misses that plane. */
+  const dialAngle = useCallback(
+    (dial: DialBinding, at: Vector3): ((clientX: number, clientY: number) => number | null) | null => {
+      const parent = dial.node.parent;
+      if (parent === null) return null;
+      const axis = dial.axis.clone().transformDirection(parent.matrixWorld);
+      const plane = new Plane().setFromNormalAndCoplanarPoint(axis, at);
+      const centre = plane.projectPoint(dial.node.getWorldPosition(new Vector3()), new Vector3());
+      // Two directions square to the axis, with v a quarter turn from u about it.
+      const u = new Vector3(1, 0, 0).cross(axis);
+      if (u.lengthSq() < 1e-6) u.set(0, 1, 0).cross(axis);
+      u.normalize();
+      const v = new Vector3().crossVectors(axis, u);
+      const ray = new Raycaster();
+      const hit = new Vector3();
+      return (clientX, clientY) => {
+        const box = canvas.getBoundingClientRect();
+        ray.setFromCamera(new Vector2(((clientX - box.left) / box.width) * 2 - 1, -((clientY - box.top) / box.height) * 2 + 1), camera);
+        if (ray.ray.intersectPlane(plane, hit) === null) return null;
+        hit.sub(centre);
+        return Math.atan2(hit.dot(v), hit.dot(u));
+      };
+    },
+    [camera, canvas]
+  );
+  const letGo = useCallback(() => {
+    const held = turning.current;
+    if (held === null) return;
+    turning.current = null;
+    held.stop();
+  }, []);
+  useEffect(() => {
+    window.addEventListener("blur", letGo);
+    return () => {
+      window.removeEventListener("blur", letGo);
+      letGo();
+    };
+  }, [letGo]);
+  const turn = (event: ThreeEvent<PointerEvent>, dial: DialBinding) => {
+    const pacer = dials.get(dial);
+    const angleAt = dialAngle(dial, event.point);
+    const from = angleAt?.(event.nativeEvent.clientX, event.nativeEvent.clientY) ?? null;
+    if (pacer === undefined || angleAt === null || from === null || turning.current !== null || touching.current !== null || held.current !== null) return;
+    const shown = frame.current?.params?.[dial.channel] ?? dial.param.start;
+    const start = pacer.pending ?? shown;
+    pacer.start(start);
+    const travelled = new DragAngle(from);
+    const { pointerId } = event;
+    const follow = (native: PointerEvent) => {
+      if (native.pointerId !== pointerId) return;
+      if (endsPress(native)) {
+        letGo();
+        return;
+      }
+      const angle = angleAt(native.clientX, native.clientY);
+      if (angle === null) return;
+      pacer.want(start + stepsOf(travelled.to(angle), dial.perStep) * (dial.param.step ?? 1));
+      pumpDial(pacer);
+    };
+    for (const kind of PRESS_ENDS) canvas.addEventListener(kind, follow);
+    // The camera stays still while a drag turns the dial.
+    const orbit = controls?.enabled ?? false;
+    if (controls !== null) controls.enabled = false;
+    canvas.style.cursor = GRABBING;
+    turning.current = {
+      pointerId,
+      stop: () => {
+        for (const kind of PRESS_ENDS) canvas.removeEventListener(kind, follow);
+        if (controls !== null) controls.enabled = orbit;
+        canvas.style.cursor = "";
+      },
+    };
+    (event.target as Element).setPointerCapture(pointerId);
+  };
+  const dialUnder = (object: Object3D) => built.dials.find((dial) => within(object, dial.node));
+
   // React Three Fiber never calls an object's onPointerCancel or onLostPointerCapture, so
   // the press listens for its own pointer's end on the canvas.
   const press = (event: ThreeEvent<PointerEvent>) => {
@@ -377,8 +485,13 @@ export function SceneView({
       touch(event, glass);
       return;
     }
+    const dial = dialUnder(event.object);
+    if (dial !== undefined) {
+      turn(event, dial);
+      return;
+    }
     const instance = nearest(event.object, (tag) => tag.instance !== undefined);
-    if (instance?.tag.instance?.pressable !== true || held.current !== null) return;
+    if (instance?.tag.instance?.pressable !== true || held.current !== null || turning.current !== null) return;
     const { ref } = instance.tag;
     const { pointerId } = event;
     const end = (native: PointerEvent) => {
@@ -397,6 +510,7 @@ export function SceneView({
   };
   const move = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
+    if (turning.current === null) canvas.style.cursor = dialUnder(event.object) === undefined ? "" : GRAB;
     const found = nearest(event.object, () => true);
     if (found === undefined) {
       hover.set(null);
@@ -417,7 +531,10 @@ export function SceneView({
         object={built.root}
         onPointerDown={press}
         onPointerMove={move}
-        onPointerOut={() => hover.set(null)}
+        onPointerOut={() => {
+          hover.set(null);
+          if (turning.current === null) canvas.style.cursor = "";
+        }}
       />
       <group name="stage-wires">
         {built.wires.map((wire, index) => (

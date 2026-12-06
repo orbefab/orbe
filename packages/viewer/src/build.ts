@@ -8,7 +8,7 @@ import { fourBands } from "./bands";
 import { glowColour } from "./glow";
 import { type Footprint, layOut } from "./layout";
 import { darkGlass, planarUv, type ScreenBinding } from "./screen";
-import type { Anchor, InstanceBase, PartData, Placement, Ref, SceneMessage, Vec3, Wire } from "./protocol";
+import type { Anchor, InstanceBase, LiveParam, PartData, Placement, Ref, SceneMessage, Vec3, Wire } from "./protocol";
 import { instanceAt, type LeadAt, leadRef, leadsOf, partOf, refOf } from "./refs";
 import { type Box, routeWire, type WireEnd, type WirePath } from "./wire-geometry";
 
@@ -103,6 +103,22 @@ export interface TurnBinding {
   readonly value: number;
 }
 
+/** A node a person turns by dragging around it, such as a knob display's ring: a continuous turn
+ * joint that follows a live param counted in whole steps, such as `@knob.detents`. A drag sends
+ * that param's `set`, as its `-` and `+` controls do. */
+export interface DialBinding {
+  /** The node a press must start on. The joint turns it about `axis` through its origin. */
+  readonly node: Object3D;
+  /** The turn axis in the node's parent frame, a unit vector. A turn right-handed about it is
+   * toward the param's larger values. */
+  readonly axis: Vector3;
+  /** Radians the joint turns for one step of the param. */
+  readonly perStep: number;
+  readonly param: LiveParam;
+  /** The param's index in a frame's `params`. */
+  readonly channel: number;
+}
+
 export interface DrawnWire {
   readonly path: WirePath;
   readonly colour: string;
@@ -116,6 +132,8 @@ export interface BuiltScene {
   readonly screens: readonly ScreenBinding[];
   readonly slides: readonly SlideBinding[];
   readonly turns: readonly TurnBinding[];
+  /** Each turn joint a drag turns, a subset of `turns`. */
+  readonly dials: readonly DialBinding[];
   readonly wires: readonly DrawnWire[];
   /** One box per top-level instance and per wire, in the viewer's world. */
   readonly boxes: readonly Box[];
@@ -187,6 +205,8 @@ interface Turn {
   /** The angle comes from a frame's `horn_deg` rather than `params`. */
   readonly horn: boolean;
   readonly value: number;
+  /** The live param a drag around the node sets, with radians a step, when the joint is a dial. */
+  readonly dial?: { readonly param: LiveParam; readonly perStep: number };
 }
 
 /** A turn on a child's node, as `"sw/plunger"`, found once the child has drawn its body. */
@@ -310,6 +330,10 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
     const paramChannel = (scene.params ?? []).findIndex((param) => param.ref === `${ref}.${by.param}`);
     const hornChannel = scene.channels.horns.indexOf(ref);
     const horn = paramChannel < 0 && hornChannel >= 0;
+    const live = paramChannel >= 0 ? scene.params?.[paramChannel] : undefined;
+    // A continuous joint on a param counted in whole steps turns with a drag, one step at a time.
+    const counted = live !== undefined && live.bool !== true && Number.isInteger(live.step ?? 1) && (live.step ?? 1) >= 1;
+    const dial = joint.continuous === true && counted ? { param: live, perStep: radians * (live.step ?? 1) } : undefined;
     const posed: Omit<Turn, "node"> = {
       owner: group,
       axis: turn,
@@ -319,6 +343,7 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
       channel: horn ? hornChannel : paramChannel,
       horn,
       value: joint.continuous ? (horn || typeof own !== "number" ? 0 : own) : horn ? 90 : typeof own === "number" ? own : (by.min + by.max) / 2,
+      ...(dial === undefined ? {} : { dial }),
     };
     // A composite part may turn a child's node, which the child draws after this body.
     const slash = joint.node.indexOf("/");
@@ -468,11 +493,18 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     const to = parent.worldToLocal(owner.localToWorld(new Vector3(...slide)));
     return { node, rest: node.position.clone(), delta: to.sub(from), channel };
   });
-  const turns = builder.turns.map(({ node, owner, axis, angle, channel, horn, value }) => {
+  const dials: DialBinding[] = [];
+  const turns = builder.turns.map(({ node, owner, axis, angle, channel, horn, value, dial }) => {
     const parent = node.parent ?? owner;
     const from = parent.worldToLocal(owner.localToWorld(new Vector3(0, 0, 0)));
     const to = parent.worldToLocal(owner.localToWorld(new Vector3(...axis)));
-    return { node, rest: node.quaternion.clone(), axis: to.sub(from).normalize(), angle, channel, horn, value };
+    const turned = to.sub(from).normalize();
+    if (dial !== undefined) {
+      dials.push({ node, axis: turned, perStep: dial.perStep, param: dial.param, channel });
+      // Hover names the param the drag turns, and outlines the dial alone.
+      if (tagOf(node) === undefined) tag(node, { ref: dial.param.ref });
+    }
+    return { node, rest: node.quaternion.clone(), axis: turned, angle, channel, horn, value };
   });
 
   const boxes = groups.map(boxOf);
@@ -500,5 +532,5 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     return { min: box.min.toArray(), max: box.max.toArray() };
   });
   if (builder.errors.length > 0) console.error(`the viewer could not draw all of the scene:\n${builder.errors.join("\n")}`);
-  return { root, glows: builder.glows, screens: builder.screens, slides, turns, wires, boxes: [...boxes, ...wireBoxes], errors: builder.errors };
+  return { root, glows: builder.glows, screens: builder.screens, slides, turns, dials, wires, boxes: [...boxes, ...wireBoxes], errors: builder.errors };
 }
