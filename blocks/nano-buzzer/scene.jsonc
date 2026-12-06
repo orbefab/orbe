@@ -3,10 +3,11 @@
 // 5V is a12 and GND is a14. The coil wants 3 V to 5 V peak. A 2N2222 switches it from the 5 V
 // rail through 10 ohm, so the coil sees about 3.5 V and D8 only drives the base.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/tune.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "rs": { "type": "resistor-axial", "resistance": "10" },
     "rb": { "type": "resistor-axial", "resistance": "1k" },
     "q1": { "type": "npn-2n2222-to92" },
@@ -15,6 +16,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "rs": { "on": { "a": "bb.f18" } }, // b in f22, the buzzer's + strip
     "bz1": { "on": { "+": "bb.i22" } }, // - about three columns along, in column 25
     "q1": { "on": { "collector": "bb.f25" } }, // base in f26, emitter in f27

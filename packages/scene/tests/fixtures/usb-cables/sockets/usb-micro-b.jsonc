@@ -1,6 +1,6 @@
 // The usb-micro-b socket with no supply of its own, its mate frame at the centre of its mouth.
 {
-  "format": 9, "part": "usb-micro-b", "version": "0.3.0", "title": "USB micro-B socket", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "usb-micro-b", "version": "0.3.0", "title": "USB micro-B socket", "license": "MIT OR Apache-2.0",
   "summary": "Right-angle USB micro-B receptacle. Five contacts on 0.65 mm and four shell feet. The shell feet are GND with pin 5.",
   "tags": ["usb", "connector", "socket", "surface-mount"],
   "docs": { "USB 2.0 specification": null },

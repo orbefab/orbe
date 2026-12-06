@@ -1,6 +1,7 @@
 // A 9 V PP3 battery beside a breadboard feeds an LM7805 5 V regulator, a green LED,
 // the Nano's VIN pin, and a 10k/10k divider into A0. Pressing btn1 switches a 25 ohm
-// cement load resistor across the 9 V rail, demonstrating the battery's 1.7 ohm sag.
+// cement load resistor across the 9 V rail, demonstrating the battery's 1.7 ohm sag. No USB
+// cable is plugged in, so the battery is the Nano's only supply, through VIN and its regulator.
 {
   "format": 1,
   "parts": {

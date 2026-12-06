@@ -199,7 +199,7 @@ fn pressing_reset_does_not_spike_the_5v_rail_through_dtr() {
         uno_min_v5 = uno_min_v5.min(read(&uno, "#net.uno__5V"));
         uno_max_dtr_i = uno_max_dtr_i.max(read(&uno, "#uno__usb_serial__host_dtr.i").abs());
         uno_max_sw_i = uno_max_sw_i.max(read(&uno, "#uno__sw_reset.i").abs());
-        uno_max_usb_i = uno_max_usb_i.max(read(&uno, "#uno__usb__host.i").abs());
+        uno_max_usb_i = uno_max_usb_i.max(read(&uno, "#usb__host.i").abs());
     }
     println!(
         "uno reset press: min 5V = {uno_min_v5:.6} V, max |dtr| = {uno_max_dtr_i:.6} A, max |sw_reset| = {uno_max_sw_i:.6} A, max |usb| = {uno_max_usb_i:.6} A"
@@ -294,7 +294,7 @@ fn pressing_reset_does_not_spike_the_5v_rail_through_dtr() {
         );
         nano_min_v5 = nano_min_v5.min(read(&nano, "#net.nano__5V"));
         nano_max_dtr_i = nano_max_dtr_i.max(read(&nano, "#nano__usb_serial__host_dtr.i").abs());
-        nano_max_usb_i = nano_max_usb_i.max(read(&nano, "#nano__usb__host.i").abs());
+        nano_max_usb_i = nano_max_usb_i.max(read(&nano, "#usb__host.i").abs());
     }
     println!(
         "nano reset press (with 100 nF c_reset): min 5V = {nano_min_v5:.6} V, max |dtr| = {nano_max_dtr_i:.6} A, max |usb| = {nano_max_usb_i:.6} A"

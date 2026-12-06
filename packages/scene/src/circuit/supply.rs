@@ -61,8 +61,10 @@ impl Circuit<'_> {
             let shown = self.insts[inst].dotted();
             let feeds: Vec<usize> = chip.feeds.iter().filter_map(|&net| root_of(net)).collect();
 
-            // The scene part's own pins and the sockets inside it, nearest net first.
+            // The scene part's own pins and the sockets inside it, nearest net first. A socket
+            // that names its usual plug goes to `plugs`, by that plug, since a cable mates there.
             let mut inputs: Vec<String> = Vec::new();
+            let mut plugs: Vec<(String, Vec<String>)> = Vec::new();
             for &root in &feeds {
                 let mut here: Vec<String> = pins_on(top, root)
                     .into_iter()
@@ -76,12 +78,22 @@ impl Circuit<'_> {
                     let Some(mate) = self.part(owner).and_then(|part| part.mate.as_ref()) else {
                         continue;
                     };
-                    if matches!(mate.as_, MateAs::Socket) {
-                        let socket =
-                            format!("the {} socket `{}`", mate.kind, self.insts[owner].dotted());
-                        if !here.contains(&socket) {
-                            here.push(socket);
+                    if !matches!(mate.as_, MateAs::Socket) {
+                        continue;
+                    }
+                    let socket = self.insts[owner].dotted();
+                    if let Some(plug) = &mate.plug {
+                        let socket = format!("`{socket}`");
+                        match plugs.iter_mut().find(|(id, _)| id == plug) {
+                            Some((_, sockets)) if sockets.contains(&socket) => {}
+                            Some((_, sockets)) => sockets.push(socket),
+                            None => plugs.push((plug.clone(), vec![socket])),
                         }
+                        continue;
+                    }
+                    let socket = format!("the {} socket `{socket}`", mate.kind);
+                    if !here.contains(&socket) {
+                        here.push(socket);
                     }
                 }
                 for input in here {
@@ -105,20 +117,31 @@ impl Circuit<'_> {
             };
             let pins: Vec<String> = chip.pins.iter().map(|pin| format!("`{pin}`")).collect();
             let pins = or_list(&pins);
-            let hint = if inputs.is_empty() {
-                format!(
+            let mates: Vec<String> = plugs
+                .iter()
+                .map(|(plug, sockets)| format!("a `{plug}` into {}", or_list(sockets)))
+                .collect();
+            let mates = (!mates.is_empty()).then(|| format!("mate {}", or_list(&mates)));
+            let hint = match (mates, inputs.is_empty()) {
+                (Some(mates), true) => mates,
+                (None, true) => format!(
                     "wire the + of a battery or supply that suits `{shown}` to its {pins}, and its - to {minus}"
-                )
-            } else {
-                let one = if inputs.len() == 1 {
-                    "it"
-                } else {
-                    "one of them"
-                };
-                format!(
-                    "feed {}: wire the + of a battery or supply that suits that input to {one}, and its - to {minus}",
-                    or_list(&inputs)
-                )
+                ),
+                (mates, false) => {
+                    let one = if inputs.len() == 1 {
+                        "it"
+                    } else {
+                        "one of them"
+                    };
+                    let feed = format!(
+                        "feed {}: wire the + of a battery or supply that suits that input to {one}, and its - to {minus}",
+                        or_list(&inputs)
+                    );
+                    match mates {
+                        Some(mates) => format!("{mates}, or {feed}"),
+                        None => feed,
+                    }
+                }
             };
             let span = self
                 .project

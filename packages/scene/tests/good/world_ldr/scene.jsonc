@@ -1,8 +1,9 @@
 // The button project, and a light sensor: 10 kohm from 5V over an LDR to GND.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "btn1": { "type": "tactile-switch-6mm" },
     "r2": { "type": "resistor-axial", "resistance": "10k" },
     "r1": { "type": "resistor-axial", "resistance": "220" },
@@ -26,4 +27,5 @@
     "temperature": 30,
     "light": { "initial": 300, "steps": [{ "at": "20ms", "to": 50 }] },
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } }
 }

@@ -41,10 +41,10 @@
       "primitives_out": 3
     },
     "composition": {
-      "children": 1,
+      "children": 9,
       "lowest_node": "pcb",
       "z_mm": 0,
-      "draw_calls": 6
+      "draw_calls": 22
     }
   }
 }

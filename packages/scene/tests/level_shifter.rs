@@ -125,13 +125,15 @@ fn scl_period_ps(trace: &Trace) -> u64 {
 fn touch_scene() -> serde_json::Value {
     let mut json = expand(
         r#"{
-  "format": 1,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/level_shift.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "shifter": { "type": "bss138-level-shifter" },
     "lv_supply": { "type": "barrel-jack-dc21", "voltage": "3.3" },
     "rint": { "type": "resistor-axial", "resistance": "10k" }
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [
     ["shifter.GND", "nano.GND"],
     ["lv_supply.sleeve", "nano.GND"],

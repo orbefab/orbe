@@ -4,15 +4,17 @@
 // 4-pin header points sideways parallel to its board, so it lies beside the breadboard and
 // connects with four jumper wires.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/hello.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "lcd": { "type": "lcd1602-i2c" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "lcd": { "at": [108, 0, 0] },
   },
   "nets": { "GND": "nano.GND" },

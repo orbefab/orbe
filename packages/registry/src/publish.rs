@@ -3,8 +3,8 @@
 //! release does not replace those bytes. Each index row names the lowest orbe that reads the
 //! record and every record it depends on, all the way down, and takes `listed` from the
 //! newest release that contains that name. A part's own is the lowest orbe whose part formats
-//! include its format. A format no release reads names the next release, the patch after the
-//! newest one.
+//! include its format. A format no release reads names `next`, the version the next release
+//! takes, which `scripts/next-version.sh` prints.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -29,17 +29,21 @@ pub struct Release {
 }
 
 /// The files the site serves for `releases`. The oldest release keeps a version's record.
-pub fn publish(releases: &[Release]) -> Result<BTreeMap<String, Vec<u8>>, Error> {
+/// `next` is the version the next release takes, which a format no release reads names.
+pub fn publish(releases: &[Release], next: &str) -> Result<BTreeMap<String, Vec<u8>>, Error> {
     if releases.is_empty() {
         return Err(Error::Invalid(
             "no release tag to publish. The registry is built from tags v0.2.0 and later".into(),
         ));
     }
-    for release in releases {
-        if Version::parse(&release.version).is_none() {
+    for version in releases
+        .iter()
+        .map(|release| release.version.as_str())
+        .chain([next])
+    {
+        if Version::parse(version).is_none() {
             return Err(Error::Invalid(format!(
-                "`{}` is not an orbe version. A release is three numbers, such as 0.2.0",
-                release.version
+                "`{version}` is not an orbe version. A release is three numbers, such as 0.2.0"
             )));
         }
     }
@@ -59,7 +63,6 @@ pub fn publish(releases: &[Release]) -> Result<BTreeMap<String, Vec<u8>>, Error>
         }
     }
     let newest = &releases[*order.last().expect("releases is not empty")];
-    let unread = next_patch(&newest.version);
 
     let mut output = BTreeMap::new();
     let mut rows = Vec::new();
@@ -106,7 +109,7 @@ pub fn publish(releases: &[Release]) -> Result<BTreeMap<String, Vec<u8>>, Error>
                     item,
                     &release.registry,
                     &release.version,
-                    &unread,
+                    next,
                     &format_orbe,
                 ));
                 deps.push(
@@ -266,18 +269,6 @@ fn own_orbe(
         own: Some(own),
         fallback,
     }
-}
-
-/// The patch after `version`. A format no release reads names this, so the newest
-/// published orbe does not install that part.
-fn next_patch(version: &str) -> String {
-    let Some((head, patch)) = version.rsplit_once('.') else {
-        return version.to_string();
-    };
-    let Ok(patch) = patch.parse::<u64>() else {
-        return version.to_string();
-    };
-    format!("{head}.{}", patch + 1)
 }
 
 /// A registry `orbe registry build` wrote into `dir`.

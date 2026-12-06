@@ -131,6 +131,9 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "socket-strip-1x6": "Connectors and sockets",
   "socket-strip-1x8": "Connectors and sockets",
   "usb-b-socket": "Connectors and sockets",
+  "usb-cable-b": "Connectors and sockets",
+  "usb-cable-micro-b": "Connectors and sockets",
+  "usb-cable-mini-b": "Connectors and sockets",
 };
 
 export interface PartGroup<P> {

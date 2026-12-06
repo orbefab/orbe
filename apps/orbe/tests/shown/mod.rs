@@ -147,6 +147,7 @@ pub fn worked_example() -> tempfile::TempDir {
             "nano-board",
             "resistor-axial",
             "tactile-switch-6mm",
+            "usb-cable-mini-b",
         ],
     );
     let (_, scene) = blocks(&skill("core"))

@@ -1,21 +1,29 @@
 // A button on GPIO4 cycles the board's RGB LED. The app is firmware/button/button.ino.
+// The DevKitC-1 spans columns 1 to 22 of a half-size breadboard with J1 in row h (GND in h1,
+// GPIO4 in h19). The button stands across the centre channel past the board: a in f30 and e30,
+// b in f28 and e28. A USB cable in the board's USB-UART socket powers it.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
+    "bb": { "type": "breadboard-400" },
     "board": {
       "type": "esp32s3-devkitc-1",
       "app": "build/button.ino.bin",
       "partitions": "build/button.ino.partitions.bin",
     },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j2`
     "btn1": { "type": "tactile-switch-6mm" },
   },
-  "wires": [
-    ["board.GPIO4", "btn1.a"],
-    ["btn1.b", "board.GND"],
-  ],
-  "ground": "board.GND",
   "layout": {
-    "board": { "at": [0, 0, 0] },
-    "btn1": { "at": [40, 0, 0] },
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j2" },
+    "btn1": { "on": { "a": "bb.f30" }, "rotate": [0, 0, 90] }, // a in f30 and e30, b in f28 and e28
   },
+  "nets": { "GND": "board.GND" },
+  "wires": [
+    ["bb.j19", "bb.j30", { "color": "#e07b24" }], // GPIO4 to btn1.a along row j
+    ["bb.j1", "bb.Z1", { "color": "#161616" }], // GND to the - rail beside j
+    ["bb.j28", "bb.Z28", { "color": "#161616" }], // btn1.b to the - rail
+  ],
 }

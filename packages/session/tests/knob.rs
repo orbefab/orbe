@@ -9,13 +9,15 @@ use orbe_session::{Code, Command, Files, Live};
 use serde_json::json;
 
 const SCENE: &str = r#"{
-  "format": 1,
+  "format": 4,
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/pot.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
     "pot1": { "type": "potentiometer-wh148", "resistance": "10k", "position": 0.2 },
     "r1": { "type": "resistor-axial", "resistance": "220" },
     "led1": { "type": "led-5mm" },
   },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [
     ["pot1.a", "nano.GND"],
     ["pot1.wiper", "nano.A0"],

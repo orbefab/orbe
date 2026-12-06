@@ -9,8 +9,10 @@
 // J2 is the USB-UART socket. Its VBUS is the 5 V rail. The sheet puts a
 // 1N5819HW-7-F (D1) between that VBUS and VCC_5V. The catalog diode is a
 // different part, so the wire is straight and D1 is not placed. J4, the
-// module's USB socket, has the same diode (D7) onto VCC_5V. Each socket is
-// an ideal 5 V source, so J4's VBUS is not joined onto that rail.
+// module's USB socket, has the same diode (D7) onto VCC_5V, so its VBUS is
+// joined onto that rail the same way. Neither socket holds a supply: a USB
+// cable mated into either one powers the board, and cables in both meet as
+// two ideal sources on one rail, which the engine cannot solve.
 // R7, R8, R9, R13 and R17 are 0 ohm, 1%, and resistor-0603 cannot be 0, so
 // each is a wire. R24, the sheet's 0 ohm on the module's 3V3 feed, is the
 // wire from the regulator output to the module.
@@ -29,7 +31,7 @@
 {
   "format": 7,
   "part": "esp32s3-devkitc-1",
-  "version": "0.2.8",
+  "version": "0.3.0",
   "title": "ESP32-S3-DevKitC-1 v1.1",
   "summary": "ESP32-S3-DevKitC-1 v1.1 with the N16R8 module. Two 1x22 headers, USB-UART on U0RXD, and the addressable RGB LED on GPIO38.",
   "tags": ["board", "microcontroller", "esp32-s3", "usb", "esp32", "esp32s3", "devkit"],
@@ -44,10 +46,10 @@
     "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.3", "esp32s3-wroom-1-n16r8": "0.2.6",
     "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.3", "pin-header-1x22": "0.2.0",
     "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.3", "sk68xxmini-hs": "0.2.5",
-    "tactile-switch-ntc013": "0.2.2", "usb-micro-b": "0.2.2"
+    "tactile-switch-ntc013": "0.2.2", "usb-micro-b": "0.3.0"
   },
   "params": { "app": {}, "partitions": {} },
-  "ground": "j2.GND",
+  "ground": "mod.GND", // on the net every ground trace joins
   "parts": {
     "mod": { "type": "esp32s3-wroom-1-n16r8", "app": { "param": "app" }, "partitions": { "param": "partitions" } },
     "ldo": { "type": "sgm2212-sot223" },
@@ -135,6 +137,7 @@
     ["j4.DP", "mod.IO20", { "kind": "trace" }],
     ["j4.DM", "d8.a", { "kind": "trace" }],
     ["d8.b", "j4.GND", { "kind": "trace" }],
+    ["j2.VBUS", "j4.VBUS", { "kind": "trace" }], // D7 from J4's VBUS onto VCC_5V, as straight as D1
     ["j4.VBUS", "d9.a", { "kind": "trace" }],
     ["d9.b", "j4.GND", { "kind": "trace" }],
     ["j4.DP", "d10.a", { "kind": "trace" }],
@@ -274,7 +277,7 @@
   ],
   "not_simulated": [
     { "what": "GPIO35, GPIO36 and GPIO37", "pins": ["GPIO35", "GPIO36", "GPIO37"], "why": "On the real octal-PSRAM module these pins belong to the PSRAM, so the simulation leaves them unconnected though the header brings them out." },
-    { "what": "the second USB 5 V", "why": "The real board feeds 5 V from either USB port through diodes, and the simulated board feeds it from the UART port only." },
+    { "what": "the USB diodes D1 and D7", "why": "The real board feeds 5V from either USB port through a Schottky, and the simulated one joins both straight, so two cables stop the run with solver.singular." },
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32-S3 into its bootloader for an upload, and the simulated board runs no upload." },
     { "what": "download boot", "pins": ["GPIO0"], "why": "Holding BOOT while RST releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
     { "what": "the auto-program circuit's hold on GPIO0", "pins": ["GPIO0"], "why": "On the real board the upload circuit holds an idle GPIO0 near 3 V, so pinMode INPUT reads it high there and it floats here; INPUT_PULLUP works on both." },

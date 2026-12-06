@@ -34,11 +34,13 @@ fn opened(hex: &str, parts: &str, wires: &str) -> Live {
     let block = std::fs::read(repo().join("blocks/nano-buzzer/block.jsonc")).unwrap();
     let scene = format!(
         r#"{{
-  "format": 1,
+  "format": 4,
   "parts": {{
     "nano": {{ "type": "nano-board", "firmware": "firmware/{hex}.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
     {parts}
   }},
+  "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }},
   "wires": [{wires}]
 }}
 "#
@@ -405,11 +407,13 @@ fn the_old_pin_numbers_are_not_pins() {
         std::fs::read(repo().join("packages/engine/tests/firmware/sketch/tone.hex")).unwrap();
     let block = std::fs::read(repo().join("blocks/nano-buzzer/block.jsonc")).unwrap();
     let scene = br#"{
-      "format": 1,
+      "format": 4,
       "parts": {
         "nano": { "type": "nano-board", "firmware": "firmware/tone.hex" },
+        "usb": { "type": "usb-cable-mini-b" },
         "bz": { "type": "buzzer-12mm" }
       },
+      "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
       "wires": [["nano.D8", "bz.1"], ["bz.2", "nano.GND"]]
     }"#;
     let files = Files::memory([

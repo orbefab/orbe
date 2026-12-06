@@ -1,13 +1,14 @@
 // The OLED module on Wire's default pins, SDA on GPIO8 and SCL on GPIO9, fed from 3V3.
 // The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/wirelong.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",
       "app": "app.bin",
       "partitions": "partitions.bin"
     },
+    "usb": { "type": "usb-cable-micro-b" },
     "oled": { "type": "oled-ssd1306-128x64" }
   },
   "wires": [
@@ -16,5 +17,6 @@
     ["board.GPIO8", "oled.SDA"],
     ["board.GPIO9", "oled.SCL"]
   ],
-  "ground": "board.GND"
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
 }

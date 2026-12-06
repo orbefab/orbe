@@ -1,6 +1,6 @@
 // A USB cable's mini-B plug, with the host's 5 V behind it.
 {
-  "format": 9, "part": "test-usb-cable", "version": "0.1.0", "title": "USB mini-B cable", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "test-usb-cable", "version": "0.1.0", "title": "USB mini-B cable", "license": "MIT OR Apache-2.0",
   "summary": "USB cable from a host to a mini-B plug. It supplies the host's 5 V on VBUS.",
   "tags": ["usb", "cable"],
   "docs": { "USB 2.0 specification": null },

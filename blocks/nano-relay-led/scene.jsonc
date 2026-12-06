@@ -4,10 +4,11 @@
 // from the holes to the header and the screw terminal: D2 to IN, the rails to VCC and GND,
 // the + rail to COM, and NO to the resistor. The LED's cathode goes to the - rail.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/relay.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "relay": { "type": "relay-module-1ch" },
     "r1": { "type": "resistor-axial", "resistance": "220" },
     "led1": { "type": "led-5mm" },
@@ -15,6 +16,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "relay": { "at": [-6, 46, 0] },
     "r1": { "on": { "a": "bb.g17" } }, // b lands in g21
     "led1": { "on": { "anode": "bb.h21" } }, // cathode lands in h22

@@ -2,10 +2,11 @@
 // with a Nano on USB. D9 drives the servo signal, and a 10k/10k divider monitors the 6 V pack
 // into A0. The Nano's 5V pin stays unconnected to the 6 V battery rail.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/pack.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
     "bat": { "type": "battery-aa-4x" },
     "servo": { "type": "servo-sg90" },
     "r_top": { "type": "resistor-axial", "resistance": "10k" },
@@ -14,6 +15,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
     "bat": { "at": [109, 22.86, 0] }, // connector faces -X, aligned with Y29/Z29 with room for the jumper plugs
     "servo": { "at": [-26.67, 86, 0], "rotate": [0, 0, 90] }, // connector faces -Y toward the breadboard
     "r_top": { "on": { "a": "bb.c17" } }, // b lands in c21

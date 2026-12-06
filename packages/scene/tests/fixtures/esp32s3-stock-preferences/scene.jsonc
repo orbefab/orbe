@@ -2,18 +2,20 @@
 // counter again. The app is the stock sketch
 // packages/engine/tests/firmware/esp32s3/arduino/stock/preferences.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "board": {
       "type": "esp32s3-devkitc-1",
       "app": "app.bin",
       "partitions": "partitions.bin"
     },
+    "usb": { "type": "usb-cable-micro-b" },
     "btn1": { "type": "tactile-switch-6mm" }
   },
   "wires": [
     ["board.GPIO5", "btn1.a"],
     ["btn1.b", "board.GND"]
   ],
-  "ground": "board.GND"
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
 }

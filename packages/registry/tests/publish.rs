@@ -5,6 +5,9 @@ mod common;
 use common::{put, record};
 use orbe_registry::{Error, Release, build, publish, read_built, unbumped};
 
+/// The version the next release takes, which `scripts/next-version.sh` prints.
+const NEXT: &str = "0.3.0";
+
 const GLOW: &str = r#"{
   "format": 4,
   "part": "glow",
@@ -51,18 +54,21 @@ fn an_older_release_keeps_its_record_and_a_row_names_the_lowest_orbe() {
     let older = build(first.path()).unwrap();
     let newer = build(second_src.path()).unwrap();
     let kept = older.output["lamp@1.0.0.json"].clone();
-    let merged = publish(&[
-        Release {
-            version: "0.2.0".into(),
-            formats: vec![1, 2, 3],
-            registry: older,
-        },
-        Release {
-            version: "0.2.1".into(),
-            formats: vec![1, 2, 3, 4],
-            registry: newer,
-        },
-    ])
+    let merged = publish(
+        &[
+            Release {
+                version: "0.2.0".into(),
+                formats: vec![1, 2, 3],
+                registry: older,
+            },
+            Release {
+                version: "0.2.1".into(),
+                formats: vec![1, 2, 3, 4],
+                registry: newer,
+            },
+        ],
+        NEXT,
+    )
     .unwrap();
     assert_eq!(merged["lamp@1.0.0.json"], kept);
     let index: serde_json::Value = serde_json::from_slice(&merged["index.json"]).unwrap();
@@ -98,11 +104,14 @@ fn a_format_no_release_reads_names_the_next_release() {
         r#"{ "format": 1, "parts": { "l1": { "type": "lamp" } }, "ground": "l1.a" }"#,
     );
     let registry = build(src.path()).unwrap();
-    let merged = publish(&[Release {
-        version: "0.2.1".into(),
-        formats: vec![1, 2, 3, 4],
-        registry,
-    }])
+    let merged = publish(
+        &[Release {
+            version: "0.2.1".into(),
+            formats: vec![1, 2, 3, 4],
+            registry,
+        }],
+        NEXT,
+    )
     .unwrap();
     let index: serde_json::Value = serde_json::from_slice(&merged["index.json"]).unwrap();
     let row = |name: &str| {
@@ -114,8 +123,8 @@ fn a_format_no_release_reads_names_the_next_release() {
             .unwrap()
             .clone()
     };
-    assert_eq!(row("lamp")["orbe"], "0.2.2");
-    assert_eq!(row("lamp-demo")["orbe"], "0.2.2");
+    assert_eq!(row("lamp")["orbe"], NEXT);
+    assert_eq!(row("lamp-demo")["orbe"], NEXT);
 }
 
 /// An older orbe refuses a scene in format 2, so a Block with one needs the release that
@@ -135,18 +144,21 @@ fn a_block_with_a_newer_scene_format_needs_the_release_that_published_it() {
         r#"{ "format": 2, "parts": { "l1": { "type": "lamp" } }, "ground": "l1.a" }"#,
     );
     let newer = build(src.path()).unwrap();
-    let merged = publish(&[
-        Release {
-            version: "0.2.0".into(),
-            formats: vec![1, 2, 3],
-            registry: older,
-        },
-        Release {
-            version: "0.2.1".into(),
-            formats: vec![1, 2, 3, 4],
-            registry: newer,
-        },
-    ])
+    let merged = publish(
+        &[
+            Release {
+                version: "0.2.0".into(),
+                formats: vec![1, 2, 3],
+                registry: older,
+            },
+            Release {
+                version: "0.2.1".into(),
+                formats: vec![1, 2, 3, 4],
+                registry: newer,
+            },
+        ],
+        NEXT,
+    )
     .unwrap();
     let index: serde_json::Value = serde_json::from_slice(&merged["index.json"]).unwrap();
     let row = |name: &str| {
@@ -164,7 +176,7 @@ fn a_block_with_a_newer_scene_format_needs_the_release_that_published_it() {
 
 #[test]
 fn a_release_with_no_tag_is_refused() {
-    let error = publish(&[]).unwrap_err().to_string();
+    let error = publish(&[], NEXT).unwrap_err().to_string();
     assert!(error.contains("v0.2.0"), "{error}");
 }
 
@@ -227,18 +239,21 @@ fn a_later_release_unlisting_a_part_unlists_its_older_rows() {
     let older = build(first.path()).unwrap();
     let newer = build(second.path()).unwrap();
     let kept_chip = older.output["chip@1.0.0.json"].clone();
-    let merged = publish(&[
-        Release {
-            version: "0.2.0".into(),
-            formats: vec![1, 2, 3],
-            registry: older,
-        },
-        Release {
-            version: "0.2.1".into(),
-            formats: vec![1, 2, 3],
-            registry: newer,
-        },
-    ])
+    let merged = publish(
+        &[
+            Release {
+                version: "0.2.0".into(),
+                formats: vec![1, 2, 3],
+                registry: older,
+            },
+            Release {
+                version: "0.2.1".into(),
+                formats: vec![1, 2, 3],
+                registry: newer,
+            },
+        ],
+        NEXT,
+    )
     .unwrap();
 
     assert_eq!(merged["chip@1.0.0.json"], kept_chip);
@@ -274,18 +289,21 @@ fn a_part_needs_the_orbe_every_part_inside_it_needs() {
         "parts/a-box/part.jsonc",
         r#"{ "format": 1, "part": "a-box", "version": "0.1.0", "title": "A box", "license": "MIT", "uses": { "a-pair": "0.1.0" }, "parts": { "inner": { "type": "a-pair" } } }"#,
     );
-    let merged = publish(&[
-        Release {
-            version: "0.2.0".into(),
-            formats: vec![1, 2, 3],
-            registry: build(first.path()).unwrap(),
-        },
-        Release {
-            version: "0.2.1".into(),
-            formats: vec![1, 2, 3, 4],
-            registry: build(second.path()).unwrap(),
-        },
-    ])
+    let merged = publish(
+        &[
+            Release {
+                version: "0.2.0".into(),
+                formats: vec![1, 2, 3],
+                registry: build(first.path()).unwrap(),
+            },
+            Release {
+                version: "0.2.1".into(),
+                formats: vec![1, 2, 3, 4],
+                registry: build(second.path()).unwrap(),
+            },
+        ],
+        NEXT,
+    )
     .unwrap();
     let index: serde_json::Value = serde_json::from_slice(&merged["index.json"]).unwrap();
     let orbe = |name: &str| {

@@ -5,7 +5,7 @@
 // columns 25 to 27 and s2 in 28 to 30, GND, DQ and VDD from left to right. The pull-up joins
 // s1's DQ (column 26) to s2's VDD (column 30) along row i.
 {
-  "format": 1,
+  "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
     "board": {
@@ -13,6 +13,7 @@
       "app": "build/ds18b20.ino.bin",
       "partitions": "build/ds18b20.ino.partitions.bin",
     },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j2`
     "s1": { "type": "ds18b20" },
     "s2": { "type": "ds18b20" },
     "r1": { "type": "resistor-axial", "resistance": "4.7k" }, // the bus pull-up
@@ -20,6 +21,7 @@
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j2" },
     "s1": { "on": { "GND": "bb.g25" } }, // DQ in g26, VDD in g27
     "s2": { "on": { "GND": "bb.g28" } }, // DQ in g29, VDD in g30
     "r1": { "on": { "a": "bb.i26" } }, // b lands in i30

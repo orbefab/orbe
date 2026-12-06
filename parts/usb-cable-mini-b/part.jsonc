@@ -1,0 +1,33 @@
+// A USB cable from a host port to a mini-B plug. It holds the host's 5 V as the unlisted
+// usb-host-5v, wired to the plug's VBUS and GND. A scene mates it into a board's mini-B socket
+// with `"usb": { "mate": "<board>.<socket>" }` in its layout, and each plug pin joins the socket's
+// pin of the same name. The model's plug sits 14.84 mm over the table, the height of
+// a Nano's mini-B socket on a breadboard, and its cable falls from there to the table.
+{
+  "format": 10, "part": "usb-cable-mini-b", "version": "0.1.0", "title": "USB cable, mini-B plug", "license": "MIT OR Apache-2.0",
+  "summary": "USB cable with a mini-B plug, for an Arduino Nano's socket. Mated into the socket, it brings a USB host's 5 V on VBUS, rated 500 mA.",
+  "tags": ["usb", "cable", "mini-b", "power", "5v", "host"],
+  "docs": { "USB 2.0 specification": null },
+  "real": { "generic": true, "maker": null, "number": null, "datasheet": "USB 2.0 specification" },
+  "uses": { "usb-host-5v": "0.1.0" },
+  "pins": { "VBUS": [1], "DM": [2], "DP": [3], "ID": [4], "GND": [5] },
+  "parts": {
+    "host": { "type": "usb-host-5v" }, // the host port at the cable's far end
+  },
+  // The cable's VBUS and GND wires, from the host to the plug. They are not drawn.
+  "wires": [
+    ["VBUS", "host.VBUS", { "kind": "trace" }],
+    ["GND", "host.GND", { "kind": "trace" }],
+  ],
+  // The host sits hidden inside the plug's boot.
+  "layout": {
+    "host": { "at": [-11.3, 0, 13.84] },
+  },
+  "mate": { "kind": "usb-mini-b", "as": "plug", "at": [0, 0, 14.84], "rotate": [0, 90, 0] },
+  "not_simulated": [
+    { "what": "USB data", "pins": ["DM", "DP", "ID"], "why": "The real cable carries USB data, and the simulated one carries only the host's 5 V, so this pin does nothing." },
+    { "what": "cable resistance", "why": "A real cable's wires drop VBUS under load, and the simulated cable gives the board the host's 5 V at any current." },
+    { "what": "enumeration", "why": "A real host allows 100 mA until it configures the device for up to 500 mA, and the simulated host rates 500 mA from the start." },
+    { "what": "over-current shutdown", "why": "A real host port cuts VBUS somewhere above 500 mA, and the simulated host keeps supplying it while its current rating warns." },
+  ],
+}

@@ -80,7 +80,7 @@ fn a_scene_that_reads_is_ok() {
     let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert!(
-        stdout.contains("ok, 5 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
+        stdout.contains("ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
         "{stdout}"
     );
 
@@ -102,7 +102,7 @@ fn a_finding_prints_its_place_code_and_hint() {
     let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1));
     let expected = format!(
-        "{}:17:14: error[scene.unknown_pin]: `led1` has no pin `anod`\n  hint: did you mean `led1.anode`? led1 is a led-5mm; its pins: anode, cathode\n",
+        "{}:18:14: error[scene.unknown_pin]: `led1` has no pin `anod`\n  hint: did you mean `led1.anode`? led1 is a led-5mm; its pins: anode, cathode\n",
         scene.display()
     );
     assert!(stdout.starts_with(&expected), "{stdout}");
@@ -117,7 +117,7 @@ fn a_finding_prints_its_place_code_and_hint() {
     assert_eq!(finding["file"], scene.display().to_string());
     assert_eq!(
         (finding["line"].as_u64(), finding["column"].as_u64()),
-        (Some(17), Some(14))
+        (Some(18), Some(14))
     );
     assert_eq!(finding["message"], "`led1` has no pin `anod`");
     assert_eq!(
@@ -245,7 +245,7 @@ fn a_deleted_copy_prints_one_part_missing() {
     assert_eq!(output.status.code(), Some(1), "{stdout}");
     assert_eq!(
         stdout,
-        "scene.jsonc:9:23: error[part_missing]: part `led-5mm` is not in parts/\n  hint: run `orbe add led-5mm`\n1 error in scene.jsonc\n"
+        "scene.jsonc:10:23: error[part_missing]: part `led-5mm` is not in parts/\n  hint: run `orbe add led-5mm`\n1 error in scene.jsonc\n"
     );
 }
 
@@ -377,12 +377,13 @@ fn adding_parts_for_the_first_target() {
 
     let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1), "{stdout}");
-    assert_eq!(stdout.matches("error[part_missing]").count(), 4, "{stdout}");
+    assert_eq!(stdout.matches("error[part_missing]").count(), 5, "{stdout}");
     for (place, id) in [
         ("5:23", "nano-board"),
-        ("6:23", "tactile-switch-6mm"),
-        ("7:21", "resistor-axial"),
-        ("9:23", "led-5mm"),
+        ("6:22", "usb-cable-mini-b"),
+        ("7:23", "tactile-switch-6mm"),
+        ("8:21", "resistor-axial"),
+        ("10:23", "led-5mm"),
     ] {
         assert!(
             stdout.contains(&format!(
@@ -397,7 +398,7 @@ fn adding_parts_for_the_first_target() {
     assert_eq!(
         command,
         format!(
-            "orbe add -C {} led-5mm nano-board resistor-axial tactile-switch-6mm",
+            "orbe add -C {} led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b",
             dir.path().display()
         )
     );
@@ -410,7 +411,7 @@ fn adding_parts_for_the_first_target() {
             .lines()
             .filter(|line| line.starts_with("wrote parts/"))
             .count(),
-        4,
+        5,
         "{stdout}"
     );
     let mut copied = Vec::new();
@@ -427,6 +428,7 @@ fn adding_parts_for_the_first_target() {
             "nano-board",
             "resistor-axial",
             "tactile-switch-6mm",
+            "usb-cable-mini-b",
         ]
     );
     assert!(
@@ -469,7 +471,7 @@ fn adding_parts_for_the_first_target() {
     let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert!(
-        stdout.contains("ok, 5 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
+        stdout.contains("ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
         "{stdout}"
     );
 
@@ -500,7 +502,7 @@ fn adding_parts_for_the_first_target() {
     assert!(!stdout.contains("part_modified"), "{stdout}");
     assert!(!stdout.contains("note:"), "{stdout}");
     assert!(
-        stdout.contains("ok, 5 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
+        stdout.contains("ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
         "{stdout}"
     );
     assert!(
@@ -556,22 +558,22 @@ fn the_first_target_walk_from_the_folder_above() {
     let (workspace, proj) = first_target();
     let (output, stdout, _) = orbe_in(workspace.path(), &["check", "proj/scene.jsonc"]);
     assert_eq!(output.status.code(), Some(1), "{stdout}");
-    assert_eq!(stdout.matches("error[part_missing]").count(), 4, "{stdout}");
+    assert_eq!(stdout.matches("error[part_missing]").count(), 5, "{stdout}");
     assert!(!stdout.contains("did you mean"), "{stdout}");
     let command = add_command(&stdout);
     assert_eq!(
         command,
-        "orbe add -C proj led-5mm nano-board resistor-axial tactile-switch-6mm"
+        "orbe add -C proj led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b"
     );
     let (output, stdout, stderr) = run_printed(workspace.path(), &command);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert_eq!(stdout.matches("wrote parts/").count(), 4, "{stdout}");
+    assert_eq!(stdout.matches("wrote parts/").count(), 5, "{stdout}");
     assert!(!workspace.path().join("parts").exists());
     let (output, stdout, _) = orbe_in(workspace.path(), &["check", "proj/scene.jsonc"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert_eq!(
         stdout,
-        "proj/scene.jsonc: ok, 5 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n"
+        "proj/scene.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n"
     );
     assert!(proj.join("parts/led-5mm/part.jsonc").is_file());
 }
@@ -589,7 +591,9 @@ fn a_scene_id_the_registry_lacks_is_named_in_the_add_command() {
     );
     assert!(!stdout.contains("did you mean"), "{stdout}");
     assert!(
-        stdout.contains("run `orbe add led-5mn nano-board resistor-axial tactile-switch-6mm`"),
+        stdout.contains(
+            "run `orbe add led-5mn nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b`"
+        ),
         "{stdout}"
     );
     let (output, stdout, stderr) = orbe_in(&proj, &["add", "led-5mn"]);
@@ -677,7 +681,7 @@ fn a_scene_not_named_scene_jsonc_gets_a_hint_that_runs() {
     let command = add_command(&stdout);
     assert_eq!(
         command,
-        "orbe add -C . led-5mm nano-board resistor-axial tactile-switch-6mm"
+        "orbe add -C . led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b"
     );
     let (output, stdout, stderr) = run_printed(&proj, &command);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
@@ -685,7 +689,7 @@ fn a_scene_not_named_scene_jsonc_gets_a_hint_that_runs() {
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert_eq!(
         stdout,
-        "blinky.jsonc: ok, 5 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n"
+        "blinky.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n"
     );
 }
 
@@ -701,12 +705,12 @@ fn a_linked_scene_file_gets_the_folder_check_reads_from() {
         (
             workspace.path().to_path_buf(),
             "view/scene.jsonc",
-            "orbe add -C proj led-5mm nano-board resistor-axial tactile-switch-6mm",
+            "orbe add -C proj led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b",
         ),
         (
             view.clone(),
             "scene.jsonc",
-            "orbe add -C ../proj led-5mm nano-board resistor-axial tactile-switch-6mm",
+            "orbe add -C ../proj led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b",
         ),
     ] {
         let _ = fs::remove_dir_all(proj.join("parts"));
@@ -734,7 +738,7 @@ fn a_folder_starting_with_a_dash_gets_hints_that_run() {
     let command = add_command(&stdout);
     assert_eq!(
         command,
-        "orbe add -C ./-backup led-5mm nano-board resistor-axial tactile-switch-6mm"
+        "orbe add -C ./-backup led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b"
     );
     let (output, stdout, stderr) = run_printed(workspace.path(), &command);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
