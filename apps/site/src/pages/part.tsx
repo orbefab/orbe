@@ -2,9 +2,9 @@ import type { ReactNode } from "react";
 import { PartModel } from "../components/part-model";
 import { glanceLine, type PartUse } from "../circuit";
 import type { Linked } from "../data";
-import { paramSentence, ratingName, si } from "../format";
+import { ratingName, si } from "../format";
 import { at } from "../paths";
-import { dependencyId, type Item, type PartRecord, type Pin, type Rating } from "../records";
+import { dependencyId, type Item, type PartRecord, type PartText, type Pin, type Rating } from "../records";
 import { Files, LicenseBox } from "./files";
 import { CliComing, Install, Section, Table } from "./layout";
 
@@ -15,6 +15,21 @@ export interface PartView {
   readonly where: string;
   /** The value the 3D view is drawn at, when the part file names one the view shows. */
   readonly shown?: string;
+  /** Its params and ratings in the words `orbe part` prints. */
+  readonly described: PartText;
+}
+
+/** Text with each `quoted` run set as code. */
+function Coded({ text }: { text: string }) {
+  return text.split("`").map((run, index) =>
+    index % 2 === 1 ? (
+      <code className="font-mono" key={index}>
+        {run}
+      </code>
+    ) : (
+      run
+    ),
+  );
 }
 
 function pinNames(pins: readonly Pin[]): string {
@@ -234,12 +249,12 @@ export function PartPage({ part }: { part: PartView }) {
         <Section title="Settings">
           <Table
             head={["Setting", "Takes"]}
-            rows={record.params.map((param) => [
+            rows={record.params.map((param, index) => [
               <span className="font-mono" key="name">
                 {param.name}
               </span>,
               <span key="takes">
-                {paramSentence(param)}
+                <Coded text={part.described.params[index] ?? ""} />
                 {param.choices?.map((choice) => (
                   <span className="mt-1 flex items-center gap-2 font-mono text-muted-foreground text-xs" key={choice.name}>
                     {choice.tint === undefined ? null : (
@@ -259,12 +274,13 @@ export function PartPage({ part }: { part: PartView }) {
         <Section title="Ratings">
           <Table
             head={sourced ? ["Rating", "Value", "Source"] : ["Rating", "Value"]}
-            rows={record.ratings.map((rating) => {
+            rows={record.ratings.map((rating, index) => {
               const url = sourceUrl(rating, record.docs);
               const cells = [
                 <span key="name">{ratingName(rating.name)}</span>,
-                <span className="whitespace-nowrap font-mono" key="value">
-                  {rating.value === null ? "unrated" : si(rating.value, rating.unit)}
+                <span key="value">
+                  <span className="whitespace-nowrap font-mono">{rating.value === null ? "unrated" : si(rating.value, rating.unit)}</span>
+                  <Coded text={part.described.ratings[index] ?? ""} />
                 </span>,
               ];
               if (!sourced) return cells;

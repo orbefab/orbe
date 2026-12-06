@@ -709,6 +709,45 @@ pub fn param_sentence(param: &Param) -> String {
     text
 }
 
+/// What `orbe part` prints after a rating's value: how the datasheet means it, such as `, peak`
+/// or `, mean with a 54.5 ms time constant, peak 5.5 A`, then ` (characterized load)` when the
+/// sheet states no absolute maximum. Empty when it says neither.
+pub fn rating_note(rating: &Rating) -> String {
+    let basis = rating.basis.as_ref().map(basis_text).unwrap_or_default();
+    let note = if rating.characterized {
+        " (characterized load)"
+    } else {
+        ""
+    };
+    format!("{basis}{note}")
+}
+
+/// `, peak`, `, mean with a 54.5 ms time constant`, or that and `, peak 5.5 A`, from a
+/// rating's `basis`.
+fn basis_text(basis: &Value) -> String {
+    if basis.as_str() == Some("peak") {
+        return ", peak".into();
+    }
+    let sustained = &basis["sustained"];
+    let average = match sustained["average"].as_str() {
+        Some("rms") => "RMS",
+        Some("mean") => "mean",
+        _ => return String::new(),
+    };
+    let Some(seconds) = sustained["tau"]["value"].as_f64() else {
+        return String::new();
+    };
+    let peak = &sustained["peak"];
+    let peak = match (peak["value"].as_f64(), peak["unit"].as_str()) {
+        (Some(value), Some(unit)) => format!(", peak {}", si_amount(value, unit)),
+        _ => String::new(),
+    };
+    format!(
+        ", {average} with a {} time constant{peak}",
+        si_amount(seconds, "s")
+    )
+}
+
 /// How `orbe part` prints an example: a number in its SI prefix, a boolean, or a choice or file
 /// name.
 fn example_phrase(param: &Param) -> Option<String> {

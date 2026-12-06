@@ -79,7 +79,7 @@ pub use summary::{
     BlockCard, Buy, Card, CardFile, Choice, Doc, Folder, Holes, Literal, Missing, NotSimulated,
     Param, Pin, Rating, Real, Threshold, block_card, builtin_block, builtin_blocks, card, cards,
     catalog_cards, folders_in, ids_with_segment, missing_fields, near_names, param_sentence,
-    search, search_blocks, si_amount,
+    rating_note, search, search_blocks, si_amount,
 };
 
 /// Findings the part-file reader reports for `parts/<id>/part.jsonc` in `files`. [`read`] uses

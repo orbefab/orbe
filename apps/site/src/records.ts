@@ -140,6 +140,13 @@ export interface ScenePart {
   readonly values: readonly SceneValue[];
 }
 
+/** What `orbe part` prints for a part, from orbe-wasm's `partText`: each param's sentence, and
+ * what follows each rating's value, such as ", peak", in the record's order. */
+export interface PartText {
+  readonly params: readonly string[];
+  readonly ratings: readonly string[];
+}
+
 /** Everything the pages render from, as the build reads it from one registry build. `texts`
  * holds each Block text file a page can show, by its SHA-256. `scenes` is each Block's placed
  * parts, from the scene reader. */
@@ -151,6 +158,8 @@ export interface SiteData {
   readonly scenes: Readonly<Record<string, readonly ScenePart[]>>;
   /** A sentence such as "Shown at 220 Ω." for a part page whose view draws a supplied value. */
   readonly shown: Readonly<Record<string, string>>;
+  /** Each part's params and ratings in the words `orbe part` prints, by part id. */
+  readonly described: Readonly<Record<string, PartText>>;
   /** Each listed part id that has a picture at /orbe/parts/<id>/picture.webp, and each Block id
    * that has one at /orbe/blocks/<id>/picture.webp. */
   readonly pictures: { readonly parts: readonly string[]; readonly blocks: readonly string[] };
