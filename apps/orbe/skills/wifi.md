@@ -4,7 +4,7 @@ An `esp32s3-devkitc-1` sketch joins Wi-Fi when the scene has `network`. Without 
 
 ## The scene
 
-`network` needs `"format": 2` at the top of the scene.
+`network` needs `"format": 2` or later at the top of the scene.
 
 ```jsonc
 "network": {
