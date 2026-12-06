@@ -139,12 +139,11 @@ pub(crate) const EDMA_BOUNDARIES: [(u32, u32); 3] = [(0x2ac, 0), (0x2b0, 0x2000)
 pub(crate) const EDMA_ATTR_RESET: u32 = 0xf;
 
 /// The offset in SENSITIVE of `SENSITIVE_EDMA_PMS_<peripheral>_REG` for a GDMA peripheral the
-/// model feeds.
+/// model feeds from external RAM. AES DMA refuses a buffer there, so it has none.
 pub(crate) fn edma_attr(peripheral: u32) -> Option<u32> {
     Some(match peripheral {
         SPI2 => 0x2bc,
         SPI3 => 0x2c4,
-        aes::PERIPHERAL => 0x2ec,
         sha::PERIPHERAL => 0x2f4,
         _ => return None,
     })

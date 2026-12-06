@@ -8,14 +8,14 @@ pub mod blob;
 pub mod diagnostic;
 pub mod display;
 pub mod finite;
-pub mod i2c;
-pub mod leds;
-pub mod link;
+pub(crate) mod i2c;
+pub(crate) mod leds;
+pub(crate) mod link;
 pub mod logic;
 pub mod name;
 pub mod netlist;
 pub mod run_folder;
-pub mod serial;
+pub(crate) mod serial;
 pub mod timestamp;
 pub mod trace;
 

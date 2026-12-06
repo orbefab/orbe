@@ -2,7 +2,6 @@
 
 use super::Core;
 use super::decode::{Op, bus_op, free_op};
-use crate::SpmNote;
 use crate::bus::Bus;
 
 const C: u8 = 1 << 0;
@@ -345,9 +344,6 @@ impl Core {
                 self.skip_if(set, next, skip);
             }
             Op::Spm => {
-                let z = self.z();
-                let data = u16::from(self.at(0)) | (u16::from(self.at(1)) << 8);
-                self.spm.push(SpmNote { z, word: data });
                 bus.on_spm(pc, self.cycles);
                 self.finish(next, 1);
             }

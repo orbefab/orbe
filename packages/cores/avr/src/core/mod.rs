@@ -39,13 +39,6 @@ pub enum Activity {
     Held,
 }
 
-/// An `SPM`. Flash is left unchanged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SpmNote {
-    pub z: u16,
-    pub word: u16,
-}
-
 /// An image and its op table, carried across a reset so the image is not decoded again.
 pub struct Program {
     flash: Arc<[u16]>,
@@ -68,7 +61,6 @@ pub struct Core {
     /// Stack pointer. `SPL`/`SPH` on the bus read and write this word.
     /// DS40002198 §6.86 stores at SP and then post-decrements.
     sp: u16,
-    spm: Vec<SpmNote>,
     /// `WDR` instructions executed. Not a count of watchdog resets.
     wdr_executions: u32,
     sleeping: bool,
@@ -107,7 +99,6 @@ impl Core {
             spins: Arc::from([]),
             pc_mask,
             sp,
-            spm: Vec::new(),
             wdr_executions: 0,
             sleeping: false,
             fetching: true,
@@ -206,10 +197,6 @@ impl Core {
     #[doc(hidden)]
     pub fn spin_count(&self) -> usize {
         self.spins.len()
-    }
-
-    pub fn spm_notes(&self) -> &[SpmNote] {
-        &self.spm
     }
 
     pub fn wdr_executions(&self) -> u32 {

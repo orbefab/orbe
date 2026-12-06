@@ -1,7 +1,7 @@
 //! One test per mnemonic in the AVR instruction-set summary, on a flat data space.
 //! Opcodes are the bit patterns in DS40002198C. Flag results follow that manual.
 
-use orbe_avr::{Bus, Core, SpmNote};
+use orbe_avr::{Bus, Core};
 
 const SPL: u16 = 0x005D;
 const SPH: u16 = 0x005E;
@@ -213,10 +213,6 @@ impl Cpu {
 
     fn flash_word(&self, addr: u16) -> u16 {
         self.core.flash_word(addr)
-    }
-
-    fn spm_notes(&self) -> &[SpmNote] {
-        self.core.spm_notes()
     }
 }
 
@@ -1022,7 +1018,6 @@ fn spm() {
     });
     expect(&cpu, 1, 0, &[(0, 0x34), (30, 0x02)]);
     assert_eq!(cpu.flash_word(1), 0x0000);
-    assert_eq!(cpu.spm_notes(), &[orbe_avr::SpmNote { z: 2, word: 0x1234 }]);
 }
 
 #[test]

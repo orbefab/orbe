@@ -500,7 +500,6 @@ pub(super) struct Effect {
     cycles: u64,
     unknown: Option<u16>,
     irq_delay: bool,
-    spm: Vec<(u16, u16)>,
     stopped: bool,
     activity: Activity,
     wdr_executions: u32,
@@ -531,7 +530,6 @@ impl Effect {
             cycles: core.cycles,
             unknown: core.unknown,
             irq_delay: core.irq_delay,
-            spm: core.spm.iter().map(|note| (note.z, note.word)).collect(),
             stopped: core.stopped,
             activity: core.activity,
             wdr_executions: core.wdr_executions,
@@ -564,11 +562,6 @@ impl Effect {
             [0, lo, hi]
         }));
         eat(&[u8::from(self.irq_delay), u8::from(self.stopped)]);
-        eat(&(self.spm.len() as u32).to_le_bytes());
-        for (z, word) in &self.spm {
-            eat(&z.to_le_bytes());
-            eat(&word.to_le_bytes());
-        }
         match self.activity {
             Activity::Fetch => eat(&[0]),
             Activity::Sleep => eat(&[1]),
