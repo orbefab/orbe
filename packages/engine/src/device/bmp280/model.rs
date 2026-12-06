@@ -369,7 +369,13 @@ impl I2cTarget for Bmp280 {
         match usize::from(reg) {
             REG_CTRL => self.write_ctrl(at, byte),
             REG_CONFIG => self.write_config(cx, at, byte),
-            REG_RESET if byte == SOFT_RESET => *self = Bmp280::power_on(),
+            // §4.3.2: the power-on-reset procedure. The supplies stay up, so the part stays awake.
+            REG_RESET if byte == SOFT_RESET => {
+                *self = Bmp280 {
+                    awake: self.awake,
+                    ..Bmp280::power_on()
+                }
+            }
             _ => {}
         }
         Ack::Yes

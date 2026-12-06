@@ -1491,6 +1491,11 @@ impl Esp32s3 {
         self.soc.usb.receive(at, bytes);
     }
 
+    /// Drops every console byte queued to arrive.
+    pub(crate) fn clear_console(&mut self) {
+        self.soc.usb.clear_received();
+    }
+
     /// Each unmodeled register the firmware touched, by address, then each write that changed
     /// a register the model keeps without running its effect, in the order written.
     pub fn unmodeled(&self) -> impl Iterator<Item = (u32, Touch)> + '_ {

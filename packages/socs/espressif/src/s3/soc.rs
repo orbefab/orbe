@@ -1410,6 +1410,16 @@ impl Soc {
         }
     }
 
+    /// Hands each SPI2 or SPI3 transfer that `write_kept` just streamed to `core`, whose store
+    /// started it.
+    fn claim_spi_streamed(&mut self, core: CoreId) {
+        for port in 0..2 {
+            if std::mem::take(&mut self.spi_streamed[port]) {
+                self.spi_started[port] = Some(core);
+            }
+        }
+    }
+
     /// Whether a `width` store at SRAM offset `offset` reaches a descriptor or a buffer that a
     /// running SPI2 or SPI3 transfer sends from.
     fn in_flight(&mut self, now: Tick, offset: u32, width: Width) -> bool {
@@ -3130,11 +3140,7 @@ impl Soc {
             self.refuse_clock_change(word, kept, now)?;
             let tuned = self.draws.then(|| self.radio.as_deref().map(Radio::tuned));
             self.write_kept(now, word, kept);
-            for port in 0..2 {
-                if std::mem::take(&mut self.spi_streamed[port]) {
-                    self.spi_started[port] = Some(step.core);
-                }
-            }
+            self.claim_spi_streamed(step.core);
             if tuned.is_some_and(|tuned| self.radio.as_deref().map(Radio::tuned) != tuned) {
                 self.redraw(now);
             }
@@ -3185,6 +3191,7 @@ impl Soc {
         let before = self.image();
         let carried = compared.then(|| self.ledc_pads());
         self.write_kept(now, word, value);
+        self.claim_spi_streamed(step.core);
         if self.rmt_pending {
             self.rmt_started = Some(step.core);
             self.rmt_pending = false;

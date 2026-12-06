@@ -256,6 +256,17 @@ impl Bridge {
         bridge
     }
 
+    /// Queues each console send after `origin`, the chip's power-on, at its time from there. A
+    /// send before then reached an unpowered chip and is lost.
+    fn queue_console(&mut self, origin: Time) {
+        for (send_at, bytes) in self.console.iter() {
+            if *send_at > origin {
+                let rel = Time::from_ps(send_at.as_ps() - origin.as_ps());
+                self.chip.receive(tick_at_or_after(rel), bytes);
+            }
+        }
+    }
+
     fn origin(&self) -> Time {
         match self.power {
             Power::On { origin }
@@ -768,6 +779,8 @@ impl Mcu for Bridge {
             }
             (Power::Waiting, true, true) => {
                 let has_drive = self.has_power_on_drive();
+                self.chip.clear_console();
+                self.queue_console(at);
                 self.power = Power::On { origin: at };
                 let all = gpio_levels
                     .iter()
@@ -827,14 +840,8 @@ impl Mcu for Bridge {
             }
             (Power::ResetHeld { .. }, true, true) => {
                 let has_drive = self.drives_differ_from_chip();
-                let origin = at;
-                for (send_at, bytes) in self.console.iter() {
-                    if *send_at > at {
-                        let rel = Time::from_ps(send_at.as_ps().saturating_sub(origin.as_ps()));
-                        self.chip.receive(tick_at_or_after(rel), bytes);
-                    }
-                }
-                self.power = Power::On { origin };
+                self.queue_console(at);
+                self.power = Power::On { origin: at };
                 self.strap_pending = self.output(0).is_some();
                 let all = gpio_levels
                     .iter()
@@ -1301,6 +1308,29 @@ mod tests {
             "{:?}",
             core.fault
         );
+    }
+
+    /// A console send before the chip first powers is lost, and a later one lands at its time
+    /// from power-on, whether the supply or `CHIP_PU` came up last.
+    #[test]
+    fn a_late_power_on_rebases_the_console_as_a_chip_pu_release_does() {
+        let us = |n: u64| Time::from_ps(n * 1_000_000);
+        let usb = |at_zero: &[bool]| {
+            let sends = [(us(5), b"a".as_slice()), (us(15), b"b".as_slice())];
+            let mut core = Bridge::new(chip(&[], &[]), Vec::new(), sends);
+            core.input(Time::ZERO, at_zero);
+            core.input(us(10), &[true, true]);
+            core.chip.soc.usb
+        };
+        // Only `b`, 5 us after power-on.
+        let mut rebased = chip(&[], &[]);
+        rebased.receive(tick_at_or_after(us(5)), b"b");
+        assert_eq!(
+            usb(&[true, false]),
+            rebased.soc.usb,
+            "CHIP_PU released at 10 us"
+        );
+        assert_eq!(usb(&[false, true]), rebased.soc.usb, "supply up at 10 us");
     }
 
     #[test]
