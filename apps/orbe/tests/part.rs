@@ -1003,3 +1003,251 @@ fn every_part_card_breadboard_line_seats_as_printed() {
         failures.join("\n")
     );
 }
+
+/// The rows `orbe search` lists as parts for the words of `query`, best first.
+fn search_parts(query: &str) -> Vec<Value> {
+    let mut args = vec!["search"];
+    args.extend(query.split_whitespace());
+    args.push("--json");
+    let (code, stdout, stderr) = orbe(&args);
+    assert_eq!(code, 0, "{stderr}");
+    let envelope: Value = serde_json::from_str(&stdout).unwrap();
+    envelope["data"]["parts"].as_array().unwrap().clone()
+}
+
+fn ids(rows: &[Value]) -> Vec<&str> {
+    rows.iter().map(|row| row["id"].as_str().unwrap()).collect()
+}
+
+fn title_word(title: &str, word: &str) -> bool {
+    title
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|have| have.eq_ignore_ascii_case(word))
+}
+
+/// The ids the hint of `orbe part <id>` names for an unknown id, in its order.
+fn near_ids(id: &str) -> Vec<String> {
+    let (code, stdout, stderr) = orbe(&["part", id, "--json"]);
+    assert_eq!(code, 1, "{stderr}");
+    let envelope: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "unknown_part", "{stdout}");
+    envelope["error"]["hint"]
+        .as_str()
+        .unwrap()
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Search lists an exact id first, then parts with every word as a whole word of the id, the
+/// title or a tag, then the rest, each group by id. Unlisted parts are left out.
+#[test]
+fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
+    let led = search_parts("led");
+    let mut saw_rest = false;
+    let mut title_hits = Vec::new();
+    for row in &led {
+        let id = row["id"].as_str().unwrap();
+        if title_word(row["title"].as_str().unwrap(), "led") {
+            assert!(!saw_rest, "{id}");
+            title_hits.push(id);
+        } else {
+            saw_rest = true;
+        }
+    }
+    assert_eq!(
+        title_hits,
+        [
+            "led-3mm",
+            "led-3mm-blue",
+            "led-3mm-green",
+            "led-3mm-white",
+            "led-3mm-yellow",
+            "led-5mm",
+            "led-5mm-blue",
+            "led-5mm-green",
+            "led-5mm-rgb-ca",
+            "led-5mm-rgb-cc",
+            "led-5mm-white",
+            "led-5mm-yellow",
+            "max7219-matrix-4in1",
+            "max7219-matrix-8x8",
+            "neopixel-ring-16",
+            "neopixel-stick-8",
+        ]
+    );
+    let names = ids(&led);
+    let rest = &names[title_hits.len()..];
+    assert!(rest.contains(&"display-7seg-ca"), "{rest:?}");
+    assert!(rest.contains(&"esp32s3-devkitc-1"), "{rest:?}");
+    assert!(rest.windows(2).all(|pair| pair[0] < pair[1]), "{rest:?}");
+
+    assert_eq!(ids(&search_parts("led-5mm"))[0], "led-5mm");
+    assert_eq!(ids(&search_parts("LED-5MM"))[0], "led-5mm");
+
+    let resistors = search_parts("resistor");
+    assert_eq!(
+        &ids(&resistors)[..2],
+        ["potentiometer-wh148", "resistor-axial"]
+    );
+
+    let switches = search_parts("switch");
+    assert_eq!(
+        &ids(&switches)[..8],
+        [
+            "joystick-ky023",
+            "keypad-4x4",
+            "ky-040",
+            "nmos-irf520-to220",
+            "npn-2n2222-to92",
+            "pmos-irf9540n-to220",
+            "pnp-2n3906-to92",
+            "tactile-switch-6mm",
+        ]
+    );
+
+    let boards = search_parts("board");
+    let names = ids(&boards);
+    assert_eq!(
+        &names[..4],
+        ["esp32s3-devkitc-1", "jc3636k718", "nano-board", "uno-board"]
+    );
+    let diode = names
+        .iter()
+        .position(|name| *name == "diode-1n4007")
+        .unwrap();
+    let resistor = names
+        .iter()
+        .position(|name| *name == "resistor-axial")
+        .unwrap();
+    assert!(diode > 1 && resistor > 1, "{names:?}");
+}
+
+/// An unknown id names the closest listed ids, the closest first, and at most 8. A word that
+/// is no id's segment is unknown too.
+#[test]
+fn an_unknown_id_names_the_closest_ids_first() {
+    assert_eq!(
+        near_ids("LED-5MM").first().map(String::as_str),
+        Some("led-5mm")
+    );
+    assert_eq!(
+        near_ids("resistor-axil").first().map(String::as_str),
+        Some("resistor-axial")
+    );
+    assert_eq!(
+        near_ids("nano-led-fad").first().map(String::as_str),
+        Some("nano-led-fade")
+    );
+    assert!(near_ids("not-a-part-zzzz").len() <= 8);
+
+    let (code, stdout, stderr) = orbe(&["blocks", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let envelope: Value = serde_json::from_str(&stdout).unwrap();
+    let blocks: Vec<String> = ids(envelope["data"]["blocks"].as_array().unwrap())
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(blocks, common::block_ids());
+}
+
+/// Each part's tags, maker, number and summary make it findable by the words a user types,
+/// with or without a separator. A word a part does not have finds nothing, and a query never
+/// matches across a space, so `nano` does not find `common anode`.
+#[test]
+fn catalog_tags_make_each_part_findable() {
+    for (query, want) in [
+        ("thermistor", "thermistor-ntc-10k"),
+        ("NTC", "thermistor-ntc-10k"),
+        ("9V", "battery-9v"),
+        ("9 volt", "battery-9v"),
+        ("battery", "battery-9v"),
+        ("battery", "battery-aa-4x"),
+        ("AA", "battery-aa-4x"),
+        ("6 volt", "battery-aa-4x"),
+        ("double a", "battery-aa-4x"),
+        ("max7219", "max7219-matrix-8x8"),
+        ("max7219", "max7219-matrix-4in1"),
+        ("led matrix", "max7219-matrix-8x8"),
+        ("led matrix", "max7219-matrix-4in1"),
+        ("dot matrix", "max7219-matrix-8x8"),
+        ("dot matrix", "max7219-matrix-4in1"),
+        ("8x8", "max7219-matrix-8x8"),
+        ("8x8", "max7219-matrix-4in1"),
+        ("fc-16", "max7219-matrix-8x8"),
+        ("fc-16", "max7219-matrix-4in1"),
+        ("rgb led", "led-5mm-rgb-cc"),
+        ("rgb led", "led-5mm-rgb-ca"),
+        ("common anode", "led-5mm-rgb-ca"),
+        ("common cathode", "led-5mm-rgb-cc"),
+        ("neopixel ring", "neopixel-ring-16"),
+        ("ws2812 ring", "neopixel-ring-16"),
+        ("joystick", "joystick-ky023"),
+        ("thumbstick", "joystick-ky023"),
+        ("tmp36", "tmp36"),
+        ("temperature", "tmp36"),
+        ("thermometer", "tmp36"),
+        ("sensor", "tmp36"),
+        ("analog", "tmp36"),
+        ("to-92", "tmp36"),
+        ("through-hole", "tmp36"),
+        ("keypad", "keypad-4x4"),
+        ("4x4", "keypad-4x4"),
+        ("membrane", "keypad-4x4"),
+        ("ws2812b", "neopixel-stick-8"),
+        ("sk6812", "neopixel-stick-8"),
+        ("arduino", "uno-board"),
+        ("arduino", "nano-board"),
+        ("pushbutton", "tactile-switch-6mm"),
+        ("push-button", "tactile-switch-6mm"),
+        ("opamp", "lm358-dip8"),
+        ("op-amp", "lm358-dip8"),
+        ("comparator", "lm358-dip8"),
+        ("photocell", "ldr-5mm"),
+        ("barometer", "gy-bmp280"),
+        ("altimeter", "bmp280"),
+        ("thermometer", "dht22"),
+        ("thermometer", "gy-bmp280"),
+        ("hygrometer", "dht22"),
+        ("pot", "potentiometer-wh148"),
+        ("dial", "potentiometer-wh148"),
+        ("speaker", "buzzer-12mm"),
+        ("beeper", "buzzer-12mm"),
+        ("595", "hc595-dip16"),
+        ("shiftregister", "hc595-dip16"),
+        ("dc-jack", "barrel-jack-dc21"),
+        ("dcjack", "barrel-jack-dc21"),
+        ("liquidcrystal", "lcd1602-i2c"),
+        ("7seg", "display-7seg-cc"),
+        ("7-seg", "display-7seg-cc"),
+        ("ky023", "joystick-ky023"),
+        ("ky040", "ky-040"),
+        ("rotary encoder", "ky-040"),
+        ("quadrature", "ky-040"),
+        ("esp32", "esp32s3-devkitc-1"),
+        ("esp32s3", "esp32s3-devkitc-1"),
+        ("board", "esp32s3-devkitc-1"),
+    ] {
+        let hits = search_parts(query);
+        assert!(
+            ids(&hits).contains(&want),
+            "query `{query}` missed `{want}` (got: {:?})",
+            ids(&hits)
+        );
+    }
+    for (query, never) in [
+        ("bme280", "gy-bmp280"),
+        ("bme280", "bmp280"),
+        ("piezo", "buzzer-12mm"),
+        ("nano", "display-7seg-ca"),
+        ("nano", "led-5mm-rgb-ca"),
+    ] {
+        let hits = search_parts(query);
+        assert!(
+            !ids(&hits).contains(&never),
+            "query `{query}` found `{never}`"
+        );
+    }
+}
