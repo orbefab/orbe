@@ -181,6 +181,10 @@ pub enum Setting {
     DmaBlockSize,
     /// A GDMA descriptor list that holds more or fewer bytes than the data phase sends.
     DmaLength,
+    /// GDMA fell behind a transfer it sends from PSRAM: a burst reached the FIFO after SPI2
+    /// needed its first byte. ESP-IDF's driver reports the underflow at the transfer's end, and
+    /// the model does not say what SPI2 sends after one, so the run ends there.
+    DmaUnderflow,
     /// A nonzero `SPI_WR_BIT_ORDER`, or `SPI_RD_BIT_ORDER` on a read.
     LsbFirst,
     /// `SPI_QPI_MODE`.
@@ -223,6 +227,7 @@ impl Setting {
             Setting::DmaPermission => "dma_permission",
             Setting::DmaBlockSize => "dma_block_size",
             Setting::DmaLength => "dma_length",
+            Setting::DmaUnderflow => "dma_underflow",
             Setting::LsbFirst => "lsb_first",
             Setting::Qpi => "qpi",
             Setting::Octal => "octal",
@@ -281,6 +286,14 @@ pub struct Transfer {
     pub pads: Pads,
 }
 
+/// When a transfer's data goes out on the wire: its first byte at `data`, and each next one
+/// `ticks_per_byte` later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Wire {
+    pub(crate) data: Tick,
+    pub(crate) ticks_per_byte: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Spi {
     /// 0 for SPI2, 1 for SPI3.
@@ -294,6 +307,8 @@ pub(crate) struct Spi {
     done_at: Option<Tick>,
     /// The transfers started and not yet taken, in the order they started.
     transfers: VecDeque<Transfer>,
+    /// The wire timing of the last transfer started.
+    wire: Option<Wire>,
 }
 
 impl Spi {
@@ -319,6 +334,7 @@ impl Spi {
             synced,
             done_at: None,
             transfers: VecDeque::new(),
+            wire: None,
         }
     }
 
@@ -387,8 +403,9 @@ impl Spi {
         self.settle(now);
         let start = offset == CMD && value & USR != 0 && !self.busy(now);
         if start {
-            let transfer = self.transfer(now, cpu, gpio, dma)?;
+            let (transfer, wire) = self.transfer(now, cpu, gpio, dma)?;
             self.done_at = Some(transfer.end);
+            self.wire = Some(wire);
             self.transfers.push_back(transfer);
         }
         let reg = &mut self.regs[(offset / 4) as usize];
@@ -475,7 +492,7 @@ impl Spi {
         cpu: u64,
         gpio: &Gpio,
         dma: impl FnOnce(usize) -> Result<Vec<u8>, Setting>,
-    ) -> Result<Transfer, Setting> {
+    ) -> Result<(Transfer, Wire), Setting> {
         if let Some(setting) = self.refused() {
             return Err(setting);
         }
@@ -545,14 +562,12 @@ impl Spi {
         } else {
             0
         };
-        let clocks = setup
+        let head = setup
             + phases
                 .iter()
                 .map(|phase| u64::from(phase.bits).div_ceil(u64::from(phase.lanes)))
-                .sum::<u64>()
-            + (8 * data.len() as u64).div_ceil(u64::from(data_lanes))
-            + read
-            + hold;
+                .sum::<u64>();
+        let clocks = head + (8 * data.len() as u64).div_ceil(u64::from(data_lanes)) + read + hold;
         let clock = self.reg(CLOCK);
         let divider = if clock & CLK_EQU_SYSCLK != 0 {
             1
@@ -564,10 +579,15 @@ impl Spi {
         } else {
             XTAL_HZ
         };
-        let ticks = clocks * divider * (TICK_HZ / source);
+        let clock_ticks = divider * (TICK_HZ / source);
+        let ticks = clocks * clock_ticks;
+        let wire = Wire {
+            data: Tick(now.0 + head * clock_ticks),
+            ticks_per_byte: 8 / u64::from(data_lanes) * clock_ticks,
+        };
         let signals = SIGNALS[self.port];
         let q = signals.lanes[1];
-        Ok(Transfer {
+        let transfer = Transfer {
             peripheral: NAMES[self.port],
             start: now,
             end: Tick(now.0 + ticks.div_ceil(cpu) * cpu),
@@ -585,7 +605,18 @@ impl Spi {
                     routed => routed,
                 }),
             },
-        })
+        };
+        Ok((transfer, wire))
+    }
+
+    /// The wire timing of the last transfer started.
+    pub(crate) fn wire(&self) -> Option<Wire> {
+        self.wire
+    }
+
+    /// Drops the transfer that started at `start`, which never reaches the bus's devices.
+    pub(crate) fn drop_started_at(&mut self, start: Tick) {
+        self.transfers.retain(|transfer| transfer.start != start);
     }
 
     /// Each output signal and the level its pads drive while it is routed: CS deasserted, SCLK

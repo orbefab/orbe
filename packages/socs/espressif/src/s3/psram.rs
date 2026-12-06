@@ -12,11 +12,12 @@
 //!   64 KB, 4-way set associative, 16/32/64-byte lines, first-in-first-out replacement per set)
 //!   that holds modified bytes in dirty lines until written back or evicted, and implements
 //!   `INVALIDATE`, `WRITEBACK`, and `CLEAN` per ESP32-S3 TRM v1.8 §3.3.3.3.
-//! - One SPI0 timeline that data cache fills, dirty writebacks and instruction cache fills share.
-//!   Each line transaction starts when the previous one leaves room, and the line reaches the
-//!   core a word at a time from word 0, as measured on the Guition JC3636K718 board
-//!   (ESP32-S3R8). [`PsramTiming`] says which parts come from the live SPI0 registers and which
-//!   are measured.
+//! - One SPI0 timeline that data cache fills, dirty writebacks, instruction cache fills and the
+//!   GDMA bursts that feed an SPI2 or SPI3 transfer from PSRAM share. Each transaction starts
+//!   when the previous one leaves room, first come first served, and a line reaches the core a
+//!   word at a time from word 0, as measured on the Guition JC3636K718 board (ESP32-S3R8).
+//!   [`PsramTiming`] says which parts come from the live SPI0 registers and which are measured,
+//!   and [`DmaStream`] when GDMA asks for each burst.
 //!
 //! Sources:
 //! - ESP32-S3 Series Datasheet v2.2 §4.1.2.3 (Cache): 32 KB or 64 KB 4-way set-associative DCache.
@@ -36,6 +37,7 @@ use std::sync::Arc;
 
 use orbe_xtensa::{PagedRam, Width};
 
+use super::clock::Tick;
 use super::flash::Flash;
 use super::icache::{self, ICache};
 
@@ -206,6 +208,13 @@ const WRITE_TAIL_TICKS: u64 = 5;
 const WORD_LATENCY_TICKS: u64 = 49;
 const FETCH_AHEAD_DELAY_TICKS: u64 = 2;
 
+/// The bytes a GDMA channel holds between external RAM and the peripheral: its L1, L2 and L3
+/// FIFOs, 24, 128 and 16 bytes (ESP32-S3 TRM v1.8 §3.4.4). On the JC3636K718 board an SPI2
+/// transfer from PSRAM at 80 MHz on four lanes, against data cache misses back to back, sent
+/// about 18 bursts (18.6 met a miss, and the misses lost 17) before it underflowed, which a
+/// full 168 bytes draining 6 bytes a burst behind the wire gives.
+pub(crate) const GDMA_FIFO_BYTES: u32 = 24 + 128 + 16;
+
 /// The most 4-byte words a line holds: a 64-byte data cache line.
 const MAX_LINE_WORDS: usize = 16;
 
@@ -223,6 +232,25 @@ pub(crate) struct PsramTiming {
     /// CPU cycles from the instruction fetch holding the last word of a line until it asks for
     /// the next line.
     pub(crate) fetch_ahead_delay: u64,
+    /// CPU cycles a GDMA burst of 16, 32 or 64 bytes from PSRAM holds SPI0: a read's phases
+    /// without the CS hold, and the read's tail. On the JC3636K718 board a data cache miss that
+    /// met a 32-byte burst waited 108 cycles more than one that did not, and a stream of misses
+    /// lost 919 misses to the bursts of a 32 KB transfer at 40 MHz and 922 at 20 MHz, about 108
+    /// cycles a burst at the board's 120-cycle miss. A fill less its 12-cycle CS hold is 109,
+    /// 1 over. That the CS hold is the part a burst leaves out is the model's reading of those
+    /// numbers, not a source's, and bursts of 16 and 64 bytes were not measured.
+    pub(crate) dma_burst: [u64; 3],
+}
+
+impl PsramTiming {
+    /// CPU cycles a GDMA burst of `block` bytes, 16, 32 or 64, holds SPI0.
+    pub(crate) fn dma_burst_cycles(&self, block: u32) -> u64 {
+        self.dma_burst[match block {
+            16 => 0,
+            32 => 1,
+            _ => 2,
+        }]
+    }
 }
 
 impl PsramTiming {
@@ -323,11 +351,18 @@ impl PsramTiming {
             (first_ticks + WORD_LATENCY_TICKS + w as u64 * word_ticks).div_ceil(cpu_ticks)
         });
 
+        let dma_burst = [16u64, 32, 64].map(|block| {
+            let ticks =
+                (head_spi + block / 2) * spi_ticks + (rd_dummy_core + cs_high_core) * core_ticks;
+            (ticks + READ_TAIL_TICKS).div_ceil(cpu_ticks)
+        });
+
         PsramTiming {
             fill_cycles: (fill_ticks + READ_TAIL_TICKS).div_ceil(cpu_ticks),
             writeback_cycles: (wb_ticks + WRITE_TAIL_TICKS).div_ceil(cpu_ticks),
             word_ready,
             fetch_ahead_delay: FETCH_AHEAD_DELAY_TICKS.div_ceil(cpu_ticks),
+            dma_burst,
         }
     }
 }
@@ -349,6 +384,165 @@ impl Spi0Queue {
         let start = at.max(self.free);
         self.free = start + cycles;
         start
+    }
+}
+
+/// One stretch of the bytes a GDMA OUT channel sends: `len` bytes from byte `at` of the
+/// transfer, from PSRAM at physical address `phys`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Segment {
+    pub(crate) at: u32,
+    pub(crate) len: u32,
+    pub(crate) phys: u32,
+}
+
+/// The bursts with which a GDMA OUT channel feeds an SPI2 or SPI3 transfer from PSRAM, each a
+/// transaction on SPI0's queue.
+///
+/// GDMA reads external RAM only in bursts of its block size (ESP32-S3 TRM v1.8 §3.4.9), here one
+/// block of the PSRAM a burst, and holds what it read in its FIFOs, [`GDMA_FIFO_BYTES`] in all
+/// (§3.4.4), until the peripheral takes it. From the start of its link it asks for one burst at
+/// a time: the next as soon as the last has landed and the FIFOs have room for it. SPI2 takes
+/// byte `n` when its clock starts to send it. A burst that lands after SPI2 needed its first
+/// byte underflows the transfer, and GDMA asks for no more. Bytes from internal SRAM take no
+/// SPI0 time and land when asked for. The model's bursts take SPI0 first come first served
+/// against the caches' transactions, and a burst goes first when both ask at one cycle, as the
+/// misses that met a burst on the JC3636K718 board each waited the whole 108 cycles.
+///
+/// The bursts are worked out lazily, from the state alone: before each transaction the caches
+/// ask for at cycle `now`, every burst that asked by `now` takes SPI0 first. So the bursts land
+/// the same however a run is split.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DmaStream {
+    /// 0 for SPI2, 1 for SPI3.
+    pub(crate) port: usize,
+    /// The tick the transfer started, which names it, and the tick it ends.
+    pub(crate) start: Tick,
+    pub(crate) end: Tick,
+    /// The CPU cycle it ends.
+    end_cycle: u64,
+    /// Its bytes from PSRAM, in the order sent. The others come from SRAM.
+    segments: Arc<[Segment]>,
+    /// The bytes it sends.
+    total: u32,
+    /// The bytes of a burst, and the CPU cycles one holds SPI0.
+    block: u32,
+    burst: u64,
+    /// The CPU cycle the channel's link started.
+    linked: u64,
+    /// The CPU cycle the first data byte goes out, and the ticks of each byte and of a CPU
+    /// cycle, from which byte `n` goes out at `data + n * ticks_per_byte / cpu_ticks`.
+    data: u64,
+    ticks_per_byte: u64,
+    cpu_ticks: u64,
+    /// The first byte not yet asked for, and the segment at or after it.
+    at: u32,
+    segment: usize,
+    /// The cycle the last burst landed.
+    landed: u64,
+    /// The next burst: the cycle it asks for SPI0, or `u64::MAX` when there is none, the byte it
+    /// ends at, and whether it reads PSRAM.
+    ask: u64,
+    next_end: u32,
+    next_psram: bool,
+    /// Whether a burst landed late.
+    underflow: bool,
+}
+
+/// What a transfer from PSRAM needs to build its [`DmaStream`].
+#[derive(Clone, Debug)]
+pub(crate) struct StreamPlan {
+    pub(crate) port: usize,
+    pub(crate) start: Tick,
+    pub(crate) end: Tick,
+    pub(crate) end_cycle: u64,
+    pub(crate) segments: Vec<Segment>,
+    pub(crate) total: u32,
+    pub(crate) block: u32,
+    pub(crate) linked: u64,
+    pub(crate) data: u64,
+    pub(crate) ticks_per_byte: u64,
+    pub(crate) cpu_ticks: u64,
+}
+
+impl DmaStream {
+    fn new(plan: StreamPlan, burst: u64) -> DmaStream {
+        let mut stream = DmaStream {
+            port: plan.port,
+            start: plan.start,
+            end: plan.end,
+            end_cycle: plan.end_cycle,
+            segments: plan.segments.into(),
+            total: plan.total,
+            block: plan.block,
+            burst,
+            linked: plan.linked,
+            data: plan.data,
+            ticks_per_byte: plan.ticks_per_byte,
+            cpu_ticks: plan.cpu_ticks.max(1),
+            at: 0,
+            segment: 0,
+            landed: plan.linked,
+            ask: u64::MAX,
+            next_end: 0,
+            next_psram: false,
+            underflow: false,
+        };
+        stream.plan();
+        stream
+    }
+
+    /// The CPU cycle SPI2 starts to send byte `n`.
+    #[inline]
+    fn leaves(&self, n: u32) -> u64 {
+        self.data + u64::from(n) * self.ticks_per_byte / self.cpu_ticks
+    }
+
+    /// Works out the next burst from `at`: up to the next block boundary of its PSRAM bytes, or
+    /// a block of SRAM bytes, and when it asks.
+    fn plan(&mut self) {
+        if self.underflow || self.at >= self.total {
+            self.ask = u64::MAX;
+            return;
+        }
+        while self
+            .segments
+            .get(self.segment)
+            .is_some_and(|segment| segment.at + segment.len <= self.at)
+        {
+            self.segment += 1;
+        }
+        let (end, psram) = match self.segments.get(self.segment) {
+            Some(segment) if segment.at <= self.at => {
+                let phys = segment.phys + (self.at - segment.at);
+                let to_boundary = self.block - phys % self.block;
+                ((self.at + to_boundary).min(segment.at + segment.len), true)
+            }
+            Some(segment) => ((self.at + self.block).min(segment.at), false),
+            None => ((self.at + self.block).min(self.total), false),
+        };
+        let room = match end.checked_sub(GDMA_FIFO_BYTES + 1) {
+            Some(gone) => self.leaves(gone),
+            None => self.linked,
+        };
+        self.next_end = end;
+        self.next_psram = psram;
+        self.ask = self.landed.max(room).max(self.linked);
+    }
+
+    /// Runs the next burst on `queue`, and works out the one after.
+    fn issue(&mut self, queue: &mut Spi0Queue) {
+        let landed = if self.next_psram {
+            queue.start(self.ask, self.burst) + self.burst
+        } else {
+            self.ask
+        };
+        if landed > self.leaves(self.at) {
+            self.underflow = true;
+        }
+        self.landed = landed;
+        self.at = self.next_end;
+        self.plan();
     }
 }
 
@@ -731,6 +925,10 @@ pub(crate) struct Psram {
     watch: Vec<Range<u32>>,
     /// The writes from the data cache or SPI1 that reached a range of `watch`, until taken.
     hits: Vec<Range<u32>>,
+    /// The GDMA streams that feed SPI2 and SPI3 transfers from PSRAM, until their transfers end.
+    streams: Vec<DmaStream>,
+    /// The earliest cycle one of `streams` asks for SPI0, `u64::MAX` when none does.
+    next_ask: u64,
 }
 
 impl Psram {
@@ -769,7 +967,80 @@ impl Psram {
             icache_timing,
             watch: Vec::new(),
             hits: Vec::new(),
+            streams: Vec::new(),
+            next_ask: u64::MAX,
         }
+    }
+
+    /// Starts the GDMA stream `plan` describes, which feeds a transfer from PSRAM.
+    pub(crate) fn stream(&mut self, plan: StreamPlan) {
+        let burst = self.timing.dma_burst_cycles(plan.block);
+        self.streams.push(DmaStream::new(plan, burst));
+        self.next_ask = self.next_ask.min(self.streams.last().expect("pushed").ask);
+    }
+
+    /// Whether a GDMA stream feeds a transfer that runs at `now`.
+    pub(crate) fn streams_at(&self, now: Tick) -> Option<usize> {
+        self.streams
+            .iter()
+            .find(|stream| stream.end > now)
+            .map(|stream| stream.port)
+    }
+
+    /// Runs on SPI0's queue every GDMA burst that asks for it by cycle `now`, before a
+    /// transaction the caches ask for at `now`.
+    #[inline]
+    fn settle(&mut self, now: u64) {
+        if now >= self.next_ask {
+            self.settle_streams(now);
+        }
+    }
+
+    fn settle_streams(&mut self, now: u64) {
+        loop {
+            let first = (0..self.streams.len())
+                .filter(|&k| self.streams[k].ask <= now)
+                .min_by_key(|&k| (self.streams[k].ask, self.streams[k].port));
+            let Some(k) = first else {
+                break;
+            };
+            self.streams[k].issue(&mut self.queue);
+        }
+        self.next_ask = self
+            .streams
+            .iter()
+            .map(|stream| stream.ask)
+            .min()
+            .unwrap_or(u64::MAX);
+    }
+
+    /// Ends the streams whose transfers have ended by `now`, which every core has reached, and
+    /// returns the first of them that underflowed, as its port and its transfer's start and
+    /// end.
+    pub(crate) fn finish_streams(&mut self, now: Tick) -> Option<(usize, Tick, Tick)> {
+        if self.streams.iter().all(|stream| stream.end > now) {
+            return None;
+        }
+        let mut underflowed: Option<(usize, Tick, Tick)> = None;
+        while let Some(k) = (0..self.streams.len())
+            .filter(|&k| self.streams[k].end <= now)
+            .min_by_key(|&k| (self.streams[k].end, self.streams[k].port))
+        {
+            // Every burst of the transfer asked by its end, unless it was already late.
+            let end_cycle = self.streams[k].end_cycle;
+            self.settle_streams(end_cycle);
+            let stream = self.streams.remove(k);
+            if (stream.underflow || stream.ask != u64::MAX) && underflowed.is_none() {
+                underflowed = Some((stream.port, stream.start, stream.end));
+            }
+        }
+        self.next_ask = self
+            .streams
+            .iter()
+            .map(|stream| stream.ask)
+            .min()
+            .unwrap_or(u64::MAX);
+        underflowed
     }
 
     /// The data cache and the PSRAM array behind it.
@@ -951,6 +1222,7 @@ impl Psram {
         let mut line = [0u8; 32];
         let line = &mut line[..self.icache_line_bytes() as usize];
         self.ram.read_bytes(phys, line);
+        self.settle(at);
         let timing = self.icache_timing;
         let start = self.queue.start(at, timing.fill_cycles);
         let cache = Arc::make_mut(self.icache.as_mut().expect("a running instruction cache"));
@@ -1108,6 +1380,7 @@ impl Psram {
         if let Some(hit) = self.dcache.load_hit(phys_addr, width, &self.timing, now) {
             return hit;
         }
+        self.settle(now);
         let timing = self.timing;
         let mut queue = self.queue;
         let (dcache, mut ram) = self.split();
@@ -1120,6 +1393,7 @@ impl Psram {
     /// `wait_cycles`.
     #[inline]
     pub(crate) fn store(&mut self, phys_addr: u32, width: Width, value: u32, now: u64) -> u64 {
+        self.settle(now);
         let timing = self.timing;
         let mut queue = self.queue;
         let (dcache, mut ram) = self.split();
@@ -1227,12 +1501,17 @@ mod tests {
         assert_eq!(t.writeback_cycles, 100);
         assert_eq!(t.word_ready[..8], [80, 86, 92, 98, 104, 110, 116, 122]);
         assert_eq!(t.fetch_ahead_delay, 1);
+        // A GDMA burst holds SPI0 for a fill less its CS hold, 4 SPI clocks, 24 ticks:
+        // 32 bytes 228 - 24 + 14 = 218 ticks -> 109 cycles, and 8 SPI clocks less or more for
+        // 16 or 64 bytes.
+        assert_eq!(t.dma_burst, [85, 109, 157]);
         // The tuning point orbe's sampling eye picks, extra dummy 2, costs one MSPI core clock
         // more on every read: 1.5 CPU cycles, rounded up.
         let t = PsramTiming::compute(idf_80m_spi0(0xb), 32, 2);
         assert_eq!(t.fill_cycles, 123);
         assert_eq!(t.writeback_cycles, 100);
         assert_eq!(t.word_ready[..8], [82, 88, 94, 100, 106, 112, 118, 124]);
+        assert_eq!(t.dma_burst_cycles(32), 111);
         // A 16-byte line holds SPI0 8 SPI clocks less, and its words arrive as before.
         let t16 = PsramTiming::compute(idf_80m_spi0(0xb), 16, 2);
         assert_eq!(t16.fill_cycles, 123 - 24);
@@ -1325,6 +1604,69 @@ mod tests {
         assert_eq!(wait, 2 * t.fill_cycles - 10 + t.word_ready[0]);
         // Long after, SPI0 is idle again.
         assert_eq!(psram.load(0x0060, Width::Word, 5000).1, t.word_ready[0]);
+    }
+
+    /// A stream from linked cycle 0 whose data leaves from cycle `data`, one byte every 12
+    /// cycles (40 MHz on four lanes at 240 MHz), with `segments` from PSRAM in 32-byte bursts.
+    fn plan(data: u64, total: u32, segments: Vec<Segment>) -> StreamPlan {
+        StreamPlan {
+            port: 0,
+            start: Tick(0),
+            end: Tick(2 * (data + 12 * u64::from(total))),
+            end_cycle: data + 12 * u64::from(total),
+            segments,
+            total,
+            block: 32,
+            linked: 0,
+            data,
+            ticks_per_byte: 24,
+            cpu_ticks: 2,
+        }
+    }
+
+    #[test]
+    fn gdma_bursts_queue_on_spi0_first_come_first_served() {
+        let mut psram = Psram::new(PsramKind::Octal8Mb);
+        let t = psram.timing();
+        let burst = t.dma_burst_cycles(32);
+        let segment = Segment {
+            at: 0,
+            len: 4096,
+            phys: 0x1_0000,
+        };
+        psram.stream(plan(10_000, 4096, vec![segment]));
+        // The FIFOs fill from cycle 0, 168 bytes, 5 bursts one after another, and the sixth asks
+        // once SPI2 has sent byte 23, which frees room for bytes 160 to 191. A miss at cycle 0
+        // waits for the first, which asked at the same cycle, and the second then waits for the
+        // miss.
+        assert_eq!(psram.load(0, Width::Word, 0).1, burst + t.word_ready[0]);
+        // A miss at the cycle the sixth asks waits for it: the burst goes first.
+        let sixth = 10_000 + 23 * 12;
+        psram.load(0x100, Width::Word, sixth - 200);
+        let wait = psram.load(0x200, Width::Word, sixth).1;
+        assert_eq!(wait, burst + t.word_ready[0]);
+        // The bursts kept up, so the transfer ends clean.
+        assert_eq!(psram.finish_streams(Tick(2 * (10_000 + 12 * 4096))), None);
+
+        // A transfer whose data starts before its first burst can land underflows, and bytes
+        // from SRAM between its PSRAM stretches take no SPI0 time.
+        let mut psram = Psram::new(PsramKind::Octal8Mb);
+        let from = |at| {
+            vec![Segment {
+                at,
+                len: 64,
+                phys: 0,
+            }]
+        };
+        psram.stream(plan(10, 192, from(0)));
+        let end = Tick(2 * (10 + 12 * 192));
+        assert_eq!(psram.finish_streams(Tick(end.0 - 1)), None);
+        assert_eq!(psram.finish_streams(end), Some((0, Tick(0), end)));
+        let mut psram = Psram::new(PsramKind::Octal8Mb);
+        psram.stream(plan(1_000, 192, from(64)));
+        psram.finish_streams(end);
+        // Two bursts from cycle 0, so SPI0 is free from then.
+        assert_eq!(psram.load(0x400, Width::Word, 2 * burst).1, t.word_ready[0]);
     }
 
     #[test]

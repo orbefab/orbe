@@ -385,6 +385,9 @@ pub struct Esp32s3 {
     /// The PC after the store that started the last I2C0 or I2C1 transfer, which a setting the
     /// transfer meets later names.
     i2c_pc: [Pc; 2],
+    /// The PC after the store that started the last SPI2 or SPI3 transfer GDMA fed from PSRAM,
+    /// which an underflow names.
+    spi_pc: [Pc; 2],
     /// The PC after the store that started the last RMT transmission, which a transmission
     /// that never ends names.
     rmt_pc: Pc,
@@ -716,6 +719,10 @@ impl Esp32s3 {
                 core: CoreId::Pro,
                 pc: 0,
             }; 2],
+            spi_pc: [Pc {
+                core: CoreId::Pro,
+                pc: 0,
+            }; 2],
             rmt_pc: Pc {
                 core: CoreId::Pro,
                 pc: 0,
@@ -771,6 +778,7 @@ impl Esp32s3 {
                 .is_none_or(|sleep| sleep.cursor == sleep.entered)
             {
                 self.soc.settle_aes(self.now());
+                self.settle_spi_dma();
                 self.settle_ledc();
                 self.settle_i2c(limit);
                 self.settle_rmt();
@@ -901,6 +909,12 @@ impl Esp32s3 {
             for port in 0..2 {
                 if let Some(core) = self.soc.i2c_started[port].take() {
                     self.i2c_pc[port] = Pc {
+                        core,
+                        pc: self.cores.core(core).pc(),
+                    };
+                }
+                if let Some(core) = self.soc.spi_started[port].take() {
+                    self.spi_pc[port] = Pc {
                         core,
                         pc: self.cores.core(core).pc(),
                     };
@@ -1042,6 +1056,22 @@ impl Esp32s3 {
                 self.soc.gpio.set_signal(signal, edge.level);
                 self.soc.note_pcnt_pins(edge.at);
             }
+        }
+    }
+
+    /// Ends the GDMA streams from PSRAM whose SPI2 or SPI3 transfers have ended at a tick whose
+    /// instructions have all run. One that underflowed ends the run at its transfer's end, where
+    /// ESP-IDF's driver reads the underflow, naming the PC after the store that started it. The
+    /// transfer never reaches the bus's devices, as the model does not say what SPI2 sent after
+    /// the underflow.
+    fn settle_spi_dma(&mut self) {
+        let Some((port, start, end)) = self.soc.finish_spi_dma(self.now()) else {
+            return;
+        };
+        if self.fault.is_none_or(|(at, _)| end < at) {
+            self.soc.spi[port].drop_started_at(start);
+            let fault = Fault::Setting(spi2::NAMES[port], Setting::DmaUnderflow, self.spi_pc[port]);
+            self.fault = Some((end, fault));
         }
     }
 
