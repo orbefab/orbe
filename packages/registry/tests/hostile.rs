@@ -131,6 +131,35 @@ fn every_text_file_a_project_gets_is_checked_whatever_the_case_of_its_extension(
 }
 
 #[test]
+fn a_licence_may_hold_form_feeds_and_no_other_control_character() {
+    let pages = "GNU LESSER GENERAL PUBLIC LICENSE\n\u{c}\n  0. Additional Definitions.\n";
+    for path in ["firmware/LICENSE-runtime", "LICENSE-rom", "LICENSE"] {
+        assert_eq!(text_problem(path, pages.as_bytes()), None, "{path}");
+        for hostile in ["\u{1b}[2J", "\u{9b}31m", "\r", "\u{7}"] {
+            let text = format!("{pages}{hostile}\n");
+            let problem = text_problem(path, text.as_bytes());
+            assert!(
+                problem.is_some_and(|p| p.contains("control character")),
+                "{path} {hostile:?}"
+            );
+        }
+        assert!(text_problem(path, b"\xff\xfe").is_some(), "{path}");
+    }
+    for path in [
+        "README.md",
+        "firmware/NOTICE",
+        "firmware/app/app.ino",
+        "LICENSE-notes.md",
+    ] {
+        let problem = text_problem(path, pages.as_bytes());
+        assert!(
+            problem.is_some_and(|p| p.contains("control character")),
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn a_json_file_that_does_not_parse_is_refused_before_its_escapes_hide() {
     let problem = text_problem("part.jsonc", br#"{ "a": "\u001b[31m" "#).unwrap();
     assert!(problem.starts_with("is not JSON"), "{problem}");

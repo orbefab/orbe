@@ -1610,4 +1610,26 @@ fn registry_text_with_a_control_character_is_refused_and_never_printed() {
         "is `README.md`, which holds a control character, and registry text holds none but newline and tab",
     );
     assert!(is_empty(project.path()));
+
+    let (_tmp, reg) = cloned_registry();
+    rewrite_record(&reg, "nano-button-led", |record| {
+        let text = stored_file(&reg, record, "firmware/LICENSE-runtime");
+        assert!(
+            text.contains('\u{c}'),
+            "the GCC licence text breaks its pages"
+        );
+        put_file(
+            &reg,
+            record,
+            "firmware/LICENSE-runtime",
+            format!("{text}{ESC}\n").as_bytes(),
+        );
+    });
+    refused(
+        project.path(),
+        &["add", "nano-button-led"],
+        &reg,
+        "is `firmware/LICENSE-runtime`, which holds a control character, and a licence holds none but newline, tab and form feed",
+    );
+    assert!(is_empty(project.path()));
 }

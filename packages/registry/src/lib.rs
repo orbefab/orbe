@@ -713,9 +713,11 @@ fn block_files_problem(item: &Item) -> Result<(), String> {
 }
 
 /// Why the file at `path`, with `bytes`, is not text a registry serves. A `.jsonc`, `.json`,
-/// `.md`, `.test`, `.screen`, `.ino`, `.h`, `.c` or `.cpp` file, in any case, and a `NOTICE`,
-/// is text orbe reads or a project shows, so it is UTF-8 with no [`control_char`], written or,
-/// in JSON, escaped. A `.json` or `.jsonc` file parses. `None` for every other file.
+/// `.md`, `.test`, `.screen`, `.ino`, `.h`, `.c` or `.cpp` file, in any case, a `NOTICE`, and a
+/// `LICENSE` or `LICENSE-<name>` with none of those extensions, is text orbe reads or a project
+/// shows, so it is UTF-8 with no [`control_char`], written or, in JSON, escaped. Such a licence
+/// may also hold a form feed, since the LGPL and GCC licence texts break their pages with one.
+/// A `.json` or `.jsonc` file parses. `None` for every other file.
 pub fn text_problem(path: &str, bytes: &[u8]) -> Option<String> {
     let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
     let extension = name
@@ -726,12 +728,23 @@ pub fn text_problem(path: &str, bytes: &[u8]) -> Option<String> {
     let text_kinds = [
         "jsonc", "json", "md", "test", "screen", "ino", "h", "c", "cpp",
     ];
-    if !text_kinds.contains(&extension.as_str()) && name != "NOTICE" {
+    let text_kind = text_kinds.contains(&extension.as_str());
+    let licence = !text_kind && (name == "LICENSE" || name.starts_with("LICENSE-"));
+    if !text_kind && name != "NOTICE" && !licence {
         return None;
     }
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Some("is not UTF-8 text".to_string());
     };
+    if licence {
+        if control_char(&text.replace('\u{c}', "")).is_some() {
+            return Some(
+                "holds a control character, and a licence holds none but newline, tab and form feed"
+                    .to_string(),
+            );
+        }
+        return None;
+    }
     if control_char(text).is_some() {
         return Some(
             "holds a control character, and registry text holds none but newline and tab"
