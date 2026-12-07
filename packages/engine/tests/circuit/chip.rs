@@ -359,12 +359,19 @@ fn a_flip_that_changes_no_drive_cuts_the_step_without_a_restart() {
         "the step after {trig} is {} ps",
         times[k + 1] - trig
     );
-    // An output edge restarts on a 1 ns step, which the comparator crossing back 1 ps later cuts.
+    // An output edge restarts, and the comparator crossing back 1 ps later cuts its first step.
+    // That crossing restarts again, and its first step tries the one planned before the edge,
+    // which the step's filtered estimate lets through.
     let (fall, Level::Low) = edges(&results, "#u1.logic.out")[0] else {
         panic!();
     };
     let k = row(&results, fall);
-    assert_eq!(times[k + 1..k + 3], [fall + 1, fall + 1_001]);
+    assert_eq!(times[k + 1], fall + 1);
+    assert!(
+        times[k + 2] - times[k + 1] > 1_000,
+        "the step after the crossing is {} ps",
+        times[k + 2] - times[k + 1]
+    );
     assert_eq!(
         edges(&results, "#u1.logic.thres")[..2],
         [(fall, Level::High), (fall + 1, Level::Low)]

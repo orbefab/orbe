@@ -30,7 +30,7 @@ use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, S
 use crate::observe::{self, Columns};
 use crate::op;
 use crate::ratings::{Ratings, Sample, StepRows, SupplyMark, Timing};
-use crate::step::Plan;
+use crate::step::{Lengthen, Lengthened, Plan};
 use crate::tran::{Breakpoints, Outcome, Record, Rows};
 use crate::watch::{self, Levels};
 
@@ -212,6 +212,14 @@ pub(crate) struct Landing {
     /// The step was the first of a segment a chip's or a core's edge started, planned from its
     /// stores' slopes.
     estimated: bool,
+    /// The step was the first of such a segment, lengthened, and it landed past what its
+    /// stores' slopes allow. Its integral reads its end over the whole step.
+    stepped_over: bool,
+    /// The store that set what the stores' slopes allow, when the step was the first of such
+    /// a segment and its first try was lengthened past it.
+    lengthened: Option<usize>,
+    /// Tries rejected for their error before this one.
+    rejected: u32,
 }
 
 /// What set a landing's step, for [`RunStats`].
@@ -329,6 +337,12 @@ pub struct Session {
     pub(crate) plan: Plan,
     /// The plan is the first step of a segment a chip's or a core's edge started.
     estimated: bool,
+    /// The plan is that first step, lengthened past what its stores' slopes allow.
+    lengthened: Option<Lengthened>,
+    /// How each store's lengthened first steps fared.
+    lengthen: Lengthen,
+    /// The buffers the step's error estimate reuses.
+    filter: lte::Filter,
     pub(crate) stats: RunStats,
     leaders: Leaders,
     /// The run's steps, restarts and event probes solve on this. A row inside a span and
@@ -678,6 +692,7 @@ impl Session {
             ..RunStats::default()
         };
         let leaders = Leaders::new(&stores);
+        let lengthen = Lengthen::new(stores.len());
         let predictor = predict::Predictor::new(actives.cores());
         let mut session = Session {
             circuit,
@@ -689,6 +704,9 @@ impl Session {
             actives,
             plan: Plan::RESTART,
             estimated: false,
+            lengthened: None,
+            lengthen,
+            filter: lte::Filter::default(),
             stats,
             leaders,
             solver,
@@ -1197,7 +1215,10 @@ impl Session {
                     }
                 };
                 let mut integrals = self.integrals.clone();
-                let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
+                let left = match next.stepped_over {
+                    true => &values,
+                    false => accepted.restart_row.as_ref().unwrap_or(&accepted.row),
+                };
                 trapezoid(&mut integrals, (accepted.at, left), (*now, &values));
                 (*now, values, interpolated, integrals)
             }
@@ -1528,6 +1549,9 @@ impl Session {
         let work = self.solver.work;
         let max_step = self.transient.max_step;
         let mut first = true;
+        // The first try that converged, and the tries rejected for their error.
+        let mut first_try = None;
+        let mut rejected = 0u32;
         loop {
             if self.solver.work - work > self.budget.work {
                 return Err(Diagnostic::SolverStepWork {
@@ -1594,7 +1618,7 @@ impl Session {
             match tried {
                 Ok(converged) => {
                     let past = if euler { &Past::Start } else { &accepted.past };
-                    let error = lte::error(
+                    let error = lte::filtered_error(
                         &self.stores,
                         past,
                         accepted.at,
@@ -1602,7 +1626,9 @@ impl Session {
                         h,
                         (&converged.iterate.solution, &converged.moved),
                         &accepted.ranges,
+                        (&mut self.solver, circuit.layout.size(), &mut self.filter),
                     );
+                    let first_h = *first_try.get_or_insert(h);
                     // A step of 1 ps is accepted whatever its error.
                     if error.ratio > 1.0 && h > 1 {
                         self.stats.rejections += 1;
@@ -1612,6 +1638,7 @@ impl Session {
                             self.leaders.rejecting[worst] += 1;
                         }
                         plan = Plan::rejected(h, error.ratio, error.order);
+                        rejected += 1;
                         continue;
                     }
                     self.stats.landing_iterations += solved;
@@ -1671,6 +1698,14 @@ impl Session {
                         euler,
                         limit: if cut { Limit::Watch } else { limit },
                         estimated: self.estimated,
+                        stepped_over: self
+                            .lengthened
+                            .is_some_and(|l| at.as_ps() - accepted.at.as_ps() > l.allowed),
+                        rejected,
+                        lengthened: self
+                            .lengthened
+                            .filter(|l| first_h > l.allowed)
+                            .map(|l| l.store),
                     });
                 }
                 Err(Failure::Singular { row }) => {
@@ -1768,8 +1803,14 @@ impl Session {
             |k, output| self.actives.read(k, output),
         );
         // A refused step ends on the accepted row, so it is not counted. The count is before
-        // the restart solve, so a failed restart still includes the landing it ends on.
-        let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
+        // the restart solve, so a failed restart still includes the landing it ends on. A first
+        // step that landed past what its stores' slopes allow reads its end at both ends: the
+        // restart row holds every store across the edge, and the step's formula, backward Euler,
+        // reads its end over the whole step.
+        let left = match landing.stepped_over {
+            true => &landing.row,
+            false => accepted.restart_row.as_ref().unwrap_or(&accepted.row),
+        };
         trapezoid(
             &mut self.integrals,
             (accepted.at, left),
@@ -1797,7 +1838,18 @@ impl Session {
             euler,
             limit: _,
             estimated: _,
+            stepped_over: _,
+            lengthened,
+            rejected,
         } = landing;
+        if let (Some(store), Some(tried)) = (lengthened, self.lengthened) {
+            self.lengthen.fared(
+                store,
+                at.as_ps() - accepted.at.as_ps(),
+                tried.allowed,
+                rejected,
+            );
+        }
         let circuit = &self.circuit;
         let stores = &self.stores;
         let transient = &self.transient;
@@ -1913,6 +1965,7 @@ impl Session {
                 _ => ranges,
             };
             self.estimated = false;
+            self.lengthened = None;
             self.plan = match (smooth, scheduled) {
                 (true, _) => {
                     if let Some(worst) = paced {
@@ -1935,7 +1988,18 @@ impl Session {
                         self.leaders.restart_pacing[store] += 1;
                     }
                     self.estimated = !euler;
-                    Plan::driven(estimate, transient.max_step)
+                    let allowed = Plan::driven(estimate, transient.max_step).h;
+                    let longer = planned().h;
+                    // The filtered estimate may find the jump decayed within the step planned
+                    // before the edge, so the first try takes that, when the store that set
+                    // `allowed` is not waiting after a long try that fared badly.
+                    match store {
+                        Some(store) if longer > allowed && !euler && self.lengthen.tries(store) => {
+                            self.lengthened = Some(Lengthened { allowed, store });
+                            Plan { h: longer }
+                        }
+                        _ => Plan { h: allowed },
+                    }
                 }
             };
             let past = match smooth && !euler {
@@ -1980,6 +2044,7 @@ impl Session {
                 held_by(&mut self.stats);
             }
             self.estimated = false;
+            self.lengthened = None;
             self.plan = if euler { Plan::RESTART } else { planned() };
             let mut cycles = accepted.cycles.clone();
             if let Some(fault) = cycles.note(

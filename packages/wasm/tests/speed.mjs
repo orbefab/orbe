@@ -1,5 +1,6 @@
-// Times every Block of a registry build in the package's worker.js, in headless Chromium, and
-// fails when a Worker median misses its play-rate bar or first-picture budget. Each run is one
+// Times every Block of a registry build, and each test scene SCENES names, in the package's
+// worker.js, in headless Chromium, and fails when a Worker median misses its play-rate bar or
+// first-picture budget. Each run is one
 // row, and the report is made from rows. A Worker run is the page's dedicated Worker, unthrottled.
 // A main-thread run imports the same worker.js on the page under Chrome's 4x CPU throttle, which
 // does not reach a Worker, and prints an ALARM line below 1.25x without failing the run. Runs are
@@ -43,6 +44,23 @@ const ids = JSON.parse(await readFile(index, "utf8"))
   .items.filter((row) => row.type === "block")
   .map((row) => row.name)
   .filter((name, i, all) => all.indexOf(name) === i);
+// Scenes timed beside the Blocks that no Block holds. Each is a Block's files with its scene.jsonc
+// replaced by the file named, here in tests/speed, and the parts of the Blocks named added. Its
+// Worker run is held to its own `bar` instead of the Worker bar, and it has no main-thread run.
+// - uno-lcd1602 is nano-lcd1602's sketch on an Uno, whose 5 V rail runs through Q1. Each of the
+//   LCD's pin edges loads that rail, and the steps after it once crept through Q1's 15 ps mode.
+//   It takes 5.2 times as long as nano-lcd1602, so about 0.21x where nano-lcd1602 plays 1.1x. It
+//   took 12.7 times as long, about 0.09x, before the error estimate after an edge was filtered.
+const SCENES = {
+  "uno-lcd1602": { block: "nano-lcd1602", scene: "uno-lcd1602.jsonc", parts: ["uno-button-led"], bar: 0.15 },
+};
+for (const id of Object.keys(SCENES)) {
+  if (ids.includes(id)) {
+    console.error(`speed: SCENES names ${id}, which is also a Block`);
+    process.exit(2);
+  }
+}
+ids.push(...Object.keys(SCENES));
 if (profiled !== undefined && !ids.includes(profiled)) {
   console.error(`speed: the registry has no Block ${profiled}. It has ${ids.join(", ")}`);
   process.exit(2);
@@ -79,10 +97,22 @@ for (const id of Object.keys(EXEMPT)) {
   }
 }
 const measured = ids.filter((id) => !id.startsWith("devkitc-"));
-const modesFor = (id) => (EXEMPT[id]?.rate === undefined ? Object.entries(MODES) : [["worker", MODES.worker]]);
+const modesFor = (id) =>
+  EXEMPT[id]?.rate === undefined && SCENES[id] === undefined ? Object.entries(MODES) : [["worker", MODES.worker]];
+/** A test scene's files: its Block's, its own scene.jsonc, and the parts of the Blocks it names. */
+async function sceneFiles({ block, scene, parts }) {
+  const { files } = await loadBlock(index, block, readBytes);
+  files.set("scene.jsonc", await readBytes(resolve(import.meta.dirname, "speed", scene)));
+  for (const from of parts) {
+    const more = (await loadBlock(index, from, readBytes)).files;
+    for (const [path, bytes] of more) if (path.startsWith("parts/")) files.set(path, bytes);
+  }
+  return files;
+}
+
 const blocks = new Map();
 for (const id of ids) {
-  const { files } = await loadBlock(index, id, readBytes);
+  const files = SCENES[id] === undefined ? (await loadBlock(index, id, readBytes)).files : await sceneFiles(SCENES[id]);
   blocks.set(id, JSON.stringify([...files].map(([path, bytes]) => [path, Buffer.from(bytes).toString("base64")])));
 }
 
@@ -193,7 +223,9 @@ const firstPictureExempt = measured.filter((id) => EXEMPT[id]?.firstPicture !== 
 if (firstPictureExempt.length > 0) {
   console.log(`speed: exempt from first-picture budget: ${firstPictureExempt.map((id) => `${id} (${EXEMPT[id].firstPicture})`).join(", ")}`);
 }
-console.log(`speed: Chromium ${browser.version()}, ${measured.length} Blocks, ${RUNS} runs each, ${SIM_MS} simulated ms after ${WARM_MS} ms. Load ${load()}`);
+const scenes = Object.keys(SCENES);
+console.log(`speed: test scenes ${scenes.map((id) => `${id} (Worker bar ${SCENES[id].bar}x)`).join(", ")}`);
+console.log(`speed: Chromium ${browser.version()}, ${measured.length - scenes.length} Blocks and ${scenes.length} test scenes, ${RUNS} runs each, ${SIM_MS} simulated ms after ${WARM_MS} ms. Load ${load()}`);
 const rows = [];
 for (let run = 0; run < RUNS; run += 1) {
   for (const block of measured) {
@@ -220,7 +252,9 @@ const cells = measured.flatMap((block) =>
       const fp = matching.map((r) => r.firstPictureMs).sort((a, b) => a - b);
       firstPicture = { median: fp[Math.floor(fp.length / 2)], min: fp[0], max: fp[fp.length - 1] };
     }
-    return { block, how, median, min: ms[0], max: ms[ms.length - 1], x: 1000 / median, firstPicture };
+    const own = SCENES[block]?.bar;
+    const bar = own ?? how.bar;
+    return { block, how: { ...how, bar }, median, min: ms[0], max: ms[ms.length - 1], x: 1000 / median, firstPicture };
   }),
 );
 const width = Math.max(...measured.map((id) => id.length));

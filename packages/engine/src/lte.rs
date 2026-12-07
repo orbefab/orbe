@@ -15,8 +15,9 @@ use orbe_model::Time;
 use crate::netlist::{Model, Netlist};
 
 use crate::element;
-use crate::mna::{Layout, Node, Solution};
+use crate::mna::{Layout, Node, Solution, Solver};
 use crate::newton::{ABSTOL, Integration, RELTOL, VNTOL};
+use crate::step::Plan;
 
 /// The share of its range a store's state may be off by on one step. On a decay BDF2's error
 /// has one sign on every step, so the errors of the few hundred steps of a swing add up. At this
@@ -321,6 +322,8 @@ pub(crate) enum Past {
     Two {
         before: (Time, Solution),
         older: (Time, Solution),
+        /// `older` is the segment's start, whose slopes the restart solve set.
+        fresh: bool,
     },
 }
 
@@ -338,10 +341,12 @@ impl Past {
             Past::One { start } => Past::Two {
                 before: (at, last),
                 older: start,
+                fresh: true,
             },
             Past::Two { before, .. } => Past::Two {
                 before: (at, last),
                 older: before,
+                fresh: false,
             },
         }
     }
@@ -451,7 +456,7 @@ impl Ranges {
 }
 
 /// A step's local truncation error.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Error {
     /// The worst store's error over its tolerance. At most 1 accepts.
     pub(crate) ratio: f64,
@@ -484,24 +489,194 @@ pub(crate) fn error(
     (next, moved): (&Solution, &[f64]),
     ranges: &Ranges,
 ) -> Error {
-    let h = seconds(h_ps);
-    let since = |then: Time| seconds(at.as_ps() - then.as_ps());
+    let step = Step {
+        past,
+        at,
+        last,
+        h_ps,
+        next,
+        moved,
+    };
     let mut ratio = 0.0f64;
     let mut worst = None;
-    for (k, (store, (&(lo, hi), &until))) in stores
+    for (k, (store, (&span, &until))) in stores
         .stores
         .iter()
         .zip(ranges.spans.iter().zip(&ranges.until))
         .enumerate()
     {
-        let x0 = store.state(last);
-        let x = store.state(next);
+        let (error, tolerance) = step.estimate(store, span, until);
+        let over = error.abs() / tolerance;
+        if over > ratio {
+            worst = Some(k);
+        }
+        ratio = ratio.max(over);
+    }
+    Error {
+        ratio,
+        worst,
+        order: past.order(),
+    }
+}
+
+/// [`error`], with each estimate that reads a segment's start filtered through the step's own
+/// matrix, Shampine's filter for a stiff formula: `(c0 C / h + G)^-1 (c0 C / h) e`, `c0` being
+/// the formula's coefficient on the step's end, 1 for backward Euler. A part of the estimate on
+/// a mode much faster than the step shrinks by about that mode's time constant over the step,
+/// which is how far the L-stable formula leaves it, and a part on a mode much slower keeps its
+/// size. The tolerances are `error`'s.
+///
+/// The start's slopes are the restart solve's, which holds every store across the edge, so they
+/// carry the whole jump the edge gives a store, also on a mode that decays within picoseconds.
+/// Unfiltered, the estimate of a step that reads them charges that jump at the step's length,
+/// and the run creeps through the first nanosecond after the edge at the mode's own pace. So
+/// the filter runs twice on the steps whose predictor reads the start's slope, backward Euler
+/// and BDF2 with one point before, and once on the first BDF2 step through the start. Later
+/// steps read none of it, and their estimate is `error`'s. So is the estimate of a step that
+/// `error` already lets grow by the most a step may, which the filter cannot let grow more.
+/// The second pass is left out when the first left the worst ratio above half of what it was,
+/// which a jump with no fast mode in it does, or already lets the step grow by the most.
+/// `solver` holds the factors of the step's last Newton iteration, and `size` is the system's.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn filtered_error(
+    stores: &Stores,
+    past: &Past,
+    at: Time,
+    last: &Solution,
+    h_ps: u64,
+    (next, moved): (&Solution, &[f64]),
+    ranges: &Ranges,
+    (solver, size, filter): (&mut Solver, usize, &mut Filter),
+) -> Error {
+    let passes = match past {
+        Past::Start | Past::One { .. } => 2,
+        Past::Two { fresh: true, .. } => 1,
+        Past::Two { fresh: false, .. } => 0,
+    };
+    if passes == 0 {
+        return error(stores, past, at, last, h_ps, (next, moved), ranges);
+    }
+    let step = Step {
+        past,
+        at,
+        last,
+        h_ps,
+        next,
+        moved,
+    };
+    let Filter {
+        errors,
+        tolerances,
+        b,
+    } = filter;
+    errors.clear();
+    tolerances.clear();
+    for (store, (&span, &until)) in stores
+        .stores
+        .iter()
+        .zip(ranges.spans.iter().zip(&ranges.until))
+    {
+        let (error, tolerance) = step.estimate(store, span, until);
+        errors.push(error);
+        tolerances.push(tolerance);
+    }
+    let order = past.order();
+    let plain = worst(errors, tolerances, order);
+    if Plan::grows_at_cap(plain.ratio, order) {
+        return plain;
+    }
+    let h = seconds(h_ps);
+    let c0 = match past {
+        Past::Start => 1.0,
+        Past::One { start: (then, _) }
+        | Past::Two {
+            before: (then, _), ..
+        } => {
+            let w = h / seconds(at.as_ps() - then.as_ps());
+            (1.0 + 2.0 * w) / (1.0 + w)
+        }
+    };
+    let mut filtered = plain;
+    for _ in 0..passes {
+        b.clear();
+        b.resize(size, 0.0);
+        // A capacitor's companion row reads `i - g v`, and an inductor's `i - v / g`. A state
+        // off by `e` moves the first's right side by `-g e` and the second's by `e`.
+        for (store, &e) in stores.stores.iter().zip(errors.iter()) {
+            b[store.branch] += match store.inductor {
+                false => -c0 * store.size / h * e,
+                true => e,
+            };
+        }
+        let Some(y) = solver.resolve(b) else {
+            return plain;
+        };
+        for (store, e) in stores.stores.iter().zip(errors.iter_mut()) {
+            *e = store.state(&y);
+        }
+        let pass = worst(errors, tolerances, order);
+        // A pass that leaves the worst ratio above half of what it was found no fast mode in
+        // the estimate, and a second pass would find none either.
+        let done = pass.ratio > 0.5 * filtered.ratio || Plan::grows_at_cap(pass.ratio, order);
+        filtered = pass;
+        if done {
+            break;
+        }
+    }
+    filtered
+}
+
+/// The worst of `errors` over their `tolerances`, the first of any tie.
+fn worst(errors: &[f64], tolerances: &[f64], order: u32) -> Error {
+    let mut ratio = 0.0f64;
+    let mut worst = None;
+    for (k, (e, t)) in errors.iter().zip(tolerances).enumerate() {
+        let over = e.abs() / t;
+        if over > ratio {
+            worst = Some(k);
+        }
+        ratio = ratio.max(over);
+    }
+    Error {
+        ratio,
+        worst,
+        order,
+    }
+}
+
+/// [`filtered_error`]'s buffers, kept between steps so a step allocates nothing.
+#[derive(Debug, Default)]
+pub(crate) struct Filter {
+    errors: Vec<f64>,
+    tolerances: Vec<f64>,
+    b: Vec<f64>,
+}
+
+/// A step of `h_ps` from `last` at `at` to `next`, with how far its last Newton iteration
+/// moved each unknown, and the points before it.
+struct Step<'a> {
+    past: &'a Past,
+    at: Time,
+    last: &'a Solution,
+    h_ps: u64,
+    next: &'a Solution,
+    moved: &'a [f64],
+}
+
+impl Step<'_> {
+    /// `store`'s estimate and tolerance, as [`error`] says, with its range `(lo, hi)` and the
+    /// time its charge floor holds `until`.
+    fn estimate(&self, store: &Store, (lo, hi): (f64, f64), until: u64) -> (f64, f64) {
+        let h = seconds(self.h_ps);
+        let since = |then: Time| seconds(self.at.as_ps() - then.as_ps());
+        let x0 = store.state(self.last);
+        let x = store.state(self.next);
         let predicted = |h1: f64, h2: f64, d1: f64, d2: f64| {
             let curve = (d1 - d2) / (h1 + h2);
             x0 + h * d1 + h * (h + h1) * curve
         };
-        let error = match past {
-            Past::Start => (x - (x0 + h * store.slope(last))) / 2.0,
+        let error = match self.past {
+            Past::Start => (x - (x0 + h * store.slope(self.last))) / 2.0,
             Past::One {
                 start: (then, start),
             } => {
@@ -513,6 +688,7 @@ pub(crate) fn error(
             Past::Two {
                 before: (then, before),
                 older: (old, older),
+                ..
             } => {
                 let h1 = since(*then);
                 let h2 = seconds(then.as_ps() - old.as_ps());
@@ -523,18 +699,9 @@ pub(crate) fn error(
                 (x - p) * near / (near + (2.0 * h + h1) * (h + h1 + h2))
             }
         };
-        let answers = at.as_ps() < until;
-        let tolerance = store.tolerance((lo.min(x), hi.max(x)), answers) + store.moved(moved);
-        let over = error.abs() / tolerance;
-        if over > ratio {
-            worst = Some(k);
-        }
-        ratio = ratio.max(over);
-    }
-    Error {
-        ratio,
-        worst,
-        order: past.order(),
+        let answers = self.at.as_ps() < until;
+        let tolerance = store.tolerance((lo.min(x), hi.max(x)), answers) + store.moved(self.moved);
+        (error, tolerance)
     }
 }
 
@@ -594,6 +761,7 @@ mod tests {
         let past = Past::Two {
             before: p1.clone(),
             older: p0.clone(),
+            fresh: false,
         };
         // BDF2's own step to t3 from the exact past, solved for v'(t3) = 3 t3^2.
         let step = past.integration(p2.0, &p2.1, t[3] - t[2]);
@@ -832,7 +1000,9 @@ mod tests {
         let same = one.clone().advance(b.0, b.1.clone(), false);
         assert!(matches!(&same, Past::One { start } if start.0 == a.0));
         let two = one.advance(b.0, b.1, true);
-        assert!(matches!(&two, Past::Two { before, older } if before.0 == b.0 && older.0 == a.0));
+        assert!(
+            matches!(&two, Past::Two { before, older, .. } if before.0 == b.0 && older.0 == a.0)
+        );
         assert!(matches!(Past::Start.advance(a.0, a.1, false), Past::Start));
     }
 

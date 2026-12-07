@@ -29,6 +29,7 @@ mod ne555;
 mod ngspice;
 mod op_amp;
 mod op_amp_sheet;
+mod rail_edges;
 mod regulator;
 mod relay;
 pub(crate) mod run;

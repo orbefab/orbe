@@ -441,6 +441,7 @@ impl System {
             memo: Memo::default(),
             work: 0,
             solves: Solves::default(),
+            last: Last::Nothing,
         };
         let solved = solver.solve(false);
         *self = solver.system;
@@ -499,6 +500,19 @@ pub(crate) struct Solver {
     pub(crate) work: u64,
     /// How each system so far was solved.
     pub(crate) solves: Solves,
+    /// What the latest solve used, for [`Solver::resolve`].
+    last: Last,
+}
+
+/// How the solver's latest system was solved.
+#[derive(Clone, Copy, Debug)]
+enum Last {
+    /// No system since the latest reset.
+    Nothing,
+    /// The memo held it, so no factors were made. The system is still loaded.
+    Memo,
+    /// By `lus[k]`'s newest factors.
+    Factored(usize),
 }
 
 /// How a solver's systems were solved. Each is one Newton iteration.
@@ -533,6 +547,7 @@ impl Solver {
             memo: Memo::default(),
             work: 0,
             solves: Solves::default(),
+            last: Last::Nothing,
         }
     }
 
@@ -547,12 +562,40 @@ impl Solver {
             memo: Memo::default(),
             work: 0,
             solves: Solves::default(),
+            last: Last::Nothing,
         }
+    }
+
+    /// The latest system solved again with the right-hand side `b`, by its factors. A system
+    /// the memo held is factored first, as a solve without the memo would have, so a step's
+    /// estimate reads the same factors whether or not the memo held its system. `None` before
+    /// any solve since the latest reset, or when a factorization or the answer fails.
+    pub(crate) fn resolve(&mut self, b: &[f64]) -> Option<Solution> {
+        let k = match self.last {
+            Last::Nothing => return None,
+            Last::Memo => {
+                // Counted as no solve: `solves` counts Newton iterations.
+                let solves = self.solves;
+                let factored = self.factor();
+                self.solves = solves;
+                let k = factored.ok()?;
+                self.last = Last::Factored(k);
+                k
+            }
+            Last::Factored(k) => k,
+        };
+        let newest = &self.lus[k].variants[0];
+        newest
+            .factors
+            .solve_in(&newest.shape, b, &mut self.scratch, &mut self.work)
+            .ok()
+            .map(Solution::from)
     }
 
     /// The system, cleared and loaded with `gmin` for the next stamp.
     pub(crate) fn reset(&mut self, layout: &Layout, gmin: f64) -> &mut System {
         self.system.reset(layout, gmin);
+        self.last = Last::Nothing;
         &mut self.system
     }
 
@@ -563,16 +606,37 @@ impl Solver {
     /// pivoting, and those factors replace them. Any other system is factored on a fresh order,
     /// and its factors are kept in place of the oldest.
     pub(crate) fn solve(&mut self, remember: bool) -> Result<Solution, Failure> {
+        self.last = Last::Nothing;
         self.system.widen();
         if let Some(row) = self.system.nonfinite() {
             return Err(Failure::NonFinite { col: row });
         }
         if remember && let Some(x) = self.memo.find(&self.system) {
+            self.last = Last::Memo;
             self.solves.memo += 1;
             return Ok(x);
         }
         #[cfg(test)]
         SOLVES.with(|solves| solves.set(solves.get() + 1));
+        let k = self.factor()?;
+        self.last = Last::Factored(k);
+        let newest = &self.lus[k].variants[0];
+        let x = Solution::from(newest.factors.solve_in(
+            &newest.shape,
+            &self.system.b,
+            &mut self.scratch,
+            &mut self.work,
+        )?);
+        if remember {
+            self.memo.keep(&self.system, &x);
+        }
+        Ok(x)
+    }
+
+    /// Factors the loaded system and returns the index of its factors in `lus`. A system on
+    /// the pattern and with the late unknowns of kept factors is refactored on their pivots,
+    /// and any other on a fresh order, as [`Solver::solve`] says.
+    fn factor(&mut self) -> Result<usize, Failure> {
         let system = &self.system;
         system
             .pattern
@@ -648,17 +712,7 @@ impl Solver {
                 0
             }
         };
-        let newest = &self.lus[k].variants[0];
-        let x = Solution::from(newest.factors.solve_in(
-            &newest.shape,
-            &self.system.b,
-            &mut self.scratch,
-            &mut self.work,
-        )?);
-        if remember {
-            self.memo.keep(&self.system, &x);
-        }
-        Ok(x)
+        Ok(k)
     }
 }
 
@@ -1018,6 +1072,7 @@ mod tests {
             memo: Memo::default(),
             work: 0,
             solves: Solves::default(),
+            last: Last::Nothing,
         }
     }
 
@@ -1049,6 +1104,27 @@ mod tests {
 
     /// Each one shares the other two parts with the kept system: the right-hand side, the
     /// diagonal, and the entries off it.
+    /// A step's filtered estimate reads the step's factors. After a system the memo held, they
+    /// are made then, and give the bits the factors of a solve without the memo give, without
+    /// counting a solve.
+    #[test]
+    fn a_resolve_after_the_memo_held_the_system_reads_its_own_factors() {
+        let b = [1.0, -2.0, 0.5, 3.0];
+        let mut fresh = solver(4);
+        stamped(&mut fresh, 4, 2.0, 0.5, 1.0);
+        fresh.solve(false).unwrap();
+        let want = bits(&fresh.resolve(&b).unwrap());
+        let mut kept = solver(4);
+        through(&mut kept, 4, 2.0, 0.5, 1.0);
+        through(&mut kept, 4, 3.0, 0.25, 1.0);
+        let (_, factored) = through(&mut kept, 4, 2.0, 0.5, 1.0);
+        assert!(!factored, "the memo held the system");
+        let solves = kept.solves;
+        assert_eq!(bits(&kept.resolve(&b).unwrap()), want);
+        assert_eq!(kept.solves, solves);
+        assert!(solver(4).resolve(&b).is_none(), "nothing solved yet");
+    }
+
     #[test]
     fn a_system_that_differs_in_any_bit_is_solved() {
         for (diagonal, above, rhs) in [(4.0, 1.0, 2.0), (5.0, 1.0, 1.0), (4.0, 2.0, 1.0)] {

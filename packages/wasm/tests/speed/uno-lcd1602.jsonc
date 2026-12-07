@@ -1,0 +1,42 @@
+// nano-lcd1602's LiquidCrystal HelloWorld circuit on an Uno, for the speed check. The Uno runs the
+// Block's own hello.ino.hex: an Uno and a Nano are the same ATmega328P at 16 MHz, with D2 to D12 on
+// the same port pins. Its 5 V rail runs through Q1, whose caps answer every pin edge the LCD's
+// pull-ups load the rail with.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-830" },
+    "uno": { "type": "uno-board", "firmware": "build/hello.ino.hex" },
+    "usb": { "type": "usb-cable-b" }, // a USB cable from the host, its type-B plug in `uno.usb`
+    "lcd": { "type": "lcd1602" },
+    "trim": { "type": "trimmer-3362p", "resistance": "10k", "position": "0.1" },
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "uno": { "at": [-110, 0, 0] },
+    "usb": { "mate": "uno.usb" },
+    "lcd": { "on": { "VSS": "bb.a32" } }, // VDD a33, V0 a34, RS a35, RW a36, E a37, D0 to D7 a38 to a45, A a46, K a47
+    "trim": { "on": { "a": "bb.c22" } }, // wiper in d23, b in c24
+    "r1": { "on": { "a": "bb.e46" } }, // b in e50
+  },
+  "nets": { "GND": "uno.GND" },
+  "wires": [
+    ["uno.5V", "bb.W12"], // 5V to the + rail
+    ["uno.GND", "bb.X13"], // GND to the - rail
+    ["bb.a22", "bb.X22"], // trim.a to GND
+    ["bb.a24", "bb.W24"], // trim.b to 5V
+    ["bb.e23", "bb.e34"], // the wiper to V0
+    ["bb.c32", "bb.X25"], // VSS to GND
+    ["bb.c33", "bb.W25"], // VDD to 5V
+    ["bb.c36", "bb.X23"], // RW to GND, so the LCD only reads
+    ["bb.d35", "uno.D12"], // RS
+    ["bb.d37", "uno.D11"], // E
+    ["bb.d42", "uno.D5"], // D4
+    ["bb.d43", "uno.D4"], // D5
+    ["bb.d44", "uno.D3"], // D6
+    ["bb.d45", "uno.D2"], // D7
+    ["bb.c50", "bb.W61"], // r1.b to 5V, so A takes 5V through 220 ohm
+    ["bb.c47", "bb.X61"], // K to GND
+  ],
+}

@@ -3,7 +3,9 @@
 //!
 //! A segment starts at t = 0 and at every restart solve. Its first step is `EDGE_STEP`, or
 //! after a chip's or a core's edge the step its stores allow, from their slopes and the jump
-//! the edge gave them, when that is longer. From then on the local truncation error sets it. An
+//! the edge gave them, when that is longer. After such an edge it first tries the step planned
+//! before the edge when that is longer still, as [`Lengthen`] says. From then on the local
+//! truncation error sets it. An
 //! accepted step grows by `0.9 * ratio^(-1/(p+1))`, at most 2, and a rejected one shrinks by
 //! the same rule, between 0.25 and 0.9. p is the order of the step's formula, 1 for backward
 //! Euler and 2 for BDF2.
@@ -82,6 +84,77 @@ impl Plan {
     }
 }
 
+/// The first step of a segment a chip's or a core's edge started, tried longer than its
+/// stores' slopes allow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Lengthened {
+    /// The step the stores' slopes allow, in ps, as [`Plan::driven`] gives it.
+    pub(crate) allowed: u64,
+    /// The store that set it.
+    pub(crate) store: usize,
+}
+
+/// The most edges a store waits before its first step is lengthened again, after it missed
+/// that many times in a row: `2^MOST_MISSES - 1`.
+const MOST_MISSES: u32 = 6;
+
+/// Per store, whether the first step after a chip's or a core's edge it sets tries the step
+/// planned before the edge, longer than its slope allows.
+///
+/// The step's filtered estimate lets a long first step through when the store's jump decays on
+/// a mode much faster than it, as a supply rail's caps behind a fraction of an ohm do. On a
+/// store whose jump decays on the step's own scale the long try is rejected, and each rejection
+/// shrinks it by at most 4 down to the step the slope allows, which costs tries a step from
+/// there would not. So a store whose long try missed waits 1 edge before it tries again, then 3,
+/// 7, and so on up to 63, and one that landed past it tries on every edge. The counts change
+/// only when a landing is accepted, so a step solved again from the same accepted one tries the
+/// same.
+#[derive(Clone, Debug)]
+pub(crate) struct Lengthen {
+    /// Per store, the long tries in a row that did not land past the step the slope allows.
+    misses: Vec<u32>,
+    /// Per store, the edges left before it tries again.
+    waits: Vec<u32>,
+}
+
+impl Lengthen {
+    pub(crate) fn new(stores: usize) -> Lengthen {
+        Lengthen {
+            misses: vec![0; stores],
+            waits: vec![0; stores],
+        }
+    }
+
+    /// Whether the first step after this edge, set by `store`, tries long. A store that waits
+    /// counts the edge.
+    pub(crate) fn tries(&mut self, store: usize) -> bool {
+        match self.waits[store] {
+            0 => true,
+            _ => {
+                self.waits[store] -= 1;
+                false
+            }
+        }
+    }
+
+    /// `store`'s long first step landed `landed` ps after its edge, where its slope allows
+    /// `allowed`, after `rejected` tries. It fared well when it landed more than `2^rejected`
+    /// times past `allowed`: each rejected try costs about what a step that doubles the one
+    /// before costs, on the way up from `allowed`.
+    pub(crate) fn fared(&mut self, store: usize, landed: u64, allowed: u64, rejected: u32) {
+        let worth = 1u64
+            .checked_shl(rejected)
+            .map_or(u64::MAX, |doublings| allowed.saturating_mul(doublings));
+        match landed > worth {
+            true => self.misses[store] = 0,
+            false => {
+                self.misses[store] = (self.misses[store] + 1).min(MOST_MISSES);
+                self.waits[store] = (1 << self.misses[store]) - 1;
+            }
+        }
+    }
+}
+
 /// `SAFETY * ratio^(-1/(p+1))`, `p` being `order`, 1 or 2. Infinite at a ratio of 0.
 fn factor(ratio: f64, order: u32) -> f64 {
     let root = match order {
@@ -101,6 +174,30 @@ mod tests {
     use super::*;
 
     const MAX: u64 = 20_000_000;
+
+    #[test]
+    fn a_store_whose_long_first_step_missed_waits_twice_as_many_edges_each_time() {
+        let mut lengthen = Lengthen::new(2);
+        let mut tried = Vec::new();
+        for _ in 0..200 {
+            let tries = lengthen.tries(0);
+            tried.push(tries);
+            if tries {
+                // Two rejected tries, and a landing only 4 times past the step allowed.
+                lengthen.fared(0, 4_000, 1_000, 2);
+            }
+        }
+        let at: Vec<usize> = (0..200).filter(|&k| tried[k]).collect();
+        assert_eq!(at, [0, 2, 6, 14, 30, 62, 126, 190]);
+        // The other store is not held back.
+        assert!(lengthen.tries(1));
+        // A long step that lands far enough past its slope's step tries on every edge again.
+        while !lengthen.tries(0) {}
+        // Three rejected tries, and a landing 16 times past it.
+        lengthen.fared(0, 16_000, 1_000, 3);
+        assert!(lengthen.tries(0));
+        assert!(lengthen.tries(0));
+    }
 
     #[test]
     fn no_error_doubles_up_to_max_step() {
