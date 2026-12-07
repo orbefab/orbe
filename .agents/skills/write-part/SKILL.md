@@ -68,7 +68,7 @@ Outside is anything firmware, a test or the user can read. That is pins, serial,
 
 Inside a board or module, a part may give way to a simpler stand-in, such as a resistor, a fixed drop or a plain trace, or be left out, only when all four hold.
 
-- Every outside reading still matches the full model, in the Block and in the hard cases. Digital readings and each warning's kind, part and time match exactly, and analog readings fall within 0.1%. The hard cases are power from every input the board has, brownout, overload, back-feed and a power cycle.
+- Every outside reading still matches the full model within the board's ratings, in the Block and in each hard case inside them. The ratings are the supplies, currents and voltages specified for the board and its inputs. Digital readings and each warning's kind, part and time match exactly, and analog readings fall within 0.1%. The hard cases are power from every input the board has, brownout, overload, back-feed and a power cycle. Beyond the ratings a reading may differ when the card names the difference, since nothing specifies the real board there.
 - Any outside job the part does, such as switching, protecting, limiting or timing, is kept, or the card names the case where it is not.
 - Its warnings on an outside fault still fire, or the card says they do not.
 - A `not_simulated` note says in one sentence what stands in for what and which inside reading changes.
