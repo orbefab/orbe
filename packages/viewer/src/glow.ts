@@ -1,5 +1,5 @@
 // Adapted from maker-sandbox (MIT, Copyright 2026 Alwurts).
-import { Color } from "three";
+import { Color, SRGBColorSpace } from "three";
 
 /** The brightness reading's `full` current is intensity 1. */
 export function glowIntensity(amps: number, full: number): number {
@@ -9,18 +9,31 @@ export function glowIntensity(amps: number, full: number): number {
   return amps / full;
 }
 
-/** An addressable LED's glow from the red, green and blue it latched, each 0 to 255: its
- * brightest channel at 255 is intensity 1. `into` becomes that colour with its brightest channel
- * at 1, so no channel clips on the canvas and the colour keeps its hue. Its luminance is then
- * under the plain LEDs' bloom threshold, so a pixel blooms on a layer of its own. */
+/** An addressable LED's glow from the red, green and blue it latched, each 0 to 255, shown as
+ * written. `into` becomes the latched colour with its brightest channel at 255, read as sRGB, as
+ * a colour picker shows it, so a channel at 255 shows on the canvas as the colour the firmware
+ * wrote. The intensity is how bright the brightest channel's duty looks: value / 255 as the
+ * screen shows that much light, its sRGB encoding, 1 at 255 and 0.43 at 40. A dim LED is then
+ * still its own colour over most of its lens. */
 export function pixelGlow(rgb: readonly number[], into: Color): number {
   const [r = 0, g = 0, b = 0] = rgb;
   const peak = Math.max(r, g, b);
   if (!(peak > 0)) {
     return 0;
   }
-  into.setRGB(r / peak, g / peak, b / peak);
-  return peak / 255;
+  into.setRGB(r / peak, g / peak, b / peak, SRGBColorSpace);
+  return peak >= 255 ? 1 : encoded(peak / 255);
+}
+
+/** `linear` light, 0 to 1, as sRGB encodes it for a screen. */
+function encoded(linear: number): number {
+  return linear < 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055;
+}
+
+/** The bloom passes a scene's glows need: one for LEDs lit by their current, one for addressable
+ * LEDs. A scene mounts only those, so it pays for no pass it has nothing to bloom with. */
+export function bloomsOf(glows: readonly { readonly by: { readonly kind: string } }[]): { leds: boolean; pixels: boolean } {
+  return { leds: glows.some((glow) => glow.by.kind !== "pixel"), pixels: glows.some((glow) => glow.by.kind === "pixel") };
 }
 
 function luminance(colour: Color): number {

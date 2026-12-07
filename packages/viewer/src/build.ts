@@ -146,6 +146,66 @@ export function isPickTarget(object: Object3D): boolean {
   return object.userData.orbePick === true;
 }
 
+/** The box around every mesh under `object` that draws. A dial's pick target does not draw:
+ * it is not `visible`, so the renderer, its shadows and every walk that skips what is not
+ * visible leave it out. */
+function drawnBox(object: Object3D): Box3 {
+  const box = new Box3();
+  const own = new Box3();
+  object.updateMatrixWorld(true);
+  object.traverse((mesh) => {
+    if (!(mesh instanceof Mesh) || !mesh.visible) return;
+    mesh.geometry.boundingBox ?? mesh.geometry.computeBoundingBox();
+    if (mesh.geometry.boundingBox !== null) box.union(own.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld));
+  });
+  return box;
+}
+
+/** One box per drawn mesh, plus one per wire, in the viewer's world. A part's own box has empty
+ * corners, and those would push a camera framed on it back. */
+export function drawnBoxes(built: BuiltScene): readonly Box[] {
+  const boxes: Box[] = [];
+  const box = new Box3();
+  built.root.updateMatrixWorld(true);
+  built.root.traverse((object) => {
+    if (!(object instanceof Mesh) || !object.visible) return;
+    object.geometry.boundingBox ?? object.geometry.computeBoundingBox();
+    if (object.geometry.boundingBox === null) return;
+    box.copy(object.geometry.boundingBox).applyMatrix4(object.matrixWorld);
+    boxes.push({ min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] });
+  });
+  if (boxes.length === 0) return built.boxes;
+  return [...boxes, ...built.boxes.slice(built.boxes.length - built.wires.length)];
+}
+
+/** What a ray meets, nearest first: an object and the world point it meets it at. */
+interface Hit {
+  readonly object: Object3D;
+  readonly point: Vector3;
+}
+
+/** Of `hits`, a ray's meshes nearest first, the one a press or a hover is on. A dial's pick target
+ * gives way to the next mesh the ray meets when that mesh draws, belongs to another part and
+ * sits inside the target, so a button or a board within `PICK_OUT_MM` of a dial keeps its own
+ * press. Behind the target, the dial's own part, or nothing, the target keeps it. */
+export function hitOn<T extends Hit>(hits: readonly T[]): T | undefined {
+  const [first] = hits;
+  if (first === undefined || !isPickTarget(first.object) || !(first.object instanceof Mesh)) return first;
+  const pick = first.object;
+  let part: Object3D | null = pick.parent;
+  while (part !== null && tagOf(part)?.instance === undefined) part = part.parent;
+  const next = hits.find((hit) => hit.object.visible);
+  if (next === undefined || part === null || within(next.object, part)) return first;
+  const { radiusTop, height } = (pick.geometry as CylinderGeometry).parameters;
+  const at = pick.worldToLocal(next.point.clone());
+  return Math.hypot(at.x, at.z) <= radiusTop && Math.abs(at.y) <= height / 2 ? next : first;
+}
+
+function within(object: Object3D, node: Object3D): boolean {
+  for (let at: Object3D | null = object; at !== null; at = at.parent) if (at === node) return true;
+  return false;
+}
+
 /** A dial's pick target: an open tube about `axis`, a unit vector in the world through `node`'s
  * origin, around every mesh under `node`, `PICK_OUT_MM` wider than them, and reaching
  * `PICK_DOWN_MM` past their end nearer the middle of `owner`. Its free end, where a screen or a
@@ -169,15 +229,13 @@ function pickTarget(node: Object3D, axis: Vector3, owner: Object3D): Mesh | unde
     }
   });
   if (!(high > low)) return undefined;
-  const middle = new Box3().setFromObject(owner).getCenter(new Vector3()).sub(origin).dot(axis);
+  const middle = drawnBox(owner).getCenter(new Vector3()).sub(origin).dot(axis);
   if (middle < (low + high) / 2) low -= PICK_DOWN_MM;
   else high += PICK_DOWN_MM;
   const radius = reach + PICK_OUT_MM;
-  const mesh = new Mesh(
-    new CylinderGeometry(radius, radius, high - low, 64, 1, true),
-    new MeshBasicMaterial({ visible: false, side: DoubleSide })
-  );
+  const mesh = new Mesh(new CylinderGeometry(radius, radius, high - low, 64, 1, true), new MeshBasicMaterial({ side: DoubleSide }));
   mesh.name = "pick";
+  mesh.visible = false;
   mesh.userData.orbePick = true;
   mesh.position.copy(origin).addScaledVector(axis, (low + high) / 2);
   mesh.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), axis);

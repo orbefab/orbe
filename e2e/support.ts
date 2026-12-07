@@ -173,7 +173,8 @@ export function pointOn(page: Page, ref: string, node?: string, canvas = false):
       if (object === undefined) throw new Error(`no ${ref} ${node}`);
       let box;
       object.traverse((mesh) => {
-        if (!mesh.isMesh) return;
+        // A dial's pick target is not visible, and is no place a person would point at.
+        if (!mesh.isMesh || !mesh.visible) return;
         mesh.geometry.computeBoundingBox();
         const own = mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
         box = box === undefined ? own : box.union(own);
@@ -184,6 +185,75 @@ export function pointOn(page: Page, ref: string, node?: string, canvas = false):
     },
     [ref, node ?? "", canvas] as const,
   );
+}
+
+/** The red, green and blue, 0 to 255, the page's next frame draws at each point, in CSS pixels
+ * from the canvas's top left. */
+export function canvasColours(page: Page, points: readonly { x: number; y: number }[]): Promise<number[][]> {
+  return page.evaluate(
+    (points) =>
+      new Promise<number[][]>((resolve, reject) => {
+        const get = window.orbeViewer.get;
+        const state = get();
+        // Priority 2 runs after the effect composer, at 1, has drawn the frame.
+        const stop = state.internal.subscribe(
+          {
+            current: () => {
+              stop();
+              const gl = state.gl.getContext();
+              const canvas = state.gl.domElement;
+              const sx = canvas.width / canvas.clientWidth;
+              const sy = canvas.height / canvas.clientHeight;
+              gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+              resolve(
+                points.map(({ x, y }) => {
+                  const pixel = new Uint8Array(4);
+                  gl.readPixels(Math.round(x * sx), canvas.height - 1 - Math.round(y * sy), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+                  return [pixel[0], pixel[1], pixel[2]];
+                }),
+              );
+            },
+          },
+          2,
+          { getState: get },
+        );
+        setTimeout(() => reject(new Error("the page drew no frame")), 10_000);
+      }),
+    points,
+  );
+}
+
+/** Points of the canvas where no mesh is, only the background, from a grid over its top third. */
+export function skyPoints(page: Page): Promise<{ x: number; y: number }[]> {
+  return page.evaluate(() => {
+    const { scene, camera, raycaster, size } = window.orbeViewer.get();
+    const sky = [];
+    for (let y = 4; y < size.height / 3; y += 24) {
+      for (let x = 4; x < size.width; x += 48) {
+        raycaster.setFromCamera({ x: (x / size.width) * 2 - 1, y: -(y / size.height) * 2 + 1 }, camera);
+        if (raycaster.intersectObjects(scene.children, true).length === 0) sky.push({ x, y });
+      }
+    }
+    return sky;
+  });
+}
+
+/** Sets the page's stage colours, as the site's light or dark theme does, and waits until the
+ * canvas draws them. */
+export async function stageTheme(page: Page, theme: "light" | "dark"): Promise<void> {
+  const colours = theme === "light" ? ["#e9e9ec", "#e2e2e6", "#d2d2d8"] : ["#17191c", "#202327", "#2c3036"];
+  await page.evaluate(
+    ([theme, stage, mat, line]) => {
+      const root = document.documentElement;
+      root.style.setProperty("--stage", stage);
+      root.style.setProperty("--stage-mat", mat);
+      root.style.setProperty("--stage-line", line);
+      root.classList.remove("light", "dark");
+      root.classList.add(theme);
+    },
+    [theme, ...colours],
+  );
+  await page.waitForFunction((hex) => window.orbeViewer.get().scene.background?.getHexString() === hex, colours[0]?.slice(1));
 }
 
 export function textOf(page: Page, id: string): Promise<string | null> {

@@ -1,7 +1,23 @@
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, headedSession, ledGlow, orbeJson, pointOn, REPO, shot, test, textOf, waitState, type OrbeEnvelope } from "../../../e2e/support";
+import {
+  canvasColours,
+  collectLogs,
+  expect,
+  headedSession,
+  ledGlow,
+  orbeJson,
+  pointOn,
+  REPO,
+  shot,
+  skyPoints,
+  stageTheme,
+  test,
+  textOf,
+  waitState,
+  type OrbeEnvelope,
+} from "../../../e2e/support";
 
 /** led-5mm's `readings.brightness.full`, the current the viewer draws at glow 1. */
 const LED_FULL_A = 0.01;
@@ -10,6 +26,10 @@ const SCENE = "blocks/nano-button-led/scene.jsonc";
 /** Where the test writes the same scene with a second breadboard 100 mm beside it, which widens
  * its bounds. */
 const WIDER = ".scratch/headed-wider";
+/** Where the test writes the same scene with a green LED, whose model the page has not loaded. */
+const GREEN = ".scratch/headed-green";
+/** Where the test writes blocks/nano-neopixel-ring's scene with a plain LED lit beside the ring. */
+const RING = ".scratch/headed-ring";
 
 interface Camera {
   readonly position: number[];
@@ -34,6 +54,15 @@ function damping(page: Page, on: boolean): Promise<void> {
 function moved(a: Camera, b: Camera): number {
   const all = [...a.position, ...a.target].map((value, index) => Math.abs(value - ([...b.position, ...b.target][index] ?? 0)));
   return Math.max(...all);
+}
+
+/** Writes `scene`, a copy of `block`'s scene, to `dir` with the Block's files it needs. */
+function blockCopy(block: string, dir: string, files: readonly string[], scene: string): void {
+  rmSync(join(REPO, dir), { recursive: true, force: true });
+  mkdirSync(join(REPO, dir, "build"), { recursive: true });
+  // A block.jsonc reads the parts beside `blocks/`, two folders up, the repo's own.
+  for (const file of ["block.jsonc", ...files]) copyFileSync(join(REPO, block, file), join(REPO, dir, file));
+  writeFileSync(join(REPO, dir, "scene.jsonc"), scene);
 }
 
 /** The id of the scene the page draws, which a new scene message replaces. */
@@ -155,17 +184,41 @@ test.describe("live session", () => {
     await shot(page, "headed-reopened");
   });
 
+  test("`orbe open` of the same scene with a model the page has not loaded keeps the camera too", async () => {
+    await damping(page, false);
+    await page.mouse.move(150, 600);
+    await page.mouse.down();
+    await page.mouse.move(110, 620, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const orbited = await cameraOf(page);
+    const text = readFileSync(join(REPO, SCENE), "utf8").replace('"led1": { "type": "led-5mm" }', '"led1": { "type": "led-5mm-green" }');
+    expect(text).toContain("led-5mm-green");
+    blockCopy("blocks/nano-button-led", GREEN, ["build/button.ino.hex"], text);
+    const before = await drawn(page);
+    try {
+      const name = (orbe("get", "@led1") as OrbeEnvelope & { session?: string }).session ?? "";
+      const opened = orbe("open", `${GREEN}/scene.jsonc`, "--session", name);
+      expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
+      // The page loads the new model, and only then draws the new scene.
+      await expect.poll(() => drawn(page), { timeout: 30_000 }).not.toBe(before);
+      await page.waitForTimeout(500);
+      const after = await cameraOf(page);
+      expect(moved(after, orbited), JSON.stringify({ orbited, after })).toBeLessThan(1e-6);
+      await shot(page, "headed-reopened-green");
+    } finally {
+      rmSync(join(REPO, GREEN), { recursive: true, force: true });
+      await damping(page, true);
+    }
+  });
+
   test("`orbe open` of a scene whose bounds grew frames the camera on it", async () => {
     const orbited = await cameraOf(page);
-    rmSync(join(REPO, WIDER), { recursive: true, force: true });
-    mkdirSync(join(REPO, WIDER, "build"), { recursive: true });
-    // A block.jsonc reads the parts beside `blocks/`, two folders up, the repo's own.
-    for (const file of ["block.jsonc", "build/button.ino.hex"]) copyFileSync(join(REPO, "blocks/nano-button-led", file), join(REPO, WIDER, file));
     const text = readFileSync(join(REPO, SCENE), "utf8")
       .replace('"bb": { "type": "breadboard-400" },', '"bb": { "type": "breadboard-400" }, "bb2": { "type": "breadboard-400" },')
       .replace('"bb": { "at": [0, 0, 0] },', '"bb": { "at": [0, 0, 0] }, "bb2": { "at": [0, 100, 0] },');
     expect(text).toContain('"bb2": { "at"');
-    writeFileSync(join(REPO, WIDER, "scene.jsonc"), text);
+    blockCopy("blocks/nano-button-led", WIDER, ["build/button.ino.hex"], text);
     try {
       // The session the page watches, which a scene in another folder names only by `--session`.
       const name = (orbe("get", "@led1") as OrbeEnvelope & { session?: string }).session ?? "";
@@ -179,6 +232,63 @@ test.describe("live session", () => {
     } finally {
       rmSync(join(REPO, WIDER), { recursive: true, force: true });
       await damping(page, true);
+    }
+  });
+
+  test("a lit addressable LED's halo only adds to a lit plain LED beside it", async () => {
+    const text = readFileSync(join(REPO, "blocks/nano-neopixel-ring/scene.jsonc"), "utf8")
+      .replace('"ring": { "type": "neopixel-ring-16" },', '"ring": { "type": "neopixel-ring-16" }, "r9": { "type": "resistor-axial", "resistance": "220" }, "led9": { "type": "led-5mm" },')
+      .replace('"ring": { "at": [92, 0, 0] },', '"ring": { "at": [92, 0, 0] }, "r9": { "at": [75, 22, 0] }, "led9": { "at": [92, 22, 0] },')
+      .replace('["bb.g29", "ring.DIN", { "color": "#2563eb" }],', '["bb.g29", "ring.DIN", { "color": "#2563eb" }], ["bb.Y23", "r9.a"], ["r9.b", "led9.anode"], ["led9.cathode", "bb.Z23"],');
+    expect(text.match(/r9|led9/g)?.length).toBe(8);
+    blockCopy("blocks/nano-neopixel-ring", RING, ["build/ring.ino.hex"], text);
+    const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
+    const opened = orbe("open", `${RING}/scene.jsonc`, "--session", name);
+    expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
+    await page.waitForFunction(() => window.orbeViewer.get().scene.getObjectByName("@led9")?.getObjectByName("body") !== undefined, null, {
+      timeout: 30_000,
+    });
+    // The LED is lit from t = 0, and the ring is dark until the sketch's first colours latch.
+    await page.waitForFunction(() => window.orbeViewer.get().scene.getObjectByName("@led9").getObjectByName("body").material.emissiveIntensity > 0.5);
+    await page.waitForTimeout(500);
+    const ringLit = () =>
+      page.evaluate(() => {
+        let lit = false;
+        window.orbeViewer
+          .get()
+          .scene.getObjectByName("@ring")
+          ?.traverse((mesh) => {
+            if (mesh.material?.emissiveIntensity > 0 && mesh.material.emissive.getHex() !== 0) lit = true;
+          });
+        return lit;
+      });
+    expect(await ringLit()).toBe(false);
+    const led = await pointOn(page, "@led9", "body");
+    const [alone] = await canvasColours(page, [led]);
+    expect(orbe("step", "400ms").ok).toBe(true);
+    await expect.poll(ringLit).toBe(true);
+    await page.waitForTimeout(500);
+    const [beside] = await canvasColours(page, [led]);
+    await shot(page, "headed-ring-beside-led");
+    expect(
+      beside?.every((channel, k) => channel >= (alone?.[k] ?? 0) - 2),
+      JSON.stringify({ alone, beside }),
+    ).toBe(true);
+  });
+
+  test("in the light theme, the ring's bloom leaves the background as the stage colour", async () => {
+    await stageTheme(page, "light");
+    try {
+      await page.waitForTimeout(500);
+      const sky = await skyPoints(page);
+      expect(sky.length).toBeGreaterThan(0);
+      const colours = await canvasColours(page, sky);
+      const off = colours.filter((colour) => Math.max(...colour.map((channel, k) => Math.abs(channel - ([233, 233, 236][k] as number)))) > 2);
+      await shot(page, "headed-ring-light");
+      expect(off, JSON.stringify(off.slice(0, 5))).toEqual([]);
+    } finally {
+      await stageTheme(page, "dark");
+      rmSync(join(REPO, RING), { recursive: true, force: true });
     }
   });
 

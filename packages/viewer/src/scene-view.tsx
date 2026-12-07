@@ -3,12 +3,11 @@ import { type ThreeEvent, useFrame, useLoader, useThree } from "@react-three/fib
 import { EffectComposer, Outline } from "@react-three/postprocessing";
 import { BlendFunction, SelectiveBloomEffect } from "postprocessing";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { BackSide, Box3, type Camera, type Group, Mesh, MeshStandardMaterial, type Object3D, Plane, Raycaster, type Scene, Vector2, Vector3 } from "three";
+import { BackSide, type Camera, type Group, type Intersection, Mesh, MeshStandardMaterial, type Object3D, Plane, Raycaster, type Scene, Uniform, Vector2, Vector3, type WebGLRenderTarget } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, isPickTarget, type Tag, tagOf } from "./build";
-import type { CameraMode } from "./camera-frame";
-import { CameraRig } from "./camera-rig";
+import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, hitOn, type Tag, tagOf } from "./build";
 import { DialPacer, DragAngle, stepsOf } from "./dial";
+import { bloomsOf } from "./glow";
 import type { Hovered, HoverStore } from "./hover";
 import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage, Vec3 } from "./protocol";
 import { poseFrame } from "./pose";
@@ -17,7 +16,6 @@ import type { ScreenBinding } from "./screen";
 import { applyRoom, roomTexture, StageFloor, StageLights, StageRoom } from "./stage";
 import type { StageTheme } from "./stage-theme";
 import { type Finger, glassPixel, TouchPacer } from "./touch";
-import type { Box } from "./wire-geometry";
 import { WireMesh } from "./wire-mesh";
 
 /** orbefab.com's brand orange. */
@@ -27,8 +25,8 @@ const HOVER = "#e85d04";
  * layer, 10, on the hovered meshes, so bloom must not share it. */
 const BLOOM_LAYER = 11;
 
-/** The render layer bloom reads for an addressable LED. Its glow keeps its brightest channel at
- * 1, so the canvas does not clip its hue, and a mixed colour's luminance is then under
+/** The render layer bloom reads for an addressable LED. Its glow shows the colour it latched as
+ * written, so its brightest channel is at most 1 and a mixed colour's luminance is under
  * BLOOM_LAYER's threshold. */
 const PIXEL_BLOOM_LAYER = 12;
 
@@ -55,35 +53,39 @@ const BLOOMS = {
   [PIXEL_BLOOM_LAYER]: { intensity: 1.2, luminanceSmoothing: 0.02, luminanceThreshold: 0.02 },
 } as const;
 
-/** The frame plus the bloom, where the bloom reaches, scaled so its brightest channel is at
- * most 1. Added and then clipped channel by channel on the canvas, a mixed colour would shift
- * toward its weaker channels. */
-const HUE_KEEPING_BLOOM = `
+/** The frame plus the bloom, except on the lit faces the bloom reads. `faces` holds the frame
+ * where the nearest surface is on the layer and black elsewhere. A face keeps the colour it was
+ * drawn in, which an added halo would push toward white. */
+const FACE_KEEPING_BLOOM = `
 #ifdef FRAMEBUFFER_PRECISION_HIGH
 uniform mediump sampler2D map;
 #else
 uniform lowp sampler2D map;
 #endif
+uniform sampler2D faces;
 uniform float intensity;
 void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
-  vec3 bloom = texture2D(map, uv).rgb * intensity;
-  vec3 colour = inputColor.rgb + bloom;
-  float peak = max(colour.r, max(colour.g, colour.b));
-  float reach = smoothstep(0.0, 0.02, max(bloom.r, max(bloom.g, bloom.b)));
-  outputColor = vec4(mix(colour, colour / max(peak, 1.0), reach), inputColor.a);
+  vec3 face = texture2D(faces, uv).rgb;
+  float halo = 1.0 - step(1e-4, max(face.r, max(face.g, face.b)));
+  outputColor = vec4(inputColor.rgb + texture2D(map, uv).rgb * intensity * halo, inputColor.a);
 }
 `;
 
-/** An addressable LED's bloom, which keeps the LED's hue where it adds to the frame. */
+/** An addressable LED's bloom, which adds its halo around the LED and leaves the LED itself in
+ * the colour it latched. */
 class PixelBloomEffect extends SelectiveBloomEffect {
   constructor(scene: Scene, camera: Camera, options: ConstructorParameters<typeof SelectiveBloomEffect>[2]) {
     super(scene, camera, { ...options, blendFunction: BlendFunction.SET });
-    this.setFragmentShader(HUE_KEEPING_BLOOM);
+    this.setFragmentShader(FACE_KEEPING_BLOOM);
+    // The masked frame the bloom reads. Its type leaves it out, though every instance has it.
+    const masked = (this as unknown as { renderTargetMasked: WebGLRenderTarget }).renderTargetMasked;
+    this.uniforms.set("faces", new Uniform(masked.texture));
   }
 }
 
 /** Bloom over the meshes on `layer` only. A depth pass of that layer masks the frame, so a
- * pixel blooms only where the nearest surface is one of those meshes, or a clear lens over one. */
+ * pixel blooms only where the nearest surface is one of those meshes, or a clear lens over one.
+ * The background is never such a surface, even where the layer draws nothing. */
 function useBloom(layer: keyof typeof BLOOMS): SelectiveBloomEffect {
   const scene = useThree((state) => state.scene);
   const camera = useThree((state) => state.camera);
@@ -91,6 +93,7 @@ function useBloom(layer: keyof typeof BLOOMS): SelectiveBloomEffect {
     const options = { blendFunction: BlendFunction.ADD, mipmapBlur: true, ...BLOOMS[layer] };
     const effect = layer === PIXEL_BLOOM_LAYER ? new PixelBloomEffect(scene, camera, options) : new SelectiveBloomEffect(scene, camera, options);
     effect.selection.layer = layer;
+    effect.ignoreBackground = true;
     return effect;
   }, [scene, camera, layer]);
   useEffect(() => () => bloom.dispose(), [bloom]);
@@ -110,20 +113,19 @@ function Bloom({ layer }: { layer: keyof typeof BLOOMS }) {
   return <primitive object={useBloom(layer)} />;
 }
 
-function Effects({ hover, pixels }: { hover: HoverStore; pixels: boolean }) {
+function Effects({ hover, leds, pixels }: { hover: HoverStore; leds: boolean; pixels: boolean }) {
   const hovered = useSyncExternalStore(hover.subscribe, hover.get);
   const target = hovered?.object;
   const selection = useMemo(() => {
     const meshes: Object3D[] = [];
     target?.traverse((object) => {
-      if (object instanceof Mesh && !isPickTarget(object)) meshes.push(object);
+      if (object instanceof Mesh && object.visible) meshes.push(object);
     });
     return meshes;
   }, [target]);
   return (
     <EffectComposer autoClear={false} multisampling={0}>
-      <Bloom layer={BLOOM_LAYER} />
-      {/* Only a scene with an addressable LED pays for a second bloom. */}
+      {leds ? <Bloom layer={BLOOM_LAYER} /> : null}
       {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} /> : null}
       <Outline
         blur
@@ -138,23 +140,6 @@ function Effects({ hover, pixels }: { hover: HoverStore; pixels: boolean }) {
   );
 }
 
-/** One box per drawn mesh, plus one per wire. A part's own box has empty corners, and those
- * would push the camera back. */
-function drawnBoxes(built: BuiltScene): readonly Box[] {
-  const boxes: Box[] = [];
-  const box = new Box3();
-  built.root.updateMatrixWorld(true);
-  built.root.traverse((object) => {
-    if (!(object instanceof Mesh) || isPickTarget(object)) return;
-    object.geometry.boundingBox ?? object.geometry.computeBoundingBox();
-    if (object.geometry.boundingBox === null) return;
-    box.copy(object.geometry.boundingBox).applyMatrix4(object.matrixWorld);
-    boxes.push({ min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] });
-  });
-  if (boxes.length === 0) return built.boxes;
-  return [...boxes, ...built.boxes.slice(built.boxes.length - built.wires.length)];
-}
-
 /** The nearest object at or above `object` whose tag passes `test`. */
 function nearest(object: Object3D, test: (tag: Tag) => boolean): { object: Object3D; tag: Tag } | undefined {
   for (let at: Object3D | null = object; at !== null; at = at.parent) {
@@ -165,11 +150,11 @@ function nearest(object: Object3D, test: (tag: Tag) => boolean): { object: Objec
 }
 
 /** A breadboard's hole under the pointer, as its ref and the strip it sits in. */
-function holeUnder(scene: SceneMessage, ref: Ref, group: Object3D, event: ThreeEvent<PointerEvent>): Hovered | undefined {
+function holeUnder(scene: SceneMessage, ref: Ref, group: Object3D, point: Vector3, event: ThreeEvent<PointerEvent>): Hovered | undefined {
   const path = ref.slice(1).split(".");
   const placed = instanceAt(scene, path);
   if (placed?.part.strips === undefined) return undefined;
-  const local = group.worldToLocal(event.point.clone()).toArray() as Vec3;
+  const local = group.worldToLocal(point.clone()).toArray() as Vec3;
   const hole = holeAt(placed.part, local);
   if (hole === undefined) return undefined;
   const board = refOf(path).slice(1);
@@ -237,10 +222,8 @@ export function SceneView({
   screens,
   send,
   hover,
-  mode,
   onBuilt,
   colours,
-  pageScroll = false,
 }: {
   scene: SceneMessage;
   frame: RefObject<FrameMessage | null>;
@@ -250,12 +233,9 @@ export function SceneView({
   screens: RefObject<(ScreenImage | undefined)[]>;
   send: (command: Command) => Promise<Reply | null>;
   hover: HoverStore;
-  mode: CameraMode;
   onBuilt: (built: BuiltScene) => void;
   /** Background, floor fill and grid line, from the page theme. */
   colours: StageTheme;
-  /** One finger scrolls the page. Two fingers orbit and zoom. */
-  pageScroll?: boolean;
 }) {
   const urls = useMemo(() => modelUrls(scene), [scene]);
   const gltfs = useLoader(GLTFLoader, urls);
@@ -273,7 +253,8 @@ export function SceneView({
     );
     return buildScene(scene, models);
   }, [gltfs, scene, urls]);
-  useEffect(() => onBuilt(built), [built, onBuilt]);
+  // Before the frame that first draws it, so the camera frames that frame.
+  useLayoutEffect(() => onBuilt(built), [built, onBuilt]);
   useEffect(() => () => disposeBuilt(built), [built]);
 
   const gl = useThree((state) => state.gl);
@@ -479,9 +460,9 @@ export function SceneView({
       letGo();
     };
   }, [letGo]);
-  const turn = (event: ThreeEvent<PointerEvent>, dial: DialBinding) => {
+  const turn = (event: ThreeEvent<PointerEvent>, dial: DialBinding, point: Vector3) => {
     const pacer = dials.get(dial);
-    const angleAt = dialAngle(dial, event.point);
+    const angleAt = dialAngle(dial, point);
     const from = angleAt?.(event.nativeEvent.clientX, event.nativeEvent.clientY) ?? null;
     if (pacer === undefined || angleAt === null || from === null || turning.current !== null || touching.current !== null || held.current !== null) return;
     const shown = frame.current?.params?.[dial.channel] ?? dial.param.start;
@@ -517,22 +498,25 @@ export function SceneView({
   };
   const dialUnder = (object: Object3D) => built.dials.find((dial) => within(object, dial.node));
 
+  // A press or a hover is on the mesh `hitOn` picks of all those under the pointer.
+  const hitOf = (event: ThreeEvent<PointerEvent>): Intersection => hitOn(event.intersections) ?? event;
   // React Three Fiber never calls an object's onPointerCancel or onLostPointerCapture, so
   // the press listens for its own pointer's end on the canvas.
   const press = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
     if (event.button !== 0) return;
-    const glass = touchable.find((screen) => screen.glass !== undefined && within(event.object, screen.glass));
+    const hit = hitOf(event);
+    const glass = touchable.find((screen) => screen.glass !== undefined && within(hit.object, screen.glass));
     if (glass !== undefined) {
       touch(event, glass);
       return;
     }
-    const dial = dialUnder(event.object);
+    const dial = dialUnder(hit.object);
     if (dial !== undefined) {
-      turn(event, dial);
+      turn(event, dial, hit.point);
       return;
     }
-    const instance = nearest(event.object, (tag) => tag.instance !== undefined);
+    const instance = nearest(hit.object, (tag) => tag.instance !== undefined);
     if (instance?.tag.instance?.pressable !== true || held.current !== null || turning.current !== null) return;
     const { ref } = instance.tag;
     const { pointerId } = event;
@@ -552,23 +536,23 @@ export function SceneView({
   };
   const move = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
-    if (turning.current === null) canvas.style.cursor = dialUnder(event.object) === undefined ? "" : GRAB;
-    const found = nearest(event.object, () => true);
+    const hit = hitOf(event);
+    if (turning.current === null) canvas.style.cursor = dialUnder(hit.object) === undefined ? "" : GRAB;
+    const found = nearest(hit.object, () => true);
     if (found === undefined) {
       hover.set(null);
       return;
     }
     const at = { object: found.object, x: event.nativeEvent.clientX, y: event.nativeEvent.clientY };
-    const hole = found.tag.instance === undefined ? undefined : holeUnder(scene, found.tag.ref, found.object, event);
+    const hole = found.tag.instance === undefined ? undefined : holeUnder(scene, found.tag.ref, found.object, hit.point, event);
     hover.set(hole ?? { ref: found.tag.ref, why: found.tag.why, error: found.tag.error, ...at });
   };
 
-  const frameBoxes = useMemo(() => drawnBoxes(built), [built]);
+  const blooms = useMemo(() => bloomsOf(built.glows), [built]);
   return (
     <>
       <StageRoom />
       <StageLights background={colours.background} boxes={built.boxes} />
-      <CameraRig boxes={frameBoxes} mode={mode} pageScroll={pageScroll} />
       <primitive
         object={built.root}
         onPointerDown={press}
@@ -584,7 +568,7 @@ export function SceneView({
         ))}
       </group>
       <StageFloor boxes={built.boxes} colours={colours} />
-      <Effects hover={hover} pixels={built.glows.some((glow) => glow.by.kind === "pixel")} />
+      <Effects hover={hover} leds={blooms.leds} pixels={blooms.pixels} />
     </>
   );
 }

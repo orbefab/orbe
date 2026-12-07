@@ -3,7 +3,7 @@ import { OrbitControls } from "@react-three/drei/core/OrbitControls";
 import { OrthographicCamera } from "@react-three/drei/core/OrthographicCamera";
 import { PerspectiveCamera } from "@react-three/drei/core/PerspectiveCamera";
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { type Camera, MOUSE, OrthographicCamera as OrthoImpl, PerspectiveCamera as PerspImpl, TOUCH } from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three/addons/controls/OrbitControls.js";
 import {
@@ -54,17 +54,43 @@ function sameBounds(a: Box, b: Box): boolean {
   return true;
 }
 
+/** The boxes the camera frames, those of the scene last built, or null before the first. The
+ * rig sits outside the scene's tree, which suspends while a new model loads, so the camera keeps
+ * its place across that. */
+export interface FramingStore {
+  get(): readonly Box[] | null;
+  set(next: readonly Box[]): void;
+  subscribe(listener: () => void): () => void;
+}
+
+export function createFramingStore(): FramingStore {
+  let current: readonly Box[] | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set(next) {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
 // The top camera's up is world -Z, so the part frame's +Y points up the screen. The camera
 // has it from its creation, so the controls orbit about Z, and they hold the camera on +Y
 // above the target: polar angle 90 degrees, azimuth 0.
 const TOP_UP = [0, 0, -1] as const;
 
 /** Orbit in 3D, or pan and zoom straight down in the top view. The first scene and each mode
- * start framed on `boxes`. A later scene keeps the camera where the person left it, unless its
- * bounds moved past `REFRAME_MM`, such as when a part is added or moved away. With
+ * start framed on `framing`'s boxes. A later scene keeps the camera where the person left it,
+ * unless its bounds moved past `REFRAME_MM`, such as when a part is added or moved away. With
  * `pageScroll`, one finger scrolls the page and two fingers orbit and zoom (or pan and zoom, in
  * the top view). */
-export function CameraRig({ mode, boxes, pageScroll = false }: { mode: CameraMode; boxes: readonly Box[]; pageScroll?: boolean }) {
+export function CameraRig({ mode, framing, pageScroll = false }: { mode: CameraMode; framing: FramingStore; pageScroll?: boolean }) {
+  const boxes = useSyncExternalStore(framing.subscribe, framing.get);
   const camera = useThree((state) => state.camera);
   const controls = useThree((state) => state.controls) as OrbitControlsImpl | null;
   const get = useThree((state) => state.get);
@@ -73,7 +99,7 @@ export function CameraRig({ mode, boxes, pageScroll = false }: { mode: CameraMod
   const framed = useRef<{ mode: CameraMode; camera: Camera; controls: OrbitControlsImpl; bounds: Box } | null>(null);
 
   useEffect(() => {
-    if (controls === null) return;
+    if (controls === null || boxes === null) return;
     const bounds = union(boxes);
     const last = framed.current;
     const same = last !== null && last.mode === mode && last.camera === camera && last.controls === controls;
