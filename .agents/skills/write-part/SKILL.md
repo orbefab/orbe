@@ -1,6 +1,6 @@
 ---
 name: write-part
-description: Add or fix a catalog part in parts/, with its part.jsonc values, ratings and text such as summary and not_simulated notes, its model.py, version and site listing. Use before editing parts/, registry.jsonc or apps/site/src/sections.ts. Not for Blocks (write-block) or engine kinds and chip models (engine-model).
+description: Add or fix a catalog part in parts/, with its part.jsonc values, ratings and text such as summary and not_simulated notes, a simpler stand-in inside a board, its model.py, version and site listing. Use before editing parts/, registry.jsonc or apps/site/src/sections.ts. Not for Blocks (write-block) or engine kinds and chip models (engine-model).
 metadata:
   internal: "true"
 ---
@@ -62,10 +62,27 @@ A clean run does not prove these things.
 - A sustained rating's `tau` comes from this part's own sheet, such as its thermal time constant or a test pulse, and never from another part, because the filter stands for how fast this body heats. A rating with no `basis` takes its kind's, and for power that is a 10.2 ms mean made for a load a PWM pin switches. It fits a battery or a thermal sensor no better than a borrowed figure does.
 - Parts that share an engine model, such as two packages of one chip, each hold a copy of its values. Change them together, because a test fails when the copies differ.
 
+## A simpler part inside a board
+
+Outside is anything firmware, a test or the user can read. That is pins, serial, screens, LEDs, ADC codes, the voltage and current at every header pin, connector and terminal, every reading a part's card lists, and every warning with its kind, part and time. Inside is a board's or module's own parts and nets, which only probing the board itself reaches. Agents act on outside readings, so a stand-in that keeps them changes nothing they rely on.
+
+Inside a board or module, a part may give way to a simpler stand-in, such as a resistor, a fixed drop or a plain trace, or be left out, only when all four hold.
+
+- Every outside reading still matches the full model, in the Block and in the hard cases. Digital readings and each warning's kind, part and time match exactly, and analog readings fall within 0.1%. The hard cases are power from every input the board has, brownout, overload, back-feed and a power cycle.
+- Any outside job the part does, such as switching, protecting, limiting or timing, is kept, or the card names the case where it is not.
+- Its warnings on an outside fault still fire, or the card says they do not.
+- A `not_simulated` note says in one sentence what stands in for what and which inside reading changes.
+
+Never do it for a part the user places, where an engine shortcut with guards is the only path. Never do it for a part whose job the Block or the user tests, or with a stand-in that changes an outside reading without saying so. An always-on supply switch inside a board may become a plain trace when the four hold. A switch the firmware turns off may not, since switching is its outside job.
+
+Rail capacitors take the same test. One that changes an outside reading, such as hold-up when power is cut or a weak or back-fed rail, stays in.
+
+The PR carries the proof. It compares the outside readings with the full model's in the Block and the hard cases, explains every line `scripts/run-hashes.sh` changes, and measures the speed with `scripts/check-speed.sh`, as the [engine-model skill](../engine-model/SKILL.md#speed) runs them.
+
 ## Text
 
 - `summary` is the search line and the first thing `orbe part` prints. It says what the part is and the behaviour an agent needs that the pins do not show, timing quirks included, such as a sensor that returns the reading it took at the read before. A listed part's summary holds at most 30 words and 200 characters, and a test checks it.
-- Each `not_simulated` note is one short sentence, at most 160 characters, about what the real part does that the simulation leaves out, because `orbe part` prints each one whole. Where a value came from belongs in its `source`, not here.
+- Each `not_simulated` note is one short sentence, at most 160 characters, about what the real part does that the simulation leaves out or stands in for, because `orbe part` prints each one whole. Where a value came from belongs in its `source`, not here.
 - JSONC comments are published with the file, so keep them to what a reader of the part needs.
 
 ## Versions, formats and listing

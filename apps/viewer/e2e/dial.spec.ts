@@ -11,6 +11,9 @@ const VIEW = { width: 1280, height: 720 };
 const DETENT_DEG = 18;
 /** The radius and height of the ring's flat top, in the part's frame, mm. */
 const RIM = { r: 30.5, z: 26 };
+/** A point on the housing's wall 3 mm below the ring, which starts at 14 mm: on the light band
+ * and the base under it, off the ring's own mesh, in the part's frame, mm. */
+const BELOW_RING = { r: 33, z: 11 };
 
 interface Point {
   readonly x: number;
@@ -19,6 +22,12 @@ interface Point {
 
 /** Where the point of the ring's top at `deg` degrees about +Z from the part's +X is on the page. */
 function rimAt(page: Page, deg: number): Promise<Point> {
+  return knobAt(page, deg, RIM.r, RIM.z);
+}
+
+/** Where the point `r` mm from the knob's axis at height `z`, `deg` degrees about +Z from the
+ * part's +X, is on the page. */
+function knobAt(page: Page, deg: number, r: number, z: number): Promise<Point> {
   return page.evaluate(
     ([deg, r, z]) => {
       const { scene, camera, size } = window.orbeViewer.get();
@@ -30,7 +39,29 @@ function rimAt(page: Page, deg: number): Promise<Point> {
       const rect = document.querySelector("canvas").getBoundingClientRect();
       return { x: rect.left + ((at.x + 1) / 2) * size.width, y: rect.top + ((1 - at.y) / 2) * size.height };
     },
-    [deg, RIM.r, RIM.z] as const,
+    [deg, r, z] as const,
+  );
+}
+
+/** The camera's place and the point it orbits. */
+function cameraOf(page: Page): Promise<number[]> {
+  return page.evaluate(() => {
+    const { camera, controls } = window.orbeViewer.get();
+    return [...camera.position.toArray(), ...controls.target.toArray()];
+  });
+}
+
+/** The name of the object a press at `at` lands on first, and its parent's. */
+function hitAt(page: Page, at: Point): Promise<string[]> {
+  return page.evaluate(
+    ({ x, y }) => {
+      const { scene, camera, raycaster, size } = window.orbeViewer.get();
+      const rect = document.querySelector("canvas").getBoundingClientRect();
+      raycaster.setFromCamera({ x: ((x - rect.left) / size.width) * 2 - 1, y: -((y - rect.top) / size.height) * 2 + 1 }, camera);
+      const hit = raycaster.intersectObject(scene.getObjectByName("@knob"), true)[0]?.object;
+      return [hit?.name ?? "", hit?.parent?.name ?? ""];
+    },
+    at,
   );
 }
 
@@ -127,14 +158,14 @@ test.describe("dial", () => {
   }
 
   /** Drags around the ring from `front` by `turn` degrees, clockwise positive seen from above, in
-   * moves of `every` degrees, `pause` ms apart. */
-  async function drag(turn: number, every: number, pause: number) {
-    const start = await rimAt(page, front);
+   * moves of `every` degrees, `pause` ms apart, along the ring's top or along `along`. */
+  async function drag(turn: number, every: number, pause: number, along = RIM) {
+    const start = await knobAt(page, front, along.r, along.z);
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     const moves = Math.round(Math.abs(turn) / every);
     for (let k = 1; k <= moves; k += 1) {
-      const to = await rimAt(page, front - (Math.sign(turn) * every * k));
+      const to = await knobAt(page, front - (Math.sign(turn) * every * k), along.r, along.z);
       await page.mouse.move(to.x, to.y);
       if (pause > 0) await page.waitForTimeout(pause);
     }
@@ -314,6 +345,26 @@ test.describe("dial", () => {
     const turned = stepped(3);
     expect({ ok: turned.ok, clockwise: turned.clockwise, counter: turned.counter }).toEqual({ ok: true, clockwise: 5, counter: 0 });
     expect(detents()).toBe(20);
+  });
+
+  test("a drag that starts just below the ring, off its mesh, turns it, and the camera stays still", async () => {
+    const camera = await cameraOf(page);
+    const from = sets().length;
+    await drag(90, 5, 16, BELOW_RING);
+    const moved = async () => {
+      const now = await cameraOf(page);
+      return Math.max(...now.map((v, k) => Math.abs(v - (camera[k] as number))));
+    };
+    await expect.poll(async () => ({ set: sets().at(-1)?.value, moved: (await moved()) > 1e-6 })).toEqual({ set: 25, moved: false });
+    const values = sets().slice(from).map((m) => m.value as number);
+    expect(values.every((v, k) => k === 0 || v > (values[k - 1] as number)), JSON.stringify(values)).toBe(true);
+    await page.waitForTimeout(500);
+    expect(await moved()).toBeLessThan(1e-6);
+    // The press lands on the dial's pick target, in front of the band and the base.
+    expect(await hitAt(page, await knobAt(page, front, BELOW_RING.r, BELOW_RING.z))).toEqual(["pick", "ring"]);
+    const turned = stepped(3);
+    expect({ ok: turned.ok, clockwise: turned.clockwise, counter: turned.counter }).toEqual({ ok: true, clockwise: 5, counter: 0 });
+    expect(detents()).toBe(25);
   });
 
   test("the page refused nothing", async () => {
