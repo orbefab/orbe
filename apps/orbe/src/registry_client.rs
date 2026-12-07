@@ -1696,14 +1696,17 @@ fn place_all(
     versions: &BTreeMap<String, String>,
     forest: &Forest,
 ) -> Result<(), Fail> {
+    // Every part is laid out before any is written, so one that cannot be leaves no folder.
+    let layouts = ids
+        .iter()
+        .map(|id| layout(id, &versions[id], forest))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut staged: Vec<PathBuf> = Vec::new();
-    for id in ids {
+    for (id, files) in ids.iter().zip(&layouts) {
         let stage = root.join("parts").join(format!(".add-{id}"));
-        let written = layout(id, &versions[id], forest).and_then(|files| {
-            files
-                .iter()
-                .try_for_each(|(rel, bytes)| write_new(&join_rel(&stage, rel), bytes))
-        });
+        let written = files
+            .iter()
+            .try_for_each(|(rel, bytes)| write_new(&join_rel(&stage, rel), bytes));
         if let Err(error) = written {
             let _ = remove_path(&stage);
             for other in &staged {

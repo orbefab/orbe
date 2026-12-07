@@ -906,3 +906,109 @@ fn orbe_test_reads_its_test_files_within_one_budget() {
     );
     assert!(stdout.contains("tests/t3.test"), "{stdout}{stderr}");
 }
+
+/// A test path named on the command line was trusted as named when no project held it. So a
+/// downloaded folder with a link to another project, or with a `scene.jsonc` that led out so
+/// the folder was no project, ran that project's tests through `tests/a.test` and printed them,
+/// and a folder that was a link out told whether a file was there. A typed path now follows a
+/// link only inside the folder that holds it, or inside the project that folder is in, and
+/// every other link is refused the same way, whatever it leads to.
+#[test]
+fn a_typed_test_path_follows_no_link_out_of_the_folder_that_holds_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let secret = "123SECRET_LEAK_TOKEN";
+    let outer = tempfile::tempdir().unwrap();
+    let outer = outer.path().canonicalize().unwrap();
+    with_outside(&outer, secret);
+    let targets = targets(&outer);
+    // Each downloaded folder, the names in it that are links out, and the paths a user types.
+    let cases: [(&str, &[&str], &[&str]); 3] = [
+        (
+            "empty",
+            &["link_proj"],
+            &["link_proj", "link_proj/tests/secret.test"],
+        ),
+        (
+            "fake",
+            &["scene.jsonc", "tests/a.test", "tests/sub"],
+            &["tests/a.test", "tests/sub/tests/secret.test"],
+        ),
+        (
+            "oracle",
+            &["sub"],
+            &["sub/secret.txt", "sub/tests/secret.test"],
+        ),
+    ];
+    for (folder, links, typed) in cases {
+        for named in typed {
+            let mut seen = None;
+            for (i, target) in targets.iter().enumerate() {
+                let root = outer.join(format!("downloads/{folder}/{i}"));
+                fs::create_dir_all(root.join("tests")).unwrap();
+                for link in links {
+                    let at = root.join(link);
+                    if fs::symlink_metadata(&at).is_err() {
+                        symlink(target, &at).unwrap();
+                    }
+                }
+                let (code, text) = said(&root, &outer, &["test", named]);
+                assert_eq!(code, Some(2), "{folder} {named} -> {target:?}: {text}");
+                assert!(!text.contains("SECRET"), "{folder} {named}: {text}");
+                assert!(!text.contains("$OUTER"), "{folder} {named}: {text}");
+                assert!(
+                    text.contains("leads out of the folder that holds it"),
+                    "{folder} {named} -> {target:?}: {text}"
+                );
+                match &seen {
+                    None => seen = Some(text),
+                    Some(first) => assert_eq!(&text, first, "{folder} {named} -> {target:?}"),
+                }
+            }
+        }
+    }
+    fs::set_permissions(outer.join("away/locked"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Firmware read as text went into the netlist as one JSON string, which escaped each NUL
+/// byte as six, and the netlist was copied and written again for each part the engine refused.
+/// So a 130 MiB file of NUL bytes, within what one command reads, took more than 2 GiB and
+/// `orbe check` aborted. Text firmware now holds no control character but a tab or a line end,
+/// and each netlist is written once, at its size, from parts that are not copied.
+#[test]
+fn firmware_within_what_orbe_reads_never_fills_the_memory() {
+    use std::io::Write;
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let (code, stdout, stderr) = run_within(root, &["add", "nano-board"], Duration::from_secs(60));
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    write(
+        &root.join("scene.jsonc"),
+        "{ \"format\": 4, \"parts\": { \"b0\": { \"type\": \"nano-board\", \"firmware\": \"fw.hex\" }, \"b1\": { \"type\": \"nano-board\", \"firmware\": \"missing.hex\" } } }\n",
+    );
+    sparse(&root.join("fw.hex"), 130 * 1024 * 1024);
+    let (code, stdout, stderr) = run_capped(root, &["check"], Duration::from_secs(120));
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("`b0.firmware`: `fw.hex` is not text\n  hint: save it as UTF-8 text, with no control character but a tab or a line end"),
+        "{stdout}{stderr}"
+    );
+
+    // Text JSON writes at twice its size is held to a few times its size.
+    let mut file = fs::File::create(root.join("fw.hex")).unwrap();
+    file.write_all(&vec![b'"'; 16 * 1024 * 1024]).unwrap();
+    drop(file);
+    let mut command = Command::new("sh");
+    command
+        .args([
+            "-c",
+            "ulimit -v 655360 2>/dev/null; exec \"$0\" \"$@\"",
+            env!("CARGO_BIN_EXE_orbe"),
+        ])
+        .arg("check");
+    let (code, stdout, stderr) = run_command(command, root, Duration::from_secs(120));
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("`b1.firmware`: no file at `missing.hex`"),
+        "{stdout}{stderr}"
+    );
+}

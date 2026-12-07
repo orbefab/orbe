@@ -1992,6 +1992,38 @@ fn a_part_whose_files_and_nested_copies_collide_by_case_is_refused() {
     }
 }
 
+/// A part that shipped its own copy of a part it uses at the path `orbe add` nests that part,
+/// such as `parts/leaf/part.jsonc` beside the copy of `leaf`, passed the check, since one path
+/// listed twice was no clash, and the install failed part way, leaving `parts/`. It is refused
+/// now before anything is written, whatever else the command adds.
+#[test]
+fn a_part_that_ships_a_copy_of_a_part_it_uses_writes_nothing() {
+    let (_tmp, reg) = cloned_registry();
+    publish_part(&reg, "leaf", &places_nothing("leaf"), &[]);
+    publish_part(&reg, "parent", &places_nothing("parent"), &["leaf"]);
+    rewrite_record(&reg, "parent", |record| {
+        put_file(
+            &reg,
+            record,
+            "parts/leaf/part.jsonc",
+            places_nothing("leaf").as_bytes(),
+        );
+    });
+    for args in [&["add", "parent"][..], &["add", "leaf", "parent"]] {
+        let project = tempfile::tempdir().unwrap();
+        let (code, stdout, stderr) =
+            run_within(project.path(), args, &reg, Duration::from_secs(60));
+        assert_eq!(code, Some(1), "{args:?}: {stdout}{stderr}");
+        assert!(
+            stderr.contains(
+                "`parent` would lay out `parts/parent/parts/leaf/part.jsonc` twice. nothing was written"
+            ),
+            "{args:?}: {stderr}"
+        );
+        assert!(is_empty(project.path()), "{args:?}");
+    }
+}
+
 /// A registry on disk serves every file from the folder of its index, and none through a link,
 /// so a `files/` that is a link out of that folder is refused.
 #[test]

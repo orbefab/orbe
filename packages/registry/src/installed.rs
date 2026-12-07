@@ -29,8 +29,8 @@ pub(crate) enum Refusal {
     Outside(Vec<String>),
     Check(Vec<Diagnostic>),
     /// Placed with the parts it nests, it holds more than [`crate::budget`] lets one command
-    /// lay out.
-    Large(String),
+    /// lay out, or two of its paths laid out are one name.
+    Layout(String),
 }
 
 pub(crate) fn refusal(
@@ -46,7 +46,7 @@ pub(crate) fn refusal(
         gaps.extend(missing.into_iter().map(|gap| gap.diagnostic));
         let files = match place_part(parts, cards, card) {
             Ok(files) => files,
-            Err(problem) => return Some(Refusal::Large(format!("`{}` {problem}", card.name))),
+            Err(problem) => return Some(Refusal::Layout(format!("`{}` {problem}", card.name))),
         };
         let placed = orbe_scene::read_paths(&files, Path::new(SCENE));
         read.push((Item::Part(covered), placed));
@@ -54,7 +54,7 @@ pub(crate) fn refusal(
     for (id, folder) in blocks {
         let files = match block_project(parts, cards, folder) {
             Ok(files) => files,
-            Err(problem) => return Some(Refusal::Large(format!("`{id}` {problem}"))),
+            Err(problem) => return Some(Refusal::Layout(format!("`{id}` {problem}"))),
         };
         let placed = orbe_scene::read_paths(&files, Path::new(SCENE));
         read.push((Item::Block(id), placed));
@@ -180,6 +180,14 @@ pub fn place_part(
     card: &Card,
 ) -> Result<Files, String> {
     let mut files = Layout::new(parts, cards, [card.name.as_str()])?;
+    let mut laid = Vec::new();
+    layout_paths(parts, cards, &card.name, "", &mut laid);
+    if let Some(clash) = crate::case_clash(laid.iter().map(String::as_str)) {
+        return Err(format!(
+            "would lay out {}",
+            clash.describe(&format!("parts/{}/", card.name))
+        ));
+    }
     files.nest(PathBuf::from("parts").join(&card.name), &card.name);
     let mut instance = Map::new();
     instance.insert("type".into(), json!(card.name));
@@ -374,6 +382,25 @@ impl<'a> Layout<'a> {
         for dep in nested(id, self.parts, self.cards) {
             self.nest(dest.join("parts").join(&dep), &dep);
         }
+    }
+}
+
+/// Each path of part `id` laid out after `prefix`, as [`Layout::nest`] lays it out: its own
+/// files, and a copy of each part it nests in `parts/<dep>/`, laid out the same way. That
+/// holds every copy `orbe add` nests, one for each part `id` uses. `id` is one of the parts
+/// [`Layout::new`] found nest as parts may.
+fn layout_paths(
+    parts: &BTreeMap<String, Folder>,
+    cards: &[Card],
+    id: &str,
+    prefix: &str,
+    out: &mut Vec<String>,
+) {
+    if let Some(folder) = parts.get(id) {
+        out.extend(folder.keys().map(|rel| format!("{prefix}{rel}")));
+    }
+    for dep in nested(id, parts, cards) {
+        layout_paths(parts, cards, &dep, &format!("{prefix}parts/{dep}/"), out);
     }
 }
 

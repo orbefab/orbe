@@ -408,7 +408,7 @@ fn refusal(head: &Head, part: &Value, blobs: &Blobs) -> Option<String> {
 
 /// The engine's schema finding on a netlist holding only `part`, as JSON, if it refuses it.
 pub(super) fn refused(head: &Head, part: &Value, blobs: &Blobs) -> Option<Value> {
-    let text = serde_json::to_string(&head.with([part])).expect("a JSON value");
+    let text = head.text(&[part], false);
     let diagnostics = orbe_engine::netlist::parse_with(text.as_bytes(), blobs).err()?;
     diagnostics
         .iter()

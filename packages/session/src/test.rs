@@ -256,63 +256,149 @@ impl Located {
     }
 }
 
-/// The project `path` is in, or is, as a path from the root. It is the nearest folder from
-/// `path` up that [`orbe_scene::is_project`] finds is one. A folder that is one only through a link that
-/// leads out of a project above it is refused, so a link in one project never makes another
-/// the project. `named` is the path as given, for the refusal.
-pub fn project_of<'p>(path: &'p Path, named: &Path) -> Result<Option<&'p Path>, (String, String)> {
+/// Where a test path named on the command line leads, as [`reach`] finds it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reached {
+    /// Nothing is there, or a folder on the way is not one.
+    Missing,
+    /// A link on the way leads out of the folder that holds it, or out of the project that
+    /// folder is in. `project` says which. Nothing out there was looked at.
+    Out { project: bool },
+    /// A file or a folder, with the project it is in, or is, if any.
+    At {
+        kind: orbe_scene::Kind,
+        /// Its path with every link above it resolved. A link last in the path stays as named.
+        path: PathBuf,
+        project: Option<PathBuf>,
+    },
+}
+
+/// Follows `path`, a test path named on the command line made absolute, one name at a time
+/// from the root. A link on the way is followed only when it leads inside the nearest project
+/// at or above the folder that holds it, or inside that folder when it is in no project. So
+/// a link that leads out is refused the same way whatever it leads to, and no folder is a
+/// test's project because a link out of another folder leads to it. The project of what it
+/// reaches is the nearest folder at or above it that [`orbe_scene::is_project`] finds is one.
+pub fn reach(path: &Path) -> Reached {
+    use orbe_scene::Kind;
     let files = Files::disk();
-    let mut projects = path
-        .ancestors()
-        .filter(|dir| orbe_scene::is_project(&files, dir));
-    let Some(project) = projects.next() else {
-        return Ok(None);
-    };
-    for outer in projects {
-        if matches!(files.reach_inside(project, outer), Ok(None)) {
-            return Err(leads_out(named));
+    let mut at = PathBuf::new();
+    let mut kind = Kind::Dir;
+    let mut names = path.components().peekable();
+    while let Some(part) = names.next() {
+        let name = match part {
+            Component::Normal(name) => name,
+            Component::ParentDir => {
+                at.pop();
+                continue;
+            }
+            Component::CurDir => continue,
+            Component::RootDir | Component::Prefix(_) => {
+                at.push(part);
+                continue;
+            }
+        };
+        if kind != Kind::Dir {
+            return Reached::Missing;
+        }
+        let next = at.join(name);
+        let Ok(meta) = std::fs::symlink_metadata(&next) else {
+            return Reached::Missing;
+        };
+        let file_type = meta.file_type();
+        if !file_type.is_symlink() {
+            kind = if file_type.is_dir() {
+                Kind::Dir
+            } else if file_type.is_file() {
+                Kind::File
+            } else {
+                Kind::Other
+            };
+            at = next;
+            continue;
+        }
+        let project = project_at(&files, &at);
+        let bound = project.as_deref().unwrap_or(&at);
+        match files.reach_inside(&next, bound) {
+            Ok(Some((found, real))) => {
+                kind = found;
+                at = if names.peek().is_none() { next } else { real };
+            }
+            Ok(None) => {
+                return Reached::Out {
+                    project: project.is_some(),
+                };
+            }
+            Err(_) => return Reached::Missing,
         }
     }
-    Ok(Some(project))
+    let project = project_at(&files, &at);
+    Reached::At {
+        kind,
+        path: at,
+        project,
+    }
+}
+
+/// The nearest folder at or above `dir` that is a project. Every folder above `dir` is one
+/// [`reach`] reached, with every link resolved.
+fn project_at(files: &Files, dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|dir| orbe_scene::is_project(files, dir))
+        .map(Path::to_path_buf)
 }
 
 /// The refusal of `named`, a test or a folder of tests reached through a link that leads out
-/// of its project's folder, whatever the link leads to.
-pub fn leads_out(named: &Path) -> (String, String) {
+/// of its project's folder, or out of the folder that holds it when that is in no project,
+/// whatever the link leads to.
+pub fn leads_out(named: &Path, project: bool) -> (String, String) {
+    if project {
+        return (
+            format!(
+                "{} is reached through a link that leads out of the project's folder, and orbe runs only the project's own tests",
+                named.display()
+            ),
+            "copy the tests into the project's tests/ folder".to_string(),
+        );
+    }
     (
         format!(
-            "{} is reached through a link that leads out of the project's folder, and orbe runs only the project's own tests",
+            "{} is reached through a link that leads out of the folder that holds it, and orbe follows no such link to find tests",
             named.display()
         ),
-        "copy the tests into the project's tests/ folder".to_string(),
+        "name the folder the link leads to, or run `orbe test` inside it".to_string(),
     )
 }
 
-/// Finds a test file's project from `named`, the path as given, and `cwd`, the working folder,
-/// resolved: the nearest folder above the named path that holds `scene.jsonc` or a `parts/`
-/// folder, as [`project_of`] finds one. The file must sit under that folder's `tests/`, as
-/// each is reached inside the project, so a `tests/` that is a link to a folder in the project
-/// is its target, and one that leads out of the project holds no test. A refusal is its
-/// message and hint.
-pub fn locate(named: &Path, cwd: &Path) -> Result<Located, (String, String)> {
-    let path = lexical(&cwd.join(named));
-    let at = format!("its path is {}; ", path.display());
-    let above = path.parent().unwrap_or(&path);
-    let Some(project) = project_of(above, named)? else {
-        return Err((
-            format!("{} is in no orbe project", named.display()),
-            format!(
-                "{at}no folder above it holds scene.jsonc or parts/; put it in the project's tests/ folder, beside scene.jsonc"
-            ),
-        ));
-    };
+/// The refusal of `named`, a test path [`reach`] found in no project. `path` is it made
+/// absolute.
+pub fn in_no_project(named: &Path, path: &Path) -> (String, String) {
+    (
+        format!("{} is in no orbe project", named.display()),
+        format!(
+            "its path is {}; no folder above it holds scene.jsonc or parts/; put it in the project's tests/ folder, beside scene.jsonc",
+            path.display()
+        ),
+    )
+}
+
+/// A test file at `file` in `project`, as [`reach`] found them, shown as `named` from `cwd`,
+/// the working folder. The file must sit under the project's `tests/`, as each is reached
+/// inside the project, so a `tests/` that is a link to a folder in the project is its target.
+/// A refusal is its message and hint.
+pub fn locate(
+    named: &Path,
+    file: &Path,
+    project: &Path,
+    cwd: &Path,
+) -> Result<Located, (String, String)> {
     let root = shown(project, cwd);
     let files = Files::disk();
     let folder = |dir: &Path| match files.reach_inside(dir, project) {
         Ok(Some((orbe_scene::Kind::Dir, real))) => Some(real),
         _ => None,
     };
-    let holder = path.parent().unwrap_or(project);
+    let holder = file.parent().unwrap_or(project);
     let in_tests = match (folder(&project.join("tests")), folder(holder)) {
         (Some(tests), Some(holder)) => holder.starts_with(tests),
         _ => false,
@@ -326,15 +412,16 @@ pub fn locate(named: &Path, cwd: &Path) -> Result<Located, (String, String)> {
         return Err((
             format!("{} is not in its project's tests/ folder", named.display()),
             format!(
-                "{at}its project is {}, the nearest folder above it with scene.jsonc or parts/; put the file in {}/",
+                "its path is {}; its project is {}, the nearest folder above it with scene.jsonc or parts/; put the file in {}/",
+                file.display(),
                 named_root.display(),
                 root.join("tests").display()
             ),
         ));
     }
     Ok(Located {
-        file: shown(&path, cwd),
-        rel: path.strip_prefix(project).unwrap_or(&path).to_path_buf(),
+        file: named.to_path_buf(),
+        rel: file.strip_prefix(project).unwrap_or(file).to_path_buf(),
         root,
     })
 }
