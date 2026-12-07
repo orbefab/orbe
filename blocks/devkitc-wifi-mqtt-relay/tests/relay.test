@@ -19,4 +19,9 @@ step --until network.mqtt state/relay off --timeout 1s
 step 50ms
 expect @relay open
 expect @led1 off
+# The access point going down drops the broker link. ESP-IDF logs the read error on UART0, and
+# with nothing in J4 its copy for the S3's own USB goes nowhere, so the line reads once, whole.
+set network.aps.home.up false
+step --until serial contains "mqtt disconnected" --timeout 15s
+expect serial contains "errno=Software caused connection abort"
 expect no diagnostics

@@ -13,7 +13,7 @@ use super::plug::{compose, rotation, round, turn};
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::Code;
-use crate::model::{Mate, MateAs, MateDecl, Part, is_id};
+use crate::model::{Body, Mate, MateAs, MateDecl, Part, is_id};
 use crate::name::did_you_mean;
 use crate::project::{Store, add_writing, chmod_path, quote_path};
 use crate::source::FileId;
@@ -74,6 +74,8 @@ pub(super) struct Mated {
     pub(super) placement: Placement,
     /// The scene part that holds the other connector, such as `nano` for `nano.usb`.
     pub(super) top: usize,
+    /// The other connector itself, such as `nano.usb`.
+    pub(super) target: usize,
     pub(super) contacts: Vec<Touch>,
 }
 
@@ -106,6 +108,73 @@ impl Circuit<'_> {
         for (a, b) in joins {
             self.union(a, b);
         }
+    }
+
+    /// Whether a USB host sits on an `esp32s3` body's console, its GPIO19 (D-) and GPIO20
+    /// (D+). When those pins reach the `DM` and `DP` of a USB socket, such as a DevKitC-1's
+    /// J4, the host is there only while a plug that holds a `usb-host-5v`, such as a USB
+    /// cable's, is mated with that socket, whichever of the two the layout mates. A chip whose
+    /// pins reach no USB socket keeps the host its console has always had, since no part shows
+    /// where its cable would go. D- and D+ on one net carry no USB, so they have no host.
+    pub(super) fn usb_host(&mut self, inst: usize, body: &Body) -> bool {
+        let pad = |circuit: &mut Self, engine_pin: &str| {
+            let (_, part_pin) = body.pins.iter().find(|(pin, _)| *pin == engine_pin)?;
+            let key = *circuit.keys.get(&(inst, part_pin.clone()))?;
+            Some(circuit.find(key))
+        };
+        let (Some(dm), Some(dp)) = (pad(self, "GPIO19"), pad(self, "GPIO20")) else {
+            return true;
+        };
+        if dm == dp {
+            return false;
+        }
+        let mut sockets = Vec::new();
+        for socket in 1..self.insts.len() {
+            let usb = self
+                .part(socket)
+                .and_then(|part| part.mate.as_ref())
+                .is_some_and(|mate| {
+                    matches!(mate.as_, MateAs::Socket) && mate.kind.starts_with("usb-")
+                });
+            let pins = (
+                self.keys.get(&(socket, "DM".to_string())).copied(),
+                self.keys.get(&(socket, "DP".to_string())).copied(),
+            );
+            if let (true, (Some(socket_dm), Some(socket_dp))) = (usb, pins)
+                && self.find(socket_dm) == dm
+                && self.find(socket_dp) == dp
+            {
+                sockets.push(socket);
+            }
+        }
+        if sockets.is_empty() {
+            return true;
+        }
+        self.mated.iter().any(|(&mated, m)| {
+            let plug = if sockets.contains(&m.target) {
+                mated
+            } else if sockets.contains(&mated) {
+                m.target
+            } else {
+                return false;
+            };
+            self.holds_usb_host(plug)
+        })
+    }
+
+    /// Whether `inst` or a part inside it is a `usb-host-5v`, the host port at a cable's far end.
+    fn holds_usb_host(&self, inst: usize) -> bool {
+        let mut stack = vec![inst];
+        while let Some(here) = stack.pop() {
+            if self
+                .part(here)
+                .is_some_and(|part| part.label == "usb-host-5v")
+            {
+                return true;
+            }
+            stack.extend(self.insts[here].children.values().copied());
+        }
+        false
     }
 
     fn mate_one(
@@ -280,6 +349,7 @@ impl Circuit<'_> {
         Some(Mated {
             placement: placed.placement(),
             top,
+            target,
             contacts,
         })
     }

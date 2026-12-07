@@ -4,7 +4,7 @@
 // pin of the same name. The model's plug sits 11.65 mm over the table, the height of
 // a DevKitC-1's micro-B socket on a breadboard, and its cable falls from there to the table.
 {
-  "format": 10, "part": "usb-cable-micro-b", "version": "0.1.0", "title": "USB cable, micro-B plug", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "usb-cable-micro-b", "version": "0.1.1", "title": "USB cable, micro-B plug", "license": "MIT OR Apache-2.0",
   "summary": "USB cable with a micro-B plug, for an ESP32-S3-DevKitC-1's socket. Mated into the socket, it brings a USB host's 5 V on VBUS, rated 500 mA.",
   "tags": ["usb", "cable", "micro-b", "power", "5v", "host"],
   "docs": { "USB 2.0 specification": null },
@@ -25,7 +25,7 @@
   },
   "mate": { "kind": "usb-micro-b", "as": "plug", "at": [0, 0, 11.65], "rotate": [0, 90, 0] },
   "not_simulated": [
-    { "what": "USB data", "pins": ["DM", "DP", "ID"], "why": "The real cable carries USB data, and the simulated one carries only the host's 5 V, so this pin does nothing." },
+    { "what": "USB data", "pins": ["DM", "DP", "ID"], "why": "The real cable carries USB data. The simulated one brings the host's 5 V, and an ESP32-S3 whose USB pins reach its socket sees a host." },
     { "what": "cable resistance", "why": "A real cable's wires drop VBUS under load, and the simulated cable gives the board the host's 5 V at any current." },
     { "what": "enumeration", "why": "A real host allows 100 mA until it configures the device for up to 500 mA, and the simulated host rates 500 mA from the start." },
     { "what": "over-current shutdown", "why": "A real host port cuts VBUS somewhere above 500 mA, and the simulated host keeps supplying it while its current rating warns." },

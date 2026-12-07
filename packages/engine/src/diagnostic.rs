@@ -65,6 +65,8 @@ pub enum ValueRule {
     /// A quadrature encoder's `detents_per_turn` does not divide 4 times its `pulses_per_turn`,
     /// so a detent is no whole number of quarter steps.
     Detents,
+    /// An ESP32-S3's `console` sends bytes to a port with no USB host (`usb_host` false).
+    NoHost,
 }
 
 impl ValueRule {
@@ -90,6 +92,7 @@ impl ValueRule {
             ValueRule::Distinct => "distinct",
             ValueRule::Serial => "serial",
             ValueRule::Detents => "detents",
+            ValueRule::NoHost => "no_host",
         }
     }
 }
@@ -1448,6 +1451,11 @@ impl Diagnostic {
                     ValueRule::Detents => {
                         format!(
                             "{part} {field} is {value}; it must divide 4 times pulses_per_turn, so a detent is a whole number of quarter steps"
+                        )
+                    }
+                    ValueRule::NoHost => {
+                        format!(
+                            "{part} {field} has {value} sends, and usb_host is false, so no USB host is there to send them"
                         )
                     }
                 }

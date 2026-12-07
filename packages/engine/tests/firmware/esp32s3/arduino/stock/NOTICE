@@ -146,3 +146,5 @@ https        packages/scene/tests/fixtures/esp32s3-stock-https
              app 983600 80e066ade29d742e0f378990b10b6e0c097b031b8ddb9c107bc91e50244dc6da
 lightsleep   packages/scene/tests/fixtures/esp32s3-stock-lightsleep
              app 886736 19f7faaf4242e0c101fe94c029d7a989eb9aa3abff0aa3d46f17a7259623420c
+log          packages/scene/tests/fixtures/esp32s3-stock-log
+             app 273488 161ac75045995bbc6dacc21e8552127057497197c9a80e8c6ff3714401ea9d58

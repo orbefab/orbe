@@ -7,7 +7,7 @@ use orbe_model::Time;
 
 use crate::active::{Chip, Supply};
 use crate::blob::{Blob, Blobs, Role, Sha256};
-use crate::diagnostic::{BlobRule, Diagnostic, FirmwareRule, ScheduleRule};
+use crate::diagnostic::{BlobRule, Diagnostic, FirmwareRule, ScheduleRule, ValueRule};
 use crate::mna::Node;
 use crate::name::Ref;
 use crate::netlist::Event;
@@ -165,6 +165,9 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     if let Some(psram) = mcu.psram {
         chip.use_psram(psram);
     }
+    if !mcu.usb_host {
+        chip.use_usb_host(false);
+    }
     if radio {
         chip.use_radio();
     }
@@ -264,8 +267,8 @@ pub(crate) fn pin_ratings(mcu: &Esp32s3) -> Option<PinRatings> {
 /// refuses a store that sets one on a pad with a net, and writes nothing. It leaks to `VCC`
 /// and to `GND` through `leakage_resistance`, and reads its level through `input_threshold`.
 /// Its ADCs read GPIO1 to GPIO20 against `GND`, through the calibration of the eFuse set `efuse`.
-/// `console` is
-/// what the host sends its console: each event's bytes, in order, after t = 0 and after the
+/// `usb_host` says whether a USB host sits on the USB Serial/JTAG console's D+ and D-, and
+/// `console` is what that host sends: each event's bytes, in order, after t = 0 and after the
 /// previous event. Only parse builds one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Esp32s3 {
@@ -288,6 +291,11 @@ pub struct Esp32s3 {
     /// External PSRAM attached on SPI0/SPI1 CS1. `None` (the default) leaves PSRAM disabled and
     /// refused; catalog parts omit this until PSRAM is wired into the catalog.
     pub psram: Option<s3::PsramKind>,
+    /// A USB host on the USB Serial/JTAG console's D+ and D- (GPIO20 and GPIO19). True (the
+    /// default) attaches one, so the host reads what the firmware sends there and starts a
+    /// frame each 1 ms. False leaves the port with no host, as a board with nothing in the
+    /// socket wired to those pins, and refuses `console`.
+    pub usb_host: bool,
     pub console: Vec<Event<Vec<u8>>>,
     /// The chip's own draw from its supply in each row of the datasheet's current tables.
     /// `None` when the part leaves it out, and the chip then draws only what its pins pass.
@@ -432,6 +440,9 @@ pub(crate) struct WireEsp32s3 {
     efuse: s3::EfuseSet,
     #[serde(default)]
     psram: Option<WirePsram>,
+    /// Optional, so a netlist written before a board decided its USB host keeps one.
+    #[serde(default = "default_usb_host")]
+    usb_host: bool,
     #[serde(default)]
     console: Vec<WireSend>,
     /// Optional, so a netlist written before the chip drew its own current keeps its meaning.
@@ -506,6 +517,10 @@ impl From<WirePsram> for s3::PsramKind {
             WirePsram::Octal8mb => s3::PsramKind::Octal8Mb,
         }
     }
+}
+
+fn default_usb_host() -> bool {
+    true
 }
 
 fn default_efuse() -> s3::EfuseSet {
@@ -616,7 +631,7 @@ pub(crate) fn resolve_esp32s3(ctx: ParseCtx<'_>, wire: WireEsp32s3) -> Option<Es
         wire.input_threshold,
         out,
     );
-    let console = resolve_console(part_ref, wire.console, out);
+    let console = resolve_console(part_ref, wire.usb_host, wire.console, out);
     let draw = match wire.draw {
         None => Some(None),
         Some(wire) => resolve_draw(part_ref, wire, out).map(Some),
@@ -637,6 +652,7 @@ pub(crate) fn resolve_esp32s3(ctx: ParseCtx<'_>, wire: WireEsp32s3) -> Option<Es
         input_threshold: input_threshold?,
         efuse: wire.efuse,
         psram: wire.psram.map(Into::into),
+        usb_host: wire.usb_host,
         console: console?,
         draw: draw?,
         ratings: ratings?,
@@ -742,12 +758,23 @@ fn resolve_ratings(
     })
 }
 
-/// The console's sends, each after t = 0, after the previous one, and with a byte.
+/// The console's sends, each after t = 0, after the previous one, and with a byte. A port
+/// with no USB host has nobody to send them, so it takes none.
 fn resolve_console(
     part: &Ref,
+    usb_host: bool,
     wires: Vec<WireSend>,
     out: &mut Vec<Diagnostic>,
 ) -> Option<Vec<Event<Vec<u8>>>> {
+    if !usb_host && !wires.is_empty() {
+        out.push(Diagnostic::NetlistValue {
+            part: part.clone(),
+            field: "console".into(),
+            value: wires.len() as f64,
+            rule: ValueRule::NoHost,
+        });
+        return None;
+    }
     let mut ok = true;
     let mut previous = None;
     let mut events = Vec::with_capacity(wires.len());
