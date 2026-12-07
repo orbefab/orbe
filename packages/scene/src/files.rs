@@ -223,8 +223,8 @@ pub(crate) fn utf8(bytes: Vec<u8>) -> io::Result<String> {
 }
 
 /// The most bytes one file a project or a registry holds is read up to. The largest catalog
-/// file, a board's GLB, is under 2 MB, and the most one command holds of a registry is the
-/// same 256 MiB.
+/// file, a Block's firmware image, is about 1 MB, and the most one command holds of a registry
+/// is the same 256 MiB.
 pub const MOST_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The bytes of the file at `path`, read the one way orbe reads a file of a project or a
@@ -947,5 +947,51 @@ mod tests {
 
     fn outcome(result: io::Result<impl Sized>) -> Result<(), io::ErrorKind> {
         result.map(|_| ()).map_err(|error| error.kind())
+    }
+
+    /// A pipe, a link and a device each read at once as an error, and a file reads.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_file_reads_and_nothing_waits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("file");
+        fs::write(&file, b"bytes").unwrap();
+        assert_eq!(read_file(&file).unwrap(), b"bytes");
+        let pipe = tmp.path().join("pipe");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &pipe,
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+            0,
+        )
+        .unwrap();
+        let zero = tmp.path().join("zero");
+        std::os::unix::fs::symlink("/dev/zero", &zero).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink("file", &link).unwrap();
+        for (path, says) in [
+            (
+                &pipe,
+                "it is not a file, such as a pipe or a device, and orbe reads only files",
+            ),
+            (&zero, "it is a link, and orbe reads no link here"),
+            (&link, "it is a link, and orbe reads no link here"),
+            (
+                &"/dev/zero".into(),
+                "it is not a file, such as a pipe or a device, and orbe reads only files",
+            ),
+        ] {
+            let error = read_file(path).unwrap_err();
+            assert_eq!(error.to_string(), says, "{}", path.display());
+        }
+        let home = tmp.path();
+        assert_eq!(
+            Files::disk()
+                .read_inside(&pipe, home)
+                .unwrap_err()
+                .to_string(),
+            "it is not a file, such as a pipe or a device, and orbe reads only files"
+        );
     }
 }

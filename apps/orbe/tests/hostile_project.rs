@@ -14,15 +14,34 @@ use std::time::{Duration, Instant};
 
 /// Runs orbe in `dir`, killing it after `limit`. The exit code is `None` when it was killed
 /// or ended on a signal, such as the abort a stack overflow raises.
+fn run_within(dir: &Path, args: &[&str], limit: Duration) -> (Option<i32>, String, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_orbe"));
+    command.args(args);
+    run_command(command, dir, limit)
+}
+
+/// [`run_within`], with the run's memory held to 2 GiB where the shell can set that, so a read
+/// that never ends fails the test at once instead of filling the memory.
+fn run_capped(dir: &Path, args: &[&str], limit: Duration) -> (Option<i32>, String, String) {
+    let mut command = Command::new("sh");
+    command
+        .args([
+            "-c",
+            "ulimit -v 2097152 2>/dev/null; exec \"$0\" \"$@\"",
+            env!("CARGO_BIN_EXE_orbe"),
+        ])
+        .args(args);
+    run_command(command, dir, limit)
+}
+
+/// Runs `command` in `dir` against the test registry, as [`run_within`] says.
 #[expect(
     clippy::disallowed_methods,
     reason = "the clock bounds a run that hung"
 )]
-fn run_within(dir: &Path, args: &[&str], limit: Duration) -> (Option<i32>, String, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_orbe"));
+fn run_command(mut command: Command, dir: &Path, limit: Duration) -> (Option<i32>, String, String) {
     registry_env::apply(&mut command);
     let mut child = command
-        .args(args)
         .current_dir(dir)
         .env("XDG_CACHE_HOME", dir.join(".cache"))
         .stdout(Stdio::piped())
@@ -274,7 +293,7 @@ fn no_command_waits_on_a_pipe_or_reads_a_device_a_project_holds() {
             }
             for args in runs {
                 let (code, stdout, stderr) =
-                    run_within(project.path(), args, Duration::from_secs(30));
+                    run_capped(project.path(), args, Duration::from_secs(30));
                 assert!(
                     code.is_some(),
                     "{} as {kind}, {args:?} did not end: {stdout}{stderr}",
