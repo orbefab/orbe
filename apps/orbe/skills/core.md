@@ -19,7 +19,7 @@ orbe simulates a circuit and the firmware on its microcontroller. This text is f
 | Firmware | Rebuild, `orbe open`, then `step`, `get` and `expect`, or `orbe test` | The layout, or a pin or peripheral listed as not simulated |
 | Live demo | `orbe open --headed`. Add `--no-browser` only in a script, a remote shell or an app with its own viewer. | The layout, unless you can see the page |
 
-After layout work, run `orbe open --headed` once unless the user does not want the page. Later edits reload in place with `orbe open`.
+Run `orbe open --headed` once when someone will watch the page, such as a user who asks to see the circuit or works with you as you go, whether or not you changed the layout. Skip it when the user does not want the page or nobody watches the run, such as a script or a scheduled job. Later edits reload in place with `orbe open`.
 Before hand-back, run `orbe play` and paste the address if a page is open, else run `orbe close`. Leave no background loop running.
 
 ## Worked example

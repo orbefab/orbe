@@ -96,6 +96,37 @@ impl Sources {
         (line, before[line_start..].chars().count() + 1)
     }
 
+    /// [`Sources::line_col`] of each of `spans`, in their order, reading each file once from
+    /// its start to its last span. Placing many findings one at a time would read the text
+    /// before each of them, in time that grows with the square of a file holding many.
+    pub(crate) fn line_cols(&self, spans: &[Span]) -> Vec<(usize, usize)> {
+        let mut order: Vec<usize> = (0..spans.len()).collect();
+        order.sort_by_key(|&i| (spans[i].file, spans[i].start));
+        let mut placed = vec![(1, 1); spans.len()];
+        let mut at: Option<(FileId, usize, usize, usize)> = None;
+        for i in order {
+            let span = spans[i];
+            let text = &self.file(span.file).text;
+            let start = span.start.min(text.len());
+            let (mut offset, mut line, mut column) = match at {
+                Some((file, offset, line, column)) if file == span.file => (offset, line, column),
+                _ => (0, 1, 1),
+            };
+            for c in text[offset..start].chars() {
+                if c == '\n' {
+                    line += 1;
+                    column = 1;
+                } else {
+                    column += 1;
+                }
+            }
+            offset = start;
+            at = Some((span.file, offset, line, column));
+            placed[i] = (line, column);
+        }
+        placed
+    }
+
     /// `file:line:col`, as the reader prints a location.
     pub(crate) fn location(&self, span: Span) -> String {
         let (line, col) = self.line_col(span);

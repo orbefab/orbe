@@ -1067,13 +1067,16 @@ fn list_blocks(json: bool) -> ExitCode {
     finish(registry_client::blocks(), json)
 }
 
+/// Prints what `orbe add`, `part`, `search` or `blocks` did. Text from a registry reaches the
+/// terminal only through here, so each control, format or separator character it holds, by
+/// [`orbe_registry::is_control`], is printed as its escape, whatever check let it through.
 fn finish(outcome: registry_client::Outcome, json: bool) -> ExitCode {
     match outcome {
         registry_client::Outcome::Done(done) => {
             if json {
                 print_json(&done.json);
             } else {
-                print!("{}", done.text);
+                print!("{}", orbe_registry::shown(&done.text));
             }
             ExitCode::SUCCESS
         }
@@ -1086,14 +1089,15 @@ fn finish(outcome: registry_client::Outcome, json: bool) -> ExitCode {
                 };
                 print_json(&json!({ "ok": false, "error": error }));
             } else {
-                let mut lines = fail.message.lines();
+                let message = orbe_registry::shown(&fail.message);
+                let mut lines = message.lines();
                 let first = lines.next().unwrap_or("");
                 eprint!("error[{}]: {first}", fail.code);
                 for line in lines {
                     eprint!("\n{line}");
                 }
                 if !fail.hint.is_empty() {
-                    eprint!("\n  hint: {}", fail.hint);
+                    eprint!("\n  hint: {}", orbe_registry::shown(&fail.hint));
                 }
                 eprintln!();
             }
@@ -1163,6 +1167,21 @@ fn io_exit(message: &str, json: bool) -> ExitCode {
     ExitCode::from(IO)
 }
 
+/// `value` as one line of JSON. Each control, format or separator character in a string, by
+/// [`orbe_registry::is_control`], is written as its `\u` escape, which a JSON reader reads back
+/// as the same character, so the line drives no terminal it is printed on. serde_json leaves
+/// DEL, the C1 controls and the format characters as they are.
 fn print_json(value: &Value) {
-    println!("{}", serde_json::to_string(value).expect("a JSON value"));
+    let text = serde_json::to_string(value).expect("a JSON value");
+    let mut line = String::with_capacity(text.len());
+    for c in text.chars() {
+        if orbe_registry::is_control(c) {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                line.push_str(&format!("\\u{unit:04x}"));
+            }
+        } else {
+            line.push(c);
+        }
+    }
+    println!("{line}");
 }

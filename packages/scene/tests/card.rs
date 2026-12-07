@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 use sha2::{Digest, Sha256};
 
-use orbe_scene::{Param, card, catalog_cards, missing_fields, param_sentence};
+use orbe_scene::{Param, card, cards, catalog_cards, missing_fields, param_sentence};
 
 fn parts_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../parts")
@@ -131,6 +131,138 @@ fn a_passive_a_chip_and_a_board_keep_only_what_their_files_say() {
     assert!(docs.iter().any(|doc| doc.url.is_some()));
     assert!(board.pins.iter().any(|pin| pin.refs.is_some()));
     assert!(board.buy.is_none());
+}
+
+/// A part folder whose `part.jsonc` places each of `children` once and uses them.
+fn part_placing(id: &str, children: &[&str]) -> (String, orbe_scene::Folder) {
+    let uses: Vec<String> = children
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(|child| format!("\"{child}\": \"0.1.0\""))
+        .collect();
+    let parts: Vec<String> = children
+        .iter()
+        .enumerate()
+        .map(|(i, child)| {
+            format!("\"c{i}\": {{ \"type\": \"{child}\", \"x\": {{ \"param\": \"x\" }} }}")
+        })
+        .collect();
+    let text = format!(
+        r#"{{
+  "format": 11,
+  "part": "{id}",
+  "version": "0.1.0",
+  "title": "{id}",
+  "license": "MIT",
+  "uses": {{ {} }},
+  "params": {{ "x": {{}} }},
+  "parts": {{ {} }},
+  "pins": {{ "a": [1] }}
+}}"#,
+        uses.join(", "),
+        parts.join(", ")
+    );
+    (
+        id.to_string(),
+        std::collections::BTreeMap::from([("part.jsonc".to_string(), text.into_bytes())]),
+    )
+}
+
+/// A part that is built from itself, here or through other parts, as a folder fetched from
+/// someone's registry can be, is refused, naming the loop, instead of recursing until the
+/// stack runs out.
+#[test]
+fn parts_built_from_each_other_are_refused() {
+    for (folders, says) in [
+        (
+            vec![part_placing("aa", &["aa"])],
+            "`aa` is built from itself: `aa` places `aa`",
+        ),
+        (
+            vec![part_placing("aa", &["bb"]), part_placing("bb", &["aa"])],
+            "`aa` is built from itself: `aa` places `bb` places `aa`",
+        ),
+        (
+            vec![
+                part_placing("aa", &["bb"]),
+                part_placing("bb", &["cc"]),
+                part_placing("cc", &["aa"]),
+            ],
+            "`aa` is built from itself: `aa` places `bb` places `cc` places `aa`",
+        ),
+    ] {
+        let parts = folders.into_iter().collect();
+        assert_eq!(cards(&parts).unwrap_err(), says);
+    }
+}
+
+/// `p0` places two `p1`, each placing two `p2`, and so on: a part from someone's registry can
+/// hold millions of parts with a few small files. A part that holds too many, or nests too
+/// deep, is refused at once. One that holds fewer gives its card at once, its ratings worked
+/// out once per part however many places use it.
+#[expect(clippy::disallowed_methods, reason = "the clock is the measurement")]
+#[test]
+fn parts_shared_by_many_parents_are_counted_and_read_once() {
+    let started = std::time::Instant::now();
+    let diamond = |levels: usize| -> std::collections::BTreeMap<String, orbe_scene::Folder> {
+        let mut parts: std::collections::BTreeMap<_, _> = (0..levels)
+            .map(|i| {
+                let child = format!("p{}", i + 1);
+                part_placing(&format!("p{i}"), &[&child, &child])
+            })
+            .collect();
+        parts.insert(
+            format!("p{levels}"),
+            std::collections::BTreeMap::from([(
+                "part.jsonc".to_string(),
+                format!(
+                    r#"{{ "format": 11, "part": "p{levels}", "version": "0.1.0", "title": "leaf", "license": "MIT",
+  "params": {{ "x": {{ "unit": "ohm" }} }}, "pins": {{ "a": [1], "b": [2] }},
+  "model": {{ "kind": "resistor", "resistance": {{ "param": "x" }},
+    "ratings": {{ "power": {{ "value": 0.25, "unit": "W", "source": "user" }} }} }} }}"#
+                )
+                .into_bytes(),
+            )]),
+        );
+        parts
+    };
+    assert_eq!(
+        cards(&diamond(60)).unwrap_err(),
+        "`p0` holds parts more than 16 levels down, and a part nests at most 16"
+    );
+    assert_eq!(
+        cards(&diamond(14)).unwrap_err(),
+        "`p5` holds 1022 parts at any depth, and a part holds at most 1000"
+    );
+    let found = cards(&diamond(8)).unwrap();
+    let top = found.iter().find(|card| card.name == "p0").unwrap();
+    assert_eq!(top.ratings.len(), 1);
+    assert_eq!(top.params.len(), 1);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// A key written twice gives two readers two values, so a part file that writes one twice
+/// gives no card.
+#[test]
+fn a_part_file_that_writes_a_key_twice_gives_no_card() {
+    let (id, mut files) = part_placing("aa", &[]);
+    let text = String::from_utf8(files["part.jsonc"].clone()).unwrap();
+    let text = text.replacen(
+        "\"title\": \"aa\",",
+        "\"title\": \"aa\", \"title\": \"bb\",",
+        1,
+    );
+    files.insert("part.jsonc".into(), text.into_bytes());
+    let found = cards(&[(id, files)].into_iter().collect()).unwrap_err();
+    assert_eq!(
+        found,
+        "`aa` part.jsonc did not parse: `title` is listed twice"
+    );
 }
 
 #[test]

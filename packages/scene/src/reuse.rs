@@ -122,17 +122,52 @@ fn grouped(expression: &str) -> String {
 
 /// REUSE's glob: `*` matches any run of characters but `/`, `**` any run at all, and `\` takes
 /// the next character as it is.
+///
+/// It reads the glob once, left to right, keeping each place in `path` the glob so far can end
+/// at, so it takes at most the glob's length times the path's, however many `*` it holds.
 fn matches(glob: &[u8], path: &[u8]) -> bool {
-    match glob {
-        [] => path.is_empty(),
-        [b'*', b'*', rest @ ..] => (0..=path.len()).any(|skip| matches(rest, &path[skip..])),
-        [b'*', rest @ ..] => {
-            let run = path.iter().position(|&c| c == b'/').unwrap_or(path.len());
-            (0..=run).any(|skip| matches(rest, &path[skip..]))
+    // `ends[i]`: the glob read so far matches `path[..i]`.
+    let mut ends = vec![false; path.len() + 1];
+    ends[0] = true;
+    let mut at = 0;
+    while at < glob.len() {
+        let mut next = vec![false; path.len() + 1];
+        match &glob[at..] {
+            [b'*', b'*', ..] => {
+                let mut reached = false;
+                for (i, end) in ends.iter().enumerate() {
+                    reached |= *end;
+                    next[i] = reached;
+                }
+                at += 2;
+            }
+            [b'*', ..] => {
+                let mut reached = false;
+                for (i, end) in ends.iter().enumerate() {
+                    if i > 0 && path[i - 1] == b'/' {
+                        reached = false;
+                    }
+                    reached |= *end;
+                    next[i] = reached;
+                }
+                at += 1;
+            }
+            [b'\\', c, ..] | [c, ..] => {
+                let c = *c;
+                for i in 0..path.len() {
+                    next[i + 1] = ends[i] && path[i] == c;
+                }
+                at += if glob[at] == b'\\' && at + 1 < glob.len() {
+                    2
+                } else {
+                    1
+                };
+            }
+            [] => unreachable!("the loop stops at the glob's end"),
         }
-        [b'\\', c, rest @ ..] => path.first() == Some(c) && matches(rest, &path[1..]),
-        [c, rest @ ..] => path.first() == Some(c) && matches(rest, &path[1..]),
+        ends = next;
     }
+    ends[path.len()]
 }
 
 #[cfg(test)]
@@ -152,6 +187,29 @@ mod tests {
         ));
         assert!(matches(br"a\*b", b"a*b"));
         assert!(!matches(br"a\*b", b"axb"));
+        assert!(matches(b"*", b""));
+        assert!(!matches(b"*", b"a/b"));
+        assert!(matches(b"*/*", b"a/b"));
+        assert!(matches(b"a/**/b", b"a/x/y/b"));
+        assert!(matches(b"***", b"a/b"));
+        assert!(matches(b"a\\", b"a\\"));
+        assert!(!matches(b"", b"a"));
+    }
+
+    #[test]
+    fn a_glob_of_many_stars_takes_no_longer_than_its_length_times_the_path() {
+        let (sent, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let path = [b'a'; 64];
+            sent.send([
+                matches(b"a*a*a*a*a*a*a*a*a*a*a*a*b", &path),
+                matches(b"**a**a**a**a**a**a**a**a**a**a**a**a**b", &path),
+            ])
+        });
+        let found = got
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the globs are read within 5 s");
+        assert_eq!(found, [false, false]);
     }
 
     #[test]

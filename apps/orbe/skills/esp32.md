@@ -77,7 +77,7 @@ expect @led1 off
 ### `jc3636k718`
 
 - Guition JC3636K718, a round knob display on an ESP32-S3R8 with 16 MB flash and 8 MB octal PSRAM in the package. `orbe part jc3636k718` prints its GPIOs and what each drives. It is the whole device, so a scene holds the board alone.
-- Build with `--fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi`. `Serial` reaches `serial` over USB Serial/JTAG, the board's only port.
+- Build with `--fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB`. Its 3 MB app partition fits an app with Wi-Fi and LVGL, which the default 1.25 MB one does not. `Serial` reaches `serial` over USB Serial/JTAG, the board's only port.
 - The screen is a 360 x 360 ST77916 on SPI2 in QSPI, and `@knob.lcd.screen` reads it. Drive it with `esp_lcd_panel_io_spi` in quad mode and 32-bit commands. GPIO21 high lights the backlight.
 - `orbe set @knob.detents 3` turns the knob to detent 3, one detent each 130 ms. Each detent holds GPIO1 low for 80 ms on a clockwise turn, or GPIO2 on a counterclockwise one.
 - `orbe press @knob.tp 180 300` puts a finger on the CST816S at that pixel, and `orbe release @knob.tp` lifts it. The controller pulls GPIO7 low on each report.

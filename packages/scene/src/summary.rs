@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::catalog;
 use crate::model::passed;
+use crate::nesting::nesting_problem;
 use crate::project::{BLOCK, hash_files, hex};
 use crate::reuse::{self, Reuse};
 use crate::syntax::Node;
@@ -359,8 +360,9 @@ pub fn folders_in(dir: &Path) -> BTreeMap<String, Folder> {
     folders
 }
 
-/// One card per part folder, by id. The error names the first part that does not read, or that
-/// uses a part and version the folders lack.
+/// One card per part folder, by id. The error names the first part that does not read, that
+/// uses a part and version the folders lack, or that does not nest as [`nesting_problem`] lets
+/// a part nest.
 pub fn cards(parts: &BTreeMap<String, Folder>) -> Result<Vec<Card>, String> {
     let mut trees: BTreeMap<&str, Node> = BTreeMap::new();
     for (id, files) in parts {
@@ -397,14 +399,42 @@ pub fn cards(parts: &BTreeMap<String, Folder>) -> Result<Vec<Card>, String> {
                 .push(id.to_string());
         }
     }
+    nesting_problem(
+        trees.keys().copied(),
+        |id| inner_parts(&trees[id], &trees),
+        |id| id.to_string(),
+    )?;
     let tree_of = |want: &str| trees.get(want);
+    let mut rated = BTreeMap::new();
     parts
         .iter()
         .map(|(id, files)| {
             let used = used_by.get(id.as_str()).cloned().unwrap_or_default();
-            build(id, &trees[id.as_str()], files, used, &tree_of)
+            let ratings = ratings(id, &tree_of, &mut rated);
+            build(id, &trees[id.as_str()], files, used, ratings, &tree_of)
         })
         .collect()
+}
+
+/// The parts among `trees` that `tree` holds: each it places, once per place, then each other
+/// one it `uses`, since a part's folder holds a copy of every part it uses.
+fn inner_parts<'a>(tree: &'a Node, trees: &BTreeMap<&'a str, Node>) -> Vec<&'a str> {
+    let mut found: Vec<&'a str> = tree
+        .get("parts")
+        .and_then(Node::props)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|inst| inst.value.get("type").and_then(Node::str))
+        .filter_map(|ty| trees.get_key_value(ty).map(|(id, _)| *id))
+        .collect();
+    for prop in tree.get("uses").and_then(Node::props).unwrap_or_default() {
+        if let Some((id, _)) = trees.get_key_value(prop.key.as_str())
+            && !found.contains(id)
+        {
+            found.push(id);
+        }
+    }
+    found
 }
 
 /// The card of the Block `id`, whose folder holds `files`, read against the cards [`cards`]
@@ -676,6 +706,7 @@ fn build<'a>(
     tree: &'a Node,
     files: &Folder,
     used_by: Vec<String>,
+    ratings: Vec<Rating>,
     tree_of: &dyn Fn(&str) -> Option<&'a Node>,
 ) -> Result<Card, String> {
     let license = text(tree, "license").unwrap_or_default();
@@ -699,7 +730,7 @@ fn build<'a>(
             .iter()
             .filter_map(|prop| param(tree, &prop.key, tree_of))
             .collect(),
-        ratings: ratings(tree, tree_of),
+        ratings,
         not_simulated: gaps(tree),
         docs: docs(tree),
         files: card_files(id, &license, files)?,
@@ -807,6 +838,7 @@ enum OwnDefault {
     Inherit,
 }
 
+/// The param `name` of the part `tree`. [`cards`] checks first that no part reaches itself.
 fn param<'t>(
     tree: &'t Node,
     name: &str,
@@ -989,7 +1021,29 @@ fn literal_or_none(node: &Node) -> Option<Literal> {
     node.str().map(|text| Literal::Name(text.to_string()))
 }
 
-fn ratings<'a>(tree: &'a Node, tree_of: &dyn Fn(&str) -> Option<&'a Node>) -> Vec<Rating> {
+/// The ratings of the part `id`, its own or else the ones its children share. Each part's are
+/// worked out once and kept in `rated`, however many parts hold it.
+fn ratings<'a>(
+    id: &str,
+    tree_of: &dyn Fn(&str) -> Option<&'a Node>,
+    rated: &mut BTreeMap<String, Vec<Rating>>,
+) -> Vec<Rating> {
+    if let Some(found) = rated.get(id) {
+        return found.clone();
+    }
+    let Some(tree) = tree_of(id) else {
+        return Vec::new();
+    };
+    let found = shared_ratings(tree, tree_of, rated);
+    rated.insert(id.to_string(), found.clone());
+    found
+}
+
+fn shared_ratings<'a>(
+    tree: &'a Node,
+    tree_of: &dyn Fn(&str) -> Option<&'a Node>,
+    rated: &mut BTreeMap<String, Vec<Rating>>,
+) -> Vec<Rating> {
     let own = own_ratings(tree);
     if !own.is_empty() || tree.get("model").is_some() {
         return own;
@@ -1002,8 +1056,7 @@ fn ratings<'a>(tree: &'a Node, tree_of: &dyn Fn(&str) -> Option<&'a Node>) -> Ve
         let Some(ty) = inst.value.get("type").and_then(Node::str) else {
             continue;
         };
-        let Some(child) = tree_of(ty) else { continue };
-        let child_ratings = ratings(child, tree_of);
+        let child_ratings = ratings(ty, tree_of, rated);
         if !child_ratings.iter().any(|r| r.value.is_some()) {
             continue;
         }

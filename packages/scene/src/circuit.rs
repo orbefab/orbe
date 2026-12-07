@@ -1497,8 +1497,10 @@ impl<'p> Circuit<'p> {
             head["network"] = network.netlist();
         }
         let head = Head(head);
+        let alone = head.alone();
         let clean = self.out.is_empty();
         let mut left_out: BTreeMap<usize, Reported> = BTreeMap::new();
+        let mut read_alone = false;
         let text = loop {
             let kept: Vec<usize> = (0..parts.len())
                 .filter(|i| !left_out.contains_key(i))
@@ -1524,10 +1526,31 @@ impl<'p> Circuit<'p> {
                 {
                     let reported = match self.failed.get(&parts[i].inst) {
                         Some(reported) => *reported,
-                        None => self.schema_finding(&parts[i], &head, &value),
+                        None => self.schema_finding(&parts[i], &alone, &value),
                     };
                     left_out.insert(i, reported);
                     refused = true;
+                    // The engine stops at the first part it refuses. Reading the whole
+                    // netlist again for each refused part takes time in the square of the
+                    // parts, so every other part is read on its own, once.
+                    if !read_alone {
+                        read_alone = true;
+                        for &j in &kept {
+                            if left_out.contains_key(&j) {
+                                continue;
+                            }
+                            let Some(value) =
+                                engine::refused(&alone, &parts[j].fields, &self.blobs)
+                            else {
+                                continue;
+                            };
+                            let reported = match self.failed.get(&parts[j].inst) {
+                                Some(reported) => *reported,
+                                None => self.schema_finding(&parts[j], &alone, &value),
+                            };
+                            left_out.insert(j, reported);
+                        }
+                    }
                     continue;
                 }
                 let origin = index.or_else(|| {
@@ -1946,6 +1969,15 @@ fn around(pointer: &str) -> Vec<String> {
 pub(super) struct Head(Value);
 
 impl Head {
+    /// This head with only the ground net, to read one part on its own. The engine's schema
+    /// reads a part without the nets, so a part it refuses here it refuses in the whole
+    /// netlist, and the text stays the size of the part however many nets the scene has.
+    pub(super) fn alone(&self) -> Head {
+        let mut head = self.0.clone();
+        head["nets"] = Value::Array(vec![head["ground"].clone()]);
+        Head(head)
+    }
+
     /// The netlist with these parts.
     pub(super) fn with<'v>(&self, parts: impl IntoIterator<Item = &'v Value>) -> Value {
         let mut document = self.0.clone();

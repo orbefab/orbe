@@ -1277,7 +1277,7 @@ fn a_refusal_the_client_makes_shows_the_state_the_process_reports() {
         (
             2,
             "",
-            "error[usage]: takes one ref, such as `@btn1`, or a world quantity, such as `light`; usage: get <ref> | get <quantity> | get network[.<path>] | get network.mqtt <topic>\n"
+            "error[usage]: takes one ref, such as `@btn1`, or a world quantity, such as `light`; usage: get <ref> | get <quantity> | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>\n"
         )
     );
 

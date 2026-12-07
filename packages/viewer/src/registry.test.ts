@@ -107,7 +107,7 @@ describe("loadBlock", () => {
   });
 
   test("refuses a path some platform cannot hold, and two paths that differ only in case", async () => {
-    for (const path of ["../x", "/x", "a//b", "a\\b", "con.txt", "x.", "a:b", "x\u0001"]) {
+    for (const path of ["../x", "/x", "a//b", "a\\b", "con.txt", "con .txt", "x.", "a:b", "x\u0001", "x\u007f", "x\u0085", "x\u009b", "x\u202e.txt", "x\u2066", "x\u2028", "x\ufeff"]) {
       const served = await registry([{ ...block([]), files: { [path]: "x" } }]);
       await expect(loadBlock(index, "blink", getFrom(served)), path).rejects.toThrow(/which some platform cannot hold/);
     }
@@ -121,6 +121,30 @@ describe("loadBlock", () => {
       if (files[0] !== undefined) files[0].url = "elsewhere";
     });
     await expect(loadBlock(index, "blink", getFrom(served))).rejects.toThrow(/puts block\.jsonc at elsewhere/);
+  });
+
+  test("refuses a file or a record whose SHA-256 is not hex, before it builds a URL from it", async () => {
+    const file = await registry([block([])], (record) => {
+      const files = record.files as { url: string; sha256: string }[];
+      if (files[0] !== undefined) {
+        files[0].sha256 = "../../secret";
+        files[0].url = "files/../../secret";
+      }
+    });
+    const asked: string[] = [];
+    const get: Get = async (url, init) => {
+      asked.push(url.href);
+      return getFrom(file)(url, init);
+    };
+    await expect(loadBlock(index, "blink", get)).rejects.toThrow(/puts block\.jsonc at files\/\.\.\/\.\.\/secret/);
+    expect(asked.filter((href) => !href.startsWith(BASE))).toEqual([]);
+    expect(asked.some((href) => href.includes("secret"))).toBe(false);
+
+    const row = await registry([block([])]);
+    const doc = JSON.parse(new TextDecoder().decode(row.get(`${BASE}index.json`))) as { items: { sha256: string }[] };
+    for (const item of doc.items) item.sha256 = "../../secret";
+    row.set(`${BASE}index.json`, text(doc));
+    await expect(loadBlock(index, "blink", getFrom(row))).rejects.toThrow(/with the SHA-256 "\.\.\/\.\.\/secret"/);
   });
 
   test("refuses an index that lists one version twice, a missing Block or part, and another registry's part", async () => {
