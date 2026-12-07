@@ -568,7 +568,7 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
     for path in &paths {
         let full = test::lexical(&cwd.join(path));
         let Some(project) = test::project_of(&full, path).map_err(usage)? else {
-            // In no project, so no folder of tests: a file says so, and nothing is missing.
+            // In no project, so there are no tests to list. A file there says so.
             std::fs::symlink_metadata(&full).map_err(|_| missing(path))?;
             return Err(locate(path).err().unwrap_or_else(|| missing(path)));
         };

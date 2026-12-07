@@ -81,7 +81,7 @@ impl Store {
     }
 }
 
-/// The `parts/` a Block reads: the folder beside `blocks/`, when the Block's folder is in
+/// The `parts/` a Block reads, the folder beside `blocks/`, when the Block's folder is in
 /// `blocks/` and the folder above that holds `registry.jsonc`, as a registry's source does.
 /// A `parts` there that is a link out of that folder is not read. A Block anywhere else, such
 /// as one downloaded on its own, reads no `parts/`, so it reads nothing above its folder.
@@ -96,8 +96,8 @@ fn block_parts(files: &Files, root: &Path) -> Option<PathBuf> {
     (source && !matches!(files.reach_inside(&parts, registry), Ok(None))).then_some(parts)
 }
 
-/// Whether `dir` is a project: it holds `scene.jsonc` or a `parts/` folder, each found inside
-/// `dir`, so one that is a link out of it does not count, whatever it leads to.
+/// Whether `dir` is a project, one that holds `scene.jsonc` or a `parts/` folder, each found
+/// inside `dir`, so one that is a link out of it does not count, whatever it leads to.
 pub fn is_project(files: &Files, dir: &Path) -> bool {
     files.kind_inside(&dir.join("scene.jsonc"), dir) == Some(Kind::File)
         || files.kind_inside(&dir.join("parts"), dir) == Some(Kind::Dir)
@@ -973,7 +973,7 @@ impl Gap {
 /// The catalog a missing id was looked for in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Catalog {
-    /// None: a project reads its own copies.
+    /// None, since a project reads its own copies.
     No,
     /// The one a Block reads.
     Reads,

@@ -538,11 +538,11 @@ fn is_device(stem: &str) -> bool {
     RESERVED[1..].contains(&stem.as_str())
 }
 
-/// Two paths of one set that a disk that ignores case holds at one name: two files one case
-/// apart, or a file and a folder, or two folders.
+/// Two paths of one set that a disk that ignores case holds at one name, as two files one case
+/// apart are, or a file and a folder, or two folders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaseClash<'a> {
-    /// The path seen first, and the name in it that clashes: a folder with a trailing `/`, or
+    /// The path seen first, and the name in it that clashes, a folder with a trailing `/` or
     /// the path itself.
     pub first: (&'a str, &'a str),
     /// The path that clashes with it, and its name.

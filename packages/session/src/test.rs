@@ -256,14 +256,11 @@ impl Located {
     }
 }
 
-/// The project `path` is in, or is, as a path from the root: the nearest folder from `path` up
-/// that [`orbe_scene::is_project`] finds is one. A folder that is one only through a link that
+/// The project `path` is in, or is, as a path from the root. It is the nearest folder from
+/// `path` up that [`orbe_scene::is_project`] finds is one. A folder that is one only through a link that
 /// leads out of a project above it is refused, so a link in one project never makes another
 /// the project. `named` is the path as given, for the refusal.
-pub fn project_of<'p>(
-    path: &'p Path,
-    named: &Path,
-) -> Result<Option<&'p Path>, (String, String)> {
+pub fn project_of<'p>(path: &'p Path, named: &Path) -> Result<Option<&'p Path>, (String, String)> {
     let files = Files::disk();
     let mut projects = path
         .ancestors()

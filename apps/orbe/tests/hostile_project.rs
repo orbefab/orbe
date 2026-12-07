@@ -678,8 +678,8 @@ fn said(root: &Path, outer: &Path, args: &[&str]) -> (Option<i32>, String) {
     (code, text)
 }
 
-/// The things a link out of a project may lead to, by name: another project, a file, a folder
-/// with no tests, one that cannot be read, a pipe and nothing.
+/// The things a link out of a project may lead to, by name, which are another project, a file,
+/// a folder with no tests, one that cannot be read, a pipe and nothing.
 fn targets(outer: &Path) -> Vec<std::path::PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let away = outer.join("away");
@@ -856,8 +856,7 @@ fn a_block_reads_no_parts_above_it_outside_a_registry_folder() {
 fn a_file_param_too_large_to_read_says_so() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
-    let (code, stdout, stderr) =
-        run_within(root, &["add", "nano-board"], Duration::from_secs(60));
+    let (code, stdout, stderr) = run_within(root, &["add", "nano-board"], Duration::from_secs(60));
     assert_eq!(code, Some(0), "{stdout}{stderr}");
     write(
         &root.join("scene.jsonc"),

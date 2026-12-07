@@ -160,7 +160,11 @@ fn unread(rel: &str, error: &std::io::Error) -> (Code, String, String) {
     } else {
         "check that the file is readable"
     };
-    (Code::Io, format!("cannot read `{rel}`: {error}"), hint.into())
+    (
+        Code::Io,
+        format!("cannot read `{rel}`: {error}"),
+        hint.into(),
+    )
 }
 
 /// How to fix a path a project reads from outside its folder.
