@@ -1304,7 +1304,7 @@ fn the_stock_esp_mqtt_client_connects_by_hostname_exchanges_messages_and_pings()
         }
         if !live_sent && sub_seen_ms.is_some_and(|seen| t_ms >= seen + 100) {
             session
-                .mqtt_publish("cmd/relay", b"on")
+                .mqtt_publish("cmd/relay", b"on", false)
                 .expect("live publish");
             live_sent = true;
         }
@@ -2046,7 +2046,7 @@ fn the_netlist_serves_http_https_and_mqtt_to_the_stock_sketches() {
         }
         if !live_sent && sub_seen_ms.is_some_and(|seen| t_ms >= seen + 100) {
             session
-                .mqtt_publish("cmd/relay", b"on")
+                .mqtt_publish("cmd/relay", b"on", false)
                 .expect("live publish");
             live_sent = true;
         }

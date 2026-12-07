@@ -392,6 +392,53 @@ fn set_takes_a_world_quantity_or_a_part_s_param() {
 }
 
 #[test]
+fn the_broker_publishes_with_or_without_the_retain_flag() {
+    for (key, retain) in [
+        ("network.mqtt.publish", false),
+        ("network.mqtt.retain", true),
+    ] {
+        assert_eq!(
+            line_ok(&format!("set {key} cmd/relay on")),
+            Command::Publish {
+                topic: "cmd/relay".to_string(),
+                payload: "on".to_string(),
+                retain,
+            }
+        );
+        assert!(
+            line(&format!("set {key} cmd/relay"))
+                .unwrap_err()
+                .contains(&format!("such as `{key} cmd/relay on`")),
+            "{key}"
+        );
+        assert!(
+            line(&format!("set {key} cmd/# on"))
+                .unwrap_err()
+                .contains("has no `+` or `#`"),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn get_reads_a_topic_s_last_or_retained_payload() {
+    for path in ["network.mqtt", "network.mqtt.retained"] {
+        assert_eq!(
+            line_ok(&format!("get {path} cmd/relay")),
+            Command::GetNetwork {
+                path: path.to_string(),
+                topic: Some("cmd/relay".to_string()),
+            }
+        );
+    }
+    assert!(
+        line("get network.mqtt.retained")
+            .unwrap_err()
+            .contains("takes a topic, such as `network.mqtt.retained cmd/relay`")
+    );
+}
+
+#[test]
 fn press_takes_a_point_for_a_touch_controller() {
     assert_eq!(
         line_ok("press @tp 180 90"),

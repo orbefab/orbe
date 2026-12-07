@@ -35,15 +35,15 @@ An `esp32s3-devkitc-1` sketch joins Wi-Fi when the scene has `network`. Without 
 - A plain host serves port 80 only. A `tls` host serves HTTPS on 443 only, with TLS 1.2, and resets port 80.
 - Use `.test` names. A `.local` name is refused, since mDNS is not served.
 - A `tls` host's certificate chains to the Orbe test CA. Copy `ORBE_TEST_CA` from the Block `devkitc-wifi-bmp280-poster`'s sketch and pass it to `setCACert`. Its private key is public, so trust it only in the simulation, never on a real machine or board.
-- `mqtt` runs an MQTT 3.1.1 broker on port 1883. `retained` gives a topic's payload to each new subscriber. Use the `esp-mqtt` client the core carries, `#include <mqtt_client.h>`. It needs no library.
+- `mqtt` runs an MQTT 3.1.1 broker on port 1883. `retained` seeds each topic's retained payload, which every new subscription is given, a resubscribe after a drop included. A publish without the retain flag, from orbe or a sketch, leaves the retained payload as it was, as on a real broker. Use the `esp-mqtt` client the core carries, `#include <mqtt_client.h>`. It needs no library.
 
 ## While it runs
 
 - `orbe get network` prints the time, the access point and each board's address.
-- `orbe get network.aps.home.up`, `network.http`, `network.http.last.body` and `network.mqtt` read one key. `orbe get network.mqtt state/relay` prints a topic's last payload.
-- `orbe get @board.wifi` prints `connected home 192.168.1.100 -50 dBm` or `disconnected`. Connected means joined with keys and an address.
+- `orbe get network.aps.home.up`, `network.http`, `network.http.last.body` and `network.mqtt` read one key. `orbe get network.mqtt cmd/relay` prints a topic's last payload. `orbe get network.mqtt.retained cmd/relay` prints the retained one each new subscriber is given. Each prints `(none)` when the topic has none, and `null` in `--json`.
+- `orbe get @board.wifi` prints `connected home 192.168.1.100 -50 dBm` or `disconnected`. Connected means joined with keys and an address. It reads `disconnected` as soon as the access point goes down, since it is the network's view. A sketch's `WiFi.status()` follows what its radio hears. A board awake at that moment, such as one sending or receiving, hears the access point's broadcast deauthentication and reads disconnected within milliseconds. A board dozing between beacons misses it and notices only when beacons stop, about 8 s later, as on ESP-IDF.
 - `orbe set network.aps.home.up false` takes the access point down and drops every board. `true` brings it back. `orbe set network.aps.home.rssi -80` weakens the signal. `ssid`, `password`, `channel` and `time` are fixed.
-- `orbe set network.mqtt.publish cmd/relay on` publishes as the broker. The topic has no `+` or `#`.
+- `orbe set network.mqtt.publish cmd/relay on` publishes as the broker, without the retain flag. `orbe set network.mqtt.retain cmd/relay on` sets the flag, so the payload also becomes the retained one. The topic has no `+` or `#`.
 - `step` prints network events with the pin edges, such as `network board joined home`. A recorded run writes them to `traces/network.jsonl`.
 
 ## Tests
@@ -61,7 +61,7 @@ expect network.mqtt state/relay off
 
 `network.mqtt <topic> contains <text>` matches part of the last payload.
 
-The lines `network contains` searches are `board joined home`, `board left home reason 15` (a wrong password), `home down`, `home dropped every station reason 3`, `home up`, `dhcp board 192.168.1.100`, `dns board <name> <address>` or `unknown`, `sntp board <time>`, `http board POST https://api.orbe.test/readings 201`, `tls board sent alert <alert> for <host>`, `mqtt board connected as <id>`, `mqtt board sub <topic>`, `mqtt board pub <topic> <payload>` and `mqtt broker pub <topic> <payload>`.
+The lines `network contains` searches are `board joined home`, `board left home reason 15` (a wrong password), `home down`, `home dropped every station reason 3`, `home up`, `dhcp board 192.168.1.100`, `dns board <name> <address>` or `unknown`, `sntp board <time>`, `http board POST https://api.orbe.test/readings 201`, `tls board sent alert <alert> for <host>`, `mqtt board connected as <id>`, `mqtt board sub <topic>`, `mqtt board pub <topic> <payload>` and `mqtt broker pub <topic> <payload>`. A publish with the retain flag ends in `(retained)`, and an empty payload leaves the line ending at the topic.
 
 A join takes about 1 s of simulated time, and an HTTPS request about 1 s more.
 

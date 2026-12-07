@@ -13,6 +13,7 @@ mod registry_env;
 
 use std::fs;
 
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use harness::Runtime;
@@ -79,6 +80,175 @@ fn the_relay_reads_the_network_takes_a_publish_and_rejoins_after_the_access_poin
     ] {
         assert!(out.contains(line), "{line:?} in\n{out}");
     }
+}
+
+/// A board that subscribes again after the access point drops is given the retained payload,
+/// as from a real MQTT 3.1.1 broker. A plain publish leaves the scene's retained "off", and
+/// a retained publish replaces it. `get network.mqtt.retained <topic>` reads the retained one.
+#[test]
+fn a_resubscribe_after_a_drop_gets_the_retained_payload_not_the_last_one() {
+    let dir = relay(
+        "open\n\
+         step --until network.mqtt state/relay off --timeout 10s\n\
+         set network.mqtt.publish cmd/relay on\n\
+         step --until network.mqtt state/relay on --timeout 1s\n\
+         get network.mqtt.retained cmd/relay\n\
+         set network.aps.home.up false\n\
+         step 1ms\n\
+         set network.aps.home.up true\n\
+         step --until network.mqtt state/relay off --timeout 60s\n\
+         step 50ms\n\
+         expect @relay open\n\
+         set network.mqtt.retain cmd/relay on\n\
+         step --until network.mqtt state/relay on --timeout 1s\n\
+         get network.mqtt.retained cmd/relay\n\
+         set network.mqtt.publish cmd/relay off\n\
+         step --until network.mqtt state/relay off --timeout 1s\n\
+         get network.mqtt.retained cmd/relay\n\
+         set network.aps.home.up false\n\
+         step 1ms\n\
+         set network.aps.home.up true\n\
+         step --until network.mqtt state/relay on --timeout 60s\n\
+         step 50ms\n\
+         expect @relay closed\n\
+         expect no diagnostics\n",
+    );
+    let run = Runtime::new()
+        .orbe(&dir.path().join("blocks").join(RELAY), &["test", "-v"])
+        .ok();
+    let out = &run.stdout;
+    assert!(out.ends_with("1 passed, 0 failed\n"), "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    let got: Vec<&str> = (lines.windows(2))
+        .filter(|pair| pair[0].contains("get network.mqtt.retained cmd/relay"))
+        .map(|pair| pair[1])
+        .collect();
+    assert_eq!(got, ["  off", "  on", "  on"], "{out}");
+    assert!(
+        out.contains("  published \"on\" retained on cmd/relay at t="),
+        "{out}"
+    );
+}
+
+/// The relay Block open live, past the sketch's first report of `off` on `state/relay`.
+fn relay_open(runtime: &Runtime) -> (TempDir, std::path::PathBuf) {
+    let dir = relay("open\nexpect no diagnostics\n");
+    let root = dir.path().join("blocks").join(RELAY);
+    runtime.orbe(&root, &["open"]).ok();
+    runtime
+        .orbe(
+            &root,
+            &[
+                "step",
+                "--until",
+                "network.mqtt state/relay off",
+                "--timeout",
+                "10s",
+            ],
+        )
+        .ok();
+    (dir, root)
+}
+
+/// `get network.mqtt <topic>` keeps the shape it had in 0.8.0, the bare last payload or
+/// `(none)`, and a string or `null` in JSON. `get network.mqtt.retained <topic>` reads the
+/// retained payload the same way.
+#[test]
+fn the_last_and_the_retained_payload_are_two_readings_of_the_same_shape() {
+    let runtime = Runtime::new();
+    let (_dir, root) = relay_open(&runtime);
+    let get = |args: &[&str]| {
+        let text = runtime.orbe(&root, &[&["get"][..], args].concat()).ok();
+        let json = runtime
+            .orbe(&root, &[&["get"][..], args, &["--json"]].concat())
+            .ok()
+            .json();
+        (text.stdout, json["data"]["value"].clone())
+    };
+    let set = |args: &[&str]| runtime.orbe(&root, &[&["set"][..], args].concat()).ok();
+    assert_eq!(
+        get(&["network.mqtt", "cmd/relay"]),
+        ("off\n".into(), json!("off"))
+    );
+    assert_eq!(
+        get(&["network.mqtt", "no/topic"]),
+        ("(none)\n".into(), Value::Null)
+    );
+    assert_eq!(
+        get(&["network.mqtt.retained", "no/topic"]),
+        ("(none)\n".into(), Value::Null)
+    );
+    set(&["network.mqtt.publish", "cmd/relay", "on"]);
+    assert_eq!(
+        get(&["network.mqtt", "cmd/relay"]),
+        ("on\n".into(), json!("on"))
+    );
+    assert_eq!(
+        get(&["network.mqtt.retained", "cmd/relay"]),
+        ("off\n".into(), json!("off"))
+    );
+    set(&["network.mqtt.retain", "cmd/relay", "on"]);
+    assert_eq!(
+        get(&["network.mqtt.retained", "cmd/relay"]),
+        ("on\n".into(), json!("on"))
+    );
+    set(&["network.mqtt.retain", "cmd/relay", ""]);
+    assert_eq!(
+        get(&["network.mqtt", "cmd/relay"]),
+        ("\n".into(), json!(""))
+    );
+    assert_eq!(
+        get(&["network.mqtt.retained", "cmd/relay"]),
+        ("(none)\n".into(), Value::Null)
+    );
+    runtime.orbe(&root, &["close"]).ok();
+}
+
+/// `step` marks a retained publish, and lists an empty payload with no trailing space.
+#[test]
+fn step_marks_a_retained_publish_and_ends_an_empty_payload_at_the_topic() {
+    let runtime = Runtime::new();
+    let (_dir, root) = relay_open(&runtime);
+    for (key, payload, want) in [
+        ("publish", "on", "network mqtt broker pub cmd/relay on\n"),
+        (
+            "retain",
+            "on",
+            "network mqtt broker pub cmd/relay on (retained)\n",
+        ),
+        ("publish", "", "network mqtt broker pub cmd/relay\n"),
+        (
+            "retain",
+            "",
+            "network mqtt broker pub cmd/relay (retained)\n",
+        ),
+    ] {
+        let key = format!("network.mqtt.{key}");
+        runtime
+            .orbe(&root, &["set", &key, "cmd/relay", payload])
+            .ok();
+        let listed = runtime.orbe(&root, &["step", "1ms"]).ok().stdout;
+        assert!(listed.contains(want), "{want:?} in\n{listed}");
+    }
+    runtime.orbe(&root, &["close"]).ok();
+}
+
+/// A topic the broker refuses gets a hint that names each rule it checks, the length included.
+#[test]
+fn a_refused_topic_s_hint_names_the_length_limit() {
+    let runtime = Runtime::new();
+    let (_dir, root) = relay_open(&runtime);
+    let long = "a".repeat(65_536);
+    for key in ["network.mqtt.publish", "network.mqtt.retain"] {
+        let run = runtime.orbe(&root, &["set", key, &long, "on"]);
+        assert_ne!(run.code, 0, "{}", said(&run));
+        assert!(
+            said(&run).contains("a topic is 1 to 65,535 bytes and has no `+`, `#` or NUL"),
+            "{}",
+            said(&run)
+        );
+    }
+    runtime.orbe(&root, &["close"]).ok();
 }
 
 /// What a command printed, on either stream. A live command prints its error on stdout.
