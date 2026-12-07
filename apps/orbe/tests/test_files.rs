@@ -18,7 +18,7 @@ fn a_test_file_outside_its_projects_tests_folder_is_refused() {
     assert_eq!(
         run.stderr,
         format!(
-            "error[usage]: smoke.test is not in its project's tests/ folder\n  hint: its real path is {}; its project is ., the nearest folder above it with scene.jsonc or parts/; put the file in tests/\n",
+            "error[usage]: smoke.test is not in its project's tests/ folder\n  hint: its path is {}; its project is ., the nearest folder above it with scene.jsonc or parts/; put the file in tests/\n",
             dir.path()
                 .canonicalize()
                 .unwrap()
@@ -51,7 +51,7 @@ fn a_test_belongs_to_the_nearest_project_above_it() {
     assert_eq!(
         run.stderr,
         format!(
-            "error[usage]: tests/proj/smoke.test is not in its project's tests/ folder\n  hint: its real path is {}; its project is tests/proj, the nearest folder above it with scene.jsonc or parts/; put the file in tests/proj/tests/\n",
+            "error[usage]: tests/proj/smoke.test is not in its project's tests/ folder\n  hint: its path is {}; its project is tests/proj, the nearest folder above it with scene.jsonc or parts/; put the file in tests/proj/tests/\n",
             inner.canonicalize().unwrap().join("smoke.test").display()
         )
     );
@@ -71,19 +71,19 @@ fn a_test_run_inside_a_linked_tests_folder_opens_its_project() {
     );
 }
 
+/// A `tests/` that is a link out of the project holds no test of it, whether the folder it
+/// leads to belongs to another project or to none.
 #[test]
-fn a_test_is_found_from_its_real_path() {
+fn a_tests_folder_that_leads_out_of_the_project_is_refused() {
     let dir = project("open\nexpect @led1 off\n");
     let elsewhere = tempfile::tempdir().unwrap();
     fs::write(elsewhere.path().join("scene.jsonc"), "{}\n").unwrap();
-    let real = elsewhere.path().join("real");
+    let real = elsewhere.path().join("tests");
     fs::create_dir(&real).unwrap();
     fs::create_dir(real.join("sub")).unwrap();
     fs::copy(dir.path().join("tests/a.test"), real.join("a.test")).unwrap();
     fs::remove_dir_all(dir.path().join("tests")).unwrap();
     std::os::unix::fs::symlink(&real, dir.path().join("tests")).unwrap();
-    let real = real.canonicalize().unwrap();
-    let elsewhere = std::path::Path::new("..").join(elsewhere.path().file_name().unwrap());
 
     for named in ["tests/sub/../a.test", "tests/a.test"] {
         let run = orbe(dir.path(), &["test", named]);
@@ -91,12 +91,36 @@ fn a_test_is_found_from_its_real_path() {
         assert_eq!(
             run.stderr,
             format!(
-                "error[usage]: {named} is not in its project's tests/ folder\n  hint: its real path is {}; its project is {}, the nearest folder above it with scene.jsonc or parts/; put the file in {}/tests/\n",
-                real.join("a.test").display(),
-                elsewhere.display(),
-                elsewhere.display()
+                "error[usage]: {named} is reached through a link that leads out of the project's folder, and orbe runs only the project's own tests\n  hint: copy the tests into the project's tests/ folder\n"
             )
         );
+    }
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.stderr,
+        "error[usage]: tests is a link that leads out of the project's folder, and orbe runs only the project's own tests\n  hint: copy the tests into the project's tests/ folder\n"
+    );
+}
+
+/// A test in a folder under `tests/`, or under a `tests/` that is a link to a folder in the
+/// project, runs when named.
+#[test]
+fn a_test_below_tests_runs_by_name() {
+    let dir = project("open\nexpect @led1 off\n");
+    fs::create_dir(dir.path().join("tests/sub")).unwrap();
+    fs::copy(
+        dir.path().join("tests/a.test"),
+        dir.path().join("tests/sub/b.test"),
+    )
+    .unwrap();
+    let run = orbe(dir.path(), &["test", "tests/sub/b.test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    fs::rename(dir.path().join("tests"), dir.path().join("checks")).unwrap();
+    std::os::unix::fs::symlink("checks", dir.path().join("tests")).unwrap();
+    for named in ["tests/sub/b.test", "tests/a.test", "."] {
+        let run = orbe(dir.path(), &["test", named]);
+        assert_eq!(run.code, 0, "{named}: {}{}", run.stdout, run.stderr);
     }
 }
 

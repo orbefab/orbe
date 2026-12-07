@@ -383,7 +383,7 @@ impl Circuit<'_> {
         let file = &self.project.sources.file(part.file).path;
         if let Some(folder) = file.parent() {
             let glb = folder.join(&rel);
-            if glb.starts_with(root) && self.project.files.is_file(&glb) {
+            if self.project.files.kind_inside(&glb, root) == Some(crate::files::Kind::File) {
                 return Some(format!("/{}", display(root, &glb)));
             }
         }

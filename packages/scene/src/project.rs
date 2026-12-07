@@ -1,8 +1,8 @@
 //! Finding and reading every part file a scene uses. A project reads `parts/<id>/` for an id
 //! the scene names. A child is read from `<that part's folder>/parts/<id>/` when that file is
 //! there, and otherwise from the project's `parts/<id>/`. A Block, a folder that holds
-//! `block.jsonc`, reads every id from the `parts/` beside `blocks/`, or from the part folders
-//! handed in with the files.
+//! `block.jsonc`, reads every id from the part folders handed in with the files, or from the
+//! `parts/` beside `blocks/` when it sits in a registry's folder.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -23,6 +23,10 @@ pub const REGISTRY: &str = "@orbefab";
 /// The file that makes a folder a Block.
 pub const BLOCK: &str = "block.jsonc";
 
+/// The file that makes a folder a registry's source, the folder that holds `parts/` and
+/// `blocks/`.
+const REGISTRY_FILE: &str = "registry.jsonc";
+
 /// Where a project reads the catalog ids its files name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Store {
@@ -30,13 +34,14 @@ pub(crate) enum Store {
     /// of the part that names it.
     Copies,
     /// A Block. Ids are read flat from the part folders handed in, or from the `parts/`
-    /// beside `blocks/` when none were handed in.
+    /// beside `blocks/` when none were handed in and the Block sits in a registry's folder.
     Catalog,
 }
 
 impl Store {
+    /// A Block when `root` holds `block.jsonc`, found inside `root` as a part file is.
     pub(crate) fn of(files: &Files, root: &Path) -> Store {
-        if files.is_file(&root.join(BLOCK)) {
+        if files.kind_inside(&root.join(BLOCK), root) == Some(Kind::File) {
             Store::Catalog
         } else {
             Store::Copies
@@ -54,7 +59,7 @@ impl Store {
         {
             return Some(bytes.to_vec());
         }
-        let home = self.home(root)?;
+        let home = self.home(files, root)?;
         let folder = match self {
             Store::Copies => root.join("parts"),
             Store::Catalog => home.clone(),
@@ -66,18 +71,36 @@ impl Store {
     }
 
     /// The folder every part file read by id is read inside, as [`Files::read_inside`] reads:
-    /// a project's own folder, or the `parts/` beside `blocks/` a Block reads.
-    pub(crate) fn home(self, root: &Path) -> Option<PathBuf> {
+    /// a project's own folder, or the `parts/` beside `blocks/` a Block reads. `None` for a
+    /// Block that is not in a registry's folder.
+    pub(crate) fn home(self, files: &Files, root: &Path) -> Option<PathBuf> {
         match self {
             Store::Copies => Some(root.to_path_buf()),
-            Store::Catalog => block_parts(root),
+            Store::Catalog => block_parts(files, root),
         }
     }
 }
 
-/// The `parts/` a Block reads: the folder beside `blocks/`, two levels above the Block.
-fn block_parts(root: &Path) -> Option<PathBuf> {
-    Some(root.parent()?.parent()?.join("parts"))
+/// The `parts/` a Block reads, the folder beside `blocks/`, when the Block's folder is in
+/// `blocks/` and the folder above that holds `registry.jsonc`, as a registry's source does.
+/// A `parts` there that is a link out of that folder is not read. A Block anywhere else, such
+/// as one downloaded on its own, reads no `parts/`, so it reads nothing above its folder.
+fn block_parts(files: &Files, root: &Path) -> Option<PathBuf> {
+    let blocks = root.parent()?;
+    if blocks.file_name()? != "blocks" {
+        return None;
+    }
+    let registry = blocks.parent()?;
+    let parts = registry.join("parts");
+    let source = files.kind_inside(&registry.join(REGISTRY_FILE), registry) == Some(Kind::File);
+    (source && !matches!(files.reach_inside(&parts, registry), Ok(None))).then_some(parts)
+}
+
+/// Whether `dir` is a project, one that holds `scene.jsonc` or a `parts/` folder, each found
+/// inside `dir`, so one that is a link out of it does not count, whatever it leads to.
+pub fn is_project(files: &Files, dir: &Path) -> bool {
+    files.kind_inside(&dir.join("scene.jsonc"), dir) == Some(Kind::File)
+        || files.kind_inside(&dir.join("parts"), dir) == Some(Kind::Dir)
 }
 
 /// The file `rel` of part `id` as the project in `root` reads it. A project reads
@@ -384,6 +407,8 @@ impl<'a> Loader<'a> {
                 let shown = display(self.sources.root(), path);
                 let hint = if error.kind() == io::ErrorKind::PermissionDenied {
                     chmod_hint(self.hint_at.as_deref(), Path::new(&shown), false)
+                } else if error.kind() == io::ErrorKind::FileTooLarge {
+                    "the files of a real project come to a few MB; remove what is larger".into()
                 } else {
                     "check that the path exists and is readable".into()
                 };
@@ -398,27 +423,27 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// `parts/` exists and cannot be listed. One finding names that directory. A later
-    /// catalog id is not `part_missing`: the copy may be there, and `orbe add` cannot see it.
+    /// `parts/` is a folder inside the project and cannot be listed. One finding names that
+    /// directory. A later catalog id is not `part_missing`: the copy may be there, and
+    /// `orbe add` cannot see it.
     fn note_parts_dir(&mut self, root: &Path) {
         let parts = root.join("parts");
-        if !self.files.is_dir(&parts) {
+        if self.files.kind_inside(&parts, root) != Some(Kind::Dir) {
             return;
         }
-        if let Err(error) = self.files.list(&parts) {
+        if let Err(error) = self.files.list_inside(&parts, root) {
             self.parts_unreadable = true;
             self.note_unreadable(&parts, &error);
         }
     }
 
-    /// A directory that could not be listed, or a file that could not be read. A directory
-    /// needs search permission as well as read, so its hint is `chmod u+rx`.
+    /// A directory that could not be listed. A directory needs search permission as well as
+    /// read, so the hint is `chmod u+rx`.
     fn note_unreadable(&mut self, path: &Path, error: &io::Error) {
         let file = self.sources.add(path, String::new());
         let shown = display(self.sources.root(), path);
-        let directory = self.files.is_dir(path);
         let hint = if error.kind() == io::ErrorKind::PermissionDenied {
-            chmod_hint(self.hint_at.as_deref(), Path::new(&shown), directory)
+            chmod_hint(self.hint_at.as_deref(), Path::new(&shown), true)
         } else {
             "check that the path exists and is readable".into()
         };
@@ -486,11 +511,20 @@ impl<'a> Loader<'a> {
                         }
                         self.load_part_from(&path, None, id.clone(), true, span)
                     } else {
+                        let Some(home) = self.store.home(self.files, &root) else {
+                            self.missing.push(Gap::new(
+                                id.clone(),
+                                span,
+                                format!("parts/{id}"),
+                                GapKind::Absent,
+                            ));
+                            continue;
+                        };
                         let mut opened = None;
                         let mut gap = None;
                         for folder in self.id_folders(owner, owner_path, &id) {
-                            if self.files.is_dir(&folder)
-                                && let Err(error) = self.files.list(&folder)
+                            if self.files.kind_inside(&folder, &home) == Some(Kind::Dir)
+                                && let Err(error) = self.files.list_inside(&folder, &home)
                             {
                                 self.note_unreadable(&folder, &error);
                                 opened = None;
@@ -498,10 +532,19 @@ impl<'a> Loader<'a> {
                                 break;
                             }
                             let path = folder.join("part.jsonc");
-                            if self.files.is_file(&path) {
-                                let real = self.files.real(&path).unwrap_or(path.clone());
-                                opened = Some((real, path));
-                                break;
+                            match self.files.reach_inside(&path, &home) {
+                                Ok(Some((Kind::File, real))) => {
+                                    opened = Some((real, path));
+                                    break;
+                                }
+                                // A part file reached through a link that leaves `home` is
+                                // refused as one outside, whatever is there, so nothing
+                                // outside is looked at.
+                                Ok(None) => {
+                                    opened = Some((path.clone(), path));
+                                    break;
+                                }
+                                _ => {}
                             }
                             if gap.is_none() {
                                 let shown = display(&root, &folder);
@@ -513,9 +556,6 @@ impl<'a> Loader<'a> {
                             if let Some(gap) = gap {
                                 self.missing.push(gap);
                             }
-                            continue;
-                        };
-                        let Some(home) = self.store.home(&root) else {
                             continue;
                         };
                         let inside = Inside {
@@ -567,20 +607,29 @@ impl<'a> Loader<'a> {
         span: Span,
     ) -> Option<(PathBuf, PathBuf)> {
         let dir = owner_path.parent().unwrap_or(Path::new("."));
+        let home = home(self.sources.root(), dir);
+        let reach = |path: &Path| self.files.reach_inside(path, &home);
         let mut path = dir.join(rel);
         let mut written = rel.to_string();
-        if self.files.is_dir(&path) {
+        if matches!(reach(&path), Ok(Some((Kind::Dir, _)))) {
             path = path.join("part.jsonc");
             written = format!("{}/part.jsonc", rel.trim_end_matches('/'));
         }
-        let home = home(self.sources.root(), dir);
-        let inside = crate::params::in_home(self.files, &home, dir, &written);
-        let real = |path: &Path| self.files.real(path).ok();
-        let same = match &inside {
-            Some(checked) => !self.files.is_file(&path) || real(&path) == real(checked),
-            None => false,
+        // The path as written, with each `..` applied by name, stays inside `home`, and names
+        // the file the path reaches through its links.
+        let checked = crate::params::written_in_home(&home, dir, &written);
+        let reached = match (&checked, reach(&path)) {
+            (Some(checked), Ok(Some((Kind::File, real)))) => {
+                let same = reach(checked)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|(_, r)| r == real);
+                same.then_some(Ok(real))
+            }
+            (Some(_), Ok(None)) | (None, _) => None,
+            (Some(_), _) => Some(Err(())),
         };
-        if !same {
+        let Some(reached) = reached else {
             self.out.push(
                 Code::Type,
                 span,
@@ -588,11 +637,11 @@ impl<'a> Loader<'a> {
                 PART_OUTSIDE_HINT.into(),
             );
             return None;
-        }
+        };
         let is_json = path
             .extension()
             .is_some_and(|e| e == "jsonc" || e == "json");
-        if !self.files.is_file(&path) || !is_json {
+        let (Ok(path), true) = (reached, is_json) else {
             self.out.push(
                 Code::Type,
                 span,
@@ -600,8 +649,7 @@ impl<'a> Loader<'a> {
                 "a path is relative to the file that names it".into(),
             );
             return None;
-        }
-        let path = self.files.real(&path).unwrap_or(path);
+        };
         if path == self.scene_path {
             self.out.push(
                 Code::Role,
@@ -803,8 +851,10 @@ impl<'a> Loader<'a> {
     fn id_folders(&self, owner: Owner, owner_path: &Path, id: &str) -> Vec<PathBuf> {
         let root = self.sources.root();
         if self.store == Store::Catalog {
-            let base = block_parts(root).unwrap_or_else(|| root.join("parts"));
-            return vec![base.join(id)];
+            return block_parts(self.files, root)
+                .map(|parts| parts.join(id))
+                .into_iter()
+                .collect();
         }
         let project = root.join("parts").join(id);
         if matches!(owner, Owner::Scene) {
@@ -860,9 +910,19 @@ impl<'a> Loader<'a> {
         let command = add_writing(&self.add, &absent);
         let parts = root.join("parts");
         let parts_kind = self.files.link_kind(&parts);
-        let blocked =
-            self.store == Store::Copies && parts_kind.is_some() && !self.files.is_dir(&parts);
-        let catalog = self.store == Store::Catalog;
+        let blocked = self.store == Store::Copies
+            && parts_kind.is_some()
+            && self.files.kind_inside(&parts, &root) != Some(Kind::Dir);
+        let catalog = match self.store {
+            Store::Copies => Catalog::No,
+            Store::Catalog
+                if self.files.catalog().is_empty()
+                    && self.store.home(self.files, &root).is_none() =>
+            {
+                Catalog::Outside
+            }
+            Store::Catalog => Catalog::Reads,
+        };
         for gap in &found {
             let (message, hint) = gap_text(
                 gap,
@@ -910,19 +970,41 @@ impl Gap {
     }
 }
 
+/// The catalog a missing id was looked for in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Catalog {
+    /// None, since a project reads its own copies.
+    No,
+    /// The one a Block reads.
+    Reads,
+    /// None, since the Block is not in a registry's folder.
+    Outside,
+}
+
 fn gap_text(
     gap: &Gap,
     command: Option<&str>,
     blocked: bool,
     parts_file: bool,
-    catalog: bool,
+    catalog: Catalog,
     add: &str,
 ) -> (String, String) {
-    if catalog {
-        return (
-            format!("part `{}` is not in the catalog this Block reads", gap.id),
-            format!("the catalog has no part named `{}`", gap.id),
-        );
+    match catalog {
+        Catalog::No => {}
+        Catalog::Reads => {
+            return (
+                format!("part `{}` is not in the catalog this Block reads", gap.id),
+                format!("the catalog has no part named `{}`", gap.id),
+            );
+        }
+        Catalog::Outside => {
+            return (
+                format!("part `{}` is not in the catalog this Block reads", gap.id),
+                format!(
+                    "this folder holds {BLOCK}, and a Block reads the parts/ beside blocks/ only in the folder that holds {REGISTRY_FILE}; remove {BLOCK} to make the folder a project that reads its own copies"
+                ),
+            );
+        }
     }
     if blocked && gap.scene_level() {
         let what = if parts_file {

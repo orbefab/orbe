@@ -31,8 +31,7 @@ fn each_block_on_its_breadboard_runs_the_netlist_of_its_circuit_wired_directly()
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("blocks").join(block);
         common::copy_dir(&common::repo().join("blocks").join(block), &dir);
-        std::os::unix::fs::symlink(common::repo().join("parts"), root.path().join("parts"))
-            .unwrap();
+        common::link_parts(root.path());
         let on_breadboard = read(&dir);
         let wired = common::fixture("wired").join(format!("{block}.jsonc"));
         fs::copy(&wired, dir.join("scene.jsonc")).unwrap();

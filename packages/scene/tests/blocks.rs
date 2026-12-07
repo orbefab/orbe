@@ -5,7 +5,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 use orbe_scene::{BLOCK, Files};
@@ -463,14 +463,20 @@ fn spdx_parses(text: &str) -> bool {
     }
 }
 
-fn block_with(scene: &str, extra: &[&str]) -> tempfile::TempDir {
+/// A Block in `blocks/b/` of a registry's folder whose `parts/` is empty, with `scene` and an
+/// empty file for each of `extra`.
+fn block_with(scene: &str, extra: &[&str]) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join(BLOCK), "{}\n").unwrap();
-    fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
+    fs::write(dir.path().join("registry.jsonc"), "{}\n").unwrap();
+    fs::create_dir(dir.path().join("parts")).unwrap();
+    let block = dir.path().join("blocks/b");
+    fs::create_dir_all(&block).unwrap();
+    fs::write(block.join(BLOCK), "{}\n").unwrap();
+    fs::write(block.join("scene.jsonc"), scene).unwrap();
     for name in extra {
-        fs::write(dir.path().join(name), "").unwrap();
+        fs::write(block.join(name), "").unwrap();
     }
-    dir
+    (dir, block)
 }
 
 fn findings(dir: &Path) -> Vec<String> {
@@ -485,12 +491,12 @@ fn findings(dir: &Path) -> Vec<String> {
 
 #[test]
 fn a_block_names_an_id_the_catalog_lacks() {
-    let dir = block_with(
+    let (_dir, block) = block_with(
         r#"{ "format": 1, "parts": { "led1": { "type": "led-5mn" } } }"#,
         &[],
     );
     assert_eq!(
-        findings(dir.path()),
+        findings(&block),
         [
             "part_missing: part `led-5mn` is not in the catalog this Block reads | the catalog has no part named `led-5mn`"
         ]
@@ -500,12 +506,12 @@ fn a_block_names_an_id_the_catalog_lacks() {
 /// A lock or copies beside a Block would not be read, so the reader says so.
 #[test]
 fn a_block_that_holds_a_lock_is_refused() {
-    let dir = block_with(
+    let (_dir, block) = block_with(
         r#"{ "format": 1, "parts": { "led1": { "type": "led-5mm" } } }"#,
         &["parts"],
     );
     assert_eq!(
-        findings(dir.path())[0],
+        findings(&block)[0],
         "scene.role: this folder holds block.jsonc, so it is a Block, which reads the parts/ beside blocks/, and it also holds `parts` | remove `parts`, or remove block.jsonc to make the folder a project that reads its own copies"
     );
 }

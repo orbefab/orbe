@@ -285,7 +285,7 @@ fn not_a_project(dir: Option<&Path>, ids: &[String]) -> Option<Fail> {
 }
 
 fn is_project(dir: &Path) -> bool {
-    dir.join("scene.jsonc").is_file() || dir.join("parts").is_dir()
+    orbe_scene::is_project(&orbe_scene::Files::disk(), dir)
 }
 
 fn project_above(root: &Path) -> Option<PathBuf> {
@@ -1740,8 +1740,9 @@ fn place_all(
 /// Each file `orbe add` writes for part `id` at `version`, by its path in the part's folder:
 /// the part's own files, and a copy of each part it uses in `parts/<dep>/`. Run after
 /// [`refuse_large`], which found the parts nest as parts may and the files fit. Two paths that
-/// are one file on a disk that ignores case, such as a part's own `PARTS/led/part.jsonc` beside
-/// the copy of `led` it uses, are refused.
+/// are one file or folder on a disk that ignores case, such as a part's own
+/// `PARTS/led/part.jsonc` or its file `PARTS` beside the copy of `led` it uses in
+/// `parts/led/`, are refused.
 fn layout(id: &str, version: &str, forest: &Forest) -> Result<Vec<(String, Bytes)>, Fail> {
     fn walk(
         prefix: &str,
@@ -1773,20 +1774,16 @@ fn layout(id: &str, version: &str, forest: &Forest) -> Result<Vec<(String, Bytes
     }
     let mut out = Vec::new();
     walk("", id, version, forest, &mut out)?;
-    let mut folded = BTreeMap::new();
-    for (rel, _) in &out {
-        if let Some(other) = folded.insert(rel.to_lowercase(), rel)
-            && other != rel
-        {
-            return Err(fail(
-                "registry",
-                format!(
-                    "`{id}` would lay out `parts/{id}/{other}` and `parts/{id}/{rel}`, which are one file on a disk that ignores case. nothing was written"
-                ),
-                "",
-                FAILED,
-            ));
-        }
+    if let Some(clash) = orbe_registry::case_clash(out.iter().map(|(rel, _)| rel.as_str())) {
+        return Err(fail(
+            "registry",
+            format!(
+                "`{id}` would lay out {}. nothing was written",
+                clash.describe(&format!("parts/{id}/"))
+            ),
+            "",
+            FAILED,
+        ));
     }
     Ok(out)
 }

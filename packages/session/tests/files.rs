@@ -244,11 +244,14 @@ fn same_both_ways(base: &Path, block: &str, play: bool) -> Vec<String> {
     )
 }
 
-/// The Block's files and the `parts/` beside `blocks/`, each at its absolute path.
+/// The Block's files, the `parts/` beside `blocks/` and the `registry.jsonc` that makes that
+/// folder a registry's, each at its absolute path.
 fn memory_with_parts(base: &Path, block: &str) -> Files {
     let mut files = Vec::new();
     let folder = base.join("blocks").join(block);
     walk_abs(&folder, &mut files);
+    let registry = base.join("registry.jsonc");
+    files.push((registry.clone(), fs::read(&registry).unwrap()));
     if let Some(parts) = folder
         .parent()
         .and_then(|dir| dir.parent())
