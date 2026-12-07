@@ -162,7 +162,7 @@ function checkPaths(paths: readonly string[], record: string): void {
     const bad =
       path === "" ||
       path.startsWith("/") ||
-      /[\\:*?"<>|\u0000-\u001f\u007f]/.test(path) ||
+      /[\\:*?"<>|\u0000-\u001f\u007f-\u009f]/.test(path) ||
       path.split("/").some((segment) => {
         // Windows drops the spaces before the first dot too, so `con .txt` is the device.
         const stem = segment.split(".")[0]?.trimEnd().toLowerCase() ?? "";

@@ -170,3 +170,91 @@ fn a_json_file_that_does_not_parse_is_refused_before_its_escapes_hide() {
         None
     );
 }
+
+/// A key written twice is read as its first value by orbe's part reader and as its last by
+/// other JSON readers, so a check that read the other one passed what orbe then printed.
+/// orbe's reader reads the text here too, and refuses a key written twice.
+#[test]
+fn a_json_key_written_twice_is_refused() {
+    let hidden = br#"{ "ratings": { "power": { "value": 0.25, "unit": "\u001b[31mPWNED\u001b[0m" } }, "ratings": {} }"#;
+    for path in [
+        "part.jsonc",
+        "extra.jsonc",
+        "notes.JSON",
+        "firmware/app/data.json",
+    ] {
+        let problem = text_problem(path, hidden).unwrap();
+        assert_eq!(
+            problem, "is not JSON orbe reads: line 1: `ratings` is listed twice",
+            "{path}"
+        );
+    }
+    let key = br#"{ "\u001b[2J": 1, "\u001b[2J": 2 }"#;
+    let problem = text_problem("part.jsonc", key).unwrap();
+    assert!(!problem.chars().any(char::is_control), "{problem:?}");
+    assert_eq!(
+        text_problem("part.jsonc", br#"{ "a": { "b": 1 }, "c": { "b": 2 } }"#),
+        None
+    );
+}
+
+/// Every file but a model, an image or a firmware image is text, whatever its name, so one
+/// whose name no list knows yet still gets the check.
+#[test]
+fn every_file_but_a_binary_one_is_checked_as_text() {
+    let escape = "say \u{1b}[2J hi\n";
+    for path in [
+        "REUSE.toml",
+        "NOTICE-hello",
+        "notice",
+        "license",
+        "LICENSE.txt",
+        "License-Rom",
+        "COPYING",
+        "notes.txt",
+        "model.py",
+        "a.yaml",
+        "firmware/app/app.S",
+        "Makefile",
+    ] {
+        let problem = text_problem(path, escape.as_bytes());
+        assert!(
+            problem.is_some_and(|p| p.contains("control character")),
+            "{path}"
+        );
+        assert!(text_problem(path, b"\xff\xfe").is_some(), "{path}");
+    }
+    for path in [
+        "led.glb",
+        "LED.GLB",
+        "rom.elf",
+        "build/app.ino.hex",
+        "build/app.ino.bin",
+        "card.png",
+        "card.JPG",
+    ] {
+        assert_eq!(text_problem(path, escape.as_bytes()), None, "{path}");
+        assert_eq!(text_problem(path, b"\xff\xfe\r\n"), None, "{path}");
+    }
+}
+
+/// A TOML string can escape a control character, as JSON can, and a `REUSE.toml` licence
+/// reaches a card.
+#[test]
+fn a_toml_file_that_escapes_a_control_character_or_does_not_parse_is_refused() {
+    let escaped = b"version = 1\n[[annotations]]\npath = \"x\"\nSPDX-License-Identifier = \"\\u001b[31mMIT\"\n";
+    let problem = text_problem("REUSE.toml", escaped).unwrap();
+    assert!(problem.contains("control character"), "{problem}");
+    let key = b"version = 1\n\"\\u001b[2J\" = 1\n";
+    let problem = text_problem("REUSE.toml", key).unwrap();
+    assert!(problem.contains("control character in a key"), "{problem}");
+    let problem = text_problem("REUSE.toml", b"version = \n").unwrap();
+    assert!(problem.starts_with("is not TOML"), "{problem}");
+    assert_eq!(
+        text_problem(
+            "REUSE.toml",
+            b"version = 1\n[[annotations]]\npath = \"x\"\nSPDX-License-Identifier = \"MIT\"\n"
+        ),
+        None
+    );
+}

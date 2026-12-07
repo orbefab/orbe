@@ -58,6 +58,21 @@ fn options() -> ParseOptions {
     }
 }
 
+/// The JSON value in `text`, read as orbe reads a part or a scene file: with the same options,
+/// each number one an f64 holds, and each key once in its object, so no other reader can take
+/// a different value from it. The error is the first thing that stops it, with its line.
+pub fn read_value(text: &str) -> Result<Value, String> {
+    let mut sources = Sources::new(std::path::Path::new(""));
+    let file = sources.add(std::path::Path::new("file.jsonc"), text.to_string());
+    let mut findings = Findings::default();
+    let node = parse(&sources, file, &mut findings);
+    if let Some(first) = findings.into_diagnostics(&sources).into_iter().next() {
+        return Err(format!("line {}: {}", first.line, first.message));
+    }
+    node.map(|node| node.to_value())
+        .ok_or_else(|| "holds no JSON value".to_string())
+}
+
 pub(crate) fn parse(sources: &Sources, file: FileId, out: &mut Findings) -> Option<Node> {
     if let Some(cached) = sources.parsed(file) {
         out.extend_from(&cached.findings);

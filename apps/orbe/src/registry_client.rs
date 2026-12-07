@@ -355,6 +355,7 @@ fn install(
         let version = fetch_part(client, index, id, None, &mut Vec::new(), &mut forest)?;
         versions.insert(id.clone(), version);
     }
+    refuse_nesting(&client.index_url, &forest, None)?;
     refuse_unreadable(&forest)?;
     place_all(root, dir, ids, &versions, &forest)?;
     let wrote: Vec<Value> = ids
@@ -466,6 +467,12 @@ fn install_block(
             &existing,
         ));
     }
+    let scene_text = String::from_utf8_lossy(scene);
+    refuse_nesting(
+        &client.index_url,
+        &forest,
+        Some((&block.head.name, &scene_text, &versions)),
+    )?;
     refuse_unreadable(&forest)?;
     place_all(root, dir, &part_ids, &versions, &forest)?;
     let wrote_files = match write_block_files(root, &owned, &kept) {
@@ -690,7 +697,7 @@ fn notes_from_children(
     cards: &[Card],
 ) -> Vec<part::ChildNotes> {
     let mut placed = BTreeMap::new();
-    place_children(&parent.name, "", folders, &mut placed);
+    place_children(&parent.name, "", folders, &mut BTreeMap::new(), &mut placed);
     placed
         .into_iter()
         .filter_map(|(id, refs)| {
@@ -712,17 +719,23 @@ fn notes_from_children(
 }
 
 /// Adds each simulated child of part `id`, and the children inside it, to `placed` under its
-/// type, at its ref path below `path`.
+/// type, at its ref path below `path`. `orbe_scene::cards` has refused a part that reaches
+/// itself or holds too many, so the walk ends. `read` keeps each part's children, read once.
 fn place_children(
     id: &str,
     path: &str,
     folders: &BTreeMap<String, orbe_scene::Folder>,
+    read: &mut BTreeMap<String, Vec<(String, String, bool)>>,
     placed: &mut BTreeMap<String, Vec<String>>,
 ) {
     let Some(bytes) = folders.get(id).and_then(|folder| folder.get("part.jsonc")) else {
         return;
     };
-    for (name, ty, dropped) in orbe_scene::part_children(&String::from_utf8_lossy(bytes)) {
+    let children = read
+        .entry(id.to_string())
+        .or_insert_with(|| orbe_scene::part_children(&String::from_utf8_lossy(bytes)))
+        .clone();
+    for (name, ty, dropped) in children {
         if dropped {
             continue;
         }
@@ -732,7 +745,7 @@ fn place_children(
             format!("{path}.{name}")
         };
         placed.entry(ty.clone()).or_default().push(at.clone());
-        place_children(&ty, &at, folders, placed);
+        place_children(&ty, &at, folders, read, placed);
     }
 }
 
@@ -1157,6 +1170,13 @@ fn fetch_part(
             "",
         ));
     }
+    if stack.len() > orbe_scene::DEEPEST {
+        return Err(registry(
+            &client.index_url,
+            &orbe_scene::too_deep(&stack[0]),
+            "",
+        ));
+    }
     let row = match version {
         Some(version) => row_at(index, id, version)?,
         None => highest(index)?
@@ -1480,6 +1500,57 @@ fn is_a_link(dir: Option<&Path>, id: &str, rel: &str) -> Fail {
         ),
         FAILED,
     )
+}
+
+/// A fetched part that does not nest as a part may, by [`orbe_scene::nesting_problem`], is not
+/// written: `orbe add` writes a copy of each part a part uses inside its folder, and a scene
+/// reads each part once per place it is used. A part holds each part its `part.jsonc` places,
+/// at the version its record uses, then each other part it uses. A Block's scene, in `block`
+/// with its name and the version of each part, holds the parts it places.
+fn refuse_nesting(
+    index_url: &str,
+    forest: &Forest,
+    block: Option<(&str, &str, &BTreeMap<String, String>)>,
+) -> Result<(), Fail> {
+    type Key = (String, String);
+    let placed = |text: &str, version_of: &dyn Fn(&str) -> Option<String>| -> Vec<Key> {
+        orbe_scene::part_children(text)
+            .into_iter()
+            .filter_map(|(_, ty, _)| version_of(&ty).map(|version| (ty, version)))
+            .collect()
+    };
+    let mut children: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
+    for (id, versions) in &forest.nodes {
+        for (version, node) in versions {
+            let used: BTreeMap<String, String> = node
+                .uses
+                .iter()
+                .map(|(dep, version)| (dep.clone(), version.to_string()))
+                .collect();
+            let text = node
+                .files
+                .get("part.jsonc")
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+                .unwrap_or_default();
+            let mut inner = placed(&text, &|ty| used.get(ty).cloned());
+            for dep in used {
+                if !inner.contains(&dep) {
+                    inner.push(dep);
+                }
+            }
+            children.insert((id.clone(), version.clone()), inner);
+        }
+    }
+    if let Some((name, scene, versions)) = block {
+        let inner = placed(scene, &|ty| versions.get(ty).cloned());
+        children.insert((name.to_string(), String::new()), inner);
+    }
+    orbe_scene::nesting_problem(
+        children.keys().cloned().collect::<Vec<_>>(),
+        |key| children.get(key).cloned().unwrap_or_default(),
+        |(id, _)| id.clone(),
+    )
+    .map_err(|problem| registry(index_url, &problem, ""))
 }
 
 /// A part this binary's reader refuses is not written. A format newer than this binary reads
@@ -2459,7 +2530,7 @@ fn index_url() -> String {
 /// `rel`, a URL a registry document gives, resolved against `base`, the document's URL. A
 /// registry names only URLs beside its own, so a `rel` with a scheme or a host is refused.
 fn resolve(base: &str, rel: &str) -> Result<String, Fail> {
-    if rel.contains("://") || rel.starts_with("//") {
+    if !is_beside(rel) {
         return Err(registry(
             base,
             &format!("names `{rel}`, and a registry's URLs are relative to its own"),
@@ -2498,6 +2569,20 @@ fn resolve(base: &str, rel: &str) -> Result<String, Fail> {
     Ok(format!("{origin}/{}", parts.join("/")))
 }
 
+/// Whether `rel` is a URL that stays beside the one it is read against: no scheme, such as
+/// `https:` or `file:`, no leading `/`, so no host or root, no backslash, which a browser reads
+/// as `/`, and no `..` segment, written or percent-encoded. A registry serves its records and
+/// files beside its index.
+fn is_beside(rel: &str) -> bool {
+    let first = rel.split(['/', '?', '#']).next().unwrap_or(rel);
+    !first.contains(':')
+        && !rel.starts_with('/')
+        && !rel.contains('\\')
+        && rel
+            .split('/')
+            .all(|segment| percent_decode(segment).is_ok_and(|segment| segment != ".."))
+}
+
 fn file_path(url: &str) -> Result<PathBuf, Fail> {
     let Some(rest) = url.strip_prefix("file://") else {
         return Err(registry(url, "is not a file URL", ""));
@@ -2519,7 +2604,7 @@ fn percent_decode(text: &str) -> Result<String, ()> {
     let mut out = Vec::new();
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
+        if bytes[index] == b'%' && index + 3 <= bytes.len() {
             let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).map_err(|_| ())?;
             out.push(u8::from_str_radix(hex, 16).map_err(|_| ())?);
             index += 3;
@@ -2672,6 +2757,15 @@ mod tests {
             "https://other/x",
             "file:///etc/hosts?@1.0.0.json",
             "//other/x",
+            "file:/etc/passwd",
+            "FILE:/etc/passwd",
+            "javascript:alert(1)",
+            "data:,x",
+            "/etc/passwd",
+            "../x.json",
+            "files/../../x",
+            "files/%2e%2e/%2E%2E/x",
+            "files\\..\\x",
         ] {
             let fail = resolve("http://h/r/index.json", rel).unwrap_err();
             assert_eq!(fail.code, "registry", "{rel}");

@@ -1661,3 +1661,303 @@ fn registry_text_with_a_control_character_is_refused_and_never_printed() {
     );
     assert!(is_empty(project.path()));
 }
+
+/// Runs orbe against `reg` in `dir` with a cache of its own, and kills it after `limit`. The
+/// code is `None` when it ran out of time or a signal ended it.
+fn run_within(
+    dir: &Path,
+    args: &[&str],
+    reg: &Path,
+    limit: Duration,
+) -> (Option<i32>, String, String) {
+    let cache = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_orbe"))
+        .args(args)
+        .current_dir(dir)
+        .env("ORBE_REGISTRY", file_template(reg))
+        .env("XDG_CACHE_HOME", cache.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > limit {
+            child.kill().unwrap();
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let output = child.wait_with_output().unwrap();
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// Publishes the part `id` at 0.1.0 with `text` as its only file, depending on `deps` at
+/// 0.1.0. The record states no params, ratings or notes, so `orbe part` prints the ones it
+/// reads from the parts this one uses.
+fn publish_part(reg: &Path, id: &str, text: &str, deps: &[&str]) {
+    let source = highest_version(reg, "led-0603");
+    let mut record: Value =
+        serde_json::from_slice(&fs::read(reg.join(format!("led-0603@{source}.json"))).unwrap())
+            .unwrap();
+    record["name"] = json!(id);
+    record["version"] = json!("0.1.0");
+    let deps: BTreeSet<String> = deps.iter().map(|dep| format!("{dep}@0.1.0")).collect();
+    record["registryDependencies"] = json!(deps);
+    record["files"] = json!([]);
+    for field in ["params", "ratings", "notSimulated"] {
+        record[field] = json!([]);
+    }
+    put_file(reg, &mut record, "part.jsonc", text.as_bytes());
+    let folder = BTreeMap::from([("part.jsonc".to_string(), text.as_bytes().to_vec())]);
+    record["hash"] = json!(folder_hash(&folder));
+    write_record(reg, id, "0.1.0", &record);
+}
+
+/// Publishes the part `id`, placing each of `children` once and using each.
+fn publish_placing(reg: &Path, id: &str, children: &[&str]) {
+    let uses: BTreeSet<String> = children
+        .iter()
+        .map(|child| format!("\"{child}\": \"0.1.0\""))
+        .collect();
+    let parts: Vec<String> = children
+        .iter()
+        .enumerate()
+        .map(|(i, child)| format!("\"c{i}\": {{ \"type\": \"{child}\" }}"))
+        .collect();
+    let text = format!(
+        "{{ \"format\": 11, \"part\": \"{id}\", \"version\": \"0.1.0\", \"title\": \"{id}\", \"license\": \"MIT\",\n  \"uses\": {{ {} }},\n  \"parts\": {{ {} }},\n  \"pins\": {{ \"a\": \"c0.a\" }} }}\n",
+        uses.into_iter().collect::<Vec<_>>().join(", "),
+        parts.join(", ")
+    );
+    publish_part(reg, id, &text, children);
+}
+
+/// A part that places itself, here or through other parts, is refused with the loop named.
+/// `orbe part` used to recurse until the stack ran out.
+#[test]
+fn a_part_built_from_itself_is_refused_without_a_crash() {
+    for (loop_, says) in [
+        (
+            vec![("aa", "aa")],
+            "`aa` is built from itself: `aa` places `aa`",
+        ),
+        (
+            vec![("aa", "bb"), ("bb", "aa")],
+            "`aa` is built from itself: `aa` places `bb` places `aa`",
+        ),
+        (
+            vec![("aa", "bb"), ("bb", "cc"), ("cc", "aa")],
+            "`aa` is built from itself: `aa` places `bb` places `cc` places `aa`",
+        ),
+    ] {
+        let (_tmp, reg) = cloned_registry();
+        for (id, child) in &loop_ {
+            publish_placing(&reg, id, &[child]);
+        }
+        let project = tempfile::tempdir().unwrap();
+        let (code, stdout, stderr) = run_within(
+            project.path(),
+            &["part", "aa"],
+            &reg,
+            Duration::from_secs(60),
+        );
+        assert_eq!(code, Some(1), "{loop_:?}: {stdout}{stderr}");
+        assert!(stderr.contains(says), "{loop_:?}: {stderr}");
+        let (code, stdout, stderr) = run_within(
+            project.path(),
+            &["add", "aa"],
+            &reg,
+            Duration::from_secs(60),
+        );
+        assert_eq!(code, Some(1), "{loop_:?}: {stdout}{stderr}");
+        assert!(
+            stderr.contains("`aa` depends on itself"),
+            "{loop_:?}: {stderr}"
+        );
+        assert!(is_empty(project.path()));
+    }
+}
+
+/// `p0` places two `p1`, each placing two `p2`, and so on, as a few small records can. Each
+/// walk over the parts inside, and each copy `orbe add` writes, doubled with each level, so
+/// `orbe part` and `orbe add` took minutes, then hours, and `orbe add` filled the disk. Both
+/// now refuse it at once and write nothing.
+#[test]
+fn a_part_that_holds_too_many_parts_is_refused_at_once() {
+    let shapes: [(&str, usize, &str); 3] = [
+        (
+            "diamond",
+            14,
+            "`p5` holds 1022 parts at any depth, and a part holds at most 1000",
+        ),
+        (
+            "wide",
+            14,
+            "`p5` holds 1022 parts at any depth, and a part holds at most 1000",
+        ),
+        (
+            "chain",
+            40,
+            "`p0` holds parts more than 16 levels down, and a part nests at most 16",
+        ),
+    ];
+    for (shape, levels, says) in shapes {
+        let (_tmp, reg) = cloned_registry();
+        for i in 0..levels {
+            let (a, b) = (format!("p{}", i + 1), format!("q{}", i + 1));
+            match shape {
+                "diamond" => publish_placing(&reg, &format!("p{i}"), &[&a, &a]),
+                "wide" => {
+                    publish_placing(&reg, &format!("p{i}"), &[&a, &b]);
+                    publish_placing(&reg, &format!("q{i}"), &[&a, &b]);
+                }
+                _ => publish_placing(&reg, &format!("p{i}"), &[&a]),
+            }
+        }
+        for leaf in [format!("p{levels}"), format!("q{levels}")] {
+            publish_placing(&reg, &leaf, &[]);
+        }
+        let project = tempfile::tempdir().unwrap();
+        for command in ["part", "add"] {
+            let started = std::time::Instant::now();
+            let (code, stdout, stderr) = run_within(
+                project.path(),
+                &[command, "p0"],
+                &reg,
+                Duration::from_secs(60),
+            );
+            assert_eq!(code, Some(1), "{shape} {command}: {stdout}{stderr}");
+            assert!(stderr.contains(says), "{shape} {command}: {stderr}");
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "{shape} {command}: {:?}",
+                started.elapsed()
+            );
+            assert!(is_empty(project.path()), "{shape} {command}");
+        }
+    }
+}
+
+/// A key written twice is read as its first value by orbe and as its last by the JSON reader
+/// the text check used, so the check passed what `orbe part` then printed. The file is refused
+/// now, and nothing it holds is printed or written.
+#[test]
+fn a_registry_file_that_writes_a_key_twice_is_refused_and_never_printed() {
+    let hidden = r#""ratings": { "power": { "value": 0.25, "unit": "\u001b[31mPWNED\u001b[0m", "source": "user" } }, "ratings": {"#;
+    let (_tmp, reg) = cloned_registry();
+    let version = highest_version(&reg, "led-0603");
+    let led = {
+        let record: Value = serde_json::from_slice(
+            &fs::read(reg.join(format!("led-0603@{version}.json"))).unwrap(),
+        )
+        .unwrap();
+        stored_file(&reg, &record, "part.jsonc")
+    };
+    let renamed = |id: &str| {
+        led.replacen("\"part\": \"led-0603\"", &format!("\"part\": \"{id}\""), 1)
+            .replacen(
+                &format!("\"version\": \"{version}\""),
+                "\"version\": \"0.1.0\"",
+                1,
+            )
+    };
+    let child = renamed("bad-led").replacen("\"ratings\": {", hidden, 1);
+    assert!(child.contains("PWNED"));
+    publish_part(&reg, "bad-led", &child, &[]);
+    publish_part(&reg, "good-led", &renamed("good-led"), &[]);
+    // `orbe part` prints the ratings of each part a part uses. The scene reader, which refuses
+    // a key written twice, reads only the parts it places.
+    publish_part(
+        &reg,
+        "parent",
+        r#"{ "format": 8, "part": "parent", "version": "0.1.0", "title": "parent", "license": "MIT",
+  "uses": { "bad-led": "0.1.0", "good-led": "0.1.0" },
+  "parts": { "d": { "type": "good-led", "color": "red" } },
+  "pins": { "a": "d.anode", "k": "d.cathode" } }
+"#,
+        &["bad-led", "good-led"],
+    );
+    let says = "is `part.jsonc`, which is not JSON orbe reads: line";
+    let project = tempfile::tempdir().unwrap();
+    for args in [["part", "parent"], ["add", "parent"], ["add", "bad-led"]] {
+        let (code, stdout, stderr) = run_on(project.path(), &args, &reg);
+        assert_eq!(code, 1, "{args:?}: {stdout}{stderr}");
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("`ratings` is listed twice"),
+            "{args:?}: {stderr}"
+        );
+        for printed in [&stdout, &stderr] {
+            assert!(!printed.contains('\u{1b}'), "{args:?}: {printed:?}");
+        }
+        assert!(is_empty(project.path()));
+    }
+
+    let (_tmp, reg) = cloned_registry();
+    rewrite_record(&reg, "led-5mm", |record| {
+        put_file(
+            &reg,
+            record,
+            "extra.jsonc",
+            br#"{ "note": "\u001b]0;TITLE\u0007\u001b[2J", "note": "fine" }"#,
+        );
+    });
+    let (code, stdout, stderr) = run_on(project.path(), &["add", "led-5mm"], &reg);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains(
+            "is `extra.jsonc`, which is not JSON orbe reads: line 1: `note` is listed twice"
+        ),
+        "{stderr}"
+    );
+    assert!(is_empty(project.path()));
+}
+
+/// Every file a registry serves but a model, an image or a firmware image is text a terminal
+/// or an editor shows, whatever its name: a `REUSE.toml`, a `NOTICE-<name>`, a licence in
+/// any case. One that holds a control character is refused, and none is printed.
+#[test]
+fn a_registry_file_of_any_text_name_with_a_control_character_is_refused() {
+    const ESC: &str = "\u{1b}]0;TITLE\u{7}\u{1b}[2J\u{1b}[31mrun this";
+    let project = tempfile::tempdir().unwrap();
+    for (rel, text) in [
+        (
+            "REUSE.toml",
+            format!("version = 1\n{ESC}\n[[annotations]]\npath = \"x\"\n"),
+        ),
+        (
+            "REUSE.toml",
+            "version = 1\n[[annotations]]\npath = \"part.jsonc\"\nSPDX-License-Identifier = \"\\u001b[31mMIT\"\n".to_string(),
+        ),
+        ("NOTICE-hello", format!("hello\n{ESC}\n")),
+        ("notice", format!("{ESC}\n")),
+        ("license", format!("{ESC}\n")),
+        ("LICENSE.txt", format!("{ESC}\n")),
+        ("notes.txt", format!("{ESC}\n")),
+    ] {
+        let (_tmp, reg) = cloned_registry();
+        rewrite_record(&reg, "led-5mm", |record| {
+            put_file(&reg, record, rel, text.as_bytes());
+        });
+        for args in [["add", "led-5mm"], ["part", "led-5mm"]] {
+            let (code, stdout, stderr) = run_on(project.path(), &args, &reg);
+            assert_eq!(code, 1, "{rel} {args:?}: {stdout}{stderr}");
+            assert!(
+                stderr.contains(&format!("is `{rel}`, which holds a control character")),
+                "{rel} {args:?}: {stderr}"
+            );
+            for printed in [&stdout, &stderr] {
+                assert!(
+                    printed.chars().all(|c| !c.is_control() || c == '\n'),
+                    "{rel} {args:?}: {printed:?}"
+                );
+            }
+            assert!(is_empty(project.path()), "{rel} {args:?}");
+        }
+    }
+}

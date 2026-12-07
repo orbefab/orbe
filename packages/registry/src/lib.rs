@@ -712,31 +712,35 @@ fn block_files_problem(item: &Item) -> Result<(), String> {
     }
 }
 
-/// Why the file at `path`, with `bytes`, is not text a registry serves. A `.jsonc`, `.json`,
-/// `.md`, `.test`, `.screen`, `.ino`, `.h`, `.c` or `.cpp` file, in any case, a `NOTICE`, and a
-/// `LICENSE` or `LICENSE-<name>` with none of those extensions, is text orbe reads or a project
-/// shows, so it is UTF-8 with no [`control_char`], written or, in JSON, escaped. Such a licence
-/// may also hold a form feed, since the LGPL and GCC licence texts break their pages with one.
-/// A `.json` or `.jsonc` file parses. `None` for every other file.
+/// Extensions, in any case, of the files a registry serves that orbe and a project read as
+/// bytes: a 3D model, an image, or a firmware image. Every other file is text.
+pub const BINARY_EXTENSIONS: [&str; 9] = [
+    "glb", "bin", "hex", "elf", "png", "jpg", "jpeg", "gif", "webp",
+];
+
+/// Why the file at `path`, with `bytes`, is not text a registry serves. Every file but one
+/// with a [`BINARY_EXTENSIONS`] extension is text a terminal or an editor may show, so it is
+/// UTF-8 with no [`control_char`]. A licence, a `LICENSE` or `LICENSE-<name>` in any case,
+/// bare or `.txt`, may also hold a form feed, since the LGPL and GCC licence texts break their
+/// pages with one. A `.json` or `.jsonc` file reads as orbe reads a part file,
+/// with each key once in its object, and escapes no control character. A `.toml` file parses
+/// and escapes none. `None` for a file that is all of that, and for a binary file.
 pub fn text_problem(path: &str, bytes: &[u8]) -> Option<String> {
     let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_lowercase();
     let extension = name
         .rsplit_once('.')
         .map_or(String::new(), |(_, extension)| {
             extension.to_ascii_lowercase()
         });
-    let text_kinds = [
-        "jsonc", "json", "md", "test", "screen", "ino", "h", "c", "cpp",
-    ];
-    let text_kind = text_kinds.contains(&extension.as_str());
-    let licence = !text_kind && (name == "LICENSE" || name.starts_with("LICENSE-"));
-    if !text_kind && name != "NOTICE" && !licence {
+    if BINARY_EXTENSIONS.contains(&extension.as_str()) {
         return None;
     }
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Some("is not UTF-8 text".to_string());
     };
-    if licence {
+    let licence = stem == "license" || stem.starts_with("license-");
+    if licence && matches!(extension.as_str(), "" | "txt") {
         if control_char(&text.replace('\u{c}', "")).is_some() {
             return Some(
                 "holds a control character, and a licence holds none but newline, tab and form feed"
@@ -751,18 +755,63 @@ pub fn text_problem(path: &str, bytes: &[u8]) -> Option<String> {
                 .to_string(),
         );
     }
-    if matches!(extension.as_str(), "jsonc" | "json") {
-        // A file that does not parse is refused here, since its escapes were never read.
-        return match jsonc_parser::parse_to_serde_value(
-            text,
-            &jsonc_parser::ParseOptions::default(),
-        ) {
-            Ok(Some(value)) => control_problem(&value).err(),
-            Ok(None) => None,
-            Err(error) => Some(format!("is not JSON: {error}")),
-        };
+    match extension.as_str() {
+        // A file that does not read is refused here, since its escapes were never read.
+        "jsonc" | "json" => match orbe_scene::read_value(text) {
+            Ok(value) => control_problem(&value).err(),
+            Err(error) => Some(format!("is not JSON orbe reads: {}", shown(&error))),
+        },
+        "toml" => match toml::from_str::<toml::Value>(text) {
+            Ok(value) => toml_control_problem(&value).err(),
+            Err(error) => Some(format!("is not TOML: {}", shown(&error.to_string()))),
+        },
+        _ => None,
     }
-    None
+}
+
+/// `text` with each control character but a newline written as its escape, so a message that
+/// quotes a file never carries one.
+fn shown(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' {
+                c.escape_unicode().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// [`control_problem`] on a TOML value: every string and key in it.
+fn toml_control_problem(value: &toml::Value) -> Result<(), String> {
+    let clean = |text: &str| control_char(text).is_none();
+    let found = match value {
+        toml::Value::String(text) => !clean(text),
+        toml::Value::Array(items) => {
+            return items.iter().try_for_each(toml_control_problem);
+        }
+        toml::Value::Table(table) => {
+            for (key, item) in table {
+                if !clean(key) {
+                    return Err(
+                        "holds a control character in a key, and registry text holds none but newline and tab"
+                            .to_string(),
+                    );
+                }
+                toml_control_problem(item)?;
+            }
+            false
+        }
+        _ => false,
+    };
+    if found {
+        return Err(
+            "holds a control character in a string, and registry text holds none but newline and tab"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// The item folders in `src/<kind>/`, by id, each with every published file below it.

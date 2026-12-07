@@ -20,6 +20,7 @@ mod holes;
 mod listed;
 mod model;
 mod name;
+mod nesting;
 mod network;
 mod outline;
 mod params;
@@ -46,6 +47,7 @@ pub use holes::{holes_text, strip_text};
 pub use listed::{ScenePart, WrittenValue, scene_parts};
 pub use model::{PART_FORMATS, SCENE_FORMATS, STOP_PS, is_id};
 pub use name::did_you_mean;
+pub use nesting::{DEEPEST, MOST_INSIDE, nesting_problem, too_deep};
 pub use network::{MapAccessPoint, NetworkMap};
 pub use outline::{
     catalog_part_ids, declares_param, names_ground, owns_param, param_key_at, part_children,
@@ -57,6 +59,7 @@ pub use project::{
     shell_word,
 };
 pub use published::is_published;
+pub use syntax::read_value;
 /// The SI value of `text` in `unit`, using the grammar a scene param uses: `220`, `10k`,
 /// `10kohm`, `4.7 kΩ`, `3.3V`. `unit` is the part file's unit, such as `V`, `ohm` or `1`.
 /// `format` is the declaring part's `format`, which gates newer prefixes such as `c` (centi,
