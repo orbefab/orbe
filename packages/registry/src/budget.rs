@@ -70,28 +70,24 @@ impl Size {
 
 /// The size of each of `roots` laid out as an install lays it out: its own folder, `own`, with
 /// a copy of each part `nested` names inside it, in its `parts/` folder, counted once per copy.
-/// Each part is sized once, however many parts nest it. A part that nests itself, or one more
-/// than [`orbe_scene::DEEPEST`] levels down, adds nothing, since the walk that refuses those
-/// runs too.
+/// Each part is sized once, however many parts nest it. The parts must nest as
+/// [`orbe_scene::nesting_problem`] lets them, so the error is why they do not, with `name`
+/// naming a part, before any of them is sized.
 pub fn laid_out<K: Ord + Clone>(
     roots: impl IntoIterator<Item = K>,
     own: impl Fn(&K) -> Size,
     nested: impl Fn(&K) -> Vec<K>,
-) -> Size {
+    name: impl Fn(&K) -> String,
+) -> Result<Size, String> {
     fn size<K: Ord + Clone>(
         part: &K,
         own: &dyn Fn(&K) -> Size,
         nested: &dyn Fn(&K) -> Vec<K>,
         sizes: &mut BTreeMap<K, Size>,
-        stack: &mut Vec<K>,
     ) -> Size {
         if let Some(&size) = sizes.get(part) {
             return size;
         }
-        if stack.contains(part) || stack.len() > orbe_scene::DEEPEST {
-            return Size::default();
-        }
-        stack.push(part.clone());
         let children = nested(part);
         let mut total = own(part);
         if !children.is_empty() {
@@ -99,16 +95,17 @@ pub fn laid_out<K: Ord + Clone>(
             total = total.plus(Size { bytes: 0, files: 1 });
         }
         for child in &children {
-            total = total.plus(size(child, own, nested, sizes, stack));
+            total = total.plus(size(child, own, nested, sizes));
         }
-        stack.pop();
         sizes.insert(part.clone(), total);
         total
     }
+    let roots: Vec<K> = roots.into_iter().collect();
+    orbe_scene::nesting_problem(roots.iter().cloned(), &nested, name)?;
     let mut sizes = BTreeMap::new();
-    roots.into_iter().fold(Size::default(), |sum, root| {
-        sum.plus(size(&root, &own, &nested, &mut sizes, &mut Vec::new()))
-    })
+    Ok(roots.iter().fold(Size::default(), |sum, root| {
+        sum.plus(size(root, &own, &nested, &mut sizes))
+    }))
 }
 
 #[cfg(test)]
@@ -145,8 +142,51 @@ mod tests {
                 101 => Vec::new(),
                 _ => vec![101],
             },
-        );
+            usize::to_string,
+        )
+        .unwrap();
         assert_eq!(size.bytes, 100 * (3 << 20) + 101);
         assert!(size.problem("this would write").is_some());
+    }
+
+    /// A part reached first more than [`orbe_scene::DEEPEST`] levels down, and then by a
+    /// shorter path, is refused, not sized as if it held nothing below that depth.
+    #[test]
+    fn a_part_nested_too_deep_by_any_path_is_refused() {
+        // 0 places 1, which starts a chain of 16 down to 17, which holds a 3 MiB file. 0 also
+        // places 50 parts that each place the last part of that chain but one.
+        let chain = orbe_scene::DEEPEST + 1;
+        let size = laid_out(
+            [0usize],
+            |&part| {
+                if part == chain {
+                    Size::of_folder([("big.txt", 3 << 20)])
+                } else {
+                    Size::of_folder([("part.jsonc", 1)])
+                }
+            },
+            |&part| match part {
+                0 => std::iter::once(1).chain(100..150).collect(),
+                part if part < chain => vec![part + 1],
+                part if part >= 100 => vec![chain - 1],
+                _ => Vec::new(),
+            },
+            usize::to_string,
+        );
+        assert_eq!(size, Err(orbe_scene::too_deep("0")));
+    }
+
+    #[test]
+    fn a_part_that_nests_itself_is_refused() {
+        let size = laid_out(
+            [0usize],
+            |_| Size::of_folder([("part.jsonc", 1)]),
+            |&part| vec![1 - part],
+            usize::to_string,
+        );
+        assert_eq!(
+            size,
+            Err("`0` is built from itself: `0` places `1` places `0`".into())
+        );
     }
 }

@@ -375,7 +375,7 @@ fn install(
         versions.insert(id.clone(), version);
     }
     refuse_unreadable(&forest)?;
-    refuse_large(&forest, &versions, Size::default())?;
+    refuse_large(&client.index_url, &forest, &versions, Size::default())?;
     refuse_nesting(&client.index_url, root, &forest, &versions, &[], ids)?;
     place_all(root, dir, ids, &versions, &forest)?;
     let wrote: Vec<Value> = ids
@@ -503,7 +503,7 @@ fn install_block(
             .filter(|(path, _)| !kept.contains(path))
             .map(|(path, bytes)| (path.as_str(), bytes.len() as u64)),
     );
-    refuse_large(&forest, &placed, block_size)?;
+    refuse_large(&client.index_url, &forest, &placed, block_size)?;
     refuse_nesting(&client.index_url, root, &forest, &placed, &owned, &[])?;
     place_all(root, dir, &part_ids, &versions, &forest)?;
     let wrote_files = match write_block_files(root, &owned, &kept) {
@@ -1441,7 +1441,7 @@ fn already(root: &Path, id: &str) -> Option<String> {
 }
 
 fn read_version(dir: &Path) -> Option<String> {
-    let bytes = fs::read(dir.join("part.jsonc")).ok()?;
+    let bytes = orbe_scene::read_file(&dir.join("part.jsonc")).ok()?;
     let text = String::from_utf8(bytes).ok()?;
     let value =
         jsonc_parser::parse_to_serde_value::<Value>(&text, &jsonc_parser::ParseOptions::default())
@@ -1512,7 +1512,7 @@ fn seen(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<Seen> {
             if !meta.is_file() {
                 return Ok(Seen::Blocked);
             }
-            let got = fs::read(&cur)?;
+            let got = orbe_scene::read_file(&cur)?;
             return Ok(if got == bytes {
                 Seen::Match
             } else {
@@ -1609,7 +1609,12 @@ fn refuse_nesting(
 /// More than [`budget`] lets one command lay out would be written: each part in `tops` with
 /// the copies of the parts it uses nested inside it, counted once per copy, and `block`, a
 /// Block's own files.
-fn refuse_large(forest: &Forest, tops: &BTreeMap<String, String>, block: Size) -> Result<(), Fail> {
+fn refuse_large(
+    index_url: &str,
+    forest: &Forest,
+    tops: &BTreeMap<String, String>,
+    block: Size,
+) -> Result<(), Fail> {
     let node = |(id, version): &(String, String)| {
         forest
             .nodes
@@ -1636,7 +1641,9 @@ fn refuse_large(forest: &Forest, tops: &BTreeMap<String, String>, block: Size) -
                     .collect()
             })
         },
+        |(id, _)| id.clone(),
     )
+    .map_err(|problem| registry(index_url, &problem, ""))?
     .plus(block);
     match size.problem("this install would write") {
         Some(problem) => Err(fail(
@@ -1731,24 +1738,18 @@ fn place_all(
 }
 
 /// Each file `orbe add` writes for part `id` at `version`, by its path in the part's folder:
-/// the part's own files, and a copy of each part it uses in `parts/<dep>/`.
+/// the part's own files, and a copy of each part it uses in `parts/<dep>/`. Run after
+/// [`refuse_large`], which found the parts nest as parts may and the files fit. Two paths that
+/// are one file on a disk that ignores case, such as a part's own `PARTS/led/part.jsonc` beside
+/// the copy of `led` it uses, are refused.
 fn layout(id: &str, version: &str, forest: &Forest) -> Result<Vec<(String, Bytes)>, Fail> {
     fn walk(
         prefix: &str,
         id: &str,
         version: &str,
         forest: &Forest,
-        stack: &mut Vec<String>,
         out: &mut Vec<(String, Bytes)>,
     ) -> Result<(), Fail> {
-        if stack.iter().any(|seen| seen == id) {
-            return Err(fail(
-                "registry",
-                format!("`{id}` depends on itself"),
-                "",
-                FAILED,
-            ));
-        }
         let Some(node) = forest
             .nodes
             .get(id)
@@ -1764,16 +1765,29 @@ fn layout(id: &str, version: &str, forest: &Forest) -> Result<Vec<(String, Bytes
         for (rel, bytes) in &node.files {
             out.push((format!("{prefix}{rel}"), bytes.clone()));
         }
-        stack.push(id.to_string());
         for (dep, dep_version) in &node.uses {
             let inner = format!("{prefix}parts/{dep}/");
-            walk(&inner, dep, &dep_version.to_string(), forest, stack, out)?;
+            walk(&inner, dep, &dep_version.to_string(), forest, out)?;
         }
-        stack.pop();
         Ok(())
     }
     let mut out = Vec::new();
-    walk("", id, version, forest, &mut Vec::new(), &mut out)?;
+    walk("", id, version, forest, &mut out)?;
+    let mut folded = BTreeMap::new();
+    for (rel, _) in &out {
+        if let Some(other) = folded.insert(rel.to_lowercase(), rel)
+            && other != rel
+        {
+            return Err(fail(
+                "registry",
+                format!(
+                    "`{id}` would lay out `parts/{id}/{other}` and `parts/{id}/{rel}`, which are one file on a disk that ignores case. nothing was written"
+                ),
+                "",
+                FAILED,
+            ));
+        }
+    }
     Ok(out)
 }
 
@@ -2533,23 +2547,57 @@ fn fetch_many(requests: &[(String, u64)]) -> Vec<Result<Got, Fail>> {
 
 fn fetch_file(url: &str, size: u64) -> Result<Got, Fail> {
     let path = file_path(url)?;
+    if let Some(link) = link_below_index(&path) {
+        return Err(registry(
+            url,
+            &format!(
+                "is reached through the link {}, and orbe follows no link in a registry",
+                link.display()
+            ),
+            "",
+        ));
+    }
     let meta =
         fs::symlink_metadata(&path).map_err(|_| registry(url, "could not be reached", NETWORK))?;
     if !meta.is_file() {
         return Err(registry(url, "is not a file", ""));
     }
-    if meta.len() > size {
-        return Err(registry(
+    let too_large = |bytes: u64| {
+        registry(
             url,
-            &format!("is {} bytes, and the fetch allows {size}", meta.len()),
+            &format!("is {bytes} bytes, and the fetch allows {size}"),
             MISMATCH,
-        ));
+        )
+    };
+    if meta.len() > size {
+        return Err(too_large(meta.len()));
     }
-    let bytes = fs::read(&path).map_err(|_| registry(url, "could not be reached", NETWORK))?;
+    let bytes = orbe_scene::read_file(&path).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => registry(url, "could not be reached", NETWORK),
+        _ => registry(url, &format!("could not be read: {error}"), ""),
+    })?;
+    if bytes.len() as u64 > size {
+        return Err(too_large(bytes.len() as u64));
+    }
     Ok(Got {
         url: url.to_string(),
         bytes,
     })
+}
+
+/// The first link in `path` below the folder of the registry's index, a `file://` URL. A
+/// registry on disk serves every file from that folder, and none through a link.
+fn link_below_index(path: &Path) -> Option<PathBuf> {
+    let index = file_path(&index_url()).ok()?;
+    let rel = path.parent()?.strip_prefix(index.parent()?).ok()?;
+    let mut at = index.parent()?.to_path_buf();
+    for name in rel.components() {
+        at.push(name);
+        if fs::symlink_metadata(&at).ok()?.file_type().is_symlink() {
+            return Some(at);
+        }
+    }
+    None
 }
 
 fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {

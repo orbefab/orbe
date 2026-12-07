@@ -320,7 +320,8 @@ struct Layout<'a> {
 }
 
 impl<'a> Layout<'a> {
-    /// An empty layout, when `tops` laid out with the parts they nest fit in [`crate::budget`].
+    /// An empty layout, when `tops` nest as parts may and, laid out with the parts they nest,
+    /// fit in [`crate::budget`].
     fn new<'t>(
         parts: &'a BTreeMap<String, Folder>,
         cards: &'a [Card],
@@ -338,7 +339,8 @@ impl<'a> Layout<'a> {
                 })
             },
             |id| nested(id, parts, cards),
-        );
+            String::clone,
+        )?;
         if let Some(problem) = size.problem("placed with the parts it nests would lay out") {
             return Err(problem);
         }
@@ -354,16 +356,9 @@ impl<'a> Layout<'a> {
         self.files.insert(path, bytes.into());
     }
 
-    /// Part `id`'s files at `dest`, and a copy of each part it nests in `dest/parts/`.
+    /// Part `id`'s files at `dest`, and a copy of each part it nests in `dest/parts/`. `id` is
+    /// one of the parts [`Layout::new`] found nest as parts may.
     fn nest(&mut self, dest: PathBuf, id: &str) {
-        let mut stack = Vec::new();
-        self.nest_in(dest, id, &mut stack);
-    }
-
-    fn nest_in(&mut self, dest: PathBuf, id: &str, stack: &mut Vec<String>) {
-        if stack.iter().any(|seen| seen == id) || stack.len() > orbe_scene::DEEPEST {
-            return;
-        }
         let Some(folder) = self.parts.get(id) else {
             return;
         };
@@ -376,11 +371,9 @@ impl<'a> Layout<'a> {
         for (rel, bytes) in own.iter() {
             self.files.insert(dest.join(rel), bytes.clone());
         }
-        stack.push(id.to_string());
         for dep in nested(id, self.parts, self.cards) {
-            self.nest_in(dest.join("parts").join(&dep), &dep, stack);
+            self.nest(dest.join("parts").join(&dep), &dep);
         }
-        stack.pop();
     }
 }
 

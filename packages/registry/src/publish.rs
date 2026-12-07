@@ -331,7 +331,7 @@ fn read_tree(root: &Path, dir: &Path, output: &mut BTreeMap<String, Vec<u8>>) ->
             .strip_prefix(root)
             .map_err(|error| Error::Io(error.to_string()))?;
         let key = rel.to_string_lossy().replace('\\', "/");
-        let bytes = fs::read(&path)
+        let bytes = orbe_scene::read_file(&path)
             .map_err(|error| Error::Io(format!("cannot read {}: {error}", path.display())))?;
         output.insert(key, bytes);
     }

@@ -41,7 +41,7 @@ pub use circuit::{
     Placement, Reading, RefMap, View, Wire,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
-pub use files::Files;
+pub use files::{Files, MOST_FILE_BYTES, read_file};
 pub use holes::{holes_text, strip_text};
 pub use listed::{ScenePart, WrittenValue, scene_parts};
 pub use model::{PART_FORMATS, SCENE_FORMATS, STOP_PS, is_id};

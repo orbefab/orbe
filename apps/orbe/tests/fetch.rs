@@ -1837,13 +1837,6 @@ fn a_part_that_holds_too_many_parts_is_refused_at_once() {
                 Duration::from_secs(60),
             );
             assert_eq!(code, Some(1), "{shape} {command}: {stdout}{stderr}");
-            // Copies of the wide shape nested as `orbe add` writes them are past the budget,
-            // which is counted before the walk.
-            let says = if shape == "wide" && command == "add" {
-                "this install would write 81917 files and folders, and one command lays out at most 10000"
-            } else {
-                says
-            };
             assert!(stderr.contains(says), "{shape} {command}: {stderr}");
             assert!(
                 started.elapsed() < Duration::from_secs(20),
@@ -1853,6 +1846,153 @@ fn a_part_that_holds_too_many_parts_is_refused_at_once() {
             assert!(is_empty(project.path()), "{shape} {command}");
         }
     }
+}
+
+/// A part file for `id` that places nothing. A record may still depend on other parts, and
+/// `orbe add` nests a copy of each.
+fn places_nothing(id: &str) -> String {
+    format!(
+        "{{ \"format\": 11, \"part\": \"{id}\", \"version\": \"0.1.0\", \"title\": \"{id}\", \"license\": \"MIT\",\n  \"parts\": {{}},\n  \"pins\": {{ \"a\": [1] }} }}\n"
+    )
+}
+
+/// `b0` depends on `b1` and so on to `b15`, which depends on `d0`, sixteen levels down. `a0`
+/// depends on `b0` and on twenty parts that each depend on `b15`, so `d0` is seventeen levels
+/// below `a0` one way and three the others. `orbe add b0 a0` fetched `b0` first, so `a0` found
+/// those parts fetched already, and the size of `b15` counted down the deep path left out
+/// `d0`, which every shorter path then used. The install wrote past the 256 MiB and the 10,000
+/// file budgets. It is refused now, and nothing is written.
+#[test]
+fn a_part_nested_too_deep_one_way_is_refused_however_many_shorter_ways_reach_it() {
+    let (_tmp, reg) = cloned_registry();
+    publish_part(&reg, "d0", &places_nothing("d0"), &[]);
+    for level in 0..16 {
+        let next = if level == 15 {
+            "d0".to_string()
+        } else {
+            format!("b{}", level + 1)
+        };
+        let id = format!("b{level}");
+        publish_part(&reg, &id, &places_nothing(&id), &[next.as_str()]);
+    }
+    let mut uses = vec!["b0".to_string()];
+    for x in 0..20 {
+        let id = format!("x{x}");
+        publish_part(&reg, &id, &places_nothing(&id), &["b15"]);
+        uses.push(id);
+    }
+    let uses: Vec<&str> = uses.iter().map(String::as_str).collect();
+    publish_part(&reg, "a0", &places_nothing("a0"), &uses);
+    let project = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_within(
+        project.path(),
+        &["add", "b0", "a0"],
+        &reg,
+        Duration::from_secs(60),
+    );
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("`a0` holds parts more than 16 levels down, and a part nests at most 16"),
+        "{stderr}"
+    );
+    assert!(is_empty(project.path()));
+}
+
+/// `orbe add` reads the project it is about to write as `orbe check` reads it, and refuses a
+/// part that places itself. In a folder holding `block.jsonc` that read looked for the part in
+/// the `parts/` beside `blocks/`, and beside a `scene.jsonc` that is a link into a subfolder it
+/// looked in that subfolder's `parts/`. Either missed the part about to be written, so it was
+/// written.
+#[test]
+fn a_part_that_places_itself_is_refused_whatever_the_folder_holds() {
+    let (_tmp, reg) = cloned_registry();
+    let text = places_nothing("loop").replace(
+        "\"parts\": {}",
+        "\"parts\": { \"c0\": { \"type\": \"loop\" } }",
+    );
+    publish_part(&reg, "loop", &text, &[]);
+    for shape in ["plain", "block", "linked scene"] {
+        let project = tempfile::tempdir().unwrap();
+        match shape {
+            "block" => fs::write(project.path().join("block.jsonc"), "{}\n").unwrap(),
+            "linked scene" => {
+                fs::create_dir(project.path().join("sub")).unwrap();
+                fs::write(
+                    project.path().join("sub/scene.jsonc"),
+                    "{ \"format\": 4, \"parts\": {} }\n",
+                )
+                .unwrap();
+                symlink("sub/scene.jsonc", project.path().join("scene.jsonc")).unwrap();
+            }
+            _ => {}
+        }
+        let (code, stdout, stderr) = run_within(
+            project.path(),
+            &["add", "loop"],
+            &reg,
+            Duration::from_secs(60),
+        );
+        assert_eq!(code, Some(1), "{shape}: {stdout}{stderr}");
+        assert!(stderr.contains("reaches itself"), "{shape}: {stderr}");
+        assert!(!project.path().join("parts").exists(), "{shape}");
+    }
+}
+
+/// A part listing `PARTS/leaf/part.jsonc` among its own files and depending on `leaf`, whose
+/// copy `orbe add` writes at `parts/leaf/part.jsonc`, holds two paths that are one file on a
+/// disk that ignores case. The install is refused before anything is written.
+#[test]
+fn a_part_whose_files_and_nested_copies_collide_by_case_is_refused() {
+    let (_tmp, reg) = cloned_registry();
+    publish_part(&reg, "leaf", &places_nothing("leaf"), &[]);
+    publish_part(&reg, "parent", &places_nothing("parent"), &["leaf"]);
+    rewrite_record(&reg, "parent", |record| {
+        put_file(
+            &reg,
+            record,
+            "PARTS/leaf/part.jsonc",
+            places_nothing("leaf").as_bytes(),
+        );
+    });
+    let project = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_within(
+        project.path(),
+        &["add", "parent"],
+        &reg,
+        Duration::from_secs(60),
+    );
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("`parent` would lay out `parts/parent/PARTS/leaf/part.jsonc` and `parts/parent/parts/leaf/part.jsonc`, which are one file on a disk that ignores case"),
+        "{stderr}"
+    );
+    assert!(is_empty(project.path()));
+}
+
+/// A registry on disk serves every file from the folder of its index, and none through a link,
+/// so a `files/` that is a link out of that folder is refused.
+#[test]
+fn a_registry_on_disk_serves_no_file_through_a_link() {
+    let (tmp, reg) = cloned_registry();
+    let away = tmp.path().join("away");
+    fs::rename(reg.join("files"), &away).unwrap();
+    symlink(&away, reg.join("files")).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_within(
+        project.path(),
+        &["add", "led-5mm"],
+        &reg,
+        Duration::from_secs(60),
+    );
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "is reached through the link {}, and orbe follows no link in a registry",
+            reg.join("files").display()
+        )),
+        "{stderr}"
+    );
+    assert!(is_empty(project.path()));
 }
 
 /// A key written twice is read as its first value by orbe and as its last by the JSON reader

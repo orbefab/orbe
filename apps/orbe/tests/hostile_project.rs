@@ -220,3 +220,232 @@ fn orbe_add_removes_nothing_through_a_linked_parts_folder() {
     assert!(victim.join("file.txt").is_file());
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
 }
+
+/// Makes a pipe at `path`. Reading one waits for a writer that never comes.
+fn mkfifo(path: &Path) {
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        path,
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        0,
+    )
+    .unwrap();
+}
+
+/// Each file in the project's `led-5mm` part, the `nano-board`'s firmware file, or a registry
+/// source, made a pipe or a link to `/dev/zero`. A read of a pipe waited for a writer for good,
+/// so `orbe check`, `lint`, `add` and `registry build` hung, and a read of `/dev/zero` never
+/// ended and filled the memory. Every command now reads only files, never through a link to
+/// one outside the project, and opens none in a way that waits.
+#[test]
+fn no_command_waits_on_a_pipe_or_reads_a_device_a_project_holds() {
+    let base = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_within(
+        base.path(),
+        &["add", "led-5mm", "nano-board"],
+        Duration::from_secs(60),
+    );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    write(
+        &base.path().join("scene.jsonc"),
+        "{ \"format\": 4, \"parts\": { \"led\": { \"type\": \"led-5mm\" }, \"b\": { \"type\": \"nano-board\", \"firmware\": \"fw.hex\" } } }\n",
+    );
+    let led = Path::new("parts/led-5mm");
+    for rel in [
+        led.join("part.jsonc"),
+        led.join("led-5mm.glb"),
+        led.join("led-5mm.anchors.json"),
+        "fw.hex".into(),
+    ] {
+        for kind in ["pipe", "/dev/zero"] {
+            let project = tempfile::tempdir().unwrap();
+            copy_tree(base.path(), project.path());
+            let at = project.path().join(&rel);
+            let _ = fs::remove_file(&at);
+            if kind == "pipe" {
+                mkfifo(&at);
+            } else {
+                symlink("/dev/zero", &at).unwrap();
+            }
+            let mut runs: Vec<&[&str]> = vec![&["check"], &["lint"], &["nets"]];
+            if rel.starts_with(led) {
+                runs.push(&["add", "led-5mm"]);
+            }
+            for args in runs {
+                let (code, stdout, stderr) =
+                    run_within(project.path(), args, Duration::from_secs(30));
+                assert!(
+                    code.is_some(),
+                    "{} as {kind}, {args:?} did not end: {stdout}{stderr}",
+                    rel.display()
+                );
+            }
+        }
+    }
+
+    let src = base.path().join("src");
+    write(
+        &src.join("registry.jsonc"),
+        "{ \"format\": 1, \"name\": \"@x\" }\n",
+    );
+    write(&src.join("parts/p0/part.jsonc"), &part("p0", &[]));
+    for rel in ["registry.jsonc", "parts/p0/pipe"] {
+        let tree = tempfile::tempdir().unwrap();
+        copy_tree(&src, &tree.path().join("src"));
+        let at = tree.path().join("src").join(rel);
+        let _ = fs::remove_file(&at);
+        mkfifo(&at);
+        let (code, stdout, stderr) = run_within(
+            tree.path(),
+            &["registry", "build", "src", "out"],
+            Duration::from_secs(30),
+        );
+        assert!(
+            code.is_some_and(|code| code != 0),
+            "{rel}: {stdout}{stderr}"
+        );
+        assert!(stderr.contains("is not a file"), "{rel}: {stderr}");
+    }
+}
+
+/// Copies the folder `from` to `to`, links as links.
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else if kind.is_file() {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// `orbe check` read a part file by id through any link, so a `part.jsonc`, a part's folder or
+/// `parts/` that was a link out of the project read a file there, and a scene that was a link
+/// read the file it led to. A finding then quoted that file's text. A project reads only inside
+/// its folder now, and nothing outside it is read or printed.
+#[test]
+fn no_command_reads_a_file_outside_the_project_through_a_link() {
+    let secret = "123SECRET_LEAK_TOKEN";
+    for linked in ["parts/p0/part.jsonc", "parts/p0", "parts", "scene.jsonc"] {
+        let outer = tempfile::tempdir().unwrap();
+        let away = outer.path().join("away");
+        write(&away.join("secret.txt"), &format!("{secret}\n"));
+        write(&away.join("parts/p0/part.jsonc"), &format!("{secret}\n"));
+        let root = outer.path().join("project");
+        write(&root.join("scene.jsonc"), &scene(&["p0".into()]));
+        write(&root.join("parts/p0/part.jsonc"), &part("p0", &[]));
+        let at = root.join(linked);
+        let target = match linked {
+            "parts/p0/part.jsonc" | "scene.jsonc" => away.join("secret.txt"),
+            "parts/p0" => away.join("parts/p0"),
+            _ => away.join("parts"),
+        };
+        if at.is_dir() {
+            fs::remove_dir_all(&at).unwrap();
+        } else {
+            fs::remove_file(&at).unwrap();
+        }
+        symlink(&target, &at).unwrap();
+        for args in [&["check"][..], &["lint"], &["nets"], &["check", "--json"]] {
+            let (code, stdout, stderr) = run_within(&root, args, Duration::from_secs(60));
+            assert_eq!(code, Some(1), "{linked} {args:?}: {stdout}{stderr}");
+            assert!(
+                !stdout.contains("SECRET") && !stderr.contains("SECRET"),
+                "{linked} {args:?}: {stdout}{stderr}"
+            );
+            assert!(
+                stdout.contains("outside the project's folder"),
+                "{linked} {args:?}: {stdout}{stderr}"
+            );
+        }
+    }
+}
+
+/// A registry source whose `parts/` or `registry.jsonc` is a link is refused, as a link inside
+/// a part's folder is, so `orbe registry build` reads nothing outside the source.
+#[test]
+fn registry_build_reads_nothing_through_a_linked_parts_folder_or_manifest() {
+    for linked in ["parts", "registry.jsonc"] {
+        let outer = tempfile::tempdir().unwrap();
+        let away = outer.path().join("away");
+        write(
+            &away.join("registry.jsonc"),
+            "{ \"format\": 1, \"name\": \"@x\" }\n",
+        );
+        write(&away.join("parts/p0/part.jsonc"), &part("p0", &[]));
+        let src = outer.path().join("src");
+        write(
+            &src.join("registry.jsonc"),
+            "{ \"format\": 1, \"name\": \"@x\" }\n",
+        );
+        write(&src.join("parts/p0/part.jsonc"), &part("p0", &[]));
+        let at = src.join(linked);
+        if at.is_dir() {
+            fs::remove_dir_all(&at).unwrap();
+        } else {
+            fs::remove_file(&at).unwrap();
+        }
+        symlink(away.join(linked), &at).unwrap();
+        let (code, stdout, stderr) = run_within(
+            outer.path(),
+            &["registry", "build", "src", "out"],
+            Duration::from_secs(60),
+        );
+        assert_eq!(code, Some(1), "{linked}: {stdout}{stderr}");
+        assert!(stderr.contains("is a link"), "{linked}: {stderr}");
+        assert!(!outer.path().join("out").exists(), "{linked}");
+    }
+}
+
+/// A usage error quotes the argument it could not read, and clap printed it as it was, so an
+/// argument such as one a script built from a file name could recolour the terminal or reorder
+/// the line. That message prints through the same place as every other now.
+#[test]
+fn a_usage_error_prints_no_control_or_format_character_an_argument_held() {
+    let project = tempfile::tempdir().unwrap();
+    let hostile = "\u{1b}[31m\r\u{9b}31m\u{202e}\u{2066}\u{2028}\u{2029}\u{e0001}EVIL";
+    for args in [
+        vec!["check".to_string(), format!("--{hostile}")],
+        vec![hostile.to_string()],
+    ] {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (code, stdout, stderr) = run_within(project.path(), &args, Duration::from_secs(60));
+        assert_eq!(code, Some(2), "{args:?}: {stdout}{stderr}");
+        assert!(stderr.contains("EVIL"), "{args:?}: {stderr}");
+        for c in hostile
+            .chars()
+            .filter(|c| !c.is_ascii_alphanumeric() && *c != '[')
+        {
+            assert!(
+                !stdout.contains(c) && !stderr.contains(c),
+                "{args:?} printed {c:?}: {stdout}{stderr}"
+            );
+        }
+    }
+}
+
+/// A word the JSON reader could not read that starts with a digit gets a hint that quotes it.
+/// The hint quoted all of it, so a scene of one word of megabytes printed megabytes. It quotes
+/// the word's start now.
+#[test]
+fn a_hint_quotes_only_the_start_of_a_long_word() {
+    let project = tempfile::tempdir().unwrap();
+    let word = format!("1{}", "a".repeat(1 << 20));
+    write(
+        &project.path().join("scene.jsonc"),
+        &format!("{{ \"format\": 4, \"parts\": {{ \"x\": {word} }} }}\n"),
+    );
+    let (code, stdout, stderr) = run_within(project.path(), &["check"], Duration::from_secs(60));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stdout.contains(&format!("not 1{}...", "a".repeat(39))),
+        "{}",
+        &stdout[..stdout.len().min(2000)]
+    );
+    assert!(stdout.len() < 2000, "{} bytes", stdout.len());
+}

@@ -438,15 +438,27 @@ fn names(arg: &Arg, flag: &str) -> bool {
     }
 }
 
-/// A usage error with `--json` is one envelope on stdout. Help and version stay clap's.
+/// A usage error with `--json` is one envelope on stdout. Help and version stay clap's. A
+/// message that quotes an argument holding a control, format or separator character prints
+/// through [`out`], without clap's colours, so the argument cannot drive the terminal.
 fn usage(err: clap::Error) -> ExitCode {
-    let json = std::env::args().any(|arg| arg == "--json" || arg.starts_with("--json="));
+    let json = std::env::args_os()
+        .any(|arg| arg == "--json" || arg.as_encoded_bytes().starts_with(b"--json="));
+    let text = err.to_string();
     if json && err.exit_code() == i32::from(USAGE) {
         print_json(&json!({
             "ok": false,
-            "error": { "code": "usage", "message": err.to_string().trim().to_string() }
+            "error": { "code": "usage", "message": text.trim().to_string() }
         }));
         return ExitCode::from(USAGE);
+    }
+    if orbe_registry::control_char(&text).is_some() {
+        if err.use_stderr() {
+            out::stderr(&text);
+        } else {
+            out::stdout(&text);
+        }
+        return ExitCode::from(u8::try_from(err.exit_code()).unwrap_or(USAGE));
     }
     err.exit();
 }
@@ -508,6 +520,13 @@ fn install_panic_hook() {
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe);
         if broken {
             std::process::exit(0);
+        }
+        // A panic message can quote text a project wrote. One that holds a control character
+        // prints through `out`, as every other line does.
+        let shown = info.to_string();
+        if orbe_registry::control_char(&shown).is_some() {
+            out::stderr(&format!("{shown}\n"));
+            return;
         }
         default(info);
     }));

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::diagnostic::{Code, Diagnostic, Findings};
-use crate::files::{Files, Kind, strip_bom};
+use crate::files::{Files, Kind, utf8};
 use crate::model::{Comp, ParamKind, Part, Scene, TypeRef, decode_part, decode_scene};
 use crate::source::{FileId, Sources, Span, display};
 use crate::syntax;
@@ -47,17 +47,31 @@ impl Store {
         self.read(files, root, id, rel).is_some()
     }
 
+    /// The file `rel` of part `id`, read inside [`Store::home`].
     pub(crate) fn read(self, files: &Files, root: &Path, id: &str, rel: &str) -> Option<Vec<u8>> {
         if self == Store::Catalog
             && let Some(bytes) = files.catalog().file(id, rel)
         {
             return Some(bytes.to_vec());
         }
+        let home = self.home(root)?;
         let folder = match self {
             Store::Copies => root.join("parts"),
-            Store::Catalog => block_parts(root)?,
+            Store::Catalog => home.clone(),
         };
-        files.read(&folder.join(id).join(rel)).ok()
+        files
+            .read_inside(&folder.join(id).join(rel), &home)
+            .ok()
+            .flatten()
+    }
+
+    /// The folder every part file read by id is read inside, as [`Files::read_inside`] reads:
+    /// a project's own folder, or the `parts/` beside `blocks/` a Block reads.
+    pub(crate) fn home(self, root: &Path) -> Option<PathBuf> {
+        match self {
+            Store::Copies => Some(root.to_path_buf()),
+            Store::Catalog => block_parts(root),
+        }
     }
 }
 
@@ -103,8 +117,8 @@ impl Project<'_> {
     }
 
     /// The folder a file param written in a file in `dir` reads inside: the project root, or,
-    /// for a part file the project reaches outside that folder, such as a Block's part beside
-    /// `blocks/` or a part through a linked `parts/`, the folder of that part file.
+    /// for a part file the project reaches outside that folder, a Block's part beside
+    /// `blocks/`, the folder of that part file.
     pub(crate) fn home(&self, dir: &Path) -> PathBuf {
         home(self.sources.root(), dir)
     }
@@ -124,6 +138,14 @@ fn home(root: &Path, dir: &Path) -> PathBuf {
     } else {
         dir.to_path_buf()
     }
+}
+
+/// Where a part file on disk is read from: the path `at`, read only inside the folder `home`,
+/// and named `shown` in a finding when it leaves it.
+struct Inside {
+    home: PathBuf,
+    at: PathBuf,
+    shown: String,
 }
 
 /// How to fix a part path that leaves the project's folder.
@@ -216,7 +238,7 @@ pub(crate) fn load<'f>(
     let root = loader.sources.root().to_path_buf();
     let store = loader.store;
     let scene = loader
-        .read(&scene_path)
+        .read_scene(&scene_path)
         .and_then(|file| parse_scene(&loader.sources, file, loader.out));
     let Some(scene) = scene else {
         return Err(loader.sources);
@@ -250,14 +272,16 @@ pub(crate) fn load<'f>(
 /// there or does not read places only `also`. `orbe add` runs this on the project as it will
 /// be once written, so it refuses what `orbe check` would, and walks every way a scene or a
 /// part names a part: an id, `@<registry>/<id>`, a `./` path, a copy in the placing part's
-/// own `parts/`, and the project's `parts/`.
+/// own `parts/`, and the project's `parts/`. `orbe add` writes copies, so the project is read
+/// as one that reads its copies even when the folder holds `block.jsonc`.
 pub fn nesting(files: &Files, scene_path: &Path, also: &[String]) -> Option<String> {
     let mut out = Findings::default();
     let mut loader = Loader::new(files, scene_path, &mut out);
+    loader.store = Store::Copies;
     let scene_path = loader.scene_path.clone();
     let scene = if files.is_file(&scene_path) {
         loader
-            .read(&scene_path)
+            .read_scene(&scene_path)
             .and_then(|file| parse_scene(&loader.sources, file, loader.out))
     } else {
         None
@@ -286,11 +310,9 @@ pub fn nesting(files: &Files, scene_path: &Path, also: &[String]) -> Option<Stri
 
 impl<'a> Loader<'a> {
     fn new(files: &'a Files, scene_path: &Path, out: &'a mut Findings) -> Loader<'a> {
-        let hint_at = hint_dir(files, scene_path);
+        let hint_at = hint_dir(scene_path);
         let add = add_command(hint_at.as_deref());
-        let scene_path = files
-            .real(scene_path)
-            .unwrap_or_else(|_| scene_path.to_path_buf());
+        let scene_path = in_real_folder(files, scene_path);
         let root = scene_path.parent().unwrap_or(Path::new(".")).to_path_buf();
         Loader {
             files,
@@ -309,22 +331,36 @@ impl<'a> Loader<'a> {
         }
     }
 
-    fn read(&mut self, path: &Path) -> Option<FileId> {
-        let text = self.files.read_to_string(path);
+    /// The scene, read inside the project's folder. A scene that is a link out of it does not
+    /// read.
+    fn read_scene(&mut self, path: &Path) -> Option<FileId> {
+        let text = match self.files.read_inside(path, self.sources.root()) {
+            Ok(Some(bytes)) => utf8(bytes),
+            Ok(None) => {
+                let file = self.sources.add(path, String::new());
+                let shown = display(self.sources.root(), path);
+                self.out.push(
+                    Code::Io,
+                    Span::start_of(file),
+                    crate::params::outside_message(&shown),
+                    format!(
+                        "`{shown}` is a link that leads out of the folder; copy the scene it leads to in its place"
+                    ),
+                );
+                return None;
+            }
+            Err(error) => Err(error),
+        };
         self.add_read(path, text)
     }
 
-    /// The part file at `path`, read only inside `home` the way [`Files::read_inside`] reads.
-    /// A file that [`Loader::part_path`] found inside and that leaves `home` by the time it
-    /// is read is refused as one outside.
-    fn read_inside(&mut self, path: &Path, home: &Path, shown: &str, span: Span) -> Option<FileId> {
-        let text = match self.files.read_inside(path, home) {
-            Ok(Some(bytes)) => String::from_utf8(bytes).map(strip_bom).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "stream did not contain valid UTF-8",
-                )
-            }),
+    /// The part file at `path`, read from `inside.at` only inside `inside.home` the way
+    /// [`Files::read_inside`] reads. A file found inside that leaves `home` by the time it is
+    /// read, or a path to it through a link that leaves, is refused as one outside.
+    fn read_inside(&mut self, path: &Path, inside: &Inside, span: Span) -> Option<FileId> {
+        let Inside { home, at, shown } = inside;
+        let text = match self.files.read_inside(at, home) {
+            Ok(Some(bytes)) => utf8(bytes),
             Ok(None) => {
                 self.out.push(
                     Code::Type,
@@ -448,7 +484,7 @@ impl<'a> Loader<'a> {
                             ));
                             continue;
                         }
-                        self.load_part(&path, id.clone(), true, span)
+                        self.load_part_from(&path, None, id.clone(), true, span)
                     } else {
                         let mut opened = None;
                         let mut gap = None;
@@ -463,7 +499,8 @@ impl<'a> Loader<'a> {
                             }
                             let path = folder.join("part.jsonc");
                             if self.files.is_file(&path) {
-                                opened = Some(self.files.real(&path).unwrap_or(path));
+                                let real = self.files.real(&path).unwrap_or(path.clone());
+                                opened = Some((real, path));
                                 break;
                             }
                             if gap.is_none() {
@@ -472,13 +509,21 @@ impl<'a> Loader<'a> {
                                     Some(Gap::new(id.clone(), span, shown, self.gap_kind(&folder)));
                             }
                         }
-                        let Some(path) = opened else {
+                        let Some((path, at)) = opened else {
                             if let Some(gap) = gap {
                                 self.missing.push(gap);
                             }
                             continue;
                         };
-                        self.load_part(&path, id.clone(), false, span)
+                        let Some(home) = self.store.home(&root) else {
+                            continue;
+                        };
+                        let inside = Inside {
+                            home,
+                            shown: display(&root, &at),
+                            at,
+                        };
+                        self.load_part_from(&path, Some(inside), id.clone(), false, span)
                     }
                 }
                 TypeRef::Path(rel) => {
@@ -496,7 +541,13 @@ impl<'a> Loader<'a> {
                     let Some((path, home)) = self.part_path(owner_path, &rel, span) else {
                         continue;
                     };
-                    self.load_part_inside(&path, &home, display(&root, &path), span)
+                    let label = display(&root, &path);
+                    let inside = Inside {
+                        home,
+                        at: path.clone(),
+                        shown: label.clone(),
+                    };
+                    self.load_part_from(&path, Some(inside), label, false, span)
                 }
             };
             if let Some(part) = found {
@@ -508,7 +559,7 @@ impl<'a> Loader<'a> {
     /// The part file `rel` names, written in the file at `owner_path`, and the folder it is
     /// read inside, [`Project::home`], where a file param written there reads. The path is
     /// the one that check passed, so a `..` after a link cannot step out, and
-    /// [`Loader::load_part_inside`] reads it without leaving that folder.
+    /// [`Loader::load_part_from`] reads it without leaving that folder.
     fn part_path(
         &mut self,
         owner_path: &Path,
@@ -580,31 +631,13 @@ impl<'a> Loader<'a> {
         Some((path, home))
     }
 
-    fn load_part(
-        &mut self,
-        path: &Path,
-        label: String,
-        catalog: bool,
-        span: Span,
-    ) -> Option<usize> {
-        self.load_part_from(path, None, label, catalog, span)
-    }
-
-    /// [`Loader::load_part`] for a part path, read only inside `home`.
-    fn load_part_inside(
-        &mut self,
-        path: &Path,
-        home: &Path,
-        label: String,
-        span: Span,
-    ) -> Option<usize> {
-        self.load_part_from(path, Some(home), label, false, span)
-    }
-
+    /// Reads the part file at `path`, its real path, and the parts it places. `inside` says
+    /// where it is read from and the folder it is read inside: every part file on disk is read
+    /// that way. A `catalog` part is one handed in with the files.
     fn load_part_from(
         &mut self,
         path: &Path,
-        home: Option<&Path>,
+        inside: Option<Inside>,
         label: String,
         catalog: bool,
         span: Span,
@@ -627,11 +660,10 @@ impl<'a> Loader<'a> {
         if let Some(loaded) = self.loaded.get(path) {
             return *loaded;
         }
-        let id = label.clone();
-        let file = match (self.store, home) {
-            (Store::Catalog, _) if catalog => self.read_catalog(path, &id),
-            (_, Some(home)) => self.read_inside(path, home, &id, span),
-            (_, None) => self.read(path),
+        let file = match inside {
+            _ if catalog => self.read_catalog(path, &label),
+            Some(inside) => self.read_inside(path, &inside, span),
+            None => None,
         };
         let part = file.and_then(|file| {
             let before = self.out.len();
@@ -1020,22 +1052,30 @@ pub(crate) fn add_command(dir: Option<&Path>) -> String {
     }
 }
 
-/// The folder `orbe add` must name for the scene `orbe check` read, run from where check ran.
-/// It is the folder check reads parts from, the scene's real folder, as the scene path named it
-/// when that path names the same folder, else relative to the current folder. `None` when that
-/// is the current folder and the scene is `scene.jsonc`, which `orbe add` finds there by itself.
-fn hint_dir(files: &Files, scene: &Path) -> Option<PathBuf> {
-    let typed = scene
+/// The folder `orbe add` must name for the scene `orbe check` read, run from where check ran:
+/// the scene's folder, as the scene path named it. `None` when that is the current folder and
+/// the scene is `scene.jsonc`, which `orbe add` finds there by itself.
+fn hint_dir(scene: &Path) -> Option<PathBuf> {
+    let dir = scene
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let real = files.real(scene).ok();
-    let dir = match real.as_deref().and_then(Path::parent) {
-        Some(real_dir) if files.real(typed).ok().as_deref() != Some(real_dir) => from_cwd(real_dir),
-        _ => typed.to_path_buf(),
-    };
-    let found = real.as_deref().unwrap_or(scene).file_name() == Some("scene.jsonc".as_ref());
-    (!found || dir != Path::new(".")).then_some(dir)
+    let found = scene.file_name() == Some("scene.jsonc".as_ref());
+    (!found || dir != Path::new(".")).then(|| dir.to_path_buf())
+}
+
+/// `scene` in its folder with every link in that folder's path resolved. The scene's own name
+/// is kept, so a scene that is a link is read inside the folder it is in, as every other file
+/// of the project is.
+fn in_real_folder(files: &Files, scene: &Path) -> PathBuf {
+    let dir = scene
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    match (files.real(dir), scene.file_name()) {
+        (Ok(dir), Some(name)) => dir.join(name),
+        _ => scene.to_path_buf(),
+    }
 }
 
 /// The `chmod` hint for `rel`, a path from the project root. `dir` is the project folder as
@@ -1075,36 +1115,6 @@ pub(crate) fn quote_path(path: &Path) -> String {
     #[cfg(not(unix))]
     {
         shell_word(&path.to_string_lossy())
-    }
-}
-
-/// `dir`, an absolute path, relative to the current folder.
-fn from_cwd(dir: &Path) -> PathBuf {
-    let Some(cwd) = std::env::current_dir()
-        .ok()
-        .and_then(|cwd| cwd.canonicalize().ok())
-    else {
-        return dir.to_path_buf();
-    };
-    let shared = cwd
-        .components()
-        .zip(dir.components())
-        .take_while(|(a, b)| a == b)
-        .count();
-    if shared == 0 {
-        return dir.to_path_buf();
-    }
-    let mut rel = PathBuf::new();
-    for _ in cwd.components().skip(shared) {
-        rel.push("..");
-    }
-    for part in dir.components().skip(shared) {
-        rel.push(part);
-    }
-    if rel.as_os_str().is_empty() {
-        PathBuf::from(".")
-    } else {
-        rel
     }
 }
 

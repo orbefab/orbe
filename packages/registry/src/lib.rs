@@ -236,7 +236,17 @@ struct Manifest {
 
 fn manifest(src: &Path) -> Result<Manifest, Error> {
     let path = src.join(MANIFEST);
-    let text = match fs::read_to_string(&path) {
+    if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(linked(&path));
+    }
+    let text = match orbe_scene::read_file(&path).and_then(|bytes| {
+        String::from_utf8(bytes).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "stream did not contain valid UTF-8",
+            )
+        })
+    }) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Err(Error::Invalid(format!(
@@ -621,15 +631,16 @@ pub fn control_char(text: &str) -> Option<char> {
 /// so does everything `orbe add`, `part`, `search` and `blocks` print, so none carries one,
 /// whatever check that text has or has not passed.
 pub fn shown(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if is_control(c) && !matches!(c, '\n' | '\t') {
-                c.escape_unicode().to_string()
-            } else {
-                c.to_string()
-            }
-        })
-        .collect()
+    use std::fmt::Write;
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if is_control(c) && !matches!(c, '\n' | '\t') {
+            let _ = write!(out, "{}", c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Where in `value` a string or a key holds a [`control_char`], such as
@@ -975,6 +986,9 @@ fn toml_control_problem(value: &toml::Value) -> Result<(), String> {
 fn folders(src: &Path, kind: &str) -> Result<BTreeMap<String, Folder>, Error> {
     let dir = src.join(kind);
     let mut found = BTreeMap::new();
+    if fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(linked(&dir));
+    }
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(found),
@@ -1044,7 +1058,7 @@ fn walk(dir: &Path, prefix: &str, files: &mut Folder) -> Result<(), Error> {
         } else if kind.is_dir() {
             walk(&path, &format!("{rel}/"), files)?;
         } else {
-            let bytes = fs::read(&path).map_err(|e| io_error(&path, e))?;
+            let bytes = orbe_scene::read_file(&path).map_err(|e| io_error(&path, e))?;
             files.insert(rel, bytes);
         }
     }

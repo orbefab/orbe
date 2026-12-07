@@ -116,12 +116,14 @@ impl Files {
         }
     }
 
+    /// The bytes at `path`. On disk that is [`read_file`], so it is a file and its last name
+    /// is not a link.
     pub(crate) fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         match &self.store {
-            Store::Disk => fs::read(path),
+            Store::Disk => read_file(path),
             Store::Memory(files) => memory_read(files, path),
             Store::Over(files) if memory_kind(files, path).is_some() => memory_read(files, path),
-            Store::Over(_) => fs::read(path),
+            Store::Over(_) => read_file(path),
         }
     }
 
@@ -170,18 +172,7 @@ impl Files {
     /// The file as UTF-8 text. A leading byte order mark is dropped, so a scene or a test
     /// an editor saved with one still parses.
     pub fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        let text = match &self.store {
-            Store::Disk => fs::read_to_string(path)?,
-            Store::Memory(_) | Store::Over(_) => {
-                String::from_utf8(self.read(path)?).map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "stream did not contain valid UTF-8",
-                    )
-                })?
-            }
-        };
-        Ok(strip_bom(text))
+        utf8(self.read(path)?)
     }
 
     /// The paths of what a folder holds, in no set order.
@@ -221,6 +212,88 @@ impl Files {
     }
 }
 
+/// The text of a file read as bytes, with [`strip_bom`] applied.
+pub(crate) fn utf8(bytes: Vec<u8>) -> io::Result<String> {
+    String::from_utf8(bytes).map(strip_bom).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        )
+    })
+}
+
+/// The most bytes one file a project or a registry holds is read up to. The largest catalog
+/// file, a board's GLB, is under 2 MB, and the most one command holds of a registry is the
+/// same 256 MiB.
+pub const MOST_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The bytes of the file at `path`, read the one way orbe reads a file of a project or a
+/// registry. A link as the last name is refused, not followed, and so is anything but a file,
+/// such as a pipe, which a read would wait on for good, or a device such as `/dev/zero`, which
+/// never ends. The open does not wait on a pipe either, and a file over [`MOST_FILE_BYTES`] is
+/// refused, so no read hangs or fills the memory.
+pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags};
+        let flags =
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+        let fd = rustix::fs::open(path, flags, Mode::empty()).map_err(not_followed)?;
+        read_opened(fs::File::from(fd))
+    }
+    #[cfg(not(unix))]
+    {
+        if fs::symlink_metadata(path)?.file_type().is_symlink() {
+            return Err(io::Error::other(
+                "it is a link, and orbe reads no link here",
+            ));
+        }
+        read_opened(fs::File::open(path)?)
+    }
+}
+
+/// A link at a name opened without following one fails with ELOOP, or EMLINK on some BSDs.
+#[cfg(unix)]
+fn not_followed(error: rustix::io::Errno) -> io::Error {
+    use rustix::io::Errno;
+    match error {
+        Errno::LOOP | Errno::MLINK => io::Error::other("it is a link, and orbe reads no link here"),
+        error => error.into(),
+    }
+}
+
+/// The bytes of `file`, an open file, when it is a file of at most [`MOST_FILE_BYTES`].
+fn read_opened(file: fs::File) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let meta = file.metadata()?;
+    if meta.is_dir() {
+        #[cfg(unix)]
+        return Err(rustix::io::Errno::ISDIR.into());
+        #[cfg(not(unix))]
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
+    if !meta.is_file() {
+        return Err(io::Error::other(
+            "it is not a file, such as a pipe or a device, and orbe reads only files",
+        ));
+    }
+    let too_large = || {
+        io::Error::other(format!(
+            "it is larger than {} MiB, the most orbe reads of one file",
+            MOST_FILE_BYTES / 1024 / 1024
+        ))
+    };
+    if meta.len() > MOST_FILE_BYTES {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MOST_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MOST_FILE_BYTES {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
 /// Drops one leading U+FEFF. Editors write those bytes as a UTF-8 byte order mark, and they
 /// are not part of the file.
 pub(crate) fn strip_bom(text: String) -> String {
@@ -236,7 +309,7 @@ mod beneath {
     use std::collections::VecDeque;
     use std::ffi::{OsStr, OsString};
     use std::fs;
-    use std::io::{self, Read};
+    use std::io;
     use std::os::fd::OwnedFd;
     use std::os::unix::ffi::OsStringExt;
     use std::path::{Component, Path};
@@ -276,17 +349,14 @@ mod beneath {
             step(&name);
             let at = dirs.last().expect("home is always open");
             let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NOCTTY | OFlags::CLOEXEC;
+            // The last name opens as [`super::read_file`] opens one: without waiting on a pipe.
             let flags = if last {
-                flags
+                flags | OFlags::NONBLOCK
             } else {
                 flags | OFlags::DIRECTORY
             };
             match rustix::fs::openat(at, name.as_os_str(), flags, Mode::empty()) {
-                Ok(fd) if last => {
-                    let mut bytes = Vec::new();
-                    fs::File::from(fd).read_to_end(&mut bytes)?;
-                    return Ok(Some(bytes));
-                }
+                Ok(fd) if last => return super::read_opened(fs::File::from(fd)).map(Some),
                 Ok(fd) => dirs.push(fd),
                 // `O_NOFOLLOW` on a link fails with ELOOP, or EMLINK on some BSDs, and with
                 // ENOTDIR on Linux when a folder was asked for, as it does on a file. Only a
