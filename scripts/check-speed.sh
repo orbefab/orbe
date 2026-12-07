@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks that every AVR Block of this repo's registry plays live in a browser. An id that
+# Checks that every AVR Block of this repo's registry plays live in a browser, and that each
+# test scene speed.mjs names in SCENES plays at its own bar in the Worker. An id that
 # starts with devkitc- is not timed and is not held to the bar. It runs
 # packages/wasm/tests/speed.mjs, which plays each AVR Block in orbe-wasm's worker.js in headless
 # Chromium, 5 times interleaved, and fails when a dedicated Worker median misses its bar (1.5x

@@ -14,7 +14,7 @@
 {
   "format": 7,
   "part": "uno-board",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "title": "Uno R3 compatible board",
   "summary": "Uno R3 compatible board: an ATmega328P in a DIP-28 socket at 16 MHz and a CH340G USB-serial chip on 68.6 x 53.3 mm, with female headers in the Uno positions.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "ch340g", "arduino", "uno", "r3"],
@@ -46,11 +46,29 @@
   "parts": {
     "usb": { "type": "usb-b-socket" }, // CN1
     "usb_fuse": { "type": "ptc-fuse-1812" }, // F1
-    "usb_switch": { "type": "pmos-fdn340p-sot23" }, // Q1, USB to 5V while VIN is low
+    // Q1, USB to 5V while VIN is low. Its 0.78 nF of device capacitance on the 5 V rail made every pin edge cost the
+    // step control tens of landings, and nothing outside the board reads Q1, so its on-resistance stands in for it.
+    "usb_switch": {
+      "type": "pmos-fdn340p-sot23",
+      "not_simulated": "A 0.1286 ohm resistor stands in for this always-on switch, so Q1's own current, power and gate charge are not read.",
+    },
+    // Q1's channel as it conducts here, drawn inside Q1's outline as usb-cable-b hides its host inside the plug.
+    "usb_switch_on": {
+      "type": "resistor-0603",
+      "resistance": {
+        "value": 0.1286,
+        "unit": "ohm",
+        "source": {
+          "closed_form": {
+            "note": "Q1's own model at this board's gate drive. R1 and R15 hold the gate at half the 5 V rail, so VSG is 2.50 V, and pmos-fdn340p-sot23's KP 4.579 A/V^2 and VTO 0.8 V, fitted to onsemi FDN340P/D Rev. 9, give 1 / (4.579 x (2.50 - 0.8 - 0.002)) = 0.1286 ohm at the board's 30 mA. The sheet's On Characteristics give RDS(on) 82 mohm typical and 110 mohm maximum at VGS = -2.5 V, ID = -1.7 A, and Q1's model reads higher, so the stand-in keeps the model's value.",
+          },
+        },
+      },
+    },
     // R15 (r_vin) and R1 (r_gate) bias Q1's gate. The schematic ties R15 to VIN at D1's cathode and R1 to 5V, and prints
     // no values, so 10k is a placeholder. D1, the jack and the 5 V regulator stay out, so R15's far end sits on ground,
     // not on VIN, and USB holds the switch on. A Block that feeds VIN through power.8 leaves Q1 on, where a real Uno
-    // switches it off.
+    // switches it off. With Q1 not simulated they still draw their 250 uA from the rail.
     "r_vin": { "type": "resistor-0603", "resistance": "10k" },
     "r_gate": { "type": "resistor-0603", "resistance": "10k" },
     "jack": { "type": "barrel-jack-dc21", "voltage": 9, "not_simulated": "It powers the real board, and the simulated board runs from USB with this jack left out." },
@@ -141,6 +159,8 @@
     // USB 5 V through F1 and Q1 onto the 5V rail
     ["usb.VBUS", "usb_fuse.1", { "kind": "trace" }],
     ["usb_fuse.2", "usb_switch.S", { "kind": "trace" }],
+    ["usb_fuse.2", "usb_switch_on.a", { "kind": "trace" }],
+    ["usb_switch.D", "usb_switch_on.b", { "kind": "trace" }],
     ["usb_switch.D", "mcu.VCC", { "kind": "trace" }],
     ["usb_switch.D", "mcu.AVCC", { "kind": "trace" }],
     ["usb_switch.D", "usb_serial.VCC", { "kind": "trace" }],
@@ -292,6 +312,7 @@
     "jack": { "at": [-30.74, -18.77, 1.6] },
     "usb_fuse": { "at": [-31.29, 0.53, 1.6] },
     "usb_switch": { "at": [-31.69, -2.57, 1.6], "rotate": [0, 0, 90] },
+    "usb_switch_on": { "at": [-31.69, -2.57, 1.6], "rotate": [0, 0, 90] },
     "r_gate": { "at": [-28.59, -3.17, 1.6], "rotate": [0, 0, 90] },
     "r_vin": { "at": [-26.09, -3.17, 1.6], "rotate": [0, 0, 90] },
     "regulator": { "at": [-30.69, -9.67, 1.6] },
@@ -348,5 +369,10 @@
   },
   // Nothing on the board drives AREF. A scene that leaves the pin open is the board as designed.
   "open": ["AREF"],
-  "not_simulated": [{ "what": "VIN", "pins": ["VIN"], "why": "The real Uno feeds VIN from its barrel jack, and the simulated board runs from USB, so this pin is unpowered." }],
+  "not_simulated": [
+    { "what": "VIN", "pins": ["VIN"], "why": "The real Uno feeds VIN from its barrel jack, and the simulated board runs from USB, so this pin is unpowered." },
+    { "what": "Q1", "why": "A 0.1286 ohm resistor stands in for Q1, the always-on USB switch, so Q1's own current, power and gate voltage are not read." },
+    { "what": "Q1's ratings", "why": "Q1's 2 A and 0.5 W ratings never warn, though the USB host's 500 mA rating still warns first on an overload." },
+    { "what": "Q1 beyond ratings", "pins": ["5V"], "why": "Beyond USB's rated 4.75 to 5.25 V and 500 mA, Q1's drop would change while its stand-in keeps 0.1286 ohm, so 5V can read high." },
+  ],
 }
