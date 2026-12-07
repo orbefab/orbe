@@ -126,7 +126,9 @@ export function part(id: string) {
     ...use.boards.map((board) => board.id),
     ...(use.parts ?? []).map((parent) => parent.id),
   ];
-  return { item, links: linked(names), use, where: whereLine(use), shown: data.shown[id] };
+  const described = data.described[id];
+  if (described === undefined) throw new Error(`${id} has no text from partText`);
+  return { item, links: linked(names), use, where: whereLine(use), shown: data.shown[id], described };
 }
 
 /** What the embed route draws: the player, and nothing else. */

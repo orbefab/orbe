@@ -11,7 +11,7 @@ import type { Plugin } from "vite";
 import { discoveryEntries, llmsFullTxt, llmsTxt, type SitemapCatalog, sitemapPaths } from "../src/llms.ts";
 import { at, BASE, ORIGIN } from "../src/paths.ts";
 import type { SiteData } from "../src/records.ts";
-import { blockScenes, type Catalog, partViews, readCatalog, siteData } from "./catalog.ts";
+import { blockScenes, type Catalog, partTexts, partViews, readCatalog, siteData } from "./catalog.ts";
 import { blockPicture, listedBlocks, listedParts, pictureFile } from "./pictures.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
@@ -146,6 +146,7 @@ async function assemble(install: boolean): Promise<SiteData> {
     Block: new () => { add(path: string, bytes: Uint8Array): void };
     partScene(id: string, block: unknown): string;
     sceneParts(block: unknown): string;
+    partText(record: string): string;
   };
   orbeWasm.initSync({ module: readFileSync(join(wasm, "orbe_wasm_bg.wasm")) });
 
@@ -157,6 +158,7 @@ async function assemble(install: boolean): Promise<SiteData> {
   };
   const views = partViews(catalog, (id, files) => orbeWasm.partScene(id, open(files)));
   const scenes = blockScenes(catalog, (files) => orbeWasm.sceneParts(open(files)));
+  const described = partTexts(catalog, (record) => orbeWasm.partText(record));
 
   rmSync(PUBLIC, { recursive: true, force: true });
   cpSync(join(REPO, "packages/brand/website/public"), PUBLIC, { recursive: true });
@@ -192,7 +194,7 @@ async function assemble(install: boolean): Promise<SiteData> {
   console.log(`site: ${catalog.parts.length} parts and ${catalog.blocks.length} Blocks from ${catalog.name}, sources ${readdirSync(sources).join(", ")}`);
   console.log(`site: install lines ${install ? "shown" : "hidden, the CLI is coming"}; orbe-wasm ${engine.version} from ${commit ?? "no commit"}`);
   if (commit === null || commit.endsWith("-dirty")) console.warn("site: warning: orbe-wasm was not built from a clean commit. Deploy a build of a clean checkout.");
-  return siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, pictures);
+  return siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, described, pictures);
 }
 
 /** `install` is ORBE_SITE_INSTALL=1: install lines show. The footer links the repo either way. */

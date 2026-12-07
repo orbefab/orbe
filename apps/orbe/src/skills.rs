@@ -48,8 +48,8 @@ pub fn names() -> String {
 }
 
 impl Skill {
-    pub fn text(&self) -> Result<String, String> {
-        Ok(self.text.to_string())
+    pub fn text(&self) -> &'static str {
+        self.text
     }
 }
 
@@ -240,12 +240,8 @@ mod tests {
     fn every_orbe_command_in_the_skills_and_the_stub_parses() {
         let stub = include_str!("../../../skills/orbe/SKILL.md");
         let mut seen = 0;
-        for text in SKILLS
-            .iter()
-            .map(|skill| skill.text().unwrap())
-            .chain([stub.to_string()])
-        {
-            for line in command_lines(&text) {
+        for text in SKILLS.iter().map(|skill| skill.text()).chain([stub]) {
+            for line in command_lines(text) {
                 check_line(&line);
                 seen += 1;
             }
@@ -339,7 +335,7 @@ mod tests {
             .chain(scene.into_iter().map(|code| code.as_str()))
             .chain(added)
             .collect();
-        let texts: Vec<String> = SKILLS.iter().map(|skill| skill.text().unwrap()).collect();
+        let texts: Vec<&str> = SKILLS.iter().map(|skill| skill.text()).collect();
         let mut listed = std::collections::BTreeSet::new();
         let mut tables = 0;
         for text in &texts {
@@ -364,7 +360,7 @@ mod tests {
     /// both ends set, and a value past either end is refused with the row's range and unit.
     #[test]
     fn the_scenes_world_table_is_the_one_set_reads() {
-        let scenes = find("scenes").unwrap().text().unwrap();
+        let scenes = find("scenes").unwrap().text();
         let rows: Vec<Vec<&str>> = scenes
             .lines()
             .map(str::trim_start)
@@ -444,8 +440,8 @@ mod tests {
         ]
         .map(code)
         .into();
-        let scenes = find("scenes").unwrap().text().unwrap();
-        let listed: Vec<&str> = table_in(&scenes, "## Warnings")
+        let scenes = find("scenes").unwrap().text();
+        let listed: Vec<&str> = table_in(scenes, "## Warnings")
             .into_iter()
             .filter_map(|row| row.split('`').nth(1))
             .collect();
@@ -469,8 +465,8 @@ mod tests {
             ("esp32", "esp32s3-devkitc-1", "esp32s3-wroom"),
             ("esp32", "jc3636k718", "esp32s3r8"),
         ] {
-            let text = find(skill).unwrap().text().unwrap();
-            let block = section(&text, id);
+            let text = find(skill).unwrap().text();
+            let block = section(text, id);
             let bullets = bullet_list(block);
             let view = drawn(id);
             let pins: Vec<_> = view
@@ -503,8 +499,8 @@ mod tests {
             let number = orbe_scene::card(&parts, used).unwrap().real.number.unwrap();
             assert!(block.contains(&number), "{id} omits {number}");
         }
-        let esp32 = find("esp32").unwrap().text().unwrap();
-        let block = section(&esp32, "esp32s3-devkitc-1");
+        let esp32 = find("esp32").unwrap().text();
+        let block = section(esp32, "esp32s3-devkitc-1");
         assert!(
             block.contains("`GPIO38`") && block.contains("`LED_BUILTIN`"),
             "esp32 must state the GPIO38 versus LED_BUILTIN difference"
@@ -538,12 +534,73 @@ mod tests {
             .collect()
     }
 
+    /// Files of a Block whose scene holds one catalog part `id`. The scene file is
+    /// `scene.jsonc`. The Block reads `id` and the parts it uses from the repo's `parts/`.
+    fn one_part(id: &str) -> orbe_scene::Files {
+        let name = id.replace('-', "_");
+        let block = format!(
+            r#"{{ "format": 1, "block": "{id}", "version": "0.0.0", "title": "{id}", "board": "{id}", "license": "MIT" }}"#
+        );
+        let scene = format!(r#"{{ "format": 1, "parts": {{ "{name}": {{ "type": "{id}" }} }} }}"#);
+        orbe_scene::Files::memory([
+            (orbe_scene::BLOCK, block.into_bytes()),
+            ("scene.jsonc", scene.into_bytes()),
+        ])
+        .with_catalog(catalog_of(id))
+    }
+
+    /// The part `id` and every part its `uses` names, flat, as a Block's catalog.
+    fn catalog_of(root_id: &str) -> Vec<(String, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut pending = vec![root_id.to_string()];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let mut files = Vec::new();
+            published(&repo_parts().join(&id), "", &mut files);
+            if let Some((_, bytes)) = files.iter().find(|(rel, _)| rel == "part.jsonc") {
+                let text = std::str::from_utf8(bytes).unwrap();
+                let part = jsonc_parser::parse_to_serde_value::<serde_json::Value>(
+                    text,
+                    &jsonc_parser::ParseOptions::default(),
+                )
+                .unwrap();
+                if let Some(uses) = part.get("uses").and_then(serde_json::Value::as_object) {
+                    pending.extend(uses.keys().cloned());
+                }
+            }
+            out.extend(
+                files
+                    .into_iter()
+                    .map(|(rel, bytes)| (format!("{id}/{rel}"), bytes)),
+            );
+        }
+        out
+    }
+
+    /// The published files under `dir`, each by its `/`-separated path below `dir`.
+    fn published(dir: &Path, prefix: &str, files: &mut Vec<(String, Vec<u8>)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            let rel = format!("{prefix}{}", path.file_name().unwrap().to_str().unwrap());
+            if !orbe_scene::is_published(&rel) {
+                continue;
+            }
+            if path.is_dir() {
+                published(&path, &format!("{rel}/"), files);
+            } else {
+                files.push((rel, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+
     fn drawn(id: &str) -> orbe_scene::View {
-        orbe_scene::view(
-            &orbe_scene::one_part(&repo_parts(), id),
-            Path::new("scene.jsonc"),
-        )
-        .unwrap_or_else(|found| {
+        orbe_scene::view(&one_part(id), Path::new("scene.jsonc")).unwrap_or_else(|found| {
             panic!(
                 "{id}: {}",
                 found
@@ -559,7 +616,7 @@ mod tests {
     /// would push it past what an agent reads in one output.
     #[test]
     fn the_core_skill_pastes_no_catalog() {
-        let core = find("core").unwrap().text().unwrap();
+        let core = find("core").unwrap().text();
         assert!(!core.contains("<!--"), "core holds a marker");
         assert!(!core.contains("\n### `"), "core holds a part's section");
         for line in ["`orbe search <words>`", "`orbe part <id>`"] {

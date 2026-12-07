@@ -56,10 +56,3 @@ impl HmacSha256 {
         self.inner.finalize().into_bytes().into()
     }
 }
-
-/// HMAC-SHA256 of `data` under `key`.
-pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut mac = HmacSha256::new(key);
-    mac.update(data);
-    mac.finish()
-}

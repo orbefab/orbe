@@ -16,11 +16,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-# (crate folder prefix, why a path dependency is refused)
+# (crate folder prefix, whether a dependency is refused). A dependency is its folder from the
+# workspace root, or None when it is not a folder in the workspace, such as a crates.io crate.
 RULES = [
-    ("packages/cores/", lambda dep: dep.startswith("packages/socs/")),
+    ("packages/cores/", lambda dep: dep is not None and dep.startswith("packages/socs/")),
     ("packages/mcu", lambda dep: dep != "packages/model"),
-    ("packages/socs/", lambda dep: dep.startswith("packages/engine")),
+    ("packages/socs/", lambda dep: dep is not None and dep.startswith("packages/engine")),
 ]
 
 meta = json.loads(
@@ -41,16 +42,17 @@ for pkg in meta["packages"]:
         continue
     for dep in pkg["dependencies"]:
         path = dep.get("path")
-        if not path:
-            continue
-        try:
-            dep_rel = Path(path).relative_to(root).as_posix()
-        except ValueError:
-            continue
+        dep_rel = None
+        if path:
+            try:
+                dep_rel = Path(path).relative_to(root).as_posix()
+            except ValueError:
+                pass
         if any(why(dep_rel) for why in refused):
             kind = dep.get("kind") or "normal"
+            where = f"at {dep_rel or path}" if path else f"from {dep.get('source')}"
             print(
-                f"scripts/core-deps.sh: {pkg['name']} ({kind}) depends on {dep['name']} at {dep_rel}",
+                f"scripts/core-deps.sh: {pkg['name']} ({kind}) depends on {dep['name']} {where}",
                 file=sys.stderr,
             )
             failed = True
