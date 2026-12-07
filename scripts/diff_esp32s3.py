@@ -1228,21 +1228,6 @@ def default_orbe_run() -> Path:
     return target / "debug" / "orbe-run"
 
 
-def discover_repo_s3_paths() -> set[str]:
-    """Return every ESP32-S3 fixture, circuit, and DevKitC Block path in the repo."""
-    found: set[str] = set()
-    for d in sorted((ROOT / "packages/scene/tests/fixtures").glob("esp32s3*")):
-        if d.is_dir():
-            found.add(d.relative_to(ROOT).as_posix())
-    for d in sorted((ROOT / "packages/engine/tests/circuits").glob("esp32s3*")):
-        if d.is_dir():
-            found.add(d.relative_to(ROOT).as_posix())
-    for d in sorted((ROOT / "blocks").glob("devkitc-*")):
-        if d.is_dir():
-            found.add(d.relative_to(ROOT).as_posix())
-    return found
-
-
 def print_inventory() -> None:
     print(f"Covered ESP32-S3 apps ({len(APPS)}):")
     for app in APPS:

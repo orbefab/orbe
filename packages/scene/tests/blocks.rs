@@ -234,6 +234,36 @@ fn each_block_ships_the_image_arduino_cli_writes() {
 }
 
 /// Each Block notice names the runtime archive `sketches.sh` fetches, by the same URL and SHA-256.
+/// `firmware/NOTICE` states which file carries which licence. The Block ships no
+/// `REUSE.toml`.
+#[test]
+fn the_notice_states_each_file_licence() {
+    for dir in block_dirs() {
+        let id = dir.file_name().unwrap().to_str().unwrap();
+        assert!(
+            !dir.join("REUSE.toml").exists(),
+            "{id} still ships REUSE.toml"
+        );
+        let notice = fs::read_to_string(dir.join("firmware/NOTICE"))
+            .unwrap_or_else(|_| panic!("{id} has no firmware/NOTICE"));
+        let mut facts = vec![
+            "MIT OR Apache-2.0",
+            "LGPL-2.1-or-later",
+            "BSD-3-Clause",
+            "LICENSE-runtime",
+        ];
+        // An AVR image names the C library. An ESP32-S3 image names newlib instead.
+        if dir.join("firmware/LICENSE-libc").is_file() {
+            facts.push("LICENSE-libc");
+        } else {
+            facts.push("LICENSE-newlib");
+        }
+        for fact in facts {
+            assert!(notice.contains(fact), "{id}: NOTICE does not state {fact}");
+        }
+    }
+}
+
 #[test]
 fn each_block_notice_names_the_runtime_sketches_sh_pins_and_where_the_site_serves_it() {
     let script =
