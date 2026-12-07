@@ -12,6 +12,11 @@ pub const DEEPEST: usize = 16;
 /// largest catalog part holds about fifty.
 pub const MOST_INSIDE: usize = 1_000;
 
+/// The most parts one scene holds at any depth, each counted once per place it is used, ten
+/// times what one part may hold. The largest catalog Block's scene holds under a hundred, and
+/// a scene of this many reads in well under a second.
+pub const MOST_PLACED: usize = 10_000;
+
 /// Why the parts reached from `roots` do not nest as parts may: one reaches itself, one holds
 /// parts more than [`DEEPEST`] levels down, or one holds more than [`MOST_INSIDE`] parts.
 /// `children` lists the parts one holds, once per place it is used. `name` names one in a
@@ -21,25 +26,42 @@ pub fn nesting_problem<K: Ord + Clone>(
     children: impl Fn(&K) -> Vec<K>,
     name: impl Fn(&K) -> String,
 ) -> Result<(), String> {
-    nesting_problem_at(roots, children, name).map_err(|(_, problem)| problem)
-}
-
-/// [`nesting_problem`], with the root whose walk found the problem.
-pub(crate) fn nesting_problem_at<K: Ord + Clone>(
-    roots: impl IntoIterator<Item = K>,
-    children: impl Fn(&K) -> Vec<K>,
-    name: impl Fn(&K) -> String,
-) -> Result<(), (K, String)> {
-    let mut walk = Walk {
-        children: &children,
-        name: &name,
-        held: BTreeMap::new(),
-        stack: Vec::new(),
-    };
+    let mut walk = Walk::new(&children, &name);
     for root in roots {
-        walk.inside(&root).map_err(|problem| (root, problem))?;
+        walk.inside(&root)?;
     }
     Ok(())
+}
+
+/// Why the parts a scene places, `placed`, one entry per place, do not nest as parts may:
+/// [`nesting_problem`] for each, or together, at any depth, they are more than
+/// [`MOST_PLACED`]. The error holds the placed part whose walk found the problem, or `None`
+/// when it is the count of the whole scene. The count stops as soon as it is past the limit,
+/// so a scene that places one large part a million times is refused at once.
+pub(crate) fn scene_problem<K: Ord + Clone>(
+    placed: impl IntoIterator<Item = K>,
+    children: impl Fn(&K) -> Vec<K>,
+    name: impl Fn(&K) -> String,
+) -> Result<(), (Option<K>, String)> {
+    let mut walk = Walk::new(&children, &name);
+    let mut total = 0usize;
+    for part in placed {
+        let (inner, _) = walk
+            .inside(&part)
+            .map_err(|problem| (Some(part.clone()), problem))?;
+        total = total.saturating_add(inner).saturating_add(1);
+        if total > MOST_PLACED {
+            return Err((None, scene_too_many()));
+        }
+    }
+    Ok(())
+}
+
+/// Why a scene does not nest as a scene may: it holds more than [`MOST_PLACED`] parts.
+pub fn scene_too_many() -> String {
+    format!(
+        "the scene holds more than {MOST_PLACED} parts at any depth, and a scene holds at most {MOST_PLACED}"
+    )
 }
 
 struct Walk<'a, K> {
@@ -51,7 +73,16 @@ struct Walk<'a, K> {
     stack: Vec<K>,
 }
 
-impl<K: Ord + Clone> Walk<'_, K> {
+impl<'a, K: Ord + Clone> Walk<'a, K> {
+    fn new(children: &'a dyn Fn(&K) -> Vec<K>, name: &'a dyn Fn(&K) -> String) -> Self {
+        Walk {
+            children,
+            name,
+            held: BTreeMap::new(),
+            stack: Vec::new(),
+        }
+    }
+
     fn inside(&mut self, part: &K) -> Result<(usize, usize), String> {
         if let Some(&held) = self.held.get(part) {
             return Ok(held);
@@ -188,6 +219,31 @@ mod tests {
             |&i| names[i].clone(),
         );
         assert_eq!(found, Ok(()));
+    }
+
+    #[test]
+    fn a_scene_counts_every_part_it_places_at_any_depth() {
+        // Part 1 holds 999 leaves, within a part's limit. A scene placing it ten times holds
+        // 10,000 parts, and one placing it eleven times is refused before the rest is counted.
+        let children = |&i: &usize| if i == 1 { vec![0; 999] } else { Vec::new() };
+        let name = |&i: &usize| format!("p{i}");
+        assert_eq!(scene_problem(vec![1; 10], children, name), Ok(()));
+        assert_eq!(
+            scene_problem(vec![1; 11], children, name),
+            Err((None, scene_too_many()))
+        );
+        assert_eq!(
+            scene_problem(std::iter::repeat_n(1, usize::MAX), children, name),
+            Err((None, scene_too_many()))
+        );
+        let found = scene_problem([0, 2], |&i| vec![i; usize::from(i == 2)], name);
+        assert_eq!(
+            found,
+            Err((
+                Some(2),
+                "`p2` is built from itself: `p2` places `p2`".into()
+            ))
+        );
     }
 
     #[test]

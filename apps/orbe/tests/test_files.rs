@@ -476,8 +476,7 @@ fn slow_oled_project(tests: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     live::common::copy_dir(&live::common::repo().join("blocks/nano-oled"), dir.path());
     fs::remove_file(dir.path().join("block.jsonc")).unwrap();
-    std::os::unix::fs::symlink(live::common::repo().join("parts"), dir.path().join("parts"))
-        .unwrap();
+    live::common::link_parts(dir.path());
     fs::remove_dir_all(dir.path().join("tests")).unwrap();
     fs::create_dir(dir.path().join("tests")).unwrap();
     for (name, body) in tests {

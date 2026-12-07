@@ -14,9 +14,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use orbe_scene::{Card, Code, Diagnostic, FilePath, Files, Folder, Literal};
 use serde_json::{Map, Value, json};
+
+use crate::budget::Size;
 
 /// Each part placed, and each Block scene, as `orbe check` reads it after an install. A file
 /// param that names a path outside its part's or its Block's folder is
@@ -25,6 +28,9 @@ use serde_json::{Map, Value, json};
 pub(crate) enum Refusal {
     Outside(Vec<String>),
     Check(Vec<Diagnostic>),
+    /// Placed with the parts it nests, it holds more than [`crate::budget`] lets one command
+    /// lay out.
+    Large(String),
 }
 
 pub(crate) fn refusal(
@@ -38,11 +44,18 @@ pub(crate) fn refusal(
         let missing = example_gaps(parts, card);
         let covered: Vec<String> = missing.iter().map(|gap| gap.name.clone()).collect();
         gaps.extend(missing.into_iter().map(|gap| gap.diagnostic));
-        let placed = orbe_scene::read_paths(&place_part(parts, cards, card), Path::new(SCENE));
+        let files = match place_part(parts, cards, card) {
+            Ok(files) => files,
+            Err(problem) => return Some(Refusal::Large(format!("`{}` {problem}", card.name))),
+        };
+        let placed = orbe_scene::read_paths(&files, Path::new(SCENE));
         read.push((Item::Part(covered), placed));
     }
     for (id, folder) in blocks {
-        let files = block_project(parts, cards, folder);
+        let files = match block_project(parts, cards, folder) {
+            Ok(files) => files,
+            Err(problem) => return Some(Refusal::Large(format!("`{id}` {problem}"))),
+        };
         let placed = orbe_scene::read_paths(&files, Path::new(SCENE));
         read.push((Item::Block(id), placed));
     }
@@ -159,17 +172,15 @@ fn example_covered(diagnostic: &Diagnostic, names: &[String]) -> bool {
 /// The project with a scene that places the part and sets each required param to its example.
 /// The part's own files are `parts/<id>/`, and each part it uses is nested one folder further
 /// down. When the part and the parts inside it name no ground, the scene adds a voltage source.
-pub fn place_part(parts: &BTreeMap<String, Folder>, cards: &[Card], card: &Card) -> Files {
-    let mut files = BTreeMap::new();
-    let mut stack = Vec::new();
-    nest(
-        &mut files,
-        PathBuf::from("parts").join(&card.name),
-        &card.name,
-        parts,
-        cards,
-        &mut stack,
-    );
+/// Each part's bytes are held once, however many copies nest it. The error says the copies
+/// hold more than [`crate::budget`] lets one command lay out, checked before any is made.
+pub fn place_part(
+    parts: &BTreeMap<String, Folder>,
+    cards: &[Card],
+    card: &Card,
+) -> Result<Files, String> {
+    let mut files = Layout::new(parts, cards, [card.name.as_str()])?;
+    files.nest(PathBuf::from("parts").join(&card.name), &card.name);
     let mut instance = Map::new();
     instance.insert("type".into(), json!(card.name));
     for (name, value) in scene_params(parts, card) {
@@ -188,7 +199,7 @@ pub fn place_part(parts: &BTreeMap<String, Folder>, cards: &[Card], card: &Card)
     let mut text = serde_json::to_string_pretty(&Value::Object(scene)).unwrap();
     text.push('\n');
     files.insert(PathBuf::from(SCENE), text.into_bytes());
-    Files::memory(files)
+    Ok(Files::shared(files.files))
 }
 
 /// Each required param's example, as the scene sets it. A file example is the path of the copy
@@ -274,53 +285,108 @@ fn probe_ground() -> Vec<u8> {
 
 /// The project an install of the Block makes: each part the scene names at `parts/<id>/`,
 /// with that part's own uses nested inside it, and the Block's files except `block.jsonc`.
-fn block_project(parts: &BTreeMap<String, Folder>, cards: &[Card], folder: &Folder) -> Files {
-    let mut files = BTreeMap::new();
+fn block_project(
+    parts: &BTreeMap<String, Folder>,
+    cards: &[Card],
+    folder: &Folder,
+) -> Result<Files, String> {
+    let ids = folder
+        .get("scene.jsonc")
+        .map(|scene| orbe_scene::catalog_part_ids(&String::from_utf8_lossy(scene)))
+        .unwrap_or_default();
+    let mut files = Layout::new(parts, cards, ids.iter().map(String::as_str))?;
     for (rel, bytes) in folder {
         if rel == "block.jsonc" || rel.starts_with("parts/") {
             continue;
         }
         files.insert(PathBuf::from(rel), bytes.clone());
     }
-    if let Some(scene) = folder.get("scene.jsonc") {
-        for id in orbe_scene::catalog_part_ids(&String::from_utf8_lossy(scene)) {
-            let mut stack = Vec::new();
-            nest(
-                &mut files,
-                PathBuf::from("parts").join(&id),
-                &id,
-                parts,
-                cards,
-                &mut stack,
-            );
-        }
+    for id in &ids {
+        files.nest(PathBuf::from("parts").join(id), id);
     }
-    Files::memory(files)
+    Ok(Files::shared(files.files))
 }
 
-fn nest(
-    files: &mut BTreeMap<PathBuf, Vec<u8>>,
-    dest: PathBuf,
-    id: &str,
-    parts: &BTreeMap<String, Folder>,
-    cards: &[Card],
-    stack: &mut Vec<String>,
-) {
-    if stack.iter().any(|seen| seen == id) {
-        return;
+/// A part's files, by their paths in its folder, as bytes every copy shares.
+type Shared = Vec<(String, Arc<[u8]>)>;
+
+/// The files of a project being laid out, each part's bytes shared by every copy of it.
+struct Layout<'a> {
+    parts: &'a BTreeMap<String, Folder>,
+    cards: &'a [Card],
+    files: BTreeMap<PathBuf, Arc<[u8]>>,
+    /// Each part's files, read once into shared bytes.
+    shared: BTreeMap<String, Shared>,
+}
+
+impl<'a> Layout<'a> {
+    /// An empty layout, when `tops` nest as parts may and, laid out with the parts they nest,
+    /// fit in [`crate::budget`].
+    fn new<'t>(
+        parts: &'a BTreeMap<String, Folder>,
+        cards: &'a [Card],
+        tops: impl IntoIterator<Item = &'t str>,
+    ) -> Result<Self, String> {
+        let size = crate::budget::laid_out(
+            tops.into_iter().map(str::to_string),
+            |id| {
+                parts.get(id).map_or_else(Size::default, |folder| {
+                    Size::of_folder(
+                        folder
+                            .iter()
+                            .map(|(path, bytes)| (path.as_str(), bytes.len() as u64)),
+                    )
+                })
+            },
+            |id| nested(id, parts, cards),
+            String::clone,
+        )?;
+        if let Some(problem) = size.problem("placed with the parts it nests would lay out") {
+            return Err(problem);
+        }
+        Ok(Layout {
+            parts,
+            cards,
+            files: BTreeMap::new(),
+            shared: BTreeMap::new(),
+        })
     }
-    let Some(folder) = parts.get(id) else {
-        return;
-    };
-    for (rel, bytes) in folder {
-        files.insert(dest.join(rel), bytes.clone());
+
+    fn insert(&mut self, path: PathBuf, bytes: Vec<u8>) {
+        self.files.insert(path, bytes.into());
     }
+
+    /// Part `id`'s files at `dest`, and a copy of each part it nests in `dest/parts/`. `id` is
+    /// one of the parts [`Layout::new`] found nest as parts may.
+    fn nest(&mut self, dest: PathBuf, id: &str) {
+        let Some(folder) = self.parts.get(id) else {
+            return;
+        };
+        let own = self.shared.entry(id.to_string()).or_insert_with(|| {
+            folder
+                .iter()
+                .map(|(rel, bytes)| (rel.clone(), Arc::from(bytes.as_slice())))
+                .collect()
+        });
+        for (rel, bytes) in own.iter() {
+            self.files.insert(dest.join(rel), bytes.clone());
+        }
+        for dep in nested(id, self.parts, self.cards) {
+            self.nest(dest.join("parts").join(&dep), &dep);
+        }
+    }
+}
+
+/// The parts `id`'s folder holds a copy of: each it uses, then each other one it places.
+fn nested(id: &str, parts: &BTreeMap<String, Folder>, cards: &[Card]) -> Vec<String> {
     let mut deps: Vec<String> = cards
         .iter()
         .find(|card| card.name == id)
         .map(|card| card.uses.keys().cloned().collect())
         .unwrap_or_default();
-    let children = part_text(folder)
+    let children = parts
+        .get(id)
+        .and_then(part_text)
         .map(|text| orbe_scene::catalog_part_ids(&text))
         .unwrap_or_default();
     for child in children {
@@ -328,18 +394,7 @@ fn nest(
             deps.push(child);
         }
     }
-    stack.push(id.to_string());
-    for dep in deps {
-        nest(
-            files,
-            dest.join("parts").join(&dep),
-            &dep,
-            parts,
-            cards,
-            stack,
-        );
-    }
-    stack.pop();
+    deps
 }
 
 fn current_format() -> u32 {
@@ -457,8 +512,10 @@ mod tests {
             ),
         ] {
             let card = cards.iter().find(|card| card.name == id).unwrap();
-            let placed =
-                orbe_scene::read_paths(&place_part(&parts, &cards, card), Path::new(SCENE));
+            let placed = orbe_scene::read_paths(
+                &place_part(&parts, &cards, card).unwrap(),
+                Path::new(SCENE),
+            );
             assert_eq!(placed.findings, [], "{id}");
             let read: Vec<(String, String, String)> = placed
                 .file_paths

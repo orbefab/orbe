@@ -20,7 +20,7 @@ fn every_part_under_parts_loads_in_a_format_this_binary_reads() {
     );
     let dir = tempfile::tempdir().unwrap();
     // The probe is a project. Its `parts/` is this repo's, so a scene id and a child both resolve.
-    std::os::unix::fs::symlink(root.join("parts"), dir.path().join("parts")).unwrap();
+    common::link_parts(dir.path());
     fs::write(
         dir.path().join("probe-ground.jsonc"),
         serde_json::to_string_pretty(&probe_ground()).unwrap(),

@@ -41,19 +41,23 @@ pub use circuit::{
     Placement, Reading, RefMap, View, Wire,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
-pub use files::Files;
+pub use files::{Files, MOST_FILE_BYTES, read_file};
 pub use holes::{holes_text, strip_text};
 pub use listed::{ScenePart, WrittenValue, scene_parts};
 pub use model::{PART_FORMATS, SCENE_FORMATS, STOP_PS, is_id};
 pub use name::did_you_mean;
-pub use nesting::{DEEPEST, MOST_INSIDE, nesting_problem, too_deep, too_many};
+pub use nesting::{
+    DEEPEST, MOST_INSIDE, MOST_PLACED, nesting_problem, scene_too_many, too_deep, too_many,
+};
 pub use network::{MapAccessPoint, NetworkMap};
 pub use outline::{
     catalog_part_ids, declares_param, names_ground, owns_param, param_key_at, part_children,
     passed_to,
 };
 pub use params::on_step;
-pub use project::{BLOCK, REGISTRY, hash_files, hex, is_registry_name, part_file, shell_word};
+pub use project::{
+    BLOCK, REGISTRY, hash_files, hex, is_registry_name, nesting, part_file, shell_word,
+};
 pub use published::is_published;
 pub use syntax::read_value;
 /// The SI value of `text` in `unit`, using the grammar a scene param uses: `220`, `10k`,

@@ -186,40 +186,46 @@ fn read_project_file_gives_the_same_refusal() {
     assert!(hint.starts_with("copy the file into the project's folder"));
 }
 
-/// A part the project reaches through a linked `parts/` reads its own default, and nothing
-/// outside its own folder.
+/// A project reads its parts only inside its own folder, so a `parts/`, a part's folder or its
+/// `part.jsonc` that is a link out of that folder is refused, and nothing it leads to is read.
 #[test]
-fn a_part_through_a_linked_parts_folder_reads_only_inside_its_own_folder() {
-    let outer = tempfile::tempdir().unwrap();
+fn a_part_through_a_link_out_of_the_project_is_refused() {
     let fixture = common::fixture("catalog-defaults");
-    let shared = outer.path().join("shared");
-    common::copy_dir(&fixture.join("catalog"), &shared);
-    fs::write(outer.path().join("secret.hex"), b"not firmware\n").unwrap();
-    let project = outer.path().join("project");
-    fs::create_dir(&project).unwrap();
-    fs::copy(fixture.join("scene.jsonc"), project.join("scene.jsonc")).unwrap();
-    symlink(&shared, project.join("parts")).unwrap();
-    let scene = project.join("scene.jsonc");
-    orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|found| panic!("{found:#?}"));
+    for linked in ["parts", "parts/text-chip", "parts/text-chip/part.jsonc"] {
+        let outer = tempfile::tempdir().unwrap();
+        let shared = outer.path().join("shared");
+        common::copy_dir(&fixture.join("catalog"), &shared);
+        let project = outer.path().join("project");
+        common::copy_dir(&fixture.join("catalog"), &project.join("parts"));
+        fs::copy(fixture.join("scene.jsonc"), project.join("scene.jsonc")).unwrap();
+        let scene = project.join("scene.jsonc");
+        orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|found| panic!("{found:#?}"));
 
-    let chip = shared.join("text-chip/part.jsonc");
-    let text = fs::read_to_string(&chip).unwrap();
-    fs::write(
-        &chip,
-        text.replace(
-            "\"default\": \"program.hex\"",
-            "\"default\": \"../../secret.hex\"",
-        ),
-    )
-    .unwrap();
-    let Err(found) = orbe_scene::read(&Files::disk(), &scene) else {
-        panic!("read");
-    };
-    assert!(
-        found.iter().any(|d| d.message
-            == "`mcu.firmware`: `../../secret.hex` is outside the project's folder, and a project reads only its own files"),
-        "{found:#?}"
-    );
+        let at = project.join(linked);
+        if at.is_dir() {
+            fs::remove_dir_all(&at).unwrap();
+        } else {
+            fs::remove_file(&at).unwrap();
+        }
+        symlink(
+            shared.join(
+                linked
+                    .strip_prefix("parts")
+                    .unwrap()
+                    .trim_start_matches('/'),
+            ),
+            &at,
+        )
+        .unwrap();
+        let Err(found) = orbe_scene::read(&Files::disk(), &scene) else {
+            panic!("{linked}: read");
+        };
+        assert!(
+            found.iter().any(|d| d.message
+                == "`parts/text-chip/part.jsonc` is outside the project's folder, and a project reads only its own files"),
+            "{linked}: {found:#?}"
+        );
+    }
 }
 
 const PART: &str = "\"type\": \"./parts/pulled-button.jsonc\", \"resistance\"";

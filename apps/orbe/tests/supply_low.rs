@@ -114,7 +114,7 @@ fn write_open_switch(root: &Path, name: &str, open_at_ms: u64) -> String {
 
 fn setup_project(scene: Value, test: &str, avr_firmware: bool) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(common::repo().join("parts"), dir.path().join("parts")).unwrap();
+    common::link_parts(dir.path());
     write_local_part(dir.path(), "bench", BENCH_PART);
     write_local_part(dir.path(), "plug", PLUG_PART);
     if avr_firmware {
@@ -784,7 +784,7 @@ fn sk6812_warns_below_3v7_and_devkitc_accepts_only_its_onboard_led() {
         devkit.path(),
     );
     fs::remove_file(devkit.path().join("block.jsonc")).unwrap();
-    std::os::unix::fs::symlink(common::repo().join("parts"), devkit.path().join("parts")).unwrap();
+    common::link_parts(devkit.path());
     fs::write(
         devkit.path().join("scene.jsonc"),
         serde_json::to_string_pretty(&json!({

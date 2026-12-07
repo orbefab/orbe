@@ -1741,7 +1741,7 @@ fn nano_lcd1602_i2c_reads_and_checks_text_and_backlight() {
     let dir = tempfile::tempdir().unwrap();
     common::copy_dir(&common::repo().join("blocks/nano-lcd1602-i2c"), dir.path());
     fs::remove_file(dir.path().join("block.jsonc")).unwrap();
-    std::os::unix::fs::symlink(common::repo().join("parts"), dir.path().join("parts")).unwrap();
+    common::link_parts(dir.path());
     fs::write(
         dir.path().join("tests/hello.test"),
         "\
@@ -1787,8 +1787,7 @@ fn get_on_servo_and_oled_reads_their_part_readings() {
         servo_dir.path(),
     );
     fs::remove_file(servo_dir.path().join("block.jsonc")).unwrap();
-    std::os::unix::fs::symlink(common::repo().join("parts"), servo_dir.path().join("parts"))
-        .unwrap();
+    common::link_parts(servo_dir.path());
     fs::write(
         servo_dir.path().join("tests/sweep.test"),
         "open\nstep 250ms\nget @servo\nget @servo.angle\nsnapshot\nexpect no diagnostics\n",
@@ -1810,8 +1809,7 @@ fn get_on_servo_and_oled_reads_their_part_readings() {
     let oled_dir = tempfile::tempdir().unwrap();
     common::copy_dir(&common::repo().join("blocks/nano-oled"), oled_dir.path());
     fs::remove_file(oled_dir.path().join("block.jsonc")).unwrap();
-    std::os::unix::fs::symlink(common::repo().join("parts"), oled_dir.path().join("parts"))
-        .unwrap();
+    common::link_parts(oled_dir.path());
     fs::write(
         oled_dir.path().join("tests/hello.test"),
         "open\nstep 200ms\nget @oled\nget @oled.display.screen\nget @oled.display\nexpect no diagnostics\n",

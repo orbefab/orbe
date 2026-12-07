@@ -693,36 +693,35 @@ fn a_scene_not_named_scene_jsonc_gets_a_hint_that_runs() {
     );
 }
 
-/// A scene file that is a link: `-C` names the folder check reads parts from, the link's
-/// target's, relative to where check ran.
+/// A scene file is read inside its own folder, as every file of its project is. A scene that is
+/// a link to another file in that folder reads the parts there, where `orbe add` writes them,
+/// and a scene that is a link out of the folder is refused, and nothing it leads to is read.
 #[test]
-fn a_linked_scene_file_gets_the_folder_check_reads_from() {
+fn a_linked_scene_file_reads_inside_the_folder_it_is_in() {
     let (workspace, proj) = first_target();
-    let view = workspace.path().join("view");
+    std::os::unix::fs::symlink("scene.jsonc", proj.join("alias.jsonc")).unwrap();
+    let cwd = workspace.path();
+    let (output, stdout, _) = orbe_in(cwd, &["check", "proj/alias.jsonc"]);
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    let command = add_command(&stdout);
+    assert_eq!(
+        command,
+        "orbe add -C proj led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b"
+    );
+    let (output, stdout, stderr) = run_printed(cwd, &command);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    let (output, stdout, _) = orbe_in(cwd, &["check", "proj/alias.jsonc"]);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+
+    let view = cwd.join("view");
     fs::create_dir(&view).unwrap();
     std::os::unix::fs::symlink("../proj/scene.jsonc", view.join("scene.jsonc")).unwrap();
-    for (cwd, scene, command) in [
-        (
-            workspace.path().to_path_buf(),
-            "view/scene.jsonc",
-            "orbe add -C proj led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b",
-        ),
-        (
-            view.clone(),
-            "scene.jsonc",
-            "orbe add -C ../proj led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b",
-        ),
-    ] {
-        let _ = fs::remove_dir_all(proj.join("parts"));
-        let (output, stdout, _) = orbe_in(&cwd, &["check", scene]);
-        assert_eq!(output.status.code(), Some(1), "{stdout}");
-        assert_eq!(add_command(&stdout), command);
-        let (output, stdout, stderr) = run_printed(&cwd, command);
-        assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-        assert!(!view.join("parts").exists());
-        let (output, stdout, _) = orbe_in(&cwd, &["check", scene]);
-        assert_eq!(output.status.code(), Some(0), "{stdout}");
-    }
+    let (output, stdout, _) = orbe_in(cwd, &["check", "view/scene.jsonc"]);
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert_eq!(
+        stdout,
+        "view/scene.jsonc:1:1: error[io_error]: `scene.jsonc` is outside the project's folder, and a project reads only its own files\n  hint: `scene.jsonc` is a link that leads out of the folder; copy the scene it leads to in its place\n1 error in view/scene.jsonc\n"
+    );
 }
 
 /// A project folder whose name starts with `-` is printed as `./-x`, which the argument parser

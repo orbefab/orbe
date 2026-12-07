@@ -148,19 +148,25 @@ fn check_numbers(node: &Node, out: &mut Findings) {
     }
 }
 
+/// The most characters of a word [`trap_hint`] quotes.
+const WORD_SHOWN: usize = 40;
+
 /// The library's messages for the likeliest slips are weak, so name the fix.
 fn trap_hint(text: &str, at: usize, kind: &ParseErrorKind) -> String {
     let rest = &text[at.min(text.len())..];
-    let word: String = rest
-        .chars()
-        .take_while(|c| !c.is_whitespace() && !",]}".contains(*c))
-        .collect();
+    let word = rest
+        .split(|c: char| c.is_whitespace() || ",]}".contains(c))
+        .next()
+        .unwrap_or_default();
     if rest.starts_with('#') {
         return "comments start with `//`".into();
     }
     if word.starts_with(|c: char| c.is_ascii_digit()) && word.contains(char::is_alphabetic) {
+        // The hint quotes the start of the word, so a word of megabytes prints a line.
+        let shown: String = word.chars().take(WORD_SHOWN).collect();
+        let more = if shown.len() < word.len() { "..." } else { "" };
         return format!(
-            "a value with a prefix or unit is a string, such as \"10k\" or \"1ms\", not {word}"
+            "a value with a prefix or unit is a string, such as \"10k\" or \"1ms\", not {shown}{more}"
         );
     }
     match kind {

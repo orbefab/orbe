@@ -346,7 +346,8 @@ impl Circuit<'_> {
         let file = &self.project.sources.file(part.file).path;
         if let Some(folder) = file.parent() {
             let path = folder.join(&rel);
-            if let Ok(bytes) = self.project.files.read(&path) {
+            let home = self.project.home(folder);
+            if let Ok(Some(bytes)) = self.project.files.read_inside(&path, &home) {
                 return Some(bytes);
             }
         }
