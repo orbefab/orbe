@@ -40,9 +40,13 @@ pub enum Command {
         value: String,
     },
     /// `set network.mqtt.publish <topic> <payload>`: the broker publishes it now.
+    /// `set network.mqtt.retain <topic> <payload>` sets the retain flag, so the payload is also
+    /// the one each later subscriber is given.
     Publish {
         topic: String,
         payload: String,
+        #[serde(default)]
+        retain: bool,
     },
     Step(Step),
     Play,
@@ -131,8 +135,8 @@ pub const COMMANDS: &[Spec] = &[
     },
     Spec {
         name: "set",
-        usage: "set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload>",
-        about: "Sets a world quantity the scene declares, from now on: temperature in degC, humidity in %RH, light in lx or pressure in Pa, such as `set light 50`. Or turns a part's live param, such as a potentiometer's position, as in `set @pot1.position 0.8`. A param takes the same quantity text a scene does, such as `9V` or `10k`. Or takes the access point down or up, or sets its signal, as in `set network.aps.home.up false`, or has the broker publish, as in `set network.mqtt.publish cmd/relay on`.",
+        usage: "set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload> | set network.mqtt.retain <topic> <payload>",
+        about: "Sets a world quantity the scene declares, from now on: temperature in degC, humidity in %RH, light in lx or pressure in Pa, such as `set light 50`. Or turns a part's live param, such as a potentiometer's position, as in `set @pot1.position 0.8`. A param takes the same quantity text a scene does, such as `9V` or `10k`. Or takes the access point down or up, or sets its signal, as in `set network.aps.home.up false`, or has the broker publish, as in `set network.mqtt.publish cmd/relay on`. `network.mqtt.retain` publishes with the retain flag, so the payload also replaces the retained one each new subscriber is given, and an empty payload clears it.",
         parse: |args, _| parse_set(args),
     },
     Spec {
@@ -271,8 +275,9 @@ fn parse_set(args: &[String]) -> Result<Command, String> {
         let names: Vec<&str> = Quantity::ALL.iter().map(|q| q.name()).collect();
         names.join(", ")
     };
+    let publish = |name: &str| ["network.mqtt.publish", "network.mqtt.retain"].contains(&name);
     if let [name, topic, payload] = args
-        && name == "network.mqtt.publish"
+        && publish(name)
     {
         if topic.is_empty() || topic.contains(['+', '#']) {
             return Err(format!(
@@ -282,14 +287,15 @@ fn parse_set(args: &[String]) -> Result<Command, String> {
         return Ok(Command::Publish {
             topic: topic.clone(),
             payload: payload.clone(),
+            retain: name == "network.mqtt.retain",
         });
     }
     if let [name, ..] = args
-        && name == "network.mqtt.publish"
+        && publish(name)
     {
-        return Err(
-            "takes a topic and a payload, such as `network.mqtt.publish cmd/relay on`".into(),
-        );
+        return Err(format!(
+            "takes a topic and a payload, such as `{name} cmd/relay on`"
+        ));
     }
     if let [name, value] = args
         && name.starts_with("network.")

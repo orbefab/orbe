@@ -310,10 +310,12 @@ pub enum Data {
         value: String,
         at_ps: u64,
     },
-    /// The broker published `payload` on `topic` at `at_ps`.
+    /// The broker published `payload` on `topic` at `at_ps`, with the retain flag when
+    /// `retain` is set.
     Published {
         topic: String,
         payload: String,
+        retain: bool,
         at_ps: u64,
     },
     Got(Got),
@@ -1491,8 +1493,9 @@ impl Data {
             Data::Published {
                 topic,
                 payload,
+                retain,
                 at_ps,
-            } => json!({ "topic": topic, "payload": payload, "at_ps": at_ps }),
+            } => json!({ "topic": topic, "payload": payload, "retain": retain, "at_ps": at_ps }),
             Data::Got(got) => json!({
                 "ref": format!("@{}", got.target),
                 "kind": got.value.kind(),
@@ -1659,9 +1662,15 @@ impl Data {
             Data::Published {
                 topic,
                 payload,
+                retain,
                 at_ps,
             } => {
-                let _ = write!(out, "published {payload:?} on {topic} at t={}", t(*at_ps));
+                let retained = if *retain { " retained" } else { "" };
+                let _ = write!(
+                    out,
+                    "published {payload:?}{retained} on {topic} at t={}",
+                    t(*at_ps)
+                );
             }
             Data::Got(got) => {
                 let _ = write!(out, "{} {}", got.target, got.value.text());

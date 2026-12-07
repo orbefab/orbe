@@ -221,7 +221,14 @@ impl Live {
                 open.get_network(path, topic.as_deref())
             }
             (Command::SetNetwork { path, value }, Some(open)) => open.set_network(path, value),
-            (Command::Publish { topic, payload }, Some(open)) => open.publish(topic, payload),
+            (
+                Command::Publish {
+                    topic,
+                    payload,
+                    retain,
+                },
+                Some(open),
+            ) => open.publish(topic, payload, *retain),
             (Command::Step(step), Some(open)) => open.step_and_list(step, during),
             (Command::Play, Some(open)) => open.play(),
             (Command::Pause, Some(open)) => open.pause(),

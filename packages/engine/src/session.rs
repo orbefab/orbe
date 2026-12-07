@@ -1065,7 +1065,6 @@ impl Session {
 
     /// The retained payload a later subscriber is given for `topic`. A live publish without
     /// `RETAIN` does not change it.
-    #[cfg(test)]
     pub fn mqtt_retained(&self, topic: &str) -> Option<&[u8]> {
         self.actives
             .network()
@@ -1080,19 +1079,26 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Publishes `payload` on `topic` at the session's current time, QoS 0, without `RETAIN`.
-    /// The network runs every deadline up to that time first, so a row it still owed comes
-    /// before this one. Matching subscribers get it, and the topic's latest payload updates.
-    /// Both the committed network and the copy run ahead take the same publish. A row at a
-    /// time already delivered is staged now, because the next delivery would drop it.
-    pub fn mqtt_publish(&mut self, topic: &str, payload: &[u8]) -> Result<(), MqttPublishReject> {
+    /// Publishes `payload` on `topic` at the session's current time, QoS 0, with `RETAIN` set
+    /// when `retain` is. The network runs every deadline up to that time first, so a row it
+    /// still owed comes before this one. Matching subscribers get it, and the topic's latest
+    /// payload updates. With `retain`, a later subscriber is given it too, and an empty payload
+    /// clears the retained one, as MQTT 3.1.1 section 3.3.1.3 says. Both the committed network
+    /// and the copy run ahead take the same publish. A row at a time already delivered is
+    /// staged now, because the next delivery would drop it.
+    pub fn mqtt_publish(
+        &mut self,
+        topic: &str,
+        payload: &[u8],
+        retain: bool,
+    ) -> Result<(), MqttPublishReject> {
         let (accepted_at, now) = match &self.state {
             State::Running { accepted, now, .. } => (accepted.at, *now),
             State::Ended { .. } => return Err(MqttPublishReject::Ended),
         };
         let world = self.circuit.netlist.world();
         let published = self.actives.with_network_twin(world, accepted_at, |net| {
-            net.mqtt_publish(now, topic, payload, false)
+            net.mqtt_publish(now, topic, payload, retain)
         });
         let Some(published) = published else {
             return Err(MqttPublishReject::NoNetwork);

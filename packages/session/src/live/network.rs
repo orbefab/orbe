@@ -576,13 +576,18 @@ impl Open {
                 if map.mqtt.is_none() {
                     return Err(fail(no_broker()));
                 }
-                match self.engine.mqtt_topic(topic) {
-                    Some(payload) => {
-                        let text = payload_text(payload);
-                        read(text.clone(), json!(text))
-                    }
-                    None => read("(none)".to_string(), Value::Null),
-                }
+                let last = self.engine.mqtt_topic(topic).map(payload_text);
+                let retained = self.engine.mqtt_retained(topic).map(payload_text);
+                let quoted = |payload: &Option<String>| {
+                    payload
+                        .as_ref()
+                        .map_or("none".to_string(), |text| format!("{text:?}"))
+                };
+                let text = match (&last, &retained) {
+                    (None, None) => "(none)".to_string(),
+                    _ => format!("last {}, retained {}", quoted(&last), quoted(&retained)),
+                };
+                read(text, json!({ "last": last, "retained": retained }))
             }
             _ => Err(fail(unknown_path(path))),
         }
@@ -630,7 +635,7 @@ impl Open {
                 return Err(fail(Error::new(
                     Code::Usage,
                     format!("`{path}` is not a network setting"),
-                    "set `network.aps.<name>.up` or `network.aps.<name>.rssi`, or publish with `set network.mqtt.publish <topic> <payload>`",
+                    "set `network.aps.<name>.up` or `network.aps.<name>.rssi`, or publish with `set network.mqtt.publish <topic> <payload>` or `set network.mqtt.retain <topic> <payload>`",
                 )));
             }
         };
@@ -683,14 +688,15 @@ impl Open {
         })
     }
 
-    /// `set network.mqtt.publish <topic> <payload>`.
-    pub(super) fn publish(&mut self, topic: &str, payload: &str) -> Outcome {
+    /// `set network.mqtt.publish <topic> <payload>`, or `set network.mqtt.retain <topic>
+    /// <payload>` with `retain`.
+    pub(super) fn publish(&mut self, topic: &str, payload: &str, retain: bool) -> Outcome {
         let map = self.network_map().map_err(fail)?;
         if map.mqtt.is_none() {
             return Err(fail(no_broker()));
         }
         self.engine
-            .mqtt_publish(topic, payload.as_bytes())
+            .mqtt_publish(topic, payload.as_bytes(), retain)
             .map_err(|reject| {
                 fail(match reject {
                     MqttPublishReject::Ended => network_reject(NetworkReject::Ended),
@@ -705,6 +711,7 @@ impl Open {
         Ok(Data::Published {
             topic: topic.to_string(),
             payload: payload.to_string(),
+            retain,
             at_ps: self.engine.now().as_ps(),
         })
     }

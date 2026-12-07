@@ -64,7 +64,7 @@ fn publish_at(session: &mut Session, at_ms: u64) {
         session.advance_to(Time::from_ps(at_ms * MS)),
         Status::Running
     );
-    session.mqtt_publish("cmd/relay", b"on").unwrap();
+    session.mqtt_publish("cmd/relay", b"on", false).unwrap();
 }
 
 /// A publish between steps is at that time, for every way of stepping up to it and on past it,
@@ -101,7 +101,7 @@ fn a_publish_between_steps_keeps_its_time_however_the_run_is_split() {
     for at in [1u64, 4, 9, 15] {
         assert_eq!(chunks.advance_to(Time::from_ps(at * MS)), Status::Running);
     }
-    chunks.mqtt_publish("cmd/relay", b"on").unwrap();
+    chunks.mqtt_publish("cmd/relay", b"on", false).unwrap();
     for at in [40u64, 100, 180, 300] {
         chunks.advance_to(Time::from_ps(at * MS));
     }
@@ -141,7 +141,7 @@ fn a_publish_is_refused_without_a_broker_a_network_or_a_real_topic() {
         BUDGET,
     );
     assert_eq!(
-        quiet.mqtt_publish("cmd/relay", b"on"),
+        quiet.mqtt_publish("cmd/relay", b"on", false),
         Err(MqttPublishReject::Broker(
             orbe_net::MqttPublishError::NotEnabled
         ))
@@ -156,7 +156,7 @@ fn a_publish_is_refused_without_a_broker_a_network_or_a_real_topic() {
 
     let mut bare = open(&circuit(20, 10, ""), Vec::new(), BUDGET);
     assert_eq!(
-        bare.mqtt_publish("cmd/relay", b"on"),
+        bare.mqtt_publish("cmd/relay", b"on", false),
         Err(MqttPublishReject::NoNetwork)
     );
     bare.advance_to(Time::from_ps(20 * MS));
@@ -167,7 +167,7 @@ fn a_publish_is_refused_without_a_broker_a_network_or_a_real_topic() {
     let mut session = open(&circuit(20, 10, &broker()), Vec::new(), BUDGET);
     for topic in ["", "a/#", "a/+", "bad\0name"] {
         assert_eq!(
-            session.mqtt_publish(topic, b"on"),
+            session.mqtt_publish(topic, b"on", false),
             Err(MqttPublishReject::Broker(
                 orbe_net::MqttPublishError::InvalidTopic
             )),
@@ -177,9 +177,52 @@ fn a_publish_is_refused_without_a_broker_a_network_or_a_real_topic() {
     assert_eq!(session.mqtt_retained("cmd/relay"), Some(&b"off"[..]));
     session.advance_to(Time::from_ps(20 * MS));
     assert_eq!(
-        session.mqtt_publish("cmd/relay", b"on"),
+        session.mqtt_publish("cmd/relay", b"on", false),
         Err(MqttPublishReject::Ended)
     );
+}
+
+/// A publish without `RETAIN` moves the topic's latest payload and leaves the retained one, a
+/// publish with it moves both, and an empty retained publish clears the retained one, as
+/// MQTT 3.1.1 section 3.3.1.3 says.
+#[test]
+fn a_retained_publish_replaces_what_a_later_subscriber_is_given() {
+    let mut session = open(&circuit(40, 10, &broker()), Vec::new(), BUDGET);
+    let topic_and_retained = |session: &Session| {
+        (
+            session.mqtt_topic("cmd/relay").map(<[u8]>::to_vec),
+            session.mqtt_retained("cmd/relay").map(<[u8]>::to_vec),
+        )
+    };
+    assert_eq!(
+        topic_and_retained(&session),
+        (Some(b"off".to_vec()), Some(b"off".to_vec()))
+    );
+    session.advance_to(Time::from_ps(10 * MS));
+    session.mqtt_publish("cmd/relay", b"on", false).unwrap();
+    assert_eq!(
+        topic_and_retained(&session),
+        (Some(b"on".to_vec()), Some(b"off".to_vec()))
+    );
+    session.advance_to(Time::from_ps(20 * MS));
+    session.mqtt_publish("cmd/relay", b"on", true).unwrap();
+    assert_eq!(
+        topic_and_retained(&session),
+        (Some(b"on".to_vec()), Some(b"on".to_vec()))
+    );
+    session.advance_to(Time::from_ps(30 * MS));
+    session.mqtt_publish("cmd/relay", b"", true).unwrap();
+    assert_eq!(topic_and_retained(&session), (Some(Vec::new()), None));
+    session.advance_to(Time::from_ps(40 * MS));
+    let retained: Vec<bool> = session
+        .network_rows()
+        .iter()
+        .filter_map(|row| match &row.event {
+            orbe_net::Event::MqttPub { retain, .. } => Some(*retain),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(retained, [false, true, true]);
 }
 
 fn refuse(network: &str) -> String {
@@ -368,7 +411,7 @@ fn a_publish_at_zero_is_kept_however_the_run_is_split() {
         if advance_first {
             assert_eq!(session.advance_to(Time::ZERO), Status::Running);
         }
-        session.mqtt_publish("cmd/relay", b"on").unwrap();
+        session.mqtt_publish("cmd/relay", b"on", false).unwrap();
         if landed {
             while let State::Running { next, .. } = &session.state {
                 let at = next.at;
@@ -413,7 +456,7 @@ fn a_publish_at_zero_is_kept_however_the_run_is_split() {
 
     let mut on_step = open(&netlist, Vec::new(), BUDGET);
     assert_eq!(on_step.advance_to(Time::from_ps(10 * MS)), Status::Running);
-    on_step.mqtt_publish("cmd/relay", b"on").unwrap();
+    on_step.mqtt_publish("cmd/relay", b"on", false).unwrap();
     assert_eq!(on_step.advance_to(Time::from_ps(100 * MS)), Status::Stopped);
     let row = rows(&on_step)
         .into_iter()
@@ -507,7 +550,7 @@ fn a_publish_after_a_keepalive_stays_in_time_order() {
             session.advance_to(Time::from_ps(stop));
         }
         assert_eq!(session.advance_to(at), Status::Running);
-        session.mqtt_publish("cmd/relay", b"on").unwrap();
+        session.mqtt_publish("cmd/relay", b"on", false).unwrap();
         if landed {
             while let State::Running { next, .. } = &session.state {
                 let next_at = next.at;

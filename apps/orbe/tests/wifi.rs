@@ -81,6 +81,62 @@ fn the_relay_reads_the_network_takes_a_publish_and_rejoins_after_the_access_poin
     }
 }
 
+/// A board that subscribes again after the access point drops is given the retained payload,
+/// as from a real MQTT 3.1.1 broker. A plain publish leaves the scene's retained "off", and
+/// a retained publish replaces it. `get network.mqtt <topic>` shows the last payload and the
+/// retained one.
+#[test]
+fn a_resubscribe_after_a_drop_gets_the_retained_payload_not_the_last_one() {
+    let dir = relay(
+        "open\n\
+         step --until network.mqtt state/relay off --timeout 10s\n\
+         set network.mqtt.publish cmd/relay on\n\
+         step --until network.mqtt state/relay on --timeout 1s\n\
+         get network.mqtt cmd/relay\n\
+         set network.aps.home.up false\n\
+         step 1ms\n\
+         set network.aps.home.up true\n\
+         step --until network.mqtt state/relay off --timeout 60s\n\
+         step 50ms\n\
+         expect @relay open\n\
+         set network.mqtt.retain cmd/relay on\n\
+         step --until network.mqtt state/relay on --timeout 1s\n\
+         get network.mqtt cmd/relay\n\
+         set network.mqtt.publish cmd/relay off\n\
+         step --until network.mqtt state/relay off --timeout 1s\n\
+         get network.mqtt cmd/relay\n\
+         set network.aps.home.up false\n\
+         step 1ms\n\
+         set network.aps.home.up true\n\
+         step --until network.mqtt state/relay on --timeout 60s\n\
+         step 50ms\n\
+         expect @relay closed\n\
+         expect no diagnostics\n",
+    );
+    let run = Runtime::new()
+        .orbe(&dir.path().join("blocks").join(RELAY), &["test", "-v"])
+        .ok();
+    let out = &run.stdout;
+    assert!(out.ends_with("1 passed, 0 failed\n"), "{out}");
+    let got: Vec<&str> = out
+        .lines()
+        .filter(|line| line.starts_with("  last "))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "  last \"on\", retained \"off\"",
+            "  last \"on\", retained \"on\"",
+            "  last \"off\", retained \"on\"",
+        ],
+        "{out}"
+    );
+    assert!(
+        out.contains("  published \"on\" retained on cmd/relay at t="),
+        "{out}"
+    );
+}
+
 /// What a command printed, on either stream. A live command prints its error on stdout.
 fn said(run: &harness::Run) -> String {
     format!("{}{}", run.stdout, run.stderr)
