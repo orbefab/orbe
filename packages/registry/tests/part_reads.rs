@@ -14,7 +14,7 @@ fn every_listed_ref_resolves_through_get() {
     let cards = orbe_scene::cards(&folders).expect("the catalog reads");
     assert!(cards.len() > 100, "the catalog has {} parts", cards.len());
     for card in &cards {
-        let files = orbe_registry::place_part(&folders, &cards, card);
+        let files = orbe_registry::place_part(&folders, &cards, card).unwrap();
         let net = orbe_scene::read(&files, Path::new("scene.jsonc")).unwrap_or_else(|found| {
             let text = found
                 .iter()

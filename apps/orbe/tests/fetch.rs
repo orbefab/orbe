@@ -1837,6 +1837,13 @@ fn a_part_that_holds_too_many_parts_is_refused_at_once() {
                 Duration::from_secs(60),
             );
             assert_eq!(code, Some(1), "{shape} {command}: {stdout}{stderr}");
+            // Copies of the wide shape nested as `orbe add` writes them are past the budget,
+            // which is counted before the walk.
+            let says = if shape == "wide" && command == "add" {
+                "this install would write 81917 files and folders, and one command lays out at most 10000"
+            } else {
+                says
+            };
             assert!(stderr.contains(says), "{shape} {command}: {stderr}");
             assert!(
                 started.elapsed() < Duration::from_secs(20),
@@ -2152,12 +2159,12 @@ fn parts_that_place_parts_their_records_do_not_name_are_walked_as_placed() {
         (
             vec![("aa".into(), ids(&["aa"]))],
             ids(&["aa"]),
-            "`aa` is built from itself: `aa` places `aa`",
+            "this part reaches itself: scene.jsonc -> parts/aa/part.jsonc -> parts/aa/part.jsonc",
         ),
         (
             vec![("aa".into(), ids(&["bb"])), ("bb".into(), ids(&["aa"]))],
             ids(&["aa", "bb"]),
-            "`aa` is built from itself: `aa` places `bb` places `aa`",
+            "this part reaches itself: scene.jsonc -> parts/aa/part.jsonc -> parts/bb/part.jsonc -> parts/aa/part.jsonc",
         ),
     ];
     let mut wide = Vec::new();
@@ -2226,7 +2233,7 @@ fn an_install_that_would_write_more_than_the_budget_writes_nothing() {
         let (code, stdout, stderr) = run_on(project.path(), &args, &reg);
         assert_eq!(code, 1, "{args:?}: {stdout}{stderr}");
         assert!(
-            stderr.contains("would take this command past 256 MiB"),
+            stderr.contains("and one command lays out at most 256 MiB"),
             "{args:?}: {stderr}"
         );
         assert!(is_empty(project.path()), "{args:?}");
@@ -2251,7 +2258,9 @@ fn an_install_that_would_write_more_than_the_budget_writes_nothing() {
     let (code, stdout, stderr) = run_on(project.path(), &["add", "top"], &reg);
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert!(
-        stderr.contains("and one `orbe add` writes at most 256 MiB"),
+        stderr.contains(
+            "this install would write 314610332 bytes, and one command lays out at most 256 MiB"
+        ),
         "{stderr}"
     );
     assert!(is_empty(project.path()));
@@ -2276,4 +2285,313 @@ fn orbe_part_stops_fetching_where_the_nesting_limit_is() {
         "{stderr}"
     );
     assert!(!stderr.contains("p30"), "{stderr}");
+}
+
+/// Publishes the part `id` at 0.1.0 with `files`, part.jsonc among them, depending on nothing.
+fn publish_files(reg: &Path, id: &str, files: &[(&str, &[u8])]) {
+    let source = highest_version(reg, "led-0603");
+    let mut record: Value =
+        serde_json::from_slice(&fs::read(reg.join(format!("led-0603@{source}.json"))).unwrap())
+            .unwrap();
+    record["name"] = json!(id);
+    record["version"] = json!("0.1.0");
+    record["registryDependencies"] = json!([]);
+    record["files"] = json!([]);
+    for field in ["params", "ratings", "notSimulated"] {
+        record[field] = json!([]);
+    }
+    let mut folder = BTreeMap::new();
+    for (rel, bytes) in files {
+        put_file(reg, &mut record, rel, bytes);
+        folder.insert(rel.to_string(), bytes.to_vec());
+    }
+    record["hash"] = json!(folder_hash(&folder));
+    write_record(reg, id, "0.1.0", &record);
+}
+
+/// Lists `count` empty files in `name`'s newest record, at `many/f<i>.txt`. One hash serves
+/// them all, so the record is written in one pass.
+fn add_empty_files(reg: &Path, name: &str, count: usize) {
+    let version = highest_version(reg, name);
+    let path = reg.join(format!("{name}@{version}.json"));
+    let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let empty = sha256_hex(b"");
+    write_fresh(&reg.join("files").join(&empty), b"");
+    let mut lines = BTreeMap::new();
+    for file in record["files"].as_array().unwrap() {
+        lines.insert(
+            file["path"].as_str().unwrap().to_string(),
+            file["sha256"].as_str().unwrap().to_string(),
+        );
+    }
+    let files = record["files"].as_array_mut().unwrap();
+    for i in 0..count {
+        let rel = format!("many/f{i}.txt");
+        files.push(json!({
+            "path": rel,
+            "url": format!("files/{empty}"),
+            "sha256": empty,
+            "bytes": 0,
+            "license": "MIT",
+        }));
+        lines.insert(rel, empty.clone());
+    }
+    let text: String = lines
+        .iter()
+        .map(|(rel, sha)| format!("{sha}  {rel}\n"))
+        .collect();
+    record["hash"] = json!(format!("sha256:{}", sha256_hex(text.as_bytes())));
+    let body = serde_json::to_vec(&record).unwrap();
+    write_fresh(&path, &body);
+    edit_index(reg, |index| {
+        let row = index["items"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["name"] == name && row["version"] == version.as_str())
+            .unwrap();
+        row["sha256"] = json!(sha256_hex(&body));
+        row["bytes"] = json!(body.len());
+    });
+}
+
+/// A 3 MiB leaf placed by 100 parts, each placed by `top`, is 300 MiB once laid out. `orbe add`
+/// refused it, but `orbe part`, which places the part in a scene to read it, copied the leaf's
+/// bytes once per place and ran past a gigabyte with larger leaves. Both lay it out under the
+/// one budget now, and `orbe part` shares the leaf's bytes between its places.
+#[test]
+fn orbe_part_lays_out_a_part_under_the_budget_orbe_add_writes_under() {
+    let big = "0123456789abcdef\n".repeat(3 * 1024 * 1024 / 17);
+    let (_tmp, reg) = cloned_registry();
+    publish_placing(&reg, "leaf", &[]);
+    rewrite_record(&reg, "leaf", |record| {
+        put_file(&reg, record, "big.txt", big.as_bytes());
+    });
+    let middles: Vec<String> = (0..100).map(|i| format!("m{i}")).collect();
+    for middle in &middles {
+        publish_placing(&reg, middle, &["leaf"]);
+    }
+    let middles: Vec<&str> = middles.iter().map(String::as_str).collect();
+    publish_placing(&reg, "top", &middles);
+    let project = tempfile::tempdir().unwrap();
+    for (command, says) in [
+        ("part", "placed with the parts it nests would lay out 314"),
+        ("add", "this install would write 314"),
+    ] {
+        let (code, stdout, stderr) = run_on(project.path(), &[command, "top"], &reg);
+        assert_eq!(code, 1, "{command}: {stdout}{stderr}");
+        assert!(stderr.contains(says), "{command}: {stderr}");
+        assert!(
+            stderr.contains("bytes, and one command lays out at most 256 MiB"),
+            "{command}: {stderr}"
+        );
+        assert!(is_empty(project.path()), "{command}");
+    }
+}
+
+/// The budget counted bytes only, so 10,001 empty files in one record, or a part of 200 empty
+/// files nested 60 times, installed as tens of thousands of files and folders. A record lists
+/// at most 10,000 files, and one command lays out at most 10,000 files and folders.
+#[test]
+fn a_record_or_an_install_of_too_many_files_is_refused() {
+    let project = tempfile::tempdir().unwrap();
+    let (_tmp, reg) = cloned_registry();
+    add_empty_files(&reg, "led-5mm", 10_001);
+    for command in ["add", "part"] {
+        let (code, stdout, stderr) = run_on(project.path(), &[command, "led-5mm"], &reg);
+        assert_eq!(code, 1, "{command}: {stdout}{stderr}");
+        assert!(
+            stderr.contains("led-5mm")
+                && stderr.contains("files, and a record lists at most 10000"),
+            "{command}: {stderr}"
+        );
+        assert!(is_empty(project.path()), "{command}");
+    }
+
+    let (_tmp, reg) = cloned_registry();
+    publish_placing(&reg, "leaf", &[]);
+    add_empty_files(&reg, "leaf", 200);
+    let middles: Vec<String> = (0..60).map(|i| format!("m{i}")).collect();
+    for middle in &middles {
+        publish_placing(&reg, middle, &["leaf"]);
+    }
+    let middles: Vec<&str> = middles.iter().map(String::as_str).collect();
+    publish_placing(&reg, "top", &middles);
+    for (command, says) in [
+        ("part", "placed with the parts it nests would lay out 1"),
+        ("add", "this install would write 1"),
+    ] {
+        let (code, stdout, stderr) = run_on(project.path(), &[command, "top"], &reg);
+        assert_eq!(code, 1, "{command}: {stdout}{stderr}");
+        assert!(stderr.contains(says), "{command}: {stderr}");
+        assert!(
+            stderr.contains("files and folders, and one command lays out at most 10000"),
+            "{command}: {stderr}"
+        );
+        assert!(is_empty(project.path()), "{command}");
+    }
+}
+
+/// A part that ships the parts it places in its own folder, `parts/m/`, `@orbefab/n` in
+/// `parts/m/parts/@orbefab/n/` and a leaf below that, and names none of them in its record. `orbe add` walked only
+/// placements by bare id and the copies records named, so it saw a leaf, and it counted each
+/// part a Block's scene placed on its own. A part holding 1092 parts, and a Block placing one
+/// of 910 parts 1000 times, installed, and `orbe check` then built them all. `orbe add` now
+/// reads the project it would write as `orbe check` reads it, the whole scene at once.
+#[test]
+fn parts_a_part_ships_in_its_own_folder_are_walked_as_check_reads_them() {
+    let part = |id: &str, ty: &str, count: usize| -> String {
+        let parts: Vec<String> = (0..count)
+            .map(|i| format!("\"c{i}\": {{ \"type\": \"{ty}\" }}"))
+            .collect();
+        format!(
+            "{{ \"format\": 11, \"part\": \"{id}\", \"version\": \"0.1.0\", \"title\": \"{id}\", \"license\": \"MIT\",\n  \"parts\": {{ {} }},\n  \"pins\": {{ \"a\": [1] }} }}\n",
+            parts.join(", ")
+        )
+    };
+    let host = |count: usize| -> Vec<(String, String)> {
+        vec![
+            ("part.jsonc".into(), part("host", "m", count)),
+            ("parts/m/part.jsonc".into(), part("m", "@orbefab/n", 10)),
+            (
+                "parts/m/parts/@orbefab/n/part.jsonc".into(),
+                part("n", "leaf", 8),
+            ),
+            (
+                "parts/m/parts/@orbefab/n/parts/leaf/part.jsonc".into(),
+                part("leaf", "", 0),
+            ),
+        ]
+    };
+    let publish = |reg: &Path, count: usize| {
+        let files = host(count);
+        let files: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(rel, text)| (rel.as_str(), text.as_bytes()))
+            .collect();
+        publish_files(reg, "host", &files);
+    };
+
+    let (_tmp, reg) = cloned_registry();
+    publish(&reg, 12);
+    let project = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_within(
+        project.path(),
+        &["add", "host"],
+        &reg,
+        Duration::from_secs(60),
+    );
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("`host` holds 1092 parts at any depth, and a part holds at most 1000"),
+        "{stderr}"
+    );
+    assert!(is_empty(project.path()));
+
+    let (_tmp, reg) = cloned_registry();
+    publish(&reg, 10);
+    rewrite_record(&reg, "uno-button-led", |record| {
+        record["registryDependencies"] = json!(["host@0.1.0"]);
+        let placed: Vec<String> = (0..1000)
+            .map(|i| format!("\"x{i}\": {{ \"type\": \"host\" }}"))
+            .collect();
+        let scene = format!(
+            "{{ \"format\": 4, \"parts\": {{ {} }} }}\n",
+            placed.join(", ")
+        );
+        put_file(&reg, record, "scene.jsonc", scene.as_bytes());
+    });
+    let (code, stdout, stderr) = run_within(
+        project.path(),
+        &["add", "uno-button-led"],
+        &reg,
+        Duration::from_secs(60),
+    );
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains(
+            "the scene holds more than 10000 parts at any depth, and a scene holds at most 10000"
+        ),
+        "{stderr}"
+    );
+    assert!(is_empty(project.path()));
+}
+
+/// A record that names thousands of dependencies made `orbe part` check the whole index once
+/// per dependency, so time grew with the square of the registry. The index is checked once a
+/// command, a row is found by its id, and a record that names more than 1000 dependencies is
+/// refused before any of them is looked at.
+#[expect(clippy::disallowed_methods, reason = "the clock is the measurement")]
+#[test]
+fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
+    let (_tmp, reg) = cloned_registry();
+    publish_part(&reg, "tiny", &part_text("tiny"), &[]);
+    let record = reg.join("tiny@0.1.0.json");
+    edit_index(&reg, |index| {
+        let items = index["items"].as_array_mut().unwrap();
+        let row = items
+            .iter()
+            .find(|row| row["name"] == "tiny")
+            .unwrap()
+            .clone();
+        // 1000 parts whose rows all point at tiny's bytes, and 9000 rows nothing fetches.
+        for i in 0..10_000 {
+            let name = if i < 1000 {
+                format!("d{i}")
+            } else {
+                format!("f{i}")
+            };
+            let url = format!("{name}@0.1.0.json");
+            if i < 1000 {
+                fs::hard_link(&record, reg.join(&url)).unwrap();
+            }
+            let mut row = row.clone();
+            row["name"] = json!(name);
+            row["version"] = json!("0.1.0");
+            row["url"] = json!(url);
+            items.push(row);
+        }
+    });
+    let deps: Vec<String> = (0..1000).map(|i| format!("d{i}")).collect();
+    let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
+    publish_part(&reg, "wide", &part_text("wide"), &deps);
+    let project = tempfile::tempdir().unwrap();
+    let started = std::time::Instant::now();
+    let (code, stdout, stderr) = run_within(
+        project.path(),
+        &["part", "wide"],
+        &reg,
+        Duration::from_secs(120),
+    );
+    assert!(code.is_some(), "{stdout}{stderr}");
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
+
+    let mut deps = deps;
+    deps.push("d1000");
+    publish_part(&reg, "wider", &part_text("wider"), &deps);
+    for command in ["part", "add"] {
+        let (code, stdout, stderr) = run_within(
+            project.path(),
+            &[command, "wider"],
+            &reg,
+            Duration::from_secs(60),
+        );
+        assert_eq!(code, Some(1), "{command}: {stdout}{stderr}");
+        assert!(
+            stderr.contains("names 1001 dependencies, and a record names at most 1000"),
+            "{command}: {stderr}"
+        );
+        assert!(is_empty(project.path()), "{command}");
+    }
+}
+
+/// A part file for `id` that places nothing.
+fn part_text(id: &str) -> String {
+    format!(
+        "{{ \"format\": 11, \"part\": \"{id}\", \"version\": \"0.1.0\", \"title\": \"{id}\", \"license\": \"MIT\", \"pins\": {{ \"a\": [1] }} }}\n"
+    )
 }

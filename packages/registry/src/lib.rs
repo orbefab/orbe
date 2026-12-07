@@ -3,6 +3,7 @@
 //! the JSON Schemas of both records and index. `docs/registry.md` is the contract a client
 //! reads it by.
 
+pub mod budget;
 mod installed;
 mod item;
 pub mod pattern;
@@ -323,6 +324,7 @@ pub fn build(src: &Path) -> Result<Registry, Error> {
     match installed::refusal(&parts, &blocks, &cards) {
         Some(installed::Refusal::Outside(lines)) => return Err(Error::Invalid(lines.join("\n"))),
         Some(installed::Refusal::Check(found)) => return Err(Error::Check(found)),
+        Some(installed::Refusal::Large(line)) => return Err(Error::Invalid(line)),
         None => {}
     }
     let gaps = Gaps {
@@ -796,6 +798,21 @@ fn is_sha256(text: &str) -> bool {
 
 fn head_problem(item: &Item) -> Result<(), String> {
     let head = item.head();
+    // Bounded before any step taken once per file or per dependency.
+    if head.files.len() as u64 > budget::MOST_FILES {
+        return Err(format!(
+            "lists {} files, and a record lists at most {}",
+            head.files.len(),
+            budget::MOST_FILES
+        ));
+    }
+    if head.registry_dependencies.len() > orbe_scene::MOST_INSIDE {
+        return Err(format!(
+            "names {} dependencies, and a record names at most {}",
+            head.registry_dependencies.len(),
+            orbe_scene::MOST_INSIDE
+        ));
+    }
     if !is_item_id(&head.name) {
         return Err(format!(
             "is named `{}`, which is not an id: kebab case, starting with a letter, at most 64 characters",

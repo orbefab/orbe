@@ -7,8 +7,13 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use crate::catalog;
+
+/// File bytes by path, each path in [`normal`] form. A file placed at many paths, such as a
+/// part nested once per part that uses it, is held once.
+type Map = BTreeMap<PathBuf, Arc<[u8]>>;
 
 /// The files a scene is read from, and the part folders a memory Block reads.
 #[derive(Clone, Debug)]
@@ -20,8 +25,10 @@ pub struct Files {
 #[derive(Clone, Debug)]
 enum Store {
     Disk,
-    /// File bytes by path, each path in [`normal`] form.
-    Memory(BTreeMap<PathBuf, Vec<u8>>),
+    Memory(Map),
+    /// These files laid over the disk. A path the map holds, or a folder above one, is read
+    /// from the map, and any other path from disk.
+    Over(Map),
 }
 
 /// What is at a path.
@@ -45,13 +52,25 @@ impl Files {
     /// only through a directory the set contains, and a trailing separator names a directory.
     /// Every folder above a file holds it. There are no links.
     pub fn memory<P: AsRef<Path>>(files: impl IntoIterator<Item = (P, Vec<u8>)>) -> Files {
+        Files::shared(files.into_iter().map(|(path, bytes)| (path, bytes.into())))
+    }
+
+    /// [`Files::memory`], with bytes that may be shared between paths, and with other sets,
+    /// without a copy.
+    pub fn shared<P: AsRef<Path>>(files: impl IntoIterator<Item = (P, Arc<[u8]>)>) -> Files {
         Files {
-            store: Store::Memory(
-                files
-                    .into_iter()
-                    .map(|(path, bytes)| (normal(path.as_ref()), bytes))
-                    .collect(),
-            ),
+            store: Store::Memory(map(files)),
+            catalog: catalog::Source::empty(),
+        }
+    }
+
+    /// These files laid over the disk, as a project will be once they are written: a path the
+    /// set holds, or a folder above one, reads as [`Files::memory`] reads it, and any other
+    /// path reads from disk. A folder both hold lists what each holds. The paths are absolute,
+    /// or relative to the current folder.
+    pub fn over_disk<P: AsRef<Path>>(files: impl IntoIterator<Item = (P, Arc<[u8]>)>) -> Files {
+        Files {
+            store: Store::Over(map(files)),
             catalog: catalog::Source::empty(),
         }
     }
@@ -83,36 +102,26 @@ impl Files {
         match &self.store {
             Store::Disk => fs::metadata(path).ok().map(|meta| disk_kind(&meta)),
             Store::Memory(files) => memory_kind(files, path),
+            Store::Over(files) => memory_kind(files, path)
+                .or_else(|| fs::metadata(path).ok().map(|meta| disk_kind(&meta))),
         }
     }
 
     /// What is at `path` itself, a link not followed.
     pub(crate) fn link_kind(&self, path: &Path) -> Option<Kind> {
         match &self.store {
-            Store::Disk => fs::symlink_metadata(path).ok().map(|meta| {
-                if meta.file_type().is_symlink() {
-                    Kind::Link
-                } else {
-                    disk_kind(&meta)
-                }
-            }),
+            Store::Disk => disk_link_kind(path),
             Store::Memory(files) => memory_kind(files, path),
+            Store::Over(files) => memory_kind(files, path).or_else(|| disk_link_kind(path)),
         }
     }
 
     pub(crate) fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         match &self.store {
             Store::Disk => fs::read(path),
-            Store::Memory(files) => {
-                let path = resolve(files, path)?;
-                match files.get(&path) {
-                    Some(bytes) => Ok(bytes.clone()),
-                    None if lookup_exact(files, &path) == Some(Kind::Dir) => {
-                        Err(io::ErrorKind::IsADirectory.into())
-                    }
-                    None => Err(io::ErrorKind::NotFound.into()),
-                }
-            }
+            Store::Memory(files) => memory_read(files, path),
+            Store::Over(files) if memory_kind(files, path).is_some() => memory_read(files, path),
+            Store::Over(_) => fs::read(path),
         }
     }
 
@@ -144,8 +153,11 @@ impl Files {
             home
         };
         match &self.store {
+            Store::Over(files) if memory_kind(files, path).is_none() => {
+                beneath::read(home, rel, step)
+            }
             Store::Disk => beneath::read(home, rel, step),
-            Store::Memory(_) => {
+            Store::Memory(_) | Store::Over(_) => {
                 let real = self.real(path)?;
                 if !real.starts_with(self.real(home)?) {
                     return Ok(None);
@@ -160,12 +172,14 @@ impl Files {
     pub fn read_to_string(&self, path: &Path) -> io::Result<String> {
         let text = match &self.store {
             Store::Disk => fs::read_to_string(path)?,
-            Store::Memory(_) => String::from_utf8(self.read(path)?).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "stream did not contain valid UTF-8",
-                )
-            })?,
+            Store::Memory(_) | Store::Over(_) => {
+                String::from_utf8(self.read(path)?).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "stream did not contain valid UTF-8",
+                    )
+                })?
+            }
         };
         Ok(strip_bom(text))
     }
@@ -176,19 +190,23 @@ impl Files {
             Store::Disk => fs::read_dir(dir)?
                 .map(|entry| entry.map(|e| e.path()))
                 .collect(),
-            Store::Memory(files) => {
-                let dir = resolve(files, dir)?;
-                match lookup_exact(files, &dir) {
-                    Some(Kind::Dir) => {}
-                    Some(_) => return Err(io::ErrorKind::NotADirectory.into()),
-                    None => return Err(io::ErrorKind::NotFound.into()),
+            Store::Memory(files) => memory_list(files, dir),
+            Store::Over(files) => match memory_list(files, dir) {
+                Ok(mut listed) => {
+                    if let Ok(entries) = fs::read_dir(dir) {
+                        for entry in entries {
+                            let path = entry?.path();
+                            if !listed.contains(&path) {
+                                listed.push(path);
+                            }
+                        }
+                    }
+                    Ok(listed)
                 }
-                let names: BTreeSet<_> = files
-                    .keys()
-                    .filter_map(|path| path.strip_prefix(&dir).ok()?.components().next())
-                    .collect();
-                Ok(names.into_iter().map(|name| dir.join(name)).collect())
-            }
+                Err(_) => fs::read_dir(dir)?
+                    .map(|entry| entry.map(|e| e.path()))
+                    .collect(),
+            },
         }
     }
 
@@ -197,13 +215,8 @@ impl Files {
     pub(crate) fn real(&self, path: &Path) -> io::Result<PathBuf> {
         match &self.store {
             Store::Disk => path.canonicalize(),
-            Store::Memory(files) => {
-                let path = resolve(files, path)?;
-                match lookup_exact(files, &path) {
-                    Some(_) => Ok(path),
-                    None => Err(io::ErrorKind::NotFound.into()),
-                }
-            }
+            Store::Memory(files) => memory_real(files, path),
+            Store::Over(files) => memory_real(files, path).or_else(|_| path.canonicalize()),
         }
     }
 }
@@ -368,13 +381,63 @@ fn disk_kind(meta: &fs::Metadata) -> Kind {
     }
 }
 
-fn memory_kind(files: &BTreeMap<PathBuf, Vec<u8>>, path: &Path) -> Option<Kind> {
+fn map<P: AsRef<Path>>(files: impl IntoIterator<Item = (P, Arc<[u8]>)>) -> Map {
+    files
+        .into_iter()
+        .map(|(path, bytes)| (normal(path.as_ref()), bytes))
+        .collect()
+}
+
+fn disk_link_kind(path: &Path) -> Option<Kind> {
+    fs::symlink_metadata(path).ok().map(|meta| {
+        if meta.file_type().is_symlink() {
+            Kind::Link
+        } else {
+            disk_kind(&meta)
+        }
+    })
+}
+
+fn memory_read(files: &Map, path: &Path) -> io::Result<Vec<u8>> {
+    let path = resolve(files, path)?;
+    match files.get(&path) {
+        Some(bytes) => Ok(bytes.to_vec()),
+        None if lookup_exact(files, &path) == Some(Kind::Dir) => {
+            Err(io::ErrorKind::IsADirectory.into())
+        }
+        None => Err(io::ErrorKind::NotFound.into()),
+    }
+}
+
+fn memory_list(files: &Map, dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let dir = resolve(files, dir)?;
+    match lookup_exact(files, &dir) {
+        Some(Kind::Dir) => {}
+        Some(_) => return Err(io::ErrorKind::NotADirectory.into()),
+        None => return Err(io::ErrorKind::NotFound.into()),
+    }
+    let names: BTreeSet<_> = files
+        .keys()
+        .filter_map(|path| path.strip_prefix(&dir).ok()?.components().next())
+        .collect();
+    Ok(names.into_iter().map(|name| dir.join(name)).collect())
+}
+
+fn memory_real(files: &Map, path: &Path) -> io::Result<PathBuf> {
+    let path = resolve(files, path)?;
+    match lookup_exact(files, &path) {
+        Some(_) => Ok(path),
+        None => Err(io::ErrorKind::NotFound.into()),
+    }
+}
+
+fn memory_kind(files: &Map, path: &Path) -> Option<Kind> {
     lookup_exact(files, &resolve(files, path).ok()?)
 }
 
 /// The file or folder at `path` after `.` and `..`, or the error disk would return.
 /// `..` drops the name before it only when that name is a directory in `files`.
-fn resolve(files: &BTreeMap<PathBuf, Vec<u8>>, path: &Path) -> io::Result<PathBuf> {
+fn resolve(files: &Map, path: &Path) -> io::Result<PathBuf> {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
@@ -395,7 +458,7 @@ fn resolve(files: &BTreeMap<PathBuf, Vec<u8>>, path: &Path) -> io::Result<PathBu
 
 /// Paths sort part by part, so the paths below a folder come right after it, and the first path
 /// from `path` on says whether it is a file, a folder or nothing.
-fn lookup_exact(files: &BTreeMap<PathBuf, Vec<u8>>, path: &Path) -> Option<Kind> {
+fn lookup_exact(files: &Map, path: &Path) -> Option<Kind> {
     if path.as_os_str().is_empty() {
         return (!files.is_empty()).then_some(Kind::Dir);
     }
@@ -407,7 +470,7 @@ fn lookup_exact(files: &BTreeMap<PathBuf, Vec<u8>>, path: &Path) -> Option<Kind>
     }
 }
 
-fn require_dir(files: &BTreeMap<PathBuf, Vec<u8>>, path: &Path) -> io::Result<()> {
+fn require_dir(files: &Map, path: &Path) -> io::Result<()> {
     match lookup_exact(files, path) {
         Some(Kind::Dir) => Ok(()),
         Some(_) => Err(io::ErrorKind::NotADirectory.into()),
@@ -415,11 +478,7 @@ fn require_dir(files: &BTreeMap<PathBuf, Vec<u8>>, path: &Path) -> io::Result<()
     }
 }
 
-fn descend(
-    files: &BTreeMap<PathBuf, Vec<u8>>,
-    mut out: PathBuf,
-    part: Component<'_>,
-) -> io::Result<PathBuf> {
+fn descend(files: &Map, mut out: PathBuf, part: Component<'_>) -> io::Result<PathBuf> {
     if !out.as_os_str().is_empty() {
         require_dir(files, &out)?;
     }
@@ -427,7 +486,7 @@ fn descend(
     Ok(out)
 }
 
-fn parent_dir(files: &BTreeMap<PathBuf, Vec<u8>>, mut out: PathBuf) -> io::Result<PathBuf> {
+fn parent_dir(files: &Map, mut out: PathBuf) -> io::Result<PathBuf> {
     if matches!(out.components().next_back(), Some(Component::Normal(_))) {
         require_dir(files, &out)?;
         out.pop();
@@ -474,6 +533,55 @@ mod tests {
             ("p/parts/led/led.glb", vec![0xff]),
             ("p/parts-b", Vec::new()),
         ])
+    }
+
+    #[test]
+    fn a_set_over_the_disk_reads_its_own_files_first_and_the_disk_for_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("parts/kept")).unwrap();
+        fs::write(root.join("parts/kept/part.jsonc"), b"disk").unwrap();
+        fs::write(root.join("scene.jsonc"), b"disk scene").unwrap();
+        let shared: Arc<[u8]> = Arc::from(&b"memory"[..]);
+        let files = Files::over_disk([
+            (root.join("parts/new/part.jsonc"), shared.clone()),
+            (root.join("parts/new/parts/leaf/part.jsonc"), shared),
+            (root.join("scene.jsonc"), Arc::from(&b"memory scene"[..])),
+        ]);
+        assert_eq!(
+            files.read(&root.join("scene.jsonc")).unwrap(),
+            b"memory scene"
+        );
+        assert_eq!(
+            files
+                .read(&root.join("parts/new/parts/leaf/part.jsonc"))
+                .unwrap(),
+            b"memory"
+        );
+        assert_eq!(
+            files.read(&root.join("parts/kept/part.jsonc")).unwrap(),
+            b"disk"
+        );
+        assert!(files.is_dir(&root.join("parts/new/parts")));
+        assert!(files.is_file(&root.join("parts/kept/part.jsonc")));
+        let mut listed = files.list(&root.join("parts")).unwrap();
+        listed.sort();
+        assert_eq!(listed, [root.join("parts/kept"), root.join("parts/new")]);
+        assert_eq!(
+            files
+                .read_inside(&root.join("parts/new/part.jsonc"), root)
+                .unwrap()
+                .unwrap(),
+            b"memory"
+        );
+        assert_eq!(
+            files
+                .read_inside(&root.join("parts/kept/part.jsonc"), root)
+                .unwrap()
+                .unwrap(),
+            b"disk"
+        );
+        assert!(files.read(&root.join("parts/gone/part.jsonc")).is_err());
     }
 
     #[test]

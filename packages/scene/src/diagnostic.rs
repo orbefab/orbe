@@ -190,6 +190,15 @@ impl Findings {
         self.0[mark..].to_vec()
     }
 
+    /// The message of each finding with `code` pushed after `mark`, in that order.
+    pub(crate) fn messages_since(&self, mark: usize, code: Code) -> Vec<String> {
+        self.0[mark..]
+            .iter()
+            .filter(|finding| finding.code == code)
+            .map(|finding| finding.message.clone())
+            .collect()
+    }
+
     /// Pushes `findings` in order.
     pub(crate) fn extend_from(&mut self, findings: &[Finding]) {
         self.0.extend_from_slice(findings);

@@ -1243,5 +1243,5 @@ fn print_all(closed: &[Result<Done, Refusal>], json: bool) -> ExitCode {
 }
 
 fn print_json(value: &Value) {
-    println!("{}", serde_json::to_string(value).expect("a JSON value"));
+    crate::out::json(value);
 }
