@@ -143,6 +143,7 @@ declare global {
       revoked: Set<string>;
     };
     orbeGlowSpan?: { min: number; max: number };
+    orbeHalo?: { points: number[]; first?: Uint8Array; last?: Uint8Array };
     orbeGlowTimer?: number;
     orbeTurnSpan?: { min: number; max: number };
     lastPointer?: number;

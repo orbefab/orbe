@@ -3,11 +3,12 @@ import { type ThreeEvent, useFrame, useLoader, useThree } from "@react-three/fib
 import { EffectComposer, Outline } from "@react-three/postprocessing";
 import { BlendFunction, SelectiveBloomEffect } from "postprocessing";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { BackSide, type Camera, Color, type Group, type Intersection, Mesh, MeshStandardMaterial, type Object3D, Plane, Raycaster, type Scene, Uniform, Vector2, Vector3, type WebGLRenderer, type WebGLRenderTarget } from "three";
+import { BackSide, Color, type Group, type Intersection, Mesh, MeshStandardMaterial, type Object3D, Plane, Raycaster, Vector2, Vector3, type WebGLRenderer, type WebGLRenderTarget } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, hitOn, type Tag, tagOf } from "./build";
 import { DialPacer, DragAngle, stepsOf } from "./dial";
 import { bloomsOf, litOnly } from "./glow";
+import { PixelBloomEffect, type Shining } from "./pixel-bloom";
 import type { Hovered, HoverStore } from "./hover";
 import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage, Vec3 } from "./protocol";
 import { poseFrame } from "./pose";
@@ -25,9 +26,8 @@ const HOVER = "#e85d04";
  * layer, 10, on the hovered meshes, so bloom must not share it. */
 const BLOOM_LAYER = 11;
 
-/** The render layer bloom reads for an addressable LED. Its glow shows the colour it latched as
- * written, so its brightest channel is at most 1 and a mixed colour's luminance is under
- * BLOOM_LAYER's threshold. */
+/** The render layer bloom reads for an addressable LED. Its bloom reads each LED's own light,
+ * not the frame, so a dim LED blooms in proportion and a highlight never does. */
 const PIXEL_BLOOM_LAYER = 12;
 
 /** Each mesh the scene glows, with its glow material and the layer its bloom reads. */
@@ -46,59 +46,29 @@ function glowMeshes(built: BuiltScene): { mesh: Mesh; material: MeshStandardMate
 }
 
 /** How each layer blooms. A lit LED at its full current has luminance 1, and blooms as its
- * current climbs past that. A lit addressable LED's colour can have a luminance as low as pure
- * blue's 0.07, so its bloom passes anything lit. */
+ * current climbs past that. An addressable LED blooms all of its light, whatever its brightness. */
 const BLOOMS = {
   [BLOOM_LAYER]: { intensity: 1.2, luminanceSmoothing: 0.2, luminanceThreshold: 1 },
-  [PIXEL_BLOOM_LAYER]: { intensity: 1.2, luminanceSmoothing: 0.02, luminanceThreshold: 0.02 },
+  [PIXEL_BLOOM_LAYER]: { intensity: 1.2 },
 } as const;
-
-/** The frame plus the bloom, except on the lit faces the bloom reads. `faces` holds the frame
- * where the nearest surface is on the layer and black elsewhere. A face keeps the colour it was
- * drawn in, which an added halo would push toward white. */
-const FACE_KEEPING_BLOOM = `
-#ifdef FRAMEBUFFER_PRECISION_HIGH
-uniform mediump sampler2D map;
-#else
-uniform lowp sampler2D map;
-#endif
-uniform sampler2D faces;
-uniform float intensity;
-void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
-  vec3 face = texture2D(faces, uv).rgb;
-  float halo = 1.0 - step(1e-4, max(face.r, max(face.g, face.b)));
-  outputColor = vec4(inputColor.rgb + texture2D(map, uv).rgb * intensity * halo, inputColor.a);
-}
-`;
-
-/** An addressable LED's bloom, which adds its halo around the LED and leaves the LED itself in
- * the colour it latched. */
-class PixelBloomEffect extends SelectiveBloomEffect {
-  constructor(scene: Scene, camera: Camera, options: ConstructorParameters<typeof SelectiveBloomEffect>[2]) {
-    super(scene, camera, { ...options, blendFunction: BlendFunction.SET });
-    this.setFragmentShader(FACE_KEEPING_BLOOM);
-    // The masked frame the bloom reads. Its type leaves it out, though every instance has it.
-    const masked = (this as unknown as { renderTargetMasked: WebGLRenderTarget }).renderTargetMasked;
-    this.uniforms.set("faces", new Uniform(masked.texture));
-  }
-}
 
 /** Bloom over the meshes on `layer` only. A depth pass of that layer masks the frame, so a
  * pixel blooms only where the nearest surface is one of those meshes, or a clear lens over one.
  * The background is never such a surface, even where the layer draws nothing. */
-function useBloom(layer: keyof typeof BLOOMS, lit: ReadonlySet<number>): SelectiveBloomEffect {
+function useBloom(layer: keyof typeof BLOOMS, lit: ReadonlySet<number>, shining: readonly Shining[]): SelectiveBloomEffect {
   const scene = useThree((state) => state.scene);
   const camera = useThree((state) => state.camera);
   const bloom = useMemo(() => {
     const options = { blendFunction: BlendFunction.ADD, mipmapBlur: true, ...BLOOMS[layer] };
-    const effect = layer === PIXEL_BLOOM_LAYER ? new PixelBloomEffect(scene, camera, options) : new SelectiveBloomEffect(scene, camera, options);
+    const effect =
+      layer === PIXEL_BLOOM_LAYER ? new PixelBloomEffect(scene, camera, shining, options) : new SelectiveBloomEffect(scene, camera, options);
     effect.selection.layer = layer;
     effect.ignoreBackground = true;
     // The blurred halo the frame adds. Its type leaves the target out, though every instance has it.
     const halo = (effect.mipmapBlurPass as unknown as { renderTarget: WebGLRenderTarget }).renderTarget;
     litOnly(effect, () => lit.has(layer), (renderer) => blank(renderer, halo));
     return effect;
-  }, [scene, camera, layer, lit]);
+  }, [scene, camera, layer, lit, shining]);
   useEffect(() => () => bloom.dispose(), [bloom]);
   // The mask turns depth into distance with the camera's near and far planes, and it copies
   // them only when told. The near plane moves with the orbit distance, so copy it each time.
@@ -122,12 +92,25 @@ function blank(renderer: WebGLRenderer, target: WebGLRenderTarget): void {
   renderer.setClearColor(colour, alpha);
 }
 
-function Bloom({ layer, lit }: { layer: keyof typeof BLOOMS; lit: ReadonlySet<number> }) {
-  return <primitive object={useBloom(layer, lit)} />;
+function Bloom({ layer, lit, shining }: { layer: keyof typeof BLOOMS; lit: ReadonlySet<number>; shining: readonly Shining[] }) {
+  return <primitive object={useBloom(layer, lit, shining)} />;
 }
 
-/** The hover outline and the blooms. `lit` holds the bloom layers with a mesh on them this frame. */
-function Effects({ hover, leds, pixels, lit }: { hover: HoverStore; leds: boolean; pixels: boolean; lit: ReadonlySet<number> }) {
+/** The hover outline and the blooms. `lit` holds the bloom layers with a mesh on them this frame,
+ * and `shining` the addressable LEDs lit. */
+function Effects({
+  hover,
+  leds,
+  pixels,
+  lit,
+  shining,
+}: {
+  hover: HoverStore;
+  leds: boolean;
+  pixels: boolean;
+  lit: ReadonlySet<number>;
+  shining: readonly Shining[];
+}) {
   const hovered = useSyncExternalStore(hover.subscribe, hover.get);
   const target = hovered?.object;
   const selection = useMemo(() => {
@@ -139,8 +122,8 @@ function Effects({ hover, leds, pixels, lit }: { hover: HoverStore; leds: boolea
   }, [target]);
   return (
     <EffectComposer autoClear={false} multisampling={0}>
-      {leds ? <Bloom layer={BLOOM_LAYER} lit={lit} /> : null}
-      {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} lit={lit} /> : null}
+      {leds ? <Bloom layer={BLOOM_LAYER} lit={lit} shining={shining} /> : null}
+      {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       <Outline
         blur
         edgeStrength={6}
@@ -293,16 +276,21 @@ export function SceneView({
 
   const glowing = useMemo(() => glowMeshes(built), [built]);
   const lit = useMemo(() => new Set<number>(), []);
+  const shining = useMemo<Shining[]>(() => [], []);
   useFrame(() => {
     poseFrame(built, frame.current, ledPeak.current, screens.current);
-    // A glow mesh is on its bloom layer only from intensity 1 up, its full current or a
-    // channel at 255. Below that, a highlight on it or on the lens over it would bloom from
-    // some angles, and the LED would read as lit.
+    // An LED lit by its current is on its bloom layer only from intensity 1 up, its full
+    // current. Below that, a highlight on it or on the lens over it would bloom from some
+    // angles, and the LED would read as lit. An addressable LED's bloom reads only its own
+    // light, so it is on its layer whenever it is lit at all.
     lit.clear();
+    shining.length = 0;
     for (const { mesh, material, layer } of glowing) {
-      if (material.emissiveIntensity >= 1) {
+      const on = layer === PIXEL_BLOOM_LAYER ? material.emissiveIntensity > 0 : material.emissiveIntensity >= 1;
+      if (on) {
         mesh.layers.enable(layer);
         lit.add(layer);
+        if (layer === PIXEL_BLOOM_LAYER) shining.push({ mesh, material });
       } else mesh.layers.disable(layer);
     }
   });
@@ -586,7 +574,7 @@ export function SceneView({
         ))}
       </group>
       <StageFloor boxes={built.boxes} colours={colours} />
-      <Effects hover={hover} leds={blooms.leds} lit={lit} pixels={blooms.pixels} />
+      <Effects hover={hover} leds={blooms.leds} lit={lit} pixels={blooms.pixels} shining={shining} />
     </>
   );
 }

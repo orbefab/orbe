@@ -30,6 +30,12 @@ function encoded(linear: number): number {
   return linear < 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055;
 }
 
+/** The duty, 0 to 1, of an addressable LED whose glow `pixelGlow` gave `intensity`: the light the
+ * LED gives off, which its halo spreads. 128 of 255 is 0.5, so its halo is half of full's. */
+export function pixelDuty(intensity: number): number {
+  return intensity <= 0.04045 ? intensity / 12.92 : ((intensity + 0.055) / 1.055) ** 2.4;
+}
+
 /** The bloom passes a scene's glows need: one for LEDs lit by their current, one for addressable
  * LEDs. A scene mounts only those, so it pays for no pass it has nothing to bloom with. */
 export function bloomsOf(glows: readonly { readonly by: { readonly kind: string } }[]): { leds: boolean; pixels: boolean } {

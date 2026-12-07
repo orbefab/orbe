@@ -1,6 +1,6 @@
 import { Color, SRGBColorSpace } from "three";
 import { expect, test } from "vitest";
-import { bloomsOf, glowColour, glowIntensity, litColour, litOnly, pixelGlow, shownCurrent } from "./glow";
+import { bloomsOf, glowColour, glowIntensity, litColour, litOnly, pixelDuty, pixelGlow, shownCurrent } from "./glow";
 
 test("a pulse that has already fallen still draws at its peak, once", () => {
   expect(shownCurrent(0, 0.01)).toBe(0.01);
@@ -79,6 +79,21 @@ test.each([
   const canvas = shown(into, pixelGlow(rgb, into), lens);
   const others = canvas.filter((_, channel) => channel !== lead);
   expect((canvas[lead] as number) - Math.max(...others), `${canvas}`).toBeGreaterThan(48);
+});
+
+// The halo spreads the light the LED gives, so it grows with the duty a level at a time: from
+// nothing at 0, through half at 128, to all of it at 255, with no step bigger than the first.
+test("an addressable LED's duty climbs a level at a time from 0 to 1", () => {
+  const into = new Color();
+  const duty = (level: number) => pixelDuty(pixelGlow([level, 0, 0], into));
+  expect(duty(0)).toBe(0);
+  expect(duty(255)).toBe(1);
+  expect(duty(128)).toBeCloseTo(128 / 255, 4);
+  for (let level = 1; level <= 255; level += 1) {
+    const step = duty(level) - duty(level - 1);
+    expect(step, `level ${level}`).toBeGreaterThan(0);
+    expect(step, `level ${level}`).toBeLessThan(1.01 / 255);
+  }
 });
 
 test("an addressable LED that is black, or not latched yet, does not glow", () => {
