@@ -11,7 +11,9 @@
 //! attached. `SERIAL_OUT_EP_DATA_AVAIL` reads 1 while one is, and a load of EP1 takes it. EP1
 //! reads 0 while none is.
 //!
-//! `SERIAL_IN_EMPTY` latches at reset and when the host finishes reading a committed packet.
+//! `SERIAL_IN_EMPTY` latches at reset, with a host or without one, since its reset value is 1
+//! (IDF v5.5.5 `soc/esp32s3/register/soc/usb_serial_jtag_reg.h`, `SERIAL_IN_EMPTY_INT_RAW`
+//! `default: 1'b1`), and when the host finishes reading a committed packet.
 //! `IN_TOKEN_REC_IN_EP1` latches when the host finishes reading a committed packet and once a
 //! 1 ms USB frame has started after that bit was last cleared while attached.
 //! `SERIAL_OUT_RECV_PKT` latches when a byte has arrived after that bit was last cleared while
@@ -791,6 +793,18 @@ mod tests {
             );
             assert_eq!(usb.read(Tick(5), CONF0), Some(CONF0_RESET));
         }
+    }
+
+    /// `SERIAL_IN_EMPTY_INT_RAW` resets to 1 whether or not a host is on D+/D-, and the boot
+    /// ROM's console writes (`usb_uart_device_tx_one_char`) never clear it. Without a host only
+    /// SOF and `IN_TOKEN_REC_IN_EP1` stay low.
+    #[test]
+    fn with_no_host_in_empty_still_reads_set_from_reset() {
+        let mut usb = UsbSerialJtag::default();
+        usb.set_host(Tick(0), false);
+        assert_eq!(usb.read(Tick(0), 0x08), Some(IN_EMPTY));
+        assert_eq!(usb.read(Tick(3 * FRAME), 0x08), Some(IN_EMPTY));
+        assert_eq!(usb.reset().read(Tick(0), 0x08), Some(IN_EMPTY));
     }
 
     #[test]
