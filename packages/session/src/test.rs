@@ -81,13 +81,13 @@ pub fn run_with(
     step_budget: Duration,
     on_step: &mut dyn FnMut(StepUpdate<'_>),
 ) -> Report {
-    let mut live = Live::new(file.display().to_string(), files);
+    let mut live = Live::new(file.display().to_string(), files.clone());
     let mut scenes = Vec::new();
     let mut lines = Vec::new();
     let mut checked = false;
     let parsed: Vec<_> = text
         .lines()
-        .map(|line| Command::parse(line, root))
+        .map(|line| Command::parse(line, root).and_then(|c| own_scene(&files, c, root)))
         .collect();
     for (index, line) in text.lines().enumerate() {
         let line_number = index + 1;
@@ -212,31 +212,79 @@ fn ahead(lines: &[Result<Option<Command>, String>], now_ps: u64) -> Vec<(Command
     planned
 }
 
+/// The command as a test runs it: an `open` names a scene in the test's project folder `root`
+/// by its file name, and that scene is inside the folder, so a test reads only its own
+/// project.
+fn own_scene(
+    files: &Files,
+    command: Option<Command>,
+    root: &Path,
+) -> Result<Option<Command>, String> {
+    let Some(Command::Open(scene)) = &command else {
+        return Ok(command);
+    };
+    let written = scene.strip_prefix(root).unwrap_or(scene);
+    let mut names = written.components().filter(|c| *c != Component::CurDir);
+    let by_name = matches!(
+        (names.next(), names.next()),
+        (Some(Component::Normal(_)), None)
+    );
+    if by_name && !matches!(files.reach_inside(scene, root), Ok(None)) {
+        return Ok(command);
+    }
+    Err(format!(
+        "`{}` is not a scene in the project's folder, and a test opens only those, by name, such as `open scene.jsonc`",
+        written.display()
+    ))
+}
+
 /// A test file and its project folder, as paths from the working folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Located {
     pub file: PathBuf,
     pub root: PathBuf,
+    /// The file as a path from `root`, the one read.
+    pub rel: PathBuf,
 }
 
-/// Finds a test file's project from `real`, its path with every symlink resolved: the nearest
-/// folder above it that holds `scene.jsonc` or a `parts/` folder, as `orbe add` finds one. The file
-/// must sit under that folder's `tests/`, resolved too, so a linked `tests/` is its target.
-/// `named` is the path as given, and `cwd` is the working folder, resolved. A refusal is its
-/// message and hint.
-pub fn locate(real: &Path, named: &Path, cwd: &Path) -> Result<Located, (String, String)> {
-    let really = format!("its real path is {}; ", real.display());
-    let Some(project) = real.ancestors().skip(1).find(|dir| is_project(dir)) else {
+impl Located {
+    /// The test's text, read only inside its project the way a scene's files are. `Ok(None)`
+    /// when a link leads it out of the project.
+    pub fn read(&self, files: &Files) -> std::io::Result<Option<String>> {
+        let root = &self.root;
+        files.read_to_string_inside(&root.join(&self.rel), root)
+    }
+}
+
+/// Finds a test file's project from `named`, the path as given, and `cwd`, the working folder,
+/// resolved: the nearest folder above the named path that holds `scene.jsonc` or a `parts/`
+/// folder, as `orbe add` finds one. The file must sit under that folder's `tests/`, as each
+/// is reached inside the project, so a `tests/` that is a link to a folder in the project is
+/// its target, and one that leads out of the project holds no test. A refusal is its message
+/// and hint.
+pub fn locate(named: &Path, cwd: &Path) -> Result<Located, (String, String)> {
+    let path = lexical(&cwd.join(named));
+    let at = format!("its path is {}; ", path.display());
+    let Some(project) = path.ancestors().skip(1).find(|dir| is_project(dir)) else {
         return Err((
             format!("{} is in no orbe project", named.display()),
             format!(
-                "{really}no folder above it holds scene.jsonc or parts/; put it in the project's tests/ folder, beside scene.jsonc"
+                "{at}no folder above it holds scene.jsonc or parts/; put it in the project's tests/ folder, beside scene.jsonc"
             ),
         ));
     };
     let root = shown(project, cwd);
-    let tests = project.join("tests");
-    if !real.starts_with(tests.canonicalize().unwrap_or(tests)) {
+    let files = Files::disk();
+    let folder = |dir: &Path| match files.reach_inside(dir, project) {
+        Ok(Some((orbe_scene::Kind::Dir, real))) => Some(real),
+        _ => None,
+    };
+    let holder = path.parent().unwrap_or(project);
+    let in_tests = match (folder(&project.join("tests")), folder(holder)) {
+        (Some(tests), Some(holder)) => holder.starts_with(tests),
+        _ => false,
+    };
+    if !in_tests {
         let named_root = if root.as_os_str().is_empty() {
             Path::new(".")
         } else {
@@ -245,16 +293,34 @@ pub fn locate(real: &Path, named: &Path, cwd: &Path) -> Result<Located, (String,
         return Err((
             format!("{} is not in its project's tests/ folder", named.display()),
             format!(
-                "{really}its project is {}, the nearest folder above it with scene.jsonc or parts/; put the file in {}/",
+                "{at}its project is {}, the nearest folder above it with scene.jsonc or parts/; put the file in {}/",
                 named_root.display(),
                 root.join("tests").display()
             ),
         ));
     }
     Ok(Located {
-        file: shown(real, cwd),
+        file: shown(&path, cwd),
+        rel: path.strip_prefix(project).unwrap_or(&path).to_path_buf(),
         root,
     })
+}
+
+/// `path` with each `.` dropped and each `..` applied to the name before it.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
+            {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
 }
 
 /// The working folder with every symlink resolved, which a relative path starts from.

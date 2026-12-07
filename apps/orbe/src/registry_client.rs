@@ -1740,8 +1740,9 @@ fn place_all(
 /// Each file `orbe add` writes for part `id` at `version`, by its path in the part's folder:
 /// the part's own files, and a copy of each part it uses in `parts/<dep>/`. Run after
 /// [`refuse_large`], which found the parts nest as parts may and the files fit. Two paths that
-/// are one file on a disk that ignores case, such as a part's own `PARTS/led/part.jsonc` beside
-/// the copy of `led` it uses, are refused.
+/// are one file or folder on a disk that ignores case, such as a part's own
+/// `PARTS/led/part.jsonc` or its file `PARTS` beside the copy of `led` it uses in
+/// `parts/led/`, are refused.
 fn layout(id: &str, version: &str, forest: &Forest) -> Result<Vec<(String, Bytes)>, Fail> {
     fn walk(
         prefix: &str,
@@ -1773,19 +1774,38 @@ fn layout(id: &str, version: &str, forest: &Forest) -> Result<Vec<(String, Bytes
     }
     let mut out = Vec::new();
     walk("", id, version, forest, &mut out)?;
-    let mut folded = BTreeMap::new();
+    // Each name laid out, a file or a folder above one, by its case-folded path, with the
+    // file that lays it out. A folder is its path with a trailing `/`.
+    let mut folded: BTreeMap<String, (&str, &str)> = BTreeMap::new();
     for (rel, _) in &out {
-        if let Some(other) = folded.insert(rel.to_lowercase(), rel)
-            && other != rel
-        {
-            return Err(fail(
-                "registry",
+        let folders = rel.match_indices('/').map(|(at, _)| &rel[..=at]);
+        for name in folders.chain([rel.as_str()]) {
+            let key = name.trim_end_matches('/').to_lowercase();
+            let Some((seen, by)) = folded.insert(key, (name, rel)) else {
+                continue;
+            };
+            if seen == name {
+                continue;
+            }
+            let message = if by.to_lowercase() == rel.to_lowercase() {
                 format!(
-                    "`{id}` would lay out `parts/{id}/{other}` and `parts/{id}/{rel}`, which are one file on a disk that ignores case. nothing was written"
-                ),
-                "",
-                FAILED,
-            ));
+                    "`{id}` would lay out `parts/{id}/{by}` and `parts/{id}/{rel}`, which are one file on a disk that ignores case. nothing was written"
+                )
+            } else {
+                let what = |name: &str| {
+                    if name.ends_with('/') {
+                        format!("the folder `{name}`")
+                    } else {
+                        format!("the file `{name}`")
+                    }
+                };
+                format!(
+                    "`{id}` would lay out `parts/{id}/{by}` and `parts/{id}/{rel}`, and a disk that ignores case holds {} and {} at one name. nothing was written",
+                    what(seen),
+                    what(name)
+                )
+            };
+            return Err(fail("registry", message, "", FAILED));
         }
     }
     Ok(out)

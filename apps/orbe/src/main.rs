@@ -539,8 +539,8 @@ fn show(_session: Option<&str>, _json: bool, _browser: bool) -> ExitCode {
 }
 
 /// Every test file the paths name, with its project folder: a file itself, or a folder's
-/// tests/*.test, sorted.
-fn test_files(paths: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, (u8, String, String)> {
+/// tests/*.test, sorted. A folder's tests/ is listed only inside that folder.
+fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, String)> {
     let paths = if paths.is_empty() {
         vec![PathBuf::from(".")]
     } else {
@@ -560,22 +560,20 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, (u8, String,
             "name a .test file or a project folder".to_string(),
         )
     };
-    let locate = |named: &Path| {
-        let real = named.canonicalize().map_err(|_| missing(named))?;
-        test::locate(&real, named, &cwd)
-            .map(|found| (found.file, found.root))
-            .map_err(|(message, hint)| (USAGE, message, hint))
-    };
+    let locate =
+        |named: &Path| test::locate(named, &cwd).map_err(|(message, hint)| (USAGE, message, hint));
+    let disk = Files::disk();
     let mut files = Vec::new();
     for path in &paths {
-        let real = path.canonicalize().map_err(|_| missing(path))?;
-        if real.is_file() {
+        let meta = std::fs::metadata(path).map_err(|_| missing(path))?;
+        if meta.is_file() {
             files.push(locate(path)?);
             continue;
         }
-        if !real.is_dir() {
+        if !meta.is_dir() {
             return Err(missing(path));
         }
+        let real = path.canonicalize().map_err(|_| missing(path))?;
         let tests = real.join("tests");
         let shown = test::shown(&tests, &cwd);
         let unreadable = |error: std::io::Error| {
@@ -585,16 +583,32 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, (u8, String,
                 "make the folder readable".to_string(),
             )
         };
-        let entries = match std::fs::read_dir(&tests) {
-            Ok(entries) => entries.collect::<Result<Vec<_>, _>>().map_err(unreadable)?,
+        let entries = match disk.list_inside(&tests, &real) {
+            Ok(Some(entries)) => entries,
+            Ok(None) => {
+                return Err((
+                    USAGE,
+                    format!(
+                        "{} is a link that leads out of the project's folder, and orbe runs only the project's own tests",
+                        shown.display()
+                    ),
+                    "copy the tests into the project's tests/ folder".to_string(),
+                ));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(unreadable(error)),
         };
-        // A directory may be named `name.test`. It is not a test file.
+        // A directory may be named `name.test`. It is not a test file. A link that leads out
+        // of the folder is kept, so reading it refuses it by name.
         let mut found: Vec<PathBuf> = entries
             .into_iter()
-            .map(|entry| entry.path())
-            .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "test"))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "test"))
+            .filter(|path| {
+                matches!(
+                    disk.reach_inside(path, &real),
+                    Ok(Some((orbe_scene::Kind::File, _)) | None)
+                )
+            })
             .map(|path| test::shown(&path, &cwd))
             .collect();
         if found.is_empty() {
@@ -693,9 +707,19 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
     };
     let progress_after = step_progress_after();
     let mut reports = Vec::new();
-    for (file, root) in &files {
-        let text = match Files::disk().read_to_string(file) {
-            Ok(text) => text,
+    for located in &files {
+        let (file, root) = (&located.file, &located.root);
+        let text = match located.read(&Files::disk()) {
+            Ok(Some(text)) => text,
+            Ok(None) => {
+                return io_exit(
+                    &format!(
+                        "{}: it is a link that leads out of the project's folder, and orbe runs only the project's own tests",
+                        file.display()
+                    ),
+                    json,
+                );
+            }
             Err(error) => return io_exit(&format!("{}: {error}", file.display()), json),
         };
         let mut reported_progress = false;

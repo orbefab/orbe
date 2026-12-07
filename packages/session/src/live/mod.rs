@@ -190,12 +190,13 @@ impl Live {
 
     /// `run`, with `during` called after each slice of a `step`. A break stops the step there
     /// with `cancelled`. Slicing changes no result, so the session stands where a shorter
-    /// step would have left it.
+    /// step would have left it. Each command reads files within its own byte budget.
     pub fn run_with(
         &mut self,
         command: &Command,
         during: &mut dyn FnMut(&Progress) -> ControlFlow<()>,
     ) -> Reply {
+        orbe_scene::begin_command();
         let result = match (command, &mut self.open) {
             (Command::Open(scene), _) => self.open(scene),
             (Command::Close, Some(open)) => {

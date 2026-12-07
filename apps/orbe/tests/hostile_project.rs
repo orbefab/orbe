@@ -467,3 +467,206 @@ fn a_hint_quotes_only_the_start_of_a_long_word() {
     );
     assert!(stdout.len() < 2000, "{} bytes", stdout.len());
 }
+
+/// A folder beside `project` holding a file with a secret, another project whose test prints
+/// it, and `project` with a scene and a test folder.
+fn with_outside(outer: &Path, secret: &str) -> std::path::PathBuf {
+    write(&outer.join("away/secret.txt"), &format!("{secret}\n"));
+    write(&outer.join("away/other/scene.jsonc"), "{}\n");
+    write(
+        &outer.join("away/other/tests/secret.test"),
+        &format!("bogus_{secret}\n"),
+    );
+    let root = outer.join("project");
+    write(&root.join("scene.jsonc"), &scene(&[]));
+    fs::create_dir_all(root.join("tests")).unwrap();
+    root
+}
+
+/// `orbe test` opened the scene a test's `open` named wherever it was, through an absolute
+/// path, a `..` or a folder that was a link out of the project, and a finding quoted the file.
+/// It read a `tests/` that was a link to another project's, and a test file that was a link
+/// out, and printed what they held. A test now opens only a scene in its project's folder, by
+/// name, and reads its tests only inside the project.
+#[test]
+fn orbe_test_reads_nothing_outside_the_project() {
+    let secret = "123SECRET_LEAK_TOKEN";
+    let outer = tempfile::tempdir().unwrap();
+    let outer = outer.path().canonicalize().unwrap();
+    let root = with_outside(&outer, secret);
+    let away = outer.join("away/secret.txt");
+    symlink(outer.join("away"), root.join("sub")).unwrap();
+    symlink(&away, root.join("link.jsonc")).unwrap();
+    for open in [
+        away.display().to_string(),
+        "../away/secret.txt".into(),
+        "sub/secret.txt".into(),
+        "link.jsonc".into(),
+    ] {
+        write(&root.join("tests/a.test"), &format!("open {open}\n"));
+        let (code, stdout, stderr) = run_within(&root, &["test"], Duration::from_secs(60));
+        assert_eq!(code, Some(2), "{open}: {stdout}{stderr}");
+        assert!(
+            !stdout.contains("SECRET") && !stderr.contains("SECRET"),
+            "{open}: {stdout}{stderr}"
+        );
+        assert!(
+            stdout.contains("is not a scene in the project's folder"),
+            "{open}: {stdout}{stderr}"
+        );
+    }
+
+    let other = outer.join("away/other/tests");
+    for linked in ["tests", "tests/a.test", "tests/b.test"] {
+        let root = with_outside(&outer.join(linked.replace('/', "-")), secret);
+        let at = root.join(linked);
+        let target = match linked {
+            "tests" => other.clone(),
+            "tests/a.test" => other.join("secret.test"),
+            _ => away.clone(),
+        };
+        let _ = fs::remove_dir_all(&at);
+        symlink(&target, &at).unwrap();
+        // A folder named on the command line is read as named, so `tests` itself is not.
+        let named = if linked == "tests" { "." } else { linked };
+        for args in [&["test"][..], &["test", "--json"], &["test", named]] {
+            let (code, stdout, stderr) = run_within(&root, args, Duration::from_secs(60));
+            assert!(
+                code.is_some_and(|code| code != 0),
+                "{linked} {args:?}: {stdout}{stderr}"
+            );
+            assert!(
+                !stdout.contains("SECRET") && !stderr.contains("SECRET"),
+                "{linked} {args:?}: {stdout}{stderr}"
+            );
+            assert!(
+                !stdout.contains("away") && !stderr.contains("away"),
+                "{linked} {args:?}: {stdout}{stderr}"
+            );
+        }
+    }
+}
+
+/// Makes `path` a file of `bytes` bytes that takes no room on the disk.
+fn sparse(path: &Path, bytes: u64) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::File::create(path).unwrap().set_len(bytes).unwrap();
+}
+
+/// Each file was read up to 256 MiB, but `orbe check` and `orbe registry build` held every file
+/// they read, so a few large files that take no room on the disk filled the memory, and the
+/// run aborted when an allocation failed. One command now reads at most 256 MiB in all, and
+/// says so.
+#[test]
+fn one_command_reads_at_most_its_budget_across_every_file() {
+    let big = 130 * 1024 * 1024;
+    let capped = |dir: &Path, args: &[&str]| {
+        let mut command = Command::new("sh");
+        command
+            .args([
+                "-c",
+                "ulimit -v 655360 2>/dev/null; exec \"$0\" \"$@\"",
+                env!("CARGO_BIN_EXE_orbe"),
+            ])
+            .args(args);
+        run_command(command, dir, Duration::from_secs(60))
+    };
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let ids: Vec<String> = (0..6).map(|i| format!("p{i}")).collect();
+    for id in &ids {
+        sparse(&root.join(format!("parts/{id}/part.jsonc")), big);
+    }
+    write(&root.join("scene.jsonc"), &scene(&ids));
+    let (code, stdout, stderr) = capped(root, &["check"]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("past 256 MiB, the most orbe reads in one command\n  hint: the files of a real project come to a few MB; remove what is larger"),
+        "{stdout}{stderr}"
+    );
+
+    let src = root.join("src");
+    write(
+        &src.join("registry.jsonc"),
+        "{ \"format\": 1, \"name\": \"@x\" }\n",
+    );
+    write(&src.join("parts/p0/part.jsonc"), &part("p0", &[]));
+    for i in 0..6 {
+        sparse(&src.join(format!("parts/p0/b{i}.bin")), big);
+    }
+    let (code, stdout, stderr) = capped(root, &["registry", "build", "src", "out"]);
+    assert_eq!(code, Some(3), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("past 256 MiB, the most orbe reads in one command"),
+        "{stdout}{stderr}"
+    );
+}
+
+/// `orbe check` looked for a part's folder and listed it through a `parts/` or a part folder
+/// that was a link out of the project, before the read that refused it, and a `./` path to a
+/// part through such a link. What it said told whether a name out there was a folder, a file
+/// or nothing, and whether it could be read. Every part reached through a link out is now
+/// refused the same way, and nothing out there is looked at.
+#[test]
+fn orbe_check_tells_nothing_of_what_is_outside_the_project() {
+    use std::os::unix::fs::PermissionsExt;
+    let outer = tempfile::tempdir().unwrap();
+    let away = outer.path().join("away");
+    write(&away.join("exists-dir/note.txt"), "x\n");
+    write(&away.join("exists-file"), "x\n");
+    write(&away.join("exists.jsonc"), "x\n");
+    let locked = outer.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    let names = ["exists-dir", "exists-file", "absent-name"];
+    let check = |root: &Path| {
+        let (code, stdout, stderr) = run_within(root, &["check"], Duration::from_secs(60));
+        assert_eq!(code, Some(1), "{stdout}{stderr}");
+        stdout
+    };
+
+    let root = outer.path().join("parts-out");
+    write(&root.join("scene.jsonc"), &scene(&names.map(String::from)));
+    symlink(&away, root.join("parts")).unwrap();
+    let stdout = check(&root);
+    for name in names {
+        assert!(
+            stdout.contains(&format!(
+                "`parts/{name}/part.jsonc` is outside the project's folder"
+            )),
+            "{name}: {stdout}"
+        );
+    }
+    assert!(!stdout.contains("part_missing"), "{stdout}");
+
+    for linked in ["parts", "parts/p0"] {
+        let root = outer.path().join(linked.replace('/', "-"));
+        write(&root.join("scene.jsonc"), &scene(&["p0".into()]));
+        fs::create_dir_all(root.join("parts")).unwrap();
+        let _ = fs::remove_dir(root.join(linked));
+        symlink(&locked, root.join(linked)).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let stdout = check(&root);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!stdout.contains("Permission denied"), "{linked}: {stdout}");
+        assert!(
+            stdout.contains("`parts/p0/part.jsonc` is outside the project's folder"),
+            "{linked}: {stdout}"
+        );
+    }
+
+    let root = outer.path().join("path-out");
+    write(
+        &root.join("scene.jsonc"),
+        &scene(&["./sub/exists.jsonc".into(), "./sub/absent.jsonc".into()]),
+    );
+    symlink(&away, root.join("sub")).unwrap();
+    let stdout = check(&root);
+    for name in ["exists", "absent"] {
+        assert!(
+            stdout.contains(&format!(
+                "`./sub/{name}.jsonc` is outside the project's folder"
+            )),
+            "{name}: {stdout}"
+        );
+    }
+}

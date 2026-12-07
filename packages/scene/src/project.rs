@@ -384,6 +384,8 @@ impl<'a> Loader<'a> {
                 let shown = display(self.sources.root(), path);
                 let hint = if error.kind() == io::ErrorKind::PermissionDenied {
                     chmod_hint(self.hint_at.as_deref(), Path::new(&shown), false)
+                } else if error.kind() == io::ErrorKind::FileTooLarge {
+                    "the files of a real project come to a few MB; remove what is larger".into()
                 } else {
                     "check that the path exists and is readable".into()
                 };
@@ -398,27 +400,27 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// `parts/` exists and cannot be listed. One finding names that directory. A later
-    /// catalog id is not `part_missing`: the copy may be there, and `orbe add` cannot see it.
+    /// `parts/` is a folder inside the project and cannot be listed. One finding names that
+    /// directory. A later catalog id is not `part_missing`: the copy may be there, and
+    /// `orbe add` cannot see it.
     fn note_parts_dir(&mut self, root: &Path) {
         let parts = root.join("parts");
-        if !self.files.is_dir(&parts) {
+        if self.files.kind_inside(&parts, root) != Some(Kind::Dir) {
             return;
         }
-        if let Err(error) = self.files.list(&parts) {
+        if let Err(error) = self.files.list_inside(&parts, root) {
             self.parts_unreadable = true;
             self.note_unreadable(&parts, &error);
         }
     }
 
-    /// A directory that could not be listed, or a file that could not be read. A directory
-    /// needs search permission as well as read, so its hint is `chmod u+rx`.
+    /// A directory that could not be listed. A directory needs search permission as well as
+    /// read, so the hint is `chmod u+rx`.
     fn note_unreadable(&mut self, path: &Path, error: &io::Error) {
         let file = self.sources.add(path, String::new());
         let shown = display(self.sources.root(), path);
-        let directory = self.files.is_dir(path);
         let hint = if error.kind() == io::ErrorKind::PermissionDenied {
-            chmod_hint(self.hint_at.as_deref(), Path::new(&shown), directory)
+            chmod_hint(self.hint_at.as_deref(), Path::new(&shown), true)
         } else {
             "check that the path exists and is readable".into()
         };
@@ -486,11 +488,14 @@ impl<'a> Loader<'a> {
                         }
                         self.load_part_from(&path, None, id.clone(), true, span)
                     } else {
+                        let Some(home) = self.store.home(&root) else {
+                            continue;
+                        };
                         let mut opened = None;
                         let mut gap = None;
                         for folder in self.id_folders(owner, owner_path, &id) {
-                            if self.files.is_dir(&folder)
-                                && let Err(error) = self.files.list(&folder)
+                            if self.files.kind_inside(&folder, &home) == Some(Kind::Dir)
+                                && let Err(error) = self.files.list_inside(&folder, &home)
                             {
                                 self.note_unreadable(&folder, &error);
                                 opened = None;
@@ -498,10 +503,19 @@ impl<'a> Loader<'a> {
                                 break;
                             }
                             let path = folder.join("part.jsonc");
-                            if self.files.is_file(&path) {
-                                let real = self.files.real(&path).unwrap_or(path.clone());
-                                opened = Some((real, path));
-                                break;
+                            match self.files.reach_inside(&path, &home) {
+                                Ok(Some((Kind::File, real))) => {
+                                    opened = Some((real, path));
+                                    break;
+                                }
+                                // A part file reached through a link that leaves `home` is
+                                // refused as one outside, whatever is there, so nothing
+                                // outside is looked at.
+                                Ok(None) => {
+                                    opened = Some((path.clone(), path));
+                                    break;
+                                }
+                                _ => {}
                             }
                             if gap.is_none() {
                                 let shown = display(&root, &folder);
@@ -513,9 +527,6 @@ impl<'a> Loader<'a> {
                             if let Some(gap) = gap {
                                 self.missing.push(gap);
                             }
-                            continue;
-                        };
-                        let Some(home) = self.store.home(&root) else {
                             continue;
                         };
                         let inside = Inside {
@@ -567,20 +578,29 @@ impl<'a> Loader<'a> {
         span: Span,
     ) -> Option<(PathBuf, PathBuf)> {
         let dir = owner_path.parent().unwrap_or(Path::new("."));
+        let home = home(self.sources.root(), dir);
+        let reach = |path: &Path| self.files.reach_inside(path, &home);
         let mut path = dir.join(rel);
         let mut written = rel.to_string();
-        if self.files.is_dir(&path) {
+        if matches!(reach(&path), Ok(Some((Kind::Dir, _)))) {
             path = path.join("part.jsonc");
             written = format!("{}/part.jsonc", rel.trim_end_matches('/'));
         }
-        let home = home(self.sources.root(), dir);
-        let inside = crate::params::in_home(self.files, &home, dir, &written);
-        let real = |path: &Path| self.files.real(path).ok();
-        let same = match &inside {
-            Some(checked) => !self.files.is_file(&path) || real(&path) == real(checked),
-            None => false,
+        // The path as written, with each `..` applied by name, stays inside `home`, and names
+        // the file the path reaches through its links.
+        let checked = crate::params::written_in_home(&home, dir, &written);
+        let reached = match (&checked, reach(&path)) {
+            (Some(checked), Ok(Some((Kind::File, real)))) => {
+                let same = reach(checked)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|(_, r)| r == real);
+                same.then_some(Ok(real))
+            }
+            (Some(_), Ok(None)) | (None, _) => None,
+            (Some(_), _) => Some(Err(())),
         };
-        if !same {
+        let Some(reached) = reached else {
             self.out.push(
                 Code::Type,
                 span,
@@ -588,11 +608,11 @@ impl<'a> Loader<'a> {
                 PART_OUTSIDE_HINT.into(),
             );
             return None;
-        }
+        };
         let is_json = path
             .extension()
             .is_some_and(|e| e == "jsonc" || e == "json");
-        if !self.files.is_file(&path) || !is_json {
+        let (Ok(path), true) = (reached, is_json) else {
             self.out.push(
                 Code::Type,
                 span,
@@ -600,8 +620,7 @@ impl<'a> Loader<'a> {
                 "a path is relative to the file that names it".into(),
             );
             return None;
-        }
-        let path = self.files.real(&path).unwrap_or(path);
+        };
         if path == self.scene_path {
             self.out.push(
                 Code::Role,
@@ -860,8 +879,9 @@ impl<'a> Loader<'a> {
         let command = add_writing(&self.add, &absent);
         let parts = root.join("parts");
         let parts_kind = self.files.link_kind(&parts);
-        let blocked =
-            self.store == Store::Copies && parts_kind.is_some() && !self.files.is_dir(&parts);
+        let blocked = self.store == Store::Copies
+            && parts_kind.is_some()
+            && self.files.kind_inside(&parts, &root) != Some(Kind::Dir);
         let catalog = self.store == Store::Catalog;
         for gap in &found {
             let (message, hint) = gap_text(
