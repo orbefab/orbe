@@ -8,7 +8,8 @@ every diagnostic says the format is newer than that binary reads.
 With --released-registry, the published orbe runs `orbe add` for every part
 built from other parts and every Block, against the registry the next release
 would serve. It installs a version whose parts it all reads, or says that item
-needs a newer orbe before it fetches anything.
+needs a newer orbe before it fetches anything. Each Block it installs must
+then pass its own `orbe test` on that orbe.
 """
 
 import hashlib
@@ -19,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -325,6 +327,8 @@ def released_registry(orbe: Path, registry: Path) -> int:
     failed = 0
     installed = 0
     refused = 0
+    blocks = 0
+    tests: list[tuple[str, Path]] = []
     with tempfile.TemporaryDirectory(prefix="orbe-released-") as raw:
         for name in items:
             project = Path(raw) / name
@@ -340,6 +344,8 @@ def released_registry(orbe: Path, registry: Path) -> int:
             told = added.stdout + added.stderr
             if added.returncode == 0 and NEWER not in told:
                 installed += 1
+                if newest[name]["type"] == "block":
+                    tests.append((name, project))
                 continue
             if added.returncode != 0 and f"`{name}` " in told and "needs a newer orbe. nothing was written" in told:
                 refused += 1
@@ -347,10 +353,34 @@ def released_registry(orbe: Path, registry: Path) -> int:
             print(f"{name}: orbe add did not install a version it reads", file=sys.stderr)
             print(f"  {told.strip()}", file=sys.stderr)
             failed += 1
+
+        def test(project: Path) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [str(orbe), "test"],
+                cwd=project,
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+        # Each Block plays on one core, so a few run at once.
+        with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+            runs = list(pool.map(test, [project for _, project in tests]))
+        for (name, _), tested in zip(tests, runs, strict=True):
+            if tested.returncode == 0:
+                blocks += 1
+                continue
+            print(f"{name}: orbe add installed it and its own test fails", file=sys.stderr)
+            print(f"  {(tested.stdout + tested.stderr).strip()}", file=sys.stderr)
+            failed += 1
     if failed:
-        print(f"{failed} items the published orbe picked and then could not read", file=sys.stderr)
+        print(f"{failed} items the published orbe picked and then could not read or pass", file=sys.stderr)
         return 1
-    print(f"{installed} composite parts and Blocks installed and {refused} asked for a newer orbe")
+    print(
+        f"{installed} composite parts and Blocks installed, {blocks} Blocks passed their tests, "
+        f"and {refused} asked for a newer orbe"
+    )
     return 0
 
 

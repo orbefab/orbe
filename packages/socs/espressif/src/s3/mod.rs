@@ -347,6 +347,9 @@ pub struct Esp32s3 {
     /// The external PSRAM [`Esp32s3::use_psram`] attached, which a `CHIP_PU` restart attaches
     /// again, empty, as the boot path finds it after a power-on.
     psram: Option<PsramKind>,
+    /// Whether a USB host sits on the console's D+/D- (GPIO20 and GPIO19), which
+    /// [`Esp32s3::use_usb_host`] sets and a `CHIP_PU` restart keeps.
+    usb_host: bool,
     /// Active light-sleep interval, when the digital domain is suspended.
     sleeping: Option<Sleeping>,
     /// The drive of each netted pad, as the last reported image left it.
@@ -544,11 +547,13 @@ impl Esp32s3 {
         let efuse = self.efuse;
         let radio = self.has_radio();
         let psram = self.psram;
+        let usb_host = self.usb_host;
         let draws = self.follows_load();
         *self = Esp32s3::build_from(cold_boot, flash, omit_pull_down, efuse, radio, true);
         if let Some(kind) = psram {
             self.use_psram(kind);
         }
+        self.use_usb_host(usb_host);
         if draws {
             self.follow_load();
         }
@@ -594,6 +599,21 @@ impl Esp32s3 {
     pub fn use_psram(&mut self, kind: PsramKind) {
         self.psram = Some(kind);
         self.soc.use_psram(kind);
+    }
+
+    /// Whether a USB host sits on the console's D+ and D- (GPIO20 and GPIO19). A chip starts
+    /// with one. Without it, as on a board with nothing in its USB socket, the console is never
+    /// attached: no frame starts, so firmware that waits for SOF sees no host, and a packet the
+    /// firmware commits stays in the FIFO. Call it before the run starts.
+    pub fn use_usb_host(&mut self, host: bool) {
+        self.usb_host = host;
+        let now = self.now();
+        self.soc.usb.set_host(now, host);
+    }
+
+    /// Whether a USB host sits on the console's D+ and D-.
+    pub fn has_usb_host(&self) -> bool {
+        self.usb_host
     }
 
     /// Whether the chip was built with its Wi-Fi radio.
@@ -699,6 +719,7 @@ impl Esp32s3 {
             omit_pull_down,
             efuse,
             psram: None,
+            usb_host: true,
             sleeping: None,
             changed: None,
             sampled: None,
@@ -2262,6 +2283,25 @@ mod tests {
         let value = (1 << 2) | (1 << 3) | (1 << 8) | (1 << 9);
         let mut chip = store_after_two_loads(USB_SERIAL_JTAG + 0x10, value, 0).chip();
         assert_eq!(chip.run_until(c(1000)), None);
+    }
+
+    /// A board's USB host, or its lack, is the board's, so a restart and a reset of the block
+    /// keep it.
+    #[test]
+    fn a_chip_with_no_usb_host_keeps_none_across_a_chip_pu_restart_and_a_block_reset() {
+        let mut chip = stores(&[]).chip();
+        assert!(chip.has_usb_host() && chip.soc.usb.has_host());
+        chip.use_usb_host(false);
+        chip.reset_chip_pu();
+        assert!(!chip.has_usb_host() && !chip.soc.usb.has_host());
+        chip.soc.usb = chip.soc.usb.reset();
+        assert!(
+            !chip.soc.usb.has_host(),
+            "a block reset keeps the board's host"
+        );
+        chip.use_usb_host(true);
+        chip.reset_chip_pu();
+        assert!(chip.has_usb_host() && chip.soc.usb.has_host());
     }
 
     /// `USB_SERIAL_JTAG_CONF0_REG` keeps `HWCDC::begin()` and GPIO19/20 pull-up setup with no

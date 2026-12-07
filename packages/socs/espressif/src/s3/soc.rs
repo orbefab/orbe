@@ -2524,7 +2524,7 @@ impl Soc {
             Block::Uart1 => self.reset_uart(1),
             Block::Uart2 => self.reset_uart(2),
             Block::UsbSerialJtag => {
-                self.usb = UsbSerialJtag::default();
+                self.usb = self.usb.reset();
                 self.gpio
                     .set_usb_pads(self.usb.pad_enabled(), self.usb.dp_pullup_on());
                 self.gpio.sync_off_drives(now);

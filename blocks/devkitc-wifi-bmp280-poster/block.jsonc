@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "devkitc-wifi-bmp280-poster",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "title": "BMP280 readings over HTTPS",
   "summary": "An ESP32-S3-DevKitC-1 joins the scene's Wi-Fi, reads a GY-BMP280-3.3 over I2C and posts temperature and pressure as JSON to an HTTPS server the scene runs.",
   "board": "esp32s3-devkitc-1",

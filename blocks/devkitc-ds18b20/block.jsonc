@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "devkitc-ds18b20",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "title": "Two DS18B20 thermometers on a DevKitC-1",
   "summary": "Move the temperature slider. Two DS18B20 sensors share one 1-Wire bus on GPIO4 with a 4.7k pull-up to 3V3, and the ESP32-S3 finds both with OneWire and DallasTemperature and prints each reading every 3 seconds.",
   "board": "esp32s3-devkitc-1",

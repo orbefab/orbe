@@ -1462,6 +1462,9 @@ impl<'p> Circuit<'p> {
                 object.insert("name".into(), Value::String(flat.clone()));
                 object.insert("kind".into(), Value::String(body.kind.clone()));
                 object.insert("pins".into(), Value::Object(pins));
+                if body.kind == "esp32s3" && !self.usb_host(inst, body) {
+                    object.insert("usb_host".into(), Value::Bool(false));
+                }
                 let mut object = Value::Object(object);
                 whole_numbers(&mut object);
                 drop_sources(&mut object);

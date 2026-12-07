@@ -5,7 +5,8 @@
 # Then that release runs `orbe add` for every composite part and Block against
 # the registry scripts/registry.sh --with-tree writes from the release tags and
 # this tree, and has to install a version whose parts it all reads, or say the
-# item needs a newer orbe. Last, orbe 0.2.0 installs a part it reads from a
+# item needs a newer orbe. Each Block it installs has to pass its own `orbe
+# test` on that release. Last, orbe 0.2.0 installs a part it reads from a
 # registry that also lists one it cannot.
 set -euo pipefail
 
