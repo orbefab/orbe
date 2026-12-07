@@ -45,15 +45,18 @@ pub enum Kind {
 enum Want {
     /// The bytes of the file.
     Bytes,
-    /// What it names, and its path with every link resolved.
+    /// What it names.
     Kind,
+    /// What it names, and its path with every link resolved.
+    Real,
     /// The names in the folder.
     Names,
 }
 
 enum Got {
     Bytes(Vec<u8>),
-    Kind(Kind, PathBuf),
+    /// What a path names, and with [`Want::Real`] its path with every link resolved.
+    Kind(Kind, Option<PathBuf>),
     Names(Vec<OsString>),
 }
 
@@ -174,8 +177,8 @@ impl Files {
     /// or not anything is there, so nothing outside `home` is looked at. A link last in the
     /// path is followed.
     pub fn reach_inside(&self, path: &Path, home: &Path) -> io::Result<Option<(Kind, PathBuf)>> {
-        Ok(match self.inside(path, home, Want::Kind, |_| {})? {
-            Some(Got::Kind(kind, real)) => Some((kind, real)),
+        Ok(match self.inside(path, home, Want::Real, |_| {})? {
+            Some(Got::Kind(kind, Some(real))) => Some((kind, real)),
             _ => None,
         })
     }
@@ -183,10 +186,10 @@ impl Files {
     /// What [`Files::reach_inside`] finds at `path`, or `None` when nothing is there inside
     /// `home`.
     pub(crate) fn kind_inside(&self, path: &Path, home: &Path) -> Option<Kind> {
-        self.reach_inside(path, home)
-            .ok()
-            .flatten()
-            .map(|(kind, _)| kind)
+        match self.inside(path, home, Want::Kind, |_| {}) {
+            Ok(Some(Got::Kind(kind, _))) => Some(kind),
+            _ => None,
+        }
     }
 
     /// The paths of what the folder `path` holds, in no set order, when it is inside `home`
@@ -227,8 +230,8 @@ impl Files {
         }
         let got = match want {
             Want::Bytes => Got::Bytes(self.read(&real)?),
-            Want::Kind => match self.kind(&real) {
-                Some(kind) => Got::Kind(kind, real),
+            Want::Kind | Want::Real => match self.kind(&real) {
+                Some(kind) => Got::Kind(kind, Some(real)),
                 None => return Err(io::ErrorKind::NotFound.into()),
             },
             Want::Names => {
@@ -461,10 +464,11 @@ mod beneath {
         if !push_front(&mut names, rel) {
             return Ok(None);
         }
-        // A link's absolute target stays inside when it starts with `home`, as written or
-        // with every link in it resolved.
-        let homes = [std::path::absolute(home)?, home.canonicalize()?];
-        let real = |path: &[OsString]| homes[1].join(path.iter().collect::<PathBuf>());
+        let mut homes = Homes {
+            home,
+            absolute: std::path::absolute(home)?,
+            canonical: None,
+        };
         let mut links = 0;
         while let Some(name) = names.pop_front() {
             if name == ".." {
@@ -478,7 +482,7 @@ mod beneath {
             let last = names.is_empty();
             step(&name);
             let at = dirs.last().expect("home is always open");
-            let error = if last && want == Want::Kind {
+            let error = if last && matches!(want, Want::Kind | Want::Real) {
                 let stat = rustix::fs::statat(at, name.as_os_str(), AtFlags::SYMLINK_NOFOLLOW)?;
                 let kind = match FileType::from_raw_mode(stat.st_mode) {
                     FileType::Symlink => None,
@@ -488,7 +492,7 @@ mod beneath {
                 };
                 if let Some(kind) = kind {
                     path.push(name);
-                    return Ok(Some(Got::Kind(kind, real(&path))));
+                    return Ok(Some(Got::Kind(kind, homes.real(want, &path)?)));
                 }
                 Errno::LOOP
             } else {
@@ -536,17 +540,16 @@ mod beneath {
                 }
                 Err(_) => return Err(error.into()),
             };
-            let target = OsString::from_vec(target.into_bytes());
-            let mut target = Path::new(&target);
+            let mut target = PathBuf::from(OsString::from_vec(target.into_bytes()));
             if target.has_root() {
-                let Some(inside) = homes.iter().find_map(|h| target.strip_prefix(h).ok()) else {
+                let Some(inside) = homes.inside(&target)? else {
                     return Ok(None);
                 };
                 target = inside;
                 dirs.truncate(1);
                 path.clear();
             }
-            if !push_front(&mut names, target) {
+            if !push_front(&mut names, &target) {
                 return Ok(None);
             }
         }
@@ -554,8 +557,47 @@ mod beneath {
         let at = dirs.last().expect("home is always open");
         match want {
             Want::Bytes => Err(io::ErrorKind::IsADirectory.into()),
-            Want::Kind => Ok(Some(Got::Kind(Kind::Dir, real(&path)))),
+            Want::Kind | Want::Real => Ok(Some(Got::Kind(Kind::Dir, homes.real(want, &path)?))),
             Want::Names => names_in(at).map(|names| Some(Got::Names(names))),
+        }
+    }
+
+    /// The folder a walk stays inside: as named, made absolute, and with every link in it
+    /// resolved, which takes a call per name and is found only when it is needed.
+    struct Homes<'a> {
+        home: &'a Path,
+        absolute: PathBuf,
+        canonical: Option<PathBuf>,
+    }
+
+    impl Homes<'_> {
+        fn canonical(&mut self) -> io::Result<&Path> {
+            if self.canonical.is_none() {
+                self.canonical = Some(self.home.canonicalize()?);
+            }
+            Ok(self.canonical.as_deref().expect("found above"))
+        }
+
+        /// A link's absolute `target` as a path inside the folder, when it starts with the
+        /// folder as written or with every link in it resolved.
+        fn inside(&mut self, target: &Path) -> io::Result<Option<PathBuf>> {
+            if let Ok(rest) = target.strip_prefix(&self.absolute) {
+                return Ok(Some(rest.to_path_buf()));
+            }
+            Ok(target
+                .strip_prefix(self.canonical()?)
+                .ok()
+                .map(Path::to_path_buf))
+        }
+
+        /// The names `path` below the folder, with every link resolved, when `want` asks for it.
+        fn real(&mut self, want: Want, path: &[OsString]) -> io::Result<Option<PathBuf>> {
+            if want != Want::Real {
+                return Ok(None);
+            }
+            Ok(Some(
+                self.canonical()?.join(path.iter().collect::<PathBuf>()),
+            ))
         }
     }
 
