@@ -3,9 +3,9 @@ import { type ThreeEvent, useFrame, useLoader, useThree } from "@react-three/fib
 import { EffectComposer, Outline } from "@react-three/postprocessing";
 import { BlendFunction, SelectiveBloomEffect } from "postprocessing";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { BackSide, Box3, type Group, Mesh, MeshStandardMaterial, type Object3D, Plane, Raycaster, Vector2, Vector3 } from "three";
+import { BackSide, Box3, type Camera, type Group, Mesh, MeshStandardMaterial, type Object3D, Plane, Raycaster, type Scene, Vector2, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, type Tag, tagOf } from "./build";
+import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, isPickTarget, type Tag, tagOf } from "./build";
 import type { CameraMode } from "./camera-frame";
 import { CameraRig } from "./camera-rig";
 import { DialPacer, DragAngle, stepsOf } from "./dial";
@@ -23,39 +23,76 @@ import { WireMesh } from "./wire-mesh";
 /** orbefab.com's brand orange. */
 const HOVER = "#e85d04";
 
-/** The render layer bloom reads. The hover outline toggles its own layer, 10, on the hovered
- * meshes, so bloom must not share it. */
+/** The render layer bloom reads for an LED lit by its current. The hover outline toggles its own
+ * layer, 10, on the hovered meshes, so bloom must not share it. */
 const BLOOM_LAYER = 11;
 
-/** Each mesh the scene glows, with its glow material. */
-function glowMeshes(built: BuiltScene): { mesh: Mesh; material: MeshStandardMaterial }[] {
-  const materials = new Set<MeshStandardMaterial>(built.glows.map((glow) => glow.material));
-  const meshes: { mesh: Mesh; material: MeshStandardMaterial }[] = [];
+/** The render layer bloom reads for an addressable LED. Its glow keeps its brightest channel at
+ * 1, so the canvas does not clip its hue, and a mixed colour's luminance is then under
+ * BLOOM_LAYER's threshold. */
+const PIXEL_BLOOM_LAYER = 12;
+
+/** Each mesh the scene glows, with its glow material and the layer its bloom reads. */
+function glowMeshes(built: BuiltScene): { mesh: Mesh; material: MeshStandardMaterial; layer: number }[] {
+  const layers = new Map<MeshStandardMaterial, number>(
+    built.glows.map((glow) => [glow.material, glow.by.kind === "pixel" ? PIXEL_BLOOM_LAYER : BLOOM_LAYER])
+  );
+  const meshes: { mesh: Mesh; material: MeshStandardMaterial; layer: number }[] = [];
   built.root.traverse((object) => {
     if (!(object instanceof Mesh)) return;
     const list = Array.isArray(object.material) ? object.material : [object.material];
-    const material = list.find((each) => each instanceof MeshStandardMaterial && materials.has(each));
-    if (material !== undefined) meshes.push({ mesh: object, material });
+    const material = list.find((each) => each instanceof MeshStandardMaterial && layers.has(each));
+    if (material !== undefined) meshes.push({ mesh: object, material, layer: layers.get(material) as number });
   });
   return meshes;
 }
 
-/** Bloom over the meshes on BLOOM_LAYER only. A depth pass of that layer masks the frame, so a
+/** How each layer blooms. A lit LED at its full current has luminance 1, and blooms as its
+ * current climbs past that. A lit addressable LED's colour can have a luminance as low as pure
+ * blue's 0.07, so its bloom passes anything lit. */
+const BLOOMS = {
+  [BLOOM_LAYER]: { intensity: 1.2, luminanceSmoothing: 0.2, luminanceThreshold: 1 },
+  [PIXEL_BLOOM_LAYER]: { intensity: 1.2, luminanceSmoothing: 0.02, luminanceThreshold: 0.02 },
+} as const;
+
+/** The frame plus the bloom, where the bloom reaches, scaled so its brightest channel is at
+ * most 1. Added and then clipped channel by channel on the canvas, a mixed colour would shift
+ * toward its weaker channels. */
+const HUE_KEEPING_BLOOM = `
+#ifdef FRAMEBUFFER_PRECISION_HIGH
+uniform mediump sampler2D map;
+#else
+uniform lowp sampler2D map;
+#endif
+uniform float intensity;
+void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+  vec3 bloom = texture2D(map, uv).rgb * intensity;
+  vec3 colour = inputColor.rgb + bloom;
+  float peak = max(colour.r, max(colour.g, colour.b));
+  float reach = smoothstep(0.0, 0.02, max(bloom.r, max(bloom.g, bloom.b)));
+  outputColor = vec4(mix(colour, colour / max(peak, 1.0), reach), inputColor.a);
+}
+`;
+
+/** An addressable LED's bloom, which keeps the LED's hue where it adds to the frame. */
+class PixelBloomEffect extends SelectiveBloomEffect {
+  constructor(scene: Scene, camera: Camera, options: ConstructorParameters<typeof SelectiveBloomEffect>[2]) {
+    super(scene, camera, { ...options, blendFunction: BlendFunction.SET });
+    this.setFragmentShader(HUE_KEEPING_BLOOM);
+  }
+}
+
+/** Bloom over the meshes on `layer` only. A depth pass of that layer masks the frame, so a
  * pixel blooms only where the nearest surface is one of those meshes, or a clear lens over one. */
-function useBloom(): SelectiveBloomEffect {
+function useBloom(layer: keyof typeof BLOOMS): SelectiveBloomEffect {
   const scene = useThree((state) => state.scene);
   const camera = useThree((state) => state.camera);
   const bloom = useMemo(() => {
-    const effect = new SelectiveBloomEffect(scene, camera, {
-      blendFunction: BlendFunction.ADD,
-      intensity: 1.2,
-      luminanceSmoothing: 0.2,
-      luminanceThreshold: 1,
-      mipmapBlur: true,
-    });
-    effect.selection.layer = BLOOM_LAYER;
+    const options = { blendFunction: BlendFunction.ADD, mipmapBlur: true, ...BLOOMS[layer] };
+    const effect = layer === PIXEL_BLOOM_LAYER ? new PixelBloomEffect(scene, camera, options) : new SelectiveBloomEffect(scene, camera, options);
+    effect.selection.layer = layer;
     return effect;
-  }, [scene, camera]);
+  }, [scene, camera, layer]);
   useEffect(() => () => bloom.dispose(), [bloom]);
   // The mask turns depth into distance with the camera's near and far planes, and it copies
   // them only when told. The near plane moves with the orbit distance, so copy it each time.
@@ -69,20 +106,25 @@ function useBloom(): SelectiveBloomEffect {
   return bloom;
 }
 
-function Effects({ hover }: { hover: HoverStore }) {
+function Bloom({ layer }: { layer: keyof typeof BLOOMS }) {
+  return <primitive object={useBloom(layer)} />;
+}
+
+function Effects({ hover, pixels }: { hover: HoverStore; pixels: boolean }) {
   const hovered = useSyncExternalStore(hover.subscribe, hover.get);
-  const bloom = useBloom();
   const target = hovered?.object;
   const selection = useMemo(() => {
     const meshes: Object3D[] = [];
     target?.traverse((object) => {
-      if (object instanceof Mesh) meshes.push(object);
+      if (object instanceof Mesh && !isPickTarget(object)) meshes.push(object);
     });
     return meshes;
   }, [target]);
   return (
     <EffectComposer autoClear={false} multisampling={0}>
-      <primitive object={bloom} />
+      <Bloom layer={BLOOM_LAYER} />
+      {/* Only a scene with an addressable LED pays for a second bloom. */}
+      {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} /> : null}
       <Outline
         blur
         edgeStrength={6}
@@ -103,7 +145,7 @@ function drawnBoxes(built: BuiltScene): readonly Box[] {
   const box = new Box3();
   built.root.updateMatrixWorld(true);
   built.root.traverse((object) => {
-    if (!(object instanceof Mesh)) return;
+    if (!(object instanceof Mesh) || isPickTarget(object)) return;
     object.geometry.boundingBox ?? object.geometry.computeBoundingBox();
     if (object.geometry.boundingBox === null) return;
     box.copy(object.geometry.boundingBox).applyMatrix4(object.matrixWorld);
@@ -257,13 +299,12 @@ export function SceneView({
   const glowing = useMemo(() => glowMeshes(built), [built]);
   useFrame(() => {
     poseFrame(built, frame.current, ledPeak.current, screens.current);
-    // A glow mesh is on the bloom layer only from intensity 1 up, its full current or a
-    // channel at 255, where its own luminance reaches the bloom threshold. Below that, a
-    // highlight on it or on the lens over it would bloom from some angles, and the LED would
-    // read as lit.
-    for (const { mesh, material } of glowing) {
-      if (material.emissiveIntensity >= 1) mesh.layers.enable(BLOOM_LAYER);
-      else mesh.layers.disable(BLOOM_LAYER);
+    // A glow mesh is on its bloom layer only from intensity 1 up, its full current or a
+    // channel at 255. Below that, a highlight on it or on the lens over it would bloom from
+    // some angles, and the LED would read as lit.
+    for (const { mesh, material, layer } of glowing) {
+      if (material.emissiveIntensity >= 1) mesh.layers.enable(layer);
+      else mesh.layers.disable(layer);
     }
   });
 
@@ -543,7 +584,7 @@ export function SceneView({
         ))}
       </group>
       <StageFloor boxes={built.boxes} colours={colours} />
-      <Effects hover={hover} />
+      <Effects hover={hover} pixels={built.glows.some((glow) => glow.by.kind === "pixel")} />
     </>
   );
 }

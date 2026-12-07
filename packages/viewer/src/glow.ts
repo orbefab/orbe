@@ -10,15 +10,16 @@ export function glowIntensity(amps: number, full: number): number {
 }
 
 /** An addressable LED's glow from the red, green and blue it latched, each 0 to 255: its
- * brightest channel at 255 is intensity 1. `into` becomes that colour at luminance 1. */
+ * brightest channel at 255 is intensity 1. `into` becomes that colour with its brightest channel
+ * at 1, so no channel clips on the canvas and the colour keeps its hue. Its luminance is then
+ * under the plain LEDs' bloom threshold, so a pixel blooms on a layer of its own. */
 export function pixelGlow(rgb: readonly number[], into: Color): number {
   const [r = 0, g = 0, b = 0] = rgb;
   const peak = Math.max(r, g, b);
   if (!(peak > 0)) {
     return 0;
   }
-  into.setRGB(r / 255, g / 255, b / 255);
-  into.multiplyScalar(1 / luminance(into));
+  into.setRGB(r / peak, g / peak, b / peak);
   return peak / 255;
 }
 

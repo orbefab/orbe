@@ -2,7 +2,20 @@
 // is a group in its parent's part frame, and one turn at the root maps the part frame into
 // the viewer's world.
 
-import { Box3, type Color, Euler, Group, Mesh, MeshStandardMaterial, type Object3D, Quaternion, Vector3 } from "three";
+import {
+  Box3,
+  type Color,
+  CylinderGeometry,
+  DoubleSide,
+  Euler,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  type Object3D,
+  Quaternion,
+  Vector3,
+} from "three";
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { fourBands } from "./bands";
 import { glowColour } from "./glow";
@@ -117,6 +130,59 @@ export interface DialBinding {
   readonly param: LiveParam;
   /** The param's index in a frame's `params`. */
   readonly channel: number;
+  /** An unseen mesh under `node` that a press can land on, a band around the dial a little wider
+   * than it and reaching a little down the part it turns on, so a press that a person aims at the
+   * dial and lands just off its own mesh still turns it. Undefined when the node draws nothing. */
+  readonly pick: Mesh | undefined;
+}
+
+/** How far a dial's pick target reaches out past the dial's widest point, in mm. */
+const PICK_OUT_MM = 2;
+/** How far a dial's pick target reaches along its axis past its end on the part's side, in mm. */
+const PICK_DOWN_MM = 6;
+
+/** Whether `object` is a dial's pick target, which nothing draws. */
+export function isPickTarget(object: Object3D): boolean {
+  return object.userData.orbePick === true;
+}
+
+/** A dial's pick target: an open tube about `axis`, a unit vector in the world through `node`'s
+ * origin, around every mesh under `node`, `PICK_OUT_MM` wider than them, and reaching
+ * `PICK_DOWN_MM` past their end nearer the middle of `owner`. Its free end, where a screen or a
+ * cap may sit, is not covered. Added under `node`, so it turns with it. */
+function pickTarget(node: Object3D, axis: Vector3, owner: Object3D): Mesh | undefined {
+  const origin = node.getWorldPosition(new Vector3());
+  const point = new Vector3();
+  let low = Number.POSITIVE_INFINITY;
+  let high = Number.NEGATIVE_INFINITY;
+  let reach = 0;
+  node.traverse((object) => {
+    if (!(object instanceof Mesh)) return;
+    const position = object.geometry.getAttribute("position");
+    if (position === undefined) return;
+    for (let index = 0; index < position.count; index += 1) {
+      point.fromBufferAttribute(position, index).applyMatrix4(object.matrixWorld).sub(origin);
+      const along = point.dot(axis);
+      low = Math.min(low, along);
+      high = Math.max(high, along);
+      reach = Math.max(reach, point.addScaledVector(axis, -along).length());
+    }
+  });
+  if (!(high > low)) return undefined;
+  const middle = new Box3().setFromObject(owner).getCenter(new Vector3()).sub(origin).dot(axis);
+  if (middle < (low + high) / 2) low -= PICK_DOWN_MM;
+  else high += PICK_DOWN_MM;
+  const radius = reach + PICK_OUT_MM;
+  const mesh = new Mesh(
+    new CylinderGeometry(radius, radius, high - low, 64, 1, true),
+    new MeshBasicMaterial({ visible: false, side: DoubleSide })
+  );
+  mesh.name = "pick";
+  mesh.userData.orbePick = true;
+  mesh.position.copy(origin).addScaledVector(axis, (low + high) / 2);
+  mesh.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), axis);
+  node.attach(mesh);
+  return mesh;
 }
 
 export interface DrawnWire {
@@ -500,14 +566,14 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     const to = parent.worldToLocal(owner.localToWorld(new Vector3(...slide)));
     return { node, rest: node.position.clone(), delta: to.sub(from), channel };
   });
-  const dials: DialBinding[] = [];
+  const dialed: (Omit<DialBinding, "pick"> & { owner: Group })[] = [];
   const turns = builder.turns.map(({ node, owner, axis, angle, channel, horn, value, dial }) => {
     const parent = node.parent ?? owner;
     const from = parent.worldToLocal(owner.localToWorld(new Vector3(0, 0, 0)));
     const to = parent.worldToLocal(owner.localToWorld(new Vector3(...axis)));
     const turned = to.sub(from).normalize();
     if (dial !== undefined) {
-      dials.push({ node, axis: turned, perStep: dial.perStep, param: dial.param, channel });
+      dialed.push({ node, owner, axis: turned, perStep: dial.perStep, param: dial.param, channel });
       // Hover names the param the drag turns, and outlines the dial alone.
       if (tagOf(node) === undefined) tag(node, { ref: dial.param.ref });
     }
@@ -538,6 +604,11 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     const box = new Box3().setFromPoints(path.points.map((point) => new Vector3(...point)));
     return { min: box.min.toArray(), max: box.max.toArray() };
   });
+  // After the boxes, so a pick target, which nothing draws, does not widen its part's box.
+  const dials: DialBinding[] = dialed.map(({ owner, ...dial }) => {
+    const world = dial.axis.clone().transformDirection((dial.node.parent ?? owner).matrixWorld);
+    return { ...dial, pick: pickTarget(dial.node, world, owner) };
+  });
   if (builder.errors.length > 0) console.error(`the viewer could not draw all of the scene:\n${builder.errors.join("\n")}`);
   return {
     root,
@@ -558,4 +629,8 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
 export function disposeBuilt(built: BuiltScene): void {
   for (const material of built.materials) material.dispose();
   for (const screen of built.screens) screen.texture?.dispose();
+  for (const { pick } of built.dials) {
+    pick?.geometry.dispose();
+    (pick?.material as MeshBasicMaterial | undefined)?.dispose();
+  }
 }

@@ -1,7 +1,7 @@
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Vector3 } from "three";
+import { BoxGeometry, type CylinderGeometry, Group, Mesh, type MeshBasicMaterial, MeshStandardMaterial, type Object3D, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { buildScene, disposeBuilt, fromGltf, tagOf } from "./build";
+import { buildScene, disposeBuilt, fromGltf, isPickTarget, tagOf } from "./build";
 import { poseFrame, wrapAngle } from "./pose";
 import type { FrameMessage, Instance, PartData, SceneMessage } from "./protocol";
 
@@ -468,6 +468,40 @@ describe("poseFrame turns", () => {
       ["ring", "@knob.detents", 1, (18 * Math.PI) / 180, [0, 0, -1]],
     ]);
     expect(tagOf(built.dials[0]?.node as Object3D)).toEqual({ ref: "@knob.detents" });
+  });
+
+  test("a dial's pick target is an unseen band a little wider than it, reaching down the part, that leaves the part's box alone", () => {
+    const model = new Group();
+    for (const [name, size, z] of [["base", [6, 6, 4], 2], ["ring", [4, 4, 2], 5]] as const) {
+      const mesh = new Mesh(new BoxGeometry(...size), new MeshStandardMaterial({ color: GLB_COLOUR }));
+      mesh.name = name;
+      mesh.position.z = z;
+      model.add(mesh);
+    }
+    const knobPart = partData("knob.glb", {
+      joints: { ring: { node: "ring", turn: [0, 0, -1], range: 18, continuous: true, by: { param: "detents", min: 0, max: 0 } } },
+    });
+    const built = buildScene(
+      scene([{ name: "knob", part: "knob", params: {}, placement: at, children: [] }], {
+        parts: { ...parts, knob: knobPart },
+        params: [{ ref: "@knob.detents", unit: "1", step: 1, start: 0 }],
+      }),
+      new Map([...models, ["knob.glb", model]])
+    );
+    expect(built.errors).toEqual([]);
+    const [dial] = built.dials;
+    const pick = dial?.pick;
+    if (dial === undefined || pick === undefined) throw new Error("no pick target");
+    expect([pick.parent, isPickTarget(pick), (pick.material as MeshBasicMaterial).visible]).toEqual([dial.node, true, false]);
+    // 2 mm past the ring's corners, and from 6 mm below the ring's bottom, at z = 4, to its top.
+    const { radiusTop, height } = (pick.geometry as CylinderGeometry).parameters;
+    expect(radiusTop).toBeCloseTo(Math.hypot(2, 2) + 2, 5);
+    expect(height).toBeCloseTo(8, 5);
+    const group = built.root.getObjectByName("@knob");
+    if (group === undefined) throw new Error("no @knob");
+    expect(group.worldToLocal(pick.getWorldPosition(new Vector3())).toArray().map((v) => Number(v.toFixed(5)) + 0)).toEqual([0, 0, 2]);
+    const [box] = built.boxes;
+    expect(box && [box.max[0] - box.min[0], box.max[2] - box.min[2]].map((v) => Number(v.toFixed(5)))).toEqual([6, 6]);
   });
 
   test("a continuous joint by a shown angle starts at 0 and turns by the frame's degrees", () => {

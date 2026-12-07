@@ -1,9 +1,45 @@
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, headedSession, ledGlow, orbeJson, pointOn, shot, test, textOf, waitState, type OrbeEnvelope } from "../../../e2e/support";
+import { collectLogs, expect, headedSession, ledGlow, orbeJson, pointOn, REPO, shot, test, textOf, waitState, type OrbeEnvelope } from "../../../e2e/support";
 
 /** led-5mm's `readings.brightness.full`, the current the viewer draws at glow 1. */
 const LED_FULL_A = 0.01;
 const VIEW = { width: 1280, height: 720 };
+const SCENE = "blocks/nano-button-led/scene.jsonc";
+/** Where the test writes the same scene with a second breadboard 100 mm beside it, which widens
+ * its bounds. */
+const WIDER = ".scratch/headed-wider";
+
+interface Camera {
+  readonly position: number[];
+  readonly target: number[];
+}
+
+function cameraOf(page: Page): Promise<Camera> {
+  return page.evaluate(() => {
+    const { camera, controls } = window.orbeViewer.get();
+    return { position: camera.position.toArray(), target: controls.target.toArray() };
+  });
+}
+
+/** Damping on or off. Off, the camera stops where a drag leaves it. */
+function damping(page: Page, on: boolean): Promise<void> {
+  return page.evaluate((on) => {
+    window.orbeViewer.get().controls.enableDamping = on;
+  }, on);
+}
+
+/** The largest difference between two cameras' coordinates, in mm. */
+function moved(a: Camera, b: Camera): number {
+  const all = [...a.position, ...a.target].map((value, index) => Math.abs(value - ([...b.position, ...b.target][index] ?? 0)));
+  return Math.max(...all);
+}
+
+/** The id of the scene the page draws, which a new scene message replaces. */
+function drawn(page: Page): Promise<string> {
+  return page.evaluate(() => window.orbeViewer.get().scene.getObjectByName("@btn1")?.uuid ?? "");
+}
 
 test.describe("live session", () => {
   let context: BrowserContext;
@@ -97,6 +133,53 @@ test.describe("live session", () => {
     const off = orbe("get", "@led1");
     expect(off.data?.value?.state).toBe("off");
     await shot(page, "headed-released");
+  });
+
+  test("`orbe open` of the same scene keeps the camera where the person left it", async () => {
+    await damping(page, false);
+    const framed = await cameraOf(page);
+    // A drag on the floor, clear of every part, orbits.
+    await page.mouse.move(150, 600);
+    await page.mouse.down();
+    await page.mouse.move(250, 560, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const orbited = await cameraOf(page);
+    expect(moved(orbited, framed), JSON.stringify({ framed, orbited })).toBeGreaterThan(5);
+    const before = await drawn(page);
+    expect(orbe("open", SCENE).ok).toBe(true);
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).not.toBe(before);
+    await page.waitForTimeout(500);
+    const after = await cameraOf(page);
+    expect(moved(after, orbited), JSON.stringify({ orbited, after })).toBeLessThan(1e-6);
+    await shot(page, "headed-reopened");
+  });
+
+  test("`orbe open` of a scene whose bounds grew frames the camera on it", async () => {
+    const orbited = await cameraOf(page);
+    rmSync(join(REPO, WIDER), { recursive: true, force: true });
+    mkdirSync(join(REPO, WIDER, "build"), { recursive: true });
+    // A block.jsonc reads the parts beside `blocks/`, two folders up, the repo's own.
+    for (const file of ["block.jsonc", "build/button.ino.hex"]) copyFileSync(join(REPO, "blocks/nano-button-led", file), join(REPO, WIDER, file));
+    const text = readFileSync(join(REPO, SCENE), "utf8")
+      .replace('"bb": { "type": "breadboard-400" },', '"bb": { "type": "breadboard-400" }, "bb2": { "type": "breadboard-400" },')
+      .replace('"bb": { "at": [0, 0, 0] },', '"bb": { "at": [0, 0, 0] }, "bb2": { "at": [0, 100, 0] },');
+    expect(text).toContain('"bb2": { "at"');
+    writeFileSync(join(REPO, WIDER, "scene.jsonc"), text);
+    try {
+      // The session the page watches, which a scene in another folder names only by `--session`.
+      const name = (orbe("get", "@led1") as OrbeEnvelope & { session?: string }).session ?? "";
+      const opened = orbe("open", `${WIDER}/scene.jsonc`, "--session", name);
+      expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
+      await page.waitForFunction(() => window.orbeViewer.get().scene.getObjectByName("@bb2") !== undefined, null, { timeout: 30_000 });
+      await page.waitForTimeout(500);
+      const after = await cameraOf(page);
+      expect(moved(after, orbited), JSON.stringify({ orbited, after })).toBeGreaterThan(5);
+      await shot(page, "headed-reopened-wider");
+    } finally {
+      rmSync(join(REPO, WIDER), { recursive: true, force: true });
+      await damping(page, true);
+    }
   });
 
   test("the session refused no command the page sent", async () => {

@@ -20,18 +20,27 @@ test("full current is intensity 1, and the glow colour is luminance 1", () => {
   expect(luminance).toBeCloseTo(1, 5);
 });
 
-function luminance(colour: Color): number {
-  return 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b;
-}
-
-test("an addressable LED's brightest channel at 255 is intensity 1, in its own colour at luminance 1", () => {
+test("an addressable LED's brightest channel at 255 is intensity 1, in its own colour with that channel at 1", () => {
   const into = new Color();
   expect(pixelGlow([255, 0, 0], into)).toBe(1);
-  expect([into.r, into.g, into.b]).toEqual([1 / 0.2126, 0, 0]);
+  expect([into.r, into.g, into.b]).toEqual([1, 0, 0]);
   expect(pixelGlow([0, 64, 128], into)).toBeCloseTo(128 / 255, 10);
-  expect(into.g / into.b).toBeCloseTo(0.5, 10);
-  expect(into.r).toBe(0);
-  expect(luminance(into)).toBeCloseTo(1, 10);
+  expect([into.r, into.g, into.b]).toEqual([0, 0.5, 1]);
+});
+
+// The canvas clips each channel at 1. Each colour as it shows there keeps the ratio of each
+// channel to the brightest one that the LED latched, within 3 percent of full scale.
+test.each([
+  ["orange", [255, 138, 61]],
+  ["blue", [32, 96, 255]],
+  ["the knob dial's warm", [255, 96, 0]],
+])("an addressable LED lit %s keeps its hue on the canvas", (_, rgb) => {
+  const into = new Color();
+  const intensity = pixelGlow(rgb, into);
+  const shown = [into.r, into.g, into.b].map((channel) => Math.min(1, channel * intensity));
+  const ratios = shown.map((channel) => channel / Math.max(...shown));
+  const latched = rgb.map((channel) => channel / Math.max(...rgb));
+  for (const [channel, ratio] of ratios.entries()) expect(Math.abs(ratio - (latched[channel] as number)), `channel ${channel}`).toBeLessThan(0.03);
 });
 
 test("an addressable LED that is black, or not latched yet, does not glow", () => {
