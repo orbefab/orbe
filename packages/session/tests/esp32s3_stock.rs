@@ -2,6 +2,7 @@
 //! DevKitC-1. Each fixture's app and partition table are the images named in
 //! `packages/engine/tests/firmware/esp32s3/arduino/stock/NOTICE`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -1510,6 +1511,114 @@ fn a_stock_cdc_sketch_prints_and_lights_the_led_on_core_4_0_0() {
     );
 }
 
+/// The `log` fixture's scene with its cable in `socket`.
+fn log_scene(socket: &str) -> String {
+    format!(
+        r#"{{
+  "format": 4,
+  "parts": {{
+    "board": {{ "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" }},
+    "usb": {{ "type": "usb-cable-micro-b" }}
+  }},
+  "ground": "board.GND",
+  "layout": {{ "board": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "board.{socket}" }} }}
+}}"#
+    )
+}
+
+/// The project's `esp32s3` netlist part, and what each of its USARTs sent in the first 500 ms,
+/// by USART name.
+fn log_ports(dir: &Path) -> (serde_json::Value, BTreeMap<&'static str, String>) {
+    let netlist = orbe_scene::read(&Files::disk(), &dir.join("scene.jsonc"))
+        .unwrap_or_else(|e| panic!("scene read failed: {e:?}"));
+    let doc: serde_json::Value = serde_json::from_str(&netlist.json).unwrap();
+    let chip = doc["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == "esp32s3")
+        .expect("scene has an esp32s3 part")
+        .clone();
+    let mut session = orbe_engine::Session::open_json(netlist.json.as_bytes(), &netlist.blobs)
+        .unwrap_or_else(|e| panic!("open_json failed: {e:?}"));
+    let status = session.advance_to(orbe_model::Time::from_ps(500_000_000_000));
+    assert_eq!(status, orbe_engine::Status::Running);
+    let usarts: Vec<&'static str> = session.usarts().iter().map(|&(_, name)| name).collect();
+    let mut ports: BTreeMap<&'static str, String> = BTreeMap::new();
+    let (bytes, _) = session
+        .serial_since(orbe_engine::SerialCursor::default())
+        .expect("serial bytes");
+    for byte in bytes {
+        ports
+            .entry(usarts[usize::from(byte.usart)])
+            .or_default()
+            .push(char::from(byte.byte));
+    }
+    (chip, ports)
+}
+
+/// How many copies of the log line `text` holds, and how many of them are whole, each
+/// `E (<ms>) orbe: one line 42`. A copy that another port's bytes split counts only in the first.
+fn log_lines(text: &str) -> (usize, usize) {
+    let copies = text.matches("orbe:").count();
+    let whole = text
+        .split("E (")
+        .skip(1)
+        .filter(|rest| {
+            rest.split_once(") ").is_some_and(|(ms, line)| {
+                ms.bytes().all(|b| b.is_ascii_digit()) && line.starts_with("orbe: one line 42")
+            })
+        })
+        .count();
+    (copies, whole)
+}
+
+/// A stock sketch's `ESP_LOGE` on a DevKitC-1 with its cable in J2, the USB-UART socket, reads
+/// once in serial. ESP-IDF also writes the line to its secondary console, the S3's own USB, and
+/// with nothing in J4 no host starts a frame, so IDF finds no host and drops that copy, as on
+/// the real board.
+#[test]
+fn a_stock_log_line_reads_once_with_the_cable_in_j2() {
+    let (project, mut live) = open_scene("esp32s3-stock-log", &log_scene("j2"));
+    let path = project.path();
+    run(
+        &mut live,
+        path,
+        r#"step --until serial contains "ready" --timeout 1s"#,
+    );
+    run(&mut live, path, "expect no diagnostics");
+    let serial = live.serial().to_string();
+    assert_eq!(log_lines(&serial), (1, 1), "{serial:?}");
+
+    let (chip, ports) = log_ports(path);
+    assert_eq!(chip["usb_host"], false, "nothing is in J4");
+    assert_eq!(ports.get("USB_SERIAL_JTAG"), None, "{ports:?}");
+    assert_eq!(log_lines(&ports["UART0"]), (1, 1), "{ports:?}");
+}
+
+/// With the cable in J4, the S3's own USB socket, a host is on the console, so ESP-IDF's
+/// secondary console sends the line there whole, beside UART0's copy.
+#[test]
+fn a_stock_log_line_reaches_the_usb_host_with_the_cable_in_j4() {
+    let (project, mut live) = open_scene("esp32s3-stock-log", &log_scene("j4"));
+    let path = project.path();
+    run(
+        &mut live,
+        path,
+        r#"step --until serial contains "ready" --timeout 1s"#,
+    );
+    run(&mut live, path, "expect no diagnostics");
+
+    let (chip, ports) = log_ports(path);
+    assert_eq!(chip.get("usb_host"), None, "a host is in J4");
+    assert_eq!(log_lines(&ports["USB_SERIAL_JTAG"]), (1, 1), "{ports:?}");
+    assert!(
+        ports["USB_SERIAL_JTAG"].contains(") orbe: one line 42\r\n"),
+        "{ports:?}"
+    );
+    assert_eq!(log_lines(&ports["UART0"]), (1, 1), "{ports:?}");
+}
+
 /// `Serial.read()` over USB Serial/JTAG CDC reads bytes delivered by the netlist's `console`
 /// input on both Arduino-ESP32 3.3.12 and 4.0.0, with no diagnostics.
 #[test]
@@ -2712,7 +2821,8 @@ fn devkitc_sw_reset_restarts_firmware_holds_in_reset_and_follows_en_rc_delay() {
 
 /// Pressing `@board.sw_reset` on the DevKitC-1 sets `RTC_CNTL_RESET_STATE_REG` to `POWERON_RESET`
 /// (`0x01`, ESP32-S3 TRM v1.8 Section 7.1.4, Table 7.1-1), so ESP-IDF firmware calling
-/// `esp_reset_reason()` after a reset button press reads `ESP_RST_POWERON` (`1`).
+/// `esp_reset_reason()` after a reset button press reads `ESP_RST_POWERON` (`1`). The app's
+/// console is USB Serial/JTAG, so its cable is in J4, and the host stays across the reset.
 #[test]
 fn devkitc_sw_reset_reports_esp_rst_poweron_reset_reason() {
     let dir = tempfile::tempdir().unwrap();
@@ -2736,7 +2846,7 @@ fn devkitc_sw_reset_reports_esp_rst_poweron_reset_reason() {
     "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
     "usb": { "type": "usb-cable-micro-b" }
   },
-  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j4" } },
   "wires": [],
   "ground": "board.GND"
 }

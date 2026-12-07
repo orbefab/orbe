@@ -1,6 +1,6 @@
 //! The USB Serial/JTAG unit's serial port, the console. The firmware writes bytes to the EP1
 //! FIFO, and commits a packet when it writes `WR_DONE` or the FIFO holds its 64th byte. While
-//! attached (`USB_PAD_ENABLE` set and the D+ pull-up on), the host reads a committed packet in
+//! attached (a USB host on D+/D-, `USB_PAD_ENABLE` set and the D+ pull-up on), the host reads a committed packet in
 //! [`IN_PACKET_TICKS`] (62.5 us, 16 packets per 1 ms Full-Speed frame = 1,024 B/ms, within the
 //! USB 2.0 §5.8.4 Table 5-9 19-packet ceiling and matching §5.11.3 worst-case bit-stuffing plus
 //! host delay). `SERIAL_IN_EP_DATA_FREE` stays 0 from commit until the host finishes reading the
@@ -11,7 +11,9 @@
 //! attached. `SERIAL_OUT_EP_DATA_AVAIL` reads 1 while one is, and a load of EP1 takes it. EP1
 //! reads 0 while none is.
 //!
-//! `SERIAL_IN_EMPTY` latches at reset and when the host finishes reading a committed packet.
+//! `SERIAL_IN_EMPTY` latches at reset, with a host or without one, since its reset value is 1
+//! (IDF v5.5.5 `soc/esp32s3/register/soc/usb_serial_jtag_reg.h`, `SERIAL_IN_EMPTY_INT_RAW`
+//! `default: 1'b1`), and when the host finishes reading a committed packet.
 //! `IN_TOKEN_REC_IN_EP1` latches when the host finishes reading a committed packet and once a
 //! 1 ms USB frame has started after that bit was last cleared while attached.
 //! `SERIAL_OUT_RECV_PKT` latches when a byte has arrived after that bit was last cleared while
@@ -25,6 +27,10 @@
 //! `PAD_PULL_OVERRIDE` and `DP_PULLUP` control host attachment and whether the USB PHY claims
 //! GPIO19 and GPIO20 (including the D+ pull-up on GPIO20). Any other writable `CONF0` field set
 //! away from reset ends the run.
+//!
+//! A unit with no host on D+/D- is never attached, whatever `CONF0` holds: no host reads a
+//! committed packet, sends a byte, or starts a frame, so neither SOF nor `IN_TOKEN_REC_IN_EP1`
+//! ever latches. The PHY still claims its pads and pulls D+ up, as with the host there.
 
 use std::collections::VecDeque;
 
@@ -79,6 +85,9 @@ const CONF0_RESET: u32 = DP_PULLUP | USB_PAD_ENABLE;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsbSerialJtag {
+    /// Whether a USB host sits on D+/D-, which the board decides by what is plugged into the
+    /// socket wired to GPIO19 and GPIO20.
+    host: bool,
     fifo: Vec<u8>,
     /// True when the firmware committed a TX packet (`WR_DONE` or 64th byte) and the host has not
     /// finished reading it yet (`SERIAL_IN_EP_DATA_FREE` reads 0).
@@ -117,6 +126,7 @@ pub(crate) struct UsbSerialJtag {
 impl Default for UsbSerialJtag {
     fn default() -> Self {
         Self {
+            host: true,
             fifo: Vec::new(),
             tx_pending: false,
             tx_done: None,
@@ -152,9 +162,54 @@ impl UsbSerialJtag {
         self.conf0 & PAD_PULL_OVERRIDE == 0 || self.conf0 & DP_PULLUP != 0
     }
 
+    /// Whether a USB host sits on D+/D-.
+    #[cfg(test)]
+    pub(crate) fn has_host(&self) -> bool {
+        self.host
+    }
+
+    /// The unit after a reset of its block: the reset state, with the same host on D+/D-.
+    pub(crate) fn reset(&self) -> Self {
+        let mut usb = Self::default();
+        usb.set_host(Tick(0), self.host);
+        usb
+    }
+
+    /// Puts a USB host on D+/D-, or takes it away, at `now`. Without a host the unit is never
+    /// attached, so a committed packet stays pending and no frame starts.
+    pub(crate) fn set_host(&mut self, now: Tick, host: bool) {
+        self.latch(now);
+        let was_attached = self.attached();
+        self.host = host;
+        self.attach_changed(now, was_attached);
+        self.refresh();
+    }
+
     /// Whether the USB host sees the device attached on D+/D-.
     fn attached(&self) -> bool {
-        self.pad_enabled() && self.dp_pullup_on()
+        self.host && self.pad_enabled() && self.dp_pullup_on()
+    }
+
+    /// Stops or starts the host's reads, frames and sends after attachment changed at `now`.
+    fn attach_changed(&mut self, now: Tick, was_attached: bool) {
+        match (was_attached, self.attached()) {
+            (true, false) => {
+                self.tx_done = None;
+                self.rises = None;
+                self.token_rises = None;
+            }
+            (false, true) => {
+                self.sof_cleared = now;
+                self.token_cleared = now;
+                if self.tx_pending {
+                    self.tx_done = Some(Tick(now.0.saturating_add(IN_PACKET_TICKS)));
+                }
+                self.arm_rise();
+                self.arm_token();
+                self.latch(now);
+            }
+            _ => {}
+        }
     }
 
     fn refuse_conf0(value: u32) -> Option<&'static str> {
@@ -286,25 +341,7 @@ impl UsbSerialJtag {
                 }
                 let was_attached = self.attached();
                 self.conf0 = value & CONF0_MASK;
-                let attached = self.attached();
-                match (was_attached, attached) {
-                    (true, false) => {
-                        self.tx_done = None;
-                        self.rises = None;
-                        self.token_rises = None;
-                    }
-                    (false, true) => {
-                        self.sof_cleared = now;
-                        self.token_cleared = now;
-                        if self.tx_pending {
-                            self.tx_done = Some(Tick(now.0.saturating_add(IN_PACKET_TICKS)));
-                        }
-                        self.arm_rise();
-                        self.arm_token();
-                        self.latch(now);
-                    }
-                    _ => {}
-                }
+                self.attach_changed(now, was_attached);
             }
             _ => return Ok(false),
         }
@@ -756,6 +793,65 @@ mod tests {
             );
             assert_eq!(usb.read(Tick(5), CONF0), Some(CONF0_RESET));
         }
+    }
+
+    /// `SERIAL_IN_EMPTY_INT_RAW` resets to 1 whether or not a host is on D+/D-, and the boot
+    /// ROM's console writes (`usb_uart_device_tx_one_char`) never clear it. Without a host only
+    /// SOF and `IN_TOKEN_REC_IN_EP1` stay low.
+    #[test]
+    fn with_no_host_in_empty_still_reads_set_from_reset() {
+        let mut usb = UsbSerialJtag::default();
+        usb.set_host(Tick(0), false);
+        assert_eq!(usb.read(Tick(0), 0x08), Some(IN_EMPTY));
+        assert_eq!(usb.read(Tick(3 * FRAME), 0x08), Some(IN_EMPTY));
+        assert_eq!(usb.reset().read(Tick(0), 0x08), Some(IN_EMPTY));
+    }
+
+    #[test]
+    fn with_no_host_a_packet_stays_pending_and_no_frame_starts() {
+        let mut usb = UsbSerialJtag::default();
+        usb.set_host(Tick(0), false);
+        assert_eq!(usb.read(Tick(0), CONF0), Some(CONF0_RESET));
+        assert!(
+            usb.pad_enabled() && usb.dp_pullup_on(),
+            "the PHY keeps its pads"
+        );
+        usb.write(Tick(0), 0x10, OUT_RECV | IN_EMPTY | TOKEN_IN_EP1)
+            .unwrap();
+        usb.write(Tick(0), 0x14, IN_EMPTY).unwrap();
+        for k in 0..PACKET as u32 {
+            usb.write(Tick(10), 0x00, 0x41 + k % 26).unwrap();
+        }
+        usb.receive(Tick(20), b"g");
+        assert_eq!(usb.next_event(Tick(10)), None, "no host event is ever due");
+        for frame in 1..=5 {
+            let now = Tick(frame * FRAME);
+            assert_eq!(usb.read(now, EP1_CONF), Some(0), "the packet stays pending");
+            assert_eq!(usb.read(now, 0x08), Some(0), "no SOF, token or byte rises");
+            assert!(!usb.poll(now));
+            assert_eq!(
+                usb.read(now, 0x00),
+                Some(0),
+                "the queued byte never arrives"
+            );
+            usb.write(now, 0x14, SOF).unwrap();
+        }
+        assert_eq!(usb.take_sent(Tick(u64::MAX)), None);
+
+        // A host plugged in later reads the packet and starts frames.
+        let plug = Tick(5 * FRAME + 7);
+        usb.set_host(plug, true);
+        let done = Tick(plug.0 + IN_PACKET_TICKS);
+        assert_eq!(usb.take_sent(Tick(done.0 - 1)), None);
+        assert_eq!(usb.take_sent(done), Some((done, b'A')));
+        assert_eq!(usb.read(Tick(6 * FRAME), 0x08).unwrap() & SOF, SOF);
+
+        // A reset of the block keeps the board's host.
+        assert!(usb.reset().has_host());
+        let mut bare = UsbSerialJtag::default();
+        bare.set_host(Tick(0), false);
+        assert!(!bare.reset().has_host());
+        assert_eq!(bare.reset().token_rises, None);
     }
 
     #[test]
