@@ -1086,6 +1086,14 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
 
     assert_eq!(ids(&search_parts("led-5mm"))[0], "led-5mm");
     assert_eq!(ids(&search_parts("LED-5MM"))[0], "led-5mm");
+    assert_eq!(
+        &ids(&search_parts("ssd1306 oled 128x64"))[..2],
+        ["ssd1306-oled-128x64", "oled-ssd1306-128x64"]
+    );
+    assert_eq!(
+        &ids(&search_parts("max7219 matrix 8x8"))[..2],
+        ["max7219-matrix-8x8", "max7219-matrix-4in1"]
+    );
 
     let resistors = search_parts("resistor");
     assert_eq!(
@@ -1125,6 +1133,20 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     assert!(diode > 1 && resistor > 1, "{names:?}");
 }
 
+/// A word that is only the start of a longer word, such as "shift" in "shifter", ranks after a
+/// whole-word match even when its id comes first.
+#[test]
+fn search_ranks_a_whole_word_before_a_longer_word_it_begins() {
+    assert_eq!(
+        &ids(&search_parts("shift"))[..2],
+        ["hc595-dip16", "bss138-level-shifter"]
+    );
+    assert_eq!(
+        &ids(&search_parts("pot"))[..2],
+        ["potentiometer-wh148", "joystick-ky023"]
+    );
+}
+
 /// An unknown id names the closest listed ids, the closest first, and at most 8. A word that
 /// is no id's segment is unknown too.
 #[test]
@@ -1142,6 +1164,9 @@ fn an_unknown_id_names_the_closest_ids_first() {
         Some("nano-led-fade")
     );
     assert!(near_ids("not-a-part-zzzz").len() <= 8);
+    let leds = near_ids("led-5mm-re");
+    assert_eq!(leds.len(), 8, "{leds:?}");
+    assert_eq!(leds[0], "led-5mm-green");
 
     let (code, stdout, stderr) = orbe(&["blocks", "--json"]);
     assert_eq!(code, 0, "{stderr}");
