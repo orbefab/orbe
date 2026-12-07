@@ -242,14 +242,13 @@ fn orbe_add_removes_nothing_through_a_linked_parts_folder() {
 
 /// Makes a pipe at `path`. Reading one waits for a writer that never comes.
 fn mkfifo(path: &Path) {
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        path,
-        rustix::fs::FileType::Fifo,
-        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-        0,
-    )
-    .unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 /// Each file in the project's `led-5mm` part, the `nano-board`'s firmware file, or a registry
