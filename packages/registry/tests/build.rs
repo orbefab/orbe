@@ -825,4 +825,14 @@ fn text_with_a_control_character_does_not_build() {
         invalid(src.path())
             .starts_with("blocks/lamp-demo/tests/lamp.test holds a control character")
     );
+    let src = third_party();
+    put(
+        src.path(),
+        "blocks/lamp-demo/firmware/LICENSE-runtime",
+        "Page one\n\u{c}\nPage two\u{1b}[2J\n",
+    );
+    assert_eq!(
+        invalid(src.path()),
+        "blocks/lamp-demo/firmware/LICENSE-runtime holds a control character, and a licence holds none but newline, tab and form feed"
+    );
 }

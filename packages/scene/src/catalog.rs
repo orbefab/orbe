@@ -99,14 +99,22 @@ pub(crate) fn jsonc(
     let mut sources = Sources::new(Path::new(""));
     let file = sources.add(Path::new(rel), text);
     let mut findings = Findings::default();
-    syntax::parse(&sources, file, &mut findings).ok_or_else(|| {
-        let messages: Vec<String> = findings
-            .into_diagnostics(&sources)
-            .iter()
-            .map(|d| d.message.clone())
-            .collect();
-        format!("`{id}` {rel} did not parse: {}", messages.join("; "))
-    })
+    let tree = syntax::parse(&sources, file, &mut findings);
+    // A key written twice is refused too, so every reader takes one value from the file.
+    match tree {
+        Some(tree) if findings.is_empty() => Ok(tree),
+        _ => {
+            let messages: Vec<String> = findings
+                .into_diagnostics(&sources)
+                .iter()
+                .map(|d| d.message.clone())
+                .collect();
+            Err(format!(
+                "`{id}` {rel} did not parse: {}",
+                messages.join("; ")
+            ))
+        }
+    }
 }
 
 /// A part's `version`, which has to be three numbers.

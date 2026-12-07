@@ -1037,6 +1037,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "toml",
+ "unicode-general-category",
 ]
 
 [[package]]
