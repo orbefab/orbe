@@ -29,7 +29,7 @@ pub enum Command {
     /// A world quantity the scene declares, such as `light`, read by `get light` or `get @world.light`.
     GetWorld(Quantity),
     /// `get network`, or a path below it such as `network.http.count`. `topic` is the topic
-    /// `get network.mqtt "<topic>"` names.
+    /// `get network.mqtt "<topic>"` or `get network.mqtt.retained "<topic>"` names.
     GetNetwork {
         path: String,
         topic: Option<String>,
@@ -141,8 +141,8 @@ pub const COMMANDS: &[Spec] = &[
     },
     Spec {
         name: "get",
-        usage: "get <ref> | get <quantity> | get network[.<path>] | get network.mqtt <topic>",
-        about: "Reads one part, pin or quantity now, or the network, such as `get network.http.last.body`.",
+        usage: "get <ref> | get <quantity> | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>",
+        about: "Reads one part, pin or quantity now, or the network, such as `get network.http.last.body`. `network.mqtt <topic>` is the topic's last payload, and `network.mqtt.retained <topic>` is the one each new subscriber is given.",
         parse: |args, _| parse_get(args),
     },
     Spec {
@@ -217,10 +217,15 @@ fn none(args: &[String], command: Command) -> Result<Command, String> {
 
 fn parse_get(args: &[String]) -> Result<Command, String> {
     match args {
-        [path, topic] if path == "network.mqtt" => Ok(Command::GetNetwork {
-            path: path.clone(),
-            topic: Some(topic.clone()),
-        }),
+        [path, topic] if path == "network.mqtt" || path == "network.mqtt.retained" => {
+            Ok(Command::GetNetwork {
+                path: path.clone(),
+                topic: Some(topic.clone()),
+            })
+        }
+        [path] if path == "network.mqtt.retained" => {
+            Err("takes a topic, such as `network.mqtt.retained cmd/relay`".into())
+        }
         [one] if one == "network" || one.starts_with("network.") => Ok(Command::GetNetwork {
             path: one.clone(),
             topic: None,

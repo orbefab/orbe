@@ -421,6 +421,24 @@ fn the_broker_publishes_with_or_without_the_retain_flag() {
 }
 
 #[test]
+fn get_reads_a_topic_s_last_or_retained_payload() {
+    for path in ["network.mqtt", "network.mqtt.retained"] {
+        assert_eq!(
+            line_ok(&format!("get {path} cmd/relay")),
+            Command::GetNetwork {
+                path: path.to_string(),
+                topic: Some("cmd/relay".to_string()),
+            }
+        );
+    }
+    assert!(
+        line("get network.mqtt.retained")
+            .unwrap_err()
+            .contains("takes a topic, such as `network.mqtt.retained cmd/relay`")
+    );
+}
+
+#[test]
 fn press_takes_a_point_for_a_touch_controller() {
     assert_eq!(
         line_ok("press @tp 180 90"),

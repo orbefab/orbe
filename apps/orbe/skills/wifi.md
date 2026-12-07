@@ -40,8 +40,8 @@ An `esp32s3-devkitc-1` sketch joins Wi-Fi when the scene has `network`. Without 
 ## While it runs
 
 - `orbe get network` prints the time, the access point and each board's address.
-- `orbe get network.aps.home.up`, `network.http`, `network.http.last.body` and `network.mqtt` read one key. `orbe get network.mqtt cmd/relay` prints a topic's last payload and its retained one, such as `last "on", retained "off"`.
-- `orbe get @board.wifi` prints `connected home 192.168.1.100 -50 dBm` or `disconnected`. Connected means joined with keys and an address. It reads `disconnected` as soon as the access point goes down, since it is the network's view. A sketch that polls `WiFi.status()` notices only when beacons stop, about 8 s later, as on ESP-IDF.
+- `orbe get network.aps.home.up`, `network.http`, `network.http.last.body` and `network.mqtt` read one key. `orbe get network.mqtt cmd/relay` prints a topic's last payload. `orbe get network.mqtt.retained cmd/relay` prints the retained one each new subscriber is given. Each prints `(none)` when the topic has none, and `null` in `--json`.
+- `orbe get @board.wifi` prints `connected home 192.168.1.100 -50 dBm` or `disconnected`. Connected means joined with keys and an address. It reads `disconnected` as soon as the access point goes down, since it is the network's view. A sketch's `WiFi.status()` follows what its radio hears. A board awake at that moment, such as one sending or receiving, hears the access point's broadcast deauthentication and reads disconnected within milliseconds. A board dozing between beacons misses it and notices only when beacons stop, about 8 s later, as on ESP-IDF.
 - `orbe set network.aps.home.up false` takes the access point down and drops every board. `true` brings it back. `orbe set network.aps.home.rssi -80` weakens the signal. `ssid`, `password`, `channel` and `time` are fixed.
 - `orbe set network.mqtt.publish cmd/relay on` publishes as the broker, without the retain flag. `orbe set network.mqtt.retain cmd/relay on` sets the flag, so the payload also becomes the retained one. The topic has no `+` or `#`.
 - `step` prints network events with the pin edges, such as `network board joined home`. A recorded run writes them to `traces/network.jsonl`.
@@ -61,7 +61,7 @@ expect network.mqtt state/relay off
 
 `network.mqtt <topic> contains <text>` matches part of the last payload.
 
-The lines `network contains` searches are `board joined home`, `board left home reason 15` (a wrong password), `home down`, `home dropped every station reason 3`, `home up`, `dhcp board 192.168.1.100`, `dns board <name> <address>` or `unknown`, `sntp board <time>`, `http board POST https://api.orbe.test/readings 201`, `tls board sent alert <alert> for <host>`, `mqtt board connected as <id>`, `mqtt board sub <topic>`, `mqtt board pub <topic> <payload>` and `mqtt broker pub <topic> <payload>`.
+The lines `network contains` searches are `board joined home`, `board left home reason 15` (a wrong password), `home down`, `home dropped every station reason 3`, `home up`, `dhcp board 192.168.1.100`, `dns board <name> <address>` or `unknown`, `sntp board <time>`, `http board POST https://api.orbe.test/readings 201`, `tls board sent alert <alert> for <host>`, `mqtt board connected as <id>`, `mqtt board sub <topic>`, `mqtt board pub <topic> <payload>` and `mqtt broker pub <topic> <payload>`. A publish with the retain flag ends in `(retained)`, and an empty payload leaves the line ending at the topic.
 
 A join takes about 1 s of simulated time, and an HTTPS request about 1 s more.
 
