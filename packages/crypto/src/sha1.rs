@@ -23,28 +23,6 @@ pub fn compress(state: &mut [u32; 5], bytes: &[u8]) {
     }
 }
 
-/// SHA-1 over a message given in any number of pieces.
-#[derive(Clone, Debug, Default)]
-pub struct Sha1 {
-    inner: ::sha1::Sha1,
-}
-
-impl Sha1 {
-    pub fn new() -> Sha1 {
-        Sha1 {
-            inner: ::sha1::Sha1::new(),
-        }
-    }
-
-    pub fn update(&mut self, data: &[u8]) {
-        self.inner.update(data);
-    }
-
-    pub fn finish(self) -> [u8; 20] {
-        self.inner.finalize().into()
-    }
-}
-
 /// SHA-1 of `data`.
 pub fn sha1(data: &[u8]) -> [u8; 20] {
     ::sha1::Sha1::digest(data).into()

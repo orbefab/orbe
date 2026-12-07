@@ -212,7 +212,6 @@ pub fn r_squared_mod(m: &[u32]) -> Vec<u32> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RsaPublicKey {
     n_bytes: Vec<u8>,
-    e_bytes: Vec<u8>,
     n: Vec<u32>,
     e: Vec<u32>,
     rb: Vec<u32>,
@@ -253,7 +252,6 @@ impl RsaPublicKey {
         let md = m_dash(n_limbs[0]);
         Some(RsaPublicKey {
             n_bytes: n_bytes.to_vec(),
-            e_bytes: e_bytes.to_vec(),
             n: n_limbs,
             e: e_limbs,
             rb,
@@ -261,18 +259,8 @@ impl RsaPublicKey {
         })
     }
 
-    /// Big-endian modulus without leading zeros.
-    pub fn modulus_be(&self) -> &[u8] {
-        &self.n_bytes
-    }
-
-    /// Big-endian public exponent without leading zeros.
-    pub fn exponent_be(&self) -> &[u8] {
-        &self.e_bytes
-    }
-
     /// Modulus length `k` in bytes (signature length).
-    pub fn modulus_len(&self) -> usize {
+    fn modulus_len(&self) -> usize {
         self.n_bytes.len()
     }
 
@@ -343,11 +331,6 @@ impl RsaPrivateKey {
             rb,
             md,
         })
-    }
-
-    /// Modulus length `k` in bytes (signature length).
-    pub fn modulus_len(&self) -> usize {
-        self.modulus_len
     }
 
     /// Signs `message` with RSASSA-PKCS1-v1_5 and SHA-256 (RFC 8017 §8.2.1).

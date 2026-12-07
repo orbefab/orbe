@@ -41,9 +41,10 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 fn a_block_installs_into_an_empty_folder_and_checks_there() {
     let repo_parts = common::repo().join("parts");
     let repo_blocks = common::repo().join("blocks");
-    let cards: BTreeMap<String, orbe_scene::Card> = orbe_scene::catalog_cards(&repo_parts)
-        .into_iter()
-        .map(|card| (card.name.clone(), card))
+    let catalog = orbe_scene::catalog_cards(&repo_parts);
+    let cards: BTreeMap<String, orbe_scene::Card> = catalog
+        .iter()
+        .map(|card| (card.name.clone(), card.clone()))
         .collect();
     for id in common::block_ids() {
         let id = id.as_str();
@@ -96,7 +97,11 @@ fn a_block_installs_into_an_empty_folder_and_checks_there() {
                 }
             }
         }
-        let card = orbe_scene::builtin_block(&repo_parts, &repo_blocks, id).unwrap();
+        let files: orbe_scene::Folder = tree(&block)
+            .into_iter()
+            .filter(|(rel, _)| orbe_scene::is_published(rel))
+            .collect();
+        let card = orbe_scene::block_card(id, &files, &catalog).unwrap();
         let board = &cards[&card.board];
         assert!(
             !board.uses.is_empty(),
