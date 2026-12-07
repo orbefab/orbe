@@ -875,15 +875,6 @@ impl Network {
         self.state.subnet.mqtt.as_ref()?.retained(topic)
     }
 
-    /// Snapshot of all current retained MQTT topics and payloads.
-    pub fn mqtt_retained_map(&self) -> BTreeMap<String, Vec<u8>> {
-        self.state
-            .subnet
-            .mqtt
-            .as_ref()
-            .map_or_else(BTreeMap::new, subnet::mqtt::Broker::retained_map)
-    }
-
     /// Latest payload published on `topic` (retained or non-retained), if any.
     pub fn mqtt_topic(&self, topic: &str) -> Option<&[u8]> {
         self.state.subnet.mqtt.as_ref()?.topic(topic)

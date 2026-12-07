@@ -223,3 +223,29 @@ pub fn block_ids() -> Vec<String> {
     assert!(!ids.is_empty(), "blocks/ has no Block");
     ids
 }
+
+/// The hash of `dir`'s published files, each named by its `/`-separated path below `dir`.
+pub fn folder_hash(dir: &Path) -> String {
+    let mut files = Vec::new();
+    published(dir, "", &mut files);
+    orbe_scene::hash_files(
+        files
+            .iter()
+            .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
+    )
+}
+
+fn published(dir: &Path, prefix: &str, files: &mut Vec<(String, Vec<u8>)>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let rel = format!("{prefix}{}", path.file_name().unwrap().to_str().unwrap());
+        if !orbe_scene::is_published(&rel) {
+            continue;
+        }
+        if path.is_dir() {
+            published(&path, &format!("{rel}/"), files);
+        } else {
+            files.push((rel, fs::read(&path).unwrap()));
+        }
+    }
+}

@@ -1130,27 +1130,3 @@ fn choice_params_on_one_way_are_checked_in_time_that_follows_their_arms() {
         "{found:#?}"
     );
 }
-
-#[test]
-fn a_comment_is_not_a_catalog_id_and_a_split_type_is() {
-    let project = project("nano-button");
-    let scene = project.path().join("scene.jsonc");
-    let text = fs::read_to_string(&scene).unwrap();
-    let text = text.replacen(
-        "\"led1\": { \"type\": \"led-5mm\" },",
-        "\"led1\": {\n      \"type\":\n        \"led-5mm\"\n    },",
-        1,
-    );
-    let text =
-        format!("// \"type\": \"potentiometer-wh148\"\n/* \"type\": \"diode-1n4007\" */\n{text}");
-    fs::write(&scene, text).unwrap();
-    let ids = orbe_scene::catalog_ids(&Files::disk(), &scene)
-        .unwrap_or_else(|found| panic!("{found:#?}"));
-    assert!(ids.contains(&"led-5mm".to_string()), "{ids:?}");
-    assert!(
-        ids.contains(&"resistor-0603".to_string()),
-        "a part the board names: {ids:?}"
-    );
-    assert!(!ids.iter().any(|id| id == "potentiometer-wh148"), "{ids:?}");
-    assert!(!ids.iter().any(|id| id == "diode-1n4007"), "{ids:?}");
-}

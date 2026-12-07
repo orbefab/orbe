@@ -249,13 +249,6 @@ impl Broker {
         self.retained.get(topic).map(|r| r.payload.as_slice())
     }
 
-    pub(crate) fn retained_map(&self) -> BTreeMap<String, Vec<u8>> {
-        self.retained
-            .iter()
-            .map(|(k, v)| (k.clone(), v.payload.clone()))
-            .collect()
-    }
-
     pub(crate) fn topic(&self, topic: &str) -> Option<&[u8]> {
         self.topics.get(topic).map(Vec::as_slice)
     }

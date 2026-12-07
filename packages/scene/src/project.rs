@@ -4,7 +4,7 @@
 //! `block.jsonc`, reads every id from the `parts/` beside `blocks/`, or from the part folders
 //! handed in with the files.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -88,11 +88,6 @@ pub(crate) struct Project<'f> {
     pub(crate) parts: Vec<Part>,
     /// The part each instance's `type` names, by its owner and its index in `parts`.
     pub(crate) types: BTreeMap<(Owner, usize), usize>,
-    /// Catalog ids the scene names, including ids named inside the parts it reaches.
-    /// A missing catalog id is included. An id the catalog does not have is not.
-    pub(crate) catalog_ids: BTreeSet<String>,
-    /// A `type` names an id the catalog does not have.
-    pub(crate) unknown_part: bool,
     /// `orbe add`, run from where the scene was named, as hints print it.
     pub(crate) add: String,
     /// The project folder as the user named it, when that is not the current folder.
@@ -147,8 +142,6 @@ struct Loader<'a> {
     stack: Vec<PathBuf>,
     types: BTreeMap<(Owner, usize), usize>,
     missing: Vec<Gap>,
-    /// The catalog ids whose `part.jsonc` read.
-    used: BTreeSet<String>,
     /// `orbe add`, run from where the scene was named, as hints print it.
     add: String,
     /// The project folder as the user named it, when that is not the current folder.
@@ -236,7 +229,6 @@ pub(crate) fn load<'f>(
         stack: vec![scene_path.clone()],
         types: BTreeMap::new(),
         missing: Vec::new(),
-        used: BTreeSet::new(),
         add,
         hint_at,
         parts_unreadable: false,
@@ -254,11 +246,6 @@ pub(crate) fn load<'f>(
     let types: Vec<_> = scene.comp.parts.iter().map(|i| i.ty.clone()).collect();
     loader.resolve(Owner::Scene, &scene_path, false, types);
     loader.report_missing();
-    let mut catalog_ids = loader.used;
-    for gap in &loader.missing {
-        catalog_ids.insert(gap.id.clone());
-    }
-    let unknown_part = false;
     Ok(Project {
         files,
         store,
@@ -266,8 +253,6 @@ pub(crate) fn load<'f>(
         scene,
         parts: loader.parts,
         types: loader.types,
-        catalog_ids,
-        unknown_part,
         add: loader.add,
         hint_at: loader.hint_at,
     })
@@ -413,11 +398,7 @@ impl Loader<'_> {
                             ));
                             continue;
                         }
-                        let found = self.load_part(&path, id.clone(), true, span);
-                        if found.is_some() {
-                            self.used.insert(id.clone());
-                        }
-                        found
+                        self.load_part(&path, id.clone(), true, span)
                     } else {
                         let mut opened = None;
                         let mut gap = None;
@@ -447,11 +428,7 @@ impl Loader<'_> {
                             }
                             continue;
                         };
-                        let found = self.load_part(&path, id.clone(), false, span);
-                        if found.is_some() {
-                            self.used.insert(id.clone());
-                        }
-                        found
+                        self.load_part(&path, id.clone(), false, span)
                     }
                 }
                 TypeRef::Path(rel) => {
@@ -881,24 +858,6 @@ pub fn is_registry_name(text: &str) -> bool {
     text.strip_prefix('@').is_some_and(crate::model::is_id)
 }
 
-/// The SHA-256 over a folder's published files, paths included: one line `<sha256>  <path>`
-/// per file, sorted by path, with `/` between path parts. Written as `sha256:<hex>`. Build
-/// output is left out. The paths are [`crate::published::published_paths`], the same set a
-/// registry record publishes.
-pub fn folder_hash(dir: &Path) -> io::Result<String> {
-    let paths = crate::published::published_paths(dir)?;
-    let mut found = Vec::new();
-    for path in &paths {
-        let bytes = std::fs::read(path)?;
-        found.push((display(dir, path), bytes));
-    }
-    Ok(hash_files(
-        found
-            .iter()
-            .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
-    ))
-}
-
 pub fn hash_files<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> String {
     let mut lines: Vec<String> = files
         .map(|(path, bytes)| format!("{}  {path}\n", hex(&Sha256::digest(bytes))))
@@ -935,15 +894,6 @@ pub(crate) fn format_add(add: &str, ids: &[String]) -> Option<String> {
         command.push_str(&shell_word(id));
     }
     Some(command)
-}
-
-/// Shell words joined by one space.
-pub fn shell_join(words: &[&str]) -> String {
-    words
-        .iter()
-        .map(|word| shell_word(word))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// `orbe add` as a hint prints it, with `-C <dir>` when a folder is named. A folder that starts

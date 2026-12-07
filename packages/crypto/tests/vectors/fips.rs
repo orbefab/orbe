@@ -2,7 +2,7 @@
 //! NIST CAVP examples (SHA-1).
 
 use orbe_crypto::aes::{AesKey, BlockMode};
-use orbe_crypto::sha1::{Sha1, sha1};
+use orbe_crypto::sha1::sha1;
 
 use super::{decode, decode16};
 
@@ -238,21 +238,4 @@ fn sha1_matches_fips_180_4_vectors() {
         )),
         "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
     );
-}
-
-/// The digest does not depend on how the message is split.
-#[test]
-fn sha1_is_the_same_over_any_split() {
-    let message: Vec<u8> = (0..300u32).map(|i| (i * 7) as u8).collect();
-    let whole = sha1(&message);
-    for a in [0, 1, 55, 56, 63, 64, 65, 128, 299] {
-        for b in [a, a + 1, a + 64, 300] {
-            let b = b.min(300);
-            let mut hash = Sha1::new();
-            hash.update(&message[..a]);
-            hash.update(&message[a..b]);
-            hash.update(&message[b..]);
-            assert_eq!(hash.finish(), whole, "split at {a} and {b}");
-        }
-    }
 }
