@@ -15,6 +15,9 @@
 #
 # It checks out the tag it builds, which may predate .github/actions/setup, so it
 # keeps its own setup steps, pinned to the versions that action pins.
+#
+# Each build attests its archive, so `gh attestation verify <archive> --repo
+# orbefab/orbe` shows that this workflow built it from its tag.
 name: Release
 
 on:
@@ -40,6 +43,10 @@ jobs:
     name: ${{ matrix.name }}
     if: github.event_name != 'push' || github.event.deleted != true
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -96,6 +103,11 @@ jobs:
 
       - name: Check the release archive
         run: scripts/check-release.sh .scratch/release/*.tar.gz
+
+      - name: Attest the archive's build
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: .scratch/release/*.tar.gz
 
       - name: Upload the archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
