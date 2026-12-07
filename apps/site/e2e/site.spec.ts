@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -442,10 +443,9 @@ test("representative part pages draw with no viewer error", async ({ browser, ho
     if (id === "resistor-axial") {
       await expect(page.getByTestId("shown-at")).toHaveText("Shown at 220 Ω.");
       const sentence = await bodyText(page);
-      expect(sentence, id).toContain("above 0 Ω (required)");
+      expect(sentence, id).toContain("a value in ohm above 0, required");
       await expect(page.getByRole("heading", { name: "Settings" }), id).toBeVisible();
       expect(sentence, id).not.toContain("0 pΩ");
-      expect(sentence, id).not.toContain(", required");
       const bands = await page.evaluate(() => {
         const root = window.orbeViewer.get().scene.getObjectByName("@resistor_axial");
         return ["band1-brown", "band2-black", "band3-orange", "band4-gold"].map((node) => {
@@ -741,6 +741,49 @@ test("a released part's ratings link its own datasheet", async ({ page, host }) 
     expect(hrefs.length, id).toBeGreaterThan(0);
     expect(hrefs.every((href) => href?.endsWith(file)), `${id} ${hrefs.join(" ")}`).toBe(true);
   }
+});
+
+/** What `orbe part <id>` prints for each param, and after each rating's value, from the registry
+ * the site serves, with no backticks. */
+function partLines(id: string): { params: [string, string][]; notes: [string, string][] } {
+  const text = execFileSync(process.env.ORBE ?? "", ["part", id], { cwd: REPO, encoding: "utf8" }).replaceAll("`", "");
+  const block = (head: string) => text.split(`\n${head}\n`)[1]?.split("\n\n")[0]?.split("\n") ?? [];
+  const params = block("params")
+    .filter((line) => line !== "  none")
+    .map((line): [string, string] => {
+      const at = line.indexOf(": ");
+      return [line.slice(2, at), line.slice(at + 2)];
+    });
+  const notes = block("ratings")
+    .filter((line) => line !== "  none")
+    .map((line): [string, string] => {
+      const [, name = "", note = ""] = /^ {2}(\S+) {2}(?:unrated|\S+ [^\s,]+)(.*)$/.exec(line) ?? [];
+      return [name, note];
+    });
+  return { params, notes };
+}
+
+test("a part's settings and rating notes read as orbe part prints them", async ({ browser, host }) => {
+  const page = await browser.newPage({ viewport: VIEW });
+  for (const id of ["hc-sr501", "hc-sr04", "led-5mm", "thermistor-ntc-10k", "atmega328p-dip28", "resistor-axial", "tactile-switch-6mm"]) {
+    await page.goto(`${host.base}/orbe/parts/${id}/`);
+    const want = partLines(id);
+    if (id === "tactile-switch-6mm") expect(want.params).toContainEqual(["bounce", "a value in s, not set by default"]);
+    const settings = page.locator("section", { has: page.getByRole("heading", { name: "Settings" }) });
+    if (id.startsWith("hc-sr")) {
+      await settings.scrollIntoViewIfNeeded();
+      await shot(page, `site-part-${id}-settings`);
+    }
+    const shown = await settings
+      .locator("tbody tr")
+      .evaluateAll((rows) => rows.map((row) => [...row.querySelectorAll("td")].map((cell) => (cell as HTMLElement).innerText.split("\n")[0]?.trim())));
+    expect(shown, id).toEqual(want.params);
+    const ratings = page.locator("section", { has: page.getByRole("heading", { name: "Ratings" }) });
+    const values = await ratings.locator("tbody tr").evaluateAll((rows) => rows.map((row) => (row.querySelectorAll("td")[1] as HTMLElement).innerText.trim()));
+    expect(values.length, id).toBe(want.notes.length);
+    want.notes.forEach(([name, note], index) => expect(values[index], `${id} ${name}`).toMatch(new RegExp(`${note.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)));
+  }
+  await page.close();
 });
 
 test.describe("breadboard-830", () => {
