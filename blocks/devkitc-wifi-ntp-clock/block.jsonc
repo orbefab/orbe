@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "devkitc-wifi-ntp-clock",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "title": "Wi-Fi clock on a DevKitC-1",
   "summary": "An ESP32-S3-DevKitC-1 joins the scene's Wi-Fi, sets its clock from pool.ntp.org over SNTP and shows the UTC date and time on a 128 x 64 SSD1306 OLED.",
   "board": "esp32s3-devkitc-1",

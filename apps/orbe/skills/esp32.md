@@ -67,10 +67,11 @@ expect @led1 off
 
 - ESP32-S3-DevKitC-1 v1.1 on an ESP32-S3-WROOM-1-N16R8, with 16 MB flash and 8 MB octal PSRAM. `orbe part esp32s3-devkitc-1` prints its two 1x22 headers. Name a GPIO `GPIO<n>`, and seat the board by one pin, such as `GPIO8`.
 - The RGB LED `@board.led` is on `GPIO38`. Arduino-ESP32 sets `LED_BUILTIN` and `RGB_BUILTIN` to GPIO48, the v1.0 pin, so stock Blink lights nothing. Use `rgbLedWrite(38, 0, 40, 0)` or `Adafruit_NeoPixel` on 38.
-- On-board: GPIO0 joins `sw_boot` to GND. TX/GPIO43 and RX/GPIO44 join the CP2102N, whose TXD idles at 3.3 V. GPIO19 and GPIO20 join the USB port.
+- On-board: GPIO0 joins `sw_boot` to GND. TX/GPIO43 and RX/GPIO44 join the CP2102N, whose TXD idles at 3.3 V. GPIO19 and GPIO20 join `j4`, the S3's own USB socket.
 - Functions: digital I/O and interrupts on every simulated GPIO. ADC1 on GPIO1 to GPIO10 and ADC2 on GPIO11 to GPIO20. Any peripheral routes to any simulated GPIO.
 - Arduino default pins: `Wire` on GPIO8 (SDA) and GPIO9 (SCL). `SPI` on GPIO10 (SS), GPIO11 (MOSI), GPIO12 (SCK) and GPIO13 (MISO). `Serial` on GPIO43 and GPIO44. `Serial1` TX on GPIO16 and RX on GPIO15. `Serial2` TX on GPIO20 and RX on GPIO19.
 - Strapping pins GPIO0, 3, 45 and 46 act as normal GPIOs, since orbe skips the boot ROM. GPIO39 to GPIO42 are normal GPIOs once configured. GPIO26 to GPIO32 are the flash and stop the run with `chip.flash_command`.
+- USB Serial/JTAG has a host only while a cable is mated into `board.j4`. Mate it there for a `CDCOnBoot=cdc` sketch. With the cable in `board.j2`, ESP-IDF finds no host and its log lines reach `serial` once, on UART0, as on the real board.
 - Supplies: 5V is the VBUS of a `usb-cable-micro-b` mated into `board.j2` or `board.j4`, rated 500 mA peak. 3V3 is an SGM2212 LDO. The chip is 3.3 V logic with a 3.6 V maximum, and a pin's current is unrated.
 - Not simulated: `GPIO35`, `GPIO36` and `GPIO37`, which `orbe part` explains. Also the power LED and the clamp diodes.
 

@@ -13,7 +13,7 @@ use super::plug::{compose, rotation, round, turn};
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::Code;
-use crate::model::{Mate, MateAs, MateDecl, Part, is_id};
+use crate::model::{Body, Mate, MateAs, MateDecl, Part, is_id};
 use crate::name::did_you_mean;
 use crate::project::{Store, add_writing, chmod_path, quote_path};
 use crate::source::FileId;
@@ -106,6 +106,48 @@ impl Circuit<'_> {
         for (a, b) in joins {
             self.union(a, b);
         }
+    }
+
+    /// Whether a USB host sits on an `esp32s3` body's console, its GPIO19 (D-) and GPIO20
+    /// (D+). When those pins reach the `DM` and `DP` of a USB socket, such as a DevKitC-1's
+    /// J4, the host is there only while a cable is mated into that socket. A chip whose pins
+    /// reach no USB socket keeps the host its console has always had, since no part shows
+    /// where its cable would go.
+    pub(super) fn usb_host(&mut self, inst: usize, body: &Body) -> bool {
+        let pad = |circuit: &mut Self, engine_pin: &str| {
+            let (_, part_pin) = body.pins.iter().find(|(pin, _)| *pin == engine_pin)?;
+            let key = *circuit.keys.get(&(inst, part_pin.clone()))?;
+            Some(circuit.find(key))
+        };
+        let (Some(dm), Some(dp)) = (pad(self, "GPIO19"), pad(self, "GPIO20")) else {
+            return true;
+        };
+        let mut sockets = Vec::new();
+        for socket in 1..self.insts.len() {
+            let usb = self
+                .part(socket)
+                .and_then(|part| part.mate.as_ref())
+                .is_some_and(|mate| {
+                    matches!(mate.as_, MateAs::Socket) && mate.kind.starts_with("usb-")
+                });
+            let pins = (
+                self.keys.get(&(socket, "DM".to_string())).copied(),
+                self.keys.get(&(socket, "DP".to_string())).copied(),
+            );
+            if let (true, (Some(socket_dm), Some(socket_dp))) = (usb, pins)
+                && self.find(socket_dm) == dm
+                && self.find(socket_dp) == dp
+            {
+                sockets.push(socket_dp);
+            }
+        }
+        sockets.is_empty()
+            || self.mated.values().any(|mated| {
+                mated
+                    .contacts
+                    .iter()
+                    .any(|touch| sockets.contains(&touch.other_key))
+            })
     }
 
     fn mate_one(

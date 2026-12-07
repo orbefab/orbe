@@ -1,6 +1,7 @@
 // GPIO4 lights an LED and prints over USB Serial/JTAG CDC. The app is the stock sketch
 // packages/engine/tests/firmware/esp32s3/arduino/stock/cdc compiled with esp32:esp32 4.0.0
-// and CDCOnBoot=cdc.
+// and CDCOnBoot=cdc. Its cable is in J4, the S3's own USB socket, whose host reads the CDC
+// port.
 {
   "format": 4,
   "parts": {
@@ -19,5 +20,5 @@
     ["led1.cathode", "board.GND"]
   ],
   "ground": "board.GND",
-  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j4" } }
 }

@@ -1512,6 +1512,64 @@ fn a_console_send_at_t_0_out_of_order_or_empty_is_a_schedule_error() {
     }
 }
 
+/// A port with `usb_host` false has nobody to send `console` bytes, so the netlist refuses
+/// them. Without them the run is clean, and the 64 bytes the program writes stay in the FIFO,
+/// so nothing reaches `serial.csv`.
+#[test]
+fn a_console_with_no_usb_host_sends_nothing_and_takes_no_console() {
+    // l32r a2 <- USB_SERIAL_JTAG; l32r a3 <- 64; movi a4, 'A';
+    // loop: s32i a4, a2, 0; addi a3, a3, -1; bnez a3, loop; j .
+    let code: [u8; 21] = [
+        0x21, 0xfe, 0xff, // l32r a2, lit0 (USB_SERIAL_JTAG)
+        0x31, 0xfe, 0xff, // l32r a3, lit1 (64)
+        0x42, 0xa0, 0x41, // movi a4, 'A'
+        0x42, 0x62, 0x00, // s32i a4, a2, 0 (EP1)
+        0x32, 0xc3, 0xff, // addi a3, a3, -1
+        0x56, 0x63, 0xff, // bnez a3, -10
+        0x06, 0xff, 0xff, // j .
+    ];
+    let bytes = program(&[0x6003_8000, 64], &code);
+    for host in [true, false] {
+        let mut netlist = netlist_for(&bytes, 20_000_000_000);
+        if !host {
+            netlist["parts"][1]["usb_host"] = serde_json::json!(false);
+        }
+        let dir = Scratch::new();
+        let blobs = dir.join("blobs");
+        fs::create_dir_all(&blobs).unwrap();
+        fs::write(blobs.join(Sha256::of(&bytes).to_string()), &bytes).unwrap();
+        let (code, doc) = run(&dir, &netlist, &[]);
+        assert_eq!((code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
+        assert!(diagnostics(&doc).is_empty(), "{doc}");
+        let serial = fs::read_to_string(dir.join("out/traces/serial.csv")).unwrap();
+        let sent = serial
+            .lines()
+            .filter(|row| row.split(',').nth(2) == Some("USB_SERIAL_JTAG"))
+            .count();
+        assert_eq!(sent, if host { 64 } else { 0 }, "host {host}: {serial}");
+    }
+
+    let bytes = program(&[0x6003_8000], &ECHO);
+    let mut netlist = netlist_for(&bytes, 20_000_000_000);
+    netlist["parts"][1]["usb_host"] = serde_json::json!(false);
+    netlist["parts"][1]["console"] = serde_json::json!([
+        { "t_ps": 1_000_000_000u64, "bytes": [65] },
+        { "t_ps": 2_000_000_000u64, "bytes": [66] },
+    ]);
+    let dir = Scratch::new();
+    let blobs = dir.join("blobs");
+    fs::create_dir_all(&blobs).unwrap();
+    fs::write(blobs.join(Sha256::of(&bytes).to_string()), &bytes).unwrap();
+    let (code, doc) = run(&dir, &netlist, &[]);
+    assert_eq!(code, 1, "{doc}");
+    let found = diagnostics(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "netlist.value");
+    assert_eq!(found[0]["data"]["field"], "console");
+    assert_eq!(found[0]["data"]["rule"], "no_host");
+    assert_eq!(found[0]["data"]["value"], 2.0);
+}
+
 /// Replaces the blink LED load on `gpio21` with one pull-down resistor of `ohms` to `gnd`.
 fn netlist_with_gpio21_resistor(bytes: &[u8], stop_ps: u64, ohms: f64) -> serde_json::Value {
     let mut netlist = netlist_for(bytes, stop_ps);

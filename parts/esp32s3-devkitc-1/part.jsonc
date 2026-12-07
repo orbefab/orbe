@@ -13,6 +13,10 @@
 // joined onto that rail the same way. Neither socket holds a supply: a USB
 // cable mated into either one powers the board, and cables in both meet as
 // two ideal sources on one rail, which the engine cannot solve.
+// J4's DP and DM reach the module's IO20 and IO19, the S3's own USB. A cable
+// mated into J4 is the host the S3's USB Serial/JTAG console sees. With J4
+// empty the console has no host, so ESP-IDF finds none and drops the copy of
+// each log line it writes there, as the real board does.
 // R7, R8, R9, R13 and R17 are 0 ohm, 1%, and resistor-0603 cannot be 0, so
 // each is a wire. R24, the sheet's 0 ohm on the module's 3V3 feed, is the
 // wire from the regulator output to the module.
@@ -31,9 +35,9 @@
 {
   "format": 7,
   "part": "esp32s3-devkitc-1",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "title": "ESP32-S3-DevKitC-1 v1.1",
-  "summary": "ESP32-S3-DevKitC-1 v1.1 with the N16R8 module. Two 1x22 headers, USB-UART on U0RXD, and the addressable RGB LED on GPIO38.",
+  "summary": "ESP32-S3-DevKitC-1 v1.1 with the N16R8 module. Two 1x22 headers, USB-UART on U0RXD, the addressable RGB LED on GPIO38, and USB Serial/JTAG only with a cable in J4.",
   "tags": ["board", "microcontroller", "esp32-s3", "usb", "esp32", "esp32s3", "devkit"],
   "license": "MIT OR Apache-2.0",
   "docs": {
