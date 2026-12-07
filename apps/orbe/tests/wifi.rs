@@ -27,7 +27,7 @@ fn relay(test: &str) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let block = dir.path().join("blocks").join(RELAY);
     common::copy_dir(&common::repo().join("blocks").join(RELAY), &block);
-    std::os::unix::fs::symlink(common::repo().join("parts"), dir.path().join("parts")).unwrap();
+    common::link_parts(dir.path());
     fs::remove_dir_all(block.join("tests")).unwrap();
     fs::create_dir(block.join("tests")).unwrap();
     fs::write(block.join("tests/wifi.test"), test).unwrap();

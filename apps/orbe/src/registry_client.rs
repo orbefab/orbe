@@ -18,11 +18,12 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
+use orbe_registry::budget::{self, Size};
 use orbe_registry::{Index, Item, Kind, Row};
 use orbe_scene::{
     BlockCard, Card, CardFile, Code, PlugPart, Rating, Version, breadboard_line, is_id, shell_word,
@@ -39,12 +40,8 @@ const MISMATCH: &str = "the file does not match its record";
 const TEMPLATE: &str = "https://orbefab.com/orbe/r/{name}.json";
 /// A response larger than this is refused before it is kept. The largest part file is well under it.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
-/// The most bytes one command fetches or reads from the cache, the most its folders hold path
-/// by path, and the most one `orbe add` writes. The largest catalog install, the Block
-/// `devkitc-wifi-mqtt-relay`, writes 3.5 MB in 110 files, so this leaves room for Blocks
-/// about seventy times larger, and a registry that lists one file at many paths, or nests a
-/// part's copies, cannot fill the disk or the memory.
-const BUDGET: u64 = 256 * 1024 * 1024;
+/// The most bytes one command fetches or reads from the cache. [`budget`] says why.
+const BUDGET: u64 = budget::MOST_BYTES;
 const REDIRECTS: &str = "3";
 /// What `orbe add` prints when a fetched part is newer than this binary reads.
 const UPDATE: &str = "curl -fsSL https://orbefab.com/orbe/install.sh | sh";
@@ -70,7 +67,7 @@ pub enum Outcome {
 }
 
 /// Bytes fetched once and shared by every path that lists them.
-type Bytes = Rc<[u8]>;
+type Bytes = Arc<[u8]>;
 
 struct Client {
     index_url: String,
@@ -79,9 +76,9 @@ struct Client {
     files: BTreeMap<String, Bytes>,
     /// The bytes of every blob in `files`, which [`BUDGET`] bounds.
     fetched: u64,
-    /// The bytes of every folder this command read, counted once per path, which [`BUDGET`]
-    /// bounds.
-    laid_out: u64,
+    /// The bytes, files and folders of every folder this command read, counted once per
+    /// path, which [`budget`] bounds.
+    laid_out: Size,
     /// A response by the URL that was requested, and by the URL a redirect landed on.
     /// The stored URL is the one the fetch landed on, so a later read still names it.
     pages: BTreeMap<String, Got>,
@@ -123,7 +120,7 @@ pub fn add(dir: Option<&Path>, ids: &[String]) -> Outcome {
         Ok(index) => index,
         Err(fail) => return Outcome::Fail(fail),
     };
-    match install(&mut client, &index, &root, dir, &ids) {
+    match install(&mut client, &Catalog::new(&index), &root, dir, &ids) {
         Ok(done) => Outcome::Done(done),
         Err(fail) => Outcome::Fail(fail),
     }
@@ -138,7 +135,7 @@ pub fn show_part(id: &str) -> Outcome {
         Ok(index) => index,
         Err(fail) => return Outcome::Fail(fail),
     };
-    match part_card(&mut client, &index, id) {
+    match part_card(&mut client, &Catalog::new(&index), id) {
         Ok(done) => Outcome::Done(done),
         Err(fail) => Outcome::Fail(fail),
     }
@@ -150,7 +147,7 @@ pub fn search(words: &[String]) -> Outcome {
         Ok(index) => index,
         Err(fail) => return Outcome::Fail(fail),
     };
-    match search_index(&index, words) {
+    match search_index(&Catalog::new(&index), words) {
         Ok(done) => Outcome::Done(done),
         Err(fail) => Outcome::Fail(fail),
     }
@@ -162,11 +159,9 @@ pub fn blocks() -> Outcome {
         Ok(index) => index,
         Err(fail) => return Outcome::Fail(fail),
     };
-    let rows = match highest(&index) {
-        Ok(rows) => rows,
-        Err(fail) => return Outcome::Fail(fail),
-    };
-    let mut listed: Vec<&Row> = rows
+    let catalog = Catalog::new(&index);
+    let mut listed: Vec<&Row> = catalog
+        .best
         .values()
         .filter(|row| row.kind == Kind::Block)
         .copied()
@@ -319,19 +314,19 @@ fn up(dir: &Path) -> PathBuf {
 
 fn install(
     client: &mut Client,
-    index: &Index,
+    catalog: &Catalog,
     root: &Path,
     dir: Option<&Path>,
     ids: &[String],
 ) -> Result<Done, Fail> {
-    let rows = highest(index)?;
+    let rows = &catalog.best;
     let mut chosen = Vec::new();
     for id in ids {
         let Some(row) = rows.get(id).copied() else {
-            if let Some(fail) = needs_newer(index, id, ". nothing was written") {
+            if let Some(fail) = needs_newer(catalog.index, id, ". nothing was written") {
                 return Err(fail);
             }
-            return Err(unknown(id, &rows, false));
+            return Err(unknown(id, rows, false));
         };
         chosen.push(row);
     }
@@ -353,7 +348,7 @@ fn install(
         ));
     }
     if chosen.len() == 1 && chosen[0].kind == Kind::Block {
-        return install_block(client, index, root, dir, chosen[0]);
+        return install_block(client, catalog, root, dir, chosen[0]);
     }
     let existing = existing_parts(root, ids);
     if !existing.is_empty() {
@@ -361,7 +356,7 @@ fn install(
     }
     let records = client.row_blobs(&chosen);
     client.prefetch(&records);
-    client.prefetch_level(index, &chosen);
+    client.prefetch_level(catalog, &chosen);
     let mut forest = Forest {
         nodes: BTreeMap::new(),
     };
@@ -370,7 +365,7 @@ fn install(
         let mut room = orbe_scene::MOST_INSIDE + 1;
         let version = fetch_part(
             client,
-            index,
+            catalog,
             id,
             None,
             &mut Vec::new(),
@@ -379,9 +374,9 @@ fn install(
         )?;
         versions.insert(id.clone(), version);
     }
-    refuse_nesting(&client.index_url, root, &forest, &versions, None)?;
     refuse_unreadable(&forest)?;
-    refuse_large(&forest, &versions, 0)?;
+    refuse_large(&client.index_url, &forest, &versions, Size::default())?;
+    refuse_nesting(&client.index_url, root, &forest, &versions, &[], ids)?;
     place_all(root, dir, ids, &versions, &forest)?;
     let wrote: Vec<Value> = ids
         .iter()
@@ -390,7 +385,7 @@ fn install(
     let mut lines = Vec::new();
     for id in ids {
         lines.push(format!("wrote parts/{id} {}", versions[id]));
-        if let Some(note) = newer_note(index, id, &versions[id]) {
+        if let Some(note) = newer_note(catalog.index, id, &versions[id]) {
             lines.push(note);
         }
     }
@@ -402,7 +397,7 @@ fn install(
 
 fn install_block(
     client: &mut Client,
-    index: &Index,
+    catalog: &Catalog,
     root: &Path,
     dir: Option<&Path>,
     row: &Row,
@@ -422,7 +417,7 @@ fn install_block(
     };
     require_same(&url, &block.head.name, &block.head.version, row)?;
     let block_row = [row];
-    client.prefetch_level(index, &block_row);
+    client.prefetch_level(catalog, &block_row);
     let files = client.folder(&url, &block.head)?;
     let scene = files
         .get("scene.jsonc")
@@ -444,18 +439,18 @@ fn install_block(
             if dep.registry.is_some() {
                 None
             } else {
-                row_at(index, &dep.id, dep.version).ok()
+                catalog.at(&dep.id, dep.version).ok()
             }
         })
         .collect();
-    client.prefetch_level(index, &dep_rows);
+    client.prefetch_level(catalog, &dep_rows);
     for dep in &block.head.registry_dependencies {
         if dep.registry.is_some() {
             return Err(scoped_dep(&url, dep));
         }
         let version = fetch_part(
             client,
-            index,
+            catalog,
             &dep.id,
             Some(dep.version),
             &mut stack,
@@ -497,26 +492,19 @@ fn install_block(
             &existing,
         ));
     }
-    let scene_text = String::from_utf8_lossy(scene);
     let placed: BTreeMap<String, String> = part_ids
         .iter()
         .map(|id| (id.clone(), versions[id].clone()))
         .collect();
-    refuse_nesting(
-        &client.index_url,
-        root,
-        &forest,
-        &placed,
-        Some((&block.head.name, &scene_text)),
-    )?;
     refuse_unreadable(&forest)?;
-    let block_bytes = owned
-        .iter()
-        .filter(|(path, _)| !kept.contains(path))
-        .fold(0u64, |sum, (_, bytes)| {
-            sum.saturating_add(bytes.len() as u64)
-        });
-    refuse_large(&forest, &placed, block_bytes)?;
+    let block_size = Size::of_folder(
+        owned
+            .iter()
+            .filter(|(path, _)| !kept.contains(path))
+            .map(|(path, bytes)| (path.as_str(), bytes.len() as u64)),
+    );
+    refuse_large(&client.index_url, &forest, &placed, block_size)?;
+    refuse_nesting(&client.index_url, root, &forest, &placed, &owned, &[])?;
     place_all(root, dir, &part_ids, &versions, &forest)?;
     let wrote_files = match write_block_files(root, &owned, &kept) {
         Ok(wrote) => wrote,
@@ -568,19 +556,19 @@ fn install_block(
     })
 }
 
-fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail> {
-    let rows = highest(index)?;
+fn part_card(client: &mut Client, catalog: &Catalog, id: &str) -> Result<Done, Fail> {
+    let rows = &catalog.best;
     let row = if let Some(row) = rows.get(id) {
         *row
-    } else if let Some(fail) = needs_newer(index, id, "") {
+    } else if let Some(fail) = needs_newer(catalog.index, id, "") {
         return Err(fail);
     } else {
-        let names = listed_names(&rows);
+        let names = listed_names(rows);
         let matches = segments(id, &names);
         if matches.len() == 1 {
             *rows.get(&matches[0]).expect("the match is a row")
         } else {
-            return Err(unknown(id, &rows, true));
+            return Err(unknown(id, rows, true));
         }
     };
     let (url, item) = client.record(row)?;
@@ -588,8 +576,8 @@ fn part_card(client: &mut Client, index: &Index, id: &str) -> Result<Done, Fail>
         Item::Part(part) => {
             require_same(&url, &part.head.name, &part.head.version, row)?;
             let card = card_of(*part)?;
-            let breadboard = breadboard(client, index, &card)?;
-            let facts = part_reads(client, index, &card.name)?;
+            let breadboard = breadboard(client, catalog, &card)?;
+            let facts = part_reads(client, catalog, &card.name)?;
             let read = facts
                 .reads
                 .as_ref()
@@ -640,7 +628,7 @@ struct PartFacts {
 /// and read. `reads` is absent when the record is not a part card. `child_ratings` and
 /// `child_notes` come from those same cards: each direct dependency's own ratings and each
 /// inner part's own notes, not a field of the record.
-fn part_reads(client: &mut Client, index: &Index, id: &str) -> Result<PartFacts, Fail> {
+fn part_reads(client: &mut Client, catalog: &Catalog, id: &str) -> Result<PartFacts, Fail> {
     let did_not_read = |detail: &str| {
         fail(
             "registry",
@@ -654,7 +642,7 @@ fn part_reads(client: &mut Client, index: &Index, id: &str) -> Result<PartFacts,
     // where the walk `cards` runs would refuse, so a deep or wide registry is not fetched.
     let mut queue = vec![(id.to_string(), 0usize)];
     let mut seen = BTreeSet::new();
-    let rows = highest(index)?;
+    let rows = &catalog.best;
     while let Some((next, depth)) = queue.pop() {
         if !seen.insert(next.clone()) {
             continue;
@@ -703,7 +691,8 @@ fn part_reads(client: &mut Client, index: &Index, id: &str) -> Result<PartFacts,
     };
     let child_ratings = ratings_from_children(card, &cards);
     let child_notes = notes_from_children(card, &folders, &cards);
-    let files = orbe_registry::place_part(&folders, &cards, card);
+    let files = orbe_registry::place_part(&folders, &cards, card)
+        .map_err(|problem| did_not_read(&problem))?;
     let net = orbe_scene::read(&files, Path::new("scene.jsonc")).map_err(|found| {
         let text = found
             .iter()
@@ -825,53 +814,52 @@ fn attach_reads(data: &mut Value, reads: &orbe_session::Reads) {
     object.insert("reads".to_string(), field);
 }
 
-fn breadboard(client: &mut Client, index: &Index, card: &Card) -> Result<Option<String>, Fail> {
+fn breadboard(client: &mut Client, catalog: &Catalog, card: &Card) -> Result<Option<String>, Fail> {
     let mut plugs = BTreeMap::new();
     let mut want = vec![card.name.clone()];
     want.extend(card.uses.keys().cloned());
     want.push("breadboard-400".into());
     want.push("breadboard-830".into());
-    if let Ok(best) = highest(index) {
-        let mut rows = Vec::new();
-        let mut seen = BTreeSet::new();
-        for id in &want {
-            let Some(row) = best.get(id).copied() else {
-                continue;
-            };
-            if row.kind != Kind::Part {
-                continue;
-            }
-            if seen.insert((row.name.clone(), row.version.clone())) {
-                rows.push(row);
-            }
+    let best = &catalog.best;
+    let mut rows = Vec::new();
+    let mut seen = BTreeSet::new();
+    for id in &want {
+        let Some(row) = best.get(id).copied() else {
+            continue;
+        };
+        if row.kind != Kind::Part {
+            continue;
         }
-        let records = client.row_blobs(&rows);
-        client.prefetch(&records);
-        let mut files = Vec::new();
-        for row in &rows {
-            let Some((record_url, item)) = client.item_from_cache(row) else {
-                continue;
-            };
-            let anchors = format!("{}.anchors.json", row.name);
-            // A bad path or url is not fetched here. `plug` reports it.
-            if check_files(&record_url, &item.head().files).is_ok() {
-                files.extend(file_blobs(&record_url, &item.head().files, |path| {
-                    path == "part.jsonc" || path == anchors
-                }));
-            }
+        if seen.insert((row.name.clone(), row.version.clone())) {
+            rows.push(row);
         }
-        client.prefetch(&files);
     }
+    let records = client.row_blobs(&rows);
+    client.prefetch(&records);
+    let mut files = Vec::new();
+    for row in &rows {
+        let Some((record_url, item)) = client.item_from_cache(row) else {
+            continue;
+        };
+        let anchors = format!("{}.anchors.json", row.name);
+        // A bad path or url is not fetched here. `plug` reports it.
+        if check_files(&record_url, &item.head().files).is_ok() {
+            files.extend(file_blobs(&record_url, &item.head().files, |path| {
+                path == "part.jsonc" || path == anchors
+            }));
+        }
+    }
+    client.prefetch(&files);
     for id in want {
-        if let Some(plug) = client.plug(index, &id)? {
+        if let Some(plug) = client.plug(catalog, &id)? {
             plugs.insert(id, plug);
         }
     }
     Ok(breadboard_line(&card.name, &|id| plugs.get(id).cloned()))
 }
 
-fn search_index(index: &Index, words: &[String]) -> Result<Done, Fail> {
-    let rows = highest(index)?;
+fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
+    let rows = &catalog.best;
     if words.is_empty() {
         let mut parts = Vec::new();
         let mut blocks = Vec::new();
@@ -1161,30 +1149,46 @@ fn readable(row: &Row) -> bool {
     }
 }
 
-/// The newest version of each item this orbe can read. The index is checked first.
-fn highest(index: &Index) -> Result<BTreeMap<String, &Row>, Fail> {
-    let url = index_url();
-    if let Err(detail) = orbe_registry::validate_index(index) {
-        return Err(registry(&url, &detail, ""));
-    }
-    let mut best: BTreeMap<String, &Row> = BTreeMap::new();
-    for row in index.items.iter().filter(|row| readable(row)) {
-        let version = Version::parse(&row.version).expect("validate_index checked the version");
-        match best.get(&row.name) {
-            Some(have)
-                if version
-                    > Version::parse(&have.version)
-                        .expect("validate_index checked the version") =>
-            {
-                best.insert(row.name.clone(), row);
+/// The index, checked once when it is fetched, with its rows found by id, so a lookup does
+/// not walk every row.
+struct Catalog<'a> {
+    index: &'a Index,
+    /// The newest version of each item this orbe can read.
+    best: BTreeMap<String, &'a Row>,
+    /// Every row, by id and version.
+    rows: BTreeMap<&'a str, BTreeMap<&'a str, &'a Row>>,
+}
+
+impl<'a> Catalog<'a> {
+    /// `index` has passed `orbe_registry::validate_index`, as [`Client::index`] checks.
+    fn new(index: &'a Index) -> Catalog<'a> {
+        let mut best: BTreeMap<String, &Row> = BTreeMap::new();
+        let mut rows: BTreeMap<&str, BTreeMap<&str, &Row>> = BTreeMap::new();
+        for row in &index.items {
+            rows.entry(&row.name).or_default().insert(&row.version, row);
+            if !readable(row) {
+                continue;
             }
-            Some(_) => {}
-            None => {
+            let version = Version::parse(&row.version).expect("validate_index checked the version");
+            let newer = best.get(&row.name).is_none_or(|have| {
+                version > Version::parse(&have.version).expect("validate_index checked the version")
+            });
+            if newer {
                 best.insert(row.name.clone(), row);
             }
         }
+        Catalog { index, best, rows }
     }
-    Ok(best)
+
+    /// The row of `id` at `version`.
+    fn at(&self, id: &str, version: Version) -> Result<&'a Row, Fail> {
+        let text = version.to_string();
+        self.rows
+            .get(id)
+            .and_then(|versions| versions.get(text.as_str()))
+            .copied()
+            .ok_or_else(|| registry(&index_url(), &format!("has no `{id}@{text}`"), ""))
+    }
 }
 
 /// The installed version is not the newest row. The newer one needs a newer orbe.
@@ -1217,7 +1221,7 @@ fn needs_newer(index: &Index, id: &str, ending: &str) -> Option<Fail> {
 
 fn fetch_part(
     client: &mut Client,
-    index: &Index,
+    catalog: &Catalog,
     id: &str,
     version: Option<Version>,
     stack: &mut Vec<String>,
@@ -1239,11 +1243,12 @@ fn fetch_part(
         ));
     }
     let row = match version {
-        Some(version) => row_at(index, id, version)?,
-        None => highest(index)?
+        Some(version) => catalog.at(id, version)?,
+        None => catalog
+            .best
             .get(id)
             .copied()
-            .ok_or_else(|| unknown(id, &highest(index).unwrap_or_default(), false))?,
+            .ok_or_else(|| unknown(id, &catalog.best, false))?,
     };
     if row.kind != Kind::Part {
         return Err(registry(
@@ -1301,23 +1306,14 @@ fn fetch_part(
     stack.push(id.to_string());
     let child_rows: Vec<&Row> = uses
         .iter()
-        .filter_map(|(dep, version)| row_at(index, dep, *version).ok())
+        .filter_map(|(dep, version)| catalog.at(dep, *version).ok())
         .collect();
-    client.prefetch_level(index, &child_rows);
+    client.prefetch_level(catalog, &child_rows);
     for (dep, version) in uses {
-        fetch_part(client, index, &dep, Some(version), stack, room, forest)?;
+        fetch_part(client, catalog, &dep, Some(version), stack, room, forest)?;
     }
     stack.pop();
     Ok(stored)
-}
-
-fn row_at<'a>(index: &'a Index, id: &str, version: Version) -> Result<&'a Row, Fail> {
-    let text = version.to_string();
-    index
-        .items
-        .iter()
-        .find(|row| row.name == id && row.version == text)
-        .ok_or_else(|| registry(&index_url(), &format!("has no `{id}@{text}`"), ""))
 }
 
 fn require_same(url: &str, name: &str, version: &str, row: &Row) -> Result<(), Fail> {
@@ -1445,7 +1441,7 @@ fn already(root: &Path, id: &str) -> Option<String> {
 }
 
 fn read_version(dir: &Path) -> Option<String> {
-    let bytes = fs::read(dir.join("part.jsonc")).ok()?;
+    let bytes = orbe_scene::read_file(&dir.join("part.jsonc")).ok()?;
     let text = String::from_utf8(bytes).ok()?;
     let value =
         jsonc_parser::parse_to_serde_value::<Value>(&text, &jsonc_parser::ParseOptions::default())
@@ -1516,7 +1512,7 @@ fn seen(root: &Path, rel: &str, bytes: &[u8]) -> io::Result<Seen> {
             if !meta.is_file() {
                 return Ok(Seen::Blocked);
             }
-            let got = fs::read(&cur)?;
+            let got = orbe_scene::read_file(&cur)?;
             return Ok(if got == bytes {
                 Seen::Match
             } else {
@@ -1577,181 +1573,87 @@ fn is_a_link(dir: Option<&Path>, id: &str, rel: &str) -> Fail {
     )
 }
 
-/// A folder of the project once `orbe add` has written: the Block's scene, a part folder this
-/// command writes, by the ids on its path below `parts/` and the version it holds, or a part
-/// folder already in the project, by the ids on its path.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Place {
-    Scene,
-    Written(Vec<String>, String),
-    Kept(Vec<String>),
-}
-
-/// What is about to be written does not nest as a part may, by [`orbe_scene::nesting_problem`].
-/// The walk follows what `orbe check` will read, not what a record says it uses: each `type` a
-/// `part.jsonc` or the Block's scene places, found as the scene reader finds it, in the
-/// placing part's own `parts/<id>/` when that copy is written there, and else in the project's
-/// `parts/<id>/`, this command's or one already there. A folder written but not placed is
-/// walked too, since it is written. `tops` are the parts written at the project's `parts/`,
-/// with their versions, and `block` the Block's name and scene.
+/// What is about to be written does not nest as parts may, read as `orbe check` will read it.
+/// The project is laid out in memory over the folder on disk: each part in `tops` at
+/// `parts/<id>/` with the copies nested in it, and `files` at the project's root, as a Block
+/// writes them. [`orbe_scene::nesting`] then reads it from its scene, with each of `also`
+/// placed too, as the scene reader reads a project: every `type` a scene or a part file names,
+/// by id, by `@<registry>/<id>` or by path, found in the placing part's own `parts/` or in the
+/// project's, whether this command writes it or it is already there. The parts placed are
+/// counted across the whole scene. Run after [`refuse_large`], so the layout is bounded.
 fn refuse_nesting(
     index_url: &str,
     root: &Path,
     forest: &Forest,
     tops: &BTreeMap<String, String>,
-    block: Option<(&str, &str)>,
+    files: &[(String, Bytes)],
+    also: &[String],
 ) -> Result<(), Fail> {
-    let folder = |path: &[String]| {
-        let mut dir = root.join("parts");
-        for (depth, id) in path.iter().enumerate() {
-            if depth > 0 {
-                dir.push("parts");
-            }
-            dir.push(id);
+    let mut planned: Vec<(PathBuf, Bytes)> = files
+        .iter()
+        .map(|(rel, bytes)| (join_rel(root, rel), bytes.clone()))
+        .collect();
+    for (id, version) in tops {
+        let dest = root.join("parts").join(id);
+        for (rel, bytes) in layout(id, version, forest)? {
+            planned.push((join_rel(&dest, &rel), bytes));
         }
-        dir.join("part.jsonc")
-    };
-    let placed = |text: &str| -> Vec<String> {
-        orbe_scene::part_children(text)
-            .into_iter()
-            .map(|(_, ty, _)| ty)
-            .filter(|ty| is_id(ty))
-            .collect()
-    };
-    let at_top = |id: &str| -> Option<Place> {
-        if let Some(version) = tops.get(id) {
-            return Some(Place::Written(vec![id.to_string()], version.clone()));
-        }
-        let path = vec![id.to_string()];
-        folder(&path).is_file().then_some(Place::Kept(path))
-    };
-    let children = |place: &Place| -> Vec<Place> {
-        match place {
-            Place::Scene => block
-                .map(|(_, scene)| placed(scene))
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|ty| at_top(ty))
-                .collect(),
-            Place::Written(path, version) => {
-                let Some(node) = path
-                    .last()
-                    .and_then(|id| forest.nodes.get(id))
-                    .and_then(|versions| versions.get(version))
-                else {
-                    return Vec::new();
-                };
-                let inside = |id: &str| {
-                    node.uses
-                        .iter()
-                        .find(|(dep, _)| dep == id)
-                        .map(|(dep, version)| {
-                            let mut path = path.clone();
-                            path.push(dep.clone());
-                            Place::Written(path, version.to_string())
-                        })
-                };
-                let text = node
-                    .files
-                    .get("part.jsonc")
-                    .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-                    .unwrap_or_default();
-                let types = placed(&text);
-                let mut found: Vec<Place> = types
-                    .iter()
-                    .filter_map(|ty| inside(ty).or_else(|| at_top(ty)))
-                    .collect();
-                for (dep, _) in &node.uses {
-                    if !types.contains(dep) {
-                        found.extend(inside(dep));
-                    }
-                }
-                found
-            }
-            Place::Kept(path) => {
-                let Ok(bytes) = fs::read(folder(path)) else {
-                    return Vec::new();
-                };
-                placed(&String::from_utf8_lossy(&bytes))
-                    .into_iter()
-                    .filter_map(|ty| {
-                        let mut inner = path.clone();
-                        inner.push(ty.clone());
-                        if folder(&inner).is_file() {
-                            Some(Place::Kept(inner))
-                        } else {
-                            at_top(&ty)
-                        }
-                    })
-                    .collect()
-            }
-        }
-    };
-    let roots: Vec<Place> = match block {
-        Some(_) => vec![Place::Scene],
-        None => tops
-            .iter()
-            .map(|(id, version)| Place::Written(vec![id.clone()], version.clone()))
-            .collect(),
-    };
-    orbe_scene::nesting_problem(roots, children, |place| match place {
-        Place::Scene => block.map_or_else(String::new, |(name, _)| name.to_string()),
-        Place::Written(path, _) | Place::Kept(path) => path.last().cloned().unwrap_or_default(),
-    })
-    .map_err(|problem| registry(index_url, &problem, ""))
+    }
+    let project = orbe_scene::Files::over_disk(planned);
+    match orbe_scene::nesting(&project, &root.join("scene.jsonc"), also) {
+        Some(problem) => Err(registry(index_url, &problem, "")),
+        None => Ok(()),
+    }
 }
 
-/// More bytes than [`BUDGET`] would be written: each part in `tops` with the copies of the
-/// parts it uses nested inside it, and `block_bytes` of a Block's own files. Run after
-/// [`refuse_nesting`], so the folders counted are bounded.
+/// More than [`budget`] lets one command lay out would be written: each part in `tops` with
+/// the copies of the parts it uses nested inside it, counted once per copy, and `block`, a
+/// Block's own files.
 fn refuse_large(
+    index_url: &str,
     forest: &Forest,
     tops: &BTreeMap<String, String>,
-    block_bytes: u64,
+    block: Size,
 ) -> Result<(), Fail> {
-    fn folder_bytes(
-        forest: &Forest,
-        id: &str,
-        version: &str,
-        sizes: &mut BTreeMap<(String, String), u64>,
-    ) -> u64 {
-        let key = (id.to_string(), version.to_string());
-        if let Some(&size) = sizes.get(&key) {
-            return size;
-        }
-        let Some(node) = forest
+    let node = |(id, version): &(String, String)| {
+        forest
             .nodes
             .get(id)
             .and_then(|versions| versions.get(version))
-        else {
-            return 0;
-        };
-        let mut size = node
-            .files
-            .values()
-            .fold(0u64, |sum, bytes| sum.saturating_add(bytes.len() as u64));
-        for (dep, dep_version) in &node.uses {
-            size = size.saturating_add(folder_bytes(forest, dep, &dep_version.to_string(), sizes));
-        }
-        sizes.insert(key, size);
-        size
-    }
-    let mut sizes = BTreeMap::new();
-    let total = tops.iter().fold(block_bytes, |sum, (id, version)| {
-        sum.saturating_add(folder_bytes(forest, id, version, &mut sizes))
-    });
-    if total > BUDGET {
-        return Err(fail(
+    };
+    let size = budget::laid_out(
+        tops.iter()
+            .map(|(id, version)| (id.clone(), version.clone())),
+        |key| {
+            node(key).map_or_else(Size::default, |node| {
+                Size::of_folder(
+                    node.files
+                        .iter()
+                        .map(|(path, bytes)| (path.as_str(), bytes.len() as u64)),
+                )
+            })
+        },
+        |key| {
+            node(key).map_or_else(Vec::new, |node| {
+                node.uses
+                    .iter()
+                    .map(|(dep, version)| (dep.clone(), version.to_string()))
+                    .collect()
+            })
+        },
+        |(id, _)| id.clone(),
+    )
+    .map_err(|problem| registry(index_url, &problem, ""))?
+    .plus(block);
+    match size.problem("this install would write") {
+        Some(problem) => Err(fail(
             "registry",
-            format!(
-                "this install would write {total} bytes, and one `orbe add` writes at most {} MiB. nothing was written",
-                BUDGET / 1024 / 1024
-            ),
+            format!("{problem}. nothing was written"),
             "",
             FAILED,
-        ));
+        )),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// A part this binary's reader refuses is not written. A format newer than this binary reads
@@ -1797,7 +1699,12 @@ fn place_all(
     let mut staged: Vec<PathBuf> = Vec::new();
     for id in ids {
         let stage = root.join("parts").join(format!(".add-{id}"));
-        if let Err(error) = write_tree(&stage, id, &versions[id], forest, &mut Vec::new()) {
+        let written = layout(id, &versions[id], forest).and_then(|files| {
+            files
+                .iter()
+                .try_for_each(|(rel, bytes)| write_new(&join_rel(&stage, rel), bytes))
+        });
+        if let Err(error) = written {
             let _ = remove_path(&stage);
             for other in &staged {
                 let _ = remove_path(other);
@@ -1830,50 +1737,58 @@ fn place_all(
     Ok(())
 }
 
-fn write_tree(
-    dest: &Path,
-    id: &str,
-    version: &str,
-    forest: &Forest,
-    stack: &mut Vec<String>,
-) -> Result<(), Fail> {
-    if stack.iter().any(|seen| seen == id) {
-        return Err(fail(
-            "registry",
-            format!("`{id}` depends on itself"),
-            "",
-            FAILED,
-        ));
+/// Each file `orbe add` writes for part `id` at `version`, by its path in the part's folder:
+/// the part's own files, and a copy of each part it uses in `parts/<dep>/`. Run after
+/// [`refuse_large`], which found the parts nest as parts may and the files fit. Two paths that
+/// are one file on a disk that ignores case, such as a part's own `PARTS/led/part.jsonc` beside
+/// the copy of `led` it uses, are refused.
+fn layout(id: &str, version: &str, forest: &Forest) -> Result<Vec<(String, Bytes)>, Fail> {
+    fn walk(
+        prefix: &str,
+        id: &str,
+        version: &str,
+        forest: &Forest,
+        out: &mut Vec<(String, Bytes)>,
+    ) -> Result<(), Fail> {
+        let Some(node) = forest
+            .nodes
+            .get(id)
+            .and_then(|versions| versions.get(version))
+        else {
+            return Err(fail(
+                "registry",
+                format!("`{id}` was not fetched"),
+                "",
+                FAILED,
+            ));
+        };
+        for (rel, bytes) in &node.files {
+            out.push((format!("{prefix}{rel}"), bytes.clone()));
+        }
+        for (dep, dep_version) in &node.uses {
+            let inner = format!("{prefix}parts/{dep}/");
+            walk(&inner, dep, &dep_version.to_string(), forest, out)?;
+        }
+        Ok(())
     }
-    let Some(node) = forest
-        .nodes
-        .get(id)
-        .and_then(|versions| versions.get(version))
-    else {
-        return Err(fail(
-            "registry",
-            format!("`{id}` was not fetched"),
-            "",
-            FAILED,
-        ));
-    };
-    let files = node.files.clone();
-    let uses = node.uses.clone();
-    for (rel, bytes) in &files {
-        write_new(&join_rel(dest, rel), bytes)?;
+    let mut out = Vec::new();
+    walk("", id, version, forest, &mut out)?;
+    let mut folded = BTreeMap::new();
+    for (rel, _) in &out {
+        if let Some(other) = folded.insert(rel.to_lowercase(), rel)
+            && other != rel
+        {
+            return Err(fail(
+                "registry",
+                format!(
+                    "`{id}` would lay out `parts/{id}/{other}` and `parts/{id}/{rel}`, which are one file on a disk that ignores case. nothing was written"
+                ),
+                "",
+                FAILED,
+            ));
+        }
     }
-    stack.push(id.to_string());
-    for (dep, dep_version) in &uses {
-        write_tree(
-            &dest.join("parts").join(dep),
-            dep,
-            &dep_version.to_string(),
-            forest,
-            stack,
-        )?;
-    }
-    stack.pop();
-    Ok(())
+    Ok(out)
 }
 
 struct BlockFile {
@@ -2025,8 +1940,27 @@ fn mkdir(path: &Path) -> Result<(), Fail> {
     Ok(())
 }
 
+/// Removes what an `orbe add` that stopped part way left in `parts/`. A `parts` that is a link
+/// is refused before anything is read or removed, since the folder it leads to may be outside
+/// the project. `orbe add` writes nothing through a link anyway.
 fn clear_staging(root: &Path) -> Result<(), Fail> {
     let parts = root.join("parts");
+    match fs::symlink_metadata(&parts) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(fail(
+                "symlink",
+                format!(
+                    "{} is a link, and orbe add does not write through a link. nothing was written",
+                    parts.display()
+                ),
+                "",
+                FAILED,
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(io_at(&parts, error)),
+    }
     let entries = match fs::read_dir(&parts) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -2178,7 +2112,7 @@ impl Client {
             index_url: String::new(),
             files: BTreeMap::new(),
             fetched: 0,
-            laid_out: 0,
+            laid_out: Size::default(),
             pages: BTreeMap::new(),
             failed: BTreeMap::new(),
         }
@@ -2189,7 +2123,7 @@ impl Client {
         let got = self.fetch(&url, MAX_BYTES)?;
         self.index_url.clone_from(&got.url);
         let url = got.url;
-        orbe_registry::read_index(&got.bytes).map_err(|detail| {
+        let index = orbe_registry::read_index(&got.bytes).map_err(|detail| {
             // A cut-off download does not parse. Text the registry wrote is not the network's.
             let hint = if detail.starts_with("is not ") {
                 NETWORK
@@ -2197,7 +2131,10 @@ impl Client {
                 ""
             };
             registry(&url, &detail, hint)
-        })
+        })?;
+        // Checked once here, so no lookup checks it again.
+        orbe_registry::validate_index(&index).map_err(|detail| registry(&url, &detail, ""))?;
+        Ok(index)
     }
 
     fn record(&mut self, row: &Row) -> Result<(String, Item), Fail> {
@@ -2220,20 +2157,28 @@ impl Client {
     }
 
     /// The files of a record, by path. A blob listed at many paths is held once. The record's
-    /// sizes, path by path, count toward [`BUDGET`] before anything is fetched.
+    /// sizes and files, path by path, count toward [`budget`] before anything is fetched.
     fn folder(
         &mut self,
         record_url: &str,
         head: &orbe_registry::Head,
     ) -> Result<BTreeMap<String, Bytes>, Fail> {
         check_files(record_url, &head.files)?;
-        let listed = head
-            .files
-            .iter()
-            .fold(0u64, |sum, file| sum.saturating_add(file.bytes));
-        self.laid_out = self.laid_out.saturating_add(listed);
-        if self.laid_out > BUDGET {
-            return Err(over_budget(record_url, "lists files that"));
+        let listed = Size::of_folder(
+            head.files
+                .iter()
+                .map(|file| (file.path.as_str(), file.bytes)),
+        );
+        self.laid_out = self.laid_out.plus(listed);
+        if let Some(problem) = self
+            .laid_out
+            .problem("would bring this command's folders to")
+        {
+            return Err(registry(
+                record_url,
+                &format!("lists files that {problem}"),
+                "",
+            ));
         }
         let mut files = BTreeMap::new();
         for file in &head.files {
@@ -2258,8 +2203,8 @@ impl Client {
         Ok(files)
     }
 
-    fn plug(&mut self, index: &Index, id: &str) -> Result<Option<PlugPart>, Fail> {
-        let rows = highest(index)?;
+    fn plug(&mut self, catalog: &Catalog, id: &str) -> Result<Option<PlugPart>, Fail> {
+        let rows = &catalog.best;
         let Some(row) = rows.get(id).copied() else {
             return Ok(None);
         };
@@ -2357,7 +2302,7 @@ impl Client {
 
     /// The files of `rows`, and the records of the parts they depend on. A row whose
     /// bytes are not already checked is skipped. The walk reports that row.
-    fn prefetch_level(&mut self, index: &Index, rows: &[&Row]) {
+    fn prefetch_level(&mut self, catalog: &Catalog, rows: &[&Row]) {
         let mut blobs = Vec::new();
         for row in rows {
             let Some((record_url, item)) = self.item_from_cache(row) else {
@@ -2372,7 +2317,7 @@ impl Client {
                 if dep.registry.is_some() {
                     continue;
                 }
-                let Ok(child) = row_at(index, &dep.id, dep.version) else {
+                let Ok(child) = catalog.at(&dep.id, dep.version) else {
                     continue;
                 };
                 if let Some(blob) = self.blob_for_row(child) {
@@ -2602,23 +2547,57 @@ fn fetch_many(requests: &[(String, u64)]) -> Vec<Result<Got, Fail>> {
 
 fn fetch_file(url: &str, size: u64) -> Result<Got, Fail> {
     let path = file_path(url)?;
+    if let Some(link) = link_below_index(&path) {
+        return Err(registry(
+            url,
+            &format!(
+                "is reached through the link {}, and orbe follows no link in a registry",
+                link.display()
+            ),
+            "",
+        ));
+    }
     let meta =
         fs::symlink_metadata(&path).map_err(|_| registry(url, "could not be reached", NETWORK))?;
     if !meta.is_file() {
         return Err(registry(url, "is not a file", ""));
     }
-    if meta.len() > size {
-        return Err(registry(
+    let too_large = |bytes: u64| {
+        registry(
             url,
-            &format!("is {} bytes, and the fetch allows {size}", meta.len()),
+            &format!("is {bytes} bytes, and the fetch allows {size}"),
             MISMATCH,
-        ));
+        )
+    };
+    if meta.len() > size {
+        return Err(too_large(meta.len()));
     }
-    let bytes = fs::read(&path).map_err(|_| registry(url, "could not be reached", NETWORK))?;
+    let bytes = orbe_scene::read_file(&path).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => registry(url, "could not be reached", NETWORK),
+        _ => registry(url, &format!("could not be read: {error}"), ""),
+    })?;
+    if bytes.len() as u64 > size {
+        return Err(too_large(bytes.len() as u64));
+    }
     Ok(Got {
         url: url.to_string(),
         bytes,
     })
+}
+
+/// The first link in `path` below the folder of the registry's index, a `file://` URL. A
+/// registry on disk serves every file from that folder, and none through a link.
+fn link_below_index(path: &Path) -> Option<PathBuf> {
+    let index = file_path(&index_url()).ok()?;
+    let rel = path.parent()?.strip_prefix(index.parent()?).ok()?;
+    let mut at = index.parent()?.to_path_buf();
+    for name in rel.components() {
+        at.push(name);
+        if fs::symlink_metadata(&at).ok()?.file_type().is_symlink() {
+            return Some(at);
+        }
+    }
+    None
 }
 
 fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {

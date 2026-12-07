@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::diagnostic::{Code, Diagnostic, Findings};
-use crate::files::{Files, Kind, strip_bom};
+use crate::files::{Files, Kind, utf8};
 use crate::model::{Comp, ParamKind, Part, Scene, TypeRef, decode_part, decode_scene};
 use crate::source::{FileId, Sources, Span, display};
 use crate::syntax;
@@ -47,17 +47,31 @@ impl Store {
         self.read(files, root, id, rel).is_some()
     }
 
+    /// The file `rel` of part `id`, read inside [`Store::home`].
     pub(crate) fn read(self, files: &Files, root: &Path, id: &str, rel: &str) -> Option<Vec<u8>> {
         if self == Store::Catalog
             && let Some(bytes) = files.catalog().file(id, rel)
         {
             return Some(bytes.to_vec());
         }
+        let home = self.home(root)?;
         let folder = match self {
             Store::Copies => root.join("parts"),
-            Store::Catalog => block_parts(root)?,
+            Store::Catalog => home.clone(),
         };
-        files.read(&folder.join(id).join(rel)).ok()
+        files
+            .read_inside(&folder.join(id).join(rel), &home)
+            .ok()
+            .flatten()
+    }
+
+    /// The folder every part file read by id is read inside, as [`Files::read_inside`] reads:
+    /// a project's own folder, or the `parts/` beside `blocks/` a Block reads.
+    pub(crate) fn home(self, root: &Path) -> Option<PathBuf> {
+        match self {
+            Store::Copies => Some(root.to_path_buf()),
+            Store::Catalog => block_parts(root),
+        }
     }
 }
 
@@ -103,8 +117,8 @@ impl Project<'_> {
     }
 
     /// The folder a file param written in a file in `dir` reads inside: the project root, or,
-    /// for a part file the project reaches outside that folder, such as a Block's part beside
-    /// `blocks/` or a part through a linked `parts/`, the folder of that part file.
+    /// for a part file the project reaches outside that folder, a Block's part beside
+    /// `blocks/`, the folder of that part file.
     pub(crate) fn home(&self, dir: &Path) -> PathBuf {
         home(self.sources.root(), dir)
     }
@@ -124,6 +138,14 @@ fn home(root: &Path, dir: &Path) -> PathBuf {
     } else {
         dir.to_path_buf()
     }
+}
+
+/// Where a part file on disk is read from: the path `at`, read only inside the folder `home`,
+/// and named `shown` in a finding when it leaves it.
+struct Inside {
+    home: PathBuf,
+    at: PathBuf,
+    shown: String,
 }
 
 /// How to fix a part path that leaves the project's folder.
@@ -211,30 +233,12 @@ pub(crate) fn load<'f>(
     scene_path: &Path,
     out: &mut Findings,
 ) -> Result<Project<'f>, Sources> {
-    let hint_at = hint_dir(files, scene_path);
-    let add = add_command(hint_at.as_deref());
-    let scene_path = files
-        .real(scene_path)
-        .unwrap_or_else(|_| scene_path.to_path_buf());
-    let root = scene_path.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let store = Store::of(files, &root);
-    let mut loader = Loader {
-        files,
-        store,
-        out,
-        sources: Sources::new(&root),
-        scene_path: scene_path.clone(),
-        parts: Vec::new(),
-        loaded: BTreeMap::new(),
-        stack: vec![scene_path.clone()],
-        types: BTreeMap::new(),
-        missing: Vec::new(),
-        add,
-        hint_at,
-        parts_unreadable: false,
-    };
+    let mut loader = Loader::new(files, scene_path, out);
+    let scene_path = loader.scene_path.clone();
+    let root = loader.sources.root().to_path_buf();
+    let store = loader.store;
     let scene = loader
-        .read(&scene_path)
+        .read_scene(&scene_path)
         .and_then(|file| parse_scene(&loader.sources, file, loader.out));
     let Some(scene) = scene else {
         return Err(loader.sources);
@@ -246,7 +250,8 @@ pub(crate) fn load<'f>(
     let types: Vec<_> = scene.comp.parts.iter().map(|i| i.ty.clone()).collect();
     loader.resolve(Owner::Scene, &scene_path, false, types);
     loader.report_missing();
-    if loader.refuse_nesting(&scene) {
+    let places: Vec<Span> = scene.comp.parts.iter().map(|i| i.name_span).collect();
+    if loader.refuse_nesting(&places) {
         return Err(loader.sources);
     }
     Ok(Project {
@@ -261,23 +266,101 @@ pub(crate) fn load<'f>(
     })
 }
 
-impl Loader<'_> {
-    fn read(&mut self, path: &Path) -> Option<FileId> {
-        let text = self.files.read_to_string(path);
+/// Why the project around `scene_path`, with each id in `also` placed by its scene as well,
+/// does not nest as parts may, read the way [`load`] reads it: one part reaches itself, one
+/// holds too many parts or nests too deep, or the scene holds too many. A scene that is not
+/// there or does not read places only `also`. `orbe add` runs this on the project as it will
+/// be once written, so it refuses what `orbe check` would, and walks every way a scene or a
+/// part names a part: an id, `@<registry>/<id>`, a `./` path, a copy in the placing part's
+/// own `parts/`, and the project's `parts/`. `orbe add` writes copies, so the project is read
+/// as one that reads its copies even when the folder holds `block.jsonc`.
+pub fn nesting(files: &Files, scene_path: &Path, also: &[String]) -> Option<String> {
+    let mut out = Findings::default();
+    let mut loader = Loader::new(files, scene_path, &mut out);
+    loader.store = Store::Copies;
+    let scene_path = loader.scene_path.clone();
+    let scene = if files.is_file(&scene_path) {
+        loader
+            .read_scene(&scene_path)
+            .and_then(|file| parse_scene(&loader.sources, file, loader.out))
+    } else {
+        None
+    };
+    let file = match &scene {
+        Some(scene) => scene.file,
+        None => loader.sources.add(&scene_path, String::new()),
+    };
+    let mut types = Vec::new();
+    let mut places = Vec::new();
+    if let Some(scene) = &scene {
+        for instance in &scene.comp.parts {
+            types.push(instance.ty.clone());
+            places.push(instance.name_span);
+        }
+    }
+    for id in also {
+        types.push(Some((TypeRef::Id(id.clone()), Span::start_of(file))));
+        places.push(Span::start_of(file));
+    }
+    let mark = loader.out.len();
+    loader.resolve(Owner::Scene, &scene_path, false, types);
+    loader.refuse_nesting(&places);
+    out.messages_since(mark, Code::Cycle).into_iter().next()
+}
+
+impl<'a> Loader<'a> {
+    fn new(files: &'a Files, scene_path: &Path, out: &'a mut Findings) -> Loader<'a> {
+        let hint_at = hint_dir(scene_path);
+        let add = add_command(hint_at.as_deref());
+        let scene_path = in_real_folder(files, scene_path);
+        let root = scene_path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        Loader {
+            files,
+            store: Store::of(files, &root),
+            out,
+            sources: Sources::new(&root),
+            scene_path: scene_path.clone(),
+            parts: Vec::new(),
+            loaded: BTreeMap::new(),
+            stack: vec![scene_path],
+            types: BTreeMap::new(),
+            missing: Vec::new(),
+            add,
+            hint_at,
+            parts_unreadable: false,
+        }
+    }
+
+    /// The scene, read inside the project's folder. A scene that is a link out of it does not
+    /// read.
+    fn read_scene(&mut self, path: &Path) -> Option<FileId> {
+        let text = match self.files.read_inside(path, self.sources.root()) {
+            Ok(Some(bytes)) => utf8(bytes),
+            Ok(None) => {
+                let file = self.sources.add(path, String::new());
+                let shown = display(self.sources.root(), path);
+                self.out.push(
+                    Code::Io,
+                    Span::start_of(file),
+                    crate::params::outside_message(&shown),
+                    format!(
+                        "`{shown}` is a link that leads out of the folder; copy the scene it leads to in its place"
+                    ),
+                );
+                return None;
+            }
+            Err(error) => Err(error),
+        };
         self.add_read(path, text)
     }
 
-    /// The part file at `path`, read only inside `home` the way [`Files::read_inside`] reads.
-    /// A file that [`Loader::part_path`] found inside and that leaves `home` by the time it
-    /// is read is refused as one outside.
-    fn read_inside(&mut self, path: &Path, home: &Path, shown: &str, span: Span) -> Option<FileId> {
-        let text = match self.files.read_inside(path, home) {
-            Ok(Some(bytes)) => String::from_utf8(bytes).map(strip_bom).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "stream did not contain valid UTF-8",
-                )
-            }),
+    /// The part file at `path`, read from `inside.at` only inside `inside.home` the way
+    /// [`Files::read_inside`] reads. A file found inside that leaves `home` by the time it is
+    /// read, or a path to it through a link that leaves, is refused as one outside.
+    fn read_inside(&mut self, path: &Path, inside: &Inside, span: Span) -> Option<FileId> {
+        let Inside { home, at, shown } = inside;
+        let text = match self.files.read_inside(at, home) {
+            Ok(Some(bytes)) => utf8(bytes),
             Ok(None) => {
                 self.out.push(
                     Code::Type,
@@ -401,7 +484,7 @@ impl Loader<'_> {
                             ));
                             continue;
                         }
-                        self.load_part(&path, id.clone(), true, span)
+                        self.load_part_from(&path, None, id.clone(), true, span)
                     } else {
                         let mut opened = None;
                         let mut gap = None;
@@ -416,7 +499,8 @@ impl Loader<'_> {
                             }
                             let path = folder.join("part.jsonc");
                             if self.files.is_file(&path) {
-                                opened = Some(self.files.real(&path).unwrap_or(path));
+                                let real = self.files.real(&path).unwrap_or(path.clone());
+                                opened = Some((real, path));
                                 break;
                             }
                             if gap.is_none() {
@@ -425,13 +509,21 @@ impl Loader<'_> {
                                     Some(Gap::new(id.clone(), span, shown, self.gap_kind(&folder)));
                             }
                         }
-                        let Some(path) = opened else {
+                        let Some((path, at)) = opened else {
                             if let Some(gap) = gap {
                                 self.missing.push(gap);
                             }
                             continue;
                         };
-                        self.load_part(&path, id.clone(), false, span)
+                        let Some(home) = self.store.home(&root) else {
+                            continue;
+                        };
+                        let inside = Inside {
+                            home,
+                            shown: display(&root, &at),
+                            at,
+                        };
+                        self.load_part_from(&path, Some(inside), id.clone(), false, span)
                     }
                 }
                 TypeRef::Path(rel) => {
@@ -449,7 +541,13 @@ impl Loader<'_> {
                     let Some((path, home)) = self.part_path(owner_path, &rel, span) else {
                         continue;
                     };
-                    self.load_part_inside(&path, &home, display(&root, &path), span)
+                    let label = display(&root, &path);
+                    let inside = Inside {
+                        home,
+                        at: path.clone(),
+                        shown: label.clone(),
+                    };
+                    self.load_part_from(&path, Some(inside), label, false, span)
                 }
             };
             if let Some(part) = found {
@@ -461,7 +559,7 @@ impl Loader<'_> {
     /// The part file `rel` names, written in the file at `owner_path`, and the folder it is
     /// read inside, [`Project::home`], where a file param written there reads. The path is
     /// the one that check passed, so a `..` after a link cannot step out, and
-    /// [`Loader::load_part_inside`] reads it without leaving that folder.
+    /// [`Loader::load_part_from`] reads it without leaving that folder.
     fn part_path(
         &mut self,
         owner_path: &Path,
@@ -533,31 +631,13 @@ impl Loader<'_> {
         Some((path, home))
     }
 
-    fn load_part(
-        &mut self,
-        path: &Path,
-        label: String,
-        catalog: bool,
-        span: Span,
-    ) -> Option<usize> {
-        self.load_part_from(path, None, label, catalog, span)
-    }
-
-    /// [`Loader::load_part`] for a part path, read only inside `home`.
-    fn load_part_inside(
-        &mut self,
-        path: &Path,
-        home: &Path,
-        label: String,
-        span: Span,
-    ) -> Option<usize> {
-        self.load_part_from(path, Some(home), label, false, span)
-    }
-
+    /// Reads the part file at `path`, its real path, and the parts it places. `inside` says
+    /// where it is read from and the folder it is read inside: every part file on disk is read
+    /// that way. A `catalog` part is one handed in with the files.
     fn load_part_from(
         &mut self,
         path: &Path,
-        home: Option<&Path>,
+        inside: Option<Inside>,
         label: String,
         catalog: bool,
         span: Span,
@@ -580,11 +660,10 @@ impl Loader<'_> {
         if let Some(loaded) = self.loaded.get(path) {
             return *loaded;
         }
-        let id = label.clone();
-        let file = match (self.store, home) {
-            (Store::Catalog, _) if catalog => self.read_catalog(path, &id),
-            (_, Some(home)) => self.read_inside(path, home, &id, span),
-            (_, None) => self.read(path),
+        let file = match inside {
+            _ if catalog => self.read_catalog(path, &label),
+            Some(inside) => self.read_inside(path, &inside, span),
+            None => None,
         };
         let part = file.and_then(|file| {
             let before = self.out.len();
@@ -602,60 +681,65 @@ impl Loader<'_> {
         self.parts.push(part);
         let id = self.parts.len() - 1;
         self.loaded.insert(path.to_path_buf(), Some(id));
-        self.stack.push(path.to_path_buf());
-        self.resolve(Owner::Part(id), path, catalog, types);
-        self.stack.pop();
+        // `stack` holds the scene and each part above this one. A part more than [`DEEPEST`]
+        // levels below the scene is read, so the walk in [`Loader::refuse_nesting`] finds the
+        // chain too deep, and the parts it places are not, so a chain of any length on disk
+        // reads in as many steps as the limit.
+        if self.stack.len() <= crate::DEEPEST + 1 {
+            self.stack.push(path.to_path_buf());
+            self.resolve(Owner::Part(id), path, catalog, types);
+            self.stack.pop();
+        }
         self.check_child_joints(id);
         Some(id)
     }
 
-    /// Whether a part the scene places does not nest as a part may, by
-    /// [`crate::nesting_problem`], with a finding at the first place that reaches it. Every
-    /// part file is read once, however many parts place it, but the circuit holds a part once
-    /// per place, so a part placing two parts that each place two, and so on, would hold
-    /// millions. Loops never reach here, since [`Loader::load_part_from`] drops the place that
-    /// closes one.
-    fn refuse_nesting(&mut self, scene: &Scene) -> bool {
-        let children = |owner: &Owner| -> Vec<Owner> {
-            let count = match owner {
-                Owner::Scene => scene.comp.parts.len(),
-                Owner::Part(id) => self.parts[*id].comp.parts.len(),
-            };
-            (0..count)
-                .filter_map(|index| self.types.get(&(*owner, index)))
-                .map(|&part| Owner::Part(part))
+    /// Whether the parts the scene places do not nest as parts may, by
+    /// [`crate::nesting::scene_problem`], with a finding at the first place that reaches the
+    /// problem, or at the first place when the scene as a whole holds too many. `places` holds
+    /// the span of each of the scene's places, by its index. Every part file is read once,
+    /// however many parts place it, but the circuit holds a part once per place, so a part
+    /// placing two parts that each place two, and so on, or a scene placing one large part
+    /// many times, would hold millions. Loops never reach here, since
+    /// [`Loader::load_part_from`] drops the place that closes one.
+    fn refuse_nesting(&mut self, places: &[Span]) -> bool {
+        let children = |part: &usize| -> Vec<usize> {
+            (0..self.parts[*part].comp.parts.len())
+                .filter_map(|index| self.types.get(&(Owner::Part(*part), index)).copied())
                 .collect()
         };
-        let roots: Vec<(Owner, usize)> = (0..scene.comp.parts.len())
-            .filter_map(|index| {
+        let placed: Vec<(usize, Span)> = places
+            .iter()
+            .enumerate()
+            .filter_map(|(index, span)| {
                 self.types
                     .get(&(Owner::Scene, index))
-                    .map(|&part| (Owner::Part(part), index))
+                    .map(|&part| (part, *span))
             })
             .collect();
-        let found = crate::nesting::nesting_problem_at(
-            roots.iter().map(|(owner, _)| *owner),
-            children,
-            |owner| match owner {
-                Owner::Scene => "the scene".to_string(),
-                Owner::Part(id) => self.parts[*id].label.clone(),
-            },
-        );
+        let found =
+            crate::nesting::scene_problem(placed.iter().map(|(part, _)| *part), children, |part| {
+                self.parts[*part].label.clone()
+            });
         let Err((root, problem)) = found else {
             return false;
         };
-        let index = roots
+        let span = placed
             .iter()
-            .find(|(owner, _)| *owner == root)
-            .map_or(0, |(_, index)| *index);
+            .find(|(part, _)| root.is_none_or(|root| root == *part))
+            .map(|(_, span)| *span);
+        let Some(span) = span else {
+            return false;
+        };
         self.out.push(
             Code::Cycle,
-            scene.comp.parts[index].name_span,
+            span,
             problem,
             format!(
-                "a part nests at most {} levels and holds at most {} parts; remove this part, or the part file that places too many",
+                "a part nests at most {} levels and holds at most {} parts, and a scene holds at most {}; remove this part, or the part file that places too many",
                 crate::DEEPEST,
-                crate::MOST_INSIDE
+                crate::MOST_INSIDE,
+                crate::MOST_PLACED
             ),
         );
         true
@@ -968,22 +1052,30 @@ pub(crate) fn add_command(dir: Option<&Path>) -> String {
     }
 }
 
-/// The folder `orbe add` must name for the scene `orbe check` read, run from where check ran.
-/// It is the folder check reads parts from, the scene's real folder, as the scene path named it
-/// when that path names the same folder, else relative to the current folder. `None` when that
-/// is the current folder and the scene is `scene.jsonc`, which `orbe add` finds there by itself.
-fn hint_dir(files: &Files, scene: &Path) -> Option<PathBuf> {
-    let typed = scene
+/// The folder `orbe add` must name for the scene `orbe check` read, run from where check ran:
+/// the scene's folder, as the scene path named it. `None` when that is the current folder and
+/// the scene is `scene.jsonc`, which `orbe add` finds there by itself.
+fn hint_dir(scene: &Path) -> Option<PathBuf> {
+    let dir = scene
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let real = files.real(scene).ok();
-    let dir = match real.as_deref().and_then(Path::parent) {
-        Some(real_dir) if files.real(typed).ok().as_deref() != Some(real_dir) => from_cwd(real_dir),
-        _ => typed.to_path_buf(),
-    };
-    let found = real.as_deref().unwrap_or(scene).file_name() == Some("scene.jsonc".as_ref());
-    (!found || dir != Path::new(".")).then_some(dir)
+    let found = scene.file_name() == Some("scene.jsonc".as_ref());
+    (!found || dir != Path::new(".")).then(|| dir.to_path_buf())
+}
+
+/// `scene` in its folder with every link in that folder's path resolved. The scene's own name
+/// is kept, so a scene that is a link is read inside the folder it is in, as every other file
+/// of the project is.
+fn in_real_folder(files: &Files, scene: &Path) -> PathBuf {
+    let dir = scene
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    match (files.real(dir), scene.file_name()) {
+        (Ok(dir), Some(name)) => dir.join(name),
+        _ => scene.to_path_buf(),
+    }
 }
 
 /// The `chmod` hint for `rel`, a path from the project root. `dir` is the project folder as
@@ -1023,36 +1115,6 @@ pub(crate) fn quote_path(path: &Path) -> String {
     #[cfg(not(unix))]
     {
         shell_word(&path.to_string_lossy())
-    }
-}
-
-/// `dir`, an absolute path, relative to the current folder.
-fn from_cwd(dir: &Path) -> PathBuf {
-    let Some(cwd) = std::env::current_dir()
-        .ok()
-        .and_then(|cwd| cwd.canonicalize().ok())
-    else {
-        return dir.to_path_buf();
-    };
-    let shared = cwd
-        .components()
-        .zip(dir.components())
-        .take_while(|(a, b)| a == b)
-        .count();
-    if shared == 0 {
-        return dir.to_path_buf();
-    }
-    let mut rel = PathBuf::new();
-    for _ in cwd.components().skip(shared) {
-        rel.push("..");
-    }
-    for part in dir.components().skip(shared) {
-        rel.push(part);
-    }
-    if rel.as_os_str().is_empty() {
-        PathBuf::from(".")
-    } else {
-        rel
     }
 }
 

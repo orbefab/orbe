@@ -8,8 +8,27 @@
 //! commands, such as `orbe open` and `orbe step`, drive a session that a background process
 //! holds between commands. `orbe skills` prints the skills that tell an agent how to use it.
 
+// Every line orbe prints leaves through `out`. These take the place of the standard macros in
+// the whole crate, so no command prints text a scene, a part, a test or a registry wrote with
+// a raw control, format or separator character, and a new command cannot forget to escape it.
+macro_rules! print {
+    ($($arg:tt)*) => { $crate::out::stdout(&format!($($arg)*)) };
+}
+macro_rules! println {
+    () => { $crate::out::stdout("\n") };
+    ($($arg:tt)*) => { $crate::out::stdout(&format!("{}\n", format_args!($($arg)*))) };
+}
+macro_rules! eprint {
+    ($($arg:tt)*) => { $crate::out::stderr(&format!($($arg)*)) };
+}
+macro_rules! eprintln {
+    () => { $crate::out::stderr("\n") };
+    ($($arg:tt)*) => { $crate::out::stderr(&format!("{}\n", format_args!($($arg)*))) };
+}
+
 #[cfg(unix)]
 mod live;
+mod out;
 mod part;
 mod registry_client;
 mod skills;
@@ -419,15 +438,27 @@ fn names(arg: &Arg, flag: &str) -> bool {
     }
 }
 
-/// A usage error with `--json` is one envelope on stdout. Help and version stay clap's.
+/// A usage error with `--json` is one envelope on stdout. Help and version stay clap's. A
+/// message that quotes an argument holding a control, format or separator character prints
+/// through [`out`], without clap's colours, so the argument cannot drive the terminal.
 fn usage(err: clap::Error) -> ExitCode {
-    let json = std::env::args().any(|arg| arg == "--json" || arg.starts_with("--json="));
+    let json = std::env::args_os()
+        .any(|arg| arg == "--json" || arg.as_encoded_bytes().starts_with(b"--json="));
+    let text = err.to_string();
     if json && err.exit_code() == i32::from(USAGE) {
         print_json(&json!({
             "ok": false,
-            "error": { "code": "usage", "message": err.to_string().trim().to_string() }
+            "error": { "code": "usage", "message": text.trim().to_string() }
         }));
         return ExitCode::from(USAGE);
+    }
+    if orbe_registry::control_char(&text).is_some() {
+        if err.use_stderr() {
+            out::stderr(&text);
+        } else {
+            out::stdout(&text);
+        }
+        return ExitCode::from(u8::try_from(err.exit_code()).unwrap_or(USAGE));
     }
     err.exit();
 }
@@ -489,6 +520,13 @@ fn install_panic_hook() {
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe);
         if broken {
             std::process::exit(0);
+        }
+        // A panic message can quote text a project wrote. One that holds a control character
+        // prints through `out`, as every other line does.
+        let shown = info.to_string();
+        if orbe_registry::control_char(&shown).is_some() {
+            out::stderr(&format!("{shown}\n"));
+            return;
         }
         default(info);
     }));
@@ -1067,16 +1105,14 @@ fn list_blocks(json: bool) -> ExitCode {
     finish(registry_client::blocks(), json)
 }
 
-/// Prints what `orbe add`, `part`, `search` or `blocks` did. Text from a registry reaches the
-/// terminal only through here, so each control, format or separator character it holds, by
-/// [`orbe_registry::is_control`], is printed as its escape, whatever check let it through.
+/// Prints what `orbe add`, `part`, `search` or `blocks` did, through [`out`] as all output is.
 fn finish(outcome: registry_client::Outcome, json: bool) -> ExitCode {
     match outcome {
         registry_client::Outcome::Done(done) => {
             if json {
                 print_json(&done.json);
             } else {
-                print!("{}", orbe_registry::shown(&done.text));
+                print!("{}", done.text);
             }
             ExitCode::SUCCESS
         }
@@ -1089,15 +1125,14 @@ fn finish(outcome: registry_client::Outcome, json: bool) -> ExitCode {
                 };
                 print_json(&json!({ "ok": false, "error": error }));
             } else {
-                let message = orbe_registry::shown(&fail.message);
-                let mut lines = message.lines();
+                let mut lines = fail.message.lines();
                 let first = lines.next().unwrap_or("");
                 eprint!("error[{}]: {first}", fail.code);
                 for line in lines {
                     eprint!("\n{line}");
                 }
                 if !fail.hint.is_empty() {
-                    eprint!("\n  hint: {}", orbe_registry::shown(&fail.hint));
+                    eprint!("\n  hint: {}", fail.hint);
                 }
                 eprintln!();
             }
@@ -1167,21 +1202,6 @@ fn io_exit(message: &str, json: bool) -> ExitCode {
     ExitCode::from(IO)
 }
 
-/// `value` as one line of JSON. Each control, format or separator character in a string, by
-/// [`orbe_registry::is_control`], is written as its `\u` escape, which a JSON reader reads back
-/// as the same character, so the line drives no terminal it is printed on. serde_json leaves
-/// DEL, the C1 controls and the format characters as they are.
 fn print_json(value: &Value) {
-    let text = serde_json::to_string(value).expect("a JSON value");
-    let mut line = String::with_capacity(text.len());
-    for c in text.chars() {
-        if orbe_registry::is_control(c) {
-            for unit in c.encode_utf16(&mut [0; 2]) {
-                line.push_str(&format!("\\u{unit:04x}"));
-            }
-        } else {
-            line.push(c);
-        }
-    }
-    println!("{line}");
+    out::json(value);
 }

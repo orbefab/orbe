@@ -7,7 +7,6 @@
 mod common;
 
 use std::fs;
-use std::os::unix::fs::symlink;
 
 use orbe_engine::diagnostic::Severity;
 use orbe_engine::logic::Level;
@@ -15,7 +14,7 @@ use orbe_scene::Files;
 
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    symlink(common::repo().join("parts"), dir.path().join("parts")).unwrap();
+    common::link_parts(dir.path());
     dir
 }
 
