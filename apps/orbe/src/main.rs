@@ -538,6 +538,17 @@ fn show(_session: Option<&str>, _json: bool, _browser: bool) -> ExitCode {
     ExitCode::from(USAGE)
 }
 
+/// Whether `path` ends in a separator or in `/.`, which the names of a path drop.
+fn names_a_folder(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let sep = |byte: &u8| std::path::is_separator(char::from(*byte));
+    match bytes {
+        [.., last] if sep(last) => true,
+        [.., before, b'.'] => sep(before),
+        _ => false,
+    }
+}
+
 /// Every test file the paths name, with its project folder: a file itself, or a folder's
 /// tests/*.test, sorted. A named path is followed only as [`test::reach`] follows it, and a
 /// folder's tests/ is listed only inside its project.
@@ -568,6 +579,13 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
         let full = test::lexical(&cwd.join(path));
         let (kind, real, project) = match test::reach(&full) {
             test::Reached::Missing => return Err(missing(path)),
+            // A path that ends in a separator, or in `/.`, names a folder, as the system
+            // reads one, so a file named that way is not there.
+            test::Reached::At { kind, .. }
+                if kind != orbe_scene::Kind::Dir && names_a_folder(path) =>
+            {
+                return Err(missing(path));
+            }
             test::Reached::Out { project } => return Err(usage(test::leads_out(path, project))),
             test::Reached::At {
                 kind,

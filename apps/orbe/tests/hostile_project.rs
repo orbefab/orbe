@@ -910,9 +910,9 @@ fn orbe_test_reads_its_test_files_within_one_budget() {
 /// A test path named on the command line was trusted as named when no project held it. So a
 /// downloaded folder with a link to another project, or with a `scene.jsonc` that led out so
 /// the folder was no project, ran that project's tests through `tests/a.test` and printed them,
-/// and a folder that was a link out told whether a file was there. A typed path now follows a
-/// link only inside the folder that holds it, or inside the project that folder is in, and
-/// every other link is refused the same way, whatever it leads to.
+/// and a folder that was a link out told whether a file was there. A downloaded folder holds
+/// `tests/`, so below it a typed path now follows a link only inside it, and every other link
+/// is refused the same way, whatever it leads to.
 #[test]
 fn a_typed_test_path_follows_no_link_out_of_the_folder_that_holds_it() {
     use std::os::unix::fs::PermissionsExt;

@@ -261,8 +261,9 @@ impl Located {
 pub enum Reached {
     /// Nothing is there, or a folder on the way is not one.
     Missing,
-    /// A link on the way leads out of the folder that holds it, or out of the project that
-    /// folder is in. `project` says which. Nothing out there was looked at.
+    /// A link on the way leads out of the folder that bounds it, as [`reach`] finds that
+    /// folder. `project` says whether that folder is a project. Nothing out there was looked
+    /// at.
     Out { project: bool },
     /// A file or a folder, with the project it is in, or is, if any.
     At {
@@ -273,17 +274,26 @@ pub enum Reached {
     },
 }
 
+/// The names that mark a folder as one a project's links stay inside, found by name, so one
+/// that is a link counts whatever it leads to.
+const MARKS: [&str; 3] = ["scene.jsonc", "parts", "tests"];
+
 /// Follows `path`, a test path named on the command line made absolute, one name at a time
-/// from the root. A link on the way is followed only when it leads inside the nearest project
-/// at or above the folder that holds it, or inside that folder when it is in no project. So
-/// a link that leads out is refused the same way whatever it leads to, and no folder is a
-/// test's project because a link out of another folder leads to it. The project of what it
-/// reaches is the nearest folder at or above it that [`orbe_scene::is_project`] finds is one.
+/// from the root. Until it enters a folder that holds `scene.jsonc`, `parts` or `tests` by
+/// name, it follows every link, as `orbe check`, `open` and `add` follow the folders above the
+/// one they are named. From there a link is followed only when it leads inside the nearest
+/// such folder at or above the one that holds it. So a link of the user's own above a project
+/// works, a link in a project that leads out is refused the same way whatever it leads to, and
+/// no folder is a test's project because a link out of a project leads to it. The project of
+/// what it reaches is the nearest folder at or above it that [`orbe_scene::is_project`] finds
+/// is one.
 pub fn reach(path: &Path) -> Reached {
     use orbe_scene::Kind;
     let files = Files::disk();
     let mut at = PathBuf::new();
     let mut kind = Kind::Dir;
+    // The nearest folder on the way that holds one of [`MARKS`], with every link resolved.
+    let mut bound: Option<PathBuf> = None;
     let mut names = path.components().peekable();
     while let Some(part) = names.next() {
         let name = match part {
@@ -295,6 +305,9 @@ pub fn reach(path: &Path) -> Reached {
             Component::CurDir => continue,
             Component::RootDir | Component::Prefix(_) => {
                 at.push(part);
+                if marked(&at) {
+                    bound = Some(at.clone());
+                }
                 continue;
             }
         };
@@ -305,31 +318,35 @@ pub fn reach(path: &Path) -> Reached {
         let Ok(meta) = std::fs::symlink_metadata(&next) else {
             return Reached::Missing;
         };
-        let file_type = meta.file_type();
-        if !file_type.is_symlink() {
-            kind = if file_type.is_dir() {
-                Kind::Dir
-            } else if file_type.is_file() {
-                Kind::File
-            } else {
-                Kind::Other
-            };
+        let last = names.peek().is_none();
+        if !meta.file_type().is_symlink() {
+            kind = kind_of(&meta);
             at = next;
-            continue;
+        } else if let Some(bound) = &bound {
+            match files.reach_inside(&next, bound) {
+                Ok(Some((found, real))) => {
+                    kind = found;
+                    at = if last { next } else { real };
+                }
+                Ok(None) => {
+                    return Reached::Out {
+                        project: orbe_scene::is_project(&files, bound),
+                    };
+                }
+                Err(_) => return Reached::Missing,
+            }
+        } else {
+            let Some((found, real)) = std::fs::canonicalize(&next)
+                .and_then(|real| Ok((kind_of(&std::fs::metadata(&real)?), real)))
+                .ok()
+            else {
+                return Reached::Missing;
+            };
+            kind = found;
+            at = if last { next } else { real };
         }
-        let project = project_at(&files, &at);
-        let bound = project.as_deref().unwrap_or(&at);
-        match files.reach_inside(&next, bound) {
-            Ok(Some((found, real))) => {
-                kind = found;
-                at = if names.peek().is_none() { next } else { real };
-            }
-            Ok(None) => {
-                return Reached::Out {
-                    project: project.is_some(),
-                };
-            }
-            Err(_) => return Reached::Missing,
+        if !last && kind == Kind::Dir && marked(&at) {
+            bound = Some(at.clone());
         }
     }
     let project = project_at(&files, &at);
@@ -337,6 +354,26 @@ pub fn reach(path: &Path) -> Reached {
         kind,
         path: at,
         project,
+    }
+}
+
+/// Whether the folder `dir` holds one of [`MARKS`], looked at without following it.
+fn marked(dir: &Path) -> bool {
+    MARKS
+        .iter()
+        .any(|name| std::fs::symlink_metadata(dir.join(name)).is_ok())
+}
+
+/// What `meta` describes, as a test path names it.
+fn kind_of(meta: &std::fs::Metadata) -> orbe_scene::Kind {
+    use orbe_scene::Kind;
+    let file_type = meta.file_type();
+    if file_type.is_dir() {
+        Kind::Dir
+    } else if file_type.is_file() {
+        Kind::File
+    } else {
+        Kind::Other
     }
 }
 
@@ -349,8 +386,8 @@ fn project_at(files: &Files, dir: &Path) -> Option<PathBuf> {
 }
 
 /// The refusal of `named`, a test or a folder of tests reached through a link that leads out
-/// of its project's folder, or out of the folder that holds it when that is in no project,
-/// whatever the link leads to.
+/// of the folder [`reach`] bounds it by, its project's folder when `project`, whatever the
+/// link leads to.
 pub fn leads_out(named: &Path, project: bool) -> (String, String) {
     if project {
         return (

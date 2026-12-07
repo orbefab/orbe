@@ -124,6 +124,135 @@ fn a_test_below_tests_runs_by_name() {
     }
 }
 
+/// A copy of `project`, which passes, at `at`.
+fn project_at(at: &std::path::Path) {
+    let dir = project("open\nexpect @led1 off\n");
+    live::common::copy_dir(dir.path(), at);
+}
+
+/// `orbe check`, `open` and `add` follow every link above the project folder they are named,
+/// and `orbe test` follows the same ones, so a project behind a link of the user's own, such
+/// as a home folder on another disk, a release a workspace links, a checkout opened through a
+/// link or a folder of the system's that is a link, runs by any path to it.
+#[test]
+fn a_test_path_runs_through_links_above_its_project() {
+    use std::os::unix::fs::symlink;
+    let outer = tempfile::tempdir().unwrap();
+    let outer = outer.path().canonicalize().unwrap();
+    let home = outer.join("home");
+    fs::create_dir_all(&home).unwrap();
+    // `~/work` is a link to another disk.
+    project_at(&outer.join("disk2/work/proj"));
+    symlink(outer.join("disk2/work"), home.join("work")).unwrap();
+    // A workspace's `current` is a link to a release beside the workspace.
+    project_at(&outer.join("releases/v1/proj"));
+    fs::create_dir_all(outer.join("workspace")).unwrap();
+    symlink("../releases/v1", outer.join("workspace/current")).unwrap();
+    // A checkout, which holds `parts/`, opened through a link.
+    project_at(&outer.join("disk2/orbe/blocks/lamp"));
+    fs::create_dir_all(outer.join("disk2/orbe/parts")).unwrap();
+    symlink(outer.join("disk2/orbe"), home.join("orbe")).unwrap();
+    // A folder below the root that is a link to a folder beside it, as `/var/run` is to `/run`.
+    project_at(&outer.join("run/proj"));
+    fs::create_dir_all(outer.join("var")).unwrap();
+    symlink("../run", outer.join("var/run")).unwrap();
+
+    // The folder a shell's `$PWD` names after `cd ~/work/proj`, through the link.
+    let pwd = home.join("work/proj");
+    let shown = |path: std::path::PathBuf| path.display().to_string();
+    let cases = [
+        (home.clone(), "work/proj".to_string()),
+        (home.clone(), "work/proj/tests/a.test".to_string()),
+        (outer.clone(), shown(pwd.clone())),
+        (pwd.clone(), shown(pwd.clone())),
+        (pwd.clone(), shown(pwd.join("tests/a.test"))),
+        (outer.join("workspace"), "current/proj".to_string()),
+        (
+            outer.join("workspace"),
+            "current/proj/tests/a.test".to_string(),
+        ),
+        (home.clone(), "orbe/blocks/lamp".to_string()),
+        (home.clone(), "orbe/blocks/lamp/tests/a.test".to_string()),
+        (outer.clone(), "var/run/proj".to_string()),
+        (
+            outer.clone(),
+            shown(outer.join("var/run/proj/tests/a.test")),
+        ),
+    ];
+    for (cwd, named) in cases {
+        let run = orbe(&cwd, &["test", &named]);
+        assert_eq!(run.code, 0, "{named}: {}{}", run.stdout, run.stderr);
+        if !named.ends_with(".test") {
+            let scene = format!("{named}/scene.jsonc");
+            let run = orbe(&cwd, &["check", &scene]);
+            assert_eq!(run.code, 0, "{scene}: {}{}", run.stdout, run.stderr);
+        }
+    }
+}
+
+/// A folder that holds `scene.jsonc`, `parts` or `tests` by name bounds the links below it,
+/// even when it is inside a project and is none itself because its `scene.jsonc` is a link
+/// out. So a stranger's folder unpacked into a project never runs another of the project's
+/// tests through a link.
+#[test]
+fn a_folder_inside_a_project_follows_no_link_out_of_itself() {
+    use std::os::unix::fs::symlink;
+    let dir = project("open\nexpect @led1 off\n");
+    let outer = dir.path().canonicalize().unwrap();
+    fs::write(outer.join("secret.txt"), "123SECRET\n").unwrap();
+    fs::create_dir_all(outer.join("sibling/tests")).unwrap();
+    fs::write(outer.join("sibling/scene.jsonc"), "{}\n").unwrap();
+    fs::write(outer.join("sibling/tests/sib.test"), "bogus_123SECRET\n").unwrap();
+    for mark in ["scene.jsonc", "parts", "tests"] {
+        let stranger = outer.join(format!("stranger-{}", mark.replace('.', "-")));
+        fs::create_dir_all(&stranger).unwrap();
+        if mark == "tests" {
+            fs::create_dir(stranger.join(mark)).unwrap();
+        } else {
+            symlink(outer.join("secret.txt"), stranger.join(mark)).unwrap();
+        }
+        symlink("../sibling", stranger.join("link_sib")).unwrap();
+        for named in ["link_sib", "link_sib/tests/sib.test"] {
+            let run = orbe(&stranger, &["test", named]);
+            assert_eq!(run.code, 2, "{mark} {named}: {}{}", run.stdout, run.stderr);
+            assert!(
+                !run.stdout.contains("SECRET"),
+                "{mark} {named}: {}",
+                run.stdout
+            );
+            assert_eq!(
+                run.stderr,
+                format!(
+                    "error[usage]: {named} is reached through a link that leads out of the folder that holds it, and orbe follows no such link to find tests\n  hint: name the folder the link leads to, or run `orbe test` inside it\n"
+                ),
+                "{mark}"
+            );
+        }
+    }
+}
+
+/// A path that ends in a separator or in `/.` names a folder, as the system reads it, so a
+/// test file named that way is not there.
+#[test]
+fn a_test_file_named_as_a_folder_is_not_there() {
+    let dir = project("open\nexpect @led1 off\n");
+    for named in ["tests/a.test/", "tests/a.test//", "tests/a.test/."] {
+        let run = orbe(dir.path(), &["test", named]);
+        assert_eq!(run.code, 3, "{named}: {}{}", run.stdout, run.stderr);
+        assert_eq!(
+            run.stderr,
+            format!(
+                "error[io_error]: no test file or folder at {named}\n  hint: name a .test file or a project folder\n"
+            )
+        );
+    }
+    for named in ["tests/a.test", "./", "../{}/"] {
+        let named = named.replace("{}", &dir.path().file_name().unwrap().to_string_lossy());
+        let run = orbe(dir.path(), &["test", &named]);
+        assert_eq!(run.code, 0, "{named}: {}{}", run.stdout, run.stderr);
+    }
+}
+
 #[test]
 fn the_working_folder_is_the_real_one_whatever_pwd_says() {
     let dir = project("open\nexpect @led1 off\n");
