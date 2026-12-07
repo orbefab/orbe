@@ -122,6 +122,7 @@ mod tests {
         );
     }
 
+    #[expect(clippy::disallowed_methods, reason = "the clock is the measurement")]
     #[test]
     fn shared_parts_are_walked_once_and_counted_per_place() {
         // p0 places two p1, each placing two p2, and so on: 2^20 parts at any depth.

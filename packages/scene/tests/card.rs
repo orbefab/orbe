@@ -321,6 +321,7 @@ fn parts_built_from_each_other_are_refused() {
 /// hold millions of parts with a few small files. A part that holds too many, or nests too
 /// deep, is refused at once. One that holds fewer gives its card at once, its ratings worked
 /// out once per part however many places use it.
+#[expect(clippy::disallowed_methods, reason = "the clock is the measurement")]
 #[test]
 fn parts_shared_by_many_parents_are_counted_and_read_once() {
     let started = std::time::Instant::now();

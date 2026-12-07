@@ -1664,6 +1664,10 @@ fn registry_text_with_a_control_character_is_refused_and_never_printed() {
 
 /// Runs orbe against `reg` in `dir` with a cache of its own, and kills it after `limit`. The
 /// code is `None` when it ran out of time or a signal ended it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the limit stops a run that would not end"
+)]
 fn run_within(
     dir: &Path,
     args: &[&str],
@@ -1787,6 +1791,7 @@ fn a_part_built_from_itself_is_refused_without_a_crash() {
 /// walk over the parts inside, and each copy `orbe add` writes, doubled with each level, so
 /// `orbe part` and `orbe add` took minutes, then hours, and `orbe add` filled the disk. Both
 /// now refuse it at once and write nothing.
+#[expect(clippy::disallowed_methods, reason = "the clock is the measurement")]
 #[test]
 fn a_part_that_holds_too_many_parts_is_refused_at_once() {
     let shapes: [(&str, usize, &str); 3] = [
