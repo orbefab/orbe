@@ -1529,8 +1529,9 @@ fn a_block_that_lists_a_file_a_block_does_not_ship_writes_nothing() {
     }
 }
 
-/// A record the disk cannot hold as written, with a name too long for it or a name that is a
-/// file and a folder at once, is refused before anything is written.
+/// A record the disk cannot hold as written, with a name too long for it, a name that is a
+/// file and a folder at once, or two folders one case apart, which a disk that ignores case
+/// holds as one, is refused before anything is written.
 #[test]
 fn a_block_whose_files_cannot_all_be_written_writes_nothing() {
     let long = format!("build/{}.hex", "a".repeat(300));
@@ -1543,10 +1544,15 @@ fn a_block_whose_files_cannot_all_be_written_writes_nothing() {
             "firmware/NOTICE/x.ino",
             "lists `firmware/NOTICE` as a file and `firmware/NOTICE/x.ino` inside it as a folder",
         ),
+        (
+            "firmware/SKETCH/b.ino",
+            "lists `firmware/sketch/a.ino` and `firmware/SKETCH/b.ino`, and a disk that ignores case holds the folder `firmware/sketch/` and the folder `firmware/SKETCH/` at one name",
+        ),
     ] {
         let (_tmp, reg) = cloned_registry();
         rewrite_record(&reg, "nano-button-led", |record| {
             put_file(&reg, record, "firmware/NOTICE", b"notice\n");
+            put_file(&reg, record, "firmware/sketch/a.ino", b"x\n");
             put_file(&reg, record, rel, b"x\n");
         });
         let project = tempfile::tempdir().unwrap();
@@ -1960,7 +1966,7 @@ fn a_part_whose_files_and_nested_copies_collide_by_case_is_refused() {
         ),
         (
             "parts/leaf",
-            "`parent` would lay out `parts/parent/parts/leaf` and `parts/parent/parts/leaf/part.jsonc`, and a disk that ignores case holds the file `parts/leaf` and the folder `parts/leaf/` at one name",
+            "`parent` would lay out `parts/parent/parts/leaf` as a file and `parts/parent/parts/leaf/part.jsonc` inside it as a folder",
         ),
         (
             "PARTS/leaf/leaf.glb",

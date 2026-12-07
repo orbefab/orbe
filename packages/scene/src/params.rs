@@ -110,7 +110,9 @@ pub(crate) fn convert(
             let bytes = match &arg.catalog {
                 Some(id) => catalog_bytes(files, id, rel),
                 None => match read_in_home(files, home, &arg.dir, rel) {
-                    Some(read) => read.ok(),
+                    Some(Ok(bytes)) => Some(bytes),
+                    Some(Err(error)) if no_file(&error) => None,
+                    Some(Err(error)) => return Err(unread(rel, &error)),
                     None => return Err(fail(outside_message(rel), OUTSIDE_HINT)),
                 },
             };
@@ -139,6 +141,26 @@ pub(crate) fn convert(
         }
         ParamKind::Through => Ok(Vec::new()),
     }
+}
+
+/// A read that failed because no file is at the path, which is `firmware_missing`.
+fn no_file(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(
+        error.kind(),
+        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::IsADirectory
+    )
+}
+
+/// A file param's file that is there and did not read, such as one past the most a command
+/// reads.
+fn unread(rel: &str, error: &std::io::Error) -> (Code, String, String) {
+    let hint = if error.kind() == std::io::ErrorKind::FileTooLarge {
+        "the files of a real project come to a few MB; remove what is larger"
+    } else {
+        "check that the file is readable"
+    };
+    (Code::Io, format!("cannot read `{rel}`: {error}"), hint.into())
 }
 
 /// How to fix a path a project reads from outside its folder.

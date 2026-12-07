@@ -256,16 +256,52 @@ impl Located {
     }
 }
 
+/// The project `path` is in, or is, as a path from the root: the nearest folder from `path` up
+/// that [`orbe_scene::is_project`] finds is one. A folder that is one only through a link that
+/// leads out of a project above it is refused, so a link in one project never makes another
+/// the project. `named` is the path as given, for the refusal.
+pub fn project_of<'p>(
+    path: &'p Path,
+    named: &Path,
+) -> Result<Option<&'p Path>, (String, String)> {
+    let files = Files::disk();
+    let mut projects = path
+        .ancestors()
+        .filter(|dir| orbe_scene::is_project(&files, dir));
+    let Some(project) = projects.next() else {
+        return Ok(None);
+    };
+    for outer in projects {
+        if matches!(files.reach_inside(project, outer), Ok(None)) {
+            return Err(leads_out(named));
+        }
+    }
+    Ok(Some(project))
+}
+
+/// The refusal of `named`, a test or a folder of tests reached through a link that leads out
+/// of its project's folder, whatever the link leads to.
+pub fn leads_out(named: &Path) -> (String, String) {
+    (
+        format!(
+            "{} is reached through a link that leads out of the project's folder, and orbe runs only the project's own tests",
+            named.display()
+        ),
+        "copy the tests into the project's tests/ folder".to_string(),
+    )
+}
+
 /// Finds a test file's project from `named`, the path as given, and `cwd`, the working folder,
 /// resolved: the nearest folder above the named path that holds `scene.jsonc` or a `parts/`
-/// folder, as `orbe add` finds one. The file must sit under that folder's `tests/`, as each
-/// is reached inside the project, so a `tests/` that is a link to a folder in the project is
-/// its target, and one that leads out of the project holds no test. A refusal is its message
-/// and hint.
+/// folder, as [`project_of`] finds one. The file must sit under that folder's `tests/`, as
+/// each is reached inside the project, so a `tests/` that is a link to a folder in the project
+/// is its target, and one that leads out of the project holds no test. A refusal is its
+/// message and hint.
 pub fn locate(named: &Path, cwd: &Path) -> Result<Located, (String, String)> {
     let path = lexical(&cwd.join(named));
     let at = format!("its path is {}; ", path.display());
-    let Some(project) = path.ancestors().skip(1).find(|dir| is_project(dir)) else {
+    let above = path.parent().unwrap_or(&path);
+    let Some(project) = project_of(above, named)? else {
         return Err((
             format!("{} is in no orbe project", named.display()),
             format!(
@@ -307,7 +343,7 @@ pub fn locate(named: &Path, cwd: &Path) -> Result<Located, (String, String)> {
 }
 
 /// `path` with each `.` dropped and each `..` applied to the name before it.
-fn lexical(path: &Path) -> PathBuf {
+pub fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
@@ -326,10 +362,6 @@ fn lexical(path: &Path) -> PathBuf {
 /// The working folder with every symlink resolved, which a relative path starts from.
 pub fn cwd() -> std::io::Result<PathBuf> {
     std::env::current_dir()?.canonicalize()
-}
-
-fn is_project(dir: &Path) -> bool {
-    dir.join("scene.jsonc").is_file() || dir.join("parts").is_dir()
 }
 
 /// `path` from `cwd`, both resolved: below it as is, else up with `..` to a folder they share

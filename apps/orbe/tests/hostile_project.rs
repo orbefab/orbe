@@ -670,3 +670,240 @@ fn orbe_check_tells_nothing_of_what_is_outside_the_project() {
         );
     }
 }
+
+/// What `orbe test` says for `args` in `root`, with the folder `outer` shown as `$OUTER`.
+fn said(root: &Path, outer: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let (code, stdout, stderr) = run_within(root, args, Duration::from_secs(60));
+    let text = format!("{stdout}{stderr}").replace(&outer.display().to_string(), "$OUTER");
+    (code, text)
+}
+
+/// The things a link out of a project may lead to, by name: another project, a file, a folder
+/// with no tests, one that cannot be read, a pipe and nothing.
+fn targets(outer: &Path) -> Vec<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let away = outer.join("away");
+    let locked = away.join("locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::create_dir_all(away.join("empty")).unwrap();
+    mkfifo(&away.join("pipe"));
+    ["other", "secret.txt", "empty", "locked", "pipe", "absent"]
+        .map(|name| away.join(name))
+        .to_vec()
+}
+
+/// `orbe test` looked at a named test path before it knew the path was in its project, and
+/// took the nearest folder above it that held `scene.jsonc` or `parts/` through any link. So a
+/// `tests/a.test` that was a link to another project, or a `tests/sub` that was one, ran that
+/// project's tests and printed them, and what it said told a file, a folder, nothing and an
+/// unreadable folder apart. A link out of a project now never makes another folder the
+/// project, and every such path is refused the same way, whatever the link leads to.
+#[test]
+fn orbe_test_follows_no_named_path_out_of_the_project() {
+    use std::os::unix::fs::PermissionsExt;
+    let secret = "123SECRET_LEAK_TOKEN";
+    let outer = tempfile::tempdir().unwrap();
+    let outer = outer.path().canonicalize().unwrap();
+    with_outside(&outer, secret);
+    let targets = targets(&outer);
+    for (linked, named) in [
+        ("tests/a.test", "tests/a.test"),
+        ("tests/sub", "tests/sub/tests/secret.test"),
+        ("tests", "tests/tests/secret.test"),
+    ] {
+        let mut seen = None;
+        for (i, target) in targets.iter().enumerate() {
+            let root = with_outside(&outer.join(format!("projects/{i}")).join(linked), secret);
+            let at = root.join(linked);
+            let _ = fs::remove_dir_all(&at);
+            symlink(target, &at).unwrap();
+            for args in [&["test", named][..], &["test", "--json", named]] {
+                let (code, text) = said(&root, &outer, args);
+                assert_eq!(code, Some(2), "{linked} -> {target:?} {args:?}: {text}");
+                assert!(!text.contains("SECRET"), "{linked} {args:?}: {text}");
+                assert!(!text.contains("$OUTER"), "{linked} {args:?}: {text}");
+                if args.len() == 2 {
+                    assert!(text.contains("leads out of the project's folder"), "{text}");
+                    match &seen {
+                        None => seen = Some(text),
+                        Some(first) => assert_eq!(&text, first, "{linked} -> {target:?}"),
+                    }
+                }
+            }
+        }
+    }
+    fs::set_permissions(outer.join("away/locked"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A folder whose `scene.jsonc` or `parts` is a link out is no project, whatever the link
+/// leads to, so `orbe test` says the same of a test in it either way.
+#[test]
+fn a_project_is_found_only_inside_its_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let outer = tempfile::tempdir().unwrap();
+    let outer = outer.path().canonicalize().unwrap();
+    with_outside(&outer, "123SECRET_LEAK_TOKEN");
+    let targets = targets(&outer);
+    for linked in ["scene.jsonc", "parts"] {
+        let mut seen = None;
+        for target in &targets {
+            let root = outer.join(format!("projects/by-{}", linked.replace('.', "-")));
+            let _ = fs::remove_dir_all(&root);
+            write(&root.join("tests/a.test"), "open\nexpect no diagnostics\n");
+            symlink(target, root.join(linked)).unwrap();
+            let (code, text) = said(&root, &outer, &["test", "tests/a.test"]);
+            assert_eq!(code, Some(2), "{linked} -> {target:?}: {text}");
+            assert!(text.contains("is in no orbe project"), "{text}");
+            match &seen {
+                None => seen = Some(text),
+                Some(first) => assert_eq!(&text, first, "{linked} -> {target:?}"),
+            }
+        }
+    }
+    fs::set_permissions(outer.join("away/locked"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `orbe check`, `lint` and `nets` looked at a `scene.jsonc` that was a link before the read
+/// that refused it, and said `no scene file` unless it led to a file. A scene that is a link
+/// out is now refused the same way, whatever it leads to.
+#[test]
+fn a_scene_that_leads_out_tells_nothing_of_what_it_leads_to() {
+    use std::os::unix::fs::PermissionsExt;
+    let outer = tempfile::tempdir().unwrap();
+    let outer = outer.path().canonicalize().unwrap();
+    with_outside(&outer, "123SECRET_LEAK_TOKEN");
+    let targets = targets(&outer);
+    for args in [&["check"][..], &["lint"], &["nets"], &["check", "--json"]] {
+        let mut seen = None;
+        for target in &targets {
+            let root = outer.join("projects/scene");
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).unwrap();
+            symlink(target, root.join("scene.jsonc")).unwrap();
+            let (code, text) = said(&root, &outer, args);
+            assert_eq!(code, Some(1), "{args:?} {target:?}: {text}");
+            assert!(text.contains("outside the project's folder"), "{text}");
+            match &seen {
+                None => seen = Some(text),
+                Some(first) => assert_eq!(&text, first, "{args:?} {target:?}"),
+            }
+        }
+    }
+    fs::set_permissions(outer.join("away/locked"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A folder that held `block.jsonc` was a Block, and a Block read its parts from the folder
+/// two levels above it, wherever it was. So a downloaded project with a `block.jsonc` read
+/// `../../parts/<id>/part.jsonc` outside it, and a finding quoted what that file held. A
+/// `block.jsonc` that was a link said whether it led to a file. A Block now reads that
+/// `parts/` only in a registry's folder, one that holds `registry.jsonc`, and only when that
+/// `parts/` is inside it, and `block.jsonc` is found inside the Block's folder.
+#[test]
+fn a_block_reads_no_parts_above_it_outside_a_registry_folder() {
+    let secret = "123SECRET_LEAK_TOKEN";
+    let outer = tempfile::tempdir().unwrap();
+    let outer = outer.path().canonicalize().unwrap();
+    write(&outer.join("parts/p0/part.jsonc"), &format!("{secret}\n"));
+    write(&outer.join("away/secret.txt"), &format!("{secret}\n"));
+    let check = |root: &Path| {
+        let (code, text) = said(root, &outer, &["check"]);
+        assert_eq!(code, Some(1), "{}: {text}", root.display());
+        assert!(!text.contains("SECRET"), "{}: {text}", root.display());
+        text
+    };
+    for folder in ["downloads/stranger", "blocks/stranger"] {
+        let root = outer.join(folder);
+        write(&root.join("scene.jsonc"), &scene(&["p0".into()]));
+        write(&root.join("block.jsonc"), "{}\n");
+        let text = check(&root);
+        assert!(
+            text.contains("part `p0` is not in the catalog this Block reads")
+                && text.contains("only in the folder that holds registry.jsonc"),
+            "{folder}: {text}"
+        );
+    }
+
+    // A registry's folder whose `parts` is a link out of it.
+    let registry = outer.join("registry");
+    write(
+        &registry.join("registry.jsonc"),
+        "{ \"format\": 1, \"name\": \"@x\" }\n",
+    );
+    symlink(outer.join("parts"), registry.join("parts")).unwrap();
+    let root = registry.join("blocks/b");
+    write(&root.join("scene.jsonc"), &scene(&["p0".into()]));
+    write(&root.join("block.jsonc"), "{}\n");
+    check(&root);
+
+    let root = outer.join("downloads/linked");
+    write(&root.join("scene.jsonc"), &scene(&["p0".into()]));
+    let mut seen = None;
+    for target in ["away/secret.txt", "away/absent"] {
+        let _ = fs::remove_file(root.join("block.jsonc"));
+        symlink(outer.join(target), root.join("block.jsonc")).unwrap();
+        let text = check(&root);
+        match &seen {
+            None => seen = Some(text),
+            Some(first) => assert_eq!(&text, first, "{target}"),
+        }
+    }
+}
+
+/// A file param's file larger than orbe reads read as `firmware_missing`, no file at that
+/// path. It now says why it was not read.
+#[test]
+fn a_file_param_too_large_to_read_says_so() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let (code, stdout, stderr) =
+        run_within(root, &["add", "nano-board"], Duration::from_secs(60));
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    write(
+        &root.join("scene.jsonc"),
+        "{ \"format\": 4, \"parts\": { \"b\": { \"type\": \"nano-board\", \"firmware\": \"fw.hex\" } } }\n",
+    );
+    sparse(&root.join("fw.hex"), 300 * 1024 * 1024);
+    let (code, stdout, stderr) = run_capped(root, &["check"], Duration::from_secs(60));
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("error[io_error]: `b.firmware`: cannot read `fw.hex`: it is larger than 256 MiB, the most orbe reads of one file\n  hint: the files of a real project come to a few MB; remove what is larger"),
+        "{stdout}{stderr}"
+    );
+    assert!(!stdout.contains("no file at"), "{stdout}{stderr}");
+}
+
+/// Each live command a test ran began a fresh budget, and that covered the test files read
+/// after it too, so one `orbe test` over many large test files read past 256 MiB, and could
+/// fill the memory. The test files an `orbe test` reads now count toward its one budget, and
+/// each live command still reads within its own.
+#[test]
+fn orbe_test_reads_its_test_files_within_one_budget() {
+    use std::io::Write;
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write(&root.join("scene.jsonc"), &scene(&[]));
+    for i in 0..6 {
+        let path = root.join(format!("tests/t{i}.test"));
+        sparse(&path, 60 * 1024 * 1024);
+        let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.write_all(b"open\nexpect no diagnostics\n# ").unwrap();
+    }
+    let mut command = Command::new("sh");
+    command
+        .args([
+            "-c",
+            "ulimit -v 655360 2>/dev/null; exec \"$0\" \"$@\"",
+            env!("CARGO_BIN_EXE_orbe"),
+        ])
+        .arg("test");
+    let (code, stdout, stderr) = run_command(command, root, Duration::from_secs(60));
+    assert_eq!(code, Some(3), "{stdout}{stderr}");
+    assert!(
+        stderr.contains(
+            "tests/t4.test: it would take the files this command read past 256 MiB, the most orbe reads in one command"
+        ),
+        "{stdout}{stderr}"
+    );
+    assert!(stdout.contains("tests/t3.test"), "{stdout}{stderr}");
+}

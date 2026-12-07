@@ -251,10 +251,13 @@ fn published(dir: &Path, prefix: &str, files: &mut Vec<(String, Vec<u8>)>) {
 }
 
 /// This repo's `parts/` as `dir/parts`, each file a hard link to the repo's, or a copy where a
-/// link cannot be made. A project reads no link that leads out of its folder, and a hard link
-/// is a file, so the project reads the catalog as its own copies.
+/// link cannot be made, and a copy of its `registry.jsonc`. A project reads no link that leads
+/// out of its folder, and a hard link is a file, so the project reads the catalog as its own
+/// copies. With `registry.jsonc`, a Block in `dir/blocks/` reads that `parts/` as a Block in
+/// this repo does.
 pub fn link_parts(dir: &Path) {
     mirror(&repo().join("parts"), &dir.join("parts"));
+    fs::copy(repo().join("registry.jsonc"), dir.join("registry.jsonc")).unwrap();
 }
 
 fn mirror(from: &Path, to: &Path) {

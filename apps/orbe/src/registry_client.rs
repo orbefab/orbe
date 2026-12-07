@@ -285,7 +285,7 @@ fn not_a_project(dir: Option<&Path>, ids: &[String]) -> Option<Fail> {
 }
 
 fn is_project(dir: &Path) -> bool {
-    dir.join("scene.jsonc").is_file() || dir.join("parts").is_dir()
+    orbe_scene::is_project(&orbe_scene::Files::disk(), dir)
 }
 
 fn project_above(root: &Path) -> Option<PathBuf> {
@@ -1774,39 +1774,16 @@ fn layout(id: &str, version: &str, forest: &Forest) -> Result<Vec<(String, Bytes
     }
     let mut out = Vec::new();
     walk("", id, version, forest, &mut out)?;
-    // Each name laid out, a file or a folder above one, by its case-folded path, with the
-    // file that lays it out. A folder is its path with a trailing `/`.
-    let mut folded: BTreeMap<String, (&str, &str)> = BTreeMap::new();
-    for (rel, _) in &out {
-        let folders = rel.match_indices('/').map(|(at, _)| &rel[..=at]);
-        for name in folders.chain([rel.as_str()]) {
-            let key = name.trim_end_matches('/').to_lowercase();
-            let Some((seen, by)) = folded.insert(key, (name, rel)) else {
-                continue;
-            };
-            if seen == name {
-                continue;
-            }
-            let message = if by.to_lowercase() == rel.to_lowercase() {
-                format!(
-                    "`{id}` would lay out `parts/{id}/{by}` and `parts/{id}/{rel}`, which are one file on a disk that ignores case. nothing was written"
-                )
-            } else {
-                let what = |name: &str| {
-                    if name.ends_with('/') {
-                        format!("the folder `{name}`")
-                    } else {
-                        format!("the file `{name}`")
-                    }
-                };
-                format!(
-                    "`{id}` would lay out `parts/{id}/{by}` and `parts/{id}/{rel}`, and a disk that ignores case holds {} and {} at one name. nothing was written",
-                    what(seen),
-                    what(name)
-                )
-            };
-            return Err(fail("registry", message, "", FAILED));
-        }
+    if let Some(clash) = orbe_registry::case_clash(out.iter().map(|(rel, _)| rel.as_str())) {
+        return Err(fail(
+            "registry",
+            format!(
+                "`{id}` would lay out {}. nothing was written",
+                clash.describe(&format!("parts/{id}/"))
+            ),
+            "",
+            FAILED,
+        ));
     }
     Ok(out)
 }

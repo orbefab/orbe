@@ -539,7 +539,8 @@ fn show(_session: Option<&str>, _json: bool, _browser: bool) -> ExitCode {
 }
 
 /// Every test file the paths name, with its project folder: a file itself, or a folder's
-/// tests/*.test, sorted. A folder's tests/ is listed only inside that folder.
+/// tests/*.test, sorted. A named path is looked at only inside its project, as
+/// [`test::project_of`] finds it, and a folder's tests/ is listed only inside that project.
 fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, String)> {
     let paths = if paths.is_empty() {
         vec![PathBuf::from(".")]
@@ -560,20 +561,36 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
             "name a .test file or a project folder".to_string(),
         )
     };
-    let locate =
-        |named: &Path| test::locate(named, &cwd).map_err(|(message, hint)| (USAGE, message, hint));
+    let usage = |(message, hint): (String, String)| (USAGE, message, hint);
+    let locate = |named: &Path| test::locate(named, &cwd).map_err(usage);
     let disk = Files::disk();
     let mut files = Vec::new();
     for path in &paths {
-        let meta = std::fs::metadata(path).map_err(|_| missing(path))?;
-        if meta.is_file() {
-            files.push(locate(path)?);
-            continue;
-        }
-        if !meta.is_dir() {
-            return Err(missing(path));
-        }
-        let real = path.canonicalize().map_err(|_| missing(path))?;
+        let full = test::lexical(&cwd.join(path));
+        let Some(project) = test::project_of(&full, path).map_err(usage)? else {
+            // In no project, so no folder of tests: a file says so, and nothing is missing.
+            std::fs::symlink_metadata(&full).map_err(|_| missing(path))?;
+            return Err(locate(path).err().unwrap_or_else(|| missing(path)));
+        };
+        // The folder whose tests/ is listed, and the project it is listed inside, both with
+        // every link resolved.
+        let (real, home) = if project == full {
+            let real = full.canonicalize().map_err(|_| missing(path))?;
+            (real.clone(), real)
+        } else {
+            match disk.reach_inside(&full, project) {
+                Ok(Some((orbe_scene::Kind::File, _))) => {
+                    files.push(locate(path)?);
+                    continue;
+                }
+                Ok(Some((orbe_scene::Kind::Dir, real))) => {
+                    let home = project.canonicalize().map_err(|_| missing(path))?;
+                    (real, home)
+                }
+                Ok(None) => return Err(usage(test::leads_out(path))),
+                _ => return Err(missing(path)),
+            }
+        };
         let tests = real.join("tests");
         let shown = test::shown(&tests, &cwd);
         let unreadable = |error: std::io::Error| {
@@ -583,7 +600,7 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
                 "make the folder readable".to_string(),
             )
         };
-        let entries = match disk.list_inside(&tests, &real) {
+        let entries = match disk.list_inside(&tests, &home) {
             Ok(Some(entries)) => entries,
             Ok(None) => {
                 return Err((
@@ -605,7 +622,7 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
             .filter(|path| path.extension().is_some_and(|ext| ext == "test"))
             .filter(|path| {
                 matches!(
-                    disk.reach_inside(path, &real),
+                    disk.reach_inside(path, &home),
                     Ok(Some((orbe_scene::Kind::File, _)) | None)
                 )
             })
@@ -1021,8 +1038,15 @@ fn lint(scene: &Path, json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The `io_error` for a scene that is not there, looked for inside its folder, the project's.
+/// A scene that is a link out of the folder is left to the reader, which refuses it the same
+/// way whatever the link leads to.
 fn no_scene(scene: &Path, json: bool) -> Option<ExitCode> {
-    if scene.is_file() {
+    let folder = scene.parent().unwrap_or(Path::new(""));
+    if matches!(
+        Files::disk().reach_inside(scene, folder),
+        Ok(Some((orbe_scene::Kind::File, _)) | None)
+    ) {
         return None;
     }
     let error = orbe_session::Error::missing_scene(scene);

@@ -84,7 +84,6 @@ fn a_tests_folder_that_leads_out_of_the_project_is_refused() {
     fs::copy(dir.path().join("tests/a.test"), real.join("a.test")).unwrap();
     fs::remove_dir_all(dir.path().join("tests")).unwrap();
     std::os::unix::fs::symlink(&real, dir.path().join("tests")).unwrap();
-    let path = dir.path().canonicalize().unwrap();
 
     for named in ["tests/sub/../a.test", "tests/a.test"] {
         let run = orbe(dir.path(), &["test", named]);
@@ -92,8 +91,7 @@ fn a_tests_folder_that_leads_out_of_the_project_is_refused() {
         assert_eq!(
             run.stderr,
             format!(
-                "error[usage]: {named} is not in its project's tests/ folder\n  hint: its path is {}; its project is ., the nearest folder above it with scene.jsonc or parts/; put the file in tests/\n",
-                path.join("tests/a.test").display(),
+                "error[usage]: {named} is reached through a link that leads out of the project's folder, and orbe runs only the project's own tests\n  hint: copy the tests into the project's tests/ folder\n"
             )
         );
     }

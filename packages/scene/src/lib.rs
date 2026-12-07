@@ -41,7 +41,7 @@ pub use circuit::{
     Placement, Reading, RefMap, View, Wire,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
-pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, begin_command, read_file};
+pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, read_file};
 pub use holes::{holes_text, strip_text};
 pub use listed::{ScenePart, WrittenValue, scene_parts};
 pub use model::{PART_FORMATS, SCENE_FORMATS, STOP_PS, is_id};
@@ -56,7 +56,7 @@ pub use outline::{
 };
 pub use params::on_step;
 pub use project::{
-    BLOCK, REGISTRY, hash_files, hex, is_registry_name, nesting, part_file, shell_word,
+    BLOCK, REGISTRY, hash_files, hex, is_project, is_registry_name, nesting, part_file, shell_word,
 };
 pub use published::is_published;
 pub use syntax::read_value;

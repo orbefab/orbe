@@ -196,7 +196,14 @@ impl Live {
         command: &Command,
         during: &mut dyn FnMut(&Progress) -> ControlFlow<()>,
     ) -> Reply {
-        orbe_scene::begin_command();
+        orbe_scene::as_command(|| self.run_one(command, during))
+    }
+
+    fn run_one(
+        &mut self,
+        command: &Command,
+        during: &mut dyn FnMut(&Progress) -> ControlFlow<()>,
+    ) -> Reply {
         let result = match (command, &mut self.open) {
             (Command::Open(scene), _) => self.open(scene),
             (Command::Close, Some(open)) => {

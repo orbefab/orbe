@@ -313,7 +313,7 @@ pub(crate) fn utf8(bytes: Vec<u8>) -> io::Result<String> {
 pub const MOST_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The most bytes one command reads across every file of a project or a registry, counted
-/// as [`begin_command`] says. The largest catalog Block reads about 3.5 MB.
+/// as [`as_command`] says. The largest catalog Block reads about 3.5 MB.
 pub const MOST_COMMAND_BYTES: u64 = 256 * 1024 * 1024;
 
 std::thread_local! {
@@ -321,12 +321,16 @@ std::thread_local! {
     static READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// Begins a command on this thread: the files read from here on count toward a fresh
-/// [`MOST_COMMAND_BYTES`]. A process that runs one command never calls it, and a session calls
-/// it before each live command it runs, so a session that stays open for hours is not cut off,
-/// and a test is held to the budget each of its lines would be held to alone.
-pub fn begin_command() {
-    READ.set(0);
+/// Runs `command` with a fresh [`MOST_COMMAND_BYTES`] for the files it reads on this thread,
+/// then goes back to the count before it. A process that runs one command never calls it. A
+/// session runs each live command in it, so a session open for hours is held to what each
+/// command reads. `orbe test` runs each line of a test in it too, so the test files that run
+/// read, together, count toward the one budget of `orbe test`.
+pub fn as_command<T>(command: impl FnOnce() -> T) -> T {
+    let before = READ.replace(0);
+    let done = command();
+    READ.set(before);
+    done
 }
 
 /// The bytes of the file at `path`, read the one way orbe reads a file of a project or a
@@ -1199,6 +1203,27 @@ mod tests {
         assert_eq!(read.unwrap().unwrap(), fs::read("Cargo.toml").unwrap());
         let read = disk.read_inside(Path::new("../Cargo.toml"), Path::new(""));
         assert_eq!(read.unwrap(), None);
+    }
+
+    /// A command reads within its own budget, and the count before it comes back after it,
+    /// so what a test reads outside its live commands counts toward one budget.
+    #[test]
+    fn a_command_reads_within_its_own_budget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("big");
+        fs::File::create(&file)
+            .unwrap()
+            .set_len(100 * 1024 * 1024)
+            .unwrap();
+        let read = || read_file(&file).map(|bytes| bytes.len());
+        assert!(read().is_ok());
+        as_command(|| {
+            assert!(read().is_ok());
+            assert!(read().is_ok());
+            assert_eq!(outcome(read()), Err(io::ErrorKind::FileTooLarge));
+        });
+        assert!(read().is_ok());
+        assert_eq!(outcome(read()), Err(io::ErrorKind::FileTooLarge));
     }
 
     fn outcome(result: io::Result<impl Sized>) -> Result<(), io::ErrorKind> {

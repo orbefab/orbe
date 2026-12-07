@@ -538,6 +538,77 @@ fn is_device(stem: &str) -> bool {
     RESERVED[1..].contains(&stem.as_str())
 }
 
+/// Two paths of one set that a disk that ignores case holds at one name: two files one case
+/// apart, or a file and a folder, or two folders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaseClash<'a> {
+    /// The path seen first, and the name in it that clashes: a folder with a trailing `/`, or
+    /// the path itself.
+    pub first: (&'a str, &'a str),
+    /// The path that clashes with it, and its name.
+    pub second: (&'a str, &'a str),
+}
+
+impl CaseClash<'_> {
+    /// The two paths, each after `prefix`, and why they clash.
+    pub fn describe(&self, prefix: &str) -> String {
+        let ((first, a), (second, b)) = (self.first, self.second);
+        if first.to_lowercase() == second.to_lowercase() {
+            return format!(
+                "`{prefix}{first}` and `{prefix}{second}`, which are one file on a disk that ignores case"
+            );
+        }
+        if a.trim_end_matches('/') == b.trim_end_matches('/') {
+            let (file, folder) = if a.ends_with('/') {
+                (second, first)
+            } else {
+                (first, second)
+            };
+            return format!(
+                "`{prefix}{file}` as a file and `{prefix}{folder}` inside it as a folder"
+            );
+        }
+        let what = |name: &str| {
+            if name.ends_with('/') {
+                format!("the folder `{name}`")
+            } else {
+                format!("the file `{name}`")
+            }
+        };
+        format!(
+            "`{prefix}{first}` and `{prefix}{second}`, and a disk that ignores case holds {} and {} at one name",
+            what(a),
+            what(b)
+        )
+    }
+}
+
+/// The first [`CaseClash`] among `paths`, each a file's path with `/` between names. Every
+/// file and every folder above one is compared by its case-folded name, so writing the set
+/// cannot stop part way on any disk. A path listed twice is no clash.
+pub fn case_clash<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<CaseClash<'a>> {
+    let mut folded: BTreeMap<String, (&str, &str)> = BTreeMap::new();
+    for path in paths {
+        let folders = path.match_indices('/').map(|(at, _)| &path[..=at]);
+        for name in folders.chain([path]) {
+            let key = name.trim_end_matches('/').to_lowercase();
+            match folded.get(&key) {
+                Some(&(by, seen)) if seen != name => {
+                    return Some(CaseClash {
+                        first: (by, seen),
+                        second: (path, name),
+                    });
+                }
+                Some(_) => {}
+                None => {
+                    folded.insert(key, (path, name));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Why `path`, a file's `/`-separated path in its item's folder, is not one a registry can
 /// serve to every platform. `None` when it is.
 pub fn path_problem(path: &str) -> Option<&'static str> {
@@ -1017,16 +1088,16 @@ fn folders(src: &Path, kind: &str) -> Result<BTreeMap<String, Folder>, Error> {
         }
         let mut files = Folder::new();
         walk(&path, "", &mut files)?;
-        let mut folded: BTreeMap<String, &str> = BTreeMap::new();
+        if let Some(clash) = case_clash(files.keys().map(String::as_str)) {
+            return Err(Error::Invalid(format!(
+                "{kind}/{id} holds {}",
+                clash.describe("")
+            )));
+        }
         for rel in files.keys() {
             if let Some(problem) = path_problem(rel) {
                 return Err(Error::Invalid(format!(
                     "{kind}/{id}/{rel} has {problem}, so not every platform can hold it"
-                )));
-            }
-            if let Some(other) = folded.insert(rel.to_lowercase(), rel) {
-                return Err(Error::Invalid(format!(
-                    "{kind}/{id} holds `{other}` and `{rel}`, which are one file on a disk that ignores case"
                 )));
             }
             if kind == "blocks" && !is_block_file(rel) {
@@ -1144,19 +1215,12 @@ pub fn validate_record(
     hash: &str,
 ) -> Result<(), String> {
     let mut paths = BTreeSet::new();
-    let mut folded: BTreeMap<String, String> = BTreeMap::new();
     for file in files {
         if let Some(problem) = path_problem(&file.path) {
             return Err(format!("lists `{}`, which has {problem}", file.path));
         }
         if !paths.insert(file.path.clone()) {
             return Err(format!("lists `{}` twice", file.path));
-        }
-        if let Some(other) = folded.insert(file.path.to_lowercase(), file.path.clone()) {
-            return Err(format!(
-                "lists `{other}` and `{}`, which are one file on a disk that ignores case",
-                file.path
-            ));
         }
         // A hash that is not hex could put `..` in the file's URL.
         if !is_sha256(&file.sha256) {
@@ -1173,15 +1237,8 @@ pub fn validate_record(
             ));
         }
     }
-    // A name is a file or a folder, not both, so writing the record cannot stop part way.
-    for path in &paths {
-        for (at, _) in path.match_indices('/') {
-            if let Some(file) = folded.get(&path[..at].to_lowercase()) {
-                return Err(format!(
-                    "lists `{file}` as a file and `{path}` inside it as a folder"
-                ));
-            }
-        }
+    if let Some(clash) = case_clash(files.iter().map(|file| file.path.as_str())) {
+        return Err(format!("lists {}", clash.describe("")));
     }
     if let Some(folder) = folder {
         let have = orbe_scene::hash_files(

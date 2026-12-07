@@ -412,7 +412,7 @@ fn volume_folds_case() -> bool {
 #[test]
 fn the_build_refuses_what_a_client_could_not_trust() {
     type Change = dyn Fn(&std::path::Path);
-    let probes: [(&str, &Change, &str); 14] = [
+    let probes: [(&str, &Change, &str); 15] = [
         (
             "a version with a sign and a leading zero",
             &|src| {
@@ -505,6 +505,14 @@ fn the_build_refuses_what_a_client_could_not_trust() {
                 put(src, "parts/lamp/readme.md", "");
             },
             "which are one file on a disk that ignores case",
+        ),
+        (
+            "two folders one case apart",
+            &|src| {
+                put(src, "parts/lamp/a/x.txt", "");
+                put(src, "parts/lamp/A/y.txt", "");
+            },
+            "parts/lamp holds `A/y.txt` and `a/x.txt`, and a disk that ignores case holds the folder `A/` and the folder `a/` at one name",
         ),
         (
             "no manifest",
