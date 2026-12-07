@@ -1,6 +1,6 @@
 import { Color, SRGBColorSpace } from "three";
 import { expect, test } from "vitest";
-import { bloomsOf, glowColour, glowIntensity, litColour, pixelGlow, shownCurrent } from "./glow";
+import { bloomsOf, glowColour, glowIntensity, litColour, litOnly, pixelGlow, shownCurrent } from "./glow";
 
 test("a pulse that has already fallen still draws at its peak, once", () => {
   expect(shownCurrent(0, 0.01)).toBe(0.01);
@@ -95,4 +95,23 @@ test("a scene blooms only the kinds of LED it has", () => {
   expect(bloomsOf([led, led])).toEqual({ leds: true, pixels: false });
   expect(bloomsOf([pixel])).toEqual({ leds: false, pixels: true });
   expect(bloomsOf([led, pixel])).toEqual({ leds: true, pixels: true });
+});
+
+test("a bloom draws its passes only on a frame with a mesh on its layer, and blanks its halo once when the last goes dark", () => {
+  let lit = false;
+  const calls: string[] = [];
+  const bloom = {
+    update(frame: number) {
+      calls.push(`draw ${frame}`);
+    },
+  };
+  litOnly(bloom, () => lit, (frame: number) => calls.push(`clear ${frame}`));
+  bloom.update(1);
+  lit = true;
+  bloom.update(2);
+  bloom.update(3);
+  lit = false;
+  bloom.update(4);
+  bloom.update(5);
+  expect(calls).toEqual(["draw 2", "draw 3", "clear 4"]);
 });

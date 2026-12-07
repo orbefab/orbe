@@ -36,6 +36,27 @@ export function bloomsOf(glows: readonly { readonly by: { readonly kind: string 
   return { leds: glows.some((glow) => glow.by.kind !== "pixel"), pixels: glows.some((glow) => glow.by.kind === "pixel") };
 }
 
+/** `bloom` with its passes run only on a frame `lit` says has a mesh on its layer. The first frame
+ * after its last mesh goes dark calls `clear` with the renderer to blank the halo it drew. Any
+ * other unlit frame draws no pass, so a scene with every LED off blooms for free. */
+export function litOnly<Renderer, Rest extends unknown[]>(
+  bloom: { update(renderer: Renderer, ...rest: Rest): void },
+  lit: () => boolean,
+  clear: (renderer: Renderer) => void
+): void {
+  const update = bloom.update.bind(bloom);
+  let drawn = false;
+  bloom.update = (renderer: Renderer, ...rest: Rest) => {
+    if (lit()) {
+      update(renderer, ...rest);
+      drawn = true;
+    } else if (drawn) {
+      clear(renderer);
+      drawn = false;
+    }
+  };
+}
+
 function luminance(colour: Color): number {
   return 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b;
 }

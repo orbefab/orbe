@@ -3,11 +3,11 @@ import { type ThreeEvent, useFrame, useLoader, useThree } from "@react-three/fib
 import { EffectComposer, Outline } from "@react-three/postprocessing";
 import { BlendFunction, SelectiveBloomEffect } from "postprocessing";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { BackSide, type Camera, type Group, type Intersection, Mesh, MeshStandardMaterial, type Object3D, Plane, Raycaster, type Scene, Uniform, Vector2, Vector3, type WebGLRenderTarget } from "three";
+import { BackSide, type Camera, Color, type Group, type Intersection, Mesh, MeshStandardMaterial, type Object3D, Plane, Raycaster, type Scene, Uniform, Vector2, Vector3, type WebGLRenderer, type WebGLRenderTarget } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, hitOn, type Tag, tagOf } from "./build";
 import { DialPacer, DragAngle, stepsOf } from "./dial";
-import { bloomsOf } from "./glow";
+import { bloomsOf, litOnly } from "./glow";
 import type { Hovered, HoverStore } from "./hover";
 import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage, Vec3 } from "./protocol";
 import { poseFrame } from "./pose";
@@ -86,7 +86,7 @@ class PixelBloomEffect extends SelectiveBloomEffect {
 /** Bloom over the meshes on `layer` only. A depth pass of that layer masks the frame, so a
  * pixel blooms only where the nearest surface is one of those meshes, or a clear lens over one.
  * The background is never such a surface, even where the layer draws nothing. */
-function useBloom(layer: keyof typeof BLOOMS): SelectiveBloomEffect {
+function useBloom(layer: keyof typeof BLOOMS, lit: ReadonlySet<number>): SelectiveBloomEffect {
   const scene = useThree((state) => state.scene);
   const camera = useThree((state) => state.camera);
   const bloom = useMemo(() => {
@@ -94,8 +94,11 @@ function useBloom(layer: keyof typeof BLOOMS): SelectiveBloomEffect {
     const effect = layer === PIXEL_BLOOM_LAYER ? new PixelBloomEffect(scene, camera, options) : new SelectiveBloomEffect(scene, camera, options);
     effect.selection.layer = layer;
     effect.ignoreBackground = true;
+    // The blurred halo the frame adds. Its type leaves the target out, though every instance has it.
+    const halo = (effect.mipmapBlurPass as unknown as { renderTarget: WebGLRenderTarget }).renderTarget;
+    litOnly(effect, () => lit.has(layer), (renderer) => blank(renderer, halo));
     return effect;
-  }, [scene, camera, layer]);
+  }, [scene, camera, layer, lit]);
   useEffect(() => () => bloom.dispose(), [bloom]);
   // The mask turns depth into distance with the camera's near and far planes, and it copies
   // them only when told. The near plane moves with the orbit distance, so copy it each time.
@@ -109,11 +112,22 @@ function useBloom(layer: keyof typeof BLOOMS): SelectiveBloomEffect {
   return bloom;
 }
 
-function Bloom({ layer }: { layer: keyof typeof BLOOMS }) {
-  return <primitive object={useBloom(layer)} />;
+/** Clears `target` to transparent black and leaves the renderer's clear colour as it was. */
+function blank(renderer: WebGLRenderer, target: WebGLRenderTarget): void {
+  const colour = renderer.getClearColor(new Color());
+  const alpha = renderer.getClearAlpha();
+  renderer.setClearColor(0x000000, 0);
+  renderer.setRenderTarget(target);
+  renderer.clear(true, false, false);
+  renderer.setClearColor(colour, alpha);
 }
 
-function Effects({ hover, leds, pixels }: { hover: HoverStore; leds: boolean; pixels: boolean }) {
+function Bloom({ layer, lit }: { layer: keyof typeof BLOOMS; lit: ReadonlySet<number> }) {
+  return <primitive object={useBloom(layer, lit)} />;
+}
+
+/** The hover outline and the blooms. `lit` holds the bloom layers with a mesh on them this frame. */
+function Effects({ hover, leds, pixels, lit }: { hover: HoverStore; leds: boolean; pixels: boolean; lit: ReadonlySet<number> }) {
   const hovered = useSyncExternalStore(hover.subscribe, hover.get);
   const target = hovered?.object;
   const selection = useMemo(() => {
@@ -125,8 +139,8 @@ function Effects({ hover, leds, pixels }: { hover: HoverStore; leds: boolean; pi
   }, [target]);
   return (
     <EffectComposer autoClear={false} multisampling={0}>
-      {leds ? <Bloom layer={BLOOM_LAYER} /> : null}
-      {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} /> : null}
+      {leds ? <Bloom layer={BLOOM_LAYER} lit={lit} /> : null}
+      {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} lit={lit} /> : null}
       <Outline
         blur
         edgeStrength={6}
@@ -278,14 +292,18 @@ export function SceneView({
   }, [built, gl, stage]);
 
   const glowing = useMemo(() => glowMeshes(built), [built]);
+  const lit = useMemo(() => new Set<number>(), []);
   useFrame(() => {
     poseFrame(built, frame.current, ledPeak.current, screens.current);
     // A glow mesh is on its bloom layer only from intensity 1 up, its full current or a
     // channel at 255. Below that, a highlight on it or on the lens over it would bloom from
     // some angles, and the LED would read as lit.
+    lit.clear();
     for (const { mesh, material, layer } of glowing) {
-      if (material.emissiveIntensity >= 1) mesh.layers.enable(layer);
-      else mesh.layers.disable(layer);
+      if (material.emissiveIntensity >= 1) {
+        mesh.layers.enable(layer);
+        lit.add(layer);
+      } else mesh.layers.disable(layer);
     }
   });
 
@@ -568,7 +586,7 @@ export function SceneView({
         ))}
       </group>
       <StageFloor boxes={built.boxes} colours={colours} />
-      <Effects hover={hover} leds={blooms.leds} pixels={blooms.pixels} />
+      <Effects hover={hover} leds={blooms.leds} lit={lit} pixels={blooms.pixels} />
     </>
   );
 }
