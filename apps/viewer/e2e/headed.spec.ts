@@ -1,9 +1,210 @@
-import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, headedSession, ledGlow, orbeJson, pointOn, shot, test, textOf, waitState, type OrbeEnvelope } from "../../../e2e/support";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Browser, BrowserContext, Page } from "@playwright/test";
+import {
+  canvasColours,
+  collectLogs,
+  expect,
+  headedSession,
+  ledGlow,
+  orbeJson,
+  pointOn,
+  REPO,
+  shot,
+  skyPoints,
+  stageTheme,
+  test,
+  textOf,
+  waitState,
+  type OrbeEnvelope,
+} from "../../../e2e/support";
 
 /** led-5mm's `readings.brightness.full`, the current the viewer draws at glow 1. */
 const LED_FULL_A = 0.01;
 const VIEW = { width: 1280, height: 720 };
+const SCENE = "blocks/nano-button-led/scene.jsonc";
+/** Where the test writes the same scene with a second breadboard 100 mm beside it, which widens
+ * its bounds. */
+const WIDER = ".scratch/headed-wider";
+/** Where the test writes the same scene with a green LED, whose model the page has not loaded. */
+const GREEN = ".scratch/headed-green";
+/** Where the test writes blocks/nano-neopixel-ring's scene with a plain LED lit beside the ring. */
+const RING = ".scratch/headed-ring";
+
+interface Camera {
+  readonly position: number[];
+  readonly target: number[];
+}
+
+function cameraOf(page: Page): Promise<Camera> {
+  return page.evaluate(() => {
+    const { camera, controls } = window.orbeViewer.get();
+    return { position: camera.position.toArray(), target: controls.target.toArray() };
+  });
+}
+
+/** Damping on or off. Off, the camera stops where a drag leaves it. */
+function damping(page: Page, on: boolean): Promise<void> {
+  return page.evaluate((on) => {
+    window.orbeViewer.get().controls.enableDamping = on;
+  }, on);
+}
+
+/** The largest difference between two cameras' coordinates, in mm. */
+function moved(a: Camera, b: Camera): number {
+  const all = [...a.position, ...a.target].map((value, index) => Math.abs(value - ([...b.position, ...b.target][index] ?? 0)));
+  return Math.max(...all);
+}
+
+/** Writes `scene`, a copy of `block`'s scene, to `dir` with the Block's files it needs. */
+function blockCopy(block: string, dir: string, files: readonly string[], scene: string): void {
+  rmSync(join(REPO, dir), { recursive: true, force: true });
+  mkdirSync(join(REPO, dir, "build"), { recursive: true });
+  // A block.jsonc reads the parts beside `blocks/`, two folders up, the repo's own.
+  for (const file of ["block.jsonc", ...files]) copyFileSync(join(REPO, block, file), join(REPO, dir, file));
+  writeFileSync(join(REPO, dir, "scene.jsonc"), scene);
+}
+
+/** The id of the scene the page draws, which a new scene message replaces. */
+function drawn(page: Page): Promise<string> {
+  return page.evaluate(() => window.orbeViewer.get().scene.getObjectByName("@btn1")?.uuid ?? "");
+}
+
+/** The intensity pixelGlow gives an addressable LED whose brightest channel is `peak`. */
+function glowAt(peak: number): number {
+  if (peak <= 0) return 0;
+  if (peak >= 255) return 1;
+  const linear = peak / 255;
+  return linear < 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055;
+}
+
+/** A page of its own on the session at `url`, whose addressable LEDs show `colour` in every frame
+ * the session sends. `show` sets the colour, sends the page the last frame again, and waits until
+ * the page draws it. */
+async function forcedPixels(browser: Browser, url: string) {
+  const context = await browser.newContext({ viewport: VIEW });
+  const page = await context.newPage();
+  let colour: readonly number[] = [0, 0, 0];
+  let last: { pixel_rgb: unknown[] } | null = null;
+  let toPage: (text: string) => void = () => undefined;
+  const forced = () => JSON.stringify({ ...last, pixel_rgb: last?.pixel_rgb.map(() => colour) ?? [] });
+  await page.routeWebSocket(/\/session\?t=/, (ws) => {
+    const server = ws.connectToServer();
+    toPage = (text) => ws.send(text);
+    server.onMessage((raw) => {
+      const message = JSON.parse(String(raw)) as { type?: string; pixel_rgb: unknown[] };
+      if (message.type !== "frame") {
+        ws.send(raw);
+        return;
+      }
+      last = message;
+      ws.send(forced());
+    });
+  });
+  await page.goto(url);
+  const show = async (rgb: readonly number[]) => {
+    colour = rgb;
+    if (last !== null) toPage(forced());
+    await page.waitForFunction((intensity) => {
+      const glows: number[] = [];
+      window.orbeViewer?.get().scene.getObjectByName("@ring")?.traverse((mesh: any) => {
+        if (mesh.isMesh && mesh.material?.toneMapped === false) glows.push(mesh.material.emissiveIntensity);
+      });
+      return glows.length > 0 && glows.every((each) => Math.abs(each - intensity) < 1e-9);
+    }, glowAt(Math.max(...rgb)));
+  };
+  return { context, page, show };
+}
+
+/** Points of the canvas, in device pixels from its bottom left as readPixels counts them, within
+ * `margin` CSS pixels of `ref` on screen whose nearest surface is not `ref`'s own. The halo
+ * around `ref` falls there. */
+function haloPoints(page: Page, ref: string, margin: number): Promise<number> {
+  return page.evaluate(
+    ([ref, margin]) => {
+      const { scene, camera, raycaster, size, gl } = window.orbeViewer!.get();
+      const target = scene.getObjectByName(ref);
+      const at = camera.position.clone();
+      let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+      target.traverse((mesh: any) => {
+        if (!mesh.isMesh || !mesh.visible) return;
+        mesh.geometry.computeBoundingBox();
+        const { min, max } = mesh.geometry.boundingBox;
+        for (const corner of [0, 1, 2, 3, 4, 5, 6, 7]) {
+          at.set(corner & 1 ? max.x : min.x, corner & 2 ? max.y : min.y, corner & 4 ? max.z : min.z).applyMatrix4(mesh.matrixWorld).project(camera);
+          const x = ((at.x + 1) / 2) * size.width;
+          const y = ((1 - at.y) / 2) * size.height;
+          [left, top, right, bottom] = [Math.min(left, x), Math.min(top, y), Math.max(right, x), Math.max(bottom, y)];
+        }
+      });
+      const within = (object: any) => {
+        for (let up = object; up !== null; up = up.parent) if (up === target) return true;
+        return false;
+      };
+      const canvas = gl.domElement;
+      const scale = canvas.width / canvas.clientWidth;
+      const points: number[] = [];
+      for (let y = Math.max(0, top - margin); y < Math.min(size.height, bottom + margin); y += 2) {
+        for (let x = Math.max(0, left - margin); x < Math.min(size.width, right + margin); x += 2) {
+          raycaster.setFromCamera({ x: (x / size.width) * 2 - 1, y: -(y / size.height) * 2 + 1 }, camera);
+          const hit = raycaster.intersectObjects(scene.children, true).find((each: any) => each.object.visible);
+          if (hit !== undefined && within(hit.object)) continue;
+          points.push(Math.round(x * scale) + (canvas.height - 1 - Math.round(y * scale)) * canvas.width);
+        }
+      }
+      window.orbeHalo = { points };
+      return points.length;
+    },
+    [ref, margin] as const,
+  );
+}
+
+/** The page's next drawn frame against the one the previous call kept. `changed` counts the
+ * canvas's pixels with a channel more than 2 levels of 255 from the previous frame's, and `most`
+ * is the largest difference in any channel. `halo` sums how much brighter each of `haloPoints`'s
+ * points is than in the first frame kept, over its three channels. */
+function frameAgainst(page: Page): Promise<{ changed: number; most: number; halo: number }> {
+  return page.evaluate(
+    () =>
+      new Promise<{ changed: number; most: number; halo: number }>((resolve, reject) => {
+        const get = window.orbeViewer!.get;
+        const state = get();
+        // Priority 2 runs after the effect composer, at 1, has drawn the frame.
+        const stop = state.internal.subscribe(
+          {
+            current: () => {
+              stop();
+              const gl = state.gl.getContext();
+              const canvas = state.gl.domElement;
+              const now = new Uint8Array(canvas.width * canvas.height * 4);
+              gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+              gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, now);
+              const kept = window.orbeHalo!;
+              const first = kept.first ?? now;
+              const last = kept.last ?? now;
+              let changed = 0;
+              let most = 0;
+              for (let pixel = 0; pixel < now.length; pixel += 4) {
+                const diff = Math.max(Math.abs(now[pixel]! - last[pixel]!), Math.abs(now[pixel + 1]! - last[pixel + 1]!), Math.abs(now[pixel + 2]! - last[pixel + 2]!));
+                if (diff > 2) changed += 1;
+                most = Math.max(most, diff);
+              }
+              let halo = 0;
+              for (const point of kept.points) {
+                for (let channel = 0; channel < 3; channel += 1) halo += Math.max(0, now[point * 4 + channel]! - first[point * 4 + channel]!);
+              }
+              kept.first = first;
+              kept.last = now;
+              resolve({ changed, most, halo });
+            },
+          },
+          2,
+          { getState: get },
+        );
+        setTimeout(() => reject(new Error("the page drew no frame")), 10_000);
+      }),
+  );
+}
 
 test.describe("live session", () => {
   let context: BrowserContext;
@@ -97,6 +298,185 @@ test.describe("live session", () => {
     const off = orbe("get", "@led1");
     expect(off.data?.value?.state).toBe("off");
     await shot(page, "headed-released");
+  });
+
+  test("`orbe open` of the same scene keeps the camera where the person left it", async () => {
+    await damping(page, false);
+    const framed = await cameraOf(page);
+    // A drag on the floor, clear of every part, orbits.
+    await page.mouse.move(150, 600);
+    await page.mouse.down();
+    await page.mouse.move(250, 560, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const orbited = await cameraOf(page);
+    expect(moved(orbited, framed), JSON.stringify({ framed, orbited })).toBeGreaterThan(5);
+    const before = await drawn(page);
+    expect(orbe("open", SCENE).ok).toBe(true);
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).not.toBe(before);
+    await page.waitForTimeout(500);
+    const after = await cameraOf(page);
+    expect(moved(after, orbited), JSON.stringify({ orbited, after })).toBeLessThan(1e-6);
+    await shot(page, "headed-reopened");
+  });
+
+  test("`orbe open` of the same scene with a model the page has not loaded keeps the camera too", async () => {
+    await damping(page, false);
+    await page.mouse.move(150, 600);
+    await page.mouse.down();
+    await page.mouse.move(110, 620, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const orbited = await cameraOf(page);
+    const text = readFileSync(join(REPO, SCENE), "utf8").replace('"led1": { "type": "led-5mm" }', '"led1": { "type": "led-5mm-green" }');
+    expect(text).toContain("led-5mm-green");
+    blockCopy("blocks/nano-button-led", GREEN, ["build/button.ino.hex"], text);
+    const before = await drawn(page);
+    try {
+      const name = (orbe("get", "@led1") as OrbeEnvelope & { session?: string }).session ?? "";
+      const opened = orbe("open", `${GREEN}/scene.jsonc`, "--session", name);
+      expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
+      // The page loads the new model, and only then draws the new scene.
+      await expect.poll(() => drawn(page), { timeout: 30_000 }).not.toBe(before);
+      await page.waitForTimeout(500);
+      const after = await cameraOf(page);
+      expect(moved(after, orbited), JSON.stringify({ orbited, after })).toBeLessThan(1e-6);
+      await shot(page, "headed-reopened-green");
+    } finally {
+      rmSync(join(REPO, GREEN), { recursive: true, force: true });
+      await damping(page, true);
+    }
+  });
+
+  test("`orbe open` of a scene whose bounds grew frames the camera on it", async () => {
+    const orbited = await cameraOf(page);
+    const text = readFileSync(join(REPO, SCENE), "utf8")
+      .replace('"bb": { "type": "breadboard-400" },', '"bb": { "type": "breadboard-400" }, "bb2": { "type": "breadboard-400" },')
+      .replace('"bb": { "at": [0, 0, 0] },', '"bb": { "at": [0, 0, 0] }, "bb2": { "at": [0, 100, 0] },');
+    expect(text).toContain('"bb2": { "at"');
+    blockCopy("blocks/nano-button-led", WIDER, ["build/button.ino.hex"], text);
+    try {
+      // The session the page watches, which a scene in another folder names only by `--session`.
+      const name = (orbe("get", "@led1") as OrbeEnvelope & { session?: string }).session ?? "";
+      const opened = orbe("open", `${WIDER}/scene.jsonc`, "--session", name);
+      expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
+      await page.waitForFunction(() => window.orbeViewer.get().scene.getObjectByName("@bb2") !== undefined, null, { timeout: 30_000 });
+      await page.waitForTimeout(500);
+      const after = await cameraOf(page);
+      expect(moved(after, orbited), JSON.stringify({ orbited, after })).toBeGreaterThan(5);
+      await shot(page, "headed-reopened-wider");
+    } finally {
+      rmSync(join(REPO, WIDER), { recursive: true, force: true });
+      await damping(page, true);
+    }
+  });
+
+  test("a lit addressable LED's halo only adds to a lit plain LED beside it", async () => {
+    const text = readFileSync(join(REPO, "blocks/nano-neopixel-ring/scene.jsonc"), "utf8")
+      .replace('"ring": { "type": "neopixel-ring-16" },', '"ring": { "type": "neopixel-ring-16" }, "r9": { "type": "resistor-axial", "resistance": "220" }, "led9": { "type": "led-5mm" },')
+      .replace('"ring": { "at": [92, 0, 0] },', '"ring": { "at": [92, 0, 0] }, "r9": { "at": [75, 22, 0] }, "led9": { "at": [92, 22, 0] },')
+      .replace('["bb.g29", "ring.DIN", { "color": "#2563eb" }],', '["bb.g29", "ring.DIN", { "color": "#2563eb" }], ["bb.Y23", "r9.a"], ["r9.b", "led9.anode"], ["led9.cathode", "bb.Z23"],');
+    expect(text.match(/r9|led9/g)?.length).toBe(8);
+    blockCopy("blocks/nano-neopixel-ring", RING, ["build/ring.ino.hex"], text);
+    const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
+    const opened = orbe("open", `${RING}/scene.jsonc`, "--session", name);
+    expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
+    await page.waitForFunction(() => window.orbeViewer.get().scene.getObjectByName("@led9")?.getObjectByName("body") !== undefined, null, {
+      timeout: 30_000,
+    });
+    // The LED is lit from t = 0, and the ring is dark until the sketch's first colours latch.
+    await page.waitForFunction(() => window.orbeViewer.get().scene.getObjectByName("@led9").getObjectByName("body").material.emissiveIntensity > 0.5);
+    await page.waitForTimeout(500);
+    const ringLit = () =>
+      page.evaluate(() => {
+        let lit = false;
+        window.orbeViewer
+          .get()
+          .scene.getObjectByName("@ring")
+          ?.traverse((mesh) => {
+            if (mesh.material?.emissiveIntensity > 0 && mesh.material.emissive.getHex() !== 0) lit = true;
+          });
+        return lit;
+      });
+    expect(await ringLit()).toBe(false);
+    const led = await pointOn(page, "@led9", "body");
+    const [alone] = await canvasColours(page, [led]);
+    expect(orbe("step", "400ms").ok).toBe(true);
+    await expect.poll(ringLit).toBe(true);
+    await page.waitForTimeout(500);
+    const [beside] = await canvasColours(page, [led]);
+    await shot(page, "headed-ring-beside-led");
+    expect(
+      beside?.every((channel, k) => channel >= (alone?.[k] ?? 0) - 2),
+      JSON.stringify({ alone, beside }),
+    ).toBe(true);
+  });
+
+  test("in the light theme, the ring's bloom leaves the background as the stage colour", async () => {
+    await stageTheme(page, "light");
+    try {
+      await page.waitForTimeout(500);
+      const sky = await skyPoints(page);
+      expect(sky.length).toBeGreaterThan(0);
+      const colours = await canvasColours(page, sky);
+      const off = colours.filter((colour) => Math.max(...colour.map((channel, k) => Math.abs(channel - ([233, 233, 236][k] as number)))) > 2);
+      await shot(page, "headed-ring-light");
+      expect(off, JSON.stringify(off.slice(0, 5))).toEqual([]);
+    } finally {
+      await stageTheme(page, "dark");
+      rmSync(join(REPO, RING), { recursive: true, force: true });
+    }
+  });
+
+  test("an addressable LED's halo grows with its brightness a level at a time", async ({ browser }) => {
+    const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
+    expect(orbe("open", "blocks/nano-neopixel-ring/scene.jsonc", "--session", name).ok).toBe(true);
+    // Paused, the page draws one frame of the session's again and again, in the colour the test
+    // gives every pixel.
+    orbe("pause");
+    const ring = await forcedPixels(browser, session.url ?? "");
+    try {
+      const { page: view, show } = ring;
+      await view.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@ring") !== undefined, null, { timeout: 30_000 });
+      await view.evaluate(() => {
+        window.orbeViewer!.get().controls.enableDamping = false;
+      });
+      await view.waitForTimeout(500);
+      await show([0, 0, 0]);
+      const points = await haloPoints(view, "@ring", 60);
+      expect(points).toBeGreaterThan(1000);
+      const frame = (VIEW.width * VIEW.height) / 100;
+      // Red from 0 to 255 in steps of 15, and a step of one level at each end and on the way.
+      const ramp = Array.from({ length: 18 }, (_, k) => k * 15);
+      const levels = [...new Set([...ramp, 1, 2, 63, 64, 127, 128, 191, 192, 253, 254])].sort((a, b) => a - b);
+      const steps = [{ level: 0, ...(await frameAgainst(view)) }];
+      for (const level of levels.slice(1)) {
+        await show([level, 0, 0]);
+        steps.push({ level, ...(await frameAgainst(view)) });
+      }
+      await shot(view, "headed-ring-red-255");
+      const full = steps.at(-1)?.halo ?? 0;
+      expect(full).toBeGreaterThan(points);
+      const rises = steps.slice(1).map((step, k) => ({ ...step, from: steps[k]?.level ?? 0, rise: (step.halo - (steps[k]?.halo ?? 0)) / full }));
+      // The halo never dims as the LED brightens, and no 15 levels add more than a fifth of it.
+      expect(rises.filter(({ rise }) => rise < -0.01 || rise > 0.2)).toEqual([]);
+      // One level more adds at most a fiftieth of the full halo, and changes under a hundredth of
+      // the canvas by more than 2 levels.
+      expect(rises.filter(({ level, from, changed, rise }) => level - from === 1 && (changed >= frame || rise > 0.02))).toEqual([]);
+      const half = (steps.find(({ level }) => level === 128)?.halo ?? 0) / full;
+      expect(half, JSON.stringify({ half, full })).toBeGreaterThan(0.3);
+      expect(half, JSON.stringify({ half, full })).toBeLessThan(0.7);
+      // The knob dial's warm, from 254 of 255 to 255.
+      await show([254, 96, 0]);
+      await frameAgainst(view);
+      await shot(view, "headed-ring-warm-254");
+      await show([255, 96, 0]);
+      const top = await frameAgainst(view);
+      await shot(view, "headed-ring-warm-255");
+      expect(top.changed, JSON.stringify(top)).toBeLessThan(frame);
+    } finally {
+      await ring.context.close();
+    }
   });
 
   test("the session refused no command the page sent", async () => {

@@ -346,7 +346,7 @@ fn relay(
                         }
                         socket.write(Message::text(&*text))?;
                     } else {
-                        frame = Some(text);
+                        frame = Some(newest(frame.take(), text));
                     }
                 }
                 Out::Close(last, done) => {
@@ -385,6 +385,41 @@ fn relay(
             Err(error) => return Err(error),
         }
     }
+}
+
+/// `next` in place of `waiting`, a frame not yet written, with each screen's glass from
+/// `waiting` where `next` has none. A frame carries only the screens that changed, so the page
+/// would keep showing an older glass than the one `waiting` brought.
+fn newest(waiting: Option<Arc<str>>, next: Arc<str>) -> Arc<str> {
+    let Some(waiting) = waiting.filter(|text| text.contains("\"screens\":")) else {
+        return next;
+    };
+    let (Ok(mut waiting), Ok(mut merged)) = (
+        serde_json::from_str::<serde_json::Value>(&waiting),
+        serde_json::from_str::<serde_json::Value>(&next),
+    ) else {
+        return next;
+    };
+    let Some(older) = waiting.get_mut("screens").map(serde_json::Value::take) else {
+        return next;
+    };
+    let screens = merged
+        .as_object_mut()
+        .map(|frame| frame.entry("screens").or_insert(serde_json::Value::Null));
+    match screens {
+        Some(screens) if screens.is_null() => *screens = older,
+        Some(serde_json::Value::Array(newer)) => {
+            if let serde_json::Value::Array(older) = older {
+                for (screen, glass) in newer.iter_mut().zip(older) {
+                    if screen.is_null() {
+                        *screen = glass;
+                    }
+                }
+            }
+        }
+        _ => return next,
+    }
+    merged.to_string().into()
 }
 
 #[cfg(test)]
@@ -529,5 +564,50 @@ mod tests {
         relay(&mut socket, 0, &queue, &events).unwrap();
         drop(socket);
         assert_eq!(client.join().unwrap(), ["frame", "reply", "last"]);
+    }
+
+    /// Frames queued in one poll go out as the newest, with each screen's newest glass. A frame
+    /// carries only the screens that changed, so the page would keep an older glass otherwise.
+    #[test]
+    fn a_newer_frame_keeps_the_screens_of_the_frames_it_replaces() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let host = listener.local_addr().unwrap();
+        let client = thread::spawn(move || {
+            let stream = TcpStream::connect(host).unwrap();
+            let (mut socket, _) =
+                tungstenite::client(format!("ws://{host}/session"), stream).unwrap();
+            let mut got = Vec::new();
+            while let Ok(Message::Text(text)) = socket.read() {
+                got.push(text.to_string());
+            }
+            got
+        });
+        let (server, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept(server).unwrap();
+        let (out, queue) = mpsc::channel();
+        let (done, _heard) = mpsc::channel();
+        for frame in [
+            r#"{"type":"frame","t_ps":1,"screens":[{"rgba":"a"},{"rgba":"b"}]}"#,
+            r#"{"type":"frame","t_ps":2,"screens":[null,{"rgba":"c"}]}"#,
+            r#"{"type":"frame","t_ps":3}"#,
+        ] {
+            out.send(Out::Frame(frame.into())).unwrap();
+        }
+        out.send(Out::Close("last".into(), done)).unwrap();
+        let (events, _inbox) = mpsc::channel();
+        relay(&mut socket, 0, &queue, &events).unwrap();
+        drop(socket);
+        let got = client.join().unwrap();
+        let frames: Vec<serde_json::Value> = got[..got.len() - 1]
+            .iter()
+            .map(|text| serde_json::from_str(text).unwrap())
+            .collect();
+        assert_eq!(
+            frames,
+            [
+                serde_json::json!({"type": "frame", "t_ps": 3, "screens": [{"rgba": "a"}, {"rgba": "c"}]})
+            ]
+        );
+        assert_eq!(got.last().map(String::as_str), Some("last"));
     }
 }

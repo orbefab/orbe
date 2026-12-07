@@ -13,8 +13,9 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Color } from "three";
-import type { BuiltScene } from "./build";
+import { type BuiltScene, drawnBoxes } from "./build";
 import type { CameraMode } from "./camera-frame";
+import { CameraRig, createFramingStore } from "./camera-rig";
 import { createHoverStore, type HoverStore } from "./hover";
 import type { Command, FrameMessage, FrameState, Reply, SceneMessage, ScreenImage } from "./protocol";
 import { SceneView } from "./scene-view";
@@ -746,7 +747,14 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
   const [partErrors, setPartErrors] = useState<readonly string[]>([]);
   const [sendErrors, setSendErrors] = useState<readonly string[]>([]);
   const [closed, setClosed] = useState<string | null>(null);
-  const onBuilt = useCallback((built: BuiltScene) => setPartErrors(built.errors), []);
+  const framing = useMemo(createFramingStore, []);
+  const onBuilt = useCallback(
+    (built: BuiltScene) => {
+      setPartErrors(built.errors);
+      framing.set(drawnBoxes(built));
+    },
+    [framing]
+  );
   const worldControls = useMemo(() => (scene?.world ?? []).map(worldControl), [scene]);
   const paramControls = useMemo(() => (scene?.params ?? []).map(paramControl), [scene]);
   const send = useCallback(
@@ -875,6 +883,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
         {/* The effect composer forces tone mapping off. Bloom reads only the LED glow meshes. */}
         <Canvas dpr={[1, 1.75]} flat gl={{ antialias: false, alpha: false }} onCreated={onCreated}>
           <StageBackdrop color={stage.background} />
+          <CameraRig framing={framing} mode={mode} pageScroll={pageScroll} />
           {scene === null ? null : (
             <Suspense fallback={null}>
               <SceneView
@@ -883,9 +892,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
                 hover={hover}
                 ledPeak={ledPeak}
                 screens={screens}
-                mode={mode}
                 onBuilt={onBuilt}
-                pageScroll={pageScroll}
                 scene={scene}
                 send={send}
               />

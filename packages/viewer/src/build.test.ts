@@ -1,7 +1,7 @@
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Vector3 } from "three";
+import { BoxGeometry, type CylinderGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { buildScene, disposeBuilt, fromGltf, tagOf } from "./build";
+import { buildScene, disposeBuilt, drawnBoxes, fromGltf, hitOn, isPickTarget, tagOf } from "./build";
 import { poseFrame, wrapAngle } from "./pose";
 import type { FrameMessage, Instance, PartData, SceneMessage } from "./protocol";
 
@@ -468,6 +468,92 @@ describe("poseFrame turns", () => {
       ["ring", "@knob.detents", 1, (18 * Math.PI) / 180, [0, 0, -1]],
     ]);
     expect(tagOf(built.dials[0]?.node as Object3D)).toEqual({ ref: "@knob.detents" });
+  });
+
+  /** A knob on a 6 x 6 x 4 mm base, its 4 x 4 x 2 mm ring a dial, with `others` beside it. */
+  function knobScene(others: Instance[] = []) {
+    const model = new Group();
+    for (const [name, size, z] of [["base", [6, 6, 4], 2], ["ring", [4, 4, 2], 5]] as const) {
+      const mesh = new Mesh(new BoxGeometry(...size), new MeshStandardMaterial({ color: GLB_COLOUR }));
+      mesh.name = name;
+      mesh.position.z = z;
+      model.add(mesh);
+    }
+    const knobPart = partData("knob.glb", {
+      joints: { ring: { node: "ring", turn: [0, 0, -1], range: 18, continuous: true, by: { param: "detents", min: 0, max: 0 } } },
+    });
+    return buildScene(
+      scene([{ name: "knob", part: "knob", params: {}, placement: at, children: [] }, ...others], {
+        parts: { ...parts, knob: knobPart },
+        params: [{ ref: "@knob.detents", unit: "1", step: 1, start: 0 }],
+      }),
+      new Map([...models, ["knob.glb", model]])
+    );
+  }
+
+  test("a dial's pick target is an unseen band a little wider than it, reaching down the part, that leaves the part's box alone", () => {
+    const built = knobScene();
+    expect(built.errors).toEqual([]);
+    const [dial] = built.dials;
+    const pick = dial?.pick;
+    if (dial === undefined || pick === undefined) throw new Error("no pick target");
+    expect([pick.parent, isPickTarget(pick), pick.visible]).toEqual([dial.node, true, false]);
+    // 2 mm past the ring's corners, and from 6 mm below the ring's bottom, at z = 4, to its top.
+    const { radiusTop, height } = (pick.geometry as CylinderGeometry).parameters;
+    expect(radiusTop).toBeCloseTo(Math.hypot(2, 2) + 2, 5);
+    expect(height).toBeCloseTo(8, 5);
+    const group = built.root.getObjectByName("@knob");
+    if (group === undefined) throw new Error("no @knob");
+    expect(group.worldToLocal(pick.getWorldPosition(new Vector3())).toArray().map((v) => Number(v.toFixed(5)) + 0)).toEqual([0, 0, 2]);
+    const [box] = built.boxes;
+    expect(box && [box.max[0] - box.min[0], box.max[2] - box.min[2]].map((v) => Number(v.toFixed(5)))).toEqual([6, 6]);
+  });
+
+  // apps/site/scripts/picture-page.tsx frames a part's card on the meshes that are visible.
+  test("a walk over the meshes that draw, as a card's framing takes, leaves a dial's pick target out", () => {
+    const built = knobScene();
+    const drawn: string[] = [];
+    built.root.traverse((object) => {
+      if (object instanceof Mesh && object.visible) drawn.push(object.name);
+    });
+    expect(drawn.sort()).toEqual(["base", "ring"]);
+    const spans = drawnBoxes(built).map((box) => box.max.map((max, axis) => Number((max - (box.min[axis] as number)).toFixed(5))));
+    // In the viewer's world, where the part's +Z is up, +Y.
+    expect(spans.sort()).toEqual([
+      [4, 2, 4],
+      [6, 4, 6],
+    ]);
+  });
+
+  /** Where a ray from `from` along `along`, both in the scene's frame, lands first, as part ref and
+   * mesh name. */
+  function landed(built: ReturnType<typeof knobScene>, from: [number, number, number], along: [number, number, number]): string[] {
+    const knob = built.root.getObjectByName("@knob");
+    if (knob === undefined) throw new Error("no @knob");
+    const origin = knob.localToWorld(new Vector3(...from));
+    const direction = new Vector3(...along).transformDirection(knob.matrixWorld);
+    const hits = new Raycaster(origin, direction).intersectObject(built.root, true);
+    const hit = hitOn(hits);
+    let part: Object3D | null | undefined = hit?.object;
+    while (part !== undefined && part !== null && !part.name.startsWith("@")) part = part.parent;
+    return [part?.name ?? "", hit?.object.name ?? ""];
+  }
+
+  test("a press on another part that sits inside a dial's pick target is on that part, not the dial", () => {
+    // A 1 mm board 4.3 mm from the knob's axis, inside the target's 4.83 mm, and one at y = 4.5, past it.
+    const built = knobScene([
+      { name: "near", part: "board", params: {}, placement: { at: [4.3, 0, 3], rotate: [0, 0, 0] }, children: [] },
+      { name: "far", part: "board", params: {}, placement: { at: [-10, 4.5, 3], rotate: [0, 0, 0] }, children: [] },
+    ]);
+    expect(built.errors).toEqual([]);
+    // The ray meets the target's wall, then the near board inside it.
+    expect(landed(built, [20, 0, 3], [-1, 0, 0])).toEqual(["@near", "pcb"]);
+    // Past the near board, it meets the knob's own base behind the wall: the dial keeps it.
+    expect(landed(built, [20, 2.5, 3], [-1, 0, 0])).toEqual(["@knob", "pick"]);
+    // A part well behind the target, outside it, does not take a press aimed at the dial.
+    expect(landed(built, [20, 4.5, 3], [-1, 0, 0])).toEqual(["@knob", "pick"]);
+    // Straight at the near board, clear of the target, the board is first anyway.
+    expect(landed(built, [4.3, 0, 20], [0, 0, -1])).toEqual(["@near", "pcb"]);
   });
 
   test("a continuous joint by a shown angle starts at 0 and turns by the frame's degrees", () => {

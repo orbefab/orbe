@@ -3,8 +3,8 @@ import { OrbitControls } from "@react-three/drei/core/OrbitControls";
 import { OrthographicCamera } from "@react-three/drei/core/OrthographicCamera";
 import { PerspectiveCamera } from "@react-three/drei/core/PerspectiveCamera";
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect } from "react";
-import { MOUSE, OrthographicCamera as OrthoImpl, PerspectiveCamera as PerspImpl, TOUCH } from "three";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { type Camera, MOUSE, OrthographicCamera as OrthoImpl, PerspectiveCamera as PerspImpl, TOUCH } from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three/addons/controls/OrbitControls.js";
 import {
   CAMERA_FOV_DEG,
@@ -14,6 +14,7 @@ import {
   MIN_DISTANCE_MM,
   TOP_VIEW_ZOOM,
   tiltedOffset,
+  union,
 } from "./camera-frame";
 import type { Box } from "./wire-geometry";
 
@@ -42,22 +43,68 @@ function pageTouches(element: HTMLElement): () => void {
     for (const canvas of canvases) canvas.style.touchAction = "none";
   };
 }
+
+/** How far, in mm, any side of a new scene's bounds may move before the camera reframes. */
+const REFRAME_MM = 2;
+
+function sameBounds(a: Box, b: Box): boolean {
+  for (const axis of [0, 1, 2] as const) {
+    if (Math.abs(a.min[axis] - b.min[axis]) > REFRAME_MM || Math.abs(a.max[axis] - b.max[axis]) > REFRAME_MM) return false;
+  }
+  return true;
+}
+
+/** The boxes the camera frames, those of the scene last built, or null before the first. The
+ * rig sits outside the scene's tree, which suspends while a new model loads, so the camera keeps
+ * its place across that. */
+export interface FramingStore {
+  get(): readonly Box[] | null;
+  set(next: readonly Box[]): void;
+  subscribe(listener: () => void): () => void;
+}
+
+export function createFramingStore(): FramingStore {
+  let current: readonly Box[] | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set(next) {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
 // The top camera's up is world -Z, so the part frame's +Y points up the screen. The camera
 // has it from its creation, so the controls orbit about Z, and they hold the camera on +Y
 // above the target: polar angle 90 degrees, azimuth 0.
 const TOP_UP = [0, 0, -1] as const;
 
-/** Orbit in 3D, or pan and zoom straight down in the top view. Each mode, and each new
- * scene, starts framed on `boxes`. With `pageScroll`, one finger scrolls the page and two
- * fingers orbit and zoom (or pan and zoom, in the top view). */
-export function CameraRig({ mode, boxes, pageScroll = false }: { mode: CameraMode; boxes: readonly Box[]; pageScroll?: boolean }) {
+/** Orbit in 3D, or pan and zoom straight down in the top view. The first scene and each mode
+ * start framed on `framing`'s boxes. A later scene keeps the camera where the person left it,
+ * unless its bounds moved past `REFRAME_MM`, such as when a part is added or moved away. With
+ * `pageScroll`, one finger scrolls the page and two fingers orbit and zoom (or pan and zoom, in
+ * the top view). */
+export function CameraRig({ mode, framing, pageScroll = false }: { mode: CameraMode; framing: FramingStore; pageScroll?: boolean }) {
+  const boxes = useSyncExternalStore(framing.subscribe, framing.get);
   const camera = useThree((state) => state.camera);
   const controls = useThree((state) => state.controls) as OrbitControlsImpl | null;
   const get = useThree((state) => state.get);
   const [ox, oy, oz] = tiltedOffset();
+  // What the camera last framed. A mode change brings its own camera and controls.
+  const framed = useRef<{ mode: CameraMode; camera: Camera; controls: OrbitControlsImpl; bounds: Box } | null>(null);
 
   useEffect(() => {
-    if (controls === null) return;
+    if (controls === null || boxes === null) return;
+    const bounds = union(boxes);
+    const last = framed.current;
+    const same = last !== null && last.mode === mode && last.camera === camera && last.controls === controls;
+    if (same && sameBounds(last.bounds, bounds)) return;
+    framed.current = { mode, camera, controls, bounds };
     const { size } = get();
     const view = frameView(mode, boxes, size);
     const [px, py, pz] = cameraPosition(view);
