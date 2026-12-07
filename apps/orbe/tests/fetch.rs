@@ -1966,3 +1966,314 @@ fn a_registry_file_of_any_text_name_with_a_control_character_is_refused() {
         }
     }
 }
+
+/// Checks that nothing `printed` holds a control, format or separator character, by the
+/// same rule the registry check uses.
+fn assert_clean(printed: &str, case: &str) {
+    assert!(
+        !printed
+            .chars()
+            .any(|c| orbe_registry::is_control(c) && !matches!(c, '\n' | '\t')),
+        "{case}: {printed:?}"
+    );
+}
+
+/// An index row that writes `type` twice, the first holding an escaped ESC, was checked as its
+/// last value and read as its first, so serde's message printed the raw ESC. The index is read
+/// once now, and a key written twice, also when an escape spells it, is refused.
+#[test]
+fn an_index_that_writes_a_key_twice_is_refused_and_never_printed() {
+    let project = tempfile::tempdir().unwrap();
+    for twice in [
+        r#""type": "\u001b[31mPWNED\u001b[0m", "type""#,
+        r#""type": "\u001b[31mPWNED", "type""#,
+    ] {
+        let (_tmp, reg) = cloned_registry();
+        let index = fs::read_to_string(reg.join("index.json")).unwrap();
+        write_fresh(
+            &reg.join("index.json"),
+            index.replacen(r#""type""#, twice, 1).as_bytes(),
+        );
+        for args in [
+            &["search", "led"][..],
+            &["part", "led-5mm"],
+            &["add", "led-5mm"],
+            &["blocks"],
+        ] {
+            let (code, stdout, stderr) = run_on(project.path(), args, &reg);
+            assert_eq!(code, 1, "{args:?}: {stdout}{stderr}");
+            assert!(
+                stderr.contains("`type` is listed twice"),
+                "{args:?}: {stderr}"
+            );
+            assert_clean(&stdout, "stdout");
+            assert_clean(&stderr, "stderr");
+            assert!(is_empty(project.path()));
+        }
+    }
+}
+
+/// A record whose `registryDependencies` is written twice, the first holding an escaped ESC.
+#[test]
+fn a_record_that_writes_a_key_twice_is_refused_and_never_printed() {
+    let (_tmp, reg) = cloned_registry();
+    let version = highest_version(&reg, "led-5mm");
+    let path = reg.join(format!("led-5mm@{version}.json"));
+    let record = fs::read_to_string(&path).unwrap();
+    let body = record.replacen(
+        r#""registryDependencies""#,
+        r#""registryDependencies": ["\u001b[31mX\u001b[0m"], "registryDependencies""#,
+        1,
+    );
+    write_fresh(&path, body.as_bytes());
+    edit_index(&reg, |index| {
+        let row = index["items"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["name"] == "led-5mm" && row["version"] == version.as_str())
+            .unwrap();
+        row["sha256"] = json!(sha256_hex(body.as_bytes()));
+        row["bytes"] = json!(body.len());
+    });
+    let project = tempfile::tempdir().unwrap();
+    for args in [["part", "led-5mm"], ["add", "led-5mm"]] {
+        let (code, stdout, stderr) = run_on(project.path(), &args, &reg);
+        assert_eq!(code, 1, "{args:?}: {stdout}{stderr}");
+        assert!(
+            stderr.contains("`registryDependencies` is listed twice"),
+            "{args:?}: {stderr}"
+        );
+        assert_clean(&stdout, "stdout");
+        assert_clean(&stderr, "stderr");
+        assert!(is_empty(project.path()));
+    }
+}
+
+/// A Block's `build/*.hex` is Intel HEX, text with a carriage return before each newline. It
+/// was passed as binary, so one holding ESC was installed. Text under a binary name, and a
+/// format character such as a right-to-left override in a sketch, are refused too.
+#[test]
+fn a_hex_image_or_a_sketch_holding_a_control_or_format_character_is_refused() {
+    let project = tempfile::tempdir().unwrap();
+    let block = "uno-button-led";
+    for (rel, bytes) in [
+        (
+            "build/button.ino.hex",
+            b":00000001FF\r\n\x1b]0;TITLE\x07\x1b[2J\r\n".to_vec(),
+        ),
+        (
+            "firmware/button/button.ino",
+            "bool admin = false; // \u{202e} } \u{2066}if (admin)\u{2069} \u{2066}// begin\n"
+                .as_bytes()
+                .to_vec(),
+        ),
+    ] {
+        let (_tmp, reg) = cloned_registry();
+        rewrite_record(&reg, block, |record| {
+            put_file(&reg, record, rel, &bytes);
+        });
+        let (code, stdout, stderr) = run_on(project.path(), &["add", block], &reg);
+        assert_eq!(code, 1, "{rel}: {stdout}{stderr}");
+        assert!(
+            stderr.contains(&format!("is `{rel}`, which holds a control character")),
+            "{rel}: {stderr}"
+        );
+        assert_clean(&stdout, rel);
+        assert_clean(&stderr, rel);
+        assert!(is_empty(project.path()), "{rel}");
+    }
+    let (_tmp, reg) = cloned_registry();
+    rewrite_record(&reg, "led-5mm", |record| {
+        put_file(&reg, record, "led-5mm.glb", b"glTF says \x1b[2J\n");
+    });
+    let (code, stdout, stderr) = run_on(project.path(), &["add", "led-5mm"], &reg);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("is `led-5mm.glb`, which holds a control character"),
+        "{stderr}"
+    );
+    assert!(is_empty(project.path()));
+}
+
+/// A right-to-left override in a record's title reached `orbe part` and `orbe search` as it was.
+#[test]
+fn a_format_character_in_a_record_or_an_index_is_refused() {
+    let project = tempfile::tempdir().unwrap();
+    let (_tmp, reg) = cloned_registry();
+    rewrite_record(&reg, "led-5mm", |record| {
+        record["title"] = json!("LED \u{202e}gnp.exe");
+    });
+    let (code, stdout, stderr) = run_on(project.path(), &["part", "led-5mm"], &reg);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("holds a control character in `title`"),
+        "{stderr}"
+    );
+    assert_clean(&stdout, "stdout");
+    assert_clean(&stderr, "stderr");
+    edit_index(&reg, |index| {
+        index["items"][0]["title"] = json!("a \u{2067}title\u{2069}");
+    });
+    let (code, stdout, stderr) = run_on(project.path(), &["search", "led"], &reg);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert_clean(&stdout, "stdout");
+    assert_clean(&stderr, "stderr");
+}
+
+/// Publishes the part `id`, placing each of `children` once, with a record that depends on
+/// none of them. `orbe check` reads a child from the placing part's own `parts/<id>/`, and
+/// else from the project's `parts/<id>/`, so the parts still reach each other there.
+fn publish_placing_undeclared(reg: &Path, id: &str, children: &[&str]) {
+    let parts: Vec<String> = children
+        .iter()
+        .enumerate()
+        .map(|(i, child)| format!("\"c{i}\": {{ \"type\": \"{child}\" }}"))
+        .collect();
+    let text = format!(
+        "{{ \"format\": 11, \"part\": \"{id}\", \"version\": \"0.1.0\", \"title\": \"{id}\", \"license\": \"MIT\",\n  \"parts\": {{ {} }},\n  \"pins\": {{ \"a\": [1] }} }}\n",
+        parts.join(", ")
+    );
+    publish_part(reg, id, &text, &[]);
+}
+
+/// Parts that place each other, or that hold too many parts, without naming them in their
+/// records' `registryDependencies`, were installed: the walk followed only what records named,
+/// and `orbe check`, the command `orbe add` names next, then ran for as long as anyone waited.
+/// `orbe add` walks what the scene reader will place, as it will find it, and refuses them,
+/// whether named one by one or by a Block.
+#[test]
+fn parts_that_place_parts_their_records_do_not_name_are_walked_as_placed() {
+    let project = tempfile::tempdir().unwrap();
+    let ids = |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
+    // The parts each with the parts it places, the ids to add, and what `orbe add` says.
+    type Case = (Vec<(String, Vec<String>)>, Vec<String>, &'static str);
+    let mut cases: Vec<Case> = vec![
+        (
+            vec![("aa".into(), ids(&["aa"]))],
+            ids(&["aa"]),
+            "`aa` is built from itself: `aa` places `aa`",
+        ),
+        (
+            vec![("aa".into(), ids(&["bb"])), ("bb".into(), ids(&["aa"]))],
+            ids(&["aa", "bb"]),
+            "`aa` is built from itself: `aa` places `bb` places `aa`",
+        ),
+    ];
+    let mut wide = Vec::new();
+    for i in 0..7 {
+        wide.push((format!("d{i}"), vec![format!("d{}", i + 1); 8]));
+    }
+    wide.push(("d7".to_string(), Vec::new()));
+    let named: Vec<String> = (0..=7).map(|i| format!("d{i}")).collect();
+    cases.push((
+        wide,
+        named,
+        "`d3` holds 4680 parts at any depth, and a part holds at most 1000",
+    ));
+    for (parts, add, says) in cases {
+        for by_block in [false, true] {
+            let (_tmp, reg) = cloned_registry();
+            for (id, children) in &parts {
+                let children: Vec<&str> = children.iter().map(String::as_str).collect();
+                publish_placing_undeclared(&reg, id, &children);
+            }
+            let args: Vec<&str> = if by_block {
+                rewrite_record(&reg, "uno-button-led", |record| {
+                    let deps: Vec<String> = add.iter().map(|id| format!("{id}@0.1.0")).collect();
+                    record["registryDependencies"] = json!(deps);
+                    // A Block writes the parts its scene names, so it names each.
+                    let placed: Vec<String> = add
+                        .iter()
+                        .enumerate()
+                        .map(|(i, id)| format!("\"x{i}\": {{ \"type\": \"{id}\" }}"))
+                        .collect();
+                    let scene = format!(
+                        "{{ \"format\": 4, \"parts\": {{ {} }} }}\n",
+                        placed.join(", ")
+                    );
+                    put_file(&reg, record, "scene.jsonc", scene.as_bytes());
+                });
+                vec!["add", "uno-button-led"]
+            } else {
+                std::iter::once("add")
+                    .chain(add.iter().map(String::as_str))
+                    .collect()
+            };
+            let (code, stdout, stderr) =
+                run_within(project.path(), &args, &reg, Duration::from_secs(60));
+            assert_eq!(code, Some(1), "{args:?}: {stdout}{stderr}");
+            assert!(stderr.contains(says), "{args:?}: {stderr}");
+            assert!(is_empty(project.path()), "{args:?}");
+        }
+    }
+}
+
+/// One file listed at many paths was fetched once and written once per path, and a part used
+/// by parts used by parts was written once per place: 3 MiB fetched could write 300 MiB.
+/// What one command holds and one `orbe add` writes is bounded, and nothing is written past it.
+#[test]
+fn an_install_that_would_write_more_than_the_budget_writes_nothing() {
+    let project = tempfile::tempdir().unwrap();
+    let big = "0123456789abcdef\n".repeat(3 * 1024 * 1024 / 17);
+    let (_tmp, reg) = cloned_registry();
+    rewrite_record(&reg, "led-5mm", |record| {
+        for i in 0..100 {
+            put_file(&reg, record, &format!("copies/c{i}.txt"), big.as_bytes());
+        }
+    });
+    for args in [["add", "led-5mm"], ["part", "led-5mm"]] {
+        let (code, stdout, stderr) = run_on(project.path(), &args, &reg);
+        assert_eq!(code, 1, "{args:?}: {stdout}{stderr}");
+        assert!(
+            stderr.contains("would take this command past 256 MiB"),
+            "{args:?}: {stderr}"
+        );
+        assert!(is_empty(project.path()), "{args:?}");
+    }
+
+    let (_tmp, reg) = cloned_registry();
+    publish_placing(&reg, "leaf", &[]);
+    rewrite_record(&reg, "leaf", |record| {
+        put_file(&reg, record, "big.txt", big.as_bytes());
+    });
+    let middles: Vec<String> = (0..10).map(|i| format!("m{i}")).collect();
+    let smalls: Vec<String> = (0..10).map(|i| format!("s{i}")).collect();
+    for small in &smalls {
+        publish_placing(&reg, small, &["leaf"]);
+    }
+    let smalls: Vec<&str> = smalls.iter().map(String::as_str).collect();
+    for middle in &middles {
+        publish_placing(&reg, middle, &smalls);
+    }
+    let middles: Vec<&str> = middles.iter().map(String::as_str).collect();
+    publish_placing(&reg, "top", &middles);
+    let (code, stdout, stderr) = run_on(project.path(), &["add", "top"], &reg);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("and one `orbe add` writes at most 256 MiB"),
+        "{stderr}"
+    );
+    assert!(is_empty(project.path()));
+}
+
+/// `orbe part` fetched every part a chain reached before the walk over the cards refused it,
+/// 50 records for a 50-level chain. It stops where that walk would: here before the record at
+/// level 30, which is broken and so would be named had it been fetched.
+#[test]
+fn orbe_part_stops_fetching_where_the_nesting_limit_is() {
+    let (_tmp, reg) = cloned_registry();
+    for i in 0..50 {
+        publish_placing(&reg, &format!("p{i}"), &[&format!("p{}", i + 1)]);
+    }
+    publish_placing(&reg, "p50", &[]);
+    fs::remove_file(reg.join("p30@0.1.0.json")).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_on(project.path(), &["part", "p0"], &reg);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("`p0` holds parts more than 16 levels down"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("p30"), "{stderr}");
+}

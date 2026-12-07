@@ -565,7 +565,9 @@ fn a_block_ships_only_its_scene_firmware_readme_and_tests() {
 #[test]
 fn registry_text_holds_no_control_character_but_newline_and_tab() {
     assert_eq!(control_char("two\nlines\tand a tab"), None);
-    for c in ['\u{1b}', '\u{7}', '\r', '\u{0}', '\u{7f}', '\u{9b}'] {
+    for c in [
+        '\u{1b}', '\u{7}', '\r', '\u{0}', '\u{7f}', '\u{9b}', '\u{202e}', '\u{2066}', '\u{2028}',
+    ] {
         assert_eq!(control_char(&format!("a{c}b")), Some(c), "{c:?}");
     }
     let src = repo();

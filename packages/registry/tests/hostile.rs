@@ -135,7 +135,7 @@ fn a_licence_may_hold_form_feeds_and_no_other_control_character() {
     let pages = "GNU LESSER GENERAL PUBLIC LICENSE\n\u{c}\n  0. Additional Definitions.\n";
     for path in ["firmware/LICENSE-runtime", "LICENSE-rom", "LICENSE"] {
         assert_eq!(text_problem(path, pages.as_bytes()), None, "{path}");
-        for hostile in ["\u{1b}[2J", "\u{9b}31m", "\r", "\u{7}"] {
+        for hostile in ["\u{1b}[2J", "\u{9b}31m", "a\rb", "\u{7}", "\u{202e}"] {
             let text = format!("{pages}{hostile}\n");
             let problem = text_problem(path, text.as_bytes());
             assert!(
@@ -224,6 +224,15 @@ fn every_file_but_a_binary_one_is_checked_as_text() {
         );
         assert!(text_problem(path, b"\xff\xfe").is_some(), "{path}");
     }
+}
+
+/// A file is binary when its bytes are: not UTF-8, starting as a model, an image, a ROM or an
+/// ESP32 image starts, under that kind's extension. A file named `.glb`, `.bin` or `.hex` whose
+/// bytes read as text is text, since a part param can read any file `"as": "text"`, and an
+/// Intel HEX image is text, with a carriage return before each newline.
+#[test]
+fn a_file_is_binary_by_its_bytes_and_text_otherwise() {
+    let escape = "say \u{1b}[2J hi\n";
     for path in [
         "led.glb",
         "LED.GLB",
@@ -233,9 +242,157 @@ fn every_file_but_a_binary_one_is_checked_as_text() {
         "card.png",
         "card.JPG",
     ] {
-        assert_eq!(text_problem(path, escape.as_bytes()), None, "{path}");
-        assert_eq!(text_problem(path, b"\xff\xfe\r\n"), None, "{path}");
+        let problem = text_problem(path, escape.as_bytes());
+        assert!(
+            problem.is_some_and(|p| p.contains("control character")),
+            "{path}"
+        );
+        assert!(text_problem(path, b"\xff\xfe\r\n").is_some(), "{path}");
     }
+    let hex = b":100000000C9435000C945D000C945D000C945D0024\r\n:00000001FF\r\n";
+    assert_eq!(text_problem("build/app.ino.hex", hex), None);
+    assert_eq!(text_problem("build/app.ino.hex", b":00000001FF\n"), None);
+    let problem = text_problem("build/app.ino.hex", b":00000001FF\r\x1b[2J\r\n").unwrap();
+    assert!(problem.contains("control character"), "{problem}");
+
+    let glb = b"glTF\x02\x00\x00\x00\xff\xfe\x1b[2J";
+    let rom = b"\x7fELF\x01\x01\x01\x00\xff\x1b[2J";
+    let app = b"\xe9\x06\x02\x2f\x1b[2J";
+    let table = b"\xaa\x50\x01\x02\x1b[2J";
+    let png = b"\x89PNG\r\n\x1a\n\x1b[2J";
+    for (path, bytes) in [
+        ("model.glb", &glb[..]),
+        ("MODEL.GLB", glb),
+        ("esp32s3_rom.elf", rom),
+        ("build/app.ino.bin", app),
+        ("build/app.ino.partitions.bin", table),
+        ("card.png", png),
+    ] {
+        assert_eq!(text_problem(path, bytes), None, "{path}");
+    }
+    // The bytes and the name must agree, so text under a binary name, or a binary start
+    // under a text name, is read as text.
+    for (path, bytes) in [
+        ("README.md", &png[..]),
+        ("firmware/app/app.ino", app),
+        ("build/app.ino.hex", app),
+        ("model.bin", glb),
+        ("part.jsonc", rom),
+    ] {
+        assert!(text_problem(path, bytes).is_some(), "{path}");
+    }
+}
+
+/// Unicode's format characters and its line and paragraph separators reorder or hide text,
+/// as a right-to-left override does in a source file, so they are refused wherever a control
+/// character is.
+#[test]
+fn a_format_character_or_a_separator_is_refused_as_a_control_character_is() {
+    for c in [
+        '\u{202e}',
+        '\u{202a}',
+        '\u{2066}',
+        '\u{2069}',
+        '\u{200b}',
+        '\u{200f}',
+        '\u{2028}',
+        '\u{2029}',
+        '\u{feff}',
+        '\u{ad}',
+        '\u{e0001}',
+    ] {
+        let text = format!("int ok = 1; // {c} done\n");
+        for path in ["firmware/app/app.ino", "README.md", "LICENSE"] {
+            let problem = text_problem(path, text.as_bytes());
+            assert!(
+                problem.is_some_and(|p| p.contains("control character")),
+                "{path} {c:?}"
+            );
+        }
+        let escaped = format!(r#"{{ "summary": "\u{:04x}" }}"#, c as u32 & 0xffff);
+        if (c as u32) < 0x10000 {
+            assert!(
+                text_problem("part.jsonc", escaped.as_bytes()).is_some(),
+                "{c:?}"
+            );
+        }
+        assert!(path_problem(&format!("a{c}b.txt")).is_some(), "{c:?}");
+    }
+    assert_eq!(
+        text_problem("README.md", "caf\u{e9} \u{2014} \u{2264} 5 V\n".as_bytes()),
+        None
+    );
+}
+
+/// An index row or a record that writes a key twice was checked as its last value and read as
+/// its first, so a first value holding an escaped ESC reached the terminal in a serde message.
+/// The bytes are read once now, a key written twice is refused, also when an escape spells it,
+/// and no message echoes a control character.
+#[test]
+fn an_index_or_a_record_that_writes_a_key_twice_is_refused() {
+    let output = output();
+    let index = String::from_utf8(output["index.json"].clone()).unwrap();
+    let record = String::from_utf8(output["lamp@1.2.0.json"].clone()).unwrap();
+    for (key, twice) in [
+        (
+            r#""type":"#,
+            r#""type": "\u001b[31mPWNED\u001b[0m", "type":"#,
+        ),
+        (r#""type":"#, r#""\u0074ype": "\u001b[31mPWNED", "type":"#),
+    ] {
+        assert!(index.contains(key));
+        let hostile = index.replacen(key, twice, 1);
+        let message = read_index(hostile.as_bytes()).unwrap_err();
+        assert!(message.contains("`type` is listed twice"), "{message}");
+        assert!(!message.chars().any(char::is_control), "{message:?}");
+    }
+    let key = r#""registryDependencies":"#;
+    assert!(record.contains(key));
+    let hostile = record.replacen(
+        key,
+        r#""registryDependencies": ["\u001b[31mX\u001b[0m"], "registryDependencies":"#,
+        1,
+    );
+    let message = read_item(hostile.as_bytes()).unwrap_err();
+    assert!(
+        message.contains("`registryDependencies` is listed twice"),
+        "{message}"
+    );
+    assert!(!message.chars().any(char::is_control), "{message:?}");
+    let hostile = record.replacen(
+        key,
+        r#""\u001b[2J": 1, "\u001b[2J": 2, "registryDependencies":"#,
+        1,
+    );
+    let message = read_item(hostile.as_bytes()).unwrap_err();
+    assert!(!message.chars().any(char::is_control), "{message:?}");
+    read_item(record.as_bytes()).unwrap();
+}
+
+/// A file of many keys is read in time in step with its size. The duplicate check scanned every
+/// key before each one, so this took 84 seconds in a debug build. It takes about one alone, and
+/// the limit leaves room for a machine running every test at once.
+#[expect(clippy::disallowed_methods, reason = "the clock is the measurement")]
+#[test]
+fn a_file_of_many_keys_is_read_in_time_in_step_with_its_size() {
+    let keys: Vec<String> = (0..50_000).map(|i| format!("\"k{i}\": {i}")).collect();
+    let many = format!("{{ {} }}", keys.join(", "));
+    let twice: Vec<String> = (0..25_000)
+        .flat_map(|i| [format!("\"k{i}\": 1"), format!("\"k{i}\": 2")])
+        .collect();
+    let twice = format!("{{ {} }}", twice.join(", "));
+    let started = std::time::Instant::now();
+    assert_eq!(text_problem("extra.jsonc", many.as_bytes()), None);
+    assert_eq!(text_problem("extra.json", many.as_bytes()), None);
+    let problem = text_problem("extra.jsonc", twice.as_bytes()).unwrap();
+    assert!(problem.contains("`k0` is listed twice"), "{problem}");
+    let message = read_item(twice.as_bytes()).unwrap_err();
+    assert!(message.contains("`k0` is listed twice"), "{message}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 /// A TOML string can escape a control character, as JSON can, and a `REUSE.toml` licence

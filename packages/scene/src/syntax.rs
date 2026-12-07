@@ -222,28 +222,45 @@ fn convert(file: FileId, value: &Ast<'_>) -> Node {
     }
 }
 
+/// Each key written twice in one object, placed after the whole tree is read, with each
+/// first key's place found in one pass over the file.
 fn check_duplicate_keys(sources: &Sources, node: &Node, out: &mut Findings) {
+    let mut found = Vec::new();
+    duplicate_keys(node, &mut found);
+    let firsts: Vec<Span> = found.iter().map(|(_, first)| *first).collect();
+    for ((prop, first), (line, column)) in found.into_iter().zip(sources.line_cols(&firsts)) {
+        out.push(
+            Code::Duplicate,
+            prop.key_span,
+            format!("`{}` is listed twice", prop.key),
+            format!(
+                "the first `{}` is at {}:{line}:{column}; rename or remove one",
+                prop.key,
+                sources.file(first.file).display
+            ),
+        );
+    }
+}
+
+/// Each key written twice in one object, with the span of its first key. Each object's keys go
+/// in a sorted map as they are read, so the check takes N log N steps for N keys, not N
+/// squared.
+fn duplicate_keys<'n>(node: &'n Node, found: &mut Vec<(&'n Prop, Span)>) {
     match &node.json {
         Json::Obj(props) => {
-            for (i, prop) in props.iter().enumerate() {
-                if let Some(first) = props[..i].iter().find(|p| p.key == prop.key) {
-                    out.push(
-                        Code::Duplicate,
-                        prop.key_span,
-                        format!("`{}` is listed twice", prop.key),
-                        format!(
-                            "the first `{}` is at {}; rename or remove one",
-                            prop.key,
-                            sources.location(first.key_span)
-                        ),
-                    );
+            let mut firsts: std::collections::BTreeMap<&str, Span> =
+                std::collections::BTreeMap::new();
+            for prop in props {
+                match firsts.get(prop.key.as_str()) {
+                    Some(first) => found.push((prop, *first)),
+                    None => {
+                        firsts.insert(&prop.key, prop.key_span);
+                    }
                 }
-                check_duplicate_keys(sources, &prop.value, out);
+                duplicate_keys(&prop.value, found);
             }
         }
-        Json::Arr(items) => items
-            .iter()
-            .for_each(|item| check_duplicate_keys(sources, item, out)),
+        Json::Arr(items) => items.iter().for_each(|item| duplicate_keys(item, found)),
         _ => {}
     }
 }

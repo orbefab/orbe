@@ -246,6 +246,9 @@ pub(crate) fn load<'f>(
     let types: Vec<_> = scene.comp.parts.iter().map(|i| i.ty.clone()).collect();
     loader.resolve(Owner::Scene, &scene_path, false, types);
     loader.report_missing();
+    if loader.refuse_nesting(&scene) {
+        return Err(loader.sources);
+    }
     Ok(Project {
         files,
         store,
@@ -604,6 +607,58 @@ impl Loader<'_> {
         self.stack.pop();
         self.check_child_joints(id);
         Some(id)
+    }
+
+    /// Whether a part the scene places does not nest as a part may, by
+    /// [`crate::nesting_problem`], with a finding at the first place that reaches it. Every
+    /// part file is read once, however many parts place it, but the circuit holds a part once
+    /// per place, so a part placing two parts that each place two, and so on, would hold
+    /// millions. Loops never reach here, since [`Loader::load_part_from`] drops the place that
+    /// closes one.
+    fn refuse_nesting(&mut self, scene: &Scene) -> bool {
+        let children = |owner: &Owner| -> Vec<Owner> {
+            let count = match owner {
+                Owner::Scene => scene.comp.parts.len(),
+                Owner::Part(id) => self.parts[*id].comp.parts.len(),
+            };
+            (0..count)
+                .filter_map(|index| self.types.get(&(*owner, index)))
+                .map(|&part| Owner::Part(part))
+                .collect()
+        };
+        let roots: Vec<(Owner, usize)> = (0..scene.comp.parts.len())
+            .filter_map(|index| {
+                self.types
+                    .get(&(Owner::Scene, index))
+                    .map(|&part| (Owner::Part(part), index))
+            })
+            .collect();
+        let found = crate::nesting::nesting_problem_at(
+            roots.iter().map(|(owner, _)| *owner),
+            children,
+            |owner| match owner {
+                Owner::Scene => "the scene".to_string(),
+                Owner::Part(id) => self.parts[*id].label.clone(),
+            },
+        );
+        let Err((root, problem)) = found else {
+            return false;
+        };
+        let index = roots
+            .iter()
+            .find(|(owner, _)| *owner == root)
+            .map_or(0, |(_, index)| *index);
+        self.out.push(
+            Code::Cycle,
+            scene.comp.parts[index].name_span,
+            problem,
+            format!(
+                "a part nests at most {} levels and holds at most {} parts; remove this part, or the part file that places too many",
+                crate::DEEPEST,
+                crate::MOST_INSIDE
+            ),
+        );
+        true
     }
 
     /// Each joint that follows a child's param follows a number with both bounds, or any number

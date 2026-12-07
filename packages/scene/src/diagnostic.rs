@@ -29,6 +29,8 @@ pub enum Code {
     Ground,
     /// A chip that runs firmware whose supply pins reach no source, so it stays off. A warning.
     NoSupply,
+    /// A part reaches itself, nests more than [`crate::DEEPEST`] levels, or holds more than
+    /// [`crate::MOST_INSIDE`] parts.
     Cycle,
     NameTooLong,
     PartMissing,
@@ -200,19 +202,19 @@ impl Findings {
     /// Placed, sorted by file, line and column, with repeats dropped. A part used several times
     /// reports a finding inside it once.
     pub(crate) fn into_diagnostics(self, sources: &Sources) -> Vec<Diagnostic> {
+        let spans: Vec<Span> = self.0.iter().map(|f| f.span).collect();
+        let placed = sources.line_cols(&spans);
         let mut out: Vec<Diagnostic> = self
             .0
             .into_iter()
-            .map(|f| {
-                let (line, column) = sources.line_col(f.span);
-                Diagnostic {
-                    code: f.code,
-                    file: sources.file(f.span.file).display.clone(),
-                    line,
-                    column,
-                    message: f.message,
-                    hint: f.hint,
-                }
+            .zip(placed)
+            .map(|(f, (line, column))| Diagnostic {
+                code: f.code,
+                file: sources.file(f.span.file).display.clone(),
+                line,
+                column,
+                message: f.message,
+                hint: f.hint,
             })
             .collect();
         out.sort_by(|a, b| {

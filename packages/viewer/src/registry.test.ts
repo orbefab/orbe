@@ -107,7 +107,7 @@ describe("loadBlock", () => {
   });
 
   test("refuses a path some platform cannot hold, and two paths that differ only in case", async () => {
-    for (const path of ["../x", "/x", "a//b", "a\\b", "con.txt", "con .txt", "x.", "a:b", "x\u0001", "x\u007f", "x\u0085", "x\u009b"]) {
+    for (const path of ["../x", "/x", "a//b", "a\\b", "con.txt", "con .txt", "x.", "a:b", "x\u0001", "x\u007f", "x\u0085", "x\u009b", "x\u202e.txt", "x\u2066", "x\u2028", "x\ufeff"]) {
       const served = await registry([{ ...block([]), files: { [path]: "x" } }]);
       await expect(loadBlock(index, "blink", getFrom(served)), path).rejects.toThrow(/which some platform cannot hold/);
     }

@@ -403,12 +403,17 @@ fn detail(value: &Value) -> String {
 
 /// The schema refusal of a netlist holding only `part`, if any.
 fn refusal(head: &Head, part: &Value, blobs: &Blobs) -> Option<String> {
+    refused(head, part, blobs).map(|value| detail(&value))
+}
+
+/// The engine's schema finding on a netlist holding only `part`, as JSON, if it refuses it.
+pub(super) fn refused(head: &Head, part: &Value, blobs: &Blobs) -> Option<Value> {
     let text = serde_json::to_string(&head.with([part])).expect("a JSON value");
     let diagnostics = orbe_engine::netlist::parse_with(text.as_bytes(), blobs).err()?;
     diagnostics
         .iter()
         .find(|d| d.code() == "netlist.syntax")
-        .map(|d| detail(&serde_json::to_value(d).unwrap_or_default()))
+        .map(|d| serde_json::to_value(d).unwrap_or_default())
 }
 
 /// Engine rules on one object, by the engine's words: the field each is about, the other

@@ -21,6 +21,15 @@ pub fn nesting_problem<K: Ord + Clone>(
     children: impl Fn(&K) -> Vec<K>,
     name: impl Fn(&K) -> String,
 ) -> Result<(), String> {
+    nesting_problem_at(roots, children, name).map_err(|(_, problem)| problem)
+}
+
+/// [`nesting_problem`], with the root whose walk found the problem.
+pub(crate) fn nesting_problem_at<K: Ord + Clone>(
+    roots: impl IntoIterator<Item = K>,
+    children: impl Fn(&K) -> Vec<K>,
+    name: impl Fn(&K) -> String,
+) -> Result<(), (K, String)> {
     let mut walk = Walk {
         children: &children,
         name: &name,
@@ -28,7 +37,7 @@ pub fn nesting_problem<K: Ord + Clone>(
         stack: Vec::new(),
     };
     for root in roots {
-        walk.inside(&root)?;
+        walk.inside(&root).map_err(|problem| (root, problem))?;
     }
     Ok(())
 }
@@ -84,6 +93,14 @@ impl<K: Ord + Clone> Walk<'_, K> {
         self.held.insert(part.clone(), (count, levels));
         Ok((count, levels))
     }
+}
+
+/// Why `outer` does not nest as a part may: it holds more than [`MOST_INSIDE`] parts, found
+/// before they were all counted.
+pub fn too_many(outer: &str) -> String {
+    format!(
+        "`{outer}` holds more than {MOST_INSIDE} parts at any depth, and a part holds at most {MOST_INSIDE}"
+    )
 }
 
 /// Why `outer` does not nest as a part may: its parts go more than [`DEEPEST`] levels down.

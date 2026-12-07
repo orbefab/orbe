@@ -162,7 +162,8 @@ function checkPaths(paths: readonly string[], record: string): void {
     const bad =
       path === "" ||
       path.startsWith("/") ||
-      /[\\:*?"<>|\u0000-\u001f\u007f-\u009f]/.test(path) ||
+      // Control, format and separator characters, as orbe's `is_control` refuses them.
+      /[\\:*?"<>|\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(path) ||
       path.split("/").some((segment) => {
         // Windows drops the spaces before the first dot too, so `con .txt` is the device.
         const stem = segment.split(".")[0]?.trimEnd().toLowerCase() ?? "";

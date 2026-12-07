@@ -46,7 +46,7 @@ pub use holes::{holes_text, strip_text};
 pub use listed::{ScenePart, WrittenValue, scene_parts};
 pub use model::{PART_FORMATS, SCENE_FORMATS, STOP_PS, is_id};
 pub use name::did_you_mean;
-pub use nesting::{DEEPEST, MOST_INSIDE, nesting_problem, too_deep};
+pub use nesting::{DEEPEST, MOST_INSIDE, nesting_problem, too_deep, too_many};
 pub use network::{MapAccessPoint, NetworkMap};
 pub use outline::{
     catalog_part_ids, declares_param, names_ground, owns_param, param_key_at, part_children,
