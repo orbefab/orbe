@@ -75,6 +75,19 @@ pub(crate) fn convert(
             };
             Ok(vec![(pointer, wire)])
         }
+        ParamKind::Mac => {
+            if node.is_null() {
+                // Unset, the scene gives the chip a MAC of its own when it writes the netlist.
+                return if decl.default.as_ref().is_some_and(Node::is_null) {
+                    Ok(Vec::new())
+                } else {
+                    Err(fail("null is not a value", MAC_HINT))
+                };
+            }
+            mac(node)
+                .map(|mac| vec![(pointer, Value::String(mac_text(mac)))])
+                .map_err(|(message, hint)| fail(message, hint))
+        }
         ParamKind::Choice(choices) => {
             let names: Vec<&str> = choices.iter().map(|(n, _)| n.as_str()).collect();
             let chosen = node
@@ -165,6 +178,57 @@ fn unread(rel: &str, error: &std::io::Error) -> (Code, String, String) {
         format!("cannot read `{rel}`: {error}"),
         hint.into(),
     )
+}
+
+const MAC_HINT: &str = "write six pairs of hex digits joined by `:`, such as \"02:a1:b2:c3:d4:e5\"";
+
+/// The MAC `node` writes, first byte first. It is six pairs of hex digits joined by `:`. A
+/// group address is refused, as ESP-IDF refuses one for a station's MAC.
+pub(crate) fn mac(node: &Node) -> Result<[u8; 6], (String, String)> {
+    let Some(text) = node.str() else {
+        return Err((
+            format!("expected a MAC, found {}", node.what()),
+            MAC_HINT.into(),
+        ));
+    };
+    let mut mac = [0; 6];
+    let mut pairs = text.split(':');
+    let parsed = mac.iter_mut().all(|byte| {
+        pairs
+            .next()
+            .filter(|pair| pair.len() == 2 && pair.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+            .map(|value| *byte = value)
+            .is_some()
+    }) && pairs.next().is_none();
+    if !parsed {
+        return Err((format!("`{text}` is not a MAC"), MAC_HINT.into()));
+    }
+    if mac[0] & 1 != 0 {
+        return Err((
+            format!("`{text}` is a group address, and a station's MAC is unicast"),
+            "clear bit 0 of the first byte, as in \"02:a1:b2:c3:d4:e5\"".into(),
+        ));
+    }
+    Ok(mac)
+}
+
+/// A MAC as the netlist writes it, six pairs of lowercase hex digits joined by `:`.
+pub(crate) fn mac_text(mac: [u8; 6]) -> String {
+    let pairs: Vec<String> = mac.iter().map(|byte| format!("{byte:02x}")).collect();
+    pairs.join(":")
+}
+
+/// The MAC a scene gives a chip whose `mac` it does not set. It is the first 6 bytes of the
+/// SHA-256 of the chip's dotted path in the scene, such as `board.mod.u1`, as a locally
+/// administered unicast address (bit 0 of the first byte clear, bit 1 set). Each chip in a scene
+/// has its own, the same on every run and every machine.
+pub(crate) fn derived_mac(path: &str) -> [u8; 6] {
+    let digest = orbe_engine::blob::Sha256::of(path.as_bytes());
+    let mut mac = [0; 6];
+    mac.copy_from_slice(&digest.bytes()[..6]);
+    mac[0] = mac[0] & !0b01 | 0b10;
+    mac
 }
 
 /// How to fix a path a project reads from outside its folder.

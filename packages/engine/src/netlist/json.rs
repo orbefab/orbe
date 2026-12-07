@@ -13,8 +13,8 @@ use orbe_model::Time;
 
 use super::catalog::WirePart;
 use super::{
-    Analysis, Average, Basis, Event, IntValue, MIN_GAP_PS, NetId, Netlist, Part, Rating, Transient,
-    Value,
+    Analysis, Average, Basis, Chip, Event, IntValue, MIN_GAP_PS, Model, NetId, Netlist, Part,
+    Rating, Transient, Value,
 };
 use crate::blob::{Blobs, Sha256};
 use crate::diagnostic::{AnalysisRule, Diagnostic, ScheduleRule, ValueRule};
@@ -287,6 +287,7 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
             parts.push(part);
         }
     }
+    duplicate_macs(&parts, &mut out);
 
     if !out.is_empty() {
         return Err(out);
@@ -307,6 +308,27 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
             .unwrap_or_default(),
         network: wire.network.map(|network| network.0),
     })
+}
+
+/// One `netlist.duplicate_mac` for each `esp32s3` whose MAC a chip before it in the netlist
+/// already has. Two stations with one MAC are one station to the network.
+fn duplicate_macs(parts: &[Part], out: &mut Vec<Diagnostic>) {
+    let mut seen: BTreeMap<[u8; 6], &Name> = BTreeMap::new();
+    for part in parts {
+        if let Model::Chip(Chip::Esp32s3(mcu)) = &part.model {
+            let mac = mcu.efuse.mac();
+            match seen.get(&mac) {
+                Some(other) => out.push(Diagnostic::NetlistDuplicateMac {
+                    part: Ref::Part(part.name.clone()),
+                    other: Ref::Part((*other).clone()),
+                    mac,
+                }),
+                None => {
+                    seen.insert(mac, &part.name);
+                }
+            }
+        }
+    }
 }
 
 fn resolve_analysis(wire: &WireAnalysis, out: &mut Vec<Diagnostic>) -> Option<Analysis> {

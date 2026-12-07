@@ -67,6 +67,18 @@ The message is `{ref} is declared more than once`.
 
 `data` is `{}`.
 
+## netlist.duplicate_mac
+
+Severity `error`. The `refs` array holds two parts, `#<part>` and the `#<other>` before it in the netlist that has its MAC. `t_ps` is `null`.
+
+The message is:
+
+```text
+#b mac is 02:a1:b2:c3:d4:e5; each ESP32-S3 needs its own MAC, and #a has it too
+```
+
+`data` holds `field`, always `mac`, and `mac`, the address both chips have. A chip's MAC is its `mac`, or its `efuse` set's when it has none, as [netlist.md](netlist.md) says. Each further chip with that MAC gets its own finding against the first one.
+
 ## netlist.unknown_net
 
 Severity `error`. Refs is the pin, for example `#r2.pin.b`. `t_ps` is `null`.

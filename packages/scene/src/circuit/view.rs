@@ -263,7 +263,9 @@ impl Circuit<'_> {
                                 si(&number(*unit, *range, decl.format, &arg.node).ok()?)?.into()
                             }
                             ParamKind::Bool => Value::Bool(arg.node.bool()?),
-                            ParamKind::Choice(_) => Value::String(arg.node.str()?.to_string()),
+                            ParamKind::Choice(_) | ParamKind::Mac => {
+                                Value::String(arg.node.str()?.to_string())
+                            }
                             ParamKind::File(_) | ParamKind::Through => return None,
                         };
                         Some((key.clone(), value))

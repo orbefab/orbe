@@ -5,16 +5,18 @@
 // and this model has one supply rail. Pin 57 is the exposed pad, GND.
 // The electrical values are Table 5-4 at 3.3 V and 25 C, the field table in
 // docs/engine/netlist.md. There is no efuse field. The draw is Tables 5-7, 5-9
-// and 5-10, measured at 3.3 V and 25 C (Section 5.6.1).
+// and 5-10, measured at 3.3 V and 25 C (Section 5.6.1). The mac param sets the
+// chip's Wi-Fi station MAC. Left unset, the scene derives one from the chip's
+// place in the scene, so two boards in one scene never share one.
 // The ROM ELF is Apache-2.0. LICENSE-rom is Espressif's licence, unchanged, and
 // NOTICE quotes the ROM's third-party notices. hello_world.bin and
 // partition-table.bin are an ESP-IDF app and its partition table. NOTICE-hello
 // quotes their notices, and the LICENSE files beside them are those texts.
 // The part's other files stay MIT OR Apache-2.0.
 {
-  "format": 9,
+  "format": 12,
   "part": "esp32s3-qfn56",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "title": "ESP32-S3, QFN-56",
   "summary": "Espressif ESP32-S3, a dual-core Xtensa LX7 microcontroller with Wi-Fi and Bluetooth LE, in a 7 x 7 mm QFN-56.",
   "tags": ["microcontroller", "esp32-s3", "qfn"],
@@ -45,7 +47,8 @@
   "params": {
     "app": { "file": "bin", "as": "blob", "required": true, "example": "hello_world.bin", "sets": "/firmware/flash/1" },
     "partitions": { "file": "bin", "as": "blob", "required": true, "example": "partition-table.bin", "sets": "/firmware/flash/0" },
-    "rom": { "file": "elf", "as": "blob", "default": "esp32s3_rev0_rom.elf", "sets": "/rom" }
+    "rom": { "file": "elf", "as": "blob", "default": "esp32s3_rev0_rom.elf", "sets": "/rom" },
+    "mac": { "mac": true, "default": null, "sets": "/mac" }
   },
   "model": {
     "kind": "esp32s3",
@@ -125,6 +128,7 @@
     { "what": "USB host", "pins": ["GPIO19", "GPIO20"], "why": "A real chip's USB Serial/JTAG port has a host only while a cable is plugged in, and the simulated port always has one attached." },
     { "what": "flash layout", "why": "A real chip boots from the flash offsets its build sets, and the simulated chip reads the partition table at 0x8000 and places the app at 0x10000." },
     { "what": "random numbers", "why": "A real chip's random numbers differ on every board and boot, and every simulated chip gives the same stream in each run, whatever the scene's sim.seed." },
+    { "what": "factory MAC", "why": "A real chip's eFuses hold a MAC from Espressif's range, and the simulated chip's is its `mac` param or one derived from its place in the scene." },
     { "what": "PSRAM size in eFuse", "why": "A real chip's eFuses say how much PSRAM its package holds, and every simulated chip's eFuses report 8 MB." },
     { "what": "temperature sensor", "why": "A real chip's sensor reads its own die, warmer than the room, and the simulated one reads the scene's world temperature, 25 C when the scene sets none." },
     { "what": "weak Wi-Fi signal", "why": "A real station loses frames and fails to join as the signal fades, and the simulated one hears every frame at any rssi, down to -100 dBm." }

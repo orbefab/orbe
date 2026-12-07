@@ -59,7 +59,8 @@ pub fn param_key_at(text: &str, name: &str) -> Option<(usize, usize)> {
     Some((line, column))
 }
 
-/// `params.<name>` gives the value a unit, choices, a file or bool, so this part declares it.
+/// `params.<name>` gives the value a unit, choices, a file, bool or mac, so this part declares
+/// it.
 pub fn declares_param(text: &str, name: &str) -> bool {
     let Some(root) = tree(text) else {
         return false;
@@ -71,6 +72,7 @@ pub fn declares_param(text: &str, name: &str) -> bool {
         || decl.get("unit").is_some()
         || decl.get("choices").is_some()
         || decl.get("bool").is_some()
+        || decl.get("mac").is_some()
 }
 
 /// A param this part does not pass on. A missing `params.<name>` is one this part owns.
@@ -85,6 +87,7 @@ pub fn owns_param(text: &str, name: &str) -> bool {
         || decl.get("unit").is_some()
         || decl.get("choices").is_some()
         || decl.get("bool").is_some()
+        || decl.get("mac").is_some()
 }
 
 /// The child catalog id and the param name a value of `name` is passed to.

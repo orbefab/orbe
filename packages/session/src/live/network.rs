@@ -44,27 +44,58 @@ impl Link {
 }
 
 /// How the network's rows name things: each station by its scene part, the access point by
-/// its scene name.
+/// its scene name. The engine names a station by the MAC its chip sends from, which a sketch
+/// can change, so [`Names::current`] takes its names again.
+#[derive(Clone)]
 pub(super) struct Names {
     stations: BTreeMap<[u8; 6], String>,
+    /// Each board on the air, by its scene part, with the MAC it is on the air as.
+    boards: BTreeMap<String, [u8; 6]>,
+    /// Each chip's engine name and its board's scene part.
+    chips: BTreeMap<String, String>,
     ap: String,
     secured: bool,
+    /// The engine's [`Session::stations_named`] these names were taken at.
+    named: u64,
 }
 
 impl Names {
     pub(super) fn new(engine: &Session, refs: &RefMap) -> Names {
-        let mut stations = BTreeMap::new();
-        for (mac, engine_name) in engine.stations() {
+        let mut chips = BTreeMap::new();
+        for (_, engine_name) in engine.stations() {
             if let Some(path) = scene_part(refs, engine_name) {
-                stations.insert(mac, path);
+                chips.insert(engine_name.to_string(), path);
             }
         }
         let ap = refs.network.as_ref().and_then(|n| n.ap.as_ref());
         Names {
-            stations,
+            stations: BTreeMap::new(),
+            boards: BTreeMap::new(),
+            chips,
             ap: ap.map_or("ap".to_string(), |ap| ap.name.clone()),
             secured: ap.is_some_and(|ap| ap.secured),
+            named: 0,
         }
+        .current(engine)
+    }
+
+    /// These names, with each station named as the engine names it now.
+    pub(super) fn current(&self, engine: &Session) -> Names {
+        let mut names = self.clone();
+        names.named = engine.stations_named();
+        names.stations.clear();
+        names.boards.clear();
+        for (mac, engine_name) in engine.stations() {
+            if let Some(path) = self.chips.get(engine_name) {
+                names.stations.insert(mac, path.clone());
+            }
+        }
+        for (engine_name, path) in &self.chips {
+            if let Some(mac) = engine.station_mac(engine_name) {
+                names.boards.insert(path.clone(), mac);
+            }
+        }
+        names
     }
 
     fn station(&self, mac: orbe_net::Mac) -> String {
@@ -74,13 +105,9 @@ impl Names {
             .unwrap_or_else(|| mac.to_string())
     }
 
-    /// The MAC of the chip `engine` names.
+    /// The MAC the chip `engine` names is on the air as.
     pub(super) fn mac_of(&self, engine: &Session, engine_name: &str) -> Option<[u8; 6]> {
-        engine
-            .stations()
-            .into_iter()
-            .find(|(_, name)| *name == engine_name)
-            .map(|(mac, _)| mac)
+        engine.station_mac(engine_name)
     }
 }
 
@@ -360,12 +387,24 @@ impl Open {
 
     /// Reads the network's lines and links since the last call, as changes.
     pub(super) fn drain_network(&mut self) -> Vec<Change> {
+        if self.network_names.named != self.engine.stations_named() {
+            self.network_names = self.network_names.current(&self.engine);
+        }
         self.network.drain(&mut self.engine, &self.network_names)
+    }
+
+    /// The network's names as the engine gives them now.
+    fn names(&self) -> std::borrow::Cow<'_, Names> {
+        if self.network_names.named == self.engine.stations_named() {
+            std::borrow::Cow::Borrowed(&self.network_names)
+        } else {
+            std::borrow::Cow::Owned(self.network_names.current(&self.engine))
+        }
     }
 
     /// Whether every condition's line is in the network's log: `network contains`.
     pub(super) fn network_contains(&self, needle: &str) -> (bool, String) {
-        let lines = self.network.all_lines(&self.engine, &self.network_names);
+        let lines = self.network.all_lines(&self.engine, &self.names());
         match lines.iter().find(|line| line.contains(needle)) {
             Some(line) => (true, format!("network {line:?}")),
             None => (
@@ -383,12 +422,13 @@ impl Open {
 
     /// The board with MAC `mac`'s link now: connected, its address, and the signal.
     pub(super) fn wifi(&self, mac: Option<[u8; 6]>) -> Reading {
-        let links = self.network.links(&self.engine, &self.network_names);
+        let names = self.names();
+        let links = self.network.links(&self.engine, &names);
         let link = mac.and_then(|mac| links.stations.get(&mac)).copied();
         match link {
             Some(link) if link.connected() => Reading::Wifi {
                 connected: true,
-                ap: Some(self.network_names.ap.clone()),
+                ap: Some(names.ap.clone()),
                 ip: link.ip.map(|ip| ip.to_string()),
                 rssi: self.engine.network_rssi(),
             },
@@ -403,7 +443,7 @@ impl Open {
 
     /// The board's address, `None` while it holds no lease.
     pub(super) fn wifi_ip(&self, mac: Option<[u8; 6]>) -> Option<String> {
-        let links = self.network.links(&self.engine, &self.network_names);
+        let links = self.network.links(&self.engine, &self.names());
         let link = mac.and_then(|mac| links.stations.get(&mac))?;
         link.ip.filter(|_| link.associated).map(|ip| ip.to_string())
     }
@@ -423,7 +463,8 @@ impl Open {
             })
         };
         let now_s = self.engine.now().as_ps() / 1_000_000_000_000;
-        let links = self.network.links(&self.engine, &self.network_names);
+        let net_names = self.names();
+        let links = self.network.links(&self.engine, &net_names);
         let rest = path.strip_prefix("network").unwrap_or(path);
         let segs: Vec<&str> = rest.split('.').skip(1).collect();
         let requests = self.engine.http_log();
@@ -468,7 +509,7 @@ impl Open {
                     text.push_str("; no access point");
                 }
                 let mut boards = Vec::new();
-                for (mac, name) in &self.network_names.stations {
+                for (name, mac) in &net_names.boards {
                     let state = match links.stations.get(mac) {
                         Some(link) if link.connected() => {
                             link.ip.map_or("connected".to_string(), |ip| ip.to_string())
@@ -553,7 +594,7 @@ impl Open {
                 let mut text = format!("broker {host}");
                 let names: Vec<String> = clients
                     .iter()
-                    .map(|c| format!("{} as {}", self.network_names.station(c.sta), c.client_id))
+                    .map(|c| format!("{} as {}", net_names.station(c.sta), c.client_id))
                     .collect();
                 let _ = write!(
                     text,
@@ -582,7 +623,7 @@ impl Open {
                     json!({
                         "host": host,
                         "clients": clients.iter().map(|c| json!({
-                            "part": self.network_names.station(c.sta),
+                            "part": net_names.station(c.sta),
                             "client_id": c.client_id,
                             "subscriptions": c.subscriptions.iter().map(|(t, _)| t).collect::<Vec<_>>(),
                         })).collect::<Vec<_>>(),

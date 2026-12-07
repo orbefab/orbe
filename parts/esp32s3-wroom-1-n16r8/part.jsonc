@@ -18,7 +18,7 @@
 {
   "format": 7,
   "part": "esp32s3-wroom-1-n16r8",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "title": "ESP32-S3-WROOM-1-N16R8",
   "summary": "Espressif ESP32-S3-WROOM-1-N16R8 module, 18 x 25.5 mm: an ESP32-S3 with 16 MB of flash, 8 MB of octal PSRAM and a PCB antenna.",
   "tags": ["microcontroller", "esp32-s3", "module"],
@@ -28,13 +28,14 @@
     "ESP32-S3 Series Datasheet v2.2": "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf"
   },
   "real": { "maker": "Espressif", "number": "ESP32-S3-WROOM-1-N16R8", "datasheet": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8" },
-  "uses": { "capacitor-0603": "0.2.0", "esp32s3-qfn56": "0.2.6" },
+  "uses": { "capacitor-0603": "0.2.0", "esp32s3-qfn56": "0.3.0" },
   "params": {
     "app": {},
-    "partitions": {}
+    "partitions": {},
+    "mac": { "default": null }
   },
   "parts": {
-    "u1": { "type": "esp32s3-qfn56", "app": { "param": "app" }, "partitions": { "param": "partitions" } },
+    "u1": { "type": "esp32s3-qfn56", "app": { "param": "app" }, "partitions": { "param": "partitions" }, "mac": { "param": "mac" } },
     "c2": { "type": "capacitor-0603", "capacitance": { "value": 1e-8, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8", "at": "Figure 8-1, C2, 10nF, VDDA (VDD33) to GND", "basis": "nominal" } } } },
     "c3": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8", "at": "Figure 8-1, C3, 1uF, VDDA (VDD33) to GND", "basis": "nominal" } } } },
     "c6": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8", "at": "Figure 8-1, C6, 10uF, VDD33 to GND", "basis": "nominal" } } } },

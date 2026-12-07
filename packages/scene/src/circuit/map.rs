@@ -201,7 +201,9 @@ impl Circuit<'_> {
                             field,
                             input_index,
                         },
-                        ParamKind::Choice(_) | ParamKind::File(_) => MapParam::default(),
+                        ParamKind::Mac | ParamKind::Choice(_) | ParamKind::File(_) => {
+                            MapParam::default()
+                        }
                         ParamKind::Through => continue,
                     };
                     part.params.insert(decl.name.clone(), param);

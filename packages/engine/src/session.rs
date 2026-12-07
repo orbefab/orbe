@@ -43,10 +43,14 @@ pub use input::{
     Applied, DeviceEvent, Input, Planned, Rejected, Serial, Setting, WorldApplied, WorldChange,
 };
 
-/// One JSON line per network row. `part` names the chip whose MAC the row's station is, and is
-/// left off when the row names no station or two chips share that MAC.
-fn network_log(rows: &[orbe_net::Row], netlist: &Netlist, actives: &Actives) -> Vec<u8> {
-    let names = chip_stations(netlist);
+/// One JSON line per network row. `part` names the chip `names` gives the row's station, and is
+/// left off when the row names no station or no one chip.
+fn network_log(
+    rows: &[orbe_net::Row],
+    names: &BTreeMap<[u8; 6], Option<String>>,
+    actives: &Actives,
+) -> Vec<u8> {
+    let names = names.clone();
     #[cfg(test)]
     let names = {
         let mut names = names;
@@ -74,7 +78,10 @@ fn network_log(rows: &[orbe_net::Row], netlist: &Netlist, actives: &Actives) -> 
     out
 }
 
-/// Each chip's MAC and its part's name, `None` where two chips share a MAC.
+/// Each address a network heard a chip send from, with its slot, then each slot's latest one.
+type Heard = (BTreeMap<[u8; 6], Option<usize>>, BTreeMap<usize, [u8; 6]>);
+
+/// Each chip's netlist MAC and its part's name, `None` where two chips share a MAC.
 fn chip_stations(netlist: &Netlist) -> BTreeMap<[u8; 6], Option<String>> {
     let mut names: BTreeMap<[u8; 6], Option<String>> = BTreeMap::new();
     for (_, part) in netlist.parts() {
@@ -88,7 +95,11 @@ fn chip_stations(netlist: &Netlist) -> BTreeMap<[u8; 6], Option<String>> {
 fn note_station(names: &mut BTreeMap<[u8; 6], Option<String>>, mac: [u8; 6], name: &str) {
     names
         .entry(mac)
-        .and_modify(|slot| *slot = None)
+        .and_modify(|slot| {
+            if slot.as_deref() != Some(name) {
+                *slot = None;
+            }
+        })
         .or_insert_with(|| Some(name.to_string()));
 }
 
@@ -371,8 +382,17 @@ pub struct Session {
     /// recorded session keeps every row for `network.jsonl`.
     network: Vec<orbe_net::Row>,
     network_forgotten: u64,
-    /// Each chip's MAC and its part's name, `None` where two chips share a MAC.
+    /// Each MAC that names a chip, and its part's name, `None` where two chips have it. A
+    /// MAC the network heard a chip send from names that chip. Each chip's netlist MAC names
+    /// it too, until the network hears another chip send from it.
     stations: BTreeMap<[u8; 6], Option<String>>,
+    /// Each chip's part name and the MAC it sent its latest heard frame from.
+    sent_from: BTreeMap<String, [u8; 6]>,
+    /// The network's senders and latest addresses `stations` was named from, so a step that
+    /// heard nothing new names nothing again.
+    heard: Heard,
+    /// How many times `stations` was named again, so a reader can tell when to read it again.
+    stations_named: u64,
     /// Names already warned as `network.dns` `unknown_name`.
     unanswered: BTreeSet<String>,
     /// Stations already warned as `network.join` `password`.
@@ -705,6 +725,9 @@ impl Session {
             network: Vec::new(),
             network_forgotten: 0,
             stations: BTreeMap::new(),
+            sent_from: BTreeMap::new(),
+            heard: Heard::default(),
+            stations_named: 0,
             unanswered: BTreeSet::new(),
             unjoined: BTreeSet::new(),
             unmatched: BTreeSet::new(),
@@ -911,6 +934,7 @@ impl Session {
             );
         }
         self.state = state;
+        self.note_stations();
         let through = self.serial_through();
         self.serial.extend(self.actives.deliver(through));
         let records = self.actives.records();
@@ -976,12 +1000,62 @@ impl Session {
         self.stations.get(&mac)?.as_deref()
     }
 
-    /// Each chip on the air, its MAC and its part, in MAC order. Two chips with one MAC are
-    /// left out.
+    /// Names the stations from what the committed network heard. Each MAC a chip sent from
+    /// names that chip, and each chip's netlist MAC names it while no other chip sent from it.
+    fn note_stations(&mut self) {
+        let Some(net) = self.actives.net() else {
+            return;
+        };
+        if (net.senders(), net.latest()) == (&self.heard.0, &self.heard.1) {
+            return;
+        }
+        self.heard = (net.senders().clone(), net.latest().clone());
+        let (heard, latest) = self.actives.heard_stations(&self.circuit);
+        let mut stations: BTreeMap<[u8; 6], Option<String>> = (heard.into_iter())
+            .map(|(mac, name)| (mac, name.map(|name| name.as_str().to_string())))
+            .collect();
+        for (mac, name) in chip_stations(&self.circuit.netlist) {
+            stations.entry(mac).or_insert(name);
+        }
+        self.stations = stations;
+        self.sent_from = (latest.into_iter())
+            .map(|(name, mac)| (name.as_str().to_string(), mac))
+            .collect();
+        self.stations_named += 1;
+    }
+
+    /// How many times the stations were named again since the session started. While it
+    /// stays the same, [`Session::stations`] and [`Session::station_mac`] give the same.
+    pub fn stations_named(&self) -> u64 {
+        self.stations_named
+    }
+
+    /// Each MAC that names one chip, and that chip's part, in MAC order. Those are each MAC a
+    /// chip sent a frame the network heard from, and each chip's netlist MAC while no other
+    /// chip sent from it. A chip that changed its MAC has more than one.
     pub fn stations(&self) -> Vec<([u8; 6], &str)> {
         (self.stations.iter())
             .filter_map(|(mac, name)| Some((*mac, name.as_deref()?)))
             .collect()
+    }
+
+    /// The MAC the chip of `part` is on the air as. It is the one it sent its latest frame the
+    /// network heard from, else its netlist MAC. `None` when `part` is no chip on the air.
+    pub fn station_mac(&self, part: &str) -> Option<[u8; 6]> {
+        if let Some(mac) = self.sent_from.get(part) {
+            return Some(*mac);
+        }
+        self.circuit
+            .netlist
+            .parts()
+            .find_map(|(_, found)| match &found.model {
+                crate::netlist::Model::Chip(crate::netlist::Chip::Esp32s3(mcu))
+                    if found.name.as_str() == part =>
+                {
+                    Some(mcu.efuse.mac())
+                }
+                _ => None,
+            })
     }
 
     /// Takes the access point up or down now, as [`orbe_net::Network::set_up`] does. Going
@@ -1433,11 +1507,7 @@ impl Session {
             trace.attach_leds(leds);
         }
         if self.circuit.netlist.network().is_some() {
-            trace.attach_network(network_log(
-                &self.network,
-                &self.circuit.netlist,
-                &self.actives,
-            ));
+            trace.attach_network(network_log(&self.network, &self.stations, &self.actives));
         }
         if let End::Fault(fault) = end {
             diagnostics.push(fault);

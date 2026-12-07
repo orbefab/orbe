@@ -381,7 +381,11 @@ fn voltage_source_series_resistance_before_format_7_is_told_to_set_format_7() {
 
 #[test]
 fn esp32s3_draw_and_current_ratings_before_format_9_are_told_to_set_format_9() {
-    let found = findings(&in_format("esp32s3-qfn56", 9, 8));
+    let mac = r#",
+    "mac": { "mac": true, "default": null, "sets": "/mac" }"#;
+    let text = in_format("esp32s3-qfn56", 9, 8);
+    assert!(text.contains(mac), "the chip's mac param moved");
+    let found = findings(&text.replace(mac, ""));
     let mut keys: Vec<&str> = found
         .iter()
         .filter_map(|d| {

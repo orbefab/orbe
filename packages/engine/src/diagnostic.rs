@@ -480,6 +480,8 @@ pub enum Diagnostic {
     },
     /// Two parts, or two nets, share a name.
     NetlistDuplicate { name: Ref },
+    /// Two `esp32s3` chips have one MAC, `part` and the `other` before it in the netlist.
+    NetlistDuplicateMac { part: Ref, other: Ref, mac: [u8; 6] },
     /// A pin names a net that is not in `nets`.
     NetlistUnknownNet { pin: Ref, net: String },
     /// A part's pin keys differ from its kind's pin set.
@@ -1036,6 +1038,7 @@ impl Diagnostic {
             Diagnostic::NetlistVersion { .. } => "netlist.version",
             Diagnostic::NetlistName { .. } => "netlist.name",
             Diagnostic::NetlistDuplicate { .. } => "netlist.duplicate",
+            Diagnostic::NetlistDuplicateMac { .. } => "netlist.duplicate_mac",
             Diagnostic::NetlistUnknownNet { .. } => "netlist.unknown_net",
             Diagnostic::NetlistPins { .. } => "netlist.pins",
             Diagnostic::NetlistUnit { .. } => "netlist.unit",
@@ -1120,6 +1123,7 @@ impl Diagnostic {
             | Diagnostic::NetlistVersion { .. }
             | Diagnostic::NetlistName { .. }
             | Diagnostic::NetlistDuplicate { .. }
+            | Diagnostic::NetlistDuplicateMac { .. }
             | Diagnostic::NetlistUnknownNet { .. }
             | Diagnostic::NetlistPins { .. }
             | Diagnostic::NetlistUnit { .. }
@@ -1205,6 +1209,7 @@ impl Diagnostic {
             | Diagnostic::NetlistVersion { .. }
             | Diagnostic::NetlistName { .. }
             | Diagnostic::NetlistDuplicate { .. }
+            | Diagnostic::NetlistDuplicateMac { .. }
             | Diagnostic::NetlistUnknownNet { .. }
             | Diagnostic::NetlistPins { .. }
             | Diagnostic::NetlistUnit { .. }
@@ -1231,6 +1236,9 @@ impl Diagnostic {
             | Diagnostic::NetlistGround { .. }
             | Diagnostic::NetlistAnalysis { .. } => Vec::new(),
             Diagnostic::NetlistDuplicate { name } => vec![name.clone()],
+            Diagnostic::NetlistDuplicateMac { part, other, .. } => {
+                vec![part.clone(), other.clone()]
+            }
             Diagnostic::NetlistUnknownNet { pin, .. } => vec![pin.clone()],
             Diagnostic::NetlistSameNet { pin, with, .. } => vec![pin.clone(), with.clone()],
             Diagnostic::NetlistPins { part, .. }
@@ -1349,6 +1357,13 @@ impl Diagnostic {
             Diagnostic::NetlistDuplicate { name } => {
                 let name = namer(name);
                 format!("{name} is declared more than once")
+            }
+            Diagnostic::NetlistDuplicateMac { part, other, mac } => {
+                let (part, other) = (namer(part), namer(other));
+                format!(
+                    "{part} mac is {}; each ESP32-S3 needs its own MAC, and {other} has it too",
+                    mac_text(*mac)
+                )
             }
             Diagnostic::NetlistUnknownNet { pin, net } => {
                 let pin = namer(pin);
@@ -2655,6 +2670,9 @@ impl Diagnostic {
             | Diagnostic::ChipPowerOnRestart { .. } => {
                 serde_json::json!({})
             }
+            Diagnostic::NetlistDuplicateMac { mac, .. } => {
+                serde_json::json!({ "field": "mac", "mac": mac_text(*mac) })
+            }
             Diagnostic::NetlistUnknownNet { net, .. } => serde_json::json!({ "net": net }),
             Diagnostic::NoSupply { pins, .. } => serde_json::json!({ "pins": pins }),
             Diagnostic::NetlistPins {
@@ -3275,6 +3293,12 @@ impl Serialize for Diagnostic {
         }
         .serialize(serializer)
     }
+}
+
+/// A MAC as six pairs of lowercase hex digits joined by `:`, first byte first.
+fn mac_text(mac: [u8; 6]) -> String {
+    let pairs: Vec<String> = mac.iter().map(|byte| format!("{byte:02x}")).collect();
+    pairs.join(":")
 }
 
 #[cfg(test)]

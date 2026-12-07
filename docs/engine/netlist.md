@@ -1686,6 +1686,7 @@ A `pulses_replay` has no `ratings` object and no `i`, `v`, or `p`. It has no log
 | `leakage_resistance` | `ohm` | the resistor's |
 | `input_threshold.low`, `input_threshold.high` | `1` | inside (0, 1), else rule `fraction` |
 | `efuse` | a name | optional, `synthetic` when absent, one of the sets in `packages/socs/espressif/src/s3/efuse.txt`, else `netlist.syntax` |
+| `mac` | a MAC, such as `"02:a1:b2:c3:d4:e5"` | optional, the `efuse` set's MAC when absent; six pairs of hex digits joined by `:`, unicast, else `netlist.syntax`; no two chips share one, else `netlist.duplicate_mac` |
 | `psram` | `"octal_8mb"` | optional, none when absent; attaches 8 MB octal DDR PSRAM on SPI0/SPI1 CS1, else `netlist.syntax` |
 | `ratings.rail_margin`, `ratings.supply_voltage` | `V` | optional `ratings` object; each greater than 0 or `null` |
 
@@ -1713,6 +1714,12 @@ A GPIO from `GPIO1` to `GPIO20` with a net is also an ADC input: channel n of AD
 
 ```json
 "efuse": "synthetic"
+```
+
+`mac` is the chip's Wi-Fi station MAC, which the read registers hold in place of the `efuse` set's, where IDF reads it. A group address, with bit 0 of its first byte set, is `netlist.syntax`, as IDF refuses one for a base MAC. Two chips with the same MAC, whether written or taken from their sets, are `netlist.duplicate_mac`, since two stations with one address get one DHCP lease and the network cannot tell their frames apart. A netlist without the field keeps the set's MAC. A scene writes the field for every `esp32s3`. It is the part's `mac` param when the scene sets one. Otherwise it is the first 6 bytes of the SHA-256 of the chip's dotted path in the scene, such as `board.mod.u1`, with bit 0 of the first byte cleared and bit 1 set, so a locally administered unicast address. Each chip then has its own MAC, which stays the same from run to run and on every machine.
+
+```json
+"mac": "02:a1:b2:c3:d4:e5"
 ```
 
 The example's values are Table 5-4 of the ESP32-S3 Series Datasheet v2.2, at 3.3 V and 25 C.

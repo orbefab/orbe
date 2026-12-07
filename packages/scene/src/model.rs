@@ -39,8 +39,9 @@ const SCENE_KEYS: &[&str] = &[
 /// units `m`, `g` and `deg/s`, and multi-body `live` params. Format 9 is format 8 plus an
 /// `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
 /// `detent_knob` model. Format 10 is format 9 plus `mate`. Format 11 is format 10 plus a
-/// continuous joint that follows a param the part hands to a child.
-pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+/// continuous joint that follows a param the part hands to a child. Format 12 is format 11 plus
+/// a `mac` param.
+pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 /// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 adds
 /// nothing a scene can use: orbe 0.6.0 reads it and refuses `mate`. Format 4 is format 3 plus a
 /// layout entry's `mate`, so orbe 0.6.0 refuses a scene that mates by its format.
@@ -51,6 +52,8 @@ const MATE_FORMAT: u32 = 10;
 const SCENE_MATE_FORMAT: u32 = 4;
 /// The oldest part format whose continuous joint follows a param the part hands to a child.
 const HANDED_JOINT_FORMAT: u32 = 11;
+/// The oldest part format whose params take `"mac": true`.
+const MAC_FORMAT: u32 = 12;
 /// The oldest part format whose file params take `"as": "blob"`.
 const BLOB_FORMAT: u32 = 2;
 /// The oldest part format whose `ws2812` has `DOUT`, and whose readings take `"of": "rgb"`.
@@ -162,6 +165,8 @@ pub(crate) enum ParamKind {
         range: Range,
     },
     Bool,
+    /// A Wi-Fi station MAC, written as six pairs of hex digits joined by `:`.
+    Mac,
     Choice(Vec<(String, Vec<(String, Node)>)>),
     File(FileAs),
     /// No `sets`: a part with children hands it to a child with `{ "param": "<name>" }`.
@@ -2498,6 +2503,22 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                 format!("set \"format\": {FIELD_FORMAT} in this part file"),
             );
         }
+        if format < MAC_FORMAT
+            && let Some(mac) = prop
+                .value
+                .props()
+                .and_then(|props| props.iter().find(|entry| entry.key == "mac"))
+        {
+            out.push(
+                Code::Param,
+                mac.key_span,
+                format!(
+                    "param `{}` takes \"mac\" only in part format {MAC_FORMAT}; this file is format {format}",
+                    prop.key
+                ),
+                format!("set \"format\": {MAC_FORMAT} in this part file"),
+            );
+        }
         if format < LIVE_FORMAT
             && let Some(entries) = prop.value.props()
         {
@@ -2562,6 +2583,19 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                     );
                 }
                 ParamKind::Bool
+            }
+            ParamShape::Mac => {
+                if let Some(node) = field("mac")
+                    && node.bool() == Some(false)
+                {
+                    out.push(
+                        Code::Param,
+                        node.span,
+                        format!("param `{}`: `mac` must be true", prop.key),
+                        "write \"mac\": true, or remove `mac`".into(),
+                    );
+                }
+                ParamKind::Mac
             }
             ParamShape::Number => {
                 let Some(unit) = field("unit") else { continue };
@@ -2706,7 +2740,7 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
             ParamShape::Through => ParamKind::Through,
         };
         let sets = match kind {
-            ParamKind::Number { .. } | ParamKind::Bool | ParamKind::File(_) => {
+            ParamKind::Number { .. } | ParamKind::Bool | ParamKind::Mac | ParamKind::File(_) => {
                 field("sets").and_then(Node::str).map(str::to_string)
             }
             ParamKind::Choice(_) | ParamKind::Through => None,
@@ -2820,6 +2854,19 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                         out.push(Code::Param, default_node.span, message, hint);
                     }
                 }
+                ParamKind::Mac => {
+                    if !default_node.is_null()
+                        && let Err((message, hint)) = crate::params::mac(default_node)
+                    {
+                        default_refused = true;
+                        out.push(
+                            Code::Param,
+                            default_node.span,
+                            format!("param `{}` default: {message}", prop.key),
+                            hint,
+                        );
+                    }
+                }
                 ParamKind::Choice(_) | ParamKind::File(_) | ParamKind::Through => {}
             }
         }
@@ -2876,6 +2923,7 @@ fn example_value(
                 "write true or false".into(),
             )),
         },
+        ParamKind::Mac => crate::params::mac(node).map(|_| ()),
         ParamKind::Choice(choices) => {
             let names: Vec<&str> = choices.iter().map(|(choice, _)| choice.as_str()).collect();
             match node.str() {

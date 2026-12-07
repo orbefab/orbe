@@ -35,7 +35,7 @@
 {
   "format": 7,
   "part": "esp32s3-devkitc-1",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "title": "ESP32-S3-DevKitC-1 v1.1",
   "summary": "ESP32-S3-DevKitC-1 v1.1 with the N16R8 module. Two 1x22 headers, USB-UART on U0RXD, the addressable RGB LED on GPIO38, and USB Serial/JTAG only with a cable in J4.",
   "tags": ["board", "microcontroller", "esp32-s3", "usb", "esp32", "esp32s3", "devkit"],
@@ -47,15 +47,15 @@
   },
   "real": { "maker": "Espressif", "number": "ESP32-S3-DevKitC-1-N16R8", "datasheet": "ESP32-S3-DevKitC-1 v1.1 User Guide" },
   "uses": {
-    "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.3", "esp32s3-wroom-1-n16r8": "0.2.6",
+    "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.3", "esp32s3-wroom-1-n16r8": "0.3.0",
     "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.3", "pin-header-1x22": "0.2.0",
     "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.3", "sk68xxmini-hs": "0.2.5",
     "tactile-switch-ntc013": "0.2.2", "usb-micro-b": "0.3.0"
   },
-  "params": { "app": {}, "partitions": {} },
+  "params": { "app": {}, "partitions": {}, "mac": { "default": null } },
   "ground": "mod.GND", // on the net every ground trace joins
   "parts": {
-    "mod": { "type": "esp32s3-wroom-1-n16r8", "app": { "param": "app" }, "partitions": { "param": "partitions" } },
+    "mod": { "type": "esp32s3-wroom-1-n16r8", "app": { "param": "app" }, "partitions": { "param": "partitions" }, "mac": { "param": "mac" } },
     "ldo": { "type": "sgm2212-sot223" },
     "bridge": { "type": "cp2102n-qfn28" },
     "q1": { "type": "npn-l8050-sot23", "not_simulated": "With the bridge's DTR and RTS it pulls EN low to reset the real board for an upload, and the simulation runs no upload." },

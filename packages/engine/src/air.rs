@@ -3,6 +3,9 @@
 //! it to every other station tuned to its channel there, ORs their answers and hands the `Ack`
 //! to its sender before the sender runs on. `docs/engine/engine.md`, The air, holds the rules.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Stop, Time};
 use orbe_net::{Network, Row};
@@ -46,6 +49,14 @@ pub(crate) struct Net {
     rows: Vec<Row>,
     /// How each station hears it, and it hears each station.
     signal: Signal,
+    /// Each address a chip sent a management or data frame from that it heard, with that
+    /// chip's slot, or `None` once two chips have sent from it. A sketch may give its radio
+    /// another MAC than its eFuses hold, so this is what names a station's chip. Each step
+    /// copies the core, and these change only on the few frames that teach it something, so
+    /// a copy shares them.
+    senders: Arc<BTreeMap<[u8; 6], Option<usize>>>,
+    /// The address each chip's slot sent its latest heard frame from.
+    latest: Arc<BTreeMap<usize, [u8; 6]>>,
 }
 
 impl Net {
@@ -75,6 +86,37 @@ impl Net {
         let ack = self.network.hear(at, frame, signal);
         self.take_rows();
         ack
+    }
+
+    /// Keeps the transmitter address of `frame`, which the chip in `slot` sent and it heard,
+    /// as that chip's. A control frame names no transmitter here and is skipped.
+    pub(crate) fn heard_from(&mut self, frame: &AirFrame, slot: usize) {
+        let Some(ta) = transmitter(&frame.mpdu) else {
+            return;
+        };
+        match self.senders.get(&ta) {
+            Some(Some(sender)) if *sender != slot => {
+                Arc::make_mut(&mut self.senders).insert(ta, None);
+            }
+            Some(_) => {}
+            None => {
+                Arc::make_mut(&mut self.senders).insert(ta, Some(slot));
+            }
+        }
+        if self.latest.get(&slot) != Some(&ta) {
+            Arc::make_mut(&mut self.latest).insert(slot, ta);
+        }
+    }
+
+    /// The address the chip in each slot sent its latest heard frame from.
+    pub(crate) fn latest(&self) -> &BTreeMap<usize, [u8; 6]> {
+        &self.latest
+    }
+
+    /// Each address a chip sent from that it heard, with that chip's slot, or `None` for an
+    /// address two chips sent from.
+    pub(crate) fn senders(&self) -> &BTreeMap<[u8; 6], Option<usize>> {
+        &self.senders
     }
 
     pub(crate) fn acked(&mut self, at: Time, ack: Ack) {
@@ -126,6 +168,17 @@ impl Net {
     }
 }
 
+/// The transmitter address of a management or data MPDU, its second address (IEEE 802.11-2020,
+/// 9.2.3 and 9.3.3.2: frame control, duration, address 1, then address 2 at byte 10). A
+/// control frame, type 1, has none there for every subtype, and `None`.
+fn transmitter(mpdu: &[u8]) -> Option<[u8; 6]> {
+    let kind = mpdu.first()? >> 2 & 0b11;
+    if kind != 0 && kind != 2 {
+        return None;
+    }
+    mpdu.get(10..16)?.try_into().ok()
+}
+
 /// The active chip of the netlist's `network`. An access point down at t = 0 is taken down
 /// there, before anything runs.
 pub(crate) fn chip(config: &orbe_net::Config, link: Link) -> Chip {
@@ -137,6 +190,8 @@ pub(crate) fn chip(config: &orbe_net::Config, link: Link) -> Chip {
             rssi_dbm: link.rssi_dbm,
             ..SIGNAL
         },
+        senders: Arc::default(),
+        latest: Arc::default(),
     };
     if !link.up {
         net.with_network(|network| network.set_up(Time::ZERO, false));

@@ -1,6 +1,7 @@
 //! A scene's `network` as the commands see it: the MQTT relay Block reads the network, publishes
-//! as the broker and changes the access point, and a Wi-Fi sketch in a scene without `network`
-//! stops with a hint to add one, and a wrong password warns `network.join`.
+//! as the broker and changes the access point, a Wi-Fi sketch in a scene without `network`
+//! stops with a hint to add one, a wrong password warns `network.join`, and two boards on one
+//! network are two stations, each with its own MAC and address.
 
 #![cfg(target_os = "linux")]
 
@@ -384,4 +385,120 @@ fn a_wrong_password_leaves_with_reason_15_and_warns_network_join() {
         run.stdout
     );
     runtime.orbe(&root, &["close"]).ok();
+}
+
+/// The relay Block's folder with `scene` in place of its scene, and `test` as its only test.
+fn two_boards(scene: &str, test: &str) -> (TempDir, std::path::PathBuf) {
+    let dir = relay(test);
+    let root = dir.path().join("blocks").join(RELAY);
+    fs::write(root.join("scene.jsonc"), scene).unwrap();
+    (dir, root)
+}
+
+/// Two boards with the same sketch each get a MAC of their own from their place in the scene,
+/// so the access point leases each its own address and each board's Wi-Fi reads connected.
+#[test]
+fn two_boards_running_one_sketch_get_two_addresses() {
+    let (_dir, root) = two_boards(
+        r#"{
+  "format": 4,
+  "parts": {
+    "a": { "type": "esp32s3-devkitc-1", "app": "build/relay.ino.bin", "partitions": "build/relay.ino.partitions.bin" },
+    "usb_a": { "type": "usb-cable-micro-b" },
+    "b": { "type": "esp32s3-devkitc-1", "app": "build/relay.ino.bin", "partitions": "build/relay.ino.partitions.bin" },
+    "usb_b": { "type": "usb-cable-micro-b" }
+  },
+  "layout": {
+    "a": { "at": [0, 0, 0] },
+    "usb_a": { "mate": "a.j2" },
+    "b": { "at": [60, 0, 0] },
+    "usb_b": { "mate": "b.j2" }
+  },
+  "nets": { "GND": "a.GND" },
+  "wires": [["a.GND", "b.GND"]],
+  "network": {
+    "aps": { "home": { "ssid": "orbe-lab", "password": "breadboard" } },
+    "mqtt": { "host": "mqtt.orbe.test" }
+  }
+}
+"#,
+        "open\n\
+         step --until @a.wifi connected --timeout 10s\n\
+         step --until @b.wifi connected --timeout 10s\n\
+         get network\n\
+         get @a.wifi\n\
+         get @b.wifi\n\
+         expect @a.wifi.ip 192.168.1.100\n\
+         expect @b.wifi.ip 192.168.1.101\n\
+         expect network contains \"dhcp b 192.168.1.101\"\n\
+         expect no diagnostics\n",
+    );
+    let run = Runtime::new().orbe(&root, &["test", "-v"]);
+    let out = &run.stdout;
+    assert!(out.ends_with("1 passed, 0 failed\n"), "{out}{}", run.stderr);
+    for line in [
+        "; a 192.168.1.100; b 192.168.1.101\n",
+        "  a.wifi connected home 192.168.1.100 -50 dBm\n",
+        "  b.wifi connected home 192.168.1.101 -50 dBm\n",
+    ] {
+        assert!(out.contains(line), "{line:?} in\n{out}");
+    }
+}
+
+/// A sketch that sets its own MAC with `esp_wifi_set_mac` before it joins is still its board:
+/// the network learns which MAC each chip sends from, so both boards read connected, each at
+/// the address its own MAC leased.
+#[test]
+fn a_board_whose_sketch_sets_its_own_mac_reads_its_own_address() {
+    let fixtures = common::repo().join("packages/scene/tests/fixtures");
+    let (_dir, root) = two_boards(
+        r#"{
+  "format": 4,
+  "parts": {
+    "a": { "type": "esp32s3-devkitc-1", "app": "build/station.bin", "partitions": "build/relay.ino.partitions.bin" },
+    "usb_a": { "type": "usb-cable-micro-b" },
+    "b": { "type": "esp32s3-devkitc-1", "app": "build/setmac.bin", "partitions": "build/relay.ino.partitions.bin" },
+    "usb_b": { "type": "usb-cable-micro-b" }
+  },
+  "layout": {
+    "a": { "at": [0, 0, 0] },
+    "usb_a": { "mate": "a.j2" },
+    "b": { "at": [60, 0, 0] },
+    "usb_b": { "mate": "b.j2" }
+  },
+  "nets": { "GND": "a.GND" },
+  "wires": [["a.GND", "b.GND"]],
+  "network": { "aps": { "home": { "ssid": "orbe", "password": "orbe-password" } } }
+}
+"#,
+        "open\n\
+         step --until @a.wifi connected --timeout 10s\n\
+         step --until @b.wifi connected --timeout 10s\n\
+         get network\n\
+         get @a.wifi\n\
+         get @b.wifi\n\
+         expect @b.wifi.ip 192.168.1.100\n\
+         expect @a.wifi.ip 192.168.1.101\n\
+         expect network contains \"dhcp b 192.168.1.100\"\n",
+    );
+    for (name, fixture) in [
+        ("station.bin", "esp32s3-stock-station"),
+        ("setmac.bin", "esp32s3-stock-setmac"),
+    ] {
+        fs::copy(
+            fixtures.join(fixture).join("app.bin"),
+            root.join("build").join(name),
+        )
+        .unwrap();
+    }
+    let run = Runtime::new().orbe(&root, &["test", "-v"]);
+    let out = &run.stdout;
+    assert!(out.ends_with("1 passed, 0 failed\n"), "{out}{}", run.stderr);
+    for line in [
+        "; a 192.168.1.101; b 192.168.1.100\n",
+        "  a.wifi connected home 192.168.1.101 -50 dBm\n",
+        "  b.wifi connected home 192.168.1.100 -50 dBm\n",
+    ] {
+        assert!(out.contains(line), "{line:?} in\n{out}");
+    }
 }
