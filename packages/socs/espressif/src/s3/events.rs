@@ -6,7 +6,8 @@
 //! every event when such a slice starts, an access from either core forgets the events it can
 //! move, and a poll asks again only the peripherals whose event it forgot or has reached. Each
 //! answer equals the one asking every peripheral gives, which a build with debug assertions
-//! checks at each poll.
+//! checks at each poll. The chip forgets every event again when a slice ends, since what a slice
+//! kept depends on where its run split, and a chip's state must not.
 
 use super::clock::Tick;
 use super::soc::{
