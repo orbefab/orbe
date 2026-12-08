@@ -2,13 +2,13 @@
 # Checks the repo, in tiers. This header is where the tiers are written down: what each one runs
 # and what it needs. The header of .github/workflows/ci.yml says what CI runs, and when.
 # `lint` runs shellcheck on every shell script git tracks or would add, `scripts/main-baseline.test.sh`,
-# `scripts/site-assemble.test.sh`, `scripts/site-wrangler.sh check`, ruff on every such Python file,
-# `scripts/core-deps.sh`, rustfmt, clippy, and clippy on orbe-model, orbe-scene, orbe-session and
-# orbe-wasm for wasm32.
+# `scripts/check-lock.test.sh`, `scripts/site-assemble.test.sh`, `scripts/site-wrangler.sh check`,
+# ruff on every such Python file, `scripts/core-deps.sh`, rustfmt, clippy, and clippy on
+# orbe-model, orbe-scene, orbe-session and orbe-wasm for wasm32.
 # `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
 # prints `engine=false` (including uncommitted and untracked edits), in which case it skips
-# Rust lint and tests and runs shellcheck, the main-baseline and site-assemble tests, the wrangler
-# lock check and ruff only.
+# Rust lint and tests and runs shellcheck, the main-baseline, check-lock and site-assemble tests,
+# the wrangler lock check and ruff only.
 # `ORBE_CHECK_ALL=1` forces everything.
 # `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`.
 # `orbe-avr` and `orbe-microchip` are in that workspace run. Pass `--partition <spec>` (such as
@@ -34,8 +34,10 @@
 # also need `sudo pnpm exec playwright install-deps firefox webkit`.
 # `full` and `engine-circuits` also need ngspice-42. `full` and `engine-wasm` need rustup with
 # the wasm32-wasip1 target and that wasm-bindgen CLI.
-# Outside CI, `scripts/check-lock.sh` takes the shared per-user check lock across worktrees,
-# so cargo and nextest use every core. Set `CARGO_BUILD_JOBS` or `NEXTEST_TEST_THREADS` to use fewer.
+# Outside CI, each tier runs as a build job of the shared per-user check lock
+# (`scripts/check-lock.sh`), with 4 cargo jobs and 4 nextest threads unless `CARGO_BUILD_JOBS` or
+# `NEXTEST_TEST_THREADS` is set. `full` takes a build job for the steps before the speed check and
+# another for `web`, and the speed check runs alone as a quiet job between them.
 # Run a single cargo or nextest command outside these tiers through `scripts/queue.sh`, which
 # takes the same lock.
 set -euo pipefail
@@ -73,6 +75,7 @@ lint_tracked() {
   fi
   shellcheck -x "${scripts[@]}"
   scripts/main-baseline.test.sh
+  scripts/check-lock.test.sh
   scripts/site-assemble.test.sh
   scripts/site-wrangler.sh check
   # A download cut short through `curl | sh` must run nothing, so the installer does all its
@@ -176,19 +179,27 @@ engine_python() {
   )
 }
 
+# Each step takes its own class, since the speed check runs alone as a quiet job and could not
+# start inside the build job of the steps around it.
 full() {
-  # The WPA2-PSK replay test in orbe-net reads a capture the repo does not commit.
-  packages/engine/scripts/blobs.sh --induction >/dev/null
-  fast_all
-  engine_ignored
-  engine_python
   local wasm=.scratch/wasm/full
   (
     trap 'rm -rf "$wasm"' EXIT
-    engine_wasm "$wasm"
+    (
+      take_lock
+      # The WPA2-PSK replay test in orbe-net reads a capture the repo does not commit.
+      packages/engine/scripts/blobs.sh --induction >/dev/null
+      fast_all
+      engine_ignored
+      engine_python
+      engine_wasm "$wasm"
+    )
     scripts/check-speed.sh "$wasm/pkg" "$wasm/registry"
   )
-  web
+  (
+    take_lock
+    web
+  )
 }
 
 viewer() {
@@ -240,7 +251,12 @@ esac
 
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
-check_lock "scripts/check.sh" "scripts/check.sh $cmd${partition:+ --partition $partition}"
+take_lock() {
+  check_lock "scripts/check.sh" "scripts/check.sh $cmd${partition:+ --partition $partition}" build
+}
+if [[ $cmd != full ]]; then
+  take_lock
+fi
 
 case "$cmd" in
   lint) lint ;;

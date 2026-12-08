@@ -150,7 +150,7 @@ if [[ $servers != wrangler ]]; then
   export ORBE_SITE_INSTALL_E2E=1
   export ORBE_SITE_SERVERS=vite
   echo "check-site: install-on browser checks"
-  with_fresh_ports ORBE_SITE_VITE_PORT -- pnpm exec playwright test apps/site/e2e/install.spec.ts 9>&-
+  with_fresh_ports ORBE_SITE_VITE_PORT -- pnpm exec playwright test apps/site/e2e/install.spec.ts 7>&- 9>&-
   unset ORBE_SITE_INSTALL_E2E ORBE_SITE_SERVERS
   restore_deploy
 fi
@@ -225,7 +225,7 @@ if [[ $servers != both ]]; then
   export ORBE_SITE_SERVERS=$servers
 fi
 if [[ -n $shard ]]; then
-  with_fresh_ports ORBE_SITE_VITE_PORT ORBE_SITE_WRANGLER_PORT -- pnpm exec playwright test --shard="$shard" 9>&-
+  with_fresh_ports ORBE_SITE_VITE_PORT ORBE_SITE_WRANGLER_PORT -- pnpm exec playwright test --shard="$shard" 7>&- 9>&-
 else
-  with_fresh_ports ORBE_SITE_VITE_PORT ORBE_SITE_WRANGLER_PORT -- pnpm exec playwright test 9>&-
+  with_fresh_ports ORBE_SITE_VITE_PORT ORBE_SITE_WRANGLER_PORT -- pnpm exec playwright test 7>&- 9>&-
 fi

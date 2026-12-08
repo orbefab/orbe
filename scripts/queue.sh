@@ -1,29 +1,50 @@
 #!/usr/bin/env bash
-# Runs one command under the shared per-user check lock, so a heavy command such as
-# `cargo build` or `cargo nextest run -p <crate>` waits its turn behind the check scripts
-# and other queued commands.
+# Runs one command under the shared per-user check lock, in the class the command needs, so
+# heavy work across worktrees takes turns. scripts/check-lock.sh says how the classes work.
 #
-# Usage: scripts/queue.sh [--] <command> [args...]
+# Usage: scripts/queue.sh [--light | --quiet] [--] <command> [args...]
 #
-# A leading `--` is dropped, so a command whose name starts with a dash runs as itself.
-# `-h` or `--help` alone prints the usage without taking the lock.
+# Put one heavy step in each call:
+#
+#   (default)  Compile, clippy, or run a test suite, such as `cargo build -p orbe` or
+#              `cargo nextest run -p orbe-scene`. Two run at once, each with
+#              CARGO_BUILD_JOBS=4 and NEXTEST_TEST_THREADS=4 unless already set. `--build`
+#              names this class too.
+#   --light    Run something already built: `orbe run`, `orbe test`, `orbe-run`, a dev server,
+#              or a browser check after its build. It runs beside builds and other light jobs,
+#              and gets a free ORBE_VIEWER_PORT unless one is set.
+#   --quiet    Anything that times speed. It waits for the running jobs, keeps new ones from
+#              starting, and runs alone. Build what it times in an earlier call.
+#
+# A board or hardware session and a read-only command do not use this script.
+#
+# A leading `--` after the class is dropped, so a command whose name starts with a dash runs
+# as itself. `-h` or `--help` alone prints the usage without taking the lock.
 #
 # The command runs in the caller's directory, so relative paths in its arguments keep
-# working, and its exit code is the script's. The holder file names the command, so a
-# waiting run prints what it waits for. A check script run inside it, such as
-# `scripts/queue.sh scripts/run-hashes.sh`, sees the lock as held and skips it.
-# Like the check scripts, it skips locking in CI, on nested calls, or where flock is not
-# installed. scripts/check-lock.sh says how the lock works.
+# working, and its exit code is the script's. A waiting run prints the jobs it waits for,
+# with their class, worktree, command and age. A check script run inside it skips the
+# classes it already holds; a check script that times speed exits 2 inside a default or
+# light call, so run such a script on its own or with --quiet. Like the check scripts, it
+# skips locking in CI or where flock is not installed.
 set -euo pipefail
 
 usage() {
-  echo "usage: scripts/queue.sh [--] <command> [args...]"
+  echo "usage: scripts/queue.sh [--light | --quiet] [--] <command> [args...]"
 }
 
-if [[ $# -eq 1 && ( $1 == -h || $1 == --help ) ]]; then
+if [[ $# -eq 1 && ($1 == -h || $1 == --help) ]]; then
   usage
   exit 0
 fi
+
+class=build
+case ${1:-} in
+  --build | --light | --quiet)
+    class=${1#--}
+    shift
+    ;;
+esac
 
 if [[ ${1:-} == -- ]]; then
   shift
@@ -39,7 +60,17 @@ caller=$PWD
 cd "$root"
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
-check_lock "scripts/queue.sh" "queue.sh $*"
+if [[ $class == build ]]; then
+  check_lock "scripts/queue.sh" "queue.sh $*" build
+else
+  check_lock "scripts/queue.sh" "queue.sh --$class $*" "$class"
+fi
+if [[ $class == light && -z ${ORBE_VIEWER_PORT:-} ]] && command -v node >/dev/null 2>&1; then
+  # shellcheck source=scripts/site-port.sh
+  source scripts/site-port.sh
+  ORBE_VIEWER_PORT=$(free_port)
+  export ORBE_VIEWER_PORT
+fi
 cd "$caller"
 
 exec -- "$@"
