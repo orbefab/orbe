@@ -233,35 +233,10 @@ fn matches_full_physics(name: &str, switches: &[&str], load: &str, means: &[&str
 #[test]
 fn a_20khz_half_bridge_matches_full_physics() {
     matches_full_physics(
-        "hb-20k-fast",
+        "hb-20k-resistive",
         &["q_hs", "q_ls"],
-        "#l_load.i",
-        &[
-            "#l_load.i",
-            "#q_ls.id",
-            "#q_hs.id",
-            "#vbus.p",
-            "#q_ls.p",
-            "#q_hs.p",
-        ],
-        1e-3,
-    );
-}
-
-#[test]
-fn a_490hz_motor_switch_matches_full_physics() {
-    matches_full_physics(
-        "motor-pwm-490",
-        &["q1"],
-        "#l_wind.i",
-        &["#l_wind.i", "#q1.id", "#vbat.p"],
-        1e-3,
-    );
-    matches_full_physics(
-        "motor-pwm-490-damped",
-        &["q1"],
-        "#l_wind.i",
-        &["#l_wind.i", "#q1.id", "#vbat.p"],
+        "#r_load.i",
+        &["#r_load.i", "#q_hs.id", "#vbus.p", "#q_hs.p"],
         1e-3,
     );
 }
@@ -279,9 +254,10 @@ fn a_bjt_buzzer_driver_matches_full_physics() {
 
 /// `name` locks the `expect` switches with their guards, all at one time. Once the lock is half
 /// the rest of the run behind it, the run is full physics again: each column's mean within
-/// [`AFTER_LOCK`] of its span of the full run's, and every row within [`AFTER_LOCK_ROW`]. Over
-/// the whole run, before the lock included, each mean is within [`WHOLE_RUN`], and the run
-/// warns as full physics does.
+/// [`AFTER_LOCK`] of its span of the full run's, and every row within [`AFTER_LOCK_ROW`], apart
+/// from the columns [`left_out`] names, whose rows between edges hold the solver's last digits
+/// of a gate current. Over the whole run, before the lock included, each mean is within
+/// [`WHOLE_RUN`], and the run warns as full physics does.
 fn locks_back_to_full_physics(name: &str, expect: &[(&str, SwitchGuard)]) {
     let netlist = fixture(name);
     let full = orbe_engine::simulate(&netlist);
@@ -293,9 +269,13 @@ fn locks_back_to_full_physics(name: &str, expect: &[(&str, SwitchGuard)]) {
     assert_eq!(got, expect, "{name}");
     let stop = full.trace().unwrap().time().last().copied().unwrap();
     let settled = Time::from_ps(at.as_ps() + (stop.as_ps() - at.as_ps()) / 2);
+    let skip = left_out(name);
     let trace = full.trace().unwrap();
     for reference in trace.columns() {
         let reference = reference.to_string();
+        if skip.contains(&reference) {
+            continue;
+        }
         if column(&full, &reference)
             .iter()
             .all(|&v| v == column(&full, &reference)[0])
@@ -347,18 +327,11 @@ fn a_short_dead_time_locks_the_bridge() {
     locks_back_to_full_physics("hb-zero-dead-time", &turning_on);
 }
 
-/// Guard 2 on the first flip: one slow turn-on through 1 Mohm, one turn-off into an
-/// unclamped winding, which only the dropped capacitances would hold, and gates whose
-/// turn-off delay moves the on-time.
+/// Guard 2 on the first flip: one slow turn-on through 1 Mohm, and gates whose turn-off delay
+/// moves the on-time.
 #[test]
 fn a_slow_or_lone_edge_locks_the_switch() {
-    for name in [
-        "single-slow-flip",
-        "inductive-single-off",
-        "slow-gate-delay",
-        "slow-gate-490",
-        "pwm-miller-60v-inductive",
-    ] {
+    for name in ["single-slow-flip", "slow-gate-delay", "slow-gate-490"] {
         locks_back_to_full_physics(name, &[("q1", SwitchGuard::Edge)]);
     }
 }
@@ -384,11 +357,15 @@ fn an_overlap_locks_the_bridge() {
 /// rating, at a flip or at any accepted point. On a 1 ms filter and a 100 ms period, the
 /// clamped inductive estimate of a resistive edge would have warned where full physics stays
 /// quiet. A switch held on whose conduction heats the filter past 80% locks while it is on.
+/// On `heat-one-step`, a 500 us pulse taken in one step locks at its end, and the slow
+/// turn-off that full physics then runs takes the filter to 1.07 W, under the 1.1 W rating:
+/// the filter holds no estimate of the turn-on's heat, so nothing there warns.
 #[test]
 fn edge_heat_near_the_rating_locks_the_switch() {
     locks_back_to_full_physics("pwm-miller-60v", &[("q1", SwitchGuard::Heat)]);
     locks_back_to_full_physics("short-tau-power", &[("q1", SwitchGuard::Heat)]);
     locks_back_to_full_physics("on-heat", &[("q1", SwitchGuard::Heat)]);
+    locks_back_to_full_physics("heat-one-step", &[("q1", SwitchGuard::Heat)]);
 }
 
 /// Guard 1: a BJT whose high-injection roll-off keeps it in the forward-active region, its
@@ -422,6 +399,15 @@ fn over_current_and_back_feed_lock_the_switch() {
     locks_back_to_full_physics("switch-backfeed", &[("q1", SwitchGuard::BackFeed)]);
 }
 
+/// `name` never enters, so its run is full physics bit for bit.
+fn never_enters(name: &str) {
+    let netlist = fixture(name);
+    let full = orbe_engine::simulate(&netlist);
+    let (short, log) = shortcut(&netlist);
+    assert_eq!(log, [], "{name}");
+    assert_same_bits(name, &full, &short);
+}
+
 /// A transistor with no stiff driver never enters, so its run is full physics bit for bit: an
 /// op-amp on the gate, a level shifter's gate on a rail with its source driven, a capacitor on
 /// the gate. Nor does one whose drain has no DC path to ground while the switches are off:
@@ -435,11 +421,56 @@ fn a_transistor_without_a_stiff_driver_runs_full_physics() {
         "series-pair",
         "cascode",
     ] {
-        let netlist = fixture(name);
-        let full = orbe_engine::simulate(&netlist);
-        let (short, log) = shortcut(&netlist);
-        assert_eq!(log, [], "{name}");
-        assert_same_bits(name, &full, &short);
+        never_enters(name);
+    }
+}
+
+/// An inductor holds its current through an edge, so it holds no drain. A drain that only an
+/// inductor and diodes reach, a winding with a flyback diode or a bridge's load, never enters,
+/// and nor does one where a winding would ring against the dropped capacitance through the
+/// resistor across it. Without its capacitance the damped winding's turn-off kicks its 1.2 A
+/// into 2 kohm, where full physics rings below ground through the body diode.
+#[test]
+fn a_drain_an_inductor_holds_runs_full_physics() {
+    for name in [
+        "hb-20k-fast",
+        "motor-pwm-490",
+        "motor-pwm-490-damped",
+        "motor-rheostat",
+        "inductive-single-off",
+        "pwm-miller-60v-inductive",
+        "damped-inductor-off",
+        "damped-inductor-rated",
+    ] {
+        never_enters(name);
+    }
+}
+
+/// A switch whose drain another transistor shares that is not a switch never enters, since no
+/// guard sees that one's edges: a bootstrapped high-side NMOS, whose source is the drain of
+/// the low side, turns on 20 ns after the low side's slow turn-off and shoots 272 A through.
+#[test]
+fn a_switch_whose_partner_is_not_one_runs_full_physics() {
+    never_enters("hb-nmos-high-side");
+}
+
+/// A drain that only a large resistor, an open switch or relay contact, or a switch that opens
+/// later holds settles through it for longer than an edge may take, so both switches of the
+/// series pair lock at their first flip, before full physics' charge lifts the drain past the
+/// body diode.
+#[test]
+fn a_drain_a_weak_path_holds_locks_at_its_first_flip() {
+    for name in [
+        "series-pair-bleed-100k",
+        "series-pair-bleed-10m",
+        "series-pair-open-switch",
+        "series-pair-open-relay",
+        "series-pair-switch-opens",
+    ] {
+        locks_back_to_full_physics(
+            name,
+            &[("qn", SwitchGuard::Edge), ("qp", SwitchGuard::Edge)],
+        );
     }
 }
 
@@ -447,7 +478,7 @@ fn a_transistor_without_a_stiff_driver_runs_full_physics() {
 /// it enters again.
 #[test]
 fn a_watch_runs_the_switch_on_full_physics() {
-    let netlist = fixture("motor-pwm-490-damped");
+    let netlist = fixture("rheostat-load");
     let mut session = Session::open_shortcut(netlist).unwrap();
     let q1 = Name::new("q1").unwrap();
     let mode = |session: &Session| {
@@ -559,11 +590,11 @@ impl Rng {
     }
 }
 
-/// A session on `motor-rheostat` advanced in seeded calls, with the rheostat moved at a seeded
+/// A session on `rheostat-load` advanced in seeded calls, with the rheostat moved at a seeded
 /// time, reads what a batch run with that move appended holds: each row it stands on bit for
 /// bit, its warnings, its last row and its record of the switch.
 fn split_reads_the_batch(seed: u64) {
-    let netlist = fixture("motor-rheostat");
+    let netlist = fixture("rheostat-load");
     let stop = 12_000_000_000u64;
     const ROW: u64 = 10_000_000;
     let mut rng = Rng(seed);
@@ -720,7 +751,7 @@ fn chunked_reads_the_batch(name: &str, seed: u64) {
 fn chunked_calls_read_the_batch_through_each_lock() {
     for (k, name) in [
         "hb-zero-dead-time",
-        "inductive-single-off",
+        "series-pair-bleed-100k",
         "short-tau-power",
         "on-heat",
         "chatter-cascade",

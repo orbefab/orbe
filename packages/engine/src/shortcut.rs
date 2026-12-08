@@ -29,18 +29,27 @@
 //!    than 0.1% of the run. In a bridge, three times the longer of the turning-on switch's edge
 //!    and its partner's last turn-off edge must fit in the dead time between them, as this
 //!    restart's flips have it.
-//! 3. Heat and current. The current at 80% of its rating trips it. Each edge it leaves out adds
-//!    an estimate of its heat to the power rating's filter, and the switch trips when the
-//!    filter, with the most the edges' heat may be over that estimate, reaches 80% of the rating,
-//!    or an edge's peak power reaches 80% of an instant limit. So no estimate warns.
+//! 3. Heat and current. The current at 80% of its rating trips it. The power rating's filter
+//!    takes only the heat the switch's static law carries, never an estimate of an edge's, so
+//!    the shortcut cannot warn where full physics does not. The switch trips when the filter,
+//!    with the most its edges' heat may be, reaches 80% of the rating, or an edge's peak power
+//!    reaches 80% of an instant limit.
 //! 4. Faults. Two switches on one drain both on, current back through an on switch past its
 //!    body diode's drop, or a transistor that conducts backwards.
 //! 5. Watching. A switch on a net a caller watches runs full physics while the watch lasts.
 //! 6. ADC. A switch whose pins reach a chip's analog input through resistors alone never
 //!    enters.
+//! 7. Solve. A solve with capacitances open that does not converge locks every switch still in
+//!    the shortcut, and the solve runs again on full physics.
 //!
-//! A switch whose drain or collector has no DC path to ground once every switch is off never
-//! enters either, because only its capacitances hold that net there.
+//! A switch's drain or collector must be held by resistors while every transistor on it is off,
+//! or only the capacitances it drops would hold that net. So a switch never enters when that
+//! net has no resistive path to a rail, counting each switch or relay contact at its open
+//! resistance and each inductor as open, since an inductor holds its current through an edge,
+//! or when an inductor there would ring against the dropped capacitance. The time the net
+//! takes to settle through that path counts in each of its edges. Nor does a switch enter whose
+//! drain or collector another transistor shares that is not a switch, since no guard sees that
+//! one's edges.
 //!
 //! Unwired: only a test, or `orbe-run --shortcut` in a build with the `switch-shortcut`
 //! feature, builds [`Switches`].
@@ -143,6 +152,8 @@ pub enum Guard {
     Partner,
     /// A restart that kept locking switches.
     Chatter,
+    /// A solve with capacitances open did not converge.
+    Solve,
 }
 
 /// One change of a switch's mode, for the record of when each part ran the shortcut.
@@ -221,9 +232,12 @@ struct Switch {
     /// The capacitance on its drain or collector that the load current charges as it turns
     /// off, in farad: its own `CDS + CGD` or `CJC` and that of each switch on the same net.
     c_out: f64,
+    /// The time its drain or collector takes to settle through the resistors that hold it,
+    /// in seconds: their resistance times the capacitance the shortcut drops there.
+    settle: f64,
     /// Each of its capacitances, by index in `Stores`.
     stores: Vec<usize>,
-    /// The switches on its drain or collector.
+    /// The switches on its drain or collector, which enter and watch with it.
     bridge: Vec<usize>,
     /// The switches it locks with: those on its drain or collector, and those sharing its gate.
     partners: Vec<usize>,
@@ -242,12 +256,10 @@ pub(crate) struct Switches {
 /// One edge the shortcut leaves out, as [`Switches::edge`] estimates it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Edge {
-    /// From the driver's step to the end of the drain's or collector's swing, in seconds. It
-    /// is also how far the edge may move the switch's output from the driver's step, which the
-    /// shortcut puts at the step.
+    /// From the driver's step to the end of the drain's or collector's swing, and on through
+    /// its settling on the resistors that hold it, in seconds. It is also how far the edge may
+    /// move the switch's output from the driver's step, which the shortcut puts at the step.
     seconds: f64,
-    /// Its heat, in joule: the clamped inductive edge's `V * I * t / 2` over its swing.
-    joules: f64,
     /// The most its heat may be, in joule: `V * I` over the whole edge.
     bound: f64,
     /// The most its power may be, in watt.
@@ -276,9 +288,8 @@ struct State {
     /// Its last turn-off in the shortcut, and how long that edge took, in seconds.
     off_at: Option<Time>,
     off_edge: f64,
-    /// The edges' heat in the power rating's filter, in watt, at `heat_at`: the estimate it
-    /// holds, and the most it may be.
-    heat_est: f64,
+    /// The most heat the edges it left out may have put in the power rating's filter, in
+    /// watt, at `heat_at`. The filter holds none of it.
     heat_most: f64,
     heat_at: Time,
 }
@@ -295,7 +306,6 @@ impl State {
         drift: 0.0,
         off_at: None,
         off_edge: 0.0,
-        heat_est: 0.0,
         heat_most: 0.0,
         heat_at: Time::ZERO,
     };
@@ -304,10 +314,11 @@ impl State {
         matches!(self.mode, Mode::On | Mode::Off) && !self.watched
     }
 
-    /// The most the edges' heat may be over the estimate the filter holds, in watt, at `at`.
+    /// The most heat the edges may have put in the filter, which it does not hold, in watt, at
+    /// `at`.
     fn heat_margin(&self, tau: f64, at: Time) -> f64 {
         let seconds = (at.as_ps() - self.heat_at.as_ps()) as f64 / 1e12;
-        (self.heat_most - self.heat_est) * libm::exp(-seconds / tau)
+        self.heat_most * libm::exp(-seconds / tau)
     }
 }
 
@@ -360,8 +371,6 @@ pub(crate) struct Flipped {
     pub(crate) held: Held,
     /// Each switch a guard tripped on, with the guard.
     pub(crate) trips: Vec<(usize, Guard)>,
-    /// Each edge's estimated heat, by the power rating's watch it adds to: `(watch, joules)`.
-    pub(crate) heat: Vec<(usize, f64)>,
 }
 
 impl Switches {
@@ -374,8 +383,9 @@ impl Switches {
     /// are other MOSFET gates on an `nmos` or `pmos` gate's drive. Anything else there, a
     /// capacitor, a diode, an op-amp, a regulator, a potentiometer or a resistor a world quantity
     /// drives, keeps it out. So does an analog input of a chip that its pins reach through
-    /// resistors alone, and a drain or collector with no DC path to ground while every
-    /// transistor is off.
+    /// resistors alone, a drain or collector that resistors do not hold while every transistor
+    /// on it is off, as [`stiffness`] finds, and one another transistor shares that is not a
+    /// switch.
     pub(crate) fn new(
         circuit: &Circuit,
         stores: &Stores,
@@ -385,7 +395,6 @@ impl Switches {
         let netlist = &circuit.netlist;
         let rails = fixed_rails(netlist);
         let sampled = sampled_nets(circuit);
-        let held = held_nets(netlist);
         let mut list = Vec::new();
         let mut gates_of: Vec<Vec<PartId>> = Vec::new();
         for (id, part) in netlist.parts() {
@@ -402,9 +411,6 @@ impl Switches {
                 .try_into()
                 .expect("a transistor has three pins");
             if !rails[pins[2].index()] || pins[0] == pins[1] || pins[1] == pins[2] {
-                continue;
-            }
-            if !held[pins[0].index()] {
                 continue;
             }
             let Some(drive) = trace_drive(circuit, &rails, id, kind, pins) else {
@@ -433,6 +439,7 @@ impl Switches {
                 r_g: drive.r_g,
                 c_iss: drive.c_iss,
                 c_out: 0.0,
+                settle: 0.0,
                 stores: (0..stores.len())
                     .filter(|&k| stores.part(k) == id.index())
                     .collect(),
@@ -445,6 +452,52 @@ impl Switches {
             });
             gates_of.push(drive.gates);
         }
+        // Keep the switches whose drain or collector resistors hold, as their shortcut drops
+        // the capacitances of every switch there, and no other transistor shares.
+        let mut keep = vec![true; list.len()];
+        loop {
+            let parts: Vec<PartId> = (0..list.len())
+                .filter(|&k| keep[k])
+                .map(|k| list[k].part)
+                .collect();
+            let mut changed = false;
+            for k in 0..list.len() {
+                if !keep[k] {
+                    continue;
+                }
+                let drain = list[k].pins[0];
+                let shared = netlist.parts().any(|(other, part)| {
+                    other != list[k].part
+                        && channel(&part.model).is_some_and(|ends| ends.contains(&drain))
+                        && !parts.contains(&other)
+                });
+                let held = !shared && {
+                    let found = stiffness(netlist, drain);
+                    let dropped: f64 = (0..list.len())
+                        .filter(|&j| keep[j] && found.nets.contains(&list[j].pins[0]))
+                        .map(|j| output_charge(&netlist.part(list[j].part).model))
+                        .sum();
+                    list[k].settle = found.ohms * dropped;
+                    // A parallel RLC rings unless R < sqrt(L / C) / 2.
+                    found.ohms.is_finite()
+                        && found
+                            .inductors
+                            .iter()
+                            .all(|&henry| under(2.0 * found.ohms, (henry / dropped).sqrt()))
+                };
+                if !held {
+                    keep[k] = false;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut kept = keep.iter();
+        list.retain(|_| *kept.next().expect("one flag a switch"));
+        let mut kept = keep.iter();
+        gates_of.retain(|_| *kept.next().expect("one flag a switch"));
         // The gates found on a drive are parts. Keep those that are switches, by index.
         let gates: Vec<Vec<usize>> = gates_of
             .iter()
@@ -561,7 +614,8 @@ impl Switches {
         }
     }
 
-    /// The state the run starts the shortcut from: each switch that may enter at `at` does.
+    /// The state the run starts the shortcut from: each switch that may enter at `at` does,
+    /// with every switch on its drain or collector, so a guard sees both sides of a bridge.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn enter(
         &self,
@@ -573,24 +627,37 @@ impl Switches {
         chips: &[chip::State],
         events: &mut Vec<SwitchEvent>,
     ) {
+        let ready: Vec<Option<Mode>> = self
+            .list
+            .iter()
+            .zip(&held.states)
+            .map(|(switch, state)| {
+                if state.mode != Mode::Full || state.watched {
+                    return None;
+                }
+                self.stiff(switch, circuit, cores, chips)?;
+                let reading = self.read(switch, circuit, x);
+                if !reading.settled || reading.back || self.over_current(switch, &reading) {
+                    return None;
+                }
+                match (reading.on, reading.off) {
+                    (true, _) => Some(Mode::On),
+                    (_, true) => Some(Mode::Off),
+                    _ => None,
+                }
+            })
+            .collect();
         let mut entered = false;
         for (k, switch) in self.list.iter().enumerate() {
+            let Some(mode) = ready[k] else { continue };
+            let together = switch
+                .bridge
+                .iter()
+                .all(|&j| ready[j].is_some() || held.states[j].shortcut());
+            if !together {
+                continue;
+            }
             let state = &mut held.states[k];
-            if state.mode != Mode::Full || state.watched {
-                continue;
-            }
-            if self.stiff(switch, circuit, cores, chips).is_none() {
-                continue;
-            }
-            let reading = self.read(switch, circuit, x);
-            if !reading.settled || reading.back || self.over_current(switch, &reading) {
-                continue;
-            }
-            let mode = match (reading.on, reading.off) {
-                (true, _) => Mode::On,
-                (_, true) => Mode::Off,
-                _ => continue,
-            };
             *state = State {
                 mode,
                 entered: at,
@@ -670,8 +737,8 @@ impl Switches {
         None
     }
 
-    /// The switches whose power rating's filter, with the most their edges' heat may be over the
-    /// estimate it holds, reaches 80% of the rating at an accepted point `at`.
+    /// The switches whose power rating's filter, with the most heat their edges may have put
+    /// there, reaches 80% of the rating at an accepted point `at`.
     pub(crate) fn heat_trips(
         &self,
         held: &Held,
@@ -751,7 +818,6 @@ impl Switches {
     ) -> Flipped {
         let mut held = prior.clone();
         let mut trips = Vec::new();
-        let mut heat = Vec::new();
         // The edge of each switch that flips here.
         let mut flipped: Vec<Option<Edge>> = vec![None; self.list.len()];
         let seconds = |from: Time, to: Time| (to.as_ps() - from.as_ps()) as f64 / 1e12;
@@ -822,17 +888,13 @@ impl Switches {
                 }
                 if let (Some(tau), Some(filter)) = (rating.tau, rating.filter) {
                     let decay = libm::exp(-seconds(state.heat_at, at) / tau);
-                    let est = state.heat_est * decay + edge.joules / tau;
                     let most = state.heat_most * decay + edge.bound / tau;
-                    let level = ratings.heat_at(filter) + edge.joules / tau + (most - est);
-                    if !under(level, RATING_SHARE * rating.max) {
+                    if !under(ratings.heat_at(filter) + most, RATING_SHARE * rating.max) {
                         trips.push((k, Guard::Heat));
                         continue;
                     }
-                    next.heat_est = est;
                     next.heat_most = most;
                     next.heat_at = at;
-                    heat.push((filter, edge.joules));
                 }
             }
             next.shortest = shortest;
@@ -875,15 +937,13 @@ impl Switches {
         }
         trips.sort_by_key(|&(k, _)| k);
         trips.dedup_by_key(|&mut (k, _)| k);
-        if !trips.is_empty() {
-            heat.clear();
-        }
-        Flipped { held, trips, heat }
+        Flipped { held, trips }
     }
 
-    /// Marks each switch with a pin on one of `nets` watched, and every other one not. A switch
-    /// the watch takes out of the shortcut runs full physics from here, and one whose watch ended
-    /// may enter again at the next accepted point where it may. Whether the solve changes.
+    /// Marks each switch with a pin on one of `nets` watched, with the switches on its drain or
+    /// collector, and every other one not. A switch the watch takes out of the shortcut runs
+    /// full physics from here, and one whose watch ended may enter again at the next accepted
+    /// point where it may. Whether the solve changes.
     #[cfg_attr(not(any(test, feature = "switch-shortcut")), allow(dead_code))]
     pub(crate) fn watch(
         &self,
@@ -894,8 +954,9 @@ impl Switches {
         events: &mut Vec<SwitchEvent>,
     ) -> bool {
         let dropped = held.dropped.clone();
+        let on = |k: usize| self.list[k].pins.iter().any(|net| nets.contains(net));
         for (k, switch) in self.list.iter().enumerate() {
-            let watched = switch.pins.iter().any(|net| nets.contains(net));
+            let watched = on(k) || switch.bridge.iter().any(|&j| on(j));
             let state = &mut held.states[k];
             if watched && state.shortcut() {
                 *state = State {
@@ -963,11 +1024,11 @@ impl Switches {
             Model::Pnp(b) => bjt_edge(&b.0, &drive, after.ib),
             _ => unreachable!("a switch is a transistor"),
         };
-        let seconds = delay + swing;
+        // The drain or collector settles through the resistors that hold it after the swing.
+        let seconds = delay + swing + switch.settle;
         let peak = volts * amps;
         Edge {
             seconds,
-            joules: peak * swing / 2.0,
             bound: peak * seconds,
             peak,
         }
@@ -1167,41 +1228,140 @@ fn mos_output(mosfet: &Mosfet) -> f64 {
     mosfet.drain_source_capacitance.si.get() + mosfet.gate_drain_capacitance.si.get()
 }
 
-/// By net, whether it has a DC path to ground while every transistor, capacitor, diode and
-/// chip pin carries nothing: through resistors, potentiometers, inductors, voltage sources,
-/// switches and relays alone. A net without one floats on its capacitances when the switches
-/// on it are off, and only full physics holds it there.
-fn held_nets(netlist: &Netlist) -> Vec<bool> {
-    let mut held = vec![false; netlist.nets().len()];
-    held[NetId::GROUND.index()] = true;
-    loop {
-        let mut grew = false;
-        for (_, part) in netlist.parts() {
-            let groups: [&[NetId]; 2] = match &part.model {
-                Model::Resistor(r) => [&r.pins, &[]],
-                Model::Potentiometer(p) => [&p.pins, &[]],
-                Model::Inductor(l) => [&l.pins, &[]],
-                Model::VoltageSource(v) => [&v.pins, &[]],
-                Model::Switch(s) => [&s.pins, &[]],
-                // The coil, and the contacts apart from it.
-                Model::Relay(r) => [&r.pins[..2], &r.pins[2..]],
-                _ => continue,
-            };
-            for joined in groups {
-                if joined.iter().any(|net| held[net.index()]) {
-                    for net in joined {
-                        if !held[net.index()] {
-                            held[net.index()] = true;
-                            grew = true;
-                        }
-                    }
+/// A transistor's drain and source, or collector and emitter: the pins its channel joins.
+fn channel(model: &Model) -> Option<[NetId; 2]> {
+    match model {
+        Model::Nmos(_) | Model::Pmos(_) | Model::Npn(_) | Model::Pnp(_) => {
+            let pins = model.pins();
+            Some([pins[0], pins[2]])
+        }
+        _ => None,
+    }
+}
+
+/// How resistors hold a net while every transistor, capacitor, diode and chip pin on it
+/// carries nothing, as [`stiffness`] finds.
+struct Stiffness {
+    /// Ohm from the net to the rails, every voltage source shorted. Infinite when it has no
+    /// such path.
+    ohms: f64,
+    /// The nets it reaches through resistors and sources, short of a rail, itself included.
+    nets: Vec<NetId>,
+    /// The inductance of each inductor or relay coil on one of `nets`, in henry. An inductor
+    /// holds its current through an edge, so it holds no net, and it rings against a
+    /// capacitance that the resistors do not damp.
+    inductors: Vec<f64>,
+}
+
+/// How `net` is held through an edge. Resistors, potentiometers, switches, relay contacts and
+/// the series resistance of sources hold it, and ideal voltage sources tie their nets. Each
+/// switch and relay contact counts at the larger of its open and closed resistance and each
+/// potentiometer leg at the whole track, since either may be so at the edge. A resistor a
+/// world quantity drives counts as open.
+fn stiffness(netlist: &Netlist, net: NetId) -> Stiffness {
+    let n = netlist.nets().len();
+    // Nets an ideal source ties share a class. The class of ground is the rail.
+    let mut class: Vec<usize> = (0..n).collect();
+    fn root(class: &mut [usize], k: usize) -> usize {
+        let mut k = k;
+        while class[k] != k {
+            class[k] = class[class[k]];
+            k = class[k];
+        }
+        k
+    }
+    let mut resistors: Vec<(NetId, NetId, f64)> = Vec::new();
+    let mut coils: Vec<([NetId; 2], f64)> = Vec::new();
+    for (_, part) in netlist.parts() {
+        match &part.model {
+            Model::Resistor(r) => {
+                if let Param::Fixed(value) = &r.resistance {
+                    resistors.push((r.pins[0], r.pins[1], value.si.get()));
                 }
             }
-        }
-        if !grew {
-            return held;
+            Model::Potentiometer(p) => {
+                let whole = p.resistance.si.get();
+                resistors.push((p.pins[0], p.pins[1], whole));
+                resistors.push((p.pins[1], p.pins[2], whole));
+            }
+            Model::Switch(s) => {
+                let most = s.on_resistance.si.get().max(s.off_resistance.si.get());
+                resistors.push((s.pins[0], s.pins[1], most));
+            }
+            Model::Relay(r) => {
+                let most = r.on_resistance.si.get().max(r.off_resistance.si.get());
+                resistors.push((r.pins[2], r.pins[3], most));
+                resistors.push((r.pins[2], r.pins[4], most));
+                coils.push(([r.pins[0], r.pins[1]], r.inductance.si.get()));
+            }
+            Model::VoltageSource(v) => match &v.series_resistance {
+                Some(ohms) => resistors.push((v.pins[0], v.pins[1], ohms.si.get())),
+                None => {
+                    let (a, b) = (
+                        root(&mut class, v.pins[0].index()),
+                        root(&mut class, v.pins[1].index()),
+                    );
+                    class[a] = b;
+                }
+            },
+            Model::Inductor(l) => coils.push((l.pins, l.inductance.si.get())),
+            _ => {}
         }
     }
+    let rail = root(&mut class, NetId::GROUND.index());
+    let start = root(&mut class, net.index());
+    let mut found = Stiffness {
+        ohms: 0.0,
+        nets: Vec::new(),
+        inductors: Vec::new(),
+    };
+    if start == rail {
+        return found;
+    }
+    // The classes `net` reaches through resistors, short of the rail, `start` first.
+    let mut reached = vec![start];
+    let mut branches: Vec<Branch> = Vec::new();
+    let mut next = 0;
+    while next < reached.len() {
+        let here = reached[next];
+        next += 1;
+        for &(a, b, ohms) in &resistors {
+            let (ra, rb) = (root(&mut class, a.index()), root(&mut class, b.index()));
+            let far = match (ra == here, rb == here) {
+                (true, false) => rb,
+                (false, true) => ra,
+                _ => continue,
+            };
+            // Each branch is listed once, from the class met first.
+            if reached[..next - 1].contains(&far) {
+                continue;
+            }
+            let b = match far == rail {
+                true => None,
+                false => Some(reached.iter().position(|&c| c == far).unwrap_or_else(|| {
+                    reached.push(far);
+                    reached.len() - 1
+                })),
+            };
+            branches.push(Branch {
+                a: next - 1,
+                b,
+                g: [1.0 / ohms; 2],
+            });
+        }
+    }
+    for (id, _) in netlist.nets() {
+        if reached.contains(&root(&mut class, id.index())) {
+            found.nets.push(id);
+        }
+    }
+    for (pins, henry) in coils {
+        if pins.iter().any(|pin| found.nets.contains(pin)) {
+            found.inductors.push(henry);
+        }
+    }
+    found.ohms = thevenin(reached.len(), &branches, 0);
+    found
 }
 
 /// By net, whether it is a fixed rail: ground, or a net an ideal constant voltage source holds
@@ -1566,20 +1726,16 @@ mod tests {
         assert!((thevenin(2, &branches, 0) - 1000.0).abs() < 1e-9);
     }
 
-    /// The heat of the edges the shortcut leaves out reaches the power rating's filter. On a
-    /// clamped inductive load whose edges make nine tenths of the switch's heat, the filter
-    /// stands at 7 ms, before the edges' delays lock the switch, at full physics' level or up to
-    /// a quarter over it, as the estimate takes the edge at its slowest.
+    /// The power rating's filter holds only heat full physics also has. On a resistive load
+    /// whose slow edges make most of the switch's heat, the filter stands at 3 ms, before the
+    /// heat guard locks the switch, below full physics' level, and the edges the guard counts
+    /// cover the gap.
     #[test]
-    fn edge_heat_reaches_the_power_rating() {
+    fn the_power_rating_holds_no_edge_estimate() {
         use crate::session::{BUDGET, Budget, Session};
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/circuit/shortcut/pwm-miller-60v-inductive/netlist.json"
-        );
-        let netlist = crate::netlist::parse(&std::fs::read(path).unwrap()).unwrap();
+        let netlist = fixture("pwm-miller-60v");
         let power: Ref = "#q1.p".parse().unwrap();
-        let end = Time::from_ps(7_000_000_000);
+        let end = Time::from_ps(3_000_000_000);
         let mut full = Session::open(netlist.clone()).unwrap();
         full.advance_to(end);
         let budget = Budget {
@@ -1599,6 +1755,66 @@ mod tests {
             full.heat_level(&power).unwrap(),
             short.heat_level(&power).unwrap(),
         );
-        assert!(full <= short && short <= 1.25 * full, "{short} vs {full}");
+        assert!(short < full, "{short} vs {full}");
+    }
+
+    fn fixture(name: &str) -> Netlist {
+        let path = format!(
+            "{}/tests/circuit/shortcut/{name}/netlist.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        crate::netlist::parse(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    /// Each diagnostic's code and parts, sorted.
+    type Findings = Vec<(String, Vec<Ref>)>;
+
+    /// `name` run with the shortcut and `budget`, to its end, and its findings.
+    fn run_with(
+        name: &str,
+        budget: crate::session::Budget,
+    ) -> (crate::session::Status, Vec<SwitchEvent>, Findings) {
+        use crate::session::Session;
+        let mut session = Session::open_with(fixture(name), budget).unwrap();
+        let status = session.advance_to(Time::from_ps(u64::MAX));
+        let mut found: Findings = session
+            .diagnostics()
+            .iter()
+            .map(|d| (d.code().to_string(), d.refs()))
+            .collect();
+        found.sort();
+        (status, session.switch_log().to_vec(), found)
+    }
+
+    /// Guard 7: a restart with capacitances open that does not converge locks every switch in
+    /// the shortcut, and is solved again on full physics, where it converges, so the run ends
+    /// where full physics' does and warns as it does. A test budget of one Newton iteration
+    /// for each rung of a restart with capacitances open makes the restart at the first
+    /// turn-on, 1 ms in, fail.
+    #[test]
+    fn a_restart_that_fails_with_capacitances_open_falls_back() {
+        use crate::session::{BUDGET, Budget, Status};
+        let full = run_with("bjt-buzzer", BUDGET);
+        assert_eq!(full.0, Status::Stopped);
+        let budget = Budget {
+            shortcut: true,
+            open_restart: Some(1),
+            ..BUDGET
+        };
+        let (status, log, found) = run_with("bjt-buzzer", budget);
+        assert_eq!(status, Status::Stopped);
+        let changes: Vec<(Time, SwitchChange)> =
+            log.iter().map(|event| (event.at, event.change)).collect();
+        assert_eq!(
+            changes,
+            [
+                (Time::ZERO, SwitchChange::Entered(Mode::Off)),
+                (
+                    Time::from_ps(1_000_000_000),
+                    SwitchChange::Locked(Guard::Solve)
+                ),
+            ]
+        );
+        assert_eq!(found, full.2);
     }
 }

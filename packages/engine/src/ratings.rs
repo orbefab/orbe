@@ -624,15 +624,6 @@ impl Ratings {
             .map_or(0.0, |heat| heat.filter.level)
     }
 
-    /// Adds `joules` of heat to watch `k`'s thermal filter at its last sample, as a mean filter
-    /// takes an impulse: the level rises by the energy over the time constant. A guarded switch
-    /// adds the heat of each edge it leaves out this way.
-    pub(crate) fn add_heat(&mut self, k: usize, joules: f64) {
-        if let Some(heat) = &mut self.watches[k].heat {
-            heat.filter.level += joules / (heat.filter.tau_ps / 1e12);
-        }
-    }
-
     /// The level of the thermal filter of the power rating on `quantity`, in watts.
     #[cfg(test)]
     pub(crate) fn heat_level(&self, quantity: &Ref) -> Option<f64> {

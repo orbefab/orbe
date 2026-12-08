@@ -290,19 +290,18 @@
       }
     },
     {
-      "name": "l_load",
-      "kind": "inductor",
+      "name": "r_load",
+      "kind": "resistor",
       "pins": {
         "a": "mid",
         "b": "gnd"
       },
-      "inductance": {
-        "value": 0.001,
-        "unit": "H"
-      },
-      "series_resistance": {
-        "value": 2.0,
+      "resistance": {
+        "value": 4.8,
         "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
       }
     }
   ]

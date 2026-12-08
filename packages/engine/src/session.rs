@@ -126,7 +126,9 @@ const MAX_STEPS: u64 = 100_000_000;
 /// the step limit, or `work` to end a run at the work limit.
 ///
 /// `shortcut` lets transistors run as a guarded switch, as [`crate::shortcut`] says. Only a test
-/// sets it, or `orbe-run --shortcut` in a build with the `switch-shortcut` feature.
+/// sets it, or `orbe-run --shortcut` in a build with the `switch-shortcut` feature. A test sets
+/// `open_restart` to give each rung of a restart solve with a switch's capacitances open its own
+/// budget, so that solve alone fails.
 #[derive(Clone, Copy)]
 pub(crate) struct Budget {
     pub(crate) step: u32,
@@ -136,6 +138,17 @@ pub(crate) struct Budget {
     pub(crate) steps: u64,
     pub(crate) work: u64,
     pub(crate) shortcut: bool,
+    pub(crate) open_restart: Option<u32>,
+}
+
+impl Budget {
+    /// The budget of each rung of a restart solve with `dropped` capacitances open.
+    fn restart_with(&self, dropped: &[PartId]) -> u32 {
+        match dropped.is_empty() {
+            true => self.restart,
+            false => self.open_restart.unwrap_or(self.restart),
+        }
+    }
 }
 
 pub(crate) const BUDGET: Budget = Budget {
@@ -146,6 +159,7 @@ pub(crate) const BUDGET: Budget = Budget {
     steps: MAX_STEPS,
     work: STEP_WORK,
     shortcut: false,
+    open_restart: None,
 };
 
 /// The whole state a step starts from. Replaced, never mutated, on accept. A retry, a
@@ -823,7 +837,8 @@ impl Session {
                 switches: held,
                 ..accepted
             },
-            true => match restart_holding(
+            true => match restart_falling_back(
+                switches,
                 &self.circuit,
                 &mut self.solver,
                 &self.columns,
@@ -831,7 +846,8 @@ impl Session {
                 &accepted,
                 held,
                 self.actives.cores(),
-                self.budget.restart,
+                &self.budget,
+                &mut self.switch_log,
             ) {
                 Ok(restarted) => restarted,
                 Err(fault) => {
@@ -1746,7 +1762,7 @@ impl Session {
                 self.budget.step,
             );
             let solved = self.solver.solves.total() - solves;
-            match tried {
+            let fault = match tried {
                 Ok(converged) => {
                     let past = if euler { &Past::Start } else { &from.past };
                     let error = lte::error(
@@ -1819,7 +1835,8 @@ impl Session {
                         if !trips.is_empty() {
                             let mut held = from.switches.clone();
                             switches.lock(&mut held, &trips, circuit, from.at, &mut switch_events);
-                            let restarted = restart_holding(
+                            let restarted = restart_falling_back(
+                                switches,
                                 circuit,
                                 &mut self.solver,
                                 &self.columns,
@@ -1827,7 +1844,8 @@ impl Session {
                                 from,
                                 held,
                                 cores,
-                                self.budget.restart,
+                                &self.budget,
+                                &mut switch_events,
                             )?;
                             replaced = Some(Box::new(restarted));
                             plan = Plan::RESTART;
@@ -1862,17 +1880,17 @@ impl Session {
                 }
                 Err(Failure::Singular { row }) => {
                     self.stats.failed_iterations += solved;
-                    return Err(Diagnostic::SolverSingular {
+                    Diagnostic::SolverSingular {
                         at,
                         unknown: circuit.layout.describe(&circuit.netlist, row),
-                    });
+                    }
                 }
                 Err(Failure::NonFinite { row }) => {
                     self.stats.failed_iterations += solved;
-                    return Err(Diagnostic::SolverNonFinite {
+                    Diagnostic::SolverNonFinite {
                         at,
                         unknown: circuit.layout.describe(&circuit.netlist, row),
-                    });
+                    }
                 }
                 Err(Failure::Stalled(stall)) => {
                     self.stats.stalls += 1;
@@ -1891,16 +1909,42 @@ impl Session {
                         euler = true;
                         continue;
                     }
-                    return Err(Diagnostic::SolverConvergence {
+                    Diagnostic::SolverConvergence {
                         at: from.at,
                         unknown: stall.offender.describe(circuit),
                         iterations,
                         gmin: None,
                         source_scale: 1.0,
                         solve: Solve::Step { step_ps: h },
-                    });
+                    }
                 }
-            }
+            };
+            // A step with capacitances open that fails locks every switch still in the
+            // shortcut, and the step is solved again on full physics from a restart where it
+            // started.
+            let Some(switches) = self
+                .switches
+                .as_ref()
+                .filter(|_| !from.switches.dropped.is_empty())
+            else {
+                return Err(fault);
+            };
+            let mut held = from.switches.clone();
+            let trips = switches.all_in(&held, shortcut::Guard::Solve);
+            switches.lock(&mut held, &trips, circuit, from.at, &mut switch_events);
+            let restarted = restart_holding(
+                circuit,
+                &mut self.solver,
+                &self.columns,
+                &self.stores,
+                from,
+                held,
+                cores,
+                self.budget.restart,
+            )?;
+            replaced = Some(Box::new(restarted));
+            plan = Plan::RESTART;
+            euler = false;
         }
     }
 
@@ -2053,7 +2097,7 @@ impl Session {
                 self.actives.cores(),
                 &switched_on_landing,
                 &levels,
-                self.budget.restart,
+                self.budget.restart_with(&accepted.switches.dropped),
                 &accepted.switches.dropped,
             )
             .and_then(|held| {
@@ -2068,45 +2112,48 @@ impl Session {
             });
             self.stats.restart_iterations += self.solver.solves.total() - solves;
             self.predictor.restarted();
-            let (held, restart_row) = match held {
-                Ok(held) => held,
-                Err(fault) => {
-                    return self.ended(at, row, End::Fault(fault));
-                }
-            };
             // Each guarded switch whose drive the edge moved flips. A guard that trips on the
             // flip locks the switch, and the restart is solved again with its capacitances held.
+            // A restart with capacitances open that fails locks every switch still in the
+            // shortcut, and it is solved again on full physics.
             let (held, restart_row, switch_state) = match &self.switches {
-                None => (held, restart_row, shortcut::Held::default()),
+                None => match held {
+                    Ok((held, restart_row)) => (held, restart_row, shortcut::Held::default()),
+                    Err(fault) => return self.ended(at, row, End::Fault(fault)),
+                },
                 Some(switches) => {
                     let mut prior = accepted.switches.clone();
-                    let mut held = held;
-                    let mut restart_row = restart_row;
+                    let mut solved = held;
                     let mut rounds = 0;
                     loop {
-                        let flipped = switches.flips(
-                            &prior,
-                            circuit,
-                            at,
-                            &converged.iterate.solution,
-                            &held.iterate.solution,
-                            self.actives.cores(),
-                            &held.chips,
-                            &self.ratings,
-                        );
-                        if flipped.trips.is_empty() {
-                            for &(watch, joules) in &flipped.heat {
-                                self.ratings.add_heat(watch, joules);
+                        let trips = match solved {
+                            Err(fault) if prior.dropped.is_empty() => {
+                                return self.ended(at, row, End::Fault(fault));
                             }
-                            break (held, restart_row, flipped.held);
-                        }
-                        rounds += 1;
-                        let trips = match rounds > shortcut::CHATTER_ROUNDS {
-                            false => flipped.trips,
-                            true => switches.all_in(&prior, shortcut::Guard::Chatter),
+                            Err(_) => switches.all_in(&prior, shortcut::Guard::Solve),
+                            Ok((held, restart_row)) => {
+                                let flipped = switches.flips(
+                                    &prior,
+                                    circuit,
+                                    at,
+                                    &converged.iterate.solution,
+                                    &held.iterate.solution,
+                                    self.actives.cores(),
+                                    &held.chips,
+                                    &self.ratings,
+                                );
+                                if flipped.trips.is_empty() {
+                                    break (held, restart_row, flipped.held);
+                                }
+                                rounds += 1;
+                                match rounds > shortcut::CHATTER_ROUNDS {
+                                    false => flipped.trips,
+                                    true => switches.all_in(&prior, shortcut::Guard::Chatter),
+                                }
+                            }
                         };
                         switches.lock(&mut prior, &trips, circuit, at, &mut self.switch_log);
-                        let again = restart_solve(
+                        solved = restart_solve(
                             circuit,
                             &mut self.solver,
                             at,
@@ -2116,7 +2163,7 @@ impl Session {
                             self.actives.cores(),
                             &switched_on_landing,
                             &levels,
-                            self.budget.restart,
+                            self.budget.restart_with(&prior.dropped),
                             &prior.dropped,
                         )
                         .and_then(|held| {
@@ -2129,10 +2176,6 @@ impl Session {
                             )?;
                             Ok((held, restart_row))
                         });
-                        (held, restart_row) = match again {
-                            Ok(again) => again,
-                            Err(fault) => return self.ended(at, row, End::Fault(fault)),
-                        };
                     }
                 }
             };
@@ -2278,7 +2321,8 @@ impl Session {
             if !trips.is_empty() {
                 let mut held = next.switches.clone();
                 switches.lock(&mut held, &trips, circuit, at, &mut self.switch_log);
-                next = match restart_holding(
+                next = match restart_falling_back(
+                    switches,
                     circuit,
                     &mut self.solver,
                     &self.columns,
@@ -2286,7 +2330,8 @@ impl Session {
                     &next,
                     held,
                     self.actives.cores(),
-                    self.budget.restart,
+                    &self.budget,
+                    &mut self.switch_log,
                 ) {
                     Ok(restarted) => restarted,
                     Err(fault) => return self.ended(at, next.row, End::Fault(fault)),
@@ -2700,6 +2745,52 @@ fn restart_holding(
         cycles: from.cycles.clone(),
         switches: held,
     })
+}
+
+/// [`restart_holding`], and when that fails with capacitances open, every switch still in the
+/// shortcut locked with [`shortcut::Guard::Solve`] and the restart solved again on full physics.
+#[allow(clippy::too_many_arguments)]
+fn restart_falling_back(
+    switches: &shortcut::Switches,
+    circuit: &Circuit,
+    solver: &mut Solver,
+    columns: &Columns,
+    stores: &Stores,
+    from: &Accepted,
+    held: shortcut::Held,
+    cores: &[active::Core],
+    budget: &Budget,
+    events: &mut Vec<shortcut::SwitchEvent>,
+) -> Result<Accepted, Diagnostic> {
+    let open = !held.dropped.is_empty();
+    let first = budget.restart_with(&held.dropped);
+    match restart_holding(
+        circuit,
+        solver,
+        columns,
+        stores,
+        from,
+        held.clone(),
+        cores,
+        first,
+    ) {
+        Err(_) if open => {
+            let mut held = held;
+            let trips = switches.all_in(&held, shortcut::Guard::Solve);
+            switches.lock(&mut held, &trips, circuit, from.at, events);
+            restart_holding(
+                circuit,
+                solver,
+                columns,
+                stores,
+                from,
+                held,
+                cores,
+                budget.restart,
+            )
+        }
+        done => done,
+    }
 }
 
 /// The solve after a switch edge, a source jump or a chip drive change at `at`: every capacitor
