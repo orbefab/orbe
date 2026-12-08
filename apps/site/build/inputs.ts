@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { compareVersions } from "@orbe/viewer/registry";
 import type { Plugin } from "vite";
 import { discoveryEntries, llmsFullTxt, llmsTxt, type SitemapCatalog, sitemapPaths } from "../src/llms.ts";
-import { at, BASE, ORIGIN } from "../src/paths.ts";
+import { at, ORIGIN } from "../src/paths.ts";
 import type { SiteData } from "../src/records.ts";
 import { blockScenes, type Catalog, partTexts, partViews, readCatalog, siteData } from "./catalog.ts";
 import { blockPicture, listedBlocks, listedParts, pictureFile } from "./pictures.ts";
@@ -18,24 +18,9 @@ const REPO = resolve(import.meta.dirname, "../../..");
 const INPUT = join(REPO, ".scratch/site");
 /** The folder Vite serves at the base and copies into the build: the brand's public files, the
  * registry at r/, orbe-wasm at orbe-wasm/, each part's view.json, the runtime source and
- * _headers. When install lines show, it also holds install.sh, served at /orbe/install.sh. */
+ * apps/site/_headers. When install lines show, it also holds install.sh, served at /orbe/install.sh. */
 export const PUBLIC = join(INPUT, "public");
 const MODULE = "virtual:orbe-site";
-
-/** Workers static assets read `_headers` at the top of the assets folder, with public URL paths.
- * Hashed build files keep for a year. A file at r/files/<sha256> keeps for a year too, set on
- * the 200 by the Worker, since a rule here would also reach a 404 at the same path. A
- * name@version.json record revalidates like the index and the schemas, against its ETag. A
- * rebuild can replace those bytes at the same URL, so the record is not immutable. */
-const HEADERS = `${BASE}*
-  X-Content-Type-Options: nosniff
-${BASE}assets/*
-  Cache-Control: public, max-age=31536000, immutable
-${BASE}r/*
-  Access-Control-Allow-Origin: *
-${BASE}fonts/*
-  Cache-Control: public, max-age=2592000
-`;
 
 function fail(message: string): never {
   throw new Error(`site: ${message}`);
@@ -184,7 +169,7 @@ async function assemble(install: boolean): Promise<SiteData> {
     cpSync(pictureFile(blockPicture(id)), join(PUBLIC, "blocks", id, "picture.webp"));
   }
   if (install) cpSync(join(REPO, "scripts/install.sh"), join(PUBLIC, "install.sh"));
-  writeFileSync(join(PUBLIC, "_headers"), HEADERS);
+  cpSync(join(REPO, "apps/site/_headers"), join(PUBLIC, "_headers"));
   writeFileSync(join(PUBLIC, "sitemap.xml"), sitemapXml(catalog, releaseLastmod(REPO, catalog)));
   const entries = discoveryEntries(catalog);
   writeFileSync(join(PUBLIC, "llms.txt"), llmsTxt(entries));
