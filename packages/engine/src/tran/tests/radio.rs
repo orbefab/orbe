@@ -2175,31 +2175,6 @@ fn a_netlist_mac_that_is_no_mac_or_a_group_address_is_refused() {
     }
 }
 
-/// Two chips with one MAC, whether written or taken from their eFuse sets, are
-/// `netlist.duplicate_mac` on the later one, naming the earlier.
-#[test]
-fn two_chips_with_one_mac_are_netlist_duplicate_mac() {
-    for mac in [Some("02:6d:61:63:00:07"), None] {
-        let (mut json, blobs) = stock_wifi_json("esp32s3-stock-station", NETWORK, 100);
-        let mut second = json["parts"][1].clone();
-        second["name"] = "u2".into();
-        if let Some(mac) = mac {
-            json["parts"][1]["mac"] = mac.into();
-            second["mac"] = mac.into();
-        }
-        json["parts"].as_array_mut().unwrap().push(second);
-        let Err(found) = crate::netlist::parse_with(json.to_string().as_bytes(), &blobs) else {
-            panic!("{mac:?} parsed");
-        };
-        let want = mac.map_or(STA, |_| GIVEN);
-        assert!(
-            matches!(&found[..], [Diagnostic::NetlistDuplicateMac { part, other, mac }]
-                if part.to_string() == "#u2" && other.to_string() == "#u1" && *mac == want),
-            "{mac:?}: {found:?}"
-        );
-    }
-}
-
 /// The station that sets its own MAC with `esp_wifi_set_mac` before it joins sends from that
 /// MAC, not its eFuse one. The network learns the MAC from the frames the chip sends, so the
 /// session names the station, its rows and its address after the chip all the same.

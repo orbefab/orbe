@@ -2,10 +2,9 @@
 
 use orbe_engine::blob::Blobs;
 use orbe_engine::diagnostic::{Diagnostic, ScheduleRule};
-use orbe_engine::name::Ref;
 use serde_json::{Map, Value};
 
-use super::{Circuit, Head, Inst, SetBy, Setter, Written, setter_of};
+use super::{Circuit, Head, SetBy, Setter, Written, setter_of};
 use crate::diagnostic::{Code, Reported};
 use crate::name::and_list;
 use crate::params::{dotted, within};
@@ -63,10 +62,6 @@ impl<'p> Circuit<'p> {
                 format!("`{}`: {message}", part.dotted()),
                 "give the source's two pins separate nets".into(),
             );
-            return;
-        }
-        if let Diagnostic::NetlistDuplicateMac { other, mac, .. } = diagnostic {
-            self.duplicate_mac(origin, other, *mac);
             return;
         }
         // The fields the rule reads, the message, what it asks of a value that set one of
@@ -181,31 +176,6 @@ impl<'p> Circuit<'p> {
             span,
             format!("`{}`: {message}", self.insts[origin.inst].dotted()),
             hint,
-        );
-    }
-
-    /// Two chips have one MAC, which only `mac` values the scene sets can give them. The
-    /// finding goes to the value that set this chip's, and names the other chip's board.
-    fn duplicate_mac(&mut self, origin: &Written, other: &Ref, mac: [u8; 6]) {
-        let here = &self.insts[origin.inst];
-        let other = match other {
-            Ref::Part(name) => self
-                .insts
-                .iter()
-                .find(|inst| inst.flat() == name.as_str())
-                .map_or_else(|| name.as_str().to_string(), Inst::dotted),
-            _ => other.to_string(),
-        };
-        let mac = crate::params::mac_text(mac);
-        let (span, at) = match setter_of(&origin.set_by, "/mac") {
-            Some(setter) => (setter.span, format!("`{}`", setter.site)),
-            None => (here.top_span, format!("`{}`", here.dotted())),
-        };
-        self.out.push(
-            Code::Engine("netlist.duplicate_mac"),
-            span,
-            format!("{at} has the MAC {mac}, and so has `{other}`; each ESP32-S3 needs its own"),
-            "set a different `mac` on one board, or leave `mac` out so the scene gives each chip its own".into(),
         );
     }
 

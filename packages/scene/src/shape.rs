@@ -59,7 +59,6 @@ const CHOICE: Shape = Shape::Obj(
 const PARAM_KEYS: &[(&str, Shape)] = &[
     ("unit", Shape::Str),
     ("bool", Shape::Bool),
-    ("mac", Shape::Bool),
     ("choices", Shape::Map(&CHOICE)),
     ("file", Shape::Str),
     ("as", Shape::Word(&["text", "blob"])),
@@ -82,10 +81,9 @@ pub(crate) enum ParamShape {
     Choice,
     File,
     Bool,
-    Mac,
     Number,
-    /// No unit, choices, file, bool or mac: a part with children hands the value to a child,
-    /// whose param checks it.
+    /// No unit, choices, file or bool: a part with children hands the value to a child, whose
+    /// param checks it.
     Through,
 }
 
@@ -109,12 +107,6 @@ const PARAM_KINDS: &[(ParamShape, &str, Option<&str>, &[&str])] = &[
         "a bool param",
         Some("bool"),
         &["bool", "default", "example", "required", "sets", "live"],
-    ),
-    (
-        ParamShape::Mac,
-        "a MAC param",
-        Some("mac"),
-        &["mac", "default", "example", "required", "sets"],
     ),
     (
         ParamShape::Number,

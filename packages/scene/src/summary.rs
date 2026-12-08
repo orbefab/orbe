@@ -89,9 +89,6 @@ pub struct Param {
     pub unit: Option<String>,
     #[serde(default, rename = "bool", skip_serializing_if = "skip_false")]
     pub is_bool: bool,
-    /// A Wi-Fi station MAC. Unset, the scene derives one from the chip's place in it.
-    #[serde(default, rename = "mac", skip_serializing_if = "skip_false")]
-    pub is_mac: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Literal"))]
     pub min: Option<Literal>,
@@ -582,8 +579,6 @@ pub fn param_sentence(param: &Param) -> String {
         }
     } else if param.is_bool {
         "true or false".to_string()
-    } else if param.is_mac {
-        "a MAC, six pairs of hex digits joined by `:`".to_string()
     } else {
         let mut text = match param.unit.as_deref() {
             Some("1") | None => "a number".to_string(),
@@ -631,8 +626,6 @@ pub fn param_sentence(param: &Param) -> String {
     };
     let mut text = if param.required {
         format!("{takes}, required")
-    } else if param.is_mac && param.default.as_ref().is_some_and(Option::is_none) {
-        format!("{takes}, by default derived from the chip's place in the scene")
     } else if param.default.as_ref().is_some_and(Option::is_none) {
         format!("{takes}, not set by default")
     } else if let Some(Some(value)) = &param.default {
@@ -870,7 +863,6 @@ fn param<'t>(
             name: name.to_string(),
             unit: None,
             is_bool: false,
-            is_mac: false,
             min: None,
             max: None,
             above: None,
@@ -909,7 +901,6 @@ fn param<'t>(
             name: name.to_string(),
             unit: None,
             is_bool: false,
-            is_mac: false,
             min: None,
             max: None,
             above: None,
@@ -938,7 +929,6 @@ fn param<'t>(
             name: name.to_string(),
             unit: None,
             is_bool: true,
-            is_mac: false,
             min: None,
             max: None,
             above: None,
@@ -956,36 +946,11 @@ fn param<'t>(
         apply_default(&mut param, own);
         return Some(param);
     }
-    if decl
-        .get("mac")
-        .is_some_and(|node| node.bool() == Some(true))
-    {
-        let mut param = Param {
-            name: name.to_string(),
-            unit: None,
-            is_bool: false,
-            is_mac: true,
-            min: None,
-            max: None,
-            above: None,
-            below: None,
-            step: None,
-            file: None,
-            choices: None,
-            required: false,
-            default: None,
-            example: example_of(decl),
-            live: false,
-        };
-        apply_default(&mut param, own);
-        return Some(param);
-    }
     if let Some(unit) = unit {
         let mut param = Param {
             name: name.to_string(),
             unit: Some(unit.to_string()),
             is_bool: false,
-            is_mac: false,
             min: decl.get("min").and_then(literal_or_none),
             max: decl.get("max").and_then(literal_or_none),
             above: decl.get("min_exclusive").and_then(literal_or_none),

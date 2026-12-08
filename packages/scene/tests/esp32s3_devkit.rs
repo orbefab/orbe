@@ -113,7 +113,7 @@ const STICK: &str = r#"{
   "format": 10, "part": "test-usb-stick", "version": "0.1.0", "title": "S3 on a micro-B socket", "license": "MIT OR Apache-2.0",
   "summary": "An ESP32-S3 module whose USB reaches the part's own micro-B socket.",
   "tags": ["usb"],
-  "uses": { "esp32s3-wroom-1-n16r8": "0.3.0" },
+  "uses": { "esp32s3-wroom-1-n16r8": "0.2.6" },
   "params": { "app": {}, "partitions": {} },
   "pins": { "VBUS": [1], "DM": [2], "DP": [3], "ID": [4], "GND": [5] },
   "parts": {

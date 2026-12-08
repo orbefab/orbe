@@ -260,17 +260,6 @@ fn written(
                 flag: None,
             }))
         }
-        ParamKind::Mac => {
-            let mac = params::mac(node).map_err(|(message, hint)| (node.span, message, hint))?;
-            Ok(Some(WrittenValue {
-                name: name.to_string(),
-                amount: None,
-                unit: None,
-                text: Some(params::mac_text(mac)),
-                file: None,
-                flag: None,
-            }))
-        }
         ParamKind::File(_) => {
             let Some(path) = node.str() else {
                 return Err((
