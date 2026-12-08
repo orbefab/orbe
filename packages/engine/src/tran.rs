@@ -16,7 +16,9 @@ use crate::trace::Trace;
 
 use crate::RunStats;
 use crate::observe::{self, Columns};
-use crate::session::{BUDGET, Probed, Session, Span};
+#[cfg(test)]
+use crate::session::BUDGET;
+use crate::session::{Budget, Probed, Session, Span};
 use crate::step::EDGE_STEP;
 use crate::topology;
 
@@ -61,9 +63,7 @@ impl Rows {
     }
 }
 
-/// The recorded session on a transient, and the one way `simulate` opens one. The session holds the netlist's static warnings,
-/// which its run reports. A grid with more rows than a trace holds is `trace.too_large`, before
-/// any solve. Then the operating point and the step after it.
+/// `record_with` on [`BUDGET`].
 #[cfg_attr(
     target_pointer_width = "64",
     expect(
@@ -71,10 +71,31 @@ impl Rows {
         reason = "the session in Ok is larger than the error, so boxing it saves nothing"
     )
 )]
+#[cfg(test)]
 pub(crate) fn record(
     netlist: Netlist,
     transient: &Transient,
     rows: Rows,
+) -> Result<Session, Unopened> {
+    record_with(netlist, transient, rows, BUDGET)
+}
+
+/// The recorded session on a transient, and the one way `simulate` opens one, with each solve
+/// held to `budget`. The session holds the netlist's static warnings, which its run reports. A
+/// grid with more rows than a trace holds is `trace.too_large`, before any solve. Then the
+/// operating point and the step after it.
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::result_large_err,
+        reason = "the session in Ok is larger than the error, so boxing it saves nothing"
+    )
+)]
+pub(crate) fn record_with(
+    netlist: Netlist,
+    transient: &Transient,
+    rows: Rows,
+    budget: Budget,
 ) -> Result<Session, Unopened> {
     let columns = Columns::new(&netlist);
     let limit = Trace::row_limit(columns.refs().len());
@@ -90,7 +111,7 @@ pub(crate) fn record(
             warnings: topology::static_warnings(&netlist),
         });
     }
-    Session::start(netlist, transient, Vec::new(), BUDGET, columns, Some(rows)).map_err(|failure| {
+    Session::start(netlist, transient, Vec::new(), budget, columns, Some(rows)).map_err(|failure| {
         Unopened {
             error: failure.error,
             warnings: failure.warnings,
@@ -106,14 +127,26 @@ pub(crate) struct Unopened {
 }
 
 /// `record`, then steps to `stop`. The run's diagnostics go to `diagnostics`.
+#[cfg(test)]
 pub(crate) fn run(
     netlist: &Netlist,
     transient: &Transient,
     rows: Rows,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Outcome {
+    run_budget(netlist, transient, rows, BUDGET, diagnostics)
+}
+
+/// `record_with`, then steps to `stop`. The run's diagnostics go to `diagnostics`.
+pub(crate) fn run_budget(
+    netlist: &Netlist,
+    transient: &Transient,
+    rows: Rows,
+    budget: Budget,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Outcome {
     to_stop(
-        record(netlist.clone(), transient, rows),
+        record_with(netlist.clone(), transient, rows, budget),
         transient,
         diagnostics,
     )

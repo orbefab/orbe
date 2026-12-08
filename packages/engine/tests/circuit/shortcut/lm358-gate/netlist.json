@@ -1,0 +1,199 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 8000000000,
+      "max_step_ps": 10000000,
+      "grid_ps": 10000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "v12",
+    "inp",
+    "vref",
+    "g",
+    "d"
+  ],
+  "parts": [
+    {
+      "name": "v12",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v12",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 12.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "vin",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "inp",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 5.0,
+          "unit": "V"
+        },
+        "delay_ps": 1000000000,
+        "width_ps": 2000000000,
+        "period_ps": 4000000000
+      }
+    },
+    {
+      "name": "vref",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vref",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 2.5,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "u1",
+      "kind": "op_amp",
+      "input_headroom": {
+        "value": 0.0,
+        "unit": "V"
+      },
+      "pins": {
+        "in_p": "inp",
+        "in_n": "vref",
+        "out": "g",
+        "vcc": "v12",
+        "gnd": "gnd"
+      },
+      "gain_bandwidth": {
+        "value": 1000000.0,
+        "unit": "Hz"
+      },
+      "slew_rate": {
+        "value": 300000.0,
+        "unit": "V/s"
+      },
+      "open_loop_gain": {
+        "value": 100000.0,
+        "unit": "1"
+      },
+      "input_bias_current": {
+        "value": 1.5e-08,
+        "unit": "A"
+      },
+      "swing_high": {
+        "value": 1.5,
+        "unit": "V"
+      },
+      "swing_low": {
+        "value": 0.005,
+        "unit": "V"
+      },
+      "output_resistance": {
+        "value": 30.0,
+        "unit": "ohm"
+      },
+      "short_circuit_current": {
+        "value": 0.04,
+        "unit": "A"
+      },
+      "supply_current": {
+        "value": 0.0001,
+        "unit": "A"
+      }
+    },
+    {
+      "name": "rl",
+      "kind": "resistor",
+      "pins": {
+        "a": "v12",
+        "b": "d"
+      },
+      "resistance": {
+        "value": 24.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d",
+        "gate": "g",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 1.259,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 3.18,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0014,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 3.26e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 3.4e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1.16e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.67,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 9.2,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.419,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

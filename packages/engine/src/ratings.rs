@@ -604,6 +604,33 @@ fn judge_drive(drive: &mut CoilDrive, at: Time, first: Time, over_ps: Option<u64
 }
 
 impl Ratings {
+    /// Adds `joules` of heat to `quantity`'s power rating at its last sample, as its mean filter
+    /// takes an impulse: the level rises by the energy over the time constant. A guarded switch
+    /// adds the heat of each edge it leaves out this way. A rating that averages another way
+    /// takes nothing.
+    pub(crate) fn add_heat(&mut self, quantity: &Ref, joules: f64) {
+        for watch in &mut self.watches {
+            if watch.kind != RatingKind::Power || watch.quantity != *quantity {
+                continue;
+            }
+            if let Some(heat) = &mut watch.heat
+                && heat.filter.average == Average::Mean
+            {
+                heat.filter.level += joules / (heat.filter.tau_ps / 1e12);
+            }
+        }
+    }
+
+    /// The level of the thermal filter of the power rating on `quantity`, in watts.
+    #[cfg(test)]
+    pub(crate) fn heat_level(&self, quantity: &Ref) -> Option<f64> {
+        let watch = self
+            .watches
+            .iter()
+            .find(|watch| watch.kind == RatingKind::Power && watch.quantity == *quantity)?;
+        watch.heat.as_ref().map(|heat| heat.filter.level)
+    }
+
     /// `gates` is, by active slot, the index of its supply gate's state in a row's chip states.
     pub(crate) fn new(
         netlist: &Netlist,

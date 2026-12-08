@@ -310,6 +310,9 @@ pub(crate) struct Conditions<'h> {
     pub(crate) chips: &'h [chip::State],
     /// Each active chip's core in force, by active slot.
     pub(crate) cores: &'h [active::Core],
+    /// The transistors run as a guarded switch in this solve, sorted. Each stamps its own
+    /// capacitances open, as [`crate::shortcut`] says. Empty unless a test turns the switch on.
+    pub(crate) dropped: &'h [PartId],
 }
 
 impl Conditions<'_> {
@@ -362,6 +365,7 @@ impl Conditions<'static> {
         history: History::Start,
         chips: &[],
         cores: &[],
+        dropped: &[],
     };
 }
 

@@ -475,6 +475,10 @@ pub(crate) struct Error {
 /// the one before and `h2` the one before that, 0 where the start's slope stands in for a
 /// point, the error is the step's state less the predictor's, times `1/2` for backward Euler and
 /// `h (h + h1) / (h (h + h1) + (2h + h1)(h + h1 + h2))` for BDF2, `2/11` at a constant step.
+///
+/// A store `skip` marks is a guarded switch's capacitance, open in this step, and has no error.
+/// An empty `skip` marks none.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn error(
     stores: &Stores,
     past: &Past,
@@ -483,6 +487,7 @@ pub(crate) fn error(
     h_ps: u64,
     (next, moved): (&Solution, &[f64]),
     ranges: &Ranges,
+    skip: &[bool],
 ) -> Error {
     let h = seconds(h_ps);
     let since = |then: Time| seconds(at.as_ps() - then.as_ps());
@@ -494,6 +499,9 @@ pub(crate) fn error(
         .zip(ranges.spans.iter().zip(&ranges.until))
         .enumerate()
     {
+        if skip.get(k).copied().unwrap_or(false) {
+            continue;
+        }
         let x0 = store.state(last);
         let x = store.state(next);
         let predicted = |h1: f64, h2: f64, d1: f64, d2: f64| {
@@ -610,6 +618,7 @@ mod tests {
             t[3] - t[2],
             (&next, &[0.0; 2]),
             &wide,
+            &[],
         );
         let estimated = got.ratio * SHARE * 2e9;
         assert!(
@@ -639,6 +648,7 @@ mod tests {
             h,
             (&next, &[0.0; 2]),
             &wide,
+            &[],
         );
         assert!(
             (got.ratio * SHARE * 2e9 - 1.0).abs() < 1e-9,
@@ -666,6 +676,7 @@ mod tests {
                 h,
                 (&next, &moved),
                 &ranges,
+                &[],
             )
             .ratio
         };
@@ -812,6 +823,7 @@ mod tests {
                 1_000_000_000_000,
                 (&next, &[0.0; 2]),
                 &ranges,
+                &[],
             )
             .ratio
         };

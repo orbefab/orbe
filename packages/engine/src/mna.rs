@@ -887,6 +887,12 @@ impl<'a> Stamp<'a> {
         &self.conditions.chips[slot.expect("only a chip reads its state")]
     }
 
+    /// Whether this part runs as a guarded switch in this solve, with its capacitances open.
+    pub(crate) fn dropped(&self) -> bool {
+        !self.conditions.dropped.is_empty()
+            && self.conditions.dropped.binary_search(&self.part).is_ok()
+    }
+
     /// This part in another solution, such as the last accepted one.
     pub(crate) fn probe<'s>(&'s self, x: &'s Solution) -> Probe<'s> {
         Probe {

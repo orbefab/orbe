@@ -20,7 +20,7 @@ use crate::name::Quantity;
 use crate::netlist::json::ParseCtx;
 use crate::netlist::{Conduction, Kind};
 use crate::newton::Side;
-use crate::passive::capacitor::stamp_capacitor;
+use crate::passive::capacitor::{stamp_capacitor, stamp_open};
 use crate::semiconductor::junction::{Shockley, mismatch, pnjlim};
 
 /// A `Bjt`'s kind. It sets the sign of every junction voltage and pin current.
@@ -199,8 +199,12 @@ pub(crate) fn stamp(bjt: &Bjt, polarity: Polarity, stamp: &mut Stamp<'_>) {
         stamp.add(ei, ci, d_bc);
         stamp.current(row, ei, s * k);
     }
+    let open = stamp.dropped();
     for cap in capacitors(bjt) {
-        stamp_capacitor(stamp, cap.k, cap.ends, cap.farad, None);
+        match open {
+            true => stamp_open(stamp, cap.k, cap.ends),
+            false => stamp_capacitor(stamp, cap.k, cap.ends, cap.farad, None),
+        }
     }
 }
 
@@ -317,6 +321,12 @@ impl Level1 {
         };
         (id + GMIN * vds, gm, gds + GMIN)
     }
+}
+
+/// The n-frame channel current at n-frame `vgs` and `vds`, `GMIN` included, as the stamp
+/// linearises it.
+pub(crate) fn channel_current(mosfet: &Mosfet, vgs: f64, vds: f64) -> f64 {
+    Level1::new(mosfet).id(vgs, vds).0
 }
 
 /// Slots `vgs`, then `vds`.
@@ -1679,8 +1689,12 @@ fn mos_stamp(mosfet: &Mosfet, channel: Channel, stamp: &mut Stamp<'_>) {
     stamp.add(s, s, gm + gds);
     stamp.add(s, d, -gds);
     stamp.current(d, s, sign * (id - gm * vgs - gds * vds));
+    let open = stamp.dropped();
     for cap in mos_capacitors(mosfet) {
-        stamp_capacitor(stamp, cap.k, cap.ends, cap.farad, None);
+        match open {
+            true => stamp_open(stamp, cap.k, cap.ends),
+            false => stamp_capacitor(stamp, cap.k, cap.ends, cap.farad, None),
+        }
     }
 }
 
