@@ -129,25 +129,43 @@ export function frameReadings(scene: SceneMessage, frame: FrameMessage | null, p
   return out;
 }
 
-/** The most pins a Part card lists. A breadboard's hundreds of holes are no pin list. */
-export const MOST_PINS = 40;
+/** The most pins a card lists and reads at once. A part with more, such as a 42-pin board or a
+ * breadboard's holes, shows a filter, and the pins that match it. */
+export const PIN_ROWS = 24;
 
 /** The pins of the part at `part`, by its labels when it has any, such as a board's `D2`, in
- * natural order. None for a part with more than {@link MOST_PINS}. */
+ * natural order. */
 export function pinsOf(scene: SceneMessage, part: Ref): string[] {
   const placed = instanceAt(scene, part.slice(1).split("."));
   if (placed === undefined) return [];
   const labels = Object.keys(placed.part.labels);
-  const pins = (labels.length > 0 ? labels : Object.keys(placed.part.leads)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  return pins.length > MOST_PINS ? [] : pins;
+  return (labels.length > 0 ? labels : Object.keys(placed.part.leads)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+/** The pins of `pins` that `filter` names, at most {@link PIN_ROWS}, and how many more match.
+ * Case does not count. A pin named exactly comes first, then those that start with the filter,
+ * then those that hold it, each in natural order: `GPIO4` finds GPIO4 before GPIO40. */
+export function findPins(pins: readonly string[], filter: string): { readonly shown: string[]; readonly more: number } {
+  const want = filter.trim().toLowerCase();
+  const rank = (pin: string) => {
+    const name = pin.toLowerCase();
+    return name === want ? 0 : name.startsWith(want) ? 1 : name.includes(want) ? 2 : 3;
+  };
+  const matches = want === "" ? [...pins] : pins.filter((pin) => rank(pin) < 3).sort((a, b) => rank(a) - rank(b));
+  return { shown: matches.slice(0, PIN_ROWS), more: Math.max(0, matches.length - PIN_ROWS) };
 }
 
 /** The pins a probe on `ref` offers in place of its own reading: the part's pins when `ref` is a
  * part that read and holds no single value, such as a trimmer's `a`, `wiper` and `b`. None for a
- * pin, a part with a value, a read still on its way, or a part with more than {@link MOST_PINS}. */
+ * pin, a part with a value or a read still on its way. */
 export function pinsToOffer(scene: SceneMessage, ref: Ref, got: Got | undefined): string[] {
   if (got === undefined || probeValue(got) !== null) return [];
   return pinsOf(scene, ref);
+}
+
+/** The probes in `list` whose part `has` still holds, the same list when that is all of them. */
+export function keepProbes(list: readonly Probe[], has: (ref: Ref) => boolean): readonly Probe[] {
+  return list.every((probe) => has(probe.ref)) ? list : list.filter((probe) => has(probe.ref));
 }
 
 /** How many reads a trace keeps. */

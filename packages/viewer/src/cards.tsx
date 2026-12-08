@@ -1,11 +1,11 @@
 // The floating cards: the shell every card shares, and what each card shows. A reading is a
 // frame's field or the reply to `get`, and "missing" where neither has one.
 
-import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type CardId, CARDS } from "./desk";
-import { getOnce, type Traced, useLatest } from "./hooks";
+import { type Traced, useGets, useLatest, useScenes } from "./hooks";
 import type { Ref, SceneMessage } from "./protocol";
-import { fmt, frameReadings, gotField, PART_FIELDS, pinsToOffer, type Probe, PROBE_COLOURS, probeValue, rangeText } from "./readings";
+import { findPins, fmt, frameReadings, gotField, PART_FIELDS, PIN_ROWS, pinsToOffer, type Probe, PROBE_COLOURS, probeValue, rangeText } from "./readings";
 import { instanceAt } from "./refs";
 import { applySerial, EMPTY_SERIAL, serialShown, type SerialView } from "./serial";
 import type { SessionSource } from "./session";
@@ -168,9 +168,41 @@ const FIELD_COLOURS: Readonly<Record<string, string>> = { v: "#d99a1e", i: "#22c
 /** How a part's voltage and current are signed, for their labels' tips. */
 const SIGN_NOTE = "From the part's higher pin to its lower one, so a part that takes power reads a positive current. `orbe get` prints the engine's sign, from the first pin to the second.";
 
+/** A field that narrows a long pin list, with how many pins it holds back. */
+function PinFilter({ total, filter, setFilter, more, shown, label }: { total: number; filter: string; setFilter: (text: string) => void; more: number; shown: number; label: string }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <input
+        aria-label={label}
+        className="h-7 w-full rounded border border-orbe-field-line bg-orbe-field px-1.5 font-orbe-mono text-[12px] text-orbe-fg placeholder:text-orbe-muted focus:border-orbe-accent focus:outline-none"
+        data-testid="pin-filter"
+        enterKeyHint="search"
+        onChange={(event) => setFilter(event.target.value)}
+        placeholder={`Filter ${total} pins, such as GPIO4`}
+        spellCheck={false}
+        type="search"
+        value={filter}
+      />
+      {shown === 0 ? <span className="text-[11px] text-orbe-muted">No pin matches.</span> : null}
+      {more > 0 ? <span className="text-[11px] text-orbe-muted" data-testid="pins-more">{`${more} more: type to narrow`}</span> : null}
+    </div>
+  );
+}
+
+/** The pins a filter shows of a part's `total`, as the Part card lists and reads them. */
+export interface PinList {
+  readonly shown: readonly string[];
+  readonly more: number;
+  readonly total: number;
+  readonly filter: string;
+  readonly setFilter: (text: string) => void;
+}
+
 /** The selected part: its voltage across, current and power from `get`, each with a trace, then
- * what frames carry, then each pin's voltage with a trace and a ⌖ that pins a probe there. */
-export function PartBody({ scene, source, part, pins, reads, pin }: { scene: SceneMessage; source: SessionSource; part: Ref | null; pins: readonly string[]; reads: Traced; pin: (ref: Ref) => void }) {
+ * what frames carry, then each pin's voltage with a trace and a ⌖ that pins a probe there. A part
+ * with more than {@link PIN_ROWS} pins lists those a filter finds. */
+export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: SceneMessage; source: SessionSource; part: Ref | null; pinList: PinList; reads: Traced; pin: (ref: Ref) => void }) {
+  const pins = pinList.shown;
   const frame = useLatest(source);
   if (part === null) return <p className="m-0 p-2 text-[12px] text-orbe-muted">Click or tap a part to read it here.</p>;
   const { got, trace } = reads;
@@ -194,12 +226,12 @@ export function PartBody({ scene, source, part, pins, reads, pin }: { scene: Sce
           <TracedValue big colour={FIELD_COLOURS[field] ?? "#9aa1ab"} testid={`part-${field}`} trace={trace(part, field)} unit={unit} value={gotField(own, field)} />
         </div>
       ))}
-      {own !== undefined && fields.length === 0 && pins.length > 0 ? (
+      {own !== undefined && fields.length === 0 && pinList.total > 0 ? (
         <p className="m-0 text-[11px] text-orbe-muted" data-testid="part-pins-only">
           No single voltage, current or power. Each pin reads below, and ⌖ pins a probe on it.
         </p>
       ) : null}
-      {own !== undefined && fields.length === 0 && pins.length === 0 ? (
+      {own !== undefined && fields.length === 0 && pinList.total === 0 ? (
         <p className="m-0 rounded border border-dashed border-orbe-line px-1.5 py-1 text-[11px] text-orbe-muted" data-testid="part-missing">
           <span className="text-orbe-warn">missing</span> voltage, current and power: {own.ok ? "`orbe get` reads none for this part" : own.message}
         </p>
@@ -214,15 +246,20 @@ export function PartBody({ scene, source, part, pins, reads, pin }: { scene: Sce
           ))}
         </dl>
       )}
+      {pinList.total > PIN_ROWS ? (
+        <div className="border-t border-orbe-line pt-1.5">
+          <PinFilter filter={pinList.filter} label={`Filter ${part}'s pins`} more={pinList.more} setFilter={pinList.setFilter} shown={pins.length} total={pinList.total} />
+        </div>
+      ) : null}
       {pins.length === 0 ? null : (
-        <ul aria-label="Pins" className="m-0 flex list-none flex-col border-t border-orbe-line p-0 pt-1">
+        <ul aria-label="Pins" className={`m-0 flex list-none flex-col p-0 pt-1 ${pinList.total > PIN_ROWS ? "" : "border-t border-orbe-line"}`}>
           {pins.map((name) => {
             const ref = `${part}.${name}` as Ref;
             const reading = got.get(ref);
             const v = gotField(reading, "v");
             return (
               <li className="flex items-center gap-2 py-0.5" key={name} title={reading !== undefined && !reading.ok ? reading.message : undefined}>
-                <span className="w-10 shrink-0 truncate text-orbe-muted">{name}</span>
+                <span className="w-[4.5rem] shrink-0 truncate text-orbe-muted" title={name}>{name}</span>
                 <TracedValue colour="#9aa1ab" trace={trace(ref, "v")} unit="V" value={v} />
                 <button
                   aria-label={`Probe ${ref}`}
@@ -310,20 +347,7 @@ export function ProbesBody({
               </button>
             </div>
             {offer.length > 0 ? (
-              <div aria-label={`Pins of ${ref}`} className="flex flex-wrap items-center gap-1 pl-[18px] text-[11px]" role="group">
-                <span className="mr-1 text-orbe-muted">no single reading, so probe a pin:</span>
-                {offer.map((name) => (
-                  <button
-                    aria-label={`Probe ${ref}.${name}`}
-                    className="rounded border border-orbe-probe/50 px-1.5 py-0.5 text-orbe-probe hover:bg-orbe-probe/15"
-                    key={name}
-                    onClick={() => repin(ref, `${ref}.${name}` as Ref)}
-                    type="button"
-                  >
-                    ⌖ {name}
-                  </button>
-                ))}
-              </div>
+              <PinOffer pins={offer} refName={ref} repin={repin} />
             ) : (
               <div className="flex items-center gap-2 pl-[18px]">
                 <div className="min-w-0 flex-1">
@@ -340,6 +364,32 @@ export function ProbesBody({
         {arm}
       </li>
     </ul>
+  );
+}
+
+/** A probe's offer of its part's pins, one of which takes its place. A part with more than
+ * {@link PIN_ROWS} pins offers those a filter finds. */
+function PinOffer({ refName, pins, repin }: { refName: Ref; pins: readonly string[]; repin: (from: Ref, to: Ref) => void }) {
+  const [filter, setFilter] = useState("");
+  const { shown, more } = findPins(pins, filter);
+  return (
+    <div className="flex flex-col gap-1 pl-[18px] text-[11px]">
+      <span className="text-orbe-muted">no single reading, so probe a pin:</span>
+      {pins.length > PIN_ROWS ? <PinFilter filter={filter} label={`Filter ${refName}'s pins`} more={more} setFilter={setFilter} shown={shown.length} total={pins.length} /> : null}
+      <div aria-label={`Pins of ${refName}`} className="flex flex-wrap items-center gap-1" role="group">
+        {shown.map((name) => (
+          <button
+            aria-label={`Probe ${refName}.${name}`}
+            className="rounded border border-orbe-probe/50 px-1.5 py-0.5 text-orbe-probe hover:bg-orbe-probe/15"
+            key={name}
+            onClick={() => repin(refName, `${refName}.${name}` as Ref)}
+            type="button"
+          >
+            ⌖ {name}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -375,10 +425,12 @@ interface Diagnostic {
   readonly message?: string;
 }
 
-/** The session's diagnostics, as `orbe snapshot` lists them, read again when the count changes. */
+/** The session's diagnostics, as `orbe snapshot` lists them, read again when the count changes
+ * or a new scene opens. */
 export function WarningsBody({ source }: { source: SessionSource }) {
   const frame = useLatest(source);
   const count = frame?.diagnostics ?? 0;
+  const scenes = useScenes(source);
   const [list, setList] = useState<readonly Diagnostic[] | null>(null);
   useEffect(() => {
     let current = true;
@@ -389,7 +441,7 @@ export function WarningsBody({ source }: { source: SessionSource }) {
     return () => {
       current = false;
     };
-  }, [count, source]);
+  }, [count, scenes, source]);
   if (list === null) return <p className="m-0 p-2 text-[12px] text-orbe-muted">Reading `orbe snapshot`…</p>;
   if (list.length === 0) return <p className="m-0 p-2 text-[12px] text-orbe-muted">No warnings. A rating exceeded or a pin shorted lists here.</p>;
   return (
@@ -413,24 +465,11 @@ export function Placeholder({ why }: { why: string }) {
   );
 }
 
-/** What `get` reads under the probe, for its tip. */
+/** How often a tip reads `get` while the session plays, in ms of wall time. */
+const TIP_READ_MS = 150;
+
+/** What `get` reads under the probe, for its tip, read again as the session changes. */
 export function useProbeRead(source: SessionSource, ref: Ref | null) {
-  const [got, setGot] = useState<{ ref: Ref; reading: Awaited<ReturnType<typeof getOnce>> } | null>(null);
-  useEffect(() => {
-    if (ref === null) return;
-    let alive = true;
-    let timer = 0;
-    const read = () =>
-      void getOnce(source, ref).then((reading) => {
-        if (!alive) return;
-        setGot({ ref, reading });
-        timer = window.setTimeout(read, 150);
-      });
-    read();
-    return () => {
-      alive = false;
-      window.clearTimeout(timer);
-    };
-  }, [source, ref]);
-  return got?.ref === ref ? got.reading : undefined;
+  const refs = useMemo(() => (ref === null ? [] : [ref]), [ref]);
+  return useGets(source, refs, TIP_READ_MS).get(ref ?? "@");
 }

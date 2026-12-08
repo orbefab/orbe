@@ -335,7 +335,8 @@ test.describe("dial", () => {
     await shot(page, "dial-fast-turn");
   });
 
-  test("a finger turns the ring as the mouse does: a quarter turn clockwise is five detents", async () => {
+  test("a finger turns the ring as the mouse does: a quarter turn clockwise is five detents, and the camera stays still", async () => {
+    const camera = await cameraOf(page);
     const from = sets().length;
     const cdp = await context.newCDPSession(page);
     const touch = async (type: string, at?: Point) =>
@@ -353,6 +354,69 @@ test.describe("dial", () => {
     const turned = stepped(3);
     expect({ ok: turned.ok, clockwise: turned.clockwise, counter: turned.counter }).toEqual({ ok: true, clockwise: 5, counter: 0 });
     expect(detents()).toBe(20);
+    const now = await cameraOf(page);
+    expect(Math.max(...now.map((v, k) => Math.abs(v - (camera[k] as number))))).toBeLessThan(1e-6);
+  });
+
+  test("two fingers whose first lands on the glass or the ring move the camera, and send the knob nothing", async () => {
+    /** Frames the scene again, and runs the controls' damping out, which a pinch's pan leaves
+     * creeping for many frames, so the camera is still for the next test. */
+    const reframe = async () => {
+      await page.keyboard.press("f");
+      await page.waitForTimeout(1000);
+      const left = await page.evaluate(() => {
+        const { camera, controls } = window.orbeViewer.get();
+        let last: number[] = [];
+        for (let k = 0; k < 5000; k += 1) {
+          controls.update();
+          const now: number[] = [...camera.position.toArray(), ...controls.target.toArray()];
+          if (last.length > 0 && Math.max(...now.map((v, i) => Math.abs(v - (last[i] as number)))) < 1e-12) return k;
+          last = now;
+        }
+        return -1;
+      });
+      expect(left).toBeGreaterThanOrEqual(0);
+    };
+    const cdp = await context.newCDPSession(page);
+    const fingers = (type: string, points: Point[]) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map((at, k) => ({ x: at.x, y: at.y, id: k + 1 })) });
+    /** Spreads two fingers apart from `first` and `second`, and gives how far the camera moved, mm.
+     * With `apart`, the second lands in a touch event after the first's. */
+    const pinch = async (first: Point, second: Point, apart: boolean) => {
+      const camera = await cameraOf(page);
+      if (apart) await fingers("touchStart", [first]);
+      await fingers("touchStart", [first, second]);
+      for (let k = 1; k <= 10; k += 1) {
+        await fingers("touchMove", [
+          { x: first.x - 8 * k, y: first.y - 3 * k },
+          { x: second.x + 8 * k, y: second.y + 3 * k },
+        ]);
+        await page.waitForTimeout(16);
+      }
+      await fingers("touchEnd", []);
+      await page.waitForTimeout(400);
+      const now = await cameraOf(page);
+      return Math.max(...now.map((v, k) => Math.abs(v - (camera[k] as number))));
+    };
+    const from = sent.length;
+    // Both fingers in one touch event, as a pinch often lands: the first finger's grace has not
+    // run out, so its touch on the glass never goes.
+    const middle = await pixelAt(page, 180, 180);
+    const onGlass = await pinch(middle, { x: middle.x + 70, y: middle.y + 20 }, false);
+    await reframe();
+    // The second finger in a later event, while the first is on the ring. A turn sends only as
+    // the finger moves, so however long the page took between the two, nothing goes.
+    const rim = await rimAt(page, front);
+    const onRing = await pinch(rim, { x: rim.x + 90, y: rim.y - 30 }, true);
+    await cdp.detach();
+    const toKnob = sent.slice(from).filter((m) => m.cmd === "press" || m.cmd === "release" || m.cmd === "set");
+    expect({ glassMoved: onGlass > 1, ringMoved: onRing > 1, toKnob }).toEqual({ glassMoved: true, ringMoved: true, toKnob: [] });
+    // The sketch saw no tap and no turn.
+    expect(stepped(1).printed).toEqual([]);
+    expect(detents()).toBe(20);
+    await shot(page, "dial-two-finger-pinch");
+    // Back to the framed view, where the next drag finds the ring's front.
+    await reframe();
   });
 
   test("a drag that starts just below the ring, off its mesh, turns it, and the camera stays still", async () => {

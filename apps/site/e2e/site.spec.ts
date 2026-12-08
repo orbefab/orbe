@@ -1385,6 +1385,66 @@ test("two fingers orbit the stage", async ({ browser, host }) => {
   await context.close();
 });
 
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+]) {
+  test(`at ${viewport.width} px, two fingers whose first lands on the knob's glass move the view, and tap nothing`, async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
+    // Every command the page sends its Worker.
+    await context.addInitScript(() => {
+      const sent: string[] = [];
+      Object.assign(window, { orbeSent: sent });
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: never[]) {
+        if (typeof message === "string") sent.push(message);
+        return post.call(this, message, ...rest);
+      };
+    });
+    const page = await context.newPage();
+    await page.goto(`${host.base}/orbe/blocks/knob-dial/`);
+    await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@knob")?.getObjectByName("ring") !== undefined, null, { timeout: 60_000 });
+    const spot = await page.evaluate(() => {
+      document.querySelector("canvas")?.scrollIntoView({ block: "center" });
+      const { scene, camera, size } = window.orbeViewer.get();
+      const at = scene.getObjectByName("@knob.lcd").getObjectByName("glass").getWorldPosition(camera.position.clone()).project(camera);
+      const rect = document.querySelector("canvas").getBoundingClientRect();
+      return { x: rect.left + ((at.x + 1) / 2) * size.width, y: rect.top + ((1 - at.y) / 2) * size.height };
+    });
+    const hit = await page.evaluate(({ x, y }) => {
+      const { scene, camera, raycaster, size } = window.orbeViewer.get();
+      const rect = document.querySelector("canvas").getBoundingClientRect();
+      raycaster.setFromCamera({ x: ((x - rect.left) / size.width) * 2 - 1, y: -((y - rect.top) / size.height) * 2 + 1 }, camera);
+      let hit = raycaster.intersectObject(scene, true)[0]?.object;
+      while (hit !== undefined && hit !== null && hit.name !== "glass") hit = hit.parent;
+      return hit?.name ?? "";
+    }, spot);
+    const scrollY = await page.evaluate(() => window.scrollY);
+    const before = await page.evaluate(() => window.orbeViewer.get().camera.position.toArray() as number[]);
+    const from = await page.evaluate(() => (window as unknown as { orbeSent: string[] }).orbeSent.length);
+    const session = await context.newCDPSession(page);
+    const finger = (id: number, x: number, y: number) => ({ x, y, id });
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [finger(1, spot.x, spot.y), finger(2, spot.x + 60, spot.y + 20)] });
+    for (let step = 1; step <= 10; step += 1) {
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [finger(1, spot.x - step * 8, spot.y - step * 3), finger(2, spot.x + 60 + step * 8, spot.y + 20 + step * 3)],
+      });
+      await page.waitForTimeout(16);
+    }
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(400);
+    const after = await page.evaluate(() => window.orbeViewer.get().camera.position.toArray() as number[]);
+    const moved = Math.max(...before.map((value, k) => Math.abs(value - (after[k] ?? value))));
+    const toKnob = await page.evaluate(
+      (from) => (window as unknown as { orbeSent: string[] }).orbeSent.slice(from).filter((text) => /"cmd":"(press|release|set)"/.test(text)),
+      from,
+    );
+    expect({ hit, moved: moved > 1, toKnob, scrolled: (await page.evaluate(() => window.scrollY)) !== scrollY }).toEqual({ hit: "glass", moved: true, toKnob: [], scrolled: false });
+    await context.close();
+  });
+}
+
 test("the theme button follows a change from another tab, and the next click switches", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();

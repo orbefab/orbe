@@ -25,6 +25,7 @@ import { Card, PartBody, Placeholder, ProbesBody, SerialBody, useProbeRead, Warn
 import {
   type CardId,
   CARDS,
+  crowded,
   type Desk,
   type DeskAction,
   deskReducer,
@@ -41,7 +42,22 @@ import { useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
 import type { Command, FrameMessage, FrameState, Ref, Reply, SceneMessage, ScreenImage } from "./protocol";
-import { type Box, fmt, PART_FIELDS, pinProbe, pinsOf, pinsToOffer, type Probe, PROBE_COLOURS, probeValue, readProbes, repinProbe, unstack } from "./readings";
+import {
+  type Box,
+  findPins,
+  fmt,
+  keepProbes,
+  PART_FIELDS,
+  pinProbe,
+  pinsOf,
+  pinsToOffer,
+  type Probe,
+  PROBE_COLOURS,
+  probeValue,
+  readProbes,
+  repinProbe,
+  unstack,
+} from "./readings";
 import { instanceAt } from "./refs";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
@@ -118,12 +134,15 @@ function Tip({ x, y, box, children, testid, interactive = false }: { x: number; 
   );
 }
 
+/** The most pins a tip names. A part with more says how many it has. */
+const OFFER_NAMED = 6;
+
 /** What `get` reads at `ref`, as one line. A part with no single reading names its pins. */
 function ReadLine({ scene, source, refName }: { scene: SceneMessage | null; source: SessionSource; refName: Ref }) {
   const reading = useProbeRead(source, refName);
   const value = probeValue(reading);
   const offer = scene === null ? [] : pinsToOffer(scene, refName, reading);
-  if (offer.length > 0) return <div className="text-orbe-muted">no single reading: pin {offer.join(", ")}</div>;
+  if (offer.length > 0) return <div className="text-orbe-muted">no single reading: {offer.length > OFFER_NAMED ? `pin one of its ${offer.length} pins` : `pin ${offer.join(", ")}`}</div>;
   return (
     <div className={value === null && reading !== undefined ? "text-orbe-warn" : "text-orbe-probe"}>
       {reading === undefined ? "reading…" : value === null ? `missing${reading.ok ? "" : `: ${reading.message}`}` : fmt(value.value, value.unit)}
@@ -300,6 +319,26 @@ function roomsKey(rooms: readonly Rect[]): string {
   return rooms.map(({ x, y, width, height }) => [x, y, width, height].map(Math.round).join(",")).join(" ");
 }
 
+/** What the probe tool does, said for the pointer in use, and a button that ends it. */
+function ProbingNote({ touch, end }: { touch: boolean; end: () => void }) {
+  return (
+    <div
+      className="pointer-events-auto flex w-fit max-w-full items-center gap-2 rounded-md border border-orbe-probe/60 bg-orbe-panel py-1 pl-2.5 pr-1 font-orbe-mono text-[11px] text-orbe-probe shadow-[0_4px_16px_rgba(0,0,0,0.25)] backdrop-blur-sm"
+      data-testid="probing"
+    >
+      <span className="min-w-0">{touch ? "⌖ Tap a pin, a hole or a part to probe it" : "⌖ Click a pin, a hole or a part to probe it"}</span>
+      <button
+        className="h-7 shrink-0 rounded border border-orbe-probe/60 px-2.5 text-orbe-probe hover:bg-orbe-probe/15"
+        data-testid="probing-end"
+        onClick={end}
+        type="button"
+      >
+        {touch ? "Done" : "Done (Esc)"}
+      </button>
+    </div>
+  );
+}
+
 interface DeskProps {
   scene: SceneMessage;
   source: SessionSource;
@@ -312,6 +351,8 @@ interface DeskProps {
   setProbes: (next: (list: readonly Probe[]) => readonly Probe[]) => void;
   probing: boolean;
   setProbing: (on: boolean) => void;
+  /** The last pointer was a finger or a pen, so the page says tap rather than click. */
+  touch: boolean;
   marks: Map<Ref, HTMLElement>;
   unread: Readonly<Partial<Record<CardId, number>>>;
   bar: ReactNode;
@@ -321,10 +362,19 @@ interface DeskProps {
 
 /** The play bar, the rails of cards, the chips and the probe markers. It reads `get` for the
  * Part and Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, setProbes, probing, setProbing, marks, unread, bar, pad, onFree }: DeskProps) {
+function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, setProbes, probing, setProbing, touch, marks, unread, bar, pad, onFree }: DeskProps) {
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
-  const pins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
+  const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
+  // A filter belongs to the part it was typed for.
+  const [typed, setTyped] = useState<{ part: Ref | null; text: string }>({ part: null, text: "" });
+  const filter = typed.part === part ? typed.text : "";
+  const found = useMemo(() => findPins(allPins, filter), [allPins, filter]);
+  const pinList = useMemo(
+    () => ({ ...found, total: allPins.length, filter, setFilter: (text: string) => setTyped({ part, text }) }),
+    [found, allPins.length, filter, part],
+  );
+  const pins = found.shown;
   const refs = useMemo(() => {
     const list: Ref[] = partOpen && part !== null ? [part, ...pins.map((name) => `${part}.${name}` as Ref)] : [];
     for (const { ref } of probes) if (!list.includes(ref)) list.push(ref);
@@ -334,11 +384,15 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
 
   const [left, setLeft] = useState<HTMLElement | null>(null);
   const [right, setRight] = useState<HTMLElement | null>(null);
+  const [top, setTop] = useState<HTMLElement | null>(null);
+  const topHeight = useSize(top).height;
   const leftHeight = useSize(left).height;
   const rightHeight = useSize(right).height;
+  const railWidth = Math.round(Math.min(380, Math.max(260, size.width * 0.3)));
+  const gutter = phone ? 8 : 12;
   const folds = useMemo(
-    () => new Set([...squeezed(desk, "left", leftHeight), ...squeezed(desk, "right", rightHeight)]),
-    [desk, leftHeight, rightHeight],
+    () => new Set([...squeezed(desk, "left", leftHeight), ...squeezed(desk, "right", rightHeight), ...crowded(desk, size.width - 2 * railWidth - 3 * gutter, railWidth)]),
+    [desk, leftHeight, rightHeight, size.width, railWidth, gutter],
   );
   const cardNodes = useRef(new Map<CardId, HTMLElement>());
   const playBar = useRef<HTMLElement | null>(null);
@@ -390,7 +444,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
   useLayoutEffect(measure);
   useEffect(() => {
     const observer = new ResizeObserver(() => measure());
-    for (const node of [left, right, bottom.current, padBox, one.current, playBar.current]) if (node) observer.observe(node);
+    for (const node of [left, right, top, bottom.current, padBox, one.current, playBar.current]) if (node) observer.observe(node);
     for (const node of cardNodes.current.values()) observer.observe(node);
     return () => observer.disconnect();
   });
@@ -401,7 +455,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
   const body = (card: CardId) => {
     switch (card) {
       case "part":
-        return <PartBody part={part} pin={pin} pins={pins} reads={reads} scene={scene} source={source} />;
+        return <PartBody part={part} pin={pin} pinList={pinList} reads={reads} scene={scene} source={source} />;
       case "probes":
         return <ProbesBody probes={probes} probing={probing} reads={reads} repin={repin} scene={scene} setProbing={setProbing} unpin={unpin} />;
       case "inputs":
@@ -451,8 +505,6 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
       </Card>
     );
   };
-  const railWidth = Math.round(Math.min(380, Math.max(260, size.width * 0.3)));
-  const gutter = phone ? 8 : 12;
   const solo = phone ? phoneCard(desk) : null;
   const hide = desk.sceneOnly;
   return (
@@ -489,16 +541,21 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
           </div>
         );
       })}
-      {hide ? null : (
-        <div className="pointer-events-none absolute z-10 flex flex-col gap-2" style={{ top: gutter, left: gutter, right: phone ? gutter : railWidth + 2 * gutter }}>
-          <PlayBar
-            nodeRef={(node) => {
-              playBar.current = node;
-            }}
-            send={send}
-            source={source}
-          />
-          {solo === null ? null : (
+      {hide && !probing ? null : (
+        // The play bar, the probe's note and a phone's card stack in one column, so the note
+        // never covers a control, and the left rail starts below them.
+        <div className="pointer-events-none absolute z-10 flex flex-col gap-2" ref={setTop} style={{ top: gutter, left: gutter, right: phone ? gutter : railWidth + 2 * gutter }}>
+          {hide ? null : (
+            <PlayBar
+              nodeRef={(node) => {
+                playBar.current = node;
+              }}
+              send={send}
+              source={source}
+            />
+          )}
+          {probing ? <ProbingNote end={() => setProbing(false)} touch={touch} /> : null}
+          {hide || solo === null ? null : (
             <div className="pointer-events-none flex min-h-0 flex-col" ref={one} style={{ maxHeight: Math.round(size.height * PHONE_CARD_SHARE) }}>
               {card(solo, false, "max-h-full")}
             </div>
@@ -507,7 +564,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
       )}
       {hide || phone ? null : (
         <>
-          <div className="pointer-events-none absolute z-10 flex flex-col justify-end" ref={setLeft} style={{ left: gutter, top: 64, bottom: 56, width: railWidth }}>
+          <div className="pointer-events-none absolute z-10 flex flex-col justify-end" ref={setLeft} style={{ left: gutter, top: Math.max(64, gutter + topHeight + 8), bottom: 56, width: railWidth }}>
             <div className="flex max-h-full min-h-0 flex-col gap-2 empty:hidden" data-rail="left">
               {railCards(desk, "left").map((id) => card(id, true))}
             </div>
@@ -588,6 +645,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
     [probesKey],
   );
   const [probing, setProbing] = useState(false);
+  const [touch, setTouch] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
   const [preview, setPreview] = useState<Pick | null>(null);
   const [unread, setUnread] = useState<Partial<Record<CardId, number>>>({});
 
@@ -674,9 +732,14 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
   // A part or probe the new scene does not have is dropped.
   useEffect(() => {
     if (scene === null) return;
-    const has = (ref: Ref) => instanceAt(scene, ref.slice(1).split(".").slice(0, 1)) !== undefined;
+    // A probe reads a part, or a pin or hole of one: the part must still be there.
+    const has = (ref: Ref) => {
+      const path = ref.slice(1).split(".");
+      return instanceAt(scene, path) !== undefined || (path.length > 1 && instanceAt(scene, path.slice(0, -1)) !== undefined);
+    };
     if (desk.selected !== null && instanceAt(scene, desk.selected.slice(1).split(".")) === undefined) dispatch({ type: "select", part: null });
-    setProbeList((list) => (list.every((probe) => has(probe.ref)) ? list : list.filter((probe) => has(probe.ref))));
+    // Kept, so a later scene that happens to reuse the name does not bring the probe back.
+    setProbes((list) => keepProbes(list, has));
     // Only a new scene drops them.
   }, [scene]);
 
@@ -724,6 +787,14 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [pad, preview, probing]);
+
+  // The pointer last used, so the page says tap or click.
+  useEffect(() => {
+    if (box === null) return;
+    const onDown = (event: PointerEvent) => setTouch(event.pointerType !== "mouse");
+    box.addEventListener("pointerdown", onDown, { capture: true });
+    return () => box.removeEventListener("pointerdown", onDown, { capture: true });
+  }, [box]);
 
   useEffect(() => {
     if (!pageScroll || box === null) return;
@@ -844,6 +915,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           setProbes={setProbes}
           setProbing={setProbing}
           size={size}
+          touch={touch}
           source={source}
           unread={unread}
         />
@@ -860,11 +932,6 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           {`the session ended: ${closed}`}
         </div>
       )}
-      {probing && closed === null ? (
-        <div className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-full border border-orbe-probe/60 bg-orbe-panel px-3 py-1 font-orbe-mono text-[11px] text-orbe-probe" data-testid="probing">
-          probe: {phone || pageScroll ? "tap" : "click"} a pin, a hole or a part · Esc ends
-        </div>
-      ) : null}
       {preview === null ? null : (
         <Tip box={box} interactive testid="probe-tip" x={preview.x} y={preview.y}>
           <div className="flex items-center gap-2">

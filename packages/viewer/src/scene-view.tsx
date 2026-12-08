@@ -3,7 +3,24 @@ import { type ThreeEvent, useFrame, useLoader, useThree } from "@react-three/fib
 import { EffectComposer, Outline } from "@react-three/postprocessing";
 import { BlendFunction, type OutlineEffect, SelectiveBloomEffect } from "postprocessing";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { BackSide, Color, type Group, type Intersection, Mesh, MeshStandardMaterial, type Object3D, type PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type WebGLRenderer, type WebGLRenderTarget } from "three";
+import {
+  BackSide,
+  Color,
+  type Group,
+  type Intersection,
+  Mesh,
+  MeshStandardMaterial,
+  type Object3D,
+  type PerspectiveCamera,
+  Plane,
+  Raycaster,
+  type TOUCH,
+  Vector2,
+  Vector3,
+  type WebGLRenderer,
+  type WebGLRenderTarget,
+} from "three";
+import type { OrbitControls as OrbitControlsImpl } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, hitOn, type Tag, tagOf } from "./build";
 import { DialPacer, DragAngle, stepsOf } from "./dial";
@@ -16,7 +33,7 @@ import { holeAt, instanceAt, refOf, stripText } from "./refs";
 import type { ScreenBinding } from "./screen";
 import { applyRoom, roomTexture, StageFloor, StageLights, StageRoom } from "./stage";
 import type { StageTheme } from "./stage-theme";
-import { type Finger, glassPixel, TouchPacer } from "./touch";
+import { type Finger, Grace, glassPixel, TouchPacer } from "./touch";
 import { WireMesh } from "./wire-mesh";
 
 /** The outline of what the pointer is over, thin and grey so the part's own colours still read. */
@@ -228,10 +245,12 @@ function modelUrls(scene: SceneMessage): string[] {
   return [...urls];
 }
 
-/** The press a pointer holds, and how to stop listening for its end. */
+/** The press a pointer holds, how to stop listening for its end, and its grace: a finger's press
+ * goes only once the grace is over. */
 interface Held {
   readonly ref: Ref;
   readonly pointerId: number;
+  readonly grace: Grace;
   readonly stop: () => void;
 }
 
@@ -245,17 +264,28 @@ function endsPress(event: PointerEvent): boolean {
   return (event.buttons & 1) === 0;
 }
 
-/** A finger a pointer holds on a screen's glass, and how to stop listening to the pointer. */
+/** Whether a pointer event that ends a press is the pointer lifting, rather than the browser or
+ * the page taking it away. A lift ends a finger's grace and acts, so a quick tap goes. */
+const lifts = (event: PointerEvent) => event.type === "pointerup" || event.type === "pointermove";
+
+/** A TOUCH value OrbitControls has no case for: the finger stays one it tracks, so a second
+ * finger still pinches with it, but alone it moves nothing. */
+const STILL_FINGER = -1 as TOUCH;
+
+/** A finger a pointer holds on a screen's glass, its grace, and how to stop listening to the
+ * pointer. */
 interface Touching {
   readonly pointerId: number;
   readonly screen: ScreenBinding;
   readonly pacer: TouchPacer;
+  readonly grace: Grace;
   readonly stop: () => void;
 }
 
-/** A drag a pointer holds on a dial, and how to stop listening to the pointer. */
+/** A drag a pointer holds on a dial, its grace, and how to stop listening to the pointer. */
 interface Turning {
   readonly pointerId: number;
+  readonly grace: Grace;
   readonly stop: () => void;
 }
 
@@ -372,6 +402,11 @@ export function SceneView({
     if (pressed === null) return;
     held.current = null;
     pressed.stop();
+    // A finger taken away before its press went leaves nothing to release.
+    if (pressed.grace.waiting) {
+      pressed.grace.drop();
+      return;
+    }
     send({ cmd: "release", ref: pressed.ref });
   }, [send]);
   useEffect(() => {
@@ -399,7 +434,26 @@ export function SceneView({
   // glass is a pixel of the panel. Each touch controller's commands go through its own pacer,
   // which a tick also pumps, so a move held back for the report period goes once time runs.
   const camera = useThree((state) => state.camera);
-  const controls = useThree((state) => state.controls) as { enabled: boolean } | null;
+  const controls = useThree((state) => state.controls) as OrbitControlsImpl | null;
+  /** Keeps the camera still while a pointer acts on a part, and returns how to give it back. A
+   * mouse turns the controls off. A finger stays one the controls track but moves nothing alone,
+   * so a second finger that lands still pinches and orbits with it. */
+  const stillCamera = (finger: boolean): (() => void) => {
+    if (controls === null) return () => {};
+    if (!finger) {
+      const orbit = controls.enabled;
+      controls.enabled = false;
+      return () => {
+        controls.enabled = orbit;
+      };
+    }
+    const touches = controls.touches;
+    const still = { ...touches, ONE: STILL_FINGER };
+    controls.touches = still;
+    return () => {
+      if (controls.touches === still) controls.touches = touches;
+    };
+  };
   const touchable = useMemo(() => built.screens.filter((screen) => screen.touch !== undefined && screen.glass !== undefined), [built]);
   const pacers = useMemo(() => new Map(touchable.map((screen) => [screen.touch as Ref, new TouchPacer(screen.touch as Ref)])), [touchable]);
   const touching = useRef<Touching | null>(null);
@@ -451,32 +505,39 @@ export function SceneView({
     const at = glassAt(screen, event.nativeEvent.clientX, event.nativeEvent.clientY);
     if (pacer === undefined || at === null || touching.current !== null || turning.current !== null || held.current !== null) return;
     const { pointerId } = event;
+    const finger = event.pointerType === "touch";
+    const grace = new Grace(finger);
+    const put = (place: Finger) =>
+      grace.run(() => {
+        pacer.want(place);
+        pump(pacer);
+      });
     const follow = (native: PointerEvent) => {
       if (native.pointerId !== pointerId) return;
       if (endsPress(native)) {
+        if (lifts(native)) grace.open();
+        else grace.drop();
         lift();
         return;
       }
       // A finger dragged off the glass leaves the panel, and the controller reports it lifted.
-      pacer.want(glassAt(screen, native.clientX, native.clientY));
-      pump(pacer);
+      put(glassAt(screen, native.clientX, native.clientY));
     };
     for (const kind of PRESS_ENDS) canvas.addEventListener(kind, follow);
     // The camera stays still while a finger is on the glass, so a drag is a drag on the panel.
-    const orbit = controls?.enabled ?? false;
-    if (controls !== null) controls.enabled = false;
+    const giveBack = stillCamera(finger);
     touching.current = {
       pointerId,
       screen,
       pacer,
+      grace,
       stop: () => {
         for (const kind of PRESS_ENDS) canvas.removeEventListener(kind, follow);
-        if (controls !== null) controls.enabled = orbit;
+        giveBack();
       },
     };
     (event.target as Element).setPointerCapture(pointerId);
-    pacer.want(at);
-    pump(pacer);
+    put(at);
   };
 
   // A drag around a dial, such as a knob display's ring, turns it. The angle the pointer travels
@@ -546,27 +607,34 @@ export function SceneView({
     pacer.start(start);
     const travelled = new DragAngle(from);
     const { pointerId } = event;
+    const finger = event.pointerType === "touch";
+    const grace = new Grace(finger);
     const follow = (native: PointerEvent) => {
       if (native.pointerId !== pointerId) return;
       if (endsPress(native)) {
+        if (lifts(native)) grace.open();
+        else grace.drop();
         letGo();
         return;
       }
       const angle = angleAt(native.clientX, native.clientY);
       if (angle === null) return;
-      pacer.want(start + stepsOf(travelled.to(angle), dial.perStep) * (dial.param.step ?? 1));
-      pumpDial(pacer);
+      const count = start + stepsOf(travelled.to(angle), dial.perStep) * (dial.param.step ?? 1);
+      grace.run(() => {
+        pacer.want(count);
+        pumpDial(pacer);
+      });
     };
     for (const kind of PRESS_ENDS) canvas.addEventListener(kind, follow);
     // The camera stays still while a drag turns the dial.
-    const orbit = controls?.enabled ?? false;
-    if (controls !== null) controls.enabled = false;
+    const giveBack = stillCamera(finger);
     canvas.style.cursor = GRABBING;
     turning.current = {
       pointerId,
+      grace,
       stop: () => {
         for (const kind of PRESS_ENDS) canvas.removeEventListener(kind, follow);
-        if (controls !== null) controls.enabled = orbit;
+        giveBack();
         canvas.style.cursor = "";
       },
     };
@@ -612,6 +680,8 @@ export function SceneView({
   const press = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
     if (event.button !== 0) return;
+    // A second finger moves the camera with the first, and acts on no part.
+    if (event.pointerType === "touch" && fingers.current.size > 1) return;
     const hit = hitOf(event);
     const instance = nearest(hit.object, (tag) => tag.instance !== undefined);
     const found = nearest(hit.object, () => true);
@@ -655,18 +725,23 @@ export function SceneView({
     const { ref } = instance.tag;
     const { pointerId } = event;
     const end = (native: PointerEvent) => {
-      if (native.pointerId === held.current?.pointerId && endsPress(native)) release();
+      const pressed = held.current;
+      if (native.pointerId !== pressed?.pointerId || !endsPress(native)) return;
+      if (lifts(native)) pressed.grace.open();
+      release();
     };
     for (const kind of PRESS_ENDS) canvas.addEventListener(kind, end);
+    const grace = new Grace(finger);
     held.current = {
       ref,
       pointerId,
+      grace,
       stop: () => {
         for (const kind of PRESS_ENDS) canvas.removeEventListener(kind, end);
       },
     };
     (event.target as Element).setPointerCapture(pointerId);
-    send({ cmd: "press", ref });
+    grace.run(() => void send({ cmd: "press", ref }));
   };
   const move = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
@@ -686,6 +761,45 @@ export function SceneView({
     const hole = found.tag.instance === undefined ? undefined : holeUnder(scene, found.tag.ref, found.object, hit.point, event);
     hover.set(hole ?? { ref: found.tag.ref, why: found.tag.why, error: found.tag.error, ...at });
   };
+
+  // The fingers down on the canvas. A second one makes the pair a camera move: whatever the first
+  // was about to do to a part within its grace never goes, and a pending tap never picks. A glass
+  // touch or a dial turn already under way ends, and a button already pressed stays held. This
+  // runs in the capture phase, before the controls see the new finger, so they take both.
+  const fingers = useRef(new Set<number>());
+  const handOver = useRef(() => {});
+  handOver.current = () => {
+    clicking.current?.();
+    const glass = touching.current;
+    if (glass !== null) {
+      if (glass.grace.waiting) glass.grace.drop();
+      lift();
+    }
+    const dial = turning.current;
+    if (dial !== null) {
+      dial.grace.drop();
+      letGo();
+    }
+    if (held.current?.grace.waiting === true) release();
+  };
+  useEffect(() => {
+    const down = (event: PointerEvent) => {
+      if (event.pointerType !== "touch") return;
+      fingers.current.add(event.pointerId);
+      if (fingers.current.size > 1) handOver.current();
+    };
+    const up = (event: PointerEvent) => {
+      fingers.current.delete(event.pointerId);
+    };
+    canvas.addEventListener("pointerdown", down, { capture: true });
+    window.addEventListener("pointerup", up, { capture: true });
+    window.addEventListener("pointercancel", up, { capture: true });
+    return () => {
+      canvas.removeEventListener("pointerdown", down, { capture: true });
+      window.removeEventListener("pointerup", up, { capture: true });
+      window.removeEventListener("pointercancel", up, { capture: true });
+    };
+  }, [canvas]);
 
   // A finger the viewer claimed keeps the page still: a touch's default is to scroll, and only
   // a touchstart, which follows the pointerdown, can cancel that.

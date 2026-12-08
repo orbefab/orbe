@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { CARD_MIN_PX, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, railCards, readDesk, shows, squeezed, TITLE_PX } from "./desk";
+import { CARD_MIN_PX, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, railCards, readDesk, shows, squeezed, TITLE_PX } from "./desk";
 
 const run = (desk: Desk, ...actions: DeskAction[]) => actions.reduce(deskReducer, desk);
 const openCards = (desk: Desk) => Object.entries(desk.cards).filter(([, state]) => state !== "closed").map(([card]) => card);
@@ -79,4 +79,24 @@ test("a saved desk comes back whole, the selected part too, and anything else fa
     first: "inputs",
     count: 7,
   });
+});
+
+test("a stage too narrow for the board between two full rails folds the rail raised longest ago", () => {
+  const every = run(
+    defaultDesk("cli"),
+    { type: "raise", card: "warnings" },
+    { type: "raise", card: "network" },
+    { type: "raise", card: "output" },
+    { type: "select", part: "@ldr" },
+    { type: "raise", card: "probes" },
+    { type: "raise", card: "inputs" },
+  );
+  // A 700 px window: two 260 px rails leave 144 px between them.
+  expect([...crowded(every, 144, 260)].sort()).toEqual(["network", "output", "serial", "warnings"]);
+  // Raising a card on the folded rail brings it back and folds the other.
+  expect([...crowded(run(every, { type: "raise", card: "serial" }), 144, 260)].sort()).toEqual(["inputs", "part", "probes"]);
+  // A wide stage, or one rail with nothing open, folds nothing.
+  expect(crowded(every, 400, 260).size).toBe(0);
+  const oneRail = run(every, ...(["serial", "warnings", "network", "output"] as const).map((card): DeskAction => ({ type: "close", card })));
+  expect(crowded(oneRail, 144, 260).size).toBe(0);
 });

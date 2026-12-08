@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { FrameMessage, Reply, SceneMessage } from "./protocol";
-import { fmt, frameReadings, gotField, gotOf, gotRows, pinProbe, pinsToOffer, probeValue, rangeText, readProbes, repinProbe, Traces, TRACE_READS, unstack } from "./readings";
+import { findPins, fmt, frameReadings, gotField, gotOf, gotRows, keepProbes, PIN_ROWS, pinProbe, pinsOf, pinsToOffer, probeValue, rangeText, readProbes, repinProbe, Traces, TRACE_READS, unstack } from "./readings";
 
 const reply = (data: unknown): Reply => ({ ok: true, data, session: "s", state: "paused", t_ps: 0 });
 
@@ -101,4 +101,34 @@ test("probes keep their colour when pinned again, drop the oldest past six, and 
     { ref: "@x" },
   ]);
   expect(readProbes("{")).toEqual([]);
+});
+
+test("a board with 42 pins lists them all, a filter finds one, and a probe on the board offers them", () => {
+  // The ESP32-S3-DevKitC-1's labels: 42 pins, more than a card lists at once.
+  const labels = [
+    ...["3V3", "3V3_2", "RST", "5V", "GND", "GND_2", "GND_3", "GND_4", "TX", "RX"],
+    ...Array.from({ length: 32 }, (_, k) => `GPIO${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 35, 36, 37, 38, 39, 40, 41, 42, 45, 46][k]}`),
+  ];
+  const scene = {
+    instances: [{ name: "board", part: "devkitc", children: [] }],
+    parts: { devkitc: { leads: {}, labels: Object.fromEntries(labels.map((label) => [label, []])) } },
+  } as unknown as SceneMessage;
+  const pins = pinsOf(scene, "@board");
+  expect(pins).toHaveLength(42);
+  expect(pins.slice(0, 4)).toEqual(["3V3", "3V3_2", "5V", "GND"]);
+  const all = findPins(pins, "");
+  expect({ shown: all.shown.length, more: all.more }).toEqual({ shown: PIN_ROWS, more: 42 - PIN_ROWS });
+  expect(findPins(pins, "gpio4")).toEqual({ shown: ["GPIO4", "GPIO40", "GPIO41", "GPIO42", "GPIO45", "GPIO46"], more: 0 });
+  expect(findPins(pins, "  RX ")).toEqual({ shown: ["RX"], more: 0 });
+  expect(findPins(pins, "nope")).toEqual({ shown: [], more: 0 });
+  const none = gotOf({ ok: false, error: { code: "no_reading", message: "`board` has no reading of its own", hint: "" }, session: "s", state: "paused", t_ps: 0 });
+  expect(pinsToOffer(scene, "@board", none)).toHaveLength(42);
+});
+
+test("a new scene keeps the probes whose part it still has, at any depth", () => {
+  const list = [{ ref: "@rled" as const }, { ref: "@ldr" as const }, { ref: "@trim.wiper" as const }, { ref: "@nano.icsp.MISO" as const }];
+  const has = (ref: string) => ref !== "@ldr";
+  expect(keepProbes(list, has)).toEqual([{ ref: "@rled" }, { ref: "@trim.wiper" }, { ref: "@nano.icsp.MISO" }]);
+  const all = (_ref: string) => true;
+  expect(keepProbes(list, all)).toBe(list);
 });

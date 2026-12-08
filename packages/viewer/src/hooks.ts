@@ -1,8 +1,9 @@
-// React hooks the cards share: the latest frame, `get` polled while the session runs, traces of
-// what it read, and the size of an element.
+// React hooks the cards share: the latest frame, `get` read again whenever the session changes,
+// traces of what it read, and the size of an element.
 
 import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
-import type { FrameMessage, FrameState, Ref } from "./protocol";
+import type { FrameMessage, Ref } from "./protocol";
+import { ReadRounds } from "./read-rounds";
 import { type Got, gotField, gotOf, Traces } from "./readings";
 import type { SessionSource } from "./session";
 
@@ -51,55 +52,55 @@ export function getOnce(source: SessionSource, ref: Ref): Promise<Got> {
   return source.send({ cmd: "get", ref }).then(gotOf, (error: unknown): Got => ({ ok: false, message: error instanceof Error ? error.message : String(error), hint: "" }));
 }
 
-/** Each of `refs` read with `get`, one round in flight at a time: a round every `period` ms of
- * wall time while the session plays, and one when its time moves otherwise, such as on a step.
- * `onRound` sees each round's replies as they arrive, so a trace keeps every read. */
-export function useGets(source: SessionSource, refs: readonly Ref[], period: number, onRound?: (got: ReadonlyMap<Ref, Got>) => void): ReadonlyMap<Ref, Got> {
+/** Each of `refs` read with `get`, as {@link ReadRounds} paces it: again after every frame or
+ * scene, at most every `period` ms of wall time while the session plays. A new scene empties
+ * what was read at once, so a reading from the old circuit never shows. `onRound` sees each
+ * round's replies as they arrive, so a trace keeps every read, and `onReset` each new scene. */
+export function useGets(
+  source: SessionSource,
+  refs: readonly Ref[],
+  period: number,
+  onRound?: (got: ReadonlyMap<Ref, Got>) => void,
+  onReset?: () => void,
+): ReadonlyMap<Ref, Got> {
   const [got, setGot] = useState<ReadonlyMap<Ref, Got>>(() => new Map());
   const key = refs.join(" ");
-  const round = useRef(onRound);
-  round.current = onRound;
+  const round = useRef({ onRound, onReset });
+  round.current = { onRound, onReset };
   useEffect(() => {
     const list = key === "" ? [] : (key.split(" ") as Ref[]);
     setGot(new Map());
     if (list.length === 0) return;
-    let alive = true;
-    let busy = false;
-    let readAt = -1;
-    let state: FrameState | null = null;
-    let wait = 0;
-    let latest = -1;
-    const read = () => {
-      busy = true;
-      readAt = latest;
-      void Promise.all(list.map((ref) => getOnce(source, ref).then((reading) => [ref, reading] as const))).then((entries) => {
-        if (!alive) return;
-        const next = new Map(entries);
-        round.current?.(next);
+    const rounds = new ReadRounds(
+      source,
+      list,
+      period,
+      (ref) => getOnce(source, ref),
+      (next) => {
+        round.current.onRound?.(next);
         setGot(next);
-        wait = window.setTimeout(
-          () => {
-            busy = false;
-            if (alive && latest !== readAt) read();
-          },
-          state === "playing" ? period : 0,
-        );
-      });
-    };
-    const off = source.subscribe((message) => {
-      if (message.type !== "frame") return;
-      state = message.state;
-      latest = message.t_ps;
-      if (!busy && latest !== readAt) read();
-    });
-    read();
-    return () => {
-      alive = false;
-      off();
-      window.clearTimeout(wait);
-    };
+      },
+      () => {
+        round.current.onReset?.();
+        setGot((now) => (now.size === 0 ? now : new Map()));
+      },
+    );
+    return rounds.start();
   }, [source, key, period]);
   return got;
+}
+
+/** How many scenes the session has sent: a value that changes on every `open`. */
+export function useScenes(source: SessionSource): number {
+  const [scenes, setScenes] = useState(0);
+  useEffect(
+    () =>
+      source.subscribe((message) => {
+        if (message.type === "scene") setScenes((n) => n + 1);
+      }),
+    [source],
+  );
+  return scenes;
 }
 
 /** What `get` reads of `refs`, and the trace of each numeric field in `fields`, kept as the
@@ -111,14 +112,21 @@ export function useTraced(source: SessionSource, refs: readonly Ref[], fields: r
     traces.keep(new Set(refs.flatMap((ref) => fields.map((field) => `${ref}#${field}`))));
     // `key` stands for `refs`.
   }, [key, traces]);
-  const got = useGets(source, refs, period, (round) => {
-    for (const [ref, reading] of round) {
-      for (const field of fields) {
-        const value = gotField(reading, field);
-        if (value !== null) traces.push(`${ref}#${field}`, value);
+  const got = useGets(
+    source,
+    refs,
+    period,
+    (round) => {
+      for (const [ref, reading] of round) {
+        for (const field of fields) {
+          const value = gotField(reading, field);
+          if (value !== null) traces.push(`${ref}#${field}`, value);
+        }
       }
-    }
-  });
+    },
+    // A new scene is a new circuit, so no trace runs across it.
+    () => traces.keep(new Set()),
+  );
   return { got, trace: (ref: Ref, field: string) => traces.get(`${ref}#${field}`) };
 }
 export type Traced = ReturnType<typeof useTraced>;

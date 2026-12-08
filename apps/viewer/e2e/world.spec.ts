@@ -1,3 +1,5 @@
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { collectLogs, expect, headedSession, orbeJson, shot, startCards, test, waitState, type OrbeEnvelope } from "../../../e2e/support";
 
@@ -23,6 +25,19 @@ function mid(light: number): number {
 function pinVoltage(envelope: OrbeEnvelope): number | undefined {
   const value = envelope.data?.value as { v?: number } | undefined;
   return value?.v;
+}
+
+/** A reading as the cards print it, such as `4.154 V` or `276.4 µA`, as a number. */
+function shownValue(text: string | null): number {
+  const match = /(-?[\d.]+) (p|n|µ|m)?[VAW]/.exec(text ?? "");
+  if (match === null) return Number.NaN;
+  const scale = { p: 1e-12, n: 1e-9, µ: 1e-6, m: 1e-3 }[match[2] as "p"] ?? 1;
+  return Number(match[1]) * scale;
+}
+
+/** Whether `text`, printed to four digits, is `value`. */
+function reads(text: string | null, value: number | undefined): boolean {
+  return value !== undefined && Math.abs(shownValue(text) - value) <= 1e-3 * Math.abs(value);
 }
 
 function near(found: number | undefined, expected: number): boolean {
@@ -172,6 +187,50 @@ test.describe("light divider", () => {
       refused: errors.split("\n").filter((line) => line.startsWith("set ")),
       pageErrors: logs.filter((line) => line.startsWith("pageerror")),
     }).toEqual({ refused: [], pageErrors: [] });
+  });
+
+  test("`orbe open` of a changed scene while paused at t = 0 reads again, and a probe whose part is gone is dropped for good", async () => {
+    // The divider at 10 lx, opened anew, so the session is paused at t = 0.
+    const folder = resolve(".scratch/world-reopen");
+    mkdirSync(folder, { recursive: true });
+    const from = resolve("packages/session/tests/light-divider");
+    for (const part of ["ldr.jsonc", "resistor.jsonc", "source.jsonc"]) copyFileSync(resolve(from, part), resolve(folder, part));
+    const scene = readFileSync(resolve(from, "scene.jsonc"), "utf8");
+    const atLight = (light: number, top = "rt") => scene.replace('"light": 300', `"light": ${light}`).replaceAll('"rt"', `"${top}"`).replaceAll('"rt.', `"${top}.`);
+    writeFileSync(resolve(folder, "scene.jsonc"), atLight(10));
+    expect(orbe("open", resolve(folder, "scene.jsonc")).ok).toBe(true);
+    // Once the page has the new scene, so its own save of the probes it keeps comes first.
+    await page.waitForFunction((field) => document.querySelector(field)?.getAttribute("data-frame") === "10", FIELD, { timeout: 10_000 });
+    // The Part card on @ldr, and probes on @ldr.a and on the top resistor.
+    await page.evaluate(() => {
+      window.localStorage.setItem("orbe-viewer-desk-cli", JSON.stringify({ cards: { part: "open", probes: "open" }, raised: ["probes", "part"], selected: "@ldr" }));
+      window.localStorage.setItem("orbe-viewer-probes-cli", JSON.stringify([{ ref: "@ldr.a" }, { ref: "@rt" }]));
+    });
+    await page.reload();
+    await waitState(page, "paused");
+    const partV = page.locator('[data-card="part"] [data-testid="part-v"]');
+    const probeA = page.locator('[data-probe="@ldr.a"] [data-testid="probe-value"]');
+    const labelA = page.locator('[data-testid="probe-label"]', { hasText: "@ldr.a" });
+    const dim = (orbe("get", "@ldr").data?.value as { v?: number } | undefined)?.v;
+    await expect.poll(async () => reads(await partV.textContent(), dim), { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => reads(await probeA.textContent(), dim), { timeout: 10_000 }).toBe(true);
+    await expect(page.locator('[data-probe="@rt"]')).toHaveCount(1);
+
+    // The same divider at 1000 lx, opened while paused at t = 0: no time moves and no probe changes.
+    writeFileSync(resolve(folder, "scene.jsonc"), atLight(1000));
+    expect(orbe("open", resolve(folder, "scene.jsonc")).ok).toBe(true);
+    const bright = (orbe("get", "@ldr").data?.value as { v?: number } | undefined)?.v;
+    expect({ t: await page.locator('[data-testid="time"]').textContent(), changed: Math.abs((bright ?? 0) - (dim ?? 0)) > 0.5 }).toEqual({ t: "t = 0.000000 s", changed: true });
+    await expect.poll(async () => reads(await partV.textContent(), bright), { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => reads(await probeA.textContent(), bright), { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => reads(await labelA.textContent(), bright), { timeout: 10_000 }).toBe(true);
+
+    // Then with its top resistor renamed: the probe on @rt goes, from the page and from storage.
+    writeFileSync(resolve(folder, "scene.jsonc"), atLight(1000, "rtop"));
+    expect(orbe("open", resolve(folder, "scene.jsonc")).ok).toBe(true);
+    await expect(page.locator('[data-probe="@rt"]')).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => window.localStorage.getItem("orbe-viewer-probes-cli"))).toBe(JSON.stringify([{ ref: "@ldr.a" }]));
+    await shot(page, "world-reopen-at-zero");
   });
 
   test("`orbe close` ends the session", async () => {

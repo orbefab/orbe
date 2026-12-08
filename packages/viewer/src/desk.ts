@@ -195,6 +195,21 @@ export function squeezed(desk: Desk, rail: Rail, height: number): ReadonlySet<Ca
   return new Set(latestFirst.slice(keep));
 }
 
+/** The open cards a narrow stage folds so the board has room: when the room between the rails,
+ * `between` px, is narrower than a rail, `rail` px, and both rails hold an open card, every open
+ * card on the rail whose latest raised card is older folds to its title. A folded rail is short,
+ * so the board takes the room above or below it, and a tap on a title brings that rail back and
+ * folds the other. */
+export function crowded(desk: Desk, between: number, rail: number): ReadonlySet<CardId> {
+  if (between >= rail) return new Set();
+  const open = (side: Rail) => railCards(desk, side).filter((card) => desk.cards[card] === "open");
+  const left = open("left");
+  const right = open("right");
+  if (left.length === 0 || right.length === 0) return new Set();
+  const latest = (cards: readonly CardId[]) => Math.max(...cards.map((card) => desk.raised.lastIndexOf(card)));
+  return new Set(latest(left) > latest(right) ? right : left);
+}
+
 /** The one card a phone shows: the latest raised that is not closed. */
 export function phoneCard(desk: Desk): CardId | null {
   for (let k = desk.raised.length - 1; k >= 0; k -= 1) {

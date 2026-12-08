@@ -1016,6 +1016,108 @@ test.describe("viewer page", () => {
     }
   });
 
+  test("at 700 px with every card open, the rail raised longest ago folds and the board clears both rails", async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: { width: 700, height: 768 } });
+    const left = ["serial", "warnings", "network", "output"];
+    const right = ["part", "probes", "inputs"];
+    await context.addInitScript(
+      (desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk),
+      JSON.stringify({ cards: Object.fromEntries([...left, ...right].map((card) => [card, "open"])), raised: [...left, ...right], selected: "@nano" }),
+    );
+    const page = await context.newPage();
+    try {
+      await page.goto(`${host.base}/`);
+      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
+      await waitState(page, "paused");
+      await viewSettled(page);
+      const states = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-card]")].map((card) => [card.getAttribute("data-card"), card.getAttribute("data-state")])));
+      expect(states).toEqual({ ...Object.fromEntries(left.map((card) => [card, "folded"])), ...Object.fromEntries(right.map((card) => [card, "open"])) });
+      // The breadboard and the Nano on it, as the camera draws them, against every card.
+      const cover = await page.evaluate(() => {
+        const { scene, camera, size } = window.orbeViewer.get();
+        const rect = document.querySelector("canvas").getBoundingClientRect();
+        let x0 = Infinity;
+        let y0 = Infinity;
+        let x1 = -Infinity;
+        let y1 = -Infinity;
+        for (const name of ["@bb", "@nano"]) {
+          const part = scene.getObjectByName(name);
+          let mesh;
+          part.traverse((object) => {
+            if (object.isMesh && mesh === undefined) mesh = object;
+          });
+          mesh.geometry.computeBoundingBox();
+          // three's Box3, which the page does not export.
+          const box = new mesh.geometry.boundingBox.constructor().setFromObject(part);
+          for (const x of [box.min.x, box.max.x])
+            for (const y of [box.min.y, box.max.y])
+              for (const z of [box.min.z, box.max.z]) {
+                const at = camera.position.clone().set(x, y, z).project(camera);
+                const px = rect.left + ((at.x + 1) / 2) * size.width;
+                const py = rect.top + ((1 - at.y) / 2) * size.height;
+                x0 = Math.min(x0, px);
+                x1 = Math.max(x1, px);
+                y0 = Math.min(y0, py);
+                y1 = Math.max(y1, py);
+              }
+        }
+        let covered = 0;
+        for (const card of document.querySelectorAll("[data-card]")) {
+          const c = card.getBoundingClientRect();
+          covered += Math.max(0, Math.min(x1, c.right) - Math.max(x0, c.left)) * Math.max(0, Math.min(y1, c.bottom) - Math.max(y0, c.top));
+        }
+        return { width: x1 - x0, share: covered / ((x1 - x0) * (y1 - y0)) };
+      });
+      expect(cover.share).toBeLessThan(0.02);
+      // The fit moved the board rather than shrinking it to nothing.
+      expect(cover.width).toBeGreaterThan(200);
+      await shot(page, "narrow-700-all-cards");
+      // A tap on a folded title brings its rail back and folds the other.
+      await page.getByRole("button", { name: "Unfold Serial" }).click();
+      await expect(page.locator('[data-card="serial"]')).toHaveAttribute("data-state", "open");
+      await expect(page.locator('[data-card="inputs"]')).toHaveAttribute("data-state", "folded");
+    } finally {
+      await context.close();
+    }
+  });
+
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+  ]) {
+    test(`at ${viewport.width} x ${viewport.height} on touch, the probe's note says tap, covers no control or card, and Done ends it`, async ({ browser, host }) => {
+      const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
+      // Probes raised last, so a phone shows it as its one card.
+      await startCards(context, ["inputs", "probes"]);
+      const page = await context.newPage();
+      try {
+        await page.goto(`${host.base}/`);
+        await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
+        await waitState(page, "paused");
+        await page.getByRole("button", { name: "⌖ probe (P)" }).tap();
+        const note = page.getByTestId("probing");
+        await expect(note).toContainText("Tap a pin, a hole or a part");
+        await expect(note).not.toContainText("Esc");
+        const overlaps = await page.evaluate(() => {
+          const box = (node: Element) => node.getBoundingClientRect();
+          const meets = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+          const at = box(document.querySelector('[data-testid="probing"]'));
+          const others = [
+            ...document.querySelectorAll('[data-testid="controls"], [data-card] > header, [data-testid="view-bar"], [aria-label="Panels"]'),
+            ...document.querySelectorAll("[data-card] button"),
+          ];
+          return others.filter((node) => meets(at, box(node))).map((node) => node.getAttribute("aria-label") ?? node.getAttribute("data-testid") ?? node.tagName);
+        });
+        expect(overlaps).toEqual([]);
+        await shot(page, `probing-note-${viewport.width}`);
+        await page.getByTestId("probing-end").tap();
+        await expect(note).toHaveCount(0);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+
   if (rendersDir() !== undefined) {
     test("saves the opened and pressed renders", async ({ browser, host }) => {
       const { context, page, rest } = await open(browser, host.base);

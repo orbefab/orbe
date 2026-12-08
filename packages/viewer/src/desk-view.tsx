@@ -109,6 +109,17 @@ function Hold({ label, act, children, className = "" }: { label: string; act: ()
   );
 }
 
+/** A filled triangle pointing `to`. Drawn, since a font may show the left and right triangle
+ * characters as colour emoji. */
+function Arrow({ to }: { to: "up" | "down" | "left" | "right" }) {
+  const turn = { up: 0, right: 90, down: 180, left: 270 }[to];
+  return (
+    <svg aria-hidden="true" height="12" style={{ transform: `rotate(${turn}deg)` }} viewBox="0 0 12 12" width="12">
+      <path d="M6 1.5 11 10.5H1Z" fill="currentColor" />
+    </svg>
+  );
+}
+
 const TURN = 0.045;
 const MOVE = 0.02;
 const ZOOM = 1.04;
@@ -119,7 +130,7 @@ export function CameraPadView({ pad, top }: { pad: CameraPad; top: boolean }) {
     <div aria-label="Camera pad" className={`${BAR} grid grid-cols-[repeat(3,2.75rem)_0.25rem_2.75rem] gap-1 p-1.5`} data-testid="camera-pad" role="group">
       <span />
       <Hold act={() => pad.orbit(0, TURN)} label={top ? "Move up" : "Orbit up"}>
-        ▲
+        <Arrow to="up" />
       </Hold>
       <span />
       <span />
@@ -127,13 +138,13 @@ export function CameraPadView({ pad, top }: { pad: CameraPad; top: boolean }) {
         +
       </Hold>
       <Hold act={() => pad.orbit(TURN, 0)} label={top ? "Move left" : "Orbit left"}>
-        ◀
+        <Arrow to="left" />
       </Hold>
       <Hold act={() => pad.reframe()} label="Frame the scene">
         ⌂
       </Hold>
       <Hold act={() => pad.orbit(-TURN, 0)} label={top ? "Move right" : "Orbit right"}>
-        ▶
+        <Arrow to="right" />
       </Hold>
       <span />
       <Hold act={() => pad.zoom(1 / ZOOM)} label="Zoom out">
@@ -143,7 +154,7 @@ export function CameraPadView({ pad, top }: { pad: CameraPad; top: boolean }) {
         ⇠
       </Hold>
       <Hold act={() => pad.orbit(0, -TURN)} label={top ? "Move down" : "Orbit down"}>
-        ▼
+        <Arrow to="down" />
       </Hold>
       <Hold act={() => pad.pan(-MOVE, 0)} className="text-[12px]" label="Pan right">
         ⇢
