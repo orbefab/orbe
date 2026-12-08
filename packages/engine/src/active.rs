@@ -2600,10 +2600,11 @@ impl Actives {
             .collect()
     }
 
-    /// The slot of the station that holds station address `mac` on the committed network.
-    pub(crate) fn holder(&self, mac: [u8; 6]) -> Option<usize> {
+    /// The slot of the station whose radio opened the MQTT client `client_id` on station
+    /// address `sta`, on the committed network.
+    pub(crate) fn mqtt_opener(&self, sta: [u8; 6], client_id: &str) -> Option<usize> {
         self.committed.iter().find_map(|core| match core {
-            Core::Net(net) => net.holder(mac),
+            Core::Net(net) => net.opener(sta, client_id),
             _ => None,
         })
     }

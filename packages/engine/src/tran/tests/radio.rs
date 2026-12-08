@@ -2152,8 +2152,8 @@ fn a_netlist_mac_is_the_mac_the_station_joins_from() {
     );
     assert_eq!(held_by(&session, sta), ["u1"]);
     assert_eq!(
-        session.station(GIVEN).as_ref().map(Name::as_str),
-        Some("u1")
+        session.joined_ip("u1"),
+        Some(Ipv4Addr::new(192, 168, 1, 100))
     );
 }
 
@@ -2204,7 +2204,10 @@ fn a_station_that_sets_its_own_mac_is_named_after_its_chip() {
         joined(&session)
     );
     assert_eq!(held_by(&session, Mac(SET)), ["u1"]);
-    assert_eq!(session.station(SET).as_ref().map(Name::as_str), Some("u1"));
+    assert_eq!(
+        session.joined_ip("u1"),
+        Some(Ipv4Addr::new(192, 168, 1, 100))
+    );
 
     let mut diagnostics = Vec::new();
     let files = session.outcome(&mut diagnostics).trace.unwrap().files();

@@ -5,6 +5,7 @@ use crate::netlist::{Analysis, Netlist, Transient};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
+use std::sync::Arc;
 
 use crate::blob::Blobs;
 use crate::diagnostic::{Diagnostic, Solve};
@@ -352,6 +353,10 @@ pub struct Session {
     /// recorded session keeps every row for `network.jsonl`.
     network: Vec<NetworkRow>,
     network_forgotten: u64,
+    /// The stations joined, and which radio held each station address, once the network made
+    /// its last row at or before the last accepted step. Each change to them makes a row.
+    joined: Arc<orbe_net::Joined>,
+    holders: Arc<crate::air::Holders>,
     /// Names already warned as `network.dns` `unknown_name`.
     unanswered: BTreeSet<String>,
     /// Stations already warned as `network.join` `password`.
@@ -658,6 +663,11 @@ impl Session {
         };
         let leaders = Leaders::new(&stores);
         let predictor = predict::Predictor::new(actives.cores());
+        let joined = Arc::new(
+            (actives.network())
+                .map(orbe_net::Network::joined)
+                .unwrap_or_default(),
+        );
         let mut session = Session {
             circuit,
             columns,
@@ -683,6 +693,8 @@ impl Session {
             display: Vec::new(),
             network: Vec::new(),
             network_forgotten: 0,
+            joined,
+            holders: Arc::default(),
             unanswered: BTreeSet::new(),
             unjoined: BTreeSet::new(),
             unmatched: BTreeSet::new(),
@@ -892,7 +904,12 @@ impl Session {
         self.serial.extend(self.actives.deliver(through));
         let records = self.actives.records();
         let rows = self.actives.rows();
-        let network: Vec<NetworkRow> = (self.actives.net_rows().into_iter())
+        let held = self.actives.net_rows();
+        if let Some(last) = held.last() {
+            self.joined = Arc::clone(&last.joined);
+            self.holders = Arc::clone(&last.holders);
+        }
+        let network: Vec<NetworkRow> = (held.into_iter())
             .map(|held| NetworkRow {
                 part: (held.holder).and_then(|slot| self.actives.station_part(&self.circuit, slot)),
                 row: held.row,
@@ -967,10 +984,27 @@ impl Session {
             .collect()
     }
 
-    /// The part whose chip's radio holds station address `mac` now, as [`NetworkRow::part`]
-    /// names it.
-    pub fn station(&self, mac: [u8; 6]) -> Option<Name> {
-        let slot = self.actives.holder(mac)?;
+    /// The address of the chip `part`'s radio on the network through the last accepted step:
+    /// that of the station it last joined as, while it still holds the station and the station
+    /// has joined. `None` while it has no address there.
+    pub fn joined_ip(&self, part: &str) -> Option<std::net::Ipv4Addr> {
+        let slot = (self.actives.radios().into_iter()).find(|&slot| {
+            (self.circuit.actives[slot].part)
+                .is_some_and(|p| self.circuit.netlist.part(p).name.as_str() == part)
+        })?;
+        let sta = self.holders.held(slot)?;
+        self.joined.ip(orbe_net::Mac(sta))
+    }
+
+    /// Whether the access point is up through the last accepted step. `false` when the
+    /// netlist has no `network`.
+    pub fn network_up(&self) -> bool {
+        self.joined.up
+    }
+
+    /// The part whose chip's radio opened the MQTT client `client`.
+    pub fn mqtt_opener(&self, client: &orbe_net::MqttClientInfo) -> Option<Name> {
+        let slot = self.actives.mqtt_opener(client.sta.0, &client.client_id)?;
         self.actives.station_part(&self.circuit, slot)
     }
 

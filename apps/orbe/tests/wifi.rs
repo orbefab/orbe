@@ -445,12 +445,20 @@ fn two_boards_running_one_sketch_get_two_addresses() {
     }
 }
 
+/// The stock sketches' network.
+const STOCK_NETWORK: &str =
+    r#"{ "aps": { "home": { "ssid": "orbe", "password": "orbe-password" } } }"#;
+
 /// Two DevKitC-1 boards, `a` and `b`, on the stock station's network, running the stock sketch
 /// of fixture `a` and of fixture `b`, with `test` as the only test.
 fn stock_boards(a: &str, b: &str, test: &str) -> (TempDir, std::path::PathBuf) {
+    stock_boards_on(STOCK_NETWORK, a, b, test)
+}
+
+/// [`stock_boards`] with `network` as the scene's network.
+fn stock_boards_on(network: &str, a: &str, b: &str, test: &str) -> (TempDir, std::path::PathBuf) {
     let fixtures = common::repo().join("packages/scene/tests/fixtures");
-    let (dir, root) = two_boards(
-        r#"{
+    let scene = r#"{
   "format": 4,
   "parts": {
     "a": { "type": "esp32s3-devkitc-1", "app": "build/a.bin", "partitions": "build/relay.ino.partitions.bin" },
@@ -466,11 +474,11 @@ fn stock_boards(a: &str, b: &str, test: &str) -> (TempDir, std::path::PathBuf) {
   },
   "nets": { "GND": "a.GND" },
   "wires": [["a.GND", "b.GND"]],
-  "network": { "aps": { "home": { "ssid": "orbe", "password": "orbe-password" } } }
+  "network": NETWORK
 }
-"#,
-        test,
-    );
+"#
+    .replace("NETWORK", network);
+    let (dir, root) = two_boards(&scene, test);
     for (name, fixture) in [("a.bin", a), ("b.bin", b)] {
         fs::copy(
             fixtures.join(fixture).join("app.bin"),
@@ -603,4 +611,61 @@ fn a_later_join_on_a_boards_mac_takes_its_station_over() {
          expect @b.wifi disconnected\n",
     );
     passes_with(&root, &["; a 192.168.1.101; b disconnected\n"]);
+}
+
+/// The access point holds one station per MAC, and a station that authenticates again loses
+/// its association. So when `b` authenticates on the MAC `a` joined on, `a` reads disconnected
+/// from then on, even when `b` never associates. `b` runs `macswap`, which moves it onto `a`'s
+/// MAC; its authentication there lands about 12.2 ms after the `b left home` step stops, and
+/// its association about 14.1 ms after, so `b` is held in reset at 13 ms, between the two.
+#[test]
+fn a_board_whose_mac_another_board_authenticates_on_reads_disconnected() {
+    let (_dir, root) = stock_boards(
+        "esp32s3-stock-station",
+        "esp32s3-stock-macswap",
+        "open\n\
+         press @b.sw_reset\n\
+         step --until @a.wifi connected --timeout 6s\n\
+         release @b.sw_reset\n\
+         step --until network contains \"b left home\" --timeout 6s\n\
+         step 13ms\n\
+         press @b.sw_reset\n\
+         step 100ms\n\
+         get network\n\
+         get @a.wifi.ip\n\
+         expect @a.wifi disconnected\n\
+         expect @b.wifi disconnected\n\
+         expect no diagnostics\n",
+    );
+    passes_with(
+        &root,
+        &["; a disconnected; b disconnected\n", "  a.wifi.ip none\n"],
+    );
+}
+
+/// `get network.mqtt` names each client by the board whose radio connected it, not by the
+/// board that holds its MAC now. `a` connects to the broker, then `b` takes `a`'s MAC over
+/// while `a`'s client is still open, and the client is still `a`'s.
+#[test]
+fn an_mqtt_client_is_the_board_s_that_connected_it_after_its_mac_is_taken_over() {
+    let (_dir, root) = stock_boards_on(
+        r#"{ "aps": { "home": { "ssid": "orbe", "password": "orbe-password" } }, "mqtt": { "host": "mqtt.orbe.test" } }"#,
+        "esp32s3-stock-mqtt",
+        "esp32s3-stock-macswap",
+        "open\n\
+         press @b.sw_reset\n\
+         step --until network contains \"mqtt a connected as esp32-mqtt\" --timeout 6s\n\
+         release @b.sw_reset\n\
+         step --until network contains \"dhcp b 192.168.1.100\" --timeout 6s\n\
+         get network\n\
+         get network.mqtt\n\
+         expect @a.wifi disconnected\n",
+    );
+    passes_with(
+        &root,
+        &[
+            "; a disconnected; b 192.168.1.100\n",
+            "  broker mqtt.orbe.test; clients: a as esp32-mqtt; topics: none\n",
+        ],
+    );
 }

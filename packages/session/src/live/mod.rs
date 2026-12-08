@@ -637,7 +637,7 @@ impl Open {
         let light = light::Log::open(&refs, &reports, &engine.probe());
         let mut tone = tone::Log::build(&refs, &reports, &signals);
         tone.note(&engine.probe(), engine.now().as_ps());
-        let network = network::Log::new(refs.network.as_ref());
+        let network = network::Log::default();
         let network_names = network::Names::new(&engine, &refs);
         let mut open = Open {
             engine,

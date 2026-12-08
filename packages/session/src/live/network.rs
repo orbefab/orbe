@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::net::Ipv4Addr;
 
 use orbe_engine::{MqttPublishReject, NetworkReject, NetworkRow, Session};
 use orbe_net::{By, Event, MqttDisconnReason};
@@ -13,40 +12,14 @@ use serde_json::{Value, json};
 use super::{Open, Outcome, fail, t};
 use crate::reply::{Change, Code, Data, Error, Reading};
 
-/// What the session has read of the network so far.
+/// The lines the session has read of the network so far. Each board's link and whether the
+/// access point is up are the engine's, as the network holds them.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Log {
     /// Rows read from the engine.
     read: u64,
     /// Each line, with the time of its row, in order.
     lines: Vec<(u64, String)>,
-    state: Links,
-}
-
-/// Each board's link and whether the access point is up, as the rows read so far leave them.
-/// The access point holds one station per address, and the engine names the chip whose radio
-/// joined on it, so a board's link is the station it last joined as, while it still holds it.
-#[derive(Clone, Debug, Default)]
-struct Links {
-    up: bool,
-    stations: BTreeMap<[u8; 6], Link>,
-    /// Each chip's engine name, with the address it last joined on.
-    joined: BTreeMap<String, [u8; 6]>,
-}
-
-#[derive(Clone, Debug, Default)]
-struct Link {
-    /// The engine name of the chip whose radio holds the station.
-    holder: Option<String>,
-    associated: bool,
-    keyed: bool,
-    ip: Option<Ipv4Addr>,
-}
-
-impl Link {
-    fn connected(&self) -> bool {
-        self.associated && self.keyed && self.ip.is_some()
-    }
 }
 
 /// How the network's rows name things: each station by the scene part of the chip whose radio
@@ -92,16 +65,6 @@ fn scene_part(refs: &RefMap, engine_name: &str) -> Option<String> {
 }
 
 impl Log {
-    pub(super) fn new(map: Option<&NetworkMap>) -> Log {
-        Log {
-            state: Links {
-                up: map.and_then(|n| n.ap.as_ref()).is_some_and(|ap| ap.up),
-                ..Links::default()
-            },
-            ..Log::default()
-        }
-    }
-
     /// Reads the rows the engine made since the last call, keeps a line for each that has
     /// one, and returns those lines as changes.
     pub(super) fn drain(&mut self, engine: &mut Session, names: &Names) -> Vec<Change> {
@@ -110,7 +73,6 @@ impl Log {
         };
         let mut changes = Vec::new();
         for row in rows {
-            self.state.apply(row, names);
             if let Some(text) = line(row, names) {
                 let at_ps = row.row.at.as_ps();
                 self.lines.push((at_ps, text.clone()));
@@ -120,15 +82,6 @@ impl Log {
         self.read = next;
         engine.forget_network(next);
         changes
-    }
-
-    /// The links as they stand, with the rows the engine made since the last drain.
-    fn links(&self, engine: &Session, names: &Names) -> Links {
-        let mut state = self.state.clone();
-        for row in self.pending(engine) {
-            state.apply(row, names);
-        }
-        state
     }
 
     fn pending<'s>(&self, engine: &'s Session) -> &'s [NetworkRow] {
@@ -146,55 +99,6 @@ impl Log {
                 .filter_map(|row| line(row, names)),
         );
         lines
-    }
-}
-
-impl Links {
-    fn apply(&mut self, held: &NetworkRow, names: &Names) {
-        let holder = held.part.as_ref().map(|part| part.as_str().to_string());
-        match &held.row.event {
-            Event::Up => self.up = true,
-            Event::Down => {
-                self.up = false;
-                self.stations.clear();
-            }
-            Event::Assoc {
-                sta,
-                status: 0,
-                aid: Some(_),
-            } => {
-                let link = self.stations.entry(sta.0).or_default();
-                // Another radio that joins on the address takes the station over.
-                if link.holder != holder {
-                    *link = Link {
-                        holder: holder.clone(),
-                        ..Link::default()
-                    };
-                }
-                link.associated = true;
-                link.keyed = !names.secured;
-                if let Some(holder) = holder {
-                    self.joined.insert(holder, sta.0);
-                }
-            }
-            Event::Handshake { sta } => self.stations.entry(sta.0).or_default().keyed = true,
-            Event::DhcpAck { sta, ip } => self.stations.entry(sta.0).or_default().ip = Some(*ip),
-            Event::Deauth { sta, .. } | Event::Disassoc { sta, .. } => {
-                if sta.0 == [0xff; 6] {
-                    self.stations.clear();
-                } else {
-                    self.stations.remove(&sta.0);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// The link of the chip `engine_name` names: the station it last joined as, while its radio
-    /// still holds it.
-    fn board(&self, engine_name: &str) -> Option<&Link> {
-        let mac = self.joined.get(engine_name)?;
-        (self.stations.get(mac)).filter(|link| link.holder.as_deref() == Some(engine_name))
     }
 }
 
@@ -376,7 +280,7 @@ impl Open {
         self.refs.network.as_ref().ok_or_else(no_network)
     }
 
-    /// Reads the network's lines and links since the last call, as changes.
+    /// Reads the network's lines since the last call, as changes.
     pub(super) fn drain_network(&mut self) -> Vec<Change> {
         self.network.drain(&mut self.engine, &self.network_names)
     }
@@ -402,15 +306,14 @@ impl Open {
     /// The link of the board whose chip `engine_name` names now: connected, its address, and
     /// the signal.
     pub(super) fn wifi(&self, engine_name: &str) -> Reading {
-        let links = self.network.links(&self.engine, &self.network_names);
-        match links.board(engine_name) {
-            Some(link) if link.connected() => Reading::Wifi {
+        match self.engine.joined_ip(engine_name) {
+            Some(ip) => Reading::Wifi {
                 connected: true,
                 ap: Some(self.network_names.ap.clone()),
-                ip: link.ip.map(|ip| ip.to_string()),
+                ip: Some(ip.to_string()),
                 rssi: self.engine.network_rssi(),
             },
-            _ => Reading::Wifi {
+            None => Reading::Wifi {
                 connected: false,
                 ap: None,
                 ip: None,
@@ -419,17 +322,15 @@ impl Open {
         }
     }
 
-    /// The address of the board whose chip `engine_name` names, `None` while it holds no lease.
+    /// The address of the board whose chip `engine_name` names, `None` while it has none.
     pub(super) fn wifi_ip(&self, engine_name: &str) -> Option<String> {
-        let links = self.network.links(&self.engine, &self.network_names);
-        let link = links.board(engine_name)?;
-        link.ip.filter(|_| link.associated).map(|ip| ip.to_string())
+        (self.engine.joined_ip(engine_name)).map(|ip| ip.to_string())
     }
 
-    /// The scene part of the board whose radio holds station `mac` now, else the MAC.
-    fn station_now(&self, mac: orbe_net::Mac) -> String {
-        let holder = self.engine.station(mac.0);
-        (self.network_names).station(holder.as_ref().map(|name| name.as_str()), mac)
+    /// The scene part of the board whose radio opened MQTT client `client`, else its MAC.
+    fn mqtt_client(&self, client: &orbe_net::MqttClientInfo) -> String {
+        let opener = self.engine.mqtt_opener(client);
+        (self.network_names).station(opener.as_ref().map(|name| name.as_str()), client.sta)
     }
 
     /// `get network` and the paths below it.
@@ -444,7 +345,7 @@ impl Open {
         };
         let now_s = self.engine.now().as_ps() / 1_000_000_000_000;
         let net_names = &self.network_names;
-        let links = self.network.links(&self.engine, net_names);
+        let up = self.engine.network_up();
         let rest = path.strip_prefix("network").unwrap_or(path);
         let segs: Vec<&str> = rest.split('.').skip(1).collect();
         let requests = self.engine.http_log();
@@ -481,7 +382,7 @@ impl Open {
                         "; {} {:?} {} ch {} {} dBm",
                         ap.name,
                         ap.ssid,
-                        if links.up { "up" } else { "down" },
+                        if up { "up" } else { "down" },
                         ap.channel,
                         self.engine.network_rssi().unwrap_or(ap.rssi)
                     );
@@ -493,12 +394,8 @@ impl Open {
                     .map(|(chip, part)| (part, chip))
                     .collect();
                 for (name, chip) in by_part {
-                    let state = match links.board(chip) {
-                        Some(link) if link.connected() => {
-                            link.ip.map_or("connected".to_string(), |ip| ip.to_string())
-                        }
-                        _ => "disconnected".to_string(),
-                    };
+                    let state = (self.engine.joined_ip(chip))
+                        .map_or("disconnected".to_string(), |ip| ip.to_string());
                     let _ = write!(text, "; {name} {state}");
                     boards.push(json!({ "part": name, "state": state }));
                 }
@@ -509,7 +406,7 @@ impl Open {
                         "ap": map.ap.as_ref().map(|ap| json!({
                             "name": ap.name,
                             "ssid": ap.ssid,
-                            "up": links.up,
+                            "up": up,
                             "channel": ap.channel,
                             "rssi_dbm": self.engine.network_rssi().unwrap_or(ap.rssi),
                         })),
@@ -534,12 +431,12 @@ impl Open {
                             "{} {:?} {} ch {} {rssi} dBm",
                             ap.name,
                             ap.ssid,
-                            if links.up { "up" } else { "down" },
+                            if up { "up" } else { "down" },
                             ap.channel
                         ),
-                        json!({ "ssid": ap.ssid, "up": links.up, "channel": ap.channel, "rssi_dbm": rssi }),
+                        json!({ "ssid": ap.ssid, "up": up, "channel": ap.channel, "rssi_dbm": rssi }),
                     ),
-                    ["up"] => read(links.up.to_string(), json!(links.up)),
+                    ["up"] => read(up.to_string(), json!(up)),
                     ["rssi"] => read(rssi.to_string(), json!(rssi)),
                     ["ssid"] => read(ap.ssid.clone(), json!(ap.ssid)),
                     ["channel"] => read(ap.channel.to_string(), json!(ap.channel)),
@@ -577,7 +474,7 @@ impl Open {
                 let mut text = format!("broker {host}");
                 let names: Vec<String> = clients
                     .iter()
-                    .map(|c| format!("{} as {}", self.station_now(c.sta), c.client_id))
+                    .map(|c| format!("{} as {}", self.mqtt_client(c), c.client_id))
                     .collect();
                 let _ = write!(
                     text,
@@ -606,7 +503,7 @@ impl Open {
                     json!({
                         "host": host,
                         "clients": clients.iter().map(|c| json!({
-                            "part": self.station_now(c.sta),
+                            "part": self.mqtt_client(c),
                             "client_id": c.client_id,
                             "subscriptions": c.subscriptions.iter().map(|(t, _)| t).collect::<Vec<_>>(),
                         })).collect::<Vec<_>>(),
