@@ -5,7 +5,7 @@ import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useSta
 import { type CardId, CARDS } from "./desk";
 import { getOnce, type Traced, useLatest } from "./hooks";
 import type { Ref, SceneMessage } from "./protocol";
-import { fmt, frameReadings, gotField, PART_FIELDS, type Probe, PROBE_COLOURS, probeValue, rangeText } from "./readings";
+import { fmt, frameReadings, gotField, PART_FIELDS, pinsToOffer, type Probe, PROBE_COLOURS, probeValue, rangeText } from "./readings";
 import { instanceAt } from "./refs";
 import { applySerial, EMPTY_SERIAL, serialShown, type SerialView } from "./serial";
 import type { SessionSource } from "./session";
@@ -165,6 +165,9 @@ function TracedValue({ value, unit, trace, colour, big = false, testid }: { valu
 
 const FIELD_COLOURS: Readonly<Record<string, string>> = { v: "#d99a1e", i: "#22c3e6", p: "#c77dff" };
 
+/** How a part's voltage and current are signed, for their labels' tips. */
+const SIGN_NOTE = "From the part's higher pin to its lower one, so a part that takes power reads a positive current. `orbe get` prints the engine's sign, from the first pin to the second.";
+
 /** The selected part: its voltage across, current and power from `get`, each with a trace, then
  * what frames carry, then each pin's voltage with a trace and a ⌖ that pins a probe there. */
 export function PartBody({ scene, source, part, pins, reads, pin }: { scene: SceneMessage; source: SessionSource; part: Ref | null; pins: readonly string[]; reads: Traced; pin: (ref: Ref) => void }) {
@@ -185,11 +188,18 @@ export function PartBody({ scene, source, part, pins, reads, pin }: { scene: Sce
       {own === undefined ? <span className="text-orbe-muted">reading…</span> : null}
       {fields.map(({ field, label, unit }) => (
         <div className="flex items-center gap-2" key={field}>
-          <span className="w-16 shrink-0 text-orbe-muted">{label}</span>
+          <span className="w-16 shrink-0 text-orbe-muted" title={field === "p" ? undefined : SIGN_NOTE}>
+            {label}
+          </span>
           <TracedValue big colour={FIELD_COLOURS[field] ?? "#9aa1ab"} testid={`part-${field}`} trace={trace(part, field)} unit={unit} value={gotField(own, field)} />
         </div>
       ))}
-      {own !== undefined && fields.length === 0 ? (
+      {own !== undefined && fields.length === 0 && pins.length > 0 ? (
+        <p className="m-0 text-[11px] text-orbe-muted" data-testid="part-pins-only">
+          No single voltage, current or power. Each pin reads below, and ⌖ pins a probe on it.
+        </p>
+      ) : null}
+      {own !== undefined && fields.length === 0 && pins.length === 0 ? (
         <p className="m-0 rounded border border-dashed border-orbe-line px-1.5 py-1 text-[11px] text-orbe-muted" data-testid="part-missing">
           <span className="text-orbe-warn">missing</span> voltage, current and power: {own.ok ? "`orbe get` reads none for this part" : own.message}
         </p>
@@ -234,8 +244,25 @@ export function PartBody({ scene, source, part, pins, reads, pin }: { scene: Sce
 }
 
 /** Each pinned probe's colour, its value from `get`, a trace of the values read while it ran,
- * its low to high, and a × that unpins it. */
-export function ProbesBody({ probes, reads, unpin, probing, setProbing }: { probes: readonly Probe[]; reads: Traced; unpin: (ref: Ref) => void; probing: boolean; setProbing: (on: boolean) => void }) {
+ * its low to high, and a × that unpins it. A probe on a part with no single reading, such as a
+ * trimmer, offers the part's pins, and one of them takes the probe's place. */
+export function ProbesBody({
+  scene,
+  probes,
+  reads,
+  unpin,
+  repin,
+  probing,
+  setProbing,
+}: {
+  scene: SceneMessage;
+  probes: readonly Probe[];
+  reads: Traced;
+  unpin: (ref: Ref) => void;
+  repin: (from: Ref, to: Ref) => void;
+  probing: boolean;
+  setProbing: (on: boolean) => void;
+}) {
   const { got, trace } = reads;
   const arm = (
     <button
@@ -263,24 +290,48 @@ export function ProbesBody({ probes, reads, unpin, probing, setProbing }: { prob
         const value = probeValue(reading);
         const field = value?.field ?? "v";
         const line = trace(ref, field);
+        const offer = pinsToOffer(scene, ref, reading);
         return (
           <li className="flex flex-col gap-0.5 rounded border border-orbe-line px-2 py-1" data-probe={ref} key={ref} title={reading !== undefined && !reading.ok ? reading.message : undefined}>
             <div className="flex items-center gap-2">
               <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: colour }} />
               <span className="min-w-0 flex-1 truncate text-[11px] text-orbe-muted">{ref}</span>
-              <span className={`text-[15px] tabular-nums ${reading !== undefined && value === null ? "text-orbe-warn" : "text-orbe-fg"}`} data-testid="probe-value">
-                {reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}
-              </span>
+              {offer.length > 0 ? (
+                <span className="text-[12px] text-orbe-muted" data-testid="probe-value">
+                  pick a pin
+                </span>
+              ) : (
+                <span className={`text-[15px] tabular-nums ${reading !== undefined && value === null ? "text-orbe-warn" : "text-orbe-fg"}`} data-testid="probe-value">
+                  {reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}
+                </span>
+              )}
               <button aria-label={`Unpin ${ref}`} className="grid h-6 w-6 place-items-center rounded text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg" onClick={() => unpin(ref)} type="button">
                 ×
               </button>
             </div>
-            <div className="flex items-center gap-2 pl-[18px]">
-              <div className="min-w-0 flex-1">
-                <Trace colour={colour} height={22} values={line} />
+            {offer.length > 0 ? (
+              <div aria-label={`Pins of ${ref}`} className="flex flex-wrap items-center gap-1 pl-[18px] text-[11px]" role="group">
+                <span className="mr-1 text-orbe-muted">no single reading, so probe a pin:</span>
+                {offer.map((name) => (
+                  <button
+                    aria-label={`Probe ${ref}.${name}`}
+                    className="rounded border border-orbe-probe/50 px-1.5 py-0.5 text-orbe-probe hover:bg-orbe-probe/15"
+                    key={name}
+                    onClick={() => repin(ref, `${ref}.${name}` as Ref)}
+                    type="button"
+                  >
+                    ⌖ {name}
+                  </button>
+                ))}
               </div>
-              <span className="shrink-0 whitespace-nowrap text-[10px] text-orbe-muted">{rangeText(line, value?.unit ?? "V")}</span>
-            </div>
+            ) : (
+              <div className="flex items-center gap-2 pl-[18px]">
+                <div className="min-w-0 flex-1">
+                  <Trace colour={colour} height={22} values={line} />
+                </div>
+                <span className="shrink-0 whitespace-nowrap text-[10px] text-orbe-muted">{rangeText(line, value?.unit ?? "V")}</span>
+              </div>
+            )}
           </li>
         );
       })}

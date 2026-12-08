@@ -1,5 +1,6 @@
 // What the cards read. Nothing here works out an electrical value: each reading is a frame's
-// field or the reply to the CLI's own `get`, and a field `get` has no value for is missing.
+// field or the reply to the CLI's own `get`, and a field `get` has no value for is missing. The
+// one change is a part's sign: see {@link gotField}.
 
 import type { FrameMessage, Ref, Reply, SceneMessage } from "./protocol";
 import { instanceAt } from "./refs";
@@ -26,11 +27,25 @@ export function gotOf(reply: Reply): Got {
   return { ok: true, kind: typeof data.kind === "string" ? data.kind : "", value: data.value };
 }
 
-/** The number a `get` reply holds in `field`, such as a pin's `v` or a part's `i`, or null. */
-export function gotField(got: Got | undefined, field: string): number | null {
+/** The number a `get` reply holds in `field` as it came, or null. */
+function rawField(got: Got | undefined, field: string): number | null {
   if (got === undefined || !got.ok || typeof got.value !== "object" || got.value === null) return null;
   const value = (got.value as Record<string, unknown>)[field];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** The number a `get` reply holds in `field`, such as a pin's `v` or a part's `i`, or null.
+ *
+ * A part's `v` and `i` come as the engine measures them, from its first pin to its second, so a
+ * resistor wired the other way round reads -6.78 mA while it plainly conducts. The cards read
+ * them from whichever pin is higher instead: when `v` is negative, both `v` and `i` change sign.
+ * A part that takes power, such as a resistor or a lit LED, then reads a positive current,
+ * flowing in at its higher pin, and one that gives power, such as a source, a negative one. `p`
+ * is the same either way. `orbe get` still prints the engine's signs. */
+export function gotField(got: Got | undefined, field: string): number | null {
+  const value = rawField(got, field);
+  if (value === null || got?.ok !== true || got.kind !== "part" || (field !== "v" && field !== "i")) return value;
+  return (rawField(got, "v") ?? 0) < 0 ? -value : value;
 }
 
 /** A part's voltage across, current and power, as `get` names them. */
@@ -40,7 +55,8 @@ export const PART_FIELDS = [
   { field: "p", label: "power", unit: "W" },
 ] as const;
 
-/** What a probe reads: a pin's voltage, else a part's current, else nothing. */
+/** What a probe reads: a pin's voltage, else a part's current, else nothing. A part's current
+ * reads positive while it takes power, as {@link gotField} says. */
 export function probeValue(got: Got | undefined): { readonly field: "v" | "i"; readonly unit: "V" | "A"; readonly value: number } | null {
   if (got === undefined || !got.ok) return null;
   const v = gotField(got, "v");
@@ -126,6 +142,14 @@ export function pinsOf(scene: SceneMessage, part: Ref): string[] {
   return pins.length > MOST_PINS ? [] : pins;
 }
 
+/** The pins a probe on `ref` offers in place of its own reading: the part's pins when `ref` is a
+ * part that read and holds no single value, such as a trimmer's `a`, `wiper` and `b`. None for a
+ * pin, a part with a value, a read still on its way, or a part with more than {@link MOST_PINS}. */
+export function pinsToOffer(scene: SceneMessage, ref: Ref, got: Got | undefined): string[] {
+  if (got === undefined || probeValue(got) !== null) return [];
+  return pinsOf(scene, ref);
+}
+
 /** How many reads a trace keeps. */
 export const TRACE_READS = 300;
 
@@ -167,6 +191,40 @@ export interface Probe {
 
 export const PROBE_COLOURS = ["#22c3e6", "#f2b84b", "#c77dff", "#5fd38d", "#ff7aa2", "#9ad0ff"] as const;
 
+/** A box on the stage, in CSS px. */
+export interface Box {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** How far down each label in `boxes` moves, in CSS px, so no two overlap. Labels go from the
+ * top, each below the ones it would cover, with `gap` between. A label that overlaps none stays. */
+export function unstack(boxes: readonly Box[], gap = 2): number[] {
+  const order = boxes.map((_, k) => k).sort((a, b) => (boxes[a]?.y ?? 0) - (boxes[b]?.y ?? 0) || a - b);
+  const placed: Box[] = [];
+  const down = boxes.map(() => 0);
+  for (const k of order) {
+    const box = boxes[k];
+    if (box === undefined) continue;
+    let y = box.y;
+    for (let moved = true; moved; ) {
+      moved = false;
+      for (const other of placed) {
+        const overlaps = box.x < other.x + other.width && other.x < box.x + box.width && y < other.y + other.height + gap && other.y < y + box.height + gap;
+        if (overlaps) {
+          y = other.y + other.height + gap;
+          moved = true;
+        }
+      }
+    }
+    down[k] = y - box.y;
+    placed.push({ ...box, y });
+  }
+  return down;
+}
+
 /** The probes saved as `text`, dropping anything that is not one. */
 export function readProbes(text: string | null): Probe[] {
   try {
@@ -181,6 +239,13 @@ export function readProbes(text: string | null): Probe[] {
   } catch {
     return [];
   }
+}
+
+/** `list` with the probe on `from` moved to `to`, in its place, keeping where it was pinned.
+ * When `to` is pinned already, the probe on `from` goes. */
+export function repinProbe(list: readonly Probe[], from: Ref, to: Ref): Probe[] {
+  if (list.some((each) => each.ref === to)) return list.filter((each) => each.ref !== from);
+  return list.map((each) => (each.ref === from ? { ...each, ref: to } : each));
 }
 
 /** `list` with `probe` pinned: in its place when it is pinned already, else last, keeping at most

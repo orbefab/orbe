@@ -41,7 +41,7 @@ import { useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
 import type { Command, FrameMessage, FrameState, Ref, Reply, SceneMessage, ScreenImage } from "./protocol";
-import { fmt, PART_FIELDS, pinProbe, pinsOf, type Probe, PROBE_COLOURS, probeValue, readProbes } from "./readings";
+import { type Box, fmt, PART_FIELDS, pinProbe, pinsOf, pinsToOffer, type Probe, PROBE_COLOURS, probeValue, readProbes, repinProbe, unstack } from "./readings";
 import { instanceAt } from "./refs";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
@@ -118,10 +118,12 @@ function Tip({ x, y, box, children, testid, interactive = false }: { x: number; 
   );
 }
 
-/** What `get` reads at `ref`, as one line. */
-function ReadLine({ source, refName }: { source: SessionSource; refName: Ref }) {
+/** What `get` reads at `ref`, as one line. A part with no single reading names its pins. */
+function ReadLine({ scene, source, refName }: { scene: SceneMessage | null; source: SessionSource; refName: Ref }) {
   const reading = useProbeRead(source, refName);
   const value = probeValue(reading);
+  const offer = scene === null ? [] : pinsToOffer(scene, refName, reading);
+  if (offer.length > 0) return <div className="text-orbe-muted">no single reading: pin {offer.join(", ")}</div>;
   return (
     <div className={value === null && reading !== undefined ? "text-orbe-warn" : "text-orbe-probe"}>
       {reading === undefined ? "reading…" : value === null ? `missing${reading.ok ? "" : `: ${reading.message}`}` : fmt(value.value, value.unit)}
@@ -129,16 +131,20 @@ function ReadLine({ source, refName }: { source: SessionSource; refName: Ref }) 
   );
 }
 
-function HoverLabel({ hover, box, source, probing }: { hover: HoverStore; box: HTMLElement | null; source: SessionSource; probing: boolean }) {
+/** The tip for what is under the pointer. Over a pinned probe, whose label already names it and
+ * reads it, the tip keeps only what that label does not say, and is gone when that is nothing. */
+function HoverLabel({ hover, box, scene, source, probing, probes }: { hover: HoverStore; box: HTMLElement | null; scene: SceneMessage | null; source: SessionSource; probing: boolean; probes: readonly Probe[] }) {
   const hovered = useSyncExternalStore(hover.subscribe, hover.get);
   if (hovered === null) return null;
+  const pinned = probes.some((probe) => probe.ref === hovered.ref);
+  if (pinned && hovered.strip === undefined && hovered.why === undefined && hovered.error === undefined) return null;
   return (
     <Tip box={box} testid="hover-label" x={hovered.x} y={hovered.y}>
-      <div>{hovered.ref}</div>
+      {pinned ? null : <div>{hovered.ref}</div>}
       {hovered.strip === undefined ? null : <div className="text-orbe-muted">{hovered.strip}</div>}
       {hovered.why === undefined ? null : <div className="text-orbe-muted">not simulated: {hovered.why}</div>}
       {hovered.error === undefined ? null : <div className="text-orbe-bad">error: {hovered.error}</div>}
-      {probing ? <ReadLine refName={hovered.ref} source={source} /> : null}
+      {probing && !pinned ? <ReadLine refName={hovered.ref} scene={scene} source={source} /> : null}
     </Tip>
   );
 }
@@ -237,9 +243,13 @@ function partObject(built: BuiltScene, ref: Ref): Object3D | null {
 }
 
 const point = new Vector3();
+/** Where a probe's label sits from its marker's corner, in CSS px. */
+const LABEL_LEFT = 14;
+const LABEL_TOP = -4;
 
 /** Moves each probe's marker to where it was pinned, or to its part's middle, each frame. A
- * marker past the edge stays on the edge, and its label turns to the side with room. */
+ * marker past the edge stays on the edge, and its label turns to the side with room. A label
+ * that would cover another moves down below it. */
 function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built: BuiltScene | null; marks: Map<Ref, HTMLElement> }) {
   const places = useMemo(
     () =>
@@ -251,6 +261,7 @@ function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built:
     [probes, built],
   );
   useFrame(({ camera, size }) => {
+    const labels: { label: HTMLElement; box: Box }[] = [];
     probes.forEach((probe, k) => {
       const node = marks.get(probe.ref);
       const place = places[k];
@@ -269,7 +280,14 @@ function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built:
       node.style.transform = `translate(${x - 5}px, ${y - 5}px)`;
       node.style.visibility = "visible";
       const label = node.lastElementChild as HTMLElement | null;
-      if (label !== null) label.style.left = x + 14 + label.offsetWidth > size.width - 4 ? `${-(label.offsetWidth + 6)}px` : "14px";
+      if (label === null) return;
+      const left = x + LABEL_LEFT + label.offsetWidth > size.width - 4 ? -(label.offsetWidth + 6) : LABEL_LEFT;
+      label.style.left = `${left}px`;
+      labels.push({ label, box: { x: x - 5 + left, y: y - 5 + LABEL_TOP, width: label.offsetWidth, height: label.offsetHeight } });
+    });
+    const down = unstack(labels.map(({ box }) => box));
+    labels.forEach(({ label }, k) => {
+      label.style.top = `${LABEL_TOP + (down[k] ?? 0)}px`;
     });
   });
   return null;
@@ -379,12 +397,13 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
 
   const pin = useCallback((ref: Ref) => setProbes((list) => pinProbe(list, { ref })), [setProbes]);
   const unpin = useCallback((ref: Ref) => setProbes((list) => list.filter((probe) => probe.ref !== ref)), [setProbes]);
+  const repin = useCallback((from: Ref, to: Ref) => setProbes((list) => repinProbe(list, from, to)), [setProbes]);
   const body = (card: CardId) => {
     switch (card) {
       case "part":
         return <PartBody part={part} pin={pin} pins={pins} reads={reads} scene={scene} source={source} />;
       case "probes":
-        return <ProbesBody probes={probes} probing={probing} reads={reads} setProbing={setProbing} unpin={unpin} />;
+        return <ProbesBody probes={probes} probing={probing} reads={reads} repin={repin} scene={scene} setProbing={setProbing} unpin={unpin} />;
       case "inputs":
         return <InputsBody scene={scene} send={send} source={source} />;
       case "serial":
@@ -441,6 +460,8 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
       {probes.map(({ ref }, k) => {
         const reading = reads.got.get(ref);
         const value = probeValue(reading);
+        const colour = PROBE_COLOURS[k % PROBE_COLOURS.length];
+        const offer = pinsToOffer(scene, ref, reading).length > 0;
         return (
           <div
             className="pointer-events-none absolute left-0 top-0 z-[5]"
@@ -452,9 +473,18 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
             }}
             style={{ visibility: "hidden" }}
           >
-            <span className="block h-2.5 w-2.5 rounded-full border-2 border-black/40" style={{ background: PROBE_COLOURS[k % PROBE_COLOURS.length] }} />
-            <span className="absolute left-3.5 top-[-4px] whitespace-nowrap rounded border border-orbe-line bg-orbe-panel px-1.5 font-orbe-mono text-[11px] leading-[18px] text-orbe-fg">
-              {ref} <span className={value === null ? "text-orbe-warn" : ""}>{reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}</span>
+            <span className="block h-2.5 w-2.5 rounded-full border-2 border-black/40" style={{ background: colour }} />
+            <span
+              className="absolute left-3.5 top-[-4px] whitespace-nowrap rounded border border-l-[3px] border-orbe-line bg-orbe-panel px-1.5 font-orbe-mono text-[11px] leading-[18px] text-orbe-fg"
+              data-testid="probe-label"
+              style={{ borderLeftColor: colour }}
+            >
+              {ref}{" "}
+              {offer ? (
+                <span className="text-orbe-muted">pick a pin</span>
+              ) : (
+                <span className={value === null ? "text-orbe-warn" : ""}>{reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}</span>
+              )}
             </span>
           </div>
         );
@@ -843,13 +873,13 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
               ×
             </button>
           </div>
-          <ReadLine refName={preview.ref} source={source} />
+          <ReadLine refName={preview.ref} scene={scene} source={source} />
           <button className="mt-1 h-8 w-full rounded border border-orbe-probe/60 bg-orbe-probe/15 text-orbe-probe" data-testid="probe-pin" onClick={pinPreview} type="button">
             ⌖ Pin this probe
           </button>
         </Tip>
       )}
-      <HoverLabel box={box} hover={hover} probing={probing} source={source} />
+      <HoverLabel box={box} hover={hover} probes={probes} probing={probing} scene={scene} source={source} />
       {hint === null ? null : (
         <div
           className="pointer-events-none absolute bottom-16 left-1/2 z-30 max-w-[calc(100%-24px)] -translate-x-1/2 whitespace-nowrap rounded-md border border-orbe-line bg-orbe-panel px-2.5 py-1.5 font-orbe-mono text-[12px] text-orbe-fg"

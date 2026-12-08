@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { FrameMessage, Reply, SceneMessage } from "./protocol";
-import { fmt, frameReadings, gotField, gotOf, gotRows, pinProbe, probeValue, rangeText, readProbes, Traces, TRACE_READS } from "./readings";
+import { fmt, frameReadings, gotField, gotOf, gotRows, pinProbe, pinsToOffer, probeValue, rangeText, readProbes, repinProbe, Traces, TRACE_READS, unstack } from "./readings";
 
 const reply = (data: unknown): Reply => ({ ok: true, data, session: "s", state: "paused", t_ps: 0 });
 
@@ -25,6 +25,42 @@ test("a pin reads its voltage, a part its current, and a refusal or a part with 
   expect(gotRows(knob)[0]?.missing).toBe(true);
   const refused = gotOf({ ok: false, error: { code: "unknown_ref", message: "no @nope", hint: "" }, session: "s", state: "paused", t_ps: 0 });
   expect({ field: gotField(refused, "v"), rows: gotRows(refused) }).toEqual({ field: null, rows: [{ label: "missing", text: "no @nope", missing: true }] });
+});
+
+test("a part's voltage and current read from its higher pin, so a part that takes power reads a positive current", () => {
+  // A 220 ohm resistor whose first pin `a` is the lower end: the engine reads -6.78 mA and -1.49 V.
+  const backwards = gotOf(reply({ kind: "part", value: { i: -0.00678, v: -1.4916, p: 0.010113 } }));
+  expect(gotField(backwards, "i")).toBe(0.00678);
+  expect(gotField(backwards, "v")).toBe(1.4916);
+  expect(gotField(backwards, "p")).toBe(0.010113);
+  expect(probeValue(backwards)).toEqual({ field: "i", unit: "A", value: 0.00678 });
+  expect(gotRows(backwards).map((row) => row.text)).toEqual(["1.492 V", "6.780 mA", "10.11 mW"]);
+  // A source gives power, so its current stays negative.
+  const source = gotOf(reply({ kind: "part", value: { i: -0.01, v: 5, p: -0.05 } }));
+  expect(gotField(source, "i")).toBe(-0.01);
+  // A pin's voltage keeps its sign.
+  expect(gotField(gotOf(reply({ kind: "pin", value: { v: -0.2 } })), "v")).toBe(-0.2);
+});
+
+test("a probe on a part with no single reading offers the part's pins, and one takes its place", () => {
+  const scene = {
+    instances: [{ name: "trim", part: "trimmer", children: [] }, { name: "rled", part: "resistor", children: [] }],
+    parts: { trimmer: { leads: { a: [1], wiper: [2], b: [3] }, labels: {} }, resistor: { leads: { a: [1], b: [2] }, labels: {} } },
+  } as unknown as SceneMessage;
+  const none = gotOf({ ok: false, error: { code: "no_reading", message: "`trim` has no reading of its own", hint: "" }, session: "s", state: "paused", t_ps: 0 });
+  expect(pinsToOffer(scene, "@trim", none)).toEqual(["a", "b", "wiper"]);
+  expect(pinsToOffer(scene, "@trim", undefined)).toEqual([]);
+  expect(pinsToOffer(scene, "@trim.wiper", none)).toEqual([]);
+  expect(pinsToOffer(scene, "@rled", gotOf(reply({ kind: "part", value: { i: 0.001, v: 1 } })))).toEqual([]);
+  const list = [{ ref: "@rled" as const }, { ref: "@trim" as const, at: [1, 2, 3] as const }];
+  expect(repinProbe(list, "@trim", "@trim.wiper")).toEqual([{ ref: "@rled" }, { ref: "@trim.wiper", at: [1, 2, 3] }]);
+  expect(repinProbe([...list, { ref: "@trim.wiper" }], "@trim", "@trim.wiper")).toEqual([{ ref: "@rled" }, { ref: "@trim.wiper" }]);
+});
+
+test("probe labels that would overlap move down below each other, and the rest stay", () => {
+  const label = (x: number, y: number) => ({ x, y, width: 100, height: 20 });
+  expect(unstack([label(0, 10), label(40, 15), label(300, 12), label(50, 0)])).toEqual([12, 29, 0, 0]);
+  expect(unstack([label(0, 0), label(0, 100)])).toEqual([0, 0]);
 });
 
 test("frames give a part's LED current, its params, and a count of its lit pixels", () => {
