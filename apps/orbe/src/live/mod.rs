@@ -283,8 +283,10 @@ fn print_headed(
     ExitCode::from(exit)
 }
 
-/// How long `orbe` waits for the browser launcher to hand the URL on before it returns.
-const BROWSER_WAIT: Duration = Duration::from_secs(3);
+/// How long `orbe` waits for the browser launcher to hand the URL on before it returns: this
+/// many polls, [`BROWSER_POLL`] apart, about 3 s.
+const BROWSER_POLLS: u32 = 60;
+const BROWSER_POLL: Duration = Duration::from_millis(50);
 
 /// Opens `show`'s URL in the default browser. A browser that does not start leaves the URL to
 /// open by hand. The launcher runs in its own process group, and `orbe` waits a moment for it
@@ -313,15 +315,14 @@ fn open_browser(reply: &Reply) {
             return;
         }
     };
-    let start = Instant::now();
-    while start.elapsed() < BROWSER_WAIT {
+    for _ in 0..BROWSER_POLLS {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return,
             Ok(Some(status)) => {
                 eprintln!("`{program}` could not open a browser ({status}); open the URL above");
                 return;
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => std::thread::sleep(BROWSER_POLL),
             Err(_) => return,
         }
     }
