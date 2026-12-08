@@ -1428,12 +1428,18 @@ impl<'p> Circuit<'p> {
             let Some(part) = self.part(inst) else {
                 continue;
             };
-            let Some((model, set_by)) = self.built.get(&inst).cloned() else {
+            // The model is written once, so it moves out rather than copying a large text,
+            // such as firmware, it may hold.
+            let Some((model, set_by)) = self
+                .built
+                .get_mut(&inst)
+                .map(|(model, set_by)| (std::mem::take(model), set_by.clone()))
+            else {
                 continue;
             };
             for body in &part.bodies {
                 let mut flat = self.insts[inst].flat();
-                let mut fields = model.clone();
+                let fields;
                 let mut set_here = SetBy::new();
                 if let Some(name) = &body.name {
                     flat = format!("{flat}__{name}");
@@ -1445,6 +1451,7 @@ impl<'p> Circuit<'p> {
                         .map(|(p, s)| (p[prefix.len()..].to_string(), s.clone()))
                         .collect();
                 } else {
+                    fields = model.clone();
                     set_here.clone_from(&set_by);
                 }
                 let mut pins = Map::new();
@@ -1508,12 +1515,15 @@ impl<'p> Circuit<'p> {
             let kept: Vec<usize> = (0..parts.len())
                 .filter(|i| !left_out.contains_key(i))
                 .collect();
-            let document = head.with(kept.iter().map(|&i| &parts[i].fields));
-            let text = serde_json::to_string_pretty(&document).expect("a JSON value");
+            let fields: Vec<&Value> = kept.iter().map(|&i| &parts[i].fields).collect();
+            let text = head.text(&fields, true);
             let Err(diagnostics) = orbe_engine::netlist::parse_with(text.as_bytes(), &self.blobs)
             else {
                 break text;
             };
+            // Kept only while no part is refused, so it is not held while each part is read
+            // again on its own.
+            let mut text = Some(text);
             let quiet = !clean || !left_out.is_empty();
             let mut refused = false;
             for diagnostic in &diagnostics {
@@ -1527,6 +1537,7 @@ impl<'p> Circuit<'p> {
                 if diagnostic.code() == "netlist.syntax"
                     && let Some(i) = index
                 {
+                    text = None;
                     let reported = match self.failed.get(&parts[i].inst) {
                         Some(reported) => *reported,
                         None => self.schema_finding(&parts[i], &alone, &value),
@@ -1567,7 +1578,7 @@ impl<'p> Circuit<'p> {
                 });
                 self.engine_finding(diagnostic, &value, origin.map(|i| &parts[i]), quiet);
             }
-            if !refused {
+            if let (false, Some(text)) = (refused, text) {
                 break text;
             }
         };
@@ -1981,11 +1992,70 @@ impl Head {
         Head(head)
     }
 
-    /// The netlist with these parts.
-    pub(super) fn with<'v>(&self, parts: impl IntoIterator<Item = &'v Value>) -> Value {
-        let mut document = self.0.clone();
-        document["parts"] = Value::Array(parts.into_iter().cloned().collect());
-        document
+    /// The netlist with these parts, as JSON text, pretty or compact. The parts are written
+    /// where they are, not copied, and the text is written once into room of its exact size,
+    /// so a part's large text, such as firmware, is held once more as its JSON and no more.
+    pub(super) fn text(&self, parts: &[&Value], pretty: bool) -> String {
+        let document = Document {
+            head: &self.0,
+            parts,
+        };
+        let mut size = Size(0);
+        document.write(&mut size, pretty);
+        let mut bytes = Vec::with_capacity(size.0);
+        document.write(&mut bytes, pretty);
+        String::from_utf8(bytes).expect("JSON is UTF-8")
+    }
+}
+
+/// A netlist's head with its `parts`, written as one object, as the head with a `parts` field
+/// would be.
+struct Document<'a> {
+    head: &'a Value,
+    parts: &'a [&'a Value],
+}
+
+impl Document<'_> {
+    fn write<W: std::io::Write>(&self, out: W, pretty: bool) {
+        if pretty {
+            serde_json::to_writer_pretty(out, self)
+        } else {
+            serde_json::to_writer(out, self)
+        }
+        .expect("a JSON value");
+    }
+}
+
+impl serde::Serialize for Document<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let head = self.head.as_object().expect("a head is an object");
+        // The fields in the order a `Map` holds them, `parts` among them.
+        let mut keys: Map<String, Value> =
+            head.keys().map(|key| (key.clone(), Value::Null)).collect();
+        keys.insert("parts".into(), Value::Null);
+        let mut map = serializer.serialize_map(Some(keys.len()))?;
+        for key in keys.keys() {
+            match head.get(key) {
+                Some(value) if key != "parts" => map.serialize_entry(key, value)?,
+                _ => map.serialize_entry(key, self.parts)?,
+            }
+        }
+        map.end()
+    }
+}
+
+/// A writer that counts the bytes written to it.
+struct Size(usize);
+
+impl std::io::Write for Size {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
