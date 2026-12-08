@@ -5,9 +5,9 @@
 //! sketch touches through `esp_wifi_init`, `esp_wifi_start`, a scan and a join: the PHY's in
 //! FE2, FE, the analog I2C master past the words [`Analog`](super::analog::Analog) keeps, BT, the
 //! range below NRX that IDF names no block for, NRX and BB, and the MAC's in RADIO. Each reads the word last
-//! written, 0 before the first write. Four reads also carry a done bit that the driver polls for,
-//! in [`STATUS`] and [`HAL_INIT`]. Each of those values, and each 0 before a write, was chosen so
-//! the driver proceeds, and is not yet read from hardware.
+//! written, 0 before the first write. The words the driver polls carry the done bits it waits
+//! for: [`PKDET_STATUS`], [`TXDC_STATUS`], [`FREQ_BUSY_BIT`] and the IQ estimate's are timed as
+//! measured on a board, and [`HAL_INIT`]'s was chosen so the driver proceeds.
 //!
 //! The MAC sends one frame at a time from transmit queue `q`. The meanings below come from the
 //! driver's code, the ROM's `mac_tx_set_plcp0`, `mac_tx_set_plcp1`, `hal_mac_txq_enable`,
@@ -485,13 +485,31 @@ fn in_wifi_power_domain(addr: u32) -> bool {
     )
 }
 
-/// Bits a read sets on top of the word kept, each one a poll the driver waits on.
-const STATUS: [(u32, u32); 2] = [
-    // `rom_pkdet_vol_start` waits for bits 24 to 26 of I2C_MST+0x50 to read 7.
-    (0x6000_e050, 7 << 24),
-    // `txdc_cal_v70` waits for bit 24 of I2C_MST+0x4c.
-    (0x6000_e04c, 1 << 24),
-];
+/// The peak detector's run in I2C_MST+0x50 ([`PWDET_CTRL`]). `rom_pkdet_vol_start` (ROM
+/// `0x4003_6a18`) clears and sets bit 1 and polls until bits 24 to 26 read 7. Bits 24 to 31 are
+/// the chip's and ignore stores. Measured on an ESP32-S3 DevKitC-1 rev v0.2, 797 runs in two
+/// boots: they read `0x07` at power-up and `0x1f` once a run is done, and a run is not done for
+/// 17 to 45 us, median 21 us. In between, the chip steps bits 24 to 30 through three stages
+/// without bits 24 to 26 reading 7, which the model reads as 0. That the store setting bit 1
+/// starts the run is fitted: the board shows the run, and the ROM sets bit 1 just before it.
+const PKDET_STATUS: u32 = 0xff << 24;
+const PKDET_POWER_UP: u32 = 0x07 << 24;
+const PKDET_DONE: u32 = 0x1f << 24;
+const PKDET_TICKS: u64 = 21 * TICK_HZ / 1_000_000;
+
+/// The TX DC offset comparator's run in I2C_MST+0x4c. `txdc_cal_v70` (`libphy.a`) stores
+/// `0x0011_3cf1` and then `0x0011_3cf3` under the top byte it read, polls until bit 24 reads 1,
+/// and reads the comparator in bits 30 and 31. Bits 24 to 26 are the chip's and ignore stores.
+/// Measured on an ESP32-S3 DevKitC-1 rev v0.2, 139 runs in two boots: bit 24 reads 1 at
+/// power-up and once a run is done, with bits 25 and 26 clear. A run reads bit 24 clear and bit
+/// 25 or 26 set (bit 26 in 97 of 139) and is done by the next sample, 1.26 to 1.72 us later. That
+/// the store setting bit 1 starts it and that it lasts 1 us are fitted.
+const TXDC_CTRL: u32 = 0x6000_e04c;
+const TXDC_START: u32 = 1 << 1;
+const TXDC_STATUS: u32 = 0x7 << 24;
+const TXDC_DONE: u32 = 1 << 24;
+const TXDC_BUSY: u32 = 1 << 26;
+const TXDC_TICKS: u64 = TICK_HZ / 1_000_000;
 
 /// FE IQ-estimator control (`FE+0x144`) and status (`FE+0x174`) polled by `ram_iq_est_enable`.
 /// Measured on an ESP32-S3 DevKitC-1 rev v0.2: bit 16 of `FE+0x174` reads 0 at rest, rises
@@ -629,6 +647,12 @@ const FREQ_START: u32 = 1 << 8;
 const FREQ_DOMAIN_UP: u32 = 1 << 31;
 const FREQ_BUSY: u32 = 0x6000_e168;
 const FREQ_LOCKED: u32 = 0x6000_e170;
+/// Bit 31 of [`FREQ_BUSY`], which `wait_freq_set_busy` polls until it clears after a tune.
+/// Measured on an ESP32-S3 DevKitC-1 rev v0.2, 48 tunes in two boots: it reads 1 for one sample
+/// after the store that starts the PLL and 0 at the next, 19.9 to 42.2 us later (median 20.5 us).
+/// The model holds it 20 us.
+const FREQ_BUSY_BIT: u32 = 1 << 31;
+const FREQ_BUSY_TICKS: u64 = 20 * TICK_HZ / 1_000_000;
 
 /// The receive list. A store of an `lldesc_t`'s address to [`RX_BASE`] makes it the next one
 /// the MAC fills, as `mac_rxbuf_init` and `hal_mac_rx_set_base` do. [`RX_BASE`] and [`RX_NEXT`]
@@ -969,6 +993,12 @@ pub(crate) struct Radio {
     freq_mhz: Option<u32>,
     /// When the active FE IQ estimate (`FE+0x144` bit 1) completes and sets `FE+0x174` bit 16.
     iq_est_done_at: Option<Tick>,
+    /// When the last peak detector run ([`PKDET_STATUS`]) is done, `None` before the first.
+    pkdet_done_at: Option<Tick>,
+    /// When the last TX DC comparator run ([`TXDC_STATUS`]) is done, `None` before the first.
+    txdc_done_at: Option<Tick>,
+    /// When [`FREQ_BUSY_BIT`] clears after the last tune.
+    freq_busy_until: Option<Tick>,
     /// Whether the Wi-Fi power domain is powered (`RTC_CNTL_DIG_PWC` bit 17 clear).
     domain_powered: bool,
     /// Whether the Wi-Fi power domain is isolated (`RTC_CNTL_DIG_ISO` bit 28 set).
@@ -1106,6 +1136,9 @@ impl Radio {
             channel: None,
             freq_mhz: None,
             iq_est_done_at: None,
+            pkdet_done_at: None,
+            txdc_done_at: None,
+            freq_busy_until: None,
             domain_powered: true,
             domain_isolated: false,
             airing: None,
@@ -1155,6 +1188,7 @@ impl Radio {
             }
             self.channel = None;
             self.freq_mhz = None;
+            self.freq_busy_until = None;
             self.iq_est_done_at = None;
             self.airing = None;
             self.aired = None;
@@ -1223,10 +1257,6 @@ impl Radio {
         if let Some(queue) = Self::queue(addr, TX_STATUS, STRIDE) {
             return Some(self.status[queue as usize]);
         }
-        let status = STATUS
-            .iter()
-            .find(|&&(at, _)| at == addr)
-            .map_or(0, |&(_, bits)| bits);
         let iq_done = if addr == IQ_EST_DONE_REG && self.iq_est_done_at.is_some_and(|at| now >= at)
         {
             IQ_EST_DONE
@@ -1246,9 +1276,24 @@ impl Radio {
                 }
             }
             FREQ_BUSY => match self.freq_mhz.filter(|_| self.domain_powered) {
-                Some(mhz) => ((mhz & 0x7f) << 24) | 0x0000_ff00,
+                Some(mhz) => {
+                    let busy = self.freq_busy_until.is_some_and(|until| now < until);
+                    ((mhz & 0x7f) << 24) | 0x0000_ff00 | if busy { FREQ_BUSY_BIT } else { 0 }
+                }
                 None => 0,
             },
+            PWDET_CTRL => {
+                let status = match self.pkdet_done_at {
+                    None => PKDET_POWER_UP,
+                    Some(at) if now < at => 0,
+                    Some(_) => PKDET_DONE,
+                };
+                word & !PKDET_STATUS | status
+            }
+            TXDC_CTRL => {
+                let busy = self.txdc_done_at.is_some_and(|at| now < at);
+                word & !TXDC_STATUS | if busy { TXDC_BUSY } else { TXDC_DONE }
+            }
             FREQ_LOCKED => match self.freq_mhz.filter(|_| self.domain_powered) {
                 Some(mhz) => (mhz & 0x7f) << 17,
                 None => 0,
@@ -1277,7 +1322,7 @@ impl Radio {
             PWR_RAW => self.pwr,
             PWR_EVENTS => self.pwr & self.word(PWR_ENABLE),
             PWR_CLEAR => 0,
-            _ => word | status | iq_done,
+            _ => word | iq_done,
         })
     }
 
@@ -1341,6 +1386,10 @@ impl Radio {
                 let half_mhz = value & FREQ_HALF_MHZ;
                 self.channel = channel(half_mhz);
                 self.freq_mhz = Some(half_mhz / 2);
+                self.freq_busy_until = Some(Tick(now.0 + FREQ_BUSY_TICKS));
+            }
+            TXDC_CTRL if starts(TXDC_START) => {
+                self.txdc_done_at = Some(Tick(now.0 + TXDC_TICKS));
             }
             RX_BASE => self.rx_next = value,
             RX_RELOAD if value & RX_RELOAD_START != 0 && self.rx_next == 0 && self.rx_last != 0 => {
@@ -1452,8 +1501,11 @@ impl Radio {
                     self.tsf_latched = self.timer(now, latched.trailing_zeros() as usize);
                 }
             }
-            PWDET_CTRL if starts(PWDET_START) && self.pwdet_enabled() => {
-                self.pwdet_until = Some(Tick(now.0 + PWDET_BURST_TICKS));
+            PWDET_CTRL if starts(PWDET_START) => {
+                self.pkdet_done_at = Some(Tick(now.0 + PKDET_TICKS));
+                if self.pwdet_enabled() {
+                    self.pwdet_until = Some(Tick(now.0 + PWDET_BURST_TICKS));
+                }
             }
             PWDET_CONF if starts(PWDET_ONETIME_EN) && self.pwdet_enabled() => {
                 self.pwdet_until = Some(Tick(now.0 + PWDET_BURST_TICKS));
@@ -2284,7 +2336,7 @@ mod tests {
             }
             assert_ne!(addr, rng::WDEV_RND_REG);
         }
-        for (addr, _) in STATUS {
+        for addr in [PWDET_CTRL, TXDC_CTRL] {
             assert!(Radio::slot(addr).is_some(), "{addr:#x}");
         }
         assert!(POWER_UP.windows(2).all(|pair| pair[0].0 < pair[1].0));
@@ -2321,8 +2373,6 @@ mod tests {
     fn each_polled_word_reads_its_done_bits() {
         let mut radio = powered();
         assert_eq!(read(&mut radio, 0x6000_e050), Some(0x0709_08bd));
-        assert!(write(&mut radio, 0x6000_e050, 0x2));
-        assert_eq!(read(&mut radio, 0x6000_e050), Some(0x0700_0002));
         assert_eq!(read(&mut radio, 0x6000_e04c), Some(0x0111_3cf0));
         // D3: FE+0x174 bit 16 reads 0 at rest, rises count/80 MHz after FE+0x144 bit 1 sets,
         // and clears when bit 1 clears.
@@ -3862,7 +3912,7 @@ mod tests {
         );
         assert_eq!(radio.read(Tick(0), FREQ_LOCKED), Some(37 << 17));
         assert_eq!(
-            radio.read(Tick(0), FREQ_BUSY),
+            radio.read(Tick(FREQ_BUSY_TICKS), FREQ_BUSY),
             Some((37 << 24) | 0x0000_ff00)
         );
 
@@ -3890,5 +3940,105 @@ mod tests {
         assert_eq!(radio.read(Tick(20), 0x6001_c08c), Some(0x03ff_f9ff));
         assert_eq!(radio.read(Tick(20), 0x6003_5014), Some(0x5566_7788));
         assert_eq!(radio.read(Tick(20), 0x6000_e058), Some(0x99aa_bbcc));
+    }
+
+    /// A tick `us` microseconds after `from`.
+    fn us_after(from: Tick, us: u64) -> Tick {
+        Tick(from.0 + us * TICK_HZ / 1_000_000)
+    }
+
+    /// Measured on a DevKitC-1: `rom_pkdet_vol_start`'s poll is not done for 17 to 45 us,
+    /// median 21 us, after the store that sets bit 1, and exits on `0x1f09_08ea`.
+    #[test]
+    fn a_peak_detector_run_is_not_done_for_21_us_and_ends_on_1f() {
+        let mut radio = powered();
+        let start = Tick(1_000);
+        assert_eq!(
+            radio.write(Tick(0), PWDET_CTRL, 0x0709_08e8, |_| None),
+            Store::Kept
+        );
+        assert_eq!(
+            radio.read(Tick(0), PWDET_CTRL),
+            Some(0x0709_08e8),
+            "bit 1 clear runs none"
+        );
+        assert_eq!(
+            radio.write(start, PWDET_CTRL, 0x0709_08ea, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(start, PWDET_CTRL), Some(0x0009_08ea));
+        let done = us_after(start, 21);
+        assert_eq!(radio.read(Tick(done.0 - 1), PWDET_CTRL), Some(0x0009_08ea));
+        assert_eq!(radio.read(done, PWDET_CTRL), Some(0x1f09_08ea));
+        // The driver's next clear and set write back the top byte it read, which the chip
+        // ignores, and the set starts the next run.
+        assert_eq!(
+            radio.write(done, PWDET_CTRL, 0x1f09_08e8, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(done, PWDET_CTRL), Some(0x1f09_08e8));
+        assert_eq!(
+            radio.write(done, PWDET_CTRL, 0x1f09_08ea, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(done, PWDET_CTRL), Some(0x0009_08ea));
+        assert_eq!(
+            radio.read(us_after(done, 21), PWDET_CTRL),
+            Some(0x1f09_08ea)
+        );
+    }
+
+    /// Measured on a DevKitC-1: a TX DC comparator run reads bit 24 clear and bit 25 or 26 set,
+    /// and is done within 1.3 us with bits 25 and 26 clear again, as `0x5411_3cf3` and then
+    /// `0x5111_3cf3`.
+    #[test]
+    fn a_tx_dc_comparator_run_clears_its_busy_bits_within_a_microsecond() {
+        let mut radio = powered();
+        let start = Tick(1_000);
+        assert_eq!(
+            radio.write(Tick(0), TXDC_CTRL, 0x5111_3cf1, |_| None),
+            Store::Kept
+        );
+        assert_eq!(
+            radio.read(Tick(0), TXDC_CTRL),
+            Some(0x5111_3cf1),
+            "bit 1 clear runs none"
+        );
+        assert_eq!(
+            radio.write(start, TXDC_CTRL, 0x5111_3cf3, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(start, TXDC_CTRL), Some(0x5411_3cf3));
+        let done = us_after(start, 1);
+        assert_eq!(radio.read(Tick(done.0 - 1), TXDC_CTRL), Some(0x5411_3cf3));
+        assert_eq!(radio.read(done, TXDC_CTRL), Some(0x5111_3cf3));
+        // Bits 25 and 26 written back from a read during the run do not stick.
+        assert_eq!(
+            radio.write(done, TXDC_CTRL, 0x5411_3cf1, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(done, TXDC_CTRL), Some(0x5111_3cf1));
+    }
+
+    /// Measured on a DevKitC-1: `wait_freq_set_busy`'s bit 31 of `I2C_MST+0x168` reads 1 after
+    /// each tune, as `0x8c00_ff00` on channel 1, and 0 about 20 us later.
+    #[test]
+    fn a_tune_holds_the_busy_bit_for_20_us() {
+        let mut radio = powered();
+        let start = Tick(1_000);
+        assert_eq!(
+            radio.write(start, FREQ, (1 << 8) | 24, |_| None),
+            Store::Kept
+        );
+        assert_eq!(radio.read(start, FREQ_BUSY), Some(0x8c00_ff00));
+        let done = us_after(start, 20);
+        assert_eq!(radio.read(Tick(done.0 - 1), FREQ_BUSY), Some(0x8c00_ff00));
+        assert_eq!(radio.read(done, FREQ_BUSY), Some(0x0c00_ff00));
+        assert_eq!(radio.write(done, FREQ, 24, |_| None), Store::Kept);
+        assert_eq!(
+            radio.read(done, FREQ_BUSY),
+            Some(0x0c00_ff00),
+            "clearing bit 8 tunes none"
+        );
     }
 }

@@ -38,7 +38,7 @@
   "blocks/nano-thermistor": "sha256:c45556d488c61e91aa786005a5b303a55848997738f092967ebbccac5be1f4a4 at 1000 ms",
   "blocks/nano-tmp36": "sha256:13befbd77feb31d31876c88490d53ed3746e516ebe0a706f78ca680e9f57401a at 1000 ms",
   "blocks/nano-ultrasonic": "sha256:48a8862a449303f079cf251336808748103e8c9c8e6a7f7b25a6819e5aca87f6 at 1000 ms",
-  "blocks/uno-button-led": "sha256:fbe5a237c17964997eec5bd40e1a80be02a0b221e6f74e229e92a31cb5b12950 at 1000 ms holding @btn1",
+  "blocks/uno-button-led": "sha256:7823fbe2ee47144e44b2923a78af54c1fab5fcb7b1ac260f54c84969b840d260 at 1000 ms holding @btn1",
   "bmp280": "e40044b56cc65735dc8e81545535b1d9031e4697381e914d499af2e52d7452f3",
   "breadboard-400": "bdae6ab1a9a321c8eb25dd375da7cc50b49402b9fa6dd9f2a586fb8a0f64343e",
   "breadboard-830": "e1f901bd3342b5f31e0d4ce5d9d459c71d2b1526210b5d362c928f1aa27e0394",

@@ -16,7 +16,9 @@
 //! PWDET with `GRANT_FORCE | WIFI_FORCE`), an RTC start while PWDET is active does not start a
 //! conversion and reports flag `2'b01` (`ADC_LL_RTC_CTRL_UNSELECTED`, `0x4000`) in bits 15:14 of
 //! `SENS_MEAS2_DATA_SAR`; a PWDET start while RTC is converting interrupts the conversion and
-//! reports flag `2'b10` (`ADC_LL_RTC_CTRL_BREAK`, `0x8000`). IDF's `adc_oneshot_hal_convert`
+//! reports flag `2'b10` (`ADC_LL_RTC_CTRL_BREAK`, `0x8000`). Either way `MEAS2_DONE_SAR` rises
+//! when the conversion would have ended: measured on an ESP32-S3 DevKitC-1 rev v0.2, reads lost
+//! while the radio starts follow each other 54.6 to 55.6 us apart, as long as a good read. IDF's `adc_oneshot_hal_convert`
 //! checks `flag == 0` (`adc_oneshot_ll_raw_check_valid`), sets `*out_raw = -1` on nonzero flag,
 //! and `adc_oneshot_read` returns `ESP_ERR_TIMEOUT`. Fair arbitration (`FIX_PRIORITY = 0`) under
 //! PWDET contention, equal fixed priorities, priority 3, invalid forced-grant masks,
@@ -229,16 +231,30 @@ impl Preempt {
 /// A conversion that started (or was blocked by the arbiter with `FLAG_UNSELECTED`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Conversion {
-    /// Natural completion tick of the conversion (or start tick for `FLAG_UNSELECTED`).
+    /// Natural completion tick of the conversion, which a lost one waits out too.
     end: Tick,
-    /// Pending or realized mid-conversion PWDET preemption (`< end`), if any.
+    /// Pending or realized mid-conversion PWDET preemption (`< end`), if any. A `Break` sets
+    /// the flag at its tick and `DONE` at `end`.
     preempt: Option<Preempt>,
     outcome: Outcome,
 }
 
 impl Conversion {
     fn done_at(&self) -> Tick {
-        self.preempt.map_or(self.end, Preempt::at)
+        match self.preempt {
+            Some(Preempt::Fair(at)) => at,
+            _ => self.end,
+        }
+    }
+
+    /// Whether a preemption has landed by `now`, which no later PWDET change undoes.
+    fn broken(&self, now: Tick) -> bool {
+        self.preempt.is_some_and(|preempt| preempt.at() <= now)
+    }
+
+    /// Whether the arbiter refused the start, so PWDET has nothing to interrupt.
+    fn unselected(&self) -> bool {
+        self.outcome == Outcome::Ready(FLAG_UNSELECTED)
     }
 
     fn result(&self) -> u16 {
@@ -386,9 +402,9 @@ impl Sar {
     }
 
     /// Recomputes any in-progress ADC2 conversion's pending preemption at `now` from `preempt`
-    /// (`Radio::pwdet_preempt_at(now)`). A preemption that has already landed (`done_at <= now`)
-    /// is final; while the conversion still runs (`now < done_at`), clearing or moving PWDET's
-    /// next start updates or cancels the pending preemption. Returns `Err("arbiter_fair")` if
+    /// (`Radio::pwdet_preempt_at(now)`). A preemption that has already landed (at or before
+    /// `now`) is final; until it lands, clearing or moving PWDET's next start updates or cancels
+    /// it. Returns `Err("arbiter_fair")` if
     /// fair mode contends immediately at `now`.
     pub(crate) fn sync_pwdet(
         &mut self,
@@ -397,7 +413,11 @@ impl Sar {
         apb_ticks: u64,
     ) -> Result<(), &'static str> {
         debug_assert!(preempt.is_none_or(|at| at >= now));
-        if !self.converting(1, now) {
+        if !self.converting(1, now)
+            || self.units[1]
+                .last
+                .is_some_and(|last| last.unselected() || last.broken(now))
+        {
             return Ok(());
         }
         let end = self.units[1].last.expect("converting").end;
@@ -605,36 +625,6 @@ impl Sar {
         if test & TEST_MUX != 0 {
             return Err("test_mux");
         }
-        debug_assert!(context.pwdet_preempt_at.is_none_or(|at| at >= now));
-        let pwdet_active = context.pwdet_preempt_at == Some(now);
-        if let Some(arbiter) = arbiter {
-            match arbiter {
-                Arbiter::ForceWifi => {
-                    self.record_outcome(
-                        unit,
-                        Conversion {
-                            end: now,
-                            preempt: None,
-                            outcome: Outcome::Ready(FLAG_UNSELECTED),
-                        },
-                    );
-                    return Ok(None);
-                }
-                Arbiter::FixWifiWins if pwdet_active => {
-                    self.record_outcome(
-                        unit,
-                        Conversion {
-                            end: now,
-                            preempt: None,
-                            outcome: Outcome::Ready(FLAG_UNSELECTED),
-                        },
-                    );
-                    return Ok(None);
-                }
-                Arbiter::Fair if pwdet_active => return Err("arbiter_fair"),
-                _ => {}
-            }
-        }
         let clk_conf = context.clk_conf.unwrap_or(0);
         let (hz, divided) = if clk_conf & FAST_RC != 0 {
             (
@@ -646,6 +636,25 @@ impl Sar {
         };
         let ticks = (CYCLES[unit] * divider * divided * TICK_HZ).div_ceil(hz);
         let end = Tick(now.0 + ticks);
+        debug_assert!(context.pwdet_preempt_at.is_none_or(|at| at >= now));
+        let pwdet_active = context.pwdet_preempt_at == Some(now);
+        let unselected = match arbiter {
+            Some(Arbiter::ForceWifi) => true,
+            Some(Arbiter::FixWifiWins) => pwdet_active,
+            Some(Arbiter::Fair) if pwdet_active => return Err("arbiter_fair"),
+            _ => false,
+        };
+        if unselected {
+            self.record_outcome(
+                unit,
+                Conversion {
+                    end,
+                    preempt: None,
+                    outcome: Outcome::Ready(FLAG_UNSELECTED),
+                },
+            );
+            return Ok(None);
+        }
         let preempt = match arbiter {
             Some(arbiter) => Self::pending_preempt(arbiter, now, end, context.pwdet_preempt_at)?,
             None => None,
@@ -888,14 +897,16 @@ mod tests {
             "IDF's default with PWDET idle"
         );
 
-        // Masked to PWDET (`GRANT_FORCE | WIFI_FORCE`): RTC is not started, flag 2'b01 (`0x4000`).
+        // Masked to PWDET (`GRANT_FORCE | WIFI_FORCE`): RTC is not started, flag 2'b01 (`0x4000`),
+        // done when a conversion started at Tick(1) would be.
         let mut sar = setup_adc2(GRANT_FORCE | WIFI_FORCE, &idle);
         assert_eq!(
             sar.write(Tick(1), MEAS2_CTRL2, ctrl2 | START_SAR, &idle),
             Ok(None)
         );
+        assert_eq!(sar.read(Tick(12_768), MEAS2_CTRL2).unwrap() & DONE, 0);
         assert_eq!(
-            sar.read(Tick(1), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            sar.read(Tick(12_769), MEAS2_CTRL2).unwrap() & (DONE | DATA),
             DONE | u32::from(FLAG_UNSELECTED)
         );
 
@@ -919,6 +930,8 @@ mod tests {
         );
 
         // IDF default with PWDET active at start: conversion not started, flag 2'b01 (`0x4000`).
+        // Measured on a DevKitC-1, a read lost this way takes as long as a good one, so DONE
+        // rises when the conversion would have ended, and PWDET has nothing to interrupt.
         let busy = Context {
             pwdet_preempt_at: Some(Tick(1)),
             ..ctx(&set, &analog, None, &[13])
@@ -928,12 +941,19 @@ mod tests {
             sar.write(Tick(1), MEAS2_CTRL2, ctrl2 | START_SAR, &busy),
             Ok(None)
         );
+        assert_eq!(sar.read(Tick(2), MEAS2_CTRL2).unwrap() & DONE, 0);
         assert_eq!(
-            sar.read(Tick(2), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            sar.sync_pwdet(Tick(100), Some(Tick(100)), APB_80MHZ),
+            Ok(())
+        );
+        assert_eq!(sar.read(Tick(12_768), MEAS2_CTRL2).unwrap() & DONE, 0);
+        assert_eq!(
+            sar.read(Tick(12_769), MEAS2_CTRL2).unwrap() & (DONE | DATA),
             DONE | u32::from(FLAG_UNSELECTED)
         );
 
-        // IDF default with PWDET preempting mid-conversion via `sync_pwdet`: flag 2'b10 (`0x8000`).
+        // IDF default with PWDET preempting mid-conversion via `sync_pwdet`: flag 2'b10 (`0x8000`),
+        // done when the conversion started at Tick(10) would have ended, as on the board.
         let mut sar = setup_adc2(idf_default, &idle);
         assert_eq!(
             sar.write(Tick(10), MEAS2_CTRL2, ctrl2 | START_SAR, &idle),
@@ -945,15 +965,12 @@ mod tests {
             sar.sync_pwdet(Tick(200), Some(Tick(250)), APB_80MHZ),
             Ok(())
         );
-        assert_eq!(sar.read(Tick(249), MEAS2_CTRL2).unwrap() & DONE, 0);
-        assert_eq!(
-            sar.read(Tick(250), MEAS2_CTRL2).unwrap() & (DONE | DATA),
-            DONE | u32::from(FLAG_BREAK)
-        );
+        assert_eq!(sar.read(Tick(250), MEAS2_CTRL2).unwrap() & DONE, 0);
         // Once the preemption at Tick(250) has landed, disarming afterwards does not undo it.
         assert_eq!(sar.sync_pwdet(Tick(250), None, APB_80MHZ), Ok(()));
+        assert_eq!(sar.read(Tick(12_777), MEAS2_CTRL2).unwrap() & DONE, 0);
         assert_eq!(
-            sar.read(Tick(610), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            sar.read(Tick(12_778), MEAS2_CTRL2).unwrap() & (DONE | DATA),
             DONE | u32::from(FLAG_BREAK)
         );
 
@@ -970,9 +987,9 @@ mod tests {
             Ok(Some(13))
         );
         sar.sample(|_| 1.5);
-        assert_eq!(sar.read(Tick(249), MEAS2_CTRL2).unwrap() & DONE, 0);
+        assert_eq!(sar.read(Tick(12_777), MEAS2_CTRL2).unwrap() & DONE, 0);
         assert_eq!(
-            sar.read(Tick(250), MEAS2_CTRL2).unwrap() & (DONE | DATA),
+            sar.read(Tick(12_778), MEAS2_CTRL2).unwrap() & (DONE | DATA),
             DONE | u32::from(FLAG_BREAK)
         );
         let mut disarmed = setup_adc2(idf_default, &upcoming);
