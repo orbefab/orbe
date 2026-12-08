@@ -1,0 +1,9 @@
+{
+  "name": "orbe-site-deploy",
+  "private": true,
+  "description": "Only wrangler, for the site's deploy job. scripts/site-wrangler.sh keeps it at the version pnpm-lock.yaml names.",
+  "license": "MIT OR Apache-2.0",
+  "dependencies": {
+    "wrangler": "4.156.1"
+  }
+}

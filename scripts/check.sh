@@ -2,11 +2,13 @@
 # Checks the repo, in tiers. This header is where the tiers are written down: what each one runs
 # and what it needs. The header of .github/workflows/ci.yml says what CI runs, and when.
 # `lint` runs shellcheck on every shell script git tracks or would add, `scripts/main-baseline.test.sh`,
-# ruff on every such Python file, `scripts/core-deps.sh`, rustfmt, clippy, and clippy on
-# orbe-model, orbe-scene, orbe-session and orbe-wasm for wasm32.
+# `scripts/site-assemble.test.sh`, `scripts/site-wrangler.sh check`, ruff on every such Python file,
+# `scripts/core-deps.sh`, rustfmt, clippy, and clippy on orbe-model, orbe-scene, orbe-session and
+# orbe-wasm for wasm32.
 # `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
 # prints `engine=false` (including uncommitted and untracked edits), in which case it skips
-# Rust lint and tests and runs shellcheck, the main-baseline test and ruff only.
+# Rust lint and tests and runs shellcheck, the main-baseline and site-assemble tests, the wrangler
+# lock check and ruff only.
 # `ORBE_CHECK_ALL=1` forces everything.
 # `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`.
 # `orbe-avr` and `orbe-microchip` are in that workspace run. Pass `--partition <spec>` (such as
@@ -71,6 +73,8 @@ lint_tracked() {
   fi
   shellcheck -x "${scripts[@]}"
   scripts/main-baseline.test.sh
+  scripts/site-assemble.test.sh
+  scripts/site-wrangler.sh check
   # A download cut short through `curl | sh` must run nothing, so the installer does all its
   # work in main and calls it on its last line.
   [[ $(grep -v '^[[:space:]]*$' scripts/install.sh | tail -n 1) == 'main "$@"' ]] || {

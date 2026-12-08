@@ -1,19 +1,25 @@
 # Builds the site and, when the repository asks, deploys it to orbefab.com/orbe.
 #
-# A push to main starts the job only when the repository variable SITE_DEPLOY is `1`.
-# Until then the job is skipped, so the push spends no minutes. A workflow_dispatch
-# run works on main only, because the job uses the site environment, which allows only
-# main. It deploys only when SITE_DEPLOY is `1` and the deploy input is true. The input
-# defaults to false, which is a build and a check with no deploy.
+# A push to main starts the workflow only when the repository variable SITE_DEPLOY is `1`.
+# Until then every job is skipped, so the push spends no minutes. A workflow_dispatch run
+# builds and checks. It deploys only on main, when SITE_DEPLOY is `1` and the deploy input
+# is true. The input defaults to false.
 #
-# The site environment, limited to main, holds the two deploy secrets. That is what
-# keeps them from other branches and from pull requests. ORBE_SITE_INSTALL=1 shows
-# install lines on the build that is uploaded. docs/site.md says what the secrets allow.
+# The build job runs the workspace's npm packages, so it never sees a secret. It builds the
+# site once, checks the install lines and the card pictures on that build, and uploads it.
+# The catalog job builds the registry from the release tags with no npm package. The deploy
+# job alone uses the site environment, limited to main, which holds the two deploy secrets.
+# It installs only wrangler, from the lock in .github/wrangler with no install scripts. It
+# uploads a folder scripts/site-assemble.sh writes: the build's pages and files at ordinary
+# paths, r/ from the catalog job, checked against the hash that job printed, and install.sh and
+# _headers from the checkout. The Worker and its config come from the checkout too, so the build
+# chooses only the pages and their files, which are as trusted as the workspace's locked npm
+# packages.
+# docs/site.md says what the secrets allow.
 #
-# CI has already run scripts/check-site.sh and its Playwright suites on this commit, so the
-# job builds the site once, checks the install lines and the card pictures on that build, and
-# uploads it. The pictures check reads the registry this build wrote, which includes a tag
-# pushed since that CI run.
+# CI has already run scripts/check-site.sh and its Playwright suites on this commit. The
+# pictures check reads the registry this build wrote, which includes a tag pushed since
+# that CI run. ORBE_SITE_INSTALL=1 shows install lines on the build that is uploaded.
 name: Site
 
 on:
@@ -35,10 +41,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  site:
+  build:
     if: github.event_name == 'workflow_dispatch' || vars.SITE_DEPLOY == '1'
     runs-on: ubuntu-24.04
-    environment: site
     timeout-minutes: 60
     env:
       CARGO_BUILD_JOBS: "4"
@@ -87,16 +92,111 @@ jobs:
       - name: Check the card pictures
         run: node apps/site/scripts/pictures.ts check
 
+      - name: Upload the site
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: site
+          path: apps/site/dist/client
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+
+  catalog:
+    if: vars.SITE_DEPLOY == '1' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.deploy == true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    # A job output, which no other job can change. The build job runs npm packages with the
+    # run's artifact token, so it could replace the catalog artifact, and the deploy checks
+    # the registry it downloads against this hash.
+    outputs:
+      sha256: ${{ steps.registry.outputs.sha256 }}
+    env:
+      CARGO_BUILD_JOBS: "4"
+      NO_COLOR: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No cargo cache. The build job writes that cache after it runs npm packages.
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          rust: "true"
+          cargo-cache: "false"
+
+      - name: Build the registry
+        id: registry
+        run: |
+          cargo build -p orbe --locked
+          scripts/registry.sh target/debug/orbe "$RUNNER_TEMP/catalog"
+          sha256=$(scripts/tree-sha256.sh "$RUNNER_TEMP/catalog")
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the registry
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: catalog
+          path: ${{ runner.temp }}/catalog
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+
+  deploy:
+    needs: [build, catalog]
+    if: vars.SITE_DEPLOY == '1' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.deploy == true)
+    runs-on: ubuntu-24.04
+    environment: site
+    timeout-minutes: 20
+    env:
+      NO_COLOR: "1"
+      ORBE_SITE_INSTALL: ${{ vars.ORBE_SITE_INSTALL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Download the site
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: site
+          path: ${{ runner.temp }}/build
+
+      - name: Download the registry
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: catalog
+          path: ${{ runner.temp }}/catalog
+
+      - name: Assemble the site
+        env:
+          CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
+        run: scripts/site-assemble.sh "$RUNNER_TEMP/build" "$RUNNER_TEMP/catalog" "$CATALOG_SHA256" apps/site/dist/client
+
+      # npm ci installs exactly the lock, each package checked against its integrity hash.
+      - name: Install wrangler
+        run: |
+          scripts/site-wrangler.sh check
+          cd .github/wrangler
+          npm ci --ignore-scripts --no-audit --no-fund
+          node_modules/.bin/wrangler --version
+
+      # The build's files are only in dist/client, so wrangler reads its config and bundles
+      # redirect.js from the checkout.
       - name: Deploy
-        if: vars.SITE_DEPLOY == '1' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.deploy == true)
         working-directory: apps/site
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: pnpm exec wrangler deploy
+        run: ../../.github/wrangler/node_modules/.bin/wrangler deploy --config wrangler.jsonc --assets dist/client
 
       - name: Check the deployed site
-        if: vars.SITE_DEPLOY == '1' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.deploy == true)
-        env:
-          ORBE_SITE_INSTALL: ${{ vars.ORBE_SITE_INSTALL }}
         run: scripts/site-deployed.sh
