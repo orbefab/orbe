@@ -125,8 +125,16 @@ pub(crate) fn convert(
                         json!({ "sha256": sha256.to_string(), "bytes": length }),
                     )])
                 }
+                // A control character but a tab or a line end is no text a part reads, and
+                // JSON writes each as six bytes, so the netlist stays at most twice the file.
                 Some(bytes) => match String::from_utf8(bytes) {
-                    Ok(text) => Ok(vec![(pointer, Value::String(text))]),
+                    Ok(text) if !text.bytes().any(not_text) => {
+                        Ok(vec![(pointer, Value::String(text))])
+                    }
+                    Ok(_) => Err(fail(
+                        format!("`{rel}` is not text"),
+                        "save it as UTF-8 text, with no control character but a tab or a line end",
+                    )),
                     Err(_) => Err(fail(
                         format!("`{rel}` is not text"),
                         "save it as UTF-8 text",
@@ -141,6 +149,12 @@ pub(crate) fn convert(
         }
         ParamKind::Through => Ok(Vec::new()),
     }
+}
+
+/// Whether a text file param refuses `byte`, an ASCII control character but a tab, a line
+/// feed or a carriage return.
+fn not_text(byte: u8) -> bool {
+    byte < 0x20 && !matches!(byte, b'\t' | b'\n' | b'\r')
 }
 
 /// A read that failed because no file is at the path, which is `firmware_missing`.

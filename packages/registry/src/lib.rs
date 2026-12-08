@@ -334,7 +334,7 @@ pub fn build(src: &Path) -> Result<Registry, Error> {
     match installed::refusal(&parts, &blocks, &cards) {
         Some(installed::Refusal::Outside(lines)) => return Err(Error::Invalid(lines.join("\n"))),
         Some(installed::Refusal::Check(found)) => return Err(Error::Check(found)),
-        Some(installed::Refusal::Large(line)) => return Err(Error::Invalid(line)),
+        Some(installed::Refusal::Layout(line)) => return Err(Error::Invalid(line)),
         None => {}
     }
     let gaps = Gaps {
@@ -553,6 +553,9 @@ impl CaseClash<'_> {
     /// The two paths, each after `prefix`, and why they clash.
     pub fn describe(&self, prefix: &str) -> String {
         let ((first, a), (second, b)) = (self.first, self.second);
+        if first == second {
+            return format!("`{prefix}{first}` twice");
+        }
         if first.to_lowercase() == second.to_lowercase() {
             return format!(
                 "`{prefix}{first}` and `{prefix}{second}`, which are one file on a disk that ignores case"
@@ -585,7 +588,8 @@ impl CaseClash<'_> {
 
 /// The first [`CaseClash`] among `paths`, each a file's path with `/` between names. Every
 /// file and every folder above one is compared by its case-folded name, so writing the set
-/// cannot stop part way on any disk. A path listed twice is no clash.
+/// cannot stop part way on any disk. A file listed twice clashes with itself, since one of the
+/// two writes would find the other there.
 pub fn case_clash<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<CaseClash<'a>> {
     let mut folded: BTreeMap<String, (&str, &str)> = BTreeMap::new();
     for path in paths {
@@ -593,7 +597,7 @@ pub fn case_clash<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<CaseCl
         for name in folders.chain([path]) {
             let key = name.trim_end_matches('/').to_lowercase();
             match folded.get(&key) {
-                Some(&(by, seen)) if seen != name => {
+                Some(&(by, seen)) if seen != name || name == path => {
                     return Some(CaseClash {
                         first: (by, seen),
                         second: (path, name),

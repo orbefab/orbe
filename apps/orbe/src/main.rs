@@ -538,9 +538,20 @@ fn show(_session: Option<&str>, _json: bool, _browser: bool) -> ExitCode {
     ExitCode::from(USAGE)
 }
 
+/// Whether `path` ends in a separator or in `/.`, which the names of a path drop.
+fn names_a_folder(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let sep = |byte: &u8| std::path::is_separator(char::from(*byte));
+    match bytes {
+        [.., last] if sep(last) => true,
+        [.., before, b'.'] => sep(before),
+        _ => false,
+    }
+}
+
 /// Every test file the paths name, with its project folder: a file itself, or a folder's
-/// tests/*.test, sorted. A named path is looked at only inside its project, as
-/// [`test::project_of`] finds it, and a folder's tests/ is listed only inside that project.
+/// tests/*.test, sorted. A named path is followed only as [`test::reach`] follows it, inside
+/// its project, and a folder's tests/ is listed only inside that project.
 fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, String)> {
     let paths = if paths.is_empty() {
         vec![PathBuf::from(".")]
@@ -562,35 +573,36 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
         )
     };
     let usage = |(message, hint): (String, String)| (USAGE, message, hint);
-    let locate = |named: &Path| test::locate(named, &cwd).map_err(usage);
     let disk = Files::disk();
     let mut files = Vec::new();
     for path in &paths {
-        let full = test::lexical(&cwd.join(path));
-        let Some(project) = test::project_of(&full, path).map_err(usage)? else {
-            // In no project, so there are no tests to list. A file there says so.
-            std::fs::symlink_metadata(&full).map_err(|_| missing(path))?;
-            return Err(locate(path).err().unwrap_or_else(|| missing(path)));
-        };
-        // The folder whose tests/ is listed, and the project it is listed inside, both with
-        // every link resolved.
-        let (real, home) = if project == full {
-            let real = full.canonicalize().map_err(|_| missing(path))?;
-            (real.clone(), real)
-        } else {
-            match disk.reach_inside(&full, project) {
-                Ok(Some((orbe_scene::Kind::File, _))) => {
-                    files.push(locate(path)?);
-                    continue;
-                }
-                Ok(Some((orbe_scene::Kind::Dir, real))) => {
-                    let home = project.canonicalize().map_err(|_| missing(path))?;
-                    (real, home)
-                }
-                Ok(None) => return Err(usage(test::leads_out(path))),
-                _ => return Err(missing(path)),
+        let full = cwd.join(path);
+        let (kind, real, home) = match test::reach(&full) {
+            test::Reached::NoProject => return Err(usage(test::in_no_project(path, &full))),
+            test::Reached::Missing => return Err(missing(path)),
+            test::Reached::Out => return Err(usage(test::leads_out(path))),
+            // A path that ends in a separator, or in `/.`, names a folder, as the system
+            // reads one, so a file named that way is not there.
+            test::Reached::At { kind, .. }
+                if kind != orbe_scene::Kind::Dir && names_a_folder(path) =>
+            {
+                return Err(missing(path));
             }
+            test::Reached::At {
+                kind,
+                path: real,
+                project,
+            } => (kind, real, project),
         };
+        match kind {
+            orbe_scene::Kind::File => {
+                let named = test::shown(&full, &cwd);
+                files.push(test::locate(&named, &real, &home, &cwd).map_err(usage)?);
+                continue;
+            }
+            orbe_scene::Kind::Dir => {}
+            orbe_scene::Kind::Link | orbe_scene::Kind::Other => return Err(missing(path)),
+        }
         let tests = real.join("tests");
         let shown = test::shown(&tests, &cwd);
         let unreadable = |error: std::io::Error| {
@@ -617,7 +629,7 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
         };
         // A directory may be named `name.test`. It is not a test file. A link that leads out
         // of the folder is kept, so reading it refuses it by name.
-        let mut found: Vec<PathBuf> = entries
+        let mut found: Vec<(PathBuf, PathBuf)> = entries
             .into_iter()
             .filter(|path| path.extension().is_some_and(|ext| ext == "test"))
             .filter(|path| {
@@ -626,7 +638,7 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
                     Ok(Some((orbe_scene::Kind::File, _)) | None)
                 )
             })
-            .map(|path| test::shown(&path, &cwd))
+            .map(|path| (test::shown(&path, &cwd), path))
             .collect();
         if found.is_empty() {
             return Err((
@@ -639,8 +651,8 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
             ));
         }
         found.sort();
-        for file in found {
-            files.push(locate(&file)?);
+        for (named, file) in found {
+            files.push(test::locate(&named, &file, &home, &cwd).map_err(usage)?);
         }
     }
     Ok(files)
