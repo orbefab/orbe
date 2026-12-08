@@ -954,10 +954,11 @@ fn random_melodies(n: usize) {
     );
 }
 
-/// The first 14 events of `melody`, about 1 s of play.
+/// The first 20 events of `melody` and the 300 ms after, about 2.1 s of play. In that time
+/// PWM on D9 at 1.97 s, after D9 rested, read the 456 Hz note D8 played two notes before.
 #[test]
 fn random_melodies_read_only_the_notes_played() {
-    random_melodies(14);
+    random_melodies(20);
 }
 
 #[test]
