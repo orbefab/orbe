@@ -91,8 +91,17 @@ function pixelAt(page: Page, x: number, y: number): Promise<Point> {
   );
 }
 
-/** A hash of the glass the page shows on `@knob.lcd`. */
-function glass(page: Page): Promise<number> {
+/** A hash of the glass the page shows on `@knob.lcd`, read once the page has drawn two frames.
+ * A frame's screens reach the glass only when the page draws, which a slow machine does seldom,
+ * and a frame carries a screen's writes before the serial line the sketch prints after them. So
+ * once the page shows that line, the second frame it draws after shows that glass. */
+async function glass(page: Page): Promise<number> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
   return page.evaluate(() => {
     let data: Uint8Array | undefined;
     window.orbeViewer
@@ -125,6 +134,8 @@ function cursor(page: Page): Promise<string> {
 }
 
 test.describe("dial", () => {
+  // Each test goes on from the dial the one before it left.
+  test.describe.configure({ mode: "serial" });
   let context: BrowserContext;
   let page: Page;
   let logs: string[] = [];
@@ -217,7 +228,6 @@ test.describe("dial", () => {
     expect(orbe("step", "--until", 'serial contains "dial ready"', "--timeout", "2s").ok).toBe(true);
     expect(orbe("step", "20ms").ok).toBe(true);
     await expect.poll(serial, { timeout: 30_000 }).toContain("value=0 mode=warm");
-    await page.waitForTimeout(500);
     restGlass = await glass(page);
 
     let low = -Infinity;
@@ -251,7 +261,6 @@ test.describe("dial", () => {
     await expect.poll(() => ringDegrees(page)).toBe(90);
     expect(detents()).toBe(5);
     await expect.poll(serial, { timeout: 60_000 }).toContain("value=25 mode=warm");
-    await page.waitForTimeout(500);
     quarterGlass = await glass(page);
     expect(quarterGlass).not.toBe(restGlass);
     await shot(page, "dial-quarter-clockwise");
@@ -284,12 +293,12 @@ test.describe("dial", () => {
     });
     expect(detents()).toBe(-5);
     await expect.poll(serial).toContain("value=0 mode=warm");
-    await page.waitForTimeout(500);
     expect(await glass(page)).not.toBe(quarterGlass);
     await shot(page, "dial-half-counter-clockwise");
   });
 
   test("a tap on the glass is a touch, not a turn, and switches the dial to cool", async () => {
+    const warm = await glass(page);
     const from = sent.length;
     const at = await pixelAt(page, 180, 300);
     await page.mouse.move(at.x, at.y);
@@ -304,8 +313,7 @@ test.describe("dial", () => {
     await expect.poll(serial, { timeout: 30_000 }).toContain("tap x=180 y=300");
     await expect.poll(serial, { timeout: 30_000 }).toContain("value=0 mode=cool");
     expect(detents()).toBe(-5);
-    await page.waitForTimeout(500);
-    expect(await glass(page)).not.toBe(restGlass);
+    expect(await glass(page)).not.toBe(warm);
     await shot(page, "dial-tap");
   });
 
