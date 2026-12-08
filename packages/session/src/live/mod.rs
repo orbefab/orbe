@@ -1392,14 +1392,14 @@ impl Open {
                 path,
                 engine,
                 ip: false,
-            } => (format!("{path}.wifi"), self.wifi(self.mac_of(&engine))),
+            } => (format!("{path}.wifi"), self.wifi(&engine)),
             Target::Wifi {
                 path,
                 engine,
                 ip: true,
             } => (
                 format!("{path}.wifi.ip"),
-                Reading::Address(self.wifi_ip(self.mac_of(&engine))),
+                Reading::Address(self.wifi_ip(&engine)),
             ),
             Target::Param { .. } => {
                 let (label, engine, spec) = self.live_param(r, Code::NoReading)?;

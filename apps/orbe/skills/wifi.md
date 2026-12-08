@@ -27,7 +27,7 @@ An `esp32s3-devkitc-1` sketch joins Wi-Fi when the scene has `network`. Without 
 - `aps` holds one access point. `ssid` is 1 to 32 bytes. `password` is WPA2, 8 to 63 characters. Leave it out for an open network. `channel` is 1 to 13 (6). `rssi` is the signal every board hears, -100 to -20 dBm (-50). `up` is true by default. `"aps": {}` is a room with no Wi-Fi.
 - The sketch keeps its own SSID and password. A wrong password fails to join, as on the bench, and warns `network.join`.
 - The router is 192.168.1.1, the gateway, DNS and SNTP server. DHCP gives 192.168.1.100, then .101, in the order boards ask.
-- Each board has its own MAC, so each is its own station with its own address. A real chip's MAC comes from the factory. orbe derives one from the chip's place in the scene, the same on every run. A sketch that sets its own MAC with `esp_wifi_set_mac` is still read as its board.
+- Each board has its own MAC, so each is its own station with its own address. A real chip's MAC comes from the factory. orbe derives one from the chip's place in the scene, the same on every run. A sketch that sets or changes its MAC with `esp_wifi_set_mac` is still read as its board. Two boards on one MAC are one station, as on a real network. The later join takes it over, and only that board reads connected.
 - DNS answers `pool.ntp.org` and the other common time servers, each name in `hosts`, and the `mqtt` host. Any other name is not found and warns `network.dns`.
 
 ## Hosts and the broker

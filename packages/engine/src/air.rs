@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Stop, Time};
-use orbe_net::{Network, Row};
+use orbe_net::{Event, Network, Row};
 
 use crate::active::{Chip, Core};
 
@@ -46,17 +46,24 @@ pub(crate) struct Net {
     /// The frame that ended at its last stop, until the landing there hands it on.
     aired: Option<AirFrame>,
     /// The rows it made, in order, until a delivery stages them.
-    rows: Vec<Row>,
+    rows: Vec<HeldRow>,
     /// How each station hears it, and it hears each station.
     signal: Signal,
-    /// Each address a chip sent a management or data frame from that it heard, with that
-    /// chip's slot, or `None` once two chips have sent from it. A sketch may give its radio
-    /// another MAC than its eFuses hold, so this is what names a station's chip. Each step
-    /// copies the core, and these change only on the few frames that teach it something, so
-    /// a copy shares them.
-    senders: Arc<BTreeMap<[u8; 6], Option<usize>>>,
-    /// The address each chip's slot sent its latest heard frame from.
-    latest: Arc<BTreeMap<usize, [u8; 6]>>,
+    /// Each station address the access point accepted an authentication or an association
+    /// from, with the slot of the station whose radio sent the latest one. The access point
+    /// sees one station per address, so a second radio that joins on an address takes it
+    /// over, as on a real network. Each step copies the core, and this changes only on a
+    /// join, so a copy shares it.
+    holders: Arc<BTreeMap<[u8; 6], usize>>,
+}
+
+/// A row the network made, with the slot of the station that held the row's station address
+/// when it made the row. `None` for a row that names no station, or an address no station has
+/// joined on.
+#[derive(Clone, Debug)]
+pub(crate) struct HeldRow {
+    pub(crate) row: Row,
+    pub(crate) holder: Option<usize>,
 }
 
 impl Net {
@@ -66,7 +73,7 @@ impl Net {
             debug_assert!(self.aired.is_none(), "a landing hands on each frame");
             self.network.take_aired(|frame| self.aired = Some(frame));
         }
-        self.take_rows();
+        self.take_rows(None);
         stop
     }
 
@@ -82,46 +89,29 @@ impl Net {
         self.aired = None;
     }
 
-    pub(crate) fn hear(&mut self, at: Time, frame: &AirFrame, signal: Signal) -> Ack {
+    /// Hears `frame`, which the station in slot `sender` sent. An authentication or an
+    /// association the access point accepts from it makes that station the holder of the
+    /// frame's address.
+    pub(crate) fn hear(
+        &mut self,
+        at: Time,
+        frame: &AirFrame,
+        signal: Signal,
+        sender: usize,
+    ) -> Ack {
         let ack = self.network.hear(at, frame, signal);
-        self.take_rows();
+        self.take_rows(Some(sender));
         ack
     }
 
-    /// Keeps the transmitter address of `frame`, which the chip in `slot` sent and it heard,
-    /// as that chip's. A control frame names no transmitter here and is skipped.
-    pub(crate) fn heard_from(&mut self, frame: &AirFrame, slot: usize) {
-        let Some(ta) = transmitter(&frame.mpdu) else {
-            return;
-        };
-        match self.senders.get(&ta) {
-            Some(Some(sender)) if *sender != slot => {
-                Arc::make_mut(&mut self.senders).insert(ta, None);
-            }
-            Some(_) => {}
-            None => {
-                Arc::make_mut(&mut self.senders).insert(ta, Some(slot));
-            }
-        }
-        if self.latest.get(&slot) != Some(&ta) {
-            Arc::make_mut(&mut self.latest).insert(slot, ta);
-        }
-    }
-
-    /// The address the chip in each slot sent its latest heard frame from.
-    pub(crate) fn latest(&self) -> &BTreeMap<usize, [u8; 6]> {
-        &self.latest
-    }
-
-    /// Each address a chip sent from that it heard, with that chip's slot, or `None` for an
-    /// address two chips sent from.
-    pub(crate) fn senders(&self) -> &BTreeMap<[u8; 6], Option<usize>> {
-        &self.senders
+    /// The slot of the station that holds station address `mac`, when one joined on it.
+    pub(crate) fn holder(&self, mac: [u8; 6]) -> Option<usize> {
+        self.holders.get(&mac).copied()
     }
 
     pub(crate) fn acked(&mut self, at: Time, ack: Ack) {
         self.network.acked(at, ack);
-        self.take_rows();
+        self.take_rows(None);
     }
 
     #[cfg(test)]
@@ -136,7 +126,7 @@ impl Net {
 
     pub(crate) fn with_network<R>(&mut self, f: impl FnOnce(&mut Network) -> R) -> R {
         let out = f(&mut self.network);
-        self.take_rows();
+        self.take_rows(None);
         out
     }
 
@@ -154,29 +144,37 @@ impl Net {
     }
 
     /// Hands over and drops each row it made at or before `through`, in order.
-    pub(crate) fn drain_rows(&mut self, through: Time, made: impl FnMut(Row)) {
-        let ended = self.rows.partition_point(|row| row.at <= through);
+    pub(crate) fn drain_rows(&mut self, through: Time, made: impl FnMut(HeldRow)) {
+        let ended = self.rows.partition_point(|held| held.row.at <= through);
         self.rows.drain(..ended).for_each(made);
     }
 
-    fn take_rows(&mut self) {
-        let rows = &mut self.rows;
+    /// Takes the network's new rows, each with its station's holder. `sender` is the slot of
+    /// the station whose frame the network just heard, which holds each address the access
+    /// point accepted it on.
+    fn take_rows(&mut self, sender: Option<usize>) {
+        let (rows, holders) = (&mut self.rows, &mut self.holders);
         self.network.take_rows(|row| {
-            debug_assert!(rows.last().is_none_or(|last| last.at <= row.at));
-            rows.push(row);
+            debug_assert!(rows.last().is_none_or(|last| last.row.at <= row.at));
+            let sta = row.event.sta().map(|sta| sta.0);
+            if let (Some(sender), Some(sta), true) = (sender, sta, joined(&row.event))
+                && holders.get(&sta) != Some(&sender)
+            {
+                Arc::make_mut(holders).insert(sta, sender);
+            }
+            let holder = sta.and_then(|sta| holders.get(&sta).copied());
+            rows.push(HeldRow { row, holder });
         });
     }
 }
 
-/// The transmitter address of a management or data MPDU, its second address (IEEE 802.11-2020,
-/// 9.2.3 and 9.3.3.2: frame control, duration, address 1, then address 2 at byte 10). A
-/// control frame, type 1, has none there for every subtype, and `None`.
-fn transmitter(mpdu: &[u8]) -> Option<[u8; 6]> {
-    let kind = mpdu.first()? >> 2 & 0b11;
-    if kind != 0 && kind != 2 {
-        return None;
-    }
-    mpdu.get(10..16)?.try_into().ok()
+/// Whether `event` is the access point accepting a station's authentication or association,
+/// status 0, Successful (IEEE 802.11-2020, Table 9-50).
+fn joined(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Auth { status: 0, .. } | Event::Assoc { status: 0, .. }
+    )
 }
 
 /// The active chip of the netlist's `network`. An access point down at t = 0 is taken down
@@ -190,8 +188,7 @@ pub(crate) fn chip(config: &orbe_net::Config, link: Link) -> Chip {
             rssi_dbm: link.rssi_dbm,
             ..SIGNAL
         },
-        senders: Arc::default(),
-        latest: Arc::default(),
+        holders: Arc::default(),
     };
     if !link.up {
         net.with_network(|network| network.set_up(Time::ZERO, false));

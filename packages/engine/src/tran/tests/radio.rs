@@ -23,6 +23,7 @@ use crate::active::Core;
 use crate::active::script::station::{aad, nonce};
 use crate::blob::Blobs;
 use crate::diagnostic::Diagnostic;
+use crate::name::Name;
 use crate::netlist::Netlist;
 use crate::session::{BUDGET, NetworkSendRejected, SerialCursor, Session, Status};
 
@@ -262,7 +263,7 @@ fn the_stock_stations_scan_finds_the_network_on_its_channel() {
         text.contains("mode 1\nscan 1\nap orbe ch 6\n"),
         "UART0 output:\n{text}"
     );
-    let lost: Vec<_> = (session.network_rows().iter())
+    let lost: Vec<_> = (session.network_rows().into_iter())
         .filter(|row| matches!(row.event, Event::Lost { .. }))
         .collect();
     assert!(lost.is_empty(), "{lost:?}");
@@ -1517,8 +1518,8 @@ fn the_stock_httpclient_runs_get_and_post_over_reused_and_separate_connections()
 
     let sta = Mac(STA);
     let router = Ipv4Addr::new(192, 168, 1, 1);
-    let dns_names: Vec<&str> = session
-        .network_rows()
+    let network = session.network_rows();
+    let dns_names: Vec<&str> = network
         .iter()
         .filter_map(|row| match &row.event {
             Event::Dns {
@@ -2149,8 +2150,11 @@ fn a_netlist_mac_is_the_mac_the_station_joins_from() {
         "{:?}",
         joined(&session)
     );
-    assert_eq!(session.stations(), [(GIVEN, "u1")]);
-    assert_eq!(session.station_mac("u1"), Some(GIVEN));
+    assert_eq!(held_by(&session, sta), ["u1"]);
+    assert_eq!(
+        session.station(GIVEN).as_ref().map(Name::as_str),
+        Some("u1")
+    );
 }
 
 /// A `mac` that is not six pairs of hex digits, or that is a group address, is `netlist.syntax`.
@@ -2176,10 +2180,11 @@ fn a_netlist_mac_that_is_no_mac_or_a_group_address_is_refused() {
 }
 
 /// The station that sets its own MAC with `esp_wifi_set_mac` before it joins sends from that
-/// MAC, not its eFuse one. The network learns the MAC from the frames the chip sends, so the
-/// session names the station, its rows and its address after the chip all the same.
+/// MAC, not its eFuse one. The access point takes the chip whose radio joined on the MAC for
+/// the station, so the session names the station, its rows and its address after the chip all
+/// the same.
 #[test]
-fn a_station_that_sets_its_own_mac_is_named_by_the_mac_it_sends_from() {
+fn a_station_that_sets_its_own_mac_is_named_after_its_chip() {
     const SET: [u8; 6] = [0x02, 0x6f, 0x72, 0x62, 0x65, 0x42];
     let netlist = stock_wifi("esp32s3-stock-setmac", NETWORK, 4500);
     let mut session = open(&netlist, Vec::new(), BUDGET);
@@ -2198,12 +2203,8 @@ fn a_station_that_sets_its_own_mac_is_named_by_the_mac_it_sends_from() {
         "{:?}",
         joined(&session)
     );
-    assert!(
-        session.stations().contains(&(SET, "u1")),
-        "{:?}",
-        session.stations()
-    );
-    assert_eq!(session.station_mac("u1"), Some(SET));
+    assert_eq!(held_by(&session, Mac(SET)), ["u1"]);
+    assert_eq!(session.station(SET).as_ref().map(Name::as_str), Some("u1"));
 
     let mut diagnostics = Vec::new();
     let files = session.outcome(&mut diagnostics).trace.unwrap().files();
@@ -2215,4 +2216,19 @@ fn a_station_that_sets_its_own_mac_is_named_by_the_mac_it_sends_from() {
         .find(|line| line.contains(r#""event":"dhcp_ack""#))
         .unwrap_or_else(|| panic!("{log}"));
     assert!(dhcp.contains(r#""part":"u1""#), "{dhcp}");
+}
+
+/// The parts each network row about station `sta` names, each once, in the order rows first
+/// name them. A row no radio holds names `-`.
+fn held_by(session: &Session, sta: Mac) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for held in session.network_parts() {
+        if held.row.event.sta() == Some(sta) {
+            let part = held.part.as_ref().map_or("-", Name::as_str).to_string();
+            if !parts.contains(&part) {
+                parts.push(part);
+            }
+        }
+    }
+    parts
 }
