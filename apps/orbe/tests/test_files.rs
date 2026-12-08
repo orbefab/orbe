@@ -130,24 +130,31 @@ fn project_at(at: &std::path::Path) {
     live::common::copy_dir(dir.path(), at);
 }
 
-/// `orbe check`, `open` and `add` follow every link above the project folder they are named,
-/// and `orbe test` follows the same ones, so a project behind a link of the user's own, such
-/// as a home folder on another disk, a release a workspace links, a checkout opened through a
-/// link or a folder of the system's that is a link, runs by any path to it.
+/// A test's project is the nearest folder on the named path that holds `scene.jsonc` or
+/// `parts/`, each followed as the system follows it, the way `orbe check` follows the folder
+/// of the scene it is named. So a project behind a link of the user's own, such as a home
+/// folder on another disk, a release a workspace links, a checkout opened through a link or a
+/// folder of the system's that is a link, runs by any path to it, whatever else the folders
+/// above it hold, and a `..` after a link leads where the system takes it.
 #[test]
 fn a_test_path_runs_through_links_above_its_project() {
     use std::os::unix::fs::symlink;
     let outer = tempfile::tempdir().unwrap();
     let outer = outer.path().canonicalize().unwrap();
     let home = outer.join("home");
-    fs::create_dir_all(&home).unwrap();
-    // `~/work` is a link to another disk.
+    // A home folder that holds a `tests/` and a `parts/` of its own.
+    fs::create_dir_all(home.join("tests")).unwrap();
+    fs::create_dir_all(home.join("parts")).unwrap();
+    // `~/work` is a link to another disk, which holds a project beside it.
     project_at(&outer.join("disk2/work/proj"));
+    project_at(&outer.join("disk2/sib"));
     symlink(outer.join("disk2/work"), home.join("work")).unwrap();
-    // A workspace's `current` is a link to a release beside the workspace.
+    // A workspace's `current` is a link to a release beside the workspace, and `mine` a link
+    // to a project in it.
     project_at(&outer.join("releases/v1/proj"));
     fs::create_dir_all(outer.join("workspace")).unwrap();
     symlink("../releases/v1", outer.join("workspace/current")).unwrap();
+    symlink("../releases/v1/proj", outer.join("workspace/mine")).unwrap();
     // A checkout, which holds `parts/`, opened through a link.
     project_at(&outer.join("disk2/orbe/blocks/lamp"));
     fs::create_dir_all(outer.join("disk2/orbe/parts")).unwrap();
@@ -163,6 +170,7 @@ fn a_test_path_runs_through_links_above_its_project() {
     let cases = [
         (home.clone(), "work/proj".to_string()),
         (home.clone(), "work/proj/tests/a.test".to_string()),
+        (home.clone(), "work/../sib".to_string()),
         (outer.clone(), shown(pwd.clone())),
         (pwd.clone(), shown(pwd.clone())),
         (pwd.clone(), shown(pwd.join("tests/a.test"))),
@@ -171,6 +179,7 @@ fn a_test_path_runs_through_links_above_its_project() {
             outer.join("workspace"),
             "current/proj/tests/a.test".to_string(),
         ),
+        (outer.join("workspace"), "mine".to_string()),
         (home.clone(), "orbe/blocks/lamp".to_string()),
         (home.clone(), "orbe/blocks/lamp/tests/a.test".to_string()),
         (outer.clone(), "var/run/proj".to_string()),
@@ -190,53 +199,104 @@ fn a_test_path_runs_through_links_above_its_project() {
     }
 }
 
-/// A folder that holds `scene.jsonc`, `parts` or `tests` by name bounds the links below it,
-/// even when it is inside a project and is none itself because its `scene.jsonc` is a link
-/// out. So a stranger's folder unpacked into a project never runs another of the project's
-/// tests through a link.
+/// A named path that is a link to a project, or passes through one, runs that project, as
+/// `orbe check` reads the scene in it, wherever the link is. Below the project found that
+/// way, a link that leads out of it is refused.
 #[test]
-fn a_folder_inside_a_project_follows_no_link_out_of_itself() {
+fn a_test_path_that_is_a_link_to_a_project_runs_it() {
     use std::os::unix::fs::symlink;
-    let dir = project("open\nexpect @led1 off\n");
-    let outer = dir.path().canonicalize().unwrap();
-    fs::write(outer.join("secret.txt"), "123SECRET\n").unwrap();
-    fs::create_dir_all(outer.join("sibling/tests")).unwrap();
-    fs::write(outer.join("sibling/scene.jsonc"), "{}\n").unwrap();
-    fs::write(outer.join("sibling/tests/sib.test"), "bogus_123SECRET\n").unwrap();
-    for mark in ["scene.jsonc", "parts", "tests"] {
-        let stranger = outer.join(format!("stranger-{}", mark.replace('.', "-")));
-        fs::create_dir_all(&stranger).unwrap();
-        if mark == "tests" {
-            fs::create_dir(stranger.join(mark)).unwrap();
-        } else {
-            symlink(outer.join("secret.txt"), stranger.join(mark)).unwrap();
-        }
-        symlink("../sibling", stranger.join("link_sib")).unwrap();
-        for named in ["link_sib", "link_sib/tests/sib.test"] {
-            let run = orbe(&stranger, &["test", named]);
-            assert_eq!(run.code, 2, "{mark} {named}: {}{}", run.stdout, run.stderr);
-            assert!(
-                !run.stdout.contains("SECRET"),
-                "{mark} {named}: {}",
-                run.stdout
-            );
-            assert_eq!(
-                run.stderr,
-                format!(
-                    "error[usage]: {named} is reached through a link that leads out of the folder that holds it, and orbe follows no such link to find tests\n  hint: name the folder the link leads to, or run `orbe test` inside it\n"
-                ),
-                "{mark}"
-            );
+    let outer = tempfile::tempdir().unwrap();
+    let outer = outer.path().canonicalize().unwrap();
+    project_at(&outer.join("other"));
+    // A project whose `tests/` holds a link to another project and one to its test.
+    project_at(&outer.join("proj"));
+    symlink(outer.join("other"), outer.join("proj/tests/other")).unwrap();
+    symlink(
+        outer.join("other/tests/a.test"),
+        outer.join("proj/tests/other.test"),
+    )
+    .unwrap();
+    // A link to that `tests/` from a folder in no project.
+    fs::create_dir_all(outer.join("home")).unwrap();
+    symlink("../proj/tests", outer.join("home/proj_tests")).unwrap();
+    // Two projects in a project, and a folder in it that is none, with links between them.
+    project_at(&outer.join("outer"));
+    project_at(&outer.join("outer/inner"));
+    project_at(&outer.join("outer/sibling"));
+    fs::create_dir_all(outer.join("outer/inner/sub")).unwrap();
+    symlink("../../sibling", outer.join("outer/inner/sub/to_sibling")).unwrap();
+    symlink("inner/sub", outer.join("outer/shortcut")).unwrap();
+    symlink(
+        "../../sibling/tests/a.test",
+        outer.join("outer/inner/tests/sibling.test"),
+    )
+    .unwrap();
+    fs::create_dir_all(outer.join("outer/bare")).unwrap();
+    symlink("../sibling", outer.join("outer/bare/to_sibling")).unwrap();
+    symlink("../sibling/tests", outer.join("outer/bare/sibling_tests")).unwrap();
+
+    for (cwd, named) in [
+        ("home", "proj_tests/other"),
+        ("proj", "tests/other"),
+        ("proj", "tests/other/tests/a.test"),
+        ("outer", "shortcut/to_sibling"),
+        ("outer/bare", "to_sibling"),
+    ] {
+        let cwd = outer.join(cwd);
+        let run = orbe(&cwd, &["test", named]);
+        assert_eq!(run.code, 0, "{named}: {}{}", run.stdout, run.stderr);
+        if !named.ends_with(".test") {
+            let scene = format!("{named}/scene.jsonc");
+            let run = orbe(&cwd, &["check", &scene]);
+            assert_eq!(run.code, 0, "{scene}: {}{}", run.stdout, run.stderr);
         }
     }
+
+    let run = orbe(&outer.join("proj"), &["test", "tests/other.test"]);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.stderr,
+        "error[usage]: tests/other.test is reached through a link that leads out of the project's folder, and orbe runs only the project's own tests\n  hint: copy the tests into the project's tests/ folder\n"
+    );
+    let run = orbe(&outer.join("outer"), &["test", "inner"]);
+    assert_eq!(run.code, 3, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.stderr,
+        "error[io_error]: inner/tests/sibling.test: it is a link that leads out of the project's folder, and orbe runs only the project's own tests\n"
+    );
+    // The link stays in the project `outer`, so the file is that project's, and not in its
+    // `tests/`.
+    let run = orbe(&outer.join("outer/bare"), &["test", "sibling_tests/a.test"]);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr.starts_with(
+            "error[usage]: sibling_tests/a.test is not in its project's tests/ folder\n"
+        ),
+        "{}",
+        run.stderr
+    );
+    // From a folder in no project, a link into a project's `tests/` finds no project.
+    let run = orbe(&outer.join("home"), &["test", "proj_tests/a.test"]);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error[usage]: proj_tests/a.test is in no orbe project\n"),
+        "{}",
+        run.stderr
+    );
 }
 
-/// A path that ends in a separator or in `/.` names a folder, as the system reads it, so a
-/// test file named that way is not there.
+/// A path that ends in a separator or in `/.` names a folder, as the system reads it, and a
+/// `..` after a file finds nothing, so a test file named that way is not there.
 #[test]
 fn a_test_file_named_as_a_folder_is_not_there() {
     let dir = project("open\nexpect @led1 off\n");
-    for named in ["tests/a.test/", "tests/a.test//", "tests/a.test/."] {
+    for named in [
+        "tests/a.test/",
+        "tests/a.test//",
+        "tests/a.test/.",
+        "tests/a.test/../a.test",
+    ] {
         let run = orbe(dir.path(), &["test", named]);
         assert_eq!(run.code, 3, "{named}: {}{}", run.stdout, run.stderr);
         assert_eq!(
@@ -246,7 +306,7 @@ fn a_test_file_named_as_a_folder_is_not_there() {
             )
         );
     }
-    for named in ["tests/a.test", "./", "../{}/"] {
+    for named in ["tests/a.test", "tests/../tests/a.test", "./", "../{}/"] {
         let named = named.replace("{}", &dir.path().file_name().unwrap().to_string_lossy());
         let run = orbe(dir.path(), &["test", &named]);
         assert_eq!(run.code, 0, "{named}: {}{}", run.stdout, run.stderr);

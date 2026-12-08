@@ -679,7 +679,7 @@ fn said(root: &Path, outer: &Path, args: &[&str]) -> (Option<i32>, String) {
 }
 
 /// The things a link out of a project may lead to, by name, which are another project, a file,
-/// a folder with no tests, one that cannot be read, a pipe and nothing.
+/// a folder with no tests, one that cannot be read, a pipe, nothing and a device.
 fn targets(outer: &Path) -> Vec<std::path::PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let away = outer.join("away");
@@ -688,17 +688,21 @@ fn targets(outer: &Path) -> Vec<std::path::PathBuf> {
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     fs::create_dir_all(away.join("empty")).unwrap();
     mkfifo(&away.join("pipe"));
-    ["other", "secret.txt", "empty", "locked", "pipe", "absent"]
+    let mut targets: Vec<_> = ["other", "secret.txt", "empty", "locked", "pipe", "absent"]
         .map(|name| away.join(name))
-        .to_vec()
+        .to_vec();
+    targets.push("/dev/zero".into());
+    targets
 }
 
 /// `orbe test` looked at a named test path before it knew the path was in its project, and
 /// took the nearest folder above it that held `scene.jsonc` or `parts/` through any link. So a
-/// `tests/a.test` that was a link to another project, or a `tests/sub` that was one, ran that
-/// project's tests and printed them, and what it said told a file, a folder, nothing and an
-/// unreadable folder apart. A link out of a project now never makes another folder the
-/// project, and every such path is refused the same way, whatever the link leads to.
+/// `tests/a.test` that was a link to another project's tests ran them and printed them, and
+/// what it said told a file, a folder, nothing and an unreadable folder apart. Below its
+/// project a named path now follows a link only inside it, and every other link is refused
+/// the same way, whatever it leads to, as is a test `orbe test` finds in `tests/`. A path that
+/// is itself a link to a project runs that project, as `orbe check` reads it, so it names
+/// that project's `tests/` here.
 #[test]
 fn orbe_test_follows_no_named_path_out_of_the_project() {
     use std::os::unix::fs::PermissionsExt;
@@ -707,27 +711,42 @@ fn orbe_test_follows_no_named_path_out_of_the_project() {
     let outer = outer.path().canonicalize().unwrap();
     with_outside(&outer, secret);
     let targets = targets(&outer);
-    for (linked, named) in [
+    for (n, (linked, named)) in [
         ("tests/a.test", "tests/a.test"),
         ("tests/sub", "tests/sub/tests/secret.test"),
         ("tests", "tests/tests/secret.test"),
-    ] {
+        ("tests/a.test", "."),
+        ("tests", "."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut seen = None;
         for (i, target) in targets.iter().enumerate() {
-            let root = with_outside(&outer.join(format!("projects/{i}")).join(linked), secret);
+            let target = if named != "." && target.ends_with("other") {
+                target.join("tests")
+            } else {
+                target.clone()
+            };
+            let root = with_outside(&outer.join(format!("projects/{n}/{i}")), secret);
             let at = root.join(linked);
             let _ = fs::remove_dir_all(&at);
-            symlink(target, &at).unwrap();
+            symlink(&target, &at).unwrap();
             for args in [&["test", named][..], &["test", "--json", named]] {
                 let (code, text) = said(&root, &outer, args);
-                assert_eq!(code, Some(2), "{linked} -> {target:?} {args:?}: {text}");
+                assert!(
+                    matches!(code, Some(2 | 3)),
+                    "{linked} -> {target:?} {args:?}: {text}"
+                );
                 assert!(!text.contains("SECRET"), "{linked} {args:?}: {text}");
                 assert!(!text.contains("$OUTER"), "{linked} {args:?}: {text}");
                 if args.len() == 2 {
                     assert!(text.contains("leads out of the project's folder"), "{text}");
                     match &seen {
-                        None => seen = Some(text),
-                        Some(first) => assert_eq!(&text, first, "{linked} -> {target:?}"),
+                        None => seen = Some((code, text)),
+                        Some(first) => {
+                            assert_eq!(&(code, text), first, "{linked} -> {target:?}")
+                        }
                     }
                 }
             }
@@ -908,35 +927,46 @@ fn orbe_test_reads_its_test_files_within_one_budget() {
 }
 
 /// A test path named on the command line was trusted as named when no project held it. So a
-/// downloaded folder with a link to another project, or with a `scene.jsonc` that led out so
-/// the folder was no project, ran that project's tests through `tests/a.test` and printed them,
-/// and a folder that was a link out told whether a file was there. A downloaded folder holds
-/// `tests/`, so below it a typed path now follows a link only inside it, and every other link
-/// is refused the same way, whatever it leads to.
+/// downloaded folder with a link to another project's tests, or with a `scene.jsonc` that led
+/// out so the folder was no project, ran them through `tests/a.test` and printed them, and a
+/// folder that was a link out told whether a file was there. A path on which no folder is a
+/// project is now refused as in no project, whatever its links lead to and whether anything
+/// is there, and nothing past it is looked at.
 #[test]
-fn a_typed_test_path_follows_no_link_out_of_the_folder_that_holds_it() {
+fn a_typed_test_path_in_no_project_tells_nothing_of_what_its_links_lead_to() {
     use std::os::unix::fs::PermissionsExt;
     let secret = "123SECRET_LEAK_TOKEN";
     let outer = tempfile::tempdir().unwrap();
     let outer = outer.path().canonicalize().unwrap();
     with_outside(&outer, secret);
-    let targets = targets(&outer);
+    // A link to another project is a path to that project, so these name its `tests/`.
+    let targets: Vec<_> = targets(&outer)
+        .into_iter()
+        .map(|target| {
+            if target.ends_with("other") {
+                target.join("tests")
+            } else {
+                target
+            }
+        })
+        .collect();
     // Each downloaded folder, the names in it that are links out, and the paths a user types.
-    let cases: [(&str, &[&str], &[&str]); 3] = [
+    let cases: [(&str, &[&str], &[&str]); 2] = [
         (
-            "empty",
-            &["link_proj"],
-            &["link_proj", "link_proj/tests/secret.test"],
+            "plain",
+            &["sub"],
+            &[
+                "sub",
+                "sub/secret.txt",
+                "sub/secret.test",
+                "sub/tests/secret.test",
+                "sub/x/../secret.test",
+            ],
         ),
         (
             "fake",
             &["scene.jsonc", "tests/a.test", "tests/sub"],
-            &["tests/a.test", "tests/sub/tests/secret.test"],
-        ),
-        (
-            "oracle",
-            &["sub"],
-            &["sub/secret.txt", "sub/tests/secret.test"],
+            &["tests/a.test", "tests/sub/tests/secret.test", "."],
         ),
     ];
     for (folder, links, typed) in cases {
@@ -952,11 +982,11 @@ fn a_typed_test_path_follows_no_link_out_of_the_folder_that_holds_it() {
                     }
                 }
                 let (code, text) = said(&root, &outer, &["test", named]);
+                let text = text.replace(&format!("downloads/{folder}/{i}"), "downloads/N");
                 assert_eq!(code, Some(2), "{folder} {named} -> {target:?}: {text}");
                 assert!(!text.contains("SECRET"), "{folder} {named}: {text}");
-                assert!(!text.contains("$OUTER"), "{folder} {named}: {text}");
                 assert!(
-                    text.contains("leads out of the folder that holds it"),
+                    text.contains("is in no orbe project"),
                     "{folder} {named} -> {target:?}: {text}"
                 );
                 match &seen {

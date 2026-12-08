@@ -550,8 +550,8 @@ fn names_a_folder(path: &Path) -> bool {
 }
 
 /// Every test file the paths name, with its project folder: a file itself, or a folder's
-/// tests/*.test, sorted. A named path is followed only as [`test::reach`] follows it, and a
-/// folder's tests/ is listed only inside its project.
+/// tests/*.test, sorted. A named path is followed only as [`test::reach`] follows it, inside
+/// its project, and a folder's tests/ is listed only inside that project.
 fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, String)> {
     let paths = if paths.is_empty() {
         vec![PathBuf::from(".")]
@@ -576,9 +576,11 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
     let disk = Files::disk();
     let mut files = Vec::new();
     for path in &paths {
-        let full = test::lexical(&cwd.join(path));
-        let (kind, real, project) = match test::reach(&full) {
+        let full = cwd.join(path);
+        let (kind, real, home) = match test::reach(&full) {
+            test::Reached::NoProject => return Err(usage(test::in_no_project(path, &full))),
             test::Reached::Missing => return Err(missing(path)),
+            test::Reached::Out => return Err(usage(test::leads_out(path))),
             // A path that ends in a separator, or in `/.`, names a folder, as the system
             // reads one, so a file named that way is not there.
             test::Reached::At { kind, .. }
@@ -586,15 +588,11 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
             {
                 return Err(missing(path));
             }
-            test::Reached::Out { project } => return Err(usage(test::leads_out(path, project))),
             test::Reached::At {
                 kind,
                 path: real,
                 project,
             } => (kind, real, project),
-        };
-        let Some(home) = project else {
-            return Err(usage(test::in_no_project(path, &full)));
         };
         match kind {
             orbe_scene::Kind::File => {
