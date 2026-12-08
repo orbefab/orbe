@@ -1,6 +1,7 @@
 import { loadBlock, type SessionSource, sessionUrl, Viewer, websocketSource, workerSource } from "@orbe/viewer";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import "./index.css";
 
 /** The live session when `orbe show` served the page, which puts a token in the URL's
  * fragment. Otherwise a Block from a registry, run in orbe-wasm's Worker, the same path

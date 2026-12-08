@@ -16,12 +16,14 @@
 # The folder is $ORBE_BASELINE_DIR/<sha>, and ORBE_BASELINE_DIR defaults to
 # $XDG_CACHE_HOME/orbe/baseline, else ~/.cache/orbe/baseline. A folder that
 # exists is complete. A cached commit prints at once, without the lock.
-# Otherwise the script takes the shared check lock (scripts/check-lock.sh),
-# checks out the commit in the detached worktree ORBE_BASELINE_DIR/src, runs
-# that commit's scripts/run-hashes.sh with its release build in
-# ORBE_BASELINE_DIR/target, writes the results to a temporary folder and
-# renames it into place. A second call for the same commit waits on the lock,
-# then prints the folder the first one wrote.
+# Otherwise the script takes a build slot of the shared check lock
+# (scripts/check-lock.sh), then ORBE_BASELINE_DIR/.build.lock, so one build at
+# a time uses the worktree and the target. It checks out the commit in the
+# detached worktree ORBE_BASELINE_DIR/src, runs that commit's
+# scripts/run-hashes.sh with its release build in ORBE_BASELINE_DIR/target,
+# runs each Block's `orbe test` as a light job, writes the results to a
+# temporary folder and renames it into place. A second call for the same commit
+# waits on the build lock, then prints the folder the first one wrote.
 #
 # The worktree and the release target stay between commits, so the next commit
 # rebuilds only the crates that changed. Together they take about 600 MB. A
@@ -102,6 +104,14 @@ print_if_cached
 source scripts/check-lock.sh
 check_lock "scripts/main-baseline.sh" "scripts/main-baseline.sh ${sha:0:12}"
 
+# Two builds share the worktree and the target, so they take turns on FD 5. A call
+# takes it after the check lock, never before, so it cannot hold it while waiting for one.
+exec 5>>"$base/.build.lock"
+if command -v flock >/dev/null 2>&1 && ! flock -n 5; then
+  echo "main-baseline: waiting for another baseline build" >&2
+  flock 5
+fi
+
 print_if_cached
 
 start=$SECONDS
@@ -122,6 +132,7 @@ git -C "$src" clean -qfdx
 export CARGO_TARGET_DIR=$base/target
 (cd "$src" && unset RUNNER && scripts/run-hashes.sh) >"$tmp/run-hashes"
 cp "$CARGO_TARGET_DIR/release/orbe" "$CARGO_TARGET_DIR/release/orbe-run" "$tmp/"
+check_lock_release_slot
 
 for block in "$src"/blocks/*/scene.jsonc; do
   name=$(basename "$(dirname "$block")")

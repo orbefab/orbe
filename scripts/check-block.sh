@@ -55,7 +55,7 @@ rm -rf .scratch/wasm/registry
 "$target/debug/orbe" registry build . .scratch/wasm/registry >/dev/null
 export ORBE_E2E=block
 if [[ -n $shard ]]; then
-  pnpm exec playwright test --shard="$shard" 9>&-
+  pnpm exec playwright test --shard="$shard" 7>&- 9>&-
 else
-  pnpm exec playwright test 9>&-
+  pnpm exec playwright test 7>&- 9>&-
 fi

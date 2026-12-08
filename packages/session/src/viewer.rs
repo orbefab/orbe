@@ -23,8 +23,11 @@ pub const TICK: Duration = Duration::from_millis(16);
 /// The most UTF-8 bytes of serial text one frame carries. A page holds the same bound.
 const SERIAL_FRAME: usize = 4096;
 
-/// The commands a viewer sends.
-pub(crate) const SENT: [&str; 5] = ["press", "release", "play", "pause", "set"];
+/// The commands a viewer sends. `get` and `snapshot` only read, so a page shows a pin's voltage,
+/// a part's current and the diagnostics as `orbe get` and `orbe snapshot` print them.
+pub(crate) const SENT: [&str; 7] = [
+    "press", "release", "play", "pause", "set", "get", "snapshot",
+];
 
 /// A message's `type`: a type with the one value `$name`.
 macro_rules! tag {
@@ -240,7 +243,7 @@ pub fn command(text: &str) -> (Option<u64>, Result<Command, Error>) {
         Error::new(
             Code::Usage,
             message,
-            "a viewer sends press, release, play, pause or set, as {\"id\": 1, \"cmd\": \"press\", \"ref\": \"@btn1\"}",
+            "a viewer sends press, release, play, pause, set, get or snapshot, as {\"id\": 1, \"cmd\": \"press\", \"ref\": \"@btn1\"}",
         )
     };
     let Ok(message) = serde_json::from_str::<Value>(text) else {

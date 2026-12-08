@@ -1,6 +1,9 @@
 @import "@orbe/brand/styles.css";
+@import "@orbe/viewer/theme.css";
 
 @source "./";
+/* The viewer's cards are styled by this sheet, not one of their own. */
+@source "../../../packages/viewer/src";
 
 /* Square corners, and the stage colours the viewer reads. Light is :root. .dark replaces it. */
 :root {

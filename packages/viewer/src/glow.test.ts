@@ -1,6 +1,6 @@
 import { Color, SRGBColorSpace } from "three";
 import { expect, test } from "vitest";
-import { bloomsOf, glowColour, glowIntensity, litColour, litOnly, pixelDuty, pixelGlow, shownCurrent } from "./glow";
+import { bloomsOf, glowColour, glowIntensity, litColour, litOnly, pixelDuty, pixelGlow, shownCurrent, UNLIT } from "./glow";
 
 test("a pulse that has already fallen still draws at its peak, once", () => {
   expect(shownCurrent(0, 0.01)).toBe(0.01);
@@ -11,6 +11,14 @@ test("a current still near its peak draws as it is", () => {
   expect(shownCurrent(0.01, 0.01)).toBe(0.01);
   expect(shownCurrent(0.006, 0.01)).toBe(0.006);
   expect(shownCurrent(0, 0)).toBe(0);
+});
+
+test("an unlit LED is its plastic's colour darkened, so it reads as off, and black at full current", () => {
+  const red = new Color("#d01010");
+  const off = litColour(red, 0, new Color());
+  expect(off.r).toBeCloseTo(red.r * UNLIT);
+  expect(off.g / off.r).toBeCloseTo(red.g / red.r);
+  expect(litColour(red, 1, new Color()).getHex()).toBe(0);
 });
 
 test("full current is intensity 1, and the glow colour is luminance 1", () => {

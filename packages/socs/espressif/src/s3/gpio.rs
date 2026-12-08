@@ -465,10 +465,13 @@ impl Gpio {
         *pad = Some(level);
     }
 
-    /// Re-syncs sampled input levels when exiting light sleep without firing edge interrupts for
-    /// edges that happened while the GPIO clock was gated.
+    /// Senses the pads again when light sleep ends. The edge detector compares the level it held
+    /// before the sleep with the level at the wake, so a level that changed across the sleep
+    /// latches its edge once, and a pulse that fell and rose inside the sleep latches nothing.
+    /// Measured on a DevKitC-1: a falling-edge pin pulled low in a light sleep and still low at
+    /// the wake runs its handler once, 8 us before `esp_light_sleep_start` returns.
     pub(crate) fn wake_from_sleep(&mut self) {
-        self.levels = self.sample();
+        self.sense();
     }
 
     /// The level peripheral output `signal` drives from now on.
@@ -1057,6 +1060,38 @@ mod tests {
         assert_eq!(gpio.pending(), 0, "nothing latched");
         pin4(&mut gpio, 5, true);
         assert_eq!(gpio.pending(), 1 << 4, "level high");
+    }
+
+    #[test]
+    fn a_level_that_changes_across_a_light_sleep_latches_its_edge_at_the_wake() {
+        // Measured on a DevKitC-1, light sleep with only the timer wakeup: a fall that holds
+        // through the wake runs a falling-edge handler once, a pulse inside the sleep runs none
+        // for a falling or any-edge pin, and a low-level pin low at the wake runs once.
+        for (trigger, pulse, pending) in [
+            (2, false, true),
+            (2, true, false),
+            (3, true, false),
+            (4, false, true),
+        ] {
+            let mut gpio = gpio4();
+            gpio.set_pad(4, true);
+            pin4(&mut gpio, trigger, true);
+            gpio.set_pad_sleeping(4, false);
+            if pulse {
+                gpio.set_pad_sleeping(4, true);
+            }
+            assert_eq!(gpio.pending(), 0, "type {trigger}, pulse {pulse}: asleep");
+            gpio.wake_from_sleep();
+            assert_eq!(
+                gpio.pending() != 0,
+                pending,
+                "type {trigger}, pulse {pulse}: woken"
+            );
+            gpio.write(0x4c, 1 << 4).unwrap();
+            if trigger == 2 {
+                assert_eq!(gpio.pending(), 0, "latched once");
+            }
+        }
     }
 
     #[test]

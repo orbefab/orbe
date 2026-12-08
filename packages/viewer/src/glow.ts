@@ -73,11 +73,15 @@ export function glowColour(base: Color): Color {
   return of > 0 ? base.clone().multiplyScalar(1 / of) : new Color(1, 1, 1);
 }
 
-/** The surface colour under a glow at `intensity`: `base` at 0, fading to black at 1. The
- * light on the surface then adds nothing at intensity 1, so every colour starts to bloom
- * there. */
+/** How much of its plastic's colour an unlit LED shows. A lens drawn at its full colour reads
+ * as lit, so an unlit one is dark, tinted by its colour. */
+export const UNLIT = 0.3;
+
+/** The surface colour under a glow at `intensity`: `base` darkened by {@link UNLIT} at 0, fading
+ * to black at 1. The light on the surface then adds nothing at intensity 1, so every colour
+ * starts to bloom there. */
 export function litColour(base: Color, intensity: number, into: Color): Color {
-  return into.copy(base).multiplyScalar(Math.max(0, 1 - intensity));
+  return into.copy(base).multiplyScalar(UNLIT * Math.max(0, 1 - intensity));
 }
 
 /** The current to draw. `peak` is the brightest current since the previous drawn frame.

@@ -13,6 +13,7 @@ import {
   shot,
   skyPoints,
   stageTheme,
+  startCards,
   test,
   textOf,
   waitState,
@@ -84,6 +85,7 @@ function glowAt(peak: number): number {
  * the page draws it. */
 async function forcedPixels(browser: Browser, url: string) {
   const context = await browser.newContext({ viewport: VIEW });
+  await startCards(context, []);
   const page = await context.newPage();
   let colour: readonly number[] = [0, 0, 0];
   let last: { pixel_rgb: unknown[] } | null = null;
@@ -222,6 +224,8 @@ test.describe("live session", () => {
     delete env.ORBE_SESSION;
     delete env.ORBE_VIEWER_DIR;
     context = await browser.newContext({ viewport: VIEW });
+    // No card covers the scene, so a drag orbits where the test aims it.
+    await startCards(context, []);
     page = await context.newPage();
     logs = collectLogs(page, "all");
   });
@@ -245,7 +249,7 @@ test.describe("live session", () => {
     await waitState(page, "paused");
     await page.waitForTimeout(800);
     expect(await textOf(page, "time")).toBe("t = 0.000000 s");
-    expect(await page.locator('[data-testid="world"]').count()).toBe(0);
+    expect(await page.locator('[data-testid="world-light"]').count()).toBe(0);
     await shot(page, "headed-opened");
   });
 
