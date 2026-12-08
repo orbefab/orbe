@@ -1529,8 +1529,9 @@ fn a_block_that_lists_a_file_a_block_does_not_ship_writes_nothing() {
     }
 }
 
-/// A record the disk cannot hold as written, with a name too long for it or a name that is a
-/// file and a folder at once, is refused before anything is written.
+/// A record the disk cannot hold as written, with a name too long for it, a name that is a
+/// file and a folder at once, or two folders one case apart, which a disk that ignores case
+/// holds as one, is refused before anything is written.
 #[test]
 fn a_block_whose_files_cannot_all_be_written_writes_nothing() {
     let long = format!("build/{}.hex", "a".repeat(300));
@@ -1543,10 +1544,15 @@ fn a_block_whose_files_cannot_all_be_written_writes_nothing() {
             "firmware/NOTICE/x.ino",
             "lists `firmware/NOTICE` as a file and `firmware/NOTICE/x.ino` inside it as a folder",
         ),
+        (
+            "firmware/SKETCH/b.ino",
+            "lists `firmware/sketch/a.ino` and `firmware/SKETCH/b.ino`, and a disk that ignores case holds the folder `firmware/sketch/` and the folder `firmware/SKETCH/` at one name",
+        ),
     ] {
         let (_tmp, reg) = cloned_registry();
         rewrite_record(&reg, "nano-button-led", |record| {
             put_file(&reg, record, "firmware/NOTICE", b"notice\n");
+            put_file(&reg, record, "firmware/sketch/a.ino", b"x\n");
             put_file(&reg, record, rel, b"x\n");
         });
         let project = tempfile::tempdir().unwrap();
@@ -1940,9 +1946,58 @@ fn a_part_that_places_itself_is_refused_whatever_the_folder_holds() {
 
 /// A part listing `PARTS/leaf/part.jsonc` among its own files and depending on `leaf`, whose
 /// copy `orbe add` writes at `parts/leaf/part.jsonc`, holds two paths that are one file on a
-/// disk that ignores case. The install is refused before anything is written.
+/// disk that ignores case. A part listing the file `PARTS` or `PARTS/leaf`, or a file in a
+/// folder `PARTS/leaf/`, beside that copy holds a file and a folder, or two folders, at one
+/// name there. Each install is refused before anything is written.
 #[test]
 fn a_part_whose_files_and_nested_copies_collide_by_case_is_refused() {
+    for (file, says) in [
+        (
+            "PARTS/leaf/part.jsonc",
+            "`parent` would lay out `parts/parent/PARTS/leaf/part.jsonc` and `parts/parent/parts/leaf/part.jsonc`, which are one file on a disk that ignores case",
+        ),
+        (
+            "PARTS",
+            "`parent` would lay out `parts/parent/PARTS` and `parts/parent/parts/leaf/part.jsonc`, and a disk that ignores case holds the file `PARTS` and the folder `parts/` at one name",
+        ),
+        (
+            "PARTS/leaf",
+            "`parent` would lay out `parts/parent/PARTS/leaf` and `parts/parent/parts/leaf/part.jsonc`, and a disk that ignores case holds the folder `PARTS/` and the folder `parts/` at one name",
+        ),
+        (
+            "parts/leaf",
+            "`parent` would lay out `parts/parent/parts/leaf` as a file and `parts/parent/parts/leaf/part.jsonc` inside it as a folder",
+        ),
+        (
+            "PARTS/leaf/leaf.glb",
+            "`parent` would lay out `parts/parent/PARTS/leaf/leaf.glb` and `parts/parent/parts/leaf/part.jsonc`, and a disk that ignores case holds the folder `PARTS/` and the folder `parts/` at one name",
+        ),
+    ] {
+        let (_tmp, reg) = cloned_registry();
+        publish_part(&reg, "leaf", &places_nothing("leaf"), &[]);
+        publish_part(&reg, "parent", &places_nothing("parent"), &["leaf"]);
+        rewrite_record(&reg, "parent", |record| {
+            put_file(&reg, record, file, places_nothing("leaf").as_bytes());
+        });
+        let project = tempfile::tempdir().unwrap();
+        let (code, stdout, stderr) = run_within(
+            project.path(),
+            &["add", "parent"],
+            &reg,
+            Duration::from_secs(60),
+        );
+        assert_eq!(code, Some(1), "{file}: {stdout}{stderr}");
+        assert!(stderr.contains(says), "{file}: {stderr}");
+        assert!(is_empty(project.path()), "{file}");
+    }
+}
+
+/// A part that shipped its own copy of a part it uses at the path `orbe add` nests that part,
+/// such as `parts/leaf/part.jsonc` beside the copy of `leaf`, passed the check, since one path
+/// listed twice was no clash, and the install failed part way, leaving `parts/`. It is refused
+/// now before anything is written, whatever else the command adds.
+#[test]
+fn a_part_that_ships_a_copy_of_a_part_it_uses_writes_nothing() {
     let (_tmp, reg) = cloned_registry();
     publish_part(&reg, "leaf", &places_nothing("leaf"), &[]);
     publish_part(&reg, "parent", &places_nothing("parent"), &["leaf"]);
@@ -1950,23 +2005,23 @@ fn a_part_whose_files_and_nested_copies_collide_by_case_is_refused() {
         put_file(
             &reg,
             record,
-            "PARTS/leaf/part.jsonc",
+            "parts/leaf/part.jsonc",
             places_nothing("leaf").as_bytes(),
         );
     });
-    let project = tempfile::tempdir().unwrap();
-    let (code, stdout, stderr) = run_within(
-        project.path(),
-        &["add", "parent"],
-        &reg,
-        Duration::from_secs(60),
-    );
-    assert_eq!(code, Some(1), "{stdout}{stderr}");
-    assert!(
-        stderr.contains("`parent` would lay out `parts/parent/PARTS/leaf/part.jsonc` and `parts/parent/parts/leaf/part.jsonc`, which are one file on a disk that ignores case"),
-        "{stderr}"
-    );
-    assert!(is_empty(project.path()));
+    for args in [&["add", "parent"][..], &["add", "leaf", "parent"]] {
+        let project = tempfile::tempdir().unwrap();
+        let (code, stdout, stderr) =
+            run_within(project.path(), args, &reg, Duration::from_secs(60));
+        assert_eq!(code, Some(1), "{args:?}: {stdout}{stderr}");
+        assert!(
+            stderr.contains(
+                "`parent` would lay out `parts/parent/parts/leaf/part.jsonc` twice. nothing was written"
+            ),
+            "{args:?}: {stderr}"
+        );
+        assert!(is_empty(project.path()), "{args:?}");
+    }
 }
 
 /// A registry on disk serves every file from the folder of its index, and none through a link,

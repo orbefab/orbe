@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { project } from "./project.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const sessionPath = join(repo, ".scratch/headed/session.json");
@@ -26,7 +27,14 @@ function call(...args) {
 
 let opened = { ok: false, error: { message: `No orbe at ${orbe}` }, data: {} };
 if (orbe !== "" && existsSync(orbe)) {
-  const scene = process.env.ORBE_SCENE ?? "blocks/nano-button-led/scene.jsonc";
+  // ORBE_PROJECT names a fixture folder whose scene uses the catalog's parts. It is copied to
+  // .scratch/headed/project with those parts, and that scene opens.
+  let scene = process.env.ORBE_SCENE ?? "blocks/nano-button-led/scene.jsonc";
+  const fixture = process.env.ORBE_PROJECT;
+  if (fixture !== undefined) {
+    project(".scratch/headed/project", fixture);
+    scene = ".scratch/headed/project/scene.jsonc";
+  }
   opened = call("open", scene, "--headed", "--no-browser");
 }
 mkdirSync(dirname(sessionPath), { recursive: true });
@@ -54,6 +62,7 @@ function shutdown() {
     // `orbe close` refuses when the test already closed the session.
   }
   rmSync(runtime, { recursive: true, force: true });
+  if (process.env.ORBE_PROJECT !== undefined) rmSync(join(repo, ".scratch/headed/project"), { recursive: true, force: true });
   process.exit(0);
 }
 process.on("SIGTERM", shutdown);

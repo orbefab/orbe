@@ -99,7 +99,7 @@ const suites: Record<string, PlaywrightTestConfig> = {
     use: { ...shared.use, viewport: { width: 1280, height: 720 } },
     webServer: {
       command: "node e2e/headed-server.mjs",
-      env: { ...process.env, ORBE_SCENE: "e2e/knob/scene.jsonc" },
+      env: { ...process.env, ORBE_PROJECT: "e2e/knob" },
       wait: { stdout: /ORBE_SHOW_READY=1/ },
       stdout: "pipe",
       gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },

@@ -1743,6 +1743,11 @@ fn block_project(name: &str) -> (tempfile::TempDir, PathBuf) {
     let root = repo();
     let block_dir = dir.path().join("blocks").join(name);
     copy_dir(&root.join("blocks").join(name), &block_dir);
+    fs::copy(
+        root.join("registry.jsonc"),
+        dir.path().join("registry.jsonc"),
+    )
+    .unwrap();
     let catalog = root.join("parts");
     let mut ids: Vec<String> = fs::read_dir(&catalog)
         .unwrap()

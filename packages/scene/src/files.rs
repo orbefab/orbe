@@ -3,7 +3,7 @@
 //! A Block in memory reads the part folders handed in with [`Files::with_catalog`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -33,11 +33,31 @@ enum Store {
 
 /// What is at a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     File,
     Dir,
     Link,
     Other,
+}
+
+/// What a walk inside a folder hands back of the last name in its path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Want {
+    /// The bytes of the file.
+    Bytes,
+    /// What it names.
+    Kind,
+    /// What it names, and its path with every link resolved.
+    Real,
+    /// The names in the folder.
+    Names,
+}
+
+enum Got {
+    Bytes(Vec<u8>),
+    /// What a path names, and with [`Want::Real`] its path with every link resolved.
+    Kind(Kind, Option<PathBuf>),
+    Names(Vec<OsString>),
 }
 
 impl Files {
@@ -135,7 +155,7 @@ impl Files {
     /// that leaves `home` is refused, so a folder swapped for a link at any moment cannot lead
     /// the read out. Only Unix systems can open a name in a directory that way, so elsewhere
     /// a read from disk is an error.
-    pub(crate) fn read_inside(&self, path: &Path, home: &Path) -> io::Result<Option<Vec<u8>>> {
+    pub fn read_inside(&self, path: &Path, home: &Path) -> io::Result<Option<Vec<u8>>> {
         self.read_inside_with(path, home, |_| {})
     }
 
@@ -146,6 +166,49 @@ impl Files {
         home: &Path,
         step: impl FnMut(&OsStr),
     ) -> io::Result<Option<Vec<u8>>> {
+        Ok(match self.inside(path, home, Want::Bytes, step)? {
+            Some(Got::Bytes(bytes)) => Some(bytes),
+            _ => None,
+        })
+    }
+
+    /// What `path` names and its path with every link resolved, when it is inside `home` after
+    /// every link, walked as [`Files::read_inside`] walks. `Ok(None)` when it is not, whether
+    /// or not anything is there, so nothing outside `home` is looked at. A link last in the
+    /// path is followed.
+    pub fn reach_inside(&self, path: &Path, home: &Path) -> io::Result<Option<(Kind, PathBuf)>> {
+        Ok(match self.inside(path, home, Want::Real, |_| {})? {
+            Some(Got::Kind(kind, Some(real))) => Some((kind, real)),
+            _ => None,
+        })
+    }
+
+    /// What [`Files::reach_inside`] finds at `path`, or `None` when nothing is there inside
+    /// `home`.
+    pub(crate) fn kind_inside(&self, path: &Path, home: &Path) -> Option<Kind> {
+        match self.inside(path, home, Want::Kind, |_| {}) {
+            Ok(Some(Got::Kind(kind, _))) => Some(kind),
+            _ => None,
+        }
+    }
+
+    /// The paths of what the folder `path` holds, in no set order, when it is inside `home`
+    /// after every link, walked as [`Files::read_inside`] walks. `Ok(None)` when it is not.
+    pub fn list_inside(&self, path: &Path, home: &Path) -> io::Result<Option<Vec<PathBuf>>> {
+        Ok(match self.inside(path, home, Want::Names, |_| {})? {
+            Some(Got::Names(names)) => Some(names.into_iter().map(|n| path.join(n)).collect()),
+            _ => None,
+        })
+    }
+
+    /// What `want` asks of `path`, inside `home`.
+    fn inside(
+        &self,
+        path: &Path,
+        home: &Path,
+        want: Want,
+        step: impl FnMut(&OsStr),
+    ) -> io::Result<Option<Got>> {
         let Ok(rel) = path.strip_prefix(home) else {
             return Ok(None);
         };
@@ -154,51 +217,54 @@ impl Files {
         } else {
             home
         };
-        match &self.store {
-            Store::Over(files) if memory_kind(files, path).is_none() => {
-                beneath::read(home, rel, step)
+        let files = match &self.store {
+            Store::Over(files) if memory_kind(files, path).is_some() => files,
+            Store::Memory(files) => files,
+            Store::Disk | Store::Over(_) => {
+                return disk_inside(home, rel, ends_with_separator(path), want, step);
             }
-            Store::Disk => beneath::read(home, rel, step),
-            Store::Memory(_) | Store::Over(_) => {
-                let real = self.real(path)?;
-                if !real.starts_with(self.real(home)?) {
-                    return Ok(None);
-                }
-                self.read(&real).map(Some)
-            }
+        };
+        let real = self.real(path)?;
+        if !real.starts_with(self.real(home)?) {
+            return Ok(None);
         }
+        let got = match want {
+            Want::Bytes => Got::Bytes(self.read(&real)?),
+            Want::Kind | Want::Real => match self.kind(&real) {
+                Some(kind) => Got::Kind(kind, Some(real)),
+                None => return Err(io::ErrorKind::NotFound.into()),
+            },
+            Want::Names => {
+                let mut names: Vec<OsString> = memory_list(files, &real)?
+                    .into_iter()
+                    .filter_map(|p| p.file_name().map(Into::into))
+                    .collect();
+                // A folder both hold lists what each holds, the disk's walked as any.
+                if let Store::Over(_) = self.store
+                    && let Ok(Some(Got::Names(disk))) =
+                        disk_inside(home, rel, false, Want::Names, step)
+                {
+                    for name in disk {
+                        if !names.contains(&name) {
+                            names.push(name);
+                        }
+                    }
+                }
+                Got::Names(names)
+            }
+        };
+        Ok(Some(got))
+    }
+
+    /// [`Files::read_inside`], as UTF-8 text with a leading byte order mark dropped.
+    pub fn read_to_string_inside(&self, path: &Path, home: &Path) -> io::Result<Option<String>> {
+        self.read_inside(path, home)?.map(utf8).transpose()
     }
 
     /// The file as UTF-8 text. A leading byte order mark is dropped, so a scene or a test
     /// an editor saved with one still parses.
     pub fn read_to_string(&self, path: &Path) -> io::Result<String> {
         utf8(self.read(path)?)
-    }
-
-    /// The paths of what a folder holds, in no set order.
-    pub(crate) fn list(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
-        match &self.store {
-            Store::Disk => fs::read_dir(dir)?
-                .map(|entry| entry.map(|e| e.path()))
-                .collect(),
-            Store::Memory(files) => memory_list(files, dir),
-            Store::Over(files) => match memory_list(files, dir) {
-                Ok(mut listed) => {
-                    if let Ok(entries) = fs::read_dir(dir) {
-                        for entry in entries {
-                            let path = entry?.path();
-                            if !listed.contains(&path) {
-                                listed.push(path);
-                            }
-                        }
-                    }
-                    Ok(listed)
-                }
-                Err(_) => fs::read_dir(dir)?
-                    .map(|entry| entry.map(|e| e.path()))
-                    .collect(),
-            },
-        }
     }
 
     /// The path with every link resolved, and with no `.` or `..`. An error when nothing is
@@ -210,6 +276,25 @@ impl Files {
             Store::Over(files) => memory_real(files, path).or_else(|_| path.canonicalize()),
         }
     }
+}
+
+/// [`beneath::walk`], with a path that ends in a separator naming a folder, as the system
+/// reads one. The names of a path drop that separator.
+fn disk_inside(
+    home: &Path,
+    rel: &Path,
+    slash: bool,
+    want: Want,
+    step: impl FnMut(&OsStr),
+) -> io::Result<Option<Got>> {
+    if slash {
+        match beneath::walk(home, rel, Want::Kind, |_| {})? {
+            None => return Ok(None),
+            Some(Got::Kind(Kind::Dir, _)) => {}
+            Some(_) => return Err(io::ErrorKind::NotADirectory.into()),
+        }
+    }
+    beneath::walk(home, rel, want, step)
 }
 
 /// The text of a file read as bytes, with [`strip_bom`] applied.
@@ -226,6 +311,27 @@ pub(crate) fn utf8(bytes: Vec<u8>) -> io::Result<String> {
 /// file, a Block's firmware image, is about 1 MB, and the most one command holds of a registry
 /// is the same 256 MiB.
 pub const MOST_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The most bytes one command reads across every file of a project or a registry, counted
+/// as [`as_command`] says. The largest catalog Block reads about 3.5 MB.
+pub const MOST_COMMAND_BYTES: u64 = 256 * 1024 * 1024;
+
+std::thread_local! {
+    /// The bytes [`read_opened`] read on this thread since its command began.
+    static READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Runs `command` with a fresh [`MOST_COMMAND_BYTES`] for the files it reads on this thread,
+/// then goes back to the count before it. A process that runs one command never calls it. A
+/// session runs each live command in it, so a session open for hours is held to what each
+/// command reads. `orbe test` runs each line of a test in it too, so the test files that run
+/// read, together, count toward the one budget of `orbe test`.
+pub fn as_command<T>(command: impl FnOnce() -> T) -> T {
+    let before = READ.replace(0);
+    let done = command();
+    READ.set(before);
+    done
+}
 
 /// The bytes of the file at `path`, read the one way orbe reads a file of a project or a
 /// registry. A link as the last name is refused, not followed, and so is anything but a file,
@@ -278,19 +384,42 @@ fn read_opened(file: fs::File) -> io::Result<Vec<u8>> {
         ));
     }
     let too_large = || {
-        io::Error::other(format!(
-            "it is larger than {} MiB, the most orbe reads of one file",
-            MOST_FILE_BYTES / 1024 / 1024
-        ))
+        io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!(
+                "it is larger than {} MiB, the most orbe reads of one file",
+                MOST_FILE_BYTES / 1024 / 1024
+            ),
+        )
     };
+    let too_much = || {
+        io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!(
+                "it would take the files this command read past {} MiB, the most orbe reads in one command",
+                MOST_COMMAND_BYTES / 1024 / 1024
+            ),
+        )
+    };
+    let left = MOST_COMMAND_BYTES.saturating_sub(READ.get());
     if meta.len() > MOST_FILE_BYTES {
         return Err(too_large());
     }
+    if meta.len() > left {
+        return Err(too_much());
+    }
+    // A file that grows while it is read stops one byte past the most it may hold.
+    let most = MOST_FILE_BYTES.min(left);
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(MOST_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MOST_FILE_BYTES {
+    file.take(most + 1).read_to_end(&mut bytes)?;
+    let read = bytes.len() as u64;
+    if read > MOST_FILE_BYTES {
         return Err(too_large());
     }
+    if read > left {
+        return Err(too_much());
+    }
+    READ.set(READ.get() + read);
     Ok(bytes)
 }
 
@@ -312,30 +441,38 @@ mod beneath {
     use std::io;
     use std::os::fd::OwnedFd;
     use std::os::unix::ffi::OsStringExt;
-    use std::path::{Component, Path};
+    use std::path::{Component, Path, PathBuf};
 
-    use rustix::fs::{Mode, OFlags};
+    use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
     use rustix::io::Errno;
+
+    use super::{Got, Kind, Want};
 
     /// As many links as Linux follows in one path.
     const MAX_LINKS: usize = 40;
 
-    /// The bytes of `rel` in `home`, or `None` when a `..` or a link's target leaves `home`.
-    pub(super) fn read(
+    /// What `want` asks of `rel` in `home`, or `None` when a `..` or a link's target leaves
+    /// `home`.
+    pub(super) fn walk(
         home: &Path,
         rel: &Path,
+        want: Want,
         mut step: impl FnMut(&OsStr),
-    ) -> io::Result<Option<Vec<u8>>> {
+    ) -> io::Result<Option<Got>> {
         let dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         // The folders from `home` down to the one the next name is in.
         let mut dirs: Vec<OwnedFd> = vec![rustix::fs::open(home, dir, Mode::empty())?];
+        // The name of each folder in `dirs` after `home`.
+        let mut path: Vec<OsString> = Vec::new();
         let mut names: VecDeque<OsString> = VecDeque::new();
         if !push_front(&mut names, rel) {
             return Ok(None);
         }
-        // A link's absolute target stays inside when it starts with `home`, as written or
-        // with every link in it resolved.
-        let homes = [std::path::absolute(home)?, home.canonicalize()?];
+        let mut homes = Homes {
+            home,
+            absolute: std::path::absolute(home)?,
+            canonical: None,
+        };
         let mut links = 0;
         while let Some(name) = names.pop_front() {
             if name == ".." {
@@ -343,68 +480,141 @@ mod beneath {
                     return Ok(None);
                 }
                 dirs.pop();
+                path.pop();
                 continue;
             }
             let last = names.is_empty();
             step(&name);
             let at = dirs.last().expect("home is always open");
-            let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NOCTTY | OFlags::CLOEXEC;
-            // The last name opens as [`super::read_file`] opens one: without waiting on a pipe.
-            let flags = if last {
-                flags | OFlags::NONBLOCK
-            } else {
-                flags | OFlags::DIRECTORY
-            };
-            match rustix::fs::openat(at, name.as_os_str(), flags, Mode::empty()) {
-                Ok(fd) if last => return super::read_opened(fs::File::from(fd)).map(Some),
-                Ok(fd) => dirs.push(fd),
-                // `O_NOFOLLOW` on a link fails with ELOOP, or EMLINK on some BSDs, and with
-                // ENOTDIR on Linux when a folder was asked for, as it does on a file. Only a
-                // link has a target.
-                Err(error @ (Errno::LOOP | Errno::MLINK | Errno::NOTDIR)) => {
-                    if links == MAX_LINKS {
-                        return Err(if error == Errno::NOTDIR {
-                            error
-                        } else {
-                            Errno::LOOP
-                        }
-                        .into());
-                    }
-                    links += 1;
-                    let target = match rustix::fs::readlinkat(at, name.as_os_str(), Vec::new()) {
-                        Ok(target) => target,
-                        // Not a link now: a file where a folder was asked for, or a folder
-                        // another program swapped back in since the open. Open the name again,
-                        // at most as many times as links are followed.
-                        Err(Errno::INVAL) => {
-                            names.push_front(name);
-                            continue;
-                        }
-                        Err(_) => return Err(error.into()),
-                    };
-                    let target = OsString::from_vec(target.into_bytes());
-                    let mut target = Path::new(&target);
-                    if target.has_root() {
-                        let Some(inside) = homes.iter().find_map(|h| target.strip_prefix(h).ok())
-                        else {
-                            return Ok(None);
-                        };
-                        target = inside;
-                        dirs.truncate(1);
-                    }
-                    if !push_front(&mut names, target) {
-                        return Ok(None);
-                    }
-                    if names.is_empty() {
-                        // A link to `home` itself, last in the path: a folder, not a file.
-                        return Err(io::ErrorKind::IsADirectory.into());
-                    }
+            let error = if last && matches!(want, Want::Kind | Want::Real) {
+                let stat = rustix::fs::statat(at, name.as_os_str(), AtFlags::SYMLINK_NOFOLLOW)?;
+                let kind = match FileType::from_raw_mode(stat.st_mode) {
+                    FileType::Symlink => None,
+                    FileType::RegularFile => Some(Kind::File),
+                    FileType::Directory => Some(Kind::Dir),
+                    _ => Some(Kind::Other),
+                };
+                if let Some(kind) = kind {
+                    path.push(name);
+                    return Ok(Some(Got::Kind(kind, homes.real(want, &path)?)));
                 }
-                Err(error) => return Err(error.into()),
+                Errno::LOOP
+            } else {
+                let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NOCTTY | OFlags::CLOEXEC;
+                // A file opens as [`super::read_file`] opens one: without waiting on a pipe.
+                let flags = if last && want == Want::Bytes {
+                    flags | OFlags::NONBLOCK
+                } else {
+                    flags | OFlags::DIRECTORY
+                };
+                match rustix::fs::openat(at, name.as_os_str(), flags, Mode::empty()) {
+                    Ok(fd) if last && want == Want::Bytes => {
+                        return super::read_opened(fs::File::from(fd))
+                            .map(|bytes| Some(Got::Bytes(bytes)));
+                    }
+                    Ok(fd) => {
+                        dirs.push(fd);
+                        path.push(name);
+                        continue;
+                    }
+                    // `O_NOFOLLOW` on a link fails with ELOOP, or EMLINK on some BSDs, and with
+                    // ENOTDIR on Linux when a folder was asked for, as it does on a file. Only
+                    // a link has a target.
+                    Err(error @ (Errno::LOOP | Errno::MLINK | Errno::NOTDIR)) => error,
+                    Err(error) => return Err(error.into()),
+                }
+            };
+            if links == MAX_LINKS {
+                return Err(if error == Errno::NOTDIR {
+                    error
+                } else {
+                    Errno::LOOP
+                }
+                .into());
+            }
+            links += 1;
+            let target = match rustix::fs::readlinkat(at, name.as_os_str(), Vec::new()) {
+                Ok(target) => target,
+                // Not a link now: a file where a folder was asked for, or a folder another
+                // program swapped back in since the open. Open the name again, at most as many
+                // times as links are followed.
+                Err(Errno::INVAL) => {
+                    names.push_front(name);
+                    continue;
+                }
+                Err(_) => return Err(error.into()),
+            };
+            let mut target = PathBuf::from(OsString::from_vec(target.into_bytes()));
+            if target.has_root() {
+                let Some(inside) = homes.inside(&target)? else {
+                    return Ok(None);
+                };
+                target = inside;
+                dirs.truncate(1);
+                path.clear();
+            }
+            if !push_front(&mut names, &target) {
+                return Ok(None);
             }
         }
-        // `rel` named `home` itself.
-        Err(io::ErrorKind::IsADirectory.into())
+        // The path, or the link last in it, named a folder `dirs` holds open.
+        let at = dirs.last().expect("home is always open");
+        match want {
+            Want::Bytes => Err(io::ErrorKind::IsADirectory.into()),
+            Want::Kind | Want::Real => Ok(Some(Got::Kind(Kind::Dir, homes.real(want, &path)?))),
+            Want::Names => names_in(at).map(|names| Some(Got::Names(names))),
+        }
+    }
+
+    /// The folder a walk stays inside: as named, made absolute, and with every link in it
+    /// resolved, which takes a call per name and is found only when it is needed.
+    struct Homes<'a> {
+        home: &'a Path,
+        absolute: PathBuf,
+        canonical: Option<PathBuf>,
+    }
+
+    impl Homes<'_> {
+        fn canonical(&mut self) -> io::Result<&Path> {
+            if self.canonical.is_none() {
+                self.canonical = Some(self.home.canonicalize()?);
+            }
+            Ok(self.canonical.as_deref().expect("found above"))
+        }
+
+        /// A link's absolute `target` as a path inside the folder, when it starts with the
+        /// folder as written or with every link in it resolved.
+        fn inside(&mut self, target: &Path) -> io::Result<Option<PathBuf>> {
+            if let Ok(rest) = target.strip_prefix(&self.absolute) {
+                return Ok(Some(rest.to_path_buf()));
+            }
+            Ok(target
+                .strip_prefix(self.canonical()?)
+                .ok()
+                .map(Path::to_path_buf))
+        }
+
+        /// The names `path` below the folder, with every link resolved, when `want` asks for it.
+        fn real(&mut self, want: Want, path: &[OsString]) -> io::Result<Option<PathBuf>> {
+            if want != Want::Real {
+                return Ok(None);
+            }
+            Ok(Some(
+                self.canonical()?.join(path.iter().collect::<PathBuf>()),
+            ))
+        }
+    }
+
+    /// The names the open folder `dir` holds, but `.` and `..`.
+    fn names_in(dir: &OwnedFd) -> io::Result<Vec<OsString>> {
+        let mut names = Vec::new();
+        for entry in Dir::read_from(dir)? {
+            let name = entry?.file_name().to_bytes().to_vec();
+            if name != b"." && name != b".." {
+                names.push(OsString::from_vec(name));
+            }
+        }
+        Ok(names)
     }
 
     /// Puts the names of `rel` before `names`. `false` when `rel` has a root.
@@ -433,7 +643,14 @@ mod beneath {
     use std::io;
     use std::path::Path;
 
-    pub(super) fn read(_: &Path, _: &Path, _: impl FnMut(&OsStr)) -> io::Result<Option<Vec<u8>>> {
+    use super::{Got, Want};
+
+    pub(super) fn walk(
+        _: &Path,
+        _: &Path,
+        _: Want,
+        _: impl FnMut(&OsStr),
+    ) -> io::Result<Option<Got>> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "a scene reads its own files from disk only on Linux and macOS",
@@ -634,7 +851,10 @@ mod tests {
         );
         assert!(files.is_dir(&root.join("parts/new/parts")));
         assert!(files.is_file(&root.join("parts/kept/part.jsonc")));
-        let mut listed = files.list(&root.join("parts")).unwrap();
+        let mut listed = files
+            .list_inside(&root.join("parts"), root)
+            .unwrap()
+            .unwrap();
         listed.sort();
         assert_eq!(listed, [root.join("parts/kept"), root.join("parts/new")]);
         assert_eq!(
@@ -666,7 +886,10 @@ mod tests {
         assert_eq!(files.kind(Path::new("p/part")), None);
         assert!(files.is_file(Path::new("p/./parts/led/part.jsonc")));
         assert_eq!(
-            files.list(Path::new("p")).unwrap(),
+            files
+                .list_inside(Path::new("p"), Path::new("p"))
+                .unwrap()
+                .unwrap(),
             [
                 Path::new("p/parts"),
                 Path::new("p/parts-b"),
@@ -933,6 +1156,43 @@ mod tests {
         );
     }
 
+    /// What a path names, its real path and what a folder holds are found the way a read
+    /// finds a file: through links that stay inside `home`, and never through one that leaves
+    /// it, whether or not anything is there.
+    #[cfg(unix)]
+    #[test]
+    fn a_kind_and_a_listing_stay_inside_as_a_read_does() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("project");
+        fs::create_dir_all(home.join("build")).unwrap();
+        fs::create_dir(home.join("other")).unwrap();
+        fs::write(home.join("build").join("a.hex"), b"A").unwrap();
+        fs::create_dir(tmp.path().join("away")).unwrap();
+        symlink("../build", home.join("other").join("up")).unwrap();
+        symlink(tmp.path(), home.join("out")).unwrap();
+        let disk = Files::disk();
+        let real = home.canonicalize().unwrap().join("build");
+        let reach = |rel: &str| disk.reach_inside(&home.join(rel), &home);
+        assert_eq!(reach("other/up").unwrap(), Some((Kind::Dir, real.clone())));
+        assert_eq!(
+            reach("other/up/a.hex").unwrap(),
+            Some((Kind::File, real.join("a.hex")))
+        );
+        assert_eq!(reach("").unwrap().unwrap().0, Kind::Dir);
+        assert_eq!(
+            reach("missing").unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        for rel in ["out", "out/away", "out/missing", "../away"] {
+            assert_eq!(reach(rel).unwrap(), None, "{rel}");
+        }
+        let list = |rel: &str| disk.list_inside(&home.join(rel), &home).unwrap();
+        assert_eq!(list("other/up"), Some(vec![home.join("other/up/a.hex")]));
+        assert_eq!(list("out"), None);
+        assert_eq!(list("out/away"), None);
+    }
+
     /// An empty `home` is the current folder, as for a scene named from its own folder. Tests
     /// run in the package's folder.
     #[cfg(unix)]
@@ -943,6 +1203,27 @@ mod tests {
         assert_eq!(read.unwrap().unwrap(), fs::read("Cargo.toml").unwrap());
         let read = disk.read_inside(Path::new("../Cargo.toml"), Path::new(""));
         assert_eq!(read.unwrap(), None);
+    }
+
+    /// A command reads within its own budget, and the count before it comes back after it,
+    /// so what a test reads outside its live commands counts toward one budget.
+    #[test]
+    fn a_command_reads_within_its_own_budget() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("big");
+        fs::File::create(&file)
+            .unwrap()
+            .set_len(100 * 1024 * 1024)
+            .unwrap();
+        let read = || read_file(&file).map(|bytes| bytes.len());
+        assert!(read().is_ok());
+        as_command(|| {
+            assert!(read().is_ok());
+            assert!(read().is_ok());
+            assert_eq!(outcome(read()), Err(io::ErrorKind::FileTooLarge));
+        });
+        assert!(read().is_ok());
+        assert_eq!(outcome(read()), Err(io::ErrorKind::FileTooLarge));
     }
 
     fn outcome(result: io::Result<impl Sized>) -> Result<(), io::ErrorKind> {

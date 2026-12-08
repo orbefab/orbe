@@ -18,6 +18,7 @@ import {
   waitState,
   type OrbeEnvelope,
 } from "../../../e2e/support";
+import { project } from "../../../e2e/project.mjs";
 
 /** led-5mm's `readings.brightness.full`, the current the viewer draws at glow 1. */
 const LED_FULL_A = 0.01;
@@ -56,12 +57,12 @@ function moved(a: Camera, b: Camera): number {
   return Math.max(...all);
 }
 
-/** Writes `scene`, a copy of `block`'s scene, to `dir` with the Block's files it needs. */
+/** Writes `scene`, a copy of `block`'s scene, to `dir` as a project with the Block's files it
+ * needs and the catalog's parts in its own `parts/`. */
 function blockCopy(block: string, dir: string, files: readonly string[], scene: string): void {
-  rmSync(join(REPO, dir), { recursive: true, force: true });
+  project(dir);
   mkdirSync(join(REPO, dir, "build"), { recursive: true });
-  // A block.jsonc reads the parts beside `blocks/`, two folders up, the repo's own.
-  for (const file of ["block.jsonc", ...files]) copyFileSync(join(REPO, block, file), join(REPO, dir, file));
+  for (const file of files) copyFileSync(join(REPO, block, file), join(REPO, dir, file));
   writeFileSync(join(REPO, dir, "scene.jsonc"), scene);
 }
 

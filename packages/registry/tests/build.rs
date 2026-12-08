@@ -412,7 +412,7 @@ fn volume_folds_case() -> bool {
 #[test]
 fn the_build_refuses_what_a_client_could_not_trust() {
     type Change = dyn Fn(&std::path::Path);
-    let probes: [(&str, &Change, &str); 14] = [
+    let probes: [(&str, &Change, &str); 15] = [
         (
             "a version with a sign and a leading zero",
             &|src| {
@@ -507,6 +507,14 @@ fn the_build_refuses_what_a_client_could_not_trust() {
             "which are one file on a disk that ignores case",
         ),
         (
+            "two folders one case apart",
+            &|src| {
+                put(src, "parts/lamp/a/x.txt", "");
+                put(src, "parts/lamp/A/y.txt", "");
+            },
+            "parts/lamp holds `A/y.txt` and `a/x.txt`, and a disk that ignores case holds the folder `A/` and the folder `a/` at one name",
+        ),
+        (
             "no manifest",
             &|src| fs::remove_file(src.join("registry.jsonc")).unwrap(),
             "has no registry.jsonc",
@@ -531,6 +539,45 @@ fn the_build_refuses_what_a_client_could_not_trust() {
             Ok(_) => panic!("{what}: the build accepted it"),
         };
         assert!(message.contains(says), "{what}: {message}");
+    }
+}
+
+/// The build checked a part's own files for paths one disk that ignores case holds at one
+/// name, but not beside the copies of the parts it nests in `parts/`, so it built a part
+/// `orbe add` then refused. It refuses that part now, as `orbe add` does, and a part that
+/// ships its own copy of a part it uses too, whether the part names it in `uses` or only
+/// places it.
+#[test]
+fn a_part_whose_files_and_nested_copies_collide_does_not_build() {
+    let placed = r#"{ "format": 1, "part": "lamp-pair", "version": "0.1.0", "title": "Two lamps", "license": "MIT", "parts": { "a": { "type": "lamp" } } }"#;
+    let used = r#"{ "format": 1, "part": "lamp-pair", "version": "0.1.0", "title": "Two lamps", "license": "MIT", "uses": { "lamp": "1.2.0" }, "parts": { "a": { "type": "lamp" } } }"#;
+    for (part, file, says) in [
+        (
+            used,
+            "PARTS",
+            "`lamp-pair` would lay out `parts/lamp-pair/PARTS` and `parts/lamp-pair/parts/lamp/part.jsonc`, and a disk that ignores case holds the file `PARTS` and the folder `parts/` at one name",
+        ),
+        (
+            used,
+            "parts/lamp/part.jsonc",
+            "`lamp-pair` would lay out `parts/lamp-pair/parts/lamp/part.jsonc` twice",
+        ),
+        (
+            placed,
+            "PARTS",
+            "`lamp-pair` would lay out `parts/lamp-pair/PARTS` and `parts/lamp-pair/parts/lamp/part.jsonc`, and a disk that ignores case holds the file `PARTS` and the folder `parts/` at one name",
+        ),
+    ] {
+        let src = third_party();
+        put(src.path(), "parts/lamp-pair/part.jsonc", part);
+        assert!(build(src.path()).is_ok(), "{file}: the pair alone builds");
+        put(src.path(), &format!("parts/lamp-pair/{file}"), LAMP);
+        let message = match build(src.path()) {
+            Err(Error::Invalid(message)) => message,
+            Err(other) => panic!("{file}: {other}"),
+            Ok(_) => panic!("{file}: the build accepted it"),
+        };
+        assert_eq!(message, says, "{file}");
     }
 }
 

@@ -91,21 +91,23 @@ git diff --quiet vPREV origin/main -- parts blocks
 
 That exits 0 when the patch skips this step.
 
-9. Download the draft's Linux archive and run the release check on it.
+9. Download the draft's Linux archive, check that the Release workflow attested its build, and run the release check on it. A failed `gh attestation verify` means the archive did not come from this repository's Release workflow, so stop and do not publish.
 
 ```sh
 gh release download vX.Y.Z --dir .scratch/release-linux \
   --pattern 'orbe-*-x86_64-unknown-linux-gnu.tar.gz' \
   --pattern 'orbe-*-x86_64-unknown-linux-gnu.tar.gz.sha256'
+gh attestation verify .scratch/release-linux/orbe-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz --repo orbefab/orbe
 scripts/check-release.sh .scratch/release-linux/orbe-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz
 ```
 
-10. On an Apple silicon Mac, run `scripts/check-release.sh` on the draft's `aarch64-apple-darwin` archive.
+10. On an Apple silicon Mac, verify the attestation of the draft's `aarch64-apple-darwin` archive and run `scripts/check-release.sh` on it.
 
 ```sh
 gh release download vX.Y.Z --dir .scratch/release-mac \
   --pattern 'orbe-*-aarch64-apple-darwin.tar.gz' \
   --pattern 'orbe-*-aarch64-apple-darwin.tar.gz.sha256'
+gh attestation verify .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz --repo orbefab/orbe
 scripts/check-release.sh .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz
 ```
 
