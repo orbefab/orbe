@@ -199,6 +199,12 @@ export function CameraRig({
     if (!force && same && sameBounds(last.bounds, bounds)) return;
     const { size } = get();
     const view = frameView(mode, boxes, size);
+    // A drag or a pad press just before leaves turn and pan for the damping to ease out over
+    // the next frames. An update with damping off spends what is left at once, so the camera
+    // lands on the framing and stays there, and a later resize still finds it where it was put.
+    const damping = controls.enableDamping;
+    controls.enableDamping = false;
+    controls.update();
     const [px, py, pz] = cameraPosition(view);
     camera.position.set(px, py, pz);
     if (camera instanceof OrthoImpl && view.mode === "top") camera.zoom = view.zoom;
@@ -206,6 +212,7 @@ export function CameraRig({
     if (view.mode === "tilted") controls.maxDistance = view.distance * 4;
     controls.target.set(...view.target);
     controls.update();
+    controls.enableDamping = damping;
     framed.current = { mode, camera, controls, bounds, pose: poseOf(camera, controls) };
     fit.current.again = true;
     fit.current.snap = true;

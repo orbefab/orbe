@@ -1170,6 +1170,88 @@ test.describe("viewer page", () => {
     }
   });
 
+  test("F pressed as an orbit drag ends frames the scene and holds it there, so a later resize frames it afresh", async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const left = ["serial", "warnings", "network", "output"];
+    const right = ["part", "probes", "inputs"];
+    await context.addInitScript(
+      (desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk),
+      JSON.stringify({ cards: Object.fromEntries([...left, ...right].map((card) => [card, "open"])), raised: [...left, ...right], selected: "@nano", pad: true }),
+    );
+    const page = await context.newPage();
+    const poseNow = () =>
+      page.evaluate(() => {
+        const { controls, camera } = window.orbeViewer.get();
+        return [...controls.target.toArray(), ...camera.position.toArray(), camera.zoom] as number[];
+      });
+    try {
+      await page.goto(`${host.base}/`);
+      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
+      await waitState(page, "paused");
+      await viewSettled(page);
+      const framed = await poseNow();
+      // A spot on the canvas that no card covers and no part is under, so a drag there orbits.
+      const at = await page.evaluate(() => {
+        const { scene, camera, size, raycaster, pointer, gl } = window.orbeViewer.get();
+        const rect = gl.domElement.getBoundingClientRect();
+        for (let fy = 0.15; fy <= 0.85; fy += 0.05) {
+          for (let fx = 0.3; fx <= 0.7; fx += 0.05) {
+            const x = rect.left + fx * size.width;
+            const y = rect.top + fy * size.height;
+            if (document.elementFromPoint(x, y) !== gl.domElement) continue;
+            raycaster.setFromCamera(pointer.clone().set(fx * 2 - 1, 1 - fy * 2), camera);
+            let part = false;
+            for (let node = raycaster.intersectObjects(scene.children, true)[0]?.object ?? null; node !== null; node = node.parent) part ||= node.userData.orbe !== undefined;
+            if (!part) return { x, y };
+          }
+        }
+        throw new Error("no open spot on the canvas to drag from");
+      });
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      for (let step = 1; step <= 4; step += 1) await page.mouse.move(at.x + step * 60, at.y + step * 15);
+      await page.mouse.up();
+      await page.keyboard.press("f");
+      // Each pose for 45 drawn frames after the framing, three quarters of a second at 60 Hz.
+      const after = await page.evaluate(
+        () =>
+          new Promise<number[][]>((resolve) => {
+            const seen: number[][] = [];
+            const look = () => {
+              const { controls, camera } = window.orbeViewer.get();
+              seen.push([...controls.target.toArray(), ...camera.position.toArray(), camera.zoom]);
+              if (seen.length < 45) requestAnimationFrame(look);
+              else resolve(seen);
+            };
+            requestAnimationFrame(look);
+          }),
+      );
+      const gap = (a: number[], b: number[]) => Math.max(...a.map((value, i) => Math.abs(value - b[i])));
+      const drift = Math.max(...after.map((pose) => gap(pose, framed)));
+      console.log(`after F at the end of an orbit, the camera strayed at most ${drift.toFixed(4)} mm from the framed pose over 45 frames`);
+      expect.soft(drift).toBeLessThan(1e-3);
+      await viewSettled(page);
+      expect((await boardCover(page)).share).toBeLessThan(0.02);
+      await page.setViewportSize({ width: 700, height: 768 });
+      await viewSettled(page);
+      const live = await boardCover(page);
+      const resized = await poseNow();
+      await page.reload();
+      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
+      await waitState(page, "paused");
+      await viewSettled(page);
+      const fresh = await boardCover(page);
+      const loaded = await poseNow();
+      console.log(`after F, then a resize to 700 x 768, the camera stands ${gap(resized, loaded).toFixed(4)} mm from where a fresh load puts it`);
+      console.log(`board covered after F, then a resize to 700 x 768: ${(live.share * 100).toFixed(2)} %, ${live.width.toFixed(1)} px wide; after a fresh load: ${(fresh.share * 100).toFixed(2)} %, ${fresh.width.toFixed(1)} px wide`);
+      expect(live.share).toBeLessThan(0.02);
+      expect(Math.abs(live.width - fresh.width)).toBeLessThan(fresh.width * 0.02);
+      expect(gap(resized, loaded)).toBeLessThan(1e-3);
+    } finally {
+      await context.close();
+    }
+  });
+
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 768, height: 1024 },
