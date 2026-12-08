@@ -1,11 +1,13 @@
 import type { Page } from "@playwright/test";
-import { expect, shot, test, waitState } from "../../../e2e/support";
+import { expect, openCard, shot, test, waitState } from "../../../e2e/support";
 
 test.describe("serial output", () => {
   test("the comparator shows dark at 10 lx and light at 300 lx", async ({ page, host }) => {
     const shotName = host.name.replaceAll(" ", "-");
     await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
     await waitState(page, "playing");
+    // The site's stage starts with every card closed.
+    await openCard(page, "serial");
     const strip = page.locator('[data-testid="serial"]');
     await expect(strip).toContainText("light", { timeout: 30_000 });
     await expect(strip).not.toContainText("dark");
@@ -27,17 +29,21 @@ test.describe("serial output", () => {
   test("a reload shows the new session's text", async ({ page, host }) => {
     await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
     await waitState(page, "playing");
+    await openCard(page, "serial");
     await setLight(page, "10");
     await expect(page.locator('[data-testid="serial"]')).toContainText("dark", { timeout: 30_000 });
     await page.reload();
     await waitState(page, "playing");
+    // The stage keeps the cards it had open.
+    // The site's stage starts with every card closed.
+    await openCard(page, "serial");
     const strip = page.locator('[data-testid="serial"]');
     await expect(strip).toContainText("light", { timeout: 30_000 });
     await expect(strip).not.toContainText("dark");
     await shot(page, `${host.name.replaceAll(" ", "-")}-serial-reloaded`);
   });
 
-  test("a Block that prints nothing shows no strip", async ({ page, host }) => {
+  test("a Block that prints nothing counts no unread serial, and its card says so", async ({ page, host }) => {
     await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
     await waitState(page, "playing");
     await page.waitForFunction(
@@ -48,17 +54,22 @@ test.describe("serial output", () => {
       null,
       { timeout: 30_000 },
     );
-    await expect(page.locator('[data-testid="serial"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="chip-serial"] [data-testid="badge"]')).toHaveCount(0);
+    await openCard(page, "serial");
+    await expect(page.locator('[data-testid="serial"]')).toHaveText("No serial output yet.");
     await shot(page, `${host.name.replaceAll(" ", "-")}-serial-silent`);
   });
 
-  test("the strip is in view at 375 by 812 without scrolling", async ({ page, host }) => {
+  test("at 375 by 812, the Serial card its chip opens is in view whole, beside the chip", async ({ page, host }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
     await waitState(page, "playing");
+    // The site's stage starts with every card closed, so the chip is what a person reaches for.
+    await openCard(page, "serial");
     const strip = page.locator('[data-testid="serial"]');
     await expect(strip).toContainText("light", { timeout: 30_000 });
-    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    const chip = await page.locator('[data-testid="chip-serial"]').boundingBox();
+    expect(chip !== null && chip.y >= 0 && chip.y + chip.height <= 812, `the chip at ${JSON.stringify(chip)}`).toBe(true);
     const box = await strip.boundingBox();
     expect(box, "the strip has a box").not.toBeNull();
     if (box === null) return;
@@ -74,6 +85,8 @@ test.describe("serial output", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
     await waitState(page, "playing");
+    // The site's stage starts with every card closed.
+    await openCard(page, "serial");
     const strip = page.locator('[data-testid="serial"]');
     await expect(strip).toContainText("light", { timeout: 30_000 });
     await strip.scrollIntoViewIfNeeded();
@@ -93,6 +106,8 @@ test.describe("serial output", () => {
     const shotName = host.name.replaceAll(" ", "-");
     await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
     await waitState(page, "playing");
+    // The site's stage starts with every card closed.
+    await openCard(page, "serial");
     const strip = page.locator('[data-testid="serial"]');
     await expect(strip).toContainText("light", { timeout: 30_000 });
     const dark = await ink(strip);
@@ -110,6 +125,7 @@ test.describe("serial output", () => {
 });
 
 async function setLight(page: Page, value: string) {
+  await openCard(page, "inputs");
   const field = page.locator('[data-testid="world-light-value"]');
   await field.click();
   await field.fill(value);
@@ -118,8 +134,9 @@ async function setLight(page: Page, value: string) {
 
 function ink(strip: ReturnType<Page["locator"]>) {
   return strip.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { color: style.color, background: style.backgroundColor };
+    // The text sits on its card's panel.
+    const card = element.closest("[data-card]") ?? element;
+    return { color: getComputedStyle(element).color, background: getComputedStyle(card).backgroundColor };
   });
 }
 

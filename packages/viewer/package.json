@@ -3,7 +3,7 @@
   "private": true,
   "license": "MIT OR Apache-2.0",
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./build": "./src/build.ts", "./camera-frame": "./src/camera-frame.ts", "./refs": "./src/refs.ts", "./pose": "./src/pose.ts", "./registry": "./src/registry.ts", "./stage": "./src/stage.tsx", "./wire-mesh": "./src/wire-mesh.tsx" },
+  "exports": { ".": "./src/index.ts", "./build": "./src/build.ts", "./camera-frame": "./src/camera-frame.ts", "./refs": "./src/refs.ts", "./pose": "./src/pose.ts", "./registry": "./src/registry.ts", "./stage": "./src/stage.tsx", "./theme.css": "./src/theme.css", "./wire-mesh": "./src/wire-mesh.tsx" },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
@@ -12,6 +12,8 @@
     "@react-three/drei": "10.7.9",
     "@react-three/fiber": "9.8.2",
     "@react-three/postprocessing": "3.2.0",
+    "@ui-sdk/core": "0.1.0-beta.24",
+    "@ui-sdk/react": "0.1.0-beta.24",
     "postprocessing": "6.39.5",
     "react": "19.2.7",
     "three": "0.186.1"

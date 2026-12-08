@@ -39,7 +39,12 @@ export type Command =
   | { readonly cmd: "pause" }
   | { readonly cmd: "set"; readonly quantity: WorldName; readonly value: WorldValue }
   /** A part's live param, such as `@pot1.position`, as `orbe set @pot1.position 0.8`. */
-  | { readonly cmd: "set"; readonly ref: Ref; readonly value: ParamValue };
+  | { readonly cmd: "set"; readonly ref: Ref; readonly value: ParamValue }
+  /** Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
+   * --json` prints. */
+  | { readonly cmd: "get"; readonly ref: Ref }
+  /** The session's parts, serial and diagnostics now, as `orbe snapshot --json` prints them. */
+  | { readonly cmd: "snapshot" };
 
 /** A command as the viewer sends it on a session's WebSocket. `id` is the viewer's own and comes
  * back on its reply. */

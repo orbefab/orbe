@@ -1,6 +1,6 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Reply } from "./protocol";
-import { glassPixel, TouchPacer } from "./touch";
+import { GRACE_MS, Grace, glassPixel, TouchPacer } from "./touch";
 
 /** A round panel's glass as an st77916 draws it: opaque where a pixel's centre is inside the
  * circle of diameter `size`, transparent black elsewhere. */
@@ -116,5 +116,54 @@ describe("TouchPacer", () => {
     expect(pacer.next(0)).toEqual({ cmd: "press", ref: "@tp", x: 11, y: 10 });
     pacer.replied(null);
     expect(pacer.next(0)).toBeNull();
+  });
+});
+
+describe("Grace", () => {
+  afterEach(() => vi.useRealTimers());
+
+  test("a finger's act waits for the grace, and only its latest act runs", () => {
+    vi.useFakeTimers();
+    const ran: string[] = [];
+    const grace = new Grace(true);
+    grace.run(() => ran.push("down at 10"));
+    grace.run(() => ran.push("moved to 12"));
+    vi.advanceTimersByTime(GRACE_MS - 1);
+    expect(ran).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(ran).toEqual(["moved to 12"]);
+    grace.run(() => ran.push("moved to 14"));
+    expect(ran).toEqual(["moved to 12", "moved to 14"]);
+  });
+
+  test("a second finger within the grace drops the first finger's act, so nothing reaches the session", () => {
+    vi.useFakeTimers();
+    const ran: string[] = [];
+    const grace = new Grace(true);
+    grace.run(() => ran.push("press @tp 42 182"));
+    expect(grace.waiting).toBe(true);
+    grace.drop();
+    vi.advanceTimersByTime(GRACE_MS * 2);
+    grace.run(() => ran.push("moved"));
+    grace.open();
+    expect({ ran, waiting: grace.waiting }).toEqual({ ran: [], waiting: false });
+  });
+
+  test("a lift within the grace runs the act at once, so a quick tap still goes", () => {
+    vi.useFakeTimers();
+    const ran: string[] = [];
+    const grace = new Grace(true);
+    grace.run(() => ran.push("press"));
+    grace.open();
+    expect(ran).toEqual(["press"]);
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(ran).toEqual(["press"]);
+  });
+
+  test("a mouse never waits", () => {
+    const ran: string[] = [];
+    const grace = new Grace(false);
+    grace.run(() => ran.push("press"));
+    expect({ ran, waiting: grace.waiting }).toEqual({ ran: ["press"], waiting: false });
   });
 });

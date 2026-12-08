@@ -1,5 +1,6 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { extname, resolve } from "node:path";
+import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { type Connect, defineConfig, type Plugin } from "vite";
 
@@ -55,7 +56,7 @@ const parts: Plugin = {
 
 export default defineConfig({
   base: "./",
-  plugins: [react(), parts],
+  plugins: [react(), tailwindcss(), parts],
   // One bundle, embedded whole in orbe, so splitting it buys nothing.
   build: { chunkSizeWarningLimit: 1500 },
 });

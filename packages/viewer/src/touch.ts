@@ -83,3 +83,50 @@ export class TouchPacer {
     if (typeof landed === "number") this.landedPs = landed;
   }
 }
+
+/** How long a finger on a part waits before it acts, in ms. Two fingers seldom land together, so
+ * a second one that lands within this makes the pair a camera move, with nothing sent. */
+export const GRACE_MS = 120;
+
+/** Holds back what one pointer does to a part, a press, a touch on a glass or a dial's turn,
+ * while a finger's grace runs. A mouse never waits. Only the latest act waits: each is the whole
+ * of where the pointer is, so a later one replaces an earlier one. */
+export class Grace {
+  private state: "waiting" | "open" | "dropped";
+  private queued: (() => void) | null = null;
+  private readonly timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(wait: boolean, ms = GRACE_MS) {
+    this.state = wait ? "waiting" : "open";
+    this.timer = wait ? setTimeout(() => this.open(), ms) : undefined;
+  }
+
+  /** Whether nothing has gone yet, and a drop would leave the session as it was. */
+  get waiting(): boolean {
+    return this.state === "waiting";
+  }
+
+  /** Runs `act` now once the grace is over, else keeps it to run when it ends. Nothing runs
+   * after a drop. */
+  run(act: () => void): void {
+    if (this.state === "open") act();
+    else if (this.state === "waiting") this.queued = act;
+  }
+
+  /** Ends the grace now and runs what waited, as a lift does, so a quick tap is never lost. */
+  open(): void {
+    if (this.state !== "waiting") return;
+    clearTimeout(this.timer);
+    this.state = "open";
+    const act = this.queued;
+    this.queued = null;
+    act?.();
+  }
+
+  /** Ends the grace with nothing run, for a second finger. */
+  drop(): void {
+    clearTimeout(this.timer);
+    this.queued = null;
+    this.state = "dropped";
+  }
+}
