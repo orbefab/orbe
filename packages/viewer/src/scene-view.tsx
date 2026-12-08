@@ -1,9 +1,9 @@
 // Adapted from maker-sandbox (MIT, Copyright 2026 Alwurts).
 import { type ThreeEvent, useFrame, useLoader, useThree } from "@react-three/fiber";
 import { EffectComposer, Outline } from "@react-three/postprocessing";
-import { BlendFunction, SelectiveBloomEffect } from "postprocessing";
+import { BlendFunction, type OutlineEffect, SelectiveBloomEffect } from "postprocessing";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { BackSide, Color, type Group, type Intersection, Mesh, MeshStandardMaterial, type Object3D, Plane, Raycaster, Vector2, Vector3, type WebGLRenderer, type WebGLRenderTarget } from "three";
+import { BackSide, Color, type Group, type Intersection, Mesh, MeshStandardMaterial, type Object3D, type PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type WebGLRenderer, type WebGLRenderTarget } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, hitOn, type Tag, tagOf } from "./build";
 import { DialPacer, DragAngle, stepsOf } from "./dial";
@@ -19,11 +19,16 @@ import type { StageTheme } from "./stage-theme";
 import { type Finger, glassPixel, TouchPacer } from "./touch";
 import { WireMesh } from "./wire-mesh";
 
-/** orbefab.com's brand orange. */
-const HOVER = "#e85d04";
+/** The outline of what the pointer is over, thin and grey so the part's own colours still read. */
+const HOVER = "#8d939c";
+/** The outline of the part the Part card reads. */
+const SELECTED = "#d5d9df";
 
-/** The render layer bloom reads for an LED lit by its current. The hover outline toggles its own
- * layer, 10, on the hovered meshes, so bloom must not share it. */
+/** The render layers the two outlines toggle on their meshes. Bloom must not share them. */
+const HOVER_LAYER = 10;
+const SELECTED_LAYER = 13;
+
+/** The render layer bloom reads for an LED lit by its current. */
 const BLOOM_LAYER = 11;
 
 /** The render layer bloom reads for an addressable LED. Its bloom reads each LED's own light,
@@ -96,46 +101,97 @@ function Bloom({ layer, lit, shining }: { layer: keyof typeof BLOOMS; lit: Reado
   return <primitive object={useBloom(layer, lit, shining)} />;
 }
 
-/** The hover outline and the blooms. `lit` holds the bloom layers with a mesh on them this frame,
- * and `shining` the addressable LEDs lit. */
+/** The meshes under `object` that draw. */
+function drawn(object: Object3D | null | undefined): Object3D[] {
+  const meshes: Object3D[] = [];
+  object?.traverse((each) => {
+    if (each instanceof Mesh && each.visible) meshes.push(each);
+  });
+  return meshes;
+}
+
+/** The outlines and the blooms. `lit` holds the bloom layers with a mesh on them this frame,
+ * and `shining` the addressable LEDs lit. An outline is drawn only where its part shows, never
+ * through what stands in front of it. A breadboard hole names itself in the label and outlines
+ * nothing, since its board is the whole breadboard. */
 function Effects({
   hover,
+  selected,
+  outlines,
   leds,
   pixels,
   lit,
   shining,
 }: {
   hover: HoverStore;
+  selected: Object3D | null;
+  outlines: boolean;
   leds: boolean;
   pixels: boolean;
   lit: ReadonlySet<number>;
   shining: readonly Shining[];
 }) {
   const hovered = useSyncExternalStore(hover.subscribe, hover.get);
-  const target = hovered?.object;
-  const selection = useMemo(() => {
-    const meshes: Object3D[] = [];
-    target?.traverse((object) => {
-      if (object instanceof Mesh && object.visible) meshes.push(object);
-    });
-    return meshes;
-  }, [target]);
+  const hoverOutline = useRef<OutlineEffect>(null);
+  const selectedOutline = useRef<OutlineEffect>(null);
+  // An outline tells what shows from what stands in front by the camera's near and far planes,
+  // which it copies only when it is given the camera. The rig moves the near plane with the
+  // orbit, so give it the camera again whenever they change.
+  const planes = useRef<{ near: number; far: number; outlines: (OutlineEffect | null)[] }>({ near: 0, far: 0, outlines: [] });
+  useFrame(({ camera }) => {
+    const { near, far } = camera as PerspectiveCamera;
+    const outlines = [hoverOutline.current, selectedOutline.current];
+    const last = planes.current;
+    if (last.near === near && last.far === far && outlines.every((outline, k) => outline === last.outlines[k])) return;
+    planes.current = { near, far, outlines };
+    for (const outline of outlines) if (outline !== null) outline.mainCamera = camera;
+  });
+  const target = outlines && hovered?.strip === undefined && hovered?.object !== selected ? hovered?.object : undefined;
+  const hoverMeshes = useMemo(() => drawn(target), [target]);
+  const selectedMeshes = useMemo(() => drawn(outlines ? selected : null), [outlines, selected]);
   return (
     <EffectComposer autoClear={false} multisampling={0}>
       {leds ? <Bloom layer={BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       <Outline
-        blur
-        edgeStrength={6}
+        edgeStrength={2.5}
+        ref={hoverOutline}
         hiddenEdgeColor={HOVER}
         pulseSpeed={0}
-        selection={selection}
+        selection={hoverMeshes}
+        selectionLayer={HOVER_LAYER}
         visibleEdgeColor={HOVER}
-        xRay
+        xRay={false}
+      />
+      <Outline
+        edgeStrength={3}
+        ref={selectedOutline}
+        hiddenEdgeColor={SELECTED}
+        pulseSpeed={0}
+        selection={selectedMeshes}
+        selectionLayer={SELECTED_LAYER}
+        visibleEdgeColor={SELECTED}
+        xRay={false}
       />
     </EffectComposer>
   );
 }
+
+/** A click or a tap on the scene, which selects a part or, with the probe on, pins a probe. */
+export interface Pick {
+  /** What the pointer was over: a pin, a breadboard hole or a part. */
+  readonly ref: Ref;
+  /** The part it belongs to. */
+  readonly part: Ref;
+  readonly x: number;
+  readonly y: number;
+  /** Where on the board it landed, in world mm. */
+  readonly at: Vec3;
+  readonly touch: boolean;
+}
+
+/** How far a pointer may move between down and up and still click, in CSS px. */
+const CLICK_PX = 6;
 
 /** The nearest object at or above `object` whose tag passes `test`. */
 function nearest(object: Object3D, test: (tag: Tag) => boolean): { object: Object3D; tag: Tag } | undefined {
@@ -221,6 +277,11 @@ export function SceneView({
   hover,
   onBuilt,
   colours,
+  selected,
+  probing,
+  outlines,
+  onPick,
+  claim,
 }: {
   scene: SceneMessage;
   frame: RefObject<FrameMessage | null>;
@@ -233,6 +294,15 @@ export function SceneView({
   onBuilt: (built: BuiltScene) => void;
   /** Background, floor fill and grid line, from the page theme. */
   colours: StageTheme;
+  /** The part outlined as selected. */
+  selected: Ref | null;
+  /** A press picks a probe instead of pressing, turning or touching. */
+  probing: boolean;
+  outlines: boolean;
+  onPick: (pick: Pick) => void;
+  /** Set while a finger turns a dial, touches a glass or holds a press, so the page does not
+   * scroll under it and no gesture hint shows. */
+  claim: { current: boolean };
 }) {
   const urls = useMemo(() => modelUrls(scene), [scene]);
   const gltfs = useLoader(GLTFLoader, urls);
@@ -504,6 +574,37 @@ export function SceneView({
   };
   const dialUnder = (object: Object3D) => built.dials.find((dial) => within(object, dial.node));
 
+  // A click is a press and a lift of one pointer that barely moved between. A press on a
+  // button, a dial or a glass acts on it instead, and never picks. The click listens on the
+  // canvas only until its pointer lifts or moves away.
+  const clicking = useRef<(() => void) | null>(null);
+  const pick = useRef(onPick);
+  pick.current = onPick;
+  useEffect(() => () => clicking.current?.(), []);
+  const startClick = (down: Pick & { pointerId: number }) => {
+    clicking.current?.();
+    const stop = () => {
+      canvas.removeEventListener("pointermove", moved);
+      canvas.removeEventListener("pointerup", up);
+      canvas.removeEventListener("pointercancel", stop);
+      if (clicking.current === stop) clicking.current = null;
+    };
+    const moved = (native: PointerEvent) => {
+      if (native.pointerId !== down.pointerId) return;
+      if ((native.clientX - down.x) ** 2 + (native.clientY - down.y) ** 2 > CLICK_PX * CLICK_PX) stop();
+    };
+    const up = (native: PointerEvent) => {
+      if (native.pointerId !== down.pointerId) return;
+      stop();
+      const { pointerId: _, ...picked } = down;
+      pick.current(picked);
+    };
+    canvas.addEventListener("pointermove", moved);
+    canvas.addEventListener("pointerup", up);
+    canvas.addEventListener("pointercancel", stop);
+    clicking.current = stop;
+  };
+
   // A press or a hover is on the mesh `hitOn` picks of all those under the pointer.
   const hitOf = (event: ThreeEvent<PointerEvent>): Intersection => hitOn(event.intersections) ?? event;
   // React Three Fiber never calls an object's onPointerCancel or onLostPointerCapture, so
@@ -512,18 +613,45 @@ export function SceneView({
     event.stopPropagation();
     if (event.button !== 0) return;
     const hit = hitOf(event);
+    const instance = nearest(hit.object, (tag) => tag.instance !== undefined);
+    const found = nearest(hit.object, () => true);
+    const finger = event.pointerType === "touch";
+    const pickable = () => {
+      if (instance === undefined || found === undefined) return;
+      const hole = found.tag.instance === undefined ? undefined : holeUnder(scene, found.tag.ref, found.object, hit.point, event);
+      startClick({
+        pointerId: event.pointerId,
+        x: event.nativeEvent.clientX,
+        y: event.nativeEvent.clientY,
+        ref: hole?.ref ?? found.tag.ref,
+        part: instance.tag.ref,
+        at: hit.point.toArray() as Vec3,
+        touch: finger,
+      });
+    };
+    if (probing) {
+      pickable();
+      return;
+    }
+    hover.set(null);
     const glass = touchable.find((screen) => screen.glass !== undefined && within(hit.object, screen.glass));
     if (glass !== undefined) {
       touch(event, glass);
+      if (finger && touching.current !== null) claim.current = true;
       return;
     }
     const dial = dialUnder(hit.object);
     if (dial !== undefined) {
       turn(event, dial, hit.point);
+      if (finger && turning.current !== null) claim.current = true;
       return;
     }
-    const instance = nearest(hit.object, (tag) => tag.instance !== undefined);
-    if (instance?.tag.instance?.pressable !== true || held.current !== null || turning.current !== null) return;
+    if (instance?.tag.instance?.pressable !== true) {
+      pickable();
+      return;
+    }
+    if (held.current !== null || turning.current !== null) return;
+    if (finger) claim.current = true;
     const { ref } = instance.tag;
     const { pointerId } = event;
     const end = (native: PointerEvent) => {
@@ -542,8 +670,13 @@ export function SceneView({
   };
   const move = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
+    // Nothing lights up under a drag: an orbit, a turn, a press held or a finger on the glass.
+    if (event.nativeEvent.buttons !== 0 || turning.current !== null || held.current !== null || touching.current !== null) {
+      hover.set(null);
+      return;
+    }
     const hit = hitOf(event);
-    if (turning.current === null) canvas.style.cursor = dialUnder(hit.object) === undefined ? "" : GRAB;
+    canvas.style.cursor = probing ? "crosshair" : dialUnder(hit.object) === undefined ? "" : GRAB;
     const found = nearest(hit.object, () => true);
     if (found === undefined) {
       hover.set(null);
@@ -553,6 +686,35 @@ export function SceneView({
     const hole = found.tag.instance === undefined ? undefined : holeUnder(scene, found.tag.ref, found.object, hit.point, event);
     hover.set(hole ?? { ref: found.tag.ref, why: found.tag.why, error: found.tag.error, ...at });
   };
+
+  // A finger the viewer claimed keeps the page still: a touch's default is to scroll, and only
+  // a touchstart, which follows the pointerdown, can cancel that.
+  useEffect(() => {
+    const touchStart = (event: TouchEvent) => {
+      if (claim.current && event.cancelable) event.preventDefault();
+    };
+    const touchEnd = (event: TouchEvent) => {
+      if (event.touches.length === 0) claim.current = false;
+    };
+    canvas.addEventListener("touchstart", touchStart, { passive: false });
+    canvas.addEventListener("touchend", touchEnd);
+    canvas.addEventListener("touchcancel", touchEnd);
+    return () => {
+      canvas.removeEventListener("touchstart", touchStart);
+      canvas.removeEventListener("touchend", touchEnd);
+      canvas.removeEventListener("touchcancel", touchEnd);
+    };
+  }, [canvas, claim]);
+
+  const selectedObject = useMemo(() => {
+    if (selected === null) return null;
+    let found: Object3D | null = null;
+    built.root.traverse((object) => {
+      const tag = tagOf(object);
+      if (found === null && tag?.instance !== undefined && tag.ref === selected) found = object;
+    });
+    return found;
+  }, [built, selected]);
 
   const blooms = useMemo(() => bloomsOf(built.glows), [built]);
   return (
@@ -565,7 +727,7 @@ export function SceneView({
         onPointerMove={move}
         onPointerOut={() => {
           hover.set(null);
-          if (turning.current === null) canvas.style.cursor = "";
+          if (turning.current === null) canvas.style.cursor = probing ? "crosshair" : "";
         }}
       />
       <group name="stage-wires">
@@ -574,7 +736,15 @@ export function SceneView({
         ))}
       </group>
       <StageFloor boxes={built.boxes} colours={colours} />
-      <Effects hover={hover} leds={blooms.leds} lit={lit} pixels={blooms.pixels} shining={shining} />
+      <Effects
+        hover={hover}
+        leds={blooms.leds}
+        lit={lit}
+        outlines={outlines}
+        pixels={blooms.pixels}
+        selected={selectedObject}
+        shining={shining}
+      />
     </>
   );
 }

@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, orbeJson, REPO, type RepoBlock, shot, showBlock, test, textOf, waitBlockReady, waitState } from "../../../e2e/support";
+import { collectLogs, expect, orbeJson, REPO, type RepoBlock, shot, showBlock, startCards, test, textOf, waitBlockReady, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 
@@ -41,7 +41,7 @@ for (const block of BLOCKS) {
 
     test("opens paused in the Worker, plays, and shows what it does", async () => {
       expect(await textOf(page, "time")).toBe("t = 0.000000 s");
-      expect(await page.locator('[data-testid="world"]').count()).toBe(0);
+      expect(await page.locator('[data-testid="world-light"]').count()).toBe(0);
       expect(await page.evaluate(() => !("orbeFixture" in window))).toBe(true);
       await shot(page, `${block.id}-opened`);
       await showBlock(page, block, null);
@@ -146,8 +146,9 @@ test.describe("speed indicator", () => {
 });
 
 test.describe("live param controls", () => {
-  test("renders slider with step/unit, bool toggle, detent stepper, and collapsible >2-input part group", async ({ browser, host }) => {
+  test("renders a stepped number with its unit, a bool switch, a detent stepper, and a collapsible >2-input part group", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: VIEW });
+    await startCards(context, ["inputs"]);
     const page = await context.newPage();
     const logs = collectLogs(page, "all");
     const sent: { ref?: string; value?: number | boolean | string }[] = [];
@@ -232,24 +233,27 @@ test.describe("live param controls", () => {
       await page.goto(`${host.base}/#t=${"0".repeat(64)}`);
       await waitState(page, "paused");
 
-      // Slider with unit & inclusive bounds: typed text goes verbatim to the session and shows its reply.
-      const distSlider = page.locator('[data-testid="param-us1-distance"]');
-      await expect(distSlider).toHaveAttribute("type", "range");
-      await expect(distSlider).toHaveAttribute("aria-valuetext", "0.5 m");
+      // A number with its unit and inclusive bounds: typed text goes verbatim to the session, and
+      // a refusal shows its message and the CLI's hint line.
       const distValue = page.locator('[data-testid="param-us1-distance-value"]');
+      await expect(page.locator('label[for="param-us1-distance-value"]')).toHaveText("us1.distance (m)");
+      await expect(distValue).toHaveValue("0.5");
       await distValue.click();
       await distValue.fill("0.025");
       await distValue.press("Enter");
       await expect(page.locator('[data-testid="param-us1-distance-error"]')).toHaveText(
         "us1.distance moves in steps of 0.01 m from 0.02 m, not 0.025"
       );
+      await expect(page.locator('[data-testid="param-us1-distance-hint"]')).toHaveText(
+        "hint: set us1.distance to a multiple of 0.01 m from 0.02 m"
+      );
       expect(await textOf(page, "errors")).toBeNull();
       await distValue.fill("0.02");
       await distValue.press("Enter");
-      await expect(distSlider).toHaveAttribute("aria-valuetext", "0.02 m");
+      await expect(distValue).toHaveValue("0.02");
       await distValue.fill("50cm");
       await distValue.press("Enter");
-      await expect(distSlider).toHaveAttribute("aria-valuetext", "0.5 m");
+      await expect(distValue).toHaveValue("0.5");
 
       // Bool toggle switch.
       const motion = page.locator('[data-testid="param-pir1-motion"]');
@@ -277,9 +281,10 @@ test.describe("live param controls", () => {
       await expect(page.locator('[data-testid="param-imu1-ax"]')).toHaveCount(0);
       await imuToggle.click();
       await expect(imuToggle).toHaveAttribute("aria-expanded", "true");
-      await expect(page.locator('[data-testid="param-imu1-ax"]')).toHaveAttribute("aria-valuetext", "0 g");
-      await expect(page.locator('[data-testid="param-imu1-az"]')).toHaveAttribute("aria-valuetext", "1 g");
-      await expect(page.locator('[data-testid="param-imu1-gz"]')).toHaveAttribute("aria-valuetext", "0 deg/s");
+      await expect(page.locator('[data-testid="param-imu1-ax-value"]')).toHaveValue("0");
+      await expect(page.locator('label[for="param-imu1-ax-value"]')).toHaveText("ax (g)");
+      await expect(page.locator('[data-testid="param-imu1-az-value"]')).toHaveValue("1");
+      await expect(page.locator('label[for="param-imu1-gz-value"]')).toHaveText("gz (deg/s)");
 
       expect(sent).toEqual([
         { ref: "@us1.distance", value: "0.025" },
@@ -411,6 +416,7 @@ test.describe("live param controls", () => {
     }
 
     const context = await browser.newContext({ viewport: VIEW });
+    await startCards(context, ["inputs"]);
     const page = await context.newPage();
     const logs = collectLogs(page, "all");
     try {

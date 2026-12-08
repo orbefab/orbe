@@ -1,0 +1,188 @@
+// React hooks the cards share: the latest frame, `get` polled while the session runs, traces of
+// what it read, and the size of an element.
+
+import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import type { FrameMessage, FrameState, Ref } from "./protocol";
+import { type Got, gotField, gotOf, Traces } from "./readings";
+import type { SessionSource } from "./session";
+
+/** How often a card redraws from frames at most, in ms. */
+const REDRAW_MS = 100;
+
+/** The latest frame, at most ten renders a second. */
+export function useLatest(source: SessionSource): FrameMessage | null {
+  const [frame, setFrame] = useState<FrameMessage | null>(null);
+  useEffect(() => {
+    let last = 0;
+    let timer = 0;
+    let pending: FrameMessage | null = null;
+    const off = source.subscribe((message) => {
+      if (message.type === "scene") {
+        window.clearTimeout(timer);
+        pending = null;
+        setFrame(null);
+        return;
+      }
+      if (message.type !== "frame") return;
+      pending = message;
+      const now = performance.now();
+      window.clearTimeout(timer);
+      if (now - last >= REDRAW_MS) {
+        last = now;
+        setFrame(message);
+      } else {
+        timer = window.setTimeout(() => {
+          last = performance.now();
+          setFrame(pending);
+        }, REDRAW_MS - (now - last));
+      }
+    });
+    return () => {
+      off();
+      window.clearTimeout(timer);
+    };
+  }, [source]);
+  return frame;
+}
+
+/** Reads `ref` with `get`, as `orbe get` does. A command that never reached the session is a
+ * missing reading with why. */
+export function getOnce(source: SessionSource, ref: Ref): Promise<Got> {
+  return source.send({ cmd: "get", ref }).then(gotOf, (error: unknown): Got => ({ ok: false, message: error instanceof Error ? error.message : String(error), hint: "" }));
+}
+
+/** Each of `refs` read with `get`, one round in flight at a time: a round every `period` ms of
+ * wall time while the session plays, and one when its time moves otherwise, such as on a step.
+ * `onRound` sees each round's replies as they arrive, so a trace keeps every read. */
+export function useGets(source: SessionSource, refs: readonly Ref[], period: number, onRound?: (got: ReadonlyMap<Ref, Got>) => void): ReadonlyMap<Ref, Got> {
+  const [got, setGot] = useState<ReadonlyMap<Ref, Got>>(() => new Map());
+  const key = refs.join(" ");
+  const round = useRef(onRound);
+  round.current = onRound;
+  useEffect(() => {
+    const list = key === "" ? [] : (key.split(" ") as Ref[]);
+    setGot(new Map());
+    if (list.length === 0) return;
+    let alive = true;
+    let busy = false;
+    let readAt = -1;
+    let state: FrameState | null = null;
+    let wait = 0;
+    let latest = -1;
+    const read = () => {
+      busy = true;
+      readAt = latest;
+      void Promise.all(list.map((ref) => getOnce(source, ref).then((reading) => [ref, reading] as const))).then((entries) => {
+        if (!alive) return;
+        const next = new Map(entries);
+        round.current?.(next);
+        setGot(next);
+        wait = window.setTimeout(
+          () => {
+            busy = false;
+            if (alive && latest !== readAt) read();
+          },
+          state === "playing" ? period : 0,
+        );
+      });
+    };
+    const off = source.subscribe((message) => {
+      if (message.type !== "frame") return;
+      state = message.state;
+      latest = message.t_ps;
+      if (!busy && latest !== readAt) read();
+    });
+    read();
+    return () => {
+      alive = false;
+      off();
+      window.clearTimeout(wait);
+    };
+  }, [source, key, period]);
+  return got;
+}
+
+/** What `get` reads of `refs`, and the trace of each numeric field in `fields`, kept as the
+ * replies arrive, under `<ref>#<field>`. */
+export function useTraced(source: SessionSource, refs: readonly Ref[], fields: readonly string[], period: number) {
+  const traces = useMemo(() => new Traces(), []);
+  const key = refs.join(" ");
+  useEffect(() => {
+    traces.keep(new Set(refs.flatMap((ref) => fields.map((field) => `${ref}#${field}`))));
+    // `key` stands for `refs`.
+  }, [key, traces]);
+  const got = useGets(source, refs, period, (round) => {
+    for (const [ref, reading] of round) {
+      for (const field of fields) {
+        const value = gotField(reading, field);
+        if (value !== null) traces.push(`${ref}#${field}`, value);
+      }
+    }
+  });
+  return { got, trace: (ref: Ref, field: string) => traces.get(`${ref}#${field}`) };
+}
+export type Traced = ReturnType<typeof useTraced>;
+
+/** An element's size in CSS px, zero while it is not there. */
+export function useSize(node: HTMLElement | null): { readonly width: number; readonly height: number } {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    if (node === null) {
+      setSize((now) => (now.width === 0 && now.height === 0 ? now : { width: 0, height: 0 }));
+      return;
+    }
+    const measure = () => {
+      const width = node.offsetWidth;
+      const height = node.offsetHeight;
+      setSize((now) => (now.width === width && now.height === height ? now : { width, height }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node]);
+  return size;
+}
+
+/** How long a button is held before it repeats, in ms. */
+const HOLD_MS = 280;
+
+/** Props for a button that acts on press, then every `every` ms while held, until the finger or
+ * the button lifts. `done` runs once when a hold ends. Enter or Space acts once. */
+export function useRepeat(act: () => void, done?: () => void, every = 50) {
+  const timer = useRef(0);
+  const latest = useRef({ act, done });
+  latest.current = { act, done };
+  const held = useRef(false);
+  const stop = () => {
+    window.clearTimeout(timer.current);
+    window.clearInterval(timer.current);
+    if (!held.current) return;
+    held.current = false;
+    latest.current.done?.();
+  };
+  useEffect(() => stop, []);
+  return {
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      held.current = true;
+      latest.current.act();
+      window.clearTimeout(timer.current);
+      window.clearInterval(timer.current);
+      timer.current = window.setTimeout(() => {
+        timer.current = window.setInterval(() => latest.current.act(), every);
+      }, HOLD_MS);
+    },
+    onPointerUp: stop,
+    onPointerCancel: stop,
+    onLostPointerCapture: stop,
+    onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      latest.current.act();
+      latest.current.done?.();
+    },
+  };
+}

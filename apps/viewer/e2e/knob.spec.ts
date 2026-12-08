@@ -1,8 +1,8 @@
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, headedSession, orbeJson, shot, test, waitGlow, waitState, type OrbeEnvelope } from "../../../e2e/support";
+import { collectLogs, expect, headedSession, orbeJson, shot, startCards, test, waitGlow, waitState, type OrbeEnvelope } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
-const THUMB = '[data-testid="param-pot1-position"]';
+const ROW = '[data-testid="param-pot1-position"]';
 const FIELD = '[data-testid="param-pot1-position-value"]';
 
 /** The turn of `@pot1`'s shaft from where the model draws it, in whole degrees clockwise seen from
@@ -56,6 +56,7 @@ test.describe("knob", () => {
     delete env.ORBE_SESSION;
     delete env.ORBE_VIEWER_DIR;
     context = await browser.newContext({ viewport: VIEW });
+    await startCards(context, ["inputs"]);
     page = await context.newPage();
     logs = collectLogs(page, "all");
     page.on("websocket", (socket) =>
@@ -70,13 +71,13 @@ test.describe("knob", () => {
     await context?.close();
   });
 
-  test("the page opens paused with a slider at the scene's position and the knob turned to it", async () => {
+  test("the page opens paused with the Inputs card at the scene's position and the knob turned to it", async () => {
     expect(session.ok, JSON.stringify(session.error)).toBe(true);
     await page.goto(session.url ?? "");
     await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@pot1") !== undefined, null, { timeout: 30_000 });
-    await page.waitForSelector(THUMB, { timeout: 30_000 });
+    await page.waitForSelector(ROW, { timeout: 30_000 });
     await waitState(page, "paused");
-    expect({ label: await page.locator('label[for="param-pot1-position"]').textContent(), ...(await shown(0.2)) }).toEqual({
+    expect({ label: await page.locator('label[for="param-pot1-position-value"]').textContent(), ...(await shown(0.2)) }).toEqual({
       label: "pot1.position",
       field: "0.2",
       knob: -90,
@@ -132,10 +133,10 @@ test.describe("knob", () => {
     expect({ ok: set.ok, sent: sets.slice(from), ...turned }).toEqual({ ok: true, sent: [], field: "0.3", knob: -60 });
   });
 
-  test("five quick ArrowRight presses send one set, five hundredths up", async () => {
+  test("five quick ArrowUp presses in the field send one set, five hundredths up", async () => {
     const from = sets.length;
-    await page.locator(THUMB).focus();
-    for (let k = 0; k < 5; k += 1) await page.keyboard.press("ArrowRight");
+    await page.locator(FIELD).focus();
+    for (let k = 0; k < 5; k += 1) await page.keyboard.press("ArrowUp");
     const turned = await shown(0.35);
     await page.waitForTimeout(800);
     expect({ sent: sets.slice(from), ...turned }).toEqual({ sent: [{ ref: "@pot1.position", value: 0.35 }], field: "0.35", knob: -45 });

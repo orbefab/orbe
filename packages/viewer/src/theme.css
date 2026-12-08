@@ -1,0 +1,17 @@
+/* The viewer's colour tokens. Each is prefixed `orbe-`, so a host's own theme, such as the site's
+ * `--color-muted` and `--color-accent`, never shares a name with them. A host imports this file
+ * and scans packages/viewer/src with `@source`, so one stylesheet serves both. Each token falls
+ * back on the stage colours a host sets, so the cards follow its light and dark themes. */
+@theme inline {
+  --color-orbe-panel: var(--stage-label-bg, rgba(20, 22, 26, 0.92));
+  --color-orbe-fg: var(--stage-label-fg, #e6ebf2);
+  --color-orbe-muted: var(--stage-label-muted, #9aa1ab);
+  --color-orbe-line: var(--stage-label-border, #3a3f47);
+  --color-orbe-field: var(--stage-field, #2a2f37);
+  --color-orbe-field-line: var(--stage-field-border, #4a5058);
+  --color-orbe-accent: #e85d04;
+  --color-orbe-probe: #22c3e6;
+  --color-orbe-warn: #d99a1e;
+  --color-orbe-bad: #e5534b;
+  --font-orbe-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

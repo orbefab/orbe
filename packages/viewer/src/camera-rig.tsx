@@ -4,7 +4,7 @@ import { OrthographicCamera } from "@react-three/drei/core/OrthographicCamera";
 import { PerspectiveCamera } from "@react-three/drei/core/PerspectiveCamera";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { type Camera, MOUSE, OrthographicCamera as OrthoImpl, PerspectiveCamera as PerspImpl, TOUCH } from "three";
+import { type Camera, MOUSE, OrthographicCamera as OrthoImpl, PerspectiveCamera as PerspImpl, TOUCH, Vector3 } from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three/addons/controls/OrbitControls.js";
 import {
   CAMERA_FOV_DEG,
@@ -16,6 +16,7 @@ import {
   tiltedOffset,
   union,
 } from "./camera-frame";
+import { bestFit, easeFit, type Fit, NO_FIT, type Rect, viewOffset } from "./view-fit";
 import type { Box } from "./wire-geometry";
 
 const ORBIT_MOUSE = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
@@ -79,6 +80,58 @@ export function createFramingStore(): FramingStore {
   };
 }
 
+/** The camera pad's buttons, which move the view as a drag would. Each call is one step; a held
+ * button repeats it. */
+export interface CameraPad {
+  /** Turns the view `left` and `up` radians about its target. The top view pans instead. */
+  orbit(left: number, up: number): void;
+  /** Moves the view by a share of the canvas: 1 is its whole height. */
+  pan(x: number, y: number): void;
+  /** Zooms in by `by` > 1, or out by `by` < 1. */
+  zoom(by: number): void;
+  /** Frames the scene again, as when it first opened. */
+  reframe(): void;
+}
+
+/** A pad whose buttons reach the rig once it has mounted, and do nothing before. */
+export function createCameraPad(): CameraPad & { attach(pad: CameraPad | null): void } {
+  let to: CameraPad | null = null;
+  return {
+    attach(pad) {
+      to = pad;
+    },
+    orbit: (left, up) => to?.orbit(left, up),
+    pan: (x, y) => to?.pan(x, y),
+    zoom: (by) => to?.zoom(by),
+    reframe: () => to?.reframe(),
+  };
+}
+
+const corner = new Vector3();
+
+/** The box around `boxes` on a `width` by `height` canvas, as `camera` draws it with no view
+ * offset, or null when it is behind the camera. */
+function boardRect(camera: Camera, boxes: readonly Box[], width: number, height: number): Rect | null {
+  const { min, max } = union(boxes);
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (let k = 0; k < 8; k += 1) {
+    corner.set(k & 1 ? max[0] : min[0], k & 2 ? max[1] : min[1], k & 4 ? max[2] : min[2]).project(camera);
+    if (corner.z > 1) return null;
+    const x = ((corner.x + 1) / 2) * width;
+    const y = ((1 - corner.y) / 2) * height;
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+const sameFit = (a: Fit, b: Fit) => a.scale === b.scale && a.x === b.x && a.y === b.y;
+
 // The top camera's up is world -Z, so the part frame's +Y points up the screen. The camera
 // has it from its creation, so the controls orbit about Z, and they hold the camera on +Y
 // above the target: polar angle 90 degrees, azimuth 0.
@@ -89,7 +142,21 @@ const TOP_UP = [0, 0, -1] as const;
  * unless its bounds moved past `REFRAME_MM`, such as when a part is added or moved away. With
  * `pageScroll`, one finger scrolls the page and two fingers orbit and zoom (or pan and zoom, in
  * the top view). */
-export function CameraRig({ mode, framing, pageScroll = false }: { mode: CameraMode; framing: FramingStore; pageScroll?: boolean }) {
+export function CameraRig({
+  mode,
+  framing,
+  pageScroll = false,
+  pad,
+  free,
+}: {
+  mode: CameraMode;
+  framing: FramingStore;
+  pageScroll?: boolean;
+  pad?: ReturnType<typeof createCameraPad>;
+  /** The room the cards leave, in canvas px, or null for the whole canvas. The scene moves into
+   * it, and shrinks to fit it when it must, through the camera's view offset. */
+  free?: readonly Rect[] | null;
+}) {
   const boxes = useSyncExternalStore(framing.subscribe, framing.get);
   const camera = useThree((state) => state.camera);
   const controls = useThree((state) => state.controls) as OrbitControlsImpl | null;
@@ -97,13 +164,17 @@ export function CameraRig({ mode, framing, pageScroll = false }: { mode: CameraM
   const [ox, oy, oz] = tiltedOffset();
   // What the camera last framed. A mode change brings its own camera and controls.
   const framed = useRef<{ mode: CameraMode; camera: Camera; controls: OrbitControlsImpl; bounds: Box } | null>(null);
+  // The fit the scene eases toward, whether to work it out again before the next frame, and
+  // whether to go straight there: when the scene is framed afresh, the canvas changes size or the
+  // cards first leave it room. Only a card opening or closing eases it.
+  const fit = useRef({ now: NO_FIT, to: NO_FIT, again: true, snap: true, roomed: false, width: 0, height: 0 });
 
-  useEffect(() => {
+  const frame = (force: boolean) => {
     if (controls === null || boxes === null) return;
     const bounds = union(boxes);
     const last = framed.current;
     const same = last !== null && last.mode === mode && last.camera === camera && last.controls === controls;
-    if (same && sameBounds(last.bounds, bounds)) return;
+    if (!force && same && sameBounds(last.bounds, bounds)) return;
     framed.current = { mode, camera, controls, bounds };
     const { size } = get();
     const view = frameView(mode, boxes, size);
@@ -114,7 +185,49 @@ export function CameraRig({ mode, framing, pageScroll = false }: { mode: CameraM
     if (view.mode === "tilted") controls.maxDistance = view.distance * 4;
     controls.target.set(...view.target);
     controls.update();
-  }, [boxes, camera, controls, get, mode]);
+    fit.current.again = true;
+    fit.current.snap = true;
+  };
+  const latestFrame = useRef(frame);
+  latestFrame.current = frame;
+  useEffect(() => frame(false), [boxes, camera, controls, get, mode]);
+
+  useEffect(() => {
+    fit.current.again = true;
+    if (free != null && !fit.current.roomed) {
+      fit.current.roomed = true;
+      fit.current.snap = true;
+    }
+  }, [free]);
+
+  useEffect(() => {
+    if (pad === undefined || controls === null) return;
+    const top = () => camera instanceof OrthoImpl;
+    pad.attach({
+      orbit(left, up) {
+        if (top()) {
+          const { height } = get().size;
+          controls.pan(-left * height * 0.5, -up * height * 0.5);
+        } else {
+          controls.rotateLeft(left);
+          controls.rotateUp(up);
+        }
+        controls.update();
+      },
+      pan(x, y) {
+        const { height } = get().size;
+        controls.pan(x * height, y * height);
+        controls.update();
+      },
+      zoom(by) {
+        if (by > 1) controls.dollyIn(by);
+        else controls.dollyOut(1 / by);
+        controls.update();
+      },
+      reframe: () => latestFrame.current(true),
+    });
+    return () => pad.attach(null);
+  }, [camera, controls, get, pad]);
 
   useEffect(() => {
     if (!pageScroll || controls === null || !(controls.domElement instanceof HTMLElement)) return;
@@ -124,6 +237,37 @@ export function CameraRig({ mode, framing, pageScroll = false }: { mode: CameraM
   // At the far end of the orbit the depth step is wider than the shadow plane's 0.3 mm
   // clearance, and the shadow fails the depth test. distance/200 keeps the step under that
   // clearance. Up close the plane stays at 0.1.
+  // The scene's place in the room the cards leave. It is worked out when that room or the
+  // framing changes, not while the person orbits, and eased toward.
+  useFrame((state) => {
+    const { width, height } = state.size;
+    const now = fit.current;
+    if (now.again || now.width !== width || now.height !== height) {
+      if (now.width !== width || now.height !== height) now.snap = true;
+      now.again = false;
+      now.width = width;
+      now.height = height;
+      let to = NO_FIT;
+      if (free != null && boxes !== null && width > 0 && height > 0) {
+        // The board as drawn with no offset. The offset goes back on below, from where the
+        // picture was, so it eases.
+        (camera as PerspImpl | OrthoImpl).clearViewOffset();
+        to = bestFit({ x: 0, y: 0, width, height }, boardRect(camera, boxes, width, height), free, now.to);
+      }
+      now.to = to;
+    }
+    const next = now.snap ? now.to : easeFit(now.now, now.to);
+    now.snap = false;
+    const cam = camera as PerspImpl | OrthoImpl;
+    const shown = cam.view?.enabled === true;
+    if (sameFit(next, NO_FIT)) {
+      if (shown) cam.clearViewOffset();
+    } else if (!shown || !sameFit(next, now.now) || cam.view?.width !== width || cam.view?.height !== height) {
+      cam.setViewOffset(...viewOffset(next, width, height));
+    }
+    now.now = next;
+  });
+
   useFrame(() => {
     if (!(camera instanceof PerspImpl) || controls === null) return;
     const near = Math.max(0.1, camera.position.distanceTo(controls.target) / 200);

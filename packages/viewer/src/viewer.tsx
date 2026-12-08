@@ -1,5 +1,9 @@
 // Adapted from maker-sandbox (MIT, Copyright 2026 Alwurts).
-import { Canvas, type RootState, useThree } from "@react-three/fiber";
+// The viewer: the scene on the whole canvas, and the cards, chips and bars over it. The cards
+// sit on two rails, and the scene moves into the room they leave through the camera's view
+// offset, so a click still lands on what it shows.
+
+import { Canvas, type RootState, useFrame, useThree } from "@react-three/fiber";
 import {
   Component,
   type ReactNode,
@@ -8,36 +12,42 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { Color } from "three";
-import { type BuiltScene, drawnBoxes } from "./build";
+import { Box3, Color, type Object3D, Vector3 } from "three";
+import { type BuiltScene, drawnBoxes, tagOf } from "./build";
 import type { CameraMode } from "./camera-frame";
-import { CameraRig, createFramingStore } from "./camera-rig";
+import { CameraRig, createCameraPad, createFramingStore } from "./camera-rig";
+import { Card, PartBody, Placeholder, ProbesBody, SerialBody, useProbeRead, WarningsBody } from "./cards";
+import {
+  type CardId,
+  CARDS,
+  type Desk,
+  type DeskAction,
+  deskReducer,
+  phoneCard,
+  type Rail,
+  railCards,
+  readDesk,
+  shows,
+  squeezed,
+  type Surface,
+} from "./desk";
+import { BAR, CameraPadView, ChipRow, ViewBar } from "./desk-view";
+import { useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
-import type { Command, FrameMessage, FrameState, Reply, SceneMessage, ScreenImage } from "./protocol";
-import { SceneView } from "./scene-view";
-import { useStageTheme } from "./stage-theme";
-import { applySerial, EMPTY_SERIAL, serialShown, type SerialView } from "./serial";
+import { InputsBody } from "./inputs";
+import type { Command, FrameMessage, FrameState, Ref, Reply, SceneMessage, ScreenImage } from "./protocol";
+import { fmt, PART_FIELDS, pinProbe, pinsOf, type Probe, PROBE_COLOURS, probeValue, readProbes } from "./readings";
+import { instanceAt } from "./refs";
+import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
 import { SpeedMeter } from "./speed";
-import {
-  type Control,
-  formatValue,
-  groupParamControls,
-  IDLE,
-  nearest,
-  nextThumb,
-  paramControl,
-  type ParamGroup,
-  shownValue,
-  stepValue,
-  type Thumb,
-  type ThumbEvent,
-  worldControl,
-} from "./world";
+import { useStageTheme } from "./stage-theme";
+import { freeRooms, type Rect } from "./view-fit";
 
 class ShowError extends Component<{ children: ReactNode }, { error: Error | null }> {
   override state = { error: null as Error | null };
@@ -46,96 +56,90 @@ class ShowError extends Component<{ children: ReactNode }, { error: Error | null
   }
   override render() {
     const { error } = this.state;
-    return error === null ? this.props.children : <pre style={overlay}>{error.message}</pre>;
+    return error === null ? (
+      this.props.children
+    ) : (
+      <pre className="absolute inset-0 m-0 whitespace-pre-wrap p-4 font-orbe-mono text-[13px] text-orbe-bad">{error.message}</pre>
+    );
   }
 }
 
-const overlay = {
-  position: "absolute",
-  inset: 0,
-  margin: 0,
-  padding: 16,
-  color: "#ff8a80",
-  font: "13px ui-monospace, monospace",
-  whiteSpace: "pre-wrap",
-} as const;
+/** Reads and writes one key of the page's storage, and shrugs off a page that has none. */
+const stored = {
+  get(key: string): string | null {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      // A private window or a sandboxed frame keeps nothing, and the viewer works the same.
+    }
+  },
+};
 
-function HoverLabel({ hover }: { hover: HoverStore }) {
-  const hovered = useSyncExternalStore(hover.subscribe, hover.get);
-  if (hovered === null) return null;
+/** Narrower than this, the viewer shows one card under the play bar. */
+const PHONE_PX = 600;
+/** A phone's card takes at most this share of the viewer's height. */
+const PHONE_CARD_SHARE = 0.42;
+/** How often the cards read `get` while the session plays, in ms of wall time. */
+const READ_MS = 100;
+
+/** Clamps a box `width` by `height` placed at `x`, `y` inside `bounds` wide and tall. */
+const inside = (x: number, y: number, width: number, height: number, bounds: { width: number; height: number }) => ({
+  x: Math.max(4, Math.min(x, bounds.width - width - 4)),
+  y: Math.max(4, Math.min(y, bounds.height - height - 4)),
+});
+
+/** A tip near the pointer that never leaves the viewer's box. */
+function Tip({ x, y, box, children, testid, interactive = false }: { x: number; y: number; box: HTMLElement | null; children: ReactNode; testid: string; interactive?: boolean }) {
+  const node = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const tip = node.current;
+    if (tip === null || box === null) return;
+    const bounds = box.getBoundingClientRect();
+    const at = inside(x - bounds.left + 14, y - bounds.top + 14, tip.offsetWidth, tip.offsetHeight, bounds);
+    tip.style.transform = `translate(${at.x}px, ${at.y}px)`;
+    tip.style.visibility = "visible";
+  });
   return (
     <div
-      data-testid="hover-label"
-      style={{
-        position: "fixed",
-        left: hovered.x + 14,
-        top: hovered.y + 14,
-        pointerEvents: "none",
-        padding: "2px 8px",
-        borderRadius: "var(--radius, 6px)",
-        background: "var(--stage-label-bg, rgba(20, 22, 26, 0.92))",
-        border: "1px solid var(--stage-label-border, #3a3f47)",
-        maxWidth: 360,
-        color: "var(--stage-label-fg, #e6ebf2)",
-        font: "12px ui-monospace, monospace",
-      }}
+      className={`absolute left-0 top-0 z-30 max-w-[min(360px,calc(100%-8px))] rounded-md border border-orbe-line bg-orbe-panel px-2 py-1 font-orbe-mono text-[12px] text-orbe-fg shadow-lg ${interactive ? "pointer-events-auto" : "pointer-events-none"}`}
+      data-testid={testid}
+      ref={node}
+      style={{ visibility: "hidden" }}
     >
-      <div>{hovered.ref}</div>
-      {hovered.strip === undefined ? null : <div style={{ color: "var(--stage-label-muted, #c9ced6)" }}>{hovered.strip}</div>}
-      {hovered.why === undefined ? null : <div style={{ color: "var(--stage-label-muted, #c9ced6)" }}>not simulated: {hovered.why}</div>}
-      {hovered.error === undefined ? null : <div style={{ color: "#ff8a80" }}>error: {hovered.error}</div>}
+      {children}
     </div>
   );
 }
 
-/** UART text the firmware printed. A Block that prints nothing shows no strip. */
-function SerialStrip({ source }: { source: SessionSource }) {
-  const [view, setView] = useState<SerialView>(EMPTY_SERIAL);
-  const box = useRef<HTMLPreElement>(null);
-  useEffect(
-    () =>
-      source.subscribe((message) => {
-        if (message.type === "scene") {
-          setView(EMPTY_SERIAL);
-          return;
-        }
-        if (message.type === "frame" && message.serial !== undefined) {
-          const update = message.serial;
-          setView((current) => applySerial(current, update));
-        }
-      }),
-    [source]
-  );
-  useEffect(() => {
-    const node = box.current;
-    if (node !== null) node.scrollTop = node.scrollHeight;
-  }, [view.text, view.trimmed]);
-  if (view.text === "") return null;
+/** What `get` reads at `ref`, as one line. */
+function ReadLine({ source, refName }: { source: SessionSource; refName: Ref }) {
+  const reading = useProbeRead(source, refName);
+  const value = probeValue(reading);
   return (
-    <pre
-      ref={box}
-      data-testid="serial"
-      style={{
-        alignSelf: "stretch",
-        width: "100%",
-        flexShrink: 0,
-        maxHeight: "6.5rem",
-        overflow: "auto",
-        boxSizing: "border-box",
-        margin: 0,
-        padding: "6px 8px",
-        borderRadius: "var(--radius, 6px)",
-        border: "1px solid var(--border, #3a3f47)",
-        background: "var(--background, rgba(20, 22, 26, 0.92))",
-        color: "var(--foreground, #e6ebf2)",
-        font: "12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace",
-        whiteSpace: "pre-wrap",
-        overflowWrap: "anywhere",
-        pointerEvents: "auto",
-      }}
-    >
-      {serialShown(view)}
-    </pre>
+    <div className={value === null && reading !== undefined ? "text-orbe-warn" : "text-orbe-probe"}>
+      {reading === undefined ? "reading…" : value === null ? `missing${reading.ok ? "" : `: ${reading.message}`}` : fmt(value.value, value.unit)}
+    </div>
+  );
+}
+
+function HoverLabel({ hover, box, source, probing }: { hover: HoverStore; box: HTMLElement | null; source: SessionSource; probing: boolean }) {
+  const hovered = useSyncExternalStore(hover.subscribe, hover.get);
+  if (hovered === null) return null;
+  return (
+    <Tip box={box} testid="hover-label" x={hovered.x} y={hovered.y}>
+      <div>{hovered.ref}</div>
+      {hovered.strip === undefined ? null : <div className="text-orbe-muted">{hovered.strip}</div>}
+      {hovered.why === undefined ? null : <div className="text-orbe-muted">not simulated: {hovered.why}</div>}
+      {hovered.error === undefined ? null : <div className="text-orbe-bad">error: {hovered.error}</div>}
+      {probing ? <ReadLine refName={hovered.ref} source={source} /> : null}
+    </Tip>
   );
 }
 
@@ -144,7 +148,10 @@ function SerialStrip({ source }: { source: SessionSource }) {
 function Errors({ errors }: { errors: readonly string[] }) {
   if (errors.length === 0) return null;
   return (
-    <pre data-testid="errors" style={{ ...overlay, inset: "auto 0 0 0", pointerEvents: "none" }}>
+    <pre
+      className="pointer-events-none absolute inset-x-3 bottom-14 z-10 m-0 max-h-[30%] overflow-hidden whitespace-pre-wrap rounded-md bg-orbe-panel/90 p-2 font-orbe-mono text-[12px] text-orbe-bad"
+      data-testid="errors"
+    >
       {errors.join("\n")}
     </pre>
   );
@@ -153,481 +160,9 @@ function Errors({ errors }: { errors: readonly string[] }) {
 /** `t_ps` in seconds, to the microsecond. */
 const seconds = (t_ps: number) => `${(t_ps / 1e12).toFixed(6)} s`;
 
-/** How long a slider waits after the last key step before it sends, so a burst of presses or a
- * held arrow sends one `set`. */
-const SETTLE_MS = 300;
-
-const field = {
-  font: "inherit",
-  color: "inherit",
-  background: "var(--stage-field, #2a2f37)",
-  border: "1px solid var(--stage-field-border, #4a5058)",
-  borderRadius: "var(--radius, 4px)",
-  padding: "1px 4px",
-} as const;
-
-const buttonStyle = {
-  font: "inherit",
-  color: "inherit",
-  background: "var(--stage-field, #2a2f37)",
-  border: "1px solid var(--stage-field-border, #4a5058)",
-  borderRadius: "var(--radius, 4px)",
-  padding: "1px 7px",
-} as const;
-
-function useThumb(control: Control, frame: number, send: (command: Command) => Promise<boolean>) {
-  const [thumb, setThumb] = useState<Thumb>(IDLE);
-  const live = useRef({ thumb, frame });
-  live.current.frame = frame;
-
-  const apply = useCallback(
-    (event: ThumbEvent) => {
-      const before = live.current.thumb;
-      const after = nextThumb(before, event);
-      live.current.thumb = after;
-      setThumb(after);
-      if (after.kind === "sending" && after !== before) {
-        const value = after.value;
-        void send(control.command(value)).then((ok) => apply({ type: "replied", value, ok, frame: live.current.frame }));
-      }
-    },
-    [control, send]
-  );
-  useEffect(() => apply({ type: "frame" }), [apply, frame]);
-  return { thumb, live, apply };
-}
-
-/** Reads the accepted numeric value from an ok `set` reply, when `data.value` is present. */
-function acceptedValue(reply: Reply): number | null {
-  if (!reply.ok || typeof reply.data !== "object" || reply.data === null || !("value" in reply.data)) return null;
-  const value = (reply.data as { value?: unknown }).value;
-  if (typeof value === "number") return value;
-  if (typeof value === "boolean") return value ? 1 : 0;
-  return null;
-}
-
-/** Sends typed text verbatim to the session's `set` and shows its reply: either the accepted value
- * or the session's own error message. */
-function useTypedInput(
-  control: Control,
-  thumbLive: { readonly current: { readonly frame: number } },
-  apply: (event: ThumbEvent) => void,
-  sendText: (command: Command) => Promise<Reply | null>
-) {
-  const [typed, setTyped] = useState<string | null>(null);
-  const [why, setWhy] = useState<string | null>(null);
-  const seq = useRef(0);
-
-  const reset = useCallback(() => {
-    seq.current += 1;
-    setTyped(null);
-    setWhy(null);
-  }, []);
-
-  const change = useCallback((value: string) => {
-    seq.current += 1;
-    setTyped(value);
-    setWhy(null);
-  }, []);
-
-  const submit = useCallback(() => {
-    if (typed === null) return;
-    const text = typed;
-    const id = ++seq.current;
-    setWhy(null);
-    void sendText(control.commandText(text)).then((reply) => {
-      if (reply === null || seq.current !== id) return;
-      if (!reply.ok) {
-        setWhy(reply.error.message);
-        return;
-      }
-      setTyped(null);
-      setWhy(null);
-      const accepted = acceptedValue(reply);
-      if (accepted !== null) apply({ type: "land", value: accepted, frame: thumbLive.current.frame });
-    });
-  }, [apply, control, sendText, thumbLive, typed]);
-
-  return { typed, why, reset, change, submit };
-}
-
-interface ControlRowProps {
-  readonly control: Control;
-  readonly caption?: string;
-  readonly frame: number;
-  readonly off: boolean;
-  readonly send: (command: Command) => Promise<boolean>;
-  readonly sendText: (command: Command) => Promise<Reply | null>;
-}
-
-/** One control's thumb and its number, for a world quantity or a part's live param. A pointer
- * sends `set` when it lets go, the keyboard once no key is down for {@link SETTLE_MS}, and the
- * number sends the typed text to the session when Enter is pressed. From then until the session
- * answers and a frame follows, the thumb holds the sent or accepted value. */
-function Slider({ control, caption, frame, off, send, sendText }: ControlRowProps) {
-  const values = control.stops;
-  const { thumb, live: thumbLive, apply } = useThumb(control, frame, send);
-  const { typed, why, reset, change, submit } = useTypedInput(control, thumbLive, apply, sendText);
-  const gesture = useRef({ pointer: false, keys: false, timer: 0 });
-  useEffect(() => () => window.clearTimeout(gesture.current.timer), []);
-
-  const settle = () => {
-    window.clearTimeout(gesture.current.timer);
-    apply({ type: "settle", frame: thumbLive.current.frame });
-  };
-  const settleLater = () => {
-    window.clearTimeout(gesture.current.timer);
-    gesture.current.timer = window.setTimeout(settle, SETTLE_MS);
-  };
-  const letGo = () => {
-    gesture.current.pointer = false;
-    settle();
-  };
-
-  const shown = shownValue(thumb, frame);
-  const { id, label, unit } = control;
-  return (
-    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-      <label htmlFor={id} style={{ minWidth: 84 }}>
-        {caption ?? label}
-      </label>
-      <input
-        id={id}
-        data-testid={id}
-        type="range"
-        min={0}
-        max={values.length - 1}
-        step={1}
-        value={nearest(values, shown)}
-        disabled={off}
-        aria-valuetext={unit === "" ? formatValue(shown) : `${formatValue(shown)} ${unit}`}
-        onChange={(event) => {
-          const value = values[Number(event.currentTarget.value)];
-          if (value === undefined) return;
-          reset();
-          apply({ type: "move", value });
-          if (!gesture.current.pointer && !gesture.current.keys) settleLater();
-        }}
-        onPointerDown={(event) => {
-          gesture.current.pointer = true;
-          window.clearTimeout(gesture.current.timer);
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerUp={letGo}
-        onPointerCancel={letGo}
-        onKeyDown={() => {
-          gesture.current.keys = true;
-          window.clearTimeout(gesture.current.timer);
-        }}
-        onKeyUp={() => {
-          gesture.current.keys = false;
-          settleLater();
-        }}
-        onBlur={settle}
-        style={{ width: "clamp(96px, 30vw, 180px)", margin: 0 }}
-      />
-      <input
-        data-testid={`${id}-value`}
-        data-frame={String(frame)}
-        aria-label={unit === "" ? label : `${label} in ${unit}`}
-        inputMode="decimal"
-        disabled={off}
-        value={typed ?? formatValue(shown)}
-        onFocus={(event) => event.currentTarget.select()}
-        onChange={(event) => change(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") reset();
-          if (event.key === "Enter") submit();
-        }}
-        onBlur={reset}
-        style={{ ...field, width: 64, textAlign: "right", outline: why === null ? undefined : "1px solid #ff8a80" }}
-      />
-      {unit === "" ? null : <span>{unit}</span>}
-      {why === null ? null : (
-        <div data-testid={`${id}-error`} style={{ flexBasis: "100%", color: "#ff8a80" }}>
-          {why}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** A toggle switch for a `bool` live param, sending `true` or `false` through `set`. */
-function Toggle({ control, caption, frame, off, send }: ControlRowProps) {
-  const { thumb, live: thumbLive, apply } = useThumb(control, frame, send);
-  const shown = shownValue(thumb, frame);
-  const on = shown !== 0;
-  const { id, label } = control;
-  return (
-    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-      <label htmlFor={id} style={{ minWidth: 84 }}>
-        {caption ?? label}
-      </label>
-      <button
-        id={id}
-        data-testid={id}
-        type="button"
-        role="switch"
-        aria-checked={on}
-        disabled={off}
-        onClick={() => apply({ type: "send", value: on ? 0 : 1, frame: thumbLive.current.frame })}
-        style={{
-          position: "relative",
-          width: 34,
-          height: 18,
-          padding: 0,
-          borderRadius: 9,
-          border: `1px solid ${on ? "#e85d04" : "var(--stage-field-border, #4a5058)"}`,
-          background: on ? "#e85d04" : "var(--stage-field, #2a2f37)",
-          cursor: off ? "default" : "pointer",
-          opacity: off ? 0.5 : 1,
-        }}
-      >
-        <span
-          style={{
-            position: "absolute",
-            top: 1,
-            left: on ? 17 : 1,
-            width: 14,
-            height: 14,
-            borderRadius: "50%",
-            background: "#e6ebf2",
-            transition: "left 100ms ease",
-          }}
-        />
-      </button>
-      <span data-testid={`${id}-value`} data-frame={String(frame)}>
-        {on ? "true" : "false"}
-      </span>
-    </div>
-  );
-}
-
-/** `-` / `+` stepper buttons and an editable count for cumulative detent inputs (such as an
- * encoder knob). */
-function Stepper({ control, caption, frame, off, send, sendText }: ControlRowProps) {
-  const { thumb, live: thumbLive, apply } = useThumb(control, frame, send);
-  const { typed, why, reset, change, submit } = useTypedInput(control, thumbLive, apply, sendText);
-  const shown = shownValue(thumb, frame);
-  const dec = stepValue(control, shown, -1);
-  const inc = stepValue(control, shown, 1);
-  const { id, label, unit } = control;
-  return (
-    <div data-testid={id} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-      <label htmlFor={`${id}-value`} style={{ minWidth: 84 }}>
-        {caption ?? label}
-      </label>
-      <button
-        type="button"
-        data-testid={`${id}-dec`}
-        aria-label={`Decrease ${label}`}
-        disabled={off || dec === undefined}
-        onClick={() => {
-          if (dec === undefined) return;
-          reset();
-          apply({ type: "send", value: dec, frame: thumbLive.current.frame });
-        }}
-        style={{ ...buttonStyle, cursor: off || dec === undefined ? "default" : "pointer", opacity: off || dec === undefined ? 0.5 : 1 }}
-      >
-        -
-      </button>
-      <input
-        id={`${id}-value`}
-        data-testid={`${id}-value`}
-        data-frame={String(frame)}
-        aria-label={unit === "" ? label : `${label} in ${unit}`}
-        inputMode="numeric"
-        disabled={off}
-        value={typed ?? formatValue(shown)}
-        onFocus={(event) => event.currentTarget.select()}
-        onChange={(event) => change(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") reset();
-          if (event.key === "Enter") submit();
-        }}
-        onBlur={reset}
-        style={{ ...field, width: 64, textAlign: "right", outline: why === null ? undefined : "1px solid #ff8a80" }}
-      />
-      <button
-        type="button"
-        data-testid={`${id}-inc`}
-        aria-label={`Increase ${label}`}
-        disabled={off || inc === undefined}
-        onClick={() => {
-          if (inc === undefined) return;
-          reset();
-          apply({ type: "send", value: inc, frame: thumbLive.current.frame });
-        }}
-        style={{ ...buttonStyle, cursor: off || inc === undefined ? "default" : "pointer", opacity: off || inc === undefined ? 0.5 : 1 }}
-      >
-        +
-      </button>
-      {unit === "" ? null : <span>{unit}</span>}
-      {why === null ? null : (
-        <div data-testid={`${id}-error`} style={{ flexBasis: "100%", color: "#ff8a80" }}>
-          {why}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ControlRow(props: ControlRowProps) {
-  switch (props.control.kind) {
-    case "toggle":
-      return <Toggle {...props} />;
-    case "stepper":
-      return <Stepper {...props} />;
-    case "slider":
-      return <Slider {...props} />;
-  }
-}
-
-/** A collapsible per-part group for parts with more than 2 live inputs (collapsed by default). */
-function CollapsiblePartGroup({
-  group,
-  values,
-  off,
-  send,
-  sendText,
-}: {
-  group: ParamGroup;
-  values: readonly number[];
-  off: boolean;
-  send: (command: Command) => Promise<boolean>;
-  sendText: (command: Command) => Promise<Reply | null>;
-}) {
-  const [open, setOpen] = useState(false);
-  const slug = group.part.replaceAll(".", "-");
-  return (
-    <div data-testid={`param-group-${slug}`} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <button
-        type="button"
-        data-testid={`param-group-${slug}-toggle`}
-        aria-expanded={open}
-        onClick={() => setOpen((was) => !was)}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          padding: 0,
-          border: "none",
-          background: "transparent",
-          color: "inherit",
-          font: "inherit",
-          cursor: "pointer",
-          textAlign: "left",
-        }}
-      >
-        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
-        <span>{group.part}</span>
-        <span style={{ color: "var(--stage-label-muted, #c9ced6)" }}>({group.items.length})</span>
-      </button>
-      {open ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingLeft: 12 }}>
-          {group.items.map(({ control, index }) => (
-            <ControlRow
-              key={control.id}
-              control={control}
-              caption={control.name}
-              frame={values[index] ?? control.start}
-              off={off}
-              send={send}
-              sendText={sendText}
-            />
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-const worldValues = (frame: FrameMessage) => frame.world ?? [];
-const paramValues = (frame: FrameMessage) => frame.params ?? [];
-
-const sameValues = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((value, i) => value === b[i]);
-
-/** One control per world quantity or live param, each at the value `values` reads from a frame,
- * off once the session stopped or faulted, since the session then refuses every `set`. `name` is
- * the panel's test id, and `still` what stays as it is once the session ended. When `groupByPart`
- * is set, a part with more than 2 inputs groups into a collapsible section collapsed by default. */
-function SliderPanel({
-  controls,
-  values: valuesOf,
-  name,
-  still,
-  groupByPart = false,
-  source,
-  send,
-}: {
-  controls: readonly Control[];
-  values: (frame: FrameMessage) => readonly number[];
-  name: string;
-  still: string;
-  groupByPart?: boolean;
-  source: SessionSource;
-  send: (command: Command, reportRefusal?: boolean) => Promise<Reply | null>;
-}) {
-  const [now, setNow] = useState<{ values: readonly number[]; state: FrameState } | null>(null);
-  const groups = useMemo(() => (groupByPart ? groupParamControls(controls) : null), [controls, groupByPart]);
-  useEffect(
-    () =>
-      source.subscribe((message) => {
-        if (message.type !== "frame") return;
-        const values = valuesOf(message);
-        setNow((current) =>
-          current !== null && current.state === message.state && sameValues(current.values, values)
-            ? current
-            : { values, state: message.state }
-        );
-      }),
-    [source, valuesOf]
-  );
-  const set = useCallback((command: Command) => send(command).then((reply) => reply?.ok === true), [send]);
-  const setText = useCallback((command: Command) => send(command, false), [send]);
-  if (now === null) return null;
-  const off = now.state === "stopped" || now.state === "faulted";
-  return (
-    <div
-      data-testid={name}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-        padding: "8px 10px",
-        borderRadius: "var(--radius, 6px)",
-        background: "var(--stage-label-bg, rgba(20, 22, 26, 0.92))",
-        border: "1px solid var(--stage-label-border, #3a3f47)",
-        color: "var(--stage-label-fg, #e6ebf2)",
-        font: "12px ui-monospace, monospace",
-        pointerEvents: "auto",
-      }}
-    >
-      {groups === null
-        ? controls.map((control, index) => (
-            <ControlRow key={control.id} control={control} frame={now.values[index] ?? control.start} off={off} send={set} sendText={setText} />
-          ))
-        : groups.map((group) =>
-            group.collapsible ? (
-              <CollapsiblePartGroup key={group.part} group={group} values={now.values} off={off} send={set} sendText={setText} />
-            ) : (
-              group.items.map(({ control, index }) => (
-                <ControlRow key={control.id} control={control} frame={now.values[index] ?? control.start} off={off} send={set} sendText={setText} />
-              ))
-            )
-          )}
-      {off ? (
-        <div data-testid={`${name}-off`} style={{ color: "var(--stage-label-muted, #c9ced6)" }}>
-          {`The session ${now.state}, so ${still}.`}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 /** The session's state and time, a button that plays or pauses it, and the fault below once
  * the session faulted. It reads frames itself, so a frame redraws only this bar. */
-function Controls({ source, send }: { source: SessionSource; send: (command: Command) => void }) {
+function PlayBar({ source, send, nodeRef }: { source: SessionSource; send: (command: Command) => void; nodeRef: (node: HTMLElement | null) => void }) {
   const [now, setNow] = useState<{ state: FrameState; t_ps: number; speed: string | null; fault?: string } | null>(null);
   useEffect(() => {
     const meter = new SpeedMeter();
@@ -641,59 +176,40 @@ function Controls({ source, send }: { source: SessionSource; send: (command: Com
   if (now === null) return null;
   const playing = now.state === "playing";
   const ended = now.state === "stopped" || now.state === "faulted";
-  const { speed } = now;
   return (
-    <>
-      <div
-        data-testid="controls"
-        style={{
-          display: "flex",
-          gap: 10,
-          alignItems: "center",
-          padding: "4px 6px 4px 10px",
-          borderRadius: "var(--radius, 6px)",
-          background: "var(--stage-label-bg, rgba(20, 22, 26, 0.92))",
-          border: "1px solid var(--stage-label-border, #3a3f47)",
-          color: "var(--stage-label-fg, #e6ebf2)",
-          font: "12px ui-monospace, monospace",
-          pointerEvents: "auto",
-        }}
-      >
-        <span data-testid="state">{now.state}</span>
-        <span data-testid="time">t = {seconds(now.t_ps)}</span>
-        {speed === null ? null : (
-          <span data-testid="speed" style={{ color: "var(--stage-label-muted, #c9ced6)" }}>
-            {speed}
+    <div className="pointer-events-none flex min-w-0 flex-col items-start gap-2" ref={nodeRef}>
+      <div className={`${BAR} flex max-w-full items-center gap-2.5 py-1 pl-2.5 pr-1 font-orbe-mono text-[12px]`} data-testid="controls">
+        <span className={playing ? "text-orbe-fg" : "text-orbe-muted"} data-testid="state">
+          {now.state}
+        </span>
+        <span className="truncate tabular-nums" data-testid="time">
+          t = {seconds(now.t_ps)}
+        </span>
+        {now.speed === null ? null : (
+          <span className="hidden text-orbe-muted min-[420px]:inline" data-testid="speed">
+            {now.speed}
           </span>
         )}
         <button
+          className="h-7 rounded border border-orbe-field-line bg-orbe-field px-3 text-orbe-fg enabled:hover:border-orbe-accent disabled:opacity-50"
           data-testid="play"
           disabled={ended}
           onClick={() => send({ cmd: playing ? "pause" : "play" })}
-          style={{
-            font: "inherit",
-            color: "inherit",
-            background: "var(--stage-field, #2a2f37)",
-            border: "1px solid var(--stage-field-border, #4a5058)",
-            borderRadius: "var(--radius, 4px)",
-            padding: "2px 10px",
-            cursor: ended ? "default" : "pointer",
-          }}
           type="button"
         >
           {playing ? "Pause" : "Play"}
         </button>
       </div>
       {now.fault === undefined ? null : (
-        <pre data-testid="fault" style={{ ...overlay, position: "static", padding: 0, maxWidth: "100%" }}>
+        <pre className="m-0 max-w-full whitespace-pre-wrap rounded-md bg-orbe-panel/90 p-2 font-orbe-mono text-[12px] text-orbe-bad" data-testid="fault">
           {now.fault}
         </pre>
       )}
-    </>
+    </div>
   );
 }
 
-/** Paints the canvas clear color and the scene background from the page theme. */
+/** Paints the canvas clear colour and the scene background from the page theme. */
 function StageBackdrop({ color }: { color: string }) {
   const gl = useThree((state) => state.gl);
   const scene = useThree((state) => state.scene);
@@ -705,40 +221,312 @@ function StageBackdrop({ color }: { color: string }) {
   return null;
 }
 
+/** The part a ref belongs to: the deepest instance whose ref it starts with. */
+function partObject(built: BuiltScene, ref: Ref): Object3D | null {
+  let best: Object3D | null = null;
+  let length = 0;
+  built.root.traverse((object) => {
+    const tag = tagOf(object);
+    if (tag?.instance === undefined) return;
+    if ((ref === tag.ref || ref.startsWith(`${tag.ref}.`)) && tag.ref.length > length) {
+      best = object;
+      length = tag.ref.length;
+    }
+  });
+  return best;
+}
+
+const point = new Vector3();
+
+/** Moves each probe's marker to where it was pinned, or to its part's middle, each frame. A
+ * marker past the edge stays on the edge, and its label turns to the side with room. */
+function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built: BuiltScene | null; marks: Map<Ref, HTMLElement> }) {
+  const places = useMemo(
+    () =>
+      probes.map((probe) => {
+        if (probe.at !== undefined) return new Vector3(...probe.at);
+        const part = built === null ? null : partObject(built, probe.ref);
+        return part === null ? null : new Box3().setFromObject(part).getCenter(new Vector3());
+      }),
+    [probes, built],
+  );
+  useFrame(({ camera, size }) => {
+    probes.forEach((probe, k) => {
+      const node = marks.get(probe.ref);
+      const place = places[k];
+      if (node === undefined) return;
+      if (place === null || place === undefined) {
+        node.style.visibility = "hidden";
+        return;
+      }
+      point.copy(place).project(camera);
+      if (point.z > 1) {
+        node.style.visibility = "hidden";
+        return;
+      }
+      const x = Math.max(6, Math.min(size.width - 6, ((point.x + 1) / 2) * size.width));
+      const y = Math.max(10, Math.min(size.height - 10, ((1 - point.y) / 2) * size.height));
+      node.style.transform = `translate(${x - 5}px, ${y - 5}px)`;
+      node.style.visibility = "visible";
+      const label = node.lastElementChild as HTMLElement | null;
+      if (label !== null) label.style.left = x + 14 + label.offsetWidth > size.width - 4 ? `${-(label.offsetWidth + 6)}px` : "14px";
+    });
+  });
+  return null;
+}
+
+/** The room left of `right`, right of `left`, and between `top` and `bottom`, or null when it is
+ * the whole box. */
+/** The rooms, rounded to whole pixels, as one string, so a move under 1 px measures as no move. */
+function roomsKey(rooms: readonly Rect[]): string {
+  return rooms.map(({ x, y, width, height }) => [x, y, width, height].map(Math.round).join(",")).join(" ");
+}
+
+interface DeskProps {
+  scene: SceneMessage;
+  source: SessionSource;
+  send: (command: Command, reportRefusal?: boolean) => Promise<Reply | null>;
+  desk: Desk;
+  dispatch: (action: DeskAction) => void;
+  phone: boolean;
+  size: { width: number; height: number };
+  probes: readonly Probe[];
+  setProbes: (next: (list: readonly Probe[]) => readonly Probe[]) => void;
+  probing: boolean;
+  setProbing: (on: boolean) => void;
+  marks: Map<Ref, HTMLElement>;
+  unread: Readonly<Partial<Record<CardId, number>>>;
+  bar: ReactNode;
+  pad: ReactNode;
+  onFree: (free: Rect[] | null) => void;
+}
+
+/** The play bar, the rails of cards, the chips and the probe markers. It reads `get` for the
+ * Part and Probes cards, so those reads redraw only this layer. */
+function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, setProbes, probing, setProbing, marks, unread, bar, pad, onFree }: DeskProps) {
+  const part = desk.selected;
+  const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
+  const pins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
+  const refs = useMemo(() => {
+    const list: Ref[] = partOpen && part !== null ? [part, ...pins.map((name) => `${part}.${name}` as Ref)] : [];
+    for (const { ref } of probes) if (!list.includes(ref)) list.push(ref);
+    return list;
+  }, [partOpen, part, pins, probes]);
+  const reads = useTraced(source, refs, [...PART_FIELDS.map(({ field }) => field)], READ_MS);
+
+  const [left, setLeft] = useState<HTMLElement | null>(null);
+  const [right, setRight] = useState<HTMLElement | null>(null);
+  const leftHeight = useSize(left).height;
+  const rightHeight = useSize(right).height;
+  const folds = useMemo(
+    () => new Set([...squeezed(desk, "left", leftHeight), ...squeezed(desk, "right", rightHeight)]),
+    [desk, leftHeight, rightHeight],
+  );
+  const cardNodes = useRef(new Map<CardId, HTMLElement>());
+  const playBar = useRef<HTMLElement | null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const [padBox, setPadBox] = useState<HTMLDivElement | null>(null);
+  const padHeight = useSize(padBox).height;
+  const one = useRef<HTMLDivElement>(null);
+  const free = useRef<Rect[] | null>(null);
+
+  // The room the cards leave, measured after each layout and whenever a card's size changes.
+  const measure = useCallback(() => {
+    const { width, height } = size;
+    if (width === 0) return;
+    const box = bottom.current?.offsetParent?.getBoundingClientRect();
+    if (box === undefined) return;
+    const rect = (node: Element | null | undefined) => {
+      const at = node?.getBoundingClientRect();
+      return at === undefined || at.width === 0 ? null : { left: at.left - box.left, right: at.right - box.left, top: at.top - box.top, bottom: at.bottom - box.top };
+    };
+    const padAt = rect(padBox?.firstElementChild);
+    const cardsShow = !desk.sceneOnly && (phone ? phoneCard(desk) !== null : railCards(desk, "left").length + railCards(desk, "right").length > 0);
+    let next: Rect[] | null = null;
+    if (cardsShow || padAt !== null) {
+      const floor = Math.min(rect(bottom.current)?.top ?? height, phone ? (padAt?.top ?? height) : height);
+      if (phone) {
+        const top = rect(one.current)?.bottom ?? rect(playBar.current)?.bottom ?? 0;
+        next = [{ x: 0, y: top, width, height: Math.max(0, floor - top) }];
+      } else {
+        // Each rail's cards as one box, and the pad. The rooms around them are where the board
+        // may go, and the camera picks the one that shows it largest.
+        const stack = (rail: Rail): Rect | null => {
+          const boxes = railCards(desk, rail)
+            .map((card) => rect(cardNodes.current.get(card)))
+            .filter((box) => box !== null);
+          if (boxes.length === 0) return null;
+          const left = Math.min(...boxes.map((box) => box.left));
+          const top = Math.min(...boxes.map((box) => box.top));
+          return { x: left, y: top, width: Math.max(...boxes.map((box) => box.right)) - left, height: Math.max(...boxes.map((box) => box.bottom)) - top };
+        };
+        const covered = [stack("left"), stack("right"), padAt === null ? null : { x: padAt.left, y: padAt.top, width: padAt.right - padAt.left, height: padAt.bottom - padAt.top }];
+        next = freeRooms({ x: 0, y: 0, width, height: floor }, covered.filter((box) => box !== null));
+      }
+    }
+    const was = free.current;
+    if (was === next || (was !== null && next !== null && roomsKey(was) === roomsKey(next))) return;
+    free.current = next;
+    onFree(next);
+  }, [desk, left, onFree, padBox, phone, right, size]);
+  useLayoutEffect(measure);
+  useEffect(() => {
+    const observer = new ResizeObserver(() => measure());
+    for (const node of [left, right, bottom.current, padBox, one.current, playBar.current]) if (node) observer.observe(node);
+    for (const node of cardNodes.current.values()) observer.observe(node);
+    return () => observer.disconnect();
+  });
+
+  const pin = useCallback((ref: Ref) => setProbes((list) => pinProbe(list, { ref })), [setProbes]);
+  const unpin = useCallback((ref: Ref) => setProbes((list) => list.filter((probe) => probe.ref !== ref)), [setProbes]);
+  const body = (card: CardId) => {
+    switch (card) {
+      case "part":
+        return <PartBody part={part} pin={pin} pins={pins} reads={reads} scene={scene} source={source} />;
+      case "probes":
+        return <ProbesBody probes={probes} probing={probing} reads={reads} setProbing={setProbing} unpin={unpin} />;
+      case "inputs":
+        return <InputsBody scene={scene} send={send} source={source} />;
+      case "serial":
+        return <SerialBody source={source} />;
+      case "warnings":
+        return <WarningsBody source={source} />;
+      case "network":
+        return <Placeholder why="Packets the firmware sends or receives over a network." />;
+      case "output":
+        return <Placeholder why="What the session prints besides serial, such as a log of the commands it ran." />;
+    }
+  };
+  const drop = (card: CardId) => (x: number, y: number) => {
+    const box = bottom.current?.offsetParent?.getBoundingClientRect();
+    if (box === undefined) return;
+    const rail: Rail = x - box.left < box.width / 2 ? "left" : "right";
+    const before = railCards(desk, rail).find((each) => {
+      if (each === card) return false;
+      const at = cardNodes.current.get(each)?.getBoundingClientRect();
+      return at !== undefined && y < at.top + at.height / 2;
+    });
+    dispatch({ type: "move", card, rail, before: before ?? null });
+  };
+  const card = (id: CardId, wide: boolean, extra = "") => {
+    const squeezedNow = folds.has(id);
+    return (
+      <Card
+        badge={unread[id] ?? 0}
+        className={extra}
+        folded={desk.cards[id] === "folded" || (wide && squeezedNow)}
+        id={id}
+        key={id}
+        nodeRef={(node) => {
+          if (node === null) cardNodes.current.delete(id);
+          else cardNodes.current.set(id, node);
+        }}
+        onClose={() => dispatch({ type: "close", card: id })}
+        onDrop={drop(id)}
+        onFold={() => dispatch(squeezedNow && wide ? { type: "raise", card: id } : { type: "fold", card: id })}
+        onSwap={() => dispatch({ type: "swap", card: id })}
+        title={id === "part" && part !== null ? part : CARDS[id].title}
+        wide={wide}
+      >
+        {body(id)}
+      </Card>
+    );
+  };
+  const railWidth = Math.round(Math.min(380, Math.max(260, size.width * 0.3)));
+  const gutter = phone ? 8 : 12;
+  const solo = phone ? phoneCard(desk) : null;
+  const hide = desk.sceneOnly;
+  return (
+    <>
+      {probes.map(({ ref }, k) => {
+        const reading = reads.got.get(ref);
+        const value = probeValue(reading);
+        return (
+          <div
+            className="pointer-events-none absolute left-0 top-0 z-[5]"
+            data-testid="probe-mark"
+            key={ref}
+            ref={(node) => {
+              if (node === null) marks.delete(ref);
+              else marks.set(ref, node);
+            }}
+            style={{ visibility: "hidden" }}
+          >
+            <span className="block h-2.5 w-2.5 rounded-full border-2 border-black/40" style={{ background: PROBE_COLOURS[k % PROBE_COLOURS.length] }} />
+            <span className="absolute left-3.5 top-[-4px] whitespace-nowrap rounded border border-orbe-line bg-orbe-panel px-1.5 font-orbe-mono text-[11px] leading-[18px] text-orbe-fg">
+              {ref} <span className={value === null ? "text-orbe-warn" : ""}>{reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}</span>
+            </span>
+          </div>
+        );
+      })}
+      {hide ? null : (
+        <div className="pointer-events-none absolute z-10 flex flex-col gap-2" style={{ top: gutter, left: gutter, right: phone ? gutter : railWidth + 2 * gutter }}>
+          <PlayBar
+            nodeRef={(node) => {
+              playBar.current = node;
+            }}
+            send={send}
+            source={source}
+          />
+          {solo === null ? null : (
+            <div className="pointer-events-none flex min-h-0 flex-col" ref={one} style={{ maxHeight: Math.round(size.height * PHONE_CARD_SHARE) }}>
+              {card(solo, false, "max-h-full")}
+            </div>
+          )}
+        </div>
+      )}
+      {hide || phone ? null : (
+        <>
+          <div className="pointer-events-none absolute z-10 flex flex-col justify-end" ref={setLeft} style={{ left: gutter, top: 64, bottom: 56, width: railWidth }}>
+            <div className="flex max-h-full min-h-0 flex-col gap-2 empty:hidden" data-rail="left">
+              {railCards(desk, "left").map((id) => card(id, true))}
+            </div>
+          </div>
+          <div className="pointer-events-none absolute z-10 flex flex-col" ref={setRight} style={{ right: gutter, top: gutter, bottom: 56 + (padHeight > 0 ? padHeight + 8 : 0), width: railWidth }}>
+            <div className="flex max-h-full min-h-0 flex-col gap-2 empty:hidden" data-rail="right">
+              {railCards(desk, "right").map((id) => card(id, true))}
+            </div>
+          </div>
+        </>
+      )}
+      <div className="pointer-events-none absolute z-20 flex flex-col items-end" ref={setPadBox} style={{ right: gutter, bottom: phone ? 52 : 56 }}>
+        {pad}
+      </div>
+      <div className="pointer-events-none absolute z-20 flex items-center gap-2" ref={bottom} style={{ left: gutter, right: gutter, bottom: gutter }}>
+        <div className="min-w-0 flex-1">{hide ? null : <ChipRow desk={desk} dispatch={dispatch} phone={phone} unread={unread} />}</div>
+        {bar}
+      </div>
+    </>
+  );
+}
+
 export interface ViewerProps {
   readonly source: SessionSource;
   /** Called once the canvas has its renderer, scene and camera. */
   readonly onCreated?: (state: RootState) => void;
-  /** A wheel scrolls the page, and zooms only with Ctrl or ⌘. One finger scrolls the page.
-   * Two fingers orbit and zoom. The viewer's own page leaves this off. */
+  /** A wheel scrolls the page, and zooms only with Ctrl or ⌘. One finger scrolls the page,
+   * unless it lands on a dial, a glass or a button. Two fingers orbit and zoom. The site starts
+   * with every card closed. The viewer's own page leaves this off. */
   readonly pageScroll?: boolean;
 }
 
 const HINT_MS = 1600;
 
-const hintStyle = {
-  position: "absolute",
-  left: "50%",
-  bottom: 16,
-  transform: "translateX(-50%)",
-  zIndex: 2,
-  maxWidth: "calc(100% - 24px)",
-  pointerEvents: "none",
-  padding: "6px 10px",
-  background: "var(--stage-label-bg, rgba(20, 22, 26, 0.92))",
-  color: "var(--stage-label-fg, #e6ebf2)",
-  border: "1px solid var(--stage-label-border, #3a3f47)",
-  font: "12px ui-monospace, monospace",
-  whiteSpace: "nowrap",
-} as const;
+const KEYS = new Set(["t", "h", "f", "p", "escape"]);
 
-/** Draws the session's scene and its frames, and sends presses, `set`, `play` and `pause` back. `T`
- * toggles the top view. */
+/** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
+ * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
+ * the scene and `P` the probe. */
 export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
+  const surface: Surface = pageScroll ? "site" : "cli";
   const stage = useStageTheme();
-  const box = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const size = useSize(box);
+  const phone = size.width > 0 && size.width < PHONE_PX;
   const [hint, setHint] = useState<string | null>(null);
   const [scene, setScene] = useState<SceneMessage | null>(null);
+  const [live, setLive] = useState(false);
+  const [built, setBuilt] = useState<BuiltScene | null>(null);
   const [mode, setMode] = useState<CameraMode>("tilted");
   const frame = useRef<FrameMessage | null>(null);
   const ledPeak = useRef<number[]>([]);
@@ -748,15 +536,39 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
   const [sendErrors, setSendErrors] = useState<readonly string[]>([]);
   const [closed, setClosed] = useState<string | null>(null);
   const framing = useMemo(createFramingStore, []);
-  const onBuilt = useCallback(
-    (built: BuiltScene) => {
-      setPartErrors(built.errors);
-      framing.set(drawnBoxes(built));
-    },
-    [framing]
+  const pad = useMemo(createCameraPad, []);
+  const claim = useMemo(() => ({ current: false }), []);
+  const marks = useMemo(() => new Map<Ref, HTMLElement>(), []);
+  const [free, setFree] = useState<Rect[] | null>(null);
+
+  const deskKey = `orbe-viewer-desk-${surface}`;
+  const [desk, dispatch] = useReducer(deskReducer, surface, (from: Surface) => readDesk(stored.get(`orbe-viewer-desk-${from}`), from));
+  useEffect(() => stored.set(deskKey, JSON.stringify(desk)), [desk, deskKey]);
+  const deskNow = useRef(desk);
+  deskNow.current = desk;
+  const probesKey = `orbe-viewer-probes-${surface}`;
+  const [probes, setProbeList] = useState<readonly Probe[]>(() => readProbes(stored.get(probesKey)));
+  const setProbes = useCallback(
+    (next: (list: readonly Probe[]) => readonly Probe[]) =>
+      setProbeList((list) => {
+        const after = next(list);
+        stored.set(probesKey, JSON.stringify(after));
+        return after;
+      }),
+    [probesKey],
   );
-  const worldControls = useMemo(() => (scene?.world ?? []).map(worldControl), [scene]);
-  const paramControls = useMemo(() => (scene?.params ?? []).map(paramControl), [scene]);
+  const [probing, setProbing] = useState(false);
+  const [preview, setPreview] = useState<Pick | null>(null);
+  const [unread, setUnread] = useState<Partial<Record<CardId, number>>>({});
+
+  const onBuilt = useCallback(
+    (next: BuiltScene) => {
+      setPartErrors(next.errors);
+      setBuilt(next);
+      framing.set(drawnBoxes(next));
+    },
+    [framing],
+  );
   const send = useCallback(
     (command: Command, reportRefusal = true): Promise<Reply | null> => {
       const fail = (why: string) => {
@@ -772,10 +584,10 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
         (error: unknown) => {
           fail(error instanceof Error ? error.message : String(error));
           return null;
-        }
+        },
       );
     },
-    [source]
+    [source],
   );
 
   useEffect(
@@ -786,6 +598,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           ledPeak.current = [];
           screens.current = [];
           setSendErrors([]);
+          setUnread({});
           setScene(message);
         } else if (message.type === "frame") {
           const peaks = ledPeak.current;
@@ -795,49 +608,119 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           for (const [channel, image] of (message.screens ?? []).entries()) {
             if (image !== null) screens.current[channel] = image;
           }
+          const before = frame.current;
           frame.current = message;
+          setLive(true);
+          // What arrived while its card was out of sight.
+          const wide = (box?.offsetWidth ?? PHONE_PX) >= PHONE_PX;
+          const lines = message.serial !== undefined && message.serial.replace !== true ? Math.max(1, message.serial.text.split("\n").length - 1) : 0;
+          const warned = before === null ? 0 : Math.max(0, message.diagnostics - before.diagnostics);
+          const missed: Partial<Record<CardId, number>> = {};
+          if (lines > 0 && message.serial?.text !== "" && !shows(deskNow.current, "serial", !wide)) missed.serial = lines;
+          if (warned > 0 && !shows(deskNow.current, "warnings", !wide)) missed.warnings = warned;
+          if (Object.keys(missed).length > 0) {
+            setUnread((now) => {
+              const next = { ...now };
+              for (const [card, count] of Object.entries(missed) as [CardId, number][]) next[card] = (next[card] ?? 0) + count;
+              return next;
+            });
+          }
         } else {
           setClosed(message.reason);
         }
       }),
-    [source]
+    [source, box],
   );
+  // A card that shows has nothing unread.
+  useEffect(() => {
+    setUnread((now) => {
+      const seen = (Object.keys(now) as CardId[]).filter((card) => (now[card] ?? 0) > 0 && shows(desk, card, phone));
+      if (seen.length === 0) return now;
+      const next = { ...now };
+      for (const card of seen) next[card] = 0;
+      return next;
+    });
+  }, [desk, phone]);
+  // A part or probe the new scene does not have is dropped.
+  useEffect(() => {
+    if (scene === null) return;
+    const has = (ref: Ref) => instanceAt(scene, ref.slice(1).split(".").slice(0, 1)) !== undefined;
+    if (desk.selected !== null && instanceAt(scene, desk.selected.slice(1).split(".")) === undefined) dispatch({ type: "select", part: null });
+    setProbeList((list) => (list.every((probe) => has(probe.ref)) ? list : list.filter((probe) => has(probe.ref))));
+    // Only a new scene drops them.
+  }, [scene]);
+
+  const onPick = useCallback(
+    (pick: Pick) => {
+      if (!probing) {
+        dispatch({ type: "select", part: pick.part });
+        return;
+      }
+      if (pick.touch) {
+        setPreview(pick);
+        return;
+      }
+      setProbes((list) => pinProbe(list, { ref: pick.ref, at: pick.at }));
+      dispatch({ type: "raise", card: "probes" });
+    },
+    [probing, setProbes],
+  );
+  const pinPreview = () => {
+    if (preview === null) return;
+    setProbes((list) => pinProbe(list, { ref: preview.ref, at: preview.at }));
+    dispatch({ type: "raise", card: "probes" });
+    setPreview(null);
+  };
+  useEffect(() => {
+    if (!probing) setPreview(null);
+  }, [probing]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLInputElement) return;
-      if (event.key === "t" || event.key === "T") setMode((current) => (current === "top" ? "tilted" : "top"));
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable=true]") != null || event.ctrlKey || event.metaKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (!KEYS.has(key)) return;
+      if (key === "t") setMode((current) => (current === "top" ? "tilted" : "top"));
+      else if (key === "h") dispatch({ type: "sceneOnly", on: !deskNow.current.sceneOnly });
+      else if (key === "f") pad.reframe();
+      else if (key === "p") setProbing((on) => !on);
+      else if (key === "escape") {
+        if (preview !== null) setPreview(null);
+        else if (probing) setProbing(false);
+        else if (deskNow.current.selected !== null) dispatch({ type: "select", part: null });
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [pad, preview, probing]);
 
   useEffect(() => {
-    if (!pageScroll) return;
-    const node = box.current;
-    if (node === null) return;
+    if (!pageScroll || box === null) return;
     let timer = 0;
     const show = (text: string) => {
       setHint(text);
       window.clearTimeout(timer);
       timer = window.setTimeout(() => setHint(null), HINT_MS);
     };
+    const canvas = () => box.querySelector("canvas");
     // Capture runs before OrbitControls' listener on the canvas, which would cancel the scroll.
     const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.metaKey) return;
+      if (event.ctrlKey || event.metaKey || event.target !== canvas()) return;
       event.stopPropagation();
       show("Ctrl + scroll to zoom");
     };
     let finger: { id: number; x: number; y: number } | null = null;
     const onPointerDown = (event: PointerEvent) => {
-      if (event.pointerType !== "touch") return;
-      if (!event.isPrimary) {
-        finger = null;
-        return;
-      }
-      finger = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      if (event.pointerType !== "touch" || event.target !== canvas()) return;
+      finger = event.isPrimary ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
     };
     const onPointerMove = (event: PointerEvent) => {
       if (finger === null || event.pointerId !== finger.id) return;
+      if (claim.current) {
+        finger = null;
+        return;
+      }
       const dx = event.clientX - finger.x;
       const dy = event.clientY - finger.y;
       if (dx * dx + dy * dy < 64) return;
@@ -847,110 +730,131 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
     const onPointerEnd = (event: PointerEvent) => {
       if (finger?.id === event.pointerId) finger = null;
     };
-    // The canvas does not inherit touch-action. OrbitControls sets none on its element, not always
-    // on the canvas, so a finger on the canvas would still miss the page.
-    const paintCanvas = () => {
-      for (const canvas of node.querySelectorAll("canvas")) {
-        if (canvas.style.touchAction !== "pan-y") canvas.style.touchAction = "pan-y";
-      }
-    };
-    paintCanvas();
-    const observer = new MutationObserver(paintCanvas);
-    observer.observe(node, { childList: true, subtree: true });
-    node.addEventListener("wheel", onWheel, { capture: true });
-    node.addEventListener("pointerdown", onPointerDown, { capture: true });
-    node.addEventListener("pointermove", onPointerMove, { capture: true });
-    node.addEventListener("pointerup", onPointerEnd, { capture: true });
-    node.addEventListener("pointercancel", onPointerEnd, { capture: true });
+    box.addEventListener("wheel", onWheel, { capture: true });
+    box.addEventListener("pointerdown", onPointerDown, { capture: true });
+    box.addEventListener("pointermove", onPointerMove, { capture: true });
+    box.addEventListener("pointerup", onPointerEnd, { capture: true });
+    box.addEventListener("pointercancel", onPointerEnd, { capture: true });
     return () => {
-      observer.disconnect();
       window.clearTimeout(timer);
-      node.removeEventListener("wheel", onWheel, { capture: true });
-      node.removeEventListener("pointerdown", onPointerDown, { capture: true });
-      node.removeEventListener("pointermove", onPointerMove, { capture: true });
-      node.removeEventListener("pointerup", onPointerEnd, { capture: true });
-      node.removeEventListener("pointercancel", onPointerEnd, { capture: true });
+      box.removeEventListener("wheel", onWheel, { capture: true });
+      box.removeEventListener("pointerdown", onPointerDown, { capture: true });
+      box.removeEventListener("pointermove", onPointerMove, { capture: true });
+      box.removeEventListener("pointerup", onPointerEnd, { capture: true });
+      box.removeEventListener("pointercancel", onPointerEnd, { capture: true });
     };
-  }, [pageScroll]);
+  }, [box, claim, pageScroll]);
 
+  const created = useCallback(
+    (state: RootState) => {
+      // The first frame is the stage's colour, never the renderer's black.
+      state.gl.setClearColor(new Color(stage.background));
+      onCreated?.(state);
+    },
+    // The backdrop keeps the colour after this.
+    [onCreated],
+  );
+
+  const bar = <ViewBar desk={desk} dispatch={dispatch} mode={mode} pad={pad} sceneOnlyOnly={!live} setMode={setMode} />;
+  const padView = desk.pad ? <CameraPadView pad={pad} top={mode === "top"} /> : null;
   return (
     <div
+      className="relative h-full w-full overflow-hidden"
       data-testid="viewer"
-      ref={box}
-      style={{ position: "relative", width: "100%", height: "100%", touchAction: pageScroll ? "pan-y" : "none" }}
+      data-surface={surface}
+      ref={setBox}
+      style={{ touchAction: pageScroll ? "pan-y" : "none", background: stage.background }}
     >
       <ShowError>
         {/* The effect composer forces tone mapping off. Bloom reads only the LED glow meshes. */}
-        <Canvas dpr={[1, 1.75]} flat gl={{ antialias: false, alpha: false }} onCreated={onCreated}>
+        <Canvas dpr={[1, 1.75]} flat gl={{ antialias: false, alpha: false }} onCreated={created}>
           <StageBackdrop color={stage.background} />
-          <CameraRig framing={framing} mode={mode} pageScroll={pageScroll} />
+          <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
+          <ProbeMarks built={built} marks={marks} probes={probes} />
           {scene === null ? null : (
             <Suspense fallback={null}>
               <SceneView
+                claim={claim}
                 colours={stage}
                 frame={frame}
                 hover={hover}
                 ledPeak={ledPeak}
-                screens={screens}
                 onBuilt={onBuilt}
+                onPick={onPick}
+                outlines={!desk.sceneOnly}
+                probing={probing}
                 scene={scene}
+                screens={screens}
+                selected={desk.selected}
                 send={send}
               />
             </Suspense>
           )}
         </Canvas>
       </ShowError>
-      <Errors errors={[...partErrors, ...sendErrors]} />
-      {closed === null ? (
-        <div
-          style={{
-            position: "absolute",
-            top: 12,
-            left: 12,
-            width: "calc(100% - 24px)",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "flex-start",
-            gap: 8,
-            pointerEvents: "none",
-          }}
-        >
-          <Controls send={send} source={source} />
-          <SerialStrip source={source} />
-          {worldControls.length === 0 ? null : (
-            <SliderPanel
-              controls={worldControls}
-              values={worldValues}
-              name="world"
-              still="the world stays as it is"
-              send={send}
-              source={source}
-            />
-          )}
-          {paramControls.length === 0 ? null : (
-            <SliderPanel
-              controls={paramControls}
-              values={paramValues}
-              name="params"
-              still="each input stays where it is"
-              groupByPart
-              send={send}
-              source={source}
-            />
-          )}
+      {built === null && closed === null ? (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center font-orbe-mono text-[12px] text-orbe-muted" data-testid="loading">
+          {scene === null ? "Waiting for the session…" : "Loading the scene…"}
         </div>
       ) : null}
+      <Errors errors={[...partErrors, ...sendErrors]} />
+      {closed === null && scene !== null && live ? (
+        <DeskLayer
+          bar={bar}
+          desk={desk}
+          dispatch={dispatch}
+          marks={marks}
+          onFree={setFree}
+          pad={padView}
+          phone={phone}
+          probes={probes}
+          probing={probing}
+          scene={scene}
+          send={send}
+          setProbes={setProbes}
+          setProbing={setProbing}
+          size={size}
+          source={source}
+          unread={unread}
+        />
+      ) : closed === null ? (
+        <>
+          <div className="pointer-events-none absolute z-20 flex flex-col items-end" style={{ right: 12, bottom: 56 }}>
+            {padView}
+          </div>
+          <div className="pointer-events-none absolute bottom-3 right-3 z-20">{bar}</div>
+        </>
+      ) : null}
       {closed === null ? null : (
-        <div
-          data-testid="closed"
-          style={{ ...overlay, inset: 0, display: "grid", placeItems: "center", background: "rgba(16, 17, 20, 0.8)", color: "#e6ebf2" }}
-        >
+        <div className="absolute inset-0 z-40 grid place-items-center bg-[rgba(16,17,20,0.8)] p-4 font-orbe-mono text-[13px] text-[#e6ebf2]" data-testid="closed">
           {`the session ended: ${closed}`}
         </div>
       )}
-      <HoverLabel hover={hover} />
+      {probing && closed === null ? (
+        <div className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-full border border-orbe-probe/60 bg-orbe-panel px-3 py-1 font-orbe-mono text-[11px] text-orbe-probe" data-testid="probing">
+          probe: {phone || pageScroll ? "tap" : "click"} a pin, a hole or a part · Esc ends
+        </div>
+      ) : null}
+      {preview === null ? null : (
+        <Tip box={box} interactive testid="probe-tip" x={preview.x} y={preview.y}>
+          <div className="flex items-center gap-2">
+            <span>{preview.ref}</span>
+            <button aria-label="Cancel" className="ml-auto grid h-6 w-6 place-items-center rounded text-orbe-muted hover:text-orbe-fg" onClick={() => setPreview(null)} type="button">
+              ×
+            </button>
+          </div>
+          <ReadLine refName={preview.ref} source={source} />
+          <button className="mt-1 h-8 w-full rounded border border-orbe-probe/60 bg-orbe-probe/15 text-orbe-probe" data-testid="probe-pin" onClick={pinPreview} type="button">
+            ⌖ Pin this probe
+          </button>
+        </Tip>
+      )}
+      <HoverLabel box={box} hover={hover} probing={probing} source={source} />
       {hint === null ? null : (
-        <div data-testid="gesture-hint" style={hintStyle}>
+        <div
+          className="pointer-events-none absolute bottom-16 left-1/2 z-30 max-w-[calc(100%-24px)] -translate-x-1/2 whitespace-nowrap rounded-md border border-orbe-line bg-orbe-panel px-2.5 py-1.5 font-orbe-mono text-[12px] text-orbe-fg"
+          data-testid="gesture-hint"
+        >
           {hint}
         </div>
       )}

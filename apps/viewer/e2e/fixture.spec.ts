@@ -1,5 +1,5 @@
 import type { Browser, BrowserContext, CDPSession, Page } from "@playwright/test";
-import { collectLogs, expect, pointOn, rendersDir, shot, test, textOf, waitState } from "../../../e2e/support";
+import { collectLogs, expect, pointOn, rendersDir, shot, startCards, test, textOf, viewSettled, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 const near = (a: number[], b: number[], tolerance = 1e-3) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
@@ -8,6 +8,8 @@ const SWITCH: Record<string, string> = { "@btn1": "stem", "@nano.sw_reset": "but
 /** The page with no token and no `?block=`, which runs nano-button-led in the Worker. */
 async function open(browser: Browser, base: string, { touch = false } = {}) {
   const context = await browser.newContext({ viewport: VIEW, hasTouch: touch });
+  // No card covers the scene, so a press lands where the test aims it.
+  await startCards(context, []);
   const page = await context.newPage();
   const logs = collectLogs(page, "all");
   await page.goto(`${base}/`);
@@ -271,18 +273,19 @@ function intensities(page: Page): Promise<Record<string, number>> {
 function effectDelta(page: Page, hide: boolean | "full", effect: "bloom" | "outline" = "bloom"): Promise<{ pixels: number; max: number; leds: Record<string, number> }> {
   return page.evaluate(async ([hide, effect]) => {
     const state = () => window.orbeViewer.get();
-    const findEffect = (scene: any) => {
-      let found: any;
+    // The first bloom, or every outline: the hovered part's and the selected part's.
+    const findEffects = (scene: any) => {
+      const found: any[] = [];
       const walk = (node: any) => {
         if (node === undefined || node === null) return;
         const object = node.object;
         const bloom = object?.luminanceMaterial !== undefined && typeof object.intensity === "number";
         const outline = object?.visibleEdgeColor !== undefined && object?.blendMode?.opacity !== undefined;
-        if (effect === "bloom" ? bloom : outline) found = object;
+        if (effect === "bloom" ? bloom && found.length === 0 : outline) found.push(object);
         for (const child of node.children ?? []) walk(child);
       };
       walk(scene.__r3f);
-      if (found === undefined) throw new Error(`no ${effect} effect`);
+      if (found.length === 0) throw new Error(`no ${effect} effect`);
       return found;
     };
     const frame = () =>
@@ -346,14 +349,13 @@ function effectDelta(page: Page, hide: boolean | "full", effect: "bloom" | "outl
       return hidden;
     };
     const { scene } = state();
-    const found = findEffect(scene);
     const hidden = hide === false ? [] : hideLeds(scene, hide === "full" ? 1 : 0);
-    const strength = effect === "bloom" ? found : found.blendMode.opacity;
+    const strengths = findEffects(scene).map((found) => (effect === "bloom" ? found : found.blendMode.opacity));
     const key = effect === "bloom" ? "intensity" : "value";
-    const before = strength[key];
+    const before = strengths.map((strength) => strength[key]);
     try {
       const on = await frame();
-      strength[key] = 0;
+      for (const strength of strengths) strength[key] = 0;
       const off = await frame();
       let energy = 0;
       let pixels = 0;
@@ -392,7 +394,9 @@ function effectDelta(page: Page, hide: boolean | "full", effect: "bloom" | "outl
       }
       return { pixels, max, leds };
     } finally {
-      strength[key] = before;
+      strengths.forEach((strength, k) => {
+        strength[key] = before[k];
+      });
       for (const node of hidden) node.visible = true;
     }
   }, [hide, effect] as const);
@@ -400,6 +404,20 @@ function effectDelta(page: Page, hide: boolean | "full", effect: "bloom" | "outl
 
 const bloomDelta = (page: Page, hide: boolean | "full") => effectDelta(page, hide, "bloom");
 const outlineDelta = (page: Page) => effectDelta(page, false, "outline");
+
+/** How many meshes each outline holds: the hovered part's, then the selected part's. */
+function outlined(page: Page): Promise<number[]> {
+  return page.evaluate(() => {
+    const sizes: number[] = [];
+    const walk = (node: any) => {
+      if (node === undefined || node === null) return;
+      if (node.object?.visibleEdgeColor !== undefined) sizes.push(node.object.selection.size);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(window.orbeViewer.get().scene.__r3f);
+    return sizes;
+  });
+}
 
 /** The session is paused and damping is off, so two frames differ only by the effect.
  * A click on the page would move the pointer, so the play control is clicked in the page. */
@@ -716,6 +734,7 @@ test.describe("viewer page", () => {
     let btnMoved = true;
     let resetHeld = false;
     let resetReleased = true;
+    let partTitle: string | null = null;
 
     test.beforeAll(async ({ browser, host }) => {
       const opened = await open(browser, host.base);
@@ -724,6 +743,9 @@ test.describe("viewer page", () => {
       await play(page);
       board = await hoverUntil(page, await pointAt(page, "@nano", [3, -6, 4.2]), "@nano");
       if (board !== null) await click(page, board);
+      // A click on a part selects it: the Part card reads it, and the picture moves beside it.
+      partTitle = await page.locator('[data-card="part"] header').textContent({ timeout: 10_000 });
+      await viewSettled(page);
       const mat = await pointOnMat(page);
       matHit = await hitAt(page, mat);
       await click(page, mat);
@@ -747,8 +769,13 @@ test.describe("viewer page", () => {
       await context?.close();
     });
 
-    test("clicks on the Nano's board and on the mat send nothing", () => {
-      expect({ board: board !== null, matHit, btnMoved }).toEqual({ board: true, matHit: "mat", btnMoved: false });
+    test("clicks on the Nano's board and on the mat send nothing, and the board's click selects @nano", () => {
+      expect({ board: board !== null, matHit, btnMoved, partTitle: partTitle?.includes("@nano") }).toEqual({
+        board: true,
+        matHit: "mat",
+        btnMoved: false,
+        partTitle: true,
+      });
     });
 
     test("a click on the Nano's reset button presses and releases @nano.sw_reset", () => {
@@ -950,26 +977,29 @@ test.describe("viewer page", () => {
     });
   }
 
-  test("hovering the Nano and leaving draws no outline after, and its lit LED still blooms", async ({ browser, host }) => {
+  test("hovering the Nano outlines it, a held button outlines nothing it moves over, and its lit LED still blooms", async ({ browser, host }) => {
     const { context, page, rest } = await open(browser, host.base);
     try {
       await setStageTheme(page, "dark");
-      await holdButton(page, rest);
-      await still(page);
-      const before = await expectBloomFollowsCurrent(page, "before hover");
-
-      const board = await hoverUntil(page, await pointAt(page, "@nano", [3, -6, 4.2]), "@nano");
-      expect(board).not.toBeNull();
+      const nano = await pointAt(page, "@nano", [3, -6, 4.2]);
+      expect(await hoverUntil(page, nano, "@nano")).not.toBeNull();
       const hovered = await outlineDelta(page);
       expect(hovered.pixels > 0, `the hovered Nano has no outline ${JSON.stringify(hovered)}`).toBe(true);
+
+      // A press is not a hover, and a move with the button down highlights nothing it crosses.
+      await holdButton(page, rest);
       await still(page);
+      const before = await expectBloomFollowsCurrent(page, "before the move");
+      await page.mouse.move(nano.x, nano.y, { steps: 4 });
+      await still(page);
+      expect(await label(page)).toBeNull();
+      // The lit LED changes frame to frame, so this reads what each outline holds, not pixels.
+      expect(await outlined(page)).toEqual([0, 0]);
       const after = await bloomDelta(page, false);
       const led = before.leds["@led1"] ?? 0;
       expect(led, `the button's LED did not bloom ${JSON.stringify(before)}`).toBeGreaterThan(0);
-      // The pointer travels from the button to the Nano, so the camera yaws and the peak changes.
-      expect(after.leds["@led1"], `@led1's bloom after a hover ${JSON.stringify(after)}`).toBeGreaterThan(0);
+      expect(after.leds["@led1"], `@led1's bloom after the move ${JSON.stringify(after)}`).toBeGreaterThan(0);
 
-      // Releasing first: a move with the button down orbits the camera, so the pose would not stick.
       await page.mouse.up();
       await orbit(page, 23, 90);
       expect(await hoverUntil(page, await pointAt(page, "@nano", [3, -6, 4.2]), "@nano")).not.toBeNull();
