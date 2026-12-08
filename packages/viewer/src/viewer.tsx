@@ -535,7 +535,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
               {offer ? (
                 <span className="text-orbe-muted">pick a pin</span>
               ) : (
-                <span className={value === null ? "text-orbe-warn" : ""}>{reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}</span>
+                <span className={reading !== undefined && value === null ? "text-orbe-warn" : ""}>{reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}</span>
               )}
             </span>
           </div>

@@ -8,14 +8,16 @@ const scene = { type: "scene" } as unknown as SceneMessage;
 const frame = (t_ps: number, state: FrameState = "paused", seq = 0): FrameMessage =>
   ({ type: "frame", seq, t_ps, state, pins: [], led_a: [], switches: [], pixel_rgb: [], diagnostics: 0 }) as FrameMessage;
 
-/** A session whose `get @ldr` answers with `volts`, each reply held until `answer` runs. */
-function session() {
+/** A session whose `get @ldr` answers with `volts`, each reply held until `answer` runs. With
+ * `replay`, it sends each new listener the scene it shows, as a real source does. */
+function session({ replay = false } = {}) {
   const listeners = new Set<(message: ToViewer) => void>();
   const pending: (() => void)[] = [];
   const state = { volts: 4.154, asked: 0 };
   const source: SessionSource = {
     subscribe(listener) {
       listeners.add(listener);
+      if (replay) listener(scene);
       return () => listeners.delete(listener);
     },
     send: () => Promise.reject(new Error("unused")),
@@ -102,6 +104,20 @@ describe("ReadRounds", () => {
     const asked = live.state.asked;
     await vi.advanceTimersByTimeAsync(1000);
     expect(live.state.asked).toBe(asked);
+    stop();
+  });
+
+  test("the scene a source sends a new listener is the circuit already shown, so it resets nothing", async () => {
+    // A pin filter that changes the refs read starts new rounds on the same session.
+    const live = session({ replay: true });
+    let resets = 0;
+    const shown: number[] = [];
+    const stop = new ReadRounds(live.source, ["@ldr.a"], 100, live.readOne, (got) => shown.push((got.get("@ldr.a") as { value: { v: number } }).value.v), () => (resets += 1)).start();
+    await live.answer();
+    expect({ resets, shown }).toEqual({ resets: 0, shown: [4.154] });
+    // A scene that comes later is a new circuit.
+    live.emit(scene);
+    expect(resets).toBe(1);
     stop();
   });
 

@@ -146,16 +146,33 @@ export function Trace({ values, colour, height }: { values: readonly number[]; c
   );
 }
 
-/** A value with its trace to the left and its low to high under it. */
-function TracedValue({ value, unit, trace, colour, big = false, testid }: { value: number | null; unit: string; trace: readonly number[]; colour: string; big?: boolean; testid?: string }) {
+/** A value with its trace to the left and its low to high under it. A value not read yet shows
+ * as on its way, and one `get` replied without as missing. */
+function TracedValue({
+  value,
+  pending = false,
+  unit,
+  trace,
+  colour,
+  big = false,
+  testid,
+}: {
+  value: number | null;
+  pending?: boolean;
+  unit: string;
+  trace: readonly number[];
+  colour: string;
+  big?: boolean;
+  testid?: string;
+}) {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2">
       <div className="min-w-6 flex-1">
         <Trace colour={colour} height={big ? 22 : 12} values={trace} />
       </div>
       <div className={`flex shrink-0 flex-col items-end ${big ? "w-[8.5rem]" : "w-[4.75rem]"}`}>
-        <span className={`tabular-nums leading-tight ${big ? "text-[15px]" : "text-[12px]"} ${value === null ? "text-orbe-warn" : "text-orbe-fg"}`} data-testid={testid}>
-          {value === null ? "missing" : fmt(value, unit)}
+        <span className={`tabular-nums leading-tight ${big ? "text-[15px]" : "text-[12px]"} ${pending ? "text-orbe-muted" : value === null ? "text-orbe-warn" : "text-orbe-fg"}`} data-testid={testid}>
+          {pending ? "…" : value === null ? "missing" : fmt(value, unit)}
         </span>
         {big && trace.length > 1 ? <span className="max-w-full truncate text-[10px] leading-3 text-orbe-muted">{rangeText(trace, unit)}</span> : null}
       </div>
@@ -260,7 +277,7 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
             return (
               <li className="flex items-center gap-2 py-0.5" key={name} title={reading !== undefined && !reading.ok ? reading.message : undefined}>
                 <span className="w-[4.5rem] shrink-0 truncate text-orbe-muted" title={name}>{name}</span>
-                <TracedValue colour="#9aa1ab" trace={trace(ref, "v")} unit="V" value={v} />
+                <TracedValue colour="#9aa1ab" pending={reading === undefined} trace={trace(ref, "v")} unit="V" value={v} />
                 <button
                   aria-label={`Probe ${ref}`}
                   className="grid h-6 w-6 shrink-0 place-items-center rounded text-orbe-probe hover:bg-orbe-field disabled:opacity-30"

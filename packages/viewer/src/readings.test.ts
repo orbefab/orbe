@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import type { FrameMessage, Reply, SceneMessage } from "./protocol";
-import { findPins, fmt, frameReadings, gotField, gotOf, gotRows, keepProbes, PIN_ROWS, pinProbe, pinsOf, pinsToOffer, probeValue, rangeText, readProbes, repinProbe, Traces, TRACE_READS, unstack } from "./readings";
+import type { FrameMessage, Ref, Reply, SceneMessage } from "./protocol";
+import { findPins, fmt, frameReadings, type Got, gotField, gotOf, gotRows, keepProbes, keepRead, PIN_ROWS, pinProbe, pinsOf, pinsToOffer, probeValue, rangeText, readProbes, repinProbe, Traces, TRACE_READS, unstack } from "./readings";
 
 const reply = (data: unknown): Reply => ({ ok: true, data, session: "s", state: "paused", t_ps: 0 });
 
@@ -131,4 +131,23 @@ test("a new scene keeps the probes whose part it still has, at any depth", () =>
   expect(keepProbes(list, has)).toEqual([{ ref: "@rled" }, { ref: "@trim.wiper" }, { ref: "@nano.icsp.MISO" }]);
   const all = (_ref: string) => true;
   expect(keepProbes(list, all)).toBe(list);
+});
+
+test("a pin filter that changes the refs read keeps each reading still asked for, and drops the rest", () => {
+  const pin = (v: number): Got => ({ ok: true, kind: "pin", value: { v } });
+  const read = new Map<Ref, Got>([
+    ["@board", { ok: true, kind: "part", value: {} }],
+    ["@board.GPIO0", pin(0)],
+    ["@board.GPIO4", pin(0.4676)],
+    ["@r1", { ok: true, kind: "part", value: { v: 9.943e-6, i: 45.19e-9, p: 0.449e-12 } }],
+  ]);
+  // Typing `GPIO4` swaps the listed pins for GPIO4 and GPIO40 to GPIO48, while @r1 stays pinned.
+  const asked: Ref[] = ["@board", "@board.GPIO4", ...[0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => `@board.GPIO4${k}` as Ref), "@r1"];
+  const kept = keepRead(read, asked);
+  expect([...kept.keys()]).toEqual(["@board", "@board.GPIO4", "@r1"]);
+  expect(kept.get("@r1")).toBe(read.get("@r1"));
+  // A pin never read yet has no reading, so it shows as on its way rather than missing.
+  expect(kept.get("@board.GPIO40")).toBeUndefined();
+  // Nothing dropped keeps the same map, so nothing redraws.
+  expect(keepRead(read, [...read.keys(), "@led1"])).toBe(read);
 });

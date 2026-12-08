@@ -12,7 +12,8 @@ export type ReadOne = (ref: Ref) => Promise<Got>;
 /** Reads `refs` in rounds, one round in flight at a time. A round starts on every frame or scene
  * that arrived since the last round began, at most one each `period` ms of wall time while the
  * session plays. A new scene calls `reset` at once, so nothing from the old one shows, and a
- * round that began before it is dropped and read again. `start` returns the stop. */
+ * round that began before it is dropped and read again. The scene a source sends each new
+ * listener is the one it already shows, so it resets nothing. `start` returns the stop. */
 export class ReadRounds {
   /** Frames and scenes seen, and how many of them the round in flight or last read follows. */
   private seen = 0;
@@ -33,11 +34,14 @@ export class ReadRounds {
   ) {}
 
   start(): () => void {
+    let joining = true;
     const off = this.source.subscribe((message) => {
       if (message.type === "scene") {
-        this.scenes += 1;
         this.state = null;
-        this.reset();
+        if (!joining) {
+          this.scenes += 1;
+          this.reset();
+        }
       } else if (message.type === "frame") {
         this.state = message.state;
       } else {
@@ -46,6 +50,7 @@ export class ReadRounds {
       this.seen += 1;
       if (!this.busy) this.read();
     });
+    joining = false;
     if (!this.busy) this.read();
     return () => {
       this.alive = false;

@@ -48,6 +48,16 @@ export function gotField(got: Got | undefined, field: string): number | null {
   return (rawField(got, "v") ?? 0) < 0 ? -value : value;
 }
 
+/** What of `got` the cards keep when the refs they read change to `refs`, as a pin filter changes
+ * them: each ref still read keeps its last reading until the next round replaces it, so a probe
+ * or a pin that stays never blanks, and a ref not read yet has none, which shows as on its way
+ * rather than missing. The same map when nothing is dropped. */
+export function keepRead(got: ReadonlyMap<Ref, Got>, refs: readonly Ref[]): ReadonlyMap<Ref, Got> {
+  const asked = new Set(refs);
+  if ([...got.keys()].every((ref) => asked.has(ref))) return got;
+  return new Map([...got].filter(([ref]) => asked.has(ref)));
+}
+
 /** A part's voltage across, current and power, as `get` names them. */
 export const PART_FIELDS = [
   { field: "v", label: "voltage", unit: "V" },

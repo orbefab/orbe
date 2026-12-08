@@ -4,7 +4,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { FrameMessage, Ref } from "./protocol";
 import { ReadRounds } from "./read-rounds";
-import { type Got, gotField, gotOf, Traces } from "./readings";
+import { type Got, gotField, gotOf, keepRead, Traces } from "./readings";
 import type { SessionSource } from "./session";
 
 /** How often a card redraws from frames at most, in ms. */
@@ -54,7 +54,9 @@ export function getOnce(source: SessionSource, ref: Ref): Promise<Got> {
 
 /** Each of `refs` read with `get`, as {@link ReadRounds} paces it: again after every frame or
  * scene, at most every `period` ms of wall time while the session plays. A new scene empties
- * what was read at once, so a reading from the old circuit never shows. `onRound` sees each
+ * what was read at once, so a reading from the old circuit never shows, as does another session.
+ * A change of `refs` keeps the readings of those still read until their next reply, as
+ * {@link keepRead} says. `onRound` sees each
  * round's replies as they arrive, so a trace keeps every read, and `onReset` each new scene. */
 export function useGets(
   source: SessionSource,
@@ -67,9 +69,13 @@ export function useGets(
   const key = refs.join(" ");
   const round = useRef({ onRound, onReset });
   round.current = { onRound, onReset };
+  // The session the readings came from. Another one reads another circuit.
+  const readFrom = useRef(source);
   useEffect(() => {
     const list = key === "" ? [] : (key.split(" ") as Ref[]);
-    setGot(new Map());
+    const same = readFrom.current === source;
+    readFrom.current = source;
+    setGot((now) => (same ? keepRead(now, list) : new Map()));
     if (list.length === 0) return;
     const rounds = new ReadRounds(
       source,
