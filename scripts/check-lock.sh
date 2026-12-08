@@ -268,7 +268,7 @@ _check_lock_say() {
   _check_lock_said+=" ${key}"
   jobs=$(_check_lock_jobs)
   if [[ -z $jobs ]]; then
-    jobs="  older script  $(head -n 1 "${_check_lock_prefix}.holder" 2>/dev/null || echo unknown)"
+    jobs="  older script or a job still starting  $(head -n 1 "${_check_lock_prefix}.holder" 2>/dev/null || echo unknown)"
   fi
   printf '%s: %s\n%s\n' "$script" "$text" "$jobs" >&2
 }
