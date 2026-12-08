@@ -7,15 +7,28 @@ import type { ReactNode } from "react";
 import { Badge } from "./cards";
 import type { CameraMode } from "./camera-frame";
 import type { CameraPad } from "./camera-rig";
-import { type CardId, CARDS, CHIPS, type Desk, type DeskAction, shows } from "./desk";
+import { type CardId, CARDS, CHIPS, type Desk, type DeskAction, pressed } from "./desk";
 import { useRepeat } from "./hooks";
 
 /** The bar every overlay shares. */
 export const BAR = "pointer-events-auto rounded-md border border-orbe-line bg-orbe-panel text-orbe-fg shadow-[0_4px_16px_rgba(0,0,0,0.25)] backdrop-blur-sm";
 
-/** One chip per card a chip opens, pressed while its card shows, with what arrived while it was
- * out of sight. The row scrolls sideways when it is wider than its room. */
-export function ChipRow({ desk, dispatch, phone, unread }: { desk: Desk; dispatch: (action: DeskAction) => void; phone: boolean; unread: Readonly<Partial<Record<CardId, number>>> }) {
+/** One chip per card a chip opens, pressed while its card shows open, with what arrived while it
+ * was out of sight. `folds` are the cards the stage folds to their titles. The row scrolls
+ * sideways when it is wider than its room. */
+export function ChipRow({
+  desk,
+  dispatch,
+  phone,
+  folds,
+  unread,
+}: {
+  desk: Desk;
+  dispatch: (action: DeskAction) => void;
+  phone: boolean;
+  folds: ReadonlySet<CardId>;
+  unread: Readonly<Partial<Record<CardId, number>>>;
+}) {
   return (
     <div
       aria-label="Panels"
@@ -25,7 +38,7 @@ export function ChipRow({ desk, dispatch, phone, unread }: { desk: Desk; dispatc
       style={{ touchAction: "pan-x" }}
     >
       {CHIPS.map((card) => {
-        const on = shows(desk, card, phone);
+        const on = pressed(desk, card, phone, folds);
         return (
           <button
             aria-pressed={on}
@@ -34,7 +47,7 @@ export function ChipRow({ desk, dispatch, phone, unread }: { desk: Desk; dispatc
             }`}
             data-testid={`chip-${card}`}
             key={card}
-            onClick={() => dispatch({ type: "chip", card, phone })}
+            onClick={() => dispatch({ type: "chip", card, phone, folds })}
             type="button"
           >
             {CARDS[card].title}

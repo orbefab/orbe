@@ -58,9 +58,9 @@ export type DeskAction =
   /** Opens a card, or keeps it folded, and makes it the latest raised. */
   | { readonly type: "raise"; readonly card: CardId }
   | { readonly type: "close"; readonly card: CardId }
-  /** A chip: closes its card when it shows, else raises it. On a phone a card shows only when it
-   * is the one card up. */
-  | { readonly type: "chip"; readonly card: CardId; readonly phone: boolean }
+  /** A chip: closes its card when it is pressed, as {@link pressed} says, else opens and raises
+   * it. `folds` are the cards the stage folds to their titles for room. */
+  | { readonly type: "chip"; readonly card: CardId; readonly phone: boolean; readonly folds?: ReadonlySet<CardId> }
   /** A card's title: folds an open card, and opens and raises a folded one. */
   | { readonly type: "fold"; readonly card: CardId }
   /** Puts a card on `rail` before `before`, or last when that is null, and raises it. */
@@ -151,7 +151,7 @@ export function deskReducer(desk: Desk, action: DeskAction): Desk {
     case "close":
       return action.card === "part" ? { ...withCard(desk, "part", "closed"), selected: null } : withCard(desk, action.card, "closed");
     case "chip":
-      return shows(desk, action.card, action.phone) ? withCard(desk, action.card, "closed") : raise(desk, action.card);
+      return pressed(desk, action.card, action.phone, action.folds) ? withCard(desk, action.card, "closed") : raise(withCard(desk, action.card, "open"), action.card);
     case "fold":
       return desk.cards[action.card] === "open" ? withCard(desk, action.card, "folded") : raise(withCard(desk, action.card, "open"), action.card);
     case "move": {
@@ -219,7 +219,14 @@ export function phoneCard(desk: Desk): CardId | null {
   return null;
 }
 
-/** Whether `card` is up: not closed, and on a phone the one card shown. Its chip reads pressed. */
+/** Whether `card` is up: not closed, and on a phone the one card shown. */
 export function shows(desk: Desk, card: CardId, phone: boolean): boolean {
   return desk.cards[card] !== "closed" && (!phone || phoneCard(desk) === card);
+}
+
+/** Whether `card`'s chip reads pressed: the card is up and open, folded to its title neither by
+ * its own title nor by the stage, whose `folds` are the cards {@link squeezed} and
+ * {@link crowded} fold for room. A chip that is not pressed opens and raises its card. */
+export function pressed(desk: Desk, card: CardId, phone: boolean, folds: ReadonlySet<CardId> = new Set()): boolean {
+  return shows(desk, card, phone) && desk.cards[card] === "open" && !folds.has(card);
 }

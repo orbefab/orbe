@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { CARD_MIN_PX, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, railCards, readDesk, shows, squeezed, TITLE_PX } from "./desk";
+import { CARD_MIN_PX, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, pressed, railCards, readDesk, shows, squeezed, TITLE_PX } from "./desk";
 
 const run = (desk: Desk, ...actions: DeskAction[]) => actions.reduce(deskReducer, desk);
 const openCards = (desk: Desk) => Object.entries(desk.cards).filter(([, state]) => state !== "closed").map(([card]) => card);
@@ -99,4 +99,31 @@ test("a stage too narrow for the board between two full rails folds the rail rai
   expect(crowded(every, 400, 260).size).toBe(0);
   const oneRail = run(every, ...(["serial", "warnings", "network", "output"] as const).map((card): DeskAction => ({ type: "close", card })));
   expect(crowded(oneRail, 144, 260).size).toBe(0);
+});
+
+test("a chip on a card the stage folds to its title reads unpressed, and one press unfolds and raises it", () => {
+  const every = run(
+    defaultDesk("cli"),
+    { type: "raise", card: "warnings" },
+    { type: "raise", card: "network" },
+    { type: "raise", card: "output" },
+    { type: "select", part: "@ldr" },
+    { type: "raise", card: "probes" },
+    { type: "raise", card: "inputs" },
+  );
+  // A 700 px window folds the left rail, raised longest ago.
+  const folds = crowded(every, 144, 260);
+  expect(folds.has("serial")).toBe(true);
+  expect([pressed(every, "serial", false, folds), pressed(every, "inputs", false, folds)]).toEqual([false, true]);
+  const back = run(every, { type: "chip", card: "serial", phone: false, folds });
+  expect({ serial: back.cards.serial, latest: back.raised.at(-1) }).toEqual({ serial: "open", latest: "serial" });
+  // The left rail is back, and the right one folds in its place.
+  const now = crowded(back, 144, 260);
+  expect([now.has("serial"), now.has("inputs")]).toEqual([false, true]);
+  expect(pressed(back, "serial", false, now)).toBe(true);
+  // A chip on a card folded by its own title opens it too, and on a card that shows closes it.
+  const folded = run(back, { type: "fold", card: "serial" });
+  expect(pressed(folded, "serial", false, new Set())).toBe(false);
+  expect(run(folded, { type: "chip", card: "serial", phone: false, folds: new Set() }).cards.serial).toBe("open");
+  expect(run(back, { type: "chip", card: "serial", phone: false, folds: now }).cards.serial).toBe("closed");
 });

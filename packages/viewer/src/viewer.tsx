@@ -104,6 +104,8 @@ const PHONE_PX = 600;
 const PHONE_CARD_SHARE = 0.42;
 /** How often the cards read `get` while the session plays, in ms of wall time. */
 const READ_MS = 100;
+/** A phone shows one card, which its title folds, so the stage folds none. */
+const NO_FOLDS: ReadonlySet<CardId> = new Set();
 
 /** Clamps a box `width` by `height` placed at `x`, `y` inside `bounds` wide and tall. */
 const inside = (x: number, y: number, width: number, height: number, bounds: { width: number; height: number }) => ({
@@ -580,7 +582,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
         {pad}
       </div>
       <div className="pointer-events-none absolute z-20 flex items-center gap-2" ref={bottom} style={{ left: gutter, right: gutter, bottom: gutter }}>
-        <div className="min-w-0 flex-1">{hide ? null : <ChipRow desk={desk} dispatch={dispatch} phone={phone} unread={unread} />}</div>
+        <div className="min-w-0 flex-1">{hide ? null : <ChipRow desk={desk} dispatch={dispatch} folds={phone ? NO_FOLDS : folds} phone={phone} unread={unread} />}</div>
         {bar}
       </div>
     </>
