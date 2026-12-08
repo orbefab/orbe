@@ -511,6 +511,71 @@ async function holdButton(page: Page, rest: number[]) {
   );
 }
 
+/** How much of the breadboard and the Nano on it, as the camera draws them, every card and the
+ * camera pad cover, as a share of their box, and the box's width in CSS px. */
+function boardCover(page: Page) {
+  return page.evaluate(() => {
+    const { scene, camera, size } = window.orbeViewer.get();
+    const rect = document.querySelector("canvas").getBoundingClientRect();
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const name of ["@bb", "@nano"]) {
+      const part = scene.getObjectByName(name);
+      let mesh;
+      part.traverse((object) => {
+        if (object.isMesh && mesh === undefined) mesh = object;
+      });
+      mesh.geometry.computeBoundingBox();
+      // three's Box3, which the page does not export.
+      const box = new mesh.geometry.boundingBox.constructor().setFromObject(part);
+      for (const x of [box.min.x, box.max.x])
+        for (const y of [box.min.y, box.max.y])
+          for (const z of [box.min.z, box.max.z]) {
+            const at = camera.position.clone().set(x, y, z).project(camera);
+            const px = rect.left + ((at.x + 1) / 2) * size.width;
+            const py = rect.top + ((1 - at.y) / 2) * size.height;
+            x0 = Math.min(x0, px);
+            x1 = Math.max(x1, px);
+            y0 = Math.min(y0, py);
+            y1 = Math.max(y1, py);
+          }
+    }
+    let covered = 0;
+    for (const card of document.querySelectorAll('[data-card], [data-testid="camera-pad"]')) {
+      const c = card.getBoundingClientRect();
+      covered += Math.max(0, Math.min(x1, c.right) - Math.max(x0, c.left)) * Math.max(0, Math.min(y1, c.bottom) - Math.max(y0, c.top));
+    }
+    return { width: x1 - x0, share: covered / ((x1 - x0) * (y1 - y0)) };
+  });
+}
+
+/** Each card's state, `open` or `folded`. */
+function cardStates(page: Page): Promise<Record<string, string | null>> {
+  return page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-card]")].map((card) => [card.getAttribute("data-card"), card.getAttribute("data-state")])));
+}
+
+/** The cards' states once they hold for ten drawn frames running, so a layout that flips between
+ * two ways at one width fails. */
+async function steadyStates(page: Page): Promise<Record<string, string | null>> {
+  const seen = await page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const all: string[] = [];
+        const look = () => {
+          all.push(JSON.stringify(Object.fromEntries([...document.querySelectorAll("[data-card]")].map((card) => [card.getAttribute("data-card"), card.getAttribute("data-state")]))));
+          if (all.length < 20) requestAnimationFrame(look);
+          else resolve(all);
+        };
+        requestAnimationFrame(look);
+      }),
+  );
+  // The first frames may still show the width before; the last ten never change.
+  expect(new Set(seen.slice(10)).size).toBe(1);
+  return JSON.parse(seen.at(-1) as string);
+}
+
 // Parallel, so CI can shard single tests. A describe that shares one page stays in default
 // mode, and that whole describe stays on one shard.
 test.describe.configure({ mode: "parallel" });
@@ -1030,44 +1095,9 @@ test.describe("viewer page", () => {
       await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
       await waitState(page, "paused");
       await viewSettled(page);
-      const states = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-card]")].map((card) => [card.getAttribute("data-card"), card.getAttribute("data-state")])));
+      const states = await cardStates(page);
       expect(states).toEqual({ ...Object.fromEntries(left.map((card) => [card, "folded"])), ...Object.fromEntries(right.map((card) => [card, "open"])) });
-      // The breadboard and the Nano on it, as the camera draws them, against every card.
-      const cover = await page.evaluate(() => {
-        const { scene, camera, size } = window.orbeViewer.get();
-        const rect = document.querySelector("canvas").getBoundingClientRect();
-        let x0 = Infinity;
-        let y0 = Infinity;
-        let x1 = -Infinity;
-        let y1 = -Infinity;
-        for (const name of ["@bb", "@nano"]) {
-          const part = scene.getObjectByName(name);
-          let mesh;
-          part.traverse((object) => {
-            if (object.isMesh && mesh === undefined) mesh = object;
-          });
-          mesh.geometry.computeBoundingBox();
-          // three's Box3, which the page does not export.
-          const box = new mesh.geometry.boundingBox.constructor().setFromObject(part);
-          for (const x of [box.min.x, box.max.x])
-            for (const y of [box.min.y, box.max.y])
-              for (const z of [box.min.z, box.max.z]) {
-                const at = camera.position.clone().set(x, y, z).project(camera);
-                const px = rect.left + ((at.x + 1) / 2) * size.width;
-                const py = rect.top + ((1 - at.y) / 2) * size.height;
-                x0 = Math.min(x0, px);
-                x1 = Math.max(x1, px);
-                y0 = Math.min(y0, py);
-                y1 = Math.max(y1, py);
-              }
-        }
-        let covered = 0;
-        for (const card of document.querySelectorAll("[data-card]")) {
-          const c = card.getBoundingClientRect();
-          covered += Math.max(0, Math.min(x1, c.right) - Math.max(x0, c.left)) * Math.max(0, Math.min(y1, c.bottom) - Math.max(y0, c.top));
-        }
-        return { width: x1 - x0, share: covered / ((x1 - x0) * (y1 - y0)) };
-      });
+      const cover = await boardCover(page);
       expect(cover.share).toBeLessThan(0.02);
       // The fit moved the board rather than shrinking it to nothing.
       expect(cover.width).toBeGreaterThan(200);
@@ -1076,6 +1106,65 @@ test.describe("viewer page", () => {
       await page.getByRole("button", { name: "Unfold Serial" }).click();
       await expect(page.locator('[data-card="serial"]')).toHaveAttribute("data-state", "open");
       await expect(page.locator('[data-card="inputs"]')).toHaveAttribute("data-state", "folded");
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("a live resize from 1440 to 700 px with every card and the pad open lands where a fresh load at 700 px does, and no width flips the rails back and forth", async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const left = ["serial", "warnings", "network", "output"];
+    const right = ["part", "probes", "inputs"];
+    await context.addInitScript(
+      (desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk),
+      JSON.stringify({ cards: Object.fromEntries([...left, ...right].map((card) => [card, "open"])), raised: [...left, ...right], selected: "@nano", pad: true }),
+    );
+    const page = await context.newPage();
+    try {
+      await page.goto(`${host.base}/`);
+      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
+      await waitState(page, "paused");
+      await expect(page.getByTestId("camera-pad")).toBeVisible();
+      await viewSettled(page);
+      expect((await boardCover(page)).share).toBeLessThan(0.02);
+      // The window narrows a step at a time, as a drag on its edge does, across where the rails
+      // fold, at 815 px and below.
+      const widths = [1200, 1000, 900, 816, 815, 814, 760, 700];
+      const states: Record<number, Record<string, string | null>> = {};
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: Math.round(900 - ((1440 - width) * 132) / 740) });
+        states[width] = await steadyStates(page);
+      }
+      // At 816 px the board has room between the rails, so each rail keeps a card open; from
+      // 815 px the left rail, raised longest ago, folds whole.
+      const railsOpen = (state: Record<string, string | null>) => [left, right].map((rail) => rail.some((card) => state[card] === "open"));
+      expect(railsOpen(states[816])).toEqual([true, true]);
+      expect(railsOpen(states[815])).toEqual([false, true]);
+      expect(railsOpen(states[700])).toEqual([false, true]);
+      await page.setViewportSize({ width: 700, height: 768 });
+      await viewSettled(page);
+      const live = await boardCover(page);
+      await shot(page, "narrow-700-live-resize");
+      // A fresh load at the same size, for the same numbers.
+      await page.reload();
+      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
+      await waitState(page, "paused");
+      await viewSettled(page);
+      const fresh = await boardCover(page);
+      expect(await cardStates(page)).toEqual(states[700]);
+      console.log(`board covered after a live resize to 700 x 768: ${(live.share * 100).toFixed(2)} %, ${live.width.toFixed(0)} px wide; after a fresh load: ${(fresh.share * 100).toFixed(2)} %, ${fresh.width.toFixed(0)} px wide`);
+      expect(live.share).toBeLessThan(0.02);
+      expect(live.width).toBeGreaterThan(200);
+      expect(Math.abs(live.width - fresh.width)).toBeLessThan(fresh.width * 0.1);
+      // Across where a phone shows one card, and back, each width settles one way.
+      for (const width of [601, 600, 599, 600, 601, 700]) {
+        await page.setViewportSize({ width, height: 768 });
+        states[width] = await steadyStates(page);
+      }
+      expect(Object.keys(states[599]).length).toBe(1);
+      expect(railsOpen(states[700])).toEqual([false, true]);
+      await viewSettled(page);
+      expect((await boardCover(page)).share).toBeLessThan(0.02);
     } finally {
       await context.close();
     }

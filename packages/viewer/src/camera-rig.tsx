@@ -132,6 +132,25 @@ function boardRect(camera: Camera, boxes: readonly Box[], width: number, height:
 
 const sameFit = (a: Fit, b: Fit) => a.scale === b.scale && a.x === b.x && a.y === b.y;
 
+/** Where the camera stands, what it looks at and its zoom. */
+interface Pose {
+  readonly position: readonly [number, number, number];
+  readonly target: readonly [number, number, number];
+  readonly zoom: number;
+}
+
+function poseOf(camera: Camera, controls: OrbitControlsImpl): Pose {
+  const { x, y, z } = camera.position;
+  const at = controls.target;
+  return { position: [x, y, z], target: [at.x, at.y, at.z], zoom: camera instanceof OrthoImpl ? camera.zoom : 1 };
+}
+
+/** Whether two poses are one, within a thousandth of a mm, as a camera nobody moved stays. */
+function samePose(a: Pose, b: Pose): boolean {
+  const near = (p: readonly number[], q: readonly number[]) => p.every((value, k) => Math.abs(value - (q[k] ?? 0)) < 1e-3);
+  return near(a.position, b.position) && near(a.target, b.target) && Math.abs(a.zoom - b.zoom) < 1e-6;
+}
+
 // The top camera's up is world -Z, so the part frame's +Y points up the screen. The camera
 // has it from its creation, so the controls orbit about Z, and they hold the camera on +Y
 // above the target: polar angle 90 degrees, azimuth 0.
@@ -139,7 +158,9 @@ const TOP_UP = [0, 0, -1] as const;
 
 /** Orbit in 3D, or pan and zoom straight down in the top view. The first scene and each mode
  * start framed on `framing`'s boxes. A later scene keeps the camera where the person left it,
- * unless its bounds moved past `REFRAME_MM`, such as when a part is added or moved away. With
+ * unless its bounds moved past `REFRAME_MM`, such as when a part is added or moved away. A canvas
+ * that changes size frames them again for its new shape, unless the person has moved the camera
+ * since it was framed. With
  * `pageScroll`, one finger scrolls the page and two fingers orbit and zoom (or pan and zoom, in
  * the top view). */
 export function CameraRig({
@@ -162,8 +183,9 @@ export function CameraRig({
   const controls = useThree((state) => state.controls) as OrbitControlsImpl | null;
   const get = useThree((state) => state.get);
   const [ox, oy, oz] = tiltedOffset();
-  // What the camera last framed. A mode change brings its own camera and controls.
-  const framed = useRef<{ mode: CameraMode; camera: Camera; controls: OrbitControlsImpl; bounds: Box } | null>(null);
+  // What the camera last framed, and where that left it. A mode change brings its own camera and
+  // controls.
+  const framed = useRef<{ mode: CameraMode; camera: Camera; controls: OrbitControlsImpl; bounds: Box; pose: Pose } | null>(null);
   // The fit the scene eases toward, whether to work it out again before the next frame, and
   // whether to go straight there: when the scene is framed afresh, the canvas changes size or the
   // cards first leave it room. Only a card opening or closing eases it.
@@ -175,7 +197,6 @@ export function CameraRig({
     const last = framed.current;
     const same = last !== null && last.mode === mode && last.camera === camera && last.controls === controls;
     if (!force && same && sameBounds(last.bounds, bounds)) return;
-    framed.current = { mode, camera, controls, bounds };
     const { size } = get();
     const view = frameView(mode, boxes, size);
     const [px, py, pz] = cameraPosition(view);
@@ -185,6 +206,7 @@ export function CameraRig({
     if (view.mode === "tilted") controls.maxDistance = view.distance * 4;
     controls.target.set(...view.target);
     controls.update();
+    framed.current = { mode, camera, controls, bounds, pose: poseOf(camera, controls) };
     fit.current.again = true;
     fit.current.snap = true;
   };
@@ -243,7 +265,15 @@ export function CameraRig({
     const { width, height } = state.size;
     const now = fit.current;
     if (now.again || now.width !== width || now.height !== height) {
-      if (now.width !== width || now.height !== height) now.snap = true;
+      if (now.width !== width || now.height !== height) {
+        now.snap = true;
+        // A window that changes size frames the board afresh for its new shape, as a page
+        // loaded at that size does, unless the person has moved the camera since it was framed.
+        const last = framed.current;
+        if (now.width > 0 && width > 0 && height > 0 && last !== null && last.camera === camera && controls !== null && samePose(last.pose, poseOf(camera, controls))) {
+          latestFrame.current(true);
+        }
+      }
       now.again = false;
       now.width = width;
       now.height = height;
