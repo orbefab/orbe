@@ -116,16 +116,17 @@ pub(super) enum Bound {
         path: String,
         want: String,
     },
-    /// `@board.wifi connected` or `disconnected`.
+    /// `@board.wifi connected` or `disconnected`, read from the board's chip, whatever MAC
+    /// its sketch gives it.
     Wifi {
         label: String,
-        mac: Option<[u8; 6]>,
+        engine: String,
         connected: bool,
     },
     /// `@board.wifi.ip 192.168.1.100`.
     WifiIp {
         label: String,
-        mac: Option<[u8; 6]>,
+        engine: String,
         want: String,
     },
     NetworkContains(String),
@@ -143,18 +144,18 @@ impl Open {
         Ok(match condition {
             Condition::NoDiagnostics => Bound::NoDiagnostics,
             Condition::Wifi(r, connected) => {
-                let (label, mac) = self.wifi_target(r, false)?;
+                let (label, engine) = self.wifi_target(r, false)?;
                 Bound::Wifi {
                     label,
-                    mac,
+                    engine,
                     connected: *connected,
                 }
             }
             Condition::WifiIp(r, want) => {
-                let (label, mac) = self.wifi_target(r, true)?;
+                let (label, engine) = self.wifi_target(r, true)?;
                 Bound::WifiIp {
                     label,
-                    mac,
+                    engine,
                     want: want.clone(),
                 }
             }
@@ -767,10 +768,10 @@ impl Open {
             }
             Bound::Wifi {
                 label,
-                mac,
+                engine,
                 connected,
             } => {
-                let reading = self.wifi(*mac);
+                let reading = self.wifi(engine);
                 let now = matches!(
                     reading,
                     Reading::Wifi {
@@ -780,8 +781,12 @@ impl Open {
                 );
                 (now == *connected, format!("{label} {}", reading.text()))
             }
-            Bound::WifiIp { label, mac, want } => {
-                let ip = self.wifi_ip(*mac);
+            Bound::WifiIp {
+                label,
+                engine,
+                want,
+            } => {
+                let ip = self.wifi_ip(engine);
                 (
                     ip.as_deref() == Some(want.as_str()),
                     format!("{label} {}", ip.as_deref().unwrap_or("none")),
@@ -860,12 +865,9 @@ impl Open {
         }
     }
 
-    /// The label and the board's MAC `@board.wifi` or `@board.wifi.ip` names.
-    fn wifi_target(
-        &self,
-        r: &crate::target::Ref,
-        ip: bool,
-    ) -> Result<(String, Option<[u8; 6]>), Error> {
+    /// The label and the engine name of the board's chip `@board.wifi` or `@board.wifi.ip`
+    /// names.
+    fn wifi_target(&self, r: &crate::target::Ref, ip: bool) -> Result<(String, String), Error> {
         match self.resolve(r)? {
             Target::Wifi {
                 path,
@@ -884,7 +886,7 @@ impl Open {
                 } else {
                     format!("{path}.wifi")
                 };
-                Ok((label, self.mac_of(&engine)))
+                Ok((label, engine))
             }
             _ if ip => Err(Error::new(
                 Code::NoReading,

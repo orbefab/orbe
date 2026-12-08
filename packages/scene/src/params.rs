@@ -181,6 +181,24 @@ fn unread(rel: &str, error: &std::io::Error) -> (Code, String, String) {
     )
 }
 
+/// A MAC as the netlist writes it, six pairs of lowercase hex digits joined by `:`.
+pub(crate) fn mac_text(mac: [u8; 6]) -> String {
+    let pairs: Vec<String> = mac.iter().map(|byte| format!("{byte:02x}")).collect();
+    pairs.join(":")
+}
+
+/// The MAC a scene gives a chip. It is the first 6 bytes of the SHA-256 of the chip's dotted
+/// path in the scene, such as `board.mod.u1`, as a locally administered unicast address (bit 0
+/// of the first byte clear, bit 1 set). Each chip in a scene has its own, the same on every run
+/// and every machine.
+pub(crate) fn derived_mac(path: &str) -> [u8; 6] {
+    let digest = orbe_engine::blob::Sha256::of(path.as_bytes());
+    let mut mac = [0; 6];
+    mac.copy_from_slice(&digest.bytes()[..6]);
+    mac[0] = mac[0] & !0b01 | 0b10;
+    mac
+}
+
 /// How to fix a path a project reads from outside its folder.
 pub(crate) const OUTSIDE_HINT: &str = "copy the file into the project's folder, such as build/, and write its path from the file that names it";
 

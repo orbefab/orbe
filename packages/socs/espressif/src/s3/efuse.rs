@@ -167,6 +167,16 @@ impl EfuseSet {
         [raw[0], raw[1], raw[2], raw[3], raw[4], raw[5]]
     }
 
+    /// This set with the Wi-Fi station MAC `mac`, first byte first, in place of its own. A
+    /// scene gives each chip its own MAC this way, as each real chip has its own in block 1.
+    pub fn with_mac(mut self, mac: [u8; 6]) -> EfuseSet {
+        let mut raw = [0; 16];
+        raw[..6].copy_from_slice(&mac);
+        self.set("MAC", u128::from_le_bytes(raw))
+            .expect("a MAC fits the MAC field");
+        self
+    }
+
     /// The pieces of `field`, when it is one csv field.
     fn pieces(field: &str) -> Option<&'static [(usize, u32, u32)]> {
         FIELDS
@@ -510,6 +520,22 @@ mod tests {
         assert_eq!(number("0b1010"), Some(10));
         assert_eq!(number("0x1f"), Some(31));
         assert_eq!(mac("7c:df:a1:00:00:ff"), Some(0xff00_00a1_df7c));
+    }
+
+    /// A set given another MAC reads it back first byte first, holds it in the read registers
+    /// where IDF's `esp_efuse_mac_get_default` reads it, and keeps every other field.
+    #[test]
+    fn a_set_given_a_mac_keeps_its_other_fields() {
+        let knob = EfuseSet::named("knob").unwrap().unwrap();
+        let mac = [0x7a, 0x1b, 0x2c, 0x3d, 0x4e, 0x5f];
+        let given = knob.with_mac(mac);
+        assert_eq!(given.mac(), mac);
+        assert_eq!(given.words[6], 0x2c3d_4e5f);
+        assert_eq!(given.words[7] & 0xffff, 0x7a1b);
+        for &(field, _) in FIELDS.iter().filter(|&&(field, _)| field != "MAC") {
+            assert_eq!(given.field(field), knob.field(field), "{field}");
+        }
+        assert_eq!(given.name(), "knob");
     }
 
     #[test]

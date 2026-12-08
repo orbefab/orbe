@@ -350,8 +350,20 @@ impl Cores {
     /// Runs the cores in order until every key reaches `until`, or a core stops for another
     /// reason, and returns that core and its stop. With no core that may run, the PRO CPU
     /// stops with [`Stop::Spin`] at the latest cycle any core ran to, and `reached` is `until`.
+    ///
+    /// The slice forgets the peripherals' events as it starts and again as it ends. A run
+    /// split inside a slice starts another one, which asks every peripheral, so what a slice
+    /// kept depends on where the run split. No later slice reads it, so the chip forgets it
+    /// and holds the same state however its run split.
     pub(crate) fn run_until(&mut self, soc: &mut Soc, until: Cycle) -> (CoreId, Stop) {
         soc.forget_events();
+        let stop = self.run_slice(soc, until);
+        soc.forget_events();
+        stop
+    }
+
+    /// [`Cores::run_until`] between its two forgets.
+    fn run_slice(&mut self, soc: &mut Soc, until: Cycle) -> (CoreId, Stop) {
         loop {
             if self
                 .app_released()

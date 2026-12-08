@@ -23,6 +23,7 @@ use crate::active::Core;
 use crate::active::script::station::{aad, nonce};
 use crate::blob::Blobs;
 use crate::diagnostic::Diagnostic;
+use crate::name::Name;
 use crate::netlist::Netlist;
 use crate::session::{BUDGET, NetworkSendRejected, SerialCursor, Session, Status};
 
@@ -41,6 +42,13 @@ pub(super) fn stock_wifi_with(
     stop_ms: u64,
     edit: impl FnOnce(&mut serde_json::Value),
 ) -> Netlist {
+    let (mut json, blobs) = stock_wifi_json(fixture, network, stop_ms);
+    edit(&mut json);
+    crate::netlist::parse_with(json.to_string().as_bytes(), &blobs).unwrap()
+}
+
+/// The netlist document of [`stock_wifi`] and the blobs it names.
+fn stock_wifi_json(fixture: &str, network: &str, stop_ms: u64) -> (serde_json::Value, Blobs) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let rom = std::fs::read(root.join("parts/esp32s3-qfn56/esp32s3_rev0_rom.elf")).unwrap();
     let fixture = root.join("packages/scene/tests/fixtures").join(fixture);
@@ -88,9 +96,7 @@ pub(super) fn stock_wifi_with(
         pull = ohm(45e3),
         leak = ohm(66e6),
     );
-    let mut json: serde_json::Value = serde_json::from_str(&json).unwrap();
-    edit(&mut json);
-    crate::netlist::parse_with(json.to_string().as_bytes(), &blobs).unwrap()
+    (serde_json::from_str(&json).unwrap(), blobs)
 }
 
 /// The DevKitC-1 module's supply and the stock station app, run for `stop_ms`, with `network`
@@ -257,7 +263,7 @@ fn the_stock_stations_scan_finds_the_network_on_its_channel() {
         text.contains("mode 1\nscan 1\nap orbe ch 6\n"),
         "UART0 output:\n{text}"
     );
-    let lost: Vec<_> = (session.network_rows().iter())
+    let lost: Vec<_> = (session.network_rows().into_iter())
         .filter(|row| matches!(row.event, Event::Lost { .. }))
         .collect();
     assert!(lost.is_empty(), "{lost:?}");
@@ -1512,8 +1518,8 @@ fn the_stock_httpclient_runs_get_and_post_over_reused_and_separate_connections()
 
     let sta = Mac(STA);
     let router = Ipv4Addr::new(192, 168, 1, 1);
-    let dns_names: Vec<&str> = session
-        .network_rows()
+    let network = session.network_rows();
+    let dns_names: Vec<&str> = network
         .iter()
         .filter_map(|row| match &row.event {
             Event::Dns {
@@ -2118,4 +2124,114 @@ fn stock_arduino_light_sleep_keeps_wifi_associated_and_sends_udp_after_wake() {
         session.diagnostics()
     );
     assert_eq!(printed(&session), straight);
+}
+
+/// The MAC the stock station is given in its netlist.
+const GIVEN: [u8; 6] = [0x02, 0x6d, 0x61, 0x63, 0x00, 0x07];
+
+/// A netlist `mac` is the MAC the chip's driver reads from its eFuse and sends from. The
+/// station joins and leases its address under it, and the session names it after its chip.
+#[test]
+fn a_netlist_mac_is_the_mac_the_station_joins_from() {
+    let netlist = stock_wifi_with("esp32s3-stock-station", NETWORK, 4500, |json| {
+        json["parts"][1]["mac"] = "02:6D:61:63:00:07".into();
+    });
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let status = session.advance_to(Time::from_ps(4500 * MS));
+    runs_to_its_stop(&session, status);
+    let text = printed(&session);
+    assert!(text.contains("ip 192.168.1.100\n"), "UART0 output:\n{text}");
+    let sta = Mac(GIVEN);
+    assert!(
+        joined(&session).contains(&Event::DhcpAck {
+            sta,
+            ip: Ipv4Addr::new(192, 168, 1, 100)
+        }),
+        "{:?}",
+        joined(&session)
+    );
+    assert_eq!(held_by(&session, sta), ["u1"]);
+    assert_eq!(
+        session.joined_ip("u1"),
+        Some(Ipv4Addr::new(192, 168, 1, 100))
+    );
+}
+
+/// A `mac` that is not six pairs of hex digits, or that is a group address, is `netlist.syntax`.
+#[test]
+fn a_netlist_mac_that_is_no_mac_or_a_group_address_is_refused() {
+    for (mac, want) in [
+        ("02:6d:61", "`02:6d:61` is not a MAC"),
+        (
+            "03:6d:61:63:00:07",
+            "`03:6d:61:63:00:07` is a group address",
+        ),
+    ] {
+        let (mut json, blobs) = stock_wifi_json("esp32s3-stock-station", NETWORK, 100);
+        json["parts"][1]["mac"] = mac.into();
+        let Err(found) = crate::netlist::parse_with(json.to_string().as_bytes(), &blobs) else {
+            panic!("{mac} parsed");
+        };
+        assert!(
+            matches!(&found[..], [Diagnostic::NetlistSyntax { detail, .. }] if detail.contains(want)),
+            "{mac}: {found:?}"
+        );
+    }
+}
+
+/// The station that sets its own MAC with `esp_wifi_set_mac` before it joins sends from that
+/// MAC, not its eFuse one. The access point takes the chip whose radio joined on the MAC for
+/// the station, so the session names the station, its rows and its address after the chip all
+/// the same.
+#[test]
+fn a_station_that_sets_its_own_mac_is_named_after_its_chip() {
+    const SET: [u8; 6] = [0x02, 0x6f, 0x72, 0x62, 0x65, 0x42];
+    let netlist = stock_wifi("esp32s3-stock-setmac", NETWORK, 4500);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let status = session.advance_to(Time::from_ps(4500 * MS));
+    runs_to_its_stop(&session, status);
+    let text = printed(&session);
+    assert!(
+        text.contains("set_mac 0\n") && text.contains("ip 192.168.1.100\n"),
+        "UART0 output:\n{text}"
+    );
+    assert!(
+        joined(&session).contains(&Event::DhcpAck {
+            sta: Mac(SET),
+            ip: Ipv4Addr::new(192, 168, 1, 100)
+        }),
+        "{:?}",
+        joined(&session)
+    );
+    assert_eq!(held_by(&session, Mac(SET)), ["u1"]);
+    assert_eq!(
+        session.joined_ip("u1"),
+        Some(Ipv4Addr::new(192, 168, 1, 100))
+    );
+
+    let mut diagnostics = Vec::new();
+    let files = session.outcome(&mut diagnostics).trace.unwrap().files();
+    let (_, log) = (files.iter())
+        .find(|(name, _)| *name == "network.jsonl")
+        .expect("network.jsonl");
+    let log = String::from_utf8(log.clone()).unwrap();
+    let dhcp = (log.lines())
+        .find(|line| line.contains(r#""event":"dhcp_ack""#))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(dhcp.contains(r#""part":"u1""#), "{dhcp}");
+}
+
+/// The parts each network row about station `sta` names, each once, in the order rows first
+/// name them. A row no radio holds names `-`.
+fn held_by(session: &Session, sta: Mac) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for held in session.network_parts() {
+        if held.row.event.sta() == Some(sta) {
+            let part = held.part.as_ref().map_or("-", Name::as_str).to_string();
+            if !parts.contains(&part) {
+                parts.push(part);
+            }
+        }
+    }
+    parts
 }
