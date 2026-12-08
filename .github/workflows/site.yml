@@ -10,9 +10,10 @@
 # The catalog job builds the registry from the release tags with no npm package. The deploy
 # job alone uses the site environment, limited to main, which holds the two deploy secrets.
 # It installs only wrangler, from the lock in .github/wrangler with no install scripts. It
-# fails unless the built install.sh is scripts/install.sh and the built r/ is the catalog
-# job's registry, and it deploys the Worker and its config from the checkout, so the build
-# chooses only the static files. docs/site.md says what the secrets allow.
+# uploads a folder scripts/site-assemble.sh writes: the build's pages and files at ordinary
+# paths, r/ from the catalog job, and install.sh and _headers from the checkout. The Worker and
+# its config come from the checkout too, so the build chooses only the pages and their files.
+# docs/site.md says what the secrets allow.
 #
 # CI has already run scripts/check-site.sh and its Playwright suites on this commit. The
 # pictures check reads the registry this build wrote, which includes a tag pushed since
@@ -93,7 +94,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: site
-          path: apps/site/dist
+          path: apps/site/dist/client
           retention-days: 1
           if-no-files-found: error
           include-hidden-files: true
@@ -157,7 +158,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: site
-          path: apps/site/dist
+          path: ${{ runner.temp }}/build
 
       - name: Download the registry
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -165,8 +166,8 @@ jobs:
           name: catalog
           path: ${{ runner.temp }}/catalog
 
-      - name: Check install.sh and the catalog
-        run: scripts/site-verify.sh "$RUNNER_TEMP/catalog"
+      - name: Assemble the site
+        run: scripts/site-assemble.sh "$RUNNER_TEMP/build" "$RUNNER_TEMP/catalog" apps/site/dist/client
 
       # npm ci installs exactly the lock, each package checked against its integrity hash.
       - name: Install wrangler
@@ -176,7 +177,8 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           node_modules/.bin/wrangler --version
 
-      # --config skips the config the build wrote, and wrangler bundles redirect.js itself.
+      # The build's files are only in dist/client, so wrangler reads its config and bundles
+      # redirect.js from the checkout.
       - name: Deploy
         working-directory: apps/site
         env:

@@ -3,6 +3,8 @@
 # brand check, then a build with ORBE_SITE_INSTALL=1. scripts/site-install.sh checks that build:
 # every part and Block page shows its orbe add line, and Get orbe shows the install command, the
 # repo link and install.sh. The site workflow runs the same script on the build it uploads.
+# scripts/site-assemble.sh, which picks what the site workflow deploys from a build, must take
+# both builds.
 # Playwright drives that build once, on `vite preview`, for the checks that need the install
 # line. Then it runs the build as it deploys, whose own files must show no install line.
 # The footer links the repo either way. The build must serve the AVR runtime source every
@@ -109,6 +111,17 @@ if [[ $no_build -eq 0 ]]; then
   scripts/brand.sh check
 fi
 own() { grep -rlE "$1" "$dist" --exclude-dir=r --exclude-dir=orbe-wasm --exclude-dir=sources || true; }
+# The site workflow deploys what scripts/site-assemble.sh takes from a build, so a build it
+# refuses fails here, before it reaches main.
+assembles() {
+  local out
+  out=$(mktemp -d)
+  if ! scripts/site-assemble.sh "$dist" "$dist/r" "$out/client" >/dev/null; then
+    rm -rf "$out"
+    fail "scripts/site-assemble.sh refuses this build, as the line above says"
+  fi
+  rm -rf "$out"
+}
 
 # shellcheck source=scripts/site-port.sh
 source scripts/site-port.sh
@@ -131,6 +144,7 @@ if [[ $servers != wrangler ]]; then
   fi
   ORBE_SITE_INSTALL=1 scripts/site.sh >/dev/null
   scripts/site-install.sh
+  ORBE_SITE_INSTALL=1 assembles
 
   export ORBE_E2E=site
   export ORBE_SITE_INSTALL_E2E=1
@@ -145,6 +159,7 @@ if [[ $no_build -eq 0 ]]; then
   scripts/site.sh
 fi
 [[ ! -e $dist/install.sh ]] || fail "install.sh is served with ORBE_SITE_INSTALL unset"
+assembles
 shown=$(own 'orbe add|cargo install|orbefab\.com/orbe/install\.sh')
 [[ -z $shown ]] || fail "these files of the site's own show an install line with ORBE_SITE_INSTALL unset: $shown"
 grep -q 'href="https://github.com/orbefab/orbe"' "$dist/index.html" ||
