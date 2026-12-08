@@ -1,0 +1,717 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 2000000000,
+      "max_step_ps": 10000000,
+      "grid_ps": 10000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "v20",
+    "drv1",
+    "g1",
+    "d1",
+    "drv2",
+    "g2",
+    "d2",
+    "drv3",
+    "g3",
+    "d3",
+    "drv4",
+    "g4",
+    "d4",
+    "drv5",
+    "g5",
+    "d5",
+    "drv6",
+    "g6",
+    "d6"
+  ],
+  "parts": [
+    {
+      "name": "v20",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v20",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 20.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "vg1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "drv1",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 1000000000,
+            "level": {
+              "value": 10.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rg1",
+      "kind": "resistor",
+      "pins": {
+        "a": "drv1",
+        "b": "g1"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rp1",
+      "kind": "resistor",
+      "pins": {
+        "a": "v20",
+        "b": "d1"
+      },
+      "resistance": {
+        "value": 100.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d1",
+        "gate": "g1",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 12.5,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.8,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.01,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1e-09,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 0.1,
+          "unit": "A",
+          "basis": "peak"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "vg2",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "drv2",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 1000000000,
+            "level": {
+              "value": 10.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rg2",
+      "kind": "resistor",
+      "pins": {
+        "a": "drv2",
+        "b": "g2"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rp2",
+      "kind": "resistor",
+      "pins": {
+        "a": "v20",
+        "b": "d2"
+      },
+      "resistance": {
+        "value": 500.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q2",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d2",
+        "gate": "g2",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 12.5,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.8,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.01,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1e-09,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 0.1,
+          "unit": "A",
+          "basis": "peak"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "rc2",
+      "kind": "resistor",
+      "pins": {
+        "a": "d1",
+        "b": "d2"
+      },
+      "resistance": {
+        "value": 200.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "vg3",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "drv3",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 1000000000,
+            "level": {
+              "value": 10.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rg3",
+      "kind": "resistor",
+      "pins": {
+        "a": "drv3",
+        "b": "g3"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rp3",
+      "kind": "resistor",
+      "pins": {
+        "a": "v20",
+        "b": "d3"
+      },
+      "resistance": {
+        "value": 500.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q3",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d3",
+        "gate": "g3",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 12.5,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.8,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.01,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1e-09,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 0.1,
+          "unit": "A",
+          "basis": "peak"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "rc3",
+      "kind": "resistor",
+      "pins": {
+        "a": "d2",
+        "b": "d3"
+      },
+      "resistance": {
+        "value": 200.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "vg4",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "drv4",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 1000000000,
+            "level": {
+              "value": 10.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rg4",
+      "kind": "resistor",
+      "pins": {
+        "a": "drv4",
+        "b": "g4"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rp4",
+      "kind": "resistor",
+      "pins": {
+        "a": "v20",
+        "b": "d4"
+      },
+      "resistance": {
+        "value": 500.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q4",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d4",
+        "gate": "g4",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 12.5,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.8,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.01,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1e-09,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 0.1,
+          "unit": "A",
+          "basis": "peak"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "rc4",
+      "kind": "resistor",
+      "pins": {
+        "a": "d3",
+        "b": "d4"
+      },
+      "resistance": {
+        "value": 200.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "vg5",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "drv5",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 1000000000,
+            "level": {
+              "value": 10.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rg5",
+      "kind": "resistor",
+      "pins": {
+        "a": "drv5",
+        "b": "g5"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rp5",
+      "kind": "resistor",
+      "pins": {
+        "a": "v20",
+        "b": "d5"
+      },
+      "resistance": {
+        "value": 500.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q5",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d5",
+        "gate": "g5",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 12.5,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.8,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.01,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1e-09,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 0.1,
+          "unit": "A",
+          "basis": "peak"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "rc5",
+      "kind": "resistor",
+      "pins": {
+        "a": "d4",
+        "b": "d5"
+      },
+      "resistance": {
+        "value": 200.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "vg6",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "drv6",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 1000000000,
+            "level": {
+              "value": 10.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rg6",
+      "kind": "resistor",
+      "pins": {
+        "a": "drv6",
+        "b": "g6"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rp6",
+      "kind": "resistor",
+      "pins": {
+        "a": "v20",
+        "b": "d6"
+      },
+      "resistance": {
+        "value": 500.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q6",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d6",
+        "gate": "g6",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 12.5,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.8,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.01,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1e-09,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 10.0,
+          "unit": "A",
+          "basis": "peak"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "rc6",
+      "kind": "resistor",
+      "pins": {
+        "a": "d5",
+        "b": "d6"
+      },
+      "resistance": {
+        "value": 200.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    }
+  ]
+}

@@ -24,6 +24,10 @@ const AFTER_LOCK: f64 = 1e-3;
 /// the rows inside it.
 const AFTER_LOCK_ROW: f64 = 2e-2;
 
+/// How close each column's mean over the whole run is, as a share of its span, apart from the
+/// columns [`left_out`] names.
+const WHOLE_RUN: f64 = 1e-3;
+
 fn fixture(name: &str) -> Netlist {
     netlist::parse(&fixture_bytes(name)).unwrap()
 }
@@ -74,15 +78,97 @@ fn worst(full: &Results, short: &Results, reference: &str, from: Time) -> (f64, 
     (diff / span, means / span)
 }
 
-/// Each diagnostic's code and refs, in order. The shortcut may move a warning's time by a
-/// step or a period, never what it warns about.
+/// Each diagnostic's code and refs, sorted. The shortcut may move a warning's time by an edge,
+/// a step or a period, which can put two warnings an edge apart in the other order, never what
+/// it warns about.
 fn findings(results: &Results) -> Vec<(String, Vec<Ref>)> {
-    results
+    let mut found: Vec<(String, Vec<Ref>)> = results
         .diagnostics()
         .iter()
         .filter(|d| d.code() != "trace.row_interpolated")
         .map(|d| (d.code().to_string(), d.refs()))
-        .collect()
+        .collect();
+    found.sort();
+    found
+}
+
+/// The columns the shortcut leaves out by design: the gate or base drive of each transistor,
+/// the parts and nets a gate reaches through resistors and sources, whose currents are the gate
+/// charge its dropped capacitances carried, and each transistor's own power, whose edge heat
+/// goes to its power rating instead.
+fn left_out(name: &str) -> Vec<String> {
+    let json: serde_json::Value = serde_json::from_slice(&fixture_bytes(name)).unwrap();
+    let parts = json["parts"].as_array().unwrap();
+    let pins = |part: &serde_json::Value| -> Vec<String> {
+        part["pins"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|net| net.as_str().unwrap().to_string())
+            .collect()
+    };
+    let mut nets: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for part in parts {
+        let kind = part["kind"].as_str().unwrap();
+        if ["nmos", "pmos", "npn", "pnp"].contains(&kind) {
+            let gate = &part["pins"][if kind.ends_with("mos") {
+                "gate"
+            } else {
+                "base"
+            }];
+            nets.push(gate.as_str().unwrap().to_string());
+            out.push(format!("#{}.p", part["name"].as_str().unwrap()));
+        }
+    }
+    let mut next = 0;
+    while next < nets.len() {
+        let net = nets[next].clone();
+        next += 1;
+        out.push(format!("#net.{net}"));
+        for part in parts {
+            let kind = part["kind"].as_str().unwrap();
+            let on = pins(part);
+            if !["resistor", "voltage_source"].contains(&kind) || !on.contains(&net) {
+                continue;
+            }
+            let name = part["name"].as_str().unwrap();
+            for quantity in ["i", "v", "p"] {
+                out.push(format!("#{name}.{quantity}"));
+            }
+            for far in on {
+                if far != "gnd" && !nets.contains(&far) {
+                    nets.push(far);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Each column's mean over the whole run within [`WHOLE_RUN`] of its span in `full`, apart
+/// from the columns [`left_out`] names and those whose span is rounding.
+fn whole_run_within_the_bar(name: &str, full: &Results, short: &Results) {
+    let skip = left_out(name);
+    let trace = full.trace().unwrap();
+    for reference in trace.columns() {
+        let reference = reference.to_string();
+        if skip.contains(&reference) {
+            continue;
+        }
+        let values = column(full, &reference);
+        let top = values.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let span = values.iter().cloned().fold(f64::MIN, f64::max)
+            - values.iter().cloned().fold(f64::MAX, f64::min);
+        if span <= 1e-9 * top {
+            continue;
+        }
+        let (_, mean) = worst(full, short, &reference, Time::ZERO);
+        assert!(
+            mean <= WHOLE_RUN,
+            "{name}: mean {reference} over the run {mean}"
+        );
+    }
 }
 
 /// The two runs hold the same bits: every row, every column, every diagnostic.
@@ -141,6 +227,7 @@ fn matches_full_physics(name: &str, switches: &[&str], load: &str, means: &[&str
     let load_worst = worst(&full, &short, load, Time::ZERO).0;
     assert!(load_worst <= 5e-3, "{name}: {load} {load_worst}");
     assert_eq!(findings(&full), findings(&short), "{name}: diagnostics");
+    whole_run_within_the_bar(name, &full, &short);
 }
 
 #[test]
@@ -190,24 +277,11 @@ fn a_bjt_buzzer_driver_matches_full_physics() {
     );
 }
 
-/// The shortcut flips a switch at its driver's edge, where full physics crosses the Miller
-/// plateau later. The edge guard keeps each edge under 1% of the shortest on or off span, so
-/// the two edges of a period shift the mean current by up to about 2%. These edges of 1 to
-/// 4 us in a 1 ms half period shift it by 1%.
-#[test]
-fn slow_edges_shift_the_duty_within_the_edge_bound() {
-    matches_full_physics(
-        "pwm-miller-60v-inductive",
-        &["q1"],
-        "#l_load.i",
-        &["#l_load.i", "#q1.id", "#v60.p"],
-        2e-2,
-    );
-}
-
 /// `name` locks the `expect` switches with their guards, all at one time. Once the lock is half
 /// the rest of the run behind it, the run is full physics again: each column's mean within
-/// [`AFTER_LOCK`] of its span of the full run's, and every row within [`AFTER_LOCK_ROW`].
+/// [`AFTER_LOCK`] of its span of the full run's, and every row within [`AFTER_LOCK_ROW`]. Over
+/// the whole run, before the lock included, each mean is within [`WHOLE_RUN`], and the run
+/// warns as full physics does.
 fn locks_back_to_full_physics(name: &str, expect: &[(&str, SwitchGuard)]) {
     let netlist = fixture(name);
     let full = orbe_engine::simulate(&netlist);
@@ -239,6 +313,7 @@ fn locks_back_to_full_physics(name: &str, expect: &[(&str, SwitchGuard)]) {
         );
     }
     assert_eq!(findings(&full), findings(&short), "{name}: diagnostics");
+    whole_run_within_the_bar(name, &full, &short);
 }
 
 /// Guard 1: a drive that leaves clearly on or off.
@@ -258,19 +333,37 @@ fn a_slow_gate_locks_the_bridge() {
     );
 }
 
-/// Guard 3: an edge that does not fit three times in the bridge's dead time.
+/// Guard 2: an edge that does not fit three times in the bridge's dead time. The switch that
+/// turns on locks, with its partner. The partner's own slow turn-off counts as much as the
+/// fast turn-on, and two switches the same drive flips at once have no dead time at all.
 #[test]
 fn a_short_dead_time_locks_the_bridge() {
-    locks_back_to_full_physics(
-        "hb-20k-tight-dead-time",
-        &[
-            ("q_hs", SwitchGuard::DeadTime),
-            ("q_ls", SwitchGuard::Partner),
-        ],
-    );
+    let turning_on = [
+        ("q_ls", SwitchGuard::DeadTime),
+        ("q_hs", SwitchGuard::Partner),
+    ];
+    locks_back_to_full_physics("hb-20k-tight-dead-time", &turning_on);
+    locks_back_to_full_physics("hb-asymmetric-dead-time", &turning_on);
+    locks_back_to_full_physics("hb-zero-dead-time", &turning_on);
 }
 
-/// Guard 3: both switches of a bridge on, and an overlap that pulls the on switch out of
+/// Guard 2 on the first flip: one slow turn-on through 1 Mohm, one turn-off into an
+/// unclamped winding, which only the dropped capacitances would hold, and gates whose
+/// turn-off delay moves the on-time.
+#[test]
+fn a_slow_or_lone_edge_locks_the_switch() {
+    for name in [
+        "single-slow-flip",
+        "inductive-single-off",
+        "slow-gate-delay",
+        "slow-gate-490",
+        "pwm-miller-60v-inductive",
+    ] {
+        locks_back_to_full_physics(name, &[("q1", SwitchGuard::Edge)]);
+    }
+}
+
+/// Guard 4: both switches of a bridge on, and an overlap that pulls the on switch out of
 /// fully on.
 #[test]
 fn an_overlap_locks_the_bridge() {
@@ -287,13 +380,42 @@ fn an_overlap_locks_the_bridge() {
     );
 }
 
-/// Guard 4: conduction and edge heat at 80% of the power rating over a period.
+/// Guard 3: the power rating's filter, with the most the edges' heat may be, at 80% of the
+/// rating, at a flip or at any accepted point. On a 1 ms filter and a 100 ms period, the
+/// clamped inductive estimate of a resistive edge would have warned where full physics stays
+/// quiet. A switch held on whose conduction heats the filter past 80% locks while it is on.
 #[test]
 fn edge_heat_near_the_rating_locks_the_switch() {
     locks_back_to_full_physics("pwm-miller-60v", &[("q1", SwitchGuard::Heat)]);
+    locks_back_to_full_physics("short-tau-power", &[("q1", SwitchGuard::Heat)]);
+    locks_back_to_full_physics("on-heat", &[("q1", SwitchGuard::Heat)]);
 }
 
-/// Guard 4: current at 80% of the current rating, and current back through an on switch.
+/// Guard 1: a BJT whose high-injection roll-off keeps it in the forward-active region, its
+/// base-collector junction reverse biased, is not on, however low its forced beta.
+#[test]
+fn a_bjt_out_of_saturation_locks_the_switch() {
+    locks_back_to_full_physics("bjt-high-injection", &[("q1", SwitchGuard::Drive)]);
+}
+
+/// A restart that keeps locking switches: each lock holds a drain at its rail, which pulls the
+/// next switch over its current guard. After four rounds the rest lock together.
+#[test]
+fn a_restart_that_keeps_locking_locks_the_rest() {
+    locks_back_to_full_physics(
+        "chatter-cascade",
+        &[
+            ("q1", SwitchGuard::Current),
+            ("q2", SwitchGuard::Current),
+            ("q3", SwitchGuard::Current),
+            ("q4", SwitchGuard::Current),
+            ("q5", SwitchGuard::Chatter),
+            ("q6", SwitchGuard::Chatter),
+        ],
+    );
+}
+
+/// Guards 3 and 4: current at 80% of the current rating, and current back through an on switch.
 #[test]
 fn over_current_and_back_feed_lock_the_switch() {
     locks_back_to_full_physics("switch-overcurrent", &[("q1", SwitchGuard::Current)]);
@@ -302,10 +424,17 @@ fn over_current_and_back_feed_lock_the_switch() {
 
 /// A transistor with no stiff driver never enters, so its run is full physics bit for bit: an
 /// op-amp on the gate, a level shifter's gate on a rail with its source driven, a capacitor on
-/// the gate.
+/// the gate. Nor does one whose drain has no DC path to ground while the switches are off:
+/// a load between a high-side and a low-side switch, or the node under a cascode.
 #[test]
 fn a_transistor_without_a_stiff_driver_runs_full_physics() {
-    for name in ["lm358-gate", "bss138-shifter", "gate-capacitor"] {
+    for name in [
+        "lm358-gate",
+        "bss138-shifter",
+        "gate-capacitor",
+        "series-pair",
+        "cascode",
+    ] {
         let netlist = fixture(name);
         let full = orbe_engine::simulate(&netlist);
         let (short, log) = shortcut(&netlist);
@@ -525,6 +654,83 @@ fn split_reads_the_batch(seed: u64) {
         .cloned()
         .collect();
     assert_eq!(session.diagnostics(), warnings, "seed {seed:#x}: warnings");
+}
+
+/// A session on `name` advanced in seeded calls reads what one batch run holds: each row it
+/// stands on bit for bit, its warnings and its record of the switches.
+fn chunked_reads_the_batch(name: &str, seed: u64) {
+    let netlist = fixture(name);
+    let netlist::Analysis::Transient(transient) = netlist.analysis() else {
+        panic!("{name} is a transient");
+    };
+    let stop = transient.stop.as_ps();
+    let (results, log) = shortcut(&netlist);
+    let trace = results.trace().unwrap();
+    let grid = trace.time()[1].as_ps();
+    let mut rng = Rng(seed);
+    let mut session = Session::open_shortcut(netlist).unwrap();
+    let mut on_rows = 0;
+    loop {
+        let now = session.now().as_ps();
+        let to = match rng.below(5) {
+            0 => now + 1,
+            1 => now + 1 + rng.below(grid),
+            2 | 3 => (now / grid + 1 + rng.below(4)) * grid,
+            _ => now + 1 + rng.below(stop / 8),
+        };
+        let status = session.advance_to(Time::from_ps(to));
+        let probe = session.probe();
+        if let (Ok(row), false) = (
+            trace.time().binary_search(&probe.at()),
+            probe.interpolated(),
+        ) {
+            on_rows += 1;
+            for (reference, value) in probe.refs().iter().zip(probe.values()) {
+                let k = trace.columns().iter().position(|c| c == reference).unwrap();
+                assert_eq!(
+                    trace.column(k)[row].to_bits(),
+                    value.get().to_bits(),
+                    "{name} seed {seed:#x}: {reference} at {:?}",
+                    probe.at()
+                );
+            }
+        }
+        if status != Status::Running {
+            break;
+        }
+    }
+    assert!(on_rows >= 3, "{name} seed {seed:#x}: {on_rows} rows");
+    assert_eq!(
+        session.switch_log(),
+        log,
+        "{name} seed {seed:#x}: switch record"
+    );
+    let warnings: Vec<Diagnostic> = results
+        .diagnostics()
+        .iter()
+        .filter(|d| d.code() != "trace.row_interpolated")
+        .cloned()
+        .collect();
+    assert_eq!(session.diagnostics(), warnings, "{name} seed {seed:#x}");
+}
+
+/// Chunked calls read the batch through each kind of lock: at a flip, at a restart that keeps
+/// locking, and at an accepted point where conduction heats the rating.
+#[test]
+fn chunked_calls_read_the_batch_through_each_lock() {
+    for (k, name) in [
+        "hb-zero-dead-time",
+        "inductive-single-off",
+        "short-tau-power",
+        "on-heat",
+        "chatter-cascade",
+        "slow-gate-490",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        chunked_reads_the_batch(name, 0x5eed_6000 + k as u64);
+    }
 }
 
 #[test]

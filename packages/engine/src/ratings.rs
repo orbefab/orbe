@@ -604,20 +604,32 @@ fn judge_drive(drive: &mut CoilDrive, at: Time, first: Time, over_ps: Option<u64
 }
 
 impl Ratings {
-    /// Adds `joules` of heat to `quantity`'s power rating at its last sample, as its mean filter
+    /// The watch of `quantity`'s power rating whose thermal filter takes the mean, if any.
+    pub(crate) fn heat_watch(&self, quantity: &Ref) -> Option<usize> {
+        self.watches.iter().position(|watch| {
+            watch.kind == RatingKind::Power
+                && watch.quantity == *quantity
+                && watch
+                    .heat
+                    .as_ref()
+                    .is_some_and(|heat| heat.filter.average == Average::Mean)
+        })
+    }
+
+    /// The level of watch `k`'s thermal filter at its last sample, in watt.
+    pub(crate) fn heat_at(&self, k: usize) -> f64 {
+        self.watches[k]
+            .heat
+            .as_ref()
+            .map_or(0.0, |heat| heat.filter.level)
+    }
+
+    /// Adds `joules` of heat to watch `k`'s thermal filter at its last sample, as a mean filter
     /// takes an impulse: the level rises by the energy over the time constant. A guarded switch
-    /// adds the heat of each edge it leaves out this way. A rating that averages another way
-    /// takes nothing.
-    pub(crate) fn add_heat(&mut self, quantity: &Ref, joules: f64) {
-        for watch in &mut self.watches {
-            if watch.kind != RatingKind::Power || watch.quantity != *quantity {
-                continue;
-            }
-            if let Some(heat) = &mut watch.heat
-                && heat.filter.average == Average::Mean
-            {
-                heat.filter.level += joules / (heat.filter.tau_ps / 1e12);
-            }
+    /// adds the heat of each edge it leaves out this way.
+    pub(crate) fn add_heat(&mut self, k: usize, joules: f64) {
+        if let Some(heat) = &mut self.watches[k].heat {
+            heat.filter.level += joules / (heat.filter.tau_ps / 1e12);
         }
     }
 

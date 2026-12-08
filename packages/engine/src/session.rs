@@ -667,7 +667,7 @@ impl Session {
         let ranges = Ranges::start(&stores, &start.iterate.solution);
         let switches = budget
             .shortcut
-            .then(|| shortcut::Switches::new(&circuit, &stores))
+            .then(|| shortcut::Switches::new(&circuit, &stores, &ratings, transient.stop))
             .filter(|switches| !switches.is_empty());
         let mut switch_log = Vec::new();
         let held = match &switches {
@@ -1759,7 +1759,7 @@ impl Session {
                         &from.ranges,
                         &from.switches.skip,
                     );
-                    // A step of 1 ps is from whatever its error.
+                    // A step of 1 ps is accepted whatever its error.
                     if error.ratio > 1.0 && h > 1 {
                         self.stats.rejections += 1;
                         self.stats.rejected_iterations += solved;
@@ -2080,12 +2080,6 @@ impl Session {
                 None => (held, restart_row, shortcut::Held::default()),
                 Some(switches) => {
                     let mut prior = accepted.switches.clone();
-                    switches.advance(
-                        &mut prior,
-                        circuit,
-                        landed as f64 / 1e12,
-                        &converged.iterate.solution,
-                    );
                     let mut held = held;
                     let mut restart_row = restart_row;
                     let mut rounds = 0;
@@ -2098,10 +2092,11 @@ impl Session {
                             &held.iterate.solution,
                             self.actives.cores(),
                             &held.chips,
+                            &self.ratings,
                         );
                         if flipped.trips.is_empty() {
-                            for (power, joules) in &flipped.heat {
-                                self.ratings.add_heat(power, *joules);
+                            for &(watch, joules) in &flipped.heat {
+                                self.ratings.add_heat(watch, joules);
                             }
                             break (held, restart_row, flipped.held);
                         }
@@ -2254,15 +2249,6 @@ impl Session {
             ) {
                 return self.ended(at, row, End::Fault(fault));
             }
-            let mut switch_state = accepted.switches.clone();
-            if let Some(switches) = &self.switches {
-                switches.advance(
-                    &mut switch_state,
-                    circuit,
-                    landed as f64 / 1e12,
-                    &converged.iterate.solution,
-                );
-            }
             Accepted {
                 at,
                 past: if euler {
@@ -2280,11 +2266,34 @@ impl Session {
                 levels: levels.clone(),
                 reach,
                 cycles,
-                switches: switch_state,
+                switches: accepted.switches.clone(),
             }
         };
         let mut next = next;
         if let Some(switches) = &self.switches {
+            // A power rating whose filter, with the most the edges left out may add, nears its
+            // limit locks its switch here, and the point is solved again with its capacitances
+            // held, so full physics makes any warning.
+            let trips = switches.heat_trips(&next.switches, at, &self.ratings);
+            if !trips.is_empty() {
+                let mut held = next.switches.clone();
+                switches.lock(&mut held, &trips, circuit, at, &mut self.switch_log);
+                next = match restart_holding(
+                    circuit,
+                    &mut self.solver,
+                    &self.columns,
+                    stores,
+                    &next,
+                    held,
+                    self.actives.cores(),
+                    self.budget.restart,
+                ) {
+                    Ok(restarted) => restarted,
+                    Err(fault) => return self.ended(at, next.row, End::Fault(fault)),
+                };
+                self.plan = Plan::RESTART;
+                self.estimated = false;
+            }
             switches.enter(
                 &mut next.switches,
                 circuit,
