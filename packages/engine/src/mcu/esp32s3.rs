@@ -286,7 +286,8 @@ pub struct Esp32s3 {
     /// Ohm. Every GPIO's to `VCC` and again to `GND`, in every drive state.
     pub leakage_resistance: Value,
     pub input_threshold: Threshold,
-    /// The chip's eFuses, by the name of a set the chip crate holds.
+    /// The chip's eFuses, by the name of a set the chip crate holds, with the netlist's `mac`
+    /// in place of the set's MAC when it names one.
     pub efuse: s3::EfuseSet,
     /// External PSRAM attached on SPI0/SPI1 CS1. `None` (the default) leaves PSRAM disabled and
     /// refused; catalog parts omit this until PSRAM is wired into the catalog.
@@ -438,6 +439,9 @@ pub(crate) struct WireEsp32s3 {
     input_threshold: WireThreshold,
     #[serde(default = "default_efuse", deserialize_with = "efuse")]
     efuse: s3::EfuseSet,
+    /// Optional, so a netlist written before each chip had its own MAC keeps its eFuse set's.
+    #[serde(default, deserialize_with = "mac")]
+    mac: Option<[u8; 6]>,
     #[serde(default)]
     psram: Option<WirePsram>,
     /// Optional, so a netlist written before a board decided its USB host keeps one.
@@ -542,6 +546,34 @@ fn efuse<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<s3::EfuseS
         }
         Err(error) => Err(serde::de::Error::custom(error.to_string())),
     }
+}
+
+/// A MAC written as six pairs of hex digits joined by `:`, such as `02:a1:b2:c3:d4:e5`. A
+/// group address, bit 0 of the first byte set, is refused, as IDF's `esp_base_mac_addr_set`
+/// refuses one, since a station sends from a unicast address.
+fn mac<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<[u8; 6]>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    let mut mac = [0; 6];
+    let mut pairs = text.split(':');
+    let parsed = mac.iter_mut().all(|byte| {
+        pairs
+            .next()
+            .filter(|pair| pair.len() == 2 && pair.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+            .map(|value| *byte = value)
+            .is_some()
+    }) && pairs.next().is_none();
+    if !parsed {
+        return Err(serde::de::Error::custom(format!(
+            "`{text}` is not a MAC; write six pairs of hex digits joined by `:`, such as `02:a1:b2:c3:d4:e5`"
+        )));
+    }
+    if mac[0] & 1 != 0 {
+        return Err(serde::de::Error::custom(format!(
+            "`{text}` is a group address, and a station's MAC is unicast, with bit 0 of its first byte clear"
+        )));
+    }
+    Ok(Some(mac))
 }
 
 #[derive(Deserialize)]
@@ -650,7 +682,10 @@ pub(crate) fn resolve_esp32s3(ctx: ParseCtx<'_>, wire: WireEsp32s3) -> Option<Es
         pull_down_resistance: pull_down?,
         leakage_resistance: leakage?,
         input_threshold: input_threshold?,
-        efuse: wire.efuse,
+        efuse: match wire.mac {
+            Some(mac) => wire.efuse.with_mac(mac),
+            None => wire.efuse,
+        },
         psram: wire.psram.map(Into::into),
         usb_host: wire.usb_host,
         console: console?,

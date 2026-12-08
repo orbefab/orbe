@@ -58,7 +58,7 @@ pub use crate::ratings::SupplyMark;
 pub use crate::serial::SerialByte;
 pub use session::{
     Applied, DeviceEvent, Display, EdgeCursor, Input, Leds, MqttPublishReject, NetworkReject,
-    Planned, Probe, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status,
+    NetworkRow, Planned, Probe, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status,
     WorldApplied, WorldChange,
 };
 #[cfg(any(test, feature = "switch-shortcut"))]

@@ -45,6 +45,7 @@ pub mod tls;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 
 use orbe_crypto::prf::prf;
@@ -96,6 +97,36 @@ impl fmt::Display for Mac {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let [a, b, c, d, e, g] = self.0;
         write!(f, "{a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{g:02x}")
+    }
+}
+
+/// The stations that have joined the network, as the access point and its router hold them
+/// after one of its rows. A station has joined while it is associated, has its keys under
+/// WPA2-PSK, and holds the address the router acked it during that association. Each change
+/// to them comes with a row, so those after the last row a run made are those at its end.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Joined {
+    /// Whether the access point is up.
+    pub up: bool,
+    /// Each joined station and its address, in the order the access point took them.
+    pub stations: Vec<(Mac, Ipv4Addr)>,
+}
+
+impl Joined {
+    /// The address of station `sta`, while it has joined.
+    pub fn ip(&self, sta: Mac) -> Option<Ipv4Addr> {
+        (self.stations.iter()).find_map(|&(mac, ip)| (mac == sta).then_some(ip))
+    }
+
+    /// The joined among `stations`.
+    fn of(stations: &[Station]) -> impl Iterator<Item = (Mac, Ipv4Addr)> + '_ {
+        (stations.iter()).filter_map(|station| Some((station.mac, station.ip?)))
+    }
+
+    /// Whether it is what a network with `state` holds.
+    fn holds(&self, state: &State) -> bool {
+        self.up == (state.power == Power::Up)
+            && Joined::of(&state.stations).eq(self.stations.iter().copied())
     }
 }
 
@@ -435,7 +466,10 @@ struct State {
     /// The end of its last individually addressed frame, and its station, until
     /// [`Network::acked`].
     awaiting: Option<(Time, Mac)>,
-    rows: Vec<Row>,
+    /// Each row it made, with the stations joined once it made it.
+    rows: Vec<(Row, Arc<Joined>)>,
+    /// The stations joined as of its last row, which each later row shares until they change.
+    joined: Arc<Joined>,
     /// Mutable subnet state: DHCP leases and server-side TCP connections.
     subnet: subnet::SubnetState,
     /// Each MSDU it took from a station, for a test that replays a capture.
@@ -464,6 +498,8 @@ struct Station {
     rsna: Option<Rsna>,
     /// The rate of the Data frames the access point sends it, from its association.
     rate: Rate,
+    /// The address the router acked it during its association, once it did.
+    ip: Option<Ipv4Addr>,
 }
 
 impl Station {
@@ -473,6 +509,7 @@ impl Station {
         self.dozing = false;
         self.rsna = None;
         self.rate = BASIC;
+        self.ip = None;
     }
 }
 
@@ -559,6 +596,10 @@ impl Network {
                 counter: config.psk.as_ref().map_or([0; 32], |psk| psk.counter),
                 awaiting: None,
                 rows: Vec::new(),
+                joined: Arc::new(Joined {
+                    up: true,
+                    stations: Vec::new(),
+                }),
                 subnet,
                 #[cfg(feature = "replay")]
                 delivered: Vec::new(),
@@ -722,7 +763,20 @@ impl Network {
 
     /// Hands over each row it made, in order.
     pub fn take_rows(&mut self, mut row: impl FnMut(Row)) {
-        self.state.rows.drain(..).for_each(&mut row);
+        self.state.rows.drain(..).for_each(|(made, _)| row(made));
+    }
+
+    /// Hands over each row it made, in order, each with the stations joined once it made it.
+    pub fn take_joined_rows(&mut self, mut row: impl FnMut(Row, Arc<Joined>)) {
+        (self.state.rows.drain(..)).for_each(|(made, joined)| row(made, joined));
+    }
+
+    /// The stations joined now.
+    pub fn joined(&self) -> Joined {
+        Joined {
+            up: self.state.power == Power::Up,
+            stations: Joined::of(&self.state.stations).collect(),
+        }
     }
 
     /// The time the network has run to.
@@ -918,7 +972,14 @@ impl Network {
     }
 
     fn row(&mut self, at: Time, event: Event) {
-        self.state.rows.push(Row { at, event });
+        let s = &mut self.state;
+        if !s.joined.holds(s) {
+            s.joined = Arc::new(Joined {
+                up: s.power == Power::Up,
+                stations: Joined::of(&s.stations).collect(),
+            });
+        }
+        s.rows.push((Row { at, event }, Arc::clone(&s.joined)));
     }
 
     /// Ends the frame on the air at its end, which is a stop.
@@ -1371,6 +1432,7 @@ impl Network {
                     held: VecDeque::new(),
                     rsna: None,
                     rate: BASIC,
+                    ip: None,
                 });
             } else {
                 status = AP_FULL;
@@ -1432,6 +1494,7 @@ impl Network {
         };
         station.dozing = false;
         station.rsna = None;
+        station.ip = None;
         // Capability Information, Status Code, and the AID with its two top bits set (9.4.1.8),
         // then the rates (9.3.3.6).
         let mut reply = Vec::with_capacity(24);
@@ -1677,6 +1740,12 @@ impl Network {
             self.send_data(at, frame.sta, &frame.msdu, protect);
         }
         for event in outcome.rows {
+            if let Event::DhcpAck { sta, ip } = &event
+                && let Some(station) = self.station(*sta)
+                && station.aid.is_some()
+            {
+                station.ip = Some(*ip);
+            }
             self.row(at, event);
         }
     }

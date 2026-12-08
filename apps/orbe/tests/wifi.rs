@@ -1,6 +1,7 @@
 //! A scene's `network` as the commands see it: the MQTT relay Block reads the network, publishes
-//! as the broker and changes the access point, and a Wi-Fi sketch in a scene without `network`
-//! stops with a hint to add one, and a wrong password warns `network.join`.
+//! as the broker and changes the access point, a Wi-Fi sketch in a scene without `network`
+//! stops with a hint to add one, a wrong password warns `network.join`, and two boards on one
+//! network are two stations, each with its own MAC and address.
 
 #![cfg(target_os = "linux")]
 
@@ -384,4 +385,287 @@ fn a_wrong_password_leaves_with_reason_15_and_warns_network_join() {
         run.stdout
     );
     runtime.orbe(&root, &["close"]).ok();
+}
+
+/// The relay Block's folder with `scene` in place of its scene, and `test` as its only test.
+fn two_boards(scene: &str, test: &str) -> (TempDir, std::path::PathBuf) {
+    let dir = relay(test);
+    let root = dir.path().join("blocks").join(RELAY);
+    fs::write(root.join("scene.jsonc"), scene).unwrap();
+    (dir, root)
+}
+
+/// Two boards with the same sketch each get a MAC of their own from their place in the scene,
+/// so the access point leases each its own address and each board's Wi-Fi reads connected.
+#[test]
+fn two_boards_running_one_sketch_get_two_addresses() {
+    let (_dir, root) = two_boards(
+        r#"{
+  "format": 4,
+  "parts": {
+    "a": { "type": "esp32s3-devkitc-1", "app": "build/relay.ino.bin", "partitions": "build/relay.ino.partitions.bin" },
+    "usb_a": { "type": "usb-cable-micro-b" },
+    "b": { "type": "esp32s3-devkitc-1", "app": "build/relay.ino.bin", "partitions": "build/relay.ino.partitions.bin" },
+    "usb_b": { "type": "usb-cable-micro-b" }
+  },
+  "layout": {
+    "a": { "at": [0, 0, 0] },
+    "usb_a": { "mate": "a.j2" },
+    "b": { "at": [60, 0, 0] },
+    "usb_b": { "mate": "b.j2" }
+  },
+  "nets": { "GND": "a.GND" },
+  "wires": [["a.GND", "b.GND"]],
+  "network": {
+    "aps": { "home": { "ssid": "orbe-lab", "password": "breadboard" } },
+    "mqtt": { "host": "mqtt.orbe.test" }
+  }
+}
+"#,
+        "open\n\
+         step --until @a.wifi connected --timeout 10s\n\
+         step --until @b.wifi connected --timeout 10s\n\
+         get network\n\
+         get @a.wifi\n\
+         get @b.wifi\n\
+         expect @a.wifi.ip 192.168.1.100\n\
+         expect @b.wifi.ip 192.168.1.101\n\
+         expect network contains \"dhcp b 192.168.1.101\"\n\
+         expect no diagnostics\n",
+    );
+    let run = Runtime::new().orbe(&root, &["test", "-v"]);
+    let out = &run.stdout;
+    assert!(out.ends_with("1 passed, 0 failed\n"), "{out}{}", run.stderr);
+    for line in [
+        "; a 192.168.1.100; b 192.168.1.101\n",
+        "  a.wifi connected home 192.168.1.100 -50 dBm\n",
+        "  b.wifi connected home 192.168.1.101 -50 dBm\n",
+    ] {
+        assert!(out.contains(line), "{line:?} in\n{out}");
+    }
+}
+
+/// The stock sketches' network.
+const STOCK_NETWORK: &str =
+    r#"{ "aps": { "home": { "ssid": "orbe", "password": "orbe-password" } } }"#;
+
+/// Two DevKitC-1 boards, `a` and `b`, on the stock station's network, running the stock sketch
+/// of fixture `a` and of fixture `b`, with `test` as the only test.
+fn stock_boards(a: &str, b: &str, test: &str) -> (TempDir, std::path::PathBuf) {
+    stock_boards_on(STOCK_NETWORK, a, b, test)
+}
+
+/// [`stock_boards`] with `network` as the scene's network.
+fn stock_boards_on(network: &str, a: &str, b: &str, test: &str) -> (TempDir, std::path::PathBuf) {
+    let fixtures = common::repo().join("packages/scene/tests/fixtures");
+    let scene = r#"{
+  "format": 4,
+  "parts": {
+    "a": { "type": "esp32s3-devkitc-1", "app": "build/a.bin", "partitions": "build/relay.ino.partitions.bin" },
+    "usb_a": { "type": "usb-cable-micro-b" },
+    "b": { "type": "esp32s3-devkitc-1", "app": "build/b.bin", "partitions": "build/relay.ino.partitions.bin" },
+    "usb_b": { "type": "usb-cable-micro-b" }
+  },
+  "layout": {
+    "a": { "at": [0, 0, 0] },
+    "usb_a": { "mate": "a.j2" },
+    "b": { "at": [60, 0, 0] },
+    "usb_b": { "mate": "b.j2" }
+  },
+  "nets": { "GND": "a.GND" },
+  "wires": [["a.GND", "b.GND"]],
+  "network": NETWORK
+}
+"#
+    .replace("NETWORK", network);
+    let (dir, root) = two_boards(&scene, test);
+    for (name, fixture) in [("a.bin", a), ("b.bin", b)] {
+        fs::copy(
+            fixtures.join(fixture).join("app.bin"),
+            root.join("build").join(name),
+        )
+        .unwrap();
+    }
+    (dir, root)
+}
+
+/// Runs the one test in `root` and checks it passed and printed each of `lines`.
+fn passes_with(root: &std::path::Path, lines: &[&str]) {
+    let run = Runtime::new().orbe(root, &["test", "-v"]);
+    let out = &run.stdout;
+    assert!(out.ends_with("1 passed, 0 failed\n"), "{out}{}", run.stderr);
+    for line in lines {
+        assert!(out.contains(line), "{line:?} in\n{out}");
+    }
+}
+
+/// A sketch that sets its own MAC with `esp_wifi_set_mac` before it joins is still its board:
+/// the engine knows which chip's radio joined, so both boards read connected, each at the
+/// address its own MAC leased. `step --until` waits on the board, not on the MAC it had when
+/// the step began.
+#[test]
+fn a_board_whose_sketch_sets_its_own_mac_reads_its_own_address() {
+    let (_dir, root) = stock_boards(
+        "esp32s3-stock-station",
+        "esp32s3-stock-setmac",
+        "open\n\
+         step --until @b.wifi connected --timeout 10s\n\
+         step --until @a.wifi connected --timeout 10s\n\
+         get network\n\
+         get @a.wifi\n\
+         get @b.wifi\n\
+         expect @b.wifi.ip 192.168.1.100\n\
+         expect @a.wifi.ip 192.168.1.101\n\
+         expect network contains \"dhcp b 192.168.1.100\"\n",
+    );
+    passes_with(
+        &root,
+        &[
+            "; a 192.168.1.101; b 192.168.1.100\n",
+            "  a.wifi connected home 192.168.1.101 -50 dBm\n",
+            "  b.wifi connected home 192.168.1.100 -50 dBm\n",
+        ],
+    );
+}
+
+/// `step --until` waits on a board, not on the MAC it had when the step began, so it holds
+/// once `b` takes a new address after its sketch changes its MAC.
+#[test]
+fn step_until_waits_on_a_board_whose_sketch_changes_its_mac() {
+    let (_dir, root) = stock_boards(
+        "esp32s3-stock-blink",
+        "esp32s3-stock-macswap",
+        "open\n\
+         step --until @b.wifi.ip 192.168.1.101 --timeout 10s\n\
+         get @b.wifi\n\
+         expect @b.wifi connected\n\
+         expect network contains \"dhcp b 192.168.1.100\"\n",
+    );
+    passes_with(&root, &["  b.wifi connected home 192.168.1.101 -50 dBm\n"]);
+}
+
+/// A board whose sketch takes the MAC of a board whose radio never starts is the station that
+/// joined on it. The idle board reads disconnected, and the address is the other board's.
+#[test]
+fn a_board_on_an_idle_boards_mac_leaves_the_idle_board_disconnected() {
+    let (_dir, root) = stock_boards(
+        "esp32s3-stock-blink",
+        "esp32s3-stock-macswap",
+        "open\n\
+         step 4s\n\
+         get network\n\
+         get @a.wifi\n\
+         get @b.wifi\n\
+         expect @a.wifi disconnected\n\
+         expect network contains \"dhcp b 192.168.1.101\"\n",
+    );
+    passes_with(
+        &root,
+        &[
+            "; a disconnected; b 192.168.1.101\n",
+            "  a.wifi disconnected\n",
+            "  b.wifi connected home 192.168.1.101 -50 dBm\n",
+        ],
+    );
+}
+
+/// Two boards whose sketches set one MAC are one station to the access point, as on a real
+/// network: the later association takes it over. Only the board that holds it reads
+/// connected, and the address is that board's alone.
+#[test]
+fn two_boards_on_one_mac_are_one_station_held_by_the_later_join() {
+    let (_dir, root) = stock_boards(
+        "esp32s3-stock-setmac",
+        "esp32s3-stock-setmac",
+        "open\n\
+         step 3s\n\
+         get network\n\
+         get @a.wifi\n\
+         get @b.wifi\n\
+         expect @a.wifi disconnected\n\
+         expect @b.wifi connected\n",
+    );
+    passes_with(
+        &root,
+        &[
+            "; a disconnected; b 192.168.1.100\n",
+            "  a.wifi disconnected\n",
+            "  b.wifi connected home 192.168.1.100 -50 dBm\n",
+        ],
+    );
+}
+
+/// A board that joins on the MAC another board already joined on takes that station over. `b`
+/// joins on its own MAC, then changes it to `a`'s and joins again, and `a` joins after it on
+/// the same MAC, so `a` holds the station and `b` reads disconnected.
+#[test]
+fn a_later_join_on_a_boards_mac_takes_its_station_over() {
+    let (_dir, root) = stock_boards(
+        "esp32s3-stock-station",
+        "esp32s3-stock-macswap",
+        "open\n\
+         step --until @a.wifi connected --timeout 6s\n\
+         get network\n\
+         expect network contains \"dhcp b 192.168.1.101\"\n\
+         expect network contains \"dhcp a 192.168.1.101\"\n\
+         expect @b.wifi disconnected\n",
+    );
+    passes_with(&root, &["; a 192.168.1.101; b disconnected\n"]);
+}
+
+/// The access point holds one station per MAC, and a station that authenticates again loses
+/// its association. So when `b` authenticates on the MAC `a` joined on, `a` reads disconnected
+/// from then on, even when `b` never associates. `b` runs `macswap`, which moves it onto `a`'s
+/// MAC; its authentication there lands about 12.2 ms after the `b left home` step stops, and
+/// its association about 14.1 ms after, so `b` is held in reset at 13 ms, between the two.
+#[test]
+fn a_board_whose_mac_another_board_authenticates_on_reads_disconnected() {
+    let (_dir, root) = stock_boards(
+        "esp32s3-stock-station",
+        "esp32s3-stock-macswap",
+        "open\n\
+         press @b.sw_reset\n\
+         step --until @a.wifi connected --timeout 6s\n\
+         release @b.sw_reset\n\
+         step --until network contains \"b left home\" --timeout 6s\n\
+         step 13ms\n\
+         press @b.sw_reset\n\
+         step 100ms\n\
+         get network\n\
+         get @a.wifi.ip\n\
+         expect @a.wifi disconnected\n\
+         expect @b.wifi disconnected\n\
+         expect no diagnostics\n",
+    );
+    passes_with(
+        &root,
+        &["; a disconnected; b disconnected\n", "  a.wifi.ip none\n"],
+    );
+}
+
+/// `get network.mqtt` names each client by the board whose radio connected it, not by the
+/// board that holds its MAC now. `a` connects to the broker, then `b` takes `a`'s MAC over
+/// while `a`'s client is still open, and the client is still `a`'s.
+#[test]
+fn an_mqtt_client_is_the_board_s_that_connected_it_after_its_mac_is_taken_over() {
+    let (_dir, root) = stock_boards_on(
+        r#"{ "aps": { "home": { "ssid": "orbe", "password": "orbe-password" } }, "mqtt": { "host": "mqtt.orbe.test" } }"#,
+        "esp32s3-stock-mqtt",
+        "esp32s3-stock-macswap",
+        "open\n\
+         press @b.sw_reset\n\
+         step --until network contains \"mqtt a connected as esp32-mqtt\" --timeout 6s\n\
+         release @b.sw_reset\n\
+         step --until network contains \"dhcp b 192.168.1.100\" --timeout 6s\n\
+         get network\n\
+         get network.mqtt\n\
+         expect @a.wifi disconnected\n",
+    );
+    passes_with(
+        &root,
+        &[
+            "; a disconnected; b 192.168.1.100\n",
+            "  broker mqtt.orbe.test; clients: a as esp32-mqtt; topics: none\n",
+        ],
+    );
 }

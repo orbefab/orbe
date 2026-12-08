@@ -1472,6 +1472,14 @@ impl<'p> Circuit<'p> {
                 if body.kind == "esp32s3" && !self.usb_host(inst, body) {
                     object.insert("usb_host".into(), Value::Bool(false));
                 }
+                if body.kind == "esp32s3" {
+                    let mut path = self.insts[inst].dotted();
+                    if let Some(name) = &body.name {
+                        path = format!("{path}.{name}");
+                    }
+                    let mac = crate::params::mac_text(crate::params::derived_mac(&path));
+                    object.insert("mac".into(), Value::String(mac));
+                }
                 let mut object = Value::Object(object);
                 whole_numbers(&mut object);
                 drop_sources(&mut object);

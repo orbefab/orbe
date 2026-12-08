@@ -1,0 +1,18 @@
+// Starts Wi-Fi as a station, joins a WPA2 access point on the MAC its eFuses hold and takes an
+// address over DHCP, then leaves, sets the station's MAC to da:aa:f5:ed:7f:a0, joins again and
+// takes another address. The app is the stock sketch
+// packages/engine/tests/firmware/esp32s3/arduino/stock/macswap.
+{
+  "format": 4,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    },
+    "usb": { "type": "usb-cable-micro-b" }
+  },
+  "wires": [],
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
+}

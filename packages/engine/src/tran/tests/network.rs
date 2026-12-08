@@ -569,13 +569,12 @@ fn a_publish_after_a_keepalive_stays_in_time_order() {
             .map(|row| row.at.as_ps())
             .collect();
         assert!(times.windows(2).all(|pair| pair[0] <= pair[1]), "{got:#?}");
-        let published = session
-            .network_rows()
+        let network = session.network_rows();
+        let published = network
             .iter()
             .find(|row| matches!(row.event, orbe_net::Event::MqttPub { .. }))
             .unwrap();
-        let gone = session
-            .network_rows()
+        let gone = network
             .iter()
             .find(|row| matches!(row.event, orbe_net::Event::MqttDisconn { .. }))
             .unwrap();
