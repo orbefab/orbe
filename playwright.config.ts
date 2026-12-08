@@ -11,14 +11,16 @@ const suite = process.env.ORBE_E2E;
 // The engines suite drives only Firefox and WebKit, so it does not need a Chromium.
 const executablePath = suite === "engines" ? undefined : chromiumPath();
 
-const VIEWER = "http://127.0.0.1:4174";
+// scripts/check-lock.sh gives each build job its own viewer port, so two viewer suites can run at once.
+const VIEWER_PORT = process.env.ORBE_VIEWER_PORT ?? "4174";
+const VIEWER = `http://127.0.0.1:${VIEWER_PORT}`;
 const SITE_VITE_PORT = process.env.ORBE_SITE_VITE_PORT ?? "4173";
 const SITE_WRANGLER_PORT = process.env.ORBE_SITE_WRANGLER_PORT ?? "8791";
 const SITE_VITE = `http://127.0.0.1:${SITE_VITE_PORT}`;
 const SITE_WRANGLER = `http://127.0.0.1:${SITE_WRANGLER_PORT}`;
 
 const viewerServer = {
-  command: "pnpm exec vite preview --strictPort --host 127.0.0.1 --port 4174",
+  command: `pnpm exec vite preview --strictPort --host 127.0.0.1 --port ${VIEWER_PORT}`,
   cwd: "apps/viewer",
   url: `${VIEWER}/`,
   reuseExistingServer: false,
@@ -208,9 +210,8 @@ function enginesSuite(): PlaywrightTestConfig {
       process.exit(2);
     }
   }
-  const viewerPort = process.env.ORBE_VIEWER_PORT ?? "4174";
   const sitePort = process.env.ORBE_SITE_PORT ?? "4175";
-  const viewer = `http://127.0.0.1:${viewerPort}`;
+  const viewer = `http://127.0.0.1:${VIEWER_PORT}`;
   const site = `http://127.0.0.1:${sitePort}`;
   return {
     outputDir: "test-results",
@@ -232,7 +233,7 @@ function enginesSuite(): PlaywrightTestConfig {
     ],
     webServer: [
       {
-        command: `pnpm exec vite preview --strictPort --host 127.0.0.1 --port ${viewerPort}`,
+        command: `pnpm exec vite preview --strictPort --host 127.0.0.1 --port ${VIEWER_PORT}`,
         cwd: "apps/viewer",
         url: `${viewer}/`,
         reuseExistingServer: false,

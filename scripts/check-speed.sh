@@ -17,6 +17,9 @@
 # the ones scripts/check-wasm.sh built. `--profile BLOCK` instead records a CPU profile of one run
 # of BLOCK on the main thread at 4x and prints the functions with the most self time.
 #
+# Outside CI it times as a quiet job of scripts/check-lock.sh, alone on the machine, so run it on
+# its own or through scripts/queue.sh --quiet.
+#
 # Needs Node 24, the repo's Node dependencies and a Chromium, found as check-viewer-e2e.sh finds
 # it, and with no directories what scripts/wasm.sh needs. It installs nothing.
 set -euo pipefail
@@ -37,7 +40,6 @@ if [[ ${1:-} == --profile ]]; then
 fi
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
-check_lock "scripts/check-speed.sh" "scripts/check-speed.sh $*"
 case $# in
   2)
     pkg=$1
@@ -47,11 +49,15 @@ case $# in
     scratch=.scratch/speed
     rm -rf "$scratch"
     trap 'rm -rf "$scratch"' EXIT
-    scripts/wasm.sh "$scratch/pkg" >/dev/null
-    cargo build -q -p orbe --locked
-    target=$(cargo metadata --format-version 1 --no-deps |
-      sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-    "$target/debug/orbe" registry build . "$scratch/registry" >/dev/null
+    # The build is a build job; the timing below waits for the machine to itself.
+    (
+      check_lock "scripts/check-speed.sh" "scripts/check-speed.sh build" build
+      scripts/wasm.sh "$scratch/pkg" >/dev/null
+      cargo build -q -p orbe --locked
+      target=$(cargo metadata --format-version 1 --no-deps |
+        sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+      "$target/debug/orbe" registry build . "$scratch/registry" >/dev/null
+    )
     pkg=$scratch/pkg
     registry=$scratch/registry
     ;;
@@ -60,4 +66,5 @@ case $# in
     exit 2
     ;;
 esac
-node packages/wasm/tests/speed.mjs "$pkg" "$registry" "${profile[@]}" 9>&-
+check_lock "scripts/check-speed.sh" "scripts/check-speed.sh $*" quiet
+node packages/wasm/tests/speed.mjs "$pkg" "$registry" "${profile[@]}" 7>&- 9>&-

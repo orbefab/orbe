@@ -17,6 +17,8 @@
 # read, or the invocations disagree on cycles or pin edges. A p below 0.05 is
 # a difference. The same binary on both sides shows no difference.
 #
+# Outside CI it runs as a quiet job of scripts/check-lock.sh, alone on the machine.
+#
 # Needs bash and python3. It installs nothing.
 set -euo pipefail
 
@@ -90,7 +92,7 @@ done
 
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
-check_lock "scripts/compare-throughput.sh" "scripts/compare-throughput.sh"
+check_lock "scripts/compare-throughput.sh" "scripts/compare-throughput.sh" quiet
 load=$(awk '{print $1}' /proc/loadavg)
 if awk -v load="$load" 'BEGIN { exit (load > 2) ? 0 : 1 }'; then
   echo "scripts/compare-throughput.sh: 1-minute load is ${load}, above 2. Retry when the machine is quiet." >&2
