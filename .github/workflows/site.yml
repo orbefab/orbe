@@ -11,8 +11,10 @@
 # job alone uses the site environment, limited to main, which holds the two deploy secrets.
 # It installs only wrangler, from the lock in .github/wrangler with no install scripts. It
 # uploads a folder scripts/site-assemble.sh writes: the build's pages and files at ordinary
-# paths, r/ from the catalog job, and install.sh and _headers from the checkout. The Worker and
-# its config come from the checkout too, so the build chooses only the pages and their files.
+# paths, r/ from the catalog job, checked against the hash that job printed, and install.sh and
+# _headers from the checkout. The Worker and its config come from the checkout too, so the build
+# chooses only the pages and their files, which are as trusted as the workspace's locked npm
+# packages.
 # docs/site.md says what the secrets allow.
 #
 # CI has already run scripts/check-site.sh and its Playwright suites on this commit. The
@@ -103,6 +105,11 @@ jobs:
     if: vars.SITE_DEPLOY == '1' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.deploy == true)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    # A job output, which no other job can change. The build job runs npm packages with the
+    # run's artifact token, so it could replace the catalog artifact, and the deploy checks
+    # the registry it downloads against this hash.
+    outputs:
+      sha256: ${{ steps.registry.outputs.sha256 }}
     env:
       CARGO_BUILD_JOBS: "4"
       NO_COLOR: "1"
@@ -120,9 +127,12 @@ jobs:
           cargo-cache: "false"
 
       - name: Build the registry
+        id: registry
         run: |
           cargo build -p orbe --locked
           scripts/registry.sh target/debug/orbe "$RUNNER_TEMP/catalog"
+          sha256=$(scripts/tree-sha256.sh "$RUNNER_TEMP/catalog")
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
 
       - name: Upload the registry
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -167,7 +177,9 @@ jobs:
           path: ${{ runner.temp }}/catalog
 
       - name: Assemble the site
-        run: scripts/site-assemble.sh "$RUNNER_TEMP/build" "$RUNNER_TEMP/catalog" apps/site/dist/client
+        env:
+          CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
+        run: scripts/site-assemble.sh "$RUNNER_TEMP/build" "$RUNNER_TEMP/catalog" "$CATALOG_SHA256" apps/site/dist/client
 
       # npm ci installs exactly the lock, each package checked against its integrity hash.
       - name: Install wrangler

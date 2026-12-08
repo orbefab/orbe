@@ -116,7 +116,7 @@ own() { grep -rlE "$1" "$dist" --exclude-dir=r --exclude-dir=orbe-wasm --exclude
 assembles() {
   local out
   out=$(mktemp -d)
-  if ! scripts/site-assemble.sh "$dist" "$dist/r" "$out/client" >/dev/null; then
+  if ! scripts/site-assemble.sh "$dist" "$dist/r" "$(scripts/tree-sha256.sh "$dist/r")" "$out/client" >/dev/null; then
     rm -rf "$out"
     fail "scripts/site-assemble.sh refuses this build, as the line above says"
   fi
