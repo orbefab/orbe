@@ -40,7 +40,7 @@ scripts/queue.sh cargo build -p orbe-engine --features runner --bin orbe-run
 `packages/engine/tests/circuits/divider/netlist.json` is a 5 V source, a 1000 ohm resistor, and a 2000 ohm resistor. `#net.vout` is within 1e-8 relative of 10/3 V.
 
 ```sh
-scripts/queue.sh cargo run -q -p orbe-engine --features runner --bin orbe-run -- run packages/engine/tests/circuits/divider/netlist.json --out /tmp/orbe-run-divider
+scripts/queue.sh --light target/debug/orbe-run run packages/engine/tests/circuits/divider/netlist.json --out /tmp/orbe-run-divider
 ```
 
 A clean run prints one JSON document and exits 0.

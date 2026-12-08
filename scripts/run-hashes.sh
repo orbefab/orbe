@@ -34,7 +34,9 @@
 # When RUNNER is unset, the script builds release orbe-run.
 #
 # The script needs bash, python3, sha256sum and cargo. It installs nothing.
-# Outside CI, scripts/check-lock.sh takes the shared per-user check lock.
+# Outside CI it builds as a build job of scripts/check-lock.sh, then runs as a
+# light job, or with --time as a quiet job, alone on the machine. So run it on
+# its own, or with --time through scripts/queue.sh --quiet.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
@@ -161,7 +163,7 @@ if [[ $time_flag -eq 1 ]]; then
 fi
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
-check_lock "scripts/run-hashes.sh" "$lock_label"
+check_lock "scripts/run-hashes.sh" "$lock_label" build
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/run-hashes.XXXXXX")
 lines=$(mktemp)
@@ -188,6 +190,12 @@ cargo build -q -p orbe --release --locked
 cargo build -q -p orbe-scene --release --locked --example netlist
 orbe=$target/release/orbe
 resolve=$target/release/examples/netlist
+if [[ $time_flag -eq 1 ]]; then
+  check_lock_release
+  check_lock "scripts/run-hashes.sh" "$lock_label" quiet
+else
+  check_lock_release_slot
+fi
 
 for netlist in packages/engine/tests/circuits/*/netlist.json; do
   name=$(basename "$(dirname "$netlist")")

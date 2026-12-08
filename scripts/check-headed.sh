@@ -45,12 +45,12 @@ if [[ ! -e $orbe ]]; then
 fi
 export ORBE=$orbe
 export ORBE_E2E=headed
-pnpm exec playwright test 9>&-
+pnpm exec playwright test 7>&- 9>&-
 export ORBE_E2E=world
-pnpm exec playwright test 9>&-
+pnpm exec playwright test 7>&- 9>&-
 export ORBE_E2E=knob
-pnpm exec playwright test 9>&-
+pnpm exec playwright test 7>&- 9>&-
 export ORBE_E2E=touch
-pnpm exec playwright test 9>&-
+pnpm exec playwright test 7>&- 9>&-
 export ORBE_E2E=dial
-pnpm exec playwright test 9>&-
+pnpm exec playwright test 7>&- 9>&-

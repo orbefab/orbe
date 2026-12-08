@@ -246,7 +246,7 @@ Every row carries its citation and is exact. There are 107 rows. The interrupt p
 
 ## Throughput
 
-`packages/socs/microchip/examples/throughput.rs` times one hex image on the chip. Run `scripts/queue.sh cargo run --release -p orbe-microchip --example throughput`.
+`packages/socs/microchip/examples/throughput.rs` times one hex image on the chip. Build it with `scripts/queue.sh cargo build --release -p orbe-microchip --example throughput`, then time it alone on the machine with `scripts/queue.sh --quiet target/release/examples/throughput`.
 
 With no arguments the example loads `blocks/nano-led-fade/build/fade.ino.hex`, found from the crate directory. The default cycle count is 16,000,000, one second at the 16 MHz clock `Cpu::new` uses. Pass a hex path, then a cycle count, to time another image or a longer run. A path you pass is relative to the current directory. The run stops on the instruction that crosses the cycle count, and the printed count is the median run's actual cycles.
 

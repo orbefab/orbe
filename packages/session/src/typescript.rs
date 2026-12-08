@@ -89,6 +89,13 @@ enum Command {
         r#ref: Ref,
         value: ParamValue,
     },
+    /// Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
+    /// --json` prints.
+    Get {
+        r#ref: Ref,
+    },
+    /// The session's parts, serial and diagnostics now, as `orbe snapshot --json` prints them.
+    Snapshot,
 }
 
 /// A command as the viewer sends it on a session's WebSocket. `id` is the viewer's own and comes
@@ -414,6 +421,13 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
             },
             "set @us1.distance 50cm",
         ),
+        (
+            Command::Get {
+                r#ref: Ref::parse("@ldr.b").unwrap(),
+            },
+            "get @ldr.b",
+        ),
+        (Command::Snapshot, "snapshot"),
     ];
     let mut names: Vec<&str> = commands
         .iter()

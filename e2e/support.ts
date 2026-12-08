@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test as base, expect, chromium, firefox, webkit, type Page } from "@playwright/test";
+import { test as base, type BrowserContext, expect, chromium, firefox, webkit, type Page } from "@playwright/test";
 import { compareVersions } from "../packages/viewer/src/registry";
 
 export { compareVersions, expect };
@@ -255,6 +255,55 @@ export async function stageTheme(page: Page, theme: "light" | "dark"): Promise<v
     [theme, ...colours],
   );
   await page.waitForFunction((hex) => window.orbeViewer.get().scene.background?.getHexString() === hex, colours[0]?.slice(1));
+}
+
+/** The viewer's cards: a page of `context` that has not saved its own layout starts with the
+ * cards `open` open and every other card closed, so a test clicks on the scene it expects. The
+ * site's stage keeps its layout under `site`, the CLI page under `cli`. */
+export async function startCards(context: BrowserContext, open: readonly string[], surface: "cli" | "site" = "cli"): Promise<void> {
+  const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network", "output"].map((card) => [card, open.includes(card) ? "open" : "closed"]));
+  await context.addInitScript(
+    ([key, value]) => {
+      try {
+        if (window.localStorage.getItem(key) === null) window.localStorage.setItem(key, value);
+      } catch {
+        // A page with no storage starts with the surface's own layout.
+      }
+    },
+    [`orbe-viewer-desk-${surface}`, JSON.stringify({ cards, raised: open })] as const,
+  );
+}
+
+/** Waits until the picture holds still in the room the cards leave: the camera's view offset is
+ * the same for ten drawn frames running. A card opening or closing eases the picture there. */
+export function viewSettled(page: Page): Promise<unknown> {
+  return page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        let last = "";
+        let same = 0;
+        const timer = setTimeout(() => reject(new Error("the view kept moving")), 20_000);
+        const look = () => {
+          const view = window.orbeViewer.get().camera.view;
+          const now = view?.enabled === true ? [view.fullWidth, view.fullHeight, view.offsetX, view.offsetY].map((v: number) => v.toFixed(2)).join() : "none";
+          same = now === last ? same + 1 : 0;
+          last = now;
+          if (same >= 10) {
+            clearTimeout(timer);
+            resolve();
+          } else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      }),
+  );
+}
+
+/** Opens a card from its chip, unless it shows already. */
+export async function openCard(page: Page, card: string): Promise<void> {
+  const chip = page.locator(`[data-testid="chip-${card}"]`);
+  await chip.waitFor({ timeout: 30_000 });
+  if ((await chip.getAttribute("aria-pressed")) !== "true") await chip.click();
+  await page.locator(`[data-card="${card}"]`).waitFor();
 }
 
 export function textOf(page: Page, id: string): Promise<string | null> {

@@ -33,5 +33,9 @@ export function commandLine(command: Command): string {
       return command.cmd;
     case "set":
       return `set ${"ref" in command ? command.ref : command.quantity} ${command.value}`;
+    case "get":
+      return `get ${command.ref}`;
+    case "snapshot":
+      return "snapshot";
   }
 }

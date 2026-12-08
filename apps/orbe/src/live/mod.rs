@@ -283,8 +283,15 @@ fn print_headed(
     ExitCode::from(exit)
 }
 
+/// How long `orbe` waits for the browser launcher to hand the URL on before it returns: this
+/// many polls, [`BROWSER_POLL`] apart, about 3 s.
+const BROWSER_POLLS: u32 = 60;
+const BROWSER_POLL: Duration = Duration::from_millis(50);
+
 /// Opens `show`'s URL in the default browser. A browser that does not start leaves the URL to
-/// open by hand.
+/// open by hand. The launcher runs in its own process group, and `orbe` waits a moment for it
+/// to hand the URL on, so a shell or agent that ends the command's group as soon as `orbe`
+/// returns does not end the launcher before the browser has the URL.
 fn open_browser(reply: &Reply) {
     let Data::Viewer { url, .. } = &reply.data else {
         return;
@@ -294,14 +301,30 @@ fn open_browser(reply: &Reply) {
     } else {
         "xdg-open"
     };
-    let started = std::process::Command::new(program)
+    let mut command = std::process::Command::new(program);
+    command
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    if let Err(error) = started {
-        eprintln!("could not run `{program}` to open a browser: {error}; open the URL above");
+        .stderr(Stdio::null());
+    command.process_group(0);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            eprintln!("could not run `{program}` to open a browser: {error}; open the URL above");
+            return;
+        }
+    };
+    for _ in 0..BROWSER_POLLS {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return,
+            Ok(Some(status)) => {
+                eprintln!("`{program}` could not open a browser ({status}); open the URL above");
+                return;
+            }
+            Ok(None) => std::thread::sleep(BROWSER_POLL),
+            Err(_) => return,
+        }
     }
 }
 
