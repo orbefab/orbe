@@ -637,7 +637,7 @@ impl Open {
         let light = light::Log::open(&refs, &reports, &engine.probe());
         let mut tone = tone::Log::build(&refs, &reports, &signals);
         tone.note(&engine.probe(), engine.now().as_ps());
-        let network = network::Log::new(refs.network.as_ref());
+        let network = network::Log::default();
         let network_names = network::Names::new(&engine, &refs);
         let mut open = Open {
             engine,
@@ -1392,14 +1392,14 @@ impl Open {
                 path,
                 engine,
                 ip: false,
-            } => (format!("{path}.wifi"), self.wifi(self.mac_of(&engine))),
+            } => (format!("{path}.wifi"), self.wifi(&engine)),
             Target::Wifi {
                 path,
                 engine,
                 ip: true,
             } => (
                 format!("{path}.wifi.ip"),
-                Reading::Address(self.wifi_ip(self.mac_of(&engine))),
+                Reading::Address(self.wifi_ip(&engine)),
             ),
             Target::Param { .. } => {
                 let (label, engine, spec) = self.live_param(r, Code::NoReading)?;

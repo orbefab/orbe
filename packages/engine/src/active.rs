@@ -41,7 +41,7 @@ use crate::name::{Name, Ref};
 
 use crate::serial::SerialByte;
 
-use crate::air::{self, Air, Net};
+use crate::air::{self, Air, HeldRow, Net};
 use crate::chip::Active;
 use crate::mna::{Node, Solution, System};
 use crate::newton::Circuit;
@@ -494,7 +494,7 @@ impl Core {
         through: Time,
         sent: impl FnMut(Frame),
         saw: impl FnMut(Phase),
-        made: impl FnMut(orbe_net::Row),
+        made: impl FnMut(HeldRow),
     ) {
         match *self {
             Core::Mcu(ref mut mcu) => mcu.deliver(through, sent, saw),
@@ -683,9 +683,9 @@ impl Core {
 
     /// Another station's frame on its channel, which ended at `at`, and whether it acknowledges
     /// it.
-    fn hear(&mut self, at: Time, frame: &AirFrame, signal: Heard) -> Ack {
+    fn hear(&mut self, at: Time, frame: &AirFrame, signal: Heard, sender: usize) -> Ack {
         match self {
-            Core::Net(net) => net.hear(at, frame, signal),
+            Core::Net(net) => net.hear(at, frame, signal, sender),
             Core::Mcu(mcu) => mcu.hear(at, frame, signal),
             Core::Device(_) => unreachable!("only a station hears"),
             #[cfg(test)]
@@ -1133,7 +1133,7 @@ struct Staging {
     records: Vec<LinkRow>,
     rows: Vec<Rectangle>,
     /// The network's rows, in the order it made them.
-    net: Vec<orbe_net::Row>,
+    net: Vec<HeldRow>,
 }
 
 /// Every byte of one chip whose stop bit ended at or before `through` was staged, once, and
@@ -1236,9 +1236,9 @@ impl Delivered {
                     });
                 }
             },
-            |row| {
-                if through.is_none_or(|through| row.at > through) {
-                    net.push(row);
+            |held| {
+                if through.is_none_or(|through| held.row.at > through) {
+                    net.push(held);
                 }
             },
         );
@@ -2125,7 +2125,7 @@ impl Actives {
                 };
                 if *sender != slot
                     && frame.channel == channel
-                    && ahead.core.hear(at, frame, signal) == Ack::Acked
+                    && ahead.core.hear(at, frame, signal, *sender) == Ack::Acked
                 {
                     *ack = Ack::Acked;
                 }
@@ -2566,7 +2566,7 @@ impl Actives {
     }
 
     /// Every network row staged since the last call, in the order the network made them.
-    pub(crate) fn net_rows(&mut self) -> Vec<orbe_net::Row> {
+    pub(crate) fn net_rows(&mut self) -> Vec<HeldRow> {
         std::mem::take(&mut self.staged.net)
     }
 
@@ -2578,27 +2578,43 @@ impl Actives {
         })
     }
 
+    /// The part of the station in `slot`, a chip's part or a test script's. `None` for a
+    /// station with no part, such as a radio script.
+    pub(crate) fn station_part(&self, circuit: &Circuit, slot: usize) -> Option<Name> {
+        match (circuit.actives[slot].part, &self.committed[slot]) {
+            (Some(part), _) => Some(circuit.netlist.part(part).name.clone()),
+            #[cfg(test)]
+            (None, Core::Script(script)) => {
+                script.part_name().and_then(|name| Name::new(name).ok())
+            }
+            _ => None,
+        }
+    }
+
+    /// The slot of each chip with a radio on the air, in slot order.
+    pub(crate) fn radios(&self) -> Vec<usize> {
+        (self.air.iter())
+            .flat_map(|air| air.stations())
+            .copied()
+            .filter(|&slot| matches!(self.committed[slot], Core::Mcu(_)))
+            .collect()
+    }
+
+    /// The slot of the station whose radio opened the MQTT client `client_id` on station
+    /// address `sta`, on the committed network.
+    pub(crate) fn mqtt_opener(&self, sta: [u8; 6], client_id: &str) -> Option<usize> {
+        self.committed.iter().find_map(|core| match core {
+            Core::Net(net) => net.opener(sta, client_id),
+            _ => None,
+        })
+    }
+
     /// The committed network, after the last accepted step.
     pub(crate) fn network(&self) -> Option<&orbe_net::Network> {
         self.committed.iter().find_map(|core| match core {
             Core::Net(net) => Some(net.network()),
             _ => None,
         })
-    }
-
-    /// Each named script station's MAC and part name. A radio script has no part name.
-    #[cfg(test)]
-    pub(crate) fn script_stations(&self) -> Vec<([u8; 6], String)> {
-        self.committed
-            .iter()
-            .filter_map(|core| match core {
-                Core::Script(script) => {
-                    let mac = script.station()?.mac;
-                    Some((mac, script.part_name()?.to_string()))
-                }
-                _ => None,
-            })
-            .collect()
     }
 
     /// Every display row staged since the last call, ordered by time, then by part name, then

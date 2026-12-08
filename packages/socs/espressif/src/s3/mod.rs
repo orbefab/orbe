@@ -1675,6 +1675,8 @@ mod tests {
     }
 
     const LOOP: [u8; 3] = [0x06, 0xff, 0xff];
+    /// `bnez a4` back to the instruction before it, 3 bytes back.
+    const BNEZ_A4_BACK_3: [u8; 3] = [0x56, 0x94, 0xff];
     const PS: u8 = 230;
     const INTENABLE: u8 = 228;
     const WAITI: [u8; 3] = [0x00, 0x70, 0x00];
@@ -3015,6 +3017,37 @@ mod tests {
         }
         program.raw(&LOOP);
         program
+    }
+
+    /// A load of a SYSTIMER register moves no line, so the core spins on after it without
+    /// asking the peripherals again. A run split after the load starts a slice there, which
+    /// asks them. Either way the chip holds the same state at the end, as a run from a
+    /// snapshot and a run from the last commit must.
+    #[test]
+    fn a_run_split_after_a_systimer_load_holds_what_one_run_holds() {
+        let mut program = Program::new(&[SYSTIMER + 0x40, 1_000_000]);
+        program
+            .l32r(2, 0)
+            .rri8(2, 3, 2, 0)
+            .l32r(4, 1)
+            .rri8(0xc, 4, 4, 0xff)
+            .raw(&BNEZ_A4_BACK_3)
+            .raw(&LOOP);
+        let mut whole = program.chip();
+        assert_eq!(whole.run_until(c(1000)), None);
+        for split in [10, 100, 500, 999] {
+            let mut chip = program.chip();
+            assert_eq!(chip.run_until(c(split)), None);
+            assert_eq!(chip.run_until(c(1000)), None);
+            chip.take_bookkeeping(&whole);
+            // The test's own budget of slices counts each call's slices.
+            chip.cores.slices_left = whole.cores.slices_left;
+            assert_eq!(
+                orbe_mcu::digest(&chip),
+                orbe_mcu::digest(&whole),
+                "split at cycle {split}"
+            );
+        }
     }
 
     #[test]
