@@ -837,11 +837,12 @@ fn melody_image(seed: u32) -> Vec<u8> {
         .into_bytes()
 }
 
-/// The events of the sketch `tone_cases`, from the table in its source.
-fn tone_cases() -> Vec<Event> {
-    let source = std::fs::read_to_string(
-        repo().join("packages/engine/tests/firmware/sketch/tone_cases/tone_cases.ino"),
-    )
+/// The events of a sketch that plays a table of steps, `tone_cases` or `tone_stress`, from the
+/// table in its source.
+fn table(sketch: &str) -> Vec<Event> {
+    let source = std::fs::read_to_string(repo().join(format!(
+        "packages/engine/tests/firmware/sketch/{sketch}/{sketch}.ino"
+    )))
     .unwrap();
     source
         .lines()
@@ -851,7 +852,7 @@ fn tone_cases() -> Vec<Event> {
             let pin: u8 = args[1].parse().unwrap();
             let a: u32 = args[2].parse().unwrap();
             match args[0] {
-                "TONE" | "TONE_FOR" => Some(Event::Tone { pin, hz: timer2(a) }),
+                "TONE" | "TONE_FOR" | "TONE_AT" => Some(Event::Tone { pin, hz: timer2(a) }),
                 "PWM" | "PWM_AT" => Some(Event::Pwm {
                     pin,
                     duty: a as u8,
@@ -859,7 +860,7 @@ fn tone_cases() -> Vec<Event> {
                 }),
                 "NO_TONE" | "PWM_OFF" | "HIGH_DC" => Some(Event::Rest),
                 "LOAD" => None,
-                op => panic!("tone_cases has no step {op}"),
+                op => panic!("{sketch} has no step {op}"),
             }
         })
         .collect()
@@ -1030,6 +1031,25 @@ fn judge(
     edges: &BTreeMap<u8, Vec<Edge>>,
     reads: &[(u64, f64)],
 ) -> Vec<String> {
+    judge_each(events, edges, reads)
+        .into_iter()
+        .filter_map(|(why, _)| why)
+        .collect()
+}
+
+/// Why a reading breaks the promise, if it does, and the pitch of the note now playing and of
+/// the note before it, if a note plays and the drive has not stopped.
+type Verdict = (Option<String>, Option<(f64, f64)>);
+
+/// The first build's readings, and whether each breaks the promise.
+type Baseline = (Vec<(u64, f64)>, Vec<bool>);
+
+/// For each reading, its [`Verdict`], as [`judge`] finds.
+fn judge_each(
+    events: &[(u64, Event)],
+    edges: &BTreeMap<u8, Vec<Edge>>,
+    reads: &[(u64, f64)],
+) -> Vec<Verdict> {
     const REST: u64 = 17_000_000_000;
     // For each sounding event: its start, the next event's start, what it sounds as, when it
     // must read if it plays that long, and its last edge before the next event.
@@ -1080,7 +1100,8 @@ fn judge(
                 .rev()
                 .find(|n| n.event.pin() == Some(pin))
                 .is_some_and(|n| {
-                    n.hz > 0.0 && (1e12 / n.hz - 1e12 / event.hz()).abs() <= INTERRUPT_PS as f64
+                    let before = n.event.hz();
+                    before > 0.0 && (1e12 / before - 1e12 / event.hz()).abs() <= INTERRUPT_PS as f64
                 });
         let heard = first_cycle(own, *from, to, event.hz(), if close { 2 } else { 1 });
         // Whether it played a full cycle within 0.5% of its pitch, which can read.
@@ -1118,7 +1139,7 @@ fn judge(
         all
     };
     let near = |got: f64, want: f64| (got - want).abs() <= 0.005 * want;
-    let mut bad = Vec::new();
+    let mut out = Vec::new();
     for &(now, got) in reads {
         let moved = all.partition_point(|at| *at <= now);
         let idle = moved == 0 || now - all[moved - 1] > REST;
@@ -1153,11 +1174,16 @@ fn judge(
         } else {
             (got != 0.0 && !first()).then(|| "nothing has played".to_string())
         };
-        if let Some(why) = why {
-            bad.push(format!("{:.3} ms read {got}: {why}", now as f64 / 1e9));
-        }
+        let playing = cur
+            .filter(|_| !idle)
+            .map(|c| (notes[c].hz, c.checked_sub(1).map_or(0.0, |b| notes[b].hz)))
+            .filter(|(hz, _)| *hz > 0.0);
+        out.push((
+            why.map(|why| format!("{:.3} ms read {got}: {why}", now as f64 / 1e9)),
+            playing,
+        ));
     }
-    bad
+    out
 }
 
 /// Plays the committed `melody` image's first `n` events, reads `@bz.hz` every 1 ms, and
@@ -1182,8 +1208,8 @@ fn random_melodies_read_only_the_notes_played() {
     random_melodies(14);
 }
 
-/// A case `scripts/tone-cases.sh` records: `melody` from a seed for a count of events, or
-/// `tone_cases`.
+/// A case `scripts/tone-cases.sh` records: `melody` from a seed for a count of events, or a
+/// sketch that plays a table of steps.
 struct Case {
     name: String,
     image: Vec<u8>,
@@ -1191,11 +1217,11 @@ struct Case {
 }
 
 impl Case {
-    /// The case's first `n` events, or all of `tone_cases`.
+    /// The case's first `n` events, or all of its table.
     fn events(&self, n: usize) -> Vec<Event> {
         match self.melody {
             Some((seed, _)) => melody(seed, n),
-            None => tone_cases(),
+            None => table(&self.name),
         }
     }
 
@@ -1203,7 +1229,7 @@ impl Case {
     fn count(&self) -> usize {
         match self.melody {
             Some((_, n)) => n,
-            None => tone_cases().len(),
+            None => table(&self.name).len(),
         }
     }
 }
@@ -1211,8 +1237,11 @@ impl Case {
 /// The cases in `TONE_CASES`, such as `melody:2545F491:200,tone_cases`.
 fn harness_cases() -> Vec<Case> {
     let list = std::env::var("TONE_CASES").unwrap_or_else(|_| {
-        "melody:2545F491:200,melody:2545F491:600,melody:12345678:300,melody:DEADBEEF:300,\
-         melody:CAFEBABE:300,melody:00000001:300,melody:A5A5A5A5:300,tone_cases"
+        "melody:2545F491:200,melody:2545F491:600,melody:00000001:300,melody:12345678:300,\
+         melody:A5A5A5A5:300,melody:CAFEBABE:300,melody:DEADBEEF:300,melody:0BADF00D:400,\
+         melody:13579BDF:400,melody:27182818:400,melody:31415926:400,melody:600DCAFE:400,\
+         melody:FEEDFACE:400,melody:C0FFEE11:300,melody:BEEF1234:300,melody:1F2E3D4C:300,\
+         melody:7777AAAA:300,tone_cases,tone_stress"
             .to_string()
     });
     list.split(',')
@@ -1228,9 +1257,9 @@ fn harness_cases() -> Vec<Case> {
                         melody: Some((seed, n)),
                     }
                 }
-                ["tone_cases"] => Case {
-                    name: "tone_cases".to_string(),
-                    image: image("tone_cases"),
+                [sketch @ ("tone_cases" | "tone_stress")] => Case {
+                    name: sketch.to_string(),
+                    image: image(sketch),
                     melody: None,
                 },
                 _ => panic!("no case {case}"),
@@ -1268,8 +1297,8 @@ fn record_tone_cases() {
         if path.exists() {
             continue;
         }
-        // A step lists at most 20 edges, and `tone_cases` sends on the serial port.
-        let step = if name == "tone_cases" {
+        // A step lists at most 20 edges, and the tables send on the serial port.
+        let step = if case.melody.is_none() {
             100_000_000
         } else {
             250_000_000
@@ -1341,12 +1370,15 @@ fn read_case(path: &Path) -> Recorded {
 
 /// Judges the readings `scripts/tone-cases.sh` replayed for each recorded case, in
 /// `TONE_CASES_DIR/<case>.<build>.reads`, and prints how many break the promise, every 100 us
-/// and every 1 ms, for each build in `TONE_CASES_BUILDS`.
+/// and every 1 ms, for each build in `TONE_CASES_BUILDS`. Against the first build it also
+/// prints, for each other, the samples every 100 us that break the promise there but not in the
+/// first, and those where the first reads the note now playing, and not the note before it,
+/// and it does not.
 #[test]
 #[ignore = "a harness that scripts/tone-cases.sh runs"]
 fn judge_tone_cases() {
     let dir = harness_dir();
-    let builds = std::env::var("TONE_CASES_BUILDS").unwrap_or_else(|_| "main,this".to_string());
+    let builds = std::env::var("TONE_CASES_BUILDS").unwrap_or_else(|_| "base,this".to_string());
     let builds: Vec<&str> = builds.split(',').collect();
     let mut names: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
@@ -1357,17 +1389,25 @@ fn judge_tone_cases() {
         .collect();
     names.sort();
     let mut table = format!("{:<26}", "case");
-    for build in &builds {
-        table += &format!(" | {build:>8} 100us {build:>8} 1ms");
+    for (k, build) in builds.iter().enumerate() {
+        table += &format!(" | {build:>6} 100us {build:>6} 1ms");
+        if k > 0 {
+            table += &format!(" {:>6} {:>6}", "worse", "later");
+        }
     }
     table += "\n";
+    let near = |got: f64, want: f64| (got - want).abs() <= 0.005 * want;
     for name in names {
         let (events, edges) = read_case(&dir.join(format!("{name}.edges")));
         table += &format!("{name:<26}");
-        for build in &builds {
+        let mut first: Option<Baseline> = None;
+        for (k, build) in builds.iter().enumerate() {
             let path = dir.join(format!("{name}.{build}.reads"));
             let Ok(text) = std::fs::read_to_string(&path) else {
-                table += &format!(" | {:>14} {:>12}", "-", "-");
+                table += &format!(" | {:>12} {:>10}", "-", "-");
+                if k > 0 {
+                    table += &format!(" {:>6} {:>6}", "-", "-");
+                }
                 continue;
             };
             let reads: Vec<(u64, f64)> = text
@@ -1377,7 +1417,8 @@ fn judge_tone_cases() {
                     (at.parse().unwrap(), hz.parse().unwrap())
                 })
                 .collect();
-            let bad = judge(&events, &edges, &reads);
+            let each = judge_each(&events, &edges, &reads);
+            let bad: Vec<String> = each.iter().filter_map(|(why, _)| why.clone()).collect();
             let ms: Vec<(u64, f64)> = reads
                 .iter()
                 .copied()
@@ -1385,7 +1426,40 @@ fn judge_tone_cases() {
                 .collect();
             let bad_ms = judge(&events, &edges, &ms);
             std::fs::write(dir.join(format!("{name}.{build}.bad")), bad.join("\n")).unwrap();
-            table += &format!(" | {:>14} {:>12}", bad.len(), bad_ms.len());
+            table += &format!(" | {:>12} {:>10}", bad.len(), bad_ms.len());
+            let flags: Vec<bool> = each.iter().map(|(why, _)| why.is_some()).collect();
+            match &first {
+                None if k == 0 => first = Some((reads, flags)),
+                None => table += &format!(" {:>6} {:>6}", "-", "-"),
+                Some((base, base_bad)) => {
+                    let mut worse = Vec::new();
+                    let mut later = Vec::new();
+                    for (i, ((at, got), (why, playing))) in reads.iter().zip(&each).enumerate() {
+                        let Some(&(_, was)) = base.get(i).filter(|(t, _)| t == at) else {
+                            continue;
+                        };
+                        if why.is_some() && !base_bad[i] {
+                            worse.push(why.clone().unwrap());
+                        }
+                        if let Some((hz, before)) = playing
+                            && near(was, *hz)
+                            && !near(was, *before)
+                            && !near(*got, *hz)
+                        {
+                            later.push(format!(
+                                "{:.3} ms read {got}, the first build {was}, for {hz}",
+                                *at as f64 / 1e9
+                            ));
+                        }
+                    }
+                    std::fs::write(
+                        dir.join(format!("{name}.{build}.worse")),
+                        worse.join("\n") + "\n--- later\n" + &later.join("\n"),
+                    )
+                    .unwrap();
+                    table += &format!(" {:>6} {:>6}", worse.len(), later.len());
+                }
+            }
         }
         table += "\n";
     }

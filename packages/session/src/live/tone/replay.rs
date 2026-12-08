@@ -1,5 +1,6 @@
 //! Replays the edges `scripts/tone-cases.sh` recorded through [`Log::hz`], as a live session
-//! would read them every 100 us, and writes each reading for the buzzer tests to judge.
+//! would read them every 100 us, and writes each reading for the buzzer tests to judge. The
+//! tests in `tests.rs` read recorded edges the same way.
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -27,6 +28,39 @@ fn coil(meter: &mut Meter, at: u64, high: &[bool]) {
     while meter.coil.get(1).is_some_and(|&(t, _, _)| t <= oldest) {
         meter.coil.pop_front();
     }
+}
+
+/// What `hz` reads at `now` after `edges`, each a pin, its time in ps and whether it rises,
+/// on a coil that follows the switch, with each of [`PINS`] its own signal.
+pub(super) fn read(edges: &[(usize, u64, bool)], now: u64) -> f64 {
+    let mut log = Log {
+        meters: vec![Meter {
+            path: "bz".to_string(),
+            reading: "hz".to_string(),
+            column: Ref::Part(Name::new("bz").unwrap()),
+            tracks: PINS.iter().map(|&pin| Track::new(pin)).collect(),
+            coil: VecDeque::new(),
+            area: None,
+        }],
+    };
+    let mut high = [false; 4];
+    let mut batch = Vec::new();
+    for &(pin, at, rise) in edges.iter().filter(|e| e.1 <= now) {
+        high[PINS.iter().position(|p| *p == pin).unwrap()] = rise;
+        coil(&mut log.meters[0], at, &high);
+        batch.push(Change {
+            at: Time::from_ps(at),
+            signal: pin,
+            level: if rise {
+                EngineLevel::High
+            } else {
+                EngineLevel::Low
+            },
+        });
+    }
+    log.note_edges(&batch, now);
+    coil(&mut log.meters[0], now, &high);
+    log.hz(0, now)
 }
 
 #[test]

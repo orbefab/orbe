@@ -5,14 +5,16 @@
 #
 # Usage: scripts/tone-cases.sh DIR [BASE]
 #
-# The cases are the sketch `melody` from several seeds and the hand-written `tone_cases`.
-# `TONE_CASES` lists them in the form packages/session/tests/buzzer.rs's `harness_cases` reads,
-# such as `melody:2545F491:200,tone_cases`. Each case is played once in a live session, and its
+# The cases are the sketch `melody` from 17 seeds and lengths and the hand-written `tone_cases`
+# and `tone_stress`. `TONE_CASES` lists them in the form packages/session/tests/buzzer.rs's
+# `harness_cases` reads, such as `melody:2545F491:200,tone_cases`. Each case is played once in a live session, and its
 # events and pin edges are kept in DIR/<case>.edges, which stay valid until the sketches or the
 # engine change. The edges are then replayed through each tone.rs every 100 us, as a session
 # reads them. BASE, origin/main by default, is replayed once and kept as DIR/<case>.base.reads.
 # This tree's tone.rs is replayed on every run. Each reading that breaks the promise is listed
-# in DIR/<case>.<build>.bad.
+# in DIR/<case>.<build>.bad. Against BASE, DIR/<case>.this.worse lists the readings that break
+# it here but not in BASE, and after them those where BASE reads the note now playing, and not
+# the note before it, and this tree does not. The table prints how many of each.
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
