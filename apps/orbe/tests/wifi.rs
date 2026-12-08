@@ -616,8 +616,8 @@ fn a_later_join_on_a_boards_mac_takes_its_station_over() {
 /// The access point holds one station per MAC, and a station that authenticates again loses
 /// its association. So when `b` authenticates on the MAC `a` joined on, `a` reads disconnected
 /// from then on, even when `b` never associates. `b` runs `macswap`, which moves it onto `a`'s
-/// MAC; its authentication there lands about 12.2 ms after the `b left home` step stops, and
-/// its association about 14.1 ms after, so `b` is held in reset at 13 ms, between the two.
+/// MAC; its authentication there lands 13 to 14 ms after the `b left home` step stops, and its
+/// association 25 to 26 ms after, so `b` is held in reset at 20 ms, between the two.
 #[test]
 fn a_board_whose_mac_another_board_authenticates_on_reads_disconnected() {
     let (_dir, root) = stock_boards(
@@ -628,7 +628,7 @@ fn a_board_whose_mac_another_board_authenticates_on_reads_disconnected() {
          step --until @a.wifi connected --timeout 6s\n\
          release @b.sw_reset\n\
          step --until network contains \"b left home\" --timeout 6s\n\
-         step 13ms\n\
+         step 20ms\n\
          press @b.sw_reset\n\
          step 100ms\n\
          get network\n\
