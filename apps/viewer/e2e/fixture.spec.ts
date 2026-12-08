@@ -1252,6 +1252,133 @@ test.describe("viewer page", () => {
     }
   });
 
+  for (const how of ["click", "tap"] as const) {
+    test(`each camera pad button, on a ${how}, moves the camera as its label says in 3D and in the top view, and throws nothing`, async ({ browser, host }) => {
+      const touch = how === "tap";
+      const context = await browser.newContext(touch ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: VIEW });
+      const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network", "output"].map((card) => [card, "closed"]));
+      await context.addInitScript((desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk), JSON.stringify({ cards, raised: [], pad: true }));
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      type Pose = { target: number[]; position: number[]; zoom: number };
+      /** The pose on each drawn frame until the pad's step has run out: two frames running
+       * that move it less than a ten-thousandth of a mm, or `most` frames. */
+      const settled = (most: number) =>
+        page.evaluate(
+          (most) =>
+            new Promise<{ target: number[]; position: number[]; zoom: number }[]>((resolve) => {
+              const seen: number[][] = [];
+              let calm = 0;
+              const look = () => {
+                const { controls, camera } = window.orbeViewer.get();
+                const now = [...controls.target.toArray(), ...camera.position.toArray(), camera.zoom] as number[];
+                const last = seen.at(-1);
+                calm = last !== undefined && now.every((value, i) => Math.abs(value - last[i]) < 1e-4) ? calm + 1 : 0;
+                seen.push(now);
+                if (calm >= 2 || seen.length >= most) resolve(seen.map((pose) => ({ target: pose.slice(0, 3), position: pose.slice(3, 6), zoom: pose[6] })));
+                else requestAnimationFrame(look);
+              };
+              requestAnimationFrame(look);
+            }),
+          most,
+        );
+      const glide = async (name: string, most: number): Promise<Pose[]> => {
+        const button = page.getByTestId("camera-pad").getByRole("button", { name, exact: true });
+        await (touch ? button.tap() : button.click());
+        return settled(most);
+      };
+      const press = async (name: string): Promise<Pose> => {
+        const seen = await glide(name, 60);
+        if (seen.length >= 60) throw new Error(`${name}: the camera still moved after 60 frames`);
+        return seen.at(-1) as Pose;
+      };
+      const sub = (a: number[], b: number[]) => a.map((value, i) => value - b[i]);
+      const length = (v: number[]) => Math.hypot(...v);
+      try {
+        await page.goto(`${host.base}/`);
+        await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
+        await waitState(page, "paused");
+        await expect(page.getByTestId("camera-pad")).toBeVisible();
+        await viewSettled(page);
+        const rows: string[] = [];
+        for (const top of [false, true]) {
+          if (top) {
+            await page.keyboard.press("t");
+            await page.waitForFunction(() => window.orbeViewer.get().camera.type === "OrthographicCamera");
+          }
+          const framed = await press("Frame the scene");
+          // One step eases out over the frames after the press, as a drag does: it keeps moving
+          // for the 12 frames sampled, and the first two cover under half of that.
+          const eased = await glide(top ? "Move left" : "Orbit left", 12);
+          const travel = (pose: Pose) => Math.hypot(...sub(pose.position, framed.position));
+          const share = travel(eased[1]) / travel(eased.at(-1) as Pose);
+          rows.push(`${top ? "top" : "3D"} ${top ? "Move left" : "Orbit left"} still easing after ${eased.length} frames, ${(share * 100).toFixed(1)} % of that by the second`);
+          const said = `${top ? "Move left" : "Orbit left"} moved ${travel(eased.at(-1) as Pose).toFixed(3)} mm over ${eased.length} frames, ${share} of it by the second; page errors ${JSON.stringify(errors)}`;
+          expect(eased.length === 12 && share > 0 && share < 0.5, said).toBe(true);
+          // With damping off each step lands at once, so the sweep below takes a frame a press,
+          // each from where the last left the camera.
+          await page.evaluate(() => {
+            window.orbeViewer.get().controls.enableDamping = false;
+          });
+          let last = await press("Frame the scene");
+          const moves: Record<string, { camera: number[]; target: number[]; zoom: number; up: number; around: number; distance: number }> = {};
+          const names = top
+            ? ["Move up", "Move down", "Move left", "Move right", "Pan left", "Pan right", "Zoom in", "Zoom out"]
+            : ["Orbit up", "Orbit down", "Orbit left", "Orbit right", "Pan left", "Pan right", "Zoom in", "Zoom out"];
+          for (const name of names) {
+            const before = last;
+            const after = await press(name);
+            last = after;
+            const from = sub(before.position, before.target);
+            const to = sub(after.position, after.target);
+            moves[name] = {
+              camera: sub(after.position, before.position),
+              target: sub(after.target, before.target),
+              zoom: after.zoom / before.zoom,
+              // How far above the target the camera looks from, and from which side, in radians.
+              up: Math.asin(to[1] / length(to)) - Math.asin(from[1] / length(from)),
+              around: Math.atan2(to[0], to[2]) - Math.atan2(from[0], from[2]),
+              distance: length(to) - length(from),
+            };
+            rows.push(`${top ? "top" : "3D"} ${name}: camera ${length(moves[name].camera).toFixed(3)} mm, target ${length(moves[name].target).toFixed(3)} mm, zoom x${moves[name].zoom.toFixed(4)}`);
+          }
+          const back = await press("Frame the scene");
+          const gap = Math.max(...[...sub(back.position, framed.position), ...sub(back.target, framed.target)].map(Math.abs));
+          rows.push(`${top ? "top" : "3D"} Frame the scene: ${gap.toFixed(4)} mm from the framed pose`);
+          expect(gap, `${top ? "top" : "3D"} Frame the scene`).toBeLessThan(1e-3);
+          const sensible = (mm: number) => mm > 1 && mm < 100;
+          const pans = top ? ["Move up", "Move down", "Move left", "Move right", "Pan left", "Pan right"] : ["Pan left", "Pan right"];
+          for (const name of pans) {
+            const move = moves[name];
+            // A pan carries the camera and its target together, and zooms nothing.
+            expect(sensible(length(move.target)) && length(sub(move.camera, move.target)) < 1e-3 && Math.abs(move.zoom - 1) < 1e-6, `${name} ${JSON.stringify(move)}`).toBe(true);
+          }
+          const x = (name: string) => moves[name].target[0];
+          expect(x("Pan left") * x("Pan right") < 0, JSON.stringify(moves)).toBe(true);
+          if (top) {
+            const z = (name: string) => moves[name].target[2];
+            expect(x("Move left") * x("Move right") < 0 && z("Move up") * z("Move down") < 0, JSON.stringify(moves)).toBe(true);
+            expect(moves["Zoom in"].zoom > 1.01 && moves["Zoom out"].zoom < 0.99, JSON.stringify(moves)).toBe(true);
+          } else {
+            for (const name of ["Orbit up", "Orbit down", "Orbit left", "Orbit right"]) {
+              const move = moves[name];
+              // An orbit turns the camera about a target that stays, at the same distance.
+              expect(sensible(length(move.camera)) && length(move.target) < 1e-3 && Math.abs(move.distance) < 1e-2, `${name} ${JSON.stringify(move)}`).toBe(true);
+            }
+            expect(moves["Orbit up"].up > 0.01 && moves["Orbit down"].up < -0.01, JSON.stringify(moves)).toBe(true);
+            expect(moves["Orbit left"].around * moves["Orbit right"].around < 0 && Math.abs(moves["Orbit left"].around) > 0.01, JSON.stringify(moves)).toBe(true);
+            expect(moves["Zoom in"].distance < -1 && moves["Zoom out"].distance > 1, JSON.stringify(moves)).toBe(true);
+          }
+        }
+        console.log(`camera pad on a ${how}:\n${rows.join("\n")}`);
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 768, height: 1024 },

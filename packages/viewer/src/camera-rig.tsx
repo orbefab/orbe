@@ -3,9 +3,8 @@ import { OrbitControls } from "@react-three/drei/core/OrbitControls";
 import { OrthographicCamera } from "@react-three/drei/core/OrthographicCamera";
 import { PerspectiveCamera } from "@react-three/drei/core/PerspectiveCamera";
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import { type Camera, MOUSE, OrthographicCamera as OrthoImpl, PerspectiveCamera as PerspImpl, TOUCH, Vector3 } from "three";
-import type { OrbitControls as OrbitControlsImpl } from "three/addons/controls/OrbitControls.js";
+import { type ComponentRef, useEffect, useRef, useSyncExternalStore } from "react";
+import { type Camera, MOUSE, OrthographicCamera as OrthoImpl, PerspectiveCamera as PerspImpl, Quaternion, Spherical, TOUCH, Vector3 } from "three";
 import {
   CAMERA_FOV_DEG,
   type CameraMode,
@@ -18,6 +17,10 @@ import {
 } from "./camera-frame";
 import { bestFit, easeFit, type Fit, NO_FIT, type Rect, viewOffset } from "./view-fit";
 import type { Box } from "./wire-geometry";
+
+/** The controls drei's OrbitControls makes: three-stdlib's class, not three's own. They differ:
+ * this one keeps its turn and pan to itself, so the pad moves the camera on its own. */
+export type OrbitControlsImpl = ComponentRef<typeof OrbitControls>;
 
 const ORBIT_MOUSE = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
 const ORBIT_TOUCH = { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
@@ -109,6 +112,49 @@ export function createCameraPad(): CameraPad & { attach(pad: CameraPad | null): 
 
 const corner = new Vector3();
 
+/** What the pad has asked of the camera and not yet done: a turn about the target, in radians,
+ * and a move of camera and target together, in mm. */
+interface PadMove {
+  theta: number;
+  phi: number;
+  readonly shift: Vector3;
+}
+
+const offset = new Vector3();
+const orbit = new Spherical();
+const toYUp = new Quaternion();
+const Y_UP = new Vector3(0, 1, 0);
+const axis = new Vector3();
+
+/** Spends a `share` of `move` on the camera and its target, as OrbitControls spends a drag:
+ * turned about the target, held between its polar limits, and looking at it. */
+function stepPad(camera: Camera, controls: OrbitControlsImpl, move: PadMove, share: number): void {
+  const { target } = controls;
+  toYUp.setFromUnitVectors(camera.up, Y_UP);
+  offset.copy(camera.position).sub(target).applyQuaternion(toYUp);
+  orbit.setFromVector3(offset);
+  orbit.theta += move.theta * share;
+  orbit.phi = Math.max(controls.minPolarAngle, Math.min(controls.maxPolarAngle, orbit.phi + move.phi * share));
+  orbit.makeSafe();
+  target.addScaledVector(move.shift, share);
+  offset.setFromSpherical(orbit).applyQuaternion(toYUp.invert());
+  camera.position.copy(target).add(offset);
+  camera.lookAt(target);
+  move.theta *= 1 - share;
+  move.phi *= 1 - share;
+  move.shift.multiplyScalar(1 - share);
+  // What is left is under a thousandth of a mm at the board, and stops.
+  if (Math.abs(move.theta) < 1e-7 && Math.abs(move.phi) < 1e-7 && move.shift.lengthSq() < 1e-8) clearPad(move);
+}
+
+function clearPad(move: PadMove): void {
+  move.theta = 0;
+  move.phi = 0;
+  move.shift.set(0, 0, 0);
+}
+
+const padIdle = (move: PadMove) => move.theta === 0 && move.phi === 0 && move.shift.lengthSq() === 0;
+
 /** The box around `boxes` on a `width` by `height` canvas, as `camera` draws it with no view
  * offset, or null when it is behind the camera. */
 function boardRect(camera: Camera, boxes: readonly Box[], width: number, height: number): Rect | null {
@@ -190,6 +236,8 @@ export function CameraRig({
   // whether to go straight there: when the scene is framed afresh, the canvas changes size or the
   // cards first leave it room. Only a card opening or closing eases it.
   const fit = useRef({ now: NO_FIT, to: NO_FIT, again: true, snap: true, roomed: false, width: 0, height: 0 });
+  // The pad's moves still to make. The frame loop spends them as the controls spend a drag.
+  const padMove = useRef<PadMove>({ theta: 0, phi: 0, shift: new Vector3() });
 
   const frame = (force: boolean) => {
     if (controls === null || boxes === null) return;
@@ -199,9 +247,10 @@ export function CameraRig({
     if (!force && same && sameBounds(last.bounds, bounds)) return;
     const { size } = get();
     const view = frameView(mode, boxes, size);
-    // A drag or a pad press just before leaves turn and pan for the damping to ease out over
-    // the next frames. An update with damping off spends what is left at once, so the camera
-    // lands on the framing and stays there, and a later resize still finds it where it was put.
+    // A drag or a pad press just before leaves turn and pan to ease out over the next frames.
+    // The pad's is dropped, and an update with damping off spends the drag's at once, so the
+    // camera lands on the framing and stays there, and a later resize still finds it there.
+    clearPad(padMove.current);
     const damping = controls.enableDamping;
     controls.enableDamping = false;
     controls.update();
@@ -231,32 +280,44 @@ export function CameraRig({
 
   useEffect(() => {
     if (pad === undefined || controls === null) return;
-    const top = () => camera instanceof OrthoImpl;
+    const move = padMove.current;
+    // Moves the target, and the camera with it, `x` to the screen's left and `y` up, in shares of
+    // the height the camera sees at the target, as OrbitControls pans a drag of that share.
+    const pan = (x: number, y: number) => {
+      const seen =
+        camera instanceof OrthoImpl
+          ? (camera.top - camera.bottom) / camera.zoom
+          : camera instanceof PerspImpl
+            ? 2 * camera.position.distanceTo(controls.target) * Math.tan((camera.fov * Math.PI) / 360)
+            : 0;
+      camera.updateMatrix();
+      move.shift.addScaledVector(axis.setFromMatrixColumn(camera.matrix, 0), -x * seen);
+      move.shift.addScaledVector(axis.setFromMatrixColumn(camera.matrix, 1), y * seen);
+    };
     pad.attach({
       orbit(left, up) {
-        if (top()) {
-          const { height } = get().size;
-          controls.pan(-left * height * 0.5, -up * height * 0.5);
+        if (camera instanceof OrthoImpl) {
+          pan(-left * 0.5, -up * 0.5);
         } else {
-          controls.rotateLeft(left);
-          controls.rotateUp(up);
+          move.theta -= left;
+          move.phi -= up;
         }
-        controls.update();
       },
-      pan(x, y) {
-        const { height } = get().size;
-        controls.pan(x * height, y * height);
-        controls.update();
-      },
-      zoom(by) {
-        if (by > 1) controls.dollyIn(by);
-        else controls.dollyOut(1 / by);
-        controls.update();
-      },
+      pan,
+      // The controls scale the distance by what dollyIn is given, as the wheel does with 0.95 to
+      // come closer, and update.
+      zoom: (by) => controls.dollyIn(1 / by),
       reframe: () => latestFrame.current(true),
     });
     return () => pad.attach(null);
-  }, [camera, controls, get, pad]);
+  }, [camera, controls, pad]);
+
+  // Before the controls' own update, which then clamps the camera and eases any drag as well.
+  useFrame(() => {
+    const move = padMove.current;
+    if (controls === null || padIdle(move)) return;
+    stepPad(camera, controls, move, controls.enableDamping ? controls.dampingFactor : 1);
+  }, -2);
 
   useEffect(() => {
     if (!pageScroll || controls === null || !(controls.domElement instanceof HTMLElement)) return;

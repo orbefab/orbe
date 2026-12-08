@@ -20,8 +20,8 @@ import {
   type WebGLRenderer,
   type WebGLRenderTarget,
 } from "three";
-import type { OrbitControls as OrbitControlsImpl } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import type { OrbitControlsImpl } from "./camera-rig";
 import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, hitOn, type Tag, tagOf } from "./build";
 import { DialPacer, DragAngle, stepsOf } from "./dial";
 import { bloomsOf, litOnly } from "./glow";
