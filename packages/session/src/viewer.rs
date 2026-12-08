@@ -25,7 +25,9 @@ const SERIAL_FRAME: usize = 4096;
 
 /// The commands a viewer sends. `get` and `snapshot` only read, so a page shows a pin's voltage,
 /// a part's current and the diagnostics as `orbe get` and `orbe snapshot` print them.
-pub(crate) const SENT: [&str; 7] = ["press", "release", "play", "pause", "set", "get", "snapshot"];
+pub(crate) const SENT: [&str; 7] = [
+    "press", "release", "play", "pause", "set", "get", "snapshot",
+];
 
 /// A message's `type`: a type with the one value `$name`.
 macro_rules! tag {
