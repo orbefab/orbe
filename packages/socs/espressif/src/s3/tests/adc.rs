@@ -294,7 +294,8 @@ fn run_adc2(
 /// `rom_tx_pwctrl_bg_init`, samples GPIO12 and returns a valid code (`flag = 0b00`). With
 /// software PWDET active (`pwdet_always_en`), an ADC2 start returns `DONE | 0x4000` (`UNSELECTED`)
 /// without sampling, and setting `pwdet_always_en` mid-conversion interrupts it with
-/// `DONE | 0x8000` (`BREAK`), identically however the run splits.
+/// `DONE | 0x8000` (`BREAK`), each done when the conversion would have ended, identically however
+/// the run splits.
 #[test]
 fn adc2_arbitrates_with_radio_pwdet_and_lands_the_same_however_the_run_splits() {
     let expected = Curve::new(&EfuseSet::default(), 1, 3)
@@ -373,13 +374,15 @@ fn adc2_arbitrates_with_radio_pwdet_and_lands_the_same_however_the_run_splits() 
         &setup_adc2(&idle_rf, ARB_IDF, 1, CTRL2_ADC2 | START),
         &[(PWDET_CTRL, 0xc1)],
     );
-    let (seen_sw, mut chip_sw) = run_adc2(&prog_sw_break, true, 600, 600);
+    let (_, mut chip_sw_early) = run_adc2(&prog_sw_break, true, 600, 600);
+    assert_eq!(chip_sw_early.load_word(DATA).unwrap() & 1 << 16, 0);
+    let (seen_sw, mut chip_sw) = run_adc2(&prog_sw_break, true, 1500, 1500);
     assert_eq!(
         chip_sw.load_word(DATA).unwrap() & 0x1_ffff,
         1 << 16 | 0x8000
     );
     for step in [1, 2, 3, 7] {
-        let (split, _) = run_adc2(&prog_sw_break, true, step, 600);
+        let (split, _) = run_adc2(&prog_sw_break, true, step, 1500);
         assert_eq!(split, seen_sw, "sw break limits {step} apart");
     }
 }
