@@ -333,6 +333,7 @@ impl Model {
             | Chip::SpiReplay(_)
             | Chip::St77916(_)
             | Chip::Ssd1306(_)
+            | Chip::Sh1106(_)
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
             | Chip::Cst816(_)
@@ -374,7 +375,9 @@ impl Model {
             Chip::Max7219(_) => Some((&crate::device::max7219::ROW, no_events, no_inputs)),
             Chip::Ws2812(_) => Some((&crate::device::ws2812::ROW, no_events, no_inputs)),
             Chip::St77916(_) => Some((&crate::device::st77916::ROW, no_events, no_inputs)),
-            Chip::Ssd1306(_) => Some((&crate::device::ssd1306::ROW, no_events, no_inputs)),
+            Chip::Ssd1306(_) | Chip::Sh1106(_) => {
+                Some((&crate::device::ssd1306::ROW, no_events, no_inputs))
+            }
             Chip::Hd44780I2c(_) => Some((&crate::device::hd44780_i2c::ROW, no_events, no_inputs)),
             Chip::Hd44780(_) => Some((&crate::device::hd44780::ROW, no_events, no_inputs)),
             Chip::SpiReplay(_) => Some((&crate::device::spi_replay::ROW, no_events, no_inputs)),
@@ -408,6 +411,7 @@ impl Model {
             | Chip::SpiReplay(_)
             | Chip::St77916(_)
             | Chip::Ssd1306(_)
+            | Chip::Sh1106(_)
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
             | Chip::Dht22(_)
@@ -450,6 +454,7 @@ impl Model {
             | Chip::SpiReplay(_)
             | Chip::St77916(_)
             | Chip::Ssd1306(_)
+            | Chip::Sh1106(_)
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
             | Chip::Cst816(_)
@@ -650,6 +655,8 @@ pub enum Chip {
     SpiReplay(Box<SpiReplay>),
     St77916(Box<St77916>),
     Ssd1306(Box<Ssd1306>),
+    /// An SH1106, which has an SSD1306's pins and fields.
+    Sh1106(Box<Ssd1306>),
     Hd44780I2c(Box<Hd44780I2c>),
     Hd44780(Box<Hd44780>),
     Cst816(Box<Cst816>),
