@@ -35,6 +35,14 @@
 //! `SPIF` clears on the vector or by reading `SPSR` while it is set and then
 //! accessing `SPDR`. `WCOL` clears by the same access sequence (§19.5.2).
 //!
+//! A host that knows every part on `SCK` and `MOSI` takes each byte as a target reads it arms a
+//! [`Hold`]. A master byte then shifts with `SCK` and `MOSI` held where they are, its `SPIF`,
+//! `WCOL` and `MISO` samples on the cycles the edges would have had, and goes to the host as a
+//! [`HeldByte`] at `SPIF`. It holds only in mode 0 or 3, which sample on the rising edge as the
+//! targets do, while no interrupt watches `SCK` or `MOSI`, while the host does not ask for the
+//! edges, and while at most one of the host's chip-select pins is driven low. Any other byte
+//! goes on the edges.
+//!
 //! A master reads `MISO` from its pad, which Table 19-1 makes an input while `MSTR` is set,
 //! at the edge Table 19-3 and Figures 19-3 and 19-4 sample on: the leading edge with `CPHA`
 //! 0 and the trailing edge with `CPHA` 1, whatever `CPOL` is. A host drives that pad from a
@@ -45,6 +53,7 @@
 use std::collections::VecDeque;
 
 use crate::Level;
+use crate::PinDrive;
 use crate::Port;
 use crate::bus::Epochs;
 use crate::chip::SpiCfg;
@@ -108,6 +117,51 @@ impl Wire {
     }
 }
 
+/// A byte a master shifted with `SCK` and `MOSI` held, as a target that shifts in the most
+/// significant bit first reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldByte {
+    /// The byte written to `SPDR`, its bits reversed when `DORD` sent the least significant
+    /// first.
+    pub byte: u8,
+    /// The id of the chip-select pin driven low when it started, or `None` when none was.
+    pub cs: Option<u32>,
+    /// The oscillator cycle the `SPDR` store retired at, where the byte started.
+    pub start: u64,
+    /// The oscillator cycle `SPIF` set at.
+    pub end: u64,
+}
+
+/// The bus a host told the master it may hold its pins on, and the bytes it held.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Hold {
+    /// The id of each pin whose low selects a target on the bus.
+    cs: Vec<u32>,
+    /// The host needs the edges of every byte.
+    edges: bool,
+    /// The byte under way is held: the chip-select pin driven low at its start, and the
+    /// oscillator cycle it started at.
+    current: Option<(Option<u32>, u64)>,
+    /// The held bytes the host has not taken, oldest first.
+    done: VecDeque<HeldByte>,
+}
+
+impl Hold {
+    /// A hold on a bus whose targets are selected by the pins with ids `cs`.
+    pub(crate) fn new(cs: &[u32]) -> Hold {
+        Hold {
+            cs: cs.to_vec(),
+            ..Hold::default()
+        }
+    }
+
+    /// From a reset, which drops the byte under way.
+    pub(crate) fn after_reset(mut self: Box<Hold>) -> Box<Hold> {
+        self.current = None;
+        self
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Spi {
     spcr: u8,
@@ -160,6 +214,8 @@ pub(crate) struct Spi {
     mosi_lv: Option<bool>,
     sck_lv: Option<bool>,
     miso_lv: Option<bool>,
+    /// The bus the host armed for held bytes. Boxed, since most chips never arm one.
+    hold: Option<Box<Hold>>,
 }
 
 impl Spi {
@@ -203,6 +259,79 @@ impl Spi {
             mosi_lv: None,
             sck_lv: None,
             miso_lv: None,
+            hold: None,
+        }
+    }
+
+    /// Arms or replaces the bus the master holds its pins on, or disarms it.
+    pub(crate) fn set_hold(&mut self, hold: Option<Box<Hold>>) {
+        self.hold = hold;
+    }
+
+    /// The armed bus, which a reset carries over.
+    pub(crate) fn take_hold(&mut self) -> Option<Box<Hold>> {
+        self.hold.take()
+    }
+
+    /// Whether the host needs the edges of every byte from the next one on.
+    pub(crate) fn set_edges(&mut self, on: bool) {
+        if let Some(hold) = self.hold.as_deref_mut() {
+            hold.edges = on;
+        }
+    }
+
+    /// The oldest held byte the host has not taken.
+    pub(crate) fn take_held(&mut self) -> Option<HeldByte> {
+        self.hold.as_deref_mut()?.done.pop_front()
+    }
+
+    /// Pin `pin` changed at oscillator cycle `at`. A held byte under way that started before
+    /// it with `pin` as its chip select goes on held, and reaches no target.
+    pub(crate) fn tear_held(&mut self, pin: u32, at: u64) {
+        if let Some(hold) = self.hold.as_deref_mut()
+            && let Some((cs, start)) = &mut hold.current
+            && *cs == Some(pin)
+            && *start < at
+        {
+            *cs = None;
+        }
+    }
+
+    /// Whether the byte under way shifts with its pins held.
+    fn holding(&self) -> bool {
+        self.hold
+            .as_deref()
+            .is_some_and(|hold| hold.current.is_some())
+    }
+
+    /// Holds the byte starting at CPU cycle `at` when the host armed a bus, does not need the
+    /// edges, the mode samples on the rising edge, no interrupt watches `SCK` or `MOSI`, and at
+    /// most one chip-select pin is driven low.
+    fn choose_hold(&mut self, at: u64, mux: &PinMux, ctx: &Ctx<'_>) {
+        let rising = self.lat_cpol == self.lat_cpha;
+        let pins = 1u64 << self.sck.id | 1u64 << self.mosi.id;
+        let watched = mux.watched() & pins != 0;
+        let Some(hold) = self.hold.as_deref_mut() else {
+            return;
+        };
+        hold.current = None;
+        if hold.edges || !rising || watched {
+            return;
+        }
+        let mut low = hold.cs.iter().copied().filter(|&pin| {
+            Port::from_pin(pin).is_some_and(|(port, bit)| mux.pin_drive(port, bit) == PinDrive::Low)
+        });
+        let cs = low.next();
+        if cs.is_some() && low.next().is_some() {
+            return;
+        }
+        hold.current = Some((cs, ctx.oscillator_cycles(at)));
+    }
+
+    /// Ends the byte under way without `SPIF`, which drops it.
+    fn drop_held(&mut self) {
+        if let Some(hold) = self.hold.as_deref_mut() {
+            hold.current = None;
         }
     }
 
@@ -323,6 +452,7 @@ impl Spi {
                     self.shifting = false;
                     self.phase = 0;
                     self.next = u64::MAX;
+                    self.drop_held();
                 }
                 // Pins follow the retire cycle, the same stamp `flush` gives
                 // a GPIO store and `touch.stamp` gives an `SPDR` store.
@@ -456,7 +586,7 @@ impl Spi {
         } else if self.lat_cpha {
             self.sample_master_bit(at, mux);
             self.drive_sck(self.lat_cpol, at, mux, ctx);
-            self.advance_master_bit(at);
+            self.advance_master_bit(at, ctx);
         } else {
             self.bit += 1;
             if self.bit < 8 {
@@ -464,7 +594,7 @@ impl Spi {
             }
             self.drive_sck(self.lat_cpol, at, mux, ctx);
             if self.bit == 8 {
-                self.finish_master(at);
+                self.finish_master(at, ctx);
             } else {
                 self.phase = 1;
                 self.next = at + self.half;
@@ -562,6 +692,7 @@ impl Spi {
         self.shifting = true;
         self.phase = 1;
         self.latch_mode();
+        self.choose_hold(at, mux, ctx);
         if !self.lat_cpha {
             self.present_master_bit(0, at, mux, ctx);
         }
@@ -575,19 +706,22 @@ impl Spi {
         self.lat_lsb = self.lsb();
     }
 
-    fn advance_master_bit(&mut self, at: u64) {
+    fn advance_master_bit(&mut self, at: u64, ctx: &Ctx<'_>) {
         self.bit += 1;
         if self.bit == 8 {
-            self.finish_master(at);
+            self.finish_master(at, ctx);
             return;
         }
         self.phase = 1;
         self.next = at + self.half;
     }
 
-    /// Puts bit `index` on `MOSI`. `MISO` is an input in master mode (Table 19-1), so the
-    /// master drives nothing on it.
+    /// Puts bit `index` on `MOSI`, unless the byte is held. `MISO` is an input in master mode
+    /// (Table 19-1), so the master drives nothing on it.
     fn present_master_bit(&mut self, index: u8, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
+        if self.holding() {
+            return;
+        }
         let high = bit_high(self.shift_out, index, self.lat_lsb);
         self.mosi_lv = Some(high);
         self.drive_wire(self.mosi, high, at, mux, ctx);
@@ -604,7 +738,7 @@ impl Spi {
         }
     }
 
-    fn finish_master(&mut self, at: u64) {
+    fn finish_master(&mut self, at: u64, ctx: &Ctx<'_>) {
         self.shifting = false;
         self.phase = 0;
         self.next = u64::MAX;
@@ -612,6 +746,21 @@ impl Spi {
         self.rx = self.rx_acc;
         self.flags |= SPIF;
         self.mosi_q.push_back((self.shift_out, at));
+        if let Some(hold) = self.hold.as_deref_mut()
+            && let Some((cs, start)) = hold.current.take()
+        {
+            let byte = if self.lat_lsb {
+                self.shift_out.reverse_bits()
+            } else {
+                self.shift_out
+            };
+            hold.done.push_back(HeldByte {
+                byte,
+                cs,
+                start,
+                end: ctx.oscillator_cycles(at),
+            });
+        }
     }
 
     fn sample_pad(&self, mux: &PinMux) -> bool {
@@ -663,6 +812,7 @@ impl Spi {
     }
 
     fn become_slave(&mut self, mux: &mut PinMux, ctx: &mut Ctx<'_>, at: u64) {
+        self.drop_held();
         self.spcr &= !MSTR;
         self.flags |= SPIF;
         self.shifting = false;
@@ -728,7 +878,11 @@ impl Spi {
         self.drive_wire(self.miso, high, at, mux, ctx);
     }
 
+    /// Drives `SCK` to `high`, unless the byte is held.
     fn drive_sck(&mut self, high: bool, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
+        if self.holding() {
+            return;
+        }
         self.sck_lv = Some(high);
         self.drive_wire(self.sck, high, at, mux, ctx);
     }

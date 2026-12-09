@@ -389,6 +389,14 @@ impl Core {
         }
     }
 
+    /// Puts an ATmega328P's SPI master bursts on their edges while `on`. No other core holds
+    /// its SPI pins.
+    pub(crate) fn spi_edges(&mut self, on: bool) {
+        if let Core::Mcu(Mcu::Atmega328p(host)) = self {
+            host.mcu.spi_edges(on);
+        }
+    }
+
     /// Applies one supply-gate transition to the core.
     pub(crate) fn apply_gate_switch(&mut self, switch: GateSwitch) {
         match switch {
@@ -2484,6 +2492,21 @@ impl Actives {
     fn record_key<'a>(&'a self, row: &LinkRow) -> (Time, &'a Name, u64) {
         let sender = &self.senders[usize::from(row.sender)];
         (row.record.end, sender, row.record.seq)
+    }
+
+    /// Puts the SPI master of each chip in `slots` on its edges from `at` on while `on`, and back
+    /// on records while not. Each copy commits at `at` first, so both hold the change from
+    /// there, as a supply gate's switch does.
+    pub(crate) fn spi_edges(&mut self, circuit: &Circuit, at: Time, slots: &[usize], on: bool) {
+        for &k in slots {
+            let (committed, ahead) = (&mut self.committed[k], &mut self.ahead[k]);
+            if !matches!(ahead.reach, Reach::Twin(twin) if twin == at) {
+                ahead.rewind(env(circuit, k), committed, at);
+                ahead.commit(committed, &mut self.staged);
+            }
+            committed.spi_edges(on);
+            ahead.core.spi_edges(on);
+        }
     }
 
     /// Applies each supply-gate transition in `switches` at `at`, committing each affected copy

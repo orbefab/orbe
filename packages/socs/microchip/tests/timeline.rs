@@ -157,7 +157,8 @@ fn a_pull_up_under_a_host_high_still_reports_its_drive() {
         Some(Halt {
             at: 2,
             sample: false,
-            refused: false
+            refused: false,
+            record: false
         })
     );
     assert_eq!(timeline.drives()[PB5 as usize], PinDrive::PullUp);

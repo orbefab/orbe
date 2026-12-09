@@ -26,5 +26,6 @@ mod sar;
 mod serial;
 mod session;
 mod spi;
+mod spi_records;
 mod steps;
 mod tft;

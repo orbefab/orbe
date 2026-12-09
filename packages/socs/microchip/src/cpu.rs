@@ -15,6 +15,7 @@ use crate::bus::Bus;
 use crate::chip::{FLASH_WORDS, IRQ_CYCLES, RAMEND, SPH, SPL, USART0, VECTORS};
 use crate::fuses::FuseBytes;
 use crate::irq;
+use crate::periph::spi::{HeldByte, Hold};
 use crate::periph::system::{BORF, EXTRF, PORF, WDRF};
 use crate::periph::usart::Sent;
 use crate::{Level, Noted, PinLevels, PinReport, Refusal, Refused};
@@ -857,7 +858,9 @@ impl Cpu {
         let pads = self.bus.host_levels();
         let sent = self.bus.take_sent_across_reset();
         let i2c = self.bus.take_i2c_across_reset();
+        let hold = self.bus.take_spi_hold();
         *self = Self::new();
+        self.bus.set_spi_hold(hold.map(Hold::after_reset));
         self.clock_hz = clock;
         self.bootloader = bootloader;
         self.bus.set_osc_hz(clock);
@@ -1311,6 +1314,33 @@ impl Cpu {
         let at = at.max(self.cycles());
         self.bus
             .arm_host_spi(at, bytes, clock.period, clock.mode, clock.lsb_first)
+    }
+
+    /// Arms the SPI master to shift each master byte with `SCK` and `MOSI` held, for a host
+    /// that knows every part on those pins takes the bytes as a target reads them. `cs` holds
+    /// the id of each pin whose low selects a target. A byte holds only as the SPI module says.
+    /// Empty `cs` disarms it. Every reset keeps the arming and the held bytes not yet taken.
+    pub fn hold_spi(&mut self, cs: &[u32]) {
+        let hold = (!cs.is_empty()).then(|| Box::new(Hold::new(cs)));
+        self.bus.set_spi_hold(hold);
+    }
+
+    /// Whether the host needs the edges of every SPI master byte from the next one on, as one
+    /// that waits for a level on `SCK` or `MOSI` does. Ignored while nothing is armed.
+    pub fn spi_edges(&mut self, on: bool) {
+        self.bus.set_spi_edges(on);
+    }
+
+    /// The oldest master byte the SPI module shifted with its pins held that the host has not
+    /// taken, at its `SPIF`.
+    pub(crate) fn take_held_spi(&mut self) -> Option<HeldByte> {
+        self.bus.take_held()
+    }
+
+    /// Pin `pin` changed at oscillator cycle `at`: a held SPI byte under way that started
+    /// before it with `pin` as its chip select reaches no target.
+    pub(crate) fn tear_held_spi(&mut self, pin: u32, at: u64) {
+        self.bus.tear_held_spi(pin, at);
     }
 
     /// The next byte the model delivered on `channel`, and its cycle.

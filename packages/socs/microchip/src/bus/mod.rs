@@ -760,6 +760,37 @@ impl Bus {
         self.spi_mut()?.take_mosi()
     }
 
+    /// Arms, replaces or disarms the bus the SPI master holds its pins on.
+    pub(crate) fn set_spi_hold(&mut self, hold: Option<Box<crate::periph::spi::Hold>>) {
+        if let Some(spi) = self.spi_mut() {
+            spi.set_hold(hold);
+        }
+    }
+
+    /// The armed bus and the held bytes not yet taken, which a reset carries over.
+    pub(crate) fn take_spi_hold(&mut self) -> Option<Box<crate::periph::spi::Hold>> {
+        self.spi_mut()?.take_hold()
+    }
+
+    /// Whether the host needs the SPI master's edges from its next byte on.
+    pub(crate) fn set_spi_edges(&mut self, on: bool) {
+        if let Some(spi) = self.spi_mut() {
+            spi.set_edges(on);
+        }
+    }
+
+    /// The oldest byte the SPI master shifted with its pins held that the host has not taken.
+    pub(crate) fn take_held(&mut self) -> Option<crate::periph::spi::HeldByte> {
+        self.spi_mut()?.take_held()
+    }
+
+    /// Pin `pin` changed at oscillator cycle `at`, under the held SPI byte that may be under way.
+    pub(crate) fn tear_held_spi(&mut self, pin: u32, at: u64) {
+        if let Some(spi) = self.spi_mut() {
+            spi.tear_held(pin, at);
+        }
+    }
+
     /// The next TWI phase, stamped when `TWINT` sets or `TWSTO` clears.
     pub(crate) fn take_i2c(&mut self, through: u64) -> Option<crate::periph::twi::I2cStamp> {
         self.twi_mut()?.take(through)

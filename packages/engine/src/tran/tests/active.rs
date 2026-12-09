@@ -24,7 +24,7 @@ pub(super) fn circuit(stop_ps: u64, nets: &[&str], parts: &[String]) -> Netlist 
 }
 
 /// `circuit` with steps of at most `max_step_ps` and a grid of the same.
-fn stepped(stop_ps: u64, max_step_ps: u64, nets: &[&str], parts: &[String]) -> Netlist {
+pub(super) fn stepped(stop_ps: u64, max_step_ps: u64, nets: &[&str], parts: &[String]) -> Netlist {
     let nets: Vec<String> = ["gnd", "vcc"]
         .iter()
         .chain(nets)

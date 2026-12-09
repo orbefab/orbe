@@ -1,12 +1,17 @@
 //! The ATmega328P on the `orbe-mcu` contract. Its port pins become the image and the watches
 //! around [`Timeline`], in package order, and its oscillator converts between picoseconds and
 //! cycles. What the firmware reached that the model does not run becomes the contract's fault
-//! and notes.
+//! and notes. A host that arms [`Bridge::hold_spi`] takes each SPI master burst as one `Spi`
+//! record.
 
-use orbe_mcu::{Fault, Frame, I2cPhase, Mcu, Note, Pc, Phase, Setting, Unsupported};
-use orbe_model::{Drive, Quantity, Readings, Stop, Time};
+use orbe_mcu::{
+    Fault, Frame, I2cPhase, Mcu, Note, Pc, Phase, Sent, SentKind, Setting, SpiPins, Unsupported,
+};
+use orbe_model::{Cs, Drive, Lanes, Miso, Quantity, Readings, Spi, Stop, Time};
 
-use crate::{Bootloader, Channel, Cpu, FuseBytes, I2cNote, PinDrive, Port, Refused, Timeline};
+use crate::{
+    Bootloader, Channel, Cpu, FuseBytes, I2cNote, PinDrive, Port, Refused, SpiBurst, Timeline,
+};
 
 /// What a pin of the kind is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +81,17 @@ pub const PORT_PINS: [usize; 21] = {
     assert!(n == pins.len());
     pins
 };
+
+/// The name of each of [`PORT_PINS`].
+const NAMES: [&str; PORT_PINS.len()] = [
+    "PC6", "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PB0", "PB1", "PB2", "PB3",
+    "PB4", "PB5", "PC0", "PC1", "PC2", "PC3", "PC4", "PC5",
+];
+
+/// The SPI master's `SCK`, `MOSI` and `MISO`.
+const SCK: Pad = Pad::Port(Port::B, 5);
+const MOSI: Pad = Pad::Port(Port::B, 3);
+const MISO: Pad = Pad::Port(Port::B, 4);
 
 /// The die's id for each of [`PORT_PINS`].
 const DIE: [u32; PORT_PINS.len()] = {
@@ -162,6 +178,61 @@ impl Bridge {
         self.timeline.cpu()
     }
 
+    /// Takes each SPI master byte as part of a record, with `SCK` and `MOSI` held, for a host
+    /// that knows every part on them is a target that reads a record. `cs` holds the output of
+    /// each pin whose low selects a target. A burst is the bytes from the first after a drive
+    /// change, while one of them stays low, to the next drive change, and the record ends
+    /// there. See [`Cpu::hold_spi`] for the bytes that still go on the edges.
+    pub fn hold_spi(&mut self, cs: &[usize]) {
+        let pins: Vec<u32> = cs.iter().map(|&output| DIE[output]).collect();
+        self.timeline.hold_spi(&pins);
+    }
+
+    /// Puts every SPI master byte from the next one on its edges while `on`, as for a host that
+    /// waits for a level on `SCK` or `MOSI`.
+    pub fn spi_edges(&mut self, on: bool) {
+        self.timeline.spi_edges(on);
+    }
+
+    /// The outputs of the SPI master's `SCK`, `MOSI` and `MISO`.
+    pub fn spi_outputs() -> [usize; 3] {
+        [port_index(SCK), port_index(MOSI), port_index(MISO)]
+    }
+
+    fn record(&self, burst: SpiBurst) -> Sent {
+        let cs = DIE
+            .iter()
+            .position(|&pin| pin == burst.cs)
+            .expect("a port pin selects");
+        let [sclk, mosi, miso] = Self::spi_outputs();
+        let clock_hz = self.clock_hz * 8 / burst.byte_cycles.max(1);
+        Sent {
+            start: self.time(burst.start),
+            end: self.time(burst.end),
+            peripheral: "SPI",
+            pin: NAMES[cs],
+            kind: SentKind::Spi {
+                spi: Spi {
+                    phases: Vec::new(),
+                    lanes: Lanes::One,
+                    data: burst.data.into(),
+                    clock_hz: u32::try_from(clock_hz).expect("SCK below the crystal"),
+                    cs: if burst.released {
+                        Cs::Released
+                    } else {
+                        Cs::Held
+                    },
+                    miso: Miso::None,
+                },
+                pins: SpiPins {
+                    cs: Some(cs),
+                    sclk: Some(sclk),
+                    data: [Some(mosi), Some(miso), None, None],
+                },
+            },
+        }
+    }
+
     /// The last oscillator cycle at or before `at`.
     fn cycle(&self, at: Time) -> u64 {
         u64::try_from(u128::from(at.as_ps()) * u128::from(self.clock_hz) / 1_000_000_000_000)
@@ -190,6 +261,7 @@ impl Bridge {
 impl Mcu for Bridge {
     const USARTS: &'static [&'static str] = &["USART0"];
     const TWI: bool = true;
+    const SENDS: bool = true;
     const WORLD: &'static [Quantity] = &[Quantity::Temperature];
 
     #[inline]
@@ -202,7 +274,7 @@ impl Mcu for Bridge {
         Some(Stop {
             at: self.time(halt.at),
             sample: halt.sample,
-            record: false,
+            record: halt.record,
         })
     }
 
@@ -294,6 +366,13 @@ impl Mcu for Bridge {
                 count: self.phases,
             });
             self.phases += 1;
+        }
+    }
+
+    /// The SPI burst that ended at the last stop, as one record.
+    fn take_sent(&mut self, mut sent: impl FnMut(Sent)) {
+        if let Some(burst) = self.timeline.take_burst() {
+            sent(self.record(burst));
         }
     }
 

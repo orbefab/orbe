@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::active::{Chip, Supply};
+use crate::active::{Chip, Core, Output, Supply};
 use crate::diagnostic::{Diagnostic, FirmwareRule, ValueRule};
 use crate::mna::Node;
 use crate::name::{Name, Ref};
 use crate::netlist::IntValue;
 use crate::netlist::NetId;
+use crate::netlist::Netlist;
 use crate::netlist::PartId;
 use crate::netlist::Rating;
 use crate::netlist::Threshold;
@@ -170,6 +171,8 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         samples,
         bridge,
     );
+    // It sends only once `hold_spi` arms its SPI master.
+    chip.sends = false;
     let conductance = |current: Option<&Value>| current.map(|c| c.si.get() / ACTIVE_AT);
     let running = conductance(mcu.active_current.as_ref());
     let held = conductance(mcu.reset_current.as_ref()).or(running);
@@ -181,6 +184,132 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         ramp: 0,
     });
     chip
+}
+
+/// Arms each ATmega328P whose SPI master drives only targets that read `Spi` records to send
+/// its bursts as records: every part on its `SCK`, its `MOSI` and the chip select of each target
+/// on that `SCK` is one of those targets, each target's `D0` is on `MOSI` and none drives
+/// `MISO`, each chip select is one port pin of its own, and each target reads its highs and
+/// lows on the chip's own supply. Any other part on those nets, such as a part that reads the
+/// edges, a resistor or another pin of the chip, keeps the edges, and so does a target on
+/// another supply. No netlist part takes these records yet, so only a test's target arms one.
+pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
+    for k in 0..actives.len() {
+        let Some(cs) = record_bus(netlist, actives, k) else {
+            continue;
+        };
+        let chip = &mut actives[k];
+        let Core::Mcu(super::Mcu::Atmega328p(host)) = &mut chip.core else {
+            unreachable!("only an ATmega328P has a record bus");
+        };
+        host.mcu.hold_spi(&cs);
+        chip.sends = true;
+    }
+}
+
+/// The active slots of each ATmega328P that sends SPI records with its `SCK` or `MOSI` on
+/// `net`.
+pub(crate) fn spi_masters_on(actives: &[Chip], net: NetId) -> Vec<usize> {
+    let [sck, mosi, _] = Bridge::spi_outputs();
+    (actives.iter().enumerate())
+        .filter(|(_, chip)| {
+            chip.sends
+                && matches!(chip.core, Core::Mcu(super::Mcu::Atmega328p(_)))
+                && (chip.outputs[sck].pin == net || chip.outputs[mosi].pin == net)
+        })
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// The outputs of the chip selects of `actives[k]`'s SPI targets, when every part on its bus
+/// takes records as [`hold_spi`] says.
+fn record_bus(netlist: &Netlist, actives: &[Chip], k: usize) -> Option<Vec<usize>> {
+    let chip = &actives[k];
+    let Core::Mcu(super::Mcu::Atmega328p(_)) = &chip.core else {
+        return None;
+    };
+    let part = chip.part?;
+    let [sck, mosi, miso] = Bridge::spi_outputs();
+    let net = |output: usize| chip.outputs[output].pin;
+    let targets: Vec<&Chip> = actives
+        .iter()
+        .enumerate()
+        .filter(|&(j, other)| j != k && other.takes.spi.is_some_and(|t| t.sclk == net(sck)))
+        .map(|(_, other)| other)
+        .collect();
+    if targets.is_empty() || targets.iter().any(|target| target.part.is_some()) {
+        return None;
+    }
+    let on = |net: NetId| -> Vec<(PartId, usize)> {
+        netlist
+            .parts()
+            .flat_map(|(id, part)| {
+                let pins = part.model.pins();
+                (0..pins.len())
+                    .filter(move |&pin| pins[pin] == net)
+                    .map(move |pin| (id, pin))
+            })
+            .collect()
+    };
+    // Its own pin on the net, or the target pin `lane` of `CS`, `SCLK` and `D0` to `D3`.
+    let target_pin = |lane: usize, (id, pin): (PartId, usize)| {
+        targets.iter().any(|target| {
+            target.part == Some(id)
+                && target.takes.spi.and_then(|t| t.pins).map(|p| p[lane]) == Some(pin)
+        })
+    };
+    let only = |net: NetId, output: usize, lane: usize| {
+        on(net)
+            .into_iter()
+            .all(|pin| pin == (part, PORT_PINS[output]) || target_pin(lane, pin))
+    };
+    if !only(net(sck), sck, 1) || !only(net(mosi), mosi, 2) {
+        return None;
+    }
+    let mut cs = Vec::new();
+    for target in &targets {
+        let bus = target.takes.spi?;
+        if let (Some(id), Some(pins)) = (target.part, bus.pins) {
+            let wired = netlist.part(id).model.pins();
+            if wired[pins[2]] != net(mosi) || pins[3..].iter().any(|&d| wired[d] == net(miso)) {
+                return None;
+            }
+        }
+        let select = (0..PORT_PINS.len()).find(|&output| {
+            output != sck && output != mosi && output != miso && net(output) == bus.cs
+        })?;
+        if !only(bus.cs, select, 0) {
+            return None;
+        }
+        if !reads_levels(&chip.outputs, [sck, mosi, select], target) {
+            return None;
+        }
+        if !cs.contains(&select) {
+            cs.push(select);
+        }
+    }
+    Some(cs)
+}
+
+/// Whether `target` reads each of `outputs`' highs as high and lows as low, on the same supply
+/// and ground, through the pin's leakage to both rails, as the record's level check does.
+fn reads_levels(outputs: &[Output], used: [usize; 3], target: &Chip) -> bool {
+    let Some(input) = target.takes.levels else {
+        return true;
+    };
+    used.into_iter().all(|k| {
+        let output = &outputs[k];
+        let leak = output.leakage.map_or(0.0, |ohm| 1.0 / ohm);
+        let (up, down) = (1.0 / output.high.resistance, 1.0 / output.low.resistance);
+        let high = (up + leak) / (up + 2.0 * leak);
+        let low = leak / (down + 2.0 * leak);
+        input.vcc == output.vcc
+            && input.gnd == output.gnd
+            && output.high.drop == 0.0
+            && output.low.drop == 0.0
+            && high > input.high
+            && low <= input.low
+    })
 }
 
 /// Minimum operating VCC for `clock_hz` per DS40002061B Figure 29-1 (Safe Operating Area):

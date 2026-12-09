@@ -11,7 +11,7 @@ use orbe_mcu::Mcu as _;
 use orbe_microchip::{Bridge, FuseBytes, PACKAGE, Pad, Port, port_index};
 
 use super::active::{
-    NS, US, after, at, capacitor, circuit, resistor, restarted, run_active, scripted, volts,
+    NS, US, after, at, capacitor, resistor, restarted, run_active, scripted, stepped, volts,
 };
 use super::fixtures::assert_counts_add_up;
 use crate::active::{self};
@@ -194,6 +194,17 @@ fn a_chip_held_in_reset_draws_its_reset_current() {
 }
 
 pub(super) fn board(stop_ps: u64, nets: &[&str], parts: &[String], mcu: String) -> Netlist {
+    stepped_board(stop_ps, US, nets, parts, mcu)
+}
+
+/// `board` with steps of at most `max_step_ps` and a grid of the same.
+pub(super) fn stepped_board(
+    stop_ps: u64,
+    max_step_ps: u64,
+    nets: &[&str],
+    parts: &[String],
+    mcu: String,
+) -> Netlist {
     let pins: Vec<String> = pin_nets().map(|(net, _)| net).collect();
     let nets: Vec<&str> = pins
         .iter()
@@ -202,7 +213,7 @@ pub(super) fn board(stop_ps: u64, nets: &[&str], parts: &[String], mcu: String) 
         .collect();
     let mut parts = parts.to_vec();
     parts.push(mcu);
-    circuit(stop_ps, &nets, &parts)
+    stepped(stop_ps, max_step_ps, &nets, &parts)
 }
 
 fn run(netlist: &Netlist) -> (Trace, Vec<Diagnostic>) {

@@ -1,0 +1,282 @@
+//! SPI master bursts as records. With only record targets on its bus, the ATmega328P sends each
+//! burst on one CS as one `Spi` record that ends where CS or DC changes, and holds `SCK` and
+//! `MOSI`. `spi_burst.S` writes a command and four bytes, then a command and six pixel bytes;
+//! `spi_fill.S` writes a command and a 240 x 240 RGB565 frame.
+
+use orbe_model::Time;
+
+use super::active::{US, resistor, scripted};
+use super::avr::{FUSES, MHZ_16, atmega, stepped_board};
+use super::fixtures::open;
+use crate::active::script::{self, Taken};
+use crate::active::{self, Core, Floor, InputLevels, SpiTarget};
+use crate::diagnostic::Diagnostic;
+use crate::logic::Level;
+use crate::name::Ref;
+use crate::netlist::Netlist;
+use crate::session::{BUDGET, Session};
+use crate::trace::Trace;
+
+use super::active::net;
+use super::session::finish as results;
+use crate::run_folder;
+use crate::timestamp::Timestamp;
+
+const SPI_BURST: &str = include_str!("../../../tests/firmware/spi_burst.hex");
+const SPI_FILL: &str = include_str!("../../../tests/firmware/spi_fill.hex");
+
+/// The bytes `spi_burst.S` sends, one entry for each CS and DC window.
+const BURST: [&[u8]; 4] = [
+    &[0x2A],
+    &[0x00, 0x10, 0x00, 0x20],
+    &[0x2C],
+    &[0xF8, 0x00, 0x07, 0xE0, 0x00, 0x1F],
+];
+
+/// The ATmega328P running `hex`, and a `rx` net with 1 kohm to ground for the target's output,
+/// with `parts` added.
+fn netlist(hex: &str, stop_ps: u64, max_step_ps: u64, parts: &[String]) -> Netlist {
+    let mut parts = parts.to_vec();
+    parts.push(resistor("rrx", "rx", "gnd", 1000.0));
+    stepped_board(
+        stop_ps,
+        max_step_ps,
+        &["rx"],
+        &parts,
+        atmega("vcc", hex, MHZ_16, FUSES),
+    )
+}
+
+/// A test-only target that takes each `Spi` record on CS `PB2` and SCLK `PB5`, as a display
+/// does, and watches `DC` on `PB1`. It is no netlist part, so nothing of it sits on the nets.
+fn target(netlist: &Netlist) -> active::Chip {
+    script::receiver(
+        scripted(netlist, "rx", "pb1", &[], None),
+        SpiTarget {
+            cs: net(netlist, "pb2"),
+            sclk: net(netlist, "pb5"),
+            pins: None,
+        },
+    )
+}
+
+/// The ATmega328P's slot, then the target's. The crystal pins' nets float, as in every board
+/// here, so the warnings at the start are cleared.
+fn session(netlist: &Netlist) -> Session {
+    let mut session = open(netlist, vec![target(netlist)], BUDGET);
+    session.warnings.clear();
+    session
+}
+
+fn taken(session: &Session) -> Vec<Taken> {
+    let Core::Script(core) = &session.actives.cores()[1] else {
+        panic!("the target is a script");
+    };
+    core.taken().to_vec()
+}
+
+fn data(taken: &[Taken]) -> Vec<&[u8]> {
+    taken.iter().map(|(_, data, _)| &data[..]).collect()
+}
+
+fn signal(session: &Session, pin: &str) -> usize {
+    let signal: Ref = format!("#u1.logic.{pin}").parse().unwrap();
+    session.signals().iter().position(|s| *s == signal).unwrap()
+}
+
+/// What a finished run took, its trace, and its diagnostics.
+fn finish(mut session: Session, stop_ps: u64) -> (Vec<Taken>, Trace, Vec<Diagnostic>) {
+    session.advance_to(Time::from_ps(stop_ps));
+    let taken = taken(&session);
+    let mut diagnostics = Vec::new();
+    let trace = session.outcome(&mut diagnostics).trace.unwrap();
+    (taken, trace, diagnostics)
+}
+
+/// Each change of `#u1.logic.<pin>` after t = 0: its picosecond, and whether it reads high.
+fn edges(trace: &Trace, pin: &str) -> Vec<(u64, bool)> {
+    let signal: Ref = format!("#u1.logic.{pin}").parse().unwrap();
+    let logic = trace.logic().unwrap();
+    let index = logic.signals().iter().position(|s| *s == signal).unwrap();
+    logic
+        .changes()
+        .iter()
+        .filter(|change| change.signal == index)
+        .map(|change| (change.at.as_ps(), change.level == Level::High))
+        .collect()
+}
+
+const BURST_STOP: u64 = 40 * US;
+
+#[test]
+fn a_burst_to_record_targets_is_one_record_for_each_cs_and_dc_window() {
+    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
+    let (taken, trace, diagnostics) = finish(session(&netlist), BURST_STOP);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(data(&taken), BURST);
+    // Each record lands where DC rises or CS rises, before that change.
+    let dc = edges(&trace, "PB1");
+    let cs = edges(&trace, "PB2");
+    let rise =
+        |edges: &[(u64, bool)], k: usize| edges.iter().filter(|&&(_, high)| high).nth(k).unwrap().0;
+    let ends: Vec<u64> = taken.iter().map(|(at, _, _)| at.as_ps()).collect();
+    assert_eq!(
+        ends,
+        [rise(&dc, 0), rise(&cs, 1), rise(&dc, 1), rise(&cs, 2)]
+    );
+    // `SCK` and `MOSI` hold the level `DDRB` gave them.
+    for pin in ["PB5", "PB3"] {
+        let edges = edges(&trace, pin);
+        assert!(edges.len() <= 1, "{pin}: {edges:?}");
+    }
+}
+
+/// The records as `traces/link.csv` writes them, the same bytes on every target.
+#[test]
+fn the_records_are_the_rows_of_link_csv() {
+    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
+    let mut session = session(&netlist);
+    session.advance_to(Time::from_ps(BURST_STOP));
+    let folder = run_folder::render(
+        b"{}",
+        Some(&netlist),
+        &results(session),
+        Timestamp::from_unix_seconds(0),
+    );
+    let csv = String::from_utf8(folder.file("traces/link.csv").unwrap().to_vec()).unwrap();
+    let rows = [
+        "t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes",
+        "2812500,1250000,u1,PB2,spi,held,,1,684888c0ebb17f37,1",
+        "10187500,3375000,u1,PB2,spi,released,,4,87230ca20b237068,1",
+        "12500000,10937500,u1,PB2,spi,held,,1,d03502c43d74a30b,1",
+        "23375000,13062500,u1,PB2,spi,released,,6,96f1fcbf785b32aa,1",
+    ];
+    assert_eq!(csv.lines().collect::<Vec<_>>(), rows);
+}
+
+#[test]
+fn a_part_on_sck_that_is_no_target_keeps_the_edges() {
+    let resistor = resistor("rsck", "pb5", "gnd", 10e3);
+    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[resistor]);
+    let (taken, trace, diagnostics) = finish(session(&netlist), BURST_STOP);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(taken.is_empty(), "{taken:?}");
+    assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
+}
+
+#[test]
+fn another_pin_of_the_chip_on_sck_keeps_the_edges() {
+    let mut mcu: serde_json::Value =
+        serde_json::from_str(&atmega("vcc", SPI_BURST, MHZ_16, FUSES)).unwrap();
+    mcu["pins"]["PD2"] = "pb5".into();
+    let parts = [resistor("rrx", "rx", "gnd", 1000.0)];
+    let netlist = stepped_board(BURST_STOP, US, &["rx"], &parts, mcu.to_string());
+    let (taken, trace, _) = finish(session(&netlist), BURST_STOP);
+    assert!(taken.is_empty(), "{taken:?}");
+    assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
+}
+
+#[test]
+fn a_target_on_another_supply_keeps_the_edges() {
+    let supply = r#"{ "name": "v2", "kind": "voltage_source", "pins": { "p": "v33", "n": "gnd" },
+          "voltage": { "value": 3.3, "unit": "V" } }"#;
+    let parts = [resistor("rrx", "rx", "gnd", 1000.0), supply.to_string()];
+    let netlist = stepped_board(
+        BURST_STOP,
+        US,
+        &["rx", "v33"],
+        &parts,
+        atmega("vcc", SPI_BURST, MHZ_16, FUSES),
+    );
+    let mut target = target(&netlist);
+    let levels = |vcc: &str| InputLevels {
+        vcc: net(&netlist, vcc),
+        gnd: net(&netlist, "gnd"),
+        low: 0.3,
+        high: 0.7,
+        rail_margin: None,
+        floor: Floor::Rated,
+    };
+    for (vcc, records) in [("vcc", true), ("v33", false)] {
+        target.takes.levels = Some(levels(vcc));
+        let mut session = open(&netlist, vec![target.clone()], BUDGET);
+        session.warnings.clear();
+        let (taken, _, _) = finish(session, BURST_STOP);
+        assert_eq!(!taken.is_empty(), records, "{vcc}: {taken:?}");
+    }
+}
+
+#[test]
+fn a_wait_on_sck_or_mosi_puts_the_bus_on_its_edges_and_a_wait_elsewhere_does_not() {
+    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
+    for (pin, on_edges) in [("PB5", true), ("PB3", true), ("PB0", false), ("PB2", false)] {
+        let mut session = session(&netlist);
+        let k = signal(&session, pin);
+        session.watch_edges(Some(k));
+        let (taken, trace, diagnostics) = finish(session, BURST_STOP);
+        assert!(diagnostics.is_empty(), "{pin}: {diagnostics:?}");
+        if on_edges {
+            assert!(taken.is_empty(), "{pin}: {taken:?}");
+            assert_eq!(edges(&trace, "PB5").len(), 16 * 12, "{pin}");
+        } else {
+            assert_eq!(data(&taken), BURST, "{pin}");
+        }
+    }
+}
+
+#[test]
+fn a_released_wait_gives_the_bus_back_to_records() {
+    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
+    let (whole, _, _) = finish(session(&netlist), BURST_STOP);
+    let mut session = session(&netlist);
+    let k = signal(&session, "PB5");
+    session.watch_edges(Some(k));
+    session.watch_edges(None);
+    let (released, _, _) = finish(session, BURST_STOP);
+    assert_eq!(released, whole);
+}
+
+#[test]
+fn records_and_edges_keep_the_firmware_on_the_same_cycles() {
+    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
+    let (_, records, _) = finish(session(&netlist), BURST_STOP);
+    let mut session = session(&netlist);
+    let k = signal(&session, "PB5");
+    session.watch_edges(Some(k));
+    let (_, on_edges, _) = finish(session, BURST_STOP);
+    for pin in ["PB0", "PB1", "PB2"] {
+        assert_eq!(edges(&records, pin), edges(&on_edges, pin), "{pin}");
+    }
+    assert_eq!(edges(&records, "PB0").len(), 1, "the firmware finished");
+}
+
+const FILL_STOP: u64 = 200_000 * US;
+
+/// A 240 x 240 RGB565 frame is one record after its command's.
+#[test]
+fn a_full_frame_is_one_record() {
+    let netlist = netlist(SPI_FILL, FILL_STOP, 100 * US, &[]);
+    let (taken, trace, diagnostics) = finish(session(&netlist), FILL_STOP);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(taken.len(), 2);
+    assert_eq!(data(&taken)[0], [0x2C]);
+    let frame: Vec<u8> = (0..225)
+        .flat_map(|_| (1..=512u16).rev().map(|n| n.to_le_bytes()[0]))
+        .collect();
+    assert_eq!(data(&taken)[1], frame);
+    assert_eq!(edges(&trace, "PB0").len(), 1, "the firmware finished");
+}
+
+/// The same frame on the edges, for timing against [`a_full_frame_is_one_record`].
+#[test]
+#[ignore = "times the fill on its edges, about 2.5 million SCK edges"]
+fn a_full_frame_on_its_edges() {
+    let netlist = netlist(SPI_FILL, FILL_STOP, 100 * US, &[]);
+    let mut session = session(&netlist);
+    let k = signal(&session, "PB5");
+    session.watch_edges(Some(k));
+    let (taken, trace, diagnostics) = finish(session, FILL_STOP);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(taken.is_empty());
+    assert_eq!(edges(&trace, "PB0").len(), 1, "the firmware finished");
+}
