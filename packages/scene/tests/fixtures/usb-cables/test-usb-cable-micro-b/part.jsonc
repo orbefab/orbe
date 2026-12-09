@@ -1,4 +1,4 @@
-// A test USB micro-B cable with the host's 5 V behind it. Its plug sits 9.55 mm over the table, as on a DevKitC-1 on its header pins.
+// A test USB micro-B cable with the host's 5 V behind it. Its plug sits 13.69 mm over the table, as on a DevKitC-1 on its header pins.
 {
   "format": 10, "part": "test-usb-cable-micro-b", "version": "0.1.0", "title": "USB micro-B cable", "license": "MIT OR Apache-2.0",
   "summary": "USB cable from a host to a micro-B plug. It supplies the host's 5 V on VBUS.",
@@ -14,6 +14,6 @@
       "pins": { "p": "VBUS", "n": "GND" },
     },
   },
-  "mate": { "kind": "usb-micro-b", "as": "plug", "at": [0, 0, 9.55], "rotate": [0, 90, 0] },
+  "mate": { "kind": "usb-micro-b", "as": "plug", "at": [0, 0, 13.69], "rotate": [0, 90, 0] },
   "not_simulated": [{ "what": "USB data", "pins": ["DM", "DP", "ID"], "why": "The real cable carries USB data, and the simulation gives only the host's 5 V, so this pin does nothing." }],
 }
