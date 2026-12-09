@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! ref      = "#" ( "net." name | "world." world | name [ "." ( quantity | "pin." name | "logic." name ) ] )
-//! quantity = "ib" | "ic" | "id" | "iin" | "iout" | "i" | "v" | "p"
+//! quantity = "ib" | "ic" | "id" | "iin" | "iout" | "i" | "v" | "p" | "rpm"
 //! world    = "temperature" | "humidity" | "light" | "pressure"
 //! name     = ASCII letter, then ASCII letters, digits or "_"; 1..=64 bytes
 //! ```
@@ -69,6 +69,8 @@ pub enum Quantity {
     I,
     V,
     P,
+    /// A motor's shaft speed, revolutions per minute, positive while current into `a` turns it.
+    Rpm,
 }
 
 impl Quantity {
@@ -82,6 +84,7 @@ impl Quantity {
             Quantity::I => "i",
             Quantity::V => "v",
             Quantity::P => "p",
+            Quantity::Rpm => "rpm",
         }
     }
 }
@@ -170,6 +173,7 @@ impl FromStr for Ref {
                 "i" => Quantity::I,
                 "v" => Quantity::V,
                 "p" => Quantity::P,
+                "rpm" => Quantity::Rpm,
                 _ => return Err(fail()),
             };
             return Ok(Ref::Quantity(part, quantity));

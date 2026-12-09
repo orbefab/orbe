@@ -3,6 +3,7 @@ mod common;
 mod atmega328p;
 mod chip;
 mod contact;
+mod dc_motor;
 mod divider;
 mod inductor;
 mod inrush;

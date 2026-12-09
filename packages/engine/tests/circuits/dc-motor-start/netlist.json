@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": { "transient": { "stop_ps": 300000000000, "max_step_ps": 1000000000, "grid_ps": 200000000 } },
+  "ground": "gnd",
+  "nets": ["gnd", "vin"],
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": { "p": "vin", "n": "gnd" },
+      "voltage": {
+        "kind": "steps",
+        "initial": { "value": 0.0, "unit": "V" },
+        "events": [
+          { "t_ps": 1000000000, "level": { "value": 3.0, "unit": "V" } },
+          { "t_ps": 200000000000, "level": { "value": 0.0, "unit": "V" } }
+        ]
+      }
+    },
+    {
+      "name": "m1",
+      "kind": "dc_motor",
+      "pins": { "a": "vin", "b": "gnd" },
+      "resistance": { "value": 7.692, "unit": "ohm" },
+      "inductance": { "value": 0.001, "unit": "H" },
+      "back_emf_constant": { "value": 0.007723, "unit": "V*s/rad" },
+      "torque_constant": { "value": 0.006821, "unit": "N*m/A" },
+      "inertia": { "value": 1.8e-7, "unit": "kg*m^2" },
+      "friction_torque": { "value": 0.0001501, "unit": "N*m" }
+    }
+  ]
+}

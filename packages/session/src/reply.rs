@@ -1196,7 +1196,9 @@ impl Reading {
                 contact: *contact,
                 quantities: quantities
                     .iter()
-                    .filter(|(n, u, _)| n == "i" || matches!(u, Unit::Degree | Unit::Hertz))
+                    .filter(|(n, u, _)| {
+                        n == "i" || matches!(u, Unit::Degree | Unit::Hertz | Unit::Rpm)
+                    })
                     .cloned()
                     .collect(),
             }

@@ -1,0 +1,198 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 60000000000,
+      "max_step_ps": 100000000,
+      "grid_ps": 20000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "vbat",
+    "vp",
+    "pin",
+    "g",
+    "drain"
+  ],
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vbat",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 6.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "rb",
+      "kind": "resistor",
+      "pins": {
+        "a": "vbat",
+        "b": "vp"
+      },
+      "resistance": {
+        "value": 0.9,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "vg",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "pin",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 5.0,
+          "unit": "V"
+        },
+        "delay_ps": 1000000000,
+        "width_ps": 1020000000,
+        "period_ps": 2040000000
+      }
+    },
+    {
+      "name": "rg",
+      "kind": "resistor",
+      "pins": {
+        "a": "pin",
+        "b": "g"
+      },
+      "resistance": {
+        "value": 220.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rpd",
+      "kind": "resistor",
+      "pins": {
+        "a": "g",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 10000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "drain",
+        "gate": "g",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 28.2,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.94,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0015,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1.55e-09,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1.5e-10,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 2.5e-10,
+        "unit": "F"
+      },
+      "ratings": {
+        "current": null,
+        "power": null
+      }
+    },
+    {
+      "name": "d1",
+      "kind": "diode",
+      "pins": {
+        "anode": "drain",
+        "cathode": "vp"
+      },
+      "saturation_current": {
+        "value": 9.4334e-08,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 2.0844,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 0.0317,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": null,
+        "power": null
+      }
+    },
+    {
+      "name": "m1",
+      "kind": "dc_motor",
+      "pins": {
+        "a": "vp",
+        "b": "drain"
+      },
+      "resistance": {
+        "value": 7.692,
+        "unit": "ohm"
+      },
+      "inductance": {
+        "value": 0.001,
+        "unit": "H"
+      },
+      "loss_resistance": {
+        "value": 1000.0,
+        "unit": "ohm"
+      },
+      "back_emf_constant": {
+        "value": 0.007723,
+        "unit": "V*s/rad"
+      },
+      "torque_constant": {
+        "value": 0.006821,
+        "unit": "N*m/A"
+      },
+      "inertia": {
+        "value": 1.8e-07,
+        "unit": "kg*m^2"
+      },
+      "friction_torque": {
+        "value": 0.0001501,
+        "unit": "N*m"
+      }
+    }
+  ]
+}
