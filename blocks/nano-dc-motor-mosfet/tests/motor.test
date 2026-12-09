@@ -1,0 +1,41 @@
+# The sketch starts about 66 ms after power-on and runs the motor at full duty from rest. At
+# rest it has no back-EMF, so the first millisecond draws about 6 V over the winding's 7.7 ohm
+# and the pack's 0.9 ohm.
+open
+step --until @nano.D9 high
+step 1ms
+expect @motor.i > 600mA
+expect @motor.i < 720mA
+expect @motor.rpm < 1000rpm
+# Unloaded at full duty it settles near 7185 rpm on 22 mA, the friction's share.
+step 498ms
+expect @motor.rpm > 7100rpm
+expect @motor.rpm < 7250rpm
+expect @motor.i < 30mA
+# Off, it coasts on its inertia. No current flows, so the voltage across it is the back-EMF,
+# 0.0077 V per rad/s: 3.3 V at about 4080 rpm.
+step --until @nano.D9 low
+step 390ms
+expect @motor.i < 1mA
+expect @motor.rpm > 3900rpm
+expect @motor.rpm < 4250rpm
+expect @motor.v > 3.15V
+expect @motor.v < 3.45V
+# The first half-duty pulse from that speed ends at about 0.3 A. When the MOSFET turns off, the
+# winding drives that current on through the 1N4007, which holds the drain a diode drop above
+# the 6 V rail.
+step --until @nano.D9 high
+step --until @nano.D9 low
+step 2us
+expect @d1.i > 200mA
+expect @q1.drain > 6.4V
+expect @q1.drain < 7.2V
+# Half duty brings it back near full speed, since unloaded it needs only the friction current.
+step 590ms
+expect @motor.rpm > 6700rpm
+expect @motor.rpm < 7100rpm
+# An eighth of the duty slows it to about 5000 rpm.
+step 600ms
+expect @motor.rpm > 4500rpm
+expect @motor.rpm < 5500rpm
+expect no diagnostics

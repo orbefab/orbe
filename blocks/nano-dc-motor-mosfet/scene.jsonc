@@ -1,0 +1,42 @@
+// A DC motor on a 4xAA 6 V pack, switched on its low side by an IRLZ44N logic-level MOSFET that
+// PWM on D9 of a Nano drives. The Nano runs from USB and shares only GND with the pack.
+// The Nano straddles the center channel over columns 1 to 15. D9 is column 4 and GND column 12
+// on the f to j side. A 220 ohm resistor feeds the gate, and 10k holds it low while the Nano
+// resets. A 1N4007 across the motor carries its current when the MOSFET turns off.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/motor.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
+    "bat": { "type": "battery-aa-4x" },
+    "motor": { "type": "dc-motor-rf300fa" },
+    "q1": { "type": "nmos-irlz44n-to220" },
+    "d1": { "type": "diode-1n4007" },
+    "r_gate": { "type": "resistor-axial", "resistance": "220" },
+    "r_pull": { "type": "resistor-axial", "resistance": "10k" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "bat": { "at": [109, 22.86, 0] }, // connector faces -X, aligned with Y29/Z29 with room for the jumper plugs
+    "motor": { "at": [40, 50, 0] }, // beside the +Y edge, shaft toward +X, leads ending at x = 1.5
+    "q1": { "on": { "gate": "bb.f22" } }, // drain in f23, source in f24
+    "d1": { "on": { "anode": "bb.g23" } }, // cathode in g27
+    "r_gate": { "on": { "a": "bb.i18" } }, // b in i22, the gate's strip
+    "r_pull": { "on": { "a": "bb.j22" } }, // b in j26
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["bb.j4", "bb.j18", { "color": "#f28c1c" }], // D9 to r_gate.a
+    ["bb.j12", "bb.Z13", { "color": "#161616" }], // Nano GND to the - rail
+    ["bb.h24", "bb.Z23", { "color": "#161616" }], // q1.source to GND
+    ["bb.i26", "bb.Z26", { "color": "#161616" }], // r_pull.b to GND
+    ["bb.j27", "bb.Y27", { "color": "#d12b2b" }], // d1.cathode to the 6 V rail
+    ["bat.pos", "bb.Y29", { "color": "#d12b2b" }], // 6 V pack + to the Y rail
+    ["bat.neg", "bb.Z29", { "color": "#161616" }], // 6 V pack - to the Z rail
+    ["motor.+", "bb.Y20", { "color": "#d12b2b" }], // motor + to the 6 V rail
+    ["motor.-", "bb.h23", { "color": "#2e6fd1" }], // motor - to q1.drain
+  ],
+}
