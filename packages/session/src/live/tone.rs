@@ -24,6 +24,12 @@
 //! - It reads 0 within 17 ms after the drive stops or the coil loses its swing. A steady PWM at
 //!   any duty that sounds reads the PWM rate.
 //!
+//! Three cases do not keep this: glides of very short notes, when each note lasts one or two
+//! cycles and each is within 8 us a cycle of the last, can show the note two back; a cycle
+//! that spans two notes, 0.53% from the old note, can be taken as a new note and read a pitch
+//! that matches neither; a same-pin note change with interrupt jitter can read a pitch
+//! slightly off both notes for a few samples.
+//!
 //! How: a full cycle of a pin that can drive the coil counts when its high and low agree
 //! within 0.5% of the cycle, as each cycle of `tone()` does, or when its high and low repeat
 //! the cycle before, as each cycle of PWM does. A cycle that spans a note change has one half
