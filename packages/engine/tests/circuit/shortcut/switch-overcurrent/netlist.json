@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 4000000000,
+      "max_step_ps": 10000000,
+      "grid_ps": 10000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "v12",
+    "g",
+    "d"
+  ],
+  "parts": [
+    {
+      "name": "v12",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v12",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 12.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "vg",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "g",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 1000000000,
+            "level": {
+              "value": 15.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3000000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rl",
+      "kind": "resistor",
+      "pins": {
+        "a": "v12",
+        "b": "d"
+      },
+      "resistance": {
+        "value": 1.2,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d",
+        "gate": "g",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 1.259,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 3.18,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0014,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 3.26e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 3.4e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1.16e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.67,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 9.2,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.419,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

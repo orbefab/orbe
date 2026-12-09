@@ -142,7 +142,18 @@ pub fn emit<T: Serialize>(status: Status, body: &T) -> ExitCode {
 pub fn run_file(netlist: &Path, out: &Path, dirs: &[PathBuf]) -> Result<Results, Failure> {
     let input = fs::read(netlist).map_err(|e| io_failure(netlist, e))?;
     let blobs = blobs(&input, netlist, dirs).map_err(|(path, e)| io_failure(&path, e))?;
-    let done = run_with(&input, &blobs, Timestamp::now());
+    write_run(run_with(&input, &blobs, Timestamp::now()), out)
+}
+
+/// Tests only: `run_file` with every transistor that may run as a guarded switch doing so.
+#[cfg(feature = "switch-shortcut")]
+pub fn run_file_shortcut(netlist: &Path, out: &Path, dirs: &[PathBuf]) -> Result<Results, Failure> {
+    let input = fs::read(netlist).map_err(|e| io_failure(netlist, e))?;
+    let blobs = blobs(&input, netlist, dirs).map_err(|(path, e)| io_failure(&path, e))?;
+    write_run(crate::run_shortcut(&input, &blobs, Timestamp::now()), out)
+}
+
+fn write_run(done: crate::Completed, out: &Path) -> Result<Results, Failure> {
     done.folder.write(out).map_err(|e| io_failure(out, e))?;
     Ok(done.results)
 }

@@ -291,6 +291,7 @@ pub(crate) enum Node {
 }
 
 impl From<NetId> for Node {
+    #[inline]
     fn from(net: NetId) -> Node {
         if net.is_ground() {
             Node::Ground
@@ -302,6 +303,7 @@ impl From<NetId> for Node {
 
 /// A linear system on a sparse pattern, in the layout's own rows. A stamp that adds an entry
 /// off the pattern keeps it aside, and `widen` moves it onto a wider pattern.
+#[derive(Clone)]
 pub(crate) struct System {
     pattern: Arc<Pattern>,
     /// One per entry of `pattern`.
@@ -311,6 +313,8 @@ pub(crate) struct System {
     off: Vec<(usize, usize, f64)>,
 }
 
+// The stamps and Newton's loop call these on each iteration. Each small one is `#[inline]`, so
+// they inline it wherever the crate's code units split.
 impl System {
     /// The stamped coefficient of column `col` on row `row`. Tests read the regulator's input column.
     #[cfg(test)]
@@ -342,6 +346,7 @@ impl System {
     }
 
     /// Adds `value` to the coefficient of column `col` on row `row`.
+    #[inline]
     fn add(&mut self, row: usize, col: usize, value: f64) {
         match self.pattern.slot(row, col) {
             Some(slot) => self.values[slot] += value,
@@ -350,12 +355,14 @@ impl System {
     }
 
     /// Adds `value` to row `row` of the right-hand side.
+    #[inline]
     fn add_rhs(&mut self, row: usize, value: f64) {
         self.b[row] += value;
     }
 
     /// Clears every value and stamps `gmin` on every net row and on each internal row that is
     /// not bare.
+    #[inline]
     pub(crate) fn reset(&mut self, layout: &Layout, gmin: f64) {
         self.values.fill(0.0);
         self.b.fill(0.0);
@@ -365,6 +372,7 @@ impl System {
         }
     }
 
+    #[inline]
     pub(crate) fn conductance(&mut self, a: impl Into<Node>, b: impl Into<Node>, g: f64) {
         let (a, b) = (a.into(), b.into());
         self.add_term(a, a, g);
@@ -374,6 +382,7 @@ impl System {
     }
 
     /// `amps` flows out of `from`, through the element, into `to`.
+    #[inline]
     pub(crate) fn current(&mut self, from: impl Into<Node>, to: impl Into<Node>, amps: f64) {
         if let Node::Row(row) = from.into() {
             self.b[row] -= amps;
@@ -383,6 +392,7 @@ impl System {
         }
     }
 
+    #[inline]
     fn add_term(&mut self, row: Node, col: Node, value: f64) {
         let (Node::Row(row), Node::Row(col)) = (row, col) else {
             return;
@@ -391,6 +401,7 @@ impl System {
     }
 
     /// Moves every entry added off the pattern onto a pattern that has it.
+    #[inline]
     fn widen(&mut self) {
         if self.off.is_empty() {
             return;
@@ -414,6 +425,7 @@ impl System {
     }
 
     /// The first row whose value or right-hand side is not finite.
+    #[inline]
     fn nonfinite(&self) -> Option<usize> {
         let row = (0..self.pattern.n()).find(|&row| !self.b[row].is_finite());
         let entry = (0..self.pattern.n()).find_map(|col| {
@@ -485,6 +497,7 @@ impl Lu {
 /// filled, the column order and pivots of its factors, and the memo. A run steps on one
 /// solver. A row's probe takes a [`Solver::scratch`] copy, so nothing a probe does reaches the
 /// run's solves.
+#[derive(Clone)]
 pub(crate) struct Solver {
     system: System,
     /// Whether each unknown is a node's voltage, which the column order reads.
@@ -551,6 +564,7 @@ impl Solver {
     }
 
     /// The system, cleared and loaded with `gmin` for the next stamp.
+    #[inline]
     pub(crate) fn reset(&mut self, layout: &Layout, gmin: f64) -> &mut System {
         self.system.reset(layout, gmin);
         &mut self.system
@@ -562,6 +576,9 @@ impl Solver {
     /// refactored on their pivots. When a pivot no longer passes it is factored again with
     /// pivoting, and those factors replace them. Any other system is factored on a fresh order,
     /// and its factors are kept in place of the oldest.
+    ///
+    /// Its one caller, Newton's loop, inlines it wherever the crate's code units split.
+    #[inline]
     pub(crate) fn solve(&mut self, remember: bool) -> Result<Solution, Failure> {
         self.system.widen();
         if let Some(row) = self.system.nonfinite() {
@@ -746,12 +763,13 @@ const MEMO_BYTES: usize = 4 << 20;
 /// new drive, a live `set`, another step length or another held voltage changes a stamped
 /// value, which is a different key, or stamps the same system again, whose solution has not
 /// changed.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Memo {
     /// Most recent first.
     systems: Vec<Kept>,
 }
 
+#[derive(Clone)]
 struct Kept {
     pattern: Arc<Pattern>,
     values: Vec<f64>,
@@ -761,6 +779,7 @@ struct Kept {
 
 impl Memo {
     /// The solution kept with `system`, which then becomes the most recent.
+    #[inline]
     fn find(&mut self, system: &System) -> Option<Solution> {
         let k = self.systems.iter().position(|kept| {
             Arc::ptr_eq(&kept.pattern, &system.pattern)
@@ -774,6 +793,7 @@ impl Memo {
     }
 
     /// Keeps `system` with its solution `x`, dropping the oldest past `MEMO_SYSTEMS`.
+    #[inline]
     fn keep(&mut self, system: &System, x: &Solution) {
         let bytes = (system.values.len() + 2 * system.b.len()) * size_of::<f64>();
         if bytes * MEMO_SYSTEMS > MEMO_BYTES {
@@ -796,6 +816,7 @@ impl Memo {
 
 /// Whether two slices hold the same bits. It folds each whole chunk of eight, so the compare
 /// vectorizes.
+#[inline]
 fn same_bits(left: &[f64], right: &[f64]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -825,6 +846,7 @@ impl Solution {
         Solution { x: vec![0.0; n] }
     }
 
+    #[inline]
     pub(crate) fn get(&self, row: usize) -> f64 {
         self.x[row]
     }
@@ -838,10 +860,12 @@ impl Solution {
         &self.x
     }
 
+    #[inline]
     pub(crate) fn voltage(&self, net: NetId) -> f64 {
         self.node(net.into())
     }
 
+    #[inline]
     pub(crate) fn node(&self, node: Node) -> f64 {
         match node {
             Node::Ground => 0.0,
@@ -860,6 +884,8 @@ pub(crate) struct Stamp<'a> {
     pub(crate) conditions: &'a Conditions<'a>,
 }
 
+// Every part's stamp calls these on each Newton iteration. Each small one is `#[inline]`, so
+// a stamp inlines it wherever the crate's code units split.
 impl<'a> Stamp<'a> {
     pub(crate) fn new(
         sys: &'a mut System,
@@ -877,6 +903,7 @@ impl<'a> Stamp<'a> {
         }
     }
 
+    #[inline]
     pub(crate) fn internal(&self, k: usize) -> Node {
         Node::Row(self.rows().internal + k)
     }
@@ -887,7 +914,20 @@ impl<'a> Stamp<'a> {
         &self.conditions.chips[slot.expect("only a chip reads its state")]
     }
 
+    /// Whether this part runs as a guarded switch in this solve, with its capacitances open.
+    #[inline]
+    pub(crate) fn dropped(&self) -> bool {
+        !self.conditions.dropped.is_empty() && self.dropped_among()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn dropped_among(&self) -> bool {
+        self.conditions.dropped.binary_search(&self.part).is_ok()
+    }
+
     /// This part in another solution, such as the last accepted one.
+    #[inline]
     pub(crate) fn probe<'s>(&'s self, x: &'s Solution) -> Probe<'s> {
         Probe {
             layout: self.layout,
@@ -897,37 +937,44 @@ impl<'a> Stamp<'a> {
     }
 
     /// The last solution. A branch law linearised here is not the law at the zero start.
+    #[inline]
     pub(crate) fn prior(&self) -> Probe<'_> {
         self.probe(&self.iterate.solution)
     }
 
     /// The limited voltage of this part's junction `k`, from the iterate.
+    #[inline]
     pub(crate) fn junction(&self, k: usize) -> f64 {
         self.iterate.junctions[self.rows().junctions.start + k]
     }
 
+    #[inline]
     pub(crate) fn conductance(&mut self, a: impl Into<Node>, b: impl Into<Node>, g: f64) {
         self.sys.conductance(a, b, g);
     }
 
     /// One matrix term, the slope of the current leaving `row` on the voltage at `col`. A
     /// controlled source's current depends on nodes it does not flow between.
+    #[inline]
     pub(crate) fn add(&mut self, row: impl Into<Node>, col: impl Into<Node>, g: f64) {
         self.sys.add_term(row.into(), col.into(), g);
     }
 
     /// `amps` flows out of `from`, through the part, into `to`.
+    #[inline]
     pub(crate) fn current(&mut self, from: impl Into<Node>, to: impl Into<Node>, amps: f64) {
         self.sys.current(from, to, amps);
     }
 
     /// `volts` is the netlist value. The stamp scales it by `conditions.source_scale`.
+    #[inline]
     pub(crate) fn voltage_source(&mut self, p: NetId, n: NetId, k: usize, volts: f64) {
         self.branch_current(p, n, k);
         self.branch_row(p, n, k, 0.0, 1.0, volts * self.conditions.source_scale);
     }
 
     /// Branch `k` carries a current that enters the part at `p` and leaves at `n`.
+    #[inline]
     pub(crate) fn branch_current(&mut self, p: impl Into<Node>, n: impl Into<Node>, k: usize) {
         let row = self.rows().branch + k;
         if let Node::Row(prow) = p.into() {
@@ -939,6 +986,7 @@ impl<'a> Stamp<'a> {
     }
 
     /// Branch `k`'s own row: `ci * i_k + cv * (V(p) - V(n)) = rhs`.
+    #[inline]
     pub(crate) fn branch_row(
         &mut self,
         p: impl Into<Node>,
@@ -961,6 +1009,7 @@ impl<'a> Stamp<'a> {
         self.sys.add_rhs(row, rhs);
     }
 
+    #[inline]
     fn rows(&self) -> &PartRows {
         &self.layout.part_rows[self.part.index()]
     }
@@ -973,18 +1022,22 @@ pub(crate) struct Probe<'a> {
 }
 
 impl Probe<'_> {
+    #[inline]
     pub(crate) fn v(&self, node: impl Into<Node>) -> f64 {
         self.x.node(node.into())
     }
 
+    #[inline]
     pub(crate) fn internal(&self, k: usize) -> f64 {
         self.x.get(self.rows().internal + k)
     }
 
+    #[inline]
     pub(crate) fn branch(&self, k: usize) -> f64 {
         self.x.get(self.rows().branch + k)
     }
 
+    #[inline]
     fn rows(&self) -> &PartRows {
         &self.layout.part_rows[self.part.index()]
     }

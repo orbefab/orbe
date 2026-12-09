@@ -20,6 +20,7 @@ mod solver;
 mod sources;
 mod step;
 mod steps;
+mod switch_shortcut;
 mod transient;
 mod world;
 mod zener;

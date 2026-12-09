@@ -1,0 +1,230 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 20000000000,
+      "max_step_ps": 10000000,
+      "grid_ps": 10000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "v12",
+    "pwm",
+    "g",
+    "d",
+    "coil",
+    "lamp",
+    "nc"
+  ],
+  "parts": [
+    {
+      "name": "v12",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v12",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 12.0,
+        "unit": "V"
+      },
+      "series_resistance": {
+        "value": 0.5,
+        "unit": "ohm"
+      }
+    },
+    {
+      "name": "vpwm",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "pwm",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 5,
+          "unit": "V"
+        },
+        "delay_ps": 100000000,
+        "width_ps": 500000000,
+        "period_ps": 1000000000
+      }
+    },
+    {
+      "name": "r_gate",
+      "kind": "resistor",
+      "pins": {
+        "a": "pwm",
+        "b": "g"
+      },
+      "resistance": {
+        "value": 245.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "r_l",
+      "kind": "resistor",
+      "pins": {
+        "a": "v12",
+        "b": "d"
+      },
+      "resistance": {
+        "value": 24.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d",
+        "gate": "g",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 12.5,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.8,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.01,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1.56e-09,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1.4e-10,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 2.6e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 47,
+          "unit": "A",
+          "basis": "peak"
+        },
+        "power": {
+          "value": 2.4,
+          "unit": "W",
+          "basis": "peak"
+        }
+      }
+    },
+    {
+      "name": "k1",
+      "kind": "relay",
+      "pins": {
+        "coil_a": "v12",
+        "coil_b": "coil",
+        "com": "v12",
+        "no": "lamp",
+        "nc": "nc"
+      },
+      "inductance": {
+        "value": 0.505,
+        "unit": "H"
+      },
+      "coil_resistance": {
+        "value": 70.0,
+        "unit": "ohm"
+      },
+      "pull_in_current": {
+        "value": 0.0536,
+        "unit": "A"
+      },
+      "drop_out_current": {
+        "value": 0.00714,
+        "unit": "A"
+      },
+      "on_resistance": {
+        "value": 0.1,
+        "unit": "ohm"
+      },
+      "off_resistance": {
+        "value": 100000000.0,
+        "unit": "ohm"
+      }
+    },
+    {
+      "name": "s_coil",
+      "kind": "switch",
+      "pins": {
+        "a": "coil",
+        "b": "gnd"
+      },
+      "on_resistance": {
+        "value": 0.1,
+        "unit": "ohm"
+      },
+      "off_resistance": {
+        "value": 1000000.0,
+        "unit": "ohm"
+      },
+      "initial": "open",
+      "events": [
+        {
+          "t_ps": 5037000000,
+          "state": "closed"
+        }
+      ],
+      "bounce": null
+    },
+    {
+      "name": "r_lamp",
+      "kind": "resistor",
+      "pins": {
+        "a": "lamp",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 48.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "r_nc",
+      "kind": "resistor",
+      "pins": {
+        "a": "nc",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 1000000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    }
+  ]
+}

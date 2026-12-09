@@ -16,7 +16,9 @@ use crate::trace::Trace;
 
 use crate::RunStats;
 use crate::observe::{self, Columns};
-use crate::session::{BUDGET, Probed, Session, Span};
+#[cfg(test)]
+use crate::session::BUDGET;
+use crate::session::{Budget, Probed, Session, Span};
 use crate::step::EDGE_STEP;
 use crate::topology;
 
@@ -61,9 +63,7 @@ impl Rows {
     }
 }
 
-/// The recorded session on a transient, and the one way `simulate` opens one. The session holds the netlist's static warnings,
-/// which its run reports. A grid with more rows than a trace holds is `trace.too_large`, before
-/// any solve. Then the operating point and the step after it.
+/// `record_with` on [`BUDGET`].
 #[cfg_attr(
     target_pointer_width = "64",
     expect(
@@ -71,10 +71,31 @@ impl Rows {
         reason = "the session in Ok is larger than the error, so boxing it saves nothing"
     )
 )]
+#[cfg(test)]
 pub(crate) fn record(
     netlist: Netlist,
     transient: &Transient,
     rows: Rows,
+) -> Result<Session, Unopened> {
+    record_with(netlist, transient, rows, BUDGET)
+}
+
+/// The recorded session on a transient, and the one way `simulate` opens one, with each solve
+/// held to `budget`. The session holds the netlist's static warnings, which its run reports. A
+/// grid with more rows than a trace holds is `trace.too_large`, before any solve. Then the
+/// operating point and the step after it.
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::result_large_err,
+        reason = "the session in Ok is larger than the error, so boxing it saves nothing"
+    )
+)]
+pub(crate) fn record_with(
+    netlist: Netlist,
+    transient: &Transient,
+    rows: Rows,
+    budget: Budget,
 ) -> Result<Session, Unopened> {
     let columns = Columns::new(&netlist);
     let limit = Trace::row_limit(columns.refs().len());
@@ -90,7 +111,7 @@ pub(crate) fn record(
             warnings: topology::static_warnings(&netlist),
         });
     }
-    Session::start(netlist, transient, Vec::new(), BUDGET, columns, Some(rows)).map_err(|failure| {
+    Session::start(netlist, transient, Vec::new(), budget, columns, Some(rows)).map_err(|failure| {
         Unopened {
             error: failure.error,
             warnings: failure.warnings,
@@ -106,14 +127,26 @@ pub(crate) struct Unopened {
 }
 
 /// `record`, then steps to `stop`. The run's diagnostics go to `diagnostics`.
+#[cfg(test)]
 pub(crate) fn run(
     netlist: &Netlist,
     transient: &Transient,
     rows: Rows,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Outcome {
+    run_budget(netlist, transient, rows, BUDGET, diagnostics)
+}
+
+/// `record_with`, then steps to `stop`. The run's diagnostics go to `diagnostics`.
+pub(crate) fn run_budget(
+    netlist: &Netlist,
+    transient: &Transient,
+    rows: Rows,
+    budget: Budget,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Outcome {
     to_stop(
-        record(netlist.clone(), transient, rows),
+        record_with(netlist.clone(), transient, rows, budget),
         transient,
         diagnostics,
     )
@@ -287,6 +320,7 @@ impl Record {
 /// source over that nanosecond. It skips a moving potentiometer. Each part and each world
 /// quantity keeps its next edge only, so no edge list is built and none is capped. Time only
 /// moves forward.
+#[derive(Clone)]
 pub(crate) struct Breakpoints {
     stop: Time,
     /// Each part's and each world quantity's next edge before `stop`, earliest first. Each has
@@ -332,7 +366,9 @@ impl Breakpoints {
         breakpoints
     }
 
-    /// The earliest landing after `now`, which is at most `stop`.
+    /// The earliest landing after `now`, which is at most `stop`. The step inlines it wherever
+    /// the crate's code units split.
+    #[inline(always)]
     pub(crate) fn next_after(&mut self, netlist: &Netlist, now: Time) -> Time {
         while let Some(&Reverse((at, changer))) = self.edges.peek()
             && at <= now
@@ -351,6 +387,12 @@ impl Breakpoints {
         let edge = self.edges.peek().map_or(self.stop, |&Reverse((at, _))| at);
         let ramp_end = self.ramp_ends.front().copied().unwrap_or(self.stop);
         edge.min(ramp_end)
+    }
+
+    /// The earliest edge after `now`, the ramps after edges left out, which is at most `stop`.
+    pub(crate) fn next_edge_after(&mut self, netlist: &Netlist, now: Time) -> Time {
+        self.next_after(netlist, now);
+        self.edges.peek().map_or(self.stop, |&Reverse((at, _))| at)
     }
 
     /// `changer`'s edge at `at`, which is before `stop`. A changer with an earlier entry waits on

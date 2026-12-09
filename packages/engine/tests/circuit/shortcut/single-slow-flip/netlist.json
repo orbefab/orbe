@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 10000000000,
+      "max_step_ps": 10000000,
+      "grid_ps": 10000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "vdd",
+    "drv",
+    "g",
+    "d"
+  ],
+  "parts": [
+    {
+      "name": "vdd",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vdd",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 12.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "vg",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "drv",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 1000000000,
+            "level": {
+              "value": 10.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rg",
+      "kind": "resistor",
+      "pins": {
+        "a": "drv",
+        "b": "g"
+      },
+      "resistance": {
+        "value": 1000000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rl",
+      "kind": "resistor",
+      "pins": {
+        "a": "vdd",
+        "b": "d"
+      },
+      "resistance": {
+        "value": 12.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d",
+        "gate": "g",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 12.5,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.8,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.01,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1.56e-09,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1.4e-10,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 2.6e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 47,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.4,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

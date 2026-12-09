@@ -173,11 +173,15 @@ impl Session {
     /// step. The held step is solved again with the new edge, and every step that then lands by
     /// `now` is accepted. A level or a serial start is a jump, so that solve restarts. The status is the session's after that
     /// re-solve. A failed restart ends the session at the landing. Any other fault ends it at the
-    /// accepted step.
+    /// accepted step. Inside the edges a restart flipped guarded switches through, the input lands
+    /// as the crate's `shortcut` module says.
     pub fn apply(&mut self, input: &Input) -> Result<Applied, Rejected> {
-        let from = self.from(input.at)?;
-        let (id, appended, at) =
-            input_landing(&self.circuit.netlist, input, from, self.transient.stop)?;
+        let ran = self.run_inside();
+        let landing = (self.from(input.at)).and_then(|from| {
+            input_landing(&self.circuit.netlist, input, from, self.transient.stop)
+        });
+        self.settle_inside(ran, landing.as_ref().ok().map(|&(_, _, at)| at));
+        let (id, appended, at) = landing?;
         self.circuit.netlist.append(id, at, appended);
         self.landed(at);
         Ok(self.land(Changer::Part(id), at))
@@ -193,14 +197,19 @@ impl Session {
     /// that event is the one asked for, nothing is appended: a read at the landing still sees
     /// it. A change of the value appends one step there. Either way the held step
     /// is solved again from the accepted one, as `apply` does, and a jump restarts. Every part
-    /// field that reads the quantity follows the schedule this leaves.
+    /// field that reads the quantity follows the schedule this leaves. Inside the edges a restart
+    /// flipped guarded switches through, the change lands as `apply` lands an input there.
     pub fn set(&mut self, change: &WorldChange) -> Result<WorldApplied, Rejected> {
-        let from = self.from(change.at)?;
+        let ran = self.run_inside();
+        let landing = (self.from(change.at)).and_then(|from| {
+            world_landing(&self.circuit.netlist, change, from, self.transient.stop)
+        });
+        self.settle_inside(ran, landing.as_ref().ok().map(|landing| landing.at));
+        let landing = landing?;
         let accepted_at = match &self.state {
             State::Running { accepted, .. } => accepted.at,
             State::Ended { .. } => unreachable!("from() accepted a running session"),
         };
-        let landing = world_landing(&self.circuit.netlist, change, from, self.transient.stop)?;
         let dropped = revise_world(&mut self.circuit.netlist, change, &landing);
         if landing.append {
             self.landed(landing.at);
@@ -229,8 +238,11 @@ impl Session {
     /// inputs scheduled there. One that would be refused, or a world change that appends
     /// nothing, declares nothing. Returns where each lands, or `None` for those. The
     /// declarations replace any earlier ones still waiting, and when that moves a breakpoint
-    /// inside the held step, the held step is solved again from the accepted one.
+    /// inside the held step, the held step is solved again from the accepted one. Inside the
+    /// edges a restart flipped guarded switches through, each lands as `apply` lands an input
+    /// there.
     pub fn declare(&mut self, planned: &[Planned]) -> Vec<Option<Time>> {
+        let ran = !planned.is_empty() && self.run_inside();
         let stop = self.transient.stop;
         let mut netlist = self.circuit.netlist.clone();
         let landings: Vec<Option<Time>> = planned
@@ -251,6 +263,7 @@ impl Session {
                 }
             })
             .collect();
+        self.settle_inside(ran, landings.iter().flatten().min().copied());
         let mut declared = BTreeMap::new();
         for &at in landings.iter().flatten() {
             *declared.entry(at).or_insert(0) += 1;
@@ -333,6 +346,12 @@ impl Session {
         if at >= self.transient.stop {
             return Err(NetworkSendRejected::PastStop);
         }
+        let ran = self.run_inside();
+        self.settle_inside(ran, Some(now));
+        let State::Running { accepted, .. } = &self.state else {
+            return Err(NetworkSendRejected::Ended);
+        };
+        let accepted_at = accepted.at;
         self.actives.queue_network_msdu(
             self.circuit.netlist.world(),
             accepted_at,
@@ -349,6 +368,11 @@ impl Session {
         &mut self,
         mut f: impl FnMut(&mut orbe_net::Network, Time) -> R,
     ) -> Option<R> {
+        if !matches!(self.state, State::Running { .. }) {
+            return None;
+        }
+        let ran = self.run_inside();
+        self.settle_inside(ran, Some(self.now()));
         let State::Running { accepted, now, .. } = &self.state else {
             return None;
         };

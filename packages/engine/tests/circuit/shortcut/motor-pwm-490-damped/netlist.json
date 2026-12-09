@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 40000000000,
+      "max_step_ps": 10000000,
+      "grid_ps": 10000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "vbat",
+    "pwm",
+    "g",
+    "d",
+    "emf"
+  ],
+  "parts": [
+    {
+      "name": "vbat",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vbat",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 6.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "vpwm",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "pwm",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 5.0,
+          "unit": "V"
+        },
+        "delay_ps": 100000000,
+        "width_ps": 1020408164,
+        "period_ps": 2040816327
+      }
+    },
+    {
+      "name": "r_gate",
+      "kind": "resistor",
+      "pins": {
+        "a": "pwm",
+        "b": "g"
+      },
+      "resistance": {
+        "value": 245.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d",
+        "gate": "g",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 12.5,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.8,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.01,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1.56e-09,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1.4e-10,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 2.6e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 47,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.4,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "d_fly",
+      "kind": "diode",
+      "pins": {
+        "anode": "d",
+        "cathode": "vbat"
+      },
+      "saturation_current": {
+        "value": 9.4334e-08,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 2.0844,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 0.0317,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": {
+          "value": 1.0,
+          "unit": "A"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "l_wind",
+      "kind": "inductor",
+      "pins": {
+        "a": "vbat",
+        "b": "emf"
+      },
+      "inductance": {
+        "value": 0.0015,
+        "unit": "H"
+      },
+      "series_resistance": {
+        "value": 5.0,
+        "unit": "ohm"
+      }
+    },
+    {
+      "name": "v_emf",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "emf",
+        "n": "d"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 3.0,
+          "unit": "V"
+        },
+        "events": []
+      }
+    },
+    {
+      "name": "r_damp",
+      "kind": "resistor",
+      "pins": {
+        "a": "vbat",
+        "b": "emf"
+      },
+      "resistance": {
+        "value": 2000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    }
+  ]
+}
