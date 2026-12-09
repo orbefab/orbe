@@ -5,7 +5,14 @@
 //! stop. Every effect keeps its own cycle anyway: a pin's drive changes in [`Timeline::drives`]
 //! only once the host has reached that cycle, and a pad the host drives changes at the cycle the
 //! host reached.
+//!
+//! An SPI master byte shifted with its pins held ([`Cpu::hold_spi`]) joins a burst on its `CS`
+//! pin. The burst ends at the first halt where any drive changes, so a target takes it before
+//! that change lands, as it takes the last bit before `CS` rises or `DC` changes.
 
+use std::collections::VecDeque;
+
+use crate::periph::spi::HeldByte;
 use crate::{Channel, Cpu, I2cStamp, Level, PIN_COUNT, PinDrive, Sent};
 
 /// Where [`Timeline::run_until`] stopped: at oscillator cycle `at` a drive changed, the chip
@@ -18,6 +25,26 @@ pub struct Halt {
     pub sample: bool,
     /// The chip stops at `at` on [`Cpu::refusal`], and the timeline runs no further.
     pub refused: bool,
+    /// An SPI burst ends at `at`, waiting for [`Timeline::take_burst`].
+    pub record: bool,
+}
+
+/// The SPI master bytes shifted with the pins held while one `CS` pin stayed low, up to a
+/// drive change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpiBurst {
+    /// The id of the pin whose low selected the targets.
+    pub cs: u32,
+    /// Each byte in the order a target reads its bits, most significant first.
+    pub data: Vec<u8>,
+    /// The oscillator cycle the first byte's shift began on.
+    pub start: u64,
+    /// The oscillator cycle of the halt it ends at.
+    pub end: u64,
+    /// The oscillator cycles the fastest byte took, from its `SPDR` write to its `SPIF`.
+    pub byte_cycles: u64,
+    /// `CS` is no longer low from `end`.
+    pub released: bool,
 }
 
 #[derive(Debug)]
@@ -42,6 +69,12 @@ pub struct Timeline {
     refusal: Option<u64>,
     /// It halted on the refusal.
     refused: bool,
+    /// Held SPI bytes whose `SPIF` is past `reached`, in the order they ended.
+    spi: VecDeque<HeldByte>,
+    /// The burst the bytes up to `reached` built, while no drive has changed since its first.
+    burst: Option<SpiBurst>,
+    /// The burst the last halt ended, until the host takes it.
+    ended: Option<SpiBurst>,
 }
 
 clone_fields!(Timeline {
@@ -53,7 +86,10 @@ clone_fields!(Timeline {
     holds,
     sample,
     refusal,
-    refused
+    refused,
+    spi,
+    burst,
+    ended
 });
 
 impl Timeline {
@@ -76,6 +112,9 @@ impl Timeline {
             sample: None,
             refusal: None,
             refused: false,
+            spi: VecDeque::new(),
+            burst: None,
+            ended: None,
         }
     }
 
@@ -97,6 +136,7 @@ impl Timeline {
             self.reached = self.reached.max(limit);
             return None;
         }
+        self.ended = None;
         loop {
             let edge = self.pending.first().map(|&(at, _, _)| at);
             let hold = self.holds.first().map(|&(at, _)| at);
@@ -119,6 +159,7 @@ impl Timeline {
                         && self.cpu.gap_pending().is_none_or(|at| at > limit)) =>
                 {
                     self.reached = limit;
+                    self.gather(limit);
                     return None;
                 }
                 _ => {}
@@ -208,6 +249,21 @@ impl Timeline {
         self.cpu.take_sent(through)
     }
 
+    /// The SPI burst the last halt ended, once.
+    pub fn take_burst(&mut self) -> Option<SpiBurst> {
+        self.ended.take()
+    }
+
+    /// See [`Cpu::hold_spi`]. A burst under way ends at the next drive change as before.
+    pub fn hold_spi(&mut self, cs: &[u32]) {
+        self.cpu.hold_spi(cs);
+    }
+
+    /// See [`Cpu::spi_edges`].
+    pub fn spi_edges(&mut self, on: bool) {
+        self.cpu.spi_edges(on);
+    }
+
     /// See [`Cpu::take_i2c_through`]. `through` is an oscillator cycle.
     pub fn take_i2c_through(&mut self, through: u64) -> Option<I2cStamp> {
         self.cpu.take_i2c_through(through)
@@ -224,9 +280,24 @@ impl Timeline {
     }
 
     fn halt(&mut self, at: u64) -> Halt {
+        self.gather(at);
         let due = self.pending.partition_point(|&(when, _, _)| when <= at);
+        for k in 0..due {
+            let pin = self.pending[k].1;
+            // A byte its own `CS` changed under reaches no target whole.
+            self.spi
+                .retain(|byte| byte.cs != Some(pin) || byte.start >= at);
+            self.cpu.tear_held_spi(pin, at);
+        }
         for (_, pin, drive) in self.pending.drain(..due) {
             self.drives[pin as usize] = drive;
+        }
+        if due > 0
+            && let Some(mut burst) = self.burst.take()
+        {
+            burst.end = at;
+            burst.released = self.drives[burst.cs as usize] != PinDrive::Low;
+            self.ended = Some(burst);
         }
         let due = self.holds.partition_point(|&(when, _)| when <= at);
         if let Some(&(_, held)) = self.holds[..due].last() {
@@ -239,6 +310,37 @@ impl Timeline {
             at,
             sample: self.sample == Some(at),
             refused: self.refused,
+            record: self.ended.is_some(),
+        }
+    }
+
+    /// Adds each held byte whose `SPIF` is at or before `through` to the burst on its `CS`. A
+    /// byte no `CS` selected reaches no target.
+    fn gather(&mut self, through: u64) {
+        while let Some(byte) = self.spi.front().filter(|byte| byte.end <= through) {
+            let byte = *byte;
+            self.spi.pop_front();
+            let Some(cs) = byte.cs else { continue };
+            let cycles = byte.end - byte.start;
+            match &mut self.burst {
+                Some(burst) if burst.cs == cs => {
+                    burst.data.push(byte.byte);
+                    burst.byte_cycles = burst.byte_cycles.min(cycles);
+                }
+                burst => {
+                    // Another `CS` went low only through a drive change, which ended the
+                    // burst before.
+                    debug_assert!(burst.is_none(), "a burst outlived its CS");
+                    *burst = Some(SpiBurst {
+                        cs,
+                        data: vec![byte.byte],
+                        start: byte.start,
+                        end: byte.end,
+                        byte_cycles: cycles,
+                        released: false,
+                    });
+                }
+            }
         }
     }
 
@@ -260,6 +362,9 @@ impl Timeline {
             && let Some(refusal) = self.cpu.refusal()
         {
             self.refusal = Some(refusal.at.max(self.reached + 1));
+        }
+        while let Some(byte) = self.cpu.take_held_spi() {
+            self.spi.push_back(byte);
         }
         while let Some(report) = self.cpu.take_pin() {
             let at = self.cpu.oscillator_cycle_of(report.cycle).max(floor);

@@ -282,6 +282,14 @@ impl Open {
         if until.is_some() {
             self.engine.declare(&[]);
         }
+        let pin = until.as_ref().and_then(|(_, _, bound)| match bound {
+            Bound::Level { signal, want, .. } => Some((*signal, *want)),
+            _ => None,
+        });
+        // A wait for a level on an SPI bus that sends records needs that bus's edges.
+        if let Some((signal, _)) = pin {
+            self.engine.watch_edges(Some(signal));
+        }
         let from = self.engine.now().as_ps();
         let end = match step {
             Step::For(length) => from
@@ -324,10 +332,6 @@ impl Open {
             .as_ref()
             .filter(|(_, _, bound)| self.observe(bound).0)
             .map(|_| Met::At(from));
-        let pin = until.as_ref().and_then(|(_, _, bound)| match bound {
-            Bound::Level { signal, want, .. } => Some((*signal, *want)),
-            _ => None,
-        });
         let mut now = from;
         let mut cancelled = false;
         while met.is_none() && now < end && status == Status::Running {
@@ -378,6 +382,9 @@ impl Open {
                 cancelled = true;
                 break;
             }
+        }
+        if pin.is_some() {
+            self.engine.watch_edges(None);
         }
         let check = until.as_ref().map(|(condition, _, bound)| {
             let (passed, actual) = match (met, bound) {

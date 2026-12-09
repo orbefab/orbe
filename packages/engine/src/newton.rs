@@ -75,6 +75,7 @@ impl Circuit {
             }
         }
         actives.extend(extra);
+        crate::mcu::atmega328p::hold_spi(&netlist, &mut actives);
         let link = netlist.link();
         actives.extend(
             netlist
