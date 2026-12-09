@@ -160,14 +160,14 @@ pub fn sends_records(netlist: &serde_json::Value) -> bool {
     })
 }
 
-/// The names of the display parts of `netlist`, in part order. Today only an `st77916` is one,
-/// so a new display kind adds its kind here.
+/// The names of the display parts of `netlist`, in part order. Today an `st77916` and an
+/// `st7789` are the examples' ones, so a new display kind adds its kind here.
 pub fn display_parts(netlist: &serde_json::Value) -> Vec<String> {
     netlist["parts"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|part| part["kind"] == "st77916")
+        .filter(|part| part["kind"] == "st77916" || part["kind"] == "st7789")
         .map(|part| part["name"].as_str().unwrap().to_string())
         .collect()
 }

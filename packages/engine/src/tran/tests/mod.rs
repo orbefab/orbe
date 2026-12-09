@@ -27,3 +27,4 @@ mod serial;
 mod session;
 mod spi;
 mod steps;
+mod tft;

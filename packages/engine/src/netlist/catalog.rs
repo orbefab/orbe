@@ -495,13 +495,15 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
     use crate::chip::Ne555;
     use crate::device::{
         Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c, Max7219,
-        Mpu6050, PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
+        Mpu6050, PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789, St77916,
+        Ws2812,
     };
 
     match chip {
         Chip::Ne555(_) => &Ne555::PINS,
         Chip::Atmega328p(mcu) => &mcu.names,
         Chip::SpiReplay(_) => &SpiReplay::PINS,
+        Chip::St7789(_) => &St7789::PINS,
         Chip::St77916(_) => &St77916::PINS,
         Chip::Ssd1306(_) => &Ssd1306::PINS,
         Chip::Hd44780I2c(_) => &Hd44780I2c::PINS,
@@ -531,6 +533,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Ne555(part) => &part.pins,
         Chip::Atmega328p(part) => &part.pins,
         Chip::SpiReplay(part) => &part.pins,
+        Chip::St7789(part) => &part.pins,
         Chip::St77916(part) => &part.pins,
         Chip::Ssd1306(part) => &part.pins,
         Chip::Hd44780I2c(part) => &part.pins,
@@ -643,6 +646,9 @@ define_kinds! {
         SpiReplay, "spi_replay",
             crate::device::spi_replay::WireSpiReplay, crate::device::spi_replay::resolve_spi_replay,
             &crate::device::SpiReplay::PINS;
+        St7789, "st7789",
+            crate::device::tft::WireSt7789, crate::device::tft::resolve_st7789,
+            &crate::device::St7789::PINS;
         St77916, "st77916",
             crate::device::st77916::WireSt77916, crate::device::st77916::resolve_st77916,
             &crate::device::St77916::PINS;

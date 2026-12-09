@@ -19,7 +19,7 @@ pub use device::{
     OneWireTarget, Panel, Params, PulseTarget, Settings, Shows, Slot, SpiTarget, State, Value,
     View,
 };
-pub use pages::Pages;
+pub use pages::{HeapPages, Pages};
 pub use pins::{Drive, Drives, Levels, Stop};
 pub use record::{Cs, Duty, Lanes, Miso, Pulses, Spi, SpiPhase};
 pub use sha256::Sha256;

@@ -312,6 +312,19 @@ pub(crate) fn assert_transient_example_folder(name: &str, out: &Path, results: &
         // Octal PSRAM init, MSPI timing tuning, DCache sync and USB-Serial-JTAG are modeled.
         assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
         assert_kept_resets(name, &doc, 0);
+    } else if name == "st7789-faults" {
+        // An early `SWRESET`, a read, a scroll, a cut-short `CASET`, 18-bit pixels and a 9-bit
+        // transaction each break their rule once. `render_tft.py` checks each one's time.
+        let want = vec![("chip.protocol".to_string(), "#lcd1".to_string()); 6];
+        assert_eq!(found, want, "{name}: {}", doc["diagnostics"]);
+        let rules: Vec<&str> = (doc["diagnostics"].as_array().unwrap().iter())
+            .map(|d| d["data"]["rule"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            rules,
+            ["timing", "read", "scroll", "command", "pixel_format", "bus"],
+            "{name}"
+        );
     } else {
         assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
     }

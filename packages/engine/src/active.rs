@@ -27,7 +27,7 @@ pub(crate) mod spi_pins;
 
 use crate::device::{
     bmp280, cst816, dht22, ds18b20, hc_sr04, hc595, hd44780, hd44780_i2c, max7219, mpu6050,
-    pulses_replay, sg90, spi_replay, ssd1306, st77916, ws2812,
+    pulses_replay, sg90, spi_replay, ssd1306, st77916, tft, ws2812,
 };
 use crate::mcu::{self, Mcu, atmega328p, esp32s3};
 use native::{Env, Hosted};
@@ -712,6 +712,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool) -> Chip {
         Active::Atmega328p(mcu) => atmega328p::chip(part, mcu),
         Active::SpiReplay(replay) => spi_replay::chip(part, replay),
         Active::PulsesReplay(replay) => pulses_replay::chip(part, replay),
+        Active::St7789(panel) => tft::chip(part, panel),
         Active::St77916(panel) => st77916::chip(part, panel),
         Active::Ssd1306(panel) => ssd1306::chip(part, panel),
         Active::Hd44780I2c(panel) => hd44780_i2c::chip(part, panel),

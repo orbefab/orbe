@@ -424,6 +424,7 @@ fn record_target_on(
     let bus = Bus {
         data: [net(netlist, mosi), net(netlist, miso), gnd, gnd],
         reset: None,
+        miso: true,
     };
     active::Chip {
         part: None,

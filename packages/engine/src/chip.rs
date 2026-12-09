@@ -13,7 +13,7 @@
 
 use crate::device::{
     Bmp280, Cst816, DetentKnob, Dht22, Ds18b20, Hc595, HcSr04, Hd44780, Hd44780I2c, Max7219,
-    Mpu6050, PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St77916, Ws2812,
+    Mpu6050, PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
 use crate::netlist::{NetId, PartId};
@@ -81,6 +81,7 @@ pub(crate) enum Passive<'n> {
 pub(crate) enum Active<'n> {
     Atmega328p(&'n Atmega328p),
     SpiReplay(&'n SpiReplay),
+    St7789(&'n St7789),
     St77916(&'n St77916),
     Ssd1306(&'n Ssd1306),
     Hd44780I2c(&'n Hd44780I2c),
@@ -109,6 +110,7 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Ne555(ne555) => Kind::Passive(Passive::Ne555(ne555)),
         Chip::Atmega328p(mcu) => Kind::Active(Active::Atmega328p(mcu)),
         Chip::SpiReplay(replay) => Kind::Active(Active::SpiReplay(replay)),
+        Chip::St7789(panel) => Kind::Active(Active::St7789(panel)),
         Chip::St77916(panel) => Kind::Active(Active::St77916(panel)),
         Chip::Ssd1306(panel) => Kind::Active(Active::Ssd1306(panel)),
         Chip::Hd44780I2c(panel) => Kind::Active(Active::Hd44780I2c(panel)),
@@ -155,6 +157,7 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         },
         Chip::Atmega328p(_)
         | Chip::SpiReplay(_)
+        | Chip::St7789(_)
         | Chip::St77916(_)
         | Chip::Ssd1306(_)
         | Chip::Hd44780I2c(_)
@@ -186,6 +189,7 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         Chip::Ne555(_)
         | Chip::Atmega328p(_)
         | Chip::SpiReplay(_)
+        | Chip::St7789(_)
         | Chip::St77916(_)
         | Chip::Ssd1306(_)
         | Chip::Hd44780I2c(_)
@@ -281,6 +285,7 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Ne555(_) => &ne555::DC_PATHS,
         Chip::Atmega328p(_) => &crate::mcu::atmega328p::DC_PATHS,
         Chip::SpiReplay(_) => &crate::device::spi_replay::DC_PATHS,
+        Chip::St7789(_) => &crate::device::tft::DC_PATHS,
         Chip::St77916(_) => &crate::device::st77916::DC_PATHS,
         Chip::Ssd1306(_) => &crate::device::ssd1306::DC_PATHS,
         Chip::Hd44780I2c(_) => &crate::device::hd44780_i2c::DC_PATHS,
@@ -329,6 +334,7 @@ pub(crate) fn temperature_rating(
         | Chip::QuadratureEncoder(_)
         | Chip::DetentKnob(_)
         | Chip::Cst816(_)
+        | Chip::St7789(_)
         | Chip::St77916(_)
         | Chip::Ne555(_)
         | Chip::SpiReplay(_)
@@ -359,6 +365,7 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::QuadratureEncoder(dev) => crate::device::quadrature_encoder::pin_ratings(dev),
         Chip::DetentKnob(dev) => crate::device::detent_knob::pin_ratings(dev),
         Chip::Cst816(dev) => crate::device::cst816::pin_ratings(dev),
+        Chip::St7789(panel) => crate::device::tft::pin_ratings(panel),
         Chip::St77916(panel) => crate::device::st77916::pin_ratings(panel),
         Chip::Ne555(chip) => ne555::pin_ratings(chip),
         Chip::SpiReplay(_) | Chip::PulsesReplay(_) => None,
