@@ -1,0 +1,83 @@
+// Mabuchi RF-300FA-12350, a 24 mm precious-metal-brush DC motor, 1.5 V to 6.0 V.
+// The sheet gives three points at 3.0 V: no load, maximum efficiency and stall. The resistance,
+// the motor constant and the friction come from those. The model meets each point's speed and
+// current, and its torque per ampere is 13% above the sheet's.
+// The sheet gives no inductance, no rotor inertia and no iron loss, so those three are estimates.
+{
+  "format": 12,
+  "part": "dc-motor-rf300fa",
+  "version": "0.1.0",
+  "title": "DC motor, Mabuchi RF-300FA-12350",
+  "summary": "24 mm brushed DC motor, 1.5 to 6 V, on full physics. Unloaded it runs 7200 rpm at 6 V. Switched on there, it peaks at 0.76 A. Reads rpm.",
+  "tags": ["motor", "dc-motor", "brushed", "rf-300", "mabuchi", "actuator", "pwm", "rpm"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Mabuchi RF-300FA catalog sheet, 2010": "https://www.rcscomponents.kiev.ua/datasheets/RF-300FA.pdf",
+  },
+  "real": { "maker": "Mabuchi", "number": "RF-300FA-12350", "datasheet": "Mabuchi RF-300FA catalog sheet, 2010" },
+  "pins": { "+": [1], "-": [2] },
+  "model": {
+    "kind": "dc_motor",
+    "pins": { "a": "+", "b": "-" },
+    "resistance": {
+      "value": 7.692,
+      "unit": "ohm",
+      "source": { "closed_form": { "note": "The 3.0 V nominal over the 0.39 A stall current, from the sheet's table: 3.0 / 0.39 = 7.692 ohm, brushes included." } },
+    },
+    // verify: the sheet gives no inductance. 1 mH puts the winding's time constant at 0.13 ms,
+    // a typical figure for a small three-pole iron-core motor.
+    "inductance": {
+      "value": 0.001,
+      "unit": "H",
+      "source": { "closed_form": { "note": "An estimate, not on the sheet: L / R = 0.13 ms, typical of a small three-pole iron-core motor. A measurement would replace it." } },
+    },
+    // verify: the sheet gives no loss figure. 1 kohm across 1 mH puts the loss corner at 160 kHz,
+    // above PWM and commutation and near the ring a switch's few hundred pF makes with 1 mH.
+    "loss_resistance": {
+      "value": 1000.0,
+      "unit": "ohm",
+      "source": { "closed_form": { "note": "An estimate, not on the sheet: a real armature's iron and eddy losses damp its winding above some tens of kHz. 1 kohm across 1 mH sets the corner at 1000 / (2 * pi * 0.001) = 160 kHz, so it leaves PWM and commutation alone and damps the 250 kHz ring with a MOSFET's 400 pF within a cycle. An impedance measurement would replace it." } },
+    },
+    // One constant is both the back-EMF per rad/s and the torque per ampere, as in any motor.
+    // It comes from the speeds, which the rpm reading shows, so the torque axis carries the miss.
+    "motor_constant": {
+      "value": 0.007723,
+      "unit": "V*s/rad",
+      "source": { "closed_form": { "note": "From the sheet's no-load point at 3.0 V: (3.0 - 0.022 * 7.692) V over 3500 r/min = 366.5 rad/s gives 0.007723 V*s/rad, the same as 0.007723 N*m/A. The maximum-efficiency point, 2830 r/min at 0.093 A, gives 0.007708. The sheet's torques give 0.006821 at stall (2.51 mN*m over 0.368 A) and 0.006761 at maximum efficiency, 12% lower, so the model's stall torque is 2.84 mN*m against the sheet's 2.51." } },
+    },
+    // verify: the sheet gives no inertia. 1.8e-7 kg*m^2 is a 5 g armature of 8.5 mm radius, and
+    // puts the mechanical time constant at 23 ms.
+    "inertia": {
+      "value": 1.8e-7,
+      "unit": "kg*m^2",
+      "source": { "closed_form": { "note": "An estimate, not on the sheet: a 5 g armature of 8.5 mm radius in the 24.4 mm can, 0.5 * 0.005 * 0.0085^2 = 1.8e-7 kg*m^2. A run-down measurement would replace it." } },
+    },
+    "friction_torque": {
+      "value": 0.0001699,
+      "unit": "N*m",
+      "source": { "closed_form": { "note": "The torque that holds the no-load current at the sheet's 0.022 A: 0.007723 N*m/A * 0.022 A = 0.1699 mN*m." } },
+    },
+    "ratings": {
+      // The sheet states no maximum current and characterizes loads only at 3.0 V, up to the
+      // 0.39 A stall. A start at 6.0 V, inside its operating range, draws about twice that, so
+      // the current is unrated and the operating voltage below bounds the drive.
+      "current": null,
+      // The top of the sheet's operating range, not a maximum, so a warning names it as the
+      // operating voltage. The sheet states no absolute maximum.
+      "voltage": {
+        "value": 6.0,
+        "unit": "V",
+        "source": { "datasheet": { "doc": "Mabuchi RF-300FA catalog sheet, 2010", "at": "VOLTAGE, OPERATING RANGE, 1.5 to 6.0 V", "basis": "max" } },
+      },
+    },
+  },
+  "not_simulated": [
+    { "what": "heat", "why": "A real winding warms and its resistance rises, so a held stall draws less over time, and the simulated one stays at 7.692 ohm." },
+    { "what": "commutation", "why": "A real motor's current ripples as its brushes cross the commutator, and the simulated current is smooth." },
+    { "what": "torque", "why": "One constant sets speed and torque, so the shaft makes 13% more torque per ampere than the sheet, 2.84 mN*m at stall, not 2.51." },
+    { "what": "starting torque", "why": "A real motor sticks until its voltage beats static friction. The simulated one has none, and turns at any voltage above about 0.17 V." },
+    { "what": "speed-dependent losses", "why": "A real motor's no-load current rises a little with speed, and the simulated friction stays at the sheet's 0.022 A." },
+    { "what": "estimates", "why": "Inductance, rotor inertia and iron loss are estimates, and coast speed, flyback current and speed at low duty lean on them." },
+    { "what": "shaft in 3D", "why": "The shaft does not turn in the 3D view, and rpm reads its speed." },
+  ],
+}

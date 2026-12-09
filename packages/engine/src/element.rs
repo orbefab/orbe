@@ -61,9 +61,10 @@ pub(crate) struct Update {
 pub(crate) const TWO_PIN: &[Quantity] = &[Quantity::I, Quantity::V, Quantity::P];
 
 /// The values `observe` contributes, in `quantities` order.
-/// `len` is `model.quantities().len()`. The third slot pads a MOSFET.
+/// `len` is `model.quantities().len()`. A MOSFET pads the third slot, and only a motor fills
+/// the fourth.
 pub(crate) struct Observed {
-    values: [f64; 3],
+    values: [f64; 4],
     len: usize,
 }
 
@@ -72,19 +73,21 @@ impl Observed {
     pub(crate) fn two_pin(pins: [NetId; 2], i: f64, probe: &Probe<'_>) -> Self {
         let v = probe.v(pins[0]) - probe.v(pins[1]);
         Self {
-            values: [i, v, v * i],
+            values: [i, v, v * i, 0.0],
             len: 3,
         }
     }
 
-    pub(crate) fn values(values: [f64; 3], len: usize) -> Self {
-        Self { values, len }
+    pub(crate) fn values<const N: usize>(values: [f64; N], len: usize) -> Self {
+        let mut all = [0.0; 4];
+        all[..N].copy_from_slice(&values);
+        Self { values: all, len }
     }
 }
 
 impl IntoIterator for Observed {
     type Item = f64;
-    type IntoIter = std::iter::Take<std::array::IntoIter<f64, 3>>;
+    type IntoIter = std::iter::Take<std::array::IntoIter<f64, 4>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.values.into_iter().take(self.len)

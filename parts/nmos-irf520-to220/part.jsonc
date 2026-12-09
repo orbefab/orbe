@@ -1,9 +1,9 @@
 {
   "format": 7,
   "part": "nmos-irf520-to220",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "N-channel MOSFET, IRF520 (TO-220)",
-  "summary": "100 V, 9.2 A N-channel power MOSFET in TO-220. It is not logic-level: it turns fully on with a 10 V gate.",
+  "summary": "100 V, 9.2 A N-channel power MOSFET in TO-220. Not logic-level: a 5 V gate passes about 2 A at most, and 10 V turns it fully on.",
   "tags": ["transistor", "mosfet", "nmos", "switch", "power", "motor", "through-hole"],
   "license": "MIT OR Apache-2.0",
   "docs": { "Vishay IRF520, Document Number 91017, S21-0819-Rev. C, 02-Aug-2021": "https://www.vishay.com/docs/91017/irf520.pdf" },
