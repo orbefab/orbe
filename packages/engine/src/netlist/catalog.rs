@@ -503,7 +503,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Atmega328p(mcu) => &mcu.names,
         Chip::SpiReplay(_) => &SpiReplay::PINS,
         Chip::St77916(_) => &St77916::PINS,
-        Chip::Ssd1306(_) => &Ssd1306::PINS,
+        Chip::Ssd1306(_) | Chip::Sh1106(_) => &Ssd1306::PINS,
         Chip::Hd44780I2c(_) => &Hd44780I2c::PINS,
         Chip::Hd44780(_) => &Hd44780::PINS,
         Chip::Cst816(_) => &Cst816::PINS,
@@ -532,7 +532,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Atmega328p(part) => &part.pins,
         Chip::SpiReplay(part) => &part.pins,
         Chip::St77916(part) => &part.pins,
-        Chip::Ssd1306(part) => &part.pins,
+        Chip::Ssd1306(part) | Chip::Sh1106(part) => &part.pins,
         Chip::Hd44780I2c(part) => &part.pins,
         Chip::Hd44780(part) => &part.pins,
         Chip::Cst816(part) => &part.pins,
@@ -643,6 +643,9 @@ define_kinds! {
             crate::device::st77916::WireSt77916, crate::device::st77916::resolve_st77916,
             &crate::device::St77916::PINS;
         Ssd1306, "ssd1306",
+            crate::device::ssd1306::WireSsd1306, crate::device::ssd1306::resolve_ssd1306,
+            &crate::device::Ssd1306::PINS;
+        Sh1106, "sh1106",
             crate::device::ssd1306::WireSsd1306, crate::device::ssd1306::resolve_ssd1306,
             &crate::device::Ssd1306::PINS;
         Hd44780I2c, "hd44780_i2c",

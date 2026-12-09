@@ -160,15 +160,22 @@ pub fn sends_records(netlist: &serde_json::Value) -> bool {
     })
 }
 
-/// The names of the display parts of `netlist`, in part order. Today only an `st77916` is one,
-/// so a new display kind adds its kind here.
-pub fn display_parts(netlist: &serde_json::Value) -> Vec<String> {
+/// The names of the display parts of `netlist`, in part order, each with its frame memory
+/// format. An example's display parts are `st77916` and `sh1106` parts, so a new display kind in
+/// an example adds its kind here.
+pub fn display_parts(netlist: &serde_json::Value) -> Vec<(String, &'static str)> {
     netlist["parts"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|part| part["kind"] == "st77916")
-        .map(|part| part["name"].as_str().unwrap().to_string())
+        .filter_map(|part| {
+            let format = match part["kind"].as_str().unwrap() {
+                "st77916" => "rgb565",
+                "sh1106" => "mono-pages",
+                _ => return None,
+            };
+            Some((part["name"].as_str().unwrap().to_string(), format))
+        })
         .collect()
 }
 
@@ -205,7 +212,7 @@ impl TransientFolder {
 /// its files, with `traces/logic.vcd` exactly when its observations have logic,
 /// `traces/serial.csv` exactly when it has an ATmega328P or an ESP32-S3, `traces/i2c.csv`
 /// exactly when it has an ATmega328P, which has a TWI, `traces/link.csv` exactly when a chip
-/// can send records, `traces/display.csv`, one `traces/display-<part>.rgb565` and one
+/// can send records, `traces/display.csv`, one `traces/display-<part>.<format>` and one
 /// `traces/display-<part>.png` per part exactly when it has display parts, a row at each
 /// `grid_ps` to `stop_ps`, row 0 equal to `observations.op`, and an envelope that holds both
 /// rows of each interval.
@@ -228,9 +235,9 @@ pub fn transient_folder(name: &str, out: &Path) -> TransientFolder {
     .map(String::from)
     .to_vec();
     let displays = display_parts(&input);
-    for part in &displays {
+    for (part, format) in &displays {
         expected.push(format!("traces/display-{part}.png"));
-        expected.push(format!("traces/display-{part}.rgb565"));
+        expected.push(format!("traces/display-{part}.{format}"));
     }
     if !displays.is_empty() {
         expected.push("traces/display.csv".into());
