@@ -1,13 +1,16 @@
 // 4-in-1 chained MAX7219 32 x 8 LED dot matrix module (FC-16 style).
 // Seated frame: z = 0 is the 1x5 header plastic's underside, so the board's underside is at
-// z = 2.54 mm and its top at z = 4.14 mm. Four 32 x 32 mm 8 x 8 matrices sit edge-to-edge on
-// a 138 x 32 mm board: m0 at +48 mm (right, DIN side) chained via DOUT -> DIN through m1
-// (+16 mm), m2 (-16 mm) and m3 (-48 mm, left, DOUT side). Matches MD_MAX72XX::FC16_HW and
-// MD_Parola scrolling left to right across the four modules.
+// z = 2.54 mm and its top at z = 4.14 mm. The IN and OUT headers sit on the back, opposite
+// the LED faces. The Handson Technology user guide (DSP-1172) module photos show the header
+// plastic and the long pins on that face, with the LED packages on the other face.
+// Four 32 x 32 mm 8 x 8 matrices sit edge-to-edge on a 138 x 32 mm board: m0 at +48 mm
+// (right, DIN side) chained via DOUT -> DIN through m1 (+16 mm), m2 (-16 mm) and m3
+// (-48 mm, left, DOUT side). Matches MD_MAX72XX::FC16_HW and MD_Parola scrolling left to
+// right across the four modules.
 {
   "format": 7,
   "part": "max7219-matrix-4in1",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "MAX7219 4-in-1 32 x 8 LED dot matrix module (FC-16)",
   "summary": "Four chained 8 x 8 red LED dot matrices (32 x 8, FC-16) with MAX7219 drivers, 10 kΩ RSET and 5-pin IN/OUT headers. Works with MD_Parola.",
   "tags": ["max7219", "led", "matrix", "dot", "dot-matrix", "8x8", "32x8", "4-in-1", "fc-16", "parola", "1088as", "display", "screen", "spi"],
@@ -15,6 +18,7 @@
   "docs": {
     "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)": "https://www.sparkfun.com/datasheets/Components/General/COM-09622-MAX7219-MAX7221.pdf",
     "Betlux BL-M12A881 datasheet (Rev V.2)": "https://cdn-shop.adafruit.com/datasheets/BL-M12A881.PDF",
+    "Handson Technology MAX7219 32x8 Dot Matrix Display Module User Guide (DSP-1172)": "https://www.handsontec.com/dataspecs/module/MAX7219-4-In-1.pdf",
   },
   "real": {
     "generic": true,
@@ -103,8 +107,9 @@
     ["m3.DOUT", "hdr_out.3", { "kind": "trace" }],
   ],
   "layout": {
-    "hdr_in": { "at": [66.04, 0, 6.68], "rotate": [180, 0, 90] },
-    "hdr_out": { "at": [-66.04, 0, 6.68], "rotate": [180, 0, 90] },
+    // Plastic underside on z = 0, against the board underside. Lead 1 stays at -Y.
+    "hdr_in": { "at": [66.04, 0, 0], "rotate": [0, 0, 90] },
+    "hdr_out": { "at": [-66.04, 0, 0], "rotate": [0, 0, 90] },
     "m0": { "at": [48.0, 0, 4.14] },
     "m1": { "at": [16.0, 0, 4.14] },
     "m2": { "at": [-16.0, 0, 4.14] },

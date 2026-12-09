@@ -2,8 +2,8 @@
   "part": "max7219-matrix-4in1",
   "source": {
     "script": "model.py",
-    "sha256": "be42c22d5967b844dd284f78ea045dbea0b59f3d35c0d2507e0024ebac8eebac",
-    "bytes": 1372
+    "sha256": "223beef19ef637988b007cafdc943d6e05a289051a69f57466b270aa5a0f8f3b",
+    "bytes": 1443
   },
   "files": {
     "max7219-matrix-4in1.glb": {
