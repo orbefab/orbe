@@ -1,11 +1,14 @@
-//! The `ssd1306` OLED controller part. [`model`] is the device: the command decoder, the
-//! registers and the GDDRAM. [`glass`] draws what the panel shows. This file is its netlist
-//! struct, its JSON wire type, its row in the device table, and the electrical side: `SDA` is
-//! open drain, and `SCL` and `RES` are inputs the part does not hold. The host's I2C engine runs
-//! the bus at its `address`.
+//! The `ssd1306` OLED controller part, and the `sh1106`, which has the same pins and netlist
+//! fields. [`model`] is the device: the command decoder, the registers and the RAM, for either
+//! controller. [`glass`] draws what the panel shows. This file is their netlist struct, its JSON
+//! wire type, its row in the device table, and the electrical side: `SDA` is open drain, and
+//! `SCL` and `RES` are inputs the part does not hold. The host's I2C engine runs the bus at its
+//! `address`.
 
 mod glass;
 pub(crate) mod model;
+#[cfg(test)]
+mod sh1106_tests;
 #[cfg(test)]
 mod tests;
 
@@ -32,7 +35,9 @@ use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
 use crate::watch::{Signal, Watch};
 
 pub use glass::glass;
-pub use model::{HEIGHT, WIDTH};
+pub use model::{HEIGHT, Variant, WIDTH};
+
+use model::Controller;
 
 const VDD: usize = 0;
 const VSS: usize = 1;
@@ -40,12 +45,14 @@ const SCL: usize = 2;
 const SDA: usize = 3;
 const RES: usize = 4;
 
-/// The 7-bit addresses `SA0` selects, `0111100` and `0111101` (datasheet 8.1.5.1).
+/// The 7-bit addresses `SA0` selects, `0111100` and `0111101` (SSD1306 datasheet 8.1.5.1,
+/// SH1106 V2.3 I2C Protocol, page 13).
 const ADDRESSES: [u8; 2] = [0x3c, 0x3d];
 
-/// Table 12-1, logic supply minimum, volt. The comparator is high above `offset`, so the
-/// bound sits 1 µV under the inclusive end the sheet names. There is no upper bound: over its
-/// ratings the controller keeps running, as the real part mostly does.
+/// The logic supply minimum, volt: SSD1306 Table 12-1, and `VDD1` in SH1106 V2.3 DC
+/// Characteristics, page 35, both 1.65 V. The comparator is high above `offset`, so the bound
+/// sits 1 µV under the inclusive end the sheet names. There is no upper bound: over its ratings
+/// the controller keeps running, as the real part mostly does.
 const VDD_MIN_V: f64 = 1.65;
 const BOUND_INSIDE_V: f64 = 1e-6;
 
@@ -55,7 +62,8 @@ pub(crate) const ROW: Row = Row::new(&[]);
 /// The pin pairs the chip joins at DC, for `net.floating`: SDA can pull to `VSS`.
 pub(crate) const DC_PATHS: [(usize, usize); 1] = [(SDA, VSS)];
 
-pub(crate) fn chip(part: PartId, dev: &Ssd1306) -> Chip {
+/// The chip of an `ssd1306` part, or of an `sh1106` one with `variant` `Sh1106`.
+pub(crate) fn chip(part: PartId, dev: &Ssd1306, variant: Variant) -> Chip {
     let pins = dev.pins;
     let low = Stage {
         drop: dev.low_drop.si.get(),
@@ -114,16 +122,29 @@ pub(crate) fn chip(part: PartId, dev: &Ssd1306) -> Chip {
         supply: None,
         draw: dev.draw.as_ref().map(|_| (pins[VDD], pins[VSS])),
         takes: crate::active::Takes::default(),
-        core: Core::Device(Box::new(Native::new(
-            device(dev.draw.as_ref()),
-            Engine::new(bus),
-            model::OUTPUTS,
-        ))),
+        core: match variant {
+            Variant::Ssd1306 => {
+                let oled: model::Ssd1306 = device(dev.draw.as_ref());
+                Core::Device(Box::new(Native::new(
+                    oled,
+                    Engine::new(bus),
+                    model::OUTPUTS,
+                )))
+            }
+            Variant::Sh1106 => {
+                let oled: model::Sh1106 = device(dev.draw.as_ref());
+                Core::Device(Box::new(Native::new(
+                    oled,
+                    Engine::new(bus),
+                    model::OUTPUTS,
+                )))
+            }
+        },
     }
 }
 
 /// The device, which takes its draw as whole nanoamperes and millivolts.
-fn device(draw: Option<&PanelDraw>) -> model::Ssd1306 {
+fn device<C: Controller>(draw: Option<&PanelDraw>) -> model::Oled<C> {
     let whole =
         |value: &Value, scale: f64| FieldValue::Int((value.si.get() * scale).round() as i64);
     let fields: Vec<(&str, FieldValue)> = draw.map_or_else(Vec::new, |draw| {
@@ -135,7 +156,7 @@ fn device(draw: Option<&PanelDraw>) -> model::Ssd1306 {
             ("holds_above_mv", whole(&draw.holds_above, 1e3)),
         ]
     });
-    model::Ssd1306::new(&Fields::new(&fields)).expect("parse bounds the draw")
+    model::Oled::<C>::new(&Fields::new(&fields)).expect("parse bounds the draw")
 }
 
 /// The part's voltage ratings on `VDD`, `SCL`, `SDA` and `RES`, `None` when it has no `ratings`
@@ -187,8 +208,9 @@ pub(crate) fn pin_ratings(dev: &Ssd1306) -> Option<PinRatings> {
     })
 }
 
-/// An SSD1306 128 by 64 OLED controller on I2C, an active chip with no clock of its own. It is
-/// an I2C target at `address`, 0x3C or 0x3D. `SDA` is open drain into `VSS` through
+/// An SSD1306 128 by 64 OLED controller on I2C, an active chip with no clock of its own, or an
+/// SH1106 132 by 64 one, whose part has the same fields. It is an I2C target at `address`, 0x3C
+/// or 0x3D. `SDA` is open drain into `VSS` through
 /// `low_resistance` above `low_drop`. `SCL` and `RES` are inputs, and the part holds neither.
 /// `RES` low resets it. It reads each of those three pins through `input_threshold`, fractions
 /// of its supply. It answers the bus and lights the glass while `V(VDD) - V(VSS)` is at least
@@ -209,7 +231,7 @@ pub struct Ssd1306 {
     pub ratings: Option<Ssd1306Ratings>,
 }
 
-/// An SSD1306's voltage ratings. Each is `None` when the part leaves it unrated.
+/// An SSD1306's or SH1106's voltage ratings. Each is `None` when the part leaves it unrated.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ssd1306Ratings {
     /// Volt. How far `VDD`, `SCL`, `SDA` and `RES` may sit below `VSS`, and `SCL`, `SDA` and

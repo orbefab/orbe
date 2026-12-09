@@ -1266,6 +1266,25 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 An `ssd1306` has no `i`, `v`, or `p`. Its `ratings` object is optional, with `rail_margin` and `supply_voltage`. Its logic signals are `SCL`, `SDA` and `RES`. It joins `SDA` to `VSS` through the stage its drive stamps. `SCL` and `RES` draw no current, so each needs another DC path, and so does `VDD`, whose draw is a current.
 
+### SH1106
+
+`kind` is `sh1106`, the controller of a 132 by 64 monochrome OLED that many 1.3 inch 128 by 64 modules carry in place of an SSD1306. It takes an `ssd1306`'s pins and fields under the same rules, and runs the same bus, power, reset and draw as [SSD1306](#ssd1306) says, with the differences below. Each cites Sino Wealth SH1106 V2.3 (https://www.crystalfontz.com/controllers/uploaded/SH1106-Revision_2.3.pdf). Its addresses are 0x3C and 0x3D, page 13, and its logic minimum is `VDD1`'s 1.65 V, page 35, the SSD1306's.
+
+The model is the controller's I2C command set and its 1056-byte display RAM, page `p` of 8 rows at bytes `132p` to `132p + 131`, bit 0 the page's top row.
+
+- The control byte is the SSD1306's, page 13.
+- Addressing is page addressing alone. `00h` to `0Fh` set the column's low four bits and `10h` to `1Fh` its high four, and `B0h` to `B7h` the page. A data byte writes the column, with segment remap, `A1h`, at segment `131 - c`, Table 7 on page 15. The column then moves on to 131 and stays there, and the page does not change, page 19. A column past 131, which `10h` to `1Fh` can set, has no RAM: the byte is lost, rule `command`. `E0h` saves the column and `EEh` returns the counter to it, pages 28 and 29.
+- `ADh` takes one byte, `8Bh` to turn the DC-DC converter on with the display and `8Ah` to keep it off, page 22. Another byte breaks rule `command` and changes nothing. `dc_dc` in the panel state is that byte. With it off and the display on, Table 8 asks for an outside `VPP`, which the module does not have, so the glass is dark, as an `ssd1306`'s is with its charge pump off. The draw adds the pump's current only while it is on.
+- `30h` to `33h`, the pump's voltage, and `D5h`, `D9h` and `DBh` are stored and change nothing. `registers` in the panel state is how many of those four took a write. `E3h` is a no-op.
+- `A8h` takes any multiplex ratio from 1 to 64, page 22. `C0h` to `CFh` set the COM scan by bit 3, page 24. `DAh` keeps bit 4, sequential or alternative, page 26. The other commands an `ssd1306` runs with the same codes, `40h` to `7Fh`, `81h`, `A0h`, `A1h`, `A4h` to `A7h`, `AEh`, `AFh` and `D3h`, run the same way.
+- The sheet's table ends "Do not use any other command", page 31. So every other byte is an unknown command, rule `command`, that takes no parameters. That includes an SSD1306's `20h`, `21h`, `22h`, `8Dh`, `2Eh` and scroll commands, and the bytes an SSD1306 would take as their parameters run as commands of their own, as they do on the chip: `21h 00h 7Fh` sets the start line to 63.
+- A read transfer is answered with 0xFF bytes, rule `read`.
+- The reset values are display off, contrast 0x80, multiplex ratio 63, COM pins 0x12, DC-DC on, 0x8B, column 0 and page 0, pages 18, 30 and 31.
+
+The glass shows segments 2 to 129, as [run-folder.md](run-folder.md#what-the-glass-shows) says, so a frame an SSD1306 driver writes from column 0 leaves the glass's two right columns dark and the picture two pixels left. A driver for this panel starts each page at column 2: U8g2's `sh1106_128x64_noname` sets `default_x_offset` to 2, and Adafruit SH110X 2.1.15 writes from `_page_start_offset`, 2 on an SH1106G. Neither library's init keeps to the table. Adafruit SH110X's sends `20h 10h`, and U8g2's sends the SSD1306's, with `8Dh 14h`, `20h 00h` and `2Eh`. Each warns once, rule `command`, and the bytes after it only move the column, which the frame sets again.
+
+`packages/engine/tests/circuits/atmega-sh1106` puts one on a 3.3 V rail, with 4.7 kohm pull-ups to that rail on `SCL`, `SDA` and `RES`, beside an ATmega328P at 5 V that runs `packages/engine/tests/firmware/sketch/sh1106_frame.hex`. The sketch sends a stock init at 400 kHz, then fills the glass page by page from the column its D2 strap picks, column 2 in the example, and prints `DONE`. `runs::sh1106` checks that the frame fills the glass from column 2 and leaves its two right columns dark from column 0.
+
 ### HD44780
 
 `kind` is `hd44780`, a 16 by 2 character LCD module (Hitachi HD44780U, ADE-207-272) on the controller's own parallel bus. It is an active chip with no clock of its own. Pins are the module's 16, `VSS`, `VDD`, `V0`, `RS`, `RW`, `E`, `D0` to `D7`, `A` and `K`, each required. It runs the same controller as an `hd44780_i2c`, so the power-on state, the reset wait and busy time, the commands, the reads and rule `font` are the ones [HD44780 I2C](#hd44780-i2c) lists. `bus_width` never fires, since all eight data lines reach the controller.
@@ -1769,7 +1788,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280` and `mpu6050`), `temperature` on `dht22`, `bmp280` and `mpu6050`, `supply_max` on `mpu6050`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280` and `mpu6050`), `temperature` on `dht22`, `bmp280` and `mpu6050`, `supply_max` on `mpu6050`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `sh1106`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1790,7 +1809,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min`, `pin_current`, `supply_current` | each wired GPIO's current, the current through `VCC` and `GND` with the chip's own draw, and `VCC`, each wired GPIO, and `CHIP_PU` when wired, over `GND`, each named `#<part>.pin.<pin>` |
 | `bmp280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
-| `ssd1306` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |
+| `ssd1306`, `sh1106` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |
 | `hd44780` | `rail_margin`, `supply_voltage` | `VDD`, `RS`, `RW`, `E` and `D0` to `D7` voltage over `VSS`, each named `#<part>.pin.<pin>` |
 | `hd44780_i2c` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC`, `SCL` and `SDA` voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `ws2812` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC` and `DIN` voltage over `GND`, each named `#<part>.pin.<pin>` |

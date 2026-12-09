@@ -83,6 +83,8 @@ pub(crate) enum Active<'n> {
     SpiReplay(&'n SpiReplay),
     St77916(&'n St77916),
     Ssd1306(&'n Ssd1306),
+    /// An `sh1106`, whose part has an `ssd1306`'s fields.
+    Sh1106(&'n Ssd1306),
     Hd44780I2c(&'n Hd44780I2c),
     Hd44780(&'n Hd44780),
     Cst816(&'n Cst816),
@@ -111,6 +113,7 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::SpiReplay(replay) => Kind::Active(Active::SpiReplay(replay)),
         Chip::St77916(panel) => Kind::Active(Active::St77916(panel)),
         Chip::Ssd1306(panel) => Kind::Active(Active::Ssd1306(panel)),
+        Chip::Sh1106(panel) => Kind::Active(Active::Sh1106(panel)),
         Chip::Hd44780I2c(panel) => Kind::Active(Active::Hd44780I2c(panel)),
         Chip::Hd44780(panel) => Kind::Active(Active::Hd44780(panel)),
         Chip::Cst816(dev) => Kind::Active(Active::Cst816(dev)),
@@ -157,6 +160,7 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::SpiReplay(_)
         | Chip::St77916(_)
         | Chip::Ssd1306(_)
+        | Chip::Sh1106(_)
         | Chip::Hd44780I2c(_)
         | Chip::Hd44780(_)
         | Chip::Cst816(_)
@@ -188,6 +192,7 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::SpiReplay(_)
         | Chip::St77916(_)
         | Chip::Ssd1306(_)
+        | Chip::Sh1106(_)
         | Chip::Hd44780I2c(_)
         | Chip::Hd44780(_)
         | Chip::Cst816(_)
@@ -282,7 +287,7 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Atmega328p(_) => &crate::mcu::atmega328p::DC_PATHS,
         Chip::SpiReplay(_) => &crate::device::spi_replay::DC_PATHS,
         Chip::St77916(_) => &crate::device::st77916::DC_PATHS,
-        Chip::Ssd1306(_) => &crate::device::ssd1306::DC_PATHS,
+        Chip::Ssd1306(_) | Chip::Sh1106(_) => &crate::device::ssd1306::DC_PATHS,
         Chip::Hd44780I2c(_) => &crate::device::hd44780_i2c::DC_PATHS,
         Chip::Hd44780(_) => &crate::device::hd44780::DC_PATHS,
         Chip::Cst816(_) => &crate::device::cst816::DC_PATHS,
@@ -322,6 +327,7 @@ pub(crate) fn temperature_rating(
         | Chip::HcSr04(_)
         | Chip::Max7219(_)
         | Chip::Ssd1306(_)
+        | Chip::Sh1106(_)
         | Chip::Hd44780I2c(_)
         | Chip::Hd44780(_)
         | Chip::Ws2812(_)
@@ -348,7 +354,7 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::Hc595(dev) => crate::device::hc595::pin_ratings(dev),
         Chip::HcSr04(dev) => crate::device::hc_sr04::pin_ratings(dev),
         Chip::Max7219(dev) => crate::device::max7219::pin_ratings(dev),
-        Chip::Ssd1306(dev) => crate::device::ssd1306::pin_ratings(dev),
+        Chip::Ssd1306(dev) | Chip::Sh1106(dev) => crate::device::ssd1306::pin_ratings(dev),
         Chip::Hd44780I2c(dev) => crate::device::hd44780_i2c::pin_ratings(dev),
         Chip::Hd44780(dev) => crate::device::hd44780::pin_ratings(dev),
         Chip::Ws2812(chain) => crate::device::ws2812::pin_ratings(chain),

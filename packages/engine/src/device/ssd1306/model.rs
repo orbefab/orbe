@@ -1,5 +1,8 @@
-//! The SSD1306 128 by 64 OLED controller as an I2C target. The host's I2C engine runs `SCL` and
-//! `SDA` and hands this device each transfer's bytes. It reads `RES#` and drives nothing.
+//! The SSD1306 128 by 64 OLED controller, and the SH1106 132 by 64 one that many 1.3 inch
+//! modules carry in its place, as I2C targets. The host's I2C engine runs `SCL` and `SDA` and
+//! hands this device each transfer's bytes. It reads `RES#` and drives nothing. [`Oled`] is
+//! either one, as its [`Controller`] says: the RAM width, the reset values and the command table
+//! differ, and the bus, the power and the glass's scan are shared.
 //!
 //! Each write transfer starts with a control byte (datasheet 8.1.5.1). `D/C#`, bit 6, says
 //! whether the bytes after it are commands or display data. With `Co`, bit 7, clear, every
@@ -9,11 +12,22 @@
 //! transfer of its own, as Adafruit SSD1306 sends some. Display data goes into the GDDRAM at the
 //! address pointer, which moves as the memory addressing mode says (datasheet 10.1.3).
 //!
-//! The GDDRAM is held by segment: byte `page * 128 + seg` holds rows `8 * page` to
-//! `8 * page + 7` of segment `seg`, bit 0 the top one. Segment remap, `A1h`, maps column address
-//! `c` to segment `127 - c` as each byte is written (datasheet 10.1.8). The rows the glass shows
-//! come from the display start line, the display offset, the multiplex ratio, the COM scan
-//! direction and the COM pins configuration, as `Scan` maps them and `glass.rs` draws them.
+//! The GDDRAM is held by segment: byte `page * columns + seg` holds rows `8 * page` to
+//! `8 * page + 7` of segment `seg`, bit 0 the top one, where `columns` is 128 on an SSD1306 and
+//! 132 on an SH1106. Segment remap, `A1h`, maps column address `c` to segment `columns - 1 - c`
+//! as each byte is written (SSD1306 datasheet 10.1.8, SH1106 V2.3 Table 7, page 15). The rows
+//! the glass shows come from the display start line, the display offset, the multiplex ratio,
+//! the COM scan direction and the COM pins configuration, as `Scan` maps them and `glass.rs`
+//! draws them.
+//!
+//! The SH1106 has page addressing alone. Its column counter runs to 131 and the page never moves
+//! on (SH1106 V2.3, commands 1 and 2, page 19). It has no `20h`, `21h`, `22h`, scroll or `8Dh`,
+//! and its sheet says to send no command its table does not list (Command Table, page 31), so
+//! each of those is an unknown command, and the bytes an SSD1306 would take as its parameters
+//! are commands of their own. Its DC-DC converter, `ADh` then `8Ah` or `8Bh`, takes the charge
+//! pump's place (command 10, page 22).
+
+use std::fmt::Debug;
 
 use orbe_model::{
     Ack, Cx, Device, Dir, Draw, Drawn, Drives, Error, I2cTarget, Levels, Panel, Params, Settings,
@@ -23,10 +37,11 @@ use orbe_model::{
 /// The panel's pixels across and down.
 pub const WIDTH: u16 = 128;
 pub const HEIGHT: u16 = 64;
-const COLUMNS: usize = WIDTH as usize;
-const PAGES: usize = HEIGHT as usize / 8;
-/// The GDDRAM, one bit a pixel.
-pub const FRAME_BYTES: usize = COLUMNS * PAGES;
+pub(super) const PAGES: usize = HEIGHT as usize / 8;
+/// An SSD1306's GDDRAM, one bit a pixel.
+pub const FRAME_BYTES: usize = Ssd1306Controller::COLUMNS * PAGES;
+/// An SH1106's display RAM, 132 by 64 bits (SH1106 V2.3, Display Data RAM, page 14).
+pub const SH1106_FRAME_BYTES: usize = Sh1106Controller::COLUMNS * PAGES;
 /// The pixels on the glass.
 const PIXELS: f64 = (WIDTH as usize * HEIGHT as usize) as f64;
 
@@ -41,7 +56,7 @@ pub const WATCH_VDD: usize = 3;
 pub const OUTPUTS: usize = 0;
 
 /// A command byte the model does not know, a parameter outside the range the datasheet allows,
-/// or a control byte whose low six bits are not zero.
+/// a control byte whose low six bits are not zero, or a data byte at an SH1106 column past 131.
 const COMMAND: &str = "command";
 /// A scroll setup or activation, `26h`, `27h`, `29h`, `2Ah`, `A3h` or `2Fh`. The model keeps
 /// the picture still.
@@ -49,7 +64,7 @@ const SCROLL: &str = "scroll";
 /// A read transfer. The model answers `0xFF`, the released line.
 const READ: &str = "read";
 
-/// The settings its panel carries, by name, in [`Registers::settings`] order.
+/// The settings an SSD1306's panel carries, by name, in [`Registers::settings`] order.
 pub const SETTINGS: [&str; 10] = [
     "contrast",
     "entire_on",
@@ -63,6 +78,76 @@ pub const SETTINGS: [&str; 10] = [
     "charge_pump",
 ];
 
+/// The settings an SH1106's panel carries, by name, in [`Registers::settings`] order. `dc_dc` is
+/// the byte after `ADh`, `8Bh` with the converter on.
+pub const SH1106_SETTINGS: [&str; 9] = [
+    "contrast",
+    "entire_on",
+    "start_line",
+    "offset",
+    "multiplex",
+    "segment_remap",
+    "com_scan",
+    "com_pins",
+    "dc_dc",
+];
+
+/// Which controller an [`Oled`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Variant {
+    Ssd1306,
+    Sh1106,
+}
+
+/// What sets one controller apart: its kind, its RAM and the columns of it the glass shows.
+pub trait Controller: Clone + Copy + Debug + PartialEq + Send + 'static {
+    const VARIANT: Variant;
+    /// The kind a reader sees.
+    const KIND: &'static str;
+    /// The RAM's columns, one segment each.
+    const COLUMNS: usize;
+    /// The first segment the glass shows. The glass shows `WIDTH` segments from it.
+    const FIRST_SEGMENT: usize;
+    /// The RAM, `COLUMNS` bytes a page, and that RAM empty.
+    type Ram: Clone + Copy + Debug + PartialEq + Send + AsRef<[u8]> + AsMut<[u8]>;
+    const EMPTY: Self::Ram;
+}
+
+/// The SSD1306: 128 columns, all on the glass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ssd1306Controller;
+
+impl Controller for Ssd1306Controller {
+    const VARIANT: Variant = Variant::Ssd1306;
+    const KIND: &'static str = "ssd1306";
+    const COLUMNS: usize = 128;
+    const FIRST_SEGMENT: usize = 0;
+    type Ram = [u8; 128 * PAGES];
+    const EMPTY: Self::Ram = [0; 128 * PAGES];
+}
+
+/// The SH1106: 132 columns, of which a 128 by 64 glass shows segments 2 to 129, the middle
+/// ones, so a picture sits in the same place with segment remap on or off. U8g2 sets
+/// `default_x_offset` to 2 for this panel (u8x8_d_ssd1306_128x64_noname.c,
+/// `u8x8_sh1106_128x64_noname_display_info`), and Adafruit SH110X writes each page from column 2
+/// (Adafruit_SH1106G.cpp, `_page_start_offset`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sh1106Controller;
+
+impl Controller for Sh1106Controller {
+    const VARIANT: Variant = Variant::Sh1106;
+    const KIND: &'static str = "sh1106";
+    const COLUMNS: usize = 132;
+    const FIRST_SEGMENT: usize = 2;
+    type Ram = [u8; 132 * PAGES];
+    const EMPTY: Self::Ram = [0; 132 * PAGES];
+}
+
+/// The SSD1306 controller and its GDDRAM.
+pub type Ssd1306 = Oled<Ssd1306Controller>;
+/// The SH1106 controller and its display RAM.
+pub type Sh1106 = Oled<Sh1106Controller>;
+
 /// The memory addressing modes of `20h`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Addressing {
@@ -71,7 +156,8 @@ pub enum Addressing {
     Page = 2,
 }
 
-/// Every register a reset sets (datasheet Table 9-1 and section 10).
+/// Every register a reset sets (SSD1306 datasheet Table 9-1 and section 10, SH1106 V2.3 Reset
+/// Circuit, page 18, and Command Table, pages 30 and 31).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Registers {
     pub display_on: bool,
@@ -99,14 +185,20 @@ pub struct Registers {
     pub com_scan: bool,
     /// The `DAh` byte.
     pub com_pins: u8,
-    /// The `8Dh` byte. Bit 2 enables the charge pump.
+    /// The `8Dh` byte. Bit 2 enables the charge pump. An SSD1306's alone.
     pub charge_pump: u8,
-    /// Bit 0, 1 or 2 set once `D5h`, `D9h` or `DBh` took a write. The model stores them and they
-    /// change nothing it draws.
+    /// The byte after `ADh`. Bit 0 turns the DC-DC converter on with the display. An SH1106's
+    /// alone.
+    pub dc_dc: u8,
+    /// The column `E0h` saved, which `EEh` returns the counter to. An SH1106's alone.
+    pub modify: Option<u8>,
+    /// Bit 0, 1 or 2 set once `D5h`, `D9h` or `DBh` took a write, and on an SH1106 bit 3 once
+    /// `30h` to `33h` did. The model stores them and they change nothing it draws.
     pub stored: u8,
 }
 
 impl Registers {
+    /// An SSD1306's reset values.
     pub const RESET: Registers = Registers {
         display_on: false,
         inverted: false,
@@ -125,10 +217,46 @@ impl Registers {
         com_scan: false,
         com_pins: 0x12,
         charge_pump: 0x10,
+        dc_dc: 0,
+        modify: None,
         stored: 0,
     };
 
-    fn settings(&self) -> Settings {
+    /// An SH1106's reset values: contrast `80h`, multiplex 64, alternative COM pads `12h` and
+    /// the DC-DC converter on, `8Bh` (SH1106 V2.3 Command Table, pages 30 and 31). The column
+    /// window, page window and charge pump are an SSD1306's, and stay at its values.
+    pub const SH1106_RESET: Registers = Registers {
+        contrast: 0x80,
+        dc_dc: 0x8b,
+        charge_pump: 0,
+        ..Registers::RESET
+    };
+
+    const fn reset(variant: Variant) -> Registers {
+        match variant {
+            Variant::Ssd1306 => Registers::RESET,
+            Variant::Sh1106 => Registers::SH1106_RESET,
+        }
+    }
+
+    fn settings(&self, variant: Variant) -> Settings {
+        if variant == Variant::Sh1106 {
+            return Settings::new(
+                &SH1106_SETTINGS,
+                [
+                    self.contrast,
+                    u8::from(self.entire_on),
+                    self.start_line,
+                    self.offset,
+                    self.multiplex,
+                    u8::from(self.segment_remap),
+                    u8::from(self.com_scan),
+                    self.com_pins,
+                    self.dc_dc,
+                ]
+                .map(u32::from),
+            );
+        }
         Settings::new(
             &SETTINGS,
             [
@@ -190,10 +318,10 @@ struct Supply {
     holds_above_v: f64,
 }
 
-/// The controller and its 1024-byte GDDRAM.
+/// The controller and its RAM, 1024 bytes on an SSD1306 and 1056 on an SH1106.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ssd1306 {
-    ram: [u8; FRAME_BYTES],
+pub struct Oled<C: Controller> {
+    ram: C::Ram,
     registers: Registers,
     /// `VDD` is at or above the logic minimum. Below it the controller is off: the bus gets no
     /// ACK, the GDDRAM is lost, and the registers sit at their reset values until power returns.
@@ -209,11 +337,11 @@ pub struct Ssd1306 {
     lit: u16,
 }
 
-impl State for Ssd1306 {}
+impl<C: Controller> State for Oled<C> {}
 
-impl Device for Ssd1306 {
+impl<C: Controller> Device for Oled<C> {
     const SHOWS: Shows = Shows::Screen {
-        kind: "ssd1306",
+        kind: C::KIND,
         width: WIDTH,
         height: HEIGHT,
         format: "mono-pages",
@@ -222,7 +350,7 @@ impl Device for Ssd1306 {
     /// `sleep_na`, `logic_na`, `half_lit_na` and `all_lit_na` are its draw in nanoamperes, as
     /// `PanelDraw` names them, 0 or absent for none, and `holds_above_mv` the supply in
     /// millivolts at and above which it holds.
-    fn new(params: &Params<'_>) -> Result<Ssd1306, Error> {
+    fn new(params: &Params<'_>) -> Result<Oled<C>, Error> {
         let amps = |field| match params.int(field).unwrap_or(0) {
             nanoamps @ 0.. => Ok(nanoamps as f64 * 1e-9),
             _ => Err(Error("a draw is 0 or more nanoamperes")),
@@ -238,9 +366,9 @@ impl Device for Ssd1306 {
             all_lit: amps("all_lit_na")?,
             holds_above_v,
         };
-        Ok(Ssd1306 {
-            ram: [0; FRAME_BYTES],
-            registers: Registers::RESET,
+        Ok(Oled {
+            ram: C::EMPTY,
+            registers: Registers::reset(C::VARIANT),
             powered: false,
             reset: false,
             next: Next::Closed,
@@ -264,12 +392,12 @@ impl Device for Ssd1306 {
     /// GDDRAM stays empty, which is what a static RAM holds with its supply gone. `RES#` going
     /// low, while the controller is powered, resets every register and drops a command short
     /// of its parameters and an open run of data, with no row. The GDDRAM keeps what it holds
-    /// (datasheet 8.9).
+    /// (SSD1306 datasheet 8.9, SH1106 V2.3 Reset Circuit, page 18).
     fn input(&mut self, _cx: &mut Cx, _at: Time, levels: Levels) {
         let powered = levels.high(WATCH_VDD);
         if powered != self.powered {
-            self.ram = [0; FRAME_BYTES];
-            self.registers = Registers::RESET;
+            self.ram = C::EMPTY;
+            self.registers = Registers::reset(C::VARIANT);
             self.next = Next::Closed;
             self.pending = None;
             self.run = None;
@@ -282,7 +410,7 @@ impl Device for Ssd1306 {
         }
         let low = !levels.high(WATCH_RES);
         if low && !self.reset {
-            self.registers = Registers::RESET;
+            self.registers = Registers::reset(C::VARIANT);
             self.next = Next::Closed;
             self.pending = None;
             self.run = None;
@@ -292,14 +420,15 @@ impl Device for Ssd1306 {
     }
 
     /// The sleep current with the display off, `RES#` low or `VDD` under its logic minimum.
-    /// With the display on, the logic current, and while the charge pump is on the pump's
-    /// current for the pixels lit, on the line through half and all of them lit.
+    /// With the display on, the logic current, and while the charge pump, or an SH1106's DC-DC
+    /// converter, is on the pump's current for the pixels lit, on the line through half and all
+    /// of them lit.
     fn draw(&self) -> Draw {
         let s = &self.supply;
         let r = &self.registers;
         let amps = if !self.powered || self.reset || !r.display_on {
             s.sleep
-        } else if r.charge_pump & 0x04 == 0 {
+        } else if !self.pumped() {
             s.logic
         } else {
             let share = f64::from(self.lit) / PIXELS;
@@ -315,14 +444,14 @@ impl Device for Ssd1306 {
     fn view(&self) -> View<'_> {
         let registers = &self.registers;
         View::Screen {
-            frame: &self.ram,
+            frame: self.ram.as_ref(),
             generation: None,
             panel: Panel {
                 on: self.powered && registers.display_on,
                 inverted: registers.inverted,
                 reset: self.reset,
                 asleep: !self.powered || !registers.display_on,
-                settings: registers.settings(),
+                settings: registers.settings(C::VARIANT),
                 registers: registers.stored.count_ones() as u16,
                 backlight: None,
             },
@@ -330,7 +459,7 @@ impl Device for Ssd1306 {
     }
 }
 
-impl I2cTarget for Ssd1306 {
+impl<C: Controller> I2cTarget for Oled<C> {
     fn awake(&self) -> bool {
         self.powered && !self.reset
     }
@@ -386,10 +515,20 @@ impl I2cTarget for Ssd1306 {
     }
 }
 
-impl Ssd1306 {
+impl<C: Controller> Oled<C> {
     #[cfg(test)]
     pub(crate) fn registers(&self) -> &Registers {
         &self.registers
+    }
+
+    /// Whether the panel's high voltage is made: an SSD1306's charge pump, `8Dh` bit 2, or an
+    /// SH1106's DC-DC converter, the byte after `ADh` bit 0. A module with no outside `VPP`
+    /// lights nothing without it (SH1106 V2.3 Table 8, page 22).
+    fn pumped(&self) -> bool {
+        match C::VARIANT {
+            Variant::Ssd1306 => self.registers.charge_pump & 0x04 != 0,
+            Variant::Sh1106 => self.registers.dc_dc & 0x01 != 0,
+        }
     }
 
     /// The pixels the glass lights with the display on: each row the scan reaches, from its
@@ -412,7 +551,8 @@ impl Ssd1306 {
             let (page, bit) = (usize::from(row / 8), row % 8);
             let set = match r.entire_on {
                 true => WIDTH,
-                false => self.ram[page * COLUMNS..][..COLUMNS]
+                false => self.ram.as_ref()[page * C::COLUMNS + C::FIRST_SEGMENT..]
+                    [..usize::from(WIDTH)]
                     .iter()
                     .map(|byte| u16::from(byte >> bit & 1))
                     .sum(),
@@ -424,7 +564,7 @@ impl Ssd1306 {
 
     fn take(&mut self, cx: &mut Cx, at: Time, data: bool, byte: u8) {
         if data {
-            self.put(byte);
+            self.put(cx, at, byte);
         } else {
             self.close(cx);
             self.command(cx, at, byte);
@@ -456,7 +596,7 @@ impl Ssd1306 {
         match r.addressing {
             Addressing::Page => {
                 let (y0, y1) = rows(r.page, r.page);
-                (u16::from(r.column), y0, WIDTH - 1, y1)
+                (u16::from(r.column), y0, C::COLUMNS as u16 - 1, y1)
             }
             Addressing::Horizontal | Addressing::Vertical => {
                 let (y0, y1) = rows(r.pages.0, r.pages.1);
@@ -466,7 +606,11 @@ impl Ssd1306 {
     }
 
     /// One byte of display data at the address pointer, which then moves on.
-    fn put(&mut self, byte: u8) {
+    ///
+    /// An SH1106's counter moves along the page to column 131 and stays there, and the page does
+    /// not change (SH1106 V2.3, commands 1 and 2, page 19). A column past 131, which `10h` to
+    /// `1Fh` can set and the sheet does not list, has no RAM: the byte is lost, rule `command`.
+    fn put(&mut self, cx: &mut Cx, at: Time, byte: u8) {
         if self.run.is_none() {
             self.run = Some(Run {
                 window: self.window(),
@@ -478,13 +622,21 @@ impl Ssd1306 {
         run.bytes += 1;
         run.hash.update(&[byte]);
         let r = &mut self.registers;
+        let last = (C::COLUMNS - 1) as u8;
+        if r.column > last {
+            cx.broke(COMMAND, at);
+            return;
+        }
         let segment = if r.segment_remap {
-            COLUMNS - 1 - usize::from(r.column)
+            C::COLUMNS - 1 - usize::from(r.column)
         } else {
             usize::from(r.column)
         };
-        self.ram[usize::from(r.page) * COLUMNS + segment] = byte;
-        let last = (COLUMNS - 1) as u8;
+        self.ram.as_mut()[usize::from(r.page) * C::COLUMNS + segment] = byte;
+        if C::VARIANT == Variant::Sh1106 {
+            r.column = r.column.saturating_add(1).min(last);
+            return;
+        }
         match r.addressing {
             Addressing::Page => {
                 r.column = if r.column >= last {
@@ -534,7 +686,7 @@ impl Ssd1306 {
                 taken: 0,
             },
         };
-        if pending.taken < params(pending.command) {
+        if pending.taken < params(C::VARIANT, pending.command) {
             self.pending = Some(pending);
             return;
         }
@@ -545,6 +697,10 @@ impl Ssd1306 {
 
     /// Runs a whole command, its parameters in `p`.
     fn run(&mut self, cx: &mut Cx, at: Time, command: u8, p: &[u8]) {
+        if C::VARIANT == Variant::Sh1106 {
+            self.run_sh1106(cx, at, command, p);
+            return;
+        }
         let r = &mut self.registers;
         let first = p.first().copied().unwrap_or(0);
         match command {
@@ -597,10 +753,56 @@ impl Ssd1306 {
             _ => cx.broke(COMMAND, at),
         }
     }
+
+    /// Runs a whole SH1106 command, its parameters in `p` (SH1106 V2.3, Command Set, pages 19
+    /// to 29). A command its table does not list breaks rule `command` and changes nothing, and
+    /// takes no parameters, so what follows it is read as commands.
+    fn run_sh1106(&mut self, cx: &mut Cx, at: Time, command: u8, p: &[u8]) {
+        let r = &mut self.registers;
+        let first = p.first().copied().unwrap_or(0);
+        match command {
+            0x00..=0x0f => r.column = r.column & 0xf0 | command,
+            0x10..=0x1f => r.column = (command & 0x0f) << 4 | r.column & 0x0f,
+            0x30..=0x33 => r.stored |= 8,
+            0x40..=0x7f => r.start_line = command & 0x3f,
+            0x81 => r.contrast = first,
+            0xa0 | 0xa1 => r.segment_remap = command == 0xa1,
+            0xa4 | 0xa5 => r.entire_on = command == 0xa5,
+            0xa6 | 0xa7 => r.inverted = command == 0xa7,
+            0xa8 => r.multiplex = first & 0x3f,
+            0xad => match first {
+                0x8a | 0x8b => r.dc_dc = first,
+                _ => cx.broke(COMMAND, at),
+            },
+            0xae | 0xaf => r.display_on = command == 0xaf,
+            0xb0..=0xb7 => r.page = command & 0x07,
+            0xc0..=0xcf => r.com_scan = command & 0x08 != 0,
+            0xd3 => r.offset = first & 0x3f,
+            0xda => r.com_pins = first & 0x10 | 0x02,
+            0xd5 => r.stored |= 1,
+            0xd9 => r.stored |= 2,
+            0xdb => r.stored |= 4,
+            0xe0 => r.modify = Some(r.column),
+            0xee => {
+                if let Some(column) = r.modify.take() {
+                    r.column = column;
+                }
+            }
+            0xe3 => {}
+            _ => cx.broke(COMMAND, at),
+        }
+    }
 }
 
-/// How many parameter bytes follow `command` (datasheet Table 9-1).
-fn params(command: u8) -> u8 {
+/// How many parameter bytes follow `command` (SSD1306 datasheet Table 9-1, SH1106 V2.3 Command
+/// Table, pages 30 and 31).
+fn params(variant: Variant, command: u8) -> u8 {
+    if variant == Variant::Sh1106 {
+        return match command {
+            0x81 | 0xa8 | 0xad | 0xd3 | 0xd5 | 0xd9 | 0xda | 0xdb => 1,
+            _ => 0,
+        };
+    }
     match command {
         0x20 | 0x81 | 0x8d | 0xa8 | 0xd3 | 0xd5 | 0xd9 | 0xda | 0xdb => 1,
         0x21 | 0x22 | 0xa3 => 2,

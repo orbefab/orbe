@@ -160,14 +160,14 @@ pub fn light(panel: &Panel, pin_high: Option<bool>) -> f64 {
 
 /// What the glass of a display part shows of `frame` under `panel`: `panel.width` by
 /// `panel.height` pixels of red, green, blue and alpha, a byte each, rows top to bottom and each
-/// row left to right. Each kind draws its own: [`st77916::glass`](crate::device::st77916::glass)
-/// and [`ssd1306::glass`](crate::device::ssd1306::glass).
+/// row left to right. Each kind draws its own: [`st77916::glass`](crate::device::st77916::glass),
+/// and [`ssd1306::glass`](crate::device::ssd1306::glass) for an `ssd1306` and an `sh1106`.
 ///
 /// Panics on a kind with no glass, or a frame that is not its kind's size.
 pub fn glass(panel: &Panel, frame: &[u8]) -> Vec<u8> {
     match panel.kind {
         "st77916" => crate::device::st77916::glass(panel.flags, frame),
-        "ssd1306" => crate::device::ssd1306::glass(panel, frame),
+        "ssd1306" | "sh1106" => crate::device::ssd1306::glass(panel, frame),
         "hd44780_i2c" | "hd44780" => crate::device::hd44780::glass(panel, frame),
         "max7219" => crate::device::max7219::glass(panel, frame),
         kind => panic!("a {kind} has no glass"),
