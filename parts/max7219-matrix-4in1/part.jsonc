@@ -1,8 +1,8 @@
 // 4-in-1 chained MAX7219 32 x 8 LED dot matrix module (FC-16 style).
 // Seated frame: z = 0 is the 1x5 header plastic's underside, so the board's underside is at
-// z = 2.54 mm and its top at z = 4.14 mm. The IN and OUT headers sit on that underside,
-// opposite the LED faces. The Handson Technology user guide (DSP-1172) module photos show
-// the straight headers on the chip side of the PCB, with the LED packages on the other face.
+// z = 2.54 mm and its top at z = 4.14 mm. The IN and OUT headers sit on the back, opposite
+// the LED faces. The Handson Technology user guide (DSP-1172) module photos show the header
+// plastic and the long pins on that face, with the LED packages on the other face.
 // Four 32 x 32 mm 8 x 8 matrices sit edge-to-edge on a 138 x 32 mm board: m0 at +48 mm
 // (right, DIN side) chained via DOUT -> DIN through m1 (+16 mm), m2 (-16 mm) and m3
 // (-48 mm, left, DOUT side). Matches MD_MAX72XX::FC16_HW and MD_Parola scrolling left to

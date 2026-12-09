@@ -2,8 +2,8 @@
   "part": "max7219-matrix-8x8",
   "source": {
     "script": "model.py",
-    "sha256": "b6bed8893ffa43bd7854049a1efad7a658f8a06914461a68ce6075f950f7a862",
-    "bytes": 1368
+    "sha256": "dd59beae1730526cc7943af57a163473156cec43d9284ea87057bf960b6b18ad",
+    "bytes": 1439
   },
   "files": {
     "max7219-matrix-8x8.glb": {

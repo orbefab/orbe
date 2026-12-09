@@ -3,6 +3,8 @@
 // 5V at column 12, GND at column 14 on the a-e side; D11 (MOSI/DIN) is at column 2 and
 // D10 (CS) at column 3 on the f-j side. The 4-in-1 module sits to the left so
 // its 5-pin IN header faces the breadboard directly, and 24 mm toward -Y, clear of the USB cable.
+// The headers point down from the back, so the module is raised until the jumper wires
+// rest on the table and the LED faces stay up.
 {
   "format": 4,
   "parts": {
@@ -15,7 +17,7 @@
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
     "usb": { "mate": "nano.usb" },
-    "matrix": { "at": [-120, -24, 0] },
+    "matrix": { "at": [-120, -24, 22] },
   },
   "nets": { "GND": "nano.GND" },
   "wires": [
