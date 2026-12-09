@@ -1109,10 +1109,10 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
             "keypad-4x4",
             "ky-040",
             "nmos-irf520-to220",
+            "nmos-irlz44n-to220",
             "npn-2n2222-to92",
             "pmos-irf9540n-to220",
             "pnp-2n3906-to92",
-            "tactile-switch-6mm",
         ]
     );
 
