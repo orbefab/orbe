@@ -540,6 +540,16 @@ impl PinMux {
         out
     }
 
+    /// The stage of `port`'s pin `bit` now, never the host's level.
+    pub(crate) fn pin_drive(&self, port: Port, bit: u8) -> PinDrive {
+        self.drive_of(port, bit & 7)
+    }
+
+    /// The pins an enabled `INTn` or pin-change interrupt watches, one bit per pin id.
+    pub(crate) fn watched(&self) -> u64 {
+        self.watched
+    }
+
     /// The pin's own stage, never the host's level.
     fn drive_of(&self, port: Port, bit: u8) -> PinDrive {
         if self.is_reset_pin(port.pin_id(bit)) {

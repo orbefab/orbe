@@ -320,6 +320,8 @@ pub struct Session {
     signals: Vec<Ref>,
     /// The level of each signal at `now`, in the order of `signals`.
     logic: Vec<Level>,
+    /// The active slots whose SPI master [`Session::watch_edges`] put on its edges.
+    spi_edges: Vec<usize>,
     /// Chip-signal changes on accepted steps when the session records nothing, in signal order
     /// within one time. The levels at t = 0 are not changes. A recorded session leaves this
     /// empty and reads the recorder's changes, which `logic.vcd` is written from.
@@ -683,6 +685,7 @@ impl Session {
             solver,
             signals,
             logic,
+            spi_edges: Vec::new(),
             edges: Vec::new(),
             edges_forgotten: 0,
             integrals,
@@ -1240,6 +1243,49 @@ impl Session {
     /// Each chip signal, a `Ref::Logic`, chips in part order.
     pub fn signals(&self) -> &[Ref] {
         &self.signals
+    }
+
+    /// Puts each SPI master burst on the net of chip signal `signal`, an index in
+    /// [`Self::signals`], on its edges from the last accepted step on, as a wait for a level
+    /// there needs. `None` puts them back on records. A master that sends no records, or whose
+    /// `SCK` and `MOSI` are not on that net, stays as it is.
+    pub fn watch_edges(&mut self, signal: Option<usize>) {
+        let State::Running { now, .. } = &self.state else {
+            return;
+        };
+        let now = *now;
+        let want = signal
+            .and_then(|k| self.signal_net(k))
+            .map(|net| crate::mcu::atmega328p::spi_masters_on(&self.circuit.actives, net))
+            .unwrap_or_default();
+        if want == self.spi_edges {
+            return;
+        }
+        let accepted = self.accepted();
+        let (off, on): (Vec<usize>, Vec<usize>) = (
+            (self.spi_edges.iter().copied())
+                .filter(|k| !want.contains(k))
+                .collect(),
+            want.iter()
+                .copied()
+                .filter(|k| !self.spi_edges.contains(k))
+                .collect(),
+        );
+        self.actives.spi_edges(&self.circuit, accepted, &off, false);
+        self.actives.spi_edges(&self.circuit, accepted, &on, true);
+        self.spi_edges = want;
+        let _ = self.resettle(now);
+    }
+
+    /// The net of chip signal `signal`, the part's pin of that name.
+    fn signal_net(&self, signal: usize) -> Option<crate::netlist::NetId> {
+        let Ref::Logic(part, pin) = self.signals.get(signal)? else {
+            return None;
+        };
+        let netlist = &self.circuit.netlist;
+        let model = &netlist.part(netlist.part_id(part)?).model;
+        let k = (model.pin_names().iter()).position(|&name| name == pin.as_str())?;
+        model.pins().get(k).copied()
     }
 
     /// The level of each chip signal at `now`, in the order of `signals`, with no solve. They

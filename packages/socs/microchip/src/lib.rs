@@ -58,7 +58,7 @@ pub use gaps::{Noted, Refusal, Refused, Unmodeled};
 pub use hex::{FLASH_BYTES, HexFault, HexRule, parse_hex};
 pub use periph::twi::{I2cNote, I2cStamp};
 pub use periph::usart::Sent;
-pub use timeline::{Halt, Timeline};
+pub use timeline::{Halt, SpiBurst, Timeline};
 
 /// Ports B, C, and D, eight pins each. [`Port::pin_id`] values are `0..PIN_COUNT`.
 pub const PIN_COUNT: usize = 24;

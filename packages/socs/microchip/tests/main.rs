@@ -17,6 +17,7 @@ mod probed_passes;
 mod sent;
 mod sketches;
 mod spi;
+mod spi_records;
 mod steady_runs;
 mod system;
 mod timeline;

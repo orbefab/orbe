@@ -1,0 +1,272 @@
+//! SPI master bytes as records. A host that arms [`Bridge::hold_spi`] takes each burst on one
+//! chip select as one `Spi` record, ending at the next drive change, while `SCK` and `MOSI` stay
+//! where they are. Every other pin, and the firmware, keep the cycles the edges give them.
+
+use crate::common::{cbi, in_io, ldi, out, sbi, sbrs, spin};
+
+use orbe_mcu::{Mcu, Sent, SentKind, SpiPins};
+use orbe_microchip::{Bootloader, Bridge, FuseBytes, Pad, Port, port_index};
+use orbe_model::{Cs, Drive, Lanes, Miso, Spi, Time};
+
+const DDRB_IO: u16 = 0x04;
+const PORTB_IO: u16 = 0x05;
+const SPCR_IO: u16 = 0x2C;
+const SPSR_IO: u16 = 0x2D;
+const SPDR_IO: u16 = 0x2E;
+
+const SPE: u16 = 1 << 6;
+const DORD: u16 = 1 << 5;
+const MSTR: u16 = 1 << 4;
+const CPOL: u16 = 1 << 3;
+const CPHA: u16 = 1 << 2;
+const SPI2X: u16 = 1 << 0;
+
+/// Picoseconds in one cycle of the 16 MHz crystal.
+const CYCLE_PS: u64 = 62_500;
+
+const DC: Pad = Pad::Port(Port::B, 1);
+const CS: Pad = Pad::Port(Port::B, 2);
+const MOSI: Pad = Pad::Port(Port::B, 3);
+const MISO: Pad = Pad::Port(Port::B, 4);
+const SCK: Pad = Pad::Port(Port::B, 5);
+
+/// `rjmp .-6`, back to the `in` two words before it.
+const BACK_TO_POLL: u16 = 0xCFFD;
+
+/// Writes `byte` to `SPDR`, then polls `SPIF`.
+fn send(byte: u8) -> [u16; 5] {
+    [
+        ldi(16, u16::from(byte)),
+        out(16, SPDR_IO),
+        in_io(17, SPSR_IO),
+        sbrs(17, 7),
+        BACK_TO_POLL,
+    ]
+}
+
+/// `DC`, `CS`, `MOSI` and `SCK` outputs, `CS` high, the master on in `spcr`'s mode at `fosc/2`,
+/// then `CS` low.
+fn setup(spcr: u16) -> Vec<u16> {
+    vec![
+        ldi(16, 0b0010_1110),
+        out(16, DDRB_IO),
+        sbi(PORTB_IO, 2),
+        ldi(16, SPE | MSTR | spcr),
+        out(16, SPCR_IO),
+        ldi(16, SPI2X),
+        out(16, SPSR_IO),
+        cbi(PORTB_IO, 2),
+    ]
+}
+
+/// A command byte with `DC` low, then three data bytes with `DC` high, then `CS` high.
+fn command_then_data(spcr: u16) -> Vec<u16> {
+    let mut words = setup(spcr);
+    words.extend(send(0x2C));
+    words.push(sbi(PORTB_IO, 1));
+    for byte in [0x11, 0x22, 0x33] {
+        words.extend(send(byte));
+    }
+    words.push(sbi(PORTB_IO, 2));
+    words.push(spin());
+    words
+}
+
+fn bridge(words: &[u16]) -> Bridge {
+    let flash: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let fuses = FuseBytes {
+        low: 0xFF,
+        high: 0xDE,
+        extended: 0xFD,
+    };
+    Bridge::new(16_000_000, fuses, Bootloader::None, &flash)
+}
+
+fn armed(words: &[u16]) -> Bridge {
+    let mut bridge = bridge(words);
+    bridge.hold_spi(&[port_index(CS)]);
+    bridge
+}
+
+/// Every stop with the drives it leaves, and the records it hands over.
+#[derive(Debug, Default, PartialEq)]
+struct Run {
+    stops: Vec<(Time, Vec<Drive>)>,
+    records: Vec<Sent>,
+}
+
+/// Runs to `cycles`, `step` cycles a call.
+fn run(mut bridge: Bridge, cycles: u64, step: u64) -> Run {
+    let mut out = Run::default();
+    let mut limit = 0;
+    while limit < cycles {
+        limit = (limit + step).min(cycles);
+        while let Some(stop) = bridge.run_until(Time::from_ps(limit * CYCLE_PS)) {
+            out.stops.push((stop.at, bridge.drive().to_vec()));
+            if stop.record {
+                bridge.take_sent(|sent| out.records.push(sent));
+            } else {
+                bridge.take_sent(|sent| panic!("a record at a stop without one: {sent:?}"));
+            }
+        }
+    }
+    out
+}
+
+/// The stops where a pin other than `SCK` and `MOSI` changed, with every pin but those two.
+fn other_pins(run: &Run) -> Vec<(Time, Vec<Drive>)> {
+    let skip = [port_index(SCK), port_index(MOSI)];
+    let mut out: Vec<(Time, Vec<Drive>)> = Vec::new();
+    let mut last: Option<Vec<Drive>> = None;
+    for (at, drives) in &run.stops {
+        let kept: Vec<Drive> = drives
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| !skip.contains(k))
+            .map(|(_, &drive)| drive)
+            .collect();
+        if last.as_ref() != Some(&kept) {
+            out.push((*at, kept.clone()));
+            last = Some(kept);
+        }
+    }
+    out
+}
+
+/// How many times `pad` changed drive across the run's stops.
+fn changes(run: &Run, pad: Pad) -> usize {
+    let k = port_index(pad);
+    run.stops
+        .windows(2)
+        .filter(|pair| pair[0].1[k] != pair[1].1[k])
+        .count()
+}
+
+/// The last stop where `pad` changed to `drive`.
+fn when(run: &Run, pad: Pad, drive: Drive) -> Time {
+    let k = port_index(pad);
+    run.stops
+        .windows(2)
+        .rfind(|pair| pair[0].1[k] != drive && pair[1].1[k] == drive)
+        .map(|pair| pair[1].0)
+        .expect("the pin changed")
+}
+
+fn spi(record: &Sent) -> &Spi {
+    let SentKind::Spi { spi, .. } = &record.kind else {
+        panic!("an SPI record: {record:?}");
+    };
+    spi
+}
+
+#[test]
+fn a_burst_is_one_record_for_each_cs_and_dc_window() {
+    let words = command_then_data(0);
+    let run = run(armed(&words), 2_000, 2_000);
+    let dc_high = when(&run, DC, Drive::High);
+    let cs_high = when(&run, CS, Drive::High);
+    assert_eq!(run.records.len(), 2, "{:?}", run.records);
+    let [command, data] = &run.records[..] else {
+        unreachable!()
+    };
+    let expected = |bytes: &[u8], cs| Spi {
+        phases: Vec::new(),
+        lanes: Lanes::One,
+        data: bytes.into(),
+        clock_hz: 8_000_000,
+        cs,
+        miso: Miso::None,
+    };
+    assert_eq!(spi(command), &expected(&[0x2C], Cs::Held));
+    assert_eq!(spi(data), &expected(&[0x11, 0x22, 0x33], Cs::Released));
+    assert_eq!((command.end, data.end), (dc_high, cs_high));
+    assert!(command.start < command.end && dc_high < data.start);
+    assert_eq!((command.peripheral, command.pin), ("SPI", "PB2"));
+    let SentKind::Spi { pins, .. } = &data.kind else {
+        unreachable!()
+    };
+    assert_eq!(
+        *pins,
+        SpiPins {
+            cs: Some(port_index(CS)),
+            sclk: Some(port_index(SCK)),
+            data: [Some(port_index(MOSI)), Some(port_index(MISO)), None, None],
+        }
+    );
+    assert_eq!((changes(&run, SCK), changes(&run, MOSI)), (0, 0));
+}
+
+#[test]
+fn held_bytes_keep_every_other_pin_and_the_firmware_on_their_cycles() {
+    let words = command_then_data(0);
+    let held = run(armed(&words), 2_000, 2_000);
+    let edges = run(bridge(&words), 2_000, 2_000);
+    assert!(edges.records.is_empty());
+    assert_eq!(changes(&edges, SCK), 4 * 16);
+    assert_eq!(other_pins(&held), other_pins(&edges));
+}
+
+#[test]
+fn a_byte_goes_on_its_edges_unarmed_when_asked_or_in_a_mode_that_samples_falling() {
+    let words = command_then_data(0);
+    let mut asked = armed(&words);
+    asked.spi_edges(true);
+    let falling = armed(&command_then_data(CPHA));
+    for (label, bridge) in [("asked", asked), ("mode 1", falling)] {
+        let run = run(bridge, 2_000, 2_000);
+        assert!(run.records.is_empty(), "{label}: {:?}", run.records);
+        assert_eq!(changes(&run, SCK), 4 * 16, "{label}");
+    }
+}
+
+#[test]
+fn mode_3_and_lsb_first_hold_as_a_target_reads_them() {
+    let run = run(armed(&command_then_data(CPOL | CPHA | DORD)), 2_000, 2_000);
+    let data: Vec<&[u8]> = run.records.iter().map(|r| &spi(r).data[..]).collect();
+    assert_eq!(data, [&[0x34][..], &[0x88, 0x44, 0xCC][..]]);
+    // `SCK` rises once, to its idle level as the master starts.
+    assert_eq!((changes(&run, SCK), changes(&run, MOSI)), (1, 0));
+}
+
+#[test]
+fn split_runs_give_the_same_stops_and_records() {
+    let words = command_then_data(0);
+    let whole = run(armed(&words), 2_000, 2_000);
+    for step in [1, 3, 7, 16] {
+        assert_eq!(run(armed(&words), 2_000, step), whole, "step {step}");
+    }
+}
+
+#[test]
+fn a_byte_its_cs_rises_under_reaches_no_target() {
+    let mut words = setup(0);
+    // `CS` rises one cycle into the byte, before `SPIF`.
+    words.extend([
+        ldi(16, 0xAA),
+        out(16, SPDR_IO),
+        sbi(PORTB_IO, 2),
+        in_io(17, SPSR_IO),
+        sbrs(17, 7),
+        BACK_TO_POLL,
+    ]);
+    words.push(cbi(PORTB_IO, 2));
+    words.extend(send(0x55));
+    words.push(sbi(PORTB_IO, 2));
+    words.push(spin());
+    let run = run(armed(&words), 2_000, 2_000);
+    let data: Vec<&[u8]> = run.records.iter().map(|r| &spi(r).data[..]).collect();
+    assert_eq!(data, [&[0x55][..]]);
+}
+
+#[test]
+fn the_hold_outlasts_the_power_on_reset() {
+    let words = command_then_data(0);
+    let mut bridge = armed(&words);
+    bridge.power_on();
+    // Table 9-4 with `CKSEL0` 1 and `SUT` 11: 16K CK, 14 CK and 65 ms, then the program.
+    let start = 16_384 + 14 + 1_040_000;
+    let run = run(bridge, start + 2_000, start + 2_000);
+    assert_eq!(run.records.len(), 2, "{:?}", run.records);
+    // `SCK` goes from the reset's off to low once, as `DDRB` makes it an output.
+    assert_eq!(changes(&run, SCK), 1);
+}
