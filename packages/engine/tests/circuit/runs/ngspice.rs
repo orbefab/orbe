@@ -101,6 +101,7 @@ fn every_example_matches_its_ngspice_reference_within_a_tenth_of_a_percent() {
             "atmega-fade",
             "atmega-i2c-scan",
             "atmega-serial-echo",
+            "atmega-sh1106",
             "atmega-ws2812",
             "button-led",
             "ce-amp",

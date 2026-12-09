@@ -34,6 +34,7 @@ mod relay;
 pub(crate) mod run;
 mod serial_echo;
 mod session;
+mod sh1106;
 mod ssd1306;
 mod supply_cycling;
 mod supply_gate;
