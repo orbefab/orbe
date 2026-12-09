@@ -160,11 +160,13 @@
       "ratings": {
         "current": {
           "value": 0.6,
-          "unit": "A"
+          "unit": "A",
+          "basis": "peak"
         },
         "power": {
           "value": 0.5,
-          "unit": "W"
+          "unit": "W",
+          "basis": "peak"
         }
       }
     }

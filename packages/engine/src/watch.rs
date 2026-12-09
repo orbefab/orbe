@@ -126,6 +126,21 @@ impl Watches {
         )
     }
 
+    /// Each form and gate of every watch that reads one of `nodes`. A level can turn only where
+    /// one of them crosses 0.
+    pub(crate) fn reading(&self, nodes: &[Node]) -> Vec<Signal> {
+        let reads = |signal: &Signal| signal.terms.iter().any(|(node, _)| nodes.contains(node));
+        self.watches
+            .iter()
+            .filter(|watch| {
+                reads(&watch.rise) || reads(&watch.fall) || watch.gate.as_ref().is_some_and(reads)
+            })
+            .flat_map(|watch| [Some(&watch.rise), Some(&watch.fall), watch.gate.as_ref()])
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
     /// The watches of chip `slot`.
     pub(crate) fn of(&self, slot: usize) -> Range<usize> {
         self.by_chip[slot].clone()

@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 10000000000,
+      "max_step_ps": 10000000,
+      "grid_ps": 10000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "v5",
+    "pin",
+    "b",
+    "a",
+    "c"
+  ],
+  "parts": [
+    {
+      "name": "v5",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v5",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "vpin",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "pin",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 5,
+          "unit": "V"
+        },
+        "delay_ps": 100000000,
+        "width_ps": 500000000,
+        "period_ps": 1000000000
+      },
+      "series_resistance": {
+        "value": 25.0,
+        "unit": "ohm"
+      }
+    },
+    {
+      "name": "rb",
+      "kind": "resistor",
+      "pins": {
+        "a": "pin",
+        "b": "b"
+      },
+      "resistance": {
+        "value": 1000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "r_led",
+      "kind": "resistor",
+      "pins": {
+        "a": "v5",
+        "b": "a"
+      },
+      "resistance": {
+        "value": 220.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "led1",
+      "kind": "led",
+      "pins": {
+        "anode": "a",
+        "cathode": "c"
+      },
+      "saturation_current": {
+        "value": 6.711e-10,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 4.427,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 2.115,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": {
+          "value": 0.03,
+          "unit": "A",
+          "basis": "peak"
+        },
+        "power": {
+          "value": 0.075,
+          "unit": "W",
+          "basis": "peak"
+        }
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "npn",
+      "pins": {
+        "collector": "c",
+        "base": "b",
+        "emitter": "gnd"
+      },
+      "saturation_current": {
+        "value": 4.572e-14,
+        "unit": "A"
+      },
+      "forward_beta": {
+        "value": 218.8,
+        "unit": "1"
+      },
+      "reverse_beta": {
+        "value": 14.09,
+        "unit": "1"
+      },
+      "forward_emission": {
+        "value": 1.0,
+        "unit": "1"
+      },
+      "reverse_emission": {
+        "value": 1.0,
+        "unit": "1"
+      },
+      "early_voltage": {
+        "value": 100.0,
+        "unit": "V"
+      },
+      "base_resistance": {
+        "value": 3.909,
+        "unit": "ohm"
+      },
+      "collector_resistance": {
+        "value": 0.1523,
+        "unit": "ohm"
+      },
+      "emitter_resistance": {
+        "value": 0.3756,
+        "unit": "ohm"
+      },
+      "base_emitter_capacitance": {
+        "value": 2.5e-11,
+        "unit": "F"
+      },
+      "base_collector_capacitance": {
+        "value": 8e-12,
+        "unit": "F"
+      },
+      "forward_knee_current": {
+        "value": 0.57,
+        "unit": "A"
+      },
+      "ratings": {
+        "current": {
+          "value": 0.6,
+          "unit": "A",
+          "basis": "peak"
+        },
+        "power": {
+          "value": 0.5,
+          "unit": "W",
+          "basis": "peak"
+        }
+      }
+    }
+  ]
+}

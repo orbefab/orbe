@@ -107,28 +107,12 @@
         "current": {
           "value": 47,
           "unit": "A",
-          "basis": {
-            "sustained": {
-              "average": "rms",
-              "tau": {
-                "value": 0.0102,
-                "unit": "s"
-              }
-            }
-          }
+          "basis": "peak"
         },
         "power": {
           "value": 2.4,
           "unit": "W",
-          "basis": {
-            "sustained": {
-              "average": "mean",
-              "tau": {
-                "value": 0.0102,
-                "unit": "s"
-              }
-            }
-          }
+          "basis": "peak"
         }
       }
     },

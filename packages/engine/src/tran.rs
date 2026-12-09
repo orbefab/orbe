@@ -386,6 +386,12 @@ impl Breakpoints {
         edge.min(ramp_end)
     }
 
+    /// The earliest edge after `now`, the ramps after edges left out, which is at most `stop`.
+    pub(crate) fn next_edge_after(&mut self, netlist: &Netlist, now: Time) -> Time {
+        self.next_after(netlist, now);
+        self.edges.peek().map_or(self.stop, |&Reverse((at, _))| at)
+    }
+
     /// `changer`'s edge at `at`, which is before `stop`. A changer with an earlier entry waits on
     /// that earlier change, and its walk reaches `at` in turn. A changer whose existing entry is
     /// later moves forward to `at`, as when a second live input on the same part lands before

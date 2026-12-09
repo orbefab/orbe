@@ -1,0 +1,423 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 10000000000,
+      "max_step_ps": 10000000,
+      "grid_ps": 10000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "v12",
+    "pwm",
+    "g",
+    "d"
+  ],
+  "parts": [
+    {
+      "name": "v12",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v12",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 12.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 4037000000,
+            "level": {
+              "value": 12.05,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4087000000,
+            "level": {
+              "value": 12.1,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4137000000,
+            "level": {
+              "value": 12.15,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4187000000,
+            "level": {
+              "value": 12.2,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4237000000,
+            "level": {
+              "value": 12.25,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4287000000,
+            "level": {
+              "value": 12.3,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4337000000,
+            "level": {
+              "value": 12.35,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4387000000,
+            "level": {
+              "value": 12.4,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4437000000,
+            "level": {
+              "value": 12.45,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4487000000,
+            "level": {
+              "value": 12.5,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4537000000,
+            "level": {
+              "value": 12.55,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4587000000,
+            "level": {
+              "value": 12.6,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4637000000,
+            "level": {
+              "value": 12.65,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4687000000,
+            "level": {
+              "value": 12.7,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4737000000,
+            "level": {
+              "value": 12.75,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4787000000,
+            "level": {
+              "value": 12.8,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4837000000,
+            "level": {
+              "value": 12.85,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4887000000,
+            "level": {
+              "value": 12.9,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4937000000,
+            "level": {
+              "value": 12.95,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 4987000000,
+            "level": {
+              "value": 13.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5037000000,
+            "level": {
+              "value": 13.05,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5087000000,
+            "level": {
+              "value": 13.1,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5137000000,
+            "level": {
+              "value": 13.15,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5187000000,
+            "level": {
+              "value": 13.2,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5237000000,
+            "level": {
+              "value": 13.25,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5287000000,
+            "level": {
+              "value": 13.3,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5337000000,
+            "level": {
+              "value": 13.35,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5387000000,
+            "level": {
+              "value": 13.4,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5437000000,
+            "level": {
+              "value": 13.45,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5487000000,
+            "level": {
+              "value": 13.5,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5537000000,
+            "level": {
+              "value": 13.55,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5587000000,
+            "level": {
+              "value": 13.6,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5637000000,
+            "level": {
+              "value": 13.65,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5687000000,
+            "level": {
+              "value": 13.7,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5737000000,
+            "level": {
+              "value": 13.75,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5787000000,
+            "level": {
+              "value": 13.8,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5837000000,
+            "level": {
+              "value": 13.85,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5887000000,
+            "level": {
+              "value": 13.9,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5937000000,
+            "level": {
+              "value": 13.95,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 5987000000,
+            "level": {
+              "value": 14.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "vpwm",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "pwm",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 5,
+          "unit": "V"
+        },
+        "delay_ps": 100000000,
+        "width_ps": 500000000,
+        "period_ps": 1000000000
+      }
+    },
+    {
+      "name": "r_gate",
+      "kind": "resistor",
+      "pins": {
+        "a": "pwm",
+        "b": "g"
+      },
+      "resistance": {
+        "value": 245.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "r_l",
+      "kind": "resistor",
+      "pins": {
+        "a": "v12",
+        "b": "d"
+      },
+      "resistance": {
+        "value": 24.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": {
+          "value": 7.0,
+          "unit": "W",
+          "basis": "peak"
+        }
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d",
+        "gate": "g",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 12.5,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.8,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.01,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1.56e-09,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1.4e-10,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 2.6e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 47,
+          "unit": "A",
+          "basis": "peak"
+        },
+        "power": {
+          "value": 2.4,
+          "unit": "W",
+          "basis": "peak"
+        }
+      }
+    }
+  ]
+}

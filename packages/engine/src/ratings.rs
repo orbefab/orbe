@@ -603,35 +603,241 @@ fn judge_drive(drive: &mut CoilDrive, at: Time, first: Time, over_ps: Option<u64
     }
 }
 
+/// Which side of a threshold a rating warns on, for [`Selected`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Warns {
+    /// Over it.
+    Over,
+    /// Under it.
+    Under,
+    /// Neither, but crossing it changes what the rating holds: a supply's band, or the level a
+    /// regulator's output is read from.
+    Crossing,
+    /// Under it, while the reading is at or over `quiet`: the peak of a coil drive's pulse.
+    UnderWhenLoud { quiet: f64 },
+}
+
+/// One threshold of a reading in a [`Selected`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Threshold {
+    /// The reading's index in what [`Ratings::read_selected`] writes.
+    pub(crate) reading: usize,
+    pub(crate) value: f64,
+    pub(crate) warns: Warns,
+}
+
+/// Some parts' rated readings and their thresholds, as [`Ratings::select`] picks them. Each
+/// reading is one a rating judges a row by, read the same way, and each threshold one where it
+/// warns or changes what it holds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Selected {
+    readings: Vec<Selection>,
+    pub(crate) thresholds: Vec<Threshold>,
+    /// The gauges the readings read through.
+    gauges: Vec<usize>,
+    /// A rating it holds is checked on a sustained average, whose filter keeps the samples it
+    /// was fed.
+    pub(crate) sustained: bool,
+}
+
+impl Selected {
+    pub(crate) fn len(&self) -> usize {
+        self.readings.len()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Selection {
+    /// A watch's magnitude.
+    Magnitude(usize),
+    /// A window's pin over its chip's ground.
+    Pin(usize),
+    /// A window's pin over its chip's supply.
+    OverSupply(usize),
+    /// A supply pin over its ground.
+    Supply(usize),
+    /// How far into its current limit a regulator sits, negative off it.
+    Limit(usize),
+    /// A regulator's drop over the knee its output is read below.
+    Knee(usize),
+    /// A coil drive's `|v|`.
+    Drive(usize),
+    /// A supply ceiling's supply over ground.
+    Ceiling(usize),
+    /// The bias across a missing body diode.
+    Bias(usize),
+}
+
+/// The part a rating's reference names.
+fn owner(reference: &Ref) -> Option<&Name> {
+    match reference {
+        Ref::Part(name) | Ref::Pin(name, _) | Ref::Quantity(name, _) | Ref::Logic(name, _) => {
+            Some(name)
+        }
+        Ref::Net(_) | Ref::World(_) => None,
+    }
+}
+
 impl Ratings {
-    /// The watch of `quantity`'s power rating whose thermal filter takes the mean, if any.
-    pub(crate) fn heat_watch(&self, quantity: &Ref) -> Option<usize> {
-        self.watches.iter().position(|watch| {
-            watch.kind == RatingKind::Power
-                && watch.quantity == *quantity
-                && watch
-                    .heat
-                    .as_ref()
-                    .is_some_and(|heat| heat.filter.average == Average::Mean)
-        })
+    /// Every reading of the ratings of the parts `owns` names, with each threshold.
+    /// Temperatures, which a schedule sets and no row, are left out.
+    pub(crate) fn select(&self, owns: impl Fn(&Name) -> bool) -> Selected {
+        let mut selected = Selected::default();
+        let owned = |reference: &Ref| owner(reference).is_some_and(&owns);
+        let push = |selected: &mut Selected, reading: Selection, limits: &[(f64, Warns)]| {
+            let k = selected.readings.len();
+            selected.readings.push(reading);
+            for &(value, warns) in limits {
+                selected.thresholds.push(Threshold {
+                    reading: k,
+                    value,
+                    warns,
+                });
+            }
+        };
+        for (k, watch) in self.watches.iter().enumerate() {
+            if !owned(&watch.quantity) {
+                continue;
+            }
+            selected.sustained |= watch.heat.is_some();
+            if let Read::Gauge { gauge, .. } = watch.read
+                && !selected.gauges.contains(&gauge)
+            {
+                selected.gauges.push(gauge);
+            }
+            push(
+                &mut selected,
+                Selection::Magnitude(k),
+                &[(watch.limit, Warns::Over)],
+            );
+        }
+        for (k, window) in self.windows.iter().enumerate() {
+            if !owned(&window.pin) {
+                continue;
+            }
+            let mut limits = Vec::new();
+            if let Some(below) = window.below {
+                limits.push((-below, Warns::Under));
+            }
+            if let Some(Ceiling::Fixed(volts)) = window.above {
+                limits.push((volts, Warns::Over));
+            }
+            push(&mut selected, Selection::Pin(k), &limits);
+            if let Some(Ceiling::OverSupply(margin)) = window.above {
+                push(
+                    &mut selected,
+                    Selection::OverSupply(k),
+                    &[(margin, Warns::Over)],
+                );
+            }
+        }
+        for (k, supply) in self.supplies.iter().enumerate() {
+            if owned(&supply.pin) {
+                push(
+                    &mut selected,
+                    Selection::Supply(k),
+                    &[
+                        (SUPPLY_UNPOWERED_V, Warns::Crossing),
+                        (supply.min, Warns::Under),
+                    ],
+                );
+            }
+        }
+        for (k, limit) in self.limits.iter().enumerate() {
+            if owned(&limit.pin) {
+                push(&mut selected, Selection::Limit(k), &[(0.0, Warns::Over)]);
+                push(&mut selected, Selection::Knee(k), &[(0.0, Warns::Crossing)]);
+            }
+        }
+        for (k, drive) in self.drives.iter().enumerate() {
+            if owned(&drive.quantity) {
+                let quiet = DRIVE_QUIET_V;
+                push(
+                    &mut selected,
+                    Selection::Drive(k),
+                    &[
+                        (drive.min, Warns::UnderWhenLoud { quiet }),
+                        (drive.max, Warns::Over),
+                    ],
+                );
+            }
+        }
+        for (k, ceiling) in self.supply_ceilings.iter().enumerate() {
+            if owned(&ceiling.pin) {
+                push(
+                    &mut selected,
+                    Selection::Ceiling(k),
+                    &[(ceiling.max, Warns::Over)],
+                );
+            }
+        }
+        for (k, diode) in self.body_diodes.iter().enumerate() {
+            if owned(&diode.part) {
+                push(
+                    &mut selected,
+                    Selection::Bias(k),
+                    &[(diode.vf, Warns::Over)],
+                );
+            }
+        }
+        selected
     }
 
-    /// The level of watch `k`'s thermal filter at its last sample, in watt.
-    pub(crate) fn heat_at(&self, k: usize) -> f64 {
-        self.watches[k]
-            .heat
-            .as_ref()
-            .map_or(0.0, |heat| heat.filter.level)
-    }
-
-    /// The level of the thermal filter of the power rating on `quantity`, in watts.
-    #[cfg(test)]
-    pub(crate) fn heat_level(&self, quantity: &Ref) -> Option<f64> {
-        let watch = self
-            .watches
+    /// Each reading of `selected` on `row` at `at`, which `cores` and `states` were solved
+    /// with, into `out`, in its order.
+    pub(crate) fn read_selected(
+        &self,
+        selected: &Selected,
+        at: Time,
+        row: &[Finite],
+        cores: &[active::Core],
+        states: &[chip::State],
+        out: &mut Vec<f64>,
+    ) {
+        out.clear();
+        // Each gauge reads the row once, on a copy, as a sample inside a step does.
+        let gauges: Vec<Gauge> = selected
+            .gauges
             .iter()
-            .find(|watch| watch.kind == RatingKind::Power && watch.quantity == *quantity)?;
-        watch.heat.as_ref().map(|heat| heat.filter.level)
+            .map(|&k| {
+                let mut gauge = self.chips[k].clone();
+                gauge.read(at, row, &cores[gauge.active], states);
+                gauge
+            })
+            .collect();
+        let v = |column: usize| row[column].get();
+        for &reading in &selected.readings {
+            out.push(match reading {
+                Selection::Magnitude(k) => match self.watches[k].read {
+                    Read::Column(column) => v(column).abs(),
+                    Read::Gauge { gauge, k } => {
+                        let at = selected
+                            .gauges
+                            .iter()
+                            .position(|&g| g == gauge)
+                            .expect("each gauge a reading reads is selected");
+                        gauges[at].currents[k].abs()
+                    }
+                },
+                Selection::Pin(k) => {
+                    let window = &self.windows[k];
+                    v(window.column) - v(window.gnd)
+                }
+                Selection::OverSupply(k) => {
+                    let window = &self.windows[k];
+                    v(window.column) - v(window.vcc)
+                }
+                Selection::Supply(k) => self.supplies[k].read(row).0,
+                Selection::Limit(k) => self.limits[k].read(row).margin(),
+                Selection::Knee(k) => {
+                    let clamp = self.limits[k].read(row);
+                    clamp.drop - LIMIT_KNEE_FRACTION * clamp.vout
+                }
+                Selection::Drive(k) => v(self.drives[k].column).abs(),
+                Selection::Ceiling(k) => self.supply_ceilings[k].read(row).0,
+                Selection::Bias(k) => self.body_diodes[k].read(row).0,
+            });
+        }
     }
 
     /// `gates` is, by active slot, the index of its supply gate's state in a row's chip states.

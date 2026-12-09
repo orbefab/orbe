@@ -222,6 +222,8 @@ pub(crate) struct Landing {
     pub(crate) from: Option<Box<Accepted>>,
     /// The switch changes that restart made, recorded when the landing is accepted.
     switch_events: Vec<shortcut::SwitchEvent>,
+    /// The readings of each switch in the shortcut at `at`, which its guards checked.
+    switch_samples: shortcut::Samples,
 }
 
 /// What set a landing's step, for [`RunStats`].
@@ -681,24 +683,12 @@ impl Session {
         let ranges = Ranges::start(&stores, &start.iterate.solution);
         let switches = budget
             .shortcut
-            .then(|| shortcut::Switches::new(&circuit, &stores, &ratings, transient.stop))
+            .then(|| shortcut::Switches::new(&circuit, &stores, &ratings, *transient))
             .filter(|switches| !switches.is_empty());
-        let mut switch_log = Vec::new();
+        let switch_log = Vec::new();
         let held = match &switches {
             None => shortcut::Held::default(),
-            Some(switches) => {
-                let mut held = switches.start();
-                switches.enter(
-                    &mut held,
-                    &circuit,
-                    Time::ZERO,
-                    &start.iterate.solution,
-                    actives.cores(),
-                    &start.chips,
-                    &mut switch_log,
-                );
-                held
-            }
+            Some(switches) => switches.start(&circuit, actives.cores(), &start.chips),
         };
         let accepted = Accepted {
             at: Time::ZERO,
@@ -1216,12 +1206,6 @@ impl Session {
     /// The last HTTP exchange the router recorded.
     pub fn http_last(&self) -> Option<&orbe_net::HttpRecord> {
         self.http_log().last()
-    }
-
-    /// The level of the thermal filter of the power rating on `quantity`, in watts.
-    #[cfg(test)]
-    pub(crate) fn heat_level(&self, quantity: &Ref) -> Option<f64> {
-        self.ratings.heat_level(quantity)
     }
 
     /// The request body of the last HTTP exchange.
@@ -1822,16 +1806,31 @@ impl Session {
                             .levels(&converged.iterate.solution, Some(&from.levels));
                         (located, converged, levels)
                     };
+                    // The row holds the chip states it was solved with.
+                    let row = observe::observe(
+                        circuit,
+                        &self.columns,
+                        &converged.iterate.solution,
+                        at,
+                        Side::Before,
+                    )?;
                     // A guard that trips on the step locks its switch, and the step is solved
                     // again with full physics from a restart at the point it started from.
+                    let mut switch_samples = Vec::new();
                     if let Some(switches) = &self.switches {
-                        let trips = switches.check(
+                        let checked = switches.check(
                             &from.switches,
                             circuit,
+                            &self.ratings,
+                            at,
+                            &row,
+                            &from.iterate.solution,
                             &converged.iterate.solution,
                             cores,
                             &from.chips,
                         );
+                        let trips = checked.trips;
+                        switch_samples = checked.samples;
                         if !trips.is_empty() {
                             let mut held = from.switches.clone();
                             switches.lock(&mut held, &trips, circuit, from.at, &mut switch_events);
@@ -1853,14 +1852,6 @@ impl Session {
                             continue;
                         }
                     }
-                    // The row holds the chip states it was solved with.
-                    let row = observe::observe(
-                        circuit,
-                        &self.columns,
-                        &converged.iterate.solution,
-                        at,
-                        Side::Before,
-                    )?;
                     return Ok(Landing {
                         h,
                         at,
@@ -1876,6 +1867,7 @@ impl Session {
                         estimated: self.estimated && replaced.is_none(),
                         from: replaced,
                         switch_events,
+                        switch_samples,
                     });
                 }
                 Err(Failure::Singular { row }) => {
@@ -2001,6 +1993,20 @@ impl Session {
             self.actives.cores(),
             |k, output| self.actives.read(k, output),
         );
+        // Each switch's readings at the landing, read with the drive the step was solved with.
+        let ends = match &self.switches {
+            None => Vec::new(),
+            Some(switches) => switches.ends(
+                &accepted.switches,
+                std::mem::take(&mut landing.switch_samples),
+                &self.ratings,
+                landing.at,
+                &landing.row,
+                &landing.converged.iterate.solution,
+                self.actives.cores(),
+                &accepted.chips,
+            ),
+        };
         // A refused step ends on the accepted row, so it is not counted. The count is before
         // the restart solve, so a failed restart still includes the landing it ends on.
         let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
@@ -2033,6 +2039,7 @@ impl Session {
             estimated: _,
             from: _,
             switch_events: _,
+            switch_samples: _,
         } = landing;
         let circuit = &self.circuit;
         let stores = &self.stores;
@@ -2113,9 +2120,10 @@ impl Session {
             self.stats.restart_iterations += self.solver.solves.total() - solves;
             self.predictor.restarted();
             // Each guarded switch whose drive the edge moved flips. A guard that trips on the
-            // flip locks the switch, and the restart is solved again with its capacitances held.
-            // A restart with capacitances open that fails locks every switch still in the
-            // shortcut, and it is solved again on full physics.
+            // flip locks the switch, and a row inside the edge takes it out for this edge alone.
+            // Either way the restart is solved again with its capacitances held. A restart with
+            // capacitances open that fails locks every switch still in the shortcut, and it is
+            // solved again on full physics.
             let (held, restart_row, switch_state) = match &self.switches {
                 None => match held {
                     Ok((held, restart_row)) => (held, restart_row, shortcut::Held::default()),
@@ -2123,36 +2131,67 @@ impl Session {
                 },
                 Some(switches) => {
                     let mut prior = accepted.switches.clone();
+                    switches.step_end(
+                        &mut prior,
+                        circuit,
+                        at,
+                        &converged.iterate.solution,
+                        &row,
+                        &ends,
+                    );
+                    // How far ahead nothing else lands: no chip stop, no source's or contact's
+                    // edge and no declared input, out to the longest edge a flip may leave out.
+                    let ahead = match switches.reach(&prior, at) {
+                        None => at,
+                        Some(limit) => {
+                            let chips = self.actives.horizon(circuit, limit);
+                            let edge = self.breakpoints.next_edge_after(&circuit.netlist, at);
+                            let declared = self
+                                .declared
+                                .range(Time::from_ps(at.as_ps() + 1)..)
+                                .next()
+                                .map_or(limit, |(&input, _)| input);
+                            chips.min(edge).min(declared)
+                        }
+                    };
                     let mut solved = held;
-                    let mut rounds = 0;
+                    // Each round takes at least one more switch out of the shortcut, so the
+                    // rounds end.
                     loop {
-                        let trips = match solved {
+                        let (trips, out) = match solved {
                             Err(fault) if prior.dropped.is_empty() => {
                                 return self.ended(at, row, End::Fault(fault));
                             }
-                            Err(_) => switches.all_in(&prior, shortcut::Guard::Solve),
+                            Err(_) => (switches.all_in(&prior, shortcut::Guard::Solve), Vec::new()),
                             Ok((held, restart_row)) => {
-                                let flipped = switches.flips(
-                                    &prior,
-                                    circuit,
+                                let restart = shortcut::Restart {
                                     at,
-                                    &converged.iterate.solution,
-                                    &held.iterate.solution,
-                                    self.actives.cores(),
-                                    &held.chips,
-                                    &self.ratings,
-                                );
-                                if flipped.trips.is_empty() {
-                                    break (held, restart_row, flipped.held);
+                                    step: &converged.iterate.solution,
+                                    step_row: &row,
+                                    ends: &ends,
+                                    x: &held.iterate.solution,
+                                    row: &restart_row,
+                                    cores: self.actives.cores(),
+                                    chips: &held.chips,
+                                    ahead,
+                                };
+                                let flipped =
+                                    switches.flips(&prior, circuit, &self.ratings, &restart);
+                                if flipped.trips.is_empty() && flipped.out.is_empty() {
+                                    let mut state = flipped.held;
+                                    switches.restarted(
+                                        &mut state,
+                                        circuit,
+                                        &self.ratings,
+                                        &restart,
+                                    );
+                                    break (held, restart_row, state);
                                 }
-                                rounds += 1;
-                                match rounds > shortcut::CHATTER_ROUNDS {
-                                    false => flipped.trips,
-                                    true => switches.all_in(&prior, shortcut::Guard::Chatter),
-                                }
+                                (flipped.trips, flipped.out)
                             }
                         };
                         switches.lock(&mut prior, &trips, circuit, at, &mut self.switch_log);
+                        switches.step_out(&mut prior, &out);
                         solved = restart_solve(
                             circuit,
                             &mut self.solver,
@@ -2292,6 +2331,17 @@ impl Session {
             ) {
                 return self.ended(at, row, End::Fault(fault));
             }
+            let mut switch_state = accepted.switches.clone();
+            if let Some(switches) = &self.switches {
+                switches.step_end(
+                    &mut switch_state,
+                    circuit,
+                    at,
+                    &converged.iterate.solution,
+                    &row,
+                    &ends,
+                );
+            }
             Accepted {
                 at,
                 past: if euler {
@@ -2309,43 +2359,18 @@ impl Session {
                 levels: levels.clone(),
                 reach,
                 cycles,
-                switches: accepted.switches.clone(),
+                switches: switch_state,
             }
         };
         let mut next = next;
-        if let Some(switches) = &self.switches {
-            // A power rating whose filter, with the most the edges left out may add, nears its
-            // limit locks its switch here, and the point is solved again with its capacitances
-            // held, so full physics makes any warning.
-            let trips = switches.heat_trips(&next.switches, at, &self.ratings);
-            if !trips.is_empty() {
-                let mut held = next.switches.clone();
-                switches.lock(&mut held, &trips, circuit, at, &mut self.switch_log);
-                next = match restart_falling_back(
-                    switches,
-                    circuit,
-                    &mut self.solver,
-                    &self.columns,
-                    stores,
-                    &next,
-                    held,
-                    self.actives.cores(),
-                    &self.budget,
-                    &mut self.switch_log,
-                ) {
-                    Ok(restarted) => restarted,
-                    Err(fault) => return self.ended(at, next.row, End::Fault(fault)),
-                };
-                self.plan = Plan::RESTART;
-                self.estimated = false;
-            }
+        // A switch that holds both its edges enters at a point that is not a restart.
+        if let (Some(switches), false) = (&self.switches, restart) {
             switches.enter(
                 &mut next.switches,
                 circuit,
                 at,
                 &next.iterate.solution,
-                self.actives.cores(),
-                &next.chips,
+                &ends,
                 &mut self.switch_log,
             );
         }

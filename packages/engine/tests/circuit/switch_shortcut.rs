@@ -1,12 +1,14 @@
 //! A transistor that is fully on or off runs as an exact switch behind `Session::open_shortcut`
-//! and `simulate_shortcut`. Each test compares a run against full physics or against the guard
-//! that should take it back there. The circuits are in `shortcut/<name>/netlist.json`.
+//! and `simulate_shortcut`. Each test compares a run against full physics: the same diagnostics
+//! exactly, time and message included, and each column's mean within 0.1% of its span. A switch
+//! that never enters runs full physics bit for bit. The circuits are in
+//! `shortcut/<name>/netlist.json`.
 
 use orbe_model::Time;
 
 use orbe_engine::diagnostic::Diagnostic;
 use orbe_engine::finite::Finite;
-use orbe_engine::name::{Name, Ref};
+use orbe_engine::name::{Name, Quantity, Ref};
 use orbe_engine::netlist::{self, Appended, Netlist};
 use orbe_engine::run_folder::Results;
 use orbe_engine::{
@@ -15,18 +17,14 @@ use orbe_engine::{
 
 const END: Time = Time::from_ps(u64::MAX);
 
-/// How close a locked run's means are to full physics once its lock is half the rest of the
-/// run behind it, as a share of each column's span. The lock started full physics from the
-/// switch's state in the shortcut, which left out the charge its capacitances moved.
-const AFTER_LOCK: f64 = 1e-3;
+/// The share of its span a column's mean over the run may move.
+const BAR: f64 = 1e-3;
 
-/// How close each of its rows is. An edge that starts a little apart is a large difference on
-/// the rows inside it.
-const AFTER_LOCK_ROW: f64 = 2e-2;
-
-/// How close each column's mean over the whole run is, as a share of its span, apart from the
-/// columns [`left_out`] names.
-const WHOLE_RUN: f64 = 1e-3;
+/// A column whose span over the run is at most this share of the widest span of any column in
+/// its unit holds only digits no reading shows: a gate's drive between edges, whose rows hold
+/// what a capacitance carries once quiet, nanovolts beside a 5 V drive. Its share of its own
+/// span says nothing.
+const RESIDUE: f64 = 1e-6;
 
 fn fixture(name: &str) -> Netlist {
     netlist::parse(&fixture_bytes(name)).unwrap()
@@ -48,10 +46,9 @@ fn shortcut(netlist: &Netlist) -> (Results, Vec<SwitchEvent>) {
     (results, session.switch_log().to_vec())
 }
 
-fn column<'r>(results: &'r Results, reference: &str) -> &'r [f64] {
+fn column<'r>(results: &'r Results, reference: &Ref) -> &'r [f64] {
     let trace = results.trace().unwrap();
-    let reference: Ref = reference.parse().unwrap();
-    let k = trace.columns().iter().position(|c| *c == reference);
+    let k = trace.columns().iter().position(|c| c == reference);
     trace.column(k.unwrap_or_else(|| panic!("no column {reference}")))
 }
 
@@ -59,124 +56,75 @@ fn mean(values: &[f64]) -> f64 {
     values.iter().sum::<f64>() / values.len() as f64
 }
 
-/// The largest difference of two runs of `reference` on rows at or after `from`, and the
-/// difference of their means over those rows, each over the span of the full run's whole
-/// column.
-fn worst(full: &Results, short: &Results, reference: &str, from: Time) -> (f64, f64) {
-    let time = full.trace().unwrap().time();
-    assert_eq!(time, short.trace().unwrap().time(), "row times");
-    let first = time.partition_point(|&t| t < from);
-    let (a, b) = (column(full, reference), column(short, reference));
-    let span =
-        a.iter().cloned().fold(f64::MIN, f64::max) - a.iter().cloned().fold(f64::MAX, f64::min);
-    let diff = a[first..]
-        .iter()
-        .zip(&b[first..])
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0, f64::max);
-    let means = (mean(&a[first..]) - mean(&b[first..])).abs();
-    (diff / span, means / span)
+fn span(values: &[f64]) -> f64 {
+    values.iter().copied().fold(f64::MIN, f64::max)
+        - values.iter().copied().fold(f64::MAX, f64::min)
 }
 
-/// Each diagnostic's code and refs, sorted. The shortcut may move a warning's time by an edge,
-/// a step or a period, which can put two warnings an edge apart in the other order, never what
-/// it warns about.
-fn findings(results: &Results) -> Vec<(String, Vec<Ref>)> {
-    let mut found: Vec<(String, Vec<Ref>)> = results
+/// A column's unit: volt, ampere or watt.
+fn unit(reference: &Ref) -> char {
+    match reference {
+        Ref::Quantity(_, Quantity::V) => 'V',
+        Ref::Quantity(_, Quantity::P) => 'W',
+        Ref::Quantity(..) => 'A',
+        _ => 'V',
+    }
+}
+
+/// Every diagnostic but the trace's own note of an interpolated row, which says where the
+/// solver stepped and nothing about the circuit.
+fn warnings(results: &Results) -> Vec<Diagnostic> {
+    results
         .diagnostics()
         .iter()
         .filter(|d| d.code() != "trace.row_interpolated")
-        .map(|d| (d.code().to_string(), d.refs()))
-        .collect();
-    found.sort();
-    found
+        .cloned()
+        .collect()
 }
 
-/// The columns the shortcut leaves out by design: the gate or base drive of each transistor,
-/// the parts and nets a gate reaches through resistors and sources, whose currents are the gate
-/// charge its dropped capacitances carried, and each transistor's own power, whose edge heat
-/// goes to its power rating instead.
-fn left_out(name: &str) -> Vec<String> {
-    let json: serde_json::Value = serde_json::from_slice(&fixture_bytes(name)).unwrap();
-    let parts = json["parts"].as_array().unwrap();
-    let pins = |part: &serde_json::Value| -> Vec<String> {
-        part["pins"]
-            .as_object()
-            .unwrap()
-            .values()
-            .map(|net| net.as_str().unwrap().to_string())
-            .collect()
+/// Each column's mean difference over the run as a share of its span in `full`, leaving out
+/// the columns [`RESIDUE`] names.
+fn means(full: &Results, short: &Results) -> Vec<(Ref, f64)> {
+    let trace = full.trace().unwrap();
+    assert_eq!(trace.time(), short.trace().unwrap().time(), "row times");
+    let widest = |u: char| {
+        trace
+            .columns()
+            .iter()
+            .filter(|reference| unit(reference) == u)
+            .map(|reference| span(column(full, reference)))
+            .fold(0.0, f64::max)
     };
-    let mut nets: Vec<String> = Vec::new();
+    let widest = ['V', 'A', 'W'].map(|u| (u, widest(u)));
     let mut out = Vec::new();
-    for part in parts {
-        let kind = part["kind"].as_str().unwrap();
-        if ["nmos", "pmos", "npn", "pnp"].contains(&kind) {
-            let gate = &part["pins"][if kind.ends_with("mos") {
-                "gate"
-            } else {
-                "base"
-            }];
-            nets.push(gate.as_str().unwrap().to_string());
-            out.push(format!("#{}.p", part["name"].as_str().unwrap()));
+    for reference in trace.columns() {
+        let (a, b) = (column(full, reference), column(short, reference));
+        let scale = widest
+            .iter()
+            .find(|(u, _)| *u == unit(reference))
+            .unwrap()
+            .1;
+        let span = span(a);
+        if span <= RESIDUE * scale {
+            continue;
         }
-    }
-    let mut next = 0;
-    while next < nets.len() {
-        let net = nets[next].clone();
-        next += 1;
-        out.push(format!("#net.{net}"));
-        for part in parts {
-            let kind = part["kind"].as_str().unwrap();
-            let on = pins(part);
-            if !["resistor", "voltage_source"].contains(&kind) || !on.contains(&net) {
-                continue;
-            }
-            let name = part["name"].as_str().unwrap();
-            for quantity in ["i", "v", "p"] {
-                out.push(format!("#{name}.{quantity}"));
-            }
-            for far in on {
-                if far != "gnd" && !nets.contains(&far) {
-                    nets.push(far);
-                }
-            }
-        }
+        out.push((reference.clone(), (mean(a) - mean(b)).abs() / span));
     }
     out
 }
 
-/// Each column's mean over the whole run within [`WHOLE_RUN`] of its span in `full`, apart
-/// from the columns [`left_out`] names and those whose span is rounding.
-fn whole_run_within_the_bar(name: &str, full: &Results, short: &Results) {
-    let skip = left_out(name);
-    let trace = full.trace().unwrap();
-    for reference in trace.columns() {
-        let reference = reference.to_string();
-        if skip.contains(&reference) {
-            continue;
-        }
-        let values = column(full, &reference);
-        let top = values.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        let span = values.iter().cloned().fold(f64::MIN, f64::max)
-            - values.iter().cloned().fold(f64::MAX, f64::min);
-        if span <= 1e-9 * top {
-            continue;
-        }
-        let (_, mean) = worst(full, short, &reference, Time::ZERO);
-        assert!(
-            mean <= WHOLE_RUN,
-            "{name}: mean {reference} over the run {mean}"
-        );
-    }
-}
-
-/// The two runs hold the same bits: every row, every column, every diagnostic.
+/// The two runs hold the same bits: every row, every column, every diagnostic and every
+/// observation.
 fn assert_same_bits(name: &str, full: &Results, short: &Results) {
     assert_eq!(
         full.diagnostics(),
         short.diagnostics(),
         "{name}: diagnostics"
+    );
+    assert_eq!(
+        format!("{:?}", full.observations()),
+        format!("{:?}", short.observations()),
+        "{name}: observations"
     );
     let (a, b) = (full.trace().unwrap(), short.trace().unwrap());
     assert_eq!(a.time(), b.time(), "{name}: row times");
@@ -187,15 +135,6 @@ fn assert_same_bits(name: &str, full: &Results, short: &Results) {
     }
 }
 
-fn locks(log: &[SwitchEvent]) -> Vec<(Time, &str, SwitchGuard)> {
-    log.iter()
-        .filter_map(|event| match event.change {
-            SwitchChange::Locked(guard) => Some((event.at, event.part.as_str(), guard)),
-            _ => None,
-        })
-        .collect()
-}
-
 fn entered(log: &[SwitchEvent]) -> Vec<&str> {
     log.iter()
         .filter(|event| matches!(event.change, SwitchChange::Entered(_)))
@@ -203,279 +142,232 @@ fn entered(log: &[SwitchEvent]) -> Vec<&str> {
         .collect()
 }
 
-/// A proxy runs the shortcut to its end with no lock, and matches full physics: each listed
-/// column's mean within `share` of it, its load current within 0.5% of its span on every row,
-/// and the same warnings about the same parts.
-fn matches_full_physics(name: &str, switches: &[&str], load: &str, means: &[&str], share: f64) {
+fn locks(log: &[SwitchEvent]) -> Vec<(&str, SwitchGuard)> {
+    log.iter()
+        .filter_map(|event| match event.change {
+            SwitchChange::Locked(guard) => Some((event.part.as_str(), guard)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `name` with the shortcut warns as full physics does, exactly, and each column's mean stays
+/// within [`BAR`] of its span. The record of its switches.
+fn matches_full_physics(name: &str) -> Vec<SwitchEvent> {
     let netlist = fixture(name);
     let full = orbe_engine::simulate(&netlist);
     let (short, log) = shortcut(&netlist);
-    let mut ran = entered(&log);
-    ran.sort_unstable();
-    assert_eq!(ran, switches, "{name}: switches that entered");
-    assert_eq!(locks(&log), [], "{name}: locks");
-    for reference in means {
-        let (a, b) = (
-            mean(column(&full, reference)),
-            mean(column(&short, reference)),
-        );
+    assert_eq!(warnings(&full), warnings(&short), "{name}: diagnostics");
+    for (reference, share) in means(&full, &short) {
         assert!(
-            (a - b).abs() <= share * a.abs(),
-            "{name}: mean {reference} {a} vs {b}"
+            share <= BAR,
+            "{name}: mean {reference} moved {share:e} of its span"
         );
     }
-    let load_worst = worst(&full, &short, load, Time::ZERO).0;
-    assert!(load_worst <= 5e-3, "{name}: {load} {load_worst}");
-    assert_eq!(findings(&full), findings(&short), "{name}: diagnostics");
-    whole_run_within_the_bar(name, &full, &short);
+    log
 }
 
-#[test]
-fn a_20khz_half_bridge_matches_full_physics() {
-    matches_full_physics(
-        "hb-20k-resistive",
-        &["q_hs", "q_ls"],
-        "#r_load.i",
-        &["#r_load.i", "#q_hs.id", "#vbus.p", "#q_hs.p"],
-        1e-3,
-    );
-}
-
-#[test]
-fn a_bjt_buzzer_driver_matches_full_physics() {
-    matches_full_physics(
-        "bjt-buzzer",
-        &["q1"],
-        "#bz1.i",
-        &["#bz1.i", "#q1.p", "#v5.p"],
-        1e-3,
-    );
-}
-
-/// `name` locks the `expect` switches with their guards, all at one time. Once the lock is half
-/// the rest of the run behind it, the run is full physics again: each column's mean within
-/// [`AFTER_LOCK`] of its span of the full run's, and every row within [`AFTER_LOCK_ROW`], apart
-/// from the columns [`left_out`] names, whose rows between edges hold the solver's last digits
-/// of a gate current. Over the whole run, before the lock included, each mean is within
-/// [`WHOLE_RUN`], and the run warns as full physics does.
-fn locks_back_to_full_physics(name: &str, expect: &[(&str, SwitchGuard)]) {
+/// `name`'s switch never enters, so its run is full physics bit for bit. The record of its
+/// switches, which holds at most a lock at its entry.
+fn never_enters(name: &str) -> Vec<SwitchEvent> {
     let netlist = fixture(name);
     let full = orbe_engine::simulate(&netlist);
     let (short, log) = shortcut(&netlist);
-    let got = locks(&log);
-    let at = got.first().map(|lock| lock.0).expect("a lock");
-    assert!(got.iter().all(|lock| lock.0 == at), "{name}: {got:?}");
-    let got: Vec<(&str, SwitchGuard)> = got.iter().map(|lock| (lock.1, lock.2)).collect();
-    assert_eq!(got, expect, "{name}");
-    let stop = full.trace().unwrap().time().last().copied().unwrap();
-    let settled = Time::from_ps(at.as_ps() + (stop.as_ps() - at.as_ps()) / 2);
-    let skip = left_out(name);
-    let trace = full.trace().unwrap();
-    for reference in trace.columns() {
-        let reference = reference.to_string();
-        if skip.contains(&reference) {
-            continue;
-        }
-        if column(&full, &reference)
-            .iter()
-            .all(|&v| v == column(&full, &reference)[0])
-        {
-            continue;
-        }
-        let (row, mean) = worst(&full, &short, &reference, settled);
-        assert!(
-            mean <= AFTER_LOCK,
-            "{name}: mean {reference} after the lock {mean}"
-        );
-        assert!(
-            row <= AFTER_LOCK_ROW,
-            "{name}: {reference} after the lock {row}"
-        );
-    }
-    assert_eq!(findings(&full), findings(&short), "{name}: diagnostics");
-    whole_run_within_the_bar(name, &full, &short);
-}
-
-/// Guard 1: a drive that leaves clearly on or off.
-#[test]
-fn a_drive_that_sags_locks_the_switch() {
-    locks_back_to_full_physics("switch-supply-sag", &[("q1", SwitchGuard::Drive)]);
-    locks_back_to_full_physics("bjt-linear-rb47k", &[("q1", SwitchGuard::Drive)]);
-}
-
-/// Guard 2: an edge longer than 1% of the shortest on or off span. Its bridge partner locks
-/// with it.
-#[test]
-fn a_slow_gate_locks_the_bridge() {
-    locks_back_to_full_physics(
-        "hb-20k-slow-gate",
-        &[("q_hs", SwitchGuard::Edge), ("q_ls", SwitchGuard::Partner)],
-    );
-}
-
-/// Guard 2: an edge that does not fit three times in the bridge's dead time. The switch that
-/// turns on locks, with its partner. The partner's own slow turn-off counts as much as the
-/// fast turn-on, and two switches the same drive flips at once have no dead time at all.
-#[test]
-fn a_short_dead_time_locks_the_bridge() {
-    let turning_on = [
-        ("q_ls", SwitchGuard::DeadTime),
-        ("q_hs", SwitchGuard::Partner),
-    ];
-    locks_back_to_full_physics("hb-20k-tight-dead-time", &turning_on);
-    locks_back_to_full_physics("hb-asymmetric-dead-time", &turning_on);
-    locks_back_to_full_physics("hb-zero-dead-time", &turning_on);
-}
-
-/// Guard 2 on the first flip: one slow turn-on through 1 Mohm, and gates whose turn-off delay
-/// moves the on-time.
-#[test]
-fn a_slow_or_lone_edge_locks_the_switch() {
-    for name in ["single-slow-flip", "slow-gate-delay", "slow-gate-490"] {
-        locks_back_to_full_physics(name, &[("q1", SwitchGuard::Edge)]);
-    }
-}
-
-/// Guard 4: both switches of a bridge on, and an overlap that pulls the on switch out of
-/// fully on.
-#[test]
-fn an_overlap_locks_the_bridge() {
-    locks_back_to_full_physics(
-        "hb-20k-low-bus-shoot-through",
-        &[
-            ("q_hs", SwitchGuard::ShootThrough),
-            ("q_ls", SwitchGuard::Partner),
-        ],
-    );
-    locks_back_to_full_physics(
-        "hb-20k-shoot-through",
-        &[("q_hs", SwitchGuard::Drive), ("q_ls", SwitchGuard::Partner)],
-    );
-}
-
-/// Guard 3: the power rating's filter, with the most the edges' heat may be, at 80% of the
-/// rating, at a flip or at any accepted point. On a 1 ms filter and a 100 ms period, the
-/// clamped inductive estimate of a resistive edge would have warned where full physics stays
-/// quiet. A switch held on whose conduction heats the filter past 80% locks while it is on.
-/// On `heat-one-step`, a 500 us pulse taken in one step locks at its end, and the slow
-/// turn-off that full physics then runs takes the filter to 1.07 W, under the 1.1 W rating:
-/// the filter holds no estimate of the turn-on's heat, so nothing there warns.
-#[test]
-fn edge_heat_near_the_rating_locks_the_switch() {
-    locks_back_to_full_physics("pwm-miller-60v", &[("q1", SwitchGuard::Heat)]);
-    locks_back_to_full_physics("short-tau-power", &[("q1", SwitchGuard::Heat)]);
-    locks_back_to_full_physics("on-heat", &[("q1", SwitchGuard::Heat)]);
-    locks_back_to_full_physics("heat-one-step", &[("q1", SwitchGuard::Heat)]);
-}
-
-/// Guard 1: a BJT whose high-injection roll-off keeps it in the forward-active region, its
-/// base-collector junction reverse biased, is not on, however low its forced beta.
-#[test]
-fn a_bjt_out_of_saturation_locks_the_switch() {
-    locks_back_to_full_physics("bjt-high-injection", &[("q1", SwitchGuard::Drive)]);
-}
-
-/// A restart that keeps locking switches: each lock holds a drain at its rail, which pulls the
-/// next switch over its current guard. After four rounds the rest lock together.
-#[test]
-fn a_restart_that_keeps_locking_locks_the_rest() {
-    locks_back_to_full_physics(
-        "chatter-cascade",
-        &[
-            ("q1", SwitchGuard::Current),
-            ("q2", SwitchGuard::Current),
-            ("q3", SwitchGuard::Current),
-            ("q4", SwitchGuard::Current),
-            ("q5", SwitchGuard::Chatter),
-            ("q6", SwitchGuard::Chatter),
-        ],
-    );
-}
-
-/// Guards 3 and 4: current at 80% of the current rating, and current back through an on switch.
-#[test]
-fn over_current_and_back_feed_lock_the_switch() {
-    locks_back_to_full_physics("switch-overcurrent", &[("q1", SwitchGuard::Current)]);
-    locks_back_to_full_physics("switch-backfeed", &[("q1", SwitchGuard::BackFeed)]);
-}
-
-/// `name` never enters, so its run is full physics bit for bit.
-fn never_enters(name: &str) {
-    let netlist = fixture(name);
-    let full = orbe_engine::simulate(&netlist);
-    let (short, log) = shortcut(&netlist);
-    assert_eq!(log, [], "{name}");
+    assert_eq!(entered(&log), [] as [&str; 0], "{name}");
     assert_same_bits(name, &full, &short);
+    log
 }
 
-/// A transistor with no stiff driver never enters, so its run is full physics bit for bit: an
-/// op-amp on the gate, a level shifter's gate on a rail with its source driven, a capacitor on
-/// the gate. Nor does one whose drain has no DC path to ground while the switches are off:
-/// a load between a high-side and a low-side switch, or the node under a cascode.
+/// One transistor switching a resistive load, a buzzer's coil resistance or an LED from a
+/// source runs the shortcut from the end of its second edge to the run's end.
 #[test]
-fn a_transistor_without_a_stiff_driver_runs_full_physics() {
-    for name in [
-        "lm358-gate",
-        "bss138-shifter",
-        "gate-capacitor",
-        "series-pair",
-        "cascode",
-    ] {
-        never_enters(name);
+fn a_single_switch_matches_full_physics() {
+    for name in ["bjt-buzzer", "rheostat-load", "bjt-led-pullup", "pwm-1khz"] {
+        let log = matches_full_physics(name);
+        assert_eq!(entered(&log), ["q1"], "{name}");
+        assert_eq!(locks(&log), [], "{name}");
     }
 }
 
-/// An inductor holds its current through an edge, so it holds no drain. A drain that only an
-/// inductor and diodes reach, a winding with a flyback diode or a bridge's load, never enters,
-/// and nor does one where a winding would ring against the dropped capacitance through the
-/// resistor across it. Without its capacitance the damped winding's turn-off kicks its 1.2 A
-/// into 2 kohm, where full physics rings below ground through the body diode.
+/// Each 100 Hz edge lands 1 us before a 100 us row, so the row after each edge falls inside
+/// it. That edge runs on full physics, and the switch comes back once it is quiet.
 #[test]
-fn a_drain_an_inductor_holds_runs_full_physics() {
+fn a_row_inside_an_edge_runs_that_edge_on_full_physics() {
+    let log = matches_full_physics("rows-inside-edges");
+    assert_eq!(entered(&log), ["q1"]);
+    assert_eq!(locks(&log), []);
+}
+
+/// An inductor or a relay's coil anywhere on the switch's circuit keeps it out: across the
+/// load's resistor, behind it, on the supply, sharing a supply that has its own resistance, and
+/// behind a relay's contact that connects it later. `pwm-1khz` is the same circuit without the
+/// coil, and enters.
+#[test]
+fn a_coil_on_the_circuit_keeps_the_switch_out() {
     for name in [
-        "hb-20k-fast",
+        "coil-parallel-resistor",
+        "coil-behind-resistor",
+        "coil-on-supply",
+        "relay-coil-shared-supply",
+        "relay-adds-coil",
+        "a1-rl-par-crit-rated",
+        "k-damped-inductor-r220",
+        "a5-relay-adds-L-630",
+        "k-buzzer-magR-12w5",
+        "inductive-single-off",
+        "damped-inductor-off",
+        "damped-inductor-rated",
+        "pwm-miller-60v-inductive",
         "motor-pwm-490",
         "motor-pwm-490-damped",
         "motor-rheostat",
-        "inductive-single-off",
-        "pwm-miller-60v-inductive",
-        "damped-inductor-off",
-        "damped-inductor-rated",
     ] {
-        never_enters(name);
+        assert_eq!(never_enters(name), [], "{name}");
     }
 }
 
-/// A switch whose drain another transistor shares that is not a switch never enters, since no
-/// guard sees that one's edges: a bootstrapped high-side NMOS, whose source is the drain of
-/// the low side, turns on 20 ns after the low side's slow turn-off and shoots 272 A through.
+/// A relay contact that connects a coil across the load later keeps the switch out, so the
+/// contact moves when full physics moves it.
 #[test]
-fn a_switch_whose_partner_is_not_one_runs_full_physics() {
-    never_enters("hb-nmos-high-side");
+fn a_contact_that_connects_a_coil_later_keeps_the_switch_out() {
+    assert_eq!(never_enters("a5-relay-adds-L-100"), []);
 }
 
-/// A drain that only a large resistor, an open switch or relay contact, or a switch that opens
-/// later holds settles through it for longer than an edge may take, so both switches of the
-/// series pair lock at their first flip, before full physics' charge lifts the drain past the
-/// body diode.
+/// A relay's coil on a loop of its own, which an ideal rail separates from the switch's, leaves
+/// the switch free, and its contact closing inside the run is an edge like any other.
 #[test]
-fn a_drain_a_weak_path_holds_locks_at_its_first_flip() {
+fn a_relay_coil_on_another_loop_leaves_the_switch_free() {
+    let log = matches_full_physics("relay-coil-other-loop");
+    assert_eq!(entered(&log), ["q1"]);
+    assert_eq!(locks(&log), []);
+}
+
+/// A transistor with another transistor on its circuit never enters: a half bridge, with or
+/// without dead time, with ratings on its supply and its diodes.
+#[test]
+fn a_half_bridge_never_enters() {
     for name in [
+        "k-hb-asym-first-period",
+        "hb-asymmetric-dead-time",
+        "hb-zero-dead-time",
+        "g-hb-vbus-peak-2a8",
+        "g-hb-dls-15ma",
+        "hb-nmos-high-side",
+    ] {
+        assert_eq!(never_enters(name), [], "{name}");
+    }
+}
+
+#[test]
+fn a_20khz_half_bridge_never_enters() {
+    for name in [
+        "hb-20k-resistive",
+        "hb-20k-fast",
+        "hb-20k-low-bus-shoot-through",
+        "hb-20k-shoot-through",
+        "hb-20k-slow-gate",
+        "hb-20k-tight-dead-time",
+    ] {
+        assert_eq!(never_enters(name), [], "{name}");
+    }
+}
+
+/// Nor does a series pair, a three-phase inverter, a cascode or a shared gate, nor a
+/// transistor with no stiff driver of its own: an op-amp, a level shifter or a capacitor on the
+/// gate.
+#[test]
+fn only_a_single_switch_enters() {
+    for name in [
+        "h-three-phase-resistive",
+        "series-pair",
         "series-pair-bleed-100k",
         "series-pair-bleed-10m",
-        "series-pair-open-switch",
         "series-pair-open-relay",
+        "series-pair-open-switch",
         "series-pair-switch-opens",
+        "cascode",
+        "chatter-cascade",
+        "lm358-gate",
+        "bss138-shifter",
+        "gate-capacitor",
     ] {
-        locks_back_to_full_physics(
-            name,
-            &[("qn", SwitchGuard::Edge), ("qp", SwitchGuard::Edge)],
-        );
+        assert_eq!(never_enters(name), [], "{name}");
     }
 }
 
-/// Guard 5: a watch on a switch's net runs it on full physics until the watch ends, and then
-/// it enters again.
+/// The first turn-on and turn-off run on full physics. A gate pulse shorter than its edge
+/// never turns the switch fully on, so no edge to on is measured and it never enters: one of
+/// 50 ns, and 100 kHz at 0.5% duty. Nor does a switch that never reaches clearly on, or one
+/// whose drive steps only once.
+#[test]
+fn the_first_edges_run_on_full_physics() {
+    for name in [
+        "glitch-50ns",
+        "pwm-100khz-half-percent",
+        "k-glitch-50ns-rated",
+        "k-pwm-100k-0.5pct-rated",
+        "bjt-high-injection",
+        "bjt-linear-rb47k",
+        "single-slow-flip",
+        "switch-backfeed",
+        "switch-supply-sag",
+    ] {
+        assert_eq!(never_enters(name), [], "{name}");
+    }
+}
+
+/// A rating checked on a sustained average keeps the switch out: the filter takes in each edge
+/// the shortcut leaves out, so once a lock hands the run back, it would cross at another time.
+/// Here the supply steps to 20 V at 30 ms and the load's 5 ms average crosses 7 W at 35.6 ms.
+/// The switch's own power and current, and a supply's current, are sustained by default.
+#[test]
+fn a_sustained_rating_keeps_the_switch_out() {
+    for name in [
+        "sustained-after-lock",
+        "slow-gate-delay",
+        "slow-gate-490",
+        "short-tau-power",
+        "heat-one-step",
+        "on-heat",
+        "pwm-miller-60v",
+        "switch-overcurrent",
+    ] {
+        assert_eq!(never_enters(name), [], "{name}");
+    }
+}
+
+/// A peak an edge puts over a rating keeps the switch out, on any part of its circuit and on
+/// a source that feeds it: the gate resistor's power at each edge, and the supply's current
+/// into a capacitor across the load. Both edges ran on full physics and warned there.
+#[test]
+fn a_peak_an_edge_reaches_keeps_the_switch_out() {
+    for name in ["edge-peak-rated", "supply-peak-rated"] {
+        let log = never_enters(name);
+        assert_eq!(locks(&log), [("q1", SwitchGuard::Rating)], "{name}");
+    }
+}
+
+/// Each guard that trips after the switch entered hands the run back to full physics, which
+/// then warns as full physics does: a drive that drops under the overdrive, current driven back
+/// through the switch, an LED whose slow tail still moves the switch after its entry, an off
+/// span too short for the edge, and a supply that has moved since the edges were measured.
+#[test]
+fn each_guard_locks_back_to_full_physics() {
+    for (name, guard) in [
+        ("drive-drops", SwitchGuard::Drive),
+        ("backfeed-after-entry", SwitchGuard::BackFeed),
+        ("bjt-led-series", SwitchGuard::Edge),
+        ("pwm-100hz-98pct", SwitchGuard::Edge),
+        ("supply-steps", SwitchGuard::Edge),
+    ] {
+        let log = matches_full_physics(name);
+        assert_eq!(entered(&log), ["q1"], "{name}");
+        assert_eq!(locks(&log), [("q1", guard)], "{name}");
+    }
+}
+
+/// A watch on a switch's net runs it on full physics until the watch ends, and then it enters
+/// again on the edges it measured.
 #[test]
 fn a_watch_runs_the_switch_on_full_physics() {
     let netlist = fixture("rheostat-load");
@@ -517,8 +409,8 @@ fn a_watch_runs_the_switch_on_full_physics() {
     assert!(matches!(changes[2], SwitchChange::Entered(_)));
 }
 
-/// `atmega-analog-serial` cut to 20 ms, with a switch from a pulse source pulling `load`
-/// through 10 kohm toward its drain.
+/// `atmega-analog-serial` cut to 20 ms, with `pwm-1khz` beside it and a 10 kohm resistor from
+/// its drain to `load`.
 fn chip_with_switch(load: &str) -> Netlist {
     let path = format!(
         "{}/tests/circuits/atmega-analog-serial/netlist.json",
@@ -530,8 +422,7 @@ fn chip_with_switch(load: &str) -> Netlist {
     transient["stop_ps"] = 20_000_000_000u64.into();
     transient["max_step_ps"] = 10_000_000u64.into();
     transient["grid_ps"] = 10_000_000u64.into();
-    let switch: serde_json::Value =
-        serde_json::from_slice(&fixture_bytes("switch-overcurrent")).unwrap();
+    let switch: serde_json::Value = serde_json::from_slice(&fixture_bytes("pwm-1khz")).unwrap();
     let parts = json["parts"].as_array_mut().unwrap();
     let nets: Vec<String> = switch["nets"]
         .as_array()
@@ -563,19 +454,21 @@ fn chip_with_switch(load: &str) -> Netlist {
     netlist::parse(&serde_json::to_vec(&json).unwrap()).unwrap()
 }
 
-/// Guard 6: a switch a resistor ties to a net a chip samples stays on full physics.
+/// A switch a resistor ties to a pin a chip samples as an analog input stays on full physics.
+/// One tied to a pin the chip reads as a level locks at its entry, since its edges move that
+/// level. One on a net of its own enters.
 #[test]
-fn a_switch_tied_to_a_sampled_pin_runs_full_physics() {
+fn a_switch_tied_to_a_chip_pin_runs_full_physics() {
     let run = |load: &str| {
-        let mut session = Session::open_shortcut(chip_with_switch(load)).unwrap();
-        assert_eq!(session.advance_to(END), Status::Stopped);
-        entered(session.switch_log())
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>()
+        let netlist = chip_with_switch(load);
+        let full = orbe_engine::simulate(&netlist);
+        let (short, log) = shortcut(&netlist);
+        assert_eq!(warnings(&full), warnings(&short), "{load}: diagnostics");
+        log
     };
-    assert_eq!(run("pc0"), [] as [String; 0]);
-    assert_eq!(run("sw_free"), ["sw_q1"]);
+    assert_eq!(run("pc0"), []);
+    assert_eq!(locks(&run("pd2")), [("sw_q1", SwitchGuard::Rating)]);
+    assert_eq!(entered(&run("sw_free")), ["sw_q1"]);
 }
 
 /// A seeded xorshift, so a failing run of calls replays.
@@ -678,13 +571,11 @@ fn split_reads_the_batch(seed: u64) {
         }
     }
     assert!(on_rows >= 3, "seed {seed:#x}: {on_rows} rows");
-    let warnings: Vec<Diagnostic> = results
-        .diagnostics()
-        .iter()
-        .filter(|d| d.code() != "trace.row_interpolated")
-        .cloned()
-        .collect();
-    assert_eq!(session.diagnostics(), warnings, "seed {seed:#x}: warnings");
+    assert_eq!(
+        session.diagnostics(),
+        warnings(&results),
+        "seed {seed:#x}: warnings"
+    );
 }
 
 /// A session on `name` advanced in seeded calls reads what one batch run holds: each row it
@@ -736,26 +627,24 @@ fn chunked_reads_the_batch(name: &str, seed: u64) {
         log,
         "{name} seed {seed:#x}: switch record"
     );
-    let warnings: Vec<Diagnostic> = results
-        .diagnostics()
-        .iter()
-        .filter(|d| d.code() != "trace.row_interpolated")
-        .cloned()
-        .collect();
-    assert_eq!(session.diagnostics(), warnings, "{name} seed {seed:#x}");
+    assert_eq!(
+        session.diagnostics(),
+        warnings(&results),
+        "{name} seed {seed:#x}"
+    );
 }
 
-/// Chunked calls read the batch through each kind of lock: at a flip, at a restart that keeps
-/// locking, and at an accepted point where conduction heats the rating.
+/// Chunked calls read the batch through an entry, through edges a row lands inside, and
+/// through each lock after an entry.
 #[test]
-fn chunked_calls_read_the_batch_through_each_lock() {
+fn chunked_calls_read_the_batch() {
     for (k, name) in [
-        "hb-zero-dead-time",
-        "series-pair-bleed-100k",
-        "short-tau-power",
-        "on-heat",
-        "chatter-cascade",
-        "slow-gate-490",
+        "pwm-1khz",
+        "rows-inside-edges",
+        "drive-drops",
+        "backfeed-after-entry",
+        "bjt-led-series",
+        "supply-steps",
     ]
     .into_iter()
     .enumerate()

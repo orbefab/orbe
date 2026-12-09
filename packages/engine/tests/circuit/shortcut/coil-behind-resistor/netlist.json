@@ -1,0 +1,151 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 10000000000,
+      "max_step_ps": 10000000,
+      "grid_ps": 10000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "v12",
+    "pwm",
+    "g",
+    "d",
+    "m"
+  ],
+  "parts": [
+    {
+      "name": "v12",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v12",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 12.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "vpwm",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "pwm",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 5,
+          "unit": "V"
+        },
+        "delay_ps": 100000000,
+        "width_ps": 500000000,
+        "period_ps": 1000000000
+      }
+    },
+    {
+      "name": "r_gate",
+      "kind": "resistor",
+      "pins": {
+        "a": "pwm",
+        "b": "g"
+      },
+      "resistance": {
+        "value": 245.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "r_l",
+      "kind": "resistor",
+      "pins": {
+        "a": "m",
+        "b": "d"
+      },
+      "resistance": {
+        "value": 24.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d",
+        "gate": "g",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 12.5,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.8,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.01,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1.56e-09,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1.4e-10,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 2.6e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 47,
+          "unit": "A",
+          "basis": "peak"
+        },
+        "power": {
+          "value": 2.4,
+          "unit": "W",
+          "basis": "peak"
+        }
+      }
+    },
+    {
+      "name": "l1",
+      "kind": "inductor",
+      "pins": {
+        "a": "v12",
+        "b": "m"
+      },
+      "inductance": {
+        "value": 0.001,
+        "unit": "H"
+      },
+      "series_resistance": {
+        "value": 1.0,
+        "unit": "ohm"
+      }
+    }
+  ]
+}
