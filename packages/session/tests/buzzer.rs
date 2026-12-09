@@ -27,10 +27,16 @@ fn catalog() -> Vec<(String, Vec<u8>)> {
     files
 }
 
+/// The committed image of the sketch `name`.
+fn image(name: &str) -> Vec<u8> {
+    std::fs::read(repo().join(format!("packages/engine/tests/firmware/sketch/{name}.hex"))).unwrap()
+}
+
 fn opened(hex: &str, parts: &str, wires: &str) -> Live {
-    let image =
-        std::fs::read(repo().join(format!("packages/engine/tests/firmware/sketch/{hex}.hex")))
-            .unwrap();
+    opened_image(hex, image(hex), parts, wires)
+}
+
+fn opened_image(hex: &str, image: Vec<u8>, parts: &str, wires: &str) -> Live {
     let block = std::fs::read(repo().join("blocks/nano-buzzer/block.jsonc")).unwrap();
     let scene = format!(
         r#"{{
@@ -647,7 +653,7 @@ fn a_drive_over_5_v_counts_while_it_sounds_and_not_while_it_rests() {
     assert_eq!(drive_over_ps(&mut live), after, "the rest counted");
 }
 
-/// The sketch `melody`'s xorshift32, from the same seed.
+/// The sketch `melody`'s xorshift32.
 struct Draw(u32);
 
 impl Draw {
@@ -663,12 +669,28 @@ impl Draw {
     }
 }
 
-/// What one of `melody`'s events plays: a timer frequency on a pin, or nothing.
+/// What one event of a sketch plays: a timer frequency on a pin, or nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Event {
-    Tone { hz: f64 },
+    Tone { pin: u8, hz: f64 },
     Pwm { pin: u8, duty: u8, hz: f64 },
     Rest,
+}
+
+impl Event {
+    fn pin(&self) -> Option<u8> {
+        match self {
+            Event::Tone { pin, .. } | Event::Pwm { pin, .. } => Some(*pin),
+            Event::Rest => None,
+        }
+    }
+
+    fn hz(&self) -> f64 {
+        match self {
+            Event::Tone { hz, .. } | Event::Pwm { hz, .. } => *hz,
+            Event::Rest => 0.0,
+        }
+    }
 }
 
 /// The frequency Timer2 plays for `tone(pin, f)`, as the AVR runtime 1.8.6 picks its prescaler
@@ -683,9 +705,22 @@ fn timer2(f: u32) -> f64 {
     16e6 / (2.0 * presc as f64 * (ocr + 1) as f64)
 }
 
-/// `melody`'s first `n` events, in the order it plays them.
-fn melody(n: usize) -> Vec<Event> {
-    let mut draw = Draw(0x2545_F491);
+/// The rate of `analogWrite` on `pin`. Timer0 runs fast PWM on D5 and D6, Timers 1 and 2
+/// phase-correct PWM on D9, D10, D3 and D11.
+fn pwm_hz(pin: u8) -> f64 {
+    if matches!(pin, 5 | 6) {
+        16e6 / 64.0 / 256.0
+    } else {
+        16e6 / 64.0 / 510.0
+    }
+}
+
+/// The seed the committed `melody` image draws from.
+const MELODY_SEED: u32 = 0x2545_F491;
+
+/// `melody`'s first `n` events from `seed`, in the order it plays them.
+fn melody(seed: u32, n: usize) -> Vec<Event> {
+    let mut draw = Draw(seed);
     let mut last: u32 = 440;
     let mut out = Vec::new();
     while out.len() < n {
@@ -708,18 +743,22 @@ fn melody(n: usize) -> Vec<Event> {
                 draw.below(296);
             }
         };
+        let tone = |f: u32| Event::Tone {
+            pin: 8,
+            hz: timer2(f),
+        };
         let event = if kind < 6 {
             last = pitch(&mut draw);
             length(&mut draw);
-            Event::Tone { hz: timer2(last) }
+            tone(last)
         } else if kind < 8 {
             last = pitch(&mut draw);
             length(&mut draw);
             length(&mut draw);
-            Event::Tone { hz: timer2(last) }
+            tone(last)
         } else if kind == 8 {
             length(&mut draw);
-            Event::Tone { hz: timer2(last) }
+            tone(last)
         } else if kind == 9 {
             let ratio = 2048 + draw.below(6144);
             let f = if draw.below(2) == 1 {
@@ -729,7 +768,7 @@ fn melody(n: usize) -> Vec<Event> {
             };
             last = f.clamp(31, 4000);
             length(&mut draw);
-            Event::Tone { hz: timer2(last) }
+            tone(last)
         } else if kind < 12 {
             if draw.below(4) != 0 {
                 draw.below(41);
@@ -741,53 +780,141 @@ fn melody(n: usize) -> Vec<Event> {
             let pin = [3, 5, 9][draw.below(3) as usize];
             let duty = [1, 4, 128, 254][draw.below(4) as usize];
             length(&mut draw);
-            // Timer0 runs fast PWM on D5, Timers 1 and 2 phase-correct PWM on D9 and D3.
-            let hz = if pin == 5 {
-                16e6 / 64.0 / 256.0
-            } else {
-                16e6 / 64.0 / 510.0
-            };
-            Event::Pwm { pin, duty, hz }
+            Event::Pwm {
+                pin,
+                duty,
+                hz: pwm_hz(pin),
+            }
         };
         out.push(event);
     }
     out
 }
 
+/// The `melody` image with the seed it draws from set to `seed`.
+fn melody_image(seed: u32) -> Vec<u8> {
+    let text = String::from_utf8(image("melody")).unwrap();
+    let mut records: Vec<Vec<u8>> = text
+        .lines()
+        .map(|line| {
+            let hex = line.trim().strip_prefix(':').unwrap();
+            (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect()
+        })
+        .collect();
+    // Each data byte as its record and its place in that record.
+    let places: Vec<(usize, usize)> = records
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| record[3] == 0)
+        .flat_map(|(k, record)| (4..4 + record[0] as usize).map(move |i| (k, i)))
+        .collect();
+    let bytes: Vec<u8> = places.iter().map(|&(k, i)| records[k][i]).collect();
+    let at: Vec<usize> = bytes
+        .windows(4)
+        .enumerate()
+        .filter(|(_, w)| *w == MELODY_SEED.to_le_bytes())
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(at.len(), 1, "the seed is not in the image once");
+    for (byte, &(k, i)) in seed.to_le_bytes().iter().zip(&places[at[0]..]) {
+        records[k][i] = *byte;
+        let n = records[k].len();
+        let sum = records[k][..n - 1]
+            .iter()
+            .fold(0u8, |sum, b| sum.wrapping_add(*b));
+        records[k][n - 1] = sum.wrapping_neg();
+    }
+    records
+        .iter()
+        .map(|record| {
+            let hex: String = record.iter().map(|b| format!("{b:02X}")).collect();
+            format!(":{hex}\n")
+        })
+        .collect::<String>()
+        .into_bytes()
+}
+
+/// The events of a sketch that plays a table of steps, `tone_cases` or `tone_stress`, from the
+/// table in its source.
+fn table(sketch: &str) -> Vec<Event> {
+    let source = std::fs::read_to_string(repo().join(format!(
+        "packages/engine/tests/firmware/sketch/{sketch}/{sketch}.ino"
+    )))
+    .unwrap();
+    source
+        .lines()
+        .filter_map(|line| {
+            let args = line.trim().strip_prefix("S(")?.strip_suffix("),")?;
+            let args: Vec<&str> = args.split(", ").collect();
+            let pin: u8 = args[1].parse().unwrap();
+            let a: u32 = args[2].parse().unwrap();
+            match args[0] {
+                "TONE" | "TONE_FOR" | "TONE_AT" => Some(Event::Tone { pin, hz: timer2(a) }),
+                "PWM" | "PWM_AT" => Some(Event::Pwm {
+                    pin,
+                    duty: a as u8,
+                    hz: pwm_hz(pin),
+                }),
+                "NO_TONE" | "PWM_OFF" | "HIGH_DC" => Some(Event::Rest),
+                "LOAD" => None,
+                op => panic!("{sketch} has no step {op}"),
+            }
+        })
+        .collect()
+}
+
 /// A pin edge, `true` for a rise.
 type Edge = (u64, bool);
 
-/// What a melody played: each event with when it began, each pin's edges, and each reading
-/// with its time.
-type Played = (Vec<(u64, Event)>, BTreeMap<u8, Vec<Edge>>, Vec<(u64, f64)>);
+/// What a sketch played: when each event began, each pin's edges, each reading with its time,
+/// and when the play ended.
+struct Played {
+    starts: Vec<u64>,
+    edges: BTreeMap<u8, Vec<Edge>>,
+    reads: Vec<(u64, f64)>,
+    end: u64,
+}
 
-/// Plays `melody` on the 2N2222 switch and reads `@bz.hz` every 1 ms until `n` events have
-/// started and the last has had 300 ms. Returns the events, each with when it began, the
-/// edges of D3, D5, D8 and D9, and each reading with its time.
-fn play_melody(n: usize) -> Played {
-    let mut live = opened(
-        "melody",
-        r#""rb": { "type": "resistor-axial", "resistance": "1k" },
+/// Plays `image` on the 2N2222 switch, with D3, D5, D8 and D9 each on its base through 1k.
+/// The sketch toggles D12 as each event starts. Steps `step_ps` at a time, and reads `@bz.hz`
+/// after each step when `read`, until `n` events have started and the last has had 300 ms.
+/// Without `read` the board plays alone, as the pins' edges do not depend on the circuit.
+fn play(image: Vec<u8>, n: usize, step_ps: u64, read: bool) -> Played {
+    let mut live = if !read {
+        opened_image("sketch", image, r#""bz": { "type": "buzzer-12mm" }"#, "")
+    } else {
+        opened_image(
+            "sketch",
+            image,
+            r#""rb": { "type": "resistor-axial", "resistance": "1k" },
           "r3": { "type": "resistor-axial", "resistance": "1k" },
           "r5": { "type": "resistor-axial", "resistance": "1k" },
           "r9": { "type": "resistor-axial", "resistance": "1k" },
           "rs": { "type": "resistor-axial", "resistance": "10" },
           "q1": { "type": "npn-2n2222-to92" },
           "bz": { "type": "buzzer-12mm" }"#,
-        r#"["nano.5V", "rs.a"], ["rs.b", "bz.+"], ["bz.-", "q1.collector"],
+            r#"["nano.5V", "rs.a"], ["rs.b", "bz.+"], ["bz.-", "q1.collector"],
            ["q1.emitter", "nano.GND"], ["nano.D8", "rb.a"], ["rb.b", "q1.base"],
            ["nano.D3", "r3.a"], ["r3.b", "q1.base"], ["nano.D5", "r5.a"], ["r5.b", "q1.base"],
            ["nano.D9", "r9.a"], ["r9.b", "q1.base"]"#,
-    );
+        )
+    };
+    let step = format!("step {}ns", step_ps / 1000);
     let mut starts = Vec::new();
     let mut edges: BTreeMap<u8, Vec<Edge>> = BTreeMap::new();
     let mut reads = Vec::new();
     let mut end = u64::MAX;
     loop {
-        let json = run(&mut live, "step 1ms").json();
+        let json = run(&mut live, &step).json();
         let data = &json["data"];
         assert_eq!(data["more"], 0, "a step left out edges: {data}");
         for change in data["changes"].as_array().unwrap() {
+            if change["kind"] != "edge" {
+                continue;
+            }
             let at = change["at_ps"].as_u64().unwrap();
             let high = change["level"] == "high";
             let pin = change["ref"].as_str().unwrap();
@@ -796,12 +923,14 @@ fn play_melody(n: usize) -> Played {
                 .and_then(|d| d.parse::<u8>().ok())
             {
                 Some(12) => starts.push(at),
-                Some(d) => edges.entry(d).or_default().push((at, high)),
-                None => {}
+                Some(d @ (3 | 5 | 8 | 9)) => edges.entry(d).or_default().push((at, high)),
+                _ => {}
             }
         }
-        let now = data["from_ps"].as_u64().unwrap() + 1_000_000_000;
-        reads.push((now, hz(&mut live)));
+        let now = data["from_ps"].as_u64().unwrap() + step_ps;
+        if read {
+            reads.push((now, hz(&mut live)));
+        }
         if starts.len() >= n && end == u64::MAX {
             end = now + 300_000_000_000;
         }
@@ -809,78 +938,181 @@ fn play_melody(n: usize) -> Played {
             break;
         }
     }
-    let events = melody(starts.len());
-    (starts.into_iter().zip(events).collect(), edges, reads)
+    Played {
+        starts,
+        edges,
+        reads,
+        end,
+    }
 }
 
-/// When a note that starts at `from` must read, before `until`: the end of its first full
-/// cycle, rise to rise on its pin. A tone's first full cycle starts after `tone()` has set the
-/// timer, which takes it under 400 us, so its start pulse begins no cycle. PWM, whose high and
-/// low differ, reads from the end of its second full cycle: the first whose high and low
-/// repeat the cycle before, within 1% of the period. `analogWrite` can start part way through
-/// a cycle.
-fn first_cycle(edges: &[Edge], from: u64, until: u64, pwm: Option<f64>) -> Option<u64> {
-    let set = if pwm.is_none() {
-        from + 400_000_000
-    } else {
-        from
-    };
+/// How far an interrupt can move a cycle of `tone()`: the rise that ends it comes late by up to
+/// this, as the interrupt that toggles the pin waits for another to return.
+const INTERRUPT_PS: u64 = 8_000_000;
+
+/// Each full cycle of a pin's edges from `from` to before `until`, as its rise, fall and next
+/// rise.
+fn cycles(edges: &[Edge], from: u64, until: u64) -> Vec<(u64, u64, u64)> {
     let after: Vec<Edge> = edges
         .iter()
         .copied()
-        .filter(|(at, _)| *at >= set && *at < until)
+        .filter(|(at, _)| *at >= from && *at < until)
         .collect();
-    // Each full cycle as its rise, its fall and the next rise.
-    let cycles: Vec<(u64, u64, u64)> = after
+    after
         .windows(3)
         .filter(|w| w[0].1 && !w[1].1 && w[2].1)
         .map(|w| (w[0].0, w[1].0, w[2].0))
-        .collect();
-    let Some(hz) = pwm else {
-        return cycles.first().map(|c| c.2);
-    };
-    let close = |a: u64, b: u64| a.abs_diff(b) as f64 <= 0.01e12 / hz;
-    cycles
-        .windows(2)
-        .find(|pair| {
-            let (a, b) = (pair[0], pair[1]);
-            close(a.1 - a.0, b.1 - b.0) && close(a.2 - a.1, b.2 - b.1)
-        })
-        .map(|pair| pair[1].2)
+        .collect()
 }
 
-/// Checks each reading against the acceptance rule. Returns each sample that breaks it.
+/// When a note that starts at `from` must read, from its pin's edges before `until`: the end
+/// of its `nth` full cycle, rise to rise, whose high and low are each half the note's period
+/// within 0.25% of the period, as edges no interrupt moved leave them, or whose high and low
+/// repeat the cycle before within 0.25% of the period and whose period is the note's within
+/// 0.5%, as PWM's do.
+fn first_cycle(edges: &[Edge], from: u64, until: u64, hz: f64, nth: usize) -> Option<u64> {
+    let period = 1e12 / hz;
+    let cycles = cycles(edges, from, until);
+    let tol = 0.0025 * period;
+    let part = |(rise, fall, next): (u64, u64, u64)| ((fall - rise) as f64, (next - fall) as f64);
+    (0..cycles.len())
+        .filter(|&k| {
+            let (high, low) = part(cycles[k]);
+            let clean = (high - period / 2.0).abs() <= tol && (low - period / 2.0).abs() <= tol;
+            let repeats = k > 0 && {
+                let (h, l) = part(cycles[k - 1]);
+                (high - h).abs() <= tol
+                    && (low - l).abs() <= tol
+                    && (high + low - period).abs() <= 2.0 * tol
+            };
+            clean || repeats
+        })
+        .nth(nth - 1)
+        .map(|k| cycles[k].2)
+}
+
+/// Each pin's first cycles: a full cycle whose rise came after the pin was still for longer
+/// than the cycle. Each is its period and the time from its end to the end of the pin's next
+/// full cycle, or on to the pin's rest when none follows, while it may read.
+fn first_cycles(edges: &BTreeMap<u8, Vec<Edge>>) -> Vec<(f64, u64, u64)> {
+    let mut out = Vec::new();
+    for own in edges.values() {
+        for (k, w) in own.windows(3).enumerate() {
+            let [(rise, true), (fall, false), (next, true)] = *w else {
+                continue;
+            };
+            let still = k.checked_sub(1).map_or(u64::MAX, |b| rise - own[b].0);
+            if still <= next - rise {
+                continue;
+            }
+            let until = match own.get(k + 3..k + 5) {
+                Some([(_, false), (end, true)]) => *end,
+                _ => u64::MAX,
+            };
+            let _ = fall;
+            out.push((1e12 / (next - rise) as f64, next, until));
+        }
+    }
+    out
+}
+
+/// Checks each reading against the promise in `tone.rs`. At every sample the reading is 0,
+/// the note now playing, the note before it, or the last note before it that played a full
+/// cycle within 0.5% of its pitch, within 0.5%. `tone()` again at the same pitch is the same
+/// note.
+/// From the end of the note's first full cycle, as [`first_cycle`] finds it, to its last edge,
+/// it is the note. A note within [`INTERRUPT_PS`] a cycle of the note before it on the same pin,
+/// with no rest between, reads from the end of its second such cycle instead. A pin's first
+/// cycle after it was still may read its own pitch until the pin's next cycle ends. A note
+/// above 20 kHz is not heard, so there it is 0. 17 ms after the last edge on any pin it is 0.
+/// Returns each sample that breaks the promise.
 fn judge(
     events: &[(u64, Event)],
     edges: &BTreeMap<u8, Vec<Edge>>,
     reads: &[(u64, f64)],
 ) -> Vec<String> {
+    judge_each(events, edges, reads)
+        .into_iter()
+        .filter_map(|(why, _)| why)
+        .collect()
+}
+
+/// Why a reading breaks the promise, if it does, and the pitch of the note now playing and of
+/// the note before it, if a note plays and the drive has not stopped.
+type Verdict = (Option<String>, Option<(f64, f64)>);
+
+/// The first build's readings, and whether each breaks the promise.
+type Baseline = (Vec<(u64, f64)>, Vec<bool>);
+
+/// For each reading, its [`Verdict`], as [`judge`] finds.
+fn judge_each(
+    events: &[(u64, Event)],
+    edges: &BTreeMap<u8, Vec<Edge>>,
+    reads: &[(u64, f64)],
+) -> Vec<Verdict> {
     const REST: u64 = 17_000_000_000;
-    let pin_of = |event: &Event| match event {
-        Event::Tone { .. } => Some(8),
-        Event::Pwm { pin, .. } => Some(*pin),
-        Event::Rest => None,
-    };
-    let rate = |event: &Event| match event {
-        Event::Tone { hz } | Event::Pwm { hz, .. } => *hz,
-        Event::Rest => 0.0,
-    };
-    // For each sounding event: its start, the next event's start, its rate, when it must read
-    // if it plays that long, and its last edge before the next event.
+    // For each sounding event: its start, the next event's start, what it sounds as, when it
+    // must read if it plays that long, and its last edge before the next event.
     struct Note {
         from: u64,
         to: u64,
         hz: f64,
         heard: Option<u64>,
+        sounded: bool,
         last_edge: Option<u64>,
         event: Event,
     }
-    let mut notes = Vec::new();
-    for (k, (from, event)) in events.iter().enumerate() {
-        let Some(pin) = pin_of(event) else { continue };
+    // `tone()` again at the same pitch while it plays goes on without a break, so it is the
+    // same note.
+    let mut events = events.to_vec();
+    events.dedup_by(|b, a| {
+        let Event::Tone { pin, hz } = a.1 else {
+            return false;
+        };
+        let own = edges.get(&pin).map(Vec::as_slice).unwrap_or(&[]);
+        let playing = own
+            .iter()
+            .rev()
+            .find(|(at, _)| *at < b.0)
+            .is_some_and(|(at, _)| (b.0 - at) as f64 <= 1e12 / hz);
+        b.1 == a.1 && playing
+    });
+    let mut notes: Vec<Note> = Vec::new();
+    for (k, (start, event)) in events.iter().enumerate() {
+        let Some(pin) = event.pin() else { continue };
         let to = events.get(k + 1).map_or(u64::MAX, |(at, _)| *at);
         let own = edges.get(&pin).map(Vec::as_slice).unwrap_or(&[]);
-        let heard = first_cycle(own, *from, to, (pin != 8).then(|| rate(event)));
+        // The drive changes at its first edge, which comes some microseconds after the mark.
+        let from = &own
+            .iter()
+            .map(|(at, _)| *at)
+            .find(|at| at >= start && *at < to)
+            .unwrap_or(*start);
+        // The note before on this pin, when the pin has not rested since.
+        let still = own
+            .iter()
+            .rev()
+            .find(|(at, _)| at < from)
+            .is_none_or(|(at, _)| from - at > REST);
+        let close = !still
+            && notes
+                .iter()
+                .rev()
+                .find(|n| n.event.pin() == Some(pin))
+                .is_some_and(|n| {
+                    let before = n.event.hz();
+                    before > 0.0 && (1e12 / before - 1e12 / event.hz()).abs() <= INTERRUPT_PS as f64
+                });
+        let heard = first_cycle(own, *from, to, event.hz(), if close { 2 } else { 1 });
+        // Whether it played a full cycle within 0.5% of its pitch, which can read.
+        // A cycle that starts before the next event can end after it, as the timer's new
+        // setting takes a toggle to show.
+        let sounded = cycles(own, *from, to.saturating_add(100_000_000_000))
+            .iter()
+            .take_while(|&&(rise, _, _)| rise < to)
+            .any(|&(rise, _, next)| {
+                ((next - rise) as f64 - 1e12 / event.hz()).abs() <= 0.005e12 / event.hz()
+            });
         let last_edge = own
             .iter()
             .filter(|(at, _)| *at >= *from && *at < to)
@@ -889,35 +1121,41 @@ fn judge(
         notes.push(Note {
             from: *from,
             to,
-            hz: rate(event),
+            hz: if event.hz() > 20_000.0 {
+                0.0
+            } else {
+                event.hz()
+            },
             heard,
+            sounded,
             last_edge,
             event: *event,
         });
     }
+    let firsts = first_cycles(edges);
     let all: Vec<u64> = {
         let mut all: Vec<u64> = edges.values().flatten().map(|(at, _)| *at).collect();
         all.sort_unstable();
         all
     };
     let near = |got: f64, want: f64| (got - want).abs() <= 0.005 * want;
-    let mut bad = Vec::new();
+    let mut out = Vec::new();
     for &(now, got) in reads {
         let moved = all.partition_point(|at| *at <= now);
         let idle = moved == 0 || now - all[moved - 1] > REST;
         let cur = notes.iter().rposition(|n| n.from <= now);
+        let first = || {
+            firsts
+                .iter()
+                .any(|&(hz, from, until)| from <= now && now < until && near(got, hz))
+        };
         let why = if idle {
             (got != 0.0).then(|| "the drive has stopped".to_string())
         } else if let Some(c) = cur {
             let note = &notes[c];
-            // The note that was playing, and the last one heard when that one never was.
             let before = [
                 c.checked_sub(1).map(|b| notes[b].hz),
-                notes[..c]
-                    .iter()
-                    .rev()
-                    .find(|n| n.heard.is_some())
-                    .map(|n| n.hz),
+                notes[..c].iter().rev().find(|n| n.sounded).map(|n| n.hz),
             ];
             let due = note.heard.is_some_and(|h| now >= h)
                 && note.last_edge.is_some_and(|last| now <= last)
@@ -927,37 +1165,305 @@ fn judge(
             } else if got != 0.0
                 && !near(got, note.hz)
                 && !before.iter().flatten().any(|b| near(got, *b))
+                && !first()
             {
                 Some(format!("{:?} plays, {before:?} before it", note.event))
             } else {
                 None
             }
         } else {
-            (got != 0.0).then(|| "nothing has played".to_string())
+            (got != 0.0 && !first()).then(|| "nothing has played".to_string())
         };
-        if let Some(why) = why {
-            bad.push(format!("{:.3} ms read {got}: {why}", now as f64 / 1e9));
-        }
+        let playing = cur
+            .filter(|_| !idle)
+            .map(|c| (notes[c].hz, c.checked_sub(1).map_or(0.0, |b| notes[b].hz)))
+            .filter(|(hz, _)| *hz > 0.0);
+        out.push((
+            why.map(|why| format!("{:.3} ms read {got}: {why}", now as f64 / 1e9)),
+            playing,
+        ));
     }
-    bad
+    out
 }
 
+/// Plays the committed `melody` image's first `n` events, reads `@bz.hz` every 1 ms, and
+/// checks each reading against the promise.
 fn random_melodies(n: usize) {
-    let (events, edges, reads) = play_melody(n);
-    let bad = judge(&events, &edges, &reads);
+    let played = play(image("melody"), n, 1_000_000_000, true);
+    let events = melody(MELODY_SEED, played.starts.len());
+    let events: Vec<(u64, Event)> = played.starts.iter().copied().zip(events).collect();
+    let bad = judge(&events, &played.edges, &played.reads);
     let shown: Vec<&String> = bad.iter().take(40).collect();
     assert!(
         bad.is_empty(),
         "{} of {} readings break the rule:\n{shown:#?}",
         bad.len(),
-        reads.len()
+        played.reads.len()
     );
 }
 
-/// The first 14 events of `melody`, about 1 s of play.
+/// The first 14 events of `melody` and the 300 ms after. `scripts/tone-cases.sh` plays more.
 #[test]
 fn random_melodies_read_only_the_notes_played() {
     random_melodies(14);
+}
+
+/// A case `scripts/tone-cases.sh` records: `melody` from a seed for a count of events, or a
+/// sketch that plays a table of steps.
+struct Case {
+    name: String,
+    image: Vec<u8>,
+    melody: Option<(u32, usize)>,
+}
+
+impl Case {
+    /// The case's first `n` events, or all of its table.
+    fn events(&self, n: usize) -> Vec<Event> {
+        match self.melody {
+            Some((seed, _)) => melody(seed, n),
+            None => table(&self.name),
+        }
+    }
+
+    /// How many events it plays before its last 300 ms.
+    fn count(&self) -> usize {
+        match self.melody {
+            Some((_, n)) => n,
+            None => table(&self.name).len(),
+        }
+    }
+}
+
+/// The cases in `TONE_CASES`, such as `melody:2545F491:200,tone_cases`.
+fn harness_cases() -> Vec<Case> {
+    let list = std::env::var("TONE_CASES").unwrap_or_else(|_| {
+        "melody:2545F491:200,melody:2545F491:600,melody:00000001:300,melody:12345678:300,\
+         melody:A5A5A5A5:300,melody:CAFEBABE:300,melody:DEADBEEF:300,melody:0BADF00D:400,\
+         melody:13579BDF:400,melody:27182818:400,melody:31415926:400,melody:600DCAFE:400,\
+         melody:FEEDFACE:400,melody:C0FFEE11:300,melody:BEEF1234:300,melody:1F2E3D4C:300,\
+         melody:7777AAAA:300,tone_cases,tone_stress"
+            .to_string()
+    });
+    list.split(',')
+        .map(|case| {
+            let parts: Vec<&str> = case.split(':').collect();
+            match parts[..] {
+                ["melody", seed, n] => {
+                    let seed = u32::from_str_radix(seed, 16).unwrap();
+                    let n: usize = n.parse().unwrap();
+                    Case {
+                        name: format!("melody-{seed:08x}-{n}"),
+                        image: melody_image(seed),
+                        melody: Some((seed, n)),
+                    }
+                }
+                [sketch @ ("tone_cases" | "tone_stress")] => Case {
+                    name: sketch.to_string(),
+                    image: image(sketch),
+                    melody: None,
+                },
+                _ => panic!("no case {case}"),
+            }
+        })
+        .collect()
+}
+
+fn harness_dir() -> PathBuf {
+    PathBuf::from(std::env::var("TONE_CASES_DIR").expect("TONE_CASES_DIR names the folder"))
+}
+
+/// Records each case's events and edges to `TONE_CASES_DIR/<case>.edges`, for
+/// `scripts/tone-cases.sh` to replay through `hz` and judge. With `TONE_CASES_LIVE` set, it also
+/// plays each case on the circuit and keeps what this build's live session read every 1 ms as
+/// `<case>.live.reads`, which the replay's readings at the same times should match.
+#[test]
+#[ignore = "a harness that scripts/tone-cases.sh runs"]
+fn record_tone_cases() {
+    use std::fmt::Write as _;
+    let dir = harness_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    for case in harness_cases() {
+        let name = &case.name;
+        let live = dir.join(format!("{name}.live.reads"));
+        if std::env::var_os("TONE_CASES_LIVE").is_some() && !live.exists() {
+            let played = play(case.image.clone(), case.count(), 1_000_000_000, true);
+            let mut out = String::new();
+            for (at, hz) in played.reads {
+                let _ = writeln!(out, "{at} {hz}");
+            }
+            std::fs::write(&live, out).unwrap();
+        }
+        let path = dir.join(format!("{name}.edges"));
+        if path.exists() {
+            continue;
+        }
+        // A step lists at most 20 edges, and the tables send on the serial port.
+        let step = if case.melody.is_none() {
+            100_000_000
+        } else {
+            250_000_000
+        };
+        let played = play(case.image.clone(), case.count(), step, false);
+        let events = case.events(played.starts.len());
+        assert!(
+            events.len() >= played.starts.len(),
+            "{name} marked more events than it has"
+        );
+        let mut out = String::new();
+        for (at, event) in played.starts.iter().zip(&events) {
+            let _ = match event {
+                Event::Tone { pin, hz } => writeln!(out, "event {at} tone {pin} {hz}"),
+                Event::Pwm { pin, duty, hz } => writeln!(out, "event {at} pwm {pin} {duty} {hz}"),
+                Event::Rest => writeln!(out, "event {at} rest"),
+            };
+        }
+        for (pin, edges) in &played.edges {
+            for (at, high) in edges {
+                let _ = writeln!(out, "edge {pin} {at} {}", u8::from(*high));
+            }
+        }
+        let _ = writeln!(out, "end {}", played.end);
+        std::fs::write(&path, out).unwrap();
+        eprintln!("recorded {name}: {} events", played.starts.len());
+    }
+}
+
+/// A recorded case: when each event began, and each pin's edges.
+type Recorded = (Vec<(u64, Event)>, Edges);
+
+/// Each pin's edges.
+type Edges = BTreeMap<u8, Vec<Edge>>;
+
+/// A recorded case: its events and edges.
+fn read_case(path: &Path) -> Recorded {
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut events = Vec::new();
+    let mut edges: BTreeMap<u8, Vec<Edge>> = BTreeMap::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split(' ').collect();
+        match f[..] {
+            ["event", at, "tone", pin, hz] => events.push((
+                at.parse().unwrap(),
+                Event::Tone {
+                    pin: pin.parse().unwrap(),
+                    hz: hz.parse().unwrap(),
+                },
+            )),
+            ["event", at, "pwm", pin, duty, hz] => events.push((
+                at.parse().unwrap(),
+                Event::Pwm {
+                    pin: pin.parse().unwrap(),
+                    duty: duty.parse().unwrap(),
+                    hz: hz.parse().unwrap(),
+                },
+            )),
+            ["event", at, "rest"] => events.push((at.parse().unwrap(), Event::Rest)),
+            ["edge", pin, at, high] => edges
+                .entry(pin.parse().unwrap())
+                .or_default()
+                .push((at.parse().unwrap(), high == "1")),
+            _ => {}
+        }
+    }
+    (events, edges)
+}
+
+/// Judges the readings `scripts/tone-cases.sh` replayed for each recorded case, in
+/// `TONE_CASES_DIR/<case>.<build>.reads`, and prints how many break the promise, every 100 us
+/// and every 1 ms, for each build in `TONE_CASES_BUILDS`. Against the first build it also
+/// prints, for each other, the samples every 100 us that break the promise there but not in the
+/// first, and those where the first reads the note now playing, and not the note before it,
+/// and it does not.
+#[test]
+#[ignore = "a harness that scripts/tone-cases.sh runs"]
+fn judge_tone_cases() {
+    let dir = harness_dir();
+    let builds = std::env::var("TONE_CASES_BUILDS").unwrap_or_else(|_| "base,this".to_string());
+    let builds: Vec<&str> = builds.split(',').collect();
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|entry| {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            name.strip_suffix(".edges").map(str::to_string)
+        })
+        .collect();
+    names.sort();
+    let mut table = format!("{:<26}", "case");
+    for (k, build) in builds.iter().enumerate() {
+        table += &format!(" | {build:>6} 100us {build:>6} 1ms");
+        if k > 0 {
+            table += &format!(" {:>6} {:>6}", "worse", "later");
+        }
+    }
+    table += "\n";
+    let near = |got: f64, want: f64| (got - want).abs() <= 0.005 * want;
+    for name in names {
+        let (events, edges) = read_case(&dir.join(format!("{name}.edges")));
+        table += &format!("{name:<26}");
+        let mut first: Option<Baseline> = None;
+        for (k, build) in builds.iter().enumerate() {
+            let path = dir.join(format!("{name}.{build}.reads"));
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                table += &format!(" | {:>12} {:>10}", "-", "-");
+                if k > 0 {
+                    table += &format!(" {:>6} {:>6}", "-", "-");
+                }
+                continue;
+            };
+            let reads: Vec<(u64, f64)> = text
+                .lines()
+                .map(|line| {
+                    let (at, hz) = line.split_once(' ').unwrap();
+                    (at.parse().unwrap(), hz.parse().unwrap())
+                })
+                .collect();
+            let each = judge_each(&events, &edges, &reads);
+            let bad: Vec<String> = each.iter().filter_map(|(why, _)| why.clone()).collect();
+            let ms: Vec<(u64, f64)> = reads
+                .iter()
+                .copied()
+                .filter(|(at, _)| at % 1_000_000_000 == 0)
+                .collect();
+            let bad_ms = judge(&events, &edges, &ms);
+            std::fs::write(dir.join(format!("{name}.{build}.bad")), bad.join("\n")).unwrap();
+            table += &format!(" | {:>12} {:>10}", bad.len(), bad_ms.len());
+            let flags: Vec<bool> = each.iter().map(|(why, _)| why.is_some()).collect();
+            match &first {
+                None if k == 0 => first = Some((reads, flags)),
+                None => table += &format!(" {:>6} {:>6}", "-", "-"),
+                Some((base, base_bad)) => {
+                    let mut worse = Vec::new();
+                    let mut later = Vec::new();
+                    for (i, ((at, got), (why, playing))) in reads.iter().zip(&each).enumerate() {
+                        let Some(&(_, was)) = base.get(i).filter(|(t, _)| t == at) else {
+                            continue;
+                        };
+                        if why.is_some() && !base_bad[i] {
+                            worse.push(why.clone().unwrap());
+                        }
+                        if let Some((hz, before)) = playing
+                            && near(was, *hz)
+                            && !near(was, *before)
+                            && !near(*got, *hz)
+                        {
+                            later.push(format!(
+                                "{:.3} ms read {got}, the first build {was}, for {hz}",
+                                *at as f64 / 1e9
+                            ));
+                        }
+                    }
+                    std::fs::write(
+                        dir.join(format!("{name}.{build}.worse")),
+                        worse.join("\n") + "\n--- later\n" + &later.join("\n"),
+                    )
+                    .unwrap();
+                    table += &format!(" {:>6} {:>6}", worse.len(), later.len());
+                }
+            }
+        }
+        table += "\n";
+    }
+    println!("{table}");
 }
 
 #[test]
