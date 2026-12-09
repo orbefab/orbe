@@ -35,7 +35,7 @@
 {
   "format": 7,
   "part": "esp32s3-devkitc-1",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "title": "ESP32-S3-DevKitC-1 v1.1",
   "summary": "ESP32-S3-DevKitC-1 v1.1 with the N16R8 module. Two 1x22 headers, USB-UART on U0RXD, the addressable RGB LED on GPIO38, and USB Serial/JTAG only with a cable in J4.",
   "tags": ["board", "microcontroller", "esp32-s3", "usb", "esp32", "esp32s3", "devkit"],
@@ -43,6 +43,7 @@
   "docs": {
     "SCH_ESP32-S3-DevKitC-1_V1.1_20221130": "https://dl.espressif.com/dl/schematics/SCH_ESP32-S3-DevKitC-1_V1.1_20221130.pdf",
     "ESP32-S3-DevKitC-1 v1.1 User Guide": "https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html",
+    "ESP32-S3-DevKitC-1 devkits catalog": "https://www.espressif.com/en/products/devkits",
     "DXF_ESP32-S3-DevKitC-1_V1.1_20220429": "https://dl.espressif.com/dl/schematics/esp_idf/DXF_ESP32-S3-DevKitC-1_V1.1_20220429.pdf"
   },
   "real": { "maker": "Espressif", "number": "ESP32-S3-DevKitC-1-N16R8", "datasheet": "ESP32-S3-DevKitC-1 v1.1 User Guide" },
@@ -187,13 +188,20 @@
   ],
   // Copper centres from DXF_ESP32-S3-DevKitC-1_V1.1_20220429, PADLAYER_TOP,
   // shifted so the outline centre (12.7, 31.4325) is the origin. The outline
-  // polyline is x = 0 to 25.40 and y = 0 to 62.865. Antenna is +Y. z is the
-  // board thickness in model.py, which that drawing does not state.
+  // polyline is x = 0 to 25.40 and y = 0 to 62.865. Antenna is +Y. The
+  // drawing does not state the board thickness. model.py uses 1.6 mm, and
+  // raises the board so it sits on the header plastic.
   // mod is the module body centre (12.75, 56.39): side lands at x = 4.0 and
   // 21.5, pin 1 at y = 61.65 (7.49 from the antenna end), bottom row at
   // y = 43.89 (0.25 inside the far end). Figure 11-1 of the module datasheet.
   // j1 and j3 are the header lands, x = 1.27 and 24.13, y = 61.3 down to
   // 7.96. Pin 1 is the antenna end, so each header's -X lead turns to +Y.
+  // The v1.1 user guide isometric and front photos show solder joints on
+  // the component face, with the long pins leaving the other face. The
+  // Espressif devkits catalog photo shows the same joints and no plastic
+  // bar on that face. The plastic sits under the board, its underside at
+  // z = 0, so the board's underside is at 2.54 mm and the parts on the
+  // component face sit at 4.14 mm.
   // j2 and j4 are the centres of the four shell lands, (6.0, 3.66233) and
   // (19.4, 3.66233). The catalog micro-B marks its sizes "verify", and its
   // pad row does not sit on this connector's five signal lands (y = 4.967,
@@ -229,36 +237,36 @@
   // (c6 runs along X beside R5; c2, c8 and c9 run along Y); those lands are
   // smaller than this 0603.
   "layout": {
-    "mod": { "at": [0.05, 24.9575, 1.6] },
-    "j1": { "at": [-11.43, 3.1975, 1.6], "rotate": [0, 0, 270] },
-    "j3": { "at": [11.43, 3.1975, 1.6], "rotate": [0, 0, 270] },
-    "j2": { "at": [-6.7, -27.7702, 1.6], "rotate": [0, 0, 90] },
-    "j4": { "at": [6.7, -27.7702, 1.6], "rotate": [0, 0, 90] },
-    "bridge": { "at": [0.889, -11.2903, 1.6] },
-    "ldo": { "at": [-0.2372, 4.9403, 1.6], "rotate": [0, 0, 180] },
-    "q1": { "at": [5.08, -2.3495, 1.6] },
-    "q2": { "at": [-0.127, -2.3495, 1.6] },
-    "led": { "at": [-5.207, -2.3495, 1.6], "rotate": [0, 0, 90] },
-    "sw_boot": { "at": [-5.1746, -17.4739, 1.6] },
-    "sw_reset": { "at": [5.2054, -17.4739, 1.6] },
-    "d2": { "at": [-8.11, -22.4325, 1.6], "rotate": [0, 0, 90] },
-    "d3": { "at": [-6.7056, -22.4325, 1.6], "rotate": [0, 0, 90] },
-    "d4": { "at": [-5.6896, -22.4325, 1.6], "rotate": [0, 0, 90] },
-    "d8": { "at": [4.85, -22.4325, 1.6], "rotate": [0, 0, 90] },
-    "d9": { "at": [6.37, -22.4325, 1.6], "rotate": [0, 0, 90] },
-    "d10": { "at": [7.39, -22.4325, 1.6], "rotate": [0, 0, 90] },
-    "r_en": { "at": [-2.2352, 9.0043, 1.6] },
-    "r_dtr": { "at": [3.683, -5.6515, 1.6] },
-    "r_rts": { "at": [5.969, -5.6515, 1.6] },
-    "c1": { "at": [-6.1700, 8.2466, 1.6], "rotate": [0, 0, 90] },
-    "c2": { "at": [-5.6618, 4.1832, 1.6], "rotate": [0, 0, 90] },
-    "c3": { "at": [0.0222, -18.3725, 1.6] },
-    "c6": { "at": [-0.2032, 9.0043, 1.6] },
-    "c7": { "at": [-5.4078, 2.4074, 1.6] },
-    "c8": { "at": [-4.3948, 4.1832, 1.6], "rotate": [0, 0, 90] },
-    "c9": { "at": [-6.5529, 4.1832, 1.6], "rotate": [0, 0, 90] },
-    "c10": { "at": [-5.4078, 5.9590, 1.6] },
-    "c11": { "at": [-5.4600, -8.9992, 1.6] }
+    "mod": { "at": [0.05, 24.9575, 4.14] },
+    "j1": { "at": [-11.43, 3.1975, 0], "rotate": [0, 0, 270] },
+    "j3": { "at": [11.43, 3.1975, 0], "rotate": [0, 0, 270] },
+    "j2": { "at": [-6.7, -27.7702, 4.14], "rotate": [0, 0, 90] },
+    "j4": { "at": [6.7, -27.7702, 4.14], "rotate": [0, 0, 90] },
+    "bridge": { "at": [0.889, -11.2903, 4.14] },
+    "ldo": { "at": [-0.2372, 4.9403, 4.14], "rotate": [0, 0, 180] },
+    "q1": { "at": [5.08, -2.3495, 4.14] },
+    "q2": { "at": [-0.127, -2.3495, 4.14] },
+    "led": { "at": [-5.207, -2.3495, 4.14], "rotate": [0, 0, 90] },
+    "sw_boot": { "at": [-5.1746, -17.4739, 4.14] },
+    "sw_reset": { "at": [5.2054, -17.4739, 4.14] },
+    "d2": { "at": [-8.11, -22.4325, 4.14], "rotate": [0, 0, 90] },
+    "d3": { "at": [-6.7056, -22.4325, 4.14], "rotate": [0, 0, 90] },
+    "d4": { "at": [-5.6896, -22.4325, 4.14], "rotate": [0, 0, 90] },
+    "d8": { "at": [4.85, -22.4325, 4.14], "rotate": [0, 0, 90] },
+    "d9": { "at": [6.37, -22.4325, 4.14], "rotate": [0, 0, 90] },
+    "d10": { "at": [7.39, -22.4325, 4.14], "rotate": [0, 0, 90] },
+    "r_en": { "at": [-2.2352, 9.0043, 4.14] },
+    "r_dtr": { "at": [3.683, -5.6515, 4.14] },
+    "r_rts": { "at": [5.969, -5.6515, 4.14] },
+    "c1": { "at": [-6.1700, 8.2466, 4.14], "rotate": [0, 0, 90] },
+    "c2": { "at": [-5.6618, 4.1832, 4.14], "rotate": [0, 0, 90] },
+    "c3": { "at": [0.0222, -18.3725, 4.14] },
+    "c6": { "at": [-0.2032, 9.0043, 4.14] },
+    "c7": { "at": [-5.4078, 2.4074, 4.14] },
+    "c8": { "at": [-4.3948, 4.1832, 4.14], "rotate": [0, 0, 90] },
+    "c9": { "at": [-6.5529, 4.1832, 4.14], "rotate": [0, 0, 90] },
+    "c10": { "at": [-5.4078, 5.9590, 4.14] },
+    "c11": { "at": [-5.4600, -8.9992, 4.14] }
   },
   "pins": {
     "3V3": ["j1.1", "j1.2"], "RST": "j1.3",

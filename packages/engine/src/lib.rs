@@ -39,6 +39,7 @@ mod ratings;
 pub mod runner;
 pub mod semiconductor;
 mod session;
+mod shortcut;
 mod sparse;
 mod step;
 mod topology;
@@ -60,6 +61,8 @@ pub use session::{
     NetworkRow, Planned, Probe, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status,
     WorldApplied, WorldChange,
 };
+#[cfg(any(test, feature = "switch-shortcut"))]
+pub use shortcut::{Guard as SwitchGuard, Mode as SwitchMode, SwitchChange, SwitchEvent};
 pub use topology::{Unsupplied, floating_nets, unsupplied_chips};
 
 /// What a run's steps and solves cost, counted exactly. No number is written into the run
@@ -196,7 +199,39 @@ pub fn simulate_steps(netlist: &Netlist) -> Results {
     simulate_with(netlist, Rows::Steps).0
 }
 
+/// Tests only: [`simulate_stats`] with every transistor that may run as a guarded switch doing
+/// so. Unwired: no build of `orbe` or `orbe-wasm` has the `switch-shortcut` feature.
+#[cfg(feature = "switch-shortcut")]
+pub fn simulate_shortcut(netlist: &Netlist) -> (Results, RunStats) {
+    simulate_budget(
+        netlist,
+        Rows::Grid,
+        session::Budget {
+            shortcut: true,
+            ..session::BUDGET
+        },
+    )
+}
+
+/// Tests only: [`run_with`] through [`simulate_shortcut`].
+#[cfg(feature = "switch-shortcut")]
+pub fn run_shortcut(input: &[u8], blobs: &Blobs, created_at: Timestamp) -> Completed {
+    let (netlist, results) = match netlist::parse_with(input, blobs) {
+        Ok(n) => {
+            let r = simulate_shortcut(&n).0;
+            (Some(n), r)
+        }
+        Err(d) => (None, Results::rejected(d)),
+    };
+    let folder = run_folder::render(input, netlist.as_ref(), &results, created_at);
+    Completed { results, folder }
+}
+
 fn simulate_with(netlist: &Netlist, rows: Rows) -> (Results, RunStats) {
+    simulate_budget(netlist, rows, session::BUDGET)
+}
+
+fn simulate_budget(netlist: &Netlist, rows: Rows, budget: session::Budget) -> (Results, RunStats) {
     match netlist.analysis() {
         Analysis::Op => {
             let mut diagnostics = topology::static_warnings(netlist);
@@ -211,7 +246,7 @@ fn simulate_with(netlist: &Netlist, rows: Rows) -> (Results, RunStats) {
         }
         Analysis::Transient(transient) => {
             let mut diagnostics = Vec::new();
-            let outcome = tran::run(netlist, transient, rows, &mut diagnostics);
+            let outcome = tran::run_budget(netlist, transient, rows, budget, &mut diagnostics);
             (
                 Results::new(outcome.observations, outcome.trace, diagnostics),
                 outcome.stats,

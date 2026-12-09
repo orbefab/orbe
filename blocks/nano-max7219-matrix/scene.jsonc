@@ -1,9 +1,10 @@
 // A Nano drives a single MAX7219 8 x 8 LED matrix module with LedControl.
 // The Nano straddles the breadboard over columns 1 to 15: D13 (CLK) is at column 1,
 // 5V at column 12, GND at column 14 on the a-e side; D11 (DIN) is at column 2 and
-// D10 (CS) at column 3 on the f-j side. The module sits to the left so its 5-pin
-// IN header faces the breadboard directly without wires crossing the matrix, and 24 mm
-// toward -Y, clear of the USB cable.
+// D10 (CS) at column 3 on the f-j side. The module stands on its long bottom edge
+// in front of the breadboard, clear of the USB cable, with the LED face toward -Y
+// so the display faces the front. The IN header's long pins point back along +Y,
+// and the jumpers run from those housings to the breadboard.
 {
   "format": 4,
   "parts": {
@@ -16,7 +17,7 @@
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
     "usb": { "mate": "nano.usb" },
-    "matrix": { "at": [-74, -24, 0] },
+    "matrix": { "at": [-52, -54, 16], "rotate": [90, 0, 0] }, // long edge on the table, LED face toward -Y
   },
   "nets": { "GND": "nano.GND" },
   "wires": [

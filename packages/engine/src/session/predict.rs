@@ -31,12 +31,14 @@ const NEAR_FLOORS: f64 = 1e6;
 
 /// What the restarts of one image change taught: the landing before it and the change from
 /// there to the restart's solve.
+#[derive(Clone)]
 struct Learned {
     landing: Vec<f64>,
     change: Vec<f64>,
     junctions: Vec<f64>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Predictor {
     /// The cores' image after the last restart, or at t = 0 before the first.
     image: Vec<u64>,

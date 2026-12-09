@@ -1,0 +1,880 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 2000000000,
+      "max_step_ps": 1000000,
+      "grid_ps": 1000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "vbus",
+    "hs_drv_u",
+    "ls_drv_u",
+    "hs_g_u",
+    "ls_g_u",
+    "mid_u",
+    "n",
+    "hs_drv_v",
+    "ls_drv_v",
+    "hs_g_v",
+    "ls_g_v",
+    "mid_v",
+    "hs_drv_w",
+    "ls_drv_w",
+    "hs_g_w",
+    "ls_g_w",
+    "mid_w"
+  ],
+  "parts": [
+    {
+      "name": "vbus",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vbus",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 12.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "vhsu",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "hs_drv_u",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 12,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 0,
+          "unit": "V"
+        },
+        "delay_ps": 300000,
+        "width_ps": 29400000,
+        "period_ps": 60000000
+      }
+    },
+    {
+      "name": "vlsu",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "ls_drv_u",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 12,
+          "unit": "V"
+        },
+        "delay_ps": 30300000,
+        "width_ps": 29400000,
+        "period_ps": 60000000
+      }
+    },
+    {
+      "name": "rg_hsu",
+      "kind": "resistor",
+      "pins": {
+        "a": "hs_drv_u",
+        "b": "hs_g_u"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rg_lsu",
+      "kind": "resistor",
+      "pins": {
+        "a": "ls_drv_u",
+        "b": "ls_g_u"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q_hsu",
+      "kind": "pmos",
+      "pins": {
+        "drain": "mid_u",
+        "gate": "hs_g_u",
+        "source": "vbus"
+      },
+      "transconductance_parameter": {
+        "value": 1.3446092263051281,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 3.0,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1.06e-09,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 2.4e-10,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1.6e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.67,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 23,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.4193548387096775,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "q_lsu",
+      "kind": "nmos",
+      "pins": {
+        "drain": "mid_u",
+        "gate": "ls_g_u",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 1.259,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 3.18,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0014,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 3.26e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 3.4e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1.16e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.67,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 9.2,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.419,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "d_hsu",
+      "kind": "diode",
+      "pins": {
+        "anode": "mid_u",
+        "cathode": "vbus"
+      },
+      "saturation_current": {
+        "value": 9.4334e-08,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 2.0844,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 0.0317,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": {
+          "value": 1.0,
+          "unit": "A"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "d_lsu",
+      "kind": "diode",
+      "pins": {
+        "anode": "gnd",
+        "cathode": "mid_u"
+      },
+      "saturation_current": {
+        "value": 9.4334e-08,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 2.0844,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 0.0317,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": {
+          "value": 1.0,
+          "unit": "A"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "r_u",
+      "kind": "resistor",
+      "pins": {
+        "a": "mid_u",
+        "b": "n"
+      },
+      "resistance": {
+        "value": 4.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "vhsv",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "hs_drv_v",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 12,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 0,
+          "unit": "V"
+        },
+        "delay_ps": 20300000,
+        "width_ps": 29400000,
+        "period_ps": 60000000
+      }
+    },
+    {
+      "name": "vlsv",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "ls_drv_v",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 12,
+          "unit": "V"
+        },
+        "delay_ps": 50300000,
+        "width_ps": 29400000,
+        "period_ps": 60000000
+      }
+    },
+    {
+      "name": "rg_hsv",
+      "kind": "resistor",
+      "pins": {
+        "a": "hs_drv_v",
+        "b": "hs_g_v"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rg_lsv",
+      "kind": "resistor",
+      "pins": {
+        "a": "ls_drv_v",
+        "b": "ls_g_v"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q_hsv",
+      "kind": "pmos",
+      "pins": {
+        "drain": "mid_v",
+        "gate": "hs_g_v",
+        "source": "vbus"
+      },
+      "transconductance_parameter": {
+        "value": 1.3446092263051281,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 3.0,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1.06e-09,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 2.4e-10,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1.6e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.67,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 23,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.4193548387096775,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "q_lsv",
+      "kind": "nmos",
+      "pins": {
+        "drain": "mid_v",
+        "gate": "ls_g_v",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 1.259,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 3.18,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0014,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 3.26e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 3.4e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1.16e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.67,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 9.2,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.419,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "d_hsv",
+      "kind": "diode",
+      "pins": {
+        "anode": "mid_v",
+        "cathode": "vbus"
+      },
+      "saturation_current": {
+        "value": 9.4334e-08,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 2.0844,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 0.0317,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": {
+          "value": 1.0,
+          "unit": "A"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "d_lsv",
+      "kind": "diode",
+      "pins": {
+        "anode": "gnd",
+        "cathode": "mid_v"
+      },
+      "saturation_current": {
+        "value": 9.4334e-08,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 2.0844,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 0.0317,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": {
+          "value": 1.0,
+          "unit": "A"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "r_v",
+      "kind": "resistor",
+      "pins": {
+        "a": "mid_v",
+        "b": "n"
+      },
+      "resistance": {
+        "value": 4.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "vhsw",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "hs_drv_w",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 12,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 0,
+          "unit": "V"
+        },
+        "delay_ps": 40300000,
+        "width_ps": 29400000,
+        "period_ps": 60000000
+      }
+    },
+    {
+      "name": "vlsw",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "ls_drv_w",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 12,
+          "unit": "V"
+        },
+        "delay_ps": 70300000,
+        "width_ps": 29400000,
+        "period_ps": 60000000
+      }
+    },
+    {
+      "name": "rg_hsw",
+      "kind": "resistor",
+      "pins": {
+        "a": "hs_drv_w",
+        "b": "hs_g_w"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rg_lsw",
+      "kind": "resistor",
+      "pins": {
+        "a": "ls_drv_w",
+        "b": "ls_g_w"
+      },
+      "resistance": {
+        "value": 10.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q_hsw",
+      "kind": "pmos",
+      "pins": {
+        "drain": "mid_w",
+        "gate": "hs_g_w",
+        "source": "vbus"
+      },
+      "transconductance_parameter": {
+        "value": 1.3446092263051281,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 3.0,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1.06e-09,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 2.4e-10,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1.6e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.67,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 23,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.4193548387096775,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "q_lsw",
+      "kind": "nmos",
+      "pins": {
+        "drain": "mid_w",
+        "gate": "ls_g_w",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 1.259,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 3.18,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0014,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 3.26e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 3.4e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1.16e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.67,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 9.2,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.419,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "d_hsw",
+      "kind": "diode",
+      "pins": {
+        "anode": "mid_w",
+        "cathode": "vbus"
+      },
+      "saturation_current": {
+        "value": 9.4334e-08,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 2.0844,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 0.0317,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": {
+          "value": 1.0,
+          "unit": "A"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "d_lsw",
+      "kind": "diode",
+      "pins": {
+        "anode": "gnd",
+        "cathode": "mid_w"
+      },
+      "saturation_current": {
+        "value": 9.4334e-08,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 2.0844,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 0.0317,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": {
+          "value": 1.0,
+          "unit": "A"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "r_w",
+      "kind": "resistor",
+      "pins": {
+        "a": "mid_w",
+        "b": "n"
+      },
+      "resistance": {
+        "value": 4.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "r_n",
+      "kind": "resistor",
+      "pins": {
+        "a": "n",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 100.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    }
+  ]
+}

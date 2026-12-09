@@ -3,6 +3,7 @@
 
 Part frame: z = 0 is the 1x5 header plastic's underside, so the board's
 underside is at z = PLASTIC (2.54 mm) and its top at PLASTIC + PCB_T (4.14 mm).
+The headers are child parts on that underside, opposite the LED faces.
 50.0 x 32.0 mm green PCB with four 3.0 mm mounting holes in the corners, clear
 of the 32 x 32 mm matrix in the middle and the 1x5 headers at x = +/- 20.32 mm.
 """

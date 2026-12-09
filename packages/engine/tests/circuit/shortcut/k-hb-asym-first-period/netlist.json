@@ -1,0 +1,1458 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 4000000000,
+      "max_step_ps": 1000000,
+      "grid_ps": 1000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "vbus",
+    "hs_drv",
+    "ls_drv",
+    "hs_g",
+    "ls_g",
+    "mid",
+    "x_w"
+  ],
+  "parts": [
+    {
+      "name": "vbus",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vbus",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 12.0,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 15.0,
+          "unit": "A",
+          "basis": "peak"
+        }
+      }
+    },
+    {
+      "name": "vhs",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "hs_drv",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 12.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 40300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 100300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 140300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 200300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 240300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 300300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 340300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 400300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 440300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 500300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 540300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 600300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 640300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 700300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 740300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 800300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 840300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 900300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 940300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1000300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1040300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1100300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1140300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1200300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1240300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1300300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1340300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1400300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1440300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1500300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1540300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1600300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1640300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1700300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1740300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1800300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1840300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1900300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1940300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2000300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2040300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2100300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2140300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2200300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2240300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2300300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2340300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2400300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2440300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2500300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2540300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2600300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2640300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2700300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2740300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2800300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2840300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2900300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2940300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3000300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3040300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3100300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3140300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3200300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3240300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3300300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3340300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3400300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3440300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3500300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3540300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3600300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3640300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3700300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3740300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3800300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3840300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3900300000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3940300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "vls",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "ls_drv",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 40350000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 99000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 141300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 199000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 241300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 299000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 341300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 399000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 441300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 499000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 541300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 599000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 641300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 699000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 741300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 799000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 841300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 899000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 941300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 999000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1041300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1099000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1141300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1199000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1241300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1299000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1341300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1399000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1441300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1499000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1541300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1599000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1641300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1699000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1741300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1799000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1841300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1899000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1941300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1999000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2041300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2099000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2141300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2199000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2241300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2299000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2341300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2399000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2441300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2499000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2541300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2599000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2641300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2699000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2741300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2799000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2841300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2899000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2941300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2999000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3041300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3099000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3141300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3199000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3241300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3299000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3341300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3399000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3441300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3499000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3541300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3599000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3641300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3699000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3741300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3799000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3841300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3899000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3941300000,
+            "level": {
+              "value": 12.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 3999000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rg_hs",
+      "kind": "resistor",
+      "pins": {
+        "a": "hs_drv",
+        "b": "hs_g"
+      },
+      "resistance": {
+        "value": 100.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rg_ls",
+      "kind": "resistor",
+      "pins": {
+        "a": "ls_drv",
+        "b": "ls_g"
+      },
+      "resistance": {
+        "value": 1.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q_hs",
+      "kind": "pmos",
+      "pins": {
+        "drain": "mid",
+        "gate": "hs_g",
+        "source": "vbus"
+      },
+      "transconductance_parameter": {
+        "value": 1.3446092263051281,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 3.0,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1.06e-09,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 2.4e-10,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1.6e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.67,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 23,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.4193548387096775,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "q_ls",
+      "kind": "nmos",
+      "pins": {
+        "drain": "mid",
+        "gate": "ls_g",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 1.259,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 3.18,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0014,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 3.26e-10,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 3.4e-11,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1.16e-10,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.67,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 9.2,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 2.419,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "d_hs",
+      "kind": "diode",
+      "pins": {
+        "anode": "mid",
+        "cathode": "vbus"
+      },
+      "saturation_current": {
+        "value": 9.4334e-08,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 2.0844,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 0.0317,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": {
+          "value": 1.0,
+          "unit": "A"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "d_ls",
+      "kind": "diode",
+      "pins": {
+        "anode": "gnd",
+        "cathode": "mid"
+      },
+      "saturation_current": {
+        "value": 9.4334e-08,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 2.0844,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 0.0317,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": {
+          "value": 1.0,
+          "unit": "A"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "r_load",
+      "kind": "resistor",
+      "pins": {
+        "a": "mid",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 4.8,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rv_x",
+      "kind": "potentiometer",
+      "pins": {
+        "a": "vbus",
+        "wiper": "x_w",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 10000.0,
+        "unit": "ohm"
+      },
+      "position": {
+        "value": 0.5,
+        "unit": "1"
+      }
+    },
+    {
+      "name": "r_x",
+      "kind": "resistor",
+      "pins": {
+        "a": "x_w",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 10000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    }
+  ]
+}

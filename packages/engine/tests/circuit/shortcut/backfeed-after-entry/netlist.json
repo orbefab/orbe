@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 5000000000,
+      "max_step_ps": 10000000,
+      "grid_ps": 10000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "v12",
+    "vneg",
+    "g",
+    "d",
+    "drv"
+  ],
+  "parts": [
+    {
+      "name": "v12",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v12",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 12.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "vneg",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vneg",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 3500000000,
+            "level": {
+              "value": -5.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "vg",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "drv",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "events": [
+          {
+            "t_ps": 500000000,
+            "level": {
+              "value": 10.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 1500000000,
+            "level": {
+              "value": 0.0,
+              "unit": "V"
+            }
+          },
+          {
+            "t_ps": 2500000000,
+            "level": {
+              "value": 10.0,
+              "unit": "V"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rl",
+      "kind": "resistor",
+      "pins": {
+        "a": "v12",
+        "b": "d"
+      },
+      "resistance": {
+        "value": 24.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rn",
+      "kind": "resistor",
+      "pins": {
+        "a": "vneg",
+        "b": "d"
+      },
+      "resistance": {
+        "value": 1.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d",
+        "gate": "g",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 0.4,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.3,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 2.6e-11,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 6e-12,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1e-11,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": null,
+        "power": null
+      }
+    },
+    {
+      "name": "r_gate",
+      "kind": "resistor",
+      "pins": {
+        "a": "drv",
+        "b": "g"
+      },
+      "resistance": {
+        "value": 245.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    }
+  ]
+}

@@ -48,6 +48,15 @@ pub(crate) fn stamp_capacitor(
     }
 }
 
+/// Device capacitances a guarded switch leaves out: each branch carries no current.
+pub(crate) fn stamp_open(stamp: &mut Stamp<'_>, caps: &[OwnedCapacitor]) {
+    for cap in caps {
+        let [a, b] = cap.ends.map(|end| end.node(stamp.layout, stamp.part));
+        stamp.branch_current(a, b, cap.k);
+        stamp.branch_row(a, b, cap.k, 1.0, 0.0, 0.0);
+    }
+}
+
 /// A capacitance, with an optional series resistance. With none, the capacitance runs from `a`
 /// to `b`. With one, the resistance runs from `a` to an internal node and the capacitance from
 /// that node to `b`.

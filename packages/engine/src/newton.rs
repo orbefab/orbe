@@ -310,6 +310,9 @@ pub(crate) struct Conditions<'h> {
     pub(crate) chips: &'h [chip::State],
     /// Each active chip's core in force, by active slot.
     pub(crate) cores: &'h [active::Core],
+    /// The transistors run as a guarded switch in this solve, sorted. Each stamps its own
+    /// capacitances open, as [`crate::shortcut`] says. Empty unless a test turns the switch on.
+    pub(crate) dropped: &'h [PartId],
 }
 
 impl Conditions<'_> {
@@ -321,6 +324,7 @@ impl Conditions<'_> {
     }
 
     /// A source's netlist value in this solve, before `source_scale`.
+    #[inline]
     pub(crate) fn level(&self, waveform: &Waveform) -> f64 {
         self.side().level(waveform, self.at)
     }
@@ -335,6 +339,7 @@ pub(crate) enum Side {
 }
 
 impl Side {
+    #[inline]
     pub(crate) fn level(self, waveform: &Waveform, at: Time) -> f64 {
         match self {
             Side::Before => waveform.before(at),
@@ -362,6 +367,7 @@ impl Conditions<'static> {
         history: History::Start,
         chips: &[],
         cores: &[],
+        dropped: &[],
     };
 }
 
@@ -435,7 +441,7 @@ impl Iterate {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Converged {
     pub(crate) iterate: Iterate,
     pub(crate) iterations: u32,
