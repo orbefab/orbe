@@ -261,6 +261,19 @@ fn open_iset_and_unpowered_blank_the_display() {
     assert!((chip.draw().amps - 150e-6).abs() < 1e-9);
 }
 
+/// The host passes both samples the chip declares. A slice without them is a host bug, and
+/// reading it as 0 V would clear a powered chip's registers with no warning.
+#[test]
+#[should_panic(expected = "a max7219 sample carries V+ and ISET, and this one has 0 volts")]
+fn a_sample_without_v_plus_and_iset_is_a_host_bug() {
+    let mut chip = make_chip(2_000);
+    power_on(&mut chip, 5.0, 10_000.0);
+    let mut t = 0;
+    shift_word(&mut chip, &mut t, 0x01FF, true);
+    assert_eq!(chip.digits()[0], 0xFF);
+    chip.sample(&mut Cx::default(), at(t + US), &[]);
+}
+
 #[test]
 fn dot_ua_setting_does_not_clip_past_u16_max() {
     let mut chip = make_chip(1_850);

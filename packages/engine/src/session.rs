@@ -1282,8 +1282,9 @@ impl Session {
     }
 
     /// Takes the access point up or down now, as [`orbe_net::Network::set_up`] does. Going
-    /// down, it deauthenticates every station.
-    pub fn set_network_up(&mut self, up: bool) -> Result<(), NetworkReject> {
+    /// down, it deauthenticates every station. The held step is then solved again, and the
+    /// status says whether that solve ended the session.
+    pub fn set_network_up(&mut self, up: bool) -> Result<Applied, NetworkReject> {
         self.network_now()?;
         self.run_network_inside();
         let now = self.network_now()?;
@@ -1293,13 +1294,13 @@ impl Session {
             .with_network_twin(world, accepted, |net| net.set_up(now, up))
             .ok_or(NetworkReject::NoNetwork)?;
         self.actives.stage_network_rows_already_due();
-        let _ = self.resettle(now);
-        Ok(())
+        Ok(self.resettle(now))
     }
 
     /// Sets the signal each station hears from the access point, and it hears from them, from
-    /// now on, in dBm from -100 to -20.
-    pub fn set_network_rssi(&mut self, rssi_dbm: i8) -> Result<(), NetworkReject> {
+    /// now on, in dBm from -100 to -20. The held step is then solved again, and the status says
+    /// whether that solve ended the session.
+    pub fn set_network_rssi(&mut self, rssi_dbm: i8) -> Result<Applied, NetworkReject> {
         if !crate::air::RSSI_DBM.contains(&rssi_dbm) {
             return Err(NetworkReject::Rssi);
         }
@@ -1311,8 +1312,7 @@ impl Session {
         self.actives
             .with_net_twin(world, accepted, |net| net.set_signal(rssi_dbm))
             .ok_or(NetworkReject::NoNetwork)?;
-        let _ = self.resettle(now);
-        Ok(())
+        Ok(self.resettle(now))
     }
 
     /// The signal stations hear from the access point now, in dBm, when there is one.
@@ -1395,13 +1395,14 @@ impl Session {
     /// payload updates. With `retain`, a later subscriber is given it too, and an empty payload
     /// clears the retained one, as MQTT 3.1.1 section 3.3.1.3 says. Both the committed network
     /// and the copy run ahead take the same publish. A row at a time already delivered is
-    /// staged now, because the next delivery would drop it.
+    /// staged now, because the next delivery would drop it. The held step is then solved again,
+    /// and the status says whether that solve ended the session.
     pub fn mqtt_publish(
         &mut self,
         topic: &str,
         payload: &[u8],
         retain: bool,
-    ) -> Result<(), MqttPublishReject> {
+    ) -> Result<Applied, MqttPublishReject> {
         if matches!(self.state, State::Running { .. }) {
             self.run_network_inside();
         }
@@ -1417,8 +1418,9 @@ impl Session {
             return Err(MqttPublishReject::NoNetwork);
         };
         self.actives.stage_network_rows_already_due();
-        let _ = self.resettle(now);
-        published.map_err(MqttPublishReject::Broker)
+        let applied = self.resettle(now);
+        published.map_err(MqttPublishReject::Broker)?;
+        Ok(applied)
     }
 
     /// One `network.http` warning per method, host and path that got 404 or 405, one

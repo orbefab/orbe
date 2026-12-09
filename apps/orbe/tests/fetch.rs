@@ -556,6 +556,27 @@ fn a_part_in_a_newer_format_is_not_written() {
 }
 
 #[test]
+fn a_part_whose_record_lists_no_part_file_is_not_written() {
+    let (_kept, reg) = cloned_registry();
+    rewrite_record(&reg, "resistor-axial", |record| {
+        let files = record["files"].as_array_mut().unwrap();
+        files.retain(|file| file["path"] != "part.jsonc");
+        assert!(!files.is_empty());
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_on(dir.path(), &["add", "resistor-axial"], &reg);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(
+        stderr.starts_with(
+            "error[registry]: resistor-axial: its record lists no part.jsonc, so this orbe cannot read the part. nothing was written\n"
+        ),
+        "{stderr}"
+    );
+    assert!(!dir.path().join("parts").exists());
+}
+
+#[test]
 fn a_block_whose_part_needs_a_newer_orbe_is_not_written() {
     let (_kept, reg) = cloned_registry();
     raise_part_format(&reg, "trimmer-3362p", 13);
