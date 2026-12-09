@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 1000000000,
+      "max_step_ps": 1000000,
+      "grid_ps": 1000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "v33",
+    "v5",
+    "lo_drv",
+    "lo",
+    "hi"
+  ],
+  "parts": [
+    {
+      "name": "v33",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v33",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 3.3,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "v5",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v5",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "vlo",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "lo_drv",
+        "n": "gnd"
+      },
+      "voltage": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0.0,
+          "unit": "V"
+        },
+        "pulsed": {
+          "value": 3.3,
+          "unit": "V"
+        },
+        "delay_ps": 10000000,
+        "width_ps": 40000000,
+        "period_ps": 100000000
+      }
+    },
+    {
+      "name": "r_drv",
+      "kind": "resistor",
+      "pins": {
+        "a": "lo_drv",
+        "b": "lo"
+      },
+      "resistance": {
+        "value": 100.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "r_lo",
+      "kind": "resistor",
+      "pins": {
+        "a": "v33",
+        "b": "lo"
+      },
+      "resistance": {
+        "value": 10000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "r_hi",
+      "kind": "resistor",
+      "pins": {
+        "a": "v5",
+        "b": "hi"
+      },
+      "resistance": {
+        "value": 10000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "q1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "hi",
+        "gate": "v33",
+        "source": "lo"
+      },
+      "transconductance_parameter": {
+        "value": 0.4,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.3,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 2.6e-11,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 6e-12,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 1e-11,
+        "unit": "F"
+      },
+      "body_diode_forward_voltage": {
+        "value": 0.8,
+        "unit": "V"
+      },
+      "ratings": {
+        "current": {
+          "value": 0.22,
+          "unit": "A",
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        },
+        "power": {
+          "value": 0.36,
+          "unit": "W",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "value": 0.0102,
+                "unit": "s"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

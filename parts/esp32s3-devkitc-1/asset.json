@@ -2,18 +2,18 @@
   "part": "esp32s3-devkitc-1",
   "source": {
     "script": "model.py",
-    "sha256": "dc19310303b42994d9ed8e986a932e8c334770be6dd1f14e03894c5fb41ec2de",
-    "bytes": 1595
+    "sha256": "070952e210e8f03001ca2749c908739f21575bbdc453ff863e32d1ed85f6e829",
+    "bytes": 1970
   },
   "files": {
     "esp32s3-devkitc-1.glb": {
-      "sha256": "c6a155783f3ae25a80bed492b596d2f2843c5d2bea6b27a5701d6d34178d3ccf",
+      "sha256": "a5c2cd4283f42084bacfae3b952208e8992ac92c4137138f8e53d9e8865054a9",
       "bytes": 1776
     }
   },
   "box": {
-    "min": [-12.7, -31.432498, 0],
-    "max": [12.7, 31.432498, 1.6]
+    "min": [-12.7, -31.432498, 2.54],
+    "max": [12.7, 31.432498, 4.14]
   },
   "kept_nodes": [],
   "draw_calls": 1,
@@ -27,7 +27,7 @@
     },
     "seating": {
       "lowest_node": "pcb",
-      "z_mm": 0
+      "z_mm": 2.54
     },
     "names": {
       "nodes": []
@@ -39,7 +39,7 @@
     "composition": {
       "children": 30,
       "lowest_node": "pcb",
-      "z_mm": 0,
+      "z_mm": 2.54,
       "draw_calls": 173
     }
   }

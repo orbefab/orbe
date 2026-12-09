@@ -407,6 +407,7 @@ impl Ranges {
     }
 
     /// The ranges widened to the states at `x`.
+    #[inline]
     pub(crate) fn with(&self, stores: &Stores, x: &Solution) -> Ranges {
         Ranges {
             spans: stores
@@ -451,7 +452,7 @@ impl Ranges {
 }
 
 /// A step's local truncation error.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Error {
     /// The worst store's error over its tolerance. At most 1 accepts.
     pub(crate) ratio: f64,
@@ -475,6 +476,9 @@ pub(crate) struct Error {
 /// the one before and `h2` the one before that, 0 where the start's slope stands in for a
 /// point, the error is the step's state less the predictor's, times `1/2` for backward Euler and
 /// `h (h + h1) / (h (h + h1) + (2h + h1)(h + h1 + h2))` for BDF2, `2/11` at a constant step.
+///
+/// Its one caller, the step's check, inlines it wherever the crate's code units split.
+#[inline]
 pub(crate) fn error(
     stores: &Stores,
     past: &Past,
@@ -483,6 +487,43 @@ pub(crate) fn error(
     h_ps: u64,
     (next, moved): (&Solution, &[f64]),
     ranges: &Ranges,
+) -> Error {
+    error_with(stores, past, at, last, h_ps, (next, moved), ranges, |_| {
+        false
+    })
+}
+
+/// [`error`] with no error on each store `skip` marks: a guarded switch's capacitance, open in
+/// this step. Out of line, so the step that runs no switch keeps [`error`] as it was.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn error_skipping(
+    stores: &Stores,
+    past: &Past,
+    at: Time,
+    last: &Solution,
+    h_ps: u64,
+    (next, moved): (&Solution, &[f64]),
+    ranges: &Ranges,
+    skip: &[bool],
+) -> Error {
+    error_with(stores, past, at, last, h_ps, (next, moved), ranges, |k| {
+        skip[k]
+    })
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn error_with(
+    stores: &Stores,
+    past: &Past,
+    at: Time,
+    last: &Solution,
+    h_ps: u64,
+    (next, moved): (&Solution, &[f64]),
+    ranges: &Ranges,
+    skip: impl Fn(usize) -> bool,
 ) -> Error {
     let h = seconds(h_ps);
     let since = |then: Time| seconds(at.as_ps() - then.as_ps());
@@ -494,6 +535,9 @@ pub(crate) fn error(
         .zip(ranges.spans.iter().zip(&ranges.until))
         .enumerate()
     {
+        if skip(k) {
+            continue;
+        }
         let x0 = store.state(last);
         let x = store.state(next);
         let predicted = |h1: f64, h2: f64, d1: f64, d2: f64| {
