@@ -1,0 +1,44 @@
+{
+  "part": "nmos-irlz44n-to220",
+  "source": {
+    "script": "model.py",
+    "sha256": "e824669893498bad66a4722c8009b7f4044608dfcdec38b3be198486eabd2c02",
+    "bytes": 2219
+  },
+  "files": {
+    "nmos-irlz44n-to220.glb": {
+      "sha256": "6f0de4f6d194b09b0e35c06e0eb9cdc666c826638faf8b424ac5645b0ef1d8b3",
+      "bytes": 31960
+    },
+    "nmos-irlz44n-to220.anchors.json": {
+      "sha256": "0b1de295304fa2331b7c26f5e5ee27026420bcc7c43be1424f1503265974b229",
+      "bytes": 522
+    }
+  },
+  "box": {
+    "min": [-5, -2.27, -13],
+    "max": [5, 2.25, 15.65]
+  },
+  "kept_nodes": ["lead-1", "lead-2", "lead-3"],
+  "draw_calls": 6,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 6,
+      "primitives_out": 6
+    }
+  }
+}

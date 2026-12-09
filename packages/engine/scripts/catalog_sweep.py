@@ -49,6 +49,7 @@ EXCLUSIONS = {
     "ds18b20": "digital 1-Wire sensor behavioral model, not an analog SPICE device",
     "mpu6050": "digital I2C motion sensor behavioral model, not an analog SPICE device",
     "dht22": "digital single-wire sensor behavioral model, not an analog SPICE device",
+    "dc-motor-rf300fa": "dc_motor is checked against ngspice in circuits dc-motor-start and dc-motor-pwm",
     "ec11-encoder": "quadrature encoder contacts stepping on a live input, which a SPICE deck cannot",
     "sscm110100": "detent knob contacts stepping on a live input, which a SPICE deck cannot",
     "hc-sr501": "digital PIR module behavioral model, not an analog SPICE device",

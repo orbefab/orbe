@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "op": {}
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "vdd",
+    "vg",
+    "g",
+    "d"
+  ],
+  "parts": [
+    {
+      "name": "vdd",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vdd",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "vg",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vg",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 3.44,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "rg",
+      "kind": "resistor",
+      "pins": {
+        "a": "vg",
+        "b": "g"
+      },
+      "resistance": {
+        "value": 1000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "rd",
+      "kind": "resistor",
+      "pins": {
+        "a": "vdd",
+        "b": "d"
+      },
+      "resistance": {
+        "value": 100.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "m1",
+      "kind": "nmos",
+      "pins": {
+        "drain": "d",
+        "gate": "g",
+        "source": "gnd"
+      },
+      "transconductance_parameter": {
+        "value": 28.2,
+        "unit": "A/V^2"
+      },
+      "threshold_voltage": {
+        "value": 1.94,
+        "unit": "V"
+      },
+      "channel_length_modulation": {
+        "value": 0.0015,
+        "unit": "1/V"
+      },
+      "gate_source_capacitance": {
+        "value": 1.55e-09,
+        "unit": "F"
+      },
+      "gate_drain_capacitance": {
+        "value": 1.5e-10,
+        "unit": "F"
+      },
+      "drain_source_capacitance": {
+        "value": 2.5e-10,
+        "unit": "F"
+      },
+      "ratings": {
+        "current": null,
+        "power": null
+      }
+    }
+  ]
+}

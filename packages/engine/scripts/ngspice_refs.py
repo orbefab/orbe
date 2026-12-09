@@ -68,8 +68,9 @@ RAW = "op.raw"
 TRAN_RAW = "tran.raw"
 EDGES_RAW = "edges.raw"
 CHIPS = ("ne555",)
-# A relay's coil is an inductor, so a relay deck takes the inductor deck's settings.
-COILS = ("inductor", "relay")
+# A relay's coil and a motor's winding are inductors, so their decks take the inductor deck's
+# settings.
+COILS = ("inductor", "relay", "dc_motor")
 FIRMWARE = ("atmega328p", "esp32s3")
 TRANSISTORS = ("npn", "pnp", "nmos", "pmos")
 BJT_KINDS = ("npn", "pnp")
@@ -148,6 +149,14 @@ class Negated:
     """A vector whose ref reads the other way round, such as a current source's current."""
 
     ref: str
+
+
+@dataclass(frozen=True)
+class Scaled:
+    """A vector that is its ref times `factor`, such as a motor's back-EMF node read as rpm."""
+
+    ref: str
+    factor: float
 
 
 @dataclass(frozen=True)
@@ -482,6 +491,8 @@ def generate(example, version):
             continue
         if isinstance(ref, Negated):
             values[ref.ref] = [-value for value in column]
+        elif isinstance(ref, Scaled):
+            values[ref.ref] = [ref.factor * value for value in column]
         elif isinstance(ref, GateCurrent):
             gate[ref.ref] = column
         elif isinstance(ref, RegulatorPass):
@@ -720,6 +731,7 @@ PIN_ORDER = {
     "inductor": ("a", "b"),
     "relay": ("coil_a", "coil_b", "com", "no", "nc"),
     "switch": ("a", "b"),
+    "dc_motor": ("a", "b"),
     "ne555": ("gnd", "trig", "out", "reset", "cont", "thres", "disch", "vcc"),
 }
 
@@ -972,6 +984,18 @@ def translate_shape(title, netlist):
             saves.append(f"i(l{name})")
             mapping[f"i(l{name})"] = ref
             mapping[f"v(x_{name})"] = None
+        elif kind == "dc_motor":
+            if not transient:
+                raise Skip("a motor is translated only for a transient analysis")
+            a, b = (node(net) for net in pin_list)
+            lines += motor_lines(name, part, a, b)
+            saves += [f"i(vx_{name}_i)", f"v(x_{name}_w)"]
+            mapping[f"i(vx_{name}_i)"] = ref
+            mapping[f"v(x_{name})"] = None
+            mapping[f"v(x_{name}_w)"] = Scaled(
+                f"#{part['name']}.rpm", 60.0 / (2.0 * math.pi) / float(part["motor_constant"]["value"])
+            )
+            mapping[f"i(bx_{name}_f)"] = None
         elif kind == "relay":
             if not transient:
                 raise Skip("a relay is translated only for a transient analysis")
@@ -1138,6 +1162,48 @@ def relay_lines(name, part, node):
         f"sx_{name}_nc {com} {nc} x_{name}_m 0 swnc_{name}",
         f".model swnc_{name} sw ({hysteresis} ron={off} roff={on})",
     ]
+
+
+# The shaft speed, rad/s, over which a motor's friction turns. `KNEE_SPEED` in dc_motor.rs.
+MOTOR_KNEE_SPEED = 0.01
+
+
+def motor_lines(name, part, a, b):
+    """The winding's resistance and inductance, with the loss resistance across the inductance
+    when the part has one, a 0 V source that reads the winding current, and the back-EMF as an E
+    source of the shaft node's voltage, then the shaft as the engine solves it,
+    from its node to ground: the winding current in through an F source, the inertia as
+    `J / K²` farad held at 0 V, the viscous friction as `B / K²` siemens, and the friction and
+    load as `(Tf + Tl) / K * tanh(u / (K * knee))` ampere. Each engine node
+    inside the motor takes the engine's gmin to ground."""
+
+    def value(key):
+        return float(part[key]["value"]) if part.get(key) is not None else 0.0
+
+    k = value("motor_constant")
+    farad = value("inertia") / (k * k)
+    amps = (value("friction_torque") + value("load_torque")) / k
+    knee = k * MOTOR_KNEE_SPEED
+    shaft = f"x_{name}_w"
+    lines = [
+        f"rx_{name}_s {a} x_{name} {value('resistance')!r}",
+        f"l{name} x_{name} x_{name}_m {value('inductance')!r}",
+        f"vx_{name}_i x_{name}_m x_{name}_e 0",
+    ]
+    if part.get("loss_resistance") is not None:
+        lines.append(f"rx_{name}_p x_{name} x_{name}_m {value('loss_resistance')!r}")
+    lines += [
+        f"ex_{name} x_{name}_e {b} {shaft} 0 1",
+        f"fx_{name} 0 {shaft} vx_{name}_i 1",
+        f"c{name}_j {shaft} 0 {farad!r}",
+        f".ic v({shaft})=0.0",
+        f"bx_{name}_f {shaft} 0 i = {amps!r} * tanh(v({shaft}) / {knee!r})",
+    ]
+    viscous = value("viscous_friction") / (k * k)
+    if viscous > 0.0:
+        lines.append(f"rx_{name}_v {shaft} 0 {1.0 / viscous!r}")
+    lines += [f"rx_gmin_{n} {n} 0 {1 / ENGINE_GMIN!r}" for n in (f"x_{name}", f"x_{name}_e", shaft)]
+    return lines
 
 
 def capacitor_esr(part):

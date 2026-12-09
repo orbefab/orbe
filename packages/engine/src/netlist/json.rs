@@ -210,6 +210,7 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             | WirePart::Switch(_)
             | WirePart::OpAmp(_)
             | WirePart::AnalogTempSensor(_)
+            | WirePart::DcMotor(_)
             | WirePart::Ne555(_)
             | WirePart::Atmega328p(_)
             | WirePart::SpiReplay(_)

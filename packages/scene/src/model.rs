@@ -39,8 +39,9 @@ const SCENE_KEYS: &[&str] = &[
 /// units `m`, `g` and `deg/s`, and multi-body `live` params. Format 9 is format 8 plus an
 /// `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
 /// `detent_knob` model. Format 10 is format 9 plus `mate`. Format 11 is format 10 plus a
-/// continuous joint that follows a param the part hands to a child.
-pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+/// continuous joint that follows a param the part hands to a child. Format 12 is format 11 plus
+/// the `dc_motor` model.
+pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 /// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 adds
 /// nothing a scene can use: orbe 0.6.0 reads it and refuses `mate`. Format 4 is format 3 plus a
 /// layout entry's `mate`, so orbe 0.6.0 refuses a scene that mates by its format.
@@ -51,6 +52,8 @@ const MATE_FORMAT: u32 = 10;
 const SCENE_MATE_FORMAT: u32 = 4;
 /// The oldest part format whose continuous joint follows a param the part hands to a child.
 const HANDED_JOINT_FORMAT: u32 = 11;
+/// The oldest part format that has the `dc_motor` model.
+const MOTOR_FORMAT: u32 = 12;
 /// The oldest part format whose file params take `"as": "blob"`.
 const BLOB_FORMAT: u32 = 2;
 /// The oldest part format whose `ws2812` has `DOUT`, and whose readings take `"of": "rgb"`.
@@ -3830,6 +3833,14 @@ fn decode_body(
                 gate(out, kind, &key, prop.key_span, RATINGS_FORMAT, format);
             }
         }
+    }
+    if format < MOTOR_FORMAT && kind == "dc_motor" {
+        out.push(
+            Code::Syntax,
+            kind_node.span,
+            format!("the engine model `{kind}` needs part format {MOTOR_FORMAT}; this file is format {format}"),
+            format!("set \"format\": {MOTOR_FORMAT} in this part file"),
+        );
     }
     if format < DRAW_FORMAT && kind == "detent_knob" {
         out.push(

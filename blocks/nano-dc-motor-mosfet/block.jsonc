@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add nano-dc-motor-mosfet` installs it into a project.
+{
+  "format": 1,
+  "block": "nano-dc-motor-mosfet",
+  "version": "0.1.0",
+  "title": "DC motor speed control on a Nano",
+  "summary": "PWM on D9 of an Arduino Nano sets a DC motor's speed through an IRLZ44N MOSFET, with a flyback diode and a 6 V AA pack.",
+  "board": "nano-board",
+  "tags": ["motor", "pwm", "mosfet", "nano"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}
