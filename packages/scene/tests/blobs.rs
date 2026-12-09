@@ -39,7 +39,6 @@ fn errors(project: &Path) -> Vec<Diagnostic> {
     read(project).err().expect("the scene does not check")
 }
 
-/// Replaces the one `from` in a project file with `to`.
 fn edit(project: &Path, file: &str, from: &str, to: &str) {
     let path = project.join(file);
     let text = fs::read_to_string(&path).unwrap();
@@ -56,7 +55,6 @@ fn part<'v>(netlist: &'v Value, name: &str) -> &'v Value {
         .unwrap_or_else(|| panic!("no part {name}"))
 }
 
-/// The line of the first `text` in a project file.
 fn line_of(project: &Path, file: &str, text: &str) -> usize {
     let source = fs::read_to_string(project.join(file)).unwrap();
     source
