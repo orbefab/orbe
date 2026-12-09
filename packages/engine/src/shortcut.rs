@@ -28,10 +28,32 @@
 //!    base reaches through resistors exactly one driver, a chip's push-pull output or a voltage
 //!    source, and none of its pins reaches through resistors a net a chip samples as an analog
 //!    input.
-//! 4. No rating checked on a sustained average, on its circuit or on an ideal source that feeds
-//!    it. Such a filter takes in every edge the shortcut leaves out, so after a lock it would
-//!    cross at another time than full physics. A power rating, a supply source's current and a
-//!    chip pin's current are sustained unless the part says otherwise.
+//!
+//! # Sustained ratings
+//!
+//! A rating checked on a sustained average, a filter and an over-now average of its samples,
+//! takes in every edge. Each edge measured on full physics records, for each such rating on the
+//! switch's circuit or on a source that feeds it, the heat its filter took over the edge beyond
+//! the edge's quiet value held from the driver's step. Each flip in the shortcut adds that heat
+//! to the filter and the average at the flip, [`crate::ratings::Ratings::add_heat`], so they
+//! read what full physics reads to the heat a later edge puts on them beyond the measured one.
+//!
+//! Vision rule 2 lets a crossing of such a filter move as far as the filter takes to change by
+//! 0.1% of its limit. So the heat left wrong must stay under 0.1% of the limit. A flip that
+//! matches its measured edge moves that edge's heat by at most 2.4% (an edge's heat goes with
+//! about the 2.4th power of the supply, and a flip matches with the supply moved 1%), so the
+//! heat is taken as wrong by [`BAND`], a twentieth, on every edge a filter still holds. A
+//! switch whose edges could leave that much wrong locks, and so does one whose filter or
+//! average comes within the band of its limit, so no crossing lands inside a left-out edge.
+//!
+//! # A level on the driver's net
+//!
+//! A level a chip reads on the net its driver holds, such as the pin that drives the switch,
+//! turns at the driver's step, on full physics as in the shortcut, when the measured edges sit
+//! clear of it on one side from their restart solve on. That level is no reading of the switch
+//! and is not held to one side: a flip keeps it clear before and on the measured side after.
+//! A level the switch's capacitances could move, at the gate's or base's own net, holds to its
+//! side as every other level does.
 //!
 //! # When it enters
 //!
@@ -62,7 +84,9 @@
 //!    leaves its rail level, a pin turned to an input or a chip whose supply gate releases,
 //!    trips it, and so does a supply that sags the drive.
 //! 2. Edge. Each flip in the shortcut must be an edge it measured: the switch before and after
-//!    within 1% of that edge's swing of where the measured one started and settled. Its driver
+//!    within 1% of that edge's swing of where the measured one started and settled, and each
+//!    sustained rating's reading within 1% of its range over the edges and 0.1% of its limit,
+//!    since the heat added was measured on that reading. Its driver
 //!    must have stepped, and nothing else may land for twice its length after it: no chip stop,
 //!    no source or contact edge. It may take at most 1% of the shortest span and of the span
 //!    after it, and the areas the edges left out, summed, at most 0.1% of each column's range
@@ -71,8 +95,11 @@
 //!    edge went quiet runs that edge on full physics instead: the switch steps out, measures
 //!    the edge again in place of the one it had, and comes back once quiet.
 //! 3. Rating. At every step and every flip each threshold stays clear, by the same margin, of
-//!    every reading, and at a flip of where the measured edge's excursions would take it. So
-//!    nothing the shortcut leaves out can warn, nor move a level a chip reads.
+//!    every reading, and at a flip of where the measured edge's excursions would take it. A
+//!    sustained rating's filter and over-now average are readings, read with the edge's heat
+//!    added. The heat the edges could leave wrong stays under 0.1% of each sustained limit. So
+//!    nothing the shortcut leaves out can warn, nor move a level a chip reads, and a sustained
+//!    crossing moves no further than vision rule 2 allows.
 //! 4. Back feed. Current back through an on switch past its body diode's drop, or a transistor
 //!    that conducts backwards.
 //! 5. Watching. A switch on a net a caller watches runs full physics while the watch lasts.
@@ -95,7 +122,7 @@ use crate::mna::{Node, Probe, Solution};
 use crate::name::Name;
 use crate::netlist::{Model, NetId, Netlist, PartId, Transient};
 use crate::newton::Circuit;
-use crate::ratings::{Ratings, Selected, Threshold, Warns};
+use crate::ratings::{Ratings, Selected, Sustained, Threshold, Warns};
 use crate::semiconductor::transistor::{self, Bjt, Mosfet};
 use crate::watch::Signal;
 use crate::world::Param;
@@ -227,8 +254,8 @@ impl Kind {
 enum Driver {
     /// Output `output` of active chip `chip`.
     Output { chip: usize, output: usize },
-    /// Voltage source `part`.
-    Source { part: PartId },
+    /// Voltage source `part`, which holds `net`.
+    Source { part: PartId, net: NetId },
 }
 
 /// A transistor that may run as a switch, as the circuit was built.
@@ -248,6 +275,8 @@ struct Switch {
     levels: Vec<Signal>,
     /// Every threshold of `rated` and of `levels`, by reading in that order.
     thresholds: Vec<Threshold>,
+    /// By threshold, whether it is a form of a level a chip reads on the net its driver holds.
+    held: Vec<bool>,
 }
 
 /// Every transistor of a circuit that may run as a switch, found once when it is built.
@@ -282,6 +311,12 @@ struct Edge {
     post: Vec<f64>,
     lo: Vec<f64>,
     hi: Vec<f64>,
+    /// The least and most each reading reached from the restart solve at the driver's step on.
+    after_lo: Vec<f64>,
+    after_hi: Vec<f64>,
+    /// By sustained rating on its circuit, the heat its filter took over the edge beyond its
+    /// quiet value held from the driver's step, in what the filter stores times seconds.
+    heat: Vec<f64>,
     /// Each column of a row: the area the edge put on it over its quiet value, in its unit
     /// times seconds, and how far it ranged, at least 1e-9 of its size.
     areas: Vec<f64>,
@@ -302,6 +337,13 @@ struct Measuring {
     pre: Vec<f64>,
     lo: Vec<f64>,
     hi: Vec<f64>,
+    after_lo: Vec<f64>,
+    after_hi: Vec<f64>,
+    /// By sustained rating, what its filter took since `start`, each sample held as the filter
+    /// holds it, in what it stores times seconds, and the last sample it took. `None` before
+    /// the first step after the restart, whose sample holds back to it.
+    heat: Vec<f64>,
+    heat_last: Option<Vec<f64>>,
     /// Each column at `start`, its integral from there over that value, and its least and
     /// most.
     base: Vec<f64>,
@@ -462,6 +504,9 @@ pub(crate) struct Flipped {
     pub(crate) out: Vec<usize>,
     /// Each switch a guard tripped on, with the guard.
     pub(crate) trips: Vec<(usize, Guard)>,
+    /// The heat each flip's measured edge put on each sustained rating, by rating watch, for
+    /// [`Ratings::add_heat`].
+    pub(crate) heat: Vec<(usize, f64)>,
 }
 
 /// One restart as the switches see it.
@@ -532,9 +577,6 @@ impl Switches {
                 .map(|&p| &netlist.part(p).name)
                 .collect();
             let rated = ratings.select(|name| names.contains(&name));
-            if rated.sustained {
-                continue;
-            }
             let nodes: Vec<Node> = on.nets.iter().map(|&net| Node::from(net)).collect();
             let levels = circuit.watches.reading(&nodes);
             let mut thresholds = rated.thresholds.clone();
@@ -543,6 +585,15 @@ impl Switches {
                 value: 0.0,
                 warns: Warns::Crossing,
             }));
+            // A form of the level a chip reads on the pin that drives the switch crosses where
+            // its driver steps, which is no reading of the switch's.
+            let driven = Node::from(driver_net(circuit, driver));
+            let mut held = vec![false; rated.thresholds.len()];
+            held.extend(
+                levels
+                    .iter()
+                    .map(|form| form.terms.contains(&(driven, 1.0))),
+            );
             list.push(Switch {
                 part: id,
                 kind,
@@ -554,6 +605,7 @@ impl Switches {
                 rated,
                 levels,
                 thresholds,
+                held,
             });
         }
         Switches {
@@ -638,7 +690,7 @@ impl Switches {
         chips: &[chip::State],
     ) -> Option<f64> {
         match switch.driver {
-            Driver::Source { part } => match &circuit.netlist.part(part).model {
+            Driver::Source { part, .. } => match &circuit.netlist.part(part).model {
                 Model::VoltageSource(source) => Some(source.voltage.after(at)),
                 _ => unreachable!("a source drives"),
             },
@@ -674,7 +726,8 @@ impl Switches {
     }
 
     /// Switch `k`'s readings on `row` and `x` at `at`: those its circuit's ratings judge, then
-    /// the levels its chips read.
+    /// the levels its chips read. `heat` is added to the sustained ratings' filters, as
+    /// [`Ratings::read_selected`] adds it.
     #[allow(clippy::too_many_arguments)]
     fn sample(
         &self,
@@ -685,10 +738,11 @@ impl Switches {
         x: &Solution,
         cores: &[active::Core],
         chips: &[chip::State],
+        heat: Option<&[f64]>,
     ) -> Vec<f64> {
         let switch = &self.list[k];
         let mut out = Vec::with_capacity(switch.thresholds.len());
-        ratings.read_selected(&switch.rated, at, row, cores, chips, &mut out);
+        ratings.read_selected(&switch.rated, at, row, cores, chips, heat, &mut out);
         out.extend(switch.levels.iter().map(|signal| signal.at(x)));
         out
     }
@@ -698,6 +752,8 @@ impl Switches {
     /// switch, or a reading near a threshold. `row` is the step's end and `cores` and `chips`
     /// what it was solved with.
     #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
     pub(crate) fn check(
         &self,
         held: &Held,
@@ -738,7 +794,7 @@ impl Switches {
                 trips.push((k, Guard::Edge));
                 continue;
             }
-            let sample = self.sample(k, ratings, at, row, x, cores, chips);
+            let sample = self.sample(k, ratings, at, row, x, cores, chips, None);
             if !self.clear(k, state, &sample) {
                 trips.push((k, Guard::Rating));
                 continue;
@@ -752,6 +808,8 @@ impl Switches {
     /// took of the switches in the shortcut, and new ones of each switch that measures or waits
     /// for an edge. `cores` and `chips` are what the step was solved with.
     #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
     pub(crate) fn ends(
         &self,
         held: &Held,
@@ -767,10 +825,27 @@ impl Switches {
         samples.resize(self.list.len(), None);
         for (k, state) in held.states.iter().enumerate() {
             if state.sampling() && samples[k].is_none() {
-                samples[k] = Some(self.sample(k, ratings, at, row, x, cores, chips));
+                samples[k] = Some(self.sample(k, ratings, at, row, x, cores, chips, None));
             }
         }
         samples
+    }
+
+    /// `held` after a step's end at `at` that is not a restart, as [`Self::step_end`] takes it.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn stepped(
+        &self,
+        held: &Held,
+        circuit: &Circuit,
+        at: Time,
+        x: &Solution,
+        row: &[Finite],
+        ends: &Samples,
+    ) -> Held {
+        let mut held = held.clone();
+        self.step_end(&mut held, circuit, at, x, row, ends);
+        held
     }
 
     /// Takes a step's end at `at` into each edge being measured, and ends an edge whose switch
@@ -789,7 +864,7 @@ impl Switches {
             let (Some(measuring), Some(sample)) = (state.measuring.as_mut(), &ends[k]) else {
                 continue;
             };
-            measuring.take(at, row, sample);
+            measuring.take(at, row, sample, Some(&switch.rated.heats));
             let reading = self.read(switch, circuit, x);
             measuring.peak = measuring.peak.max(reading.caps);
             let want = if measuring.on { Mode::On } else { Mode::Off };
@@ -803,7 +878,7 @@ impl Switches {
                 continue;
             }
             let measuring = state.measuring.take().expect("measuring");
-            let edge = measuring.end(at, reading.ends(), sample, row);
+            let edge = measuring.end(at, reading.ends(), sample, row, &switch.rated.heats);
             let to = usize::from(edge.on);
             state.edges[to] = Some(Arc::new(edge));
         }
@@ -815,6 +890,8 @@ impl Switches {
     /// that ran an edge on full physics for a row inside it comes back the same way, with what
     /// it summed since it first entered.
     #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
     pub(crate) fn enter(
         &self,
         held: &mut Held,
@@ -845,12 +922,15 @@ impl Switches {
                 false => (&off, &on),
             };
             let span = seconds(first.start, last.start);
+            let shortest = state.shortest.min(last.start.as_ps() - first.start.as_ps());
             let guard = if !self.sides_hold(k, sample) {
                 Some(Guard::Rating)
             } else if !(at_most(on.seconds, EDGE_SHARE * span)
                 && at_most(off.seconds, EDGE_SHARE * span))
             {
                 Some(Guard::Edge)
+            } else if !self.heat_clear(k, [&*off, &*on], shortest) {
+                Some(Guard::Rating)
             } else {
                 let sides = self.sides(k, sample);
                 let state = State {
@@ -875,7 +955,6 @@ impl Switches {
                     Some(SwitchChange::Locked(guard))
                 }
                 None => {
-                    let span = last.start.as_ps() - first.start.as_ps();
                     let sides = self.sides(k, sample);
                     *state = State {
                         mode,
@@ -884,7 +963,7 @@ impl Switches {
                         out: false,
                         since: state.stepped,
                         whole: true,
-                        shortest: state.shortest.min(span),
+                        shortest,
                         ..state.clone()
                     };
                     (!back).then_some(SwitchChange::Entered(mode))
@@ -943,38 +1022,99 @@ impl Switches {
         BAND * range + BAND_FLOOR * t.value.abs()
     }
 
-    /// Whether every reading of `sample` stays clear of its thresholds on its side by the band.
+    /// Whether every reading of `sample` stays clear of its thresholds on its side by the band,
+    /// and a level on the driver's net on either side.
     fn clear(&self, k: usize, state: &State, sample: &[f64]) -> bool {
         let Some(sides) = &state.sides else {
             return false;
         };
-        self.list[k]
+        let switch = &self.list[k];
+        switch
             .thresholds
             .iter()
             .zip(sides.iter())
-            .all(|(t, &side)| {
+            .zip(&switch.held)
+            .all(|((t, &side), &held)| {
                 let v = sample[t.reading];
                 let band = self.band(state, t);
                 match t.warns {
+                    _ if held => (v - t.value).abs() > band,
                     Warns::UnderWhenLoud { quiet } => v < quiet || v - band > t.value,
                     _ => side * (v - t.value) > band,
                 }
             })
     }
 
+    /// Whether the heat the edges of switch `k` add to each sustained rating's filter, wrong by
+    /// [`BAND`], stays within [`BAND_FLOOR`] of its limit: so a crossing moves no further than
+    /// its signal takes to change that much. An on and an off edge land at most once per two
+    /// of the `shortest` spans in ps, and a filter or an average holds at most one pair more.
+    fn heat_clear(&self, k: usize, [off, on]: [&Edge; 2], shortest: u64) -> bool {
+        let span = shortest as f64 / 1e12;
+        self.list[k].rated.heats.iter().enumerate().all(|(j, h)| {
+            let window = h.recent.map_or(h.tau, |recent| recent.min(h.tau));
+            let pair = off.heat[j].abs() + on.heat[j].abs();
+            let held = pair * (1.0 / (2.0 * span) + 1.0 / window);
+            at_most(BAND * held, BAND_FLOOR * h.stored(h.limit))
+        })
+    }
+
+    /// Whether a flip from `pre` to `post` starts and ends where `edge` did on each sustained
+    /// rating's reading, within [`EDGE_MATCH`] of how far it ranged over the measured edges and
+    /// [`BAND_FLOOR`] of its limit. The heat an edge adds is measured over that reading, so a
+    /// rating the edge shares with another load, or one the restart left away from its quiet
+    /// value, keeps the measured heat only when the reading does too.
+    fn heat_matches(
+        &self,
+        k: usize,
+        state: &State,
+        edge: &Edge,
+        pre: &[f64],
+        post: &[f64],
+    ) -> bool {
+        self.list[k].rated.heats.iter().all(|h| {
+            let r = h.reading;
+            let range = state
+                .edges
+                .iter()
+                .flatten()
+                .map(|edge| edge.hi[r] - edge.lo[r])
+                .fold(0.0, f64::max);
+            let near = EDGE_MATCH * range + BAND_FLOOR * h.limit;
+            at_most((pre[r] - edge.pre[r]).abs(), near)
+                && at_most((post[r] - edge.post[r]).abs(), near)
+        })
+    }
+
     /// Whether a flip from `pre` to `post` stays clear of every threshold of switch `k`, with
     /// the excursions `edge` made past its own ends and the band.
+    ///
+    /// A level on the driver's net turns, if at all, at the driver's step: the measured edge
+    /// sat clear of it on one side from its restart solve on, and the flip sits clear of it
+    /// before and, on that side, after.
     fn hull_clear(&self, k: usize, state: &State, edge: &Edge, pre: &[f64], post: &[f64]) -> bool {
         let Some(sides) = &state.sides else {
             return false;
         };
-        self.list[k]
+        let switch = &self.list[k];
+        switch
             .thresholds
             .iter()
             .zip(sides.iter())
-            .all(|(t, &side)| {
+            .zip(&switch.held)
+            .all(|((t, &side), &held)| {
                 let r = t.reading;
                 let band = self.band(state, t);
+                if held {
+                    let after = if edge.after_lo[r] - band > t.value {
+                        1.0
+                    } else if edge.after_hi[r] + band < t.value {
+                        -1.0
+                    } else {
+                        return false;
+                    };
+                    return (pre[r] - t.value).abs() > band && after * (post[r] - t.value) > band;
+                }
                 let up = (edge.hi[r] - edge.pre[r].max(edge.post[r])).max(0.0);
                 let down = (edge.pre[r].min(edge.post[r]) - edge.lo[r]).max(0.0);
                 let (p, q) = (pre[r], post[r]);
@@ -1008,6 +1148,7 @@ impl Switches {
         let mut held = prior.clone();
         let mut trips = Vec::new();
         let mut out = Vec::new();
+        let mut heat = Vec::new();
         for (k, switch) in self.list.iter().enumerate() {
             let state = &prior.states[k];
             if !state.shortcut() {
@@ -1030,6 +1171,8 @@ impl Switches {
             let pre = restart.ends[k]
                 .as_ref()
                 .expect("a switch in the shortcut was read");
+            // A flip adds the heat its measured edge put on each sustained rating.
+            let edge = state.edge(mode).filter(|_| mode != state.mode);
             let post = self.sample(
                 k,
                 ratings,
@@ -1038,6 +1181,7 @@ impl Switches {
                 restart.x,
                 restart.cores,
                 restart.chips,
+                edge.map(|edge| &edge.heat[..]),
             );
             let stepped = state.level.map(|from| [from, level]);
             if let Some(guard) = self.flip(state, mode, stepped, &before, &after, at, restart.ahead)
@@ -1045,17 +1189,29 @@ impl Switches {
                 trips.push((k, guard));
                 continue;
             }
-            if mode == state.mode {
+            let Some(edge) = edge else {
                 if !self.clear(k, state, &post) {
                     trips.push((k, Guard::Rating));
                 }
                 held.states[k].level = Some(level);
                 continue;
+            };
+            if !self.heat_matches(k, state, edge, pre, &post) {
+                trips.push((k, Guard::Edge));
+                continue;
             }
-            let edge = state
-                .edge(mode)
-                .expect("a switch in the shortcut measured each edge");
-            if !self.hull_clear(k, state, edge, pre, &post) || !self.clear(k, state, &post) {
+            let span = at.as_ps() - state.since.as_ps();
+            let shortest = match state.whole {
+                true => state.shortest.min(span),
+                false => state.shortest,
+            };
+            let [Some(off), Some(on)] = &state.edges else {
+                unreachable!("a switch in the shortcut measured each edge");
+            };
+            if !self.heat_clear(k, [&**off, &**on], shortest)
+                || !self.hull_clear(k, state, edge, pre, &post)
+                || !self.clear(k, state, &post)
+            {
                 trips.push((k, Guard::Rating));
                 continue;
             }
@@ -1065,22 +1221,31 @@ impl Switches {
                 out.push(k);
                 continue;
             }
-            let span = at.as_ps() - state.since.as_ps();
             let next = &mut held.states[k];
-            next.shortest = match state.whole {
-                true => state.shortest.min(span),
-                false => state.shortest,
-            };
+            next.shortest = shortest;
             next.mode = mode;
             next.since = at;
             next.stepped = at;
             next.whole = true;
             next.level = Some(level);
             next.drift = Some(drifted(state, edge).into());
+            heat.extend(
+                switch
+                    .rated
+                    .heats
+                    .iter()
+                    .zip(&edge.heat)
+                    .map(|(h, &joules)| (h.watch, joules)),
+            );
         }
         trips.sort_by_key(|&(k, _)| k);
         trips.dedup_by_key(|&mut (k, _)| k);
-        Flipped { held, trips, out }
+        Flipped {
+            held,
+            trips,
+            out,
+            heat,
+        }
     }
 
     /// Whether a row lands after `at` and no later than `quiet` seconds after it.
@@ -1207,6 +1372,7 @@ impl Switches {
                                 restart.x,
                                 restart.cores,
                                 restart.chips,
+                                None,
                             );
                             // A switch on now turns off.
                             let mut measuring = Measuring::start(
@@ -1214,10 +1380,10 @@ impl Switches {
                                 at,
                                 before.ends(),
                                 levels,
-                                pre,
-                                restart.step_row,
+                                (pre, restart.step_row),
+                                (&post, restart.row),
+                                switch.rated.heats.len(),
                             );
-                            measuring.take(at, restart.row, &post);
                             measuring.peak = self.read(switch, circuit, restart.x).caps;
                             Some(Box::new(measuring))
                         }
@@ -1358,17 +1524,20 @@ fn drifted(state: &State, edge: &Edge) -> Vec<f64> {
 impl Measuring {
     /// An edge to off, or to on, from the driver's step at `at` between `levels`, with the
     /// switch at `from`, its readings at `pre` and the row at `row`, all at the step's end
-    /// before it.
+    /// before it, and its readings at `post` and the row at `restart` in the restart solve
+    /// there. `heats` are the sustained ratings on its circuit.
+    #[allow(clippy::too_many_arguments)]
     fn start(
         off: bool,
         at: Time,
         from: [f64; 3],
         levels: [f64; 2],
-        pre: &[f64],
-        row: &[Finite],
+        (pre, row): (&[f64], &[Finite]),
+        (post, restart): (&[f64], &[Finite]),
+        heats: usize,
     ) -> Measuring {
         let row: Vec<f64> = row.iter().map(|v| v.get()).collect();
-        Measuring {
+        let mut measuring = Measuring {
             on: !off,
             start: at,
             settled: None,
@@ -1378,22 +1547,42 @@ impl Measuring {
             pre: pre.to_vec(),
             lo: pre.to_vec(),
             hi: pre.to_vec(),
+            after_lo: post.to_vec(),
+            after_hi: post.to_vec(),
+            heat: vec![0.0; heats],
+            heat_last: None,
             integral: vec![0.0; row.len()],
             base: row.clone(),
             low: row.clone(),
             high: row.clone(),
             last: row,
             last_at: at,
-        }
+        };
+        // The restart solve is no sample the ratings take.
+        measuring.take(at, restart, post, None);
+        measuring
     }
 
     /// Takes the readings `sample` and the row `row` at `at`, the trapezoid from the row before.
-    fn take(&mut self, at: Time, row: &[Finite], sample: &[f64]) {
+    /// A step's end, which the ratings sample, comes with the sustained ratings `heats`.
+    fn take(&mut self, at: Time, row: &[Finite], sample: &[f64], heats: Option<&[Sustained]>) {
         for (k, &v) in sample.iter().enumerate() {
             self.lo[k] = self.lo[k].min(v);
             self.hi[k] = self.hi[k].max(v);
+            self.after_lo[k] = self.after_lo[k].min(v);
+            self.after_hi[k] = self.after_hi[k].max(v);
         }
         let dt = seconds(self.last_at, at);
+        if let Some(heats) = heats {
+            // Each sample holds until the next, but the first after the restart holds back to
+            // it, as `Ratings::restarted` has it.
+            let now: Vec<f64> = heats.iter().map(|h| h.stored(sample[h.reading])).collect();
+            let held = self.heat_last.as_ref().unwrap_or(&now);
+            for (sum, &x) in self.heat.iter_mut().zip(held) {
+                *sum += x * dt;
+            }
+            self.heat_last = Some(now);
+        }
         for (c, v) in row.iter().enumerate() {
             let v = v.get();
             let base = self.base[c];
@@ -1407,8 +1596,21 @@ impl Measuring {
 
     /// The edge, quiet at `at` with the switch at `to`, its readings at `post` and the row at
     /// `row`, which it has taken. It has settled.
-    fn end(self, at: Time, to: [f64; 3], post: &[f64], row: &[Finite]) -> Edge {
+    fn end(
+        self,
+        at: Time,
+        to: [f64; 3],
+        post: &[f64],
+        row: &[Finite],
+        heats: &[Sustained],
+    ) -> Edge {
         let length = seconds(self.start, at);
+        // Left out, the edge holds its quiet value from the driver's step on.
+        let heat = heats
+            .iter()
+            .zip(&self.heat)
+            .map(|(h, sum)| sum - h.stored(post[h.reading]) * length)
+            .collect();
         Edge {
             on: self.on,
             start: self.start,
@@ -1422,6 +1624,9 @@ impl Measuring {
             post: post.to_vec(),
             lo: self.lo,
             hi: self.hi,
+            after_lo: self.after_lo,
+            after_hi: self.after_hi,
+            heat,
             areas: self
                 .integral
                 .iter()
@@ -1719,6 +1924,14 @@ fn through_resistors(netlist: &Netlist, rails: &[bool], from: NetId) -> Vec<NetI
     seen
 }
 
+/// The net a switch's driver holds: its chip's output pin, or its source's net.
+fn driver_net(circuit: &Circuit, driver: Driver) -> NetId {
+    match driver {
+        Driver::Output { chip, output } => circuit.actives[chip].outputs[output].pin,
+        Driver::Source { net, .. } => net,
+    }
+}
+
 /// The driver of the transistor `id` on `pins`: the nets its gate or base reaches through
 /// fixed resistors must hold exactly one, a chip's output or a voltage source to a fixed rail,
 /// and nothing else but those resistors and pulls to fixed rails.
@@ -1767,7 +1980,7 @@ fn trace_drive(circuit: &Circuit, rails: &[bool], id: PartId, pins: [NetId; 3]) 
                     if !rails[far.index()] || driver.is_some() {
                         return None;
                     }
-                    driver = Some(Driver::Source { part: other });
+                    driver = Some(Driver::Source { part: other, net });
                 }
                 Model::Chip(_) => {
                     let (chip, output) = circuit

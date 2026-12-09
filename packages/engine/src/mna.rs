@@ -562,6 +562,9 @@ impl Solver {
     /// refactored on their pivots. When a pivot no longer passes it is factored again with
     /// pivoting, and those factors replace them. Any other system is factored on a fresh order,
     /// and its factors are kept in place of the oldest.
+    ///
+    /// Its one caller, Newton's loop, inlines it wherever the crate's code units split.
+    #[inline]
     pub(crate) fn solve(&mut self, remember: bool) -> Result<Solution, Failure> {
         self.system.widen();
         if let Some(row) = self.system.nonfinite() {
@@ -888,9 +891,15 @@ impl<'a> Stamp<'a> {
     }
 
     /// Whether this part runs as a guarded switch in this solve, with its capacitances open.
+    #[inline]
     pub(crate) fn dropped(&self) -> bool {
-        !self.conditions.dropped.is_empty()
-            && self.conditions.dropped.binary_search(&self.part).is_ok()
+        !self.conditions.dropped.is_empty() && self.dropped_among()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn dropped_among(&self) -> bool {
+        self.conditions.dropped.binary_search(&self.part).is_ok()
     }
 
     /// This part in another solution, such as the last accepted one.

@@ -1,8 +1,10 @@
 //! A transistor that is fully on or off runs as an exact switch behind `Session::open_shortcut`
-//! and `simulate_shortcut`. Each test compares a run against full physics: the same diagnostics
-//! exactly, time and message included, and each column's mean within 0.1% of its span. A switch
-//! that never enters runs full physics bit for bit. The circuits are in
-//! `shortcut/<name>/netlist.json`.
+//! and `simulate_shortcut`. Each test compares a run against full physics under vision rule 2:
+//! the same warnings in the same order, of the same code on the same parts, the same
+//! observations and logic changes, and each column's mean within 0.1% of its span. Every time
+//! and value is exact, but where a test lists a move with its allowance: the time its analog
+//! signal takes to change by 0.1% at its slope there. A switch that never enters runs full
+//! physics bit for bit. The circuits are in `shortcut/<name>/netlist.json`.
 
 use orbe_model::Time;
 
@@ -151,19 +153,141 @@ fn locks(log: &[SwitchEvent]) -> Vec<(&str, SwitchGuard)> {
         .collect()
 }
 
-/// `name` with the shortcut warns as full physics does, exactly, and each column's mean stays
-/// within [`BAR`] of its span. The record of its switches.
-fn matches_full_physics(name: &str) -> Vec<SwitchEvent> {
-    let netlist = fixture(name);
-    let full = orbe_engine::simulate(&netlist);
-    let (short, log) = shortcut(&netlist);
-    assert_eq!(warnings(&full), warnings(&short), "{name}: diagnostics");
-    for (reference, share) in means(&full, &short) {
+/// A time vision rule 2 lets the shortcut move: that of a warning whose first reference is
+/// `reference`, or of a change of the logic signal `reference`, by at most `ps`. That is how long
+/// the analog signal that sets it takes to change by 0.1% at its slope there. The values a
+/// warning on it carries may move 0.1% of themselves.
+struct Move {
+    reference: String,
+    ps: u64,
+}
+
+/// `seconds` as whole picoseconds, rounded down.
+fn ps(seconds: f64) -> u64 {
+    (seconds * 1e12) as u64
+}
+
+/// Whether `short` reads as `full` within `ps` for each number at a key ending in `_ps` and
+/// within 0.1% of itself for every other number. A message, which writes out the numbers,
+/// is left out.
+fn within(full: &serde_json::Value, short: &serde_json::Value, key: &str, ps: u64) -> bool {
+    use serde_json::Value;
+    match (full, short) {
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter().all(|(key, value)| {
+                    key == "message"
+                        || b.get(key)
+                            .is_some_and(|other| within(value, other, key, ps))
+                })
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| within(a, b, key, ps))
+        }
+        (Value::Number(a), Value::Number(b)) => {
+            let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+            match key.ends_with("_ps") {
+                true => (a - b).abs() <= ps as f64,
+                false => (a - b).abs() <= 1e-3 * a.abs(),
+            }
+        }
+        _ => full == short,
+    }
+}
+
+/// The shortcut warns and observes as full physics does under vision rule 2: the same warnings
+/// in the same order, each of the same code on the same parts, the same observations and the
+/// same changes of every logic signal, and each column's mean within [`BAR`] of its span.
+/// Each time and value is the same, but where `moves` lets one move by its allowance.
+fn assert_rule_2(name: &str, full: &Results, short: &Results, moves: &[Move]) {
+    let allowance = |reference: &str| {
+        moves
+            .iter()
+            .find(|moved| moved.reference == reference)
+            .map(|moved| moved.ps)
+    };
+    let (a, b) = (warnings(full), warnings(short));
+    let kinds = |d: &[Diagnostic]| d.iter().map(|d| (d.code(), d.refs())).collect::<Vec<_>>();
+    assert_eq!(kinds(&a), kinds(&b), "{name}: warnings in order");
+    for (a, b) in a.iter().zip(&b) {
+        let first = a
+            .refs()
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        match allowance(&first) {
+            None => assert_eq!(a, b, "{name}: {first}"),
+            Some(ps) => {
+                let json = |d: &Diagnostic| serde_json::to_value(d).unwrap();
+                assert!(
+                    within(&json(a), &json(b), "", ps),
+                    "{name}: {first} moved past {ps} ps or 0.1%:\n{a:?}\n{b:?}"
+                );
+            }
+        }
+    }
+    let observed = |results: &Results| serde_json::to_value(results.observations()).unwrap();
+    let (mut a, b) = (observed(full), observed(short));
+    if let (Some(serde_json::Value::Object(logic)), Some(theirs)) =
+        (a.get_mut("logic"), b.get("logic"))
+    {
+        for (signal, summary) in logic.iter_mut() {
+            if let Some(ps) = allowance(signal) {
+                let other = &theirs[signal.as_str()];
+                assert!(
+                    within(summary, other, "", ps),
+                    "{name}: {signal} moved past {ps} ps"
+                );
+                *summary = other.clone();
+            }
+        }
+    }
+    assert_eq!(a, b, "{name}: observations");
+    let (a, b) = (full.trace().unwrap(), short.trace().unwrap());
+    if let (Some(a), Some(b)) = (a.logic(), b.logic()) {
+        assert_eq!(a.signals(), b.signals(), "{name}: logic signals");
+        assert_eq!(a.initial(), b.initial(), "{name}: logic levels at t = 0");
+        let changes = |logic: &orbe_engine::logic::Logic| {
+            logic
+                .changes()
+                .iter()
+                .map(|change| (change.signal, change.level))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(changes(a), changes(b), "{name}: logic changes in order");
+        for (x, y) in a.changes().iter().zip(b.changes()) {
+            let signal = a.signals()[x.signal].to_string();
+            let ps = allowance(&signal).unwrap_or(0);
+            assert!(
+                x.at.as_ps().abs_diff(y.at.as_ps()) <= ps,
+                "{name}: {signal} changes at {:?}, not {:?}",
+                y.at,
+                x.at
+            );
+        }
+    } else {
+        assert_eq!(a.logic().is_some(), b.logic().is_some(), "{name}: logic");
+    }
+    for (reference, share) in means(full, short) {
         assert!(
             share <= BAR,
             "{name}: mean {reference} moved {share:e} of its span"
         );
     }
+}
+
+/// `name` with the shortcut warns and observes as full physics does, exactly, and each
+/// column's mean stays within [`BAR`] of its span. The record of its switches.
+fn matches_full_physics(name: &str) -> Vec<SwitchEvent> {
+    matches_within(name, &fixture(name), &[])
+}
+
+/// `netlist` with the shortcut reads as full physics does under vision rule 2, with `moves`.
+/// The record of its switches.
+fn matches_within(name: &str, netlist: &Netlist, moves: &[Move]) -> Vec<SwitchEvent> {
+    let full = orbe_engine::simulate(netlist);
+    let (short, log) = shortcut(netlist);
+    assert_rule_2(name, &full, &short, moves);
     log
 }
 
@@ -234,10 +358,17 @@ fn a_contact_that_connects_a_coil_later_keeps_the_switch_out() {
 }
 
 /// A relay's coil on a loop of its own, which an ideal rail separates from the switch's, leaves
-/// the switch free, and its contact closing inside the run is an edge like any other.
+/// the switch free, and its contact closing inside the run is an edge like any other. The
+/// contact closes where the coil's current crosses its 53.6 mA pull-in, rising at most 12 V
+/// over its 0.505 H, so rule 2 lets that time move 0.1% of 53.6 mA at that slope: 2.2 us.
 #[test]
 fn a_relay_coil_on_another_loop_leaves_the_switch_free() {
-    let log = matches_full_physics("relay-coil-other-loop");
+    let name = "relay-coil-other-loop";
+    let contact = Move {
+        reference: "#k1.logic.contact".to_string(),
+        ps: ps(1e-3 * 0.0536 * 0.505 / 12.0),
+    };
+    let log = matches_within(name, &fixture(name), &[contact]);
     assert_eq!(entered(&log), ["q1"]);
     assert_eq!(locks(&log), []);
 }
@@ -316,23 +447,172 @@ fn the_first_edges_run_on_full_physics() {
     }
 }
 
-/// A rating checked on a sustained average keeps the switch out: the filter takes in each edge
-/// the shortcut leaves out, so once a lock hands the run back, it would cross at another time.
-/// Here the supply steps to 20 V at 30 ms and the load's 5 ms average crosses 7 W at 35.6 ms.
-/// The switch's own power and current, and a supply's current, are sustained by default.
+/// The most column `reference` reaches between rows over the run.
+fn most(results: &Results, reference: &str) -> f64 {
+    let trace = results.trace().unwrap();
+    let k = trace
+        .columns()
+        .iter()
+        .position(|c| c.to_string() == reference);
+    let k = k.unwrap_or_else(|| panic!("no column {reference}"));
+    trace.max_column(k).iter().copied().fold(f64::MIN, f64::max)
+}
+
+/// How far rule 2 lets a crossing of `r_l`'s `limit` W rating with a 5 ms filter move in
+/// `full`. The filter moves at most the load's most power over its time constant, so it takes
+/// at least that long to move 0.1% of its limit.
+fn load_rating_move(full: &Results, limit: f64) -> Move {
+    Move {
+        reference: "#r_l.p".to_string(),
+        ps: ps(1e-3 * limit * 5e-3 / most(full, "#r_l.p")),
+    }
+}
+
+/// `netlist` with the shortcut reads as full physics under rule 2, with a crossing of `r_l`'s
+/// `limit` W rating moved at most as [`load_rating_move`] lets it. The record of its switches.
+fn matches_with_load_rating(name: &str, netlist: &Netlist, limit: f64) -> Vec<SwitchEvent> {
+    let full = orbe_engine::simulate(netlist);
+    let (short, log) = shortcut(netlist);
+    assert_rule_2(name, &full, &short, &[load_rating_move(&full, limit)]);
+    log
+}
+
+/// A rating checked on a sustained average takes in each edge the shortcut leaves out: each
+/// flip adds the heat its measured edge put on the filter beyond the samples. Here the supply
+/// steps to 20 V at 30.037 ms, which locks the switch, and the load's 5 ms average crosses
+/// 7 W at 35.6 ms on full physics. The heat the filter took wrong while the switch ran moves
+/// that crossing, within what rule 2 allows.
 #[test]
-fn a_sustained_rating_keeps_the_switch_out() {
-    for name in [
-        "sustained-after-lock",
-        "slow-gate-delay",
-        "slow-gate-490",
-        "short-tau-power",
-        "heat-one-step",
-        "on-heat",
-        "pwm-miller-60v",
-        "switch-overcurrent",
+fn a_sustained_rating_takes_in_each_edge() {
+    let name = "sustained-after-lock";
+    let log = matches_with_load_rating(name, &fixture(name), 7.0);
+    assert_eq!(entered(&log), ["q1"]);
+    assert_eq!(locks(&log), [("q1", SwitchGuard::Edge)]);
+    let full = orbe_engine::simulate(&fixture(name));
+    let codes: Vec<&str> = warnings(&full).iter().map(Diagnostic::code).collect();
+    assert_eq!(codes, ["rating.power"]);
+}
+
+/// A switch whose edges a sustained rating could not take in within rule 2, or whose edges are
+/// long against the spans between them, locks where it would enter, so its run is full physics
+/// bit for bit: a 1 ms filter on a 10 Hz switch, an edge that heats a rating in one step, slow
+/// gates, a Miller plateau at 60 V, and a current over its rating. One whose on-state heat
+/// alone nears its rating never measures its edges whole.
+#[test]
+fn a_rating_its_edges_could_move_keeps_the_switch_out() {
+    for (name, guard) in [
+        ("short-tau-power", Some(SwitchGuard::Rating)),
+        ("heat-one-step", Some(SwitchGuard::Edge)),
+        ("slow-gate-delay", Some(SwitchGuard::Edge)),
+        ("slow-gate-490", Some(SwitchGuard::Edge)),
+        ("pwm-miller-60v", Some(SwitchGuard::Edge)),
+        ("switch-overcurrent", Some(SwitchGuard::Rating)),
+        ("on-heat", None),
     ] {
-        assert_eq!(never_enters(name), [], "{name}");
+        let log = never_enters(name);
+        let want: Vec<(&str, SwitchGuard)> = guard.map(|guard| ("q1", guard)).into_iter().collect();
+        assert_eq!(locks(&log), want, "{name}");
+    }
+}
+
+/// How `sustained-after-lock`'s gate is driven: its source's wave and the gate resistor.
+struct Drive {
+    wave: serde_json::Value,
+    gate_ohms: f64,
+}
+
+/// `sustained-after-lock` with the load's 5 ms rating at `limit` W, the gate driven by `drive`
+/// in place of its 1 kHz pulse through 245 ohm, and the supply's step to 20 V kept or left out.
+fn sustained_with(limit: f64, drive: Option<&Drive>, step: bool) -> Netlist {
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fixture_bytes("sustained-after-lock")).unwrap();
+    for part in json["parts"].as_array_mut().unwrap() {
+        match part["name"].as_str().unwrap() {
+            "r_l" => part["ratings"]["power"]["value"] = limit.into(),
+            "vpwm" => {
+                if let Some(drive) = drive {
+                    part["voltage"] = drive.wave.clone();
+                }
+            }
+            "r_gate" => {
+                if let Some(drive) = drive {
+                    part["resistance"]["value"] = drive.gate_ohms.into();
+                }
+            }
+            "v12" if !step => part["voltage"]["events"] = serde_json::json!([]),
+            _ => {}
+        }
+    }
+    netlist::parse(&serde_json::to_vec(&json).unwrap()).unwrap()
+}
+
+/// A 5 V pulse of `period_ps` at half duty from 100 us.
+fn pulse(period_ps: u64) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "pulse",
+        "initial": { "value": 0.0, "unit": "V" },
+        "pulsed": { "value": 5.0, "unit": "V" },
+        "delay_ps": 100_000_000u64,
+        "width_ps": period_ps / 2,
+        "period_ps": period_ps,
+    })
+}
+
+/// A 5 V 1 kHz pulse from 100 us at half duty, then at `duty` from `at_ps`, to 60 ms.
+fn duty_step(at_ps: u64, duty: f64) -> serde_json::Value {
+    let level = |volts: f64| serde_json::json!({ "value": volts, "unit": "V" });
+    let mut events = Vec::new();
+    for start in (100_000_000u64..60_000_000_000).step_by(1_000_000_000) {
+        let width = match start < at_ps {
+            true => 500_000_000,
+            false => (duty * 1e9) as u64,
+        };
+        events.push(serde_json::json!({ "t_ps": start, "level": level(5.0) }));
+        events.push(serde_json::json!({ "t_ps": start + width, "level": level(0.0) }));
+    }
+    serde_json::json!({ "kind": "steps", "initial": level(0.0), "events": events })
+}
+
+/// Limits for `r_l`'s 5 ms rating in `sustained-after-lock`, in W. Its filter rides between
+/// about 3.0 and 3.14 W on 12 V and peaks at 8.72 W after the step to 20 V.
+const LIMITS: [f64; 10] = [2.9, 3.1, 3.13, 3.135, 3.15, 3.2, 7.0, 8.7, 8.72, 8.75];
+
+/// Near a sustained rating's limit the switch locks before its filter comes within 0.1% of the
+/// limit, so a crossing lands on full physics, moved no more than rule 2 allows. The load's
+/// 5 ms rating is swept across where its filter settles on 12 V and where it peaks after the
+/// step to 20 V, with the step and without it.
+#[test]
+fn a_sustained_rating_near_its_limit_moves_within_rule_2() {
+    for step in [false, true] {
+        for limit in LIMITS {
+            let name = format!("sustained-after-lock at {limit} W, step {step}");
+            let netlist = sustained_with(limit, None, step);
+            matches_with_load_rating(&name, &netlist, limit);
+        }
+    }
+}
+
+/// Each flip adds the heat its measured edge put on a filter at another edge rate, through a
+/// change of duty after entry, and through a step of the supply: 1 kHz, 5 kHz through a gate
+/// resistor a tenth as large, where the edges come five times as often, and 1 kHz at half duty
+/// stepping to a fifth and to nine tenths at 20 ms. The switch enters in each, and the duty's
+/// change locks it.
+#[test]
+fn heat_is_taken_in_at_any_edge_rate_and_duty() {
+    let drive = |wave, gate_ohms| Drive { wave, gate_ohms };
+    let drives = [
+        ("1 kHz", drive(pulse(1_000_000_000), 245.0)),
+        ("5 kHz", drive(pulse(200_000_000), 24.5)),
+        ("duty 0.2", drive(duty_step(20_000_000_000, 0.2), 245.0)),
+        ("duty 0.9", drive(duty_step(20_000_000_000, 0.9), 245.0)),
+    ];
+    for (label, drive) in &drives {
+        for step in [false, true] {
+            let name = format!("sustained-after-lock at {label}, step {step}");
+            let netlist = sustained_with(7.0, Some(drive), step);
+            let log = matches_with_load_rating(&name, &netlist, 7.0);
+            assert_eq!(entered(&log), ["q1"], "{name}");
+        }
     }
 }
 
@@ -463,12 +743,56 @@ fn a_switch_tied_to_a_chip_pin_runs_full_physics() {
         let netlist = chip_with_switch(load);
         let full = orbe_engine::simulate(&netlist);
         let (short, log) = shortcut(&netlist);
-        assert_eq!(warnings(&full), warnings(&short), "{load}: diagnostics");
+        assert_rule_2(load, &full, &short, &[]);
         log
     };
     assert_eq!(run("pc0"), []);
     assert_eq!(locks(&run("pd2")), [("sw_q1", SwitchGuard::Rating)]);
     assert_eq!(entered(&run("sw_free")), ["sw_q1"]);
+}
+
+/// The buzzer Block's circuit cut to 400 ms: a Nano's D8 drives a 2N2222's base through
+/// 1 kohm, and the transistor switches the buzzer's 42 ohm coil resistance with a tone. The
+/// level the chip reads at D8 sits on the net its own driver holds, so the switch enters with
+/// that level unwatched, and every change of it lands where full physics puts it. A session
+/// advanced in seeded calls, as `step --until` and `expect` advance one, reads the same chip
+/// signal levels at each call and the same changes as one on full physics.
+#[test]
+fn a_pin_that_drives_the_switch_reads_as_full_physics() {
+    let name = "nano-buzzer";
+    let log = matches_full_physics(name);
+    assert_eq!(entered(&log), ["q1"]);
+    assert_eq!(locks(&log), []);
+    let netlist = fixture(name);
+    let mut full = Session::open(netlist.clone()).unwrap();
+    let mut short = Session::open_shortcut(netlist).unwrap();
+    let d8 = full
+        .signals()
+        .iter()
+        .position(|signal| signal.to_string() == "#nano__mcu.logic.PB0")
+        .unwrap();
+    let mut rng = Rng(0x5eed_7001);
+    let (mut a, mut b) = (full.edge_cursor(), short.edge_cursor());
+    let (mut changes, mut shortcut_changes) = (Vec::new(), Vec::new());
+    loop {
+        let to = Time::from_ps(full.now().as_ps() + 1 + rng.below(4_000_000_000));
+        let status = full.advance_to(to);
+        assert_eq!(short.advance_to(to), status, "status at {to:?}");
+        assert_eq!(full.now(), short.now());
+        assert_eq!(full.levels(), short.levels(), "levels at {to:?}");
+        let (read, next) = full.edges_since(a).unwrap();
+        changes.extend_from_slice(read);
+        a = next;
+        let (read, next) = short.edges_since(b).unwrap();
+        shortcut_changes.extend_from_slice(read);
+        b = next;
+        if status != Status::Running {
+            break;
+        }
+    }
+    assert_eq!(changes, shortcut_changes, "{name}: changes");
+    let tone = changes.iter().filter(|change| change.signal == d8).count();
+    assert!(tone >= 100, "{name}: D8 changes {tone} times");
 }
 
 /// A seeded xorshift, so a failing run of calls replays.
@@ -645,6 +969,8 @@ fn chunked_calls_read_the_batch() {
         "backfeed-after-entry",
         "bjt-led-series",
         "supply-steps",
+        "sustained-after-lock",
+        "nano-buzzer",
     ]
     .into_iter()
     .enumerate()

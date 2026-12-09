@@ -285,6 +285,10 @@ struct Recent {
     held: Option<(i64, f64)>,
     /// The first sample's time.
     origin: Option<i64>,
+    /// Heat added at a time inside the span, [`Ratings::add_heat`], oldest first, in stored
+    /// times ps, and its sum.
+    kicks: VecDeque<(i64, f64)>,
+    kicked: f64,
 }
 
 /// Where a watch reads its value.
@@ -635,9 +639,8 @@ pub(crate) struct Selected {
     pub(crate) thresholds: Vec<Threshold>,
     /// The gauges the readings read through.
     gauges: Vec<usize>,
-    /// A rating it holds is checked on a sustained average, whose filter keeps the samples it
-    /// was fed.
-    pub(crate) sustained: bool,
+    /// Each rating checked on a sustained average, whose filter keeps the samples it was fed.
+    pub(crate) heats: Vec<Sustained>,
 }
 
 impl Selected {
@@ -646,10 +649,37 @@ impl Selected {
     }
 }
 
+/// A rating of a [`Selected`] checked on a sustained average.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Sustained {
+    /// Its watch, for [`Ratings::add_heat`].
+    pub(crate) watch: usize,
+    /// The index of its sample's magnitude among the readings.
+    pub(crate) reading: usize,
+    /// Its filter's time constant, in seconds.
+    pub(crate) tau: f64,
+    /// The span of its over-now average, in seconds, when it has one.
+    pub(crate) recent: Option<f64>,
+    /// Its limit, as its sample reads.
+    pub(crate) limit: f64,
+    average: Average,
+}
+
+impl Sustained {
+    /// What its filter stores of a sample `magnitude`.
+    pub(crate) fn stored(&self, magnitude: f64) -> f64 {
+        stored(self.average, magnitude)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Selection {
     /// A watch's magnitude.
     Magnitude(usize),
+    /// A sustained watch's filter reading after it takes the row.
+    Filter(usize),
+    /// A sustained watch's over-now average after it takes the row.
+    Recent(usize),
     /// A window's pin over its chip's ground.
     Pin(usize),
     /// A window's pin over its chip's supply.
@@ -699,17 +729,46 @@ impl Ratings {
             if !owned(&watch.quantity) {
                 continue;
             }
-            selected.sustained |= watch.heat.is_some();
             if let Read::Gauge { gauge, .. } = watch.read
                 && !selected.gauges.contains(&gauge)
             {
                 selected.gauges.push(gauge);
             }
+            let reading = selected.readings.len();
             push(
                 &mut selected,
                 Selection::Magnitude(k),
                 &[(watch.limit, Warns::Over)],
             );
+            let Some(heat) = &watch.heat else {
+                continue;
+            };
+            // The filter warns when it crosses the limit, and the over-now average gates a
+            // sample over it.
+            push(
+                &mut selected,
+                Selection::Filter(k),
+                &[(watch.limit, Warns::Over)],
+            );
+            if heat.recent.is_some() {
+                push(
+                    &mut selected,
+                    Selection::Recent(k),
+                    &[(watch.limit, Warns::Over)],
+                );
+            }
+            let average = heat.filter.average;
+            selected.heats.push(Sustained {
+                watch: k,
+                reading,
+                tau: heat.filter.tau_ps / 1e12,
+                recent: heat
+                    .recent
+                    .as_ref()
+                    .map(|recent| recent.length as f64 / 1e12),
+                limit: watch.limit,
+                average,
+            });
         }
         for (k, window) in self.windows.iter().enumerate() {
             if !owned(&window.pin) {
@@ -784,7 +843,10 @@ impl Ratings {
     }
 
     /// Each reading of `selected` on `row` at `at`, which `cores` and `states` were solved
-    /// with, into `out`, in its order.
+    /// with, into `out`, in its order. A filter or an over-now average reads as it would after
+    /// taking the row at `at`, which is as it stands when it has taken it, and with `heat`, by
+    /// [`Selected::heats`], added at `at` as [`Self::add_heat`] adds it.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn read_selected(
         &self,
         selected: &Selected,
@@ -792,9 +854,15 @@ impl Ratings {
         row: &[Finite],
         cores: &[active::Core],
         states: &[chip::State],
+        heat: Option<&[f64]>,
         out: &mut Vec<f64>,
     ) {
         out.clear();
+        let back = self.restarted && self.last.is_some();
+        let added = |k: usize| {
+            let j = selected.heats.iter().position(|h| h.watch == k);
+            heat.zip(j).map_or(0.0, |(heat, j)| heat[j])
+        };
         // Each gauge reads the row once, on a copy, as a sample inside a step does.
         let gauges: Vec<Gauge> = selected
             .gauges
@@ -806,19 +874,31 @@ impl Ratings {
             })
             .collect();
         let v = |column: usize| row[column].get();
+        let magnitude = |k: usize| match self.watches[k].read {
+            Read::Column(column) => v(column).abs(),
+            Read::Gauge { gauge, k } => {
+                let at = selected
+                    .gauges
+                    .iter()
+                    .position(|&g| g == gauge)
+                    .expect("each gauge a reading reads is selected");
+                gauges[at].currents[k].abs()
+            }
+        };
+        let heat_of = |k: usize| self.watches[k].heat.as_ref().expect("a sustained watch");
         for &reading in &selected.readings {
             out.push(match reading {
-                Selection::Magnitude(k) => match self.watches[k].read {
-                    Read::Column(column) => v(column).abs(),
-                    Read::Gauge { gauge, k } => {
-                        let at = selected
-                            .gauges
-                            .iter()
-                            .position(|&g| g == gauge)
-                            .expect("each gauge a reading reads is selected");
-                        gauges[at].currents[k].abs()
-                    }
-                },
+                Selection::Magnitude(k) => magnitude(k),
+                Selection::Filter(k) => {
+                    let mut filter = heat_of(k).filter.clone();
+                    filter.take_in(at, magnitude(k), back, &mut Decays::default());
+                    filter.add(added(k));
+                    filter.reading()
+                }
+                Selection::Recent(k) => {
+                    let recent = heat_of(k).recent.as_ref().expect("an over-now average");
+                    recent.reading_after(at, magnitude(k), back, added(k))
+                }
                 Selection::Pin(k) => {
                     let window = &self.windows[k];
                     v(window.column) - v(window.gnd)
@@ -1355,6 +1435,19 @@ impl Ratings {
     /// sample is, and it holds back to the edge in each filter.
     pub(crate) fn restarted(&mut self) {
         self.restarted = true;
+    }
+
+    /// Adds `heat`, in what watch `watch`'s filter stores times seconds, to that filter at the
+    /// last sample, `at`, and to its over-now average: the heat an edge put on it beyond the
+    /// samples it took, for an edge a guarded switch leaves out.
+    pub(crate) fn add_heat(&mut self, watch: usize, at: Time, heat: f64) {
+        debug_assert_eq!(self.last, Some(at), "heat is added at the last sample");
+        let heat_of = self.watches[watch].heat.as_mut();
+        let heat_of = heat_of.expect("heat goes to a sustained watch");
+        heat_of.filter.add(heat);
+        if let Some(recent) = &mut heat_of.recent {
+            recent.add(at, heat);
+        }
     }
 
     /// Over means a magnitude above the limit, a sustained rating's filter reading above it, or
@@ -2700,6 +2793,13 @@ impl Filter {
         root(self.average, self.level)
     }
 
+    /// Adds `heat`, in what it stores times seconds, to the level at the last sample.
+    fn add(&mut self, heat: f64) {
+        if heat != 0.0 {
+            self.level += heat * 1e12 / self.tau_ps;
+        }
+    }
+
     /// How long the last sample would have to hold for the reading to pass `limit`, or `None`
     /// when it never would.
     fn held_ps(&self, limit: f64) -> Option<u64> {
@@ -2748,6 +2848,16 @@ impl Recent {
             sum: 0.0,
             held: None,
             origin: None,
+            kicks: VecDeque::new(),
+            kicked: 0.0,
+        }
+    }
+
+    /// Adds `heat`, in what it stores times seconds, at `at`, the last sample.
+    fn add(&mut self, at: Time, heat: f64) {
+        if heat != 0.0 {
+            self.kicks.push_back((ps(at), heat * 1e12));
+            self.kicked += heat * 1e12;
         }
     }
 
@@ -2782,9 +2892,91 @@ impl Recent {
             if let (1, Some(&(from, to, stored))) = (self.spans.len(), self.spans.front()) {
                 self.sum = stored * (to - from) as f64;
             }
+            if !self.kicks.is_empty() {
+                self.expire(start);
+            }
         }
         self.origin.get_or_insert(at);
         self.held = Some((at, sample));
+    }
+
+    /// Drops the heat added at or before `start`, which has left the span.
+    fn expire(&mut self, start: i64) {
+        while let Some(&(at, heat)) = self.kicks.front()
+            && at <= start
+        {
+            self.kicked -= heat;
+            self.kicks.pop_front();
+        }
+        if self.kicks.is_empty() {
+            self.kicked = 0.0;
+        }
+    }
+
+    /// What [`Self::since_origin`] reads after `take(at, magnitude, back)` and `add(at, heat)`,
+    /// to the bit, with nothing changed or copied: it reads only the spans the take would drop.
+    fn reading_after(&self, at: Time, magnitude: f64, back: bool, heat: f64) -> f64 {
+        let at = ps(at);
+        let sample = stored(self.average, magnitude);
+        let mut sum = self.sum;
+        let mut kicked = self.kicked;
+        if let Some((last, held)) = self.held
+            && at > last
+        {
+            let held = if back { sample } else { held };
+            // The spans after the take: the last one stretched to `at` when it holds the same
+            // sample up to `last`, or one more.
+            let stretch = matches!(
+                self.spans.back(),
+                Some(&(_, to, back)) if to == last && back == held
+            );
+            let count = self.spans.len() + usize::from(!stretch);
+            let span = |k: usize| match self.spans.get(k) {
+                Some(&(from, _, stored)) if stretch && k + 1 == self.spans.len() => {
+                    (from, at, stored)
+                }
+                Some(&span) => span,
+                None => (last, at, held),
+            };
+            sum += held * (at - last) as f64;
+            let start = at - self.length;
+            let mut first = 0;
+            let mut trimmed = None;
+            while first < count {
+                let (from, to, stored) = span(first);
+                if to <= start {
+                    sum -= stored * (to - from) as f64;
+                    first += 1;
+                } else {
+                    if from < start {
+                        sum -= stored * (start - from) as f64;
+                        trimmed = Some(start);
+                    }
+                    break;
+                }
+            }
+            if count - first == 1 {
+                let (from, to, stored) = span(first);
+                sum = stored * (to - trimmed.unwrap_or(from)) as f64;
+            }
+            let expired = self.kicks.iter().take_while(|&&(at, _)| at <= start);
+            let mut left = self.kicks.len();
+            for &(_, heat) in expired {
+                kicked -= heat;
+                left -= 1;
+            }
+            if !self.kicks.is_empty() && left == 0 {
+                kicked = 0.0;
+            }
+        }
+        if heat != 0.0 {
+            kicked += heat * 1e12;
+        }
+        let origin = self.origin.unwrap_or(at);
+        match (at - origin).min(self.length) {
+            0 => root(self.average, sample),
+            filled => root(self.average, (sum + kicked) / filled as f64),
+        }
     }
 
     /// The average over the time since the first sample while that is shorter than the
@@ -2795,7 +2987,7 @@ impl Recent {
         };
         match (at - origin).min(self.length) {
             0 => root(self.average, sample),
-            filled => root(self.average, self.sum / filled as f64),
+            filled => root(self.average, (self.sum + self.kicked) / filled as f64),
         }
     }
 }
@@ -4476,5 +4668,49 @@ mod tests {
         assert_eq!(pmos.first, Time::from_ps(20_000_000_000));
         assert_eq!(pmos.over_ps, Some(1_000_000));
         close(pmos.peak, 1.8);
+    }
+
+    /// An over-now average read after a sample, as a guard reads it, holds what the average
+    /// holds once it takes that sample and that heat, to the bit: through spans that stretch,
+    /// spans that leave the window whole or in part, heat that expires, and restarts.
+    #[test]
+    fn an_average_read_ahead_is_the_average_after() {
+        let mut seed = 0x5eed_2001_u64;
+        let mut next = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for average in [Average::Mean, Average::Rms] {
+            let mut recent = Recent::new(average, 1_000_000);
+            let mut at = 0u64;
+            for _ in 0..4000 {
+                at += match next(4) {
+                    0 => 0,
+                    1 => 1 + next(1_000),
+                    2 => 1 + next(100_000),
+                    _ => 1 + next(3_000_000),
+                };
+                let magnitude = match next(3) {
+                    0 => 0.5,
+                    _ => next(1_000) as f64 / 100.0,
+                };
+                let back = next(4) == 0;
+                let heat = match next(3) {
+                    0 => next(100) as f64 * 1e-9,
+                    _ => 0.0,
+                };
+                let at = Time::from_ps(at);
+                let ahead = recent.reading_after(at, magnitude, back, heat);
+                recent.take(at, magnitude, back);
+                recent.add(at, heat);
+                assert_eq!(
+                    ahead.to_bits(),
+                    recent.since_origin().to_bits(),
+                    "at {at:?}"
+                );
+            }
+        }
     }
 }

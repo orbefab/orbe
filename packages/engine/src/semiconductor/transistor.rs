@@ -199,12 +199,11 @@ pub(crate) fn stamp(bjt: &Bjt, polarity: Polarity, stamp: &mut Stamp<'_>) {
         stamp.add(ei, ci, d_bc);
         stamp.current(row, ei, s * k);
     }
-    let open = stamp.dropped();
+    if stamp.dropped() {
+        return open_bjt(bjt, stamp);
+    }
     for cap in capacitors(bjt) {
-        match open {
-            true => stamp_open(stamp, cap.k, cap.ends),
-            false => stamp_capacitor(stamp, cap.k, cap.ends, cap.farad, None),
-        }
+        stamp_capacitor(stamp, cap.k, cap.ends, cap.farad, None);
     }
 }
 
@@ -321,6 +320,20 @@ impl Level1 {
         };
         (id + GMIN * vds, gm, gds + GMIN)
     }
+}
+
+/// A guarded switch's capacitances, open. Out of line, so a transistor stamped on full physics
+/// keeps its code as it was.
+#[cold]
+#[inline(never)]
+fn open_bjt(bjt: &Bjt, stamp: &mut Stamp<'_>) {
+    stamp_open(stamp, &capacitors(bjt));
+}
+
+#[cold]
+#[inline(never)]
+fn open_mos(mosfet: &Mosfet, stamp: &mut Stamp<'_>) {
+    stamp_open(stamp, &mos_capacitors(mosfet));
 }
 
 /// The n-frame channel current at n-frame `vgs` and `vds`, `GMIN` included, as the stamp
@@ -1689,12 +1702,11 @@ fn mos_stamp(mosfet: &Mosfet, channel: Channel, stamp: &mut Stamp<'_>) {
     stamp.add(s, s, gm + gds);
     stamp.add(s, d, -gds);
     stamp.current(d, s, sign * (id - gm * vgs - gds * vds));
-    let open = stamp.dropped();
+    if stamp.dropped() {
+        return open_mos(mosfet, stamp);
+    }
     for cap in mos_capacitors(mosfet) {
-        match open {
-            true => stamp_open(stamp, cap.k, cap.ends),
-            false => stamp_capacitor(stamp, cap.k, cap.ends, cap.farad, None),
-        }
+        stamp_capacitor(stamp, cap.k, cap.ends, cap.farad, None);
     }
 }
 

@@ -476,9 +476,8 @@ pub(crate) struct Error {
 /// point, the error is the step's state less the predictor's, times `1/2` for backward Euler and
 /// `h (h + h1) / (h (h + h1) + (2h + h1)(h + h1 + h2))` for BDF2, `2/11` at a constant step.
 ///
-/// A store `skip` marks is a guarded switch's capacitance, open in this step, and has no error.
-/// An empty `skip` marks none.
-#[allow(clippy::too_many_arguments)]
+/// Its one caller, the step's check, inlines it wherever the crate's code units split.
+#[inline]
 pub(crate) fn error(
     stores: &Stores,
     past: &Past,
@@ -487,7 +486,43 @@ pub(crate) fn error(
     h_ps: u64,
     (next, moved): (&Solution, &[f64]),
     ranges: &Ranges,
+) -> Error {
+    error_with(stores, past, at, last, h_ps, (next, moved), ranges, |_| {
+        false
+    })
+}
+
+/// [`error`] with no error on each store `skip` marks: a guarded switch's capacitance, open in
+/// this step. Out of line, so the step that runs no switch keeps [`error`] as it was.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn error_skipping(
+    stores: &Stores,
+    past: &Past,
+    at: Time,
+    last: &Solution,
+    h_ps: u64,
+    (next, moved): (&Solution, &[f64]),
+    ranges: &Ranges,
     skip: &[bool],
+) -> Error {
+    error_with(stores, past, at, last, h_ps, (next, moved), ranges, |k| {
+        skip[k]
+    })
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn error_with(
+    stores: &Stores,
+    past: &Past,
+    at: Time,
+    last: &Solution,
+    h_ps: u64,
+    (next, moved): (&Solution, &[f64]),
+    ranges: &Ranges,
+    skip: impl Fn(usize) -> bool,
 ) -> Error {
     let h = seconds(h_ps);
     let since = |then: Time| seconds(at.as_ps() - then.as_ps());
@@ -499,7 +534,7 @@ pub(crate) fn error(
         .zip(ranges.spans.iter().zip(&ranges.until))
         .enumerate()
     {
-        if skip.get(k).copied().unwrap_or(false) {
+        if skip(k) {
             continue;
         }
         let x0 = store.state(last);
@@ -618,7 +653,6 @@ mod tests {
             t[3] - t[2],
             (&next, &[0.0; 2]),
             &wide,
-            &[],
         );
         let estimated = got.ratio * SHARE * 2e9;
         assert!(
@@ -648,7 +682,6 @@ mod tests {
             h,
             (&next, &[0.0; 2]),
             &wide,
-            &[],
         );
         assert!(
             (got.ratio * SHARE * 2e9 - 1.0).abs() < 1e-9,
@@ -676,7 +709,6 @@ mod tests {
                 h,
                 (&next, &moved),
                 &ranges,
-                &[],
             )
             .ratio
         };
@@ -823,7 +855,6 @@ mod tests {
                 1_000_000_000_000,
                 (&next, &[0.0; 2]),
                 &ranges,
-                &[],
             )
             .ratio
         };

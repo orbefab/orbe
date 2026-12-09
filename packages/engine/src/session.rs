@@ -216,14 +216,48 @@ pub(crate) struct Landing {
     /// The step was the first of a segment a chip's or a core's edge started, planned from its
     /// stores' slopes.
     estimated: bool,
+    /// What the guards of a session that runs guarded switches made of the step. `None` in one
+    /// that runs none.
+    guarded: Option<Box<Guarded>>,
+}
+
+/// What the guards on the switches made of a step.
+pub(crate) struct Guarded {
     /// The accepted point the step was solved from instead of the one it followed, when a guard
     /// locked a switch on the step and the step was solved again from a restart there with full
     /// physics. The lock is the landing's, so a rewind that solves the step again checks it again.
-    pub(crate) from: Option<Box<Accepted>>,
+    from: Option<Box<Accepted>>,
     /// The switch changes that restart made, recorded when the landing is accepted.
-    switch_events: Vec<shortcut::SwitchEvent>,
+    events: Vec<shortcut::SwitchEvent>,
     /// The readings of each switch in the shortcut at `at`, which its guards checked.
-    switch_samples: shortcut::Samples,
+    samples: shortcut::Samples,
+}
+
+impl Guarded {
+    /// The point the step was solved from, `accepted` or the one a guard solved again in its
+    /// place, and the readings the guards took, with the switch changes added to `log`.
+    #[cold]
+    #[inline(never)]
+    fn take(
+        self,
+        accepted: Accepted,
+        log: &mut Vec<shortcut::SwitchEvent>,
+    ) -> (Accepted, shortcut::Samples) {
+        let Guarded {
+            from,
+            mut events,
+            samples,
+        } = self;
+        log.append(&mut events);
+        (from.map_or(accepted, |from| *from), samples)
+    }
+}
+
+impl Landing {
+    /// The accepted point the step was solved from, when a guard solved it again from there.
+    fn from(&self) -> Option<&Accepted> {
+        self.guarded.as_ref()?.from.as_deref()
+    }
 }
 
 /// What set a landing's step, for [`RunStats`].
@@ -1355,7 +1389,7 @@ impl Session {
                     }
                 };
                 let mut integrals = self.integrals.clone();
-                let from = next.from.as_deref().unwrap_or(accepted);
+                let from = next.from().unwrap_or(accepted);
                 let left = from.restart_row.as_ref().unwrap_or(&from.row);
                 trapezoid(&mut integrals, (accepted.at, left), (*now, &values));
                 (*now, values, interpolated, integrals)
@@ -1720,7 +1754,7 @@ impl Session {
             reach = reach.max(at);
             assert!(
                 at > from.at,
-                "horizon {at:?} moved back to or before from step {:?}",
+                "horizon {at:?} moved back to or before accepted step {:?}",
                 from.at
             );
             let h = at.as_ps() - from.at.as_ps();
@@ -1749,16 +1783,27 @@ impl Session {
             let fault = match tried {
                 Ok(converged) => {
                     let past = if euler { &Past::Start } else { &from.past };
-                    let error = lte::error(
-                        &self.stores,
-                        past,
-                        from.at,
-                        &from.iterate.solution,
-                        h,
-                        (&converged.iterate.solution, &converged.moved),
-                        &from.ranges,
-                        &from.switches.skip,
-                    );
+                    let error = match from.switches.skip.is_empty() {
+                        true => lte::error(
+                            &self.stores,
+                            past,
+                            from.at,
+                            &from.iterate.solution,
+                            h,
+                            (&converged.iterate.solution, &converged.moved),
+                            &from.ranges,
+                        ),
+                        false => lte::error_skipping(
+                            &self.stores,
+                            past,
+                            from.at,
+                            &from.iterate.solution,
+                            h,
+                            (&converged.iterate.solution, &converged.moved),
+                            &from.ranges,
+                            &from.switches.skip,
+                        ),
+                    };
                     // A step of 1 ps is accepted whatever its error.
                     if error.ratio > 1.0 && h > 1 {
                         self.stats.rejections += 1;
@@ -1816,40 +1861,27 @@ impl Session {
                     )?;
                     // A guard that trips on the step locks its switch, and the step is solved
                     // again with full physics from a restart at the point it started from.
-                    let mut switch_samples = Vec::new();
+                    let mut samples = None;
                     if let Some(switches) = &self.switches {
-                        let checked = switches.check(
-                            &from.switches,
+                        let checked = guard_step(
+                            switches,
                             circuit,
+                            &mut self.solver,
                             &self.ratings,
-                            at,
-                            &row,
-                            &from.iterate.solution,
-                            &converged.iterate.solution,
+                            (&self.columns, &self.stores, &self.budget),
+                            from,
+                            (at, &row, &converged),
                             cores,
-                            &from.chips,
-                        );
-                        let trips = checked.trips;
-                        switch_samples = checked.samples;
-                        if !trips.is_empty() {
-                            let mut held = from.switches.clone();
-                            switches.lock(&mut held, &trips, circuit, from.at, &mut switch_events);
-                            let restarted = restart_falling_back(
-                                switches,
-                                circuit,
-                                &mut self.solver,
-                                &self.columns,
-                                &self.stores,
-                                from,
-                                held,
-                                cores,
-                                &self.budget,
-                                &mut switch_events,
-                            )?;
-                            replaced = Some(Box::new(restarted));
-                            plan = Plan::RESTART;
-                            euler = false;
-                            continue;
+                            &mut switch_events,
+                        )?;
+                        match checked {
+                            Ok(checked) => samples = Some(checked),
+                            Err(restarted) => {
+                                replaced = Some(Box::new(restarted));
+                                plan = Plan::RESTART;
+                                euler = false;
+                                continue;
+                            }
                         }
                     }
                     return Ok(Landing {
@@ -1865,9 +1897,13 @@ impl Session {
                         euler,
                         limit: if cut { Limit::Watch } else { limit },
                         estimated: self.estimated && replaced.is_none(),
-                        from: replaced,
-                        switch_events,
-                        switch_samples,
+                        guarded: samples.map(|samples| {
+                            Box::new(Guarded {
+                                from: replaced,
+                                events: switch_events,
+                                samples,
+                            })
+                        }),
                     });
                 }
                 Err(Failure::Singular { row }) => {
@@ -1921,18 +1957,15 @@ impl Session {
             else {
                 return Err(fault);
             };
-            let mut held = from.switches.clone();
-            let trips = switches.all_in(&held, shortcut::Guard::Solve);
-            switches.lock(&mut held, &trips, circuit, from.at, &mut switch_events);
-            let restarted = restart_holding(
+            let restarted = solve_failed(
+                switches,
                 circuit,
                 &mut self.solver,
-                &self.columns,
-                &self.stores,
+                (&self.columns, &self.stores),
                 from,
-                held,
                 cores,
                 self.budget.restart,
+                &mut switch_events,
             )?;
             replaced = Some(Box::new(restarted));
             plan = Plan::RESTART;
@@ -1944,8 +1977,10 @@ impl Session {
     /// in a call to `to`.
     fn accept(&mut self, accepted: Accepted, landing: Landing, to: Time) -> State {
         let mut landing = landing;
-        let accepted = landing.from.take().map_or(accepted, |from| *from);
-        self.switch_log.append(&mut landing.switch_events);
+        let (accepted, samples) = match landing.guarded.take() {
+            None => (accepted, Vec::new()),
+            Some(guarded) => guarded.take(accepted, &mut self.switch_log),
+        };
         let span = Span {
             circuit: &self.circuit,
             columns: &self.columns,
@@ -1998,7 +2033,7 @@ impl Session {
             None => Vec::new(),
             Some(switches) => switches.ends(
                 &accepted.switches,
-                std::mem::take(&mut landing.switch_samples),
+                samples,
                 &self.ratings,
                 landing.at,
                 &landing.row,
@@ -2037,9 +2072,7 @@ impl Session {
             euler,
             limit: _,
             estimated: _,
-            from: _,
-            switch_events: _,
-            switch_samples: _,
+            guarded: _,
         } = landing;
         let circuit = &self.circuit;
         let stores = &self.stores;
@@ -2129,94 +2162,28 @@ impl Session {
                     Ok((held, restart_row)) => (held, restart_row, shortcut::Held::default()),
                     Err(fault) => return self.ended(at, row, End::Fault(fault)),
                 },
-                Some(switches) => {
-                    let mut prior = accepted.switches.clone();
-                    switches.step_end(
-                        &mut prior,
-                        circuit,
-                        at,
-                        &converged.iterate.solution,
-                        &row,
-                        &ends,
-                    );
-                    // How far ahead nothing else lands: no chip stop, no source's or contact's
-                    // edge and no declared input, out to the longest edge a flip may leave out.
-                    let ahead = match switches.reach(&prior, at) {
-                        None => at,
-                        Some(limit) => {
-                            let chips = self.actives.horizon(circuit, limit);
-                            let edge = self.breakpoints.next_edge_after(&circuit.netlist, at);
-                            let declared = self
-                                .declared
-                                .range(Time::from_ps(at.as_ps() + 1)..)
-                                .next()
-                                .map_or(limit, |(&input, _)| input);
-                            chips.min(edge).min(declared)
-                        }
-                    };
-                    let mut solved = held;
-                    // Each round takes at least one more switch out of the shortcut, so the
-                    // rounds end.
-                    loop {
-                        let (trips, out) = match solved {
-                            Err(fault) if prior.dropped.is_empty() => {
-                                return self.ended(at, row, End::Fault(fault));
-                            }
-                            Err(_) => (switches.all_in(&prior, shortcut::Guard::Solve), Vec::new()),
-                            Ok((held, restart_row)) => {
-                                let restart = shortcut::Restart {
-                                    at,
-                                    step: &converged.iterate.solution,
-                                    step_row: &row,
-                                    ends: &ends,
-                                    x: &held.iterate.solution,
-                                    row: &restart_row,
-                                    cores: self.actives.cores(),
-                                    chips: &held.chips,
-                                    ahead,
-                                };
-                                let flipped =
-                                    switches.flips(&prior, circuit, &self.ratings, &restart);
-                                if flipped.trips.is_empty() && flipped.out.is_empty() {
-                                    let mut state = flipped.held;
-                                    switches.restarted(
-                                        &mut state,
-                                        circuit,
-                                        &self.ratings,
-                                        &restart,
-                                    );
-                                    break (held, restart_row, state);
-                                }
-                                (flipped.trips, flipped.out)
-                            }
-                        };
-                        switches.lock(&mut prior, &trips, circuit, at, &mut self.switch_log);
-                        switches.step_out(&mut prior, &out);
-                        solved = restart_solve(
-                            circuit,
-                            &mut self.solver,
-                            at,
-                            &converged.iterate,
-                            None,
-                            reacted.clone().expect("the chips a guarded run reacted"),
-                            self.actives.cores(),
-                            &switched_on_landing,
-                            &levels,
-                            self.budget.restart_with(&prior.dropped),
-                            &prior.dropped,
-                        )
-                        .and_then(|held| {
-                            let restart_row = observe::observe(
-                                circuit,
-                                &self.columns,
-                                &held.iterate.solution,
-                                at,
-                                Side::After,
-                            )?;
-                            Ok((held, restart_row))
-                        });
-                    }
-                }
+                Some(switches) => match restart_guarded(
+                    switches,
+                    circuit,
+                    &mut self.solver,
+                    &mut self.ratings,
+                    &self.columns,
+                    &mut self.actives,
+                    (&mut self.breakpoints, &self.declared),
+                    &self.budget,
+                    &mut self.switch_log,
+                    &accepted.switches,
+                    (at, &converged, &row, &ends),
+                    (
+                        reacted.as_deref().expect("the chips a guarded run reacted"),
+                        &switched_on_landing,
+                        &levels,
+                    ),
+                    held,
+                ) {
+                    Ok(done) => done,
+                    Err(fault) => return self.ended(at, row, End::Fault(fault)),
+                },
             };
             self.stats.guessed += u64::from(held.guessed);
             // A restart whose chips settled elsewhere teaches nothing about the chips it
@@ -2331,17 +2298,17 @@ impl Session {
             ) {
                 return self.ended(at, row, End::Fault(fault));
             }
-            let mut switch_state = accepted.switches.clone();
-            if let Some(switches) = &self.switches {
-                switches.step_end(
-                    &mut switch_state,
+            let switch_state = match &self.switches {
+                None => shortcut::Held::default(),
+                Some(switches) => switches.stepped(
+                    &accepted.switches,
                     circuit,
                     at,
                     &converged.iterate.solution,
                     &row,
                     &ends,
-                );
-            }
+                ),
+            };
             Accepted {
                 at,
                 past: if euler {
@@ -2405,7 +2372,7 @@ impl Session {
     }
 
     pub(crate) fn span<'s>(&'s self, from: &'s Accepted, to: &'s Landing) -> Span<'s> {
-        let from = to.from.as_deref().unwrap_or(from);
+        let from = to.from().unwrap_or(from);
         Span {
             circuit: &self.circuit,
             columns: &self.columns,
@@ -2727,6 +2694,178 @@ pub(crate) fn attempt(
         ..Conditions::NOMINAL
     };
     newton(circuit, solver, &conditions, start.clone(), budget)
+}
+
+/// The guards on a step from `from` that landed at `at` on `row`, solved as `converged`: the
+/// readings of each switch in the shortcut there, or, when a guard trips, `from` solved again
+/// from a restart with each tripped switch locked and recorded in `events`. Out of line, so a
+/// session that runs no switch keeps its step as it was.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn guard_step(
+    switches: &shortcut::Switches,
+    circuit: &Circuit,
+    solver: &mut Solver,
+    ratings: &Ratings,
+    (columns, stores, budget): (&Columns, &Stores, &Budget),
+    from: &Accepted,
+    (at, row, converged): (Time, &[Finite], &Converged),
+    cores: &[active::Core],
+    events: &mut Vec<shortcut::SwitchEvent>,
+) -> Result<Result<shortcut::Samples, Accepted>, Diagnostic> {
+    let checked = switches.check(
+        &from.switches,
+        circuit,
+        ratings,
+        at,
+        row,
+        &from.iterate.solution,
+        &converged.iterate.solution,
+        cores,
+        &from.chips,
+    );
+    if checked.trips.is_empty() {
+        return Ok(Ok(checked.samples));
+    }
+    let mut held = from.switches.clone();
+    switches.lock(&mut held, &checked.trips, circuit, from.at, events);
+    restart_falling_back(
+        switches, circuit, solver, columns, stores, from, held, cores, budget, events,
+    )
+    .map(Err)
+}
+
+/// A step from `from` with capacitances open that failed: every switch still in the shortcut
+/// locked with [`shortcut::Guard::Solve`] and recorded in `events`, and `from` solved again from
+/// a restart on full physics with `budget` per rung. Out of line, as [`guard_step`] is.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn solve_failed(
+    switches: &shortcut::Switches,
+    circuit: &Circuit,
+    solver: &mut Solver,
+    (columns, stores): (&Columns, &Stores),
+    from: &Accepted,
+    cores: &[active::Core],
+    budget: u32,
+    events: &mut Vec<shortcut::SwitchEvent>,
+) -> Result<Accepted, Diagnostic> {
+    let mut held = from.switches.clone();
+    let trips = switches.all_in(&held, shortcut::Guard::Solve);
+    switches.lock(&mut held, &trips, circuit, from.at, events);
+    restart_holding(circuit, solver, columns, stores, from, held, cores, budget)
+}
+
+/// The restart at `at` of a session that runs guarded switches, from the switches in
+/// `accepted` and the restart solved with them, `solved`. Each switch whose drive the edge moved
+/// flips. A guard that trips on the flip locks the switch, and a row inside the edge takes it
+/// out for this edge alone. Either way the restart is solved again with its capacitances held.
+/// A restart with capacitances open that fails locks every switch still in the shortcut, and
+/// it is solved again on full physics. Out of line, so a session that runs no switch keeps its
+/// accept as it was.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn restart_guarded(
+    switches: &shortcut::Switches,
+    circuit: &Circuit,
+    solver: &mut Solver,
+    ratings: &mut Ratings,
+    columns: &Columns,
+    actives: &mut Actives,
+    (breakpoints, declared): (&mut Breakpoints, &BTreeMap<Time, u32>),
+    budget: &Budget,
+    log: &mut Vec<shortcut::SwitchEvent>,
+    accepted: &shortcut::Held,
+    (at, converged, row, ends): (Time, &Converged, &[Finite], &shortcut::Samples),
+    (reacted, switched_on_landing, levels): (
+        &[chip::State],
+        &[(usize, active::GateSwitch)],
+        &Levels,
+    ),
+    solved: Result<(op::Settled, Vec<Finite>), Diagnostic>,
+) -> Result<(op::Settled, Vec<Finite>, shortcut::Held), Diagnostic> {
+    let mut prior = accepted.clone();
+    switches.step_end(
+        &mut prior,
+        circuit,
+        at,
+        &converged.iterate.solution,
+        row,
+        ends,
+    );
+    // How far ahead nothing else lands: no chip stop, no source's or contact's
+    // edge and no declared input, out to the longest edge a flip may leave out.
+    let ahead = match switches.reach(&prior, at) {
+        None => at,
+        Some(limit) => {
+            let chips = actives.horizon(circuit, limit);
+            let edge = breakpoints.next_edge_after(&circuit.netlist, at);
+            let declared = declared
+                .range(Time::from_ps(at.as_ps() + 1)..)
+                .next()
+                .map_or(limit, |(&input, _)| input);
+            chips.min(edge).min(declared)
+        }
+    };
+    let mut solved = solved;
+    // Each round takes at least one more switch out of the shortcut, so the
+    // rounds end.
+    loop {
+        let (trips, out) = match solved {
+            Err(fault) if prior.dropped.is_empty() => {
+                return Err(fault);
+            }
+            Err(_) => (switches.all_in(&prior, shortcut::Guard::Solve), Vec::new()),
+            Ok((held, restart_row)) => {
+                let restart = shortcut::Restart {
+                    at,
+                    step: &converged.iterate.solution,
+                    step_row: row,
+                    ends,
+                    x: &held.iterate.solution,
+                    row: &restart_row,
+                    cores: actives.cores(),
+                    chips: &held.chips,
+                    ahead,
+                };
+                let flipped = switches.flips(&prior, circuit, ratings, &restart);
+                if flipped.trips.is_empty() && flipped.out.is_empty() {
+                    let mut state = flipped.held;
+                    switches.restarted(&mut state, circuit, ratings, &restart);
+                    // Each flip's left-out edge heats the sustained ratings as its measured
+                    // one did.
+                    for (watch, joules) in flipped.heat {
+                        ratings.add_heat(watch, at, joules);
+                    }
+                    return Ok((held, restart_row, state));
+                }
+                (flipped.trips, flipped.out)
+            }
+        };
+        switches.lock(&mut prior, &trips, circuit, at, log);
+        switches.step_out(&mut prior, &out);
+        solved = restart_solve(
+            circuit,
+            solver,
+            at,
+            &converged.iterate,
+            None,
+            reacted.to_vec(),
+            actives.cores(),
+            switched_on_landing,
+            levels,
+            budget.restart_with(&prior.dropped),
+            &prior.dropped,
+        )
+        .and_then(|held| {
+            let restart_row =
+                observe::observe(circuit, columns, &held.iterate.solution, at, Side::After)?;
+            Ok((held, restart_row))
+        });
+    }
 }
 
 /// `from` again with the switches in `held`, some put back on full physics: a restart solve at its time
