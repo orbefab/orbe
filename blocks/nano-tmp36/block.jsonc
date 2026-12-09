@@ -4,7 +4,7 @@
   "block": "nano-tmp36",
   "version": "0.2.1",
   "title": "TMP36 thermometer on a Nano",
-  "summary": "Move the temperature with the stepper. A TMP36 analog temperature sensor drives A0 with 750 mV at 25 °C and 10 mV/°C; the Nano converts it to voltage and °C and prints both over Serial.",
+  "summary": "Set the temperature in the Inputs card. A TMP36 analog temperature sensor drives A0 with 750 mV at 25 °C and 10 mV/°C; the Nano converts it to voltage and °C and prints both over Serial.",
   "board": "nano-board",
   "tags": ["tmp36", "temperature", "thermometer", "sensor", "analog", "nano"],
   "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",

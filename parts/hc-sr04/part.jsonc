@@ -1,7 +1,7 @@
 // HC-SR04 ultrasonic distance sensor (5 V). Pulse TRIG high for at least 10 us; after an
 // 8-cycle 40 kHz burst (200 us), ECHO goes high for the acoustic round-trip time at 343 m/s
 // (20 °C dry air), clamping below 2 cm and holding for 38 ms when the target is past 4 m.
-// Set `@<ref>.distance` in a scene, test, `orbe set`, or the viewer's stepper.
+// Set `@<ref>.distance` in a scene, test, `orbe set`, or the viewer's Inputs card.
 {
   "format": 8,
   "part": "hc-sr04",
