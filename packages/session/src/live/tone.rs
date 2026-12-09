@@ -1,26 +1,66 @@
 //! The frequency a listener would hear from a part whose reading is `"of": "hz"`.
 //!
-//! The rule: at every sample, `hz` is 0, the note that was playing, or the note now playing,
-//! within 0.5% of the timer frequency, and never any other pitch. It shows the note now
-//! playing no later than the end of that note's first full cycle (rise to rise) after its
-//! start. A `tone()` start pulse is not a cycle. A drive whose high and low differ, such as
-//! narrow PWM, shows from the end of its second full cycle, since its first looks the same as
-//! a start pulse and the half-cycle after it. It reads 0 within 17 ms after the drive stops or
-//! the coil loses its swing. A steady PWM at any duty that sounds reads the PWM rate.
+//! The promise, at every sample:
+//!
+//! - `hz` is 0, the note now playing, the note before it, or the last note before that played
+//!   a full cycle at its pitch, within 0.5% of the timer frequency. No other pitch reads, but
+//!   for a pin's first cycle and a note played again, below.
+//! - A new note reads no later than the end of its first full cycle, rise to rise, that no
+//!   interrupt moved, and from then on until it stops. A `tone()` start pulse is not a cycle.
+//!   A drive whose high and low differ, such as narrow PWM, reads from the end of its second
+//!   full cycle, the first that repeats the one before. A note within 8 us a cycle of the note
+//!   before it on the same pin, with no rest between, reads from the end of its second full
+//!   cycle at the latest, one cycle later than a note further away, as an interrupt can move
+//!   one cycle that far.
+//! - A pin's first cycle after it was still for longer than that cycle can begin part way
+//!   through the timer's count, as `analogWrite` can, or with a start pulse cut short, as
+//!   `tone()` can. Its own pitch may read until the pin's next full cycle ends, and no longer.
+//! - When a pin's note is followed by cycles on another pin that do not count, as PWM's first
+//!   two do not, and the first pin moves again, it may be playing that note again, as `tone()`
+//!   at the same pitch does. Its note reads until the pin's edges show another, no longer than
+//!   half a cycle of that note, or of the new one if that is shorter, and 0.5% and 8 us more.
+//! - Once two cycles of a note count, an interrupt that delays an edge by up to 8 us does not
+//!   move the reading.
+//! - It reads 0 within 17 ms after the drive stops or the coil loses its swing. A steady PWM at
+//!   any duty that sounds reads the PWM rate.
+//!
+//! Three cases do not keep this: glides of very short notes, when each note lasts one or two
+//! cycles and each is within 8 us a cycle of the last, can show the note two back; a cycle
+//! that spans two notes, 0.53% from the old note, can be taken as a new note and read a pitch
+//! that matches neither; a same-pin note change with interrupt jitter can read a pitch
+//! slightly off both notes for a few samples.
 //!
 //! How: a full cycle of a pin that can drive the coil counts when its high and low agree
 //! within 0.5% of the cycle, as each cycle of `tone()` does, or when its high and low repeat
-//! the cycle before, as each cycle of PWM does. The reading is the median of the cycles that
-//! count and are within 0.6% of the latest one, on the pin whose cycle that counts ended
-//! last. A cycle that spans a note change has one half of the old note or the new one and one
-//! of neither, so it counts only within 0.5% of one of them. Until the new note's first full
-//! cycle ends, the note before still reads. A start pulse is shorter than the half-cycle after
-//! it, so it never counts. An interrupt that delays an edge by a few microseconds can move a
-//! cycle that still counts by 0.5%, and the median leaves it out.
+//! the cycle before, as each cycle of PWM does. A cycle that spans a note change has one half
+//! of the old note or the new one and one of neither, so it counts only within 0.5% of one of
+//! them. The cycles that count, in order, make notes. One within 0.5% of the note joins it, or
+//! within 0.75 us, the jitter of the interrupt that toggles the pin, which is more than 0.5%
+//! above 6.7 kHz. One further than 8 us from it starts a new note, and so does a pin's first
+//! cycle, as the pin was still before it. One between those is held: an interrupt that delays
+//! a rise lengthens the cycle before it and shortens the one after, so it starts a new note
+//! when the next that counts agrees with it. It starts one at once when the cycle just before
+//! it joined the note leaning the same way, at least half as far, or when it is shorter than
+//! the note and the cycle before it is not longer, as it would be after a delayed rise. A
+//! longer one that is the pin's latest full cycle starts one when the high after it is its own
+//! half, nearer that than the note's, as the fall after a delayed rise comes early. A note of
+//! one first cycle takes only a cycle within 0.5% of it and gives way to any other. A first
+//! cycle followed by PWM's own, a full cycle within 2% of it whose high and low differ by more
+//! than a tenth and that does not count yet, as after `analogWrite`, stops counting, unless it
+//! is within 0.5% of that one. The reading is the median period of the note on the pin whose
+//! cycle that counts ended last, and of an even count the mean of the middle two. A first cycle
+//! that stopped counting after it reads 0.
+//!
+//! When another pin played full cycles after that one that do not count, and then a third pin
+//! moved, the note on the pin that ended last is two notes back, and the reading is 0. When
+//! that pin moved again instead, the note reads while each half-cycle since is the note's half
+//! within 0.5% of the note and 8 us, and the first runs no longer than that. Then it reads 0
+//! until a cycle that counts ends.
 //!
 //! A pin rests when it has not moved for 17 ms, longer than the half-cycle of 31 Hz, the
 //! lowest note `tone()` plays on an Uno or Nano. When the pin with the latest cycle has
-//! rested, the reading is 0, never an older note on another pin. So `noTone()` or the end of
+//! rested, the reading is 0, never an older note on another pin, and stays 0 when the pin
+//! moves again until a cycle that counts ends on some pin. So `noTone()` or the end of
 //! `tone(pin, f, ms)` reads 0 once 17 ms have passed with no edge.
 //!
 //! The coil must swing by 0.2 V from the start of that latest cycle to now, and within the
@@ -47,10 +87,15 @@ const REST_PS: u64 = orbe_engine::passive::DRIVE_REST_PS;
 /// A cycle's high and low, or two cycles' highs and lows, agree within this fraction of the
 /// cycle.
 const AGREE: f64 = 0.005;
-/// A cycle that counts is the latest one's note within this fraction of its period. An
-/// interrupt that delays one edge can move a cycle that still counts by a little over `AGREE`.
-/// A semitone is 6%.
-const SAME_NOTE: f64 = 0.006;
+/// A cycle that counts is the note's within this fraction of its period, the reading's
+/// accuracy. A semitone is 6%.
+const SAME_NOTE: f64 = 0.005;
+/// How far an interrupt can move one cycle: the rise that ends it comes late by up to this, as
+/// the interrupt that toggles the pin waits for another to return.
+const INTERRUPT_PS: u64 = 8_000_000;
+/// How far the latency of the interrupt that toggles a pin moves a cycle with nothing else
+/// running, 12 cycles of a 16 MHz clock. Above 6.7 kHz it is more than [`SAME_NOTE`].
+const JITTER_PS: u64 = 750_000;
 /// Above this no one hears a pitch.
 const AUDIBLE_HZ: f64 = 20_000.0;
 /// Edges kept per pin, 16 ms of a 4 kHz note, where the latest cycle that counts is found.
@@ -67,6 +112,8 @@ struct Flip {
 struct Track {
     signal: usize,
     flips: VecDeque<Flip>,
+    /// When the latest cycle that counted before the pin last rested ended, or 0.
+    lost: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -173,13 +220,7 @@ impl Log {
                 path: path.clone(),
                 reading,
                 column: super::quantity(&engine, Quantity::V),
-                tracks: watched
-                    .into_iter()
-                    .map(|signal| Track {
-                        signal,
-                        flips: VecDeque::new(),
-                    })
-                    .collect(),
+                tracks: watched.into_iter().map(Track::new).collect(),
                 coil: VecDeque::new(),
                 area: None,
             });
@@ -248,20 +289,80 @@ impl Log {
 
     pub(super) fn hz(&self, index: usize, now_ps: u64) -> f64 {
         let meter = &self.meters[index];
-        let latest = meter
+        let readings: Vec<(&Track, Reading)> = meter
             .tracks
             .iter()
-            .filter_map(|track| Some((track, track.latest()?)))
+            .map(|track| (track, track.latest()))
+            .collect();
+        let latest = readings
+            .iter()
+            .filter_map(|(track, reading)| Some((*track, reading.latest?)))
             .max_by_key(|(_, (cycle, _))| cycle.to);
-        let Some((track, (cycle, period))) = latest else {
+        let Some((track, (cycle, Some(period)))) = latest else {
             return 0.0;
         };
+        // A pin that rested and moved again lost its edges, but its cycle still ended last.
+        if meter.tracks.iter().any(|other| other.lost > cycle.to) {
+            return 0.0;
+        }
+        // Another pin played full cycles after that one, which do not count, as PWM's first
+        // do not, and then a third pin or that one moved: that note is two notes back.
+        let moved_on = |pin: &Track, ended: u64| {
+            meter.tracks.iter().any(|other| {
+                other.signal != pin.signal && other.flips.back().is_some_and(|f| f.at > ended)
+            })
+        };
+        // But when only that pin moved, and each half since is half its note, it may be playing
+        // that note again, as `tone()` at the same pitch would, and the note still reads.
+        let again = |pin: &Track, ended: u64| {
+            let others = meter.tracks.iter().any(|third| {
+                third.signal != track.signal
+                    && third.signal != pin.signal
+                    && third.flips.back().is_some_and(|f| f.at > ended)
+            });
+            let half = period / 2;
+            let slack = (SAME_NOTE * period as f64) as u64 + INTERRUPT_PS;
+            let since: Vec<u64> = track
+                .flips
+                .iter()
+                .map(|f| f.at)
+                .filter(|&at| at > ended)
+                .chain([now_ps.max(ended)])
+                .collect();
+            !others
+                && since.windows(2).enumerate().all(|(k, w)| {
+                    let gap = w[1] - w[0];
+                    if k + 2 < since.len() {
+                        gap.abs_diff(half) <= slack
+                    } else {
+                        // Once a half matched, the pin plays on until it rests.
+                        k > 0 || gap <= half + slack
+                    }
+                })
+        };
+        if readings.iter().any(|(other, reading)| {
+            other.signal != track.signal
+                && reading.ended.is_some_and(|ended| {
+                    ended > cycle.to && moved_on(other, ended) && !again(other, ended)
+                })
+        }) {
+            return 0.0;
+        }
         let hz = 1e12 / period as f64;
         let since = cycle.from.max(now_ps.saturating_sub(REST_PS));
         let heard =
             !track.rested(now_ps) && meter.swing(since, now_ps) >= EDGE_V && hz <= AUDIBLE_HZ;
         if heard { hz } else { 0.0 }
     }
+}
+
+/// What one pin's edges read.
+struct Reading {
+    /// The latest full cycle that counts, or a first cycle the pin dropped if that ended
+    /// later, and the period of the note the cycles that count play, if any.
+    latest: Option<(Cycle, Option<u64>)>,
+    /// When the pin's latest full cycle ended, whether it counts or not.
+    ended: Option<u64>,
 }
 
 /// One full cycle of a pin: a rise, the fall after it, and the next rise.
@@ -299,6 +400,14 @@ impl Cycle {
 }
 
 impl Track {
+    fn new(signal: usize) -> Track {
+        Track {
+            signal,
+            flips: VecDeque::new(),
+            lost: 0,
+        }
+    }
+
     fn push(&mut self, flip: Flip) {
         if let Some(last) = self.flips.back() {
             if flip.at < last.at || (flip.at == last.at && flip.high == last.high) {
@@ -310,6 +419,9 @@ impl Track {
                 return;
             }
             if flip.at - last.at > REST_PS {
+                if let Some((cycle, _)) = self.latest().latest {
+                    self.lost = self.lost.max(cycle.to);
+                }
                 self.flips.clear();
             }
         }
@@ -326,48 +438,174 @@ impl Track {
             .is_none_or(|last| now_ps.saturating_sub(last.at) > REST_PS)
     }
 
-    /// The latest full cycle that counts since the pin last rested, and the median period of
-    /// the cycles that count and are its note.
-    fn latest(&self) -> Option<(Cycle, u64)> {
-        let mut cycles = Vec::new();
-        let mut rise: Option<u64> = None;
+    /// What the pin's edges since it last rested read.
+    fn latest(&self) -> Reading {
+        // Each full cycle, and how long the pin was still before its rise.
+        let mut cycles: Vec<(Cycle, u64)> = Vec::new();
+        let mut rise: Option<(u64, u64)> = None;
         let mut fall: Option<u64> = None;
+        let mut moved: Option<u64> = None;
         for flip in &self.flips {
+            let still = moved.map_or(u64::MAX, |at| flip.at - at);
             match (flip.high, rise, fall) {
-                (true, Some(from), Some(down)) => {
-                    cycles.push(Cycle {
-                        from,
-                        fall: down,
-                        to: flip.at,
-                    });
-                    rise = Some(flip.at);
+                (true, Some((from, gap)), Some(down)) => {
+                    cycles.push((
+                        Cycle {
+                            from,
+                            fall: down,
+                            to: flip.at,
+                        },
+                        gap,
+                    ));
+                    rise = Some((flip.at, still));
                     fall = None;
                 }
                 (true, _, _) => {
-                    rise = Some(flip.at);
+                    rise = Some((flip.at, still));
                     fall = None;
                 }
                 (false, Some(_), None) => fall = Some(flip.at),
                 (false, _, _) => {}
             }
+            moved = Some(flip.at);
         }
-        let counts: Vec<Cycle> = (0..cycles.len())
-            .filter(|&k| cycles[k].counts(k.checked_sub(1).map(|b| &cycles[b])))
-            .map(|k| cycles[k])
+        // A first cycle: the pin was still for longer than it before its rise.
+        let first = |k: usize| cycles[k].1 > cycles[k].0.period();
+        let mut counted: Vec<bool> = (0..cycles.len())
+            .map(|k| cycles[k].0.counts(k.checked_sub(1).map(|b| &cycles[b].0)))
             .collect();
-        let last = *counts.last()?;
-        // The cycles that count and are the last one's note. An interrupt that delays an edge
-        // can leave a cycle that counts a little long or short, and the median drops it.
-        let mut note: Vec<u64> = counts
-            .iter()
-            .map(Cycle::period)
-            .filter(|&period| {
-                period.abs_diff(last.period()) as f64 <= SAME_NOTE * last.period() as f64
-            })
-            .collect();
-        note.sort_unstable();
-        Some((last, note[(note.len() - 1) / 2]))
+        // A first cycle can start part way through the timer's count, as `analogWrite` can.
+        // Then the next is PWM's own: its high and low differ by more than a tenth of it, it is
+        // within 2% of the first, and it does not count yet. The first counts until that one
+        // ends, and not after, unless it is within 0.5% of it.
+        let mut dropped: Option<Cycle> = None;
+        for k in 0..cycles.len() {
+            let pwm = cycles.get(k + 1).is_some_and(|(next, _)| {
+                next.from == cycles[k].0.to
+                    && next.high().abs_diff(next.low()) as f64 > 0.1 * next.period() as f64
+                    && next.period().abs_diff(cycles[k].0.period()) as f64
+                        <= 0.02 * next.period() as f64
+            });
+            let rate = cycles
+                .get(k + 1)
+                .is_some_and(|(next, _)| same_note(cycles[k].0.period(), next.period()));
+            if counted[k] && first(k) && pwm && !counted[k + 1] && !rate {
+                counted[k] = false;
+                dropped = Some(cycles[k].0);
+            }
+        }
+        // The note's cycles, sorted, and a cycle that counts but is not yet the note's.
+        let mut note: Vec<u64> = Vec::new();
+        let mut doubt: Option<(u64, usize)> = None;
+        // Where the note began.
+        let mut began = 0;
+        let mut last: Option<Cycle> = None;
+        for k in (0..cycles.len()).filter(|&k| counted[k]) {
+            let cycle = cycles[k].0;
+            let period = cycle.period();
+            last = Some(cycle);
+            if note.is_empty() || first(k) {
+                // A new note on a pin that was still.
+                note = vec![period];
+                doubt = None;
+                began = k;
+                continue;
+            }
+            let now = median(&note);
+            // A first cycle alone can start part way through the timer's count, so it takes
+            // only a cycle within 0.5% and gives way to any other.
+            let alone = note.len() == 1 && first(began);
+            if same_note(period, now) || (!alone && joins(period, now)) {
+                let at = note.partition_point(|p| *p < period);
+                note.insert(at, period);
+                doubt = None;
+            } else if period.abs_diff(now) <= INTERRUPT_PS && !alone {
+                // An interrupt can move one cycle this far, but not two in a row the same way.
+                // The cycle just before, which joined the note leaning the same way, at least
+                // half as far, began the new note.
+                let edge = k.checked_sub(1).filter(|&b| {
+                    let before = cycles[b].0.period();
+                    counted[b]
+                        && cycles[b].0.to == cycle.from
+                        && joins(period, before)
+                        && (before > now) == (period > now)
+                        && 2 * before.abs_diff(now) >= period.abs_diff(now)
+                });
+                // An interrupt shortens a cycle by delaying the rise that starts it, which
+                // lengthens the cycle before. A shorter cycle after one that is not longer than
+                // the note is a new note.
+                let shorter = period < now
+                    && k.checked_sub(1).is_some_and(|b| {
+                        cycles[b].0.to == cycle.from
+                            && cycles[b].0.period() <= now + (now - period) / 2
+                    });
+                match doubt.or(edge.map(|b| (cycles[b].0.period(), b))) {
+                    Some((before, b)) if joins(period, before) => {
+                        note = vec![before.min(period), before.max(period)];
+                        doubt = None;
+                        began = b;
+                    }
+                    _ if shorter => {
+                        note = vec![period];
+                        doubt = None;
+                        began = k;
+                    }
+                    _ => doubt = Some((period, k)),
+                }
+            } else {
+                note = vec![period];
+                doubt = None;
+                began = k;
+            }
+        }
+        // A longer cycle held as doubt is the latest full cycle. The rise that ends it came late
+        // if an interrupt moved it, and then the fall after it comes early. A fall half the
+        // cycle after that rise, nearer it than the note's half, makes it a new note.
+        if let (Some((held, k)), Some((from, _)), Some(down)) = (doubt, rise, fall) {
+            let now = median(&note);
+            let high = down - from;
+            if held > now
+                && k + 1 == cycles.len()
+                && cycles[k].0.to == from
+                && (2 * high).abs_diff(held) as f64 <= AGREE * held as f64
+                && 4 * high >= now + held
+            {
+                note = vec![held];
+            }
+        }
+        // A first cycle dropped after the latest that counts leaves no note: the ones before
+        // it ended when the pin was still.
+        let latest = match (last, dropped) {
+            (Some(cycle), Some(gone)) if gone.to > cycle.to => Some((gone, None)),
+            (Some(cycle), _) => Some((cycle, Some(median(&note)))),
+            (None, Some(gone)) => Some((gone, None)),
+            (None, None) => None,
+        };
+        Reading {
+            latest,
+            ended: cycles.last().map(|(cycle, _)| cycle.to),
+        }
     }
+}
+
+/// The middle of `sorted`, or of an even count the mean of the middle two.
+fn median(sorted: &[u64]) -> u64 {
+    let mid = sorted.len() / 2;
+    if sorted.len().is_multiple_of(2) {
+        (sorted[mid - 1] + sorted[mid]) / 2
+    } else {
+        sorted[mid]
+    }
+}
+
+fn same_note(period: u64, note: u64) -> bool {
+    period.abs_diff(note) as f64 <= SAME_NOTE * note as f64
+}
+
+/// Whether a cycle that counts is the note's: within [`SAME_NOTE`], or within [`JITTER_PS`] of
+/// a note so short that is less.
+fn joins(period: u64, note: u64) -> bool {
+    same_note(period, note) || period.abs_diff(note) <= JITTER_PS
 }
 
 impl Meter {
@@ -386,3 +624,9 @@ impl Meter {
         if low > high { 0.0 } else { high - low }
     }
 }
+
+#[cfg(test)]
+mod replay;
+
+#[cfg(test)]
+mod tests;
