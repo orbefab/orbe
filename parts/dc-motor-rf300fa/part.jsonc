@@ -2,7 +2,7 @@
 // The sheet gives three points at 3.0 V: no load, maximum efficiency and stall. The resistance,
 // the motor constant and the friction come from those. The model meets each point's speed and
 // current, and its torque per ampere is 13% above the sheet's.
-// The sheet gives no inertia and no inductance, so those two are estimates.
+// The sheet gives no inductance, no rotor inertia and no iron loss, so those three are estimates.
 {
   "format": 12,
   "part": "dc-motor-rf300fa",
@@ -77,7 +77,7 @@
     { "what": "torque", "why": "One constant sets speed and torque, so the shaft makes 13% more torque per ampere than the sheet, 2.84 mN*m at stall, not 2.51." },
     { "what": "starting torque", "why": "A real motor sticks until its voltage beats static friction. The simulated one has none, and turns at any voltage above about 0.17 V." },
     { "what": "speed-dependent losses", "why": "A real motor's no-load current rises a little with speed, and the simulated friction stays at the sheet's 0.022 A." },
-    { "what": "inertia, inductance and iron loss", "why": "The sheet gives none of them, so the spin-up time, the current ripple under PWM and the ringing after a switch opens rest on estimates." },
+    { "what": "estimates", "why": "Inductance, rotor inertia and iron loss are estimates, and coast speed, flyback current and speed at low duty lean on them." },
     { "what": "shaft in 3D", "why": "The shaft does not turn in the 3D view, and rpm reads its speed." },
   ],
 }

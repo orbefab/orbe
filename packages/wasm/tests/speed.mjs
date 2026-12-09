@@ -78,7 +78,7 @@ const EXEMPT = {
     rate: "runs about 10x slower than real time",
   },
   "nano-dc-motor-mosfet": {
-    rate: "a switched power stage: the motor's 490 Hz PWM through a MOSFET and a flyback diode runs about 0.1x real time natively and under 0.02x in the Worker, and the capped window, which holds only the full-duty start, reads about 0.39x",
+    rate: "2026-12-09: the motor and its MOSFET run on full physics; the switch shortcut does not apply to a motor circuit. A switched power stage: the motor's 490 Hz PWM through a MOSFET and a flyback diode runs about 0.094x real time natively and under 0.02x in the Worker, and the capped window, which holds only the full-duty start, reads about 0.36x",
   },
   "nano-lcd1602": {
     rate: "the stock HelloWorld rewrites the LCD with no delay, tens of thousands of pin edges a second, and runs about 1.1x real time",
