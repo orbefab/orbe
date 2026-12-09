@@ -20,7 +20,10 @@
 //! regulator, a diode, a chip or a source's series resistance does not.
 //!
 //! 1. Only a single switch qualifies. A transistor with another transistor anywhere on its
-//!    circuit never enters: a bridge, a series pair, a load or a drive it shares.
+//!    circuit never enters: a bridge, a series pair, a load or a drive it shares. Nor does one
+//!    that an ideal source feeds when that source feeds another transistor's circuit too: their
+//!    edges meet on the source's readings, and a switch would measure the other's edges as its
+//!    own and add their heat again at each flip.
 //! 2. No coil on its circuit. A transistor never enters when an inductor or a relay coil has a
 //!    pin on its circuit, through a resistor in parallel with it, on the supply, or behind a
 //!    relay contact, open or closed, that may connect it later.
@@ -91,9 +94,10 @@
 //!    no source or contact edge. It may take at most 1% of the shortest span and of the span
 //!    after it, and the areas the edges left out, summed, at most 0.1% of each column's range
 //!    over the run. A restart it does not flip at must leave it where it was, by the same 1%,
-//!    and not come within twice its last edge's length. A flip with a row before its measured
-//!    edge went quiet runs that edge on full physics instead: the switch steps out, measures
-//!    the edge again in place of the one it had, and comes back once quiet.
+//!    and not come within twice its last edge's length. A flip with a row, a chip's stop, a
+//!    source's or a contact's edge or an input before its measured edge went quiet runs that
+//!    edge on full physics instead: the switch steps out, measures the edge again in place of
+//!    the one it had, and comes back once quiet.
 //! 3. Rating. At every step and every flip each threshold stays clear, by the same margin, of
 //!    every reading, and at a flip of where the measured edge's excursions would take it. A
 //!    sustained rating's filter and over-now average are readings, read with the edge's heat
@@ -105,6 +109,15 @@
 //! 5. Watching. A switch on a net a caller watches runs full physics while the watch lasts.
 //! 6. Solve. A solve with capacitances open that does not converge locks every switch still in
 //!    the shortcut, and the solve runs again on full physics.
+//!
+//! # A reading inside an edge
+//!
+//! A session that stops inside an edge the run left out, as `step --until` on the driver's
+//! pin stops 1 ps after its edge, reads what full physics reads there. Each flip keeps a
+//! [`LeftOut`] until its measured edge would have gone quiet, and a reading inside it solves
+//! that edge on full physics from the flip's restart, with the flipped switch's capacitances
+//! held where they stood before it. Nothing else lands inside the edge, by guard 2. The run
+//! itself stays as it is, so a session split into calls writes what one run writes.
 //!
 //! Unwired: only a test, or `orbe-run --shortcut` in a build with the `switch-shortcut`
 //! feature, builds [`Switches`].
@@ -121,7 +134,7 @@ use crate::lte::Stores;
 use crate::mna::{Node, Probe, Solution};
 use crate::name::Name;
 use crate::netlist::{Model, NetId, Netlist, PartId, Transient};
-use crate::newton::Circuit;
+use crate::newton::{Circuit, Iterate};
 use crate::ratings::{Ratings, Selected, Sustained, Threshold, Warns};
 use crate::semiconductor::transistor::{self, Bjt, Mosfet};
 use crate::watch::Signal;
@@ -433,6 +446,53 @@ pub(crate) struct Held {
     pub(crate) dropped: Vec<PartId>,
     /// By store, whether it is an open capacitance, for [`crate::lte::error`].
     pub(crate) skip: Vec<bool>,
+    /// The edges the switches flipped through at the last restart, while a time inside one
+    /// may still be read.
+    pub(crate) left_out: Option<Arc<LeftOut>>,
+}
+
+/// The edges the switches flipped through at a restart, which the run leaves out. A reading
+/// that stands inside one is solved on full physics from here, as
+/// `Session::probe` says, so a stop inside an edge reads what full physics reads there.
+#[derive(Debug)]
+pub(crate) struct LeftOut {
+    /// The restart.
+    pub(crate) at: Time,
+    /// The last time inside its edges: where the longest of their measured edges went quiet.
+    pub(crate) until: Time,
+    /// The step's end before the restart, whose capacitances full physics holds through it.
+    pub(crate) step: Iterate,
+    /// For a chip's or a core's edge, the accepted point before that step and the step's
+    /// length in seconds, which set the first step after the restart. `None` for a source's or
+    /// a contact's edge.
+    pub(crate) before: Option<(Solution, f64)>,
+    /// The parts whose capacitances stay open through the edges, of each switch in the
+    /// shortcut that did not flip there, and by store whether it is one of theirs.
+    pub(crate) dropped: Vec<PartId>,
+    pub(crate) skip: Vec<bool>,
+}
+
+impl LeftOut {
+    /// The capacitances open through the edges, as a solve inside them reads them.
+    pub(crate) fn open(&self) -> Held {
+        Held {
+            dropped: self.dropped.clone(),
+            skip: self.skip.clone(),
+            ..Held::default()
+        }
+    }
+}
+
+impl PartialEq for LeftOut {
+    fn eq(&self, other: &LeftOut) -> bool {
+        self.at == other.at
+            && self.until == other.until
+            && self.step.solution == other.step.solution
+            && self.step.junctions == other.step.junctions
+            && self.before == other.before
+            && self.dropped == other.dropped
+            && self.skip == other.skip
+    }
 }
 
 impl Held {
@@ -507,6 +567,9 @@ pub(crate) struct Flipped {
     /// The heat each flip's measured edge put on each sustained rating, by rating watch, for
     /// [`Ratings::add_heat`].
     pub(crate) heat: Vec<(usize, f64)>,
+    /// Each switch that flipped, and where the longest of their measured edges went quiet.
+    pub(crate) flipped: Vec<usize>,
+    pub(crate) until: Time,
 }
 
 /// One restart as the switches see it.
@@ -540,21 +603,36 @@ impl Switches {
         let rails = fixed_rails(netlist);
         let sampled = sampled_nets(circuit);
         let ties = Ties::new(netlist);
+        let transistors: Vec<(PartId, Kind, [NetId; 3])> = netlist
+            .parts()
+            .filter_map(|(id, part)| {
+                let kind = match part.model {
+                    Model::Nmos(_) => Kind::Nmos,
+                    Model::Pmos(_) => Kind::Pmos,
+                    Model::Npn(_) => Kind::Npn,
+                    Model::Pnp(_) => Kind::Pnp,
+                    _ => return None,
+                };
+                let pins = part.model.pins().try_into();
+                Some((id, kind, pins.expect("a transistor has three pins")))
+            })
+            .collect();
+        // The ideal sources each transistor's circuit draws on, through every part.
+        let fed: Vec<Vec<PartId>> = transistors
+            .iter()
+            .map(|&(id, _, pins)| feeding(netlist, &reach(netlist, &ties, id, pins)))
+            .collect();
         let mut list = Vec::new();
-        for (id, part) in netlist.parts() {
-            let kind = match part.model {
-                Model::Nmos(_) => Kind::Nmos,
-                Model::Pmos(_) => Kind::Pmos,
-                Model::Npn(_) => Kind::Npn,
-                Model::Pnp(_) => Kind::Pnp,
-                _ => continue,
-            };
-            let pins: [NetId; 3] = part
-                .model
-                .pins()
-                .try_into()
-                .expect("a transistor has three pins");
+        for (t, &(id, kind, pins)) in transistors.iter().enumerate() {
             if !rails[pins[2].index()] || pins[0] == pins[1] || pins[1] == pins[2] {
+                continue;
+            }
+            // Two transistors a source feeds each put their edges on its readings, and each
+            // switch measures the other's edges that land inside its own.
+            let shared = fed.iter().enumerate().any(|(other, sources)| {
+                other != t && sources.iter().any(|source| fed[t].contains(source))
+            });
+            if shared {
                 continue;
             }
             let Some(driver) = trace_drive(circuit, &rails, id, pins) else {
@@ -573,7 +651,7 @@ impl Switches {
             let names: Vec<&Name> = on
                 .parts
                 .iter()
-                .chain(&feeding(netlist, &on))
+                .chain(&fed[t])
                 .map(|&p| &netlist.part(p).name)
                 .collect();
             let rated = ratings.select(|name| names.contains(&name));
@@ -637,6 +715,7 @@ impl Switches {
                 .collect(),
             dropped: Vec::new(),
             skip: Vec::new(),
+            left_out: None,
         };
         self.sync(&mut held);
         held
@@ -844,6 +923,9 @@ impl Switches {
         ends: &Samples,
     ) -> Held {
         let mut held = held.clone();
+        if held.left_out.as_ref().is_some_and(|left| at > left.until) {
+            held.left_out = None;
+        }
         self.step_end(&mut held, circuit, at, x, row, ends);
         held
     }
@@ -1146,9 +1228,12 @@ impl Switches {
     ) -> Flipped {
         let at = restart.at;
         let mut held = prior.clone();
+        held.left_out = None;
         let mut trips = Vec::new();
         let mut out = Vec::new();
         let mut heat = Vec::new();
+        let mut flipped = Vec::new();
+        let mut until = at;
         for (k, switch) in self.list.iter().enumerate() {
             let state = &prior.states[k];
             if !state.shortcut() {
@@ -1216,11 +1301,15 @@ impl Switches {
                 continue;
             }
             // A row inside the edge would show the switch already flipped, while full physics
-            // still ran its gate's or base's charge there.
-            if self.row_inside(at, edge.quiet) {
+            // still ran its gate's or base's charge there. So would a chip's stop, a source's
+            // or a contact's edge, or an input.
+            let quiet = Time::from_ps(at.as_ps().saturating_add((edge.quiet * 1e12).ceil() as u64));
+            if self.row_inside(at, edge.quiet) || restart.ahead <= quiet {
                 out.push(k);
                 continue;
             }
+            flipped.push(k);
+            until = until.max(quiet);
             let next = &mut held.states[k];
             next.shortest = shortest;
             next.mode = mode;
@@ -1245,6 +1334,8 @@ impl Switches {
             trips,
             out,
             heat,
+            flipped,
+            until,
         }
     }
 
@@ -1257,6 +1348,7 @@ impl Switches {
     /// Takes each switch of `out` out of the shortcut for the edge at its driver's step, which
     /// runs on full physics. It keeps its edges and what it summed, and comes back once quiet.
     pub(crate) fn step_out(&self, held: &mut Held, out: &[usize]) {
+        held.left_out = None;
         for &k in out {
             let state = &mut held.states[k];
             *state = State {
@@ -1412,20 +1504,49 @@ impl Switches {
         })
     }
 
-    /// The latest an edge left out at a restart at `at` may end, at the longest measured edge
-    /// of a switch in the shortcut: twice its length. `None` with no switch in the shortcut.
+    /// How far a look ahead from a restart at `at` must see, at the longest measured edge of a
+    /// switch in the shortcut: twice its length, and to where it went quiet. `None` with no
+    /// switch in the shortcut.
     pub(crate) fn reach(&self, held: &Held, at: Time) -> Option<Time> {
         let longest = held
             .states
             .iter()
             .filter(|state| state.shortcut())
             .flat_map(|state| state.edges.iter().flatten())
-            .map(|edge| edge.seconds)
+            .map(|edge| (LOOKAHEAD * edge.seconds).max(edge.quiet))
             .fold(None, |most: Option<f64>, s| {
                 Some(most.map_or(s, |m| m.max(s)))
             })?;
-        let ps = (LOOKAHEAD * longest * 1e12).ceil();
+        let ps = (longest * 1e12).ceil();
         Some(Time::from_ps(at.as_ps().saturating_add(ps as u64 + 1)))
+    }
+
+    /// The edges the switches `flipped` through at `at` left out, from the step's end `step`
+    /// before it and the point `before` that step, quiet by `until`, in `held` as the restart
+    /// leaves it.
+    pub(crate) fn left_out(
+        &self,
+        held: &Held,
+        (flipped, at, until): (&[usize], Time, Time),
+        step: Iterate,
+        before: Option<(Solution, f64)>,
+    ) -> LeftOut {
+        let mut open = Held {
+            states: held.states.clone(),
+            ..Held::default()
+        };
+        for &k in flipped {
+            open.states[k].mode = Mode::Full;
+        }
+        self.sync(&mut open);
+        LeftOut {
+            at,
+            until,
+            step,
+            before,
+            dropped: open.dropped,
+            skip: open.skip,
+        }
     }
 
     /// Locks each tripped switch, recording each at `at`.
@@ -1437,6 +1558,7 @@ impl Switches {
         at: Time,
         events: &mut Vec<SwitchEvent>,
     ) {
+        held.left_out = None;
         for &(k, guard) in trips {
             let state = &mut held.states[k];
             if state.mode == Mode::Locked {
@@ -1470,6 +1592,7 @@ impl Switches {
         events: &mut Vec<SwitchEvent>,
     ) -> bool {
         let dropped = held.dropped.clone();
+        held.left_out = None;
         for (k, switch) in self.list.iter().enumerate() {
             let watched = switch.pins.iter().any(|net| nets.contains(net));
             let state = &mut held.states[k];
@@ -1738,6 +1861,24 @@ struct OnCircuit {
 /// The circuit of transistor `id` on `pins`, or `None` when another transistor, an inductor or
 /// a relay coil is on it.
 fn circuit_of(netlist: &Netlist, ties: &Ties, id: PartId, pins: [NetId; 3]) -> Option<OnCircuit> {
+    let on = reach(netlist, ties, id, pins);
+    let reached = |nets: &[NetId]| nets.iter().any(|net| on.nets.contains(net));
+    let kept_out = on.parts.iter().any(|&other| {
+        let model = &netlist.part(other).model;
+        match model {
+            _ if other == id => false,
+            Model::Npn(_) | Model::Pnp(_) | Model::Nmos(_) | Model::Pmos(_) => true,
+            Model::Relay(_) => reached(&model.pins()[..2]),
+            model => !model.inductors().is_empty(),
+        }
+    });
+    (!kept_out).then_some(on)
+}
+
+/// Every net transistor `id` on `pins` reaches through parts other than itself, short of
+/// ground, and the parts with a pin on one, itself included. A part joins all of its pins, a
+/// relay its coil and its contacts apart.
+fn reach(netlist: &Netlist, ties: &Ties, id: PartId, pins: [NetId; 3]) -> OnCircuit {
     let ground = ties.root(NetId::GROUND);
     let mut reached = vec![false; netlist.nets().len()];
     for net in pins {
@@ -1748,32 +1889,14 @@ fn circuit_of(netlist: &Netlist, ties: &Ties, id: PartId, pins: [NetId; 3]) -> O
     loop {
         let mut grew = false;
         for (other, part) in netlist.parts() {
-            if parts.contains(&other) {
-                continue;
-            }
             let all = part.model.pins();
             let on =
                 |reached: &[bool], nets: &[NetId]| nets.iter().any(|&net| reached[ties.root(net)]);
             // The pins the part joins, in groups that conduct between them.
             let groups: Vec<&[NetId]> = match &part.model {
-                Model::Npn(_) | Model::Pnp(_) | Model::Nmos(_) | Model::Pmos(_) => {
-                    if on(&reached, all) {
-                        return None;
-                    }
-                    continue;
-                }
                 Model::Relay(_) => {
                     let (coil, contacts) = all.split_at(2);
-                    if on(&reached, coil) {
-                        return None;
-                    }
-                    vec![contacts]
-                }
-                model if !model.inductors().is_empty() => {
-                    if on(&reached, all) {
-                        return None;
-                    }
-                    continue;
+                    vec![coil, contacts]
                 }
                 _ => vec![all],
             };
@@ -1781,12 +1904,15 @@ fn circuit_of(netlist: &Netlist, ties: &Ties, id: PartId, pins: [NetId; 3]) -> O
                 if !on(&reached, group) {
                     continue;
                 }
-                parts.push(other);
-                grew = true;
+                if !parts.contains(&other) {
+                    parts.push(other);
+                    grew = true;
+                }
                 for &net in group {
                     let class = ties.root(net);
-                    if class != ground {
+                    if class != ground && !reached[class] {
                         reached[class] = true;
+                        grew = true;
                     }
                 }
             }
@@ -1801,7 +1927,7 @@ fn circuit_of(netlist: &Netlist, ties: &Ties, id: PartId, pins: [NetId; 3]) -> O
         .map(|(net, _)| net)
         .filter(|&net| reached[ties.root(net)])
         .collect();
-    Some(OnCircuit { nets, parts })
+    OnCircuit { nets, parts }
 }
 
 /// The ideal voltage sources that carry the current of circuit `on`: each with a pin on a net,

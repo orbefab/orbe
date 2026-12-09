@@ -627,6 +627,135 @@ fn a_peak_an_edge_reaches_keeps_the_switch_out() {
     }
 }
 
+/// `branches` IRLZ44Ns from `sustained-after-lock`, each switching its own 24 ohm load on one
+/// ideal 12 V supply that steps to 60 V at 18.037 ms, each driven through 700 ohm by its own
+/// 0/10 V source at 3 ms and half duty. The supply's current is rated 0.55 A per branch on a
+/// mean with a `tau` s time constant. Each branch's edges start `stagger_ps` after the one
+/// before. Rows every 500 us, to 22 ms.
+fn shared_supply(branches: usize, tau: f64, stagger_ps: u64) -> Netlist {
+    let fixture: serde_json::Value =
+        serde_json::from_slice(&fixture_bytes("sustained-after-lock")).unwrap();
+    let mut q1 = fixture["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|part| part["name"] == "q1")
+        .unwrap()
+        .clone();
+    q1["ratings"] = serde_json::json!({ "current": null, "power": null });
+    let level = |volts: f64| serde_json::json!({ "value": volts, "unit": "V" });
+    let ohm = |ohms: f64| serde_json::json!({ "value": ohms, "unit": "ohm" });
+    let mut nets = vec!["gnd".to_string(), "v12".to_string()];
+    let mut parts = vec![serde_json::json!({
+        "name": "v12", "kind": "voltage_source", "pins": { "p": "v12", "n": "gnd" },
+        "voltage": {
+            "kind": "steps", "initial": level(12.0),
+            "events": [{ "t_ps": 18_037_000_000u64, "level": level(60.0) }],
+        },
+        "ratings": { "current": {
+            "value": 0.55 * branches as f64, "unit": "A",
+            "basis": { "sustained": { "average": "mean", "tau": { "value": tau, "unit": "s" } } },
+        } },
+    })];
+    for b in 0..branches {
+        let start = 100_000_000 + b as u64 * stagger_ps;
+        let mut events = Vec::new();
+        for on in (start..22_000_000_000).step_by(3_000_000_000) {
+            events.push(serde_json::json!({ "t_ps": on, "level": level(10.0) }));
+            events.push(serde_json::json!({ "t_ps": on + 1_500_000_000, "level": level(0.0) }));
+        }
+        let [pwm, g, d] = ["pwm", "g", "d"].map(|net| format!("{net}{b}"));
+        nets.extend([pwm.clone(), g.clone(), d.clone()]);
+        let mut q = q1.clone();
+        q["name"] = format!("q{b}").into();
+        q["pins"] = serde_json::json!({ "drain": d, "gate": g, "source": "gnd" });
+        parts.extend([
+            serde_json::json!({
+                "name": format!("vpwm{b}"), "kind": "voltage_source",
+                "pins": { "p": pwm, "n": "gnd" },
+                "voltage": { "kind": "steps", "initial": level(0.0), "events": events },
+            }),
+            serde_json::json!({
+                "name": format!("r_gate{b}"), "kind": "resistor", "pins": { "a": pwm, "b": g },
+                "resistance": ohm(700.0), "ratings": { "power": null },
+            }),
+            serde_json::json!({
+                "name": format!("r_l{b}"), "kind": "resistor", "pins": { "a": "v12", "b": d },
+                "resistance": ohm(24.0), "ratings": { "power": null },
+            }),
+            q,
+        ]);
+    }
+    let json = serde_json::json!({
+        "version": 1,
+        "seed": 0,
+        "analysis": { "transient": {
+            "stop_ps": 22_000_000_000u64, "max_step_ps": 10_000_000u64, "grid_ps": 500_000_000u64,
+        } },
+        "ground": "gnd",
+        "nets": nets,
+        "parts": parts,
+    });
+    netlist::parse(&serde_json::to_vec(&json).unwrap()).unwrap()
+}
+
+/// `branches` switches on circuits of their own that one ideal supply feeds, each driven on
+/// its own, never enter: each one's edges heat the supply's ratings, and switches that flip at
+/// the same instant each measure the others' edges too. The supply's sustained current rating
+/// crosses after its step to 60 V where full physics crosses it, and the run is full physics
+/// bit for bit, with a 1 ms and a 5 ms filter and edges at the same instants or 150 us apart.
+fn one_supply_feeds(branches: usize) {
+    for tau in [1e-3, 5e-3] {
+        for stagger_ps in [0, 150_000_000] {
+            let name = format!("{branches} switches, tau {tau} s, stagger {stagger_ps} ps");
+            let netlist = shared_supply(branches, tau, stagger_ps);
+            let full = orbe_engine::simulate(&netlist);
+            let codes: Vec<&str> = warnings(&full).iter().map(Diagnostic::code).collect();
+            assert_eq!(codes, ["rating.current"], "{name}");
+            // The filter moves at most the supply's most current over its time constant, so it
+            // takes at least that long to move 0.1% of its limit.
+            let trace = full.trace().unwrap();
+            let k = trace
+                .columns()
+                .iter()
+                .position(|c| c.to_string() == "#v12.i");
+            let k = k.unwrap();
+            let most = (trace.max_column(k).iter())
+                .chain(trace.min_column(k))
+                .fold(0.0, |most: f64, v| most.max(v.abs()));
+            let crossing = Move {
+                reference: "#v12.i".to_string(),
+                ps: ps(1e-3 * 0.55 * branches as f64 * tau / most),
+            };
+            let short = orbe_engine::simulate_shortcut(&netlist).0;
+            assert_rule_2(&name, &full, &short, &[crossing]);
+            assert_same_bits(&name, &full, &short);
+            let session = Session::open_shortcut(netlist).unwrap();
+            assert!(session.switch_modes().is_empty(), "{name}: no switch");
+        }
+    }
+}
+
+#[test]
+fn four_switches_one_supply_feeds_never_enter() {
+    one_supply_feeds(4);
+}
+
+#[test]
+fn eight_switches_one_supply_feeds_never_enter() {
+    one_supply_feeds(8);
+}
+
+#[test]
+fn twelve_switches_one_supply_feeds_never_enter() {
+    one_supply_feeds(12);
+}
+
+#[test]
+fn sixteen_switches_one_supply_feeds_never_enter() {
+    one_supply_feeds(16);
+}
+
 /// Each guard that trips after the switch entered hands the run back to full physics, which
 /// then warns as full physics does: a drive that drops under the overdrive, current driven back
 /// through the switch, an LED whose slow tail still moves the switch after its entry, an off
@@ -793,6 +922,121 @@ fn a_pin_that_drives_the_switch_reads_as_full_physics() {
     assert_eq!(changes, shortcut_changes, "{name}: changes");
     let tone = changes.iter().filter(|change| change.signal == d8).count();
     assert!(tone >= 100, "{name}: D8 changes {tone} times");
+}
+
+/// Advances `session` as `orbe step --until` does to the first change of chip signal `signal`
+/// at or after `from`: landing by landing until the change is in, then to 1 ps after it. The
+/// change's time, or `None` when the run ends first.
+fn until_change(session: &mut Session, signal: usize, from: Time) -> Option<Time> {
+    let cursor = session.edge_cursor();
+    loop {
+        let found = session.edges_since(cursor).and_then(|(changes, _)| {
+            changes
+                .iter()
+                .find(|change| change.signal == signal && change.at >= from)
+                .map(|change| change.at)
+        });
+        if let Some(at) = found {
+            session.advance_to(Time::from_ps(at.as_ps() + 1));
+            return Some(at);
+        }
+        session.advance_to(session.next_at()?);
+    }
+}
+
+/// Every column of `short`'s probe within [`BAR`] of `full`'s at the same time, as a share of
+/// how far the column ranged over the batch run `batch`, between rows included: a reading
+/// inside an edge reaches the peaks the rows step over. The columns [`RESIDUE`] names are left
+/// out.
+fn probes_agree(label: &str, batch: &Results, full: &Session, short: &Session) {
+    let trace = batch.trace().unwrap();
+    let ranged = |k: usize| {
+        let high = trace.max_column(k).iter().fold(f64::MIN, |a, &b| a.max(b));
+        let low = trace.min_column(k).iter().fold(f64::MAX, |a, &b| a.min(b));
+        high - low
+    };
+    let widest = |u: char| {
+        (0..trace.columns().len())
+            .filter(|&k| unit(&trace.columns()[k]) == u)
+            .map(ranged)
+            .fold(0.0, f64::max)
+    };
+    let (a, b) = (full.probe(), short.probe());
+    assert_eq!(a.at(), b.at(), "{label}");
+    for (reference, (x, y)) in a.refs().iter().zip(a.values().iter().zip(b.values())) {
+        let k = trace.columns().iter().position(|c| c == reference).unwrap();
+        let span = ranged(k);
+        if span <= RESIDUE * widest(unit(reference)) {
+            continue;
+        }
+        let share = (x.get() - y.get()).abs() / span;
+        assert!(
+            share <= BAR,
+            "{label}: {reference} reads {} against {} on full physics, {share:e} of its range",
+            y.get(),
+            x.get()
+        );
+    }
+}
+
+/// `orbe step --until` on the pin that drives the switch stands 1 ps after the pin's edge,
+/// where full physics has not yet moved the transistor. A `get` or `expect` there, or at a
+/// later stop inside the edge, reads what full physics reads: the edge a stop lands inside
+/// runs on full physics for that reading. On `nano-buzzer`, D8 drives the 2N2222's base and
+/// its collector swings between about 5 V and 0.07 V.
+#[test]
+fn a_stop_inside_an_edge_reads_full_physics() {
+    let name = "nano-buzzer";
+    let netlist = fixture(name);
+    let batch = orbe_engine::simulate(&netlist);
+    let mut full = Session::open(netlist.clone()).unwrap();
+    let mut short = Session::open_shortcut(netlist).unwrap();
+    let d8 = full
+        .signals()
+        .iter()
+        .position(|signal| signal.to_string() == "#nano__mcu.logic.PB0")
+        .unwrap();
+    // The switch enters at 67.36 ms. An edge every 10 ms or so from 70 ms, each followed by
+    // stops inside it.
+    let collector: Ref = "#net.bz1__minus".parse().unwrap();
+    let read = |session: &Session| session.probe().get(&collector).unwrap().get();
+    let mut from = Time::from_ps(70_000_000_000);
+    let mut edges = 0;
+    while let Some(at) = until_change(&mut full, d8, from) {
+        assert_eq!(
+            until_change(&mut short, d8, from),
+            Some(at),
+            "{name}: edge at {at:?}"
+        );
+        edges += 1;
+        // `get` on the collector, and an `expect` that it sits within 5 mV of where full
+        // physics has it: still where it stood before the edge.
+        let (want, got) = (read(&full), read(&short));
+        assert!(
+            (want - got).abs() <= 5e-3,
+            "{name}: collector 1 ps after {at:?} reads {got} V, full physics {want} V"
+        );
+        probes_agree(&format!("{name}: 1 ps after {at:?}"), &batch, &full, &short);
+        for ps in [1_000, 30_000, 100_000, 300_000, 1_000_000, 3_000_000] {
+            let to = Time::from_ps(at.as_ps() + ps);
+            assert_eq!(full.advance_to(to), short.advance_to(to));
+            probes_agree(
+                &format!("{name}: {ps} ps after {at:?}"),
+                &batch,
+                &full,
+                &short,
+            );
+        }
+        from = Time::from_ps(at.as_ps() + 9_700_000_000);
+    }
+    assert!(edges >= 20, "{name}: {edges} edges");
+    assert!(
+        short
+            .switch_log()
+            .iter()
+            .any(|event| matches!(event.change, SwitchChange::Entered(_))),
+        "{name}: the switch entered"
+    );
 }
 
 /// A seeded xorshift, so a failing run of calls replays.

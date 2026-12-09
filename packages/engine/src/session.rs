@@ -26,7 +26,7 @@ use crate::active::{self, Actives};
 use crate::chip;
 use crate::inputs::Inputs;
 use crate::lte::{self, Past, Ranges, Stores};
-use crate::mna::Solver;
+use crate::mna::{Solution, Solver};
 use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton};
 use crate::observe::{self, Columns};
 use crate::op;
@@ -1372,6 +1372,9 @@ impl Session {
     /// is solved from the last accepted step the way a row is, so at a row time it is that row.
     /// The integrals run from t = 0 to that time. Between steps they add the trapezoid from the
     /// accepted step to these values, and that piece is not stored.
+    ///
+    /// Inside an edge a guarded switch flipped through and the run left out, the columns are
+    /// solved on full physics, as [`Self::edge_row`] says, as a row there would have been.
     pub fn probe(&self) -> Probe<'_> {
         let (at, values, interpolated, integrals) = match &self.state {
             State::Running {
@@ -1380,7 +1383,10 @@ impl Session {
                 next,
             } if *now > accepted.at => {
                 // A step held at `now` for a declared input is the probe's solve, done once.
-                let (values, interpolated) = if *now == next.at {
+                let inside = self.edge_row(next.from().unwrap_or(accepted), *now);
+                let (values, interpolated) = if let Some(values) = inside {
+                    (values, false)
+                } else if *now == next.at {
                     (next.row.clone(), false)
                 } else {
                     match self.span(accepted, next).probe(*now) {
@@ -1396,7 +1402,7 @@ impl Session {
             }
             State::Running { accepted, .. } => (
                 accepted.at,
-                accepted.row.clone(),
+                (self.edge_row(accepted, accepted.at)).unwrap_or_else(|| accepted.row.clone()),
                 false,
                 self.integrals.clone(),
             ),
@@ -1408,6 +1414,141 @@ impl Session {
             values,
             interpolated,
             integrals,
+        }
+    }
+
+    /// The row at `at` when it falls inside an edge the guarded switches flipped through at a
+    /// restart and the run left out, from `from`, the accepted point at or before `at` with no
+    /// restart since that one. `None` outside such an edge, or when a solve fails.
+    ///
+    /// Full physics solves it: a restart there that holds each flipped switch's capacitances at
+    /// their voltages in the step's end before it, as an edge's restart holds every
+    /// capacitance, then steps to `at` under the run's error control. Nothing else lands inside
+    /// the edge, so the chips hold what they held at `from`. The run itself, and every row and
+    /// warning it writes, stays as it is, so a session split into calls still writes what one
+    /// run writes.
+    #[cold]
+    #[inline(never)]
+    fn edge_row(&self, from: &Accepted, at: Time) -> Option<Vec<Finite>> {
+        let left = from.switches.left_out.as_deref()?;
+        if !(left.at < at && at <= left.until) {
+            return None;
+        }
+        let circuit = &self.circuit;
+        let cores = self.actives.cores();
+        let mut solver = self.solver.scratch();
+        let conditions = Conditions {
+            at: left.at,
+            history: History::Restart {
+                previous: &left.step.solution,
+            },
+            chips: &from.chips,
+            cores,
+            dropped: &left.dropped,
+            ..Conditions::NOMINAL
+        };
+        let iterate = op::climb(circuit, &mut solver, conditions, left.step.clone(), |_| {
+            self.budget.restart
+        })
+        .ok()?;
+        // The restart's first step, as `accept` sets it.
+        let stores = &self.stores;
+        let ranges = from.ranges.with(stores, &iterate.solution);
+        let smooth = stores.smooth(&left.step.solution, &iterate.solution);
+        let (ranges, mut plan) = match (&left.before, smooth) {
+            (Some((before, h_before)), false) => {
+                let ranges = ranges.answer(stores, &left.step.solution, &iterate.solution, left.at);
+                let (estimate, _) = stores.restart_step(
+                    (&left.step.solution, &iterate.solution),
+                    (before, *h_before),
+                    &ranges,
+                    left.at,
+                );
+                (ranges, Plan::driven(estimate, self.transient.max_step))
+            }
+            _ => (ranges, Plan::RESTART),
+        };
+        let mut point = Accepted {
+            at: left.at,
+            ranges,
+            iterate,
+            row: Vec::new(),
+            restart_row: None,
+            past: Past::Start,
+            chips: from.chips.clone(),
+            levels: from.levels.clone(),
+            reach: from.reach,
+            cycles: from.cycles.clone(),
+            switches: left.open(),
+        };
+        loop {
+            let h = plan.h.min(at.as_ps() - point.at.as_ps());
+            let converged = match attempt(
+                circuit,
+                &mut solver,
+                &point,
+                cores,
+                h,
+                &point.iterate,
+                false,
+                self.budget.step,
+            ) {
+                Ok(converged) => converged,
+                Err(Failure::Stalled(_)) => {
+                    plan = Plan::halve(h)?;
+                    continue;
+                }
+                Err(_) => return None,
+            };
+            let step = (&converged.iterate.solution, &converged.moved[..]);
+            let last = &point.iterate.solution;
+            let error = match point.switches.skip.is_empty() {
+                true => lte::error(
+                    &self.stores,
+                    &point.past,
+                    point.at,
+                    last,
+                    h,
+                    step,
+                    &point.ranges,
+                ),
+                false => lte::error_skipping(
+                    &self.stores,
+                    &point.past,
+                    point.at,
+                    last,
+                    h,
+                    step,
+                    &point.ranges,
+                    &point.switches.skip,
+                ),
+            };
+            if error.ratio > 1.0 && h > 1 {
+                plan = Plan::rejected(h, error.ratio, error.order);
+                continue;
+            }
+            if h == plan.h {
+                plan = Plan::accepted(h, error.ratio, error.order, self.transient.max_step);
+            }
+            let keep = h.saturating_mul(2) >= plan.h;
+            let landed = Time::from_ps(point.at.as_ps() + h);
+            point = Accepted {
+                at: landed,
+                ranges: point.ranges.with(&self.stores, &converged.iterate.solution),
+                past: point.past.advance(point.at, point.iterate.solution, keep),
+                iterate: converged.iterate,
+                ..point
+            };
+            if landed == at {
+                return observe::observe(
+                    circuit,
+                    &self.columns,
+                    &point.iterate.solution,
+                    at,
+                    Side::Before,
+                )
+                .ok();
+            }
         }
     }
 
@@ -2172,7 +2313,12 @@ impl Session {
                     (&mut self.breakpoints, &self.declared),
                     &self.budget,
                     &mut self.switch_log,
-                    &accepted.switches,
+                    (
+                        &accepted.switches,
+                        &accepted.iterate.solution,
+                        landed,
+                        scheduled,
+                    ),
                     (at, &converged, &row, &ends),
                     (
                         reacted.as_deref().expect("the chips a guarded run reacted"),
@@ -2763,8 +2909,9 @@ fn solve_failed(
 /// flips. A guard that trips on the flip locks the switch, and a row inside the edge takes it
 /// out for this edge alone. Either way the restart is solved again with its capacitances held.
 /// A restart with capacitances open that fails locks every switch still in the shortcut, and
-/// it is solved again on full physics. Out of line, so a session that runs no switch keeps its
-/// accept as it was.
+/// it is solved again on full physics. `before` is the accepted point the step that landed
+/// here started from, `landed` ps before, and `scheduled` whether a source's or a contact's
+/// edge falls here. Out of line, so a session that runs no switch keeps its accept as it was.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -2778,7 +2925,7 @@ fn restart_guarded(
     (breakpoints, declared): (&mut Breakpoints, &BTreeMap<Time, u32>),
     budget: &Budget,
     log: &mut Vec<shortcut::SwitchEvent>,
-    accepted: &shortcut::Held,
+    (accepted, before, landed, scheduled): (&shortcut::Held, &Solution, u64, bool),
     (at, converged, row, ends): (Time, &Converged, &[Finite], &shortcut::Samples),
     (reacted, switched_on_landing, levels): (
         &[chip::State],
@@ -2839,6 +2986,16 @@ fn restart_guarded(
                     // one did.
                     for (watch, joules) in flipped.heat {
                         ratings.add_heat(watch, at, joules);
+                    }
+                    // A reading inside the edges they left out solves them on full physics,
+                    // from the step's end and, after a chip's or a core's edge, the point
+                    // before it, which set the first step there.
+                    if !flipped.flipped.is_empty() {
+                        let edges = (&flipped.flipped[..], at, flipped.until);
+                        let before = (!scheduled).then(|| (before.clone(), landed as f64 / 1e12));
+                        let step = converged.iterate.clone();
+                        let left = switches.left_out(&state, edges, step, before);
+                        state.left_out = Some(Arc::new(left));
                     }
                     return Ok((held, restart_row, state));
                 }
