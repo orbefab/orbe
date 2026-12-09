@@ -2,9 +2,9 @@
 {
   "format": 1,
   "block": "nano-light-comparator",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "title": "Light comparator on a Nano",
-  "summary": "Move the light slider. In the dark the LED lights: an LDR and a trimmer set a threshold, an LM358 lights a red LED, and a Nano on D2 prints dark or light.",
+  "summary": "Set the light in the Inputs card. In the dark the LED lights: an LDR and a trimmer set a threshold, an LM358 lights a red LED, and a Nano on D2 prints dark or light.",
   "board": "nano-board",
   "tags": ["light", "ldr", "comparator", "lm358", "led", "nano"],
   "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
