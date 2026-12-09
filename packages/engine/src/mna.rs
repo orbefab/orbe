@@ -291,6 +291,7 @@ pub(crate) enum Node {
 }
 
 impl From<NetId> for Node {
+    #[inline]
     fn from(net: NetId) -> Node {
         if net.is_ground() {
             Node::Ground
@@ -311,6 +312,8 @@ pub(crate) struct System {
     off: Vec<(usize, usize, f64)>,
 }
 
+// The stamps and Newton's loop call these on each iteration. Each small one is `#[inline]`, so
+// they inline it wherever the crate's code units split.
 impl System {
     /// The stamped coefficient of column `col` on row `row`. Tests read the regulator's input column.
     #[cfg(test)]
@@ -351,12 +354,14 @@ impl System {
     }
 
     /// Adds `value` to row `row` of the right-hand side.
+    #[inline]
     fn add_rhs(&mut self, row: usize, value: f64) {
         self.b[row] += value;
     }
 
     /// Clears every value and stamps `gmin` on every net row and on each internal row that is
     /// not bare.
+    #[inline]
     pub(crate) fn reset(&mut self, layout: &Layout, gmin: f64) {
         self.values.fill(0.0);
         self.b.fill(0.0);
@@ -366,6 +371,7 @@ impl System {
         }
     }
 
+    #[inline]
     pub(crate) fn conductance(&mut self, a: impl Into<Node>, b: impl Into<Node>, g: f64) {
         let (a, b) = (a.into(), b.into());
         self.add_term(a, a, g);
@@ -375,6 +381,7 @@ impl System {
     }
 
     /// `amps` flows out of `from`, through the element, into `to`.
+    #[inline]
     pub(crate) fn current(&mut self, from: impl Into<Node>, to: impl Into<Node>, amps: f64) {
         if let Node::Row(row) = from.into() {
             self.b[row] -= amps;
@@ -384,6 +391,7 @@ impl System {
         }
     }
 
+    #[inline]
     fn add_term(&mut self, row: Node, col: Node, value: f64) {
         let (Node::Row(row), Node::Row(col)) = (row, col) else {
             return;
@@ -554,6 +562,7 @@ impl Solver {
     }
 
     /// The system, cleared and loaded with `gmin` for the next stamp.
+    #[inline]
     pub(crate) fn reset(&mut self, layout: &Layout, gmin: f64) -> &mut System {
         self.system.reset(layout, gmin);
         &mut self.system
@@ -834,6 +843,7 @@ impl Solution {
         Solution { x: vec![0.0; n] }
     }
 
+    #[inline]
     pub(crate) fn get(&self, row: usize) -> f64 {
         self.x[row]
     }
@@ -847,10 +857,12 @@ impl Solution {
         &self.x
     }
 
+    #[inline]
     pub(crate) fn voltage(&self, net: NetId) -> f64 {
         self.node(net.into())
     }
 
+    #[inline]
     pub(crate) fn node(&self, node: Node) -> f64 {
         match node {
             Node::Ground => 0.0,
@@ -869,6 +881,8 @@ pub(crate) struct Stamp<'a> {
     pub(crate) conditions: &'a Conditions<'a>,
 }
 
+// Every part's stamp calls these on each Newton iteration. Each small one is `#[inline]`, so
+// a stamp inlines it wherever the crate's code units split.
 impl<'a> Stamp<'a> {
     pub(crate) fn new(
         sys: &'a mut System,
@@ -886,6 +900,7 @@ impl<'a> Stamp<'a> {
         }
     }
 
+    #[inline]
     pub(crate) fn internal(&self, k: usize) -> Node {
         Node::Row(self.rows().internal + k)
     }
@@ -909,6 +924,7 @@ impl<'a> Stamp<'a> {
     }
 
     /// This part in another solution, such as the last accepted one.
+    #[inline]
     pub(crate) fn probe<'s>(&'s self, x: &'s Solution) -> Probe<'s> {
         Probe {
             layout: self.layout,
@@ -918,37 +934,44 @@ impl<'a> Stamp<'a> {
     }
 
     /// The last solution. A branch law linearised here is not the law at the zero start.
+    #[inline]
     pub(crate) fn prior(&self) -> Probe<'_> {
         self.probe(&self.iterate.solution)
     }
 
     /// The limited voltage of this part's junction `k`, from the iterate.
+    #[inline]
     pub(crate) fn junction(&self, k: usize) -> f64 {
         self.iterate.junctions[self.rows().junctions.start + k]
     }
 
+    #[inline]
     pub(crate) fn conductance(&mut self, a: impl Into<Node>, b: impl Into<Node>, g: f64) {
         self.sys.conductance(a, b, g);
     }
 
     /// One matrix term, the slope of the current leaving `row` on the voltage at `col`. A
     /// controlled source's current depends on nodes it does not flow between.
+    #[inline]
     pub(crate) fn add(&mut self, row: impl Into<Node>, col: impl Into<Node>, g: f64) {
         self.sys.add_term(row.into(), col.into(), g);
     }
 
     /// `amps` flows out of `from`, through the part, into `to`.
+    #[inline]
     pub(crate) fn current(&mut self, from: impl Into<Node>, to: impl Into<Node>, amps: f64) {
         self.sys.current(from, to, amps);
     }
 
     /// `volts` is the netlist value. The stamp scales it by `conditions.source_scale`.
+    #[inline]
     pub(crate) fn voltage_source(&mut self, p: NetId, n: NetId, k: usize, volts: f64) {
         self.branch_current(p, n, k);
         self.branch_row(p, n, k, 0.0, 1.0, volts * self.conditions.source_scale);
     }
 
     /// Branch `k` carries a current that enters the part at `p` and leaves at `n`.
+    #[inline]
     pub(crate) fn branch_current(&mut self, p: impl Into<Node>, n: impl Into<Node>, k: usize) {
         let row = self.rows().branch + k;
         if let Node::Row(prow) = p.into() {
@@ -960,6 +983,7 @@ impl<'a> Stamp<'a> {
     }
 
     /// Branch `k`'s own row: `ci * i_k + cv * (V(p) - V(n)) = rhs`.
+    #[inline]
     pub(crate) fn branch_row(
         &mut self,
         p: impl Into<Node>,
@@ -982,6 +1006,7 @@ impl<'a> Stamp<'a> {
         self.sys.add_rhs(row, rhs);
     }
 
+    #[inline]
     fn rows(&self) -> &PartRows {
         &self.layout.part_rows[self.part.index()]
     }
@@ -994,18 +1019,22 @@ pub(crate) struct Probe<'a> {
 }
 
 impl Probe<'_> {
+    #[inline]
     pub(crate) fn v(&self, node: impl Into<Node>) -> f64 {
         self.x.node(node.into())
     }
 
+    #[inline]
     pub(crate) fn internal(&self, k: usize) -> f64 {
         self.x.get(self.rows().internal + k)
     }
 
+    #[inline]
     pub(crate) fn branch(&self, k: usize) -> f64 {
         self.x.get(self.rows().branch + k)
     }
 
+    #[inline]
     fn rows(&self) -> &PartRows {
         &self.layout.part_rows[self.part.index()]
     }
