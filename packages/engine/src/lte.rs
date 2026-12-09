@@ -452,7 +452,7 @@ impl Ranges {
 }
 
 /// A step's local truncation error.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Error {
     /// The worst store's error over its tolerance. At most 1 accepts.
     pub(crate) ratio: f64,

@@ -26,7 +26,7 @@ use crate::active::{self, Actives};
 use crate::chip;
 use crate::inputs::Inputs;
 use crate::lte::{self, Past, Ranges, Stores};
-use crate::mna::{Solution, Solver};
+use crate::mna::Solver;
 use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton};
 use crate::observe::{self, Columns};
 use crate::op;
@@ -37,6 +37,7 @@ use crate::tran::{Breakpoints, Outcome, Record, Rows};
 use crate::watch::{self, Levels};
 
 mod input;
+mod inside;
 pub(crate) mod predict;
 
 #[cfg(test)]
@@ -164,6 +165,7 @@ pub(crate) const BUDGET: Budget = Budget {
 
 /// The whole state a step starts from. Replaced, never mutated, on accept. A retry, a
 /// rejected step or a probe only reads it.
+#[derive(Clone)]
 pub(crate) struct Accepted {
     pub(crate) at: Time,
     /// After a restart, the restart solve at `at`, not the row at `at`.
@@ -272,6 +274,56 @@ impl Landing {
     }
 }
 
+/// A landing that restarts, as its restart reads it.
+#[derive(Clone)]
+struct Restarting {
+    at: Time,
+    converged: Converged,
+    /// The row at `at`, read on `converged`.
+    row: Vec<Finite>,
+    /// Each watch's level at `at`.
+    levels: Levels,
+    /// The chips as they reacted to the landing.
+    chips: Vec<chip::State>,
+    /// The supply gates the landing switched.
+    switched: Vec<(usize, active::GateSwitch)>,
+    /// Each guarded switch's readings at `at`.
+    ends: shortcut::Samples,
+    /// Each store's range through `at`.
+    ranges: Ranges,
+    /// A source's or a contact's edge falls at `at`.
+    scheduled: bool,
+    /// The step attempted, the plan it was attempted with, and its error.
+    h: u64,
+    plan: Plan,
+    error: lte::Error,
+    /// A watch cut the step.
+    cut: bool,
+    /// The step converged only as backward Euler.
+    euler: bool,
+    reach: Time,
+}
+
+/// What a restart left: the point the next step starts from, each watch's level before the
+/// landing and at it, and the last time inside the edges it flipped the guarded switches
+/// through, when it flipped any. A call that stands inside them holds the restart there.
+struct Restarted {
+    next: Accepted,
+    before: Levels,
+    levels: Levels,
+    until: Option<Time>,
+    inside: Option<Box<inside::Inside>>,
+}
+
+/// A guarded restart that stands: its solve and row, each switch's state after it, and the
+/// switches that flipped there with the last time inside their edges, when any did.
+struct GuardedRestart {
+    held: op::Settled,
+    restart_row: Vec<Finite>,
+    state: shortcut::Held,
+    edges: Option<(Vec<usize>, Time)>,
+}
+
 /// What set a landing's step, for [`RunStats`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Limit {
@@ -284,6 +336,7 @@ enum Limit {
 
 /// Per store, in `Stores` order: on how many landings whose error set the next step, and on
 /// how many tries rejected for their error, it had the largest error.
+#[derive(Clone)]
 struct Leaders {
     pacing: Vec<u64>,
     rejecting: Vec<u64>,
@@ -462,6 +515,13 @@ pub struct Session {
     /// order of accepted time.
     #[cfg_attr(not(any(test, feature = "switch-shortcut")), allow(dead_code))]
     switch_log: Vec<shortcut::SwitchEvent>,
+    /// The restart whose edges the last call stands inside, while a call may stand there, as
+    /// the crate's `shortcut` module says.
+    inside: Option<Box<inside::Inside>>,
+    /// The time the last call delivered serial through. A delivery never goes back, though a
+    /// restart that flips again after a call ran its edges on full physics holds a step before
+    /// it.
+    delivered: Time,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -799,6 +859,8 @@ impl Session {
             state: State::TAKEN,
             switches,
             switch_log,
+            inside: None,
+            delivered: Time::ZERO,
         };
         session.state = session.solved(accepted, None);
         Ok(session)
@@ -842,7 +904,8 @@ impl Session {
     /// Tests only: runs each guarded switch with a pin on one of `nets` on full physics, from
     /// the last accepted step, until a call with other nets. A switch a watch no longer covers
     /// enters again at the next accepted step where it may. The held step is solved again. A
-    /// session with no switch, or one that has ended, is left as it is.
+    /// session with no switch, or one that has ended, is left as it is. Inside the edges a
+    /// restart flipped through, they first run on full physics from the restart to `now`.
     #[cfg(any(test, feature = "switch-shortcut"))]
     pub fn watch_switch_nets(&mut self, nets: &[Name]) -> Status {
         let ids: Vec<crate::netlist::NetId> = self
@@ -853,6 +916,11 @@ impl Session {
             .map(|(id, _)| id)
             .collect();
         if self.switches.is_none() || !matches!(self.state, State::Running { .. }) {
+            return self.status();
+        }
+        let ran = self.run_inside();
+        self.settle_inside(ran, Some(self.now()));
+        if !matches!(self.state, State::Running { .. }) {
             return self.status();
         }
         let state = std::mem::replace(&mut self.state, State::TAKEN);
@@ -922,10 +990,14 @@ impl Session {
 
     /// The time the step after the last accepted one lands, which a call accepts once it
     /// reaches that time. Edges and bytes join the logs only on an accepted step, so none
-    /// arrives before it. `None` once the session has ended.
+    /// arrives before it. `None` once the session has ended. A call accepts no step inside the
+    /// edges a held restart flipped through, so then it is no earlier than 1 ps after them.
     pub fn next_at(&self) -> Option<Time> {
         match &self.state {
-            State::Running { next, .. } => Some(next.at),
+            State::Running { next, .. } => Some(match self.held() {
+                Some(inside) => next.at.max(Time::from_ps(inside.until.as_ps() + 1)),
+                None => next.at,
+            }),
             State::Ended { .. } => None,
         }
     }
@@ -1025,10 +1097,11 @@ impl Session {
     ) -> (Option<Sample<'a>>, bool, Option<Span<'a>>) {
         let cores = self.actives.cores();
         match &self.state {
+            // A held restart can stand past its landing, where no span reaches.
             State::Running { accepted, next, .. } if probe.at() > accepted.at => (
                 Some((probe.at(), probe.values(), cores, &accepted.chips)),
                 false,
-                Some(self.span(accepted, next)),
+                (probe.at() <= next.at).then(|| self.span(accepted, next)),
             ),
             State::Running { accepted, next, .. } if accepted.at == Time::ZERO => (
                 Some((next.at, &next.row, cores, &accepted.chips)),
@@ -1057,13 +1130,25 @@ impl Session {
     /// at its last accepted step. Then the log holds every byte whose stop bit ended by the last
     /// accepted step, and a byte whose stop bit ends at `to` when the call waits there for a
     /// declared input.
+    ///
+    /// A call that stands inside the edges a restart flipped the guarded switches through holds
+    /// that restart: it accepts no step after it until a call passes the edges, as the crate's
+    /// `shortcut` module says.
     pub fn advance_to(&mut self, to: Time) -> Status {
         let to = to.min(self.transient.stop);
+        if self
+            .inside
+            .as_ref()
+            .is_some_and(|inside| inside.holding && to > inside.until)
+        {
+            self.inside = None;
+        }
         let mut state = std::mem::replace(&mut self.state, State::TAKEN);
         loop {
             state = match state {
                 State::Running { accepted, next, .. }
-                    if next.at < to || next.at == to && !self.declared.contains_key(&to) =>
+                    if (next.at < to || next.at == to && !self.declared.contains_key(&to))
+                        && !self.holds(&accepted) =>
                 {
                     self.accept(accepted, next, to)
                 }
@@ -1084,7 +1169,8 @@ impl Session {
             );
         }
         self.state = state;
-        let through = self.serial_through();
+        let through = self.serial_through().max(self.delivered);
+        self.delivered = through;
         self.serial.extend(self.actives.deliver(through));
         let records = self.actives.records();
         let rows = self.actives.rows();
@@ -1195,6 +1281,8 @@ impl Session {
     /// Takes the access point up or down now, as [`orbe_net::Network::set_up`] does. Going
     /// down, it deauthenticates every station.
     pub fn set_network_up(&mut self, up: bool) -> Result<(), NetworkReject> {
+        self.network_now()?;
+        self.run_network_inside();
         let now = self.network_now()?;
         let accepted = self.accepted();
         let world = self.circuit.netlist.world();
@@ -1212,6 +1300,8 @@ impl Session {
         if !crate::air::RSSI_DBM.contains(&rssi_dbm) {
             return Err(NetworkReject::Rssi);
         }
+        self.network_now()?;
+        self.run_network_inside();
         let now = self.network_now()?;
         let accepted = self.accepted();
         let world = self.circuit.netlist.world();
@@ -1231,6 +1321,15 @@ impl Session {
         match &self.state {
             State::Running { now, .. } => Ok(*now),
             State::Ended { .. } => Err(NetworkReject::Ended),
+        }
+    }
+
+    /// Inside the edges a held restart flipped through, runs them on full physics from the
+    /// restart to `now`, as a network event there takes them, when there is a network.
+    fn run_network_inside(&mut self) {
+        if self.actives.network().is_some() {
+            let ran = self.run_inside();
+            self.settle_inside(ran, Some(self.now()));
         }
     }
 
@@ -1300,6 +1399,9 @@ impl Session {
         payload: &[u8],
         retain: bool,
     ) -> Result<(), MqttPublishReject> {
+        if matches!(self.state, State::Running { .. }) {
+            self.run_network_inside();
+        }
         let (accepted_at, now) = match &self.state {
             State::Running { accepted, now, .. } => (accepted.at, *now),
             State::Ended { .. } => return Err(MqttPublishReject::Ended),
@@ -1384,7 +1486,7 @@ impl Session {
     /// The integrals run from t = 0 to that time. Between steps they add the trapezoid from the
     /// accepted step to these values, and that piece is not stored.
     ///
-    /// Inside an edge a guarded switch flipped through and the run left out, the columns are
+    /// Inside the edges a held restart flipped the guarded switches through, the columns are
     /// solved on full physics, as [`Self::edge_row`] says, as a row there would have been.
     pub fn probe(&self) -> Probe<'_> {
         let (at, values, interpolated, integrals) = match &self.state {
@@ -1394,11 +1496,14 @@ impl Session {
                 next,
             } if *now > accepted.at => {
                 // A step held at `now` for a declared input is the probe's solve, done once.
-                let inside = self.edge_row(next.from().unwrap_or(accepted), *now);
+                let inside =
+                    (self.held()).and_then(|inside| self.edge_row(&inside.left, accepted, *now));
                 let (values, interpolated) = if let Some(values) = inside {
                     (values, false)
-                } else if *now == next.at {
-                    (next.row.clone(), false)
+                } else if *now >= next.at {
+                    // A held restart can stand past its landing, and then a failed solve of
+                    // its edges reads the landing.
+                    (next.row.clone(), *now > next.at)
                 } else {
                     match self.span(accepted, next).probe(*now) {
                         Probed::Solved(values) => (values, false),
@@ -1413,7 +1518,7 @@ impl Session {
             }
             State::Running { accepted, .. } => (
                 accepted.at,
-                (self.edge_row(accepted, accepted.at)).unwrap_or_else(|| accepted.row.clone()),
+                accepted.row.clone(),
                 false,
                 self.integrals.clone(),
             ),
@@ -1428,23 +1533,19 @@ impl Session {
         }
     }
 
-    /// The row at `at` when it falls inside an edge the guarded switches flipped through at a
-    /// restart and the run left out, from `from`, the accepted point at or before `at` with no
-    /// restart since that one. `None` outside such an edge, or when a solve fails.
+    /// The row at `at` inside the edges `left` says the guarded switches flipped through at the
+    /// restart `from`, which the session holds. `None` when a solve fails.
     ///
     /// Full physics solves it: a restart there that holds each flipped switch's capacitances at
     /// their voltages in the step's end before it, as an edge's restart holds every
     /// capacitance, then steps to `at` under the run's error control. Nothing else lands inside
-    /// the edge, so the chips hold what they held at `from`. The run itself, and every row and
+    /// the edges, so the chips hold what they held at `from`. The run itself, and every row and
     /// warning it writes, stays as it is, so a session split into calls still writes what one
     /// run writes.
     #[cold]
     #[inline(never)]
-    fn edge_row(&self, from: &Accepted, at: Time) -> Option<Vec<Finite>> {
-        let left = from.switches().left_out.as_deref()?;
-        if !(left.at < at && at <= left.until) {
-            return None;
-        }
+    fn edge_row(&self, left: &shortcut::LeftOut, from: &Accepted, at: Time) -> Option<Vec<Finite>> {
+        debug_assert!(left.at == from.at && left.at < at);
         let circuit = &self.circuit;
         let cores = self.actives.cores();
         let mut solver = self.solver.scratch();
@@ -2244,195 +2345,52 @@ impl Session {
         }
         let scheduled = self.breakpoints.is_edge(at);
         let restart = (scheduled || chips != accepted.chips || driven) && at < transient.stop;
-        let landed = at.as_ps() - accepted.at.as_ps();
         let ranges = accepted.ranges.with(stores, &converged.iterate.solution);
-        // A step cut short by a breakpoint or a watch keeps the step it wanted. The point it
-        // started from is dropped from the past when the next step would be more than twice the
-        // one it took.
-        let planned = || match h == plan.h && !cut {
-            true => Plan::accepted(h, error.ratio, error.order, transient.max_step),
-            false => plan,
-        };
-        let keep = |plan: Plan| landed.saturating_mul(2) >= plan.h;
-        // The landing's error sets the next step where `planned` is taken and not `plan`.
-        let sets_next = h == plan.h && !cut && !euler;
-        let paced = sets_next.then_some(error.worst).flatten();
-        let held_by = |stats: &mut RunStats| match Plan::grows_at_cap(error.ratio, error.order) {
-            true => stats.grown_at_cap += 1,
-            false => stats.error_limited += 1,
-        };
-        let mut next = if restart {
-            self.stats.restarts += 1;
-            let solves = self.solver.solves.total();
-            // A scheduled edge's source or contact moves by its own amount, which no image
-            // change keys, so it starts from the landing.
-            self.predictor
-                .change(&accepted.chips, &chips, self.actives.cores());
-            let guess = match scheduled {
-                false => self.predictor.guess(&circuit.layout, &converged.iterate),
-                true => None,
-            };
-            self.stats.guesses += u64::from(guess.is_some());
-            let learn = !scheduled;
-            let restarted_chips = learn.then(|| chips.clone());
-            let reacted = self.switches.as_ref().map(|_| chips.clone());
-            let held = restart_solve(
-                circuit,
-                &mut self.solver,
+        let (next, before, levels, inside) = if restart {
+            let landing = Restarting {
                 at,
-                &converged.iterate,
-                guess,
-                chips,
-                self.actives.cores(),
-                &switched_on_landing,
-                &levels,
-                self.budget.restart_with(&accepted.switches().dropped),
-                &accepted.switches().dropped,
-            )
-            .and_then(|held| {
-                let restart_row = observe::observe(
-                    circuit,
-                    &self.columns,
-                    &held.iterate.solution,
-                    at,
-                    Side::After,
-                )?;
-                Ok((held, restart_row))
-            });
-            self.stats.restart_iterations += self.solver.solves.total() - solves;
-            self.predictor.restarted();
-            // Each guarded switch whose drive the edge moved flips. A guard that trips on the
-            // flip locks the switch, and a row inside the edge takes it out for this edge alone.
-            // Either way the restart is solved again with its capacitances held. A restart with
-            // capacitances open that fails locks every switch still in the shortcut, and it is
-            // solved again on full physics.
-            let (held, restart_row, switch_state) = match &self.switches {
-                None => match held {
-                    Ok((held, restart_row)) => (held, restart_row, None),
-                    Err(fault) => return self.ended(at, row, End::Fault(fault)),
-                },
-                Some(switches) => match restart_guarded(
-                    switches,
-                    circuit,
-                    &mut self.solver,
-                    &mut self.ratings,
-                    &self.columns,
-                    &mut self.actives,
-                    (&mut self.breakpoints, &self.declared),
-                    &self.budget,
-                    &mut self.switch_log,
-                    (
-                        accepted.switches(),
-                        &accepted.iterate.solution,
-                        landed,
-                        scheduled,
-                    ),
-                    (at, &converged, &row, &ends),
-                    (
-                        reacted.as_deref().expect("the chips a guarded run reacted"),
-                        &switched_on_landing,
-                        &levels,
-                    ),
-                    held,
-                ) {
-                    Ok((held, restart_row, state)) => (held, restart_row, Some(Box::new(state))),
-                    Err(fault) => return self.ended(at, row, End::Fault(fault)),
-                },
-            };
-            self.stats.guessed += u64::from(held.guessed);
-            // A restart whose chips settled elsewhere teaches nothing about the chips it
-            // started with.
-            if !held.image_changed && restarted_chips.is_some_and(|chips| chips == held.chips) {
-                self.predictor.learn(&converged.iterate, &held.iterate);
-            }
-            if !held.switched.is_empty() {
-                self.actives
-                    .apply_gate_switches(circuit, at, &held.switched);
-                if held.image_changed {
-                    self.predictor.sync(self.actives.cores());
-                }
-            }
-            self.ratings.restarted();
-            self.actives
-                .input(circuit, at, &levels, &held.levels, &held.switched);
-            // A restart that moved no store's slope keeps the segment and its step. A segment a
-            // scheduled edge starts takes `EDGE_STEP`, up to its breakpoint 1 ns after the
-            // edge. One a chip or a core starts takes what its stores allow, at least that.
-            let smooth = stores.smooth(&converged.iterate.solution, &held.iterate.solution);
-            let ranges = ranges.with(stores, &held.iterate.solution);
-            // A device capacitance whose slope a chip's or a core's edge moved is held to its
-            // charge while it answers that edge.
-            let ranges = match (smooth, scheduled) {
-                (false, false) => ranges.answer(
-                    stores,
-                    &converged.iterate.solution,
-                    &held.iterate.solution,
-                    at,
-                ),
-                _ => ranges,
-            };
-            self.estimated = false;
-            self.plan = match (smooth, scheduled) {
-                (true, _) => {
-                    if let Some(worst) = paced {
-                        self.leaders.pacing[worst] += 1;
-                    }
-                    if sets_next {
-                        held_by(&mut self.stats);
-                    }
-                    planned()
-                }
-                (false, true) => Plan::RESTART,
-                (false, false) => {
-                    let (estimate, store) = stores.restart_step(
-                        (&converged.iterate.solution, &held.iterate.solution),
-                        (&accepted.iterate.solution, landed as f64 / 1e12),
-                        &ranges,
-                        at,
-                    );
-                    if let Some(store) = store {
-                        self.leaders.restart_pacing[store] += 1;
-                    }
-                    self.estimated = !euler;
-                    Plan::driven(estimate, transient.max_step)
-                }
-            };
-            let past = match smooth && !euler {
-                true => {
-                    accepted
-                        .past
-                        .advance(accepted.at, accepted.iterate.solution, keep(self.plan))
-                }
-                false => Past::Start,
-            };
-            if euler {
-                self.plan = Plan::RESTART;
-            }
-            let mut cycles = accepted.cycles.clone();
-            if let Some(fault) = cycles.note(
-                circuit,
-                at,
-                &accepted.chips,
-                &switched_on_landing,
-                &held.switched,
-                &held.chips,
-            ) {
-                return self.ended(at, row, End::Fault(fault));
-            }
-            Accepted {
-                at,
-                ranges,
-                iterate: held.iterate,
+                converged,
                 row,
-                restart_row: Some(restart_row),
-                past,
-                chips: held.chips,
-                levels: held.levels,
+                levels,
+                chips,
+                switched: switched_on_landing,
+                ends,
+                ranges,
+                scheduled,
+                h,
+                plan,
+                error,
+                cut,
+                euler,
                 reach,
-                cycles,
-                switches: switch_state,
+            };
+            match self.restart(accepted, landing, None, Some(to)) {
+                Ok(restarted) => (
+                    restarted.next,
+                    restarted.before,
+                    restarted.levels,
+                    restarted.inside,
+                ),
+                Err(state) => return *state,
             }
         } else {
+            let landed = at.as_ps() - accepted.at.as_ps();
+            // A step cut short by a breakpoint or a watch keeps the step it wanted. The point it
+            // started from is dropped from the past when the next step would be more than twice the
+            // one it took.
+            let planned = || match h == plan.h && !cut {
+                true => Plan::accepted(h, error.ratio, error.order, transient.max_step),
+                false => plan,
+            };
+            let keep = |plan: Plan| landed.saturating_mul(2) >= plan.h;
+            // The landing's error sets the next step where `planned` is taken and not `plan`.
+            let sets_next = h == plan.h && !cut && !euler;
+            let paced = sets_next.then_some(error.worst).flatten();
+            let held_by = |stats: &mut RunStats| match Plan::grows_at_cap(error.ratio, error.order)
+            {
+                true => stats.grown_at_cap += 1,
+                false => stats.error_limited += 1,
+            };
             if let Some(worst) = paced {
                 self.leaders.pacing[worst] += 1;
             }
@@ -2462,7 +2420,7 @@ impl Session {
                     &ends,
                 ))
             });
-            Accepted {
+            let mut next = Accepted {
                 at,
                 past: if euler {
                     Past::Start
@@ -2480,23 +2438,25 @@ impl Session {
                 reach,
                 cycles,
                 switches: switch_state,
+            };
+            // A switch that holds both its edges enters at a point that is not a restart.
+            if let Some(switches) = &self.switches {
+                switches.enter(
+                    next.switches.get_or_insert_default(),
+                    circuit,
+                    at,
+                    &next.iterate.solution,
+                    &ends,
+                    &mut self.switch_log,
+                );
             }
+            (next, accepted.levels, levels, None)
         };
-        // A switch that holds both its edges enters at a point that is not a restart.
-        if let (Some(switches), false) = (&self.switches, restart) {
-            switches.enter(
-                next.switches.get_or_insert_default(),
-                circuit,
-                at,
-                &next.iterate.solution,
-                &ends,
-                &mut self.switch_log,
-            );
-        }
+        let circuit = &self.circuit;
         // A flip the chips reacted to is recorded at `at`, even when the restart's
         // solve is back across the threshold. The restart's level is the next step's
         // prior, so the return is recorded on the next row.
-        let recorded = next.levels.with_flips(&accepted.levels, &levels);
+        let recorded = next.levels.with_flips(&before, &levels);
         let logic = circuit.logic_levels(&next.chips, &recorded);
         debug_assert_eq!(logic.len(), self.logic.len());
         if self.record.is_none() {
@@ -2520,7 +2480,268 @@ impl Session {
         if let Some(fault) = self.actives.fault(circuit) {
             return self.ended(at, next.row, End::Fault(fault));
         }
+        if let Some(mut inside) = inside {
+            inside.changes = self.changes();
+            self.inside = Some(inside);
+        }
         self.solved(next, Some(to))
+    }
+
+    /// The restart at `landing`, a step from `accepted`: its solve, any guarded switch's flip at
+    /// it, and the segment that starts from it. In a call to `to`, a restart the call may stand
+    /// inside the edges of keeps what it started from. `again` solves such a restart once more
+    /// from there: the cores already took it, so it leaves them as they are. A fault ends the
+    /// session at the landing, and the error is that end.
+    #[inline(always)]
+    fn restart(
+        &mut self,
+        accepted: Accepted,
+        landing: Restarting,
+        again: Option<&inside::Again<'_>>,
+        to: Option<Time>,
+    ) -> Result<Restarted, Box<State>> {
+        // Solved again, the restart starts from what the image change was keyed on.
+        if again.is_none() {
+            self.stats.restarts += 1;
+            self.predictor
+                .change(&accepted.chips, &landing.chips, self.actives.cores());
+        }
+        let kept = match (to, &self.switches) {
+            (Some(to), Some(_)) => self.keep_restart(&accepted, &landing, to),
+            _ => None,
+        };
+        let Restarting {
+            at,
+            converged,
+            row,
+            levels,
+            chips,
+            switched: switched_on_landing,
+            ends,
+            ranges,
+            scheduled,
+            h,
+            plan,
+            error,
+            cut,
+            euler,
+            reach,
+        } = landing;
+        let circuit = &self.circuit;
+        let stores = &self.stores;
+        let transient = &self.transient;
+        let landed = at.as_ps() - accepted.at.as_ps();
+        // A step cut short by a breakpoint or a watch keeps the step it wanted. The point it
+        // started from is dropped from the past when the next step would be more than twice the
+        // one it took.
+        let planned = || match h == plan.h && !cut {
+            true => Plan::accepted(h, error.ratio, error.order, transient.max_step),
+            false => plan,
+        };
+        let keep = |plan: Plan| landed.saturating_mul(2) >= plan.h;
+        // The landing's error sets the next step where `planned` is taken and not `plan`.
+        let sets_next = h == plan.h && !cut && !euler;
+        let paced = sets_next.then_some(error.worst).flatten();
+        let held_by = |stats: &mut RunStats| match Plan::grows_at_cap(error.ratio, error.order) {
+            true => stats.grown_at_cap += 1,
+            false => stats.error_limited += 1,
+        };
+        let solves = self.solver.solves.total();
+        // A scheduled edge's source or contact moves by its own amount, which no image
+        // change keys, so it starts from the landing.
+        let guess = match scheduled {
+            false => self.predictor.guess(&circuit.layout, &converged.iterate),
+            true => None,
+        };
+        self.stats.guesses += u64::from(guess.is_some());
+        let learn = !scheduled;
+        let restarted_chips = learn.then(|| chips.clone());
+        let reacted = self.switches.as_ref().map(|_| chips.clone());
+        let held = restart_solve(
+            circuit,
+            &mut self.solver,
+            at,
+            &converged.iterate,
+            guess,
+            chips,
+            self.actives.cores(),
+            &switched_on_landing,
+            &levels,
+            self.budget.restart_with(&accepted.switches().dropped),
+            &accepted.switches().dropped,
+        )
+        .and_then(|held| {
+            let restart_row = observe::observe(
+                circuit,
+                &self.columns,
+                &held.iterate.solution,
+                at,
+                Side::After,
+            )?;
+            Ok((held, restart_row))
+        });
+        self.stats.restart_iterations += self.solver.solves.total() - solves;
+        self.predictor.restarted();
+        // Each guarded switch whose drive the edge moved flips. A guard that trips on the
+        // flip locks the switch, and a row or anything else landing inside the edges takes each
+        // out for this edge alone. Either way the restart is solved again with its capacitances
+        // held. A restart with capacitances open that fails locks every switch still in the
+        // shortcut, and it is solved again on full physics.
+        let (held, restart_row, switch_state, edges) = match &self.switches {
+            None => match held {
+                Ok((held, restart_row)) => (held, restart_row, None, None),
+                Err(fault) => return Err(Box::new(self.ended(at, row, End::Fault(fault)))),
+            },
+            Some(switches) => match restart_guarded(
+                switches,
+                circuit,
+                &mut self.solver,
+                &mut self.ratings,
+                &self.columns,
+                &mut self.actives,
+                (
+                    &mut self.breakpoints,
+                    &self.declared,
+                    again.and_then(|again| again.cap),
+                ),
+                &self.budget,
+                &mut self.switch_log,
+                accepted.switches(),
+                (at, &converged, &row, &ends),
+                (
+                    reacted.as_deref().expect("the chips a guarded run reacted"),
+                    &switched_on_landing,
+                    &levels,
+                ),
+                held,
+            ) {
+                Ok(guarded) => (
+                    guarded.held,
+                    guarded.restart_row,
+                    Some(Box::new(guarded.state)),
+                    guarded.edges,
+                ),
+                Err(fault) => return Err(Box::new(self.ended(at, row, End::Fault(fault)))),
+            },
+        };
+        self.stats.guessed += u64::from(held.guessed);
+        // A restart whose chips settled elsewhere teaches nothing about the chips it
+        // started with.
+        if !held.image_changed && restarted_chips.is_some_and(|chips| chips == held.chips) {
+            self.predictor.learn(&converged.iterate, &held.iterate);
+        }
+        // Solved again, the restart leaves the chips and levels the cores already took.
+        if !held.switched.is_empty() {
+            if again.is_none() {
+                self.actives
+                    .apply_gate_switches(circuit, at, &held.switched);
+            }
+            if held.image_changed {
+                self.predictor.sync(self.actives.cores());
+            }
+        }
+        self.ratings.restarted();
+        match again {
+            None => {
+                self.actives
+                    .input(circuit, at, &levels, &held.levels, &held.switched);
+            }
+            Some(again) => debug_assert!(
+                again.took(&held),
+                "a restart solved again leaves the chips and levels the cores took"
+            ),
+        }
+        // A restart that moved no store's slope keeps the segment and its step. A segment a
+        // scheduled edge starts takes `EDGE_STEP`, up to its breakpoint 1 ns after the
+        // edge. One a chip or a core starts takes what its stores allow, at least that.
+        let smooth = stores.smooth(&converged.iterate.solution, &held.iterate.solution);
+        let ranges = ranges.with(stores, &held.iterate.solution);
+        // A device capacitance whose slope a chip's or a core's edge moved is held to its
+        // charge while it answers that edge.
+        let ranges = match (smooth, scheduled) {
+            (false, false) => ranges.answer(
+                stores,
+                &converged.iterate.solution,
+                &held.iterate.solution,
+                at,
+            ),
+            _ => ranges,
+        };
+        self.estimated = false;
+        self.plan = match (smooth, scheduled) {
+            (true, _) => {
+                if let Some(worst) = paced {
+                    self.leaders.pacing[worst] += 1;
+                }
+                if sets_next {
+                    held_by(&mut self.stats);
+                }
+                planned()
+            }
+            (false, true) => Plan::RESTART,
+            (false, false) => {
+                let (estimate, store) = stores.restart_step(
+                    (&converged.iterate.solution, &held.iterate.solution),
+                    (&accepted.iterate.solution, landed as f64 / 1e12),
+                    &ranges,
+                    at,
+                );
+                if let Some(store) = store {
+                    self.leaders.restart_pacing[store] += 1;
+                }
+                self.estimated = !euler;
+                Plan::driven(estimate, transient.max_step)
+            }
+        };
+        let past = match smooth && !euler {
+            true => accepted
+                .past
+                .advance(accepted.at, accepted.iterate.solution, keep(self.plan)),
+            false => Past::Start,
+        };
+        if euler {
+            self.plan = Plan::RESTART;
+        }
+        let mut cycles = accepted.cycles.clone();
+        if let Some(fault) = cycles.note(
+            circuit,
+            at,
+            &accepted.chips,
+            &switched_on_landing,
+            &held.switched,
+            &held.chips,
+        ) {
+            return Err(Box::new(self.ended(at, row, End::Fault(fault))));
+        }
+        let next = Accepted {
+            at,
+            ranges,
+            iterate: held.iterate,
+            row,
+            restart_row: Some(restart_row),
+            past,
+            chips: held.chips,
+            levels: held.levels,
+            reach,
+            cycles,
+            switches: switch_state,
+        };
+        let until = edges.as_ref().map(|&(_, until)| until);
+        // A call that stands inside the edges the switches flipped through holds the
+        // restart.
+        let inside = match (kept, edges, to) {
+            (Some(kept), Some((flipped, until)), Some(to)) if to <= until => {
+                Some(self.hold(kept, &next, &flipped, until))
+            }
+            _ => None,
+        };
+        Ok(Restarted {
+            next,
+            before: accepted.levels,
+            levels,
+            until,
+            inside,
+        })
     }
 
     pub(crate) fn span<'s>(&'s self, from: &'s Accepted, to: &'s Landing) -> Span<'s> {
@@ -2912,12 +3133,14 @@ fn solve_failed(
 
 /// The restart at `at` of a session that runs guarded switches, from the switches in
 /// `accepted` and the restart solved with them, `solved`. Each switch whose drive the edge moved
-/// flips. A guard that trips on the flip locks the switch, and a row inside the edge takes it
-/// out for this edge alone. Either way the restart is solved again with its capacitances held.
-/// A restart with capacitances open that fails locks every switch still in the shortcut, and
-/// it is solved again on full physics. `before` is the accepted point the step that landed
-/// here started from, `landed` ps before, and `scheduled` whether a source's or a contact's
-/// edge falls here. Out of line, so a session that runs no switch keeps its accept as it was.
+/// flips. A guard that trips on the flip locks the switch, and a row or anything else landing
+/// inside the edges takes each out for this edge alone. Either way the restart is solved again
+/// with its capacitances held. A restart with capacitances open that fails locks every switch
+/// still in the shortcut, and it is solved again on full physics. `cap`, when set, is the
+/// earliest time anything else lands, when that is sooner than the look ahead sees. With the
+/// solve, its row and the switches, the switches that flipped and the last time inside their
+/// edges, when any flipped. Out of line, so a session that runs no switch keeps its accept as
+/// it was.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -2928,10 +3151,10 @@ fn restart_guarded(
     ratings: &mut Ratings,
     columns: &Columns,
     actives: &mut Actives,
-    (breakpoints, declared): (&mut Breakpoints, &BTreeMap<Time, u32>),
+    (breakpoints, declared, cap): (&mut Breakpoints, &BTreeMap<Time, u32>, Option<Time>),
     budget: &Budget,
     log: &mut Vec<shortcut::SwitchEvent>,
-    (accepted, before, landed, scheduled): (&shortcut::Held, &Solution, u64, bool),
+    accepted: &shortcut::Held,
     (at, converged, row, ends): (Time, &Converged, &[Finite], &shortcut::Samples),
     (reacted, switched_on_landing, levels): (
         &[chip::State],
@@ -2939,7 +3162,7 @@ fn restart_guarded(
         &Levels,
     ),
     solved: Result<(op::Settled, Vec<Finite>), Diagnostic>,
-) -> Result<(op::Settled, Vec<Finite>, shortcut::Held), Diagnostic> {
+) -> Result<GuardedRestart, Diagnostic> {
     let mut prior = accepted.clone();
     switches.step_end(
         &mut prior,
@@ -2960,7 +3183,8 @@ fn restart_guarded(
                 .range(Time::from_ps(at.as_ps() + 1)..)
                 .next()
                 .map_or(limit, |(&input, _)| input);
-            chips.min(edge).min(declared)
+            let ahead = chips.min(edge).min(declared);
+            cap.map_or(ahead, |cap| ahead.min(cap))
         }
     };
     let mut solved = solved;
@@ -2993,17 +3217,14 @@ fn restart_guarded(
                     for (watch, joules) in flipped.heat {
                         ratings.add_heat(watch, at, joules);
                     }
-                    // A reading inside the edges they left out solves them on full physics,
-                    // from the step's end and, after a chip's or a core's edge, the point
-                    // before it, which set the first step there.
-                    if !flipped.flipped.is_empty() {
-                        let edges = (&flipped.flipped[..], at, flipped.until);
-                        let before = (!scheduled).then(|| (before.clone(), landed as f64 / 1e12));
-                        let step = converged.iterate.clone();
-                        let left = switches.left_out(&state, edges, step, before);
-                        state.left_out = Some(Arc::new(left));
-                    }
-                    return Ok((held, restart_row, state));
+                    let edges =
+                        (!flipped.flipped.is_empty()).then_some((flipped.flipped, flipped.until));
+                    return Ok(GuardedRestart {
+                        held,
+                        restart_row,
+                        state,
+                        edges,
+                    });
                 }
                 (flipped.trips, flipped.out)
             }

@@ -441,7 +441,7 @@ impl Iterate {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Converged {
     pub(crate) iterate: Iterate,
     pub(crate) iterations: u32,

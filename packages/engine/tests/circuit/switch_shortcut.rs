@@ -11,10 +11,12 @@ use orbe_model::Time;
 use orbe_engine::diagnostic::Diagnostic;
 use orbe_engine::finite::Finite;
 use orbe_engine::name::{Name, Quantity, Ref};
-use orbe_engine::netlist::{self, Appended, Netlist};
+use orbe_engine::netlist::{self, Appended, Baud, Frame, Netlist};
 use orbe_engine::run_folder::Results;
+use orbe_engine::world::Quantity as World;
 use orbe_engine::{
-    Input, Session, Setting, Status, SwitchChange, SwitchEvent, SwitchGuard, SwitchMode,
+    Input, Planned, Rejected, Serial, Session, Setting, Status, SwitchChange, SwitchEvent,
+    SwitchGuard, SwitchMode, WorldChange,
 };
 
 const END: Time = Time::from_ps(u64::MAX);
@@ -1228,4 +1230,406 @@ fn a_split_run_with_a_move_reads_the_batch() {
     for seed in [0x5eed_5001, 0x5eed_5002, 0x5eed_5003] {
         split_reads_the_batch(seed);
     }
+}
+
+/// The parts a call inside an edge sets, beside `json`'s circuit on `ground`: a 5 V source on
+/// `vx`, a 10 kohm potentiometer `rv_x` from it to ground with its wiper on `wx` over 10 kohm,
+/// a light-dependent resistor `ldr_x` under 10 kohm from `vx`, and, with `serial`, a `serial`
+/// source `v_s` over 10 kohm. The world's light starts at 300 lx.
+fn with_parts_to_set(mut json: serde_json::Value, ground: &str, serial: bool) -> Netlist {
+    use serde_json::json;
+    let ohm = |value: f64| json!({ "value": value, "unit": "ohm" });
+    let resistor = |name: &str, a: &str, b: &str| {
+        json!({ "name": name, "kind": "resistor", "pins": { "a": a, "b": b },
+                "resistance": ohm(10_000.0), "ratings": { "power": null } })
+    };
+    let nets = json["nets"].as_array_mut().unwrap();
+    nets.extend(["vx", "wx", "lm"].map(serde_json::Value::from));
+    let mut parts = vec![
+        json!({ "name": "v_x", "kind": "voltage_source", "pins": { "p": "vx", "n": ground },
+                "voltage": { "value": 5.0, "unit": "V" } }),
+        json!({ "name": "rv_x", "kind": "potentiometer",
+                "pins": { "a": "vx", "wiper": "wx", "b": ground },
+                "resistance": ohm(10_000.0), "position": { "value": 0.5, "unit": "1" } }),
+        resistor("r_x", "wx", ground),
+        resistor("r_l", "vx", "lm"),
+        json!({ "name": "ldr_x", "kind": "resistor", "pins": { "a": "lm", "b": ground },
+                "resistance": { "kind": "world", "quantity": "light", "curve": {
+                    "kind": "power",
+                    "x": { "value": 10.0, "unit": "lx" },
+                    "y": { "value": 10_000.0, "unit": "ohm" },
+                    "exponent": { "value": -1.0, "unit": "1" },
+                    "max": { "value": 1_000_000.0, "unit": "ohm" } } },
+                "ratings": { "power": null } }),
+    ];
+    if serial {
+        nets.push("sx".into());
+        parts.push(json!({ "name": "v_s", "kind": "voltage_source",
+            "pins": { "p": "sx", "n": ground }, "series_resistance": ohm(300.0),
+            "voltage": { "kind": "serial", "events": [],
+                         "mark": { "value": 5.0, "unit": "V" },
+                         "space": { "value": 0.0, "unit": "V" } } }));
+        parts.push(resistor("r_s", "sx", ground));
+    }
+    json["parts"].as_array_mut().unwrap().extend(parts);
+    json["world"] = json!({ "light": { "value": 300.0, "unit": "lx" } });
+    netlist::parse(&serde_json::to_vec(&json).unwrap()).unwrap()
+}
+
+/// A circuit with a switch whose edges a call lands inside.
+struct Bench {
+    name: &'static str,
+    netlist: Netlist,
+    /// The potentiometer a position call moves to 0.9.
+    pot: &'static str,
+    /// The `serial` source a send goes out on.
+    serial: &'static str,
+    /// A net on the switch that a watch names.
+    watched: &'static str,
+    /// Restarts after the switch entered that flip it through an edge they leave out.
+    edges: [Time; 2],
+    /// How long after an edge a call stands: inside the edge each time but the last, which
+    /// is after the edge went quiet.
+    offsets: [u64; 4],
+    /// The time between rows.
+    grid: u64,
+}
+
+fn json_of(name: &str) -> serde_json::Value {
+    serde_json::from_slice(&fixture_bytes(name)).unwrap()
+}
+
+/// `rheostat-load` with the parts to set. Its switch enters at 1.13 ms. The 490 Hz drive
+/// falls at 3.16 ms and rises at 6.22 ms, and each restart there leaves out an edge of 8.4 us
+/// and 5.7 us. A position call moves the rheostat on the switch's load.
+fn rheostat_bench() -> Bench {
+    let (delay, width, period) = (100_000_000, 1_020_408_164, 2_040_816_327);
+    Bench {
+        name: "rheostat-load",
+        netlist: with_parts_to_set(json_of("rheostat-load"), "gnd", true),
+        pot: "rv1",
+        serial: "v_s",
+        watched: "d",
+        edges: [
+            Time::from_ps(delay + width + period),
+            Time::from_ps(delay + 3 * period),
+        ],
+        offsets: [1, 1_000, 2_000_000, 20_000_000],
+        grid: 10_000_000,
+    }
+}
+
+/// `nano-buzzer` cut to 80 ms with the parts to set. Its switch enters at 67.36 ms. D8
+/// rises at 75.31 ms and falls at 76.44 ms, and each restart there leaves out an edge of
+/// 34 ns and 522 ns. A send goes out on the USB bridge's line to the chip's RX pin.
+fn nano_bench() -> Bench {
+    let mut json = json_of("nano-buzzer");
+    json["analysis"]["transient"]["stop_ps"] = 80_000_000_000u64.into();
+    Bench {
+        name: "nano-buzzer",
+        netlist: with_parts_to_set(json, "GND", false),
+        pot: "rv_x",
+        serial: "nano__usb_serial__host_tx",
+        watched: "bz1__minus",
+        edges: [Time::from_ps(75_311_375_000), Time::from_ps(76_444_250_000)],
+        offsets: [1, 1_000, 20_000, 1_000_000],
+        grid: 1_000_000_000,
+    }
+}
+
+/// What a caller does while it stands inside an edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Call {
+    /// `set` the potentiometer's position.
+    Position,
+    /// `set` the potentiometer's position to the one it holds, which is refused.
+    NoChange,
+    /// A world `set` of the light.
+    Light,
+    /// A serial send.
+    Send,
+    /// A serial send while a byte sent before the edge is still on the wire, so it lands when
+    /// the line is idle, after the edge.
+    Queued,
+    /// Declares a position, steps to where it lands, and sets it there.
+    Declared,
+    /// Sets a position declared at the open for the time it stands at.
+    DeclaredBefore,
+    /// Watches the switch's net, and later none.
+    Watch,
+}
+
+fn position(bench: &Bench, at: Time, value: f64) -> Input {
+    Input {
+        part: Name::new(bench.pot).unwrap(),
+        at,
+        setting: Setting::Level {
+            field: "position".to_string(),
+            value: Finite::new(value).unwrap(),
+        },
+    }
+}
+
+const MOVED: f64 = 0.9;
+const BAUD: u32 = 115_200;
+const SENT: &[u8] = b"ok\n";
+/// A byte whose frame holds the line low for 78 us: no source edge inside the switch's.
+const LOW: &[u8] = &[0x00];
+const DARK: f64 = 50.0;
+
+fn send(bench: &Bench, at: Time, bytes: &[u8]) -> Input {
+    Input {
+        part: Name::new(bench.serial).unwrap(),
+        at,
+        setting: Setting::Serial(Serial {
+            baud: Baud::new(BAUD).unwrap(),
+            frame: Frame::EightN1,
+            bytes: bytes.to_vec(),
+        }),
+    }
+}
+
+fn sent(bytes: &[u8]) -> Appended {
+    Appended::Serial(netlist::SerialSend {
+        baud: Baud::new(BAUD).unwrap(),
+        frame: Frame::EightN1,
+        bytes: bytes.to_vec(),
+    })
+}
+
+/// Makes `call` on `session` where it stands, and returns where it landed.
+fn make(session: &mut Session, bench: &Bench, call: Call) -> Option<Time> {
+    let now = session.now();
+    let applied = match call {
+        Call::Position | Call::DeclaredBefore => session.apply(&position(bench, now, MOVED)),
+        Call::NoChange => {
+            let held = position(bench, now, 0.5);
+            assert_eq!(session.apply(&held), Err(Rejected::NoChange));
+            return None;
+        }
+        Call::Light => {
+            let change = WorldChange {
+                quantity: World::Light,
+                at: now,
+                value: Finite::new(DARK).unwrap(),
+            };
+            return Some(session.set(&change).unwrap().at);
+        }
+        Call::Send | Call::Queued => session.apply(&send(bench, now, SENT)),
+        Call::Declared => {
+            let planned = [Planned::Input(position(bench, now, MOVED))];
+            let [Some(at)] = session.declare(&planned)[..] else {
+                panic!("the position is declared");
+            };
+            session.advance_to(at);
+            session.apply(&position(bench, at, MOVED))
+        }
+        Call::Watch => {
+            session.watch_switch_nets(&[Name::new(bench.watched).unwrap()]);
+            return None;
+        }
+    };
+    Some(applied.unwrap().at)
+}
+
+/// `netlist` with what `call` landed at `at` scheduled there, as a batch run takes it.
+fn scheduled(mut netlist: Netlist, bench: &Bench, call: Call, at: Time) -> Netlist {
+    let (part, appended) = match call {
+        Call::Position | Call::Declared | Call::DeclaredBefore => (
+            bench.pot,
+            Appended::Level {
+                field: "position".to_string(),
+                value: Finite::new(MOVED).unwrap(),
+            },
+        ),
+        Call::Send | Call::Queued => (bench.serial, sent(SENT)),
+        Call::Light => {
+            netlist.append_world(World::Light, at, Finite::new(DARK).unwrap());
+            return netlist;
+        }
+        Call::NoChange | Call::Watch => unreachable!("{call:?} lands nothing"),
+    };
+    let part = netlist.part_id(&Name::new(part).unwrap()).unwrap();
+    netlist.append(part, at, appended);
+    netlist
+}
+
+/// A probe's time, columns, bits and whether it sits between rows.
+type Stand = (Time, Vec<Ref>, Vec<u64>, bool);
+
+fn stand(session: &Session) -> Stand {
+    let probe = session.probe();
+    (
+        probe.at(),
+        probe.refs().to_vec(),
+        probe.values().iter().map(|v| v.get().to_bits()).collect(),
+        probe.interpolated(),
+    )
+}
+
+/// The stands that sit on a row of `results` hold its bits. Returns how many did.
+fn stands_on_rows(label: &str, results: &Results, stood: &[Stand]) -> usize {
+    let trace = results.trace().unwrap();
+    let mut on_rows = 0;
+    for (at, refs, bits, interpolated) in stood {
+        let (Ok(row), false) = (trace.time().binary_search(at), interpolated) else {
+            continue;
+        };
+        on_rows += 1;
+        for (reference, bits) in refs.iter().zip(bits) {
+            let k = trace.columns().iter().position(|c| c == reference).unwrap();
+            assert_eq!(
+                trace.column(k)[row].to_bits(),
+                *bits,
+                "{label}: {reference} at {at:?}"
+            );
+        }
+    }
+    on_rows
+}
+
+/// A session with the shortcut stands at each of `bench`'s offsets after each of its edges,
+/// and `call` lands there. The call lands where it lands on full physics, and every reading
+/// after it agrees with full physics under vision rule 2. The session read in those calls and
+/// then run to its end reads the batch run with what landed scheduled where it landed: each
+/// row it stood on bit for bit, its warnings and its record of the switch. A watch has no
+/// batch.
+fn a_call_inside_an_edge(bench: &Bench, call: Call) {
+    for edge in bench.edges {
+        for offset in bench.offsets {
+            let at = Time::from_ps(edge.as_ps() + offset);
+            let label = format!("{}: {call:?} {offset} ps after {edge:?}", bench.name);
+            let mut full = Session::open(bench.netlist.clone()).unwrap();
+            let mut short = Session::open_shortcut(bench.netlist.clone()).unwrap();
+            let mut netlist = bench.netlist.clone();
+            if call == Call::DeclaredBefore {
+                for session in [&mut full, &mut short] {
+                    let planned = [Planned::Input(position(bench, at, MOVED))];
+                    assert_eq!(session.declare(&planned), [Some(at)], "{label}");
+                }
+            }
+            if call == Call::Queued {
+                let before = Time::from_ps(edge.as_ps() - 20_000_000);
+                let mut first = None;
+                for session in [&mut full, &mut short] {
+                    assert_eq!(session.advance_to(before), Status::Running);
+                    let landed = session.apply(&send(bench, before, LOW)).unwrap().at;
+                    assert_eq!(*first.get_or_insert(landed), landed, "{label}");
+                }
+                netlist = scheduled_low(netlist, bench, first.unwrap());
+            }
+            assert_eq!(full.advance_to(at), Status::Running, "{label}");
+            assert_eq!(short.advance_to(at), Status::Running, "{label}");
+            if call != Call::DeclaredBefore {
+                let modes = short.switch_modes();
+                assert!(
+                    modes.iter().all(|(_, mode)| *mode != SwitchMode::Full),
+                    "{label}: the switch is flipped there, {modes:?}"
+                );
+            }
+            let landed = make(&mut full, bench, call);
+            assert_eq!(
+                make(&mut short, bench, call),
+                landed,
+                "{label}: lands where full physics lands"
+            );
+            let netlist = match (call, landed) {
+                (Call::Watch, _) => None,
+                (_, None) => Some(netlist),
+                (_, Some(landed)) => Some(scheduled(netlist, bench, call, landed)),
+            };
+            let batch = orbe_engine::simulate(netlist.as_ref().unwrap_or(&bench.netlist));
+            let mut stood = vec![stand(&short)];
+            let from = short.now().as_ps();
+            for ps in [
+                1,
+                1_000,
+                30_000,
+                300_000,
+                3_000_000,
+                30_000_000,
+                300_000_000,
+            ] {
+                let to = Time::from_ps(from + ps);
+                assert_eq!(full.advance_to(to), short.advance_to(to), "{label}");
+                probes_agree(&format!("{label}: {ps} ps on"), &batch, &full, &short);
+                stood.push(stand(&short));
+            }
+            let Some(netlist) = netlist else {
+                assert_eq!(full.watch_switch_nets(&[]), short.watch_switch_nets(&[]));
+                let to = Time::from_ps(from + 3_000_000_000);
+                assert_eq!(full.advance_to(to), short.advance_to(to), "{label}");
+                probes_agree(&format!("{label}: after the watch"), &batch, &full, &short);
+                continue;
+            };
+            let now = short.now().as_ps();
+            for k in 1..=3 {
+                short.advance_to(Time::from_ps((now / bench.grid + k) * bench.grid));
+                stood.push(stand(&short));
+            }
+            assert_eq!(short.advance_to(END), Status::Stopped, "{label}");
+            stood.push(stand(&short));
+            let (results, log) = shortcut(&netlist);
+            assert_eq!(short.switch_log(), log, "{label}: switch record");
+            assert!(!entered(&log).is_empty(), "{label}: the switch entered");
+            let on_rows = stands_on_rows(&label, &results, &stood);
+            assert!(on_rows >= 3, "{label}: {on_rows} rows");
+            assert_eq!(short.diagnostics(), warnings(&results), "{label}: warnings");
+        }
+    }
+}
+
+/// `netlist` with the byte a queued send waits behind scheduled at `at`.
+fn scheduled_low(mut netlist: Netlist, bench: &Bench, at: Time) -> Netlist {
+    let part = netlist.part_id(&Name::new(bench.serial).unwrap()).unwrap();
+    netlist.append(part, at, sent(LOW));
+    netlist
+}
+
+#[test]
+fn a_set_inside_an_edge_lands_as_on_full_physics() {
+    a_call_inside_an_edge(&rheostat_bench(), Call::Position);
+    a_call_inside_an_edge(&nano_bench(), Call::Position);
+}
+
+#[test]
+fn a_refused_set_inside_an_edge_leaves_the_batch_run() {
+    a_call_inside_an_edge(&rheostat_bench(), Call::NoChange);
+    a_call_inside_an_edge(&nano_bench(), Call::NoChange);
+}
+
+#[test]
+fn a_world_set_inside_an_edge_lands_as_on_full_physics() {
+    a_call_inside_an_edge(&rheostat_bench(), Call::Light);
+    a_call_inside_an_edge(&nano_bench(), Call::Light);
+}
+
+#[test]
+fn a_serial_send_inside_an_edge_lands_as_on_full_physics() {
+    a_call_inside_an_edge(&rheostat_bench(), Call::Send);
+    a_call_inside_an_edge(&nano_bench(), Call::Send);
+}
+
+#[test]
+fn a_send_inside_an_edge_that_lands_after_it_lands_as_on_full_physics() {
+    a_call_inside_an_edge(&rheostat_bench(), Call::Queued);
+    a_call_inside_an_edge(&nano_bench(), Call::Queued);
+}
+
+#[test]
+fn a_declare_inside_an_edge_lands_as_on_full_physics() {
+    a_call_inside_an_edge(&rheostat_bench(), Call::Declared);
+    a_call_inside_an_edge(&nano_bench(), Call::Declared);
+}
+
+#[test]
+fn an_input_declared_inside_an_edge_lands_as_on_full_physics() {
+    a_call_inside_an_edge(&rheostat_bench(), Call::DeclaredBefore);
+    a_call_inside_an_edge(&nano_bench(), Call::DeclaredBefore);
+}
+
+#[test]
+fn a_watch_inside_an_edge_reads_full_physics() {
+    a_call_inside_an_edge(&rheostat_bench(), Call::Watch);
+    a_call_inside_an_edge(&nano_bench(), Call::Watch);
 }

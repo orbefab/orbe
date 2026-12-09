@@ -320,6 +320,7 @@ impl Record {
 /// source over that nanosecond. It skips a moving potentiometer. Each part and each world
 /// quantity keeps its next edge only, so no edge list is built and none is capped. Time only
 /// moves forward.
+#[derive(Clone)]
 pub(crate) struct Breakpoints {
     stop: Time,
     /// Each part's and each world quantity's next edge before `stop`, earliest first. Each has

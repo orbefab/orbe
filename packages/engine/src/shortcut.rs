@@ -90,14 +90,14 @@
 //!    within 1% of that edge's swing of where the measured one started and settled, and each
 //!    sustained rating's reading within 1% of its range over the edges and 0.1% of its limit,
 //!    since the heat added was measured on that reading. Its driver
-//!    must have stepped, and nothing else may land for twice its length after it: no chip stop,
-//!    no source or contact edge. It may take at most 1% of the shortest span and of the span
-//!    after it, and the areas the edges left out, summed, at most 0.1% of each column's range
-//!    over the run. A restart it does not flip at must leave it where it was, by the same 1%,
-//!    and not come within twice its last edge's length. A flip with a row, a chip's stop, a
-//!    source's or a contact's edge or an input before its measured edge went quiet runs that
-//!    edge on full physics instead: the switch steps out, measures the edge again in place of
-//!    the one it had, and comes back once quiet.
+//!    must have stepped. It may take at most 1% of the shortest span and of the span after it,
+//!    and the areas the edges left out, summed, at most 0.1% of each column's range over the
+//!    run. A restart it does not flip at must leave it where it was, by the same 1%, and not
+//!    come within twice its last edge's length. A flip with a row, a chip's stop, a source's or
+//!    a contact's edge or an input before its measured edge went quiet, or within twice its
+//!    length, runs that edge on full physics instead: the switch steps out, measures the edge
+//!    again in place of the one it had, and comes back once quiet. Every switch that would flip
+//!    at the same restart steps out with it.
 //! 3. Rating. At every step and every flip each threshold stays clear, by the same margin, of
 //!    every reading, and at a flip of where the measured edge's excursions would take it. A
 //!    sustained rating's filter and over-now average are readings, read with the edge's heat
@@ -110,14 +110,20 @@
 //! 6. Solve. A solve with capacitances open that does not converge locks every switch still in
 //!    the shortcut, and the solve runs again on full physics.
 //!
-//! # A reading inside an edge
+//! # A call inside an edge
 //!
 //! A session that stops inside an edge the run left out, as `step --until` on the driver's
-//! pin stops 1 ps after its edge, reads what full physics reads there. Each flip keeps a
-//! [`LeftOut`] until its measured edge would have gone quiet, and a reading inside it solves
-//! that edge on full physics from the flip's restart, with the flipped switch's capacitances
-//! held where they stood before it. Nothing else lands inside the edge, by guard 2. The run
-//! itself stays as it is, so a session split into calls writes what one run writes.
+//! pin stops 1 ps after its edge, reads what full physics reads there. While a call stands
+//! inside the edges a restart flipped through, the session holds that restart and accepts no
+//! step after it. A reading there solves the edges on full physics from the restart, as a
+//! [`LeftOut`] says, with the flipped switches' capacitances held where they stood before it.
+//! Nothing else lands inside the edges, by guard 2.
+//!
+//! An input, a world change, a serial send, a watch, or anything else a call does there solves
+//! the restart again the way a run with that input inside the edges solves it: the edges run on
+//! full physics from the restart, and the input lands where full physics lands it. When it lands
+//! past the edges after all, the restart flips again, as that run flips. So a session split into
+//! calls writes what one run with its inputs writes.
 //!
 //! Unwired: only a test, or `orbe-run --shortcut` in a build with the `switch-shortcut`
 //! feature, builds [`Switches`].
@@ -441,7 +447,6 @@ pub(crate) static NONE_HELD: Held = Held {
     states: Vec::new(),
     dropped: Vec::new(),
     skip: Vec::new(),
-    left_out: None,
 };
 
 /// Every switch's state at an accepted point, by switch, and what a solve from it reads.
@@ -454,20 +459,14 @@ pub(crate) struct Held {
     pub(crate) dropped: Vec<PartId>,
     /// By store, whether it is an open capacitance, for [`crate::lte::error`].
     pub(crate) skip: Vec<bool>,
-    /// The edges the switches flipped through at the last restart, while a time inside one
-    /// may still be read.
-    pub(crate) left_out: Option<Arc<LeftOut>>,
 }
 
 /// The edges the switches flipped through at a restart, which the run leaves out. A reading
-/// that stands inside one is solved on full physics from here, as
-/// `Session::probe` says, so a stop inside an edge reads what full physics reads there.
-#[derive(Debug)]
+/// that stands inside them is solved on full physics from here, as `Session::probe` says, so a
+/// stop inside an edge reads what full physics reads there.
 pub(crate) struct LeftOut {
     /// The restart.
     pub(crate) at: Time,
-    /// The last time inside its edges: where the longest of their measured edges went quiet.
-    pub(crate) until: Time,
     /// The step's end before the restart, whose capacitances full physics holds through it.
     pub(crate) step: Iterate,
     /// For a chip's or a core's edge, the accepted point before that step and the step's
@@ -488,18 +487,6 @@ impl LeftOut {
             skip: self.skip.clone(),
             ..Held::default()
         }
-    }
-}
-
-impl PartialEq for LeftOut {
-    fn eq(&self, other: &LeftOut) -> bool {
-        self.at == other.at
-            && self.until == other.until
-            && self.step.solution == other.step.solution
-            && self.step.junctions == other.step.junctions
-            && self.before == other.before
-            && self.dropped == other.dropped
-            && self.skip == other.skip
     }
 }
 
@@ -568,14 +555,15 @@ pub(crate) struct Checked {
 /// What [`Switches::flips`] made of a restart.
 pub(crate) struct Flipped {
     pub(crate) held: Held,
-    /// Each switch whose edge runs on full physics, for a row inside it.
+    /// Each switch whose edge runs on full physics, for something landing inside it.
     pub(crate) out: Vec<usize>,
     /// Each switch a guard tripped on, with the guard.
     pub(crate) trips: Vec<(usize, Guard)>,
     /// The heat each flip's measured edge put on each sustained rating, by rating watch, for
     /// [`Ratings::add_heat`].
     pub(crate) heat: Vec<(usize, f64)>,
-    /// Each switch that flipped, and where the longest of their measured edges went quiet.
+    /// Each switch that flipped, and the last time inside their edges: where the longest of
+    /// their measured edges went quiet, or twice its length after the restart when that is later.
     pub(crate) flipped: Vec<usize>,
     pub(crate) until: Time,
 }
@@ -723,7 +711,6 @@ impl Switches {
                 .collect(),
             dropped: Vec::new(),
             skip: Vec::new(),
-            left_out: None,
         };
         self.sync(&mut held);
         held
@@ -931,9 +918,6 @@ impl Switches {
         ends: &Samples,
     ) -> Held {
         let mut held = held.clone();
-        if held.left_out.as_ref().is_some_and(|left| at > left.until) {
-            held.left_out = None;
-        }
         self.step_end(&mut held, circuit, at, x, row, ends);
         held
     }
@@ -1226,7 +1210,8 @@ impl Switches {
     /// The switches of a restart solve, from `prior`, the state the step before it ran on.
     /// A switch in the shortcut whose driver stepped flips, and the guards check the edge it
     /// leaves out against the one it measured. One that does not flip must stay where it was.
-    /// One whose flip would put a row inside its edge runs that edge on full physics instead.
+    /// When a row or anything else would land inside the edges the restart flips through, each
+    /// runs its edge on full physics instead.
     pub(crate) fn flips(
         &self,
         prior: &Held,
@@ -1236,9 +1221,7 @@ impl Switches {
     ) -> Flipped {
         let at = restart.at;
         let mut held = prior.clone();
-        held.left_out = None;
         let mut trips = Vec::new();
-        let mut out = Vec::new();
         let mut heat = Vec::new();
         let mut flipped = Vec::new();
         let mut until = at;
@@ -1277,8 +1260,7 @@ impl Switches {
                 edge.map(|edge| &edge.heat[..]),
             );
             let stepped = state.level.map(|from| [from, level]);
-            if let Some(guard) = self.flip(state, mode, stepped, &before, &after, at, restart.ahead)
-            {
+            if let Some(guard) = self.flip(state, mode, stepped, &before, &after, at) {
                 trips.push((k, guard));
                 continue;
             }
@@ -1308,16 +1290,11 @@ impl Switches {
                 trips.push((k, Guard::Rating));
                 continue;
             }
-            // A row inside the edge would show the switch already flipped, while full physics
-            // still ran its gate's or base's charge there. So would a chip's stop, a source's
-            // or a contact's edge, or an input.
-            let quiet = Time::from_ps(at.as_ps().saturating_add((edge.quiet * 1e12).ceil() as u64));
-            if self.row_inside(at, edge.quiet) || restart.ahead <= quiet {
-                out.push(k);
-                continue;
-            }
+            // The edge runs until it went quiet, and nothing else may land for twice its length.
+            let quiet = (edge.quiet * 1e12).ceil() as u64;
+            let twice = (LOOKAHEAD * edge.seconds * 1e12).ceil() as u64;
+            until = until.max(Time::from_ps(at.as_ps().saturating_add(quiet.max(twice))));
             flipped.push(k);
-            until = until.max(quiet);
             let next = &mut held.states[k];
             next.shortest = shortest;
             next.mode = mode;
@@ -1335,6 +1312,18 @@ impl Switches {
                     .map(|(h, &joules)| (h.watch, joules)),
             );
         }
+        // A row inside the edges would show the switches already flipped, while full physics
+        // still ran their gates' or bases' charge there. So would a chip's stop, a source's or a
+        // contact's edge, or an input. Each edge then runs on full physics, so one input inside
+        // the edges puts all of them there, whichever switch's edge it lands inside.
+        let inside = self.transient.next_row_after(at) <= until || restart.ahead <= until;
+        let out = match !flipped.is_empty() && inside {
+            true => {
+                heat.clear();
+                std::mem::take(&mut flipped)
+            }
+            false => Vec::new(),
+        };
         trips.sort_by_key(|&(k, _)| k);
         trips.dedup_by_key(|&mut (k, _)| k);
         Flipped {
@@ -1347,16 +1336,9 @@ impl Switches {
         }
     }
 
-    /// Whether a row lands after `at` and no later than `quiet` seconds after it.
-    fn row_inside(&self, at: Time, quiet: f64) -> bool {
-        let ps = (quiet * 1e12).ceil() as u64;
-        self.transient.next_row_after(at).as_ps() <= at.as_ps().saturating_add(ps)
-    }
-
     /// Takes each switch of `out` out of the shortcut for the edge at its driver's step, which
     /// runs on full physics. It keeps its edges and what it summed, and comes back once quiet.
     pub(crate) fn step_out(&self, held: &mut Held, out: &[usize]) {
-        held.left_out = None;
         for &k in out {
             let state = &mut held.states[k];
             *state = State {
@@ -1372,7 +1354,6 @@ impl Switches {
 
     /// The Edge guard on a restart at `at` that leaves a switch in `mode`, from `state`.
     /// `levels` are its driver's before and after it.
-    #[allow(clippy::too_many_arguments)]
     fn flip(
         &self,
         state: &State,
@@ -1381,7 +1362,6 @@ impl Switches {
         before: &Reading,
         after: &Reading,
         at: Time,
-        ahead: Time,
     ) -> Option<Guard> {
         let [Some(off), Some(on)] = &state.edges else {
             return Some(Guard::Edge);
@@ -1404,15 +1384,13 @@ impl Switches {
         {
             return Some(Guard::Edge);
         }
-        // Nothing else lands inside the edge, and it and the last take at most their share
-        // of the spans around them.
+        // It and the last take at most their share of the spans around them.
         let span = at.as_ps() - state.since.as_ps();
         let shortest = match state.whole {
             true => state.shortest.min(span),
             false => state.shortest,
         };
-        let long = !at_most(LOOKAHEAD * edge.seconds, seconds(at, ahead))
-            || !at_most(edge.seconds, EDGE_SHARE * shortest as f64 / 1e12)
+        let long = !at_most(edge.seconds, EDGE_SHARE * shortest as f64 / 1e12)
             || (state.whole && !at_most(last, EDGE_SHARE * span as f64 / 1e12));
         if long {
             return Some(Guard::Edge);
@@ -1530,12 +1508,11 @@ impl Switches {
     }
 
     /// The edges the switches `flipped` through at `at` left out, from the step's end `step`
-    /// before it and the point `before` that step, quiet by `until`, in `held` as the restart
-    /// leaves it.
+    /// before it and the point `before` that step, in `held` as the restart leaves it.
     pub(crate) fn left_out(
         &self,
         held: &Held,
-        (flipped, at, until): (&[usize], Time, Time),
+        (flipped, at): (&[usize], Time),
         step: Iterate,
         before: Option<(Solution, f64)>,
     ) -> LeftOut {
@@ -1549,7 +1526,6 @@ impl Switches {
         self.sync(&mut open);
         LeftOut {
             at,
-            until,
             step,
             before,
             dropped: open.dropped,
@@ -1566,7 +1542,6 @@ impl Switches {
         at: Time,
         events: &mut Vec<SwitchEvent>,
     ) {
-        held.left_out = None;
         for &(k, guard) in trips {
             let state = &mut held.states[k];
             if state.mode == Mode::Locked {
@@ -1600,7 +1575,6 @@ impl Switches {
         events: &mut Vec<SwitchEvent>,
     ) -> bool {
         let dropped = held.dropped.clone();
-        held.left_out = None;
         for (k, switch) in self.list.iter().enumerate() {
             let watched = switch.pins.iter().any(|net| nets.contains(net));
             let state = &mut held.states[k];

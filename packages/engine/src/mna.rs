@@ -303,6 +303,7 @@ impl From<NetId> for Node {
 
 /// A linear system on a sparse pattern, in the layout's own rows. A stamp that adds an entry
 /// off the pattern keeps it aside, and `widen` moves it onto a wider pattern.
+#[derive(Clone)]
 pub(crate) struct System {
     pattern: Arc<Pattern>,
     /// One per entry of `pattern`.
@@ -496,6 +497,7 @@ impl Lu {
 /// filled, the column order and pivots of its factors, and the memo. A run steps on one
 /// solver. A row's probe takes a [`Solver::scratch`] copy, so nothing a probe does reaches the
 /// run's solves.
+#[derive(Clone)]
 pub(crate) struct Solver {
     system: System,
     /// Whether each unknown is a node's voltage, which the column order reads.
@@ -761,12 +763,13 @@ const MEMO_BYTES: usize = 4 << 20;
 /// new drive, a live `set`, another step length or another held voltage changes a stamped
 /// value, which is a different key, or stamps the same system again, whose solution has not
 /// changed.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Memo {
     /// Most recent first.
     systems: Vec<Kept>,
 }
 
+#[derive(Clone)]
 struct Kept {
     pattern: Arc<Pattern>,
     values: Vec<f64>,

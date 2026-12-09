@@ -1141,7 +1141,8 @@ struct Staging {
 ///
 /// `through` moves only forward. A commit delivers through the step it accepts. The session
 /// delivers through the last accepted step, or through `now` when a declared input holds the
-/// landing there. A byte whose stop ends on that landing is already queued, and the input
+/// landing there, or through where it delivered last when that is later: a restart that flips
+/// again after a call ran its edges on full physics holds a step before it. A byte whose stop ends on that landing is already queued, and the input
 /// does not rewrite it, so the later accept finds `through` already there and delivers it once.
 /// Nothing accepted is undone, so a staged byte comes only from history the copy has reached.
 /// A re-solve after an input can move steps and watch flips anywhere after the accepted step.
