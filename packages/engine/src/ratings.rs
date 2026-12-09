@@ -2775,6 +2775,7 @@ impl Filter {
     }
 
     /// `take`, with the decay from `decays`.
+    #[inline]
     fn take_in(&mut self, at: Time, magnitude: f64, back: bool, decays: &mut Decays) -> f64 {
         let at = ps(at);
         let sample = stored(self.average, magnitude);

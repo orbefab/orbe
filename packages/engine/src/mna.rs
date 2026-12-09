@@ -342,6 +342,7 @@ impl System {
     }
 
     /// Adds `value` to the coefficient of column `col` on row `row`.
+    #[inline]
     fn add(&mut self, row: usize, col: usize, value: f64) {
         match self.pattern.slot(row, col) {
             Some(slot) => self.values[slot] += value,
@@ -391,6 +392,7 @@ impl System {
     }
 
     /// Moves every entry added off the pattern onto a pattern that has it.
+    #[inline]
     fn widen(&mut self) {
         if self.off.is_empty() {
             return;
@@ -414,6 +416,7 @@ impl System {
     }
 
     /// The first row whose value or right-hand side is not finite.
+    #[inline]
     fn nonfinite(&self) -> Option<usize> {
         let row = (0..self.pattern.n()).find(|&row| !self.b[row].is_finite());
         let entry = (0..self.pattern.n()).find_map(|col| {
@@ -764,6 +767,7 @@ struct Kept {
 
 impl Memo {
     /// The solution kept with `system`, which then becomes the most recent.
+    #[inline]
     fn find(&mut self, system: &System) -> Option<Solution> {
         let k = self.systems.iter().position(|kept| {
             Arc::ptr_eq(&kept.pattern, &system.pattern)
@@ -777,6 +781,7 @@ impl Memo {
     }
 
     /// Keeps `system` with its solution `x`, dropping the oldest past `MEMO_SYSTEMS`.
+    #[inline]
     fn keep(&mut self, system: &System, x: &Solution) {
         let bytes = (system.values.len() + 2 * system.b.len()) * size_of::<f64>();
         if bytes * MEMO_SYSTEMS > MEMO_BYTES {
@@ -799,6 +804,7 @@ impl Memo {
 
 /// Whether two slices hold the same bits. It folds each whole chunk of eight, so the compare
 /// vectorizes.
+#[inline]
 fn same_bits(left: &[f64], right: &[f64]) -> bool {
     if left.len() != right.len() {
         return false;

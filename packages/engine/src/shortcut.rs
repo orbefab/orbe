@@ -436,6 +436,14 @@ impl State {
     }
 }
 
+/// What [`Held`] holds where no transistor may run as a guarded switch.
+pub(crate) static NONE_HELD: Held = Held {
+    states: Vec::new(),
+    dropped: Vec::new(),
+    skip: Vec::new(),
+    left_out: None,
+};
+
 /// Every switch's state at an accepted point, by switch, and what a solve from it reads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Held {

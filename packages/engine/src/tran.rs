@@ -365,7 +365,9 @@ impl Breakpoints {
         breakpoints
     }
 
-    /// The earliest landing after `now`, which is at most `stop`.
+    /// The earliest landing after `now`, which is at most `stop`. The step inlines it wherever
+    /// the crate's code units split.
+    #[inline(always)]
     pub(crate) fn next_after(&mut self, netlist: &Netlist, now: Time) -> Time {
         while let Some(&Reverse((at, changer))) = self.edges.peek()
             && at <= now

@@ -324,6 +324,7 @@ impl Conditions<'_> {
     }
 
     /// A source's netlist value in this solve, before `source_scale`.
+    #[inline]
     pub(crate) fn level(&self, waveform: &Waveform) -> f64 {
         self.side().level(waveform, self.at)
     }
@@ -338,6 +339,7 @@ pub(crate) enum Side {
 }
 
 impl Side {
+    #[inline]
     pub(crate) fn level(self, waveform: &Waveform, at: Time) -> f64 {
         match self {
             Side::Before => waveform.before(at),

@@ -407,6 +407,7 @@ impl Ranges {
     }
 
     /// The ranges widened to the states at `x`.
+    #[inline]
     pub(crate) fn with(&self, stores: &Stores, x: &Solution) -> Ranges {
         Ranges {
             spans: stores
