@@ -50,6 +50,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
 
   // Motors, relays and sound
   "buzzer-12mm": "Motors, relays and sound",
+  "dc-motor-rf300fa": "Motors, relays and sound",
   "relay-module-1ch": "Motors, relays and sound",
   "relay-srd-05vdc-sl-c": "Motors, relays and sound",
   "servo-sg90": "Motors, relays and sound",
@@ -96,6 +97,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "lm358-dip8": "Diodes, transistors, regulators and chips",
   "lm7805-to220": "Diodes, transistors, regulators and chips",
   "nmos-irf520-to220": "Diodes, transistors, regulators and chips",
+  "nmos-irlz44n-to220": "Diodes, transistors, regulators and chips",
   "npn-2n2222-to92": "Diodes, transistors, regulators and chips",
   "pmos-irf9540n-to220": "Diodes, transistors, regulators and chips",
   "pnp-2n3906-to92": "Diodes, transistors, regulators and chips",

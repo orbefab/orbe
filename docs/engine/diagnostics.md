@@ -942,6 +942,8 @@ A peak inside the window is quiet. A part that never leaves the low level, inclu
 
 A resistor with a single-value `ratings.voltage` checks `#<part>.v` against `-limit` to `+limit` on every accepted step, and reads `#<part>.v reaches {peak} V, outside its {low} V to {high} V rating`.
 
+A `dc_motor` with `ratings.voltage` checks `#<part>.v` against `-limit` to `+limit` on every accepted step. The limit is the top of the sheet's operating range, not a maximum, so it reads `#<part>.v peaks at {peak} V, outside its {low} V to {high} V operating voltage`.
+
 A capacitor with `ratings.reverse_voltage` uses the same code on pin `a`. The floor is that rating below pin `b`, and there is no ceiling. The message calls pin `b` the chip's ground. A capacitor with no `ratings` object, or with `reverse_voltage` null, is not checked. A forward voltage is not checked. A voltage exactly on the floor is inside. A reverse rating of 0 warns on any reverse voltage, and 0 V is inside.
 
 A `linear_regulator` uses the same code on pin `in`. The floor is -0.3 V over pin `gnd`, and there is no ceiling. The message calls `gnd` the chip's ground. A voltage exactly on -0.3 V is inside. The model has no diode from `out` to `in`, so a reversed input stays at the voltage the circuit drives and the warning is what names it.

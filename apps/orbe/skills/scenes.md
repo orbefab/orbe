@@ -25,7 +25,7 @@ A scene is JSONC, which is JSON plus `//` comments and trailing commas.
 
 `orbe set light 50` changes a world quantity from then on, and `orbe get light` reads the value in force.
 
-A part name starts with a letter and then takes letters, digits and `_`. It may not contain `__` or end in `_`. `i`, `v`, `p`, `ib`, `ic`, `id`, `iin`, `iout`, `pin`, `logic`, `usart` and `net` are taken.
+A part name starts with a letter and then takes letters, digits and `_`. It may not contain `__` or end in `_`. `i`, `v`, `p`, `ib`, `ic`, `id`, `iin`, `iout`, `rpm`, `pin`, `logic`, `usart` and `net` are taken.
 
 A param is a number with an optional prefix and a unit, such as `"10k"`, `"100n"` or `"1ms"`. It can also be a choice by name, or a path from the scene's folder, such as the firmware. A capacitor starts at the circuit's DC solution, and `"initial": "0"` starts it at 0 V.
 

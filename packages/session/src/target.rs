@@ -278,7 +278,7 @@ fn collect_kind(map: &RefMap, path: &str, kind: &str, out: &mut Vec<String>) {
     }
 }
 
-pub(crate) const QUANTITIES: [Quantity; 8] = [
+pub(crate) const QUANTITIES: [Quantity; 9] = [
     Quantity::I,
     Quantity::V,
     Quantity::P,
@@ -287,6 +287,7 @@ pub(crate) const QUANTITIES: [Quantity; 8] = [
     Quantity::Id,
     Quantity::Iin,
     Quantity::Iout,
+    Quantity::Rpm,
 ];
 
 /// Where a [`ROWS`] entry matches. A new reading is one more row.

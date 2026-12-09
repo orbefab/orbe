@@ -97,7 +97,9 @@ pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
                     .is_none_or(|ohm| ohm.si.get() > INPUT_OHM);
                 both(0, 1, weak);
             }
-            Model::Inductor(_) | Model::Switch(_) | Model::Zener(_) => both(0, 1, false),
+            Model::Inductor(_) | Model::Switch(_) | Model::Zener(_) | Model::DcMotor(_) => {
+                both(0, 1, false)
+            }
             Model::Potentiometer(_) => {
                 both(0, 1, true);
                 both(1, 2, true);

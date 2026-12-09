@@ -2,7 +2,7 @@
 
 /// Words the engine's ref grammar uses after a dot, and `net`, which it reserves as a part name.
 const RESERVED: &[&str] = &[
-    "i", "v", "p", "ib", "ic", "id", "iin", "iout", "pin", "logic", "usart", "net",
+    "i", "v", "p", "ib", "ic", "id", "iin", "iout", "rpm", "pin", "logic", "usart", "net",
 ];
 
 /// A pin name or label may start with a digit, such as `5V`, because a ref segment is not an

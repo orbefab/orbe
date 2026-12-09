@@ -444,6 +444,29 @@ The contact on the interval that ends at time `t` is the state after every edge 
 
 A detent knob whose two lines each pull low on their own is two switches. On a round display board's knob, each detent pulled exactly one of its two lines low and then released it, and the two lines were never low at the same time. So that knob is not a quadrature encoder, which is its own kind, [Quadrature encoder](#quadrature-encoder). Over two captures sampled about every 100 us, line A was low for 51.2 ms to 130.4 ms over 13 detents and line B for 29.4 ms to 331.7 ms over 18, and the idle time from one release to the next press was 41.7 ms to 9185.6 ms, each to 0.1 ms. Those times are board observations, and they follow how fast a hand turned the knob. Model each line as a `switch` from its pin to `gnd`, beside a 10 kohm pull-up from the pin to the supply. The 10 kohm is read from the board's schematic, R52 and R53, not measured. A detent is one switch's `closed` event and its `open` event the low time later, with `bounce` `null`. Those captures did not record which way the knob turned, so the lines are A and B. A later measurement on the board, a Guition JC3636K718, showed a clockwise detent pulling EC1_B on GPIO1 low and a counter-clockwise one EC1_A on GPIO2, one long low a detent while the other line bounced for only microseconds. Swapping them is swapping the two switches' pins. In a session a detent is two contact inputs on one switch, closed at its time and open at its time plus the low time. An input may ask for a time after now, so both can go in before the detent starts. `packages/engine/tests/circuits/atmega-board-knob` is this model. The [Detent knob](#detent-knob) kind models the same knob as one part that a session turns by detents, with one fixed low time a detent.
 
+### DC motor
+
+`kind` is `dc_motor`, a brushed DC motor and its shaft. Pins are `a` and `b`. Current into `a` turns the shaft forward.
+
+`motor_constant` is `K`, both the back-EMF per unit of speed and the torque per ampere, since in SI units the two are one number for any motor. The winding runs from `a` through `resistance` and `inductance`, with `loss_resistance` across the inductance when the part has one, then through a source of the back-EMF `u = K ω` to `b`. The shaft is an internal node whose voltage over ground is `u`. The winding current flows into it, and from it to ground sit the inertia as `inertia / K²` farad, the viscous friction as `viscous_friction / K²` siemens, and the friction and load torques as `(friction_torque + load_torque) / K * tanh(ω / 0.01 rad/s)` ampere. That node's current law is the shaft's `J dω/dt = K i - T(ω)` over `K`. The source takes `u i` from the circuit and the shaft gets `K i ω`, the same power. The inertia's charge holds `½ J ω²`, and the friction's conductance and current take the friction's power, so the motor makes no energy, driving or braking. The shaft sits on ground, not on `b`, because Newton settles a node to a share of its own voltage, and a back-EMF read between two nodes at a few volts carried that slack into the inertia's charge.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `resistance` | `ohm` | greater than 0, the terminal resistance with the brushes |
+| `inductance` | `H` | greater than 0 |
+| `loss_resistance` | `ohm` | greater than 0, optional, the iron and eddy losses that damp the winding's ringing |
+| `motor_constant` | `V*s/rad` | greater than 0, the same number as the torque per ampere in `N*m/A` |
+| `inertia` | `kg*m^2` | greater than 0 |
+| `friction_torque` | `N*m` | at least 0 |
+| `viscous_friction` | `N*m*s/rad` | at least 0, optional, 0 when left out |
+| `load_torque` | `N*m` | at least 0, optional, 0 when left out |
+
+At the operating point the inductance is a short and the shaft is held at rest, so a motor starts from 0 rpm and draws its stall current at the first step. The friction has no static part: a shaft below the torque that starts it creeps, at a speed on the scale of 0.01 rad/s that grows as the torque nears the one that starts it. Its quantities are `i`, `v` and `p`, as [Sign rules](#sign-rules) says, and `rpm`, the shaft speed `u / K` in revolutions per minute. It is a DC path from `a` to `b`.
+
+`ratings` is optional. When present it may hold `current`, a value in `A` that bounds `#<part>.i` and is a peak unless it carries a `basis`, and `voltage`, a positive value in `V`, the top of the sheet's operating range. A motor's sheet gives an operating range, not a maximum, so `|V(a) - V(b)|` past it warns `rating.voltage` as outside its operating voltage, checked on every accepted step.
+
+`packages/engine/tests/circuits/dc-motor-start` steps 3 V across the Mabuchi RF-300FA fit from `parts/dc-motor-rf300fa` for 200 ms, then 0 V. It starts at 0.38 A and settles at 3500 rpm on 0.022 A. `packages/engine/tests/circuits/dc-motor-pwm` switches the same motor from a 6 V source through an IRLZ44N with a 1N4007 across it, at 490 Hz and half duty. Both match ngspice.
+
 ### Diode and LED
 
 `kind` is `diode` or `led`. Both take the same fields and solve the same equation. Pins are `anode` and `cathode`.
@@ -1765,13 +1788,14 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280` and `mpu6050`), `temperature` on `dht22`, `bmp280` and `mpu6050`, `supply_max` on `mpu6050`, and every `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `sh1106`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280` and `mpu6050`), `temperature` on `dht22`, `bmp280` and `mpu6050`, `supply_max` on `mpu6050`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `sh1106`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
 | `resistor` | `power`, optional `voltage` | `#<part>.p`, and `#<part>.v` (a max voltage limit or the peak of a sounding drive) |
 | `potentiometer` | `voltage`, optional | `#<part>.v` (`V(b) - V(a)` across the track) |
 | `switch` | `current`, `voltage`, optional | `#<part>.i`, and `#<part>.v` (`V(a) - V(b)` across the contact) |
+| `dc_motor` | `current`, `voltage`, optional | `#<part>.i`, and `#<part>.v` (`V(a) - V(b)` across the terminals) |
 | `diode`, `led` | `current`, `power`, optional `reverse_voltage` | `#<part>.i`, `#<part>.p`, and `#<part>.v` (reverse floor) |
 | `zener` | `current`, `power` | `#<part>.i`, `#<part>.p` |
 | `linear_regulator` | `current`, `power`, optional `input_voltage` | `#<part>.iout`, `#<part>.p`, and `in` over `gnd` |
@@ -1834,7 +1858,7 @@ For every two-terminal part, pin 0 is the first pin listed above.
 
 For a diode or LED, `i` is the current through `Rs`, and `p` includes the power in `Rs`. The junction's internal node is not observed. For a zener, `i` is the current through `series_resistance`, and `p` includes both resistances. Its internal nodes are not observed. In breakdown `i` and `v` are negative.
 
-For a capacitor, `i` is the solved current into pin `a`. For an inductor, `i` is the solved current into pin `a`, through its series resistance and its inductance, and `v` is across both. For a relay, `i` is the coil's current into `coil_a`, and `v` is from `coil_a` to `coil_b`. For a switch, `i` is `v` over the resistance of the contact on the interval that ends at that time. For a current source, `i` is minus its `current` on the interval that ends at that time, since that current leaves at `p`.
+For a capacitor, `i` is the solved current into pin `a`. For an inductor, `i` is the solved current into pin `a`, through its series resistance and its inductance, and `v` is across both. For a relay, `i` is the coil's current into `coil_a`, and `v` is from `coil_a` to `coil_b`. For a DC motor, `i` is the current into `a`, through the winding and its loss resistance, and `v` is from `a` to `b`, so `p` is the power it takes in, to the shaft and the winding together. For a switch, `i` is `v` over the resistance of the contact on the interval that ends at that time. For a current source, `i` is minus its `current` on the interval that ends at that time, since that current leaves at `p`.
 
 On the divider, `#r1.i` and `#r2.i` are positive, `#r1.p` and `#r2.p` are positive, and `#v1.i` and `#v1.p` are negative. On `packages/engine/tests/circuits/i-divider`, `#i1.i` is -0.001 and `#i1.p` is negative.
 
@@ -1852,7 +1876,7 @@ A ref names one net, part, pin, quantity, or logic signal.
 
 ```text
 ref      = "#" ( "net." name | "world." world | name [ "." ( quantity | "pin." name | "logic." name ) ] )
-quantity = "ib" | "ic" | "id" | "iin" | "iout" | "i" | "v" | "p"
+quantity = "ib" | "ic" | "id" | "iin" | "iout" | "i" | "v" | "p" | "rpm"
 world    = "temperature" | "humidity" | "light" | "pressure"
 ```
 
@@ -1867,6 +1891,7 @@ world    = "temperature" | "humidity" | "light" | "pressure"
 | `#r1.i` | Current of `r1` |
 | `#r1.v` | Voltage of `r1` |
 | `#r1.p` | Power of `r1` |
+| `#m1.rpm` | Shaft speed of motor `m1`, in revolutions per minute |
 | `#q1.ib` | Base current of transistor `q1` |
 | `#q1.ic` | Collector current of transistor `q1` |
 | `#m1.id` | Drain current of MOSFET `m1` |
@@ -1885,7 +1910,7 @@ These texts parse and format back to the same text. The following texts are reje
 
 `#net.vout` is a net. `#net` is a part named `net`. `#world.light` is the world's light, and `#world` and `#world.i` are a part named `world`, since no world quantity shares a part quantity's name. `#u1.logic.out` is the level the chip drives on OUT, and `#u1.pin.out` is the pin itself. An NE555's signals are `out`, `reset`, `thres`, and `trig`. A relay's one signal is `contact`, high while the contact is closed. An ATmega328P's are named for its package pins: `PB0` to `PB5`, `PC0` to `PC6`, and `PD0` to `PD7`, each the level that pin reads, and `VCC` while `BODLEVEL` enables brown-out, the level its brown-out detector reads on the supply. `PB6` and `PB7` hold the crystal and have none. `#u1.logic.PB5` is the level PB5 reads, and `#u1.pin.PB5` is the pin itself. An ESP32-S3's are its GPIOs with nets, such as `GPIO21`.
 
-Map keys and diagnostic order use this order: nets, then parts, then pins, then quantities, then world quantities in the table's order, then logic signals. Quantities sort `ib`, `ic`, `id`, `iin`, `iout`, `i`, `v`, then `p`. Names sort by byte order inside one group.
+Map keys and diagnostic order use this order: nets, then parts, then pins, then quantities, then world quantities in the table's order, then logic signals. Quantities sort `ib`, `ic`, `id`, `iin`, `iout`, `i`, `v`, `p`, then `rpm`. Names sort by byte order inside one group.
 
 ## Version
 

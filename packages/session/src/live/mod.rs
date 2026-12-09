@@ -501,6 +501,7 @@ fn unit_of(quantity: Quantity) -> Unit {
     match quantity {
         Quantity::V => Unit::Volt,
         Quantity::P => Unit::Watt,
+        Quantity::Rpm => Unit::Rpm,
         _ => Unit::Ampere,
     }
 }

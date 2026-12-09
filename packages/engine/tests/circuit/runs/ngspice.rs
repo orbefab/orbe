@@ -39,7 +39,8 @@ fn json(path: &Path) -> serde_json::Value {
 }
 
 /// `#net.*` and `*.v` are volts. `*.i`, `*.ib`, `*.ic`, `*.id` and `*.ig` are amperes. `*.p` is
-/// watts. `#net.i` is a voltage.
+/// watts. `*.rpm` is a motor's speed, whose floor is the speed 1 nV of a 130-size motor's
+/// back-EMF reads. `#net.i` is a voltage.
 fn floor(reference: &str) -> f64 {
     if reference.starts_with("#net.") || reference.ends_with(".v") {
         1e-9
@@ -50,6 +51,8 @@ fn floor(reference: &str) -> f64 {
         1e-12
     } else if reference.ends_with(".p") {
         1e-15
+    } else if reference.ends_with(".rpm") {
+        1e-6
     } else {
         panic!("{reference} is neither a voltage, a current, nor a power");
     }
@@ -103,6 +106,8 @@ fn every_example_matches_its_ngspice_reference_within_a_tenth_of_a_percent() {
             "button-led",
             "ce-amp",
             "current-pulse",
+            "dc-motor-pwm",
+            "dc-motor-start",
             "diode-led-two-caps",
             "divider",
             "esp32s3-adc",
@@ -459,9 +464,12 @@ fn matches_its_reference(example: &Path) {
 }
 
 fn options(netlist: &netlist::Netlist) -> &'static str {
-    let coil = netlist
-        .parts()
-        .any(|(_, part)| matches!(part.model, Model::Inductor(_) | Model::Relay(_)));
+    let coil = netlist.parts().any(|(_, part)| {
+        matches!(
+            part.model,
+            Model::Inductor(_) | Model::Relay(_) | Model::DcMotor(_)
+        )
+    });
     match netlist.analysis() {
         Analysis::Transient(_) if coil => INDUCTOR_OPTIONS,
         _ => OPTIONS,

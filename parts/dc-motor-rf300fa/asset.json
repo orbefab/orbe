@@ -1,0 +1,44 @@
+{
+  "part": "dc-motor-rf300fa",
+  "source": {
+    "script": "model.py",
+    "sha256": "3e9a57a6a0f993112a7ba23c62d0b0e6ae61278fbe8aba7cc58b3c7212e58966",
+    "bytes": 4039
+  },
+  "files": {
+    "dc-motor-rf300fa.glb": {
+      "sha256": "59b3bd837ac127108b8fb55b1deb14cdca248b8a8903026364bfc8dfcd509c77",
+      "bytes": 164076
+    },
+    "dc-motor-rf300fa.anchors.json": {
+      "sha256": "9e13873d7683ebe685a8d724268f9d0eaad8d65e2719a76501f0f19039331236",
+      "bytes": 298
+    }
+  },
+  "box": {
+    "min": [-38.5, -12.165886, 0],
+    "max": [7, 12.165886, 26.898602]
+  },
+  "kept_nodes": ["lead-1", "lead-2"],
+  "draw_calls": 7,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0.004706
+    },
+    "seating": {
+      "lowest_node": "can",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 7,
+      "primitives_out": 7
+    }
+  }
+}

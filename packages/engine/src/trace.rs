@@ -387,6 +387,7 @@ fn unit(reference: &Ref) -> &'static str {
             | Quantity::I,
         ) => "A",
         Ref::Quantity(_, Quantity::P) => "W",
+        Ref::Quantity(_, Quantity::Rpm) => "rpm",
         Ref::Net(_) | Ref::Quantity(_, Quantity::V) => "V",
         Ref::World(quantity) => quantity.unit(),
         Ref::Part(_) | Ref::Pin(..) | Ref::Logic(..) => {

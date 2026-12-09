@@ -3,6 +3,7 @@ mod common;
 mod analog_temp_sensor;
 mod atmega328p;
 mod cst816;
+mod dc_motor;
 mod diagnostic;
 mod hc595;
 mod hc_sr501;

@@ -628,6 +628,10 @@ define_kinds! {
             crate::chip::analog_temp_sensor::WireAnalogTempSensor,
             crate::chip::analog_temp_sensor::resolve_analog_temp_sensor,
             &crate::chip::AnalogTempSensor::PINS;
+        #[doc = "A brushed DC motor, its winding and shaft as one circuit. See [`DcMotor`](crate::chip::DcMotor)."]
+        DcMotor(crate::chip::DcMotor), "dc_motor",
+            crate::chip::dc_motor::WireDcMotor, crate::chip::dc_motor::resolve_dc_motor,
+            &crate::chip::DcMotor::PINS;
     }
     chip {
         Ne555, "ne555",
