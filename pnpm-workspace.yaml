@@ -6,3 +6,6 @@ packages:
 allowBuilds:
   esbuild: false
   workerd: false
+# knip 6.55.0 is younger than the release-age floor. The version is exact.
+minimumReleaseAgeExclude:
+  - knip@6.55.0

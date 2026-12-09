@@ -48,8 +48,6 @@ CASE = re.compile(r"^// checker: CASE (8N1|8E1|8N2)((?:\s+0x[0-9a-fA-F]{2})+)\s*
 BURST = re.compile(r"^// checker: BURST (\d+) (8N1|8E1|8N2) (\d+) 0x([0-9a-fA-F]{2})\s*$", re.M)
 CLOCK = re.compile(r"^// checker: (APB_HZ|CPU_HZ) (\d+)\s*$", re.M)
 EDGE = re.compile(r"edge (\d+) ([01])")
-TX = re.compile(r"tx ([0-9a-f]{2})")
-RX = re.compile(r"rx ([0-9a-f]{2}|none)")
 
 
 def program(source: str) -> dict:

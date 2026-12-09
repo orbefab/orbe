@@ -322,7 +322,7 @@ def test_only_the_burst_span_catches_a_divider_one_high() -> None:
     sent = transfers(spec)
     tolerance = board_tolerance(spec["bound"])
     burst = spec["bursts"][0]
-    baud, div, frag = next(item for item in spec["bauds"] if item[0] == burst["baud"])
+    _baud, div, frag = next(item for item in spec["bauds"] if item[0] == burst["baud"])
     base = frame_edges(burst["cfg"], burst["byte"], burst["count"], div, frag, spec["apb_hz"], spec["cpu_hz"])
     high = frame_edges(burst["cfg"], burst["byte"], burst["count"], div + 1, frag, spec["apb_hz"], spec["cpu_hz"])
     wide = max(got - want for (want, _), (got, _) in zip(base, high, strict=True)) + 1

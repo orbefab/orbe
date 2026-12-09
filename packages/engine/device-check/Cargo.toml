@@ -16,5 +16,10 @@ doctest = false
 [dependencies]
 orbe-model.workspace = true
 
+# build.rs compiles each device model.rs, and those files use orbe_model.
+# cargo-machete does not see that generated include.
+[package.metadata.cargo-machete]
+ignored = ["orbe-model"]
+
 [lints]
 workspace = true

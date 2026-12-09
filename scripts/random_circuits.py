@@ -408,7 +408,7 @@ def run_one(seed, pool, runner, ngspice_ver, repro_root):
 
         # 1. Translate + run ngspice.
         try:
-            deck, _ = refs.translate(f"seed-{seed}", netlist)
+            _deck, _ = refs.translate(f"seed-{seed}", netlist)
         except refs.Skip as skip:
             return {"seed": seed, "kind": "tran" if is_tran else "op", "status": "ngspice_skip", "reason": str(skip)}
         try:

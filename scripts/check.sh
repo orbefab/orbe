@@ -3,12 +3,12 @@
 # and what it needs. The header of .github/workflows/ci.yml says what CI runs, and when.
 # `lint` runs shellcheck on every shell script git tracks or would add, `scripts/main-baseline.test.sh`,
 # `scripts/check-lock.test.sh`, `scripts/site-assemble.test.sh`, `scripts/site-wrangler.sh check`,
-# ruff on every such Python file, `scripts/core-deps.sh`, rustfmt, clippy, and clippy on
-# orbe-model, orbe-scene, orbe-session and orbe-wasm for wasm32.
+# ruff and vulture on every such Python file, knip, `scripts/core-deps.sh`, cargo-machete,
+# rustfmt, clippy, and clippy on orbe-model, orbe-scene, orbe-session and orbe-wasm for wasm32.
 # `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
 # prints `engine=false` (including uncommitted and untracked edits), in which case it skips
 # Rust lint and tests and runs shellcheck, the main-baseline, check-lock and site-assemble tests,
-# the wrangler lock check and ruff only.
+# the wrangler lock check, ruff, vulture and knip only.
 # `ORBE_CHECK_ALL=1` forces everything.
 # `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`.
 # `orbe-avr` and `orbe-microchip` are in that workspace run. Pass `--partition <spec>` (such as
@@ -24,8 +24,9 @@
 # `web`, except `scripts/check-speed.sh`. `full` runs those steps in the order below, then the
 # speed check on the package `engine-wasm` built, then `web`. The wasm package check and the
 # speed check run once, not again in `web`.
-# `lint` needs uv and shellcheck. `fast`, `rust`, `full` and `engine-circuits` need
-# cargo-nextest too.
+# `lint` needs uv, shellcheck, Node 24, pnpm, the repo's Node dependencies, and
+# cargo-machete 0.10.1. uvx fetches ruff 0.17.4 and vulture 2.16. `fast`, `rust`,
+# `full` and `engine-circuits` need cargo-nextest too.
 # `viewer` needs Node 24, pnpm, the repo's Node dependencies, cargo, a Chromium as
 # scripts/check-viewer-e2e.sh finds it, and the wasm-bindgen CLI that scripts/wasm.sh names.
 # `web` needs those, and the Firefox and WebKit scripts/check-engines.sh finds, and what
@@ -92,11 +93,38 @@ lint_tracked() {
   # uvx fetches this one ruff on its own, without the CAD project's dependencies.
   uvx ruff@0.17.4 check "${py[@]}"
   uvx ruff@0.17.4 format --check "${py[@]}"
+  # dont_write_bytecode is a side effect. location is how build123d places a part.
+  # CE_PITCH and VIEW are unused, and the catalog hashes model.py, so deleting them republishes the part.
+  uvx vulture@2.16 --ignore-names dont_write_bytecode,location,CE_PITCH,VIEW "${py[@]}"
+  if ! command -v pnpm >/dev/null 2>&1; then
+    echo "scripts/check.sh: pnpm is not installed. Install Node 24 and pnpm, then run: pnpm install --frozen-lockfile" >&2
+    exit 1
+  fi
+  if [[ ! -e node_modules/knip ]]; then
+    echo "scripts/check.sh: knip is not installed. Run: pnpm install --frozen-lockfile" >&2
+    exit 1
+  fi
+  pnpm exec knip --no-progress
+}
+
+need_machete() {
+  local got
+  if ! got=$(cargo machete --version 2>/dev/null); then
+    echo "scripts/check.sh: cargo-machete 0.10.1 is not installed." >&2
+    echo "Install the 0.10.1 binary from https://github.com/bnjbvr/cargo-machete/releases/tag/v0.10.1" >&2
+    exit 1
+  fi
+  if [[ $got != 0.10.1 ]]; then
+    echo "scripts/check.sh: cargo-machete 0.10.1 is required (found ${got})." >&2
+    exit 1
+  fi
 }
 
 lint() {
   lint_tracked
   scripts/core-deps.sh
+  need_machete
+  cargo machete --skip-target-dir
   cargo fmt --all --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
   cargo clippy -p orbe-engine --all-targets --locked --features runner -- -D warnings

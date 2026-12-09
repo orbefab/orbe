@@ -1,0 +1,47 @@
+{
+  // An export used in the same file is not dead code.
+  "ignoreExportsUsedInFile": true,
+  // playwright.config.ts exits unless ORBE_E2E is set, so knip cannot load it.
+  // The entries below are the files that config would have named.
+  "playwright": false,
+  // .github/workflows/site.yml runs wrangler. The dependency is on apps/site
+  // and .github/wrangler, not the workspace root.
+  "ignoreBinaries": ["wrangler"],
+  // wasm-bindgen writes orbe_wasm.js when the package is built. The speed page
+  // imports the worker by the URL the browser serves.
+  "ignoreUnresolved": ["./orbe_wasm.js", "/pkg/worker.js"],
+  "workspaces": {
+    ".": {
+      "entry": [
+        "e2e/**/*.{ts,mjs}",
+        "packages/wasm/worker.js",
+        "packages/wasm/tests/**/*.{js,mjs}"
+      ],
+      "project": ["e2e/**/*.{ts,mjs}", "packages/wasm/**/*.{js,mjs}"]
+    },
+    "apps/site": {
+      // scripts/pictures.ts loads picture-page.tsx from an HTML string.
+      "entry": ["scripts/picture-page.tsx", "scripts/**/*.ts", "e2e/**/*.ts"],
+      "paths": {
+        "@/*": ["../../packages/brand/website/src/*"]
+      },
+      // @tailwindcss/vite loads tailwindcss. Brand CSS also imports it.
+      "ignoreDependencies": ["tailwindcss"]
+    },
+    "apps/viewer": {
+      "entry": ["e2e/**/*.ts"]
+    },
+    "packages/brand": {
+      "paths": {
+        "@/*": ["website/src/*"]
+      },
+      // Brand has no tsconfig. JSX needs @types/react, and styles.css imports
+      // tailwindcss, which the site build provides.
+      "ignoreDependencies": ["@types/react", "tailwindcss"]
+    },
+    "packages/asset-step": {
+      // scripts/model.sh runs asset-step.mjs. node --test runs the test.
+      "entry": ["asset-step.mjs", "asset-step.test.mjs"]
+    }
+  }
+}
