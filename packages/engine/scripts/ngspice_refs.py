@@ -993,7 +993,7 @@ def translate_shape(title, netlist):
             mapping[f"i(vx_{name}_i)"] = ref
             mapping[f"v(x_{name})"] = None
             mapping[f"v(x_{name}_w)"] = Scaled(
-                f"#{part['name']}.rpm", 60.0 / (2.0 * math.pi) / float(part["back_emf_constant"]["value"])
+                f"#{part['name']}.rpm", 60.0 / (2.0 * math.pi) / float(part["motor_constant"]["value"])
             )
             mapping[f"i(bx_{name}_f)"] = None
         elif kind == "relay":
@@ -1173,17 +1173,17 @@ def motor_lines(name, part, a, b):
     when the part has one, a 0 V source that reads the winding current, and the back-EMF as an E
     source of the shaft node's voltage, then the shaft as the engine solves it,
     from its node to ground: the winding current in through an F source, the inertia as
-    `J / (Ke Kt)` farad held at 0 V, the viscous friction as `B / (Ke Kt)` siemens, and the
-    friction and load as `(Tf + Tl) / Kt * tanh(u / (Ke * knee))` ampere. Each engine node
+    `J / K²` farad held at 0 V, the viscous friction as `B / K²` siemens, and the friction and
+    load as `(Tf + Tl) / K * tanh(u / (K * knee))` ampere. Each engine node
     inside the motor takes the engine's gmin to ground."""
 
     def value(key):
         return float(part[key]["value"]) if part.get(key) is not None else 0.0
 
-    ke, kt = value("back_emf_constant"), value("torque_constant")
-    farad = value("inertia") / (ke * kt)
-    amps = (value("friction_torque") + value("load_torque")) / kt
-    knee = ke * MOTOR_KNEE_SPEED
+    k = value("motor_constant")
+    farad = value("inertia") / (k * k)
+    amps = (value("friction_torque") + value("load_torque")) / k
+    knee = k * MOTOR_KNEE_SPEED
     shaft = f"x_{name}_w"
     lines = [
         f"rx_{name}_s {a} x_{name} {value('resistance')!r}",
@@ -1199,7 +1199,7 @@ def motor_lines(name, part, a, b):
         f".ic v({shaft})=0.0",
         f"bx_{name}_f {shaft} 0 i = {amps!r} * tanh(v({shaft}) / {knee!r})",
     ]
-    viscous = value("viscous_friction") / (ke * kt)
+    viscous = value("viscous_friction") / (k * k)
     if viscous > 0.0:
         lines.append(f"rx_{name}_v {shaft} 0 {1.0 / viscous!r}")
     lines += [f"rx_gmin_{n} {n} 0 {1 / ENGINE_GMIN!r}" for n in (f"x_{name}", f"x_{name}_e", shaft)]

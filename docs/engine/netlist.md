@@ -448,25 +448,24 @@ A detent knob whose two lines each pull low on their own is two switches. On a r
 
 `kind` is `dc_motor`, a brushed DC motor and its shaft. Pins are `a` and `b`. Current into `a` turns the shaft forward.
 
-The winding runs from `a` through `resistance` and `inductance`, with `loss_resistance` across the inductance when the part has one, then through a source of the back-EMF `u = Ke ω` to `b`. The shaft is an internal node whose voltage over ground is `u`. The winding current flows into it, and from it to ground sit the inertia as `inertia / (Ke Kt)` farad, the viscous friction as `viscous_friction / (Ke Kt)` siemens, and the friction and load torques as `(friction_torque + load_torque) / Kt * tanh(ω / 0.01 rad/s)` ampere, where `Ke` is `back_emf_constant` and `Kt` is `torque_constant`. That node's current law is the shaft's `J dω/dt = Kt i - T(ω)` over `Kt`. The source takes `u i` from the circuit and the shaft node gets the same power, so the motor makes no energy. The shaft sits on ground, not on `b`, because Newton settles a node to a share of its own voltage, and a back-EMF read between two nodes at a few volts carried that slack into the inertia's charge.
+`motor_constant` is `K`, both the back-EMF per unit of speed and the torque per ampere, since in SI units the two are one number for any motor. The winding runs from `a` through `resistance` and `inductance`, with `loss_resistance` across the inductance when the part has one, then through a source of the back-EMF `u = K ω` to `b`. The shaft is an internal node whose voltage over ground is `u`. The winding current flows into it, and from it to ground sit the inertia as `inertia / K²` farad, the viscous friction as `viscous_friction / K²` siemens, and the friction and load torques as `(friction_torque + load_torque) / K * tanh(ω / 0.01 rad/s)` ampere. That node's current law is the shaft's `J dω/dt = K i - T(ω)` over `K`. The source takes `u i` from the circuit and the shaft gets `K i ω`, the same power. The inertia's charge holds `½ J ω²`, and the friction's conductance and current take the friction's power, so the motor makes no energy, driving or braking. The shaft sits on ground, not on `b`, because Newton settles a node to a share of its own voltage, and a back-EMF read between two nodes at a few volts carried that slack into the inertia's charge.
 
 | Field | Unit | Rule |
 | --- | --- | --- |
 | `resistance` | `ohm` | greater than 0, the terminal resistance with the brushes |
 | `inductance` | `H` | greater than 0 |
 | `loss_resistance` | `ohm` | greater than 0, optional, the iron and eddy losses that damp the winding's ringing |
-| `back_emf_constant` | `V*s/rad` | greater than 0 |
-| `torque_constant` | `N*m/A` | greater than 0 |
+| `motor_constant` | `V*s/rad` | greater than 0, the same number as the torque per ampere in `N*m/A` |
 | `inertia` | `kg*m^2` | greater than 0 |
 | `friction_torque` | `N*m` | at least 0 |
 | `viscous_friction` | `N*m*s/rad` | at least 0, optional, 0 when left out |
 | `load_torque` | `N*m` | at least 0, optional, 0 when left out |
 
-At the operating point the inductance is a short and the shaft is held at rest, so a motor starts from 0 rpm and draws its stall current at the first step. A shaft below the torque that starts it creeps at under 0.1 rpm. Its quantities are `i`, `v` and `p`, as [Sign rules](#sign-rules) says, and `rpm`, the shaft speed `u / Ke` in revolutions per minute. It is a DC path from `a` to `b`.
+At the operating point the inductance is a short and the shaft is held at rest, so a motor starts from 0 rpm and draws its stall current at the first step. The friction has no static part: a shaft below the torque that starts it creeps, at a speed on the scale of 0.01 rad/s that grows as the torque nears the one that starts it. Its quantities are `i`, `v` and `p`, as [Sign rules](#sign-rules) says, and `rpm`, the shaft speed `u / K` in revolutions per minute. It is a DC path from `a` to `b`.
 
-`ratings` is optional. When present it may hold `current`, a value in `A` that bounds `#<part>.i` and is a peak unless it carries a `basis`, and `voltage`, a positive value in `V` that bounds `|V(a) - V(b)|` and warns `rating.voltage` past it.
+`ratings` is optional. When present it may hold `current`, a value in `A` that bounds `#<part>.i` and is a peak unless it carries a `basis`, and `voltage`, a positive value in `V`, the top of the sheet's operating range. A motor's sheet gives an operating range, not a maximum, so `|V(a) - V(b)|` past it warns `rating.voltage` as outside its operating voltage, checked on every accepted step.
 
-`packages/engine/tests/circuits/dc-motor-start` steps 3 V across the Mabuchi RF-300FA fit from `parts/dc-motor-rf300fa` for 200 ms, then 0 V. It starts at 0.38 A and settles at 3498 rpm on 0.022 A. `packages/engine/tests/circuits/dc-motor-pwm` switches the same motor from a 6 V source through an IRLZ44N with a 1N4007 across it, at 490 Hz and half duty. Both match ngspice.
+`packages/engine/tests/circuits/dc-motor-start` steps 3 V across the Mabuchi RF-300FA fit from `parts/dc-motor-rf300fa` for 200 ms, then 0 V. It starts at 0.38 A and settles at 3500 rpm on 0.022 A. `packages/engine/tests/circuits/dc-motor-pwm` switches the same motor from a 6 V source through an IRLZ44N with a 1N4007 across it, at 490 Hz and half duty. Both match ngspice.
 
 ### Diode and LED
 

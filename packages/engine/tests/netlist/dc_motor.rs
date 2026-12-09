@@ -24,7 +24,7 @@ fn motor(changed: Option<(&str, &str, &str)>) -> String {
           "name": "m1",
           "kind": "dc_motor",
           "pins": {{ "a": "vin", "b": "gnd" }},
-          {}, {}, {}, {}, {}, {}, {}, {}, {},
+          {}, {}, {}, {}, {}, {}, {}, {},
           "ratings": {{ "current": {{ "value": 0.78, "unit": "A" }}, {} }}
         }}
       ]
@@ -32,10 +32,9 @@ fn motor(changed: Option<(&str, &str, &str)>) -> String {
         field("resistance", "ohm", "7.692"),
         field("inductance", "H", "0.001"),
         field("loss_resistance", "ohm", "1000.0"),
-        field("back_emf_constant", "V*s/rad", "0.007723"),
-        field("torque_constant", "N*m/A", "0.006821"),
+        field("motor_constant", "V*s/rad", "0.007723"),
         field("inertia", "kg*m^2", "1.8e-7"),
-        field("friction_torque", "N*m", "0.0001501"),
+        field("friction_torque", "N*m", "0.0001699"),
         field("viscous_friction", "N*m*s/rad", "1e-8"),
         field("load_torque", "N*m", "0.0002"),
         field("voltage", "V", "6.0"),
@@ -69,10 +68,9 @@ fn a_motor_keeps_its_fields_and_has_i_v_p_and_rpm() {
     assert_eq!(m.resistance.si.get(), 7.692);
     assert_eq!(m.inductance.si.get(), 0.001);
     assert_eq!(m.loss_resistance.as_ref().unwrap().si.get(), 1000.0);
-    assert_eq!(m.back_emf_constant.si.get(), 0.007723);
-    assert_eq!(m.torque_constant.si.get(), 0.006821);
+    assert_eq!(m.motor_constant.si.get(), 0.007723);
     assert_eq!(m.inertia.si.get(), 1.8e-7);
-    assert_eq!(m.friction_torque.si.get(), 0.0001501);
+    assert_eq!(m.friction_torque.si.get(), 0.0001699);
     assert_eq!(m.viscous_friction.si.get(), 1e-8);
     assert_eq!(m.load_torque.si.get(), 0.0002);
     assert_eq!(m.max_voltage.as_ref().unwrap().si.get(), 6.0);
@@ -123,8 +121,7 @@ fn each_constant_names_its_unit_and_must_be_positive() {
         ("resistance", "ohm"),
         ("inductance", "H"),
         ("loss_resistance", "ohm"),
-        ("back_emf_constant", "V*s/rad"),
-        ("torque_constant", "N*m/A"),
+        ("motor_constant", "V*s/rad"),
         ("inertia", "kg*m^2"),
     ] {
         assert_eq!(
@@ -175,4 +172,17 @@ fn a_missing_or_unknown_key_is_a_syntax_error() {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].0, "netlist.syntax", "{found:?}");
     }
+}
+
+/// A motor has one constant, since its back-EMF per rad/s and its torque per ampere are the same
+/// number in SI units. Two constants are refused, so no part can set them apart.
+#[test]
+fn a_motor_takes_one_constant_for_its_back_emf_and_its_torque() {
+    let two = motor(None).replace(
+        r#""motor_constant""#,
+        r#""torque_constant": { "value": 0.006821, "unit": "N*m/A" }, "back_emf_constant""#,
+    );
+    let found = rejected(&two);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "netlist.syntax", "{found:?}");
 }

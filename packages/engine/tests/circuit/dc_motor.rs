@@ -1,23 +1,24 @@
-//! A Mabuchi RF-300FA-12350 at its 3 V nominal, held to the three points of its sheet, and a
-//! shaft left to coast, held to the stop time its friction gives.
+//! A Mabuchi RF-300FA-12350 at its 3 V nominal, held to the three points of its sheet, a
+//! shaft left to coast, held to the stop time its friction gives, and a drive and a brake whose
+//! energy balances.
 
-use crate::common::{column, simulate, trace, transient};
+use crate::common::{column, simulate, simulate_steps, trace, transient};
 
 /// The sheet's terminal resistance, 3.0 V over the 0.39 A stall current, ohm.
 const OHM: f64 = 7.692;
-const KE: f64 = 0.007723;
-const KT: f64 = 0.006821;
+/// The motor constant, V*s/rad and N*m/A, from the sheet's no-load point.
+const K: f64 = 0.007723;
 const INERTIA: f64 = 1.8e-7;
-const FRICTION: f64 = 0.0001501;
+const FRICTION: f64 = 0.0001699;
+const INDUCTANCE: f64 = 0.001;
 const RPM_PER_RAD_S: f64 = 60.0 / (2.0 * std::f64::consts::PI);
 
 fn motor(load: f64) -> String {
     format!(
         r#"{{ "name": "m1", "kind": "dc_motor", "pins": {{ "a": "vcc", "b": "gnd" }},
           "resistance": {{ "value": {OHM:?}, "unit": "ohm" }},
-          "inductance": {{ "value": 0.001, "unit": "H" }},
-          "back_emf_constant": {{ "value": {KE:?}, "unit": "V*s/rad" }},
-          "torque_constant": {{ "value": {KT:?}, "unit": "N*m/A" }},
+          "inductance": {{ "value": {INDUCTANCE:?}, "unit": "H" }},
+          "motor_constant": {{ "value": {K:?}, "unit": "V*s/rad" }},
           "inertia": {{ "value": {INERTIA:?}, "unit": "kg*m^2" }},
           "friction_torque": {{ "value": {FRICTION:?}, "unit": "N*m" }},
           "load_torque": {{ "value": {load:?}, "unit": "N*m" }} }}"#
@@ -43,15 +44,17 @@ fn within(got: f64, want: f64, share: f64) -> bool {
 }
 
 /// RF-300FA-12350 at 3.0 V: no load 3500 r/min at 0.022 A, maximum efficiency 2830 r/min at
-/// 0.093 A with 0.48 mN*m on the shaft, and stall at 0.39 A with 2.51 mN*m.
+/// 0.093 A, and stall at 0.39 A. The maximum-efficiency load is the one that draws the sheet's
+/// 0.093 A, `K (0.093 - 0.022)` = 0.548 mN*m, since one constant puts the torque per ampere 13%
+/// above the sheet's 0.48 mN*m there.
 #[test]
 fn the_motor_meets_its_sheet_at_no_load_maximum_efficiency_and_stall() {
     let (i, rpm) = settled(0.0);
     assert!(within(i, 0.022, 1e-3), "no-load current {i}");
     assert!(within(rpm, 3500.0, 1e-3), "no-load speed {rpm}");
-    let (i, rpm) = settled(0.48e-3);
-    assert!(within(i, 0.093, 1e-2), "maximum-efficiency current {i}");
-    assert!(within(rpm, 2830.0, 1e-3), "maximum-efficiency speed {rpm}");
+    let (i, rpm) = settled(K * (0.093 - 0.022));
+    assert!(within(i, 0.093, 1e-3), "maximum-efficiency current {i}");
+    assert!(within(rpm, 2830.0, 3e-3), "maximum-efficiency speed {rpm}");
     let (i, rpm) = settled(10e-3);
     assert!(within(i, 0.39, 1e-3), "stall current {i}");
     assert!(rpm.abs() < 0.1, "a stalled shaft turns at {rpm} rpm");
@@ -59,7 +62,7 @@ fn the_motor_meets_its_sheet_at_no_load_maximum_efficiency_and_stall() {
 
 /// The shaft starts at rest, so the first current is the winding's alone, `3 V / 7.692 ohm`
 /// less what the back-EMF builds while the inductance lets the current rise, and the speed
-/// rises to the no-load speed with the mechanical time constant `R J / (Ke Kt)`, 26.3 ms.
+/// rises to the no-load speed with the mechanical time constant `R J / K²`, 23.2 ms.
 #[test]
 fn the_start_draws_the_stall_current_and_spins_up_with_the_mechanical_time_constant() {
     let json = transient(
@@ -78,8 +81,8 @@ fn the_start_draws_the_stall_current_and_spins_up_with_the_mechanical_time_const
         i[0]
     );
     assert!(rpm[0].abs() < 1e-9, "the shaft starts at {} rpm", rpm[0]);
-    let tau = OHM * INERTIA / (KE * KT);
-    let no_load = (3.0 - OHM * FRICTION / KT) / KE * RPM_PER_RAD_S;
+    let tau = OHM * INERTIA / (K * K);
+    let no_load = (3.0 - OHM * FRICTION / K) / K * RPM_PER_RAD_S;
     // One time constant in, past the inductance's 0.13 ms, the speed has made 1 - 1/e of it.
     let row = (tau / 100e-6).round() as usize;
     let want = no_load * (1.0 - libm::exp(-(row as f64) * 100e-6 / tau));
@@ -91,7 +94,7 @@ fn the_start_draws_the_stall_current_and_spins_up_with_the_mechanical_time_const
 }
 
 /// At 400 ms a switch opens the winding and a 1N4007 across the motor takes its current. The
-/// friction alone then slows the shaft at `Tf / J`, so it stops after `w0 J / Tf`, 0.44 s.
+/// friction alone then slows the shaft at `Tf / J`, so it stops after `w0 J / Tf`, 0.39 s.
 #[test]
 fn a_coasting_shaft_stops_when_its_friction_says() {
     let switch = r#"{ "name": "s1", "kind": "switch", "pins": { "a": "vcc", "b": "m" },
@@ -120,7 +123,7 @@ fn a_coasting_shaft_stops_when_its_friction_says() {
     let rpm = column(trace, "#m1.rpm");
     let start = rpm[400];
     let stop_s = start / RPM_PER_RAD_S * INERTIA / FRICTION;
-    assert!(within(stop_s, 0.4396, 1e-3), "{stop_s} s from {start} rpm");
+    assert!(within(stop_s, 0.3883, 1e-3), "{stop_s} s from {start} rpm");
     let want = start * (1.0 - 0.2 / stop_s);
     assert!(
         within(rpm[600], want, 1e-3),
@@ -129,4 +132,110 @@ fn a_coasting_shaft_stops_when_its_friction_says() {
     );
     assert!(rpm[900].abs() < 0.1, "{} rpm after the stop", rpm[900]);
     assert!(rpm[999].abs() < 0.1, "{} rpm at the end", rpm[999]);
+}
+
+/// The energy of each half of a run, J, as the trace's terms: what the terminals took in, what
+/// the winding's resistance burned, what the friction took, and how much the rotor's
+/// `½ J ω²` and the inductance's `½ L i²` grew. Each sum is the trapezoid over every accepted
+/// step from `from` to `to`, seconds.
+struct Energy {
+    taken: f64,
+    copper: f64,
+    friction: f64,
+    stored: f64,
+}
+
+fn energy(time: &[f64], v: &[f64], i: &[f64], rpm: &[f64], from: f64, to: f64) -> Energy {
+    let omega = |k: usize| rpm[k] / RPM_PER_RAD_S;
+    let friction = |k: usize| FRICTION * libm::tanh(omega(k) / 0.01) * omega(k);
+    let stored = |k: usize| 0.5 * INERTIA * omega(k) * omega(k) + 0.5 * INDUCTANCE * i[k] * i[k];
+    let rows: Vec<usize> = (0..time.len())
+        .filter(|&k| time[k] >= from && time[k] <= to)
+        .collect();
+    let mut sum = Energy {
+        taken: 0.0,
+        copper: 0.0,
+        friction: 0.0,
+        stored: stored(rows[rows.len() - 1]) - stored(rows[0]),
+    };
+    for pair in rows.windows(2) {
+        let (k, n) = (pair[0], pair[1]);
+        let dt = time[n] - time[k];
+        sum.taken += 0.5 * dt * (v[k] * i[k] + v[n] * i[n]);
+        sum.copper += 0.5 * dt * OHM * (i[k] * i[k] + i[n] * i[n]);
+        sum.friction += 0.5 * dt * (friction(k) + friction(n));
+    }
+    sum
+}
+
+/// 3 V drives the shaft up from rest for 199 ms, then 0 V shorts the winding and brakes it. In
+/// each half, the energy the terminals take in is the energy the resistance and the friction
+/// burn plus what the rotor and the inductance store, so the motor makes and loses none.
+#[test]
+fn a_drive_and_a_brake_into_a_short_balance_their_energy() {
+    let source = r#"{ "name": "v1", "kind": "voltage_source", "pins": { "p": "vcc", "n": "gnd" },
+      "voltage": { "kind": "steps", "initial": { "value": 0.0, "unit": "V" },
+        "events": [
+          { "t_ps": 1000000000, "level": { "value": 3.0, "unit": "V" } },
+          { "t_ps": 200000000000, "level": { "value": 0.0, "unit": "V" } }
+        ] } }"#;
+    let results = simulate_steps(&transient(
+        400_000_000_000,
+        1_000_000_000,
+        r#""gnd", "vcc""#,
+        &[source, &motor(0.0)],
+    ));
+    let trace = trace(&results);
+    let time: Vec<f64> = trace
+        .time()
+        .iter()
+        .map(|t| t.as_ps() as f64 * 1e-12)
+        .collect();
+    let (v, i, rpm) = (
+        column(trace, "#m1.v"),
+        column(trace, "#m1.i"),
+        column(trace, "#m1.rpm"),
+    );
+    for (name, from, to) in [("drive", 0.0, 0.2), ("brake", 0.2, 0.4)] {
+        let e = energy(&time, v, i, rpm, from, to);
+        let gap = e.taken - e.copper - e.friction - e.stored;
+        let scale = e.copper + e.friction + e.stored.abs();
+        assert!(
+            gap.abs() < 1e-3 * scale,
+            "{name}: took in {} J, the resistance burned {}, the friction {}, the store grew {}, \
+             {gap} J unaccounted",
+            e.taken,
+            e.copper,
+            e.friction,
+            e.stored
+        );
+    }
+}
+
+/// The sheet's 6.0 V is the top of its operating range, not a maximum, so 7 V across the motor
+/// warns as outside its operating voltage, not over a rating.
+#[test]
+fn a_drive_past_the_operating_range_names_the_operating_voltage() {
+    let rated = motor(0.0).replace(
+        r#""load_torque""#,
+        r#""ratings": { "voltage": { "value": 6.0, "unit": "V" } }, "load_torque""#,
+    );
+    let results = simulate(&transient(
+        2_000_000_000,
+        100_000_000,
+        r#""gnd", "vcc""#,
+        &[&crate::common::source(7.0), &rated],
+    ));
+    let found: Vec<serde_json::Value> = results
+        .diagnostics()
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "rating.voltage", "{found:?}");
+    let message = found[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("#m1.v peaks at 7 V, outside its -6 V to 6 V operating voltage"),
+        "{message}"
+    );
 }

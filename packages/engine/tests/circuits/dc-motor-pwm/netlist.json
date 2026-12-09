@@ -177,20 +177,16 @@
         "value": 1000.0,
         "unit": "ohm"
       },
-      "back_emf_constant": {
+      "motor_constant": {
         "value": 0.007723,
         "unit": "V*s/rad"
-      },
-      "torque_constant": {
-        "value": 0.006821,
-        "unit": "N*m/A"
       },
       "inertia": {
         "value": 1.8e-07,
         "unit": "kg*m^2"
       },
       "friction_torque": {
-        "value": 0.0001501,
+        "value": 0.0001699,
         "unit": "N*m"
       }
     }

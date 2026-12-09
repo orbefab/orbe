@@ -13,15 +13,15 @@ expect @motor.rpm > 7100rpm
 expect @motor.rpm < 7250rpm
 expect @motor.i < 30mA
 # Off, it coasts on its inertia. No current flows, so the voltage across it is the back-EMF,
-# 0.0077 V per rad/s: 3.3 V at about 4080 rpm.
+# 0.0077 V per rad/s: 2.97 V at about 3670 rpm.
 step --until @nano.D9 low
 step 390ms
 expect @motor.i < 1mA
-expect @motor.rpm > 3900rpm
-expect @motor.rpm < 4250rpm
-expect @motor.v > 3.15V
-expect @motor.v < 3.45V
-# The first half-duty pulse from that speed ends at about 0.3 A. When the MOSFET turns off, the
+expect @motor.rpm > 3500rpm
+expect @motor.rpm < 3850rpm
+expect @motor.v > 2.83V
+expect @motor.v < 3.11V
+# The first half-duty pulse from that speed ends at about 0.34 A. When the MOSFET turns off, the
 # winding drives that current on through the 1N4007, which holds the drain a diode drop above
 # the 6 V rail.
 step --until @nano.D9 high
@@ -34,7 +34,7 @@ expect @q1.drain < 7.2V
 step 590ms
 expect @motor.rpm > 6700rpm
 expect @motor.rpm < 7100rpm
-# An eighth of the duty slows it to about 5000 rpm.
+# An eighth of the duty slows it to about 4900 rpm.
 step 600ms
 expect @motor.rpm > 4500rpm
 expect @motor.rpm < 5500rpm

@@ -391,6 +391,9 @@ struct Window {
     over: bool,
     excursion: Option<VoltageExcursion>,
     flips: Flips,
+    /// The window is the top of a sheet's operating range across the part, not a maximum, so
+    /// its warning names an operating voltage, not a rating.
+    operating: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -734,6 +737,7 @@ impl Ratings {
                     over: false,
                     excursion: None,
                     flips: Flips::default(),
+                    operating: false,
                 });
             }
         }
@@ -764,6 +768,7 @@ impl Ratings {
                     over: false,
                     excursion: None,
                     flips: Flips::default(),
+                    operating: false,
                 });
             };
             if above.is_some() || below.is_some() {
@@ -816,6 +821,7 @@ impl Ratings {
                 over: false,
                 excursion: None,
                 flips: Flips::default(),
+                operating: false,
             });
         }
         let mut limits = Vec::new();
@@ -859,6 +865,7 @@ impl Ratings {
                             over: false,
                             excursion: None,
                             flips: Flips::default(),
+                            operating: false,
                         });
                     }
                 }
@@ -877,6 +884,7 @@ impl Ratings {
                             over: false,
                             excursion: None,
                             flips: Flips::default(),
+                            operating: false,
                         });
                     }
                 }
@@ -895,6 +903,7 @@ impl Ratings {
                             over: false,
                             excursion: None,
                             flips: Flips::default(),
+                            operating: false,
                         });
                     }
                 }
@@ -913,6 +922,7 @@ impl Ratings {
                             over: false,
                             excursion: None,
                             flips: Flips::default(),
+                            operating: true,
                         });
                     }
                 }
@@ -931,6 +941,7 @@ impl Ratings {
                             over: false,
                             excursion: None,
                             flips: Flips::default(),
+                            operating: false,
                         });
                     }
                     let Some((min, max)) = resistor.operating else {
@@ -1055,6 +1066,7 @@ impl Ratings {
                             over: false,
                             excursion: None,
                             flips: Flips::default(),
+                            operating: false,
                         });
                     }
                     if let Some(max) = &sensor.supply_max {
@@ -1807,7 +1819,7 @@ impl Rated for Window {
                 .timing
                 .over_ps()
                 .map(|_| step.at.as_ps() - first.as_ps()),
-            operating: false,
+            operating: self.operating,
         };
         match &mut self.excursion {
             None => {

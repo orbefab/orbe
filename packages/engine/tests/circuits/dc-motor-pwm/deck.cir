@@ -8,9 +8,9 @@ vx_m1_i x_m1_m x_m1_e 0
 rx_m1_p x_m1 x_m1_m 1000.0
 ex_m1 x_m1_e drain x_m1_w 0 1
 fx_m1 0 x_m1_w vx_m1_i 1
-cm1_j x_m1_w 0 0.0034169484019720125
+cm1_j x_m1_w 0 0.0030178693577432468
 .ic v(x_m1_w)=0.0
-bx_m1_f x_m1_w 0 i = 0.02200557103064067 * tanh(v(x_m1_w) / 7.723e-05)
+bx_m1_f x_m1_w 0 i = 0.021999223099831672 * tanh(v(x_m1_w) / 7.723e-05)
 rx_gmin_x_m1 x_m1 0 1000000000000.0
 rx_gmin_x_m1_e x_m1_e 0 1000000000000.0
 rx_gmin_x_m1_w x_m1_w 0 1000000000000.0

@@ -1,12 +1,16 @@
 //! A brushed DC motor, its winding and its shaft solved together as one circuit.
 //!
-//! The shaft's equation `J dω/dt = Kt i - T(ω)` is the current law of a node whose voltage is
-//! the back-EMF `u = Ke ω`. Multiplying by `1 / Kt` turns the inertia into a capacitance
-//! `J / (Ke Kt)`, the viscous friction into a conductance `B / (Ke Kt)`, and the friction and
-//! load torques into a current `T / Kt`, all from that shaft node to ground. The armature
-//! current `i` flows into the shaft node, and the winding is `a`, the resistance, the
-//! inductance, then a source of `u` volts to `b`, in series. The source takes `u i` from the
-//! circuit and the shaft node gets the same power, so the pair is exact and adds no energy.
+//! One motor constant `K` is both the back-EMF per unit of speed and the torque per ampere,
+//! since in SI units the two are the same number for any motor. The shaft's equation
+//! `J dω/dt = K i - T(ω)` is the current law of a node whose voltage is the back-EMF
+//! `u = K ω`. Multiplying by `1 / K` turns the inertia into a capacitance `J / K²`, the viscous
+//! friction into a conductance `B / K²`, and the friction and load torques into a current
+//! `T / K`, all from that shaft node to ground. The armature current `i` flows into the shaft
+//! node, and the winding is `a`, the resistance, the inductance, then a source of `u` volts to
+//! `b`, in series. The source takes `u i` from the circuit, and the shaft gets `K i ω`, the same
+//! power. The capacitor's charge energy `½ (J / K²) u²` is the rotor's `½ J ω²`, and the
+//! conductance and the friction current take exactly the friction's power, so the motor makes
+//! no energy and loses none the shaft does not.
 //!
 //! The shaft node sits on ground, not on `b`, because Newton settles a node to a share of its
 //! own voltage. With `b` on a 6 V drain, a back-EMF read as the difference of two 6 V nodes
@@ -31,7 +35,8 @@ use crate::passive::inductor::stamp_inductor;
 use crate::semiconductor::junction::mismatch;
 
 /// The shaft speed, rad/s, over which the friction and load torques turn from one direction to
-/// the other. A shaft held below the torque that starts it creeps at under this speed, 0.1 rpm.
+/// the other. A shaft held below the torque that starts it creeps at a speed on this scale,
+/// faster the nearer the torque is to the one that starts it.
 pub(crate) const KNEE_SPEED: f64 = 0.01;
 
 /// Revolutions per minute in one radian per second.
@@ -43,18 +48,18 @@ const B: usize = 1;
 const WINDING: usize = 0;
 /// Internal node 1 sits between the inductance and the back-EMF source.
 const EMF: usize = 1;
-/// Internal node 2 is the shaft, its voltage over ground the back-EMF `Ke ω`.
+/// Internal node 2 is the shaft, its voltage over ground the back-EMF `K ω`.
 const SHAFT: usize = 2;
 /// Branch 0 carries the inertia's current, branch 1 the inductance's, branch 2 the source's.
 const SOURCE_BRANCH: usize = 2;
 
 /// A brushed DC motor. `a` through `resistance` to internal node 0, then `inductance` to
 /// internal node 1, with `loss_resistance` across the inductance, then a source of the back-EMF
-/// `Ke ω` to `b`. Internal node 2 is the shaft, whose voltage over ground is that back-EMF. The
+/// `K ω` to `b`. Internal node 2 is the shaft, whose voltage over ground is that back-EMF. The
 /// winding current flows into it, and from it to ground sit the rotor inertia as
-/// `inertia / (Ke Kt)` farad, held at 0 V at the operating point so the shaft starts at rest,
-/// the viscous friction as `viscous_friction / (Ke Kt)` siemens, and the friction and load
-/// torques as `(friction_torque + load_torque) / Kt * tanh(ω / KNEE_SPEED)` ampere. Current into
+/// `inertia / K²` farad, held at 0 V at the operating point so the shaft starts at rest,
+/// the viscous friction as `viscous_friction / K²` siemens, and the friction and load
+/// torques as `(friction_torque + load_torque) / K * tanh(ω / KNEE_SPEED)` ampere. Current into
 /// `a` turns the shaft forward.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DcMotor {
@@ -67,10 +72,9 @@ pub struct DcMotor {
     /// Ohm, greater than 0, across the inductance: the iron and eddy losses that damp the
     /// winding's ringing with the capacitance around it. `None` leaves the inductance lossless.
     pub loss_resistance: Option<Value>,
-    /// V*s/rad, greater than 0. `Ke`, the back-EMF per unit of shaft speed.
-    pub back_emf_constant: Value,
-    /// N*m/A, greater than 0. `Kt`, the shaft torque per ampere.
-    pub torque_constant: Value,
+    /// V*s/rad, greater than 0. `K`, the back-EMF per unit of shaft speed, and the same number
+    /// in N*m/A, the shaft torque per ampere.
+    pub motor_constant: Value,
     /// kg*m^2, greater than 0. The rotor's moment of inertia.
     pub inertia: Value,
     /// N*m, at least 0. The friction torque, which opposes the turn at any speed.
@@ -91,30 +95,26 @@ impl DcMotor {
 
     /// The capacitance that stands for the rotor's inertia, farad.
     pub(crate) fn inertia_farad(&self) -> f64 {
-        self.inertia.si.get() / (self.ke() * self.kt())
+        self.inertia.si.get() / (self.k() * self.k())
     }
 
     /// The conductance that stands for the viscous friction, siemens.
     pub(crate) fn viscous_siemens(&self) -> f64 {
-        self.viscous_friction.si.get() / (self.ke() * self.kt())
+        self.viscous_friction.si.get() / (self.k() * self.k())
     }
 
     /// The current that stands for the friction and load torques at full speed, ampere.
     pub(crate) fn friction_ampere(&self) -> f64 {
-        (self.friction_torque.si.get() + self.load_torque.si.get()) / self.kt()
+        (self.friction_torque.si.get() + self.load_torque.si.get()) / self.k()
     }
 
     /// The back-EMF at `KNEE_SPEED`, volt.
     pub(crate) fn knee_volts(&self) -> f64 {
-        self.ke() * KNEE_SPEED
+        self.k() * KNEE_SPEED
     }
 
-    fn ke(&self) -> f64 {
-        self.back_emf_constant.si.get()
-    }
-
-    fn kt(&self) -> f64 {
-        self.torque_constant.si.get()
+    fn k(&self) -> f64 {
+        self.motor_constant.si.get()
     }
 
     /// The friction and load current at back-EMF `u`, with its slope.
@@ -135,8 +135,7 @@ pub(crate) struct WireDcMotor {
     inductance: WireValue,
     #[serde(default)]
     loss_resistance: Option<WireValue>,
-    back_emf_constant: WireValue,
-    torque_constant: WireValue,
+    motor_constant: WireValue,
     inertia: WireValue,
     friction_torque: WireValue,
     #[serde(default)]
@@ -175,8 +174,7 @@ pub(crate) fn resolve_dc_motor(ctx: ParseCtx<'_>, wire: WireDcMotor) -> Option<D
         None => Some(None),
         Some(value) => positive("loss_resistance", "ohm", value).map(Some),
     };
-    let back_emf_constant = positive("back_emf_constant", "V*s/rad", wire.back_emf_constant);
-    let torque_constant = positive("torque_constant", "N*m/A", wire.torque_constant);
+    let motor_constant = positive("motor_constant", "V*s/rad", wire.motor_constant);
     let inertia = positive("inertia", "kg*m^2", wire.inertia);
     let mut non_negative = |field: &'static str, unit, value: Option<WireValue>| match value {
         None => Some(Value {
@@ -207,8 +205,7 @@ pub(crate) fn resolve_dc_motor(ctx: ParseCtx<'_>, wire: WireDcMotor) -> Option<D
         resistance: resistance?,
         inductance: inductance?,
         loss_resistance: loss_resistance?,
-        back_emf_constant: back_emf_constant?,
-        torque_constant: torque_constant?,
+        motor_constant: motor_constant?,
         inertia: inertia?,
         friction_torque: friction_torque?,
         viscous_friction: viscous_friction?,
@@ -340,7 +337,7 @@ impl Kind for DcMotor {
         let [a, b] = self.pins;
         let i = probe.branch(SOURCE_BRANCH);
         let v = probe.v(a) - probe.v(b);
-        let rpm = probe.internal(SHAFT) / self.ke() * RPM_PER_RAD_S;
+        let rpm = probe.internal(SHAFT) / self.k() * RPM_PER_RAD_S;
         Some(Observed::values([i, v, v * i, rpm], 4))
     }
     /// Its resistance limits the current, as a resistor's does.

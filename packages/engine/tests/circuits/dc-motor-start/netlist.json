@@ -24,10 +24,9 @@
       "pins": { "a": "vin", "b": "gnd" },
       "resistance": { "value": 7.692, "unit": "ohm" },
       "inductance": { "value": 0.001, "unit": "H" },
-      "back_emf_constant": { "value": 0.007723, "unit": "V*s/rad" },
-      "torque_constant": { "value": 0.006821, "unit": "N*m/A" },
+      "motor_constant": { "value": 0.007723, "unit": "V*s/rad" },
       "inertia": { "value": 1.8e-7, "unit": "kg*m^2" },
-      "friction_torque": { "value": 0.0001501, "unit": "N*m" }
+      "friction_torque": { "value": 0.0001699, "unit": "N*m" }
     }
   ]
 }
