@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "devkitc-rotary-encoder",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "KY-040 rotary encoder on a DevKitC-1",
   "summary": "Turn the knob with the stepper or press it. The ESP32-S3's pulse counter decodes CLK on GPIO4 and DT on GPIO5, one count per detent, clockwise up, and the sketch prints the count over Serial and zeroes it when SW on GPIO6 is pressed.",
   "board": "esp32s3-devkitc-1",

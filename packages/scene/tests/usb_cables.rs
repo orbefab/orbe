@@ -55,14 +55,14 @@ const DEVKITC: Board = Board {
     socket: "board.j2",
     socket_part: "usb-micro-b",
     socket_at: Placement {
-        at: [-6.7, -27.7702, 1.6],
+        at: [-6.7, -27.7702, 4.14],
         rotate: [0.0, 0.0, 90.0],
     },
     mouth: [-2.8, 0.0, 1.55],
     cable: "micro-b",
-    plug_height: 9.55,
-    // Standing on its header pins, which reach 6.4 mm under the PCB.
-    z: 6.4,
+    plug_height: 13.69,
+    // Standing on its header pins, which reach 8 mm under the plastic.
+    z: 8.0,
     under: "",
 };
 

@@ -2,22 +2,22 @@
   "part": "test-usb-cable-micro-b",
   "source": {
     "script": "model.py",
-    "sha256": "54c1dd7ba0396cb2d09a944a7b4043100da1c3b6c089a004da29c6057fcd9875",
-    "bytes": 595
+    "sha256": "ec2cda6f3576fc367ed42c0af6d0d89557c52a639196bb2e88977f16aa0ef2d8",
+    "bytes": 597
   },
   "files": {
     "test-usb-cable-micro-b.glb": {
-      "sha256": "e71c4f78266bcbd3384f75ff0e0dd64a563f07b4790960ec3b0a9da61a40fe02",
-      "bytes": 53932
+      "sha256": "29d4c39121389a2c198121f1ab21b3257a127f53a069baeae92e41e12e8c1aab",
+      "bytes": 53920
     },
     "test-usb-cable-micro-b.anchors.json": {
-      "sha256": "205d77a87c4ee9e8e551df969f82a570d4299aeb3d23adc90661130a490f5a10",
-      "bytes": 649
+      "sha256": "a080692205a15cc3679822b62d4902a116d4ee7c83470038995c35cd7f7ef835",
+      "bytes": 654
     }
   },
   "box": {
-    "min": [-64.145692, -5.3, 0],
-    "max": [3.5, 5.3, 13.8]
+    "min": [-62.430847, -5.3, 0],
+    "max": [3.5, 5.3, 17.94]
   },
   "kept_nodes": [],
   "draw_calls": 4,
