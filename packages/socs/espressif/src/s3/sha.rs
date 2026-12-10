@@ -397,7 +397,6 @@ mod tests {
 
     #[test]
     fn all_sha_modes_match_fips_180_4_in_block_mode() {
-        // SHA-1
         let mut sha = Sha::new();
         let end = hash_blocks(&mut sha, SHA1, &pad64(b"abc"), false);
         assert_eq!(
@@ -405,7 +404,6 @@ mod tests {
             "a9993e364706816aba3e25717850c26c9cd0d89d"
         );
 
-        // SHA-224
         let mut sha = Sha::new();
         let end = hash_blocks(&mut sha, SHA224, &pad64(b"abc"), false);
         assert_eq!(
@@ -413,7 +411,6 @@ mod tests {
             "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7"
         );
 
-        // SHA-256
         let mut sha = Sha::new();
         let end = hash_blocks(&mut sha, SHA256, &pad64(b"abc"), false);
         assert_eq!(
@@ -421,7 +418,6 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
 
-        // SHA-384
         let mut sha = Sha::new();
         let end = hash_blocks(&mut sha, SHA384, &pad128(b"abc"), false);
         assert_eq!(
@@ -430,7 +426,6 @@ mod tests {
              8086072ba1e7cc2358baeca134c825a7"
         );
 
-        // SHA-512
         let mut sha = Sha::new();
         let end = hash_blocks(&mut sha, SHA512, &pad128(b"abc"), false);
         assert_eq!(
@@ -439,7 +434,6 @@ mod tests {
              2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
         );
 
-        // SHA-512/224 & SHA-512/256
         let mut sha = Sha::new();
         let end = hash_blocks(&mut sha, SHA512_224, &pad128(b"abc"), false);
         assert_eq!(
