@@ -4,12 +4,12 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use orbe_engine::{MqttPublishReject, NetworkReject, NetworkRow, Session};
+use orbe_engine::{MqttPublishReject, NetworkReject, NetworkRow, Session, Status};
 use orbe_net::{By, Event, MqttDisconnReason};
 use orbe_scene::{NetworkMap, RefMap};
 use serde_json::{Value, json};
 
-use super::{Open, Outcome, fail, t};
+use super::{Open, Outcome, fail, failed, t};
 use crate::reply::{Change, Code, Data, Error, Reading};
 
 /// The lines the session has read of the network so far. Each board's link and whether the
@@ -616,12 +616,16 @@ impl Open {
                 )));
             }
         };
-        applied.map_err(|reject| fail(network_reject(reject)))?;
-        Ok(Data::SetNetwork {
+        let applied = applied.map_err(|reject| fail(network_reject(reject)))?;
+        let data = Data::SetNetwork {
             path: path.to_string(),
             value: value.to_string(),
             at_ps: self.engine.now().as_ps(),
-        })
+        };
+        match applied.status {
+            Status::Faulted => Err(failed(self.faulted(), data)),
+            _ => Ok(data),
+        }
     }
 
     /// `set network.mqtt.publish <topic> <payload>`, or `set network.mqtt.retain <topic>
@@ -631,7 +635,8 @@ impl Open {
         if map.mqtt.is_none() {
             return Err(fail(no_broker()));
         }
-        self.engine
+        let applied = self
+            .engine
             .mqtt_publish(topic, payload.as_bytes(), retain)
             .map_err(|reject| {
                 fail(match reject {
@@ -644,12 +649,16 @@ impl Open {
                     ),
                 })
             })?;
-        Ok(Data::Published {
+        let data = Data::Published {
             topic: topic.to_string(),
             payload: payload.to_string(),
             retain,
             at_ps: self.engine.now().as_ps(),
-        })
+        };
+        match applied.status {
+            Status::Faulted => Err(failed(self.faulted(), data)),
+            _ => Ok(data),
+        }
     }
 }
 
