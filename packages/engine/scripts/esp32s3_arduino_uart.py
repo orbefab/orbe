@@ -20,7 +20,6 @@ and its `manifest.json` must list the netlist's ROM, then each flash region with
 The netlist is `packages/engine/tests/firmware/esp32s3/arduino/checks/uart/netlist.json`.
 """
 
-import argparse
 import csv
 import io
 import json
@@ -35,6 +34,7 @@ from esp32s3_arduino_console import (
     echoed,
     echoed_phrase,
 )
+from s3_check import run_check
 
 ROOT = Path(__file__).resolve().parents[3]
 NETLIST = ROOT / "packages/engine/tests/firmware" / "esp32s3" / "arduino" / "checks" / "uart" / "netlist.json"
@@ -121,15 +121,7 @@ def check(run: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", type=Path, metavar="RUN_DIR", required=True)
-    args = parser.parse_args()
-    try:
-        check(args.check)
-    except (ValueError, OSError, KeyError, json.JSONDecodeError) as error:
-        print(f"esp32s3-arduino uart: {error}", file=sys.stderr)
-        return 1
-    return 0
+    return run_check("esp32s3-arduino uart", check, __doc__)
 
 
 if __name__ == "__main__":

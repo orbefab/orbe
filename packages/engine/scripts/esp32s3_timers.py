@@ -39,13 +39,14 @@ truly random, so the check does not compare them. Lines after `TIMERS DONE` in `
 ignored too, including `rng_on` and `rng_off`. Without the file, that comparison is skipped.
 """
 
-import argparse
 import csv
 import io
 import json
 import re
 import sys
 from pathlib import Path
+
+from s3_check import check_diagnostics, check_manifest, run_check
 
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = ROOT / "packages/engine/tests/circuits" / "esp32s3-timers"
@@ -207,23 +208,6 @@ def compare(model: str, board: str, tolerance: int = BOARD_TOLERANCE) -> None:
             raise ValueError(f"div {div} {kind} {index} is {cycles}, the board's is {bcycles}, tolerance {tolerance}")
 
 
-def check_manifest(manifest: dict, netlist: dict) -> None:
-    part = next(part for part in netlist["parts"] if part["kind"] == "esp32s3")
-    want = [{"role": "rom", **part["rom"]}]
-    want += [
-        {"role": "flash", "sha256": region["sha256"], "bytes": region["bytes"], "offset": region["offset"]}
-        for region in part["firmware"]["flash"]
-    ]
-    if manifest["blobs"] != want:
-        raise ValueError(f"manifest.json lists {manifest['blobs']}, not {want}")
-
-
-def check_diagnostics(diagnostics: list[dict]) -> None:
-    errors = [item["code"] for item in diagnostics if item["severity"] == "error"]
-    if errors:
-        raise ValueError(f"the run holds errors {errors}")
-
-
 def check(run: Path) -> None:
     netlist = json.loads((EXAMPLE / "netlist.json").read_text())
     text = lines((run / "traces" / "serial.csv").read_text())
@@ -239,15 +223,7 @@ def check(run: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", type=Path, metavar="RUN_DIR", required=True)
-    args = parser.parse_args()
-    try:
-        check(args.check)
-    except (ValueError, OSError, KeyError, json.JSONDecodeError) as error:
-        print(f"esp32s3-timers: {error}", file=sys.stderr)
-        return 1
-    return 0
+    return run_check("esp32s3-timers", check, __doc__)
 
 
 if __name__ == "__main__":
