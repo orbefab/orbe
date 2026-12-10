@@ -218,7 +218,6 @@ fn assert_rows_read_the_steps(run: &str, trace: &Trace, steps: &Trace) {
     }
 }
 
-/// `json` with its `grid_ps` set to `grid`, parsed with `blobs`.
 fn with_grid(json: &str, blobs: &Blobs, grid: u64) -> orbe_engine::netlist::Netlist {
     let mut doc: serde_json::Value = serde_json::from_str(json).unwrap();
     doc["analysis"]["transient"]["grid_ps"] = grid.into();
