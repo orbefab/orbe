@@ -77,6 +77,22 @@ test("frames give a part's LED current, its params, and a count of its lit pixel
   expect(frameReadings(scene, null, "@knob")).toEqual([]);
 });
 
+test("a slot a frame does not carry reads as missing, not as off, open, dark or the param's start", () => {
+  const scene = {
+    channels: { leds: ["@led1"], pins: [], switches: ["@sw1"], horns: ["@servo"], screens: ["@oled"], pixels: ["@px1", "@ring.px1", "@ring.px2", "@ring.px3", "@ring.px4"] },
+    params: [{ ref: "@knob.position", start: 0.5, unit: "1" }],
+  } as unknown as SceneMessage;
+  const short = { led_a: [], switches: [], pixel_rgb: [[255, 0, 0]] } as unknown as FrameMessage;
+  const missing = (label: string) => ({ label, text: "missing", missing: true });
+  expect(frameReadings(scene, short, "@led1")).toEqual([missing("LED current")]);
+  expect(frameReadings(scene, short, "@sw1")).toEqual([missing("contact")]);
+  expect(frameReadings(scene, short, "@servo")).toEqual([missing("angle")]);
+  expect(frameReadings(scene, short, "@oled")).toEqual([missing("screen light")]);
+  expect(frameReadings(scene, short, "@px1")).toEqual([{ label: "colour", text: "rgb(255, 0, 0)" }]);
+  expect(frameReadings(scene, short, "@ring")).toEqual([missing("pixels")]);
+  expect(frameReadings(scene, short, "@knob")).toEqual([missing("position")]);
+});
+
 test("a trace keeps its last reads and says its low to high", () => {
   const traces = new Traces();
   for (let k = 0; k < TRACE_READS + 5; k += 1) traces.push("@ldr#v", k);
