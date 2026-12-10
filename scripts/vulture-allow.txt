@@ -1,0 +1,5 @@
+^packages/cad/tests/test_cable.py:[0-9]+: unused attribute 'dont_write_bytecode'
+^parts/capacitor-electrolytic-radial/model.py:[0-9]+: unused variable 'CE_PITCH'
+^parts/hd44780-1602/model.py:[0-9]+: unused variable 'VIEW'
+^parts/joystick-ky023-pot/model.py:[0-9]+: unused attribute 'location'
+^parts/joystick-ky023-switch/model.py:[0-9]+: unused attribute 'location'
