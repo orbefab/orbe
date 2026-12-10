@@ -887,3 +887,42 @@ fn up_and_rssi_dbm_start_the_access_point_and_change_while_it_runs() {
             .contains("`rssi_dbm` is -100 to -20"),
     );
 }
+
+/// A network change solves the held step again. When that solve faults, the call says so, as
+/// an input's does, so a caller does not report the change as one that ran.
+#[test]
+fn a_network_change_whose_re_solve_faults_returns_the_fault() {
+    let network = r#", "network": { "ssid": "orbe", "bssid": "02:6f:72:62:65:01", "channel": 6,
+        "mqtt": { "host": "mqtt.orbe.test" } }"#;
+    let faulting = || {
+        let mut session = open(&circuit(20, 10, network), Vec::new(), BUDGET);
+        assert_eq!(session.advance_to(Time::from_ps(5 * MS)), Status::Running);
+        assert!(session.accepted() < session.now());
+        session.budget.steps = session.stats.landings;
+        session
+    };
+    let mut up = faulting();
+    assert_eq!(
+        up.set_network_up(false).map(|applied| applied.status),
+        Ok(Status::Faulted)
+    );
+    let mut rssi = faulting();
+    assert_eq!(
+        rssi.set_network_rssi(-80).map(|applied| applied.status),
+        Ok(Status::Faulted)
+    );
+    let mut publish = faulting();
+    assert_eq!(
+        publish
+            .mqtt_publish("cmd/relay", b"on", false)
+            .map(|applied| applied.status),
+        Ok(Status::Faulted)
+    );
+    for session in [up, rssi, publish] {
+        assert_eq!(session.status(), Status::Faulted);
+        assert_eq!(
+            session.fault().map(Diagnostic::code),
+            Some("solver.step_limit")
+        );
+    }
+}
