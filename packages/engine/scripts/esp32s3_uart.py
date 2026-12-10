@@ -37,6 +37,8 @@ import re
 import sys
 from pathlib import Path
 
+from s3_check import check_diagnostics, check_manifest
+
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = ROOT / "packages/engine/tests/circuits" / "esp32s3-uart"
 SOURCE = ROOT / "packages/engine/tests/firmware/esp32s3/idf/uart/main/uart_main.c"
@@ -539,23 +541,6 @@ def check_board(sim_lines: list[str], board_text: str, spec: dict, tolerance: in
             byte = int(sim_line.split()[1], 16)
         previous = sim_line.split()[0]
         cursor += 1
-
-
-def check_manifest(manifest: dict, netlist: dict) -> None:
-    part = next(part for part in netlist["parts"] if part["kind"] == "esp32s3")
-    want = [{"role": "rom", **part["rom"]}]
-    want += [
-        {"role": "flash", "sha256": region["sha256"], "bytes": region["bytes"], "offset": region["offset"]}
-        for region in part["firmware"]["flash"]
-    ]
-    if manifest["blobs"] != want:
-        raise ValueError(f"manifest.json lists {manifest['blobs']}, not {want}")
-
-
-def check_diagnostics(diagnostics: list[dict]) -> None:
-    errors = [item["code"] for item in diagnostics if item["severity"] == "error"]
-    if errors:
-        raise ValueError(f"the run holds errors {errors}")
 
 
 def check(run: Path, board: Path | None = None) -> None:
