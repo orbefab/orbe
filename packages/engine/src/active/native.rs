@@ -783,7 +783,7 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
     }
 
     fn shows(&self) -> Shows {
-        D::SHOWS
+        self.dev.device.shows()
     }
 
     fn view(&self) -> View<'_> {

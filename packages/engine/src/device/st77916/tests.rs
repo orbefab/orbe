@@ -48,6 +48,7 @@ impl Core {
         let bus = spi::Bus {
             data: lanes(),
             reset: Some(WATCH_RST),
+            miso: true,
         };
         Core {
             native: Native::new(
