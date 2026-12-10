@@ -24,6 +24,7 @@ pub mod ssd1306;
 pub mod st77916;
 #[cfg(any(test, feature = "test-live"))]
 pub(crate) mod test_live;
+pub mod tft;
 pub(crate) mod ws2812;
 
 pub use bmp280::Bmp280;
@@ -44,6 +45,7 @@ pub use sg90::Sg90;
 pub use spi_replay::{SpiEvent, SpiReplay};
 pub use ssd1306::Ssd1306;
 pub use st77916::St77916;
+pub use tft::St7789;
 pub use ws2812::Ws2812;
 
 use std::borrow::Cow;

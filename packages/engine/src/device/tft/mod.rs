@@ -1,0 +1,355 @@
+//! The colour TFT controller parts on 4-wire SPI, the `st7789` so far. [`model`] is the device
+//! all of them share, the command decoder, the registers and the frame memory, with a row per
+//! chip. [`glass`] draws what the panel shows. This file is each part's netlist struct, its JSON
+//! wire type, its row in the device table, and the electrical side: it reads `DC` and `RST`
+//! through watches and its supply through a comparator, and drives no pin. The host's SPI engine
+//! takes the `Spi` records on its `CS` and `SCLK` nets, and its PWM pin the `Duty` records on
+//! `BL`.
+
+use serde::Deserialize;
+
+use orbe_model::{Device, Fields, Value as FieldValue};
+
+use crate::active::native::Native;
+use crate::active::{Chip, Core, Floor, InputLevels, SpiTarget, Takes, duty, spi};
+use crate::diagnostic::{Bounds, Diagnostic, ValueRule};
+use crate::mna::Node;
+use crate::netlist::NetId;
+use crate::netlist::PartId;
+use crate::netlist::Threshold;
+use crate::netlist::Value;
+use crate::netlist::json::ParseCtx;
+use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
+use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins};
+use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
+use crate::watch::{Signal, Watch};
+
+mod glass;
+pub(crate) mod model;
+#[cfg(test)]
+mod tests;
+
+pub use glass::glass;
+
+const VCC: usize = 0;
+const GND: usize = 1;
+const CS: usize = 2;
+const SCLK: usize = 3;
+const DIN: usize = 4;
+const DC: usize = 5;
+const RST: usize = 6;
+const BL: usize = 7;
+
+/// The `VDDI` minimum, volt (ST7789V v1.6, 7.2). Under it the controller is off and its frame
+/// memory is lost. The comparator is high above `offset`, so the bound sits 1 µV under the
+/// inclusive end the sheet names. There is no upper bound: over its ratings the controller keeps
+/// running, as the real part mostly does.
+const VDDI_MIN_V: f64 = 1.65;
+const BOUND_INSIDE_V: f64 = 1e-6;
+
+/// The pin pairs the chip joins at DC, for `net.floating`: none, since it drives no pin.
+pub(crate) const DC_PATHS: [(usize, usize); 0] = [];
+
+/// No events. A panel takes its commands from the bus.
+pub(crate) const ROW: crate::device::Row = crate::device::Row::new(&[]);
+
+/// The host engines of its SPI bus and of its `BL` pin.
+pub(crate) type Port = (spi::Engine, duty::Pin);
+
+pub(crate) fn chip(part: PartId, panel: &St7789) -> Chip {
+    let pins = panel.pins;
+    // V(pin) - f * V(VCC) - (1 - f) * V(GND): the pin against a fraction of the chip's supply.
+    let against = |pin: usize, fraction: f64| Signal {
+        terms: vec![
+            (Node::from(pins[pin]), 1.0),
+            (Node::from(pins[VCC]), -fraction),
+            (Node::from(pins[GND]), fraction - 1.0),
+        ],
+        offset: 0.0,
+    };
+    let threshold = &panel.input_threshold;
+    let (low, high) = (threshold.low.si.get(), threshold.high.si.get());
+    let watch = |pin: usize| Watch {
+        rise: against(pin, high),
+        fall: against(pin, low),
+        gate: None,
+    };
+    let supply = Watch::comparator(Signal {
+        terms: vec![(Node::from(pins[VCC]), 1.0), (Node::from(pins[GND]), -1.0)],
+        offset: VDDI_MIN_V - BOUND_INSIDE_V,
+    });
+    Chip {
+        part: Some(part),
+        outputs: Vec::new(),
+        watches: vec![watch(DC), watch(RST), supply],
+        signals: vec![
+            (St7789::PINS[DC], model::WATCH_DC),
+            (St7789::PINS[RST], model::WATCH_RST),
+        ],
+        samples: Vec::new(),
+        usarts: &[],
+        twi: false,
+        sends: false,
+        supply: None,
+        draw: None,
+        takes: Takes {
+            spi: Some(SpiTarget {
+                cs: pins[CS],
+                sclk: pins[SCLK],
+                pins: Some([CS, SCLK, DIN, DIN, DIN, DIN]),
+            }),
+            duty: Some(pins[BL]),
+            duty_pin: Some(BL),
+            pulses: None,
+            pulses_pin: None,
+            levels: Some(InputLevels {
+                vcc: pins[VCC],
+                gnd: pins[GND],
+                low,
+                high,
+                rail_margin: panel
+                    .ratings
+                    .as_ref()
+                    .and_then(|ratings| ratings.rail_margin.as_ref())
+                    .map(|margin| margin.si.get()),
+                // The controller powers on and off by its own supply watch.
+                floor: Floor::Watch(model::WATCH_VCC),
+            }),
+        },
+        core: Core::Device(Box::new(Native::new(
+            device(panel.glass),
+            port(&pins),
+            model::OUTPUTS,
+        ))),
+    }
+}
+
+/// The device, with its glass window as params.
+fn device(glass: GlassWindow) -> model::St7789 {
+    let int = |value: u16| FieldValue::Int(i64::from(value));
+    let fields = [
+        ("glass_x", int(glass.x)),
+        ("glass_y", int(glass.y)),
+        ("glass_width", int(glass.width)),
+        ("glass_height", int(glass.height)),
+    ];
+    model::St7789::new(&Fields::new(&fields))
+        .expect("parse keeps the glass inside the frame memory")
+}
+
+/// One data lane, `DIN`, and no MISO: a transaction that reads leaves its read to the host.
+fn port(pins: &[NetId; 8]) -> Port {
+    let bus = spi::Bus {
+        data: [pins[DIN]; 4],
+        reset: Some(model::WATCH_RST),
+        miso: false,
+    };
+    (spi::Engine::new(bus), duty::Pin)
+}
+
+/// The part's voltage ratings on `VCC` and its logic inputs, `None` when it has no `ratings`
+/// object. Every window is over `GND`: `VCC` takes `-rail_margin` to `supply_voltage`, and `CS`,
+/// `SCLK`, `DIN`, `DC` and `RST` take `-rail_margin` to `VCC + rail_margin`.
+pub(crate) fn pin_ratings(panel: &St7789) -> Option<PinRatings> {
+    let ratings = panel.ratings.as_ref()?;
+    let si = |value: &Option<Value>| value.as_ref().map(|value| value.si.get());
+    let margin = si(&ratings.rail_margin);
+    let supply = si(&ratings.supply_voltage);
+    let mut windows = Vec::new();
+    if margin.is_some() || supply.is_some() {
+        windows.push(PinWindow {
+            pin: St7789::PINS[VCC],
+            net: panel.pins[VCC],
+            below: margin,
+            above: supply.map(Ceiling::Fixed),
+        });
+    }
+    if let Some(margin) = margin {
+        for pin in [CS, SCLK, DIN, DC, RST] {
+            windows.push(PinWindow {
+                pin: St7789::PINS[pin],
+                net: panel.pins[pin],
+                below: Some(margin),
+                above: Some(Ceiling::OverSupply(margin)),
+            });
+        }
+    }
+    let supply_mins = si(&ratings.supply_min)
+        .map(|min| SupplyMin {
+            pin: St7789::PINS[VCC],
+            net: panel.pins[VCC],
+            gnd: panel.pins[GND],
+            min,
+            clock_hz: None,
+        })
+        .into_iter()
+        .collect();
+    Some(PinRatings {
+        outputs: Vec::new(),
+        pin_current: None,
+        supply_current: None,
+        vcc: (St7789::PINS[VCC], panel.pins[VCC]),
+        gnd: (St7789::PINS[GND], panel.pins[GND]),
+        windows,
+        supply_mins,
+        supply_max: None,
+    })
+}
+
+/// An ST7789V colour TFT controller on 4-wire SPI, an active chip with no clock of its own. It
+/// takes the `Spi` records on its `CS` and `SCLK` nets with their data on `DIN`, and the `Duty`
+/// records on `BL`. It reads `DC` and `RST` through `input_threshold`, fractions of its supply,
+/// and runs while `V(VCC) - V(GND)` is at least 1.65 V. Its glass shows `glass` of its 240 by
+/// 320 frame memory. It drives no pin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct St7789 {
+    pub pins: [NetId; 8],
+    pub input_threshold: Threshold,
+    pub glass: GlassWindow,
+    /// The pin voltage ratings the run checks. `None` when the part has no `ratings` object.
+    pub ratings: Option<St7789Ratings>,
+}
+
+/// Columns `x` to `x + width - 1` and rows `y` to `y + height - 1` of a controller's frame
+/// memory, with MADCTL's MV clear: what its glass shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GlassWindow {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+}
+
+/// An ST7789's voltage ratings. Each is `None` when the part leaves it unrated.
+#[derive(Clone, Debug, PartialEq)]
+pub struct St7789Ratings {
+    /// Volt. How far `VCC` and the logic inputs may sit below `GND`, and the logic inputs above
+    /// `VCC`.
+    pub rail_margin: Option<Value>,
+    /// Volt. The most `VCC` may sit above `GND`.
+    pub supply_voltage: Option<Value>,
+    /// Volt. The least operating `VCC` may sit above `GND`.
+    pub supply_min: Option<Value>,
+}
+
+impl St7789 {
+    pub const PINS: [&'static str; 8] = ["VCC", "GND", "CS", "SCLK", "DIN", "DC", "RST", "BL"];
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireSt7789 {
+    pub(crate) name: String,
+    pins: PinMap,
+    input_threshold: WireThreshold,
+    #[serde(default)]
+    glass: Option<WireGlass>,
+    #[serde(default)]
+    ratings: Option<WireRatings>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireGlass {
+    x: u16,
+    y: u16,
+    width: u16,
+    height: u16,
+}
+
+/// `rail_margin` and `supply_voltage` are required, and `null` leaves that rating out.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireRatings {
+    #[serde(deserialize_with = "Option::deserialize")]
+    rail_margin: Option<WireValue>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    supply_voltage: Option<WireValue>,
+    #[serde(default)]
+    supply_min: Option<WireValue>,
+}
+
+pub(crate) fn resolve_st7789(ctx: ParseCtx<'_>, wire: WireSt7789) -> Option<St7789> {
+    use model::Sheet;
+
+    let ParseCtx {
+        name,
+        part: part_ref,
+        nets,
+        out,
+        ..
+    } = ctx;
+    let pins = resolve_pins(name, St7789::PINS, &wire.pins.0, nets, out);
+    let input_threshold = resolve_threshold(
+        part_ref,
+        ["input_threshold.low", "input_threshold.high"],
+        wire.input_threshold,
+        out,
+    );
+    let table = model::St7789v::TABLE;
+    let glass = match wire.glass {
+        None => Some(GlassWindow {
+            x: 0,
+            y: 0,
+            width: table.width,
+            height: table.height,
+        }),
+        Some(glass) => {
+            let mut fits = true;
+            let mut within = |field: &'static str, value: u16, min: u16, max: u16| {
+                if !(min..=max).contains(&value) {
+                    fits = false;
+                    out.push(Diagnostic::NetlistValue {
+                        part: part_ref.clone(),
+                        field: field.into(),
+                        value: f64::from(value),
+                        rule: ValueRule::Range(Bounds::Span {
+                            unit: "1",
+                            min: Some(f64::from(min)),
+                            max: Some(f64::from(max)),
+                        }),
+                    });
+                }
+            };
+            within("glass.x", glass.x, 0, table.width - 1);
+            within("glass.y", glass.y, 0, table.height - 1);
+            let x = glass.x.min(table.width - 1);
+            let y = glass.y.min(table.height - 1);
+            within("glass.width", glass.width, 1, table.width - x);
+            within("glass.height", glass.height, 1, table.height - y);
+            fits.then_some(GlassWindow {
+                x: glass.x,
+                y: glass.y,
+                width: glass.width,
+                height: glass.height,
+            })
+        }
+    };
+    let ratings = match wire.ratings {
+        None => Some(None),
+        Some(wire) => {
+            let rail_margin =
+                resolve_limit(part_ref, "ratings.rail_margin", "V", wire.rail_margin, out);
+            let supply_voltage = resolve_limit(
+                part_ref,
+                "ratings.supply_voltage",
+                "V",
+                wire.supply_voltage,
+                out,
+            );
+            let supply_min =
+                resolve_limit(part_ref, "ratings.supply_min", "V", wire.supply_min, out);
+            Some(Some(St7789Ratings {
+                rail_margin: rail_margin?,
+                supply_voltage: supply_voltage?,
+                supply_min: supply_min?,
+            }))
+        }
+    };
+    Some(St7789 {
+        pins: pins?,
+        input_threshold: input_threshold?,
+        glass: glass?,
+        ratings: ratings?,
+    })
+}

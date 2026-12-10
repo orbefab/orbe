@@ -1,0 +1,865 @@
+//! A colour TFT controller on 4-wire SPI as a device. One model runs the controllers that share
+//! the MIPI DCS commands, and a [`Table`] row per chip sizes its frame memory and names what only
+//! that chip has. The host's SPI engine gives it each transaction on its bus, and its PWM pin
+//! each duty on `BL`. It reads `DC`, `RST` and its supply through watches and drives no pin.
+//!
+//! Each byte is a command while `DC` reads low and a parameter or pixel byte of the last command
+//! while it reads high, at the level `DC` holds when the transaction lands. A release of `CS`
+//! pauses a command, and the next transaction goes on with it. A command closes when the next
+//! command comes, when `RST` goes low, or when the supply falls under the controller's floor. A
+//! register command runs once its last parameter comes. One the next command cuts short keeps
+//! the parameters it took and the rest at their old values. A pixel write puts each pixel in the
+//! frame memory as it arrives and reports what it drew at each release of `CS` and when it
+//! closes.
+//!
+//! The glass shows a window of the frame memory, which the part's params place. It keeps its
+//! reset or sleep picture until the controller has left sleep: 5 ms after `SLPOUT`, and not
+//! before 120 ms after a reset ends.
+
+use std::marker::PhantomData;
+
+use orbe_model::{
+    Cs, Cx, Device, Drawn, Drives, Duty, DutyTarget, Error, HeapPages, Lanes, Levels, Panel,
+    Params, Settings, Sha256, Shows, Spi, SpiTarget, State, Stop, Time, View,
+};
+
+/// It drives no pin, and reads `DC`, `RST` and whether its supply is at its floor.
+pub(crate) const OUTPUTS: usize = 0;
+pub(crate) const WATCH_DC: usize = 0;
+pub(crate) const WATCH_RST: usize = 1;
+pub(crate) const WATCH_VCC: usize = 2;
+
+/// Rows of the frame memory in one page. A copy copies only the pages a write touched.
+const BAND_ROWS: usize = 8;
+
+const MS_PS: u64 = 1_000_000_000;
+/// After a reset ends, and after `SWRESET`, `SLPIN` and `SLPOUT`, the next command waits this
+/// long (ST7789V v1.6, Table 9 note 7 and sections 9.1.2, 9.1.11 and 9.1.12).
+pub(crate) const BUSY_PS: u64 = 5 * MS_PS;
+/// `SLPOUT` waits this long after a reset ends and after `SWRESET` in sleep, and `SLPIN` this
+/// long after `SLPOUT` (the same sections).
+pub(crate) const SETTLE_PS: u64 = 120 * MS_PS;
+
+/// The MIPI DCS commands the model runs or watches.
+pub(crate) const NOP: u8 = 0x00;
+pub(crate) const SWRESET: u8 = 0x01;
+pub(crate) const SLPIN: u8 = 0x10;
+pub(crate) const SLPOUT: u8 = 0x11;
+pub(crate) const PTLON: u8 = 0x12;
+pub(crate) const INVOFF: u8 = 0x20;
+pub(crate) const INVON: u8 = 0x21;
+pub(crate) const DISPOFF: u8 = 0x28;
+pub(crate) const DISPON: u8 = 0x29;
+pub(crate) const CASET: u8 = 0x2a;
+pub(crate) const RASET: u8 = 0x2b;
+pub(crate) const RAMWR: u8 = 0x2c;
+pub(crate) const VSCRDEF: u8 = 0x33;
+pub(crate) const MADCTL: u8 = 0x36;
+pub(crate) const VSCRSADD: u8 = 0x37;
+pub(crate) const IDMON: u8 = 0x39;
+pub(crate) const COLMOD: u8 = 0x3a;
+pub(crate) const RAMWRC: u8 = 0x3c;
+/// LCM control, on a chip whose row names its reset value.
+pub(crate) const LCMCTRL: u8 = 0xc0;
+
+/// MADCTL's row order, column order, exchange and colour order bits.
+pub(crate) const MY: u8 = 0x80;
+pub(crate) const MX: u8 = 0x40;
+pub(crate) const MV: u8 = 0x20;
+pub(crate) const BGR: u8 = 0x08;
+/// MADCTL's refresh order bits, `ML` for the rows and `MH` for the columns (ST7789V v1.6,
+/// 9.1.28). They change the order the glass refreshes in and move no pixel, so the model stores
+/// them and does not run that order.
+pub(crate) const ML: u8 = 0x10;
+pub(crate) const MH: u8 = 0x04;
+
+/// Each LCMCTRL bit that flips a MADCTL bit while it differs from its reset value, and that bit:
+/// `XMY`, `XBGR`, `XMX` and `XMV` (ST7789V v1.6, 9.2.10).
+const FLIPS: [(u8, u8); 4] = [(0x40, MY), (0x20, BGR), (0x08, MX), (0x02, MV)];
+/// LCMCTRL's `XINV`, which flips INVON while it differs from its reset value.
+pub(crate) const XINV: u8 = 0x10;
+/// LCMCTRL's `XGS`, which flips the gate scan of `GATECTRL`. The model does not run it.
+const XGS: u8 = 0x01;
+
+/// The settings its panel carries, by name.
+pub(crate) const SETTINGS: [&str; 5] = ["madctl", "colmod", "lcmctrl", "glass_x", "glass_y"];
+
+/// A command the model does not run as sent: a register command short of parameters, a window
+/// whose start is past its end, a pixel past the frame memory, partial or idle mode, a MADCTL
+/// that sets a refresh order bit, or an LCMCTRL that flips the gate scan.
+const COMMAND: &str = "command";
+/// Pixels while the pixel format is not 16 bits.
+const PIXEL_FORMAT: &str = "pixel_format";
+/// A command that reads the controller back. It answers nothing, and the host reads `0xFF`.
+const READ: &str = "read";
+/// A scroll that would move the picture, which the model keeps still.
+const SCROLL: &str = "scroll";
+/// A command inside a wait the sheet sets. It still runs.
+const TIMING: &str = "timing";
+/// A transaction with a phase on more than one lane, or bits that are not whole bytes.
+const BUS: &str = "bus";
+
+/// One controller's row: what sets it apart from the others the model runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Table {
+    /// Its kind in a netlist.
+    pub kind: &'static str,
+    /// The frame memory's columns and rows, with MADCTL's MV clear.
+    pub width: u16,
+    pub height: u16,
+    /// COLMOD after power-on and a hardware reset.
+    pub colmod: u8,
+    /// LCMCTRL after any reset, on a chip that has the register.
+    pub lcmctrl: Option<u8>,
+    /// The commands that read the controller back.
+    pub reads: &'static [u8],
+}
+
+/// A controller the model runs, by its row.
+pub trait Sheet: Clone + Copy + std::fmt::Debug + PartialEq + Eq + Send + Sync + 'static {
+    const TABLE: Table;
+}
+
+/// The ST7789V, from its v1.6 sheet: 240 by 320 frame memory (8.12), COLMOD `06h` after a
+/// hardware reset (9.1.7), LCMCTRL `2Ch` (9.2.10), and the read commands of 9.1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum St7789v {}
+
+impl Sheet for St7789v {
+    const TABLE: Table = Table {
+        kind: "st7789",
+        width: 240,
+        height: 320,
+        colmod: 0x06,
+        lcmctrl: Some(0x2c),
+        reads: &[
+            0x04, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x2e, 0x3e, 0x45, 0x52, 0x54, 0x56,
+            0x5f, 0x68, 0xda, 0xdb, 0xdc,
+        ],
+    };
+}
+
+/// An ST7789V.
+pub type St7789 = Tft<St7789v>;
+
+/// MADCTL as the controller runs it: `madctl` with each bit LCMCTRL flips, where `lcmctrl`
+/// differs from `reset`, its value after a reset.
+pub(crate) fn effective(madctl: u8, lcmctrl: u8, reset: u8) -> u8 {
+    let flipped = lcmctrl ^ reset;
+    FLIPS.iter().fold(madctl, |madctl, &(flip, bit)| {
+        if flipped & flip != 0 {
+            madctl ^ bit
+        } else {
+            madctl
+        }
+    })
+}
+
+/// The controller of row `C` and its frame memory, `C::TABLE.height` rows of `C::TABLE.width`
+/// pixels of two bytes, one page per 8 rows. A copy copies the controller whole and the frame
+/// memory by the page, so a commit costs the pages a write touched.
+#[derive(Clone, Debug)]
+pub struct Tft<C: Sheet> {
+    controller: Controller,
+    frame: HeapPages,
+    sheet: PhantomData<C>,
+}
+
+impl<C: Sheet> State for Tft<C> {
+    fn copy_from(&mut self, source: &Tft<C>) {
+        self.controller = source.controller;
+        self.frame.copy_from(&source.frame);
+    }
+}
+
+/// Everything but the frame memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Controller {
+    /// The window of the frame memory the glass shows. The part's params fix it.
+    glass: Glass,
+    /// The supply is at the controller's floor. Under it the controller is off.
+    powered: bool,
+    /// `RST` reads low.
+    reset: bool,
+    /// `DC` reads high.
+    data: bool,
+    registers: Registers,
+    open: Open,
+    waits: Waits,
+    /// The glass shows the frame memory: the controller is out of sleep and past its waits.
+    awake: bool,
+    backlight: Option<Duty>,
+}
+
+/// Columns `x` to `x + width - 1` and rows `y` to `y + height - 1` of the frame memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Glass {
+    x: u16,
+    y: u16,
+    width: u16,
+    height: u16,
+}
+
+/// The times the sheet's waits end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Waits {
+    /// A command before this is early.
+    command: Time,
+    /// `SLPOUT` before this is early, and the glass leaves sleep no sooner.
+    sleep_out: Time,
+    /// `SLPIN` before this is early.
+    sleep_in: Time,
+    /// When the glass leaves its sleep picture, while it waits to.
+    wake: Option<Time>,
+}
+
+impl Waits {
+    /// The waits from a reset that ends at `at`: power-on, `RST` going high, or `SWRESET`.
+    fn after_reset(at: Time) -> Waits {
+        Waits {
+            command: later(at, BUSY_PS),
+            sleep_out: later(at, SETTLE_PS),
+            sleep_in: Time::ZERO,
+            wake: None,
+        }
+    }
+}
+
+fn later(at: Time, ps: u64) -> Time {
+    Time::from_ps(at.as_ps().saturating_add(ps))
+}
+
+/// What the bytes since the last command go to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Open {
+    /// Nothing: no command since a reset, or one that has all its parameters.
+    Idle,
+    /// A register command and its parameter bytes, each one that has not come still its old
+    /// value. It runs once `taken` reaches `want`.
+    Register {
+        command: u8,
+        bytes: [u8; 6],
+        taken: u8,
+        want: u8,
+    },
+    /// A pixel write, in the window it began with.
+    Pixels(Pixels),
+    /// A command whose bytes the model passes over.
+    Skip,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pixels {
+    window: Window,
+    map: Map,
+    /// Bytes and their hash since the last row.
+    bytes: u64,
+    hash: Sha256,
+    /// The first byte of a pixel whose second byte has not come.
+    half: Option<u8>,
+}
+
+/// Columns `x0` to `x1` and rows `y0` to `y1`, both ends included, before MADCTL maps them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Window {
+    x0: u16,
+    y0: u16,
+    x1: u16,
+    y1: u16,
+}
+
+/// How a pixel write puts a column and row in the frame memory, from MADCTL as it runs.
+/// MV exchanges them, then MX mirrors the frame memory column and MY its row, as the sheet's
+/// figure of the display data RAM has it (ST7789V v1.6, Figure 33). A column or row past the
+/// frame memory in that order is dropped (9.1.20, 9.1.21).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Map {
+    madctl: u8,
+    width: u16,
+    height: u16,
+}
+
+impl Map {
+    fn place(self, (column, row): (u16, u16)) -> Option<(u16, u16)> {
+        let (x, y) = if self.madctl & MV != 0 {
+            (row, column)
+        } else {
+            (column, row)
+        };
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let x = if self.madctl & MX != 0 {
+            self.width - 1 - x
+        } else {
+            x
+        };
+        let y = if self.madctl & MY != 0 {
+            self.height - 1 - y
+        } else {
+            y
+        };
+        Some((x, y))
+    }
+}
+
+/// The register state a reset sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Registers {
+    sleep: bool,
+    display_on: bool,
+    inverted: bool,
+    madctl: u8,
+    colmod: u8,
+    lcmctrl: u8,
+    window: Window,
+    /// The next pixel's column and row, which RAMWR sets to the window's corner and RAMWRC
+    /// continues from.
+    cursor: (u16, u16),
+    /// The top fixed area VSCRDEF sets and the start VSCRSADD sets. The picture moves when they
+    /// differ.
+    scroll: (u16, u16),
+    /// Bit `c` is set when command `c`, one the model does not run, took a write.
+    stored: [u64; 4],
+}
+
+impl Registers {
+    /// After power-on and a hardware reset.
+    fn reset(table: &Table) -> Registers {
+        Registers::soft_reset(table, 0, table.colmod)
+    }
+
+    /// After `SWRESET`, which keeps MADCTL and COLMOD (9.1.28, 9.1.32) and sets the window to
+    /// the whole frame memory as MADCTL's MV lays it out (9.1.20, 9.1.21).
+    fn soft_reset(table: &Table, madctl: u8, colmod: u8) -> Registers {
+        let (x1, y1) = if madctl & MV != 0 {
+            (table.height - 1, table.width - 1)
+        } else {
+            (table.width - 1, table.height - 1)
+        };
+        Registers {
+            sleep: true,
+            display_on: false,
+            inverted: false,
+            madctl,
+            colmod,
+            lcmctrl: table.lcmctrl.unwrap_or(0),
+            window: Window {
+                x0: 0,
+                y0: 0,
+                x1,
+                y1,
+            },
+            cursor: (0, 0),
+            scroll: (0, 0),
+            stored: [0; 4],
+        }
+    }
+
+    fn store(&mut self, command: u8) {
+        self.stored[usize::from(command / 64)] |= 1 << (command % 64);
+    }
+
+    fn map(&self, table: &Table) -> Map {
+        Map {
+            madctl: effective(
+                self.madctl,
+                self.lcmctrl,
+                table.lcmctrl.unwrap_or(self.lcmctrl),
+            ),
+            width: table.width,
+            height: table.height,
+        }
+    }
+}
+
+impl<C: Sheet> Device for Tft<C> {
+    const SHOWS: Shows = Shows::Screen {
+        kind: C::TABLE.kind,
+        width: C::TABLE.width,
+        height: C::TABLE.height,
+        format: "rgb565",
+    };
+
+    /// `glass_x` and `glass_y` place the glass's top left pixel in the frame memory, 0 when
+    /// absent, and `glass_width` and `glass_height` size it, the whole frame memory when absent.
+    /// The glass lies inside the frame memory.
+    fn new(params: &Params<'_>) -> Result<Tft<C>, Error> {
+        let table = C::TABLE;
+        assert!(
+            usize::from(table.height).is_multiple_of(BAND_ROWS),
+            "a frame memory is whole pages"
+        );
+        let field = |name, absent: u16| match params.int(name) {
+            None => Ok(absent),
+            Some(value) => {
+                u16::try_from(value).map_err(|_| Error("a glass field is from 0 to 65535"))
+            }
+        };
+        let glass = Glass {
+            x: field("glass_x", 0)?,
+            y: field("glass_y", 0)?,
+            width: field("glass_width", table.width)?,
+            height: field("glass_height", table.height)?,
+        };
+        let fits = |start: u16, size: u16, all: u16| {
+            size > 0 && u32::from(start) + u32::from(size) <= u32::from(all)
+        };
+        if !fits(glass.x, glass.width, table.width) || !fits(glass.y, glass.height, table.height) {
+            return Err(Error("the glass is a window inside the frame memory"));
+        }
+        let pages = usize::from(table.height) / BAND_ROWS;
+        Ok(Tft {
+            controller: Controller {
+                glass,
+                powered: false,
+                reset: false,
+                data: false,
+                registers: Registers::reset(&table),
+                open: Open::Idle,
+                waits: Waits::after_reset(Time::ZERO),
+                awake: false,
+                backlight: None,
+            },
+            frame: HeapPages::new(pages, BAND_ROWS * usize::from(table.width) * 2),
+            sheet: PhantomData,
+        })
+    }
+
+    /// The glass leaves its sleep picture at its wake, the one time it stops.
+    fn run_until(&mut self, _cx: &mut Cx, limit: Time) -> Option<Stop> {
+        let controller = &mut self.controller;
+        let at = controller.waits.wake.filter(|&wake| wake <= limit)?;
+        controller.waits.wake = None;
+        controller.awake = true;
+        Some(Stop {
+            at,
+            sample: false,
+            record: false,
+        })
+    }
+
+    fn drive(&self) -> Drives {
+        Drives::OFF
+    }
+
+    /// The supply falling under the controller's floor loses the frame memory and holds the
+    /// controller off, and rising back to it is a power-on reset whose waits start there. `RST`
+    /// going low, while powered, resets the registers and drops an open command with no row,
+    /// and its waits start when it goes high. The frame memory keeps its pixels through it.
+    fn input(&mut self, _cx: &mut Cx, at: Time, levels: Levels) {
+        let table = C::TABLE;
+        let powered = levels.high(WATCH_VCC);
+        let controller = &mut self.controller;
+        if powered != controller.powered {
+            if controller.powered {
+                self.frame.clear();
+            }
+            controller.powered = powered;
+            controller.registers = Registers::reset(&table);
+            controller.open = Open::Idle;
+            controller.awake = false;
+            controller.reset = false;
+            controller.waits = Waits::after_reset(at);
+        }
+        if !powered {
+            return;
+        }
+        controller.data = levels.high(WATCH_DC);
+        let low = !levels.high(WATCH_RST);
+        if low && !controller.reset {
+            controller.registers = Registers::reset(&table);
+            controller.open = Open::Idle;
+            controller.awake = false;
+            controller.waits.wake = None;
+        }
+        if !low && controller.reset {
+            controller.waits = Waits::after_reset(at);
+        }
+        controller.reset = low;
+    }
+
+    fn shows(&self) -> Shows {
+        let Glass { width, height, .. } = self.controller.glass;
+        Shows::Screen {
+            kind: C::TABLE.kind,
+            width,
+            height,
+            format: "rgb565",
+        }
+    }
+
+    fn view(&self) -> View<'_> {
+        let Controller {
+            glass,
+            powered,
+            reset,
+            registers,
+            awake,
+            backlight,
+            ..
+        } = self.controller;
+        let stored: u32 = registers.stored.iter().map(|word| word.count_ones()).sum();
+        View::Screen {
+            frame: self.frame.bytes(),
+            generation: Some(self.frame.newest()),
+            panel: Panel {
+                on: powered && registers.display_on,
+                inverted: registers.inverted,
+                reset,
+                asleep: !awake,
+                settings: Settings::new(
+                    &SETTINGS,
+                    [
+                        u32::from(registers.madctl),
+                        u32::from(registers.colmod),
+                        u32::from(registers.lcmctrl),
+                        u32::from(glass.x),
+                        u32::from(glass.y),
+                    ],
+                ),
+                registers: stored as u16,
+                backlight,
+            },
+        }
+    }
+}
+
+impl<C: Sheet> DutyTarget for Tft<C> {
+    fn duty(&mut self, _cx: &mut Cx, _at: Time, duty: Option<Duty>) {
+        self.controller.backlight = duty;
+    }
+}
+
+impl<C: Sheet> SpiTarget for Tft<C> {
+    fn transaction(&mut self, cx: &mut Cx, at: Time, spi: &Spi) {
+        if !self.controller.powered {
+            return;
+        }
+        let bits: u32 = spi.phases.iter().map(|phase| u32::from(phase.bits)).sum();
+        let one_lane = spi.phases.iter().all(|phase| phase.lanes == Lanes::One)
+            && (spi.data.is_empty() || spi.lanes == Lanes::One);
+        if !one_lane || !bits.is_multiple_of(8) {
+            cx.broke(BUS, at);
+        } else {
+            let (mut word, mut held) = (0u64, 0u32);
+            for phase in &spi.phases {
+                word = word << phase.bits | u64::from(phase.value);
+                held += u32::from(phase.bits);
+                while held >= 8 {
+                    held -= 8;
+                    self.bytes(cx, at, &[(word >> held) as u8]);
+                }
+                word &= (1 << held) - 1;
+            }
+            self.bytes(cx, at, &spi.data);
+        }
+        if spi.cs == Cs::Released {
+            self.pause(cx);
+        }
+    }
+}
+
+impl<C: Sheet> Tft<C> {
+    /// Bytes on the bus at `DC`'s level.
+    fn bytes(&mut self, cx: &mut Cx, at: Time, bytes: &[u8]) {
+        if self.controller.data {
+            self.feed(cx, at, bytes);
+        } else {
+            for &command in bytes {
+                self.command(cx, at, command);
+            }
+        }
+    }
+
+    fn command(&mut self, cx: &mut Cx, at: Time, command: u8) {
+        let table = C::TABLE;
+        self.close(cx, at);
+        let controller = &mut self.controller;
+        let waits = &mut controller.waits;
+        let registers = &mut controller.registers;
+        if at < waits.command {
+            cx.broke(TIMING, at);
+        }
+        controller.open = match command {
+            NOP => Open::Idle,
+            SWRESET => {
+                // SWRESET cannot come during the sleep out sequence (9.1.2). The model takes
+                // that sequence as the 120 ms after SLPOUT that SLPIN also waits (9.1.12).
+                if !registers.sleep && at < waits.sleep_in {
+                    cx.broke(TIMING, at);
+                }
+                if registers.sleep {
+                    waits.sleep_out = later(at, SETTLE_PS);
+                }
+                *registers = Registers::soft_reset(&table, registers.madctl, registers.colmod);
+                waits.command = later(at, BUSY_PS);
+                waits.wake = None;
+                controller.awake = false;
+                Open::Idle
+            }
+            SLPIN => {
+                if !registers.sleep {
+                    if at < waits.sleep_in {
+                        cx.broke(TIMING, at);
+                    }
+                    registers.sleep = true;
+                    waits.command = later(at, BUSY_PS);
+                    waits.wake = None;
+                    controller.awake = false;
+                }
+                Open::Idle
+            }
+            SLPOUT => {
+                if registers.sleep {
+                    if at < waits.sleep_out {
+                        cx.broke(TIMING, at);
+                    }
+                    registers.sleep = false;
+                    waits.command = later(at, BUSY_PS);
+                    waits.sleep_in = later(at, SETTLE_PS);
+                    waits.wake = Some(waits.command.max(waits.sleep_out));
+                }
+                Open::Idle
+            }
+            INVOFF | INVON => {
+                registers.inverted = command == INVON;
+                Open::Idle
+            }
+            DISPOFF | DISPON => {
+                registers.display_on = command == DISPON;
+                Open::Idle
+            }
+            CASET | RASET => {
+                let Window { x0, y0, x1, y1 } = registers.window;
+                let (start, end) = if command == CASET { (x0, x1) } else { (y0, y1) };
+                let [s0, s1] = start.to_be_bytes();
+                let [e0, e1] = end.to_be_bytes();
+                register(command, [s0, s1, e0, e1, 0, 0], 4)
+            }
+            MADCTL => register(command, [registers.madctl, 0, 0, 0, 0, 0], 1),
+            COLMOD => register(command, [registers.colmod, 0, 0, 0, 0, 0], 1),
+            LCMCTRL if table.lcmctrl.is_some() => {
+                register(command, [registers.lcmctrl, 0, 0, 0, 0, 0], 1)
+            }
+            VSCRDEF => {
+                registers.store(command);
+                let [t0, t1] = registers.scroll.0.to_be_bytes();
+                register(command, [t0, t1, 0, 0, 0, 0], 6)
+            }
+            VSCRSADD => {
+                registers.store(command);
+                let [s0, s1] = registers.scroll.1.to_be_bytes();
+                register(command, [s0, s1, 0, 0, 0, 0], 2)
+            }
+            RAMWR | RAMWRC => {
+                if registers.colmod & 0x07 != 0x05 {
+                    cx.broke(PIXEL_FORMAT, at);
+                    Open::Skip
+                } else {
+                    if command == RAMWR {
+                        registers.cursor = (registers.window.x0, registers.window.y0);
+                    }
+                    Open::Pixels(Pixels {
+                        window: registers.window,
+                        map: registers.map(&table),
+                        bytes: 0,
+                        hash: Sha256::new(),
+                        half: None,
+                    })
+                }
+            }
+            _ if table.reads.contains(&command) => {
+                cx.broke(READ, at);
+                Open::Skip
+            }
+            _ => {
+                if matches!(command, PTLON | IDMON) {
+                    cx.broke(COMMAND, at);
+                }
+                registers.store(command);
+                Open::Skip
+            }
+        };
+    }
+
+    fn feed(&mut self, cx: &mut Cx, at: Time, data: &[u8]) {
+        let Controller {
+            registers, open, ..
+        } = &mut self.controller;
+        match open {
+            Open::Idle | Open::Skip => {}
+            Open::Register {
+                command,
+                bytes,
+                taken,
+                want,
+            } => {
+                for &byte in data.iter().take(usize::from(*want - *taken)) {
+                    bytes[usize::from(*taken)] = byte;
+                    *taken += 1;
+                }
+                if taken == want {
+                    let (command, bytes) = (*command, *bytes);
+                    *open = Open::Idle;
+                    self.run(cx, at, command, bytes);
+                }
+            }
+            Open::Pixels(pixels) => {
+                pixels.bytes += data.len() as u64;
+                pixels.hash.update(data);
+                let row_bytes = usize::from(pixels.map.width) * 2;
+                for &byte in data {
+                    let Some(first) = pixels.half.take() else {
+                        pixels.half = Some(byte);
+                        continue;
+                    };
+                    match pixels.map.place(registers.cursor) {
+                        Some((x, y)) => {
+                            let (x, y) = (usize::from(x), usize::from(y));
+                            let band = self.frame.page_mut(y / BAND_ROWS);
+                            let at = (y % BAND_ROWS) * row_bytes + x * 2;
+                            band[at..at + 2].copy_from_slice(&[first, byte]);
+                        }
+                        None => cx.broke(COMMAND, at),
+                    }
+                    registers.cursor = advance(pixels.window, registers.cursor);
+                }
+            }
+        }
+    }
+
+    /// A release of `CS`: an open pixel write reports what it drew since its last row, and goes
+    /// on with the next transaction.
+    fn pause(&mut self, cx: &mut Cx) {
+        if let Open::Pixels(pixels) = &mut self.controller.open {
+            if pixels.bytes > 0 {
+                cx.drew(row(pixels));
+            }
+            pixels.bytes = 0;
+            pixels.hash = Sha256::new();
+        }
+    }
+
+    /// The next command closes the open one. A register command short of parameters runs with
+    /// those it took.
+    fn close(&mut self, cx: &mut Cx, at: Time) {
+        match std::mem::replace(&mut self.controller.open, Open::Idle) {
+            Open::Idle | Open::Skip => {}
+            Open::Register {
+                command,
+                bytes,
+                taken,
+                ..
+            } => {
+                cx.broke(COMMAND, at);
+                if taken > 0 {
+                    self.run(cx, at, command, bytes);
+                }
+            }
+            Open::Pixels(pixels) => {
+                if pixels.bytes > 0 {
+                    cx.drew(row(&pixels));
+                }
+            }
+        }
+    }
+
+    fn run(&mut self, cx: &mut Cx, at: Time, command: u8, bytes: [u8; 6]) {
+        let table = C::TABLE;
+        let registers = &mut self.controller.registers;
+        let word = |k: usize| u16::from_be_bytes([bytes[k], bytes[k + 1]]);
+        match command {
+            CASET | RASET => {
+                let (start, end) = (word(0), word(2));
+                if start > end {
+                    return cx.broke(COMMAND, at);
+                }
+                let window = &mut registers.window;
+                if command == CASET {
+                    (window.x0, window.x1) = (start, end);
+                } else {
+                    (window.y0, window.y1) = (start, end);
+                }
+            }
+            MADCTL => {
+                registers.madctl = bytes[0];
+                if bytes[0] & (ML | MH) != 0 {
+                    cx.broke(COMMAND, at);
+                }
+            }
+            COLMOD => registers.colmod = bytes[0],
+            LCMCTRL => {
+                registers.lcmctrl = bytes[0];
+                if (bytes[0] ^ table.lcmctrl.unwrap_or(bytes[0])) & XGS != 0 {
+                    cx.broke(COMMAND, at);
+                }
+            }
+            VSCRDEF => registers.scroll.0 = word(0),
+            VSCRSADD => {
+                registers.scroll.1 = word(0);
+                if registers.scroll.1 != registers.scroll.0 {
+                    cx.broke(SCROLL, at);
+                }
+            }
+            _ => unreachable!("only a register command runs"),
+        }
+    }
+}
+
+fn register(command: u8, bytes: [u8; 6], want: u8) -> Open {
+    Open::Register {
+        command,
+        bytes,
+        taken: 0,
+        want,
+    }
+}
+
+/// The row of what `pixels` drew since its last one.
+fn row(pixels: &Pixels) -> Drawn {
+    let Window { x0, y0, x1, y1 } = pixels.window;
+    let digest = pixels.hash.finish();
+    let mut hash = [0; 8];
+    hash.copy_from_slice(&digest[..8]);
+    Drawn {
+        x0,
+        y0,
+        x1,
+        y1,
+        bytes: pixels.bytes,
+        hash,
+    }
+}
+
+/// The next pixel's column and row: along the row, then to the next row at the window's right
+/// edge, and back to its top after its bottom row.
+///
+/// The column steps first under MV too. ST7789V v1.6 disagrees with itself there. The table in
+/// 8.12 (p. 124) steps the column first in every mode, while 8.12's prose and 9.1.33 (p. 225)
+/// step the row first when MV is set. This follows the table, which is the order the Adafruit
+/// and TFT_eSPI drivers send a rotated rectangle in.
+///
+/// Past the window's last pixel the write wraps to its first, as 8.12 (p. 124) has the address
+/// pointers do. 9.1.33 (p. 225) instead says a RAMWRC's pixels past the window are ignored.
+fn advance(window: Window, (column, row): (u16, u16)) -> (u16, u16) {
+    if column < window.x1 {
+        return (column + 1, row);
+    }
+    let row = if row < window.y1 { row + 1 } else { window.y0 };
+    (window.x0, row)
+}
+
+#[cfg(test)]
+mod size_probe {
+    use super::*;
+
+    #[test]
+    fn the_frame_bytes_are_not_inside_the_value() {
+        assert!(
+            std::mem::size_of::<St7789>() < 1024,
+            "st7789 {}",
+            std::mem::size_of::<St7789>()
+        );
+    }
+}

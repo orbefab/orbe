@@ -26,7 +26,7 @@ use crate::chip::Ne555;
 use crate::device::{
     Bmp280, Cst816, Declared, DetentKnob, Dht22, Ds18b20, Events, HcSr04, Hd44780, Hd44780I2c,
     LiveInputs, Max7219, Mpu6050, PulsesReplay, QuadratureEncoder, Row, Sg90, SpiReplay, Ssd1306,
-    St77916, Ws2812,
+    St7789, St77916, Ws2812,
 };
 use crate::mcu::{Atmega328p, Esp32s3};
 
@@ -331,6 +331,7 @@ impl Model {
             Chip::Ne555(_)
             | Chip::Atmega328p(_)
             | Chip::SpiReplay(_)
+            | Chip::St7789(_)
             | Chip::St77916(_)
             | Chip::Ssd1306(_)
             | Chip::Sh1106(_)
@@ -374,6 +375,7 @@ impl Model {
             Chip::HcSr04(dev) => Some((&crate::device::hc_sr04::ROW, no_events, &dev.inputs)),
             Chip::Max7219(_) => Some((&crate::device::max7219::ROW, no_events, no_inputs)),
             Chip::Ws2812(_) => Some((&crate::device::ws2812::ROW, no_events, no_inputs)),
+            Chip::St7789(_) => Some((&crate::device::tft::ROW, no_events, no_inputs)),
             Chip::St77916(_) => Some((&crate::device::st77916::ROW, no_events, no_inputs)),
             Chip::Ssd1306(_) | Chip::Sh1106(_) => {
                 Some((&crate::device::ssd1306::ROW, no_events, no_inputs))
@@ -409,6 +411,7 @@ impl Model {
             Chip::Ne555(_)
             | Chip::Atmega328p(_)
             | Chip::SpiReplay(_)
+            | Chip::St7789(_)
             | Chip::St77916(_)
             | Chip::Ssd1306(_)
             | Chip::Sh1106(_)
@@ -452,6 +455,7 @@ impl Model {
             | Chip::Atmega328p(_)
             | Chip::Ds18b20(_)
             | Chip::SpiReplay(_)
+            | Chip::St7789(_)
             | Chip::St77916(_)
             | Chip::Ssd1306(_)
             | Chip::Sh1106(_)
@@ -653,6 +657,7 @@ pub enum Chip {
     Ne555(Box<Ne555>),
     Atmega328p(Box<Atmega328p>),
     SpiReplay(Box<SpiReplay>),
+    St7789(Box<St7789>),
     St77916(Box<St77916>),
     Ssd1306(Box<Ssd1306>),
     /// An SH1106, which has an SSD1306's pins and fields.
