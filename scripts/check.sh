@@ -93,18 +93,33 @@ lint_tracked() {
   # uvx fetches this one ruff on its own, without the CAD project's dependencies.
   uvx ruff@0.17.4 check "${py[@]}"
   uvx ruff@0.17.4 format --check "${py[@]}"
-  # dont_write_bytecode is a side effect. location is how build123d places a part.
-  # CE_PITCH and VIEW are unused, and the catalog hashes model.py, so deleting them republishes the part.
-  uvx vulture@2.16 --ignore-names dont_write_bytecode,location,CE_PITCH,VIEW "${py[@]}"
+  # One scan, so a use in another file still counts. scripts/vulture-allow.txt drops
+  # five known lines only. dont_write_bytecode is the assignment's effect. location places
+  # a build123d part. CE_PITCH and VIEW are unused, and the catalog hashes model.py, so
+  # deleting them republishes the part. The same name on any other line is reported.
+  local out status remaining
+  set +e
+  out=$(uvx vulture@2.16 "${py[@]}" 2>&1)
+  status=$?
+  set -e
+  if [[ $status -ne 0 && $status -ne 3 ]]; then
+    printf '%s\n' "$out" >&2
+    exit "$status"
+  fi
+  remaining=$(printf '%s\n' "$out" | grep -Ev -f scripts/vulture-allow.txt || true)
+  if [[ -n $remaining ]]; then
+    printf '%s\n' "$remaining"
+    exit 3
+  fi
   if ! command -v pnpm >/dev/null 2>&1; then
     echo "scripts/check.sh: pnpm is not installed. Install Node 24 and pnpm, then run: pnpm install --frozen-lockfile" >&2
     exit 1
   fi
-  if [[ ! -e node_modules/knip ]]; then
+  if [[ ! -x node_modules/.bin/knip ]]; then
     echo "scripts/check.sh: knip is not installed. Run: pnpm install --frozen-lockfile" >&2
     exit 1
   fi
-  pnpm exec knip --no-progress
+  node_modules/.bin/knip --no-progress
 }
 
 need_machete() {
@@ -116,6 +131,7 @@ need_machete() {
   fi
   if [[ $got != 0.10.1 ]]; then
     echo "scripts/check.sh: cargo-machete 0.10.1 is required (found ${got})." >&2
+    echo "Install the 0.10.1 binary from https://github.com/bnjbvr/cargo-machete/releases/tag/v0.10.1" >&2
     exit 1
   fi
 }

@@ -1,8 +1,8 @@
 {
   // An export used in the same file is not dead code.
   "ignoreExportsUsedInFile": true,
-  // playwright.config.ts exits unless ORBE_E2E is set, so knip cannot load it.
-  // The entries below are the files that config would have named.
+  // playwright.config.ts exits unless ORBE_E2E is set. Listing it as an entry
+  // makes knip read the file and not run it. The plugin stays off for the same reason.
   "playwright": false,
   // .github/workflows/site.yml runs wrangler. The dependency is on apps/site
   // and .github/wrangler, not the workspace root.
@@ -13,15 +13,21 @@
   "workspaces": {
     ".": {
       "entry": [
-        "e2e/**/*.{ts,mjs}",
+        "playwright.config.ts",
+        "e2e/**/*.spec.ts",
+        "e2e/headed-server.mjs",
         "packages/wasm/worker.js",
-        "packages/wasm/tests/**/*.{js,mjs}"
+        "packages/wasm/tests/worker.mjs",
+        "packages/wasm/tests/speed.mjs",
+        "packages/wasm/tests/speed/index.html",
+        "packages/wasm/tests/speed/page.js",
+        "packages/wasm/tests/speed/timed-worker.js"
       ],
       "project": ["e2e/**/*.{ts,mjs}", "packages/wasm/**/*.{js,mjs}"]
     },
     "apps/site": {
-      // scripts/pictures.ts loads picture-page.tsx from an HTML string.
-      "entry": ["scripts/picture-page.tsx", "scripts/**/*.ts", "e2e/**/*.ts"],
+      // The pictures script runs scripts/pictures.ts. It loads picture-page.tsx from an HTML string.
+      "entry": ["scripts/picture-page.tsx", "e2e/**/*.spec.ts"],
       "paths": {
         "@/*": ["../../packages/brand/website/src/*"]
       },
@@ -29,7 +35,7 @@
       "ignoreDependencies": ["tailwindcss"]
     },
     "apps/viewer": {
-      "entry": ["e2e/**/*.ts"]
+      "entry": ["e2e/**/*.spec.ts"]
     },
     "packages/brand": {
       "paths": {
