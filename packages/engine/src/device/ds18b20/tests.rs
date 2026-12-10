@@ -225,13 +225,17 @@ fn every_resolution_conversion_time_draw_and_zeroed_low_bits() {
         at = Time::from_ps(expected_end.as_ps() + 100 * US);
         let sp = read_scratchpad(&mut dev, &mut cx, &mut at);
         let raw = i16::from_le_bytes([sp[0], sp[1]]);
-        assert_eq!((raw as u16) & mask, 0, "res {res_idx} low bits zeroed");
-        // Maxim DS18B20 Rev 042208 p. 4 Table 1 counts 0.0625 °C, and p. 8 Table 2 clears the
-        // undefined low bits. 23.1875 °C is 371 of those counts.
-        let shift = 3 - res_idx;
-        let div = 1i16 << shift;
-        let code = ((371 + div / 2) / div) << shift;
-        assert_eq!(raw, code, "res {res_idx}");
+        // Maxim DS18B20 Rev 042208 p. 4 counts 0.0625 °C and leaves the bits below the selected
+        // resolution undefined, with no rounding rule. 23.1875 °C is 371 of those counts. The
+        // defined bits have to stay within one resolution step of 371. A leftover in the
+        // undefined bits still passes, and one defined step further away does not.
+        let defined = (raw as u16) & !mask;
+        let step = u32::from(mask.wrapping_add(1));
+        let distance = (i32::from(defined) - 371).unsigned_abs();
+        assert!(
+            distance < step,
+            "res {res_idx} defined code {defined} is {distance} counts from 371"
+        );
         assert_eq!(crc8(&sp), 0);
         assert_eq!(cx.broken(), None);
     }

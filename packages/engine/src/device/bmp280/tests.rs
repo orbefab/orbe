@@ -31,8 +31,9 @@ fn table_13_typicals_are_the_measurement_time() {
     assert_eq!(measure_us(0, 0), 0);
 }
 
-/// BST-BMP280-DS001-26 §3.12 p. 22 works raw 519888 to 25.08 °C with `t_fine` 128422, and raw
-/// 415148 through the §3.11.3 p. 21 64-bit formula to Q24.8 25767233. Table 2 p. 7 ends the
+/// BST-BMP280-DS001-26 §3.12 on p. 23 works raw 519888 to 25.08 °C with `t_fine` 128422, and raw
+/// 415148 through the §3.11.3 64-bit code on p. 22. That code returns Q24.8 25767233. The example
+/// prints 25767236 and notes that integer results may differ slightly. Table 2 on p. 7 ends the
 /// operating range at -40 °C, +85 °C and 300 hPa. 300 hPa is 7680000 in that Q24.8 return.
 #[test]
 fn published_raw_values_compensate_to_the_sheet() {

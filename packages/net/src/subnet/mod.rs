@@ -1159,8 +1159,11 @@ pub(crate) mod tests {
                     ROUTER,
                     &request[..len],
                 );
-                // Shorter than an LLC/SNAP header, an EtherType and a minimum IPv4 or ARP body.
-                if len < 14 {
+                // `answer` needs the 6-byte LLC/SNAP header, the EtherType and a 20-byte IPv4
+                // header before it can build a frame. ARP reads 28 bytes after those same 8
+                // header bytes, so its shortest frame is longer. A prefix under 28 bytes
+                // produces no frame.
+                if len < 28 {
                     assert!(
                         outcome.frames.is_empty(),
                         "a {len}-byte prefix produced a frame"
