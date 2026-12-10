@@ -22,13 +22,13 @@ then each flash region with its offset. The netlist is
 `packages/engine/tests/circuits/esp32s3-adc`.
 """
 
-import argparse
 import json
 import re
 import sys
 from pathlib import Path
 
 from esp32s3_adc import SETS, check_diagnostics, check_manifest, curves, lines, pad_volts
+from s3_check import run_check
 
 ATTEN = 3
 PASSES = 8
@@ -78,15 +78,7 @@ def check(run: Path, sets: Path = SETS) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", type=Path, metavar="RUN_DIR", required=True)
-    args = parser.parse_args()
-    try:
-        check(args.check)
-    except (ValueError, OSError, KeyError, json.JSONDecodeError) as error:
-        print(f"esp32s3-arduino-adc: {error}", file=sys.stderr)
-        return 1
-    return 0
+    return run_check("esp32s3-arduino-adc", check, __doc__)
 
 
 if __name__ == "__main__":

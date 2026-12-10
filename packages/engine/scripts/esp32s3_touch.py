@@ -19,7 +19,6 @@ each point. The run must hold no error and no `chip.unmodeled_register` for `FIL
 its `manifest.json` must list the netlist's ROM, then each flash region with its offset.
 """
 
-import argparse
 import csv
 import io
 import json
@@ -29,6 +28,7 @@ import sys
 from pathlib import Path
 
 import i2c_decode
+from s3_check import check_manifest, run_check
 
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = ROOT / "packages/engine/tests/circuits" / "esp32s3-touch"
@@ -146,17 +146,6 @@ def check_diagnostics(diagnostics: list[dict]) -> None:
         raise ValueError("FILTER_CFG is listed as chip.unmodeled_register")
 
 
-def check_manifest(manifest: dict, netlist: dict) -> None:
-    part = next(part for part in netlist["parts"] if part["kind"] == "esp32s3")
-    want = [{"role": "rom", **part["rom"]}]
-    want += [
-        {"role": "flash", "sha256": region["sha256"], "bytes": region["bytes"], "offset": region["offset"]}
-        for region in part["firmware"]["flash"]
-    ]
-    if manifest["blobs"] != want:
-        raise ValueError(f"manifest.json lists {manifest['blobs']}, not {want}")
-
-
 def chip_phases(run: Path, netlist: dict) -> list[dict]:
     """The phases the esp32s3 view decodes."""
     _atmega, extra = i2c_decode.bus_views(netlist)
@@ -187,15 +176,12 @@ def check(run: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", type=Path, metavar="RUN_DIR", required=True)
-    args = parser.parse_args()
-    try:
-        check(args.check)
-    except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
-        print(f"esp32s3-touch: {error}", file=sys.stderr)
-        return 1
-    return 0
+    return run_check(
+        "esp32s3-touch",
+        check,
+        __doc__,
+        (ValueError, OSError, KeyError, subprocess.SubprocessError, json.JSONDecodeError),
+    )
 
 
 if __name__ == "__main__":
