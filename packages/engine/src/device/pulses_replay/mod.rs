@@ -18,7 +18,7 @@ use crate::netlist::NetId;
 use crate::netlist::PartId;
 use crate::netlist::Value;
 use crate::netlist::json::ParseCtx;
-use crate::netlist::json::waveform::report_serial_schedule;
+use crate::netlist::json::waveform::{SerialWhen, report_serial_schedule};
 use crate::netlist::json::{PinMap, resolve_pins};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
 
@@ -189,11 +189,13 @@ fn resolve_events(
             part,
             "events",
             index,
-            at,
-            pulses.is_empty(),
-            previous_start,
-            previous_end,
-            end,
+            SerialWhen {
+                at,
+                empty: pulses.is_empty(),
+                previous_start,
+                previous_end,
+                end,
+            },
             out,
         );
         if let Some(rule) = rule {

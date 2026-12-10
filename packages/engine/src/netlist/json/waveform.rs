@@ -349,11 +349,13 @@ fn resolve_serial(
             part,
             fields.events,
             index,
-            at,
-            event.bytes.is_empty(),
-            previous_start,
-            previous_end,
-            span,
+            SerialWhen {
+                at,
+                empty: event.bytes.is_empty(),
+                previous_start,
+                previous_end,
+                end: span,
+            },
             out,
         );
         if rule.is_some() {
@@ -386,27 +388,38 @@ fn resolve_serial(
     ok.then(|| Waveform::serial(mark, space, events))
 }
 
+/// Where one event sits against the event before it.
+pub(crate) struct SerialWhen {
+    pub(crate) at: u64,
+    pub(crate) empty: bool,
+    pub(crate) previous_start: Option<u64>,
+    pub(crate) previous_end: Option<u64>,
+    pub(crate) end: Option<u64>,
+}
+
 /// The schedule fault of one event, recorded on `out`. `end_ps` is the previous end only
 /// for an overlap. `None` when the event is legal.
 pub(crate) fn report_serial_schedule(
     part: &Ref,
     field: &'static str,
     index: usize,
-    at: u64,
-    empty: bool,
-    previous_start: Option<u64>,
-    previous_end: Option<u64>,
-    end: Option<u64>,
+    when: SerialWhen,
     out: &mut Vec<Diagnostic>,
 ) -> Option<ScheduleRule> {
-    let rule = serial_schedule(at, empty, previous_start, previous_end, end)?;
+    let rule = serial_schedule(
+        when.at,
+        when.empty,
+        when.previous_start,
+        when.previous_end,
+        when.end,
+    )?;
     out.push(Diagnostic::NetlistSchedule {
         part: part.clone(),
         field,
         event: index,
         rule,
         end_ps: if rule == ScheduleRule::Overlap {
-            previous_end.unwrap_or(0)
+            when.previous_end.unwrap_or(0)
         } else {
             0
         },
