@@ -1,4 +1,4 @@
-//! The colour TFT controller parts on 4-wire SPI, the `st7789` so far. [`model`] is the device
+//! The colour TFT controller parts on 4-wire SPI: `st7789`, `ili9341` and `gc9a01`. [`model`] is the device
 //! all of them share, the command decoder, the registers and the frame memory, with a row per
 //! chip. [`glass`] draws what the panel shows. This file is each part's netlist struct, its JSON
 //! wire type, its row in the device table, and the electrical side: it reads `DC` and `RST`
@@ -26,6 +26,8 @@ use crate::watch::{Signal, Watch};
 
 mod glass;
 pub(crate) mod model;
+
+use model::Sheet;
 #[cfg(test)]
 mod tests;
 
@@ -40,10 +42,12 @@ const DC: usize = 5;
 const RST: usize = 6;
 const BL: usize = 7;
 
-/// The `VDDI` minimum, volt (ST7789V v1.6, 7.2). Under it the controller is off and its frame
-/// memory is lost. The comparator is high above `offset`, so the bound sits 1 µV under the
-/// inclusive end the sheet names. There is no upper bound: over its ratings the controller keeps
-/// running, as the real part mostly does.
+/// The interface supply minimum, volt. ST7789V v1.6 section 7.2 names `VDDI` 1.65 V. ILI9341
+/// V1.11 section 2 and the `VDDI` pin in section 4 name 1.65 V to 3.3 V. GC9A01A rev 1.0
+/// section 1 names `IOVCC` 1.65 V to 3.3 V, and section 3.2 the `VDDI` pin the same range.
+/// Under it the controller is off and its frame memory is lost. The comparator is high above
+/// `offset`, so the bound sits 1 µV under the inclusive end the sheets name. There is no upper
+/// bound: over its ratings the controller keeps running, as the real part mostly does.
 const VDDI_MIN_V: f64 = 1.65;
 const BOUND_INSIDE_V: f64 = 1e-6;
 
@@ -56,7 +60,7 @@ pub(crate) const ROW: crate::device::Row = crate::device::Row::new(&[]);
 /// The host engines of its SPI bus and of its `BL` pin.
 pub(crate) type Port = (spi::Engine, duty::Pin);
 
-pub(crate) fn chip(part: PartId, panel: &St7789) -> Chip {
+pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
     let pins = panel.pins;
     // V(pin) - f * V(VCC) - (1 - f) * V(GND): the pin against a fraction of the chip's supply.
     let against = |pin: usize, fraction: f64| Signal {
@@ -117,15 +121,15 @@ pub(crate) fn chip(part: PartId, panel: &St7789) -> Chip {
             }),
         },
         core: Core::Device(Box::new(Native::new(
-            device(panel.glass),
+            device::<C>(panel.glass),
             port(&pins),
             model::OUTPUTS,
         ))),
     }
 }
 
-/// The device, with its glass window as params.
-fn device(glass: GlassWindow) -> model::St7789 {
+/// The device of row `C`, with its glass window as params.
+fn device<C: model::Sheet>(glass: GlassWindow) -> model::Tft<C> {
     let int = |value: u16| FieldValue::Int(i64::from(value));
     let fields = [
         ("glass_x", int(glass.x)),
@@ -133,7 +137,7 @@ fn device(glass: GlassWindow) -> model::St7789 {
         ("glass_width", int(glass.width)),
         ("glass_height", int(glass.height)),
     ];
-    model::St7789::new(&Fields::new(&fields))
+    model::Tft::<C>::new(&Fields::new(&fields))
         .expect("parse keeps the glass inside the frame memory")
 }
 
@@ -196,11 +200,12 @@ pub(crate) fn pin_ratings(panel: &St7789) -> Option<PinRatings> {
     })
 }
 
-/// An ST7789V colour TFT controller on 4-wire SPI, an active chip with no clock of its own. It
-/// takes the `Spi` records on its `CS` and `SCLK` nets with their data on `DIN`, and the `Duty`
+/// A colour TFT controller on 4-wire SPI, an active chip with no clock of its own. `st7789`,
+/// `ili9341` and `gc9a01` share these pins and fields. The row sizes the frame memory. It takes
+/// the `Spi` records on its `CS` and `SCLK` nets with their data on `DIN`, and the `Duty`
 /// records on `BL`. It reads `DC` and `RST` through `input_threshold`, fractions of its supply,
-/// and runs while `V(VCC) - V(GND)` is at least 1.65 V. Its glass shows `glass` of its 240 by
-/// 320 frame memory. It drives no pin.
+/// and runs while `V(VCC) - V(GND)` is at least 1.65 V. Its glass shows `glass` of that frame
+/// memory. It drives no pin.
 #[derive(Clone, Debug, PartialEq)]
 pub struct St7789 {
     pub pins: [NetId; 8],
@@ -270,8 +275,18 @@ struct WireRatings {
 }
 
 pub(crate) fn resolve_st7789(ctx: ParseCtx<'_>, wire: WireSt7789) -> Option<St7789> {
-    use model::Sheet;
+    resolve(ctx, wire, model::St7789v::TABLE)
+}
 
+pub(crate) fn resolve_ili9341(ctx: ParseCtx<'_>, wire: WireSt7789) -> Option<St7789> {
+    resolve(ctx, wire, model::Ili9341::TABLE)
+}
+
+pub(crate) fn resolve_gc9a01(ctx: ParseCtx<'_>, wire: WireSt7789) -> Option<St7789> {
+    resolve(ctx, wire, model::Gc9a01::TABLE)
+}
+
+fn resolve(ctx: ParseCtx<'_>, wire: WireSt7789, table: model::Table) -> Option<St7789> {
     let ParseCtx {
         name,
         part: part_ref,
@@ -286,7 +301,6 @@ pub(crate) fn resolve_st7789(ctx: ParseCtx<'_>, wire: WireSt7789) -> Option<St77
         wire.input_threshold,
         out,
     );
-    let table = model::St7789v::TABLE;
     let glass = match wire.glass {
         None => Some(GlassWindow {
             x: 0,

@@ -2,8 +2,8 @@ use orbe_model::{Cs, Device, Drawn, Fields, Lanes, Miso, Panel, Spi, SpiPhase, S
 
 use super::Port;
 use super::model::{
-    BGR, CASET, COLMOD, DISPON, INVON, LCMCTRL, MADCTL, MH, ML, MV, MX, MY, NOP, OUTPUTS, RAMWR,
-    RAMWRC, RASET, SLPIN, SLPOUT, SWRESET, St7789, VSCRDEF, VSCRSADD,
+    BGR, CASET, COLMOD, DISPON, Gc9a01, INVON, Ili9341, LCMCTRL, MADCTL, MH, ML, MV, MX, MY, NOP,
+    OUTPUTS, RAMWR, RAMWRC, RASET, SLPIN, SLPOUT, SWRESET, Sheet, St7789v, Tft, VSCRDEF, VSCRSADD,
 };
 use crate::active::native::{Env, Hosted, Native};
 use crate::active::{duty, spi};
@@ -29,22 +29,25 @@ struct Row {
 
 /// The controller behind its SPI engine and its PWM pin, its watch levels, and the rows it
 /// reported so far.
-struct Core {
-    native: Native<St7789, Port>,
+struct Host<C: Sheet> {
+    native: Native<Tft<C>, Port>,
     levels: [bool; 3],
     rows: Vec<Row>,
 }
 
-impl Core {
-    fn new(miso: bool) -> Core {
+/// An ST7789V host. The other rows use [`Host`] directly.
+type Core = Host<St7789v>;
+
+impl<C: Sheet> Host<C> {
+    fn new(miso: bool) -> Host<C> {
         let bus = spi::Bus {
             data: [DIN; 4],
             reset: Some(super::model::WATCH_RST),
             miso,
         };
-        Core {
+        Host {
             native: Native::new(
-                St7789::new(&Fields::NONE).unwrap(),
+                Tft::<C>::new(&Fields::NONE).unwrap(),
                 (spi::Engine::new(bus), duty::Pin),
                 OUTPUTS,
             ),
@@ -203,7 +206,7 @@ fn ready() -> Core {
 }
 
 /// Pixels `pixels` into columns `x0` to `x1` and rows `y0` to `y1` at `at`.
-fn fill(core: &mut Core, at: Time, area: [u16; 4], pixels: &[u8]) {
+fn fill<C: Sheet>(core: &mut Host<C>, at: Time, area: [u16; 4], pixels: &[u8]) {
     let (caset, columns) = window(CASET, area[0], area[2]);
     let (raset, rows) = window(RASET, area[1], area[3]);
     core.command(at, caset, &columns);
@@ -643,7 +646,7 @@ fn the_glass_is_a_window_of_the_frame_memory_its_params_place() {
         ("glass_width", orbe_model::Value::Int(240)),
         ("glass_height", orbe_model::Value::Int(240)),
     ];
-    let panel = St7789::new(&Fields::new(&fields)).unwrap();
+    let panel = Tft::<St7789v>::new(&Fields::new(&fields)).unwrap();
     assert_eq!(
         panel.shows(),
         orbe_model::Shows::Screen {
@@ -659,7 +662,7 @@ fn the_glass_is_a_window_of_the_frame_memory_its_params_place() {
     assert_eq!(frame.len(), 240 * 320 * 2);
     assert_eq!(panel.settings.get("glass_y"), Some(80));
     let past = [("glass_y", orbe_model::Value::Int(81)), fields[3]];
-    assert!(St7789::new(&Fields::new(&past)).is_err());
+    assert!(Tft::<St7789v>::new(&Fields::new(&past)).is_err());
 }
 
 /// An `st7789` part with `extra` fields, beside a source on its supply.
@@ -738,4 +741,248 @@ fn a_netlist_part_places_its_glass_and_rates_its_pins() {
     );
     let missing = r#", "ratings": { "supply_voltage": null }"#;
     assert!(parsed(missing).is_err(), "rail_margin is required");
+}
+
+fn power<C: Sheet>() -> Host<C> {
+    let mut core = Host::<C>::new(false);
+    core.set(Time::ZERO, false, true, true);
+    core
+}
+
+/// `SLPOUT` at 200 ms, past the ILI9341's 120 ms reset settle and with 10 ms before the next
+/// command, then 16-bit colour and the display on. The glass is awake by 210 ms.
+fn awake<C: Sheet>() -> Host<C> {
+    let mut core = power();
+    core.command(ms(200), SLPOUT, &[]);
+    core.command(ms(210), COLMOD, &[0x55]);
+    core.command(ms(210), DISPON, &[]);
+    assert_eq!(core.run_until(ms(210)).map(|stop| stop.at), Some(ms(205)));
+    core
+}
+
+fn shown<C: Sheet>(core: &Host<C>) -> Vec<u8> {
+    let panel = crate::display::panel(core.native.shows(), core.native.view());
+    super::glass(&panel, &core.frame())
+}
+
+fn rgba(pixels: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
+    pixels[(y * width + x) * 4..][..4].try_into().unwrap()
+}
+
+fn setting<C: Sheet>(core: &Host<C>, name: &str) -> u32 {
+    core.panel().settings.get(name).unwrap()
+}
+
+/// One red pixel, the frame memory bytes a raw rgb565 file would hold, and the glass.
+#[test]
+fn an_ili9341_red_pixel_is_rgb565_in_memory_and_red_on_the_glass() {
+    let mut core = awake::<Ili9341>();
+    fill(&mut core, ms(220), [10, 20, 10, 20], &[0xf8, 0x00]);
+    assert_eq!(core.frame().len(), 240 * 320 * 2);
+    assert_eq!(pixel(&core.frame(), 10, 20), [0xf8, 0x00]);
+    assert_eq!(rgba(&shown(&core), 240, 10, 20), [255, 0, 0, 255]);
+    core.command(ms(230), INVON, &[]);
+    assert_eq!(pixel(&core.frame(), 10, 20), [0xf8, 0x00]);
+    assert_eq!(rgba(&shown(&core), 240, 10, 20), [0, 255, 255, 255]);
+    assert!(core.broke().is_empty());
+}
+
+/// The centre is on the round glass and a corner is not. The frame memory still holds the corner.
+#[test]
+fn a_gc9a01_corner_is_off_the_glass_and_the_centre_is_a_red_pixel() {
+    let mut core = awake::<Gc9a01>();
+    fill(&mut core, ms(220), [0, 0, 0, 0], &[0xf8, 0x00]);
+    fill(&mut core, ms(230), [120, 120, 120, 120], &[0xf8, 0x00]);
+    assert_eq!(core.frame().len(), 240 * 240 * 2);
+    assert_eq!(pixel(&core.frame(), 0, 0), [0xf8, 0x00]);
+    assert_eq!(pixel(&core.frame(), 120, 120), [0xf8, 0x00]);
+    let glass = shown(&core);
+    assert_eq!(rgba(&glass, 240, 0, 0), [0, 0, 0, 0]);
+    assert_eq!(rgba(&glass, 240, 120, 120), [255, 0, 0, 255]);
+}
+
+/// Row 300 is inside the ILI9341's 320 rows and past the GC9A01's 240.
+#[test]
+fn a_row_past_239_is_stored_on_the_ili9341_and_dropped_on_the_gc9a01() {
+    let mut ili = awake::<Ili9341>();
+    fill(&mut ili, ms(220), [0, 300, 0, 300], &[0xf8, 0x00]);
+    assert_eq!(pixel(&ili.frame(), 0, 300), [0xf8, 0x00]);
+    assert!(ili.broke().is_empty());
+
+    let mut round = awake::<Gc9a01>();
+    fill(&mut round, ms(220), [0, 300, 0, 300], &[0xf8, 0x00]);
+    assert!(round.frame().iter().all(|byte| *byte == 0));
+    assert_eq!(round.broke(), [ProtocolRule::Command]);
+}
+
+/// With MV set the ILI9341 steps the page first (8.2.34). The GC9A01 steps the column first (5.2).
+#[test]
+fn mv_steps_the_page_on_the_ili9341_and_the_column_on_the_gc9a01() {
+    let pixels = [0xf8, 0x00, 0x07, 0xe0, 0x00, 0x1f, 0xff, 0xff];
+    let mut ili = awake::<Ili9341>();
+    ili.command(ms(220), MADCTL, &[MV]);
+    fill(&mut ili, ms(220), [10, 20, 11, 21], &pixels);
+    let frame = ili.frame();
+    assert_eq!(pixel(&frame, 20, 10), [0xf8, 0x00]);
+    assert_eq!(pixel(&frame, 21, 10), [0x07, 0xe0]);
+    assert_eq!(pixel(&frame, 20, 11), [0x00, 0x1f]);
+    assert_eq!(pixel(&frame, 21, 11), [0xff, 0xff]);
+
+    let mut round = awake::<Gc9a01>();
+    round.command(ms(220), MADCTL, &[MV]);
+    fill(&mut round, ms(220), [10, 20, 11, 21], &pixels);
+    let frame = round.frame();
+    assert_eq!(pixel(&frame, 20, 10), [0xf8, 0x00]);
+    assert_eq!(pixel(&frame, 20, 11), [0x07, 0xe0]);
+    assert_eq!(pixel(&frame, 21, 10), [0x00, 0x1f]);
+    assert_eq!(pixel(&frame, 21, 11), [0xff, 0xff]);
+}
+
+#[test]
+fn my_mirrors_inside_each_rows_frame_memory() {
+    let mut ili = awake::<Ili9341>();
+    ili.command(ms(220), MADCTL, &[MY]);
+    fill(&mut ili, ms(220), [0, 0, 0, 0], &[0x12, 0x34]);
+    assert_eq!(pixel(&ili.frame(), 0, 319), [0x12, 0x34]);
+
+    let mut round = awake::<Gc9a01>();
+    round.command(ms(220), MADCTL, &[MY]);
+    fill(&mut round, ms(220), [0, 0, 0, 0], &[0x12, 0x34]);
+    assert_eq!(pixel(&round.frame(), 0, 239), [0x12, 0x34]);
+}
+
+#[test]
+fn an_ili9341_command_inside_5_ms_warns_once_and_still_runs() {
+    let mut core = power::<Ili9341>();
+    core.command(ms(1), MADCTL, &[MY]);
+    core.command(ms(2), COLMOD, &[0x55]);
+    assert_eq!(core.broke(), [ProtocolRule::Timing]);
+    assert_eq!(setting(&core, "madctl"), u32::from(MY));
+    assert_eq!(setting(&core, "colmod"), 0x55);
+}
+
+#[test]
+fn a_gc9a01_takes_a_command_after_power_on_and_warns_once_inside_5_ms_of_slpout() {
+    let mut core = power::<Gc9a01>();
+    core.command(ms(1), MADCTL, &[MY]);
+    core.command(ms(1), SLPOUT, &[]);
+    assert!(core.broke().is_empty());
+    core.command(ms(2), COLMOD, &[0x55]);
+    core.command(ms(3), DISPON, &[]);
+    assert_eq!(core.broke(), [ProtocolRule::Timing]);
+    assert_eq!(setting(&core, "colmod"), 0x55);
+    assert!(core.panel().on);
+}
+
+fn keeps_its_pixel_through_sleep_and_reset<C: Sheet>() {
+    let mut core = awake::<C>();
+    fill(&mut core, ms(220), [120, 120, 120, 120], &[0xf8, 0x00]);
+    core.command(ms(220), MADCTL, &[MY]);
+    core.command(ms(400), SLPIN, &[]);
+    assert_eq!(pixel(&core.frame(), 120, 120), [0xf8, 0x00]);
+    assert!(core.panel().asleep);
+    assert_eq!(rgba(&shown(&core), 240, 120, 120), [0, 0, 0, 255]);
+    core.set(ms(410), false, false, true);
+    assert_eq!(pixel(&core.frame(), 120, 120), [0xf8, 0x00]);
+    assert_eq!(setting(&core, "madctl"), 0);
+    assert_eq!(setting(&core, "colmod"), 0x66);
+    assert!(core.broke().is_empty());
+}
+
+#[test]
+fn sleep_and_hardware_reset_keep_each_rows_frame_memory() {
+    keeps_its_pixel_through_sleep_and_reset::<Ili9341>();
+    keeps_its_pixel_through_sleep_and_reset::<Gc9a01>();
+}
+
+/// A software reset while asleep does not add the 120 ms (8.2.2). One while awake does.
+/// MADCTL and COLMOD stay (8.2.29 and 8.2.33, SW reset is "no change").
+#[test]
+fn an_ili9341_swreset_keeps_madctl_and_holds_slpout_only_when_it_was_awake() {
+    let mut asleep = power::<Ili9341>();
+    asleep.command(ms(200), MADCTL, &[MY]);
+    asleep.command(ms(200), COLMOD, &[0x55]);
+    asleep.command(ms(200), SWRESET, &[]);
+    asleep.command(ms(210), SLPOUT, &[]);
+    assert!(asleep.broke().is_empty());
+    assert_eq!(setting(&asleep, "madctl"), u32::from(MY));
+    assert_eq!(setting(&asleep, "colmod"), 0x55);
+
+    let mut awake = awake::<Ili9341>();
+    awake.command(ms(300), MADCTL, &[MY]);
+    awake.command(ms(400), SWRESET, &[]);
+    awake.command(ms(410), SLPOUT, &[]);
+    assert_eq!(awake.broke(), [ProtocolRule::Timing]);
+    assert_eq!(setting(&awake, "madctl"), u32::from(MY));
+    assert_eq!(setting(&awake, "colmod"), 0x55);
+    assert!(!awake.panel().on);
+}
+
+/// `01h` is not in the command list (6.1), so it is stored and the registers stay.
+#[test]
+fn a_gc9a01_software_reset_byte_does_not_reset() {
+    let mut core = awake::<Gc9a01>();
+    core.command(ms(300), MADCTL, &[MY]);
+    core.command(ms(300), SWRESET, &[]);
+    assert!(core.broke().is_empty());
+    assert_eq!(setting(&core, "madctl"), u32::from(MY));
+    assert_eq!(setting(&core, "colmod"), 0x55);
+    assert!(core.panel().on);
+    assert_eq!(core.panel().registers, 1);
+}
+
+/// Power-on column end is `013Fh` (6.2.11). A pixel at column 240 is past the 240-wide RAM.
+/// Hardware reset sets the column end to `00EFh` and COLMOD back to `66h`, and keeps the pixel.
+#[test]
+fn a_gc9a01_powers_on_with_column_end_013f_and_a_reset_restores_66h() {
+    let mut core = power::<Gc9a01>();
+    core.command(ms(1), COLMOD, &[0x55]);
+    let mut bytes = vec![0; 241 * 2];
+    bytes[239 * 2] = 0xf8;
+    bytes[239 * 2 + 1] = 0x00;
+    bytes[240 * 2] = 0x07;
+    bytes[240 * 2 + 1] = 0xe0;
+    core.command(ms(1), RAMWR, &[]);
+    core.data(ms(1), &bytes, Cs::Released);
+    assert_eq!(pixel(&core.frame(), 239, 0), [0xf8, 0x00]);
+    assert_eq!(pixel(&core.frame(), 0, 1), [0, 0]);
+    assert_eq!(core.broke(), [ProtocolRule::Command]);
+
+    core.set(ms(2), false, false, true);
+    assert_eq!(pixel(&core.frame(), 239, 0), [0xf8, 0x00]);
+    assert_eq!(setting(&core, "colmod"), 0x66);
+    core.set(ms(3), false, true, true);
+    core.command(ms(3), RAMWR, &[]);
+    core.data(ms(3), &[0x00, 0x1f], Cs::Released);
+    assert_eq!(pixel(&core.frame(), 0, 0), [0, 0]);
+    assert!(core.broke().contains(&ProtocolRule::PixelFormat));
+}
+
+#[test]
+fn an_ili9341_and_a_gc9a01_part_take_the_st7789_pins() {
+    let parse = |kind: &str| {
+        let json = String::from_utf8(part_json(""))
+            .unwrap()
+            .replace("\"kind\": \"st7789\"", &format!("\"kind\": \"{kind}\""));
+        crate::netlist::parse(json.as_bytes()).unwrap_or_else(|errors| panic!("{kind}: {errors:?}"))
+    };
+    let glass = |netlist: &crate::netlist::Netlist| {
+        let (_, part) = netlist.parts().next().unwrap();
+        match &part.model {
+            crate::netlist::Model::Chip(
+                crate::netlist::Chip::Ili9341(panel) | crate::netlist::Chip::Gc9a01(panel),
+            ) => panel.glass,
+            other => panic!("lcd1 is a tft, {other:?}"),
+        }
+    };
+    let ili = glass(&parse("ili9341"));
+    assert_eq!((ili.width, ili.height), (240, 320));
+    let round = glass(&parse("gc9a01"));
+    assert_eq!((round.width, round.height), (240, 240));
+    let past = String::from_utf8(part_json(
+        r#", "glass": { "x": 0, "y": 0, "width": 240, "height": 320 }"#,
+    ))
+    .unwrap()
+    .replace("\"kind\": \"st7789\"", "\"kind\": \"gc9a01\"");
+    assert!(crate::netlist::parse(past.as_bytes()).is_err());
 }
