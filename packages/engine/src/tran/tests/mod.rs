@@ -28,3 +28,4 @@ mod session;
 mod spi;
 mod spi_records;
 mod steps;
+mod tft;

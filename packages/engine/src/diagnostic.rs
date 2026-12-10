@@ -375,10 +375,16 @@ pub enum ProtocolRule {
     /// An `mpu6050` took a write that turns on a self-test, which is not modelled. The axes read
     /// their inputs.
     SelfTest,
+    /// A TFT controller took a command inside a wait its sheet sets after a reset, `SWRESET`,
+    /// `SLPIN` or `SLPOUT`. The command still runs.
+    Timing,
+    /// A TFT controller took a transaction it cannot read on 4-wire SPI: a phase on more than
+    /// one lane, data on more than one lane, or bits that are not whole bytes.
+    Bus,
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 32] = [
+    pub(crate) const ALL: [ProtocolRule; 34] = [
         ProtocolRule::Command,
         ProtocolRule::PixelFormat,
         ProtocolRule::SdaWhileSclHigh,
@@ -411,6 +417,8 @@ impl ProtocolRule {
         ProtocolRule::Interrupt,
         ProtocolRule::LowPower,
         ProtocolRule::SelfTest,
+        ProtocolRule::Timing,
+        ProtocolRule::Bus,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -453,6 +461,8 @@ impl ProtocolRule {
             "interrupt" => Some(ProtocolRule::Interrupt),
             "low_power" => Some(ProtocolRule::LowPower),
             "self_test" => Some(ProtocolRule::SelfTest),
+            "timing" => Some(ProtocolRule::Timing),
+            "bus" => Some(ProtocolRule::Bus),
             _ => None,
         }
     }
@@ -2092,6 +2102,18 @@ impl Diagnostic {
                 format!(
                     "{part} ignored a TRIG pulse shorter than 10 us, breaking rule {} at {} ps, the first time",
                     rule_text(&ProtocolRule::TriggerWidth),
+                    at.as_ps()
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::Timing,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} ran a command that came inside a wait its datasheet sets, earlier than the sheet allows, breaking rule {} at {} ps, the first time",
+                    rule_text(&ProtocolRule::Timing),
                     at.as_ps()
                 )
             }

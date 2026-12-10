@@ -1,6 +1,6 @@
 //! What an `st77916`'s glass shows: its frame memory as visible pixels on a round panel.
 
-use crate::display::Flags;
+use crate::display::{Flags, widen};
 
 use super::{HEIGHT, WIDTH};
 
@@ -61,18 +61,6 @@ fn on_glass(x: usize, y: usize) -> bool {
     let offset = |k: usize| 2 * i32::try_from(k).expect("a column fits") + 1 - diameter;
     let (dx, dy) = (offset(x), offset(y));
     dx * dx + dy * dy <= diameter * diameter
-}
-
-/// RGB565 to 8 bits a channel by bit replication: a channel's top bits repeat below it. 0 stays
-/// 0, full scale reaches 255, and every value lands within one of `value * 255 / full scale`,
-/// with no table and no division.
-fn widen(pixel: u16) -> [u8; 3] {
-    let [red, green, blue] = [pixel >> 11, pixel >> 5 & 0x3f, pixel & 0x1f].map(|c| c as u8);
-    [
-        red << 3 | red >> 2,
-        green << 2 | green >> 4,
-        blue << 3 | blue >> 2,
-    ]
 }
 
 #[cfg(test)]
@@ -206,27 +194,5 @@ mod tests {
         assert_eq!(at(&pixels, 0, 166), [0; 4]);
         let count = (0..W * H).filter(|k| opaque(k % W, k / W)).count();
         assert_eq!(count, 101780);
-    }
-
-    /// Each red and blue value of 5 bits and each green value of 6 bits widens to within one of
-    /// its exact share of 255, from 0 to 255, rising with the value. Half scale pins the rule.
-    #[test]
-    fn each_channel_widens_by_bit_replication() {
-        let widened = |channel: usize, full: u16, shift: u16| -> Vec<u8> {
-            (0..=full).map(|v| widen(v << shift)[channel]).collect()
-        };
-        for (channel, full, shift) in [(0, 31, 11), (1, 63, 5), (2, 31, 0)] {
-            let values = widened(channel, full, shift);
-            assert_eq!((values[0], values[usize::from(full)]), (0, 255));
-            assert!(values.windows(2).all(|pair| pair[0] < pair[1]));
-            for (v, &got) in values.iter().enumerate() {
-                let exact = v as f64 * 255.0 / f64::from(full);
-                assert!(
-                    (f64::from(got) - exact).abs() < 1.0,
-                    "{channel}: {v} gave {got}"
-                );
-            }
-        }
-        assert_eq!(widen(0x8410), [0x84, 0x82, 0x84]);
     }
 }
