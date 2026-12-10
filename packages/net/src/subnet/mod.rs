@@ -1148,7 +1148,7 @@ pub(crate) mod tests {
                 "{request:02x?}"
             );
             for len in 0..request.len() {
-                let _ = answer(
+                let outcome = answer(
                     &subnet,
                     &http,
                     &LeafCerts::default(),
@@ -1159,6 +1159,13 @@ pub(crate) mod tests {
                     ROUTER,
                     &request[..len],
                 );
+                // Shorter than an LLC/SNAP header, an EtherType and a minimum IPv4 or ARP body.
+                if len < 14 {
+                    assert!(
+                        outcome.frames.is_empty(),
+                        "a {len}-byte prefix produced a frame"
+                    );
+                }
             }
         }
         let mut rng = Rng(0x2545_f491_4f6c_dd1d);
