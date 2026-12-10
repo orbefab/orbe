@@ -1,0 +1,741 @@
+use orbe_model::{Cs, Device, Drawn, Fields, Lanes, Miso, Panel, Spi, SpiPhase, Stop, Time, View};
+
+use super::Port;
+use super::model::{
+    BGR, CASET, COLMOD, DISPON, INVON, LCMCTRL, MADCTL, MH, ML, MV, MX, MY, NOP, OUTPUTS, RAMWR,
+    RAMWRC, RASET, SLPIN, SLPOUT, SWRESET, St7789, VSCRDEF, VSCRSADD,
+};
+use crate::active::native::{Env, Hosted, Native};
+use crate::active::{duty, spi};
+use crate::diagnostic::ProtocolRule;
+use crate::link::{Answers, LinkRow, Record, RecordKind, SpiNets};
+use crate::netlist::NetId;
+use crate::world::World;
+
+const W: usize = 240;
+const ROW_BYTES: usize = W * 2;
+const MS: u64 = 1_000_000_000;
+
+/// `DIN`'s net.
+const DIN: NetId = NetId::GROUND;
+
+/// A pixel write the panel reported, with its time.
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    at: Time,
+    window: [u16; 4],
+    bytes: u64,
+}
+
+/// The controller behind its SPI engine and its PWM pin, its watch levels, and the rows it
+/// reported so far.
+struct Core {
+    native: Native<St7789, Port>,
+    levels: [bool; 3],
+    rows: Vec<Row>,
+}
+
+impl Core {
+    fn new(miso: bool) -> Core {
+        let bus = spi::Bus {
+            data: [DIN; 4],
+            reset: Some(super::model::WATCH_RST),
+            miso,
+        };
+        Core {
+            native: Native::new(
+                St7789::new(&Fields::NONE).unwrap(),
+                (spi::Engine::new(bus), duty::Pin),
+                OUTPUTS,
+            ),
+            levels: [false, true, false],
+            rows: Vec::new(),
+        }
+    }
+
+    fn set(&mut self, at: Time, dc: bool, rst: bool, vcc: bool) {
+        self.levels = [dc, rst, vcc];
+        let levels = self.levels;
+        self.native
+            .input(Env::world_only(&World::default()), at, &levels);
+    }
+
+    fn dc(&mut self, at: Time, dc: bool) {
+        if self.levels[0] != dc {
+            let [_, rst, vcc] = self.levels;
+            self.set(at, dc, rst, vcc);
+        }
+    }
+
+    fn take(&mut self, at: Time, record: LinkRow) {
+        self.native.take(
+            Env::world_only(&World::default()),
+            at,
+            &[record],
+            &mut Answers::default(),
+        );
+        let rows = &mut self.rows;
+        self.native.drain_rows(&mut |at, drawn: Drawn| {
+            rows.push(Row {
+                at,
+                window: [drawn.x0, drawn.y0, drawn.x1, drawn.y1],
+                bytes: drawn.bytes,
+            });
+        });
+    }
+
+    /// `bytes` with `DC` low, then `params` with `DC` high, each its own transaction that
+    /// releases `CS`.
+    fn command(&mut self, at: Time, command: u8, params: &[u8]) {
+        self.dc(at, false);
+        self.take(at, record(&[command], Cs::Released));
+        if !params.is_empty() {
+            self.dc(at, true);
+            self.take(at, record(params, Cs::Released));
+        }
+    }
+
+    fn data(&mut self, at: Time, bytes: &[u8], cs: Cs) {
+        self.dc(at, true);
+        self.take(at, record(bytes, cs));
+    }
+
+    fn run_until(&mut self, limit: Time) -> Option<Stop> {
+        self.native
+            .run_until(Env::world_only(&World::default()), limit)
+    }
+
+    fn panel(&self) -> Panel {
+        let View::Screen { panel, .. } = self.native.view() else {
+            panic!("a panel shows a screen");
+        };
+        panel
+    }
+
+    fn frame(&self) -> Vec<u8> {
+        let View::Screen { frame, .. } = self.native.view() else {
+            panic!("a panel shows a screen");
+        };
+        frame.to_vec()
+    }
+
+    fn broke(&self) -> Vec<ProtocolRule> {
+        self.native
+            .broke()
+            .into_iter()
+            .map(|(rule, _)| rule)
+            .collect()
+    }
+
+    fn broke_at(&self, rule: ProtocolRule) -> Option<Time> {
+        self.native
+            .broke()
+            .into_iter()
+            .find_map(|(broke, at)| (broke == rule).then_some(at))
+    }
+}
+
+fn ms(count: u64) -> Time {
+    Time::from_ps(count * MS)
+}
+
+fn record(bytes: &[u8], cs: Cs) -> LinkRow {
+    shaped(Vec::new(), Lanes::One, bytes, cs, Miso::None, Some(DIN))
+}
+
+fn shaped(
+    phases: Vec<SpiPhase>,
+    lanes: Lanes,
+    bytes: &[u8],
+    cs: Cs,
+    miso: Miso,
+    d1: Option<NetId>,
+) -> LinkRow {
+    LinkRow {
+        sender: 0,
+        record: Record {
+            seq: 0,
+            start: Time::ZERO,
+            end: Time::ZERO,
+            peripheral: "SPI2",
+            pin: "CS",
+            kind: RecordKind::Spi {
+                spi: Spi {
+                    phases,
+                    lanes,
+                    data: bytes.into(),
+                    clock_hz: 1,
+                    cs,
+                    miso,
+                },
+                nets: SpiNets {
+                    cs: Some(DIN),
+                    sclk: Some(DIN),
+                    data: [Some(DIN), d1, Some(DIN), Some(DIN)],
+                },
+                pins: crate::link::SpiPinNames::default(),
+            },
+        },
+    }
+}
+
+fn window(command: u8, start: u16, end: u16) -> (u8, [u8; 4]) {
+    let [s0, s1] = start.to_be_bytes();
+    let [e0, e1] = end.to_be_bytes();
+    (command, [s0, s1, e0, e1])
+}
+
+fn pixel(frame: &[u8], x: usize, y: usize) -> [u8; 2] {
+    frame[y * ROW_BYTES + x * 2..][..2].try_into().unwrap()
+}
+
+/// Powered at 0 with `RST` high, then the stock wait: `SLPOUT` at 120 ms, COLMOD 16 bits and
+/// `DISPON` at 130 ms, and the glass awake from 125 ms.
+fn ready() -> Core {
+    let mut core = Core::new(false);
+    core.set(Time::ZERO, false, true, true);
+    core.command(ms(120), SLPOUT, &[]);
+    core.command(ms(130), COLMOD, &[0x55]);
+    core.command(ms(130), DISPON, &[]);
+    assert_eq!(core.run_until(ms(130)).map(|stop| stop.at), Some(ms(125)));
+    assert_eq!(core.run_until(ms(130)), None);
+    core
+}
+
+/// Pixels `pixels` into columns `x0` to `x1` and rows `y0` to `y1` at `at`.
+fn fill(core: &mut Core, at: Time, area: [u16; 4], pixels: &[u8]) {
+    let (caset, columns) = window(CASET, area[0], area[2]);
+    let (raset, rows) = window(RASET, area[1], area[3]);
+    core.command(at, caset, &columns);
+    core.command(at, raset, &rows);
+    core.command(at, RAMWR, &[]);
+    core.data(at, pixels, Cs::Released);
+}
+
+#[test]
+fn a_stock_start_draws_its_window_and_breaks_no_rule() {
+    let mut core = ready();
+    fill(
+        &mut core,
+        ms(140),
+        [10, 20, 11, 20],
+        &[0xf8, 0x00, 0x07, 0xe0],
+    );
+    let frame = core.frame();
+    assert_eq!(pixel(&frame, 10, 20), [0xf8, 0x00]);
+    assert_eq!(pixel(&frame, 11, 20), [0x07, 0xe0]);
+    assert_eq!(
+        core.rows,
+        [Row {
+            at: ms(140),
+            window: [10, 20, 11, 20],
+            bytes: 4
+        }]
+    );
+    let panel = core.panel();
+    assert!(panel.on && !panel.asleep && !panel.reset);
+    assert_eq!(core.broke(), []);
+}
+
+/// MV exchanges the column and the row, and then MX and MY mirror the frame memory's column
+/// and row, as the sheet's Figure 33 lays out each of the eight settings.
+#[test]
+fn madctl_exchanges_and_then_mirrors_in_the_frame_memory() {
+    let cases = [
+        (0, (0, 0)),
+        (MY, (0, 319)),
+        (MX, (239, 0)),
+        (MX | MY, (239, 319)),
+        (MV, (0, 0)),
+        (MV | MY, (0, 319)),
+        (MV | MX, (239, 0)),
+        (MV | MX | MY, (239, 319)),
+    ];
+    for (madctl, (x, y)) in cases {
+        let mut core = ready();
+        core.command(ms(140), MADCTL, &[madctl]);
+        fill(&mut core, ms(140), [0, 0, 1, 0], &[0x12, 0x34, 0x56, 0x78]);
+        let frame = core.frame();
+        assert_eq!(pixel(&frame, x, y), [0x12, 0x34], "madctl {madctl:#04x}");
+        // The second pixel of the row goes one column on, which MV makes the next row.
+        let (x2, y2) = match (madctl & MV != 0, madctl & MX != 0, madctl & MY != 0) {
+            (false, mx, _) => (if mx { x - 1 } else { x + 1 }, y),
+            (true, _, my) => (x, if my { y - 1 } else { y + 1 }),
+        };
+        assert_eq!(pixel(&frame, x2, y2), [0x56, 0x78], "madctl {madctl:#04x}");
+    }
+}
+
+/// Adafruit's stock start sets the column end to 240 and the row end to 320, one past the frame
+/// memory, which the sheet keeps. Only a pixel that lands past it is dropped, and breaks
+/// `command`.
+#[test]
+fn a_window_end_past_the_frame_memory_is_kept_and_only_a_pixel_past_it_is_dropped() {
+    let mut core = ready();
+    let (caset, columns) = window(CASET, 0, 240);
+    let (raset, rows) = window(RASET, 0, 320);
+    core.command(ms(140), caset, &columns);
+    core.command(ms(140), raset, &rows);
+    assert_eq!(core.broke(), []);
+    fill(&mut core, ms(141), [238, 5, 240, 5], &[1, 1, 2, 2, 3, 3]);
+    let frame = core.frame();
+    assert_eq!(pixel(&frame, 238, 5), [1, 1]);
+    assert_eq!(pixel(&frame, 239, 5), [2, 2]);
+    assert_eq!(
+        pixel(&frame, 0, 6),
+        [0, 0],
+        "a pixel past the edge does not wrap"
+    );
+    assert_eq!(core.broke_at(ProtocolRule::Command), Some(ms(141)));
+}
+
+#[test]
+fn a_window_whose_start_passes_its_end_breaks_command_and_keeps_the_last() {
+    let mut core = ready();
+    core.command(ms(140), CASET, &[0, 9, 0, 5]);
+    assert_eq!(core.broke_at(ProtocolRule::Command), Some(ms(140)));
+    core.command(ms(141), RAMWR, &[]);
+    core.data(ms(141), &[7, 7], Cs::Released);
+    assert_eq!(pixel(&core.frame(), 0, 0), [7, 7]);
+}
+
+/// A command the next command cuts short keeps the parameters it took and the rest at their old
+/// values, as the sheet's transfer break says (8.5).
+#[test]
+fn a_command_cut_short_keeps_the_bytes_it_took_and_breaks_command() {
+    let mut core = ready();
+    core.command(ms(140), CASET, &[0, 5, 0, 9]);
+    core.command(ms(141), CASET, &[0, 7]);
+    core.command(ms(141), RAMWR, &[]);
+    assert_eq!(core.broke_at(ProtocolRule::Command), Some(ms(141)));
+    core.data(ms(142), &[1, 1, 2, 2, 3, 3, 4, 4], Cs::Released);
+    let frame = core.frame();
+    assert_eq!(pixel(&frame, 7, 0), [1, 1]);
+    assert_eq!(pixel(&frame, 9, 0), [3, 3]);
+    assert_eq!(pixel(&frame, 7, 1), [4, 4], "the window is columns 7 to 9");
+}
+
+/// A release of `CS` pauses a command: its parameters and its pixels go on in the next
+/// transaction, a pixel split across the two joins, and each release reports a row.
+#[test]
+fn a_release_of_cs_pauses_parameters_and_pixels() {
+    let mut core = ready();
+    core.dc(ms(140), false);
+    core.take(ms(140), record(&[CASET], Cs::Released));
+    core.data(ms(140), &[0, 3], Cs::Released);
+    core.data(ms(140), &[0, 4], Cs::Released);
+    core.command(ms(140), RAMWR, &[]);
+    core.data(ms(141), &[0xaa, 0xbb, 0xcc], Cs::Released);
+    core.data(ms(142), &[0xdd], Cs::Held);
+    core.data(ms(143), &[], Cs::Released);
+    core.command(ms(144), NOP, &[]);
+    let frame = core.frame();
+    assert_eq!(pixel(&frame, 3, 0), [0xaa, 0xbb]);
+    assert_eq!(pixel(&frame, 4, 0), [0xcc, 0xdd]);
+    let rows: Vec<(Time, u64)> = core.rows.iter().map(|row| (row.at, row.bytes)).collect();
+    assert_eq!(rows, [(ms(141), 3), (ms(143), 1)]);
+    assert_eq!(core.rows[0].window, [3, 0, 4, 319]);
+    assert_eq!(core.broke(), []);
+}
+
+/// Pixels held with `CS` low and closed by the next command report their row there.
+#[test]
+fn the_next_command_closes_a_held_pixel_write_with_its_row() {
+    let mut core = ready();
+    fill(&mut core, ms(140), [0, 0, 0, 0], &[]);
+    core.data(ms(141), &[5, 5], Cs::Held);
+    assert_eq!(core.rows, []);
+    core.dc(ms(142), false);
+    core.take(ms(142), record(&[NOP], Cs::Released));
+    assert_eq!(
+        core.rows,
+        [Row {
+            at: ms(142),
+            window: [0, 0, 0, 0],
+            bytes: 2
+        }]
+    );
+}
+
+#[test]
+fn ramwrc_continues_from_where_ramwr_stopped() {
+    let mut core = ready();
+    fill(&mut core, ms(140), [0, 0, 2, 0], &[1, 1]);
+    core.command(ms(141), RAMWRC, &[]);
+    core.data(ms(141), &[2, 2, 3, 3], Cs::Released);
+    let frame = core.frame();
+    assert_eq!(
+        [0, 1, 2].map(|x| pixel(&frame, x, 0)),
+        [[1, 1], [2, 2], [3, 3]]
+    );
+}
+
+#[test]
+fn a_command_inside_the_5_ms_after_a_reset_breaks_timing_and_still_runs() {
+    let mut core = Core::new(false);
+    core.set(Time::ZERO, false, true, true);
+    core.set(ms(1), false, false, true);
+    core.set(ms(2), false, true, true);
+    core.command(ms(6), MADCTL, &[MX]);
+    assert_eq!(core.broke_at(ProtocolRule::Timing), Some(ms(6)));
+    assert_eq!(core.panel().settings.get("madctl"), Some(u32::from(MX)));
+}
+
+/// `SLPOUT` 10 ms after the reset ends is early. It runs, and the glass keeps its sleep
+/// picture until 120 ms after the reset, past `SLPOUT`'s own 5 ms.
+#[test]
+fn an_early_slpout_keeps_the_glass_asleep_until_120_ms_after_the_reset() {
+    let mut core = Core::new(false);
+    core.set(Time::ZERO, false, false, true);
+    core.set(ms(1), false, true, true);
+    core.command(ms(11), SLPOUT, &[]);
+    core.command(ms(20), COLMOD, &[0x55]);
+    core.command(ms(20), DISPON, &[]);
+    assert_eq!(core.broke_at(ProtocolRule::Timing), Some(ms(11)));
+    assert_eq!(core.run_until(ms(100)), None);
+    assert!(core.panel().asleep);
+    fill(&mut core, ms(100), [0, 0, 0, 0], &[9, 9]);
+    assert_eq!(
+        pixel(&core.frame(), 0, 0),
+        [9, 9],
+        "the frame memory still takes pixels"
+    );
+    assert_eq!(core.run_until(ms(200)).map(|stop| stop.at), Some(ms(121)));
+    assert!(!core.panel().asleep);
+}
+
+#[test]
+fn slpin_within_120_ms_of_slpout_breaks_timing_and_sleeps_the_glass() {
+    let mut core = ready();
+    assert_eq!(core.broke(), []);
+    core.command(ms(200), SLPIN, &[]);
+    assert_eq!(core.broke_at(ProtocolRule::Timing), Some(ms(200)));
+    assert!(core.panel().asleep);
+    core.command(ms(203), NOP, &[]);
+    assert_eq!(core.native.broke().len(), 1, "one rule, at its first time");
+}
+
+#[test]
+fn swreset_in_sleep_holds_slpout_for_120_ms_and_keeps_madctl_and_colmod() {
+    let mut core = ready();
+    core.command(ms(300), MADCTL, &[MV]);
+    core.command(ms(300), SWRESET, &[]);
+    let panel = core.panel();
+    assert!(panel.asleep && !panel.on);
+    assert_eq!(panel.settings.get("madctl"), Some(u32::from(MV)));
+    assert_eq!(panel.settings.get("colmod"), Some(0x55));
+    // That SWRESET came out of sleep, so SLPOUT need not wait 120 ms from it.
+    core.command(ms(312), SLPOUT, &[]);
+    assert_eq!(core.broke(), []);
+    // One in sleep holds SLPOUT for 120 ms.
+    core.command(ms(440), SLPIN, &[]);
+    core.command(ms(450), SWRESET, &[]);
+    core.command(ms(460), SLPOUT, &[]);
+    assert_eq!(core.broke_at(ProtocolRule::Timing), Some(ms(460)));
+    // The window is the whole frame memory as MV lays it out, 320 columns by 240 rows.
+    core.command(ms(500), RAMWR, &[]);
+    let mut pixels = vec![0; 320 * 2];
+    pixels.extend([6, 6]);
+    core.data(ms(500), &pixels, Cs::Released);
+    assert_eq!(pixel(&core.frame(), 1, 0), [6, 6]);
+}
+
+/// `SWRESET` cannot come during the sleep out sequence, the 120 ms after `SLPOUT`. One that does
+/// breaks `timing` and still resets. One after that sequence breaks nothing.
+#[test]
+fn swreset_during_the_sleep_out_sequence_breaks_timing_and_still_resets() {
+    let mut core = ready();
+    core.command(ms(200), MADCTL, &[MX]);
+    core.command(ms(200), SWRESET, &[]);
+    assert_eq!(core.broke_at(ProtocolRule::Timing), Some(ms(200)));
+    let panel = core.panel();
+    assert!(panel.asleep && !panel.on);
+    assert_eq!(panel.settings.get("madctl"), Some(u32::from(MX)));
+
+    let mut core = ready();
+    core.command(ms(240), SWRESET, &[]);
+    assert_eq!(core.broke(), []);
+}
+
+/// The supply under the controller's floor loses the frame memory and resets the registers.
+/// Records then take nothing, and the next rise starts the waits again.
+#[test]
+fn a_power_loss_under_a_lit_glass_darkens_it_and_loses_the_frame_memory() {
+    let mut core = ready();
+    fill(&mut core, ms(140), [0, 0, 0, 0], &[0xff, 0xff]);
+    assert!(core.panel().on);
+    core.set(ms(150), true, true, false);
+    let panel = core.panel();
+    assert!(!panel.on && panel.asleep);
+    assert!(core.frame().iter().all(|&byte| byte == 0));
+    core.command(ms(160), DISPON, &[]);
+    assert!(!core.panel().on, "an unpowered controller takes nothing");
+    core.set(ms(170), false, true, true);
+    let panel = core.panel();
+    assert!(!panel.on && panel.asleep && !panel.inverted);
+    assert_eq!(panel.settings.get("colmod"), Some(0x06));
+    core.command(ms(171), DISPON, &[]);
+    assert_eq!(core.broke_at(ProtocolRule::Timing), Some(ms(171)));
+}
+
+#[test]
+fn rst_low_resets_the_registers_and_keeps_the_frame_memory() {
+    let mut core = ready();
+    fill(&mut core, ms(140), [0, 0, 0, 0], &[0x12, 0x34]);
+    core.command(ms(141), INVON, &[]);
+    core.set(ms(150), false, false, true);
+    let panel = core.panel();
+    assert!(panel.reset && panel.asleep && !panel.on && !panel.inverted);
+    assert_eq!(pixel(&core.frame(), 0, 0), [0x12, 0x34]);
+}
+
+#[test]
+fn a_read_command_breaks_read_and_its_bytes_are_skipped() {
+    let mut core = ready();
+    core.command(ms(140), 0x04, &[MADCTL, 0x60]);
+    assert_eq!(core.broke(), [ProtocolRule::Read]);
+    assert_eq!(core.panel().settings.get("madctl"), Some(0));
+}
+
+#[test]
+fn a_scroll_that_moves_the_picture_breaks_scroll() {
+    let mut core = ready();
+    core.command(ms(140), VSCRDEF, &[0, 0, 1, 0x40, 0, 0]);
+    core.command(ms(140), VSCRSADD, &[0, 0]);
+    assert_eq!(
+        core.broke(),
+        [],
+        "a start at the top fixed area scrolls nothing"
+    );
+    core.command(ms(141), VSCRSADD, &[0, 10]);
+    assert_eq!(core.broke_at(ProtocolRule::Scroll), Some(ms(141)));
+    assert_eq!(core.panel().registers, 2);
+}
+
+#[test]
+fn pixels_at_the_reset_pixel_format_are_dropped() {
+    let mut core = Core::new(false);
+    core.set(Time::ZERO, false, true, true);
+    fill(&mut core, ms(10), [0, 0, 0, 0], &[1, 2]);
+    assert_eq!(core.broke(), [ProtocolRule::PixelFormat]);
+    assert_eq!(pixel(&core.frame(), 0, 0), [0, 0]);
+    assert_eq!(core.rows, []);
+}
+
+/// ML and MH change the order the glass refreshes in, which the model does not run. Each is
+/// stored, moves no pixel, and breaks `command`.
+#[test]
+fn a_madctl_refresh_order_bit_is_stored_moves_no_pixel_and_breaks_command() {
+    for bit in [ML, MH] {
+        let mut core = ready();
+        core.command(ms(140), MADCTL, &[bit]);
+        assert_eq!(
+            core.broke_at(ProtocolRule::Command),
+            Some(ms(140)),
+            "{bit:#04x}"
+        );
+        assert_eq!(core.panel().settings.get("madctl"), Some(u32::from(bit)));
+        fill(&mut core, ms(141), [0, 0, 0, 0], &[0xf8, 0x00]);
+        let panel = crate::display::panel(core.native.shows(), core.native.view());
+        let pixels = super::glass(&panel, &core.frame());
+        assert_eq!(pixels[..4], [255, 0, 0, 255], "{bit:#04x}");
+    }
+}
+
+/// LCMCTRL's `XMV` flips MV while it differs from its reset value, so a MADCTL of 0 exchanges.
+/// `XBGR` stays in the settings for the glass. `XGS` flips the gate scan, which breaks
+/// `command`.
+#[test]
+fn lcmctrl_flips_madctl_and_an_xgs_breaks_command() {
+    let mut core = ready();
+    core.command(ms(140), LCMCTRL, &[0x2c ^ 0x02 ^ 0x20]);
+    fill(&mut core, ms(140), [0, 0, 1, 0], &[1, 1, 2, 2]);
+    let frame = core.frame();
+    assert_eq!(pixel(&frame, 0, 1), [2, 2]);
+    assert_eq!(core.panel().settings.get("lcmctrl"), Some(0x0e));
+    assert_eq!(core.broke(), []);
+    core.command(ms(141), LCMCTRL, &[0x2d]);
+    assert_eq!(core.broke(), [ProtocolRule::Command]);
+}
+
+/// The stock TFT_eSPI start writes LCMCTRL `0Ch`, which flips the colour order: its MADCTL
+/// `08h` on a 240 by 240 glass then shows red as red.
+#[test]
+fn the_tft_espi_lcmctrl_and_bgr_show_a_colour_as_written() {
+    let mut core = ready();
+    core.command(ms(140), LCMCTRL, &[0x0c]);
+    core.command(ms(140), MADCTL, &[BGR]);
+    fill(&mut core, ms(141), [0, 0, 0, 0], &[0xf8, 0x00]);
+    let panel = crate::display::panel(core.native.shows(), core.native.view());
+    let pixels = super::glass(&panel, &core.frame());
+    assert_eq!(pixels[..4], [255, 0, 0, 255]);
+}
+
+#[test]
+fn a_whole_byte_phase_on_one_lane_is_a_command_byte() {
+    let mut core = ready();
+    core.dc(ms(140), false);
+    let phases = vec![SpiPhase {
+        bits: 8,
+        lanes: Lanes::One,
+        value: u32::from(MADCTL),
+    }];
+    core.take(
+        ms(140),
+        shaped(phases, Lanes::One, &[], Cs::Released, Miso::None, Some(DIN)),
+    );
+    core.data(ms(140), &[MY], Cs::Released);
+    assert_eq!(core.panel().settings.get("madctl"), Some(u32::from(MY)));
+    assert_eq!(core.broke(), []);
+}
+
+/// A 9-bit transaction, a command phase of one bit for `DC` and then the byte, is 3-wire SPI,
+/// which the controller does not read on this bus.
+#[test]
+fn a_phase_that_is_not_whole_bytes_breaks_bus_and_runs_nothing() {
+    let mut core = ready();
+    core.dc(ms(140), true);
+    let phases = vec![SpiPhase {
+        bits: 1,
+        lanes: Lanes::One,
+        value: 0,
+    }];
+    core.take(
+        ms(140),
+        shaped(
+            phases,
+            Lanes::One,
+            &[DISPON],
+            Cs::Released,
+            Miso::None,
+            Some(DIN),
+        ),
+    );
+    assert_eq!(core.broke(), [ProtocolRule::Bus]);
+}
+
+/// An Arduino write on the S3 or an AVR is full duplex, so its record reads MISO, here a lane
+/// on no net. The panel has no MISO, so the host reads it, and the panel takes the bytes. A
+/// target that drives MISO takes only a record whose MISO is its own pin.
+#[test]
+fn a_target_with_no_miso_takes_a_full_duplex_write() {
+    for miso in [false, true] {
+        let mut core = Core::new(miso);
+        core.set(Time::ZERO, false, true, true);
+        let duplex = shaped(
+            Vec::new(),
+            Lanes::One,
+            &[INVON],
+            Cs::Released,
+            Miso::Duplex,
+            None,
+        );
+        core.take(ms(10), duplex);
+        assert_eq!(core.panel().inverted, !miso, "miso {miso}");
+    }
+}
+
+#[test]
+fn the_glass_is_a_window_of_the_frame_memory_its_params_place() {
+    let fields = [
+        ("glass_x", orbe_model::Value::Int(0)),
+        ("glass_y", orbe_model::Value::Int(80)),
+        ("glass_width", orbe_model::Value::Int(240)),
+        ("glass_height", orbe_model::Value::Int(240)),
+    ];
+    let panel = St7789::new(&Fields::new(&fields)).unwrap();
+    assert_eq!(
+        panel.shows(),
+        orbe_model::Shows::Screen {
+            kind: "st7789",
+            width: 240,
+            height: 240,
+            format: "rgb565"
+        }
+    );
+    let View::Screen { frame, panel, .. } = panel.view() else {
+        unreachable!()
+    };
+    assert_eq!(frame.len(), 240 * 320 * 2);
+    assert_eq!(panel.settings.get("glass_y"), Some(80));
+    let past = [("glass_y", orbe_model::Value::Int(81)), fields[3]];
+    assert!(St7789::new(&Fields::new(&past)).is_err());
+}
+
+/// An `st7789` part with `extra` fields, beside a source on its supply.
+fn part_json(extra: &str) -> Vec<u8> {
+    format!(
+        r#"{{ "version": 1, "seed": 0, "analysis": {{ "op": {{}} }}, "ground": "gnd",
+          "nets": ["gnd", "v3v3", "cs", "sclk", "din", "dc", "rst"],
+          "parts": [
+            {{ "name": "lcd1", "kind": "st7789",
+              "pins": {{ "VCC": "v3v3", "GND": "gnd", "CS": "cs", "SCLK": "sclk", "DIN": "din",
+                        "DC": "dc", "RST": "rst", "BL": "v3v3" }},
+              "input_threshold": {{ "low": {{ "value": 0.3, "unit": "1" }},
+                                    "high": {{ "value": 0.7, "unit": "1" }} }}{extra} }},
+            {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "v3v3", "n": "gnd" }},
+              "voltage": {{ "value": 3.3, "unit": "V" }} }}
+          ] }}"#
+    )
+    .into_bytes()
+}
+
+fn parsed(extra: &str) -> Result<super::St7789, Vec<crate::diagnostic::Diagnostic>> {
+    let netlist = crate::netlist::parse(&part_json(extra))?;
+    let (_, part) = netlist.parts().next().unwrap();
+    let crate::netlist::Model::Chip(crate::netlist::Chip::St7789(panel)) = &part.model else {
+        panic!("lcd1 is an st7789");
+    };
+    Ok((**panel).clone())
+}
+
+/// With no `glass` the glass is the whole frame memory, and with no `ratings` nothing is rated.
+/// A glass past the frame memory names the field it breaks. `rail_margin` and `supply_voltage`
+/// are required and may be `null`, and `rail_margin` rates `VCC` and each logic input.
+#[test]
+fn a_netlist_part_places_its_glass_and_rates_its_pins() {
+    let panel = parsed("").unwrap();
+    assert_eq!(
+        (
+            panel.glass.x,
+            panel.glass.y,
+            panel.glass.width,
+            panel.glass.height
+        ),
+        (0, 0, 240, 320)
+    );
+    assert!(super::pin_ratings(&panel).is_none());
+
+    let glass = r#", "glass": { "x": 0, "y": 80, "width": 240, "height": 240 }"#;
+    assert_eq!(parsed(glass).unwrap().glass.y, 80);
+    let past = r#", "glass": { "x": 0, "y": 81, "width": 240, "height": 240 }"#;
+    let errors = parsed(past).unwrap_err();
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            crate::diagnostic::Diagnostic::NetlistValue { field, .. } if field == "glass.height"
+        )),
+        "{errors:?}"
+    );
+
+    let volts = |value: f64| format!(r#"{{ "value": {value}, "unit": "V" }}"#);
+    let rated = format!(
+        r#", "ratings": {{ "rail_margin": {}, "supply_voltage": {}, "supply_min": {} }}"#,
+        volts(0.3),
+        volts(4.6),
+        volts(1.65)
+    );
+    let ratings = super::pin_ratings(&parsed(&rated).unwrap()).unwrap();
+    let pins: Vec<&str> = ratings.windows.iter().map(|window| window.pin).collect();
+    assert_eq!(pins, ["VCC", "CS", "SCLK", "DIN", "DC", "RST"]);
+    assert_eq!(ratings.supply_mins.len(), 1);
+    let nulls = r#", "ratings": { "rail_margin": null, "supply_voltage": null }"#;
+    assert!(
+        super::pin_ratings(&parsed(nulls).unwrap())
+            .unwrap()
+            .windows
+            .is_empty()
+    );
+    let missing = r#", "ratings": { "supply_voltage": null }"#;
+    assert!(parsed(missing).is_err(), "rail_margin is required");
+}

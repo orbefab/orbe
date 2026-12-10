@@ -10,8 +10,8 @@
 //! puts each pixel in the frame memory as it arrives and reports what it drew when it closes.
 
 use orbe_model::{
-    Cs, Cx, Device, Drawn, Drive, Drives, Duty, DutyTarget, Error, Lanes, Levels, Panel, Params,
-    Settings, Sha256, Shows, Spi, SpiTarget, State, Stop, Time, View,
+    Cs, Cx, Device, Drawn, Drive, Drives, Duty, DutyTarget, Error, HeapPages, Lanes, Levels, Panel,
+    Params, Settings, Sha256, Shows, Spi, SpiTarget, State, Stop, Time, View,
 };
 
 /// The panel's pixels across and down.
@@ -62,60 +62,13 @@ const COMMAND: &str = "command";
 /// Pixels while the pixel format is not 16 bits.
 const PIXEL_FORMAT: &str = "pixel_format";
 
-/// The frame memory, `HEIGHT` rows of `WIDTH` pixels of two bytes, one page per 8 rows.
-/// The bytes are on the heap, so moving a controller copies a pointer. A checkpoint copies
-/// the pages whose generations differ.
-#[derive(Clone, Debug)]
-struct Frame {
-    bytes: Box<[u8]>,
-    generations: [u64; BANDS],
-    /// The newest page's generation. Each write moves it, and a copy takes the source's, so
-    /// it is the frame memory's own generation, which the view reports.
-    newest: u64,
-}
-
-impl Frame {
-    fn new() -> Frame {
-        Frame {
-            bytes: vec![0u8; BANDS * BAND_BYTES].into_boxed_slice(),
-            generations: [0; BANDS],
-            newest: 0,
-        }
-    }
-
-    fn bytes(&self) -> &[u8] {
-        &self.bytes
-    }
-
-    fn page_mut(&mut self, page: usize) -> &mut [u8] {
-        self.newest += 1;
-        self.generations[page] = self.newest;
-        let start = page * BAND_BYTES;
-        &mut self.bytes[start..start + BAND_BYTES]
-    }
-
-    fn copy_from(&mut self, source: &Frame) -> usize {
-        let mut copied = 0;
-        for page in 0..BANDS {
-            if self.generations[page] != source.generations[page] {
-                let start = page * BAND_BYTES;
-                let end = start + BAND_BYTES;
-                self.bytes[start..end].copy_from_slice(&source.bytes[start..end]);
-                self.generations[page] = source.generations[page];
-                copied += 1;
-            }
-        }
-        self.newest = source.newest;
-        copied
-    }
-}
-
-/// The controller and its frame memory. A copy copies the controller whole and the frame memory
-/// by the page, so a commit costs the pages a write touched.
+/// The controller and its frame memory, `HEIGHT` rows of `WIDTH` pixels of two bytes, one page
+/// per 8 rows. A copy copies the controller whole and the frame memory by the page, so a commit
+/// costs the pages a write touched.
 #[derive(Clone, Debug)]
 pub struct St77916 {
     controller: Controller,
-    frame: Frame,
+    frame: HeapPages,
 }
 
 /// Everything but the frame memory.
@@ -228,7 +181,7 @@ impl Device for St77916 {
                 open: IDLE,
                 backlight: None,
             },
-            frame: Frame::new(),
+            frame: HeapPages::new(BANDS, BAND_BYTES),
         })
     }
 
@@ -262,7 +215,7 @@ impl Device for St77916 {
         let stored: u32 = registers.stored.iter().map(|word| word.count_ones()).sum();
         View::Screen {
             frame: self.frame.bytes(),
-            generation: Some(self.frame.newest),
+            generation: Some(self.frame.newest()),
             panel: Panel {
                 on: registers.display_on,
                 inverted: registers.inverted,
@@ -544,9 +497,9 @@ mod size_probe {
             std::mem::size_of::<St77916>()
         );
         assert!(
-            std::mem::size_of::<Frame>() < 4 * 1024,
+            std::mem::size_of::<HeapPages>() < 4 * 1024,
             "frame {}",
-            std::mem::size_of::<Frame>()
+            std::mem::size_of::<HeapPages>()
         );
     }
 }

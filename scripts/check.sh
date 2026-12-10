@@ -203,10 +203,14 @@ engine_python() {
   local name knob_dir
   uv run --project packages/engine/scripts --frozen pytest --rootdir=packages/engine/scripts packages/engine/scripts/tests
   uv run packages/engine/scripts/st77916_example.py --check
+  uv run packages/engine/scripts/tft_example.py --check
   uv run packages/engine/scripts/pattern_header.py --check
   uv run packages/engine/scripts/catalog_sweep.py --check
   uv run packages/engine/scripts/ngspice_refs.py --check
   run_check st77916-replay render_st77916.py packages/engine/tests/circuits/st77916-replay/events.json
+  run_check st7789-adafruit render_tft.py packages/engine/tests/circuits/st7789-adafruit/netlist.json
+  run_check st7789-tft-espi render_tft.py packages/engine/tests/circuits/st7789-tft-espi/netlist.json
+  run_check st7789-faults render_tft.py packages/engine/tests/circuits/st7789-faults/netlist.json
   run_check esp32s3-blink esp32s3_blink.py
   run_check esp32s3-pattern render_st77916.py --pattern packages/engine/tests/firmware/esp32s3/pattern.json
   for name in hello screen encoder touch dualcore echo ring uart pulls adc timers psram; do
