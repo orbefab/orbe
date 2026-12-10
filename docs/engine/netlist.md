@@ -1152,6 +1152,59 @@ A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.u
 
 An `st77916` has no `ratings` object and no `i`, `v`, or `p`. Its logic signal is `RST`. It joins `TE` to `VCC` and to `GND` through the stage its drive stamps. `CS`, `SCLK`, `D0` to `D3`, `RST` and `BLK` draw no current, so each needs another DC path.
 
+### ST7789
+
+`kind` is `st7789`, an ST7789V, the controller of a colour TFT panel on 4-wire SPI. It is an active chip with no clock of its own. It takes the `Spi` records whose chip select and clock are on its `CS` and `SCLK` nets, with their data on `DIN`, and the `Duty` records on its `BL` net, as [engine.md](engine.md#records) says. Pins are `VCC`, `GND`, `CS`, `SCLK`, `DIN`, `DC`, `RST` and `BL`. Every pin is required.
+
+`packages/engine/tests/circuits/st7789-adafruit`, `packages/engine/tests/circuits/st7789-tft-espi` and `packages/engine/tests/circuits/st7789-faults` each put one on a `spi_replay` at 40 MHz and 3.3 V, with `DC` on a `steps` source. `packages/engine/scripts/tft_example.py` writes them, and [reference.md](reference.md#st7789) says what each sends and what checks it. The panel part of `st7789-adafruit`, a 240 by 240 module, is:
+
+```json
+{
+  "name": "lcd1",
+  "kind": "st7789",
+  "pins": {
+    "VCC": "v3v3", "GND": "gnd", "CS": "cs", "SCLK": "sclk",
+    "DIN": "d0", "DC": "dc", "RST": "rst", "BL": "v3v3"
+  },
+  "input_threshold": {
+    "low": { "value": 0.3, "unit": "1" },
+    "high": { "value": 0.7, "unit": "1" }
+  },
+  "glass": { "x": 0, "y": 0, "width": 240, "height": 240 }
+}
+```
+
+The model is the controller's command set, its frame memory of 240 columns and 320 rows, and its waits, read from the ST7789V sheet, version 1.6.
+
+- The controller runs while `V(VCC) - V(GND)` is at least 1.65 V, `VDDI`'s minimum in section 7.2, that end included. Below it, it takes no transaction, and falling below it loses the frame memory. Rising back to it is a power-on reset. There is no upper bound.
+- Each byte on `DIN` is a command while `DC` reads low, and a parameter or pixel byte of the last command while it reads high, at the level `DC` holds when the transaction ends. A transaction's phases stream first, most significant bit first, then its bytes, so a command may come as an 8-bit phase or as a byte of data. A transaction with a phase or data on more than one lane, or whose phases are not whole bytes, as 9-bit SPI's are, is dropped, rule `bus`. A transaction that reads is taken as a write, and the host reads what `MISO` holds, as [engine.md](engine.md#spi-targets) says.
+- A release of `CS` pauses the open command, and the next transaction goes on with it. A command closes when the next command comes, when `RST` goes low, or when the supply falls under 1.65 V.
+- A register command runs once its last parameter comes. One the next command cuts short runs with the parameters it took and its old values for the rest, as section 8.5 has it, rule `command`.
+- `SWRESET` (0x01) resets the registers but keeps `MADCTL` and `COLMOD`. `SLPIN` and `SLPOUT` (0x10, 0x11) set and clear sleep, `INVOFF` and `INVON` (0x20, 0x21) the inverted flag, and `DISPOFF` and `DISPON` (0x28, 0x29) the display flag. `CASET` and `RASET` (0x2A, 0x2B) take a big-endian start and end, both ends included. A start after its end changes nothing, rule `command`. An end past the frame memory is kept, and a pixel that lands past the frame memory is dropped, rule `command`, as sections 9.1.20 and 9.1.21 have it. Adafruit's start-up sets the columns to 0 to 240 and the rows to 0 to 320, one past the frame memory, and draws nothing there. `MADCTL` (0x36), `COLMOD` (0x3A) and `LCMCTRL` (0xC0) take one byte.
+- `RAMWR` (0x2C) writes from the window's first column and row, and `RAMWRC` (0x3C) goes on from the last pixel. Each two bytes are one pixel, kept in the frame memory in the order they arrived, so firmware that sends the high byte first gives big-endian RGB565. A pixel goes along its row, to the next row at the window's last column, and back to the first row after the last one. The sheet disagrees with itself on both. The table in section 8.12 steps the column first with MV set too, while 8.12's text and section 9.1.33 step the row first, and the model follows the table, which is the order the Adafruit and TFT_eSPI drivers send a rotated rectangle in. Section 8.12 wraps a write past the window's last pixel to its first, while 9.1.33 says `RAMWRC` ignores those pixels, and the model wraps. `MADCTL`'s MV, 0x20, exchanges the column and the row, and then MX, 0x40, mirrors the frame memory column and MY, 0x80, its row, as Figure 33 lays out the frame memory. ML, 0x10, and MH, 0x04, set the order the glass refreshes in, which moves no pixel (section 9.1.28). They are stored and that order is not run, rule `command`. A pixel write needs `COLMOD`'s low three bits to be 5, 16 bits a pixel. Otherwise it is dropped with its data, rule `pixel_format`.
+- Each of `LCMCTRL`'s XMY, XBGR, XMX and XMV bits, 0x40, 0x20, 0x08 and 0x02, that differs from its reset value 0x2C flips that bit of `MADCTL`, and XINV, 0x10, flips `INVON`, as section 9.2.10 has it. TFT_eSPI's start-up writes 0x0C, which flips the colour order. XGS, 0x01, flips the gate scan, which the model does not run, rule `command`.
+- A pixel write that took bytes since its last row makes a row of `traces/display.csv` at each release of `CS` and when it closes, as [run-folder.md](run-folder.md#traces) says. A write whose pixels come in several transactions that each release `CS` makes one row for each, with the same window.
+- A command that reads the controller back, 0x04, 0x09, 0x0A to 0x0F, 0x2E, 0x3E, 0x45, 0x52, 0x54, 0x56, 0x5F, 0x68 and 0xDA to 0xDC, answers nothing, rule `read`. `VSCRDEF` (0x33) and `VSCRSADD` (0x37) are stored. A `VSCRSADD` whose start differs from `VSCRDEF`'s top fixed area would move the picture, which the model keeps still, rule `scroll`. `PTLON` (0x12) and `IDMON` (0x39) are not modelled, rule `command`. Every other command, such as the power, porch and gamma settings a start-up sends, is stored and not run, with no warning. `registers` in the panel state is how many commands hold a stored write.
+- The next command waits 5 ms after a reset ends, after `SWRESET`, and after `SLPIN` and `SLPOUT`. `SLPOUT` waits 120 ms after a reset ends and after `SWRESET` in sleep, and `SLPIN` 120 ms after `SLPOUT`, as Table 9 and sections 9.1.2, 9.1.11 and 9.1.12 have them. `SWRESET` cannot come during the sleep out sequence (9.1.2), which the model takes as the same 120 ms after `SLPOUT`. A command inside a wait still runs, rule `timing`. The glass keeps its reset and sleep picture, black, until 5 ms after `SLPOUT`, and no sooner than 120 ms after the reset ended.
+- Power-on and `RST` going low set sleep, clear the display and inverted flags, and set `MADCTL` to 0, `COLMOD` to 0x06, `LCMCTRL` to 0x2C, and the window to the whole frame memory, and drop every stored register. `SWRESET` does the same but keeps `MADCTL` and `COLMOD`, and sets the window to the whole frame memory as MV lays it out. The frame memory keeps its pixels through both, and is all zero bytes at power-on.
+- `DC` and `RST` read high above `input_threshold.high` times `V(VCC) - V(GND)` over `GND`, and low at or below `input_threshold.low` times it. Each is a watch, described in [Chip events](engine.md#chip-events). `RST` going low resets the controller and drops an open command with no row. While it is low the controller drops every transaction, and its waits start when it goes high.
+- `BL` keeps the last `Duty` record it took as `brightness`. A record that releases the pin from its PWM clears it. It changes no pixel.
+- `glass` places the glass in the frame memory: its first column `x`, its first row `y`, and its `width` and `height` in pixels, with MV clear. Without it the glass is the whole frame memory. A 240 by 240 module's glass is at the top: Adafruit's library draws its rotation 0 with MY set on rows 80 to 319, which land on rows 239 to 0.
+- What the glass shows is drawn from the flags, the settings and the frame memory: opaque black while the display flag is clear, the controller sleeps, or `RST` is low, and otherwise each pixel of the window as big-endian RGB565 under the colour order and `INVON`. [run-folder.md](run-folder.md#what-the-glass-shows) gives every rule. `BL` dims nothing there. A viewer applies `brightness`.
+
+A dropped transaction and a command that breaks a rule are the warning `chip.protocol`, once per rule at its first time. A transaction that uses a lane whose net is not `DIN` is dropped as the warning `chip.link_miswired`, once at its first time. [diagnostics.md](diagnostics.md) has both.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `input_threshold.low`, `input_threshold.high` | `1` | inside (0, 1), else rule `fraction` |
+| `glass.x`, `glass.y` | | a JSON integer inside the frame memory, else rule `range` |
+| `glass.width`, `glass.height` | | a JSON integer from 1 to what the frame memory leaves past `x` or `y`, else rule `range` |
+| `ratings.rail_margin`, `ratings.supply_voltage`, `ratings.supply_min` | `V` | greater than 0 |
+
+A break is `netlist.value` with the dotted field, and a wrong unit is `netlist.unit` with the same field. `input_threshold.low` must be at most `input_threshold.high`. Above it is rule `above_high` on `low`.
+
+An `st7789` has no `i`, `v`, or `p`, and drives no pin. Its `ratings` object is optional, with `rail_margin` and `supply_voltage`, and an optional `supply_min`. With `ratings`, `VCC` over `supply_voltage` or below `-rail_margin`, and `CS`, `SCLK`, `DIN`, `DC` or `RST` outside `-rail_margin` to `VCC + rail_margin`, warn `rating.voltage`, and `VCC` under `supply_min` warns `rating.supply_low`. Its logic signals are `DC` and `RST`. `VCC`, `CS`, `SCLK`, `DIN`, `DC`, `RST` and `BL` draw no current, so each needs another DC path.
+
 ### CST816
 
 `kind` is `cst816`, a touch controller that is an I2C target at address 0x15. It is an active chip with no clock of its own. Pins are `VCC`, `GND`, `SCL`, `SDA`, `INT` and `RST`. Every pin is required. `SDA` and `INT` are open drain into `GND`, `low_drop` over `GND` behind `low_resistance`. `SCL` is an input. The part does not hold `SCL`, so a target that clock-stretches is not modelled, as [engine.md](engine.md#i2c-targets) says. The model answers while idle, and it answers on the first transfer after `RST` rises. Auto-sleep and the start-up time after reset are not modelled.
@@ -1788,7 +1841,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280` and `mpu6050`), `temperature` on `dht22`, `bmp280` and `mpu6050`, `supply_max` on `mpu6050`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `sh1106`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, `supply_min` (`io_supply_min` on `bmp280` and `mpu6050`), `temperature` on `dht22`, `bmp280` and `mpu6050`, `supply_max` on `mpu6050`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1810,6 +1863,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `bmp280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306`, `sh1106` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |
+| `st7789` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC`, `CS`, `SCLK`, `DIN`, `DC` and `RST` voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `hd44780` | `rail_margin`, `supply_voltage` | `VDD`, `RS`, `RW`, `E` and `D0` to `D7` voltage over `VSS`, each named `#<part>.pin.<pin>` |
 | `hd44780_i2c` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC`, `SCL` and `SDA` voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `ws2812` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VCC` and `DIN` voltage over `GND`, each named `#<part>.pin.<pin>` |

@@ -161,8 +161,8 @@ pub fn sends_records(netlist: &serde_json::Value) -> bool {
 }
 
 /// The names of the display parts of `netlist`, in part order, each with its frame memory
-/// format. An example's display parts are `st77916` and `sh1106` parts, so a new display kind in
-/// an example adds its kind here.
+/// format. An example's display parts are `st77916`, `st7789` and `sh1106` parts, so a new
+/// display kind in an example adds its kind here.
 pub fn display_parts(netlist: &serde_json::Value) -> Vec<(String, &'static str)> {
     netlist["parts"]
         .as_array()
@@ -170,7 +170,7 @@ pub fn display_parts(netlist: &serde_json::Value) -> Vec<(String, &'static str)>
         .iter()
         .filter_map(|part| {
             let format = match part["kind"].as_str().unwrap() {
-                "st77916" => "rgb565",
+                "st77916" | "st7789" => "rgb565",
                 "sh1106" => "mono-pages",
                 _ => return None,
             };

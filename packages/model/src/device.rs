@@ -90,7 +90,13 @@ pub trait Device: State {
     fn sample(&mut self, _cx: &mut Cx, _at: Time, _volts: &[f64]) {}
     /// An event it declares, such as a touch, at `at`.
     fn event(&mut self, _cx: &mut Cx, _at: Time, _event: Event<'_>) {}
-    /// What it shows now, the [`View`] that [`SHOWS`](Self::SHOWS) declares. The host reads it
+    /// What this device shows: [`SHOWS`](Self::SHOWS), unless its params size its screen, as a
+    /// screen whose glass shows a window of its frame memory does. The host reads this and not
+    /// the const. It is the same variant and kind as [`SHOWS`](Self::SHOWS).
+    fn shows(&self) -> Shows {
+        Self::SHOWS
+    }
+    /// What it shows now, the [`View`] that [`shows`](Self::shows) declares. The host reads it
     /// after a call that ran [`Cx::show`], and at the end of a run.
     fn view(&self) -> View<'_> {
         View::Nothing
@@ -152,7 +158,9 @@ pub enum Shows {
     /// `rgb565`, two bytes a pixel, rows top to bottom and each row left to right, or `mono-pages`,
     /// one bit a pixel in pages of 8 rows, where byte `page * width + column` holds rows
     /// `8 * page` to `8 * page + 7`, bit 0 the top one. `kind` names its controller, such as
-    /// `st77916` or `ssd1306`.
+    /// `st77916` or `ssd1306`. A controller whose glass shows a window of a larger frame memory,
+    /// as an `st7789`'s does, gives its glass here and its whole frame memory in its view, and
+    /// its kind says how large that memory is.
     Screen {
         kind: &'static str,
         width: u16,

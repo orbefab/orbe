@@ -214,6 +214,7 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
             | WirePart::Ne555(_)
             | WirePart::Atmega328p(_)
             | WirePart::SpiReplay(_)
+            | WirePart::St7789(_)
             | WirePart::St77916(_)
             | WirePart::Ssd1306(_)
             | WirePart::Sh1106(_)
