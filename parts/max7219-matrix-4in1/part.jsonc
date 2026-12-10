@@ -114,18 +114,24 @@
     "m1": { "at": [16.0, 0, 4.14] },
     "m2": { "at": [-16.0, 0, 4.14] },
     "m3": { "at": [-48.0, 0, 4.14] },
-    "rset0": { "at": [52.0, 0, 2.54], "rotate": [180, 0, 0] },
-    "rset1": { "at": [20.0, 0, 2.54], "rotate": [180, 0, 0] },
-    "rset2": { "at": [-12.0, 0, 2.54], "rotate": [180, 0, 0] },
-    "rset3": { "at": [-44.0, 0, 2.54], "rotate": [180, 0, 0] },
-    "c_bulk0": { "at": [44.0, 2.5, 2.54], "rotate": [180, 0, 0] },
-    "c_bulk1": { "at": [12.0, 2.5, 2.54], "rotate": [180, 0, 0] },
-    "c_bulk2": { "at": [-20.0, 2.5, 2.54], "rotate": [180, 0, 0] },
-    "c_bulk3": { "at": [-52.0, 2.5, 2.54], "rotate": [180, 0, 0] },
-    "c_dec0": { "at": [44.0, -2.5, 2.54], "rotate": [180, 0, 0] },
-    "c_dec1": { "at": [12.0, -2.5, 2.54], "rotate": [180, 0, 0] },
-    "c_dec2": { "at": [-20.0, -2.5, 2.54], "rotate": [180, 0, 0] },
-    "c_dec3": { "at": [-52.0, -2.5, 2.54], "rotate": [180, 0, 0] },
+    // On the matrix face. Handson DSP-1172 pages 3 and 4 show the back with
+    // headers and traces and no SMD parts, and page 2 shows R1 and C1 beside
+    // the IN header. The four 32 mm matrices meet edge to edge, so each set
+    // sits in the end margin beside the nearer header, clear of the packages.
+    // m0 and m1 use the IN end, m2 and m3 the OUT end, one set each side of
+    // the header. Long axes run with the header.
+    "c_dec0": { "at": [64.9, 8.95, 4.14], "rotate": [0, 0, 90] },
+    "rset0": { "at": [66.15, 8.95, 4.14], "rotate": [0, 0, 90] },
+    "c_bulk0": { "at": [67.7, 8.95, 4.14], "rotate": [0, 0, 90] },
+    "c_dec1": { "at": [64.9, -8.95, 4.14], "rotate": [0, 0, 90] },
+    "rset1": { "at": [66.15, -8.95, 4.14], "rotate": [0, 0, 90] },
+    "c_bulk1": { "at": [67.7, -8.95, 4.14], "rotate": [0, 0, 90] },
+    "c_dec2": { "at": [-64.9, 8.95, 4.14], "rotate": [0, 0, 90] },
+    "rset2": { "at": [-66.15, 8.95, 4.14], "rotate": [0, 0, 90] },
+    "c_bulk2": { "at": [-67.7, 8.95, 4.14], "rotate": [0, 0, 90] },
+    "c_dec3": { "at": [-64.9, -8.95, 4.14], "rotate": [0, 0, 90] },
+    "rset3": { "at": [-66.15, -8.95, 4.14], "rotate": [0, 0, 90] },
+    "c_bulk3": { "at": [-67.7, -8.95, 4.14], "rotate": [0, 0, 90] },
   },
   "pins": {
     "VCC": ["hdr_in.1", "hdr_out.1"],
