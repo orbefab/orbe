@@ -170,7 +170,7 @@ pub fn display_parts(netlist: &serde_json::Value) -> Vec<(String, &'static str)>
         .iter()
         .filter_map(|part| {
             let format = match part["kind"].as_str().unwrap() {
-                "st77916" | "st7789" => "rgb565",
+                "st77916" | "st7789" | "ili9341" | "gc9a01" => "rgb565",
                 "sh1106" => "mono-pages",
                 _ => return None,
             };

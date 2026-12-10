@@ -332,6 +332,8 @@ impl Model {
             | Chip::Atmega328p(_)
             | Chip::SpiReplay(_)
             | Chip::St7789(_)
+            | Chip::Ili9341(_)
+            | Chip::Gc9a01(_)
             | Chip::St77916(_)
             | Chip::Ssd1306(_)
             | Chip::Sh1106(_)
@@ -375,7 +377,9 @@ impl Model {
             Chip::HcSr04(dev) => Some((&crate::device::hc_sr04::ROW, no_events, &dev.inputs)),
             Chip::Max7219(_) => Some((&crate::device::max7219::ROW, no_events, no_inputs)),
             Chip::Ws2812(_) => Some((&crate::device::ws2812::ROW, no_events, no_inputs)),
-            Chip::St7789(_) => Some((&crate::device::tft::ROW, no_events, no_inputs)),
+            Chip::St7789(_) | Chip::Ili9341(_) | Chip::Gc9a01(_) => {
+                Some((&crate::device::tft::ROW, no_events, no_inputs))
+            }
             Chip::St77916(_) => Some((&crate::device::st77916::ROW, no_events, no_inputs)),
             Chip::Ssd1306(_) | Chip::Sh1106(_) => {
                 Some((&crate::device::ssd1306::ROW, no_events, no_inputs))
@@ -412,6 +416,8 @@ impl Model {
             | Chip::Atmega328p(_)
             | Chip::SpiReplay(_)
             | Chip::St7789(_)
+            | Chip::Ili9341(_)
+            | Chip::Gc9a01(_)
             | Chip::St77916(_)
             | Chip::Ssd1306(_)
             | Chip::Sh1106(_)
@@ -456,6 +462,8 @@ impl Model {
             | Chip::Ds18b20(_)
             | Chip::SpiReplay(_)
             | Chip::St7789(_)
+            | Chip::Ili9341(_)
+            | Chip::Gc9a01(_)
             | Chip::St77916(_)
             | Chip::Ssd1306(_)
             | Chip::Sh1106(_)
@@ -658,6 +666,10 @@ pub enum Chip {
     Atmega328p(Box<Atmega328p>),
     SpiReplay(Box<SpiReplay>),
     St7789(Box<St7789>),
+    /// An ILI9341. The part has an `st7789`'s pins and fields, and the ILI9341 row.
+    Ili9341(Box<St7789>),
+    /// A GC9A01A. The part has an `st7789`'s pins and fields, and the GC9A01 row.
+    Gc9a01(Box<St7789>),
     St77916(Box<St77916>),
     Ssd1306(Box<Ssd1306>),
     /// An SH1106, which has an SSD1306's pins and fields.

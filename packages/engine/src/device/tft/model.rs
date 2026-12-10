@@ -13,8 +13,8 @@
 //! closes.
 //!
 //! The glass shows a window of the frame memory, which the part's params place. It keeps its
-//! reset or sleep picture until the controller has left sleep: 5 ms after `SLPOUT`, and not
-//! before 120 ms after a reset ends.
+//! reset or sleep picture until the controller has left sleep. Each row names how long a reset
+//! and a sleep command hold that picture.
 
 use std::marker::PhantomData;
 
@@ -33,11 +33,13 @@ pub(crate) const WATCH_VCC: usize = 2;
 const BAND_ROWS: usize = 8;
 
 const MS_PS: u64 = 1_000_000_000;
-/// After a reset ends, and after `SWRESET`, `SLPIN` and `SLPOUT`, the next command waits this
-/// long (ST7789V v1.6, Table 9 note 7 and sections 9.1.2, 9.1.11 and 9.1.12).
+/// After `SWRESET`, `SLPIN` and `SLPOUT`, the next command waits this long. ST7789V v1.6
+/// Table 9 note 7 and sections 9.1.2, 9.1.11 and 9.1.12. ILI9341 V1.11 sections 8.2.2, 8.2.11
+/// and 8.2.12. GC9A01A rev 1.0 sections 6.2.3 and 6.2.4, which name the sleep commands and not
+/// a software reset.
 pub(crate) const BUSY_PS: u64 = 5 * MS_PS;
-/// `SLPOUT` waits this long after a reset ends and after `SWRESET` in sleep, and `SLPIN` this
-/// long after `SLPOUT` (the same sections).
+/// `SLPIN` waits this long after `SLPOUT`, and `SLPOUT` this long after `SLPIN`. The same
+/// sections. A reset's own wait is on the row.
 pub(crate) const SETTLE_PS: u64 = 120 * MS_PS;
 
 /// The MIPI DCS commands the model runs or watches.
@@ -113,6 +115,23 @@ pub struct Table {
     pub lcmctrl: Option<u8>,
     /// The commands that read the controller back.
     pub reads: &'static [u8],
+    /// `00h` is NOP. A row that leaves it clear stores `00h` with the other unlisted commands.
+    pub nop: bool,
+    /// `01h` is software reset. A row that leaves it clear stores `01h` and does not reset.
+    pub swreset: bool,
+    /// The 120 ms before the next `SLPOUT` after `SWRESET` applies when the chip was awake.
+    /// Clear means that wait applies when the chip was asleep.
+    pub swreset_settle_awake: bool,
+    /// With MV set, the page counter steps before the column counter.
+    pub page_first_when_mv: bool,
+    /// The glass is the circle of diameter `width` about its centre. A corner pixel is absent.
+    pub round: bool,
+    /// After power-on and after `RST` rises, before any command.
+    pub reset_command_ps: u64,
+    /// After power-on and after `RST` rises, before `SLPOUT`.
+    pub reset_sleep_out_ps: u64,
+    /// The power-on column end when it is not the last column of the frame memory.
+    pub power_on_x1: Option<u16>,
 }
 
 /// A controller the model runs, by its row.
@@ -136,11 +155,101 @@ impl Sheet for St7789v {
             0x04, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x2e, 0x3e, 0x45, 0x52, 0x54, 0x56,
             0x5f, 0x68, 0xda, 0xdb, 0xdc,
         ],
+        nop: true,
+        swreset: true,
+        // 9.1.2 holds `SLPOUT` for 120 ms when the reset was sent in sleep.
+        swreset_settle_awake: false,
+        // The table in 8.12 steps the column first with MV set. 8.12's prose and 9.1.33 step
+        // the page first. The row follows the table.
+        page_first_when_mv: false,
+        round: false,
+        reset_command_ps: BUSY_PS,
+        reset_sleep_out_ps: SETTLE_PS,
+        power_on_x1: None,
     };
 }
 
-/// An ST7789V.
-pub type St7789 = Tft<St7789v>;
+/// The ILI9341, from Ilitek ILI9341_DS V1.11. Frame memory 240 by 320 (the title and section
+/// 7.5). COLMOD after power-on and a hardware reset is `66h`: DPI and DBI are both `110`, 18
+/// bits (8.2.33). The command list prints `06h` on Read Display Pixel Format (8.1), and the
+/// row follows 8.2.33. There is no LCMCTRL. `C0h` is not that register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ili9341 {}
+
+/// Reads in 8.2: 04h, 09h, 0Ah to 0Fh, 2Eh, 3Eh, 45h, 52h, 54h, 56h, 5Fh, DAh to DCh.
+const ILI9341_READS: &[u8] = &[
+    0x04, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x2e, 0x3e, 0x45, 0x52, 0x54, 0x56, 0x5f, 0xda,
+    0xdb, 0xdc,
+];
+
+impl Sheet for Ili9341 {
+    const TABLE: Table = Table {
+        kind: "ili9341",
+        width: 240,
+        height: 320,
+        colmod: 0x66,
+        lcmctrl: None,
+        reads: ILI9341_READS,
+        nop: true,
+        swreset: true,
+        // 8.2.2: a software reset during Sleep Out waits 120 ms before the next Sleep Out.
+        // A reset during Sleep In does not add that wait. 15.4 note 7 still holds Sleep Out
+        // for 120 ms after `RESX` rises.
+        swreset_settle_awake: true,
+        // 8.2.24 and 8.2.34: with MADCTL B5 set, the page register steps first. Extra pixels
+        // are ignored in that same sentence, and kept when WEMODE is 1. WEMODE's reset value
+        // is 1 (8.3.28, the F6h default table), so a write past the window wraps.
+        page_first_when_mv: true,
+        round: false,
+        // 15.4 note 7: 5 ms after `RESX` rises before a command, and Sleep Out waits 120 ms.
+        reset_command_ps: BUSY_PS,
+        reset_sleep_out_ps: SETTLE_PS,
+        power_on_x1: None,
+    };
+}
+
+/// The GC9A01A, from GalaxyCore GC9A01A rev 1.0, 2019-07-02, LCD-DST-3014. The introduction
+/// and section 5.3.1 give a 240 by 240 frame memory, pages and columns `0000h` to `00EFh`.
+/// Section 5.1's map runs to page `013Fh` and calls the RAM 320 by 18 by 240 bits, and the row
+/// follows 5.3.1. COLMOD resets to `66h` (6.2.22). The command list (6.1) has no `00h` and no
+/// `01h`. Default tables name a software-reset column, and 6.4.8 says a software reset clears
+/// Inter_command, with no opcode, so `01h` is stored and does not reset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gc9a01 {}
+
+/// Reads in 6.1 and 6.2: 04h, 09h, 45h, DAh, DBh, DCh. There is no `RAMRD`.
+const GC9A01_READS: &[u8] = &[0x04, 0x09, 0x45, 0xda, 0xdb, 0xdc];
+
+impl Sheet for Gc9a01 {
+    const TABLE: Table = Table {
+        kind: "gc9a01",
+        width: 240,
+        height: 240,
+        colmod: 0x66,
+        lcmctrl: None,
+        reads: GC9A01_READS,
+        nop: false,
+        swreset: false,
+        swreset_settle_awake: false,
+        // 5.2 steps the column counter first in every mode, and MV only exchanges the pointers.
+        // 6.2.23 steps the page first when B5 is set. The row follows 5.2. 5.2 also wraps a
+        // write past the window. 6.2.23's first sentence ignores those pixels, and its WEMODE
+        // paragraph wraps when WEMODE is 1. F6h on this sheet (6.3.5) does not define WEMODE.
+        page_first_when_mv: false,
+        // 5.3.1 displays the square, including `(0, 0)`. The round module's glass is the circle
+        // of that square's diameter about its centre, so a corner of the square is off the glass.
+        // The sheet does not call the panel round.
+        round: true,
+        // 6.2.3 and 6.2.4 give 5 ms and 120 ms on the sleep commands. No section gives those
+        // waits after `RESX` rises. The 10 us in 4.1.11 is the interface recovery while `RESX`
+        // is low, which drops the open command.
+        reset_command_ps: 0,
+        reset_sleep_out_ps: 0,
+        // 6.2.11 power-on column end is `013Fh`. Hardware reset on that page is `00EFh`, the
+        // last column. 6.1 prints the same `013Fh` on the column command.
+        power_on_x1: Some(0x013f),
+    };
+}
 
 /// MADCTL as the controller runs it: `madctl` with each bit LCMCTRL flips, where `lcmctrl`
 /// differs from `reset`, its value after a reset.
@@ -214,11 +323,12 @@ struct Waits {
 }
 
 impl Waits {
-    /// The waits from a reset that ends at `at`: power-on, `RST` going high, or `SWRESET`.
-    fn after_reset(at: Time) -> Waits {
+    /// The waits from a reset that ends at `at`: power-on or `RST` going high. `SWRESET` sets
+    /// its own, from the sleep-command waits.
+    fn after_reset(at: Time, table: &Table) -> Waits {
         Waits {
-            command: later(at, BUSY_PS),
-            sleep_out: later(at, SETTLE_PS),
+            command: later(at, table.reset_command_ps),
+            sleep_out: later(at, table.reset_sleep_out_ps),
             sleep_in: Time::ZERO,
             wake: None,
         }
@@ -324,8 +434,17 @@ struct Registers {
 }
 
 impl Registers {
-    /// After power-on and a hardware reset.
-    fn reset(table: &Table) -> Registers {
+    /// After power-on. A row may open the column window past the frame memory.
+    fn power_on(table: &Table) -> Registers {
+        let mut registers = Registers::soft_reset(table, 0, table.colmod);
+        if let Some(x1) = table.power_on_x1 {
+            registers.window.x1 = x1;
+        }
+        registers
+    }
+
+    /// After `RST` goes low. MADCTL returns to 0, so the window is the whole frame memory.
+    fn hardware_reset(table: &Table) -> Registers {
         Registers::soft_reset(table, 0, table.colmod)
     }
 
@@ -415,9 +534,9 @@ impl<C: Sheet> Device for Tft<C> {
                 powered: false,
                 reset: false,
                 data: false,
-                registers: Registers::reset(&table),
+                registers: Registers::power_on(&table),
                 open: Open::Idle,
-                waits: Waits::after_reset(Time::ZERO),
+                waits: Waits::after_reset(Time::ZERO, &table),
                 awake: false,
                 backlight: None,
             },
@@ -456,11 +575,11 @@ impl<C: Sheet> Device for Tft<C> {
                 self.frame.clear();
             }
             controller.powered = powered;
-            controller.registers = Registers::reset(&table);
+            controller.registers = Registers::power_on(&table);
             controller.open = Open::Idle;
             controller.awake = false;
             controller.reset = false;
-            controller.waits = Waits::after_reset(at);
+            controller.waits = Waits::after_reset(at, &table);
         }
         if !powered {
             return;
@@ -468,13 +587,13 @@ impl<C: Sheet> Device for Tft<C> {
         controller.data = levels.high(WATCH_DC);
         let low = !levels.high(WATCH_RST);
         if low && !controller.reset {
-            controller.registers = Registers::reset(&table);
+            controller.registers = Registers::hardware_reset(&table);
             controller.open = Open::Idle;
             controller.awake = false;
             controller.waits.wake = None;
         }
         if !low && controller.reset {
-            controller.waits = Waits::after_reset(at);
+            controller.waits = Waits::after_reset(at, &table);
         }
         controller.reset = low;
     }
@@ -582,14 +701,22 @@ impl<C: Sheet> Tft<C> {
             cx.broke(TIMING, at);
         }
         controller.open = match command {
-            NOP => Open::Idle,
-            SWRESET => {
-                // SWRESET cannot come during the sleep out sequence (9.1.2). The model takes
-                // that sequence as the 120 ms after SLPOUT that SLPIN also waits (9.1.12).
+            NOP if table.nop => Open::Idle,
+            SWRESET if table.swreset => {
+                // SWRESET cannot come during the sleep out sequence. The model takes that
+                // sequence as the 120 ms after SLPOUT (ST7789V v1.6, 9.1.2 and 9.1.12;
+                // ILI9341 V1.11, 8.2.2, which likewise gives the sequence no duration).
                 if !registers.sleep && at < waits.sleep_in {
                     cx.broke(TIMING, at);
                 }
-                if registers.sleep {
+                // ST7789V 9.1.2 adds the 120 ms when the reset was sent in sleep. ILI9341
+                // 8.2.2 adds it when the reset was sent in Sleep Out.
+                let hold = if table.swreset_settle_awake {
+                    !registers.sleep
+                } else {
+                    registers.sleep
+                };
+                if hold {
                     waits.sleep_out = later(at, SETTLE_PS);
                 }
                 *registers = Registers::soft_reset(&table, registers.madctl, registers.colmod);
@@ -723,7 +850,8 @@ impl<C: Sheet> Tft<C> {
                         }
                         None => cx.broke(COMMAND, at),
                     }
-                    registers.cursor = advance(pixels.window, registers.cursor);
+                    let page_first = C::TABLE.page_first_when_mv && pixels.map.madctl & MV != 0;
+                    registers.cursor = advance(pixels.window, registers.cursor, page_first);
                 }
             }
         }
@@ -832,17 +960,28 @@ fn row(pixels: &Pixels) -> Drawn {
     }
 }
 
-/// The next pixel's column and row: along the row, then to the next row at the window's right
-/// edge, and back to its top after its bottom row.
+/// The next pixel's column and row.
 ///
-/// The column steps first under MV too. ST7789V v1.6 disagrees with itself there. The table in
-/// 8.12 (p. 124) steps the column first in every mode, while 8.12's prose and 9.1.33 (p. 225)
-/// step the row first when MV is set. This follows the table, which is the order the Adafruit
-/// and TFT_eSPI drivers send a rotated rectangle in.
+/// The column steps first, then the row, unless `page_first` is set. That flag is the row's
+/// reading of MV. ST7789V v1.6 8.12's table and GC9A01A rev 1.0 section 5.2 step the column
+/// first with MV set. ILI9341 V1.11 sections 8.2.24 and 8.2.34 step the page first then.
+/// ST7789V 8.12's prose and 9.1.33, and GC9A01A 6.2.23, say the other order.
 ///
-/// Past the window's last pixel the write wraps to its first, as 8.12 (p. 124) has the address
-/// pointers do. 9.1.33 (p. 225) instead says a RAMWRC's pixels past the window are ignored.
-fn advance(window: Window, (column, row): (u16, u16)) -> (u16, u16) {
+/// Past the window's last pixel the write wraps to its first. ST7789V 8.12 (p. 124) says so,
+/// and 9.1.33 says a `RAMWRC` ignores those pixels. ILI9341 8.2.34 ignores them and then says
+/// WEMODE 1 wraps. WEMODE resets to 1 (8.3.28). GC9A01A 5.2 wraps, and 6.2.23 ignores them.
+fn advance(window: Window, (column, row): (u16, u16), page_first: bool) -> (u16, u16) {
+    if page_first {
+        if row < window.y1 {
+            return (column, row + 1);
+        }
+        let column = if column < window.x1 {
+            column + 1
+        } else {
+            window.x0
+        };
+        return (column, window.y0);
+    }
     if column < window.x1 {
         return (column + 1, row);
     }
@@ -857,9 +996,9 @@ mod size_probe {
     #[test]
     fn the_frame_bytes_are_not_inside_the_value() {
         assert!(
-            std::mem::size_of::<St7789>() < 1024,
+            std::mem::size_of::<Tft<St7789v>>() < 1024,
             "st7789 {}",
-            std::mem::size_of::<St7789>()
+            std::mem::size_of::<Tft<St7789v>>()
         );
     }
 }

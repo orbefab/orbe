@@ -211,3 +211,157 @@ def test_a_cut_short_register_runs_with_what_it_took() -> None:
     command(controller, 20 * MS, 0x00)
     assert controller.broken == {"command": 20 * MS}
     assert controller.regs.window[0] == 10 and controller.regs.window[2] == 239
+
+
+def boot(kind):
+    table = TABLES[kind]
+    glass = {"x": 0, "y": 0, "width": table.width, "height": table.height}
+    controller = Controller(table, glass)
+    controller.input(0, 3.3, False, True)
+    return controller
+
+
+def awake(kind):
+    controller = boot(kind)
+    command(controller, 200 * MS, 0x11)
+    command(controller, 210 * MS, 0x3A, [0x55])
+    command(controller, 210 * MS, 0x29)
+    controller.reach(210 * MS)
+    return controller
+
+
+def mem(frame, width, x, y):
+    at = (y * width + x) * 2
+    return bytes(frame[at : at + 2])
+
+
+def glass_pixel(controller, x, y):
+    shown = controller.shown()
+    width = controller.glass["width"]
+    at = (y * width + x) * 4
+    return bytes(shown[at : at + 4])
+
+
+def paint(controller, at, area, pixels):
+    def span(cmd, start, end):
+        command(controller, at, cmd, list(start.to_bytes(2, "big") + end.to_bytes(2, "big")))
+
+    span(0x2A, area[0], area[2])
+    span(0x2B, area[1], area[3])
+    command(controller, at, 0x2C)
+    send(controller, at, True, pixels)
+
+
+def test_an_ili9341_red_pixel_matches_the_engine_cases() -> None:
+    controller = awake("ili9341")
+    paint(controller, 220 * MS, (10, 20, 10, 20), [0xF8, 0x00])
+    assert len(controller.frame) == 240 * 320 * 2
+    assert mem(controller.frame, 240, 10, 20) == bytes([0xF8, 0x00])
+    assert glass_pixel(controller, 10, 20) == bytes([255, 0, 0, 255])
+    command(controller, 230 * MS, 0x21)
+    assert mem(controller.frame, 240, 10, 20) == bytes([0xF8, 0x00])
+    assert glass_pixel(controller, 10, 20) == bytes([0, 255, 255, 255])
+    assert controller.broken == {}
+
+
+def test_a_gc9a01_corner_is_off_the_glass_and_the_centre_is_red() -> None:
+    controller = awake("gc9a01")
+    paint(controller, 220 * MS, (0, 0, 0, 0), [0xF8, 0x00])
+    paint(controller, 230 * MS, (120, 120, 120, 120), [0xF8, 0x00])
+    assert len(controller.frame) == 240 * 240 * 2
+    assert mem(controller.frame, 240, 0, 0) == bytes([0xF8, 0x00])
+    assert mem(controller.frame, 240, 120, 120) == bytes([0xF8, 0x00])
+    assert glass_pixel(controller, 0, 0) == bytes(4)
+    assert glass_pixel(controller, 120, 120) == bytes([255, 0, 0, 255])
+
+
+def test_row_300_is_kept_on_the_ili9341_and_dropped_on_the_gc9a01() -> None:
+    ili = awake("ili9341")
+    paint(ili, 220 * MS, (0, 300, 0, 300), [0xF8, 0x00])
+    assert mem(ili.frame, 240, 0, 300) == bytes([0xF8, 0x00])
+    assert ili.broken == {}
+
+    round_panel = awake("gc9a01")
+    paint(round_panel, 220 * MS, (0, 300, 0, 300), [0xF8, 0x00])
+    assert round_panel.frame == bytearray(len(round_panel.frame))
+    assert set(round_panel.broken) == {"command"}
+
+
+def test_mv_steps_the_page_on_the_ili9341_and_the_column_on_the_gc9a01() -> None:
+    pixels = [0xF8, 0x00, 0x07, 0xE0, 0x00, 0x1F, 0xFF, 0xFF]
+    ili = awake("ili9341")
+    command(ili, 220 * MS, 0x36, [0x20])
+    paint(ili, 220 * MS, (10, 20, 11, 21), pixels)
+    assert mem(ili.frame, 240, 20, 10) == bytes([0xF8, 0x00])
+    assert mem(ili.frame, 240, 21, 10) == bytes([0x07, 0xE0])
+    assert mem(ili.frame, 240, 20, 11) == bytes([0x00, 0x1F])
+    assert mem(ili.frame, 240, 21, 11) == bytes([0xFF, 0xFF])
+
+    round_panel = awake("gc9a01")
+    command(round_panel, 220 * MS, 0x36, [0x20])
+    paint(round_panel, 220 * MS, (10, 20, 11, 21), pixels)
+    assert mem(round_panel.frame, 240, 20, 10) == bytes([0xF8, 0x00])
+    assert mem(round_panel.frame, 240, 20, 11) == bytes([0x07, 0xE0])
+    assert mem(round_panel.frame, 240, 21, 10) == bytes([0x00, 0x1F])
+    assert mem(round_panel.frame, 240, 21, 11) == bytes([0xFF, 0xFF])
+
+
+def test_my_mirrors_inside_each_rows_height() -> None:
+    ili = awake("ili9341")
+    command(ili, 220 * MS, 0x36, [0x80])
+    paint(ili, 220 * MS, (0, 0, 0, 0), [0x12, 0x34])
+    assert mem(ili.frame, 240, 0, 319) == bytes([0x12, 0x34])
+
+    round_panel = awake("gc9a01")
+    command(round_panel, 220 * MS, 0x36, [0x80])
+    paint(round_panel, 220 * MS, (0, 0, 0, 0), [0x12, 0x34])
+    assert mem(round_panel.frame, 240, 0, 239) == bytes([0x12, 0x34])
+
+
+def test_ili9341_swreset_holds_slpout_only_when_awake_and_gc9a01_stores_01h() -> None:
+    asleep = boot("ili9341")
+    command(asleep, 200 * MS, 0x36, [0x80])
+    command(asleep, 200 * MS, 0x3A, [0x55])
+    command(asleep, 200 * MS, 0x01)
+    command(asleep, 210 * MS, 0x11)
+    assert asleep.broken == {}
+    assert (asleep.regs.madctl, asleep.regs.colmod) == (0x80, 0x55)
+
+    awake_ili = awake("ili9341")
+    command(awake_ili, 300 * MS, 0x36, [0x80])
+    command(awake_ili, 400 * MS, 0x01)
+    command(awake_ili, 410 * MS, 0x11)
+    assert set(awake_ili.broken) == {"timing"}
+    assert (awake_ili.regs.madctl, awake_ili.regs.colmod) == (0x80, 0x55)
+    assert not awake_ili.regs.display_on
+
+    round_panel = awake("gc9a01")
+    command(round_panel, 300 * MS, 0x36, [0x80])
+    command(round_panel, 300 * MS, 0x01)
+    assert round_panel.broken == {}
+    assert round_panel.regs.madctl == 0x80
+    assert round_panel.regs.display_on
+    assert 0x01 in round_panel.regs.stored
+
+
+def test_gc9a01_powers_on_past_column_239_and_takes_a_command_at_1_ms() -> None:
+    early = boot("gc9a01")
+    command(early, 1 * MS, 0x36, [0x80])
+    command(early, 1 * MS, 0x11)
+    assert early.broken == {}
+    command(early, 2 * MS, 0x3A, [0x55])
+    command(early, 3 * MS, 0x29)
+    assert set(early.broken) == {"timing"}
+    assert early.regs.colmod == 0x55 and early.regs.display_on
+
+    controller = boot("gc9a01")
+    command(controller, 1 * MS, 0x3A, [0x55])
+    pixels = [0] * (241 * 2)
+    pixels[239 * 2] = 0xF8
+    pixels[240 * 2] = 0x07
+    pixels[240 * 2 + 1] = 0xE0
+    command(controller, 1 * MS, 0x2C)
+    send(controller, 1 * MS, True, pixels)
+    assert mem(controller.frame, 240, 239, 0) == bytes([0xF8, 0x00])
+    assert mem(controller.frame, 240, 0, 1) == bytes(2)
+    assert set(controller.broken) == {"command"}
