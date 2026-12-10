@@ -11,37 +11,9 @@
 # `--shard N/M` runs that Playwright shard. An unknown argument is an error.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-shard=""
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --renders)
-      if [[ $# -lt 2 || -z ${2:-} || ${2:-} == --* ]]; then
-        echo "check-block: --renders needs a directory" >&2
-        exit 2
-      fi
-      export ORBE_RENDERS=$2
-      shift 2
-      ;;
-    --shard)
-      if [[ $# -lt 2 || ! ${2:-} =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]]; then
-        echo "check-block: --shard needs N/M, such as 1/2" >&2
-        exit 2
-      fi
-      shard_n=${2%/*}
-      shard_m=${2#*/}
-      if ((shard_n > shard_m)); then
-        echo "check-block: --shard $2 is out of range" >&2
-        exit 2
-      fi
-      shard=$2
-      shift 2
-      ;;
-    *)
-      echo "check-block: unknown argument $1" >&2
-      exit 2
-      ;;
-  esac
-done
+# shellcheck source=scripts/e2e-args.sh
+source scripts/e2e-args.sh
+parse_e2e_args check-block "$@"
 scripts/need-node-deps.sh scripts/check-block.sh
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
