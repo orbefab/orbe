@@ -99,7 +99,7 @@ lint_tracked() {
   # deleting them republishes the part. The same name on any other line is reported.
   local out status remaining
   set +e
-  out=$(uvx vulture@2.16 "${py[@]}" 2>&1)
+  out=$(uvx vulture@2.16 "${py[@]}")
   status=$?
   set -e
   if [[ $status -ne 0 && $status -ne 3 ]]; then
