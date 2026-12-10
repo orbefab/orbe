@@ -1656,17 +1656,24 @@ fn refuse_large(
     }
 }
 
-/// A part this binary's reader refuses is not written. A format newer than this binary reads
-/// asks for the install command. Any other finding keeps that finding's own hint.
+/// A part this binary's reader refuses is not written, nor one with no `part.jsonc` to read. A
+/// format newer than this binary reads asks for the install command. Any other finding keeps
+/// that finding's own hint.
 fn refuse_unreadable(forest: &Forest) -> Result<(), Fail> {
     for (id, versions) in &forest.nodes {
         for node in versions.values() {
-            let part: orbe_scene::Folder = node
-                .files
-                .get("part.jsonc")
-                .map(|bytes| ("part.jsonc".to_string(), bytes.to_vec()))
-                .into_iter()
-                .collect();
+            // `part_findings` finds nothing in a file that is not there.
+            let Some(bytes) = node.files.get("part.jsonc") else {
+                return Err(fail(
+                    "registry",
+                    format!(
+                        "{id}: its record lists no part.jsonc, so this orbe cannot read the part. nothing was written"
+                    ),
+                    "",
+                    FAILED,
+                ));
+            };
+            let part = orbe_scene::Folder::from([("part.jsonc".to_string(), bytes.to_vec())]);
             let found = orbe_scene::part_findings(id, &part);
             let Some(first) = found.first() else {
                 continue;
