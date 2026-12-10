@@ -31,7 +31,7 @@ use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{
     PinMap, WireValue, bounded, resolve_limit, resolve_pins, resolve_value,
 };
-use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
+use crate::ratings::{PinRatings, rail_margin_pins};
 use crate::watch::{Signal, Watch};
 
 pub use glass::glass;
@@ -165,47 +165,14 @@ fn device<C: Controller>(draw: Option<&PanelDraw>) -> model::Oled<C> {
 pub(crate) fn pin_ratings(dev: &Ssd1306) -> Option<PinRatings> {
     let ratings = dev.ratings.as_ref()?;
     let si = |value: &Option<Value>| value.as_ref().map(|value| value.si.get());
-    let margin = si(&ratings.rail_margin);
-    let supply = si(&ratings.supply_voltage);
-    let mut windows = Vec::new();
-    if margin.is_some() || supply.is_some() {
-        windows.push(PinWindow {
-            pin: Ssd1306::PINS[VDD],
-            net: dev.pins[VDD],
-            below: margin,
-            above: supply.map(Ceiling::Fixed),
-        });
-    }
-    if let Some(margin) = margin {
-        for pin in [SCL, SDA, RES] {
-            windows.push(PinWindow {
-                pin: Ssd1306::PINS[pin],
-                net: dev.pins[pin],
-                below: Some(margin),
-                above: Some(Ceiling::OverSupply(margin)),
-            });
-        }
-    }
-    let supply_mins = si(&ratings.supply_min)
-        .map(|min| SupplyMin {
-            pin: Ssd1306::PINS[VDD],
-            net: dev.pins[VDD],
-            gnd: dev.pins[VSS],
-            min,
-            clock_hz: None,
-        })
-        .into_iter()
-        .collect();
-    Some(PinRatings {
-        outputs: Vec::new(),
-        pin_current: None,
-        supply_current: None,
-        vcc: (Ssd1306::PINS[VDD], dev.pins[VDD]),
-        gnd: (Ssd1306::PINS[VSS], dev.pins[VSS]),
-        windows,
-        supply_mins,
-        supply_max: None,
-    })
+    Some(rail_margin_pins(
+        (Ssd1306::PINS[VDD], dev.pins[VDD]),
+        (Ssd1306::PINS[VSS], dev.pins[VSS]),
+        [SCL, SDA, RES].map(|pin| (Ssd1306::PINS[pin], dev.pins[pin])),
+        si(&ratings.rail_margin),
+        si(&ratings.supply_voltage),
+        si(&ratings.supply_min),
+    ))
 }
 
 /// An SSD1306 128 by 64 OLED controller on I2C, an active chip with no clock of its own, or an

@@ -18,6 +18,7 @@ use crate::active::{Chip, Core, Output, Stage};
 use crate::diagnostic::{Diagnostic, ValueRule};
 use crate::mna::Node;
 use crate::netlist::json::ParseCtx;
+use crate::netlist::json::threshold::{WireVoltageThreshold, resolve_voltage_threshold};
 use crate::netlist::json::{
     PinMap, WireRating, WireValue, bounded, resolve_limit, resolve_pins, resolve_rating,
     resolve_value,
@@ -289,13 +290,6 @@ pub(crate) struct WireMax7219 {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WireVoltageThreshold {
-    low: WireValue,
-    high: WireValue,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct WireDraw {
     shutdown_current: WireValue,
     logic_current: WireValue,
@@ -326,7 +320,12 @@ pub(crate) fn resolve_max7219(ctx: ParseCtx<'_>, wire: WireMax7219) -> Option<Ma
         ..
     } = ctx;
     let pins = resolve_pins(name, Max7219::PINS, &wire.pins.0, nets, out);
-    let input_threshold = resolve_voltage_threshold(part_ref, wire.input_threshold, out);
+    let input_threshold = resolve_voltage_threshold(
+        part_ref,
+        ["input_threshold.low", "input_threshold.high"],
+        wire.input_threshold,
+        out,
+    );
     let dout = resolve_output_stage_at(part_ref, "dout", wire.dout, out);
     let led_forward_voltage = resolve_value(
         part_ref,
@@ -352,33 +351,6 @@ pub(crate) fn resolve_max7219(ctx: ParseCtx<'_>, wire: WireMax7219) -> Option<Ma
         draw: draw?,
         ratings: ratings?,
     })
-}
-
-fn resolve_voltage_threshold(
-    part: &crate::name::Ref,
-    wire: WireVoltageThreshold,
-    out: &mut Vec<Diagnostic>,
-) -> Option<Threshold> {
-    let low = bounded(
-        part,
-        "input_threshold.low",
-        "V",
-        wire.low,
-        |v| (v < 0.0).then_some(ValueRule::NonNegative),
-        out,
-    );
-    let high = resolve_value(part, "input_threshold.high", "V", true, wire.high, out);
-    let (low, high) = (low?, high?);
-    if low.si.get() > high.si.get() {
-        out.push(Diagnostic::NetlistValue {
-            part: part.clone(),
-            field: "input_threshold.low".into(),
-            value: low.si.get(),
-            rule: ValueRule::AboveHigh,
-        });
-        return None;
-    }
-    Some(Threshold { low, high })
 }
 
 fn resolve_draw(

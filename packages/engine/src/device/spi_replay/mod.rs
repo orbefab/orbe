@@ -19,7 +19,7 @@ use crate::netlist::NetId;
 use crate::netlist::PartId;
 use crate::netlist::Value;
 use crate::netlist::json::ParseCtx;
-use crate::netlist::json::waveform::serial_schedule;
+use crate::netlist::json::waveform::report_serial_schedule;
 use crate::netlist::json::{PinMap, WireInt, resolve_int, resolve_pins};
 use crate::netlist::waveform::boundary;
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
@@ -273,20 +273,19 @@ fn resolve_events(
         let lanes = event.lanes.0;
         let end = boundary(at, clock_hz, cycles(&phases, lanes, event.bytes.len()));
         let empty = phases.is_empty() && event.bytes.is_empty();
-        let rule = serial_schedule(at, empty, previous_start, previous_end, end);
+        let rule = report_serial_schedule(
+            part,
+            "events",
+            index,
+            at,
+            empty,
+            previous_start,
+            previous_end,
+            end,
+            out,
+        );
         if let Some(rule) = rule {
             ok = false;
-            out.push(Diagnostic::NetlistSchedule {
-                part: part.clone(),
-                field: "events",
-                event: index,
-                rule,
-                end_ps: if rule == ScheduleRule::Overlap {
-                    previous_end.unwrap_or(0)
-                } else {
-                    0
-                },
-            });
             if rule == ScheduleRule::Overflow {
                 break;
             }

@@ -25,8 +25,9 @@ use crate::diagnostic::{Diagnostic, ValueRule, WorldRule};
 use crate::mna::Node;
 use crate::netlist::json::ParseCtx;
 use crate::netlist::json::temperature::{WireTemperatureRange, resolve_temperature_range};
+use crate::netlist::json::threshold::{WireVoltageThreshold, resolve_voltage_threshold};
 use crate::netlist::json::{
-    PinMap, WireInt, WireValue, bounded, resolve_limit, resolve_pins, resolve_value,
+    PinMap, WireInt, WireValue, resolve_limit, resolve_pins, resolve_value,
 };
 use crate::netlist::{NetId, PartId, TemperatureRange, Threshold, Value};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SUPPLY_UNPOWERED_V, SupplyMax, SupplyMin};
@@ -218,13 +219,6 @@ pub(crate) struct WireDs18b20 {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WireVoltageThreshold {
-    low: WireValue,
-    high: WireValue,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct WireRatings {
     #[serde(default)]
     supply_min: Option<WireValue>,
@@ -256,7 +250,12 @@ pub(crate) fn resolve_ds18b20(ctx: ParseCtx<'_>, wire: WireDs18b20) -> Option<Ds
         wire.low_resistance,
         out,
     );
-    let input_threshold = resolve_voltage_threshold(part_ref, wire.input_threshold, out);
+    let input_threshold = resolve_voltage_threshold(
+        part_ref,
+        ["input_threshold.low", "input_threshold.high"],
+        wire.input_threshold,
+        out,
+    );
     let serial = match wire.serial {
         None => Some(model::serial_from_name(name.as_str())),
         Some(value) => resolve_serial(part_ref, value, out),
@@ -285,33 +284,6 @@ pub(crate) fn resolve_ds18b20(ctx: ParseCtx<'_>, wire: WireDs18b20) -> Option<Ds
         ratings: ratings?,
     };
     declared.then_some(ds18b20)
-}
-
-fn resolve_voltage_threshold(
-    part: &crate::name::Ref,
-    wire: WireVoltageThreshold,
-    out: &mut Vec<Diagnostic>,
-) -> Option<Threshold> {
-    let low = bounded(
-        part,
-        "input_threshold.low",
-        "V",
-        wire.low,
-        |v| (v < 0.0).then_some(ValueRule::NonNegative),
-        out,
-    );
-    let high = resolve_value(part, "input_threshold.high", "V", true, wire.high, out);
-    let (low, high) = (low?, high?);
-    if low.si.get() > high.si.get() {
-        out.push(Diagnostic::NetlistValue {
-            part: part.clone(),
-            field: "input_threshold.low".into(),
-            value: low.si.get(),
-            rule: ValueRule::AboveHigh,
-        });
-        return None;
-    }
-    Some(Threshold { low, high })
 }
 
 fn resolve_serial(
