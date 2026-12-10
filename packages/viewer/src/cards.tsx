@@ -258,7 +258,7 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
           {fromFrame.map((row) => (
             <Fragment key={row.label}>
               <dt className="text-orbe-muted">{row.label}</dt>
-              <dd className="m-0 text-right tabular-nums">{row.text}</dd>
+              <dd className={`m-0 text-right tabular-nums ${row.missing === true ? "text-orbe-warn" : ""}`}>{row.text}</dd>
             </Fragment>
           ))}
         </dl>

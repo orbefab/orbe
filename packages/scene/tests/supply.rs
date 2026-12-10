@@ -8,7 +8,6 @@ use std::path::Path;
 
 use orbe_scene::{Code, Diagnostic, Files};
 
-/// The catalog project with `parts` and `wires` as its scene, ground at `ground`.
 fn project(parts: &str, wires: &str, ground: &str) -> tempfile::TempDir {
     let dir = common::project("nano-button");
     let text = format!(

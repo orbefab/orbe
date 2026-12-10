@@ -68,7 +68,6 @@ fn button(name: &str, net: &str) -> serde_json::Value {
     })
 }
 
-/// A session on `parts` that runs past `last_ms`.
 fn open(parts: Vec<serde_json::Value>, last_ms: u64) -> Session {
     let mut nets: Vec<String> = parts
         .iter()

@@ -8,7 +8,6 @@ fn near(got: f64, want: f64) -> bool {
     (got - want).abs() <= 0.005 * want
 }
 
-/// `edges` up to `end`.
 fn upto(edges: &[(usize, u64, bool)], end: u64) -> Vec<(usize, u64, bool)> {
     edges.iter().copied().filter(|e| e.1 <= end).collect()
 }
