@@ -16,6 +16,7 @@ pub(crate) fn symbolize(chip: &Chip, pc: u32) -> Option<String> {
         Chip::Ne555(_)
         | Chip::Atmega328p(_)
         | Chip::SpiReplay(_)
+        | Chip::St7789(_)
         | Chip::St77916(_)
         | Chip::Ssd1306(_)
         | Chip::Sh1106(_)

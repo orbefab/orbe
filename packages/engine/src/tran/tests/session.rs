@@ -88,7 +88,12 @@ pub(super) fn assert_same_folder(
 }
 
 /// `packages/engine/tests/circuits/<name>` cut to `stop_ps` advanced in seeded chunks writes the batch's run folder.
-fn chunks_write_the_batch_folder(name: &str, stop_ps: u64, budget: Budget, seed: u64) -> Results {
+pub(super) fn chunks_write_the_batch_folder(
+    name: &str,
+    stop_ps: u64,
+    budget: Budget,
+    seed: u64,
+) -> Results {
     input_in_chunks_writes_the_batch_folder(name, &example(name, stop_ps), budget, seed)
 }
 

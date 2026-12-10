@@ -186,7 +186,7 @@ falls = [t for t, level in edges("run/traces/logic.vcd", "#u1.logic.out") if lev
 period_s = (falls[-1] - falls[0]) / (len(falls) - 1) * 1e-12
 ```
 
-A netlist with a display part adds `displays` after `logic`. It maps each display part's name to its state at `end_ps`. `kind` is the part's kind, `width` and `height` are its pixels, and `format` is how its frame memory file holds a pixel. `flags` holds `display_on`, `inverted`, `reset`, which is whether its reset pin reads low, and `sleep`. The controller's own settings follow `flags` as integers, each by its name. An `st77916` has `madctl` and `colmod`, those registers. An `ssd1306` has `contrast`, `entire_on`, `addressing`, `start_line`, `offset`, `multiplex`, `segment_remap`, `com_scan`, `com_pins` and `charge_pump`, as [netlist.md](netlist.md#ssd1306) says. `addressing` is 0 for horizontal, 1 for vertical and 2 for page mode, and `entire_on`, `segment_remap` and `com_scan` are 0 or 1. An `sh1106` has `contrast`, `entire_on`, `start_line`, `offset`, `multiplex`, `segment_remap`, `com_scan`, `com_pins` and `dc_dc`, the byte after `ADh`, as [netlist.md](netlist.md#sh1106) says. It has page addressing alone and no charge pump, so it has neither `addressing` nor `charge_pump`. `registers` is how many registers hold a stored last write, at most 256. `brightness` is the last duty its backlight pin took, as `duty` of `steps` at `hz`, or `null` before the first and after a record that releases the pin. `image` is its frame memory file and `sha256` that file's SHA-256 in lowercase hex. `packages/engine/tests/circuits/st77916-replay` writes:
+A netlist with a display part adds `displays` after `logic`. It maps each display part's name to its state at `end_ps`. `kind` is the part's kind, `width` and `height` are its pixels, and `format` is how its frame memory file holds a pixel. `flags` holds `display_on`, `inverted`, `reset`, which is whether its reset pin reads low, and `sleep`. The controller's own settings follow `flags` as integers, each by its name. An `st77916` has `madctl` and `colmod`, those registers. An `st7789` has `madctl`, `colmod` and `lcmctrl`, those registers, and `glass_x` and `glass_y`, the frame memory column and row of the glass's first pixel. Its `width` and `height` are the glass's, a window of its frame memory. An `ssd1306` has `contrast`, `entire_on`, `addressing`, `start_line`, `offset`, `multiplex`, `segment_remap`, `com_scan`, `com_pins` and `charge_pump`, as [netlist.md](netlist.md#ssd1306) says. `addressing` is 0 for horizontal, 1 for vertical and 2 for page mode, and `entire_on`, `segment_remap` and `com_scan` are 0 or 1. An `sh1106` has `contrast`, `entire_on`, `start_line`, `offset`, `multiplex`, `segment_remap`, `com_scan`, `com_pins` and `dc_dc`, the byte after `ADh`, as [netlist.md](netlist.md#sh1106) says. It has page addressing alone and no charge pump, so it has neither `addressing` nor `charge_pump`. `registers` is how many registers hold a stored last write, at most 256. `brightness` is the last duty its backlight pin took, as `duty` of `steps` at `hz`, or `null` before the first and after a record that releases the pin. `image` is its frame memory file and `sha256` that file's SHA-256 in lowercase hex. `packages/engine/tests/circuits/st77916-replay` writes:
 
 ```json
 "displays": {
@@ -472,7 +472,11 @@ An `ssd1306` file, `display-<part>.mono-pages`, is its GDDRAM, 1024 bytes: page 
 
 An `st77916` file, `display-<part>.rgb565`, is 259200 bytes, 360 rows of 360 pixels, rows top to bottom and each row left to right. The file keeps each pixel's bytes in the order they arrived. Firmware that sends the high byte first, as `packages/engine/tests/circuits/st77916-replay` does and as `COLMOD` 0x55 on this panel expects, gives big-endian RGB565. A reader must not assume little-endian. A pixel no write reached is two zero bytes. [netlist.md](netlist.md#st77916) says how a write maps its pixels, and [What the glass shows](#what-the-glass-shows) how a reader turns the file into the pixels a person sees.
 
+An `st7789` file, `display-<part>.rgb565`, is its whole frame memory, 153600 bytes, 320 rows of 240 pixels, rows top to bottom and each row left to right, whatever window its glass shows. It keeps each pixel's bytes in the order they arrived, as an `st77916` file does. [netlist.md](netlist.md#st7789) says how a write maps its pixels.
+
 `packages/engine/scripts/render_st77916.py` plays a replay list into a panel apart from the engine and checks a run's `display.csv`, without `t_ps`, its frame memory file, and the `displays` entry's `registers`, `flags`, `madctl` and `colmod` against it, as [reference.md](reference.md#st77916) says.
+
+`packages/engine/scripts/render_tft.py` plays an `st7789` example's replay and sources into a controller apart from the engine and checks a run's `display.csv` with `t_ps`, its frame memory file, its glass PNG, the `displays` entry and the warnings, as [reference.md](reference.md#st7789) says.
 
 A netlist with a `ws2812` adds `leds.csv`. The file holds every latch, one row per latch, as ASCII with `\n` line ends. `index.json` has no key for it. A latch is the chain after a low longer than the reset. `packages/engine/tests/circuits/ws2812-replay` latches once, and its file is:
 
@@ -520,6 +524,15 @@ For an `st77916` the pixels are 360 rows of 360, rows top to bottom and each row
 The glass does not dim. `brightness` stays a separate number in the `displays` entry, and a viewer applies it.
 
 `packages/engine/tests/circuits/st77916-replay` ends with `inverted` false, so its unwritten pixels, all zero bytes, show white on the glass.
+
+For an `st7789` the pixels are the glass, `height` rows of `width`, rows top to bottom and each row left to right, each pixel red, green, blue and alpha, one byte each. Glass pixel `(x, y)` is frame memory column `glass_x + x` and row `glass_y + y`.
+
+- When `display_on` is false, `sleep` is true, or `reset` is true, every pixel is opaque black, `[0, 0, 0, 255]`.
+- Otherwise a pixel is its two frame memory bytes read as big-endian RGB565, each channel widened by bit replication as for an `st77916`.
+- The colour order bit swaps red and blue: `madctl` bit 0x08, flipped when `lcmctrl` bit 0x20 differs from its reset value 0x2C. `inverted`, flipped when `lcmctrl` bit 0x10 differs from it, inverts each channel, `255 - c`, as the sheet has `INVON`.
+- Alpha is 255.
+
+The glass does not dim, and a viewer applies `brightness`. The model reads `INVON` as the sheet does. A module whose glass inverts on its own, so that its start-up sends `INVON` for true colours, as Adafruit's and TFT_eSPI's start-ups do, shows each channel inverted here.
 
 For an `ssd1306` the pixels are 64 rows of 128, each opaque white when lit and opaque black when dark. The panel is wired for the settings the module's makers, Adafruit SSD1306 and U8g2 send, segment remap `A1h`, COM scan `C8h` and COM pins `DAh 12h`, which put column address 0 at the left and page 0 at the top, the header's side:
 

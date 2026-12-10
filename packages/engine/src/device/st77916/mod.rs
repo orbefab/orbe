@@ -121,6 +121,7 @@ fn port(pins: &[NetId; 11]) -> Port {
     let bus = spi::Bus {
         data: [D0, D0 + 1, D0 + 2, D0 + 3].map(|k| pins[k]),
         reset: Some(model::WATCH_RST),
+        miso: true,
     };
     (spi::Engine::new(bus), duty::Pin)
 }

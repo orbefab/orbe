@@ -1,0 +1,174 @@
+//! What a TFT controller's glass shows: the window of its frame memory its settings place.
+
+use crate::display::{Panel, widen};
+
+use super::model::{BGR, Sheet, St7789v, Table, XINV, effective};
+
+/// Red, green, blue and alpha, a byte each.
+const RGBA: usize = 4;
+
+/// The row of the controller a panel of `kind` is.
+fn table(kind: &str) -> Table {
+    match kind {
+        "st7789" => St7789v::TABLE,
+        kind => panic!("a {kind} is no TFT controller"),
+    }
+}
+
+/// What the glass shows of `frame`, the whole frame memory as `traces/display-<part>.rgb565`
+/// holds it, under `panel`: `panel.width` by `panel.height` pixels of red, green, blue and
+/// alpha, a byte each, rows top to bottom and each row left to right. Glass pixel `(x, y)` is
+/// frame memory column `glass_x + x` and row `glass_y + y`.
+///
+/// - With the display flag clear, the sleep flag set, or `RST` low, every pixel is opaque black.
+/// - Otherwise each pixel is its two bytes as big-endian RGB565, each channel widened to 8 bits
+///   by bit replication. MADCTL's `BGR` bit swaps red and blue, and INVON inverts each channel,
+///   as the sheet has them (ST7789V v1.6, 9.1.28 and 9.1.16). Each of LCMCTRL's `XBGR` and
+///   `XINV` that differs from its reset value flips that one more time (9.2.10).
+///
+/// The backlight dims nothing here. Its duty stays in the panel state, and
+/// [`light`](crate::display::light) gives the share of full light a viewer applies.
+///
+/// Panics on a kind with no row, or a frame that is not its row's size.
+pub fn glass(panel: &Panel, frame: &[u8]) -> Vec<u8> {
+    let table = table(panel.kind);
+    let ram_width = usize::from(table.width);
+    assert_eq!(
+        frame.len(),
+        ram_width * usize::from(table.height) * 2,
+        "a {} frame memory is two bytes a pixel",
+        table.kind
+    );
+    let setting = |name| {
+        panel
+            .settings
+            .get(name)
+            .unwrap_or_else(|| panic!("a {} panel carries {name}", table.kind))
+    };
+    let (x, y) = (setting("glass_x") as usize, setting("glass_y") as usize);
+    let lcmctrl = setting("lcmctrl") as u8;
+    let reset = table.lcmctrl.unwrap_or(lcmctrl);
+    let bgr = effective(setting("madctl") as u8, lcmctrl, reset) & BGR != 0;
+    let inverted = panel.flags.inverted != ((lcmctrl ^ reset) & XINV != 0);
+    let invert = if inverted { 0xff } else { 0 };
+    let flags = panel.flags;
+    let lit = flags.display_on && !flags.sleep && !flags.reset;
+    let (width, height) = (usize::from(panel.width), usize::from(panel.height));
+    let mut pixels = vec![0; width * height * RGBA];
+    for (row, out) in pixels.chunks_exact_mut(width * RGBA).enumerate() {
+        let start = ((y + row) * ram_width + x) * 2;
+        let line = frame[start..start + width * 2].as_chunks::<2>().0;
+        for (out, pixel) in out.as_chunks_mut::<RGBA>().0.iter_mut().zip(line) {
+            if lit {
+                let [red, green, blue] = widen(u16::from_be_bytes(*pixel));
+                let rgb = if bgr {
+                    [blue, green, red]
+                } else {
+                    [red, green, blue]
+                };
+                out[..3].copy_from_slice(&rgb.map(|channel| channel ^ invert));
+            }
+            out[3] = 0xff;
+        }
+    }
+    pixels
+}
+
+#[cfg(test)]
+mod tests {
+    use orbe_model::Settings;
+
+    use super::*;
+    use crate::device::tft::model::SETTINGS;
+    use crate::display::Flags;
+
+    const W: usize = 240;
+    const H: usize = 320;
+
+    fn panel(madctl: u8, lcmctrl: u8, inverted: bool, glass: (u16, u16, u16, u16)) -> Panel {
+        let (x, y, width, height) = glass;
+        Panel {
+            kind: "st7789",
+            width,
+            height,
+            format: "rgb565",
+            flags: Flags {
+                display_on: true,
+                inverted,
+                reset: false,
+                sleep: false,
+            },
+            settings: Settings::new(
+                &SETTINGS,
+                [
+                    u32::from(madctl),
+                    0x55,
+                    u32::from(lcmctrl),
+                    u32::from(x),
+                    u32::from(y),
+                ],
+            ),
+            registers: 0,
+            brightness: None,
+        }
+    }
+
+    /// Red in the top 160 rows of the frame memory and blue in the rest, high byte first.
+    fn halves() -> Vec<u8> {
+        (0..H)
+            .flat_map(|y| {
+                let pixel: u16 = if y < H / 2 { 0xf800 } else { 0x001f };
+                (0..W).flat_map(move |_| pixel.to_be_bytes())
+            })
+            .collect()
+    }
+
+    fn at(pixels: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
+        pixels[(y * width + x) * RGBA..][..RGBA].try_into().unwrap()
+    }
+
+    #[test]
+    fn invoff_shows_the_frame_memory_as_written_and_invon_inverts_each_channel() {
+        let whole = (0, 0, 240, 320);
+        let off = glass(&panel(0, 0x2c, false, whole), &halves());
+        assert_eq!(at(&off, W, 10, 10), [255, 0, 0, 255]);
+        assert_eq!(at(&off, W, 10, 300), [0, 0, 255, 255]);
+        let on = glass(&panel(0, 0x2c, true, whole), &halves());
+        assert_eq!(at(&on, W, 10, 10), [0, 255, 255, 255]);
+    }
+
+    #[test]
+    fn bgr_swaps_red_and_blue_and_an_lcmctrl_xbgr_flips_it_back() {
+        let whole = (0, 0, 240, 320);
+        let bgr = glass(&panel(BGR, 0x2c, false, whole), &halves());
+        assert_eq!(at(&bgr, W, 10, 10), [0, 0, 255, 255]);
+        let flipped = glass(&panel(0, 0x0c, false, whole), &halves());
+        assert_eq!(at(&flipped, W, 10, 10), [0, 0, 255, 255]);
+        let both = glass(&panel(BGR, 0x0c, false, whole), &halves());
+        assert_eq!(at(&both, W, 10, 10), [255, 0, 0, 255]);
+        let xinv = glass(&panel(0, 0x3c, false, whole), &halves());
+        assert_eq!(at(&xinv, W, 10, 10), [0, 255, 255, 255]);
+    }
+
+    #[test]
+    fn a_window_glass_shows_its_rows_of_the_frame_memory() {
+        let low = glass(&panel(0, 0x2c, false, (0, 80, 240, 240)), &halves());
+        assert_eq!(low.len(), 240 * 240 * RGBA);
+        assert_eq!(at(&low, 240, 0, 79), [255, 0, 0, 255]);
+        assert_eq!(at(&low, 240, 0, 80), [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn a_dark_panel_is_opaque_black() {
+        let mut dark = panel(0, 0x2c, false, (0, 0, 240, 320));
+        dark.flags.sleep = true;
+        let pixels = glass(&dark, &halves());
+        assert!(
+            pixels
+                .as_chunks::<RGBA>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 0, 255])
+        );
+    }
+}

@@ -1,7 +1,8 @@
 //! The host's SPI target engine. It takes each `Spi` record routed to its target, drops one while
 //! the target is in reset or when a lane it used sits on another net than the target's data pin,
 //! and for the rest asks [`SpiTarget::answer`] for each byte the record reads, then calls
-//! [`SpiTarget::transaction`].
+//! [`SpiTarget::transaction`]. A target with no MISO takes a record that reads as one that does
+//! not, and the host reads what MISO holds.
 //!
 //! One [`Hosted::take`](super::native::Hosted::take) enters per landing. The loop below then calls
 //! the device on the concrete type, so a transaction's bytes and pixels never cross a `dyn` call.
@@ -19,6 +20,8 @@ pub(crate) struct Bus {
     pub(crate) data: [NetId; 4],
     /// The watch of the target's reset pin, active low, when it has one.
     pub(crate) reset: Option<usize>,
+    /// Whether the target drives D1 when the host reads, as MISO.
+    pub(crate) miso: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -40,9 +43,13 @@ impl Engine {
     }
 
     /// Whether each lane the transaction uses sits on the target's own data pin. A read uses
-    /// D1, MISO.
+    /// D1, MISO, on a target that has it.
     fn wired(&self, spi: &Spi, nets: &SpiNets) -> bool {
-        let read = if spi.miso == Miso::None { 1 } else { 2 };
+        let read = if spi.miso == Miso::None || !self.bus.miso {
+            1
+        } else {
+            2
+        };
         let used = spi
             .phases
             .iter()

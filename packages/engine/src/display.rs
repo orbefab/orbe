@@ -130,11 +130,15 @@ pub(crate) fn generation(view: View<'_>) -> Option<u64> {
     generation
 }
 
-/// The pin of a `kind` panel that lights its glass from behind, `BLK` on an `st77916`. `None`
-/// for a kind whose glass gives its own light, as an OLED's does, or whose glass already draws
-/// its backlight, as a character LCD's and an LED matrix's do.
+/// The pin of a `kind` panel that lights its glass from behind, `BLK` on an `st77916` and `BL`
+/// on an `st7789`. `None` for a kind whose glass gives its own light, as an OLED's does, or whose
+/// glass already draws its backlight, as a character LCD's and an LED matrix's do.
 pub fn backlight_pin(kind: &str) -> Option<&'static str> {
-    (kind == "st77916").then_some("BLK")
+    match kind {
+        "st77916" => Some("BLK"),
+        "st7789" => Some("BL"),
+        _ => None,
+    }
 }
 
 /// How much of its full light the glass of `panel` gives, from 0, dark, to 1, full. A kind
@@ -161,12 +165,14 @@ pub fn light(panel: &Panel, pin_high: Option<bool>) -> f64 {
 /// What the glass of a display part shows of `frame` under `panel`: `panel.width` by
 /// `panel.height` pixels of red, green, blue and alpha, a byte each, rows top to bottom and each
 /// row left to right. Each kind draws its own: [`st77916::glass`](crate::device::st77916::glass),
-/// and [`ssd1306::glass`](crate::device::ssd1306::glass) for an `ssd1306` and an `sh1106`.
+/// [`tft::glass`](crate::device::tft::glass), and
+/// [`ssd1306::glass`](crate::device::ssd1306::glass) for an `ssd1306` and an `sh1106`.
 ///
 /// Panics on a kind with no glass, or a frame that is not its kind's size.
 pub fn glass(panel: &Panel, frame: &[u8]) -> Vec<u8> {
     match panel.kind {
         "st77916" => crate::device::st77916::glass(panel.flags, frame),
+        "st7789" => crate::device::tft::glass(panel, frame),
         "ssd1306" | "sh1106" => crate::device::ssd1306::glass(panel, frame),
         "hd44780_i2c" | "hd44780" => crate::device::hd44780::glass(panel, frame),
         "max7219" => crate::device::max7219::glass(panel, frame),
@@ -176,6 +182,18 @@ pub fn glass(panel: &Panel, frame: &[u8]) -> Vec<u8> {
 
 /// Red, green, blue and alpha, a byte each.
 const RGBA: usize = 4;
+
+/// RGB565 to 8 bits a channel by bit replication: a channel's top bits repeat below it. 0 stays
+/// 0, full scale reaches 255, and every value lands within one of `value * 255 / full scale`,
+/// with no table and no division.
+pub(crate) fn widen(pixel: u16) -> [u8; 3] {
+    let [red, green, blue] = [pixel >> 11, pixel >> 5 & 0x3f, pixel & 0x1f].map(|c| c as u8);
+    [
+        red << 3 | red >> 2,
+        green << 2 | green >> 4,
+        blue << 3 | blue >> 2,
+    ]
+}
 
 /// Whether a glass pixel of a `kind` panel reads lit: opaque, with its brightest channel at
 /// least half scale. A character LCD's backlit glass is blue at that brightness everywhere, so
@@ -416,6 +434,7 @@ mod tests {
         assert_eq!(light(&panel(), Some(false)), 0.0);
         assert_eq!(light(&panel(), None), 1.0);
         assert_eq!(backlight_pin("st77916"), Some("BLK"));
+        assert_eq!(backlight_pin("st7789"), Some("BL"));
         assert_eq!(light(&oled(), Some(false)), 1.0);
         assert_eq!(backlight_pin("ssd1306"), None);
     }
@@ -506,6 +525,28 @@ mod tests {
             assert!(!has_lit(kind, &[0, 128, 255, 255]), "{kind} backlit blue");
             assert!(has_lit(kind, &[128, 128, 128, 255]), "{kind} lit dot");
         }
+    }
+
+    /// Each red and blue value of 5 bits and each green value of 6 bits widens to within one of
+    /// its exact share of 255, from 0 to 255, rising with the value. Half scale pins the rule.
+    #[test]
+    fn each_channel_widens_by_bit_replication() {
+        let widened = |channel: usize, full: u16, shift: u16| -> Vec<u8> {
+            (0..=full).map(|v| widen(v << shift)[channel]).collect()
+        };
+        for (channel, full, shift) in [(0, 31, 11), (1, 63, 5), (2, 31, 0)] {
+            let values = widened(channel, full, shift);
+            assert_eq!((values[0], values[usize::from(full)]), (0, 255));
+            assert!(values.windows(2).all(|pair| pair[0] < pair[1]));
+            for (v, &got) in values.iter().enumerate() {
+                let exact = v as f64 * 255.0 / f64::from(full);
+                assert!(
+                    (f64::from(got) - exact).abs() < 1.0,
+                    "{channel}: {v} gave {got}"
+                );
+            }
+        }
+        assert_eq!(widen(0x8410), [0x84, 0x82, 0x84]);
     }
 
     #[test]
