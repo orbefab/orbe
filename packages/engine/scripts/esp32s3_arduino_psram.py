@@ -18,7 +18,6 @@ before the console moves. The run must hold no error, and its `manifest.json` mu
 netlist's ROM, then each flash region with its offset.
 """
 
-import argparse
 import dataclasses
 import json
 import re
@@ -26,6 +25,7 @@ import sys
 from pathlib import Path
 
 from esp32s3_psram import MIN_USABLE_BYTES, PSRAM_BYTES, check_diagnostics, check_manifest, lines
+from s3_check import run_check
 
 FOUND = re.compile(r"psramFound (\d+) size (\d+) free (\d+)")
 ALLOC = re.compile(r"alloc_check bytes (\d+) errors (\d+)")
@@ -100,15 +100,7 @@ def check(run: Path) -> ArduinoPsramReport:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", type=Path, metavar="RUN_DIR", required=True)
-    args = parser.parse_args()
-    try:
-        check(args.check)
-    except (ValueError, OSError, KeyError, json.JSONDecodeError) as error:
-        print(f"esp32s3-arduino-psram: {error}", file=sys.stderr)
-        return 1
-    return 0
+    return run_check("esp32s3-arduino-psram", check, __doc__)
 
 
 if __name__ == "__main__":

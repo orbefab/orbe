@@ -68,6 +68,8 @@ import statistics
 import sys
 from pathlib import Path
 
+from vcd import read_vcd
+
 # DS40002061B Table 29-14, in picoseconds: (100 kHz column, 400 kHz column).
 TABLE = {
     "tHD;STA": (4_000_000, 600_000),
@@ -80,38 +82,6 @@ TABLE = {
     "tBUF": (4_700_000, 1_300_000),
 }
 HOLD_MAX = (3_450_000, 900_000)
-
-
-def read_vcd(path):
-    """`{(part, pin): [(t_ps, level)]}`, the initial level at time 0 first."""
-    tokens = Path(path).read_text().split()
-    names = {}
-    out = {}
-    scope = None
-    at = 0
-    k = 0
-    while k < len(tokens):
-        token = tokens[k]
-        if token == "$scope":
-            scope = tokens[k + 2]
-            k += 4
-        elif token == "$upscope":
-            k += 2
-        elif token == "$var":
-            names[tokens[k + 3]] = (scope, tokens[k + 4])
-            k += 6
-        elif token == "$timescale":
-            assert tokens[k + 1 : k + 3] == ["1", "ps"], "the timescale is 1 ps"
-            k = tokens.index("$end", k) + 1
-        elif token in ("$enddefinitions", "$dumpvars", "$end"):
-            k += 1
-        elif token.startswith("#"):
-            at = int(token[1:])
-            k += 1
-        else:
-            out.setdefault(names[token[1:]], []).append((at, token[0] == "1"))
-            k += 1
-    return out
 
 
 def merged(scl, sda):

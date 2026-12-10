@@ -26,42 +26,11 @@ import json
 import sys
 from pathlib import Path
 
+from vcd import read_vcd
+
 T0H = range(220_000, 380_000 + 1)
 T1H = range(580_000, 1_000_000 + 1)
 RES = 280_000_000
-
-
-def read_vcd(path):
-    """`{(part, pin): [(t_ps, high)]}`, the initial level first."""
-    tokens = Path(path).read_text().split()
-    names = {}
-    out = {}
-    scope = None
-    at = 0
-    k = 0
-    while k < len(tokens):
-        token = tokens[k]
-        if token == "$scope":
-            scope = tokens[k + 2]
-            k += 4
-        elif token == "$upscope":
-            k += 2
-        elif token == "$var":
-            names[tokens[k + 3]] = (scope, tokens[k + 4])
-            k += 6
-        elif token == "$timescale":
-            if tokens[k + 1 : k + 3] != ["1", "ps"]:
-                raise SystemExit("the timescale is 1 ps")
-            k = tokens.index("$end", k) + 1
-        elif token in ("$enddefinitions", "$dumpvars", "$end"):
-            k += 1
-        elif token.startswith("#"):
-            at = int(token[1:])
-            k += 1
-        else:
-            out.setdefault(names[token[1:]], []).append((at, token[0] == "1"))
-            k += 1
-    return out
 
 
 def runs(samples, stop):
