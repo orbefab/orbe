@@ -101,40 +101,43 @@ export function gotRows(got: Got | undefined): { readonly label: string; readonl
 export interface FrameReading {
   readonly label: string;
   readonly text: string;
+  readonly missing?: boolean;
 }
 
 /** What frames carry about `part` and the parts inside it: an LED's current, a board pin's level,
  * a switch, an addressable LED's colour, a servo's angle, a screen's light and each live param.
- * A part with more than three addressable LEDs counts how many are lit. */
+ * A part with more than three addressable LEDs counts how many are lit. A slot the frame does not
+ * carry reads as missing, since off, open, 0 or a param's start would look like a real reading. */
 export function frameReadings(scene: SceneMessage, frame: FrameMessage | null, part: Ref): FrameReading[] {
   if (frame === null) return [];
   const within = (ref: string) => ref === part || ref.startsWith(`${part}.`);
   const name = (ref: string, whole: string) => (ref === part ? whole : ref.slice(part.length + 1));
   const out: FrameReading[] = [];
+  const push = <T>(label: string, value: T | undefined, text: (value: T) => string) =>
+    out.push(value === undefined ? { label, text: "missing", missing: true } : { label, text: text(value) });
   scene.channels.leds.forEach((ref, k) => {
-    if (within(ref)) out.push({ label: `${ref === part ? "" : `${name(ref, "")} `}LED current`, text: fmt(frame.led_a[k] ?? 0, "A") });
+    if (within(ref)) push(`${ref === part ? "" : `${name(ref, "")} `}LED current`, frame.led_a[k], (a) => fmt(a, "A"));
   });
   scene.channels.switches.forEach((ref, k) => {
-    if (within(ref)) out.push({ label: name(ref, "contact"), text: frame.switches[k] === 1 ? "closed" : "open" });
+    if (within(ref)) push(name(ref, "contact"), frame.switches[k], (contact) => (contact === 1 ? "closed" : "open"));
   });
   scene.channels.horns.forEach((ref, k) => {
-    if (within(ref)) out.push({ label: name(ref, "angle"), text: `${(frame.horn_deg?.[k] ?? 0).toFixed(1)}°` });
+    if (within(ref)) push(name(ref, "angle"), frame.horn_deg?.[k], (deg) => `${deg.toFixed(1)}°`);
   });
   (scene.channels.screens ?? []).forEach((ref, k) => {
-    if (within(ref)) out.push({ label: "screen light", text: `${Math.round((frame.screen_light?.[k] ?? 0) * 100)} %` });
+    if (within(ref)) push("screen light", frame.screen_light?.[k], (light) => `${Math.round(light * 100)} %`);
   });
-  const pixels = scene.channels.pixels.flatMap((ref, k) => (within(ref) ? [{ ref, rgb: frame.pixel_rgb[k] ?? [0, 0, 0] }] : []));
+  const pixels = scene.channels.pixels.flatMap((ref, k) => (within(ref) ? [{ ref, rgb: frame.pixel_rgb[k] }] : []));
   if (pixels.length > 3) {
-    const lit = pixels.filter(({ rgb }) => rgb.some((channel) => channel > 0)).length;
-    out.push({ label: "pixels", text: `${lit} of ${pixels.length} lit` });
+    const lit = pixels.filter(({ rgb }) => rgb?.some((channel) => channel > 0)).length;
+    push("pixels", pixels.some(({ rgb }) => rgb === undefined) ? undefined : lit, (count) => `${count} of ${pixels.length} lit`);
   } else {
-    for (const { ref, rgb } of pixels) out.push({ label: name(ref, "colour"), text: `rgb(${rgb.join(", ")})` });
+    for (const { ref, rgb } of pixels) push(name(ref, "colour"), rgb, (shown) => `rgb(${shown.join(", ")})`);
   }
   (scene.params ?? []).forEach((param, k) => {
     if (!within(param.ref)) return;
-    const value = frame.params?.[k] ?? param.start;
     const unit = param.unit === "1" || param.bool === true ? "" : ` ${param.unit}`;
-    out.push({ label: name(param.ref, param.ref), text: param.bool === true ? String(value !== 0) : `${formatValue(value)}${unit}` });
+    push(name(param.ref, param.ref), frame.params?.[k], (value) => (param.bool === true ? String(value !== 0) : `${formatValue(value)}${unit}`));
   });
   return out;
 }

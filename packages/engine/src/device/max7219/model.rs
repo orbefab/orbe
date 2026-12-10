@@ -516,8 +516,12 @@ impl Device for Max7219 {
     }
 
     fn sample(&mut self, _cx: &mut Cx, _at: Time, volts: &[f64]) {
-        let v_vcc = volts.get(SAMPLE_VCC).copied().unwrap_or(0.0);
-        let v_iset = volts.get(SAMPLE_ISET).copied().unwrap_or(0.0);
+        let (Some(&v_vcc), Some(&v_iset)) = (volts.get(SAMPLE_VCC), volts.get(SAMPLE_ISET)) else {
+            panic!(
+                "a max7219 sample carries V+ and ISET, and this one has {} volts",
+                volts.len()
+            );
+        };
         let was_powered = self.powered;
         self.powered = if was_powered {
             v_vcc >= RELEASE_VCC_V - 1e-6
