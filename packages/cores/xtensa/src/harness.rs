@@ -16,6 +16,8 @@ impl Pieces {
         Pieces(seed | 1)
     }
 
+    // A run length, not an iterator item. The tests already call it by this name.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
