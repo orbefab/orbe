@@ -96,8 +96,37 @@ fn land(net: &mut Network, at: Time, mpdu: &[u8], rate: Rate) -> Time {
     until
 }
 
+/// Frames the access point sends, beacons aside, after hearing `mpdu` at 20 ms.
+fn replies(mpdu: &[u8]) -> Vec<Vec<u8>> {
+    let mut net = network(common::WPA2);
+    let at = ms(20.0);
+    while net.run_until(at).is_some() {
+        net.take_aired(|_| {});
+    }
+    net.hear(at, &from_station(at, mpdu), common::SIGNAL);
+    let until = Time::from_ps(at.as_ps() + 2_000_000_000);
+    let mut sent = Vec::new();
+    while let Some(stop) = net.run_until(until) {
+        net.take_aired(|frame| {
+            if frame.mpdu[0] != 0x80 {
+                sent.push(frame.mpdu.as_ref().to_vec());
+            }
+        });
+        net.acked(stop.at, orbe_model::air::Ack::Acked);
+    }
+    sent
+}
+
 #[test]
 fn every_cut_of_every_frame_is_heard_without_a_panic() {
+    // A wildcard probe is answered. A one-byte prefix of it is not.
+    let probe = hex(common::capture::PROBE_999);
+    let full = replies(&probe);
+    assert_eq!(full.len(), 1, "{full:?}");
+    assert_eq!(full[0][0], 0x50);
+    assert_eq!(&full[0][4..10], &STA.0);
+    assert!(replies(&probe[..1]).is_empty());
+
     for (state, at) in states() {
         for frame in frames() {
             let mut net = state.clone();
@@ -162,6 +191,9 @@ fn corrupted_frames_are_heard_without_a_panic() {
                 break;
             }
         }
-        assert!(answered || net.tuned().is_none());
+        // `session` takes the access point down from 300 ms until 500 ms. A probe is answered
+        // only while it is up.
+        let down = (300_000_000_000..500_000_000_000).contains(&at.as_ps());
+        assert_eq!(answered, !down, "probe at {} ps", at.as_ps());
     }
 }

@@ -1062,17 +1062,34 @@ mod tests {
             .collect()
     }
 
-    /// A voltage source on the drain sinks `id` plus the node `GMIN`.
+    /// Level-1 drain current with `lambda` 0. Reverse bias swaps the terminals. `GMIN` stays on `vds`.
+    fn square_law(vgs: f64, vds: f64) -> f64 {
+        let (gate, drain, sign) = if vds >= 0.0 {
+            (vgs, vds, 1.0)
+        } else {
+            (vgs - vds, -vds, -1.0)
+        };
+        let overdrive = gate - VTO;
+        let channel = if overdrive <= 0.0 {
+            0.0
+        } else if drain >= overdrive {
+            KP * overdrive * overdrive / 2.0
+        } else {
+            KP * drain * (overdrive - drain / 2.0)
+        };
+        sign * channel + GMIN * vds
+    }
+
+    /// A voltage source on the drain sinks the square-law current plus the node `GMIN`.
     #[test]
     fn drain_current_matches_the_square_law() {
-        let model = Level1::new(m1(&open_mos(0.0)).1);
         for (vd, vg, name) in [
             (5.0, 0.0, "cutoff"),
             (1.0, 5.0, "linear"),
             (5.0, 5.0, "saturation"),
             (-2.0, 0.0, "reverse"),
         ] {
-            let want = model.id(vg, vd).0;
+            let want = square_law(vg, vd);
             let parts = [
                 mos_part("nmos", ["d", "g", "gnd"], 0.0),
                 source("vd", "d", vd),

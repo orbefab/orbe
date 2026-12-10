@@ -1084,6 +1084,14 @@ fn a_clone_mid_handshake_or_mid_record_replays_byte_for_byte() {
 
 #[test]
 fn garbage_never_panics_the_server() {
+    let (mut client, mut server, _) = handshake(Hello::default());
+    let mut record = client.seal(APPLICATION_DATA, b"hello");
+    record[5 + 8] ^= 1;
+    assert_eq!(
+        sent_fatal(&feed(&mut server, &record)),
+        TlsAlert::BAD_RECORD_MAC
+    );
+
     let (parts, _) = conversation(Hello::default());
     let all = parts.concat();
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
