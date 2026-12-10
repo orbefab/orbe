@@ -183,6 +183,28 @@ def test_swreset_keeps_madctl_and_colmod_and_power_loss_clears_the_frame_memory(
     assert (controller.regs.madctl, controller.regs.colmod) == (0x00, 0x06)
 
 
+def test_swreset_in_the_sleep_out_sequence_breaks_timing_and_still_resets() -> None:
+    controller = powered()
+    command(controller, 120 * MS, 0x11)
+    command(controller, 130 * MS, 0x36, [0x40])
+    command(controller, 200 * MS, 0x01)
+    assert controller.broken == {"timing": 200 * MS}
+    assert controller.regs.sleep and controller.regs.madctl == 0x40
+    late = powered()
+    command(late, 120 * MS, 0x11)
+    command(late, 240 * MS, 0x01)
+    assert late.broken == {}
+
+
+def test_madctl_ml_or_mh_breaks_command_and_moves_no_pixel() -> None:
+    for bit in (0x10, 0x04):
+        controller = powered()
+        command(controller, 10 * MS, 0x36, [bit])
+        assert controller.broken == {"command": 10 * MS + 10_000_000}
+        assert controller.regs.madctl == bit
+        assert controller.place(controller.madctl(), 3, 5) == (3, 5)
+
+
 def test_a_cut_short_register_runs_with_what_it_took() -> None:
     controller = powered()
     command(controller, 10 * MS, 0x2A, [0x00, 0x0A])

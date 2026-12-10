@@ -42,8 +42,8 @@ The controller, written from the ST7789V v1.6 sheet:
   the whole frame memory as MV lays it out. A hardware reset also sets MADCTL to 0 and COLMOD
   to 06h (9.1.7). LCMCTRL goes to 2Ch on either.
 - A command within 5 ms of a reset ending, of `SWRESET`, `SLPIN` or `SLPOUT`, an `SLPOUT` within
-  120 ms of a reset ending or of `SWRESET` in sleep, and an `SLPIN` within 120 ms of `SLPOUT`,
-  break rule `timing` and still run (9.1.2, 9.1.11, 9.1.12). The glass leaves its sleep picture
+  120 ms of a reset ending or of `SWRESET` in sleep, and an `SLPIN` or `SWRESET` within 120 ms
+  of `SLPOUT`, break rule `timing` and still run (9.1.2, 9.1.11, 9.1.12). The glass leaves its sleep picture
   5 ms after `SLPOUT`, and no sooner than 120 ms after the reset ended.
 - `CASET` and `RASET` take a start and an end, both ends included, big-endian. A start past its
   end breaks rule `command` and keeps the window. An end past the frame memory is kept, and the
@@ -51,13 +51,16 @@ The controller, written from the ST7789V v1.6 sheet:
 - `RAMWR` starts at the window's corner and `RAMWRC` goes on from the last pixel, while COLMOD's
   low three bits are 5. Otherwise they break rule `pixel_format` and their bytes do nothing.
   Each pixel goes along its row, then to the next row at the window's right edge, and back to
-  the top after the bottom row. MV exchanges column and row, then MX mirrors the frame memory
+  the top after the bottom row. That holds under MV too, as the table in 8.12 has it, where
+  8.12's prose and 9.1.33 step the row first, and the wrap is 8.12's, where 9.1.33 ignores the
+  pixels past the window. MV exchanges column and row, then MX mirrors the frame memory
   column and MY its row (Figure 33). Each of LCMCTRL's XMY, XBGR, XMX and XMV that differs from
   2Ch flips that MADCTL bit (9.2.10).
 - A pixel write that took bytes since its last row makes one at each release of chip select and
   when it closes, with its window and the first 16 hex digits of the SHA-256 of those bytes.
 - A read command breaks rule `read`. `VSCRSADD` breaks rule `scroll` when its start differs
-  from `VSCRDEF`'s top fixed area. `PTLON` and `IDMON` break rule `command`. A command the
+  from `VSCRDEF`'s top fixed area. `PTLON`, `IDMON` and a MADCTL with ML or MH set break rule
+  `command`. A command the
   model does not run is stored, and a reset forgets them.
 - The glass is lit when the display is on, the controller is awake and `RST` is high. Each pixel
   is RGB565, each channel widened by repeating its top bits. The effective BGR bit swaps red
@@ -82,6 +85,7 @@ SETTLE = 120 * MS
 VDDI_MIN = 1.65
 HEADER = ["t_ps", "part", "x0", "y0", "x1", "y1", "bytes", "hash"]
 MY, MX, MV, BGR = 0x80, 0x40, 0x20, 0x08
+ML, MH = 0x10, 0x04
 FLIPS = [(0x40, MY), (0x20, BGR), (0x08, MX), (0x02, MV)]
 XINV, XGS = 0x10, 0x01
 
@@ -219,6 +223,8 @@ class Controller:
             self.broke("timing")
         self.open = None
         if command == 0x01:
+            if not regs.sleep and at < self.sleep_in_at:
+                self.broke("timing")
             if regs.sleep:
                 self.sleep_out_at = at + SETTLE
             self.regs = Registers(table, regs.madctl, regs.colmod)
@@ -353,6 +359,8 @@ class Controller:
             regs.window[k], regs.window[k + 2] = start, end
         elif command == 0x36:
             regs.madctl = data[0]
+            if data[0] & (ML | MH):
+                self.broke("command")
         elif command == 0x3A:
             regs.colmod = data[0]
         elif command == 0xC0:

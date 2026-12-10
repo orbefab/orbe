@@ -67,6 +67,11 @@ pub(crate) const MY: u8 = 0x80;
 pub(crate) const MX: u8 = 0x40;
 pub(crate) const MV: u8 = 0x20;
 pub(crate) const BGR: u8 = 0x08;
+/// MADCTL's refresh order bits, `ML` for the rows and `MH` for the columns (ST7789V v1.6,
+/// 9.1.28). They change the order the glass refreshes in and move no pixel, so the model stores
+/// them and does not run that order.
+pub(crate) const ML: u8 = 0x10;
+pub(crate) const MH: u8 = 0x04;
 
 /// Each LCMCTRL bit that flips a MADCTL bit while it differs from its reset value, and that bit:
 /// `XMY`, `XBGR`, `XMX` and `XMV` (ST7789V v1.6, 9.2.10).
@@ -80,8 +85,8 @@ const XGS: u8 = 0x01;
 pub(crate) const SETTINGS: [&str; 5] = ["madctl", "colmod", "lcmctrl", "glass_x", "glass_y"];
 
 /// A command the model does not run as sent: a register command short of parameters, a window
-/// whose start is past its end, a pixel past the frame memory, partial or idle mode, or an
-/// LCMCTRL that flips the gate scan.
+/// whose start is past its end, a pixel past the frame memory, partial or idle mode, a MADCTL
+/// that sets a refresh order bit, or an LCMCTRL that flips the gate scan.
 const COMMAND: &str = "command";
 /// Pixels while the pixel format is not 16 bits.
 const PIXEL_FORMAT: &str = "pixel_format";
@@ -579,6 +584,11 @@ impl<C: Sheet> Tft<C> {
         controller.open = match command {
             NOP => Open::Idle,
             SWRESET => {
+                // SWRESET cannot come during the sleep out sequence (9.1.2). The model takes
+                // that sequence as the 120 ms after SLPOUT that SLPIN also waits (9.1.12).
+                if !registers.sleep && at < waits.sleep_in {
+                    cx.broke(TIMING, at);
+                }
                 if registers.sleep {
                     waits.sleep_out = later(at, SETTLE_PS);
                 }
@@ -772,7 +782,12 @@ impl<C: Sheet> Tft<C> {
                     (window.y0, window.y1) = (start, end);
                 }
             }
-            MADCTL => registers.madctl = bytes[0],
+            MADCTL => {
+                registers.madctl = bytes[0];
+                if bytes[0] & (ML | MH) != 0 {
+                    cx.broke(COMMAND, at);
+                }
+            }
             COLMOD => registers.colmod = bytes[0],
             LCMCTRL => {
                 registers.lcmctrl = bytes[0];
@@ -819,6 +834,14 @@ fn row(pixels: &Pixels) -> Drawn {
 
 /// The next pixel's column and row: along the row, then to the next row at the window's right
 /// edge, and back to its top after its bottom row.
+///
+/// The column steps first under MV too. ST7789V v1.6 disagrees with itself there. The table in
+/// 8.12 (p. 124) steps the column first in every mode, while 8.12's prose and 9.1.33 (p. 225)
+/// step the row first when MV is set. This follows the table, which is the order the Adafruit
+/// and TFT_eSPI drivers send a rotated rectangle in.
+///
+/// Past the window's last pixel the write wraps to its first, as 8.12 (p. 124) has the address
+/// pointers do. 9.1.33 (p. 225) instead says a RAMWRC's pixels past the window are ignored.
 fn advance(window: Window, (column, row): (u16, u16)) -> (u16, u16) {
     if column < window.x1 {
         return (column + 1, row);

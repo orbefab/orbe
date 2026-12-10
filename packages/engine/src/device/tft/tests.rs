@@ -2,8 +2,8 @@ use orbe_model::{Cs, Device, Drawn, Fields, Lanes, Miso, Panel, Spi, SpiPhase, S
 
 use super::Port;
 use super::model::{
-    BGR, CASET, COLMOD, DISPON, INVON, LCMCTRL, MADCTL, MV, MX, MY, NOP, OUTPUTS, RAMWR, RAMWRC,
-    RASET, SLPIN, SLPOUT, SWRESET, St7789, VSCRDEF, VSCRSADD,
+    BGR, CASET, COLMOD, DISPON, INVON, LCMCTRL, MADCTL, MH, ML, MV, MX, MY, NOP, OUTPUTS, RAMWR,
+    RAMWRC, RASET, SLPIN, SLPOUT, SWRESET, St7789, VSCRDEF, VSCRSADD,
 };
 use crate::active::native::{Env, Hosted, Native};
 use crate::active::{duty, spi};
@@ -440,6 +440,23 @@ fn swreset_in_sleep_holds_slpout_for_120_ms_and_keeps_madctl_and_colmod() {
     assert_eq!(pixel(&core.frame(), 1, 0), [6, 6]);
 }
 
+/// `SWRESET` cannot come during the sleep out sequence, the 120 ms after `SLPOUT`. One that does
+/// breaks `timing` and still resets. One after that sequence breaks nothing.
+#[test]
+fn swreset_during_the_sleep_out_sequence_breaks_timing_and_still_resets() {
+    let mut core = ready();
+    core.command(ms(200), MADCTL, &[MX]);
+    core.command(ms(200), SWRESET, &[]);
+    assert_eq!(core.broke_at(ProtocolRule::Timing), Some(ms(200)));
+    let panel = core.panel();
+    assert!(panel.asleep && !panel.on);
+    assert_eq!(panel.settings.get("madctl"), Some(u32::from(MX)));
+
+    let mut core = ready();
+    core.command(ms(240), SWRESET, &[]);
+    assert_eq!(core.broke(), []);
+}
+
 /// The supply under the controller's floor loses the frame memory and resets the registers.
 /// Records then take nothing, and the next rise starts the waits again.
 #[test]
@@ -503,6 +520,26 @@ fn pixels_at_the_reset_pixel_format_are_dropped() {
     assert_eq!(core.broke(), [ProtocolRule::PixelFormat]);
     assert_eq!(pixel(&core.frame(), 0, 0), [0, 0]);
     assert_eq!(core.rows, []);
+}
+
+/// ML and MH change the order the glass refreshes in, which the model does not run. Each is
+/// stored, moves no pixel, and breaks `command`.
+#[test]
+fn a_madctl_refresh_order_bit_is_stored_moves_no_pixel_and_breaks_command() {
+    for bit in [ML, MH] {
+        let mut core = ready();
+        core.command(ms(140), MADCTL, &[bit]);
+        assert_eq!(
+            core.broke_at(ProtocolRule::Command),
+            Some(ms(140)),
+            "{bit:#04x}"
+        );
+        assert_eq!(core.panel().settings.get("madctl"), Some(u32::from(bit)));
+        fill(&mut core, ms(141), [0, 0, 0, 0], &[0xf8, 0x00]);
+        let panel = crate::display::panel(core.native.shows(), core.native.view());
+        let pixels = super::glass(&panel, &core.frame());
+        assert_eq!(pixels[..4], [255, 0, 0, 255], "{bit:#04x}");
+    }
 }
 
 /// LCMCTRL's `XMV` flips MV while it differs from its reset value, so a MADCTL of 0 exchanges.
