@@ -3,9 +3,7 @@
 
 use orbe_model::{Cx, Device, Dir, Fields, I2cTarget, Levels, Quantity, Readings, Time};
 
-use super::model::{
-    Bmp280, compensate_pressure, compensate_temperature, measure_us, osr_count,
-};
+use super::model::{Bmp280, compensate_pressure, compensate_temperature, measure_us, osr_count};
 
 #[test]
 fn the_example_raw_temperature_compensates_to_25_08_c() {
