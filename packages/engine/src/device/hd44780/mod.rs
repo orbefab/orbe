@@ -31,7 +31,7 @@ use crate::netlist::json::{
 };
 use crate::netlist::{NetId, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
-use crate::ratings::{Ceiling, PinRatings, PinWindow};
+use crate::ratings::{PinRatings, rail_margin_pins};
 use crate::watch::{Signal, Watch};
 
 pub use glass::{backlight_on, glass, text_visible, visible_lines};
@@ -180,39 +180,16 @@ fn device(draw: &LcdDraw) -> model::Hd44780 {
 pub(crate) fn pin_ratings(dev: &Hd44780) -> Option<PinRatings> {
     let ratings = dev.ratings.as_ref()?;
     let si = |value: &Option<Value>| value.as_ref().map(|value| value.si.get());
-    let margin = si(&ratings.rail_margin);
-    let supply = si(&ratings.supply_voltage);
-    let mut windows = Vec::new();
-    if margin.is_some() || supply.is_some() {
-        windows.push(PinWindow {
-            pin: Hd44780::PINS[VDD],
-            net: dev.pins[VDD],
-            below: margin,
-            above: supply.map(Ceiling::Fixed),
-        });
-    }
-    if let Some(margin) = margin {
-        for pin in BUS_PINS {
-            windows.push(PinWindow {
-                pin: Hd44780::PINS[pin],
-                net: dev.pins[pin],
-                below: Some(margin),
-                above: Some(Ceiling::OverSupply(margin)),
-            });
-        }
-    }
-    Some(PinRatings {
-        outputs: Vec::new(),
-        pin_current: None,
-        supply_current: None,
-        vcc: (Hd44780::PINS[VDD], dev.pins[VDD]),
-        gnd: (Hd44780::PINS[VSS], dev.pins[VSS]),
-        windows,
-        // `operating_voltage` already warns `low_supply` on a bus cycle under the module's
-        // minimum, so the part carries no `supply_min`.
-        supply_mins: Vec::new(),
-        supply_max: None,
-    })
+    // `operating_voltage` already warns `low_supply` on a bus cycle under the module's
+    // minimum, so the part carries no `supply_min`.
+    Some(rail_margin_pins(
+        (Hd44780::PINS[VDD], dev.pins[VDD]),
+        (Hd44780::PINS[VSS], dev.pins[VSS]),
+        BUS_PINS.map(|pin| (Hd44780::PINS[pin], dev.pins[pin])),
+        si(&ratings.rail_margin),
+        si(&ratings.supply_voltage),
+        None,
+    ))
 }
 
 /// An HD44780U 16×2 module on its parallel bus. `DB0..DB7` drive a read through `output` and

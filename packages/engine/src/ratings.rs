@@ -173,6 +173,60 @@ pub(crate) struct SupplyMax {
     pub(crate) abs_max: Option<f64>,
 }
 
+/// Windows over ground for one supply pin and its signal pins.
+///
+/// The supply window is `-rail_margin` to `supply_voltage` when either is set. Each signal
+/// pin is `-rail_margin` to the supply plus `rail_margin`, and only when `rail_margin` is set.
+/// `supply_min` is one minimum on the supply pin. There is no current rating.
+pub(crate) fn rail_margin_pins(
+    vcc: (&'static str, NetId),
+    gnd: (&'static str, NetId),
+    signals: impl IntoIterator<Item = (&'static str, NetId)>,
+    rail_margin: Option<f64>,
+    supply_voltage: Option<f64>,
+    supply_min: Option<f64>,
+) -> PinRatings {
+    let mut windows = Vec::new();
+    if rail_margin.is_some() || supply_voltage.is_some() {
+        windows.push(PinWindow {
+            pin: vcc.0,
+            net: vcc.1,
+            below: rail_margin,
+            above: supply_voltage.map(Ceiling::Fixed),
+        });
+    }
+    if let Some(margin) = rail_margin {
+        for (pin, net) in signals {
+            windows.push(PinWindow {
+                pin,
+                net,
+                below: Some(margin),
+                above: Some(Ceiling::OverSupply(margin)),
+            });
+        }
+    }
+    let supply_mins = supply_min
+        .map(|min| SupplyMin {
+            pin: vcc.0,
+            net: vcc.1,
+            gnd: gnd.1,
+            min,
+            clock_hz: None,
+        })
+        .into_iter()
+        .collect();
+    PinRatings {
+        outputs: Vec::new(),
+        pin_current: None,
+        supply_current: None,
+        vcc,
+        gnd,
+        windows,
+        supply_mins,
+        supply_max: None,
+    }
+}
+
 /// A chip's ratings on its package pins, which its adapter builds from its part.
 pub(crate) struct PinRatings {
     /// Each output's package pin, in the order of the chip's outputs.
