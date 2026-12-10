@@ -96,7 +96,7 @@ lint_tracked() {
   # One scan, so a use in another file still counts. scripts/vulture-allow.txt drops
   # five known lines only. dont_write_bytecode is the assignment's effect. location places
   # a build123d part. CE_PITCH and VIEW are unused, and the catalog hashes model.py, so
-  # deleting them republishes the part. The same name on any other line is reported.
+  # deleting them republishes the part. Another name, or one of these names in another file, is reported.
   local out status remaining
   set +e
   out=$(uvx vulture@2.16 "${py[@]}")
