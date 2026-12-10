@@ -741,9 +741,9 @@ fn a_chain_behind_100_ohm_or_1_kohm_settles_above_ground_where_the_resistor_feed
                 "{ohms} ohm: {:?}",
                 session.fault()
             );
-            lowest = lowest.min(session.probe().get(&vled).unwrap().get());
+            lowest = lowest.min(session.probe().unwrap().get(&vled).unwrap().get());
         }
-        let settled = session.probe().get(&vled).unwrap().get();
+        let settled = session.probe().unwrap().get(&vled).unwrap().get();
         let expected = balance(ohms, white);
         assert!(lowest >= 0.0, "{ohms} ohm: vled fell to {lowest} V");
         assert!(
@@ -907,7 +907,7 @@ fn a_chain_with_min_supply_ignores_data_unpowered_releases_dout_and_recovers() {
         "powered pixel should report a latch time"
     );
     assert!(
-        session.probe().get(&dout0).unwrap().get() < 0.05,
+        session.probe().unwrap().get(&dout0).unwrap().get() < 0.05,
         "powered DOUT should drive low"
     );
     session.advance_to(orbe_model::Time::from_ps(3_500_000_000));
@@ -919,7 +919,7 @@ fn a_chain_with_min_supply_ignores_data_unpowered_releases_dout_and_recovers() {
         None,
         "unpowered pixel must clear its previous latch time"
     );
-    let released = session.probe().get(&dout0).unwrap().get();
+    let released = session.probe().unwrap().get(&dout0).unwrap().get();
     assert!(
         (released - 2.5).abs() < 0.05,
         "unpowered DOUT should release, got {released} V"

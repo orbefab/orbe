@@ -7,7 +7,7 @@ use std::path::Path;
 
 use orbe_engine::name::Ref as EngineRef;
 
-use super::{Open, Outcome, engine_name, fail, failed, quantity, t, unit_of};
+use super::{Open, Outcome, engine_name, fail, failed, quantity, read_probe, t, unit_of};
 use crate::condition::{Condition, Op, Rgb, State as Want, Unit};
 use crate::reply::{Check, Code, Data, Diagnostic, Error, Level, Light, Reading, current, number};
 use crate::target::{Target, lcd_engine, one_engine, rgb_reading, screen_reading, text_reading};
@@ -555,7 +555,7 @@ impl Open {
     pub(super) fn observe(&self, bound: &Bound) -> (bool, String) {
         match bound {
             Bound::Light { part, index, want } => {
-                let probe = self.engine.probe();
+                let probe = read_probe(&self.engine);
                 let glow = self.light.glow(*index, &probe);
                 let instant = probe
                     .get(&self.light.lamps()[*index].column)
@@ -578,7 +578,7 @@ impl Open {
                 op,
                 value,
             } => {
-                let probe = self.engine.probe();
+                let probe = read_probe(&self.engine);
                 let glow = self.light.glow(*index, &probe);
                 (
                     op.holds(glow.amperes, *value),
@@ -827,7 +827,7 @@ impl Open {
             },
             Bound::DiagnosticContains(text) => {
                 let found: Vec<String> = self
-                    .diagnostics(&self.engine.probe())
+                    .diagnostics(&read_probe(&self.engine))
                     .into_iter()
                     .filter(Diagnostic::runtime)
                     .map(|d| d.text())
@@ -845,7 +845,7 @@ impl Open {
             }
             Bound::NoDiagnostics => {
                 let found: Vec<String> = self
-                    .diagnostics(&self.engine.probe())
+                    .diagnostics(&read_probe(&self.engine))
                     .into_iter()
                     .filter(Diagnostic::runtime)
                     .map(|d| d.text())

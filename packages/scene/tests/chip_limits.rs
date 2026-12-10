@@ -134,7 +134,7 @@ fn gain(ib: f64) -> (f64, f64) {
     let wires = r#"["v1.pos", "q1.collector"], ["i1.out", "q1.base"], ["v1.neg", "q1.emitter"], ["v1.neg", "i1.back"]"#;
     let mut session = open(project.path(), &parts, wires);
     session.advance_to(Time::from_ps(MS));
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     let read = |r: &str| probe.get(&r.parse::<Ref>().unwrap()).unwrap().get();
     let (ic, ib) = (read("#q1.ic"), read("#q1.ib"));
     (ic, ic / ib)
@@ -227,7 +227,7 @@ fn every_regulator_warns_at_105_and_110_percent_load_and_stays_quiet_at_90_perce
             );
             let mut session = open(project.path(), &parts, &wires);
             session.advance_to(Time::from_ps(10 * MS));
-            let probe = session.probe();
+            let probe = session.probe().unwrap();
             let v_out = probe.get(&"#rl.v".parse::<Ref>().unwrap()).unwrap().get();
             let found = limit_warnings(&session);
             if expect_warn {
@@ -273,7 +273,7 @@ fn large_electrolytic_power_on_charge_stays_quiet_while_overload_warns() {
         let wires = r#"["v1.pos", "u1.IN"], ["v1.neg", "u1.GND"], ["u1.OUT", "c1.pos"], ["c1.neg", "v1.neg"], ["u1.OUT", "rl.a"], ["rl.b", "v1.neg"]"#;
         let mut session = open(project.path(), &parts, wires);
         session.advance_to(Time::from_ps(15 * MS));
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         let v_out = probe.get(&"#rl.v".parse::<Ref>().unwrap()).unwrap().get();
         assert!(v_out > 4.95, "{id} {cap} did not reach 5 V: {v_out} V");
         let found = limit_warnings(&session);
@@ -294,6 +294,7 @@ fn large_electrolytic_power_on_charge_stays_quiet_while_overload_warns() {
     let reported_v = found[0]["data"]["voltage"].as_f64().unwrap();
     let probe_v = session
         .probe()
+        .unwrap()
         .get(&"#rl.v".parse::<Ref>().unwrap())
         .unwrap()
         .get();
@@ -329,6 +330,7 @@ fn large_electrolytic_power_on_charge_stays_quiet_while_overload_warns() {
     let reported_v = found[0]["data"]["voltage"].as_f64().unwrap();
     let probe_v = session
         .probe()
+        .unwrap()
         .get(&"#rb.v".parse::<Ref>().unwrap())
         .unwrap()
         .get();
@@ -369,6 +371,7 @@ fn pwm_mosfet_overload_reports_held_pulse_voltage_matching_probe() {
         session.advance_to(Time::from_ps(1_050_000_000));
         let in_pulse_v = session
             .probe()
+            .unwrap()
             .get(&"#rb.v".parse::<Ref>().unwrap())
             .unwrap()
             .get();
@@ -571,7 +574,7 @@ fn charging_large_capacitor_with_heavy_load_stays_quiet_while_overload_warns() {
             }
         }
         session.advance_to(Time::from_ps(stop_ps));
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         let v_out = probe.get(&"#rl.v".parse::<Ref>().unwrap()).unwrap().get();
         let i_out = probe
             .get(&"#rl.i".parse::<Ref>().unwrap())
@@ -631,6 +634,7 @@ fn charging_large_capacitor_with_heavy_load_stays_quiet_while_overload_warns() {
         session.advance_to(Time::from_ps(stop_ps));
         let probe_v = session
             .probe()
+            .unwrap()
             .get(&"#rl.v".parse::<Ref>().unwrap())
             .unwrap()
             .get();
@@ -710,6 +714,7 @@ fn pwm_mosfet_under_limit_stays_quiet_and_105_percent_warns_with_pulse_voltage()
         session.advance_to(Time::from_ps(1_050_000_000));
         let in_pulse_v = session
             .probe()
+            .unwrap()
             .get(&"#rb.v".parse::<Ref>().unwrap())
             .unwrap()
             .get();
@@ -826,7 +831,7 @@ fn mid_charge_overload_step_reports_lowest_held_voltage() {
             t = (t + 500_000_000).min(stop_ps);
             session.advance_to(Time::from_ps(t));
             if !limit_warnings(&session).is_empty() {
-                let v = session.probe().get(&probe_ref).unwrap().get();
+                let v = session.probe().unwrap().get(&probe_ref).unwrap().get();
                 probed_min = Some(probed_min.map_or(v, |m| m.min(v)));
             }
         }
@@ -896,7 +901,7 @@ fn pulsed_overload_during_charge_reports_lowest_held_voltage() {
         t = (t + 50_000_000).min(stop_ps);
         session.advance_to(Time::from_ps(t));
         if !limit_warnings(&session).is_empty() {
-            let v = session.probe().get(&probe_ref).unwrap().get();
+            let v = session.probe().unwrap().get(&probe_ref).unwrap().get();
             probed_min = Some(probed_min.map_or(v, |m| m.min(v)));
         }
     }

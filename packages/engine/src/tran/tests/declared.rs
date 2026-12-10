@@ -315,6 +315,6 @@ fn a_probe_at_a_held_step_is_its_row() {
     };
     assert!(accepted.at.as_ps() < at && now.as_ps() == at && next.at.as_ps() == at);
     let row = next.row.clone();
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert_eq!((probe.at(), probe.values()), (Time::from_ps(at), &row[..]));
 }

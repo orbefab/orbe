@@ -107,7 +107,7 @@ fn a_thirty_milliamp_rail_collapses_and_the_shaft_stays() {
     // The moving draw collapses the rail within a nanosecond. The servo stops, the draw
     // falls, and by 25 ms the rail is back. The shaft never leaves centre.
     assert_eq!(session.advance_to(Time::from_ps(25 * MS)), Status::Running);
-    let sag = session.probe().get(&rail).unwrap().get();
+    let sag = session.probe().unwrap().get(&rail).unwrap().get();
     assert!(
         sag > 3.0,
         "the servo was still pulling the rail down: {sag}"
@@ -294,7 +294,7 @@ fn open_series(ohms: f64, stop: u64, step: u64) -> Session {
 }
 
 fn feed(session: &Session, rail: &Ref, current: &Ref) -> (f64, f64) {
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     (
         probe.get(rail).unwrap().get(),
         probe.get(current).unwrap().get(),

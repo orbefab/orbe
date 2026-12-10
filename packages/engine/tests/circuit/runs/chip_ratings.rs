@@ -376,7 +376,7 @@ fn a_session_checks_the_pins_at_its_probe() {
         Session::open(netlist::parse(netlist.to_string().as_bytes()).unwrap()).unwrap();
     let over_at = |session: &mut Session, ps: u64| {
         session.advance_to(Time::from_ps(ps));
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         assert_eq!(probe.at(), Time::from_ps(ps));
         let over = session.over_ratings(&probe);
         let now: Vec<bool> = over.iter().map(Diagnostic::over_now).collect();

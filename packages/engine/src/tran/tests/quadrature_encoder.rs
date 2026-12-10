@@ -53,7 +53,7 @@ fn turn(at_ps: u64, detents: f64) -> Input {
 
 fn volts(session: &Session, net: &str) -> f64 {
     let r: Ref = format!("#net.{net}").parse().unwrap();
-    session.probe().get(&r).unwrap().get()
+    session.probe().unwrap().get(&r).unwrap().get()
 }
 
 /// `a` and `b` read high, as (A, B).

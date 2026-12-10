@@ -963,7 +963,7 @@ fn probes_agree(label: &str, batch: &Results, full: &Session, short: &Session) {
             .map(ranged)
             .fold(0.0, f64::max)
     };
-    let (a, b) = (full.probe(), short.probe());
+    let (a, b) = (full.probe().unwrap(), short.probe().unwrap());
     assert_eq!(a.at(), b.at(), "{label}");
     for (reference, (x, y)) in a.refs().iter().zip(a.values().iter().zip(b.values())) {
         let k = trace.columns().iter().position(|c| c == reference).unwrap();
@@ -1001,7 +1001,7 @@ fn a_stop_inside_an_edge_reads_full_physics() {
     // The switch enters at 67.36 ms. An edge every 10 ms or so from 70 ms, each followed by
     // stops inside it.
     let collector: Ref = "#net.bz1__minus".parse().unwrap();
-    let read = |session: &Session| session.probe().get(&collector).unwrap().get();
+    let read = |session: &Session| session.probe().unwrap().get(&collector).unwrap().get();
     let mut from = Time::from_ps(70_000_000_000);
     let mut edges = 0;
     while let Some(at) = until_change(&mut full, d8, from) {
@@ -1079,7 +1079,7 @@ fn split_reads_the_batch(seed: u64) {
             to = to.min(move_at);
         }
         let status = session.advance_to(Time::from_ps(to));
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         stood.push((
             probe.at(),
             probe.refs().to_vec(),
@@ -1171,7 +1171,7 @@ fn chunked_reads_the_batch(name: &str, seed: u64) {
             _ => now + 1 + rng.below(stop / 8),
         };
         let status = session.advance_to(Time::from_ps(to));
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         if let (Ok(row), false) = (
             trace.time().binary_search(&probe.at()),
             probe.interpolated(),
@@ -1458,7 +1458,7 @@ fn scheduled(mut netlist: Netlist, bench: &Bench, call: Call, at: Time) -> Netli
 type Stand = (Time, Vec<Ref>, Vec<u64>, bool);
 
 fn stand(session: &Session) -> Stand {
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     (
         probe.at(),
         probe.refs().to_vec(),

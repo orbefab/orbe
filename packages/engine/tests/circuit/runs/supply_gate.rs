@@ -291,7 +291,7 @@ fn assert_split_reads_the_batch(rig: &Rig, splits: &[u64]) {
             continue;
         }
         let row = (at / rig.grid_ps) as usize;
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         let read: Vec<Finite> = columns
             .iter()
             .map(|reference| probe.get(reference).unwrap())
@@ -962,7 +962,7 @@ fn ws2812_lit_brown_out_without_cap_resets_and_stays_powered_dark() {
             Status::Faulted,
             "with_dout={with_dout}"
         );
-        let vcc_before = session.probe().get(&vcc_ref).unwrap().get();
+        let vcc_before = session.probe().unwrap().get(&vcc_ref).unwrap().get();
         let want_before = if with_dout {
             (5.0 / 20.0 - 0.037) / (1.0 / 20.0 + 1.0 / 1050.0)
         } else {
@@ -988,11 +988,11 @@ fn ws2812_lit_brown_out_without_cap_resets_and_stays_powered_dark() {
             "with_dout={with_dout}: {:?}",
             session.diagnostics()
         );
-        let vcc_after = session.probe().get(&vcc_ref).unwrap().get();
+        let vcc_after = session.probe().unwrap().get(&vcc_ref).unwrap().get();
         let i_total = (3.1 - vcc_after) / 20.0;
         if with_dout {
             let dout_ref: orbe_engine::name::Ref = "#net.dout".parse().unwrap();
-            let v_dout = session.probe().get(&dout_ref).unwrap().get();
+            let v_dout = session.probe().unwrap().get(&dout_ref).unwrap().get();
             assert!(
                 v_dout < 0.25,
                 "with_dout=true: DOUT should drive low (powered), got {v_dout} V"
@@ -1206,7 +1206,7 @@ fn max7219_display_test_brown_out_without_cap_resets_to_shutdown() {
         session.advance_to(Time::from_ps(step_at - 5_000_000)),
         Status::Faulted
     );
-    let vcc_before = session.probe().get(&vcc_ref).unwrap().get();
+    let vcc_before = session.probe().unwrap().get(&vcc_ref).unwrap().get();
     assert!(
         (vcc_before - 4.40).abs() < 1e-3,
         "before VCC {vcc_before} V"
@@ -1222,7 +1222,7 @@ fn max7219_display_test_brown_out_without_cap_resets_to_shutdown() {
         "{:?}",
         session.diagnostics()
     );
-    let vcc_after = session.probe().get(&vcc_ref).unwrap().get();
+    let vcc_after = session.probe().unwrap().get(&vcc_ref).unwrap().get();
     assert!((vcc_after - 2.28).abs() < 1e-3, "final VCC {vcc_after} V");
     let i_after = (2.3 - vcc_after) / 20.0;
     assert!((i_after - 0.001).abs() < 1e-5, "final draw {i_after} A");
@@ -1371,8 +1371,8 @@ fn hc595_latched_high_brown_out_without_cap_resets_and_stays_powered_low() {
         session.advance_to(Time::from_ps(step_at - 100_000_000)),
         Status::Faulted
     );
-    let vcc_before = session.probe().get(&vcc_ref).unwrap().get();
-    let qa_before = session.probe().get(&qa_ref).unwrap().get();
+    let vcc_before = session.probe().unwrap().get(&vcc_ref).unwrap().get();
+    let qa_before = session.probe().unwrap().get(&qa_ref).unwrap().get();
     assert!(
         (vcc_before - 5.0 * 125.0 / 175.0).abs() < 1e-3,
         "before VCC {vcc_before}"
@@ -1390,8 +1390,8 @@ fn hc595_latched_high_brown_out_without_cap_resets_and_stays_powered_low() {
         "{:?}",
         session.diagnostics()
     );
-    let vcc_after = session.probe().get(&vcc_ref).unwrap().get();
-    let qa_after = session.probe().get(&qa_ref).unwrap().get();
+    let vcc_after = session.probe().unwrap().get(&vcc_ref).unwrap().get();
+    let qa_after = session.probe().unwrap().get(&qa_ref).unwrap().get();
     assert!((vcc_after - 2.1).abs() < 1e-3, "after VCC {vcc_after}");
     assert!(qa_after.abs() < 1e-3, "after QA {qa_after}");
 

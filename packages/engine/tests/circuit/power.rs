@@ -155,7 +155,7 @@ fn a_switching_irf520_is_never_over_now_inside_its_edges() {
     for edge in [1_000_000, 1_000_000 + PWM_490_PS / 2] {
         for k in 0..300u64 {
             session.advance_to(Time::from_ps(edge - 500_000 + k * 10_000));
-            let probe = session.probe();
+            let probe = session.probe().unwrap();
             if probe.get(&power).unwrap().get() > 2.42 {
                 over += 1;
             }
@@ -310,7 +310,7 @@ fn a_pulse_train_warns_only_when_its_average_power_is_over() {
 /// Each `rating.*` warning a session lists through its probe, as JSON.
 fn over_ratings(session: &Session) -> Vec<Value> {
     session
-        .over_ratings(&session.probe())
+        .over_ratings(&session.probe().unwrap())
         .iter()
         .map(|diagnostic| serde_json::to_value(diagnostic).unwrap())
         .collect()

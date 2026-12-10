@@ -12,7 +12,7 @@ use orbe_engine::world::Quantity;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Live, Open, Progress};
+use super::{Live, Open, Progress, read_probe};
 use crate::reply::{Code, Diagnostic, Level};
 use crate::target::{
     QUANTITIES, angle_reading, one_engine, rgb_reading, screen_reading, touch_engine,
@@ -434,7 +434,7 @@ impl Open {
                 }
             }
         }
-        let probe = self.engine.probe();
+        let probe = read_probe(&self.engine);
         for (path, part) in &self.refs.parts {
             let Some(data) = self.view.parts.get(&part.ty) else {
                 continue;
@@ -629,7 +629,7 @@ impl Open {
     }
 
     fn sample(&self) -> Sample {
-        let probe = self.engine.probe();
+        let probe = read_probe(&self.engine);
         let bound = &self.channels;
         Sample {
             t_ps: self.engine.now().as_ps(),

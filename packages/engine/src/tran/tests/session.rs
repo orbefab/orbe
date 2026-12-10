@@ -135,7 +135,7 @@ fn input_in_chunks_writes_the_batch_folder(
         let (bytes, after) = session.serial_since(cursor).expect("cursor still held");
         serial.extend_from_slice(bytes);
         cursor = after;
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         let at = probe.at();
         assert_eq!(at, session.now());
         if let Ok(k) = trace.time().binary_search(&at) {
@@ -362,7 +362,7 @@ fn the_call_that_accepts_the_last_good_step_returns_the_fault() {
         let before = session.now();
         to = Time::from_ps(to.as_ps() + 137);
         let status = session.advance_to(to);
-        let (now, probe, fault) = (session.now(), session.probe(), session.fault());
+        let (now, probe, fault) = (session.now(), session.probe().unwrap(), session.fault());
         assert_eq!(probe.at(), now);
         match status {
             Status::Running => assert_eq!((now, fault), (to, None)),
@@ -390,14 +390,14 @@ fn now_stays_put_after_a_fault() {
     assert_eq!(session.advance_to(stop), Status::Faulted);
     let (at, values, fault) = (
         session.now(),
-        session.probe().values().to_vec(),
+        session.probe().unwrap().values().to_vec(),
         session.fault().cloned(),
     );
     assert!(at < stop, "{at:?}");
     for to in [Time::from_ps(at.as_ps() + 1), stop, Time::ZERO] {
         assert_eq!(session.advance_to(to), Status::Faulted);
         assert_eq!(session.now(), at);
-        assert_eq!(session.probe().values(), values);
+        assert_eq!(session.probe().unwrap().values(), values);
         assert_eq!(session.fault().cloned(), fault);
     }
 }

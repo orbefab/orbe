@@ -160,8 +160,8 @@ fn assert_split_identical(json: &str, splits: &[u64]) -> orbe_engine::run_folder
     for &t in splits {
         chunked.advance_to(orbe_model::Time::from_ps(t));
     }
-    let p1 = one.probe();
-    let p2 = chunked.probe();
+    let p1 = one.probe().unwrap();
+    let p2 = chunked.probe().unwrap();
     assert_eq!(p1.at(), p2.at());
     assert_eq!(
         p1.values()

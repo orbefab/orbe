@@ -365,7 +365,7 @@ fn frames(
             .flat_map(|(_, asks)| asks.iter())
             .map(|&ask| session.apply(&input(session, ask)).unwrap().at)
             .collect();
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         let (new_edges, edges_after) = session.edges_since(edges).unwrap();
         let (new_serial, serial_after) = session.serial_since(serial).unwrap();
         reads.push(Read {

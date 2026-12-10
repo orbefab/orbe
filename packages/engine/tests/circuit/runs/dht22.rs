@@ -416,7 +416,7 @@ fn slow_ramps_stay_silent_and_supply_draw_matches_datasheet() {
     // Off at 2.0 V (t = 200 ms): x = 2.0 / 3.3 = 0.60606, 3 x^2 - 2 x^3 = 1.10193 - 0.44522 =
     // 0.65670, so it draws 500 uA x 0.65670 = 328.35 uA, plus the solver's 1e-12 S GMIN shunt.
     assert_eq!(session.advance_to(Time::from_ps(200 * MS)), Status::Running);
-    let i_off = -session.probe().get(&current_ref).unwrap().get();
+    let i_off = -session.probe().unwrap().get(&current_ref).unwrap().get();
     let x: f64 = 2.0 / 3.3;
     let faded = 500e-6 * (3.0 * x * x - 2.0 * x * x * x);
     assert!((faded - 328.35e-6).abs() < 1e-8, "{faded}");
@@ -427,7 +427,7 @@ fn slow_ramps_stay_silent_and_supply_draw_matches_datasheet() {
         session.advance_to(Time::from_ps(1_500 * MS)),
         Status::Running
     );
-    let i_warm = -session.probe().get(&current_ref).unwrap().get();
+    let i_warm = -session.probe().unwrap().get(&current_ref).unwrap().get();
     assert!((i_warm - 500e-6).abs() < 1e-9, "warm-up draw {i_warm} A");
 
     // Warm-up ends at 2.5 s -> sleeping at 3.0 s: 15 uA.
@@ -435,7 +435,7 @@ fn slow_ramps_stay_silent_and_supply_draw_matches_datasheet() {
         session.advance_to(Time::from_ps(3_000 * MS)),
         Status::Running
     );
-    let i_sleep = -session.probe().get(&current_ref).unwrap().get();
+    let i_sleep = -session.probe().unwrap().get(&current_ref).unwrap().get();
     assert!((i_sleep - 15e-6).abs() < 1e-9, "sleep draw {i_sleep} A");
 }
 
@@ -537,7 +537,7 @@ fn split_and_rewind_session_matches_batch() {
         }
         let status = session.advance_to(Time::from_ps(at));
         assert_ne!(status, Status::Faulted, "at {at} ps");
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         for (k, col) in columns.iter().enumerate() {
             assert_eq!(
                 probe.get(col).unwrap().get().to_bits(),
@@ -607,7 +607,7 @@ fn run_weak(netlist: &serde_json::Value, at: &[u64]) -> (String, Vec<Diagnostic>
             "{:?}",
             session.diagnostics()
         );
-        volts.push(session.probe().get(&rail).unwrap().get());
+        volts.push(session.probe().unwrap().get(&rail).unwrap().get());
     }
     let stop = netlist["analysis"]["transient"]["stop_ps"]
         .as_u64()
