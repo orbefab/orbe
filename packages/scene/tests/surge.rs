@@ -181,7 +181,7 @@ fn found(id: &str, extra: &str, current: &str, reverse: bool, at: u64) -> Vec<(S
     let mut session = Session::open_json(netlist.json.as_bytes(), &Blobs::new()).unwrap();
     session.advance_to(Time::from_ps(at));
     assert!(session.fault().is_none(), "{:?}", session.fault());
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert_eq!(probe.at().as_ps(), at);
     session
         .over_ratings(&probe)

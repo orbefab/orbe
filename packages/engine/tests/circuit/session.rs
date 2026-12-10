@@ -82,7 +82,7 @@ fn reads_are_the_batch(name: &str, stop_ps: u64, seed: u64) {
             _ => rows[k],
         };
         let running = session.advance_to(to) == Status::Running;
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         assert_eq!(probe.at(), session.now());
         assert_eq!(probe.integrals().len(), probe.refs().len(), "{name}");
         if let Ok(row) = rows.binary_search(&probe.at()) {
@@ -181,7 +181,7 @@ fn a_live_potentiometer_sets_the_divider_voltage() {
             "{got} vs {expect}"
         );
     };
-    close(session.probe().get(&mid).unwrap().get(), 0.25);
+    close(session.probe().unwrap().get(&mid).unwrap().get(), 0.25);
     let applied = session
         .apply(&Input {
             part: Name::new("rv1").unwrap(),
@@ -194,9 +194,9 @@ fn a_live_potentiometer_sets_the_divider_voltage() {
         .unwrap();
     assert_eq!(applied.at, Time::from_ps(1));
     assert_eq!(session.advance_to(applied.at), Status::Running);
-    close(session.probe().get(&mid).unwrap().get(), 0.25);
+    close(session.probe().unwrap().get(&mid).unwrap().get(), 0.25);
     assert_eq!(session.advance_to(Time::from_ps(2)), Status::Running);
-    close(session.probe().get(&mid).unwrap().get(), 0.75);
+    close(session.probe().unwrap().get(&mid).unwrap().get(), 0.75);
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn a_potentiometer_s_position_moves_in_place_and_reads_back() {
     assert_eq!(level(&session, applied.at.as_ps() + 1), 0.8);
     assert_eq!(session.advance_to(Time::from_ps(2)), Status::Running);
     let mid = "#net.mid".parse().unwrap();
-    let wiper = session.probe().get(&mid).unwrap().get();
+    let wiper = session.probe().unwrap().get(&mid).unwrap().get();
     assert!((wiper - 5.0 * 0.2).abs() <= 1e-8, "{wiper}");
     assert_eq!(
         session.apply(&Input {
@@ -269,7 +269,7 @@ fn the_session_outlives_the_callers_netlist() {
     assert_eq!(session.advance_to(Time::from_ps(1_000)), Status::Stopped);
     assert_eq!(session.now(), Time::from_ps(1_000));
     let vin = "#net.vin".parse().unwrap();
-    assert_eq!(session.probe().get(&vin).unwrap().get(), 5.0);
+    assert_eq!(session.probe().unwrap().get(&vin).unwrap().get(), 5.0);
 }
 
 #[ignore = "full tier"]
@@ -376,7 +376,7 @@ fn a_grid_past_the_row_limit_still_opens_a_session() {
     let mut session = Session::open(netlist.clone()).unwrap();
     let at = Time::from_ps(10_500);
     assert_eq!(session.advance_to(at), Status::Running);
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert_eq!(probe.at(), at);
     assert_eq!(probe.get(&"#net.vin".parse().unwrap()).unwrap().get(), 5.0);
 }
@@ -557,7 +557,7 @@ fn first_held_end(name: &str, stop: u64) -> u64 {
 }
 
 fn integral_bits(session: &Session) -> Vec<u64> {
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert_eq!(probe.integrals().len(), probe.refs().len());
     probe
         .integrals()
@@ -859,7 +859,7 @@ fn an_edge_cursor_is_the_count_of_changes_read() {
 }
 
 fn column_integral(session: &Session, reference: &str) -> f64 {
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     let column = reference.parse().unwrap();
     let index = probe
         .refs()
@@ -898,6 +898,7 @@ fn a_divider_integrates_its_voltage() {
     );
     let mid_v = session
         .probe()
+        .unwrap()
         .get(&"#net.mid".parse().unwrap())
         .unwrap()
         .get();
@@ -942,7 +943,7 @@ fn a_non_negative_divider_integral_never_falls_on_accepted_steps() {
                 Status::Running
             }
         );
-        let vin = session.probe().get(&vin_ref).unwrap().get();
+        let vin = session.probe().unwrap().get(&vin_ref).unwrap().get();
         assert!(vin >= 0.0, "{vin} at {}", at.as_ps());
         let integral = column_integral(&session, "#net.vin");
         assert!(
@@ -1020,9 +1021,9 @@ fn a_capacitor_integrates_its_charge() {
     );
     let mut session = opened(&json);
     let vout = "#net.vout".parse().unwrap();
-    let v0 = session.probe().get(&vout).unwrap().get();
+    let v0 = session.probe().unwrap().get(&vout).unwrap().get();
     assert_eq!(session.advance_to(Time::from_ps(stop)), Status::Stopped);
-    let v1 = session.probe().get(&vout).unwrap().get();
+    let v1 = session.probe().unwrap().get(&vout).unwrap().get();
     let expect = farad * (v1 - v0) * 1.0e12;
     let got = column_integral(&session, "#c1.i");
     let error = relative(got, expect);

@@ -81,7 +81,7 @@ fn advance_in_chunks(
         let to = Time::from_ps(session.now().as_ps().saturating_add(stride)).min(until);
         let status = session.advance_to(to);
         let now = session.now();
-        assert_eq!(session.probe().at(), now);
+        assert_eq!(session.probe().unwrap().at(), now);
         assert_eq!(session.levels().len(), session.signals().len());
         let (bytes, next) = session.serial_since(cursor).expect("cursor still held");
         let usarts = session.usarts();
@@ -131,7 +131,7 @@ fn assert_reads_the_batch(name: &str, session: &Session, results: &Results) {
     }
     let trace = results.trace().expect("a stopped run has a trace");
     let last = trace.time().len() - 1;
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert_eq!(probe.at(), trace.time()[last], "{name}: last row");
     for (j, column) in trace.columns().iter().enumerate() {
         assert_eq!(

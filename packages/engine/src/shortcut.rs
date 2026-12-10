@@ -117,7 +117,8 @@
 //! inside the edges a restart flipped through, the session holds that restart and accepts no
 //! step after it. A reading there solves the edges on full physics from the restart, as a
 //! [`LeftOut`] says, with the flipped switches' capacitances held where they stood before it.
-//! Nothing else lands inside the edges, by guard 2.
+//! Nothing else lands inside the edges, by guard 2. When that solve fails, the reading is its
+//! fault, and the session runs on.
 //!
 //! An input, a world change, a serial send, a watch, or anything else a call does there solves
 //! the restart again the way a run with that input inside the edges solves it: the edges run on
@@ -2170,5 +2171,55 @@ mod tests {
         assert!(log[0].at > Time::from_ps(2_136_363_636), "{log:?}");
         assert_eq!(log[1].at, Time::from_ps(3_272_727_273), "{log:?}");
         assert_eq!(found, full.2);
+    }
+
+    /// A probe inside the edges of a held restart solves them on full physics. On
+    /// `rheostat-load` the gate falls at 3161224491 ps, and 2 us later the session still holds
+    /// the restart there. With one Newton iteration for the restart solve at the edge, or for
+    /// each step after it, that solve fails, and `probe` returns its fault, not the row the step
+    /// after the edges lands on. The session runs on, and with the budget back the probe reads
+    /// what it read before.
+    #[test]
+    fn a_probe_whose_edge_solve_fails_returns_the_fault() {
+        use crate::diagnostic::{Diagnostic, Solve};
+        use crate::session::{Budget, Session, Status};
+        let mut session = Session::open_shortcut(fixture("rheostat-load")).unwrap();
+        let inside = Time::from_ps(3_161_224_491 + 2_000_000);
+        assert_eq!(session.advance_to(inside), Status::Running);
+        let probe = session.probe().unwrap();
+        assert!(!probe.interpolated());
+        let solved = probe.values().to_vec();
+        let budget = session.budget;
+        session.budget = Budget {
+            restart: 1,
+            ..budget
+        };
+        let fault = session.probe().unwrap_err();
+        assert!(
+            matches!(
+                fault,
+                Diagnostic::SolverConvergence {
+                    solve: Solve::Ladder,
+                    ..
+                }
+            ),
+            "{fault:?}"
+        );
+        session.budget = Budget { step: 1, ..budget };
+        let fault = session.probe().unwrap_err();
+        assert!(
+            matches!(
+                fault,
+                Diagnostic::SolverConvergence {
+                    solve: Solve::Step { .. },
+                    ..
+                }
+            ),
+            "{fault:?}"
+        );
+        assert_eq!(session.status(), Status::Running);
+        assert_eq!(session.now(), inside);
+        session.budget = budget;
+        assert_eq!(session.probe().unwrap().values(), solved);
     }
 }

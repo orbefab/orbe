@@ -25,6 +25,7 @@ fn ms(ms: u64) -> Time {
 fn read(session: &Session, r: &str) -> f64 {
     session
         .probe()
+        .unwrap()
         .get(&r.parse::<Ref>().unwrap())
         .unwrap_or_else(|| panic!("no column {r}"))
         .get()

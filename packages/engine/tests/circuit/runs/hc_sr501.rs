@@ -91,7 +91,7 @@ fn read_out(json: &Value, at: &[u64]) -> (Vec<f64>, Vec<Diagnostic>) {
         .map(|&at| {
             let status = session.advance_to(Time::from_ps(at));
             assert_ne!(status, Status::Faulted, "at {at} ps");
-            session.probe().get(&out).unwrap().get()
+            session.probe().unwrap().get(&out).unwrap().get()
         })
         .collect();
     let stop = json["analysis"]["transient"]["stop_ps"].as_u64().unwrap();
@@ -323,7 +323,7 @@ fn motion_set_through_a_split_session_reads_the_batch_run() {
             continue;
         }
         let row = (at / grid_ps) as usize;
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         for (k, column) in columns.iter().enumerate() {
             assert_eq!(
                 probe.get(column).unwrap().get().to_bits(),

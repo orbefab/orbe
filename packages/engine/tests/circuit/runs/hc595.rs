@@ -129,6 +129,7 @@ fn open(netlist: serde_json::Value) -> Session {
 fn amps(session: &Session, reference: &str) -> f64 {
     session
         .probe()
+        .unwrap()
         .get(&Ref::from_str(reference).unwrap())
         .unwrap_or_else(|| panic!("{reference} is not a column"))
         .get()
@@ -837,7 +838,7 @@ fn supply_drop_to_zero_loses_shift_and_storage_registers_across_step_splits() {
                     );
                     if at % grid_ps == 0 {
                         let row = (at / grid_ps) as usize;
-                        let probe = session.probe();
+                        let probe = session.probe().unwrap();
                         for (col, reference) in columns.iter().enumerate() {
                             let got = probe.get(reference).unwrap().get().to_bits();
                             let want = trace.column(col)[row].to_bits();
@@ -1259,7 +1260,7 @@ fn run_rig_splits(rig: &Rig, checks: &[u64], extra: &[u64]) -> Vec<String> {
                 session.diagnostics()
             );
             if let Some(row) = grid_rows.iter().position(|&g| g == at) {
-                let probe = session.probe();
+                let probe = session.probe().unwrap();
                 for (col, reference) in columns.iter().enumerate() {
                     let g = probe.get(reference).unwrap().get().to_bits();
                     let w = trace.column(col)[row].to_bits();
@@ -2031,7 +2032,7 @@ fn daisy_chain_single_chip_power_loss_clears_only_that_chip() {
                     );
                     if at % (50 * US) == 0 || at == 700 * US {
                         let row = (at / (50 * US)) as usize;
-                        let p = s.probe();
+                        let p = s.probe().unwrap();
                         for (c, r) in cols.iter().enumerate() {
                             assert_eq!(
                                 p.get(r).unwrap().get().to_bits(),
@@ -2183,7 +2184,7 @@ fn probe_doc_splits(
                 session.diagnostics()
             );
             if let Some(row) = grid_rows.iter().position(|&g| g == at) {
-                let probe = session.probe();
+                let probe = session.probe().unwrap();
                 for (col, reference) in columns.iter().enumerate() {
                     let g = probe.get(reference).unwrap().get().to_bits();
                     let w = trace.column(col)[row].to_bits();

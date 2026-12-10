@@ -39,7 +39,7 @@ fn pulse_trig(dev: &mut HcSr04, cx: &mut Cx, start_ps: u64, width_ps: u64) -> Ti
 
 fn voltage(session: &Session, net_name: &str) -> f64 {
     let r: Ref = format!("#net.{net_name}").parse().unwrap();
-    session.probe().get(&r).unwrap().get()
+    session.probe().unwrap().get(&r).unwrap().get()
 }
 
 fn set_distance(at_ps: u64, distance_m: f64) -> Input {

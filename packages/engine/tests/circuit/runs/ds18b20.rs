@@ -618,7 +618,7 @@ fn atmega_split_and_rewind_match_batch() {
         }
         let status = session.advance_to(Time::from_ps(at));
         assert_ne!(status, Status::Faulted, "at {at} ps");
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         for (k, col) in columns.iter().enumerate() {
             assert_eq!(
                 probe.get(col).unwrap().get().to_bits(),
