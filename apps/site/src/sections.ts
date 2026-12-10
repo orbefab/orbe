@@ -17,14 +17,12 @@ export type PartSection = (typeof PART_SECTIONS)[number];
 
 /** Every listed part id mapped to the section it appears under on /orbe/parts/. */
 export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
-  // Boards and microcontrollers
   "atmega328p-dip28": "Boards and microcontrollers",
   "esp32s3-devkitc-1": "Boards and microcontrollers",
   jc3636k718: "Boards and microcontrollers",
   "nano-board": "Boards and microcontrollers",
   "uno-board": "Boards and microcontrollers",
 
-  // Displays
   "display-7seg-ca": "Displays",
   "display-7seg-cc": "Displays",
   "hd44780-1602": "Displays",
@@ -36,7 +34,6 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "oled-ssd1306-128x64": "Displays",
   "ssd1306-oled-128x64": "Displays",
 
-  // Sensors
   bmp280: "Sensors",
   dht22: "Sensors",
   ds18b20: "Sensors",
@@ -48,14 +45,12 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "thermistor-ntc-10k": "Sensors",
   tmp36: "Sensors",
 
-  // Motors, relays and sound
   "buzzer-12mm": "Motors, relays and sound",
   "dc-motor-rf300fa": "Motors, relays and sound",
   "relay-module-1ch": "Motors, relays and sound",
   "relay-srd-05vdc-sl-c": "Motors, relays and sound",
   "servo-sg90": "Motors, relays and sound",
 
-  // LEDs and lights
   "led-3mm": "LEDs and lights",
   "led-3mm-blue": "LEDs and lights",
   "led-3mm-green": "LEDs and lights",
@@ -71,7 +66,6 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "neopixel-ring-16": "LEDs and lights",
   "neopixel-stick-8": "LEDs and lights",
 
-  // Resistors, capacitors, passives and knobs
   "capacitor-0603": "Resistors, capacitors, passives and knobs",
   "capacitor-ceramic-disc": "Resistors, capacitors, passives and knobs",
   "capacitor-electrolytic-radial": "Resistors, capacitors, passives and knobs",
@@ -87,7 +81,6 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "resonator-cstce": "Resistors, capacitors, passives and knobs",
   "trimmer-3362p": "Resistors, capacitors, passives and knobs",
 
-  // Diodes, transistors, regulators and chips
   "atmega16u2-qfn32": "Diodes, transistors, regulators and chips",
   "bss138-level-shifter": "Diodes, transistors, regulators and chips",
   "cp2102n-qfn28": "Diodes, transistors, regulators and chips",
@@ -104,7 +97,6 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "xc6206-sot23": "Diodes, transistors, regulators and chips",
   "zener-1n4733a": "Diodes, transistors, regulators and chips",
 
-  // Breadboards and switches
   "breadboard-400": "Breadboards and switches",
   "breadboard-830": "Breadboards and switches",
   "joystick-ky023": "Breadboards and switches",
@@ -115,7 +107,6 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "tactile-switch-smd": "Breadboards and switches",
   "tactile-switch-ts42": "Breadboards and switches",
 
-  // Connectors and sockets
   "barrel-jack-dc21": "Connectors and sockets",
   "battery-9v": "Connectors and sockets",
   "battery-aa-4x": "Connectors and sockets",

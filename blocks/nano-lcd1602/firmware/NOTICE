@@ -11,9 +11,9 @@ https://downloads.arduino.cc/cores/staging/avr-1.8.6.tar.bz2. The image was
 built with avr-gcc 7.3.0-atmel3.6.1-arduino7 by packages/engine/scripts/sketches.sh in
 https://github.com/orbefab/embedded, which pins every archive and relinks the sketch, the
 library and the runtime, so the image can be rebuilt against a modified runtime or library.
-The sketch is the HelloWorld example of the LiquidCrystal library, unchanged, which its authors
-put in the public domain. Here it is under MIT or Apache-2.0, and those terms permit modifying
-the image and reverse engineering it to debug such modifications.
+The sketch is the HelloWorld example of the LiquidCrystal library, which its authors put in
+the public domain, with the tutorial comments removed. Here it is under MIT or Apache-2.0, and
+those terms permit modifying the image and reverse engineering it to debug such modifications.
 
 The image also links the Arduino LiquidCrystal library, version 1.0.7, which is free software
 under the GNU Lesser General Public License, version 2.1 or any later version. Its notice and

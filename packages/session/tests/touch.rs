@@ -33,7 +33,6 @@ fn ok(live: &mut Live, line: &str) -> Data {
     reply.data
 }
 
-/// The `touch` lines of `text`.
 fn touch_lines(text: &str) -> Vec<&str> {
     text.lines()
         .filter(|line| line.starts_with("touch "))

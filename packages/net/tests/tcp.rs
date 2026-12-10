@@ -2532,7 +2532,6 @@ fn rst_in_each_state() {
             "RST in SYN-RECEIVED still accepted"
         );
 
-        // ESTABLISHED.
         let (id, srv, cli) = lab.handshake(47051, 200, 8_000, Some(1436), 50);
         lab.deliver(60, cli, srv, TCP_RST | TCP_ACK, 0, &[]);
         assert!(lab.net.tcp_peer(id).is_none(), "RST in ESTABLISHED");
@@ -2568,7 +2567,6 @@ fn rst_in_each_state() {
         lab.deliver(8_130, cli.wrapping_add(1), srv, TCP_RST, 0, &[]);
         assert!(lab.net.tcp_peer(id).is_none(), "RST in CLOSE-WAIT");
 
-        // FIN-WAIT-1.
         let (id, srv, cli) = lab.handshake(47054, 500, 8_000, Some(1436), 8_200);
         lab.run_to(8_210);
         lab.net.tcp_close(t_ms(8_210), id).unwrap();
@@ -2576,7 +2574,6 @@ fn rst_in_each_state() {
         lab.deliver(8_230, cli, srv, TCP_RST, 0, &[]);
         assert!(lab.net.tcp_peer(id).is_none(), "RST in FIN-WAIT-1");
 
-        // FIN-WAIT-2.
         let (id, srv, cli) = lab.handshake(47055, 600, 8_000, Some(1436), 8_300);
         lab.run_to(8_310);
         lab.net.tcp_close(t_ms(8_310), id).unwrap();
@@ -2587,7 +2584,6 @@ fn rst_in_each_state() {
         lab.deliver(8_350, cli, srv.wrapping_add(1), TCP_RST, 0, &[]);
         assert!(lab.net.tcp_peer(id).is_none(), "RST in FIN-WAIT-2");
 
-        // CLOSING.
         let (id, srv, cli) = lab.handshake(47056, 700, 8_000, Some(1436), 8_400);
         lab.run_to(8_410);
         lab.net.tcp_close(t_ms(8_410), id).unwrap();
@@ -2601,7 +2597,6 @@ fn rst_in_each_state() {
         lab.deliver(8_450, cli.wrapping_add(1), srv, TCP_RST, 0, &[]);
         assert!(lab.net.tcp_peer(id).is_none(), "RST in CLOSING");
 
-        // LAST-ACK.
         let (id, srv, cli) = lab.handshake(47057, 800, 8_000, Some(1436), 8_500);
         lab.deliver(8_510, cli, srv, TCP_FIN | TCP_ACK, 8_000, &[]);
         lab.run_to(8_520);
@@ -2610,7 +2605,6 @@ fn rst_in_each_state() {
         lab.deliver(8_540, cli.wrapping_add(1), srv, TCP_RST, 0, &[]);
         assert!(lab.net.tcp_peer(id).is_none(), "RST in LAST-ACK");
 
-        // TIME-WAIT.
         let (id, srv, cli) = lab.handshake(47058, 900, 8_000, Some(1436), 8_600);
         lab.run_to(8_610);
         lab.net.tcp_close(t_ms(8_610), id).unwrap();
