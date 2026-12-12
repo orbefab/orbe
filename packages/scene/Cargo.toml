@@ -30,7 +30,6 @@ rustix.workspace = true
 orbe-engine = { workspace = true, features = ["test-live"] }
 sha2.workspace = true
 tempfile.workspace = true
-orbe-scratch.workspace = true
 
 [lints]
 workspace = true
