@@ -31,6 +31,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "lcd1602-i2c": "Displays",
   "max7219-matrix-4in1": "Displays",
   "max7219-matrix-8x8": "Displays",
+  "oled-sh1106-128x64": "Displays",
   "oled-ssd1306-128x64": "Displays",
   "ssd1306-oled-128x64": "Displays",
 

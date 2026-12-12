@@ -14,10 +14,12 @@
 # library, pinned below, compiled for the sketch's clock. A sketch that includes
 # Adafruit_SSD1306.h also links Adafruit SSD1306, Adafruit GFX and the runtime's SPI library,
 # and compiles against Adafruit BusIO's headers, which Adafruit_GFX.h includes. A sketch that
-# includes Adafruit_BMP280.h also links that library, Adafruit BusIO, Adafruit Unified Sensor
-# and the runtime's SPI library. A sketch that includes LiquidCrystal.h or LiquidCrystal_I2C.h
-# also links that library, pinned below. A sketch that includes OneWire.h also links OneWire,
-# and one that includes DallasTemperature.h also links DallasTemperature, both pinned below.
+# includes Adafruit_SH110X.h also links Adafruit SH110X, Adafruit GFX, Adafruit BusIO and the
+# runtime's SPI library. A sketch that includes Adafruit_BMP280.h also links that library,
+# Adafruit BusIO, Adafruit Unified Sensor and the runtime's SPI library. A sketch that includes
+# LiquidCrystal.h or LiquidCrystal_I2C.h also links that library, pinned below. A sketch that
+# includes OneWire.h also links OneWire, and one that includes DallasTemperature.h also links
+# DallasTemperature, both pinned below.
 # A clock other than 16 MHz gets its own core and Wire archives.
 # A build of the engine reads only the committed hex.
 #
@@ -46,6 +48,8 @@ gfx_url=https://github.com/adafruit/Adafruit-GFX-Library/archive/refs/tags/1.13.
 gfx_sha256=8ab038fb445d99f320feb9d463c7afe4cd91475fd8ea9c4047be444aacbb3b29
 busio_url=https://github.com/adafruit/Adafruit_BusIO/archive/refs/tags/1.17.4.tar.gz
 busio_sha256=59efa3acd5466e381c1b0313d5f0e824832db1bb24e4e328667e12b7d235d56d
+sh110x_url=https://github.com/adafruit/Adafruit_SH110X/archive/refs/tags/2.1.15.tar.gz
+sh110x_sha256=1afefec847303f2a0038feda9b9afcfabb3c0f06a6341df020736a7364f2bda8
 lcd_i2c_url=https://github.com/markub3327/LiquidCrystal_I2C/archive/refs/tags/2.0.0.tar.gz
 lcd_i2c_sha256=627b804fae7b078796817b24f8ac83adc19ddaaeb2c6aaa8e1b3937befe08649
 keypad_url=https://github.com/Chris--A/Keypad/archive/refs/tags/3.1.1.tar.gz
@@ -105,6 +109,7 @@ unpack arduino-servo-1.3.0 "$servo_url" "$servo_sha256"
 unpack adafruit-ssd1306-2.5.17 "$ssd1306_url" "$ssd1306_sha256"
 unpack adafruit-gfx-1.13.0 "$gfx_url" "$gfx_sha256"
 unpack adafruit-busio-1.17.4 "$busio_url" "$busio_sha256"
+unpack adafruit-sh110x-2.1.15 "$sh110x_url" "$sh110x_sha256"
 unpack liquidcrystal-i2c-2.0.0 "$lcd_i2c_url" "$lcd_i2c_sha256"
 unpack arduino-keypad-3.1.1 "$keypad_url" "$keypad_sha256"
 unpack ledcontrol-1.0.6 "$ledcontrol_url" "$ledcontrol_sha256"
@@ -123,6 +128,7 @@ servo=$tools/arduino-servo-1.3.0/Servo-1.3.0/src
 ssd1306=$tools/adafruit-ssd1306-2.5.17/Adafruit_SSD1306-2.5.17
 gfx=$tools/adafruit-gfx-1.13.0/Adafruit-GFX-Library-1.13.0
 busio=$tools/adafruit-busio-1.17.4/Adafruit_BusIO-1.17.4
+sh110x=$tools/adafruit-sh110x-2.1.15/Adafruit_SH110x-2.1.15
 spi=$runtime/libraries/SPI/src
 lcd_i2c=$tools/liquidcrystal-i2c-2.0.0/LiquidCrystal_I2C-2.0.0
 keypad=$tools/arduino-keypad-3.1.1/Keypad-3.1.1/src
@@ -260,6 +266,19 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
       -o "$work/$name-spi.o"
     library+=("${oled[@]}")
     archives+=("$work/$name-ssd1306.o" "$work/$name-gfx.o" "$work/$name-spi.o")
+  fi
+  if grep -q '^#include <Adafruit_SH110X.h>' "$dir/$name.ino"; then
+    gray=(-DARDUINO=10806 -I"$sh110x" -I"$gfx" -I"$busio" -I"$wire" -I"$spi")
+    for src in "$sh110x/Adafruit_SH110X.cpp" "$sh110x/Adafruit_SH1106G.cpp" "$gfx/Adafruit_GrayOLED.cpp" \
+      "$gfx/Adafruit_GFX.cpp" "$busio/Adafruit_I2CDevice.cpp" "$busio/Adafruit_SPIDevice.cpp"; do
+      obj=$work/$name-$(basename "$src").o
+      "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${gray[@]}" "$src" -o "$obj"
+      archives+=("$obj")
+    done
+    "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" -I"$spi" "$spi/SPI.cpp" \
+      -o "$work/$name-spi.o"
+    library+=("${gray[@]}")
+    archives+=("$work/$name-spi.o")
   fi
   if grep -q '^#include <LiquidCrystal_I2C.h>' "$dir/$name.ino"; then
     lcd=(-DARDUINO=10806 -I"$lcd_i2c" -I"$wire")

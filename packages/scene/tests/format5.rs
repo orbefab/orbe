@@ -432,3 +432,18 @@ fn psram_and_the_detent_knob_before_format_9_are_told_to_set_format_9() {
         assert_eq!(findings(&text), [], "{part}");
     }
 }
+
+#[test]
+fn the_sh1106_before_format_12_is_told_to_set_format_12() {
+    let found = findings(&in_format("sh1106-oled-132x64", 12, 11));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].code, Code::Syntax);
+    assert_eq!(
+        found[0].message,
+        "the engine model `sh1106` needs part format 12; this file is format 11"
+    );
+    assert_eq!(found[0].hint, "set \"format\": 12 in this part file");
+    let text =
+        fs::read_to_string(common::repo().join("parts/sh1106-oled-132x64/part.jsonc")).unwrap();
+    assert_eq!(findings(&text), []);
+}
