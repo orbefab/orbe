@@ -54,6 +54,7 @@ fn run(netlist: &Netlist) -> Session {
 fn get(session: &Session, reference: &str) -> f64 {
     session
         .probe()
+        .unwrap()
         .get(&reference.parse::<Ref>().unwrap())
         .unwrap_or_else(|| panic!("no {reference}"))
         .get()

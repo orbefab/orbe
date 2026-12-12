@@ -385,7 +385,7 @@ mod tests {
         let netlist = crate::netlist::parse(json.as_bytes()).unwrap();
         let mut session = Session::open(netlist).unwrap();
         let wiper: Ref = "#net.w".parse().unwrap();
-        let read = |session: &Session| session.probe().get(&wiper).unwrap().get();
+        let read = |session: &Session| session.probe().unwrap().get(&wiper).unwrap().get();
         session.advance_to(Time::from_ps(2 * US));
         assert!((read(&session) - 2.5).abs() < 1e-6, "{}", read(&session));
         let applied = session

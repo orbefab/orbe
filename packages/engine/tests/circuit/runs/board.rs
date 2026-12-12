@@ -678,7 +678,7 @@ fn live_dtr_fall(target_ps: u64, grid_ps: u64, on_row: bool) {
         })
         .unwrap();
     assert_eq!(applied.at, fall, "DTR did not land at the current time");
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert_eq!(probe.at(), fall, "v5 is not the row at the fall");
     assert!(!probe.interpolated(), "v5 was interpolated");
     let column: Ref = "#net.v5".parse().unwrap();

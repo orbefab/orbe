@@ -1492,24 +1492,25 @@ impl Session {
     /// accepted step to these values, and that piece is not stored.
     ///
     /// Inside the edges a held restart flipped the guarded switches through, the columns are
-    /// solved on full physics, as [`Self::edge_row`] says, as a row there would have been.
-    pub fn probe(&self) -> Probe<'_> {
+    /// solved on full physics, as [`Self::edge_row`] says, as a row there would have been. When
+    /// that solve fails the error is its fault, and the session is left as it stood.
+    pub fn probe(&self) -> Result<Probe<'_>, Diagnostic> {
         let (at, values, interpolated, integrals) = match &self.state {
             State::Running {
                 accepted,
                 now,
                 next,
             } if *now > accepted.at => {
-                // A step held at `now` for a declared input is the probe's solve, done once.
-                let inside =
-                    (self.held()).and_then(|inside| self.edge_row(&inside.left, accepted, *now));
-                let (values, interpolated) = if let Some(values) = inside {
-                    (values, false)
-                } else if *now >= next.at {
-                    // A held restart can stand past its landing, and then a failed solve of
-                    // its edges reads the landing.
-                    (next.row.clone(), *now > next.at)
+                let (values, interpolated) = if let Some(inside) = self.held() {
+                    (self.edge_row(&inside.left, accepted, *now)?, false)
+                } else if *now == next.at {
+                    // A step held at `now` for a declared input is the probe's solve, done once.
+                    (next.row.clone(), false)
                 } else {
+                    debug_assert!(
+                        *now < next.at,
+                        "only a held restart stands past its landing"
+                    );
                     match self.span(accepted, next).probe(*now) {
                         Probed::Solved(values) => (values, false),
                         Probed::Interpolated(values) => (values, true),
@@ -1529,17 +1530,18 @@ impl Session {
             ),
             State::Ended { at, row, .. } => (*at, row.clone(), false, self.integrals.clone()),
         };
-        Probe {
+        Ok(Probe {
             at,
             columns: &self.columns,
             values,
             interpolated,
             integrals,
-        }
+        })
     }
 
     /// The row at `at` inside the edges `left` says the guarded switches flipped through at the
-    /// restart `from`, which the session holds. `None` when a solve fails.
+    /// restart `from`, which the session holds. An error is the fault of the solve that failed,
+    /// as the run would report it.
     ///
     /// Full physics solves it: a restart there that holds each flipped switch's capacitances at
     /// their voltages in the step's end before it, as an edge's restart holds every
@@ -1549,7 +1551,12 @@ impl Session {
     /// run writes.
     #[cold]
     #[inline(never)]
-    fn edge_row(&self, left: &shortcut::LeftOut, from: &Accepted, at: Time) -> Option<Vec<Finite>> {
+    fn edge_row(
+        &self,
+        left: &shortcut::LeftOut,
+        from: &Accepted,
+        at: Time,
+    ) -> Result<Vec<Finite>, Diagnostic> {
         debug_assert!(left.at == from.at && left.at < at);
         let circuit = &self.circuit;
         let cores = self.actives.cores();
@@ -1566,8 +1573,7 @@ impl Session {
         };
         let iterate = op::climb(circuit, &mut solver, conditions, left.step.clone(), |_| {
             self.budget.restart
-        })
-        .ok()?;
+        })?;
         // The restart's first step, as `accept` sets it.
         let stores = &self.stores;
         let ranges = from.ranges.with(stores, &iterate.solution);
@@ -1598,6 +1604,8 @@ impl Session {
             cycles: from.cycles.clone(),
             switches: Some(Box::new(left.open())),
         };
+        // Newton iterations over every stalled attempt since the last step, as a run counts them.
+        let mut iterations = 0;
         loop {
             let h = plan.h.min(at.as_ps() - point.at.as_ps());
             let converged = match attempt(
@@ -1611,11 +1619,33 @@ impl Session {
                 self.budget.step,
             ) {
                 Ok(converged) => converged,
-                Err(Failure::Stalled(_)) => {
-                    plan = Plan::halve(h)?;
-                    continue;
+                Err(Failure::Stalled(stall)) => {
+                    iterations += stall.iterations;
+                    if let Some(halved) = Plan::halve(h) {
+                        plan = halved;
+                        continue;
+                    }
+                    return Err(Diagnostic::SolverConvergence {
+                        at: point.at,
+                        unknown: stall.offender.describe(circuit),
+                        iterations,
+                        gmin: None,
+                        source_scale: 1.0,
+                        solve: Solve::Step { step_ps: h },
+                    });
                 }
-                Err(_) => return None,
+                Err(Failure::Singular { row }) => {
+                    return Err(Diagnostic::SolverSingular {
+                        at: Time::from_ps(point.at.as_ps() + h),
+                        unknown: circuit.layout.describe(&circuit.netlist, row),
+                    });
+                }
+                Err(Failure::NonFinite { row }) => {
+                    return Err(Diagnostic::SolverNonFinite {
+                        at: Time::from_ps(point.at.as_ps() + h),
+                        unknown: circuit.layout.describe(&circuit.netlist, row),
+                    });
+                }
             };
             let step = (&converged.iterate.solution, &converged.moved[..]);
             let last = &point.iterate.solution;
@@ -1654,6 +1684,7 @@ impl Session {
                 iterate: converged.iterate,
                 ..point
             };
+            iterations = 0;
             if landed == at {
                 return observe::observe(
                     circuit,
@@ -1661,8 +1692,7 @@ impl Session {
                     &point.iterate.solution,
                     at,
                     Side::Before,
-                )
-                .ok();
+                );
             }
         }
     }
