@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use super::Circuit;
+use super::frame::Frame;
 use super::view::{Placement, placement};
 use crate::model::Part;
 use crate::source::FileId;
@@ -182,33 +183,21 @@ fn four(value: &Value) -> Option<[f64; 4]> {
     }
 }
 
-/// Body boxes of one GLB in its part frame (mm, +Z up), read from the JSON chunk's `POSITION`
-/// accessors. Excludes `leg` anchor `node` meshes (the leads below the body) and `socket` anchor
-/// `also` meshes (solder tails under a board), while keeping header housings and body meshes.
-fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
+/// A GLB's JSON chunk.
+fn glb_json(glb: &[u8]) -> Option<Value> {
     if glb.len() < 20 || &glb[..4] != b"glTF" || &glb[16..20] != b"JSON" {
-        return Vec::new();
+        return None;
     }
     let len = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
-    let Some(chunk) = glb.get(20..20 + len) else {
-        return Vec::new();
-    };
-    let Ok(json) = serde_json::from_slice::<Value>(chunk) else {
-        return Vec::new();
-    };
+    serde_json::from_slice::<Value>(glb.get(20..20 + len)?).ok()
+}
+
+/// Calls `visit` with each node under the scene's root node and the node's matrix in the part
+/// frame, in metres. The root carries glTF's turn to +Y up, so the walk starts at its children.
+fn walk(json: &Value, mut visit: impl FnMut(&Value, &Mat4)) {
     let Some(nodes) = json.get("nodes").and_then(Value::as_array) else {
-        return Vec::new();
+        return;
     };
-    let meshes = json
-        .get("meshes")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    let accessors = json
-        .get("accessors")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
     let scene_idx = json.get("scene").and_then(Value::as_u64).unwrap_or(0) as usize;
     let Some(root_idx) = json
         .get("scenes")
@@ -218,37 +207,11 @@ fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
         .and_then(Value::as_u64)
         .map(|i| i as usize)
     else {
-        return Vec::new();
+        return;
     };
     let Some(root) = nodes.get(root_idx) else {
-        return Vec::new();
+        return;
     };
-
-    let mut skip: BTreeSet<&str> = BTreeSet::new();
-    for anchor in anchors {
-        match anchor.get("kind").and_then(Value::as_str) {
-            Some("leg") => {
-                if let Some(name) = anchor.get("node").and_then(Value::as_str) {
-                    skip.insert(name);
-                }
-            }
-            Some("socket") => {
-                for also in anchor
-                    .get("also")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Some(name) = also.as_str() {
-                        skip.insert(name);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    let mut out = Vec::new();
     // Each entry is a node, its parent's matrix and how many ancestors it has. glTF nodes form
     // trees, so a node that is its own ancestor is skipped, and a walk that visits more nodes
     // than the file has, through nodes shared by two parents, stops there.
@@ -276,52 +239,7 @@ fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
         }
         ancestors.push(idx);
         let world = parent_m.mul(&Mat4::from_gltf_node(node));
-        let skipped = node
-            .get("name")
-            .and_then(Value::as_str)
-            .is_some_and(|name| skip.contains(name));
-        if !skipped && let Some(mesh_idx) = node.get("mesh").and_then(Value::as_u64) {
-            let mut min = [f64::INFINITY; 3];
-            let mut max = [f64::NEG_INFINITY; 3];
-            let mut found = false;
-            if let Some(prims) = meshes
-                .get(mesh_idx as usize)
-                .and_then(|m| m.get("primitives"))
-                .and_then(Value::as_array)
-            {
-                for prim in prims {
-                    let Some(pos_idx) = prim
-                        .get("attributes")
-                        .and_then(|a| a.get("POSITION"))
-                        .and_then(Value::as_u64)
-                    else {
-                        continue;
-                    };
-                    let Some(acc) = accessors.get(pos_idx as usize) else {
-                        continue;
-                    };
-                    let (Some(lo), Some(hi)) = (three(&acc["min"]), three(&acc["max"])) else {
-                        continue;
-                    };
-                    for xi in [lo[0], hi[0]] {
-                        for yi in [lo[1], hi[1]] {
-                            for zi in [lo[2], hi[2]] {
-                                let p = world.apply([xi, yi, zi]);
-                                found = true;
-                                for k in 0..3 {
-                                    let mm = p[k] * 1000.0;
-                                    min[k] = min[k].min(mm);
-                                    max[k] = max[k].max(mm);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if found {
-                out.push(Aabb { min, max });
-            }
-        }
+        visit(node, &world);
         if let Some(children) = node.get("children").and_then(Value::as_array) {
             for child in children {
                 if let Some(c) = child.as_u64() {
@@ -330,7 +248,123 @@ fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
             }
         }
     }
+}
+
+/// Body boxes of one GLB in its part frame (mm, +Z up), read from the JSON chunk's `POSITION`
+/// accessors. Excludes `leg` anchor `node` meshes (the leads below the body) and `socket` anchor
+/// `also` meshes (solder tails under a board), while keeping header housings and body meshes.
+fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
+    let Some(json) = glb_json(glb) else {
+        return Vec::new();
+    };
+    let meshes = json
+        .get("meshes")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let accessors = json
+        .get("accessors")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    let mut skip: BTreeSet<&str> = BTreeSet::new();
+    for anchor in anchors {
+        match anchor.get("kind").and_then(Value::as_str) {
+            Some("leg") => {
+                if let Some(name) = anchor.get("node").and_then(Value::as_str) {
+                    skip.insert(name);
+                }
+            }
+            Some("socket") => {
+                for also in anchor
+                    .get("also")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(name) = also.as_str() {
+                        skip.insert(name);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut out = Vec::new();
+    walk(&json, |node, world| {
+        let skipped = node
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| skip.contains(name));
+        let Some(mesh_idx) = node
+            .get("mesh")
+            .and_then(Value::as_u64)
+            .filter(|_| !skipped)
+        else {
+            return;
+        };
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        let mut found = false;
+        if let Some(prims) = meshes
+            .get(mesh_idx as usize)
+            .and_then(|m| m.get("primitives"))
+            .and_then(Value::as_array)
+        {
+            for prim in prims {
+                let Some(pos_idx) = prim
+                    .get("attributes")
+                    .and_then(|a| a.get("POSITION"))
+                    .and_then(Value::as_u64)
+                else {
+                    continue;
+                };
+                let Some(acc) = accessors.get(pos_idx as usize) else {
+                    continue;
+                };
+                let (Some(lo), Some(hi)) = (three(&acc["min"]), three(&acc["max"])) else {
+                    continue;
+                };
+                for xi in [lo[0], hi[0]] {
+                    for yi in [lo[1], hi[1]] {
+                        for zi in [lo[2], hi[2]] {
+                            let p = world.apply([xi, yi, zi]);
+                            found = true;
+                            for k in 0..3 {
+                                let mm = p[k] * 1000.0;
+                                min[k] = min[k].min(mm);
+                                max[k] = max[k].max(mm);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if found {
+            out.push(Aabb { min, max });
+        }
+    });
     out
+}
+
+/// Each named node's frame in its part's frame, in mm, from a GLB's JSON chunk. A name two
+/// nodes share gives the first the walk meets.
+pub(super) fn glb_nodes(glb: &[u8]) -> BTreeMap<String, Frame> {
+    let mut frames = BTreeMap::new();
+    if let Some(json) = glb_json(glb) {
+        walk(&json, |node, world| {
+            if let Some(name) = node.get("name").and_then(Value::as_str) {
+                let m = &world.0;
+                frames.entry(name.to_string()).or_insert(Frame {
+                    turn: [0, 1, 2].map(|r| [0, 1, 2].map(|c| m[c * 4 + r])),
+                    at: [0, 1, 2].map(|r| m[12 + r] * 1000.0),
+                });
+            }
+        });
+    }
+    frames
 }
 
 /// Cached local body boxes per part file, so each part's GLB is read at most once.
@@ -340,7 +374,7 @@ pub(super) struct BoxCache {
 }
 
 impl Circuit<'_> {
-    fn glb_bytes(&self, part: &Part) -> Option<Vec<u8>> {
+    pub(super) fn glb_bytes(&self, part: &Part) -> Option<Vec<u8>> {
         let id = &part.label;
         let rel = format!("{id}.glb");
         let file = &self.project.sources.file(part.file).path;
@@ -445,6 +479,40 @@ mod tests {
             "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
             "accessors": [{ "min": [0, 0, 0], "max": [0.001, 0.001, 0.001] }],
         })
+    }
+
+    #[test]
+    fn a_joint_node_keeps_its_place_through_the_export_and_the_merge() {
+        // Built by its model.py and the asset step, which puts the horn's node on its top.
+        let glb = include_bytes!("../../tests/fixtures/mechanics/parts/test-servo/test-servo.glb");
+        let horn = glb_nodes(glb)["horn"];
+        for (k, want) in [0.0, 0.0, 31.0].into_iter().enumerate() {
+            assert!(
+                (horn.at[k] - want).abs() < 0.001,
+                "the horn's node is at {:?}, not 31 mm up the shaft",
+                horn.at
+            );
+        }
+        assert_eq!(
+            horn.turn,
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        );
+    }
+
+    #[test]
+    fn a_node_frame_composes_its_parents() {
+        // The root's turn to +Y up is left out. Node 1 is 10 mm along X and a quarter turn
+        // about Z, and its child node 2 is 5 mm along its X, so 5 mm along the part's Y.
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let gltf = with_nodes(json!([
+            { "rotation": [-s, 0, 0, s], "children": [1] },
+            { "name": "arm", "translation": [0.01, 0, 0], "rotation": [0, 0, s, s], "children": [2] },
+            { "name": "tip", "translation": [0.005, 0, 0] },
+        ]));
+        let nodes = glb_nodes(&glb(&gltf));
+        let tip = nodes["tip"].at;
+        assert!((tip[0] - 10.0).abs() < 1e-9 && (tip[1] - 5.0).abs() < 1e-9 && tip[2].abs() < 1e-9);
+        assert!((nodes["tip"].turn[1][0] - 1.0).abs() < 1e-12);
     }
 
     #[test]

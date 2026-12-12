@@ -141,6 +141,7 @@ engine_ignored() {
 
 engine_wasm() {
   packages/engine/scripts/wasi-check.sh
+  packages/scene/scripts/wasi-check.sh
   scripts/check-wasm.sh "$@"
 }
 

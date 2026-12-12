@@ -242,7 +242,8 @@ impl Circuit<'_> {
                     .seated
                     .get(&id)
                     .map(|s| s.placement)
-                    .or_else(|| self.mated.get(&id).map(|m| m.placement));
+                    .or_else(|| self.mated.get(&id).map(|m| m.placement))
+                    .or_else(|| self.mounted.get(&id).map(|m| m.placement));
                 let placement = match (
                     seated.or_else(|| placement(&owner["layout"][&name])),
                     parent,
@@ -255,19 +256,8 @@ impl Circuit<'_> {
                 };
                 let params = inst
                     .args
-                    .iter()
-                    .filter_map(|(key, arg)| {
-                        let decl = part.param(key)?;
-                        let value = match &decl.kind {
-                            ParamKind::Number { unit, range } => {
-                                si(&number(*unit, *range, decl.format, &arg.node).ok()?)?.into()
-                            }
-                            ParamKind::Bool => Value::Bool(arg.node.bool()?),
-                            ParamKind::Choice(_) => Value::String(arg.node.str()?.to_string()),
-                            ParamKind::File(_) | ParamKind::Through => return None,
-                        };
-                        Some((key.clone(), value))
-                    })
+                    .keys()
+                    .filter_map(|key| Some((key.clone(), self.param_value(id, key)?)))
                     .collect();
                 Some(Instance {
                     name,
@@ -279,6 +269,21 @@ impl Circuit<'_> {
                 })
             })
             .collect()
+    }
+
+    /// The value `inst` gives its param `key`, as a viewer reads it. A number param is a number
+    /// in its SI unit, and a choice is its name. `None` when the instance leaves it out.
+    pub(super) fn param_value(&self, inst: usize, key: &str) -> Option<Value> {
+        let arg = self.insts[inst].args.get(key)?;
+        let decl = self.part(inst)?.param(key)?;
+        Some(match &decl.kind {
+            ParamKind::Number { unit, range } => {
+                si(&number(*unit, *range, decl.format, &arg.node).ok()?)?.into()
+            }
+            ParamKind::Bool => Value::Bool(arg.node.bool()?),
+            ParamKind::Choice(_) => Value::String(arg.node.str()?.to_string()),
+            ParamKind::File(_) | ParamKind::Through => return None,
+        })
     }
 
     /// `index` is the part's in the project, and `trees` holds every file the reader read.
@@ -313,17 +318,7 @@ impl Circuit<'_> {
                 }
             }
         }
-        let joints = tree["joints"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(name, joint)| {
-                Some((
-                    name.clone(),
-                    self::joint(joint, &tree["params"], &tree["readings"], &child_params)?,
-                ))
-            })
-            .collect();
+        let joints = joints(tree, &child_params);
         let tints = tree["params"]
             .as_object()
             .into_iter()
@@ -461,6 +456,23 @@ pub(super) fn placement(written: &Value) -> Option<Placement> {
         rotate => three(rotate)?,
     };
     Some(Placement { at, rotate })
+}
+
+/// Each joint of the part file `tree` that a viewer can pose. `child_params` gives a child's
+/// params by its name in the file's `parts`.
+pub(super) fn joints<'v>(
+    tree: &'v Value,
+    child_params: &dyn Fn(&str) -> Option<&'v Value>,
+) -> BTreeMap<String, Joint> {
+    tree["joints"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, written)| {
+            let joint = joint(written, &tree["params"], &tree["readings"], child_params)?;
+            Some((name.clone(), joint))
+        })
+        .collect()
 }
 
 /// A joint as the viewer reads it. `params` is the part file's, for the bounds of the param a

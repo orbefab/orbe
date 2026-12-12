@@ -1,0 +1,17 @@
+// An SG90 whose model puts the `horn` node on the top of the horn, 31 mm up the shaft.
+{
+  "format": 7, "part": "test-servo", "version": "0.1.0", "title": "Test servo", "license": "MIT OR Apache-2.0",
+  "pins": { "GND": [1], "VCC": [2], "SIGNAL": [3] },
+  "model": {
+    "kind": "sg90",
+    "input_threshold": {
+      "low": { "value": 0.3, "unit": "1", "source": { "closed_form": { "note": "servo-sg90's low threshold." } } },
+      "high": { "value": 0.5, "unit": "1", "source": { "closed_form": { "note": "servo-sg90's high threshold." } } },
+    },
+    "pins": { "VCC": "VCC", "GND": "GND", "SIGNAL": "SIGNAL" },
+  },
+  "readings": { "angle": { "of": "angle" } },
+  "joints": {
+    "horn": { "node": "horn", "turn": [0, 0, -1], "range": { "value": 180, "unit": "deg" }, "by": "angle" },
+  },
+}
