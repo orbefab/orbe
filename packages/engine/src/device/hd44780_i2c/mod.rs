@@ -26,7 +26,7 @@ use crate::netlist::json::{
     PinMap, WireValue, bounded, resolve_limit, resolve_pins, resolve_value,
 };
 use crate::netlist::{NetId, PartId, Threshold, Value};
-use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
+use crate::ratings::{PinRatings, rail_margin_pins};
 use crate::watch::{Signal, Watch};
 
 const VCC: usize = 0;
@@ -142,47 +142,14 @@ fn device(backlight_jumper: bool, draw: Option<&LcdDraw>) -> model::Hd44780I2c {
 pub(crate) fn pin_ratings(dev: &Hd44780I2c) -> Option<PinRatings> {
     let ratings = dev.ratings.as_ref()?;
     let si = |value: &Option<Value>| value.as_ref().map(|value| value.si.get());
-    let margin = si(&ratings.rail_margin);
-    let supply = si(&ratings.supply_voltage);
-    let mut windows = Vec::new();
-    if margin.is_some() || supply.is_some() {
-        windows.push(PinWindow {
-            pin: Hd44780I2c::PINS[VCC],
-            net: dev.pins[VCC],
-            below: margin,
-            above: supply.map(Ceiling::Fixed),
-        });
-    }
-    if let Some(margin) = margin {
-        for pin in [SCL, SDA] {
-            windows.push(PinWindow {
-                pin: Hd44780I2c::PINS[pin],
-                net: dev.pins[pin],
-                below: Some(margin),
-                above: Some(Ceiling::OverSupply(margin)),
-            });
-        }
-    }
-    let supply_mins = si(&ratings.supply_min)
-        .map(|min| SupplyMin {
-            pin: Hd44780I2c::PINS[VCC],
-            net: dev.pins[VCC],
-            gnd: dev.pins[GND],
-            min,
-            clock_hz: None,
-        })
-        .into_iter()
-        .collect();
-    Some(PinRatings {
-        outputs: Vec::new(),
-        pin_current: None,
-        supply_current: None,
-        vcc: (Hd44780I2c::PINS[VCC], dev.pins[VCC]),
-        gnd: (Hd44780I2c::PINS[GND], dev.pins[GND]),
-        windows,
-        supply_mins,
-        supply_max: None,
-    })
+    Some(rail_margin_pins(
+        (Hd44780I2c::PINS[VCC], dev.pins[VCC]),
+        (Hd44780I2c::PINS[GND], dev.pins[GND]),
+        [SCL, SDA].map(|pin| (Hd44780I2c::PINS[pin], dev.pins[pin])),
+        si(&ratings.rail_margin),
+        si(&ratings.supply_voltage),
+        si(&ratings.supply_min),
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq)]
