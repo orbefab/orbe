@@ -1148,7 +1148,7 @@ pub(crate) mod tests {
                 "{request:02x?}"
             );
             for len in 0..request.len() {
-                let _ = answer(
+                let outcome = answer(
                     &subnet,
                     &http,
                     &LeafCerts::default(),
@@ -1159,6 +1159,16 @@ pub(crate) mod tests {
                     ROUTER,
                     &request[..len],
                 );
+                // `answer` needs the 6-byte LLC/SNAP header, the EtherType and a 20-byte IPv4
+                // header before it can build a frame. ARP reads 28 bytes after those same 8
+                // header bytes, so its shortest frame is longer. A prefix under 28 bytes
+                // produces no frame.
+                if len < 28 {
+                    assert!(
+                        outcome.frames.is_empty(),
+                        "a {len}-byte prefix produced a frame"
+                    );
+                }
             }
         }
         let mut rng = Rng(0x2545_f491_4f6c_dd1d);

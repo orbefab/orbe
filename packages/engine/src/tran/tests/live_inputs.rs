@@ -129,7 +129,7 @@ fn device_of(session: &Session) -> &TestLiveDevice {
 
 fn voltage(session: &Session, net_name: &str) -> f64 {
     let r: Ref = format!("#net.{net_name}").parse().unwrap();
-    session.probe().get(&r).unwrap().get()
+    session.probe().unwrap().get(&r).unwrap().get()
 }
 
 #[test]

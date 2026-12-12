@@ -161,7 +161,7 @@ mod tests {
         }"#;
         let mut session = Session::open(crate::netlist::parse(json.as_bytes()).unwrap()).unwrap();
         let out: Ref = "#net.out".parse().unwrap();
-        let read = |session: &Session| session.probe().get(&out).unwrap().get();
+        let read = |session: &Session| session.probe().unwrap().get(&out).unwrap().get();
         session.advance_to(Time::from_ps(2_000_000 - 1));
         assert!(read(&session).abs() < 1e-9, "{}", read(&session));
         session.advance_to(Time::from_ps(2_000_000 + 1));

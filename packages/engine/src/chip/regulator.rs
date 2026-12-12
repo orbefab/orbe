@@ -1022,7 +1022,7 @@ mod tests {
         let reference: Ref = format!("#net.{net}").parse().unwrap();
         let mut session =
             Session::open(crate::netlist::parse(stepped.as_bytes()).unwrap()).unwrap();
-        let read = |session: &Session| session.probe().get(&reference).unwrap().get();
+        let read = |session: &Session| session.probe().unwrap().get(&reference).unwrap().get();
         session.advance_to(Time::from_ps(at - 1));
         let before = read(&session);
         session.advance_to(Time::from_ps(at + 1));

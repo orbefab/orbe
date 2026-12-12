@@ -1969,7 +1969,7 @@ fn supply_drop_stops_s3_and_power_return_fails_with_power_on_restart() {
         "{:?}",
         session.diagnostics()
     );
-    let v_lit = session.probe().get(&gpio21).unwrap().get();
+    let v_lit = session.probe().unwrap().get(&gpio21).unwrap().get();
     assert!(v_lit > 2.5, "GPIO21 should drive high at 120 ms: {v_lit} V");
     session.advance_to(Time::from_ps(160_000_000_000));
     assert!(
@@ -1977,7 +1977,7 @@ fn supply_drop_stops_s3_and_power_return_fails_with_power_on_restart() {
         "{:?}",
         session.diagnostics()
     );
-    let v_off = session.probe().get(&gpio21).unwrap().get();
+    let v_off = session.probe().unwrap().get(&gpio21).unwrap().get();
     assert!(
         v_off.abs() < 1e-3,
         "GPIO21 should sit at 0 V at 160 ms: {v_off} V"
@@ -1988,7 +1988,7 @@ fn supply_drop_stops_s3_and_power_return_fails_with_power_on_restart() {
         "{:?}",
         session.diagnostics()
     );
-    let v_still_off = session.probe().get(&gpio21).unwrap().get();
+    let v_still_off = session.probe().unwrap().get(&gpio21).unwrap().get();
     assert!(
         v_still_off.abs() < 1e-3,
         "GPIO21 should stay at 0 V at 300 ms: {v_still_off} V"

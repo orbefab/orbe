@@ -821,7 +821,7 @@ fn inputs_in_chunks_write_the_landed_folder(
                 probes.retain(|&(at, _)| at <= accepted);
             }
         }
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         probes.push((probe.at(), probe.values().to_vec()));
         if !halfway
             && session.status() == Status::Running

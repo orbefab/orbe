@@ -312,7 +312,7 @@ fn rated_power(session: &Session) -> crate::diagnostic::Excursion {
 /// The ratings `session` is over now at its probe, as `(code, ref, held_ps set)`.
 fn over_now(session: &Session) -> Vec<(&'static str, String, bool)> {
     session
-        .over_ratings(&session.probe())
+        .over_ratings(&session.probe().unwrap())
         .iter()
         .map(|d| (d.code(), d.refs()[0].to_string(), d.over_now()))
         .collect()

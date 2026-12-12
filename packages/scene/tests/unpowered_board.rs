@@ -228,6 +228,7 @@ fn reads_every_input_low(block: &str, mcu: &str, vcc: &str, host: Host) -> f64 {
     assert!(changed.is_empty(), "{block} {host:?}: {changed:?}");
     session
         .probe()
+        .unwrap()
         .get(&format!("#net.{vcc}").parse::<Ref>().unwrap())
         .unwrap_or_else(|| panic!("{block}: no #net.{vcc}"))
         .get()
