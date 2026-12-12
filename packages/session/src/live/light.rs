@@ -508,13 +508,39 @@ mod tests {
     }
 
     #[test]
-    fn a_constant_current_averages_to_itself_over_the_window() {
-        let samples: VecDeque<Span> = [span(0, 0.01), span(80, 0.01), span(100, 0.01)]
-            .into_iter()
-            .collect();
-        let now = 100_000_000_000;
-        let (amperes, over) = average(&samples, now, 0.01 * now as f64, 0.01);
-        assert!((amperes - 0.01).abs() < 1e-12, "{amperes}");
+    fn a_step_inside_the_window_averages_to_the_sum() {
+        // 80 ms at 20 mA, then 10 ms at 20 mA and 10 ms at 0. The 20 ms window is the last two
+        // spans, so the earlier charge is outside the average. The last instant is 0 A.
+        let ms = 1_000_000_000u64;
+        let high = 0.02;
+        let before_ps = 80 * ms;
+        let high_ps = 10 * ms;
+        let low_ps = 10 * ms;
+        let before = high * before_ps as f64;
+        let charge = high * high_ps as f64;
+        let samples: VecDeque<Span> = [
+            Span {
+                t_ps: 0,
+                integral: 0.0,
+                instant: high,
+            },
+            Span {
+                t_ps: before_ps,
+                integral: before,
+                instant: high,
+            },
+            Span {
+                t_ps: before_ps + high_ps,
+                integral: before + charge,
+                instant: 0.0,
+            },
+        ]
+        .into_iter()
+        .collect();
+        let now = before_ps + high_ps + low_ps;
+        let (amperes, over) = average(&samples, now, before + charge, 0.0);
+        let expect = charge / (high_ps + low_ps) as f64;
+        assert!((amperes - expect).abs() < 1e-12, "{amperes} vs {expect}");
         assert_eq!(over, BRIGHTNESS_WINDOW.as_ps());
     }
 

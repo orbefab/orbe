@@ -19,10 +19,9 @@ use crate::active::native::{Native, Quiet};
 use crate::active::{Chip, Core, Output, Stage, Takes};
 use crate::diagnostic::{Diagnostic, ValueRule};
 use crate::mna::Node;
+use crate::netlist::json::threshold::{WireVoltageThreshold, resolve_voltage_threshold};
 use crate::netlist::json::waveform::WirePosition;
-use crate::netlist::json::{
-    ParseCtx, PinMap, WireValue, bounded, resolve_limit, resolve_pins, resolve_value,
-};
+use crate::netlist::json::{ParseCtx, PinMap, WireValue, resolve_limit, resolve_pins};
 use crate::netlist::{NetId, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{PinRatings, SupplyMax, SupplyMin};
@@ -182,13 +181,6 @@ pub(crate) struct WireHcSr04 {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WireVoltageThreshold {
-    low: WireValue,
-    high: WireValue,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct WireRatings {
     #[serde(default)]
     supply_min: Option<WireValue>,
@@ -206,7 +198,12 @@ pub(crate) fn resolve_hc_sr04(ctx: ParseCtx<'_>, wire: WireHcSr04) -> Option<HcS
     } = ctx;
     let pins = resolve_pins(name, HcSr04::PINS, &wire.pins.0, nets, out);
     let output = resolve_output_stage_at(part_ref, "output", wire.output, out);
-    let input_threshold = resolve_voltage_threshold(part_ref, wire.input_threshold, out);
+    let input_threshold = resolve_voltage_threshold(
+        part_ref,
+        ["input_threshold.low", "input_threshold.high"],
+        wire.input_threshold,
+        out,
+    );
     let distance = resolve_live_input(part_ref, &DISTANCE, wire.distance, out);
     let ratings = match wire.ratings {
         None => Some(None),
@@ -219,33 +216,6 @@ pub(crate) fn resolve_hc_sr04(ctx: ParseCtx<'_>, wire: WireHcSr04) -> Option<HcS
         inputs: LiveInputs::new(vec![distance?]),
         ratings: ratings?,
     })
-}
-
-fn resolve_voltage_threshold(
-    part: &crate::name::Ref,
-    wire: WireVoltageThreshold,
-    out: &mut Vec<Diagnostic>,
-) -> Option<Threshold> {
-    let low = bounded(
-        part,
-        "input_threshold.low",
-        "V",
-        wire.low,
-        |v| (v < 0.0).then_some(ValueRule::NonNegative),
-        out,
-    );
-    let high = resolve_value(part, "input_threshold.high", "V", true, wire.high, out);
-    let (low, high) = (low?, high?);
-    if low.si.get() > high.si.get() {
-        out.push(Diagnostic::NetlistValue {
-            part: part.clone(),
-            field: "input_threshold.low".into(),
-            value: low.si.get(),
-            rule: ValueRule::AboveHigh,
-        });
-        return None;
-    }
-    Some(Threshold { low, high })
 }
 
 fn resolve_ratings(

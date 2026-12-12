@@ -86,7 +86,7 @@ fn open(farad: f64) -> Session {
 
 fn vcc_bits(session: &Session) -> u64 {
     let vcc: Ref = "#net.vcc".parse().unwrap();
-    session.probe().get(&vcc).unwrap().get().to_bits()
+    session.probe().unwrap().get(&vcc).unwrap().get().to_bits()
 }
 
 fn fault_text(session: &Session) -> String {

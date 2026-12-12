@@ -225,7 +225,7 @@ fn a_probe_that_fails_twice_is_the_line_and_says_so() {
     let mut interpolated = 0;
     for (k, &at) in trace.time().iter().enumerate() {
         session.advance_to(at);
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         let line = lines.iter().any(|line| line.at() == Some(at));
         assert_eq!(probe.interpolated(), line, "{at:?}");
         interpolated += usize::from(line);

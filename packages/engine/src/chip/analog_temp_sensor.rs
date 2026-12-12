@@ -898,7 +898,7 @@ mod tests {
         let mut session = Session::open(netlist).unwrap();
         let vout_ref: Ref = "#net.vout".parse().unwrap();
         session.advance_to(Time::from_ps(1_000_000_000));
-        let v_initial = session.probe().get(&vout_ref).unwrap().get();
+        let v_initial = session.probe().unwrap().get(&vout_ref).unwrap().get();
         let exp_25 = 0.75 * 10_000.0 / 10_060.0;
         assert!(
             (v_initial - exp_25).abs() < 1e-6,
@@ -913,7 +913,7 @@ mod tests {
             })
             .unwrap();
         session.advance_to(Time::from_ps(2_000_000_000));
-        let v_warm = session.probe().get(&vout_ref).unwrap().get();
+        let v_warm = session.probe().unwrap().get(&vout_ref).unwrap().get();
         let exp_40 = 0.90 * 10_000.0 / 10_060.0;
         assert!(
             (v_warm - exp_40).abs() < 1e-6,
@@ -930,7 +930,7 @@ mod tests {
             })
             .unwrap();
         session.advance_to(Time::from_ps(4_000_000_000));
-        let v_hot = session.probe().get(&vout_ref).unwrap().get();
+        let v_hot = session.probe().unwrap().get(&vout_ref).unwrap().get();
         let exp_120 = 1.70 * 10_000.0 / 10_250.0;
         assert!(
             (v_hot - exp_120).abs() < 1e-6,

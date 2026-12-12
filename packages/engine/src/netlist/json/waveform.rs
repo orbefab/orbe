@@ -345,26 +345,21 @@ fn resolve_serial(
         let baud = event.baud;
         let WireFrame::EightN1 = event.frame;
         let span = serial_end(at, baud, event.bytes.len());
-        let rule = serial_schedule(
-            at,
-            event.bytes.is_empty(),
-            previous_start,
-            previous_end,
-            span,
+        let rule = report_serial_schedule(
+            part,
+            fields.events,
+            index,
+            SerialWhen {
+                at,
+                empty: event.bytes.is_empty(),
+                previous_start,
+                previous_end,
+                end: span,
+            },
+            out,
         );
-        if let Some(rule) = rule {
+        if rule.is_some() {
             ok = false;
-            out.push(Diagnostic::NetlistSchedule {
-                part: part.clone(),
-                field: fields.events,
-                event: index,
-                rule,
-                end_ps: if rule == ScheduleRule::Overlap {
-                    previous_end.unwrap_or(0)
-                } else {
-                    0
-                },
-            });
         }
         if baud > u64::from(Baud::MAX) {
             ok = false;
@@ -391,6 +386,45 @@ fn resolve_serial(
         previous_end = span;
     }
     ok.then(|| Waveform::serial(mark, space, events))
+}
+
+/// Where one event sits against the event before it.
+pub(crate) struct SerialWhen {
+    pub(crate) at: u64,
+    pub(crate) empty: bool,
+    pub(crate) previous_start: Option<u64>,
+    pub(crate) previous_end: Option<u64>,
+    pub(crate) end: Option<u64>,
+}
+
+/// The schedule fault of one event, recorded on `out`. `end_ps` is the previous end only
+/// for an overlap. `None` when the event is legal.
+pub(crate) fn report_serial_schedule(
+    part: &Ref,
+    field: &'static str,
+    index: usize,
+    when: SerialWhen,
+    out: &mut Vec<Diagnostic>,
+) -> Option<ScheduleRule> {
+    let rule = serial_schedule(
+        when.at,
+        when.empty,
+        when.previous_start,
+        when.previous_end,
+        when.end,
+    )?;
+    out.push(Diagnostic::NetlistSchedule {
+        part: part.clone(),
+        field,
+        event: index,
+        rule,
+        end_ps: if rule == ScheduleRule::Overlap {
+            when.previous_end.unwrap_or(0)
+        } else {
+            0
+        },
+    });
+    Some(rule)
 }
 
 pub(crate) fn serial_schedule(

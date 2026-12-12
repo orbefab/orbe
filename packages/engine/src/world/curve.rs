@@ -239,7 +239,7 @@ mod tests {
         let netlist = crate::netlist::parse(json.as_bytes()).unwrap();
         let mut session = Session::open(netlist).unwrap();
         let mid: Ref = "#net.mid".parse().unwrap();
-        let read = |session: &Session| session.probe().get(&mid).unwrap().get();
+        let read = |session: &Session| session.probe().unwrap().get(&mid).unwrap().get();
         let divider = |ohm: f64| 5.0 * ohm / (1000.0 + ohm);
         session.advance_to(Time::from_ps(2 * US));
         assert!(
