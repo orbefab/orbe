@@ -361,7 +361,7 @@ impl Live {
             parts: open.refs.top.clone(),
             engine_parts: netlist.parts,
             nets: netlist.nets.len(),
-            diagnostics: open.diagnostics(&open.engine.probe()),
+            diagnostics: open.diagnostics(&read_probe(&open.engine)),
             made_up: netlist.made_up,
         };
         self.open = Some(open);
@@ -491,6 +491,14 @@ fn param_bounds(spec: &MapParam) -> String {
 
 fn engine_name(name: &str) -> Name {
     Name::new(name).expect("the reader writes valid engine names")
+}
+
+/// The engine's columns at `now`. A session opens the engine without the switch shortcut, so it
+/// never holds a restart whose edges a probe solves, and every probe has a row.
+fn read_probe(engine: &Session) -> Probe<'_> {
+    engine
+        .probe()
+        .expect("an engine without the switch shortcut solves every probe")
 }
 
 fn quantity(part: &str, quantity: Quantity) -> EngineRef {
@@ -623,7 +631,7 @@ impl Open {
         })?;
         let transient = Transient::of(json);
         let mut reports: BTreeMap<String, Vec<Quantity>> = BTreeMap::new();
-        for column in engine.probe().refs() {
+        for column in read_probe(&engine).refs() {
             if let EngineRef::Quantity(part, q) = column {
                 reports
                     .entry(part.as_str().to_string())
@@ -635,9 +643,9 @@ impl Open {
         let pin_names = pin_names(&refs);
         let edges = engine.edge_cursor();
         let contacts = frame::contacts(json);
-        let light = light::Log::open(&refs, &reports, &engine.probe());
+        let light = light::Log::open(&refs, &reports, &read_probe(&engine));
         let mut tone = tone::Log::build(&refs, &reports, &signals);
-        tone.note(&engine.probe(), engine.now().as_ps());
+        tone.note(&read_probe(&engine), engine.now().as_ps());
         let network = network::Log::default();
         let network_names = network::Names::new(&engine, &refs);
         let mut open = Open {
@@ -677,7 +685,7 @@ impl Open {
             .map(|engine| (engine.to_string(), Finger::default()))
             .collect();
         open.channels = open.bind_channels();
-        open.listed_supply = open.engine.supply_marks(&open.engine.probe());
+        open.listed_supply = open.engine.supply_marks(&read_probe(&open.engine));
         Ok(open)
     }
 
@@ -1281,7 +1289,7 @@ impl Open {
             .and_then(|reading| reading.above.as_ref())
             .filter(|above| above.unit == "A")
             .map_or(self.light.lamps()[indices[0]].dim, |above| above.value);
-        let seen = self.light.seen(&indices, &self.engine.probe(), above);
+        let seen = self.light.seen(&indices, &read_probe(&self.engine), above);
         let lit: Vec<&str> = crate::digit::LETTERS
             .into_iter()
             .zip(seen)
@@ -1309,7 +1317,7 @@ impl Open {
             ),
             Target::Brightness { path } => {
                 let index = self.light.require(&self.refs, &path)?;
-                let glow = self.light.glow(index, &self.engine.probe());
+                let glow = self.light.glow(index, &read_probe(&self.engine));
                 (
                     format!("{path}.brightness"),
                     Reading::Brightness {
@@ -1476,8 +1484,7 @@ impl Open {
 
     /// A column `column` checked, or a net, which is always one.
     fn read(&self, column: &EngineRef) -> f64 {
-        self.engine
-            .probe()
+        read_probe(&self.engine)
             .get(column)
             .expect("a checked column")
             .get()
@@ -1743,7 +1750,7 @@ impl Open {
         let color = engine
             .as_deref()
             .and_then(|engine| rgb_reading(part).map(|_| self.colors(engine)));
-        let probe = self.engine.probe();
+        let probe = read_probe(&self.engine);
         let mut quantities: Vec<(String, Unit, f64)> = engine
             .as_deref()
             .map(|engine| {
@@ -1854,7 +1861,7 @@ impl Open {
             parts,
             serial,
             serial_held: self.serial.held(),
-            diagnostics: self.diagnostics(&self.engine.probe()),
+            diagnostics: self.diagnostics(&read_probe(&self.engine)),
         })
     }
 }

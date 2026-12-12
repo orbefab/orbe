@@ -22,6 +22,8 @@ import re
 import sys
 from pathlib import Path
 
+from s3_check import check_manifest
+
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / "packages/engine/tests/firmware" / "esp32s3" / "idf" / "ring" / "main" / "ring_main.c"
 TICK_PS = 100_000
@@ -245,17 +247,6 @@ def falls(vcd: str) -> dict[str, int]:
     if out["u1.GPIO0"] != out["ring.DIN"]:
         raise ValueError(f"GPIO0 and ring.DIN fall at {out}, not together")
     return out
-
-
-def check_manifest(manifest: dict, netlist: dict) -> None:
-    part = next(part for part in netlist["parts"] if part["kind"] == "esp32s3")
-    want = [{"role": "rom", **part["rom"]}]
-    want += [
-        {"role": "flash", "sha256": region["sha256"], "bytes": region["bytes"], "offset": region["offset"]}
-        for region in part["firmware"]["flash"]
-    ]
-    if manifest["blobs"] != want:
-        raise ValueError(f"manifest.json lists {manifest['blobs']}, not {want}")
 
 
 def check(run: Path, source: Path = SOURCE) -> None:

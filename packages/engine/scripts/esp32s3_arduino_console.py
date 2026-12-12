@@ -15,13 +15,14 @@ error, and its `manifest.json` must list the netlist's ROM, then each flash regi
 offset. The netlist is `packages/engine/tests/firmware/esp32s3/arduino/checks/console/netlist.json`.
 """
 
-import argparse
 import csv
 import io
 import json
 import re
 import sys
 from pathlib import Path
+
+from s3_check import check_diagnostics, check_manifest, run_check
 
 ROOT = Path(__file__).resolve().parents[3]
 NETLIST = ROOT / "packages/engine/tests/firmware" / "esp32s3" / "arduino" / "checks" / "console" / "netlist.json"
@@ -85,23 +86,6 @@ def check_echo(got: list[str], netlist: dict) -> None:
         raise ValueError(f"the console echoed {found}, not {want}")
 
 
-def check_manifest(manifest: dict, netlist: dict) -> None:
-    part = next(part for part in netlist["parts"] if part["kind"] == "esp32s3")
-    want = [{"role": "rom", **part["rom"]}]
-    want += [
-        {"role": "flash", "sha256": region["sha256"], "bytes": region["bytes"], "offset": region["offset"]}
-        for region in part["firmware"]["flash"]
-    ]
-    if manifest["blobs"] != want:
-        raise ValueError(f"manifest.json lists {manifest['blobs']}, not {want}")
-
-
-def check_diagnostics(diagnostics: list[dict]) -> None:
-    errors = [item["code"] for item in diagnostics if item["severity"] == "error"]
-    if errors:
-        raise ValueError(f"the run holds errors {errors}")
-
-
 def echoed_phrase(count: int) -> str:
     noun = "byte" if count == 1 else "bytes"
     return f"{count} {noun} echoed"
@@ -118,15 +102,7 @@ def check(run: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", type=Path, metavar="RUN_DIR", required=True)
-    args = parser.parse_args()
-    try:
-        check(args.check)
-    except (ValueError, OSError, KeyError, json.JSONDecodeError) as error:
-        print(f"esp32s3-arduino console: {error}", file=sys.stderr)
-        return 1
-    return 0
+    return run_check("esp32s3-arduino console", check, __doc__)
 
 
 if __name__ == "__main__":

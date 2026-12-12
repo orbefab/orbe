@@ -4,6 +4,7 @@
 
 use orbe_crypto::aes::AesKey;
 use orbe_crypto::ccm::{open, seal};
+use orbe_crypto::ccmp::aad_and_nonce;
 use orbe_crypto::hmac::hmac_sha1;
 use orbe_crypto::pbkdf2::pbkdf2_sha1;
 use orbe_crypto::prf::prf;
@@ -109,8 +110,12 @@ fn psk_matches_annex_j_4() {
 #[test]
 fn ccmp_matches_annex_j_6() {
     let tk = AesKey::new(&decode("c97c1f67ce371185514a8a19f2bdd52f")).unwrap();
-    let nonce = decode("005030f1844408b5039776e70c");
-    let aad = decode("08400fd2e128a57c5030f1844408abaea5b8fcba0000");
+    let header = decode("0848c32c0fd2e128a57c5030f1844408abaea5b8fcba8033");
+    // PN 0xb5039776e70c, PN0 first.
+    let pn = [0x0c, 0xe7, 0x76, 0x97, 0x03, 0xb5];
+    let (aad, nonce) = aad_and_nonce(&header, pn, false);
+    assert_eq!(nonce.as_slice(), decode("005030f1844408b5039776e70c"));
+    assert_eq!(aad, decode("08400fd2e128a57c5030f1844408abaea5b8fcba0000"));
     let plaintext = decode("f8ba1a55d02f85ae967bb62fb6cda8eb7e78a050");
     let sealed = decode("f3d0a2fe9a3dbf2342a643e43246e80c3c04d0197845ce0b16f97623");
     assert_eq!(seal(&tk, &nonce, &aad, &plaintext, 8), sealed);

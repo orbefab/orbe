@@ -3,8 +3,9 @@
 
 use orbe_crypto::aes::AesKey;
 use orbe_crypto::ccm;
+use orbe_crypto::ccmp::aad_and_nonce as ccmp_aad;
 
-use crate::frame::{DATA, FROM_DS, TO_DS};
+use crate::frame::DATA;
 
 const HEADER: usize = 8;
 const MIC: usize = 8;
@@ -58,32 +59,15 @@ pub(crate) fn seal(tk: &[u8; 16], key_id: u8, pn: u64, header: &[u8], plaintext:
 /// counter. The AAD keeps Frame Control with its subtype's low bits, Retry, Power Management
 /// and More Data cleared and Protected set, the addresses, the fragment number, and the TID of
 /// QoS Control. The nonce is the TID, the transmitter and the PN.
+/// PN0 first, the six octets [`ccmp_aad`] takes. The replay counter stays here.
 fn aad_and_nonce(header: &[u8], pn: u64) -> (Vec<u8>, [u8; 13], usize) {
+    let (aad, nonce) = ccmp_aad(header, pn.to_le_bytes()[..6].try_into().unwrap(), false);
     let qos = (header[0] >> 2) & 3 == DATA && header[0] & 0x80 != 0;
-    let four = header[1] & (TO_DS | FROM_DS) == TO_DS | FROM_DS;
-    let mut aad = Vec::with_capacity(30);
-    aad.push(header[0] & 0x8f);
-    let mut flags = (header[1] & !0x38) | 0x40;
-    if qos {
-        flags &= !0x80;
-    }
-    aad.push(flags);
-    aad.extend(&header[4..22]);
-    aad.extend([header[22] & 0x0f, 0]);
-    let mut at = 24;
-    if four {
-        aad.extend(&header[24..30]);
-        at = 30;
-    }
-    let tid = if qos { header[at] & 0x0f } else { 0 };
-    if qos {
-        aad.extend([tid, 0]);
-    }
-    let mut nonce = [0; 13];
-    nonce[0] = tid;
-    nonce[1..7].copy_from_slice(&header[10..16]);
-    nonce[7..].copy_from_slice(&pn.to_be_bytes()[2..]);
-    let counter = if qos { usize::from(tid) } else { COUNTERS - 1 };
+    let counter = if qos {
+        usize::from(nonce[0])
+    } else {
+        COUNTERS - 1
+    };
     (aad, nonce, counter)
 }
 

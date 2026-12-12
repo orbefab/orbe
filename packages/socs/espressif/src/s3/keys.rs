@@ -54,6 +54,7 @@
 
 use orbe_crypto::aes::AesKey;
 use orbe_crypto::ccm;
+use orbe_crypto::ccmp;
 
 /// The table's first word, and its size.
 pub(crate) const KEYS: u32 = 0x6003_4400;
@@ -229,49 +230,6 @@ fn body(mpdu: &[u8], tx: bool) -> Result<usize, &'static str> {
     Ok(24 + if four { 6 } else { 0 } + if qos { 2 } else { 0 })
 }
 
-/// The AAD and the nonce of the Data frame whose MAC header is `header` (12.5.3.3.3 and
-/// 12.5.3.3.4). The AAD keeps Frame Control with subtype bits 4 to 6, Retry, Power Management
-/// and More Data cleared and Protected set, with Order cleared in a QoS frame, then the three
-/// addresses, Sequence Control with only the fragment number, Address 4 when the frame has it,
-/// and of QoS Control only the TID, and the A-MSDU Present bit when `spp`. The nonce is the TID,
-/// Address 2 and the PN.
-fn aad_and_nonce(header: &[u8], pn: [u8; 6], spp: bool) -> (Vec<u8>, [u8; 13]) {
-    let qos = header[0] & 0x80 != 0;
-    let four = header[1] & (TO_DS | FROM_DS) == TO_DS | FROM_DS;
-    let mut aad = Vec::with_capacity(30);
-    aad.push(header[0] & 0x8f);
-    let mut flags = (header[1] & !0x38) | 0x40;
-    if qos {
-        flags &= !ORDER;
-    }
-    aad.push(flags);
-    aad.extend(&header[4..22]);
-    aad.extend([header[22] & 0x0f, 0]);
-    if four {
-        aad.extend(&header[24..30]);
-    }
-    let tid = if qos {
-        header[header.len() - 2] & 0x0f
-    } else {
-        0
-    };
-    if qos {
-        let amsdu = if spp {
-            header[header.len() - 2] & 0x80
-        } else {
-            0
-        };
-        aad.extend([tid | amsdu, 0]);
-    }
-    let mut nonce = [0; 13];
-    nonce[0] = tid;
-    nonce[1..7].copy_from_slice(&header[10..16]);
-    for (k, octet) in pn.iter().rev().enumerate() {
-        nonce[7 + k] = *octet;
-    }
-    (aad, nonce)
-}
-
 /// The PN of a CCMP header, PN0 first (12.5.3.2).
 fn pn(ccmp: &[u8]) -> [u8; 6] {
     [ccmp[0], ccmp[1], ccmp[4], ccmp[5], ccmp[6], ccmp[7]]
@@ -311,7 +269,7 @@ pub(crate) fn seal(
     }
     let key = aes(entry, true)?;
     let (header, rest) = mpdu.split_at(body);
-    let (aad, nonce) = aad_and_nonce(header, pn(rest), control & CONTROL_SPP != 0);
+    let (aad, nonce) = ccmp::aad_and_nonce(header, pn(rest), control & CONTROL_SPP != 0);
     let plaintext = &rest[HEADER..rest.len() - MIC];
     let mut out = mpdu[..body + HEADER].to_vec();
     out.extend(ccm::seal(&key, &nonce, &aad, plaintext, MIC));
@@ -372,7 +330,7 @@ pub(crate) fn open(
         return Ok(Opened::Failed);
     }
     let (header, rest) = mpdu.split_at(body);
-    let (aad, nonce) = aad_and_nonce(header, pn(rest), control & CONTROL_SPP != 0);
+    let (aad, nonce) = ccmp::aad_and_nonce(header, pn(rest), control & CONTROL_SPP != 0);
     let Some(plaintext) = ccm::open(&key, &nonce, &aad, &rest[HEADER..], MIC) else {
         return Ok(Opened::Failed);
     };
@@ -503,8 +461,8 @@ mod tests {
         header[4] = 0x0e;
         header.extend([0x83, 0]);
         let pn = [1, 0, 0, 0, 0, 0];
-        let (plain, _) = aad_and_nonce(&header, pn, false);
-        let (spp, _) = aad_and_nonce(&header, pn, true);
+        let (plain, _) = ccmp::aad_and_nonce(&header, pn, false);
+        let (spp, _) = ccmp::aad_and_nonce(&header, pn, true);
         assert_eq!(plain[plain.len() - 2..], [3, 0]);
         assert_eq!(spp[spp.len() - 2..], [0x83, 0]);
 
@@ -615,7 +573,7 @@ mod tests {
         let mut header =
             hex("08 42 00 00 ff ff ff ff ff ff 02 6f 72 62 65 01 02 6f 72 62 65 01 10 00");
         let pn = [5, 0, 0, 0, 0, 0];
-        let (aad, nonce) = aad_and_nonce(&header, pn, false);
+        let (aad, nonce) = ccmp::aad_and_nonce(&header, pn, false);
         let sealed = ccm::seal(&AesKey::new(&tk).unwrap(), &nonce, &aad, b"group", MIC);
         header.extend([5, 0, 0, EXT_IV | 1 << 6, 0, 0, 0, 0]);
         let mut mpdu = header.clone();

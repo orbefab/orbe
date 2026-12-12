@@ -91,11 +91,14 @@ def test_the_divider_holds_half_the_supply_and_a_stronger_bottom_less() -> None:
 
 
 def test_the_codes_at_half_the_supply_clip_below_6_db() -> None:
-    raws = model_raws(1.65)
-    assert raws[0] == raws[1] == 4095
-    assert raws[2] < 4095 and raws[3] < 4095
-    assert abs(MODEL[2].millivolts(raws[2]) - 1650) <= 2
-    assert abs(MODEL[3].millivolts(raws[3]) - 1650) <= 2
+    # Nominal digis 3200 and 2400 clip 1650 mV. Digis 1700 and 900 invert to 3364 and 1779,
+    # and the integer calibration of those codes is 1650 mV.
+    assert MODEL[0].code(1650) == 4095
+    assert MODEL[1].code(1650) == 4095
+    assert MODEL[2].code(1650) == 3364
+    assert MODEL[3].code(1650) == 1779
+    assert MODEL[2].millivolts(3364) == 1650
+    assert MODEL[3].millivolts(1779) == 1650
 
 
 def test_the_models_codes_pass_and_a_code_off_by_two_fails() -> None:

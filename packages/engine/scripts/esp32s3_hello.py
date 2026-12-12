@@ -21,13 +21,14 @@ and the run must hold no error.
 Its `manifest.json` must list the netlist's ROM, then each flash region with its offset.
 """
 
-import argparse
 import csv
 import io
 import json
 import re
 import sys
 from pathlib import Path
+
+from s3_check import check_manifest, run_check
 
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = ROOT / "packages/engine/tests/circuits" / "esp32s3-hello"
@@ -84,17 +85,6 @@ def check_times(got: list[tuple[int, str]], diagnostics: list[dict]) -> int:
     return len(stamps) - 1
 
 
-def check_manifest(manifest: dict, netlist: dict) -> None:
-    part = next(part for part in netlist["parts"] if part["kind"] == "esp32s3")
-    want = [{"role": "rom", **part["rom"]}]
-    want += [
-        {"role": "flash", "sha256": r["sha256"], "bytes": r["bytes"], "offset": r["offset"]}
-        for r in part["firmware"]["flash"]
-    ]
-    if manifest["blobs"] != want:
-        raise ValueError(f"manifest.json lists {manifest['blobs']}, not {want}")
-
-
 def check(run: Path) -> None:
     want = json.loads(CONSOLE.read_text())["transcript"]
     got = lines((run / "traces" / "serial.csv").read_text())
@@ -108,15 +98,7 @@ def check(run: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", type=Path, metavar="RUN_DIR", required=True)
-    args = parser.parse_args()
-    try:
-        check(args.check)
-    except (ValueError, OSError, KeyError) as error:
-        print(f"esp32s3-hello: {error}", file=sys.stderr)
-        return 1
-    return 0
+    return run_check("esp32s3-hello", check, __doc__)
 
 
 if __name__ == "__main__":

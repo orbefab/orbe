@@ -74,6 +74,8 @@ mod config;
 mod core;
 mod decode;
 mod fpu;
+#[doc(hidden)]
+pub mod harness;
 mod paged;
 mod special;
 

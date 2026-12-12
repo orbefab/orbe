@@ -225,8 +225,17 @@ fn every_resolution_conversion_time_draw_and_zeroed_low_bits() {
         at = Time::from_ps(expected_end.as_ps() + 100 * US);
         let sp = read_scratchpad(&mut dev, &mut cx, &mut at);
         let raw = i16::from_le_bytes([sp[0], sp[1]]);
-        assert_eq!((raw as u16) & mask, 0, "res {res_idx} low bits zeroed");
-        assert_eq!(raw, encode_temperature(23.1875, res_idx as u8));
+        // Maxim DS18B20 Rev 042208 p. 4 counts 0.0625 °C and leaves the bits below the selected
+        // resolution undefined, with no rounding rule. 23.1875 °C is 371 of those counts. The
+        // defined bits have to stay within one resolution step of 371. A leftover in the
+        // undefined bits still passes, and one defined step further away does not.
+        let defined = (raw as u16) & !mask;
+        let step = u32::from(mask.wrapping_add(1));
+        let distance = (i32::from(defined) - 371).unsigned_abs();
+        assert!(
+            distance < step,
+            "res {res_idx} defined code {defined} is {distance} counts from 371"
+        );
         assert_eq!(crc8(&sp), 0);
         assert_eq!(cx.broken(), None);
     }
@@ -304,7 +313,8 @@ fn world_temperature_changing_during_conversion_is_sampled_at_end() {
     at = Time::from_ps(end.as_ps() + 100 * US);
     let sp = read_scratchpad(&mut dev, &mut cx_new, &mut at);
     let raw = i16::from_le_bytes([sp[0], sp[1]]);
-    assert_eq!(raw, encode_temperature(42.5, 3));
+    // Maxim DS18B20 Rev 042208 p. 4 Table 1. 42.5 / 0.0625 = 680 = 0x02A8. 20 °C would be 0x0140.
+    assert_eq!(raw, 0x02A8);
 }
 
 #[test]
@@ -341,10 +351,8 @@ fn read_during_conversion_warns_converting_returns_stale_and_lets_conversion_fin
 
     at = Time::from_ps(end.as_ps() + 100 * US);
     let sp_done = read_scratchpad(&mut dev, &mut cx_after, &mut at);
-    assert_eq!(
-        i16::from_le_bytes([sp_done[0], sp_done[1]]),
-        encode_temperature(31.25, 3)
-    );
+    // 31.25 / 0.0625 = 500 = 0x01F4, Table 1's 12-bit count.
+    assert_eq!(i16::from_le_bytes([sp_done[0], sp_done[1]]), 0x01F4);
     assert_eq!(cx_after.broken(), None);
 }
 
@@ -523,9 +531,10 @@ fn eeprom_copy_and_recall_survive_power_loss_while_temperature_resets() {
     write_byte(&mut dev, &mut cx, &mut at, 0x44);
     let done = Time::from_ps(at.as_ps() + CONV_TIME_PS[1] + MS);
     dev.run_until(&mut cx, done).unwrap();
+    // 30 °C at 10-bit resolution is 480 counts of 0.0625 °C, low bits already clear (0x01E0).
     assert_eq!(
         i16::from_le_bytes([dev.scratchpad()[0], dev.scratchpad()[1]]),
-        encode_temperature(30.0, 1)
+        0x01E0
     );
 
     // Start a second conversion, then release supply -> aborts conversion, resets temp to +85 C,

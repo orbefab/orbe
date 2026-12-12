@@ -325,16 +325,17 @@ mod tests {
         }
     }
 
-    /// 1.65 V clips at 0 and 2.5 dB and reads the same at 6 and 11 dB.
+    /// 1.65 V is past the 0 dB and 2.5 dB curves, so those codes clip. Nominal digis at 6 dB and
+    /// 11 dB are 1700 and 900 (`65536 * 850 / digi`). Inverting the real-valued curve gives 3364
+    /// and 1779, and the integer calibration of those codes is 1650 mV.
     #[test]
     fn half_of_three_point_three_volts() {
         assert_eq!(synthetic(0, 0).code(1650.0), MAX);
         assert_eq!(synthetic(0, 1).code(1650.0), MAX);
-        for atten in [2, 3] {
-            let curve = synthetic(0, atten);
-            let read = curve.millivolts(curve.code(1650.0));
-            assert!((read - 1650).abs() <= 2, "{atten}: {read}");
-        }
+        assert_eq!(synthetic(0, 2).code(1650.0), 3364);
+        assert_eq!(synthetic(0, 3).code(1650.0), 1779);
+        assert_eq!(synthetic(0, 2).millivolts(3364), 1650);
+        assert_eq!(synthetic(0, 3).millivolts(1779), 1650);
     }
 
     /// A set IDF does not read the calibration of has no curve and no initial code.

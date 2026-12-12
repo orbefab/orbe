@@ -291,7 +291,7 @@ fn a_ramping_draw_in_chunks_reads_the_batch() {
             _ => now + 1 + rng.below(20 * MS),
         };
         session.advance_to(Time::from_ps(to));
-        let probe = session.probe();
+        let probe = session.probe().unwrap();
         let at = probe.at();
         if let Ok(k) = trace.time().binary_search(&at) {
             for (j, value) in probe.values().iter().enumerate() {

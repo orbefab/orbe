@@ -16,13 +16,14 @@ error, and its `manifest.json` must list the netlist's ROM, then each flash regi
 offset.
 """
 
-import argparse
 import csv
 import io
 import json
 import re
 import sys
 from pathlib import Path
+
+from s3_check import check_diagnostics, check_manifest, run_check
 
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = ROOT / "packages/engine/tests/circuits" / "esp32s3-dualcore"
@@ -77,23 +78,6 @@ def check_console(got: list[str]) -> None:
             raise ValueError(f"core {core} has no done line after its last tick")
 
 
-def check_manifest(manifest: dict, netlist: dict) -> None:
-    part = next(part for part in netlist["parts"] if part["kind"] == "esp32s3")
-    want = [{"role": "rom", **part["rom"]}]
-    want += [
-        {"role": "flash", "sha256": r["sha256"], "bytes": r["bytes"], "offset": r["offset"]}
-        for r in part["firmware"]["flash"]
-    ]
-    if manifest["blobs"] != want:
-        raise ValueError(f"manifest.json lists {manifest['blobs']}, not {want}")
-
-
-def check_diagnostics(diagnostics: list[dict]) -> None:
-    errors = [d["code"] for d in diagnostics if d["severity"] == "error"]
-    if errors:
-        raise ValueError(f"the run holds errors {errors}")
-
-
 def check(run: Path) -> None:
     netlist = json.loads((EXAMPLE / "netlist.json").read_text())
     got = lines((run / "traces" / "serial.csv").read_text())
@@ -104,15 +88,7 @@ def check(run: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", type=Path, metavar="RUN_DIR", required=True)
-    args = parser.parse_args()
-    try:
-        check(args.check)
-    except (ValueError, OSError, KeyError) as error:
-        print(f"esp32s3-dualcore: {error}", file=sys.stderr)
-        return 1
-    return 0
+    return run_check("esp32s3-dualcore", check, __doc__)
 
 
 if __name__ == "__main__":

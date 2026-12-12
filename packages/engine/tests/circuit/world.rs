@@ -94,7 +94,7 @@ fn a_divider_reaches_the_curve_after_set_light() {
     let net: Ref = "#net.mid".parse().unwrap();
     let world: Ref = "#world.light".parse().unwrap();
     session.advance_to(Time::from_ps(1_000_000_000));
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert!(close(
         probe.get(&net).unwrap().get(),
         mid(10_000.0 * 10.0 / 300.0)
@@ -105,7 +105,7 @@ fn a_divider_reaches_the_curve_after_set_light() {
     assert_eq!(applied.at, Time::from_ps(1_000_000_000));
     assert_eq!(applied.status, Status::Running);
     session.advance_to(Time::from_ps(2_000_000_000));
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert!(
         close(probe.get(&net).unwrap().get(), mid(2_000.0)),
         "mid {} at 50 lx",
@@ -115,7 +115,7 @@ fn a_divider_reaches_the_curve_after_set_light() {
 
     assert_eq!(session.set(&light(0.0)).unwrap().status, Status::Running);
     session.advance_to(Time::from_ps(3_000_000_000));
-    let dark = session.probe().get(&net).unwrap().get();
+    let dark = session.probe().unwrap().get(&net).unwrap().get();
     assert!(close(dark, mid(1_000_000.0)), "the dark reads max: {dark}");
 }
 
@@ -190,7 +190,7 @@ fn a_set_drops_later_steps_and_leaves_the_other_quantity() {
     );
 
     session.advance_to(Time::from_ps(asked.as_ps() + 1_000));
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert_eq!(probe.get(&world).unwrap().get(), 1000.0);
     assert!(
         close(probe.get(&net).unwrap().get(), mid(100.0)),
@@ -200,7 +200,7 @@ fn a_set_drops_later_steps_and_leaves_the_other_quantity() {
     assert_eq!(probe.get(&room).unwrap().get(), 25.0);
 
     session.advance_to(Time::from_ps(12_000_000_000));
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert_eq!(probe.get(&world).unwrap().get(), 1000.0);
     assert_eq!(probe.get(&room).unwrap().get(), 40.0);
     assert!(
@@ -229,7 +229,7 @@ fn a_set_drops_later_steps_and_leaves_the_other_quantity() {
         vec![5_000_000_000]
     );
     session.advance_to(Time::from_ps(12_000_000_000));
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert_eq!(probe.get(&world).unwrap().get(), 300.0);
     assert_eq!(probe.get(&room).unwrap().get(), 40.0);
     assert!(close(
@@ -393,7 +393,7 @@ fn a_set_after_the_session_ran_ahead_matches_the_change_scheduled() {
     let results = orbe_engine::simulate(&netlist);
     let batch = trace(&results);
     let last = batch.time().len() - 1;
-    let probe = session.probe();
+    let probe = session.probe().unwrap();
     assert_eq!(probe.at(), batch.time()[last]);
     for (j, column) in batch.columns().iter().enumerate() {
         assert_eq!(

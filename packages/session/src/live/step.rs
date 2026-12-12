@@ -11,7 +11,7 @@ use orbe_engine::{EdgeCursor, Status, SupplyMark};
 use super::bound::Bound;
 use super::light;
 use super::serial::Arrived;
-use super::{Key, Open, Outcome, fail, failed, key, level, t};
+use super::{Key, Open, Outcome, fail, failed, key, level, read_probe, t};
 use crate::command::Step;
 use crate::duration::Duration;
 use crate::reply::{Change, Check, Code, Data, Error, Got, LedRead, Level, Met, Stepped};
@@ -68,7 +68,7 @@ impl Open {
         if self.tone.is_empty() {
             return;
         }
-        let probe = self.engine.probe();
+        let probe = read_probe(&self.engine);
         self.tone.note(&probe, self.engine.now().as_ps());
     }
 
@@ -161,7 +161,7 @@ impl Open {
                 return (status, edge, on_grid);
             }
             if on_grid {
-                let probe = self.engine.probe();
+                let probe = read_probe(&self.engine);
                 found.extend(self.light.sample(&probe));
             }
         }
@@ -224,7 +224,7 @@ impl Open {
     /// One that opens and closes between listings lists once. A power cycle that closes before
     /// its first listing never lists, and the snapshot leaves it out too.
     pub(super) fn list_supply(&mut self, stepped: &mut Stepped) {
-        let probe = self.engine.probe();
+        let probe = read_probe(&self.engine);
         let marks = self.engine.supply_marks(&probe);
         let fresh = |mark: &SupplyMark| {
             let listed = self.listed_supply.iter().find(|m| m.pin == mark.pin);
@@ -311,7 +311,7 @@ impl Open {
             Step::Until { timeout, .. } => from.saturating_add(timeout.as_ps()).min(self.stop_ps),
         };
         self.playing = false;
-        let probe = self.engine.probe();
+        let probe = read_probe(&self.engine);
         self.tone.note(&probe, from);
         let mut known: BTreeSet<Key> = self.findings(&probe).iter().map(key).collect();
         drop(probe);
@@ -346,7 +346,7 @@ impl Open {
                 met = edge.map(Met::Edge).or_else(|| self.met_in(bound, &slice));
             }
             found.extend(slice.changes);
-            let probe = self.engine.probe();
+            let probe = read_probe(&self.engine);
             if sample_at_end {
                 found.extend(self.light.sample(&probe));
             }
@@ -400,7 +400,7 @@ impl Open {
             }
         });
         let glows = {
-            let probe = self.engine.probe();
+            let probe = read_probe(&self.engine);
             self.light.glows(&probe)
         };
         let leds = glows
@@ -417,7 +417,7 @@ impl Open {
             let Bound::Light { index, want, .. } = bound else {
                 return None;
             };
-            let probe = self.engine.probe();
+            let probe = read_probe(&self.engine);
             let end = self.light.glow(*index, &probe);
             self.light.steady_hint(*index, *want, end)
         });
