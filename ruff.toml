@@ -13,9 +13,14 @@ select = [
   "B",   # bugbear
   "A",   # builtin shadowing
   "ISC", # implicit string concatenation, usually a missing comma
+  "RUF059", # an unpacked name nothing reads
 ]
 # The formatter joins a single-line implicit concatenation, so ISC001 fights it.
 ignore = ["ISC001"]
+
+[lint.per-file-ignores]
+# The catalog hashes model.py. This unpacked name is unused, and renaming it republishes the part.
+"parts/servo-sg90/model.py" = ["RUF059"]
 
 [lint.isort]
 known-first-party = ["cad"]
