@@ -19,14 +19,20 @@ use crate::units::Unit;
 
 mod engine;
 mod footprint;
+mod frame;
+mod layout;
 mod lint;
 mod map;
 mod mate;
+mod mount;
 mod plug;
 mod supply;
 mod view;
 
+pub(crate) use layout::LayoutFail;
+pub use layout::{Layout, LayoutJoint, LayoutKeepout, LayoutMount, LayoutPart};
 pub use map::{Amount, EnginePart, MapParam, MapPart, Reading, RefMap};
+pub use mount::Pose;
 pub use view::{Instance, PartData, PinWhy, Placement, View, Wire};
 
 const ROOT: usize = 0;
@@ -145,6 +151,8 @@ struct Circuit<'p> {
     seated: BTreeMap<usize, plug::Seated>,
     /// Each scene instance the scene mates with another part's connector, by its id.
     mated: BTreeMap<usize, mate::Mated>,
+    /// Each scene instance the scene mounts on another part's mount or joint, by its id.
+    mounted: BTreeMap<usize, mount::Mounted>,
     /// The bytes each blob param read, under their SHA-256.
     blobs: Blobs,
 }
@@ -303,6 +311,8 @@ pub(crate) fn compile(
     circuit.make_pins();
     circuit.join_inside();
     circuit.plug();
+    circuit.mount();
+    circuit.check_fit();
     circuit.mate();
     circuit.check_scene_wires(scene);
     circuit.apply_models();
@@ -383,7 +393,21 @@ pub(crate) fn view_only(project: &Project) -> View {
     read_far(project, &mut out).view(None)
 }
 
-/// Instances, their pins, the joins inside each part, plugs, mates, and which pins no
+/// The layout of a scene that checks, at `pose`. `None` when the scene has a finding, which
+/// goes to `out`, and `Some(Err)` when a joint `pose` names is missing or a place is not finite.
+pub(crate) fn layout(
+    project: &Project,
+    out: &mut Findings,
+    pose: &Pose,
+) -> Option<Result<Layout, LayoutFail>> {
+    compile(project, out, &mut Findings::default(), None, None)?;
+    if !out.is_empty() {
+        return None;
+    }
+    Some(read_far(project, &mut Findings::default()).layout(pose))
+}
+
+/// Instances, their pins, the joins inside each part, plugs, mounts, mates, and which pins no
 /// simulated pin reaches. [`view_only`] and a board's facts both stop here.
 fn read_far<'p>(project: &'p Project<'p>, out: &'p mut Findings) -> Circuit<'p> {
     let mut circuit = Circuit::new(project, out);
@@ -391,6 +415,7 @@ fn read_far<'p>(project: &'p Project<'p>, out: &'p mut Findings) -> Circuit<'p> 
     circuit.make_pins();
     circuit.join_inside();
     circuit.plug();
+    circuit.mount();
     circuit.mate();
     circuit.check_scene_wires(&project.scene);
     circuit
@@ -445,6 +470,7 @@ impl<'p> Circuit<'p> {
             unsimulated: BTreeMap::new(),
             seated: BTreeMap::new(),
             mated: BTreeMap::new(),
+            mounted: BTreeMap::new(),
             blobs: Blobs::new(),
         }
     }

@@ -67,6 +67,9 @@ pub enum ValueRule {
     Detents,
     /// An ESP32-S3's `console` sends bytes to a port with no USB host (`usb_host` false).
     NoHost,
+    /// A round glass has a width and a height that differ. The circle is about the glass centre,
+    /// so the two sides are equal.
+    Square,
 }
 
 impl ValueRule {
@@ -93,6 +96,7 @@ impl ValueRule {
             ValueRule::Serial => "serial",
             ValueRule::Detents => "detents",
             ValueRule::NoHost => "no_host",
+            ValueRule::Square => "square",
         }
     }
 }
@@ -1468,6 +1472,9 @@ impl Diagnostic {
                             "{part} {field} has {value} sends, and usb_host is false, so no USB host is there to send them"
                         )
                     }
+                    ValueRule::Square => format!(
+                        "{part} {field} is {value}; a round glass is a circle about its centre, so its width and height are equal"
+                    ),
                 }
             }
             Diagnostic::NetlistFirmware { part, line, rule } => {

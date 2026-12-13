@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::plug::{compose, rotation, round, turn};
+use super::frame::{Frame, Matrix};
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::Code;
@@ -17,54 +17,6 @@ use crate::model::{Body, Mate, MateAs, MateDecl, Part, is_id};
 use crate::name::did_you_mean;
 use crate::project::{Store, add_writing, chmod_path, quote_path};
 use crate::source::FileId;
-
-type Matrix = [[f64; 3]; 3];
-
-/// A rotation and a shift: a point `p` in the frame lands at `turn * p + at`.
-#[derive(Clone, Copy)]
-struct Frame {
-    turn: Matrix,
-    at: [f64; 3],
-}
-
-impl Frame {
-    fn of(at: [f64; 3], rotate: [f64; 3]) -> Frame {
-        Frame {
-            turn: rotation(rotate),
-            at,
-        }
-    }
-
-    /// `inner` placed in this frame.
-    fn then(&self, inner: &Frame) -> Frame {
-        let moved = turn(&self.turn, inner.at);
-        Frame {
-            turn: compose(&self.turn, &inner.turn),
-            at: [0, 1, 2].map(|k| self.at[k] + moved[k]),
-        }
-    }
-
-    fn inverse(&self) -> Frame {
-        let back = [0, 1, 2].map(|r| [0, 1, 2].map(|c| self.turn[c][r]));
-        let at = turn(&back, self.at).map(|v| -v);
-        Frame { turn: back, at }
-    }
-
-    /// As a layout writes it: `at`, and `rotate` about fixed X, then Y, then Z.
-    fn placement(&self) -> Placement {
-        let m = &self.turn;
-        let ry = libm::asin((-m[2][0]).clamp(-1.0, 1.0));
-        let (rx, rz) = if libm::cos(ry).abs() > 1e-9 {
-            (libm::atan2(m[2][1], m[2][2]), libm::atan2(m[1][0], m[0][0]))
-        } else {
-            (libm::atan2(-m[1][2], m[1][1]), 0.0)
-        };
-        Placement {
-            at: self.at.map(round),
-            rotate: [rx, ry, rz].map(|a| round(a.to_degrees())),
-        }
-    }
-}
 
 /// A half turn about Y: Z and X reverse, Y stays. One mate frame faces the other through it.
 const FACING: Matrix = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]];
@@ -286,6 +238,7 @@ impl Circuit<'_> {
             .seated
             .get(&top)
             .map(|s| s.placement)
+            .or_else(|| self.mounted.get(&top).map(|m| m.placement))
             .or_else(|| placement(&scene_tree["layout"][top_name.as_str()]));
         let Some(top_at) = top_at else {
             self.out.push(

@@ -503,7 +503,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Ne555(_) => &Ne555::PINS,
         Chip::Atmega328p(mcu) => &mcu.names,
         Chip::SpiReplay(_) => &SpiReplay::PINS,
-        Chip::St7789(_) => &St7789::PINS,
+        Chip::St7789(_) | Chip::Ili9341(_) | Chip::Gc9a01(_) => &St7789::PINS,
         Chip::St77916(_) => &St77916::PINS,
         Chip::Ssd1306(_) | Chip::Sh1106(_) => &Ssd1306::PINS,
         Chip::Hd44780I2c(_) => &Hd44780I2c::PINS,
@@ -533,7 +533,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Ne555(part) => &part.pins,
         Chip::Atmega328p(part) => &part.pins,
         Chip::SpiReplay(part) => &part.pins,
-        Chip::St7789(part) => &part.pins,
+        Chip::St7789(part) | Chip::Ili9341(part) | Chip::Gc9a01(part) => &part.pins,
         Chip::St77916(part) => &part.pins,
         Chip::Ssd1306(part) | Chip::Sh1106(part) => &part.pins,
         Chip::Hd44780I2c(part) => &part.pins,
@@ -648,6 +648,12 @@ define_kinds! {
             &crate::device::SpiReplay::PINS;
         St7789, "st7789",
             crate::device::tft::WireSt7789, crate::device::tft::resolve_st7789,
+            &crate::device::St7789::PINS;
+        Ili9341, "ili9341",
+            crate::device::tft::WireSt7789, crate::device::tft::resolve_ili9341,
+            &crate::device::St7789::PINS;
+        Gc9a01, "gc9a01",
+            crate::device::tft::WireSt7789, crate::device::tft::resolve_gc9a01,
             &crate::device::St7789::PINS;
         St77916, "st77916",
             crate::device::st77916::WireSt77916, crate::device::st77916::resolve_st77916,
