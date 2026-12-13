@@ -1,0 +1,255 @@
+//! The modal form, for a symmetric `Y`. With `D = diag(sqrt(C))`, `S = D^-1 Y D^-1` is
+//! symmetric, so cyclic Jacobi rotations give `S = Q L Q^T` with `Q` orthogonal and `L`
+//! diagonal. Then `A = -D^-1 Q L Q^T D`, and each function of `A h` is the same function of
+//! `-l h` on each mode. A step of a new `h` then costs one exponential and one `expm1` per mode,
+//! from the `libm` crate, which gives the same bits on every target.
+
+use super::INVERSE_FACTORIAL as FACTORIAL;
+use super::dense;
+
+/// Jacobi converges quadratically, so a 6 by 6 island settles in under ten sweeps. More than
+/// this means a matrix that is not finite.
+const MOST_SWEEPS: usize = 64;
+
+/// Below this `|z|` the phi functions are summed as series, since `expm1(z) - z` and
+/// `e^z - phi1(z)` lose too many bits to cancellation there.
+const SERIES: f64 = 1.0;
+
+/// The series' last term. At `|z| <= SERIES` the first term left out is under `1 / 19!`,
+/// 8.2e-18.
+const SERIES_DEGREE: usize = 16;
+
+const _: () = assert!(SERIES_DEGREE + 2 < FACTORIAL.len());
+
+/// The island's modes, slowest first.
+#[derive(Clone, Debug)]
+pub(super) struct Modes {
+    k: usize,
+    /// The eigenvalues of `S`, ascending, so each mode decays as `e^(-l t)`.
+    pub(super) lambda: Vec<f64>,
+    /// `Q^T D`: row `m` reads mode `m`'s coordinate from the stores' states.
+    pub(super) into: Vec<f64>,
+    /// `D^-1 Q`: row `i` reads store `i`'s state from the modes' coordinates.
+    pub(super) out: Vec<f64>,
+}
+
+impl Modes {
+    /// `None` when Jacobi does not settle or a number is not finite. `y` must be symmetric.
+    pub(super) fn new(farad: &[f64], y: &[f64]) -> Option<Modes> {
+        let k = farad.len();
+        let d: Vec<f64> = farad.iter().map(|c| c.sqrt()).collect();
+        // `d_i d_j` is the same product either way round, so `s` is symmetric bit for bit.
+        let mut s: Vec<f64> = (0..k * k)
+            .map(|idx| y[idx] / (d[idx / k] * d[idx % k]))
+            .collect();
+        let mut q = dense::identity(k);
+        jacobi(k, &mut s, &mut q)?;
+        let mut order: Vec<usize> = (0..k).collect();
+        order.sort_by(|&a, &b| s[a * k + a].total_cmp(&s[b * k + b]).then(a.cmp(&b)));
+        let lambda: Vec<f64> = order.iter().map(|&m| s[m * k + m]).collect();
+        let mut into = vec![0.0; k * k];
+        let mut out = vec![0.0; k * k];
+        for (m, &column) in order.iter().enumerate() {
+            for i in 0..k {
+                into[m * k + i] = q[i * k + column] * d[i];
+                out[i * k + m] = q[i * k + column] / d[i];
+            }
+        }
+        let finite = [&lambda, &into, &out]
+            .iter()
+            .all(|v| v.iter().all(|v| v.is_finite()));
+        finite.then_some(Modes {
+            k,
+            lambda,
+            into,
+            out,
+        })
+    }
+
+    /// The modes' coordinates of a vector of the stores.
+    pub(super) fn to_modes(&self, v: &[f64]) -> Vec<f64> {
+        let mut out = vec![0.0; self.k];
+        dense::apply(self.k, &self.into, v, &mut out);
+        out
+    }
+
+    /// The stores' vector of the modes' coordinates.
+    pub(super) fn to_stores(&self, v: &[f64]) -> Vec<f64> {
+        let mut out = vec![0.0; self.k];
+        dense::apply(self.k, &self.out, v, &mut out);
+        out
+    }
+
+    /// `C x` of a stores' vector from its modes' coordinates `v`: `D Q v`, or `into^T v`.
+    pub(super) fn to_charges(&self, v: &[f64]) -> Vec<f64> {
+        let mut out = vec![0.0; self.k];
+        dense::apply_transposed(self.k, &self.into, v, &mut out);
+        out
+    }
+
+    /// The scalars of a step of `h` seconds, and its conductance `D Q diag(g) Q^T D`. `None`
+    /// when a mode grows past `f64`.
+    pub(super) fn step(&self, h: f64) -> Option<(Scalars, Vec<f64>)> {
+        let k = self.k;
+        let mut scalars = Scalars {
+            e: Vec::with_capacity(k),
+            p: Vec::with_capacity(k),
+            d: Vec::with_capacity(k),
+            g: Vec::with_capacity(k),
+            q: Vec::with_capacity(k),
+        };
+        for &lambda in &self.lambda {
+            let Phis {
+                e,
+                phi1,
+                phi2,
+                phi1_minus_phi2,
+            } = phis(-lambda * h);
+            scalars.e.push(e);
+            scalars.p.push(h * phi2);
+            scalars.d.push(h * phi1_minus_phi2);
+            scalars.g.push(phi1 / (h * phi2));
+            scalars.q.push(phi1_minus_phi2 / phi2);
+        }
+        let mut conductance = vec![0.0; k * k];
+        for i in 0..k {
+            for j in 0..k {
+                let mut sum = 0.0;
+                for m in 0..k {
+                    sum += self.into[m * k + i] * scalars.g[m] * self.into[m * k + j];
+                }
+                conductance[i * k + j] = sum;
+            }
+        }
+        let finite = [&scalars.e, &scalars.p, &scalars.d, &scalars.g, &scalars.q]
+            .iter()
+            .all(|v| v.iter().all(|v| v.is_finite()));
+        finite.then_some((scalars, conductance))
+    }
+}
+
+/// One step's functions of `-l h` on each mode.
+#[derive(Clone, Debug)]
+pub(super) struct Scalars {
+    /// `e^(-l h)`.
+    pub(super) e: Vec<f64>,
+    /// `h phi2`.
+    pub(super) p: Vec<f64>,
+    /// `h (phi1 - phi2)`.
+    pub(super) d: Vec<f64>,
+    /// The conductance, `phi1 / (h phi2)`, which is `1 / (h phi2) - l` without the cancellation.
+    pub(super) g: Vec<f64>,
+    /// `(phi1 - phi2) / phi2`, the source's weight on the drive at the step's start.
+    pub(super) q: Vec<f64>,
+}
+
+/// `e^z`, `phi1(z) = (e^z - 1) / z`, `phi2(z) = (e^z - 1 - z) / z^2` and their difference.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Phis {
+    pub(super) e: f64,
+    pub(super) phi1: f64,
+    pub(super) phi2: f64,
+    pub(super) phi1_minus_phi2: f64,
+}
+
+pub(super) fn phis(z: f64) -> Phis {
+    if z.abs() < SERIES {
+        // phi1 = sum z^j / (j+1)!, phi2 = sum z^j / (j+2)!, and their difference
+        // sum z^j (j+1) / (j+2)!, each by Horner's rule.
+        let (mut phi1, mut phi2, mut diff) = (0.0, 0.0, 0.0);
+        for j in (0..=SERIES_DEGREE).rev() {
+            phi1 = phi1 * z + FACTORIAL[j + 1];
+            phi2 = phi2 * z + FACTORIAL[j + 2];
+            diff = diff * z + (j + 1) as f64 * FACTORIAL[j + 2];
+        }
+        return Phis {
+            e: libm::exp(z),
+            phi1,
+            phi2,
+            phi1_minus_phi2: diff,
+        };
+    }
+    let e = libm::exp(z);
+    let phi1 = libm::expm1(z) / z;
+    Phis {
+        e,
+        phi1,
+        phi2: (phi1 - 1.0) / z,
+        phi1_minus_phi2: (e - phi1) / z,
+    }
+}
+
+/// Diagonalizes the symmetric `s` in place by cyclic Jacobi rotations, in a fixed order, and
+/// gathers the rotations in `q`, whose columns become the eigenvectors. An off-diagonal entry
+/// too small to move either diagonal entry it couples is set to zero, so small eigenvalues keep
+/// their relative accuracy.
+fn jacobi(k: usize, s: &mut [f64], q: &mut [f64]) -> Option<()> {
+    for _ in 0..MOST_SWEEPS {
+        let mut off = 0.0;
+        for p in 0..k {
+            for r in p + 1..k {
+                off += s[p * k + r].abs();
+            }
+        }
+        if off == 0.0 {
+            return Some(());
+        }
+        if !off.is_finite() {
+            return None;
+        }
+        for p in 0..k {
+            for r in p + 1..k {
+                rotate(k, s, q, p, r);
+            }
+        }
+    }
+    None
+}
+
+/// One rotation that zeroes `s[p][r]`, after Numerical Recipes' `jacobi`.
+fn rotate(k: usize, s: &mut [f64], q: &mut [f64], p: usize, r: usize) {
+    let apr = s[p * k + r];
+    if apr == 0.0 {
+        return;
+    }
+    let (app, arr) = (s[p * k + p], s[r * k + r]);
+    let g = 100.0 * apr.abs();
+    if app.abs() + g == app.abs() && arr.abs() + g == arr.abs() {
+        s[p * k + r] = 0.0;
+        s[r * k + p] = 0.0;
+        return;
+    }
+    let diff = arr - app;
+    let t = if diff.abs() + g == diff.abs() {
+        apr / diff
+    } else {
+        let theta = 0.5 * diff / apr;
+        let t = 1.0 / (theta.abs() + (1.0 + theta * theta).sqrt());
+        if theta < 0.0 { -t } else { t }
+    };
+    let c = 1.0 / (1.0 + t * t).sqrt();
+    let sn = t * c;
+    let tau = sn / (1.0 + c);
+    let shift = t * apr;
+    s[p * k + p] = app - shift;
+    s[r * k + r] = arr + shift;
+    s[p * k + r] = 0.0;
+    s[r * k + p] = 0.0;
+    for j in 0..k {
+        if j == p || j == r {
+            continue;
+        }
+        let (gp, hr) = (s[j * k + p], s[j * k + r]);
+        let np = gp - sn * (hr + gp * tau);
+        let nr = hr + sn * (gp - hr * tau);
+        s[j * k + p] = np;
+        s[p * k + j] = np;
+        s[j * k + r] = nr;
+        s[r * k + j] = nr;
+    }
+    for j in 0..k {
+        let (gp, hr) = (q[j * k + p], q[j * k + r]);
+        q[j * k + p] = gp - sn * (hr + gp * tau);
+        q[j * k + r] = hr + sn * (gp - hr * tau);
+    }
+}

@@ -33,6 +33,9 @@ switch-shortcut = []
 # Tests only: `Session::starve_restarts`, so a crate downstream can make a solve inside a
 # left-out switch edge fail.
 test-edge-fault = []
+# Tests only, until the step loop takes it: the rail island's coupled exact step in
+# `src/island.rs`. Nothing a run reaches calls it.
+rail-island = []
 # The `orbe-run` binary and the run report it prints. `orbe` and `orbe-wasm` leave this off, so
 # they build neither.
 runner = ["dep:clap"]
