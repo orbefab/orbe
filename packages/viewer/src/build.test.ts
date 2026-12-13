@@ -1,7 +1,7 @@
 import { Box3, BoxGeometry, type CylinderGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { buildScene, disposeBuilt, drawnBoxes, fromGltf, hitOn, isPickTarget, SEE_THROUGH_OPACITY, SHORTCUT_NOTE, tagOf } from "./build";
+import { buildScene, disposeBuilt, drawnBoxes, fromGltf, hitOn, isPickTarget, SEE_THROUGH_OPACITY, SHORTCUT_NOTE, showPrinted, tagOf } from "./build";
 import { poseFrame, wrapAngle } from "./pose";
 import type { FrameMessage, Instance, PartData, SceneMessage } from "./protocol";
 
@@ -911,6 +911,25 @@ describe("a printed part checked by its mesh", () => {
     expect([drawn.material.transparent, drawn.material.opacity]).toEqual([false, 1]);
     // The case still frames the camera.
     expect(printed.boxes.length).toBe(open.boxes.length + 1);
+  });
+
+  test("the view bar's toggle draws it solid and see-through again, and nothing else", () => {
+    const printed = cased("mesh");
+    const shell = printed.root.getObjectByName("@case")?.getObjectByName("shell");
+    if (!(shell instanceof Mesh) || !(shell.material instanceof MeshStandardMaterial)) throw new Error("no shell");
+    const material = shell.material;
+    expect(printed.printed).toEqual([material]);
+    const look = () => [material.transparent, material.opacity, material.depthWrite];
+    const version = material.version;
+    expect(look()).toEqual([true, SEE_THROUGH_OPACITY, false]);
+    showPrinted(printed.printed, false);
+    expect(look()).toEqual([false, 1, true]);
+    expect(material.version).toBeGreaterThan(version);
+    showPrinted(printed.printed, true);
+    expect(look()).toEqual([true, SEE_THROUGH_OPACITY, false]);
+    // A scene with no printed part has nothing for the toggle to change.
+    expect(cased(undefined).printed).toEqual([]);
+    expect(cased(null).printed).toEqual([]);
   });
 });
 

@@ -278,6 +278,9 @@ export interface BuiltScene {
   readonly errors: readonly string[];
   /** The materials the build cloned for its instances. No model shares them. */
   readonly materials: readonly MeshStandardMaterial[];
+  /** The materials of every printed part, checked by its mesh, such as a case. They draw
+   * see-through until {@link showPrinted} draws them solid. */
+  readonly printed: readonly MeshStandardMaterial[];
 }
 
 function place(object: Object3D, placement: Placement): void {
@@ -296,14 +299,16 @@ function placed(placement: Placement): Matrix4 {
   return object.matrix;
 }
 
-/** Draws a printed part see-through, so the parts inside it show. */
-function seeThrough(materials: readonly MeshStandardMaterial[]): void {
+/** Draws the printed parts' `materials` see-through, so the parts inside them show, or
+ * solid. */
+export function showPrinted(materials: readonly MeshStandardMaterial[], seeThrough: boolean): void {
   for (const material of materials) {
-    material.transparent = true;
-    material.opacity = SEE_THROUGH_OPACITY;
-    material.depthWrite = false;
-    // A GLB written with no finish loads as bare metal, which draws dark.
-    material.metalness = 0;
+    material.transparent = seeThrough;
+    material.opacity = seeThrough ? SEE_THROUGH_OPACITY : 1;
+    material.depthWrite = !seeThrough;
+    // Three builds an opaque material's shader to drop alpha, so a change of `transparent`
+    // needs a new one.
+    material.needsUpdate = true;
   }
 }
 
@@ -394,6 +399,7 @@ interface Builder {
   readonly seeThrough: Set<Group>;
   readonly errors: string[];
   readonly materials: MeshStandardMaterial[];
+  readonly printed: MeshStandardMaterial[];
 }
 
 /** The instance's value of `name`, its own param or a child's as `"x.position"`. */
@@ -517,7 +523,11 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
     }
   }
   if (part.fit === "mesh") {
-    seeThrough(ownMaterials(body, cloned));
+    const materials = ownMaterials(body, cloned);
+    // A GLB written with no finish loads as bare metal, which draws dark.
+    for (const material of materials) material.metalness = 0;
+    showPrinted(materials, true);
+    builder.printed.push(...materials);
     builder.seeThrough.add(group);
   }
   group.add(body);
@@ -698,6 +708,7 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     seeThrough: new Set(),
     errors: [],
     materials: [],
+    printed: [],
   };
   const root = new Group();
   root.rotation.copy(TO_THREE);
@@ -795,6 +806,7 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     boxes: [...boxes, ...wireBoxes],
     errors: builder.errors,
     materials: builder.materials,
+    printed: builder.printed,
   };
 }
 
