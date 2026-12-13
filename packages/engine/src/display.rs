@@ -162,6 +162,22 @@ pub fn light(panel: &Panel, pin_high: Option<bool>) -> f64 {
     }
 }
 
+/// Whether `kind` draws a glass. The same kinds as [`glass`].
+pub fn has_glass(kind: &str) -> bool {
+    matches!(
+        kind,
+        "st77916"
+            | "st7789"
+            | "ili9341"
+            | "gc9a01"
+            | "ssd1306"
+            | "sh1106"
+            | "hd44780_i2c"
+            | "hd44780"
+            | "max7219"
+    )
+}
+
 /// What the glass of a display part shows of `frame` under `panel`: `panel.width` by
 /// `panel.height` pixels of red, green, blue and alpha, a byte each, rows top to bottom and each
 /// row left to right. Each kind draws its own: [`st77916::glass`](crate::device::st77916::glass),
@@ -394,6 +410,25 @@ fn image_file(part: &Name, format: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn has_glass_names_each_kind_with_a_glass_and_no_other() {
+        for kind in [
+            "st77916",
+            "st7789",
+            "ili9341",
+            "gc9a01",
+            "ssd1306",
+            "sh1106",
+            "hd44780_i2c",
+            "hd44780",
+            "max7219",
+        ] {
+            assert!(has_glass(kind), "{kind}");
+        }
+        assert!(!has_glass("resistor"));
+        assert!(!has_glass("dc_motor"));
+    }
 
     fn panel() -> Panel {
         Panel {

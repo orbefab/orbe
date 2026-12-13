@@ -86,8 +86,10 @@ const DRAW_FORMAT: u32 = 9;
 const ANGLE_FORMAT: u32 = 6;
 /// The oldest part format whose readings take `"of": "screen"` and whose view takes `screen`.
 const SCREEN_FORMAT: u32 = 6;
-/// The engine kinds that show a screen, which a reading `"of": "screen"` reads.
-const SCREEN_KINDS: [&str; 6] = [
+/// Screen kinds a part file may name, and that a reading `"of": "screen"` reads.
+/// The engine draws a glass for other kinds too, and a part that names one of those
+/// is refused until the kind is added here.
+const SCREEN_KINDS: &[&str] = &[
     "ssd1306",
     "hd44780_i2c",
     "hd44780",
@@ -2366,9 +2368,16 @@ fn check_screen(readings: &Node, format: u32, out: &mut Findings) {
 /// shows one.
 fn check_screen_kind(readings: &Node, model: Option<&Node>, out: &mut Findings) {
     let kind = model.and_then(|m| m.get("kind")).and_then(Node::str);
-    if kind.is_some_and(|kind| SCREEN_KINDS.contains(&kind)) {
+    // A glass kind that a part may not name yet is reported on the model, not here.
+    if kind
+        .is_some_and(|kind| SCREEN_KINDS.contains(&kind) || orbe_engine::display::has_glass(kind))
+    {
         return;
     }
+    let named: Vec<String> = SCREEN_KINDS
+        .iter()
+        .map(|kind| format!("\"{kind}\""))
+        .collect();
     for (key, of) in screen_readings(readings) {
         out.push(
             Code::Syntax,
@@ -2378,13 +2387,7 @@ fn check_screen_kind(readings: &Node, model: Option<&Node>, out: &mut Findings) 
             ),
             format!(
                 "read a screen only from a part whose \"model\" has \"kind\": {}",
-                and_list(
-                    &SCREEN_KINDS
-                        .map(|kind| format!("\"{kind}\""))
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                )
+                and_list(&named.iter().map(String::as_str).collect::<Vec<_>>())
             ),
         );
     }
@@ -3746,6 +3749,15 @@ fn decode_body(
         );
         return None;
     };
+    if orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind) {
+        out.push(
+            Code::EngineModel,
+            kind_node.span,
+            format!("the engine model `{kind}` is not in this orbe yet"),
+            "a part in this orbe cannot name it".into(),
+        );
+        return None;
+    }
     if format < FIELD_FORMAT {
         let gated: &[&str] = match kind {
             "capacitor" => &["ratings", "series_resistance"],
