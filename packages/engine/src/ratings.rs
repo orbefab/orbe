@@ -52,11 +52,14 @@ use locate::{Flips, first_of, rounded_up};
 /// an LED's pulsed forward current. That limit is a second watch on the same quantity, a peak
 /// rating, so a sample over it warns at once while the filter still bounds the heat.
 ///
-/// Each filter starts at zero, as a cold part does. A solve that holds each capacitor at a
-/// voltage is never a sample: the t = 0 solve, and the restart solve at an edge. A capacitor
-/// held there draws whatever its hold takes, which is no current the circuit carries. The first
-/// accepted step is the first sample. Each sample holds until the next, except after an edge,
-/// where the next sample holds back to the edge, [`Self::restarted`]. A sustained rating with no
+/// Each filter starts at zero, as a cold part does. The t = 0 solve holds each capacitor at its
+/// `initial` voltage, and one held against a source there draws whatever its hold takes, which
+/// is no current the circuit carries, so it is never a sample. The first accepted step is the
+/// first sample. The restart solve at an edge holds each capacitor where the step left it, so it
+/// reads the currents just after the edge, and it is a sample that lasts no time,
+/// [`Self::sample_restart`]. A restart where a source jumped across a capacitance is not, since
+/// its hold carries that charge in 1 fs. Each sample holds until the next, except after an edge,
+/// where the next sample holds back to the edge. A sustained rating with no
 /// peak limit whose last sample is over is over now, [`Self::over_now`], before its filter
 /// crosses. One with a peak limit is not: its sheet bounds a pulse by that limit and the filter,
 /// so a pulse the sheet allows stays quiet throughout. A diode or zener power rating is never
@@ -83,7 +86,7 @@ pub(crate) struct Ratings {
     /// Each part's operating temperature, read against the world's schedule rather than a row.
     temperatures: Vec<temperature::TemperatureWatch>,
     last: Option<Time>,
-    /// The last sample was a step that restarted, so the next sample holds back to it.
+    /// The last sample was the restart at an edge, so the next sample holds back to it.
     restarted: bool,
     /// The filters' decays over the span to the sample being taken.
     decays: Decays,
@@ -1514,10 +1517,30 @@ impl Ratings {
         }
     }
 
-    /// The step sampled last restarted at an edge. Its row holds the state before the edge,
-    /// and the restart solve holds each capacitor, so neither is the state after it. The next
-    /// sample is, and it holds back to the edge in each filter.
+    /// The step sampled last restarted at an edge. Its row holds the state before the edge, so
+    /// the next sample holds back to the edge in each filter.
     pub(crate) fn restarted(&mut self) {
+        self.restarted = true;
+    }
+
+    /// The restart solve's `row` at an edge at `at`, the step sampled last, after
+    /// [`Self::restarted`]. It reads the state just after the edge, which the step's own row,
+    /// from before it, does not. It lasts no time. A peak there counts, and a rating that turns
+    /// there turned at the edge, but no filter takes heat from it. The next sample still holds
+    /// back to the edge in each filter, so a spike that decays inside the first step after the
+    /// edge does not count as lasting all of it.
+    pub(crate) fn sample_restart(
+        &mut self,
+        at: Time,
+        row: &[Finite],
+        cores: &[active::Core],
+        states: &[chip::State],
+    ) {
+        debug_assert!(
+            self.restarted && self.last == Some(at),
+            "a restart follows the step it is at"
+        );
+        self.take(at, row, cores, states, None);
         self.restarted = true;
     }
 
@@ -4101,10 +4124,36 @@ mod tests {
     }
 
     /// A load switched on at an edge, 50 ms in. The step's row holds the state before the edge,
-    /// 0 W, and the next step, 1 ms later, reads 0.989 W. That sample holds back to the edge, so
-    /// the filter holds 1 ms of it and the rating is over now from the edge.
+    /// 0 W, the restart's row the 0.989 W after it, and the next step, 1 ms later, reads 0.989 W
+    /// too. The restart lasts no time and that sample holds back to the edge, so the filter holds
+    /// 1 ms of it and the rating is over now from the edge.
     #[test]
     fn after_an_edge_the_next_sample_holds_back_to_it() {
+        let (mut ratings, columns) = power_ratings(0.25);
+        let values = |power| row_power(&columns, power);
+        for k in 0..=50 {
+            ratings.sample(Time::from_ps(k * MS), &values(0.0), &[], &[]);
+        }
+        ratings.restarted();
+        ratings.sample_restart(Time::from_ps(50 * MS), &values(0.989), &[], &[]);
+        assert!(
+            over_now(&ratings).is_empty(),
+            "the restart alone lasts no time"
+        );
+        ratings.sample(Time::from_ps(51 * MS), &values(0.989), &[], &[]);
+        let [excursion] = over_now(&ratings).try_into().unwrap();
+        assert_eq!(excursion.first, Time::from_ps(50 * MS));
+        let rise = |ms: f64| 0.989 * -libm::expm1(-ms * MS as f64 / TAU);
+        assert!((excursion.peak / rise(1.0) - 1.0).abs() < 1e-9);
+        ratings.sample(Time::from_ps(52 * MS), &values(0.989), &[], &[]);
+        let [excursion] = over_now(&ratings).try_into().unwrap();
+        assert!((excursion.peak / rise(2.0) - 1.0).abs() < 1e-9);
+    }
+
+    /// The same edge with its restart left unsampled, as after a source's jump across a
+    /// capacitance. The next step still holds back to the edge.
+    #[test]
+    fn after_an_unsampled_restart_the_next_sample_still_holds_back_to_the_edge() {
         let (mut ratings, columns) = power_ratings(0.25);
         let values = |power| row_power(&columns, power);
         for k in 0..=50 {
@@ -4114,11 +4163,8 @@ mod tests {
         ratings.sample(Time::from_ps(51 * MS), &values(0.989), &[], &[]);
         let [excursion] = over_now(&ratings).try_into().unwrap();
         assert_eq!(excursion.first, Time::from_ps(50 * MS));
-        let rise = |ms: f64| 0.989 * -libm::expm1(-ms * MS as f64 / TAU);
-        assert!((excursion.peak / rise(1.0) - 1.0).abs() < 1e-9);
-        ratings.sample(Time::from_ps(52 * MS), &values(0.989), &[], &[]);
-        let [excursion] = over_now(&ratings).try_into().unwrap();
-        assert!((excursion.peak / rise(2.0) - 1.0).abs() < 1e-9);
+        let rise = 0.989 * -libm::expm1(-(MS as f64) / TAU);
+        assert!((excursion.peak / rise - 1.0).abs() < 1e-9);
     }
 
     /// A diode rated 30 mA as a mean with a 1 ms time constant and 160 mA peak, as an LED's
@@ -4722,6 +4768,12 @@ mod tests {
         // Edge restart at 20 ms followed by sustained reverse bias on mn (2.5 V) and mp (1.8 V).
         run.sample(Time::from_ps(20_000_000_000), &row(&[]), &[], &[]);
         run.restarted();
+        run.sample_restart(
+            Time::from_ps(20_000_000_000),
+            &row(&[("#net.ns", 2.5), ("#net.pd", 1.8)]),
+            &[],
+            &[],
+        );
         run.sample(
             Time::from_ps(20_000_001_000),
             &row(&[("#net.ns", 2.5), ("#net.pd", 1.8)]),

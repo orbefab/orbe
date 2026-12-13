@@ -1,6 +1,6 @@
 use orbe_model::Time;
 
-use crate::netlist::{Analysis, Netlist, PartId, Transient};
+use crate::netlist::{Analysis, Model, Netlist, PartId, Transient};
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -499,8 +499,12 @@ pub struct Session {
     pub(crate) record: Option<Record>,
     /// `net.floating` and `scene.no_supply` warnings. `start` fills this from the netlist.
     pub(crate) warnings: Vec<Diagnostic>,
-    /// Rated quantities, sampled at t = 0 and on each accepted step.
+    /// Rated quantities, sampled at t = 0, on each accepted step and on each restart.
     ratings: Ratings,
+    /// The voltage sources whose jump moves a capacitance's voltage at once, as
+    /// [`crate::topology::sources_across_capacitance`] finds them. A restart at such a jump is
+    /// no sample.
+    across: Vec<PartId>,
     /// The digital inputs a firmware read with nothing driving them, checked on each accepted
     /// step.
     inputs: Inputs,
@@ -723,6 +727,7 @@ impl Session {
         };
         let circuit = Circuit::with_actives(netlist, actives).map_err(fail)?;
         let stores = Stores::new(&circuit.netlist, &circuit.layout);
+        let across = crate::topology::sources_across_capacitance(&circuit.netlist, &circuit.layout);
         let start = Iterate::initial(&circuit);
         let mut solver = Solver::new(&circuit.layout);
         let mut cores = Actives::power_on(&circuit);
@@ -856,6 +861,7 @@ impl Session {
             record,
             warnings,
             ratings,
+            across,
             inputs,
             predictor,
             declared: BTreeMap::new(),
@@ -2718,7 +2724,18 @@ impl Session {
                 self.predictor.sync(self.actives.cores());
             }
         }
+        // The restart's row reads the circuit just after the edge, with the drive the cores
+        // took at it, so a peak there is in no landing's row. A source's jump across a
+        // capacitance is left out, since the hold carries that charge in 1 fs, a current no part
+        // carries.
         self.ratings.restarted();
+        if !(scheduled && self.jumps_across_capacitance(at)) {
+            self.ratings
+                .sample_restart(at, &restart_row, self.actives.cores(), &held.chips);
+            if let Some(record) = &mut self.record {
+                record.restarted(at, &restart_row);
+            }
+        }
         match again {
             None => {
                 self.actives
@@ -2820,6 +2837,18 @@ impl Session {
             until,
             inside,
         })
+    }
+
+    /// Whether one of the sources in `across` jumps at `at`.
+    fn jumps_across_capacitance(&self, at: Time) -> bool {
+        self.across
+            .iter()
+            .any(|&source| match &self.circuit.netlist.part(source).model {
+                Model::VoltageSource(source) => {
+                    source.voltage.before(at).to_bits() != source.voltage.after(at).to_bits()
+                }
+                _ => unreachable!("only a voltage source jumps across a capacitance"),
+            })
     }
 
     pub(crate) fn span<'s>(&'s self, from: &'s Accepted, to: &'s Landing) -> Span<'s> {

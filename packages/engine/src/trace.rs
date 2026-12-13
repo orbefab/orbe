@@ -38,8 +38,9 @@ use crate::serial::Serial;
 /// the last time a failed run solved.
 ///
 /// Between consecutive rows it keeps each column's minimum and maximum. The samples are the
-/// two rows and every accepted step between them. A row closes the interval open since the
-/// previous row.
+/// two rows, every accepted step between them, and the row of each restart solve from the first
+/// row up to the second, which reads the state just after an edge. A row closes the interval
+/// open since the previous row.
 #[derive(Debug, PartialEq)]
 pub struct Trace {
     columns: Vec<Ref>,
@@ -62,6 +63,9 @@ pub struct Trace {
     leds: Option<Leds>,
     /// `traces/network.jsonl` when the netlist has a `network`, including when it did nothing.
     network: Option<Vec<u8>>,
+    /// Tests only: each restart row a run with a row at every step folded, with its time.
+    #[cfg(any(test, feature = "step-rows"))]
+    restarts: Vec<(Time, Vec<f64>)>,
 }
 
 /// Running minimum and maximum of the interval open since the last row, one pair per column.
@@ -124,6 +128,8 @@ impl Trace {
             displays: None,
             leds: None,
             network: None,
+            #[cfg(any(test, feature = "step-rows"))]
+            restarts: Vec::new(),
         }
     }
 
@@ -178,16 +184,31 @@ impl Trace {
         self.network = Some(network);
     }
 
-    /// Folds a non-row accepted step into the interval open since the last row. The engine
-    /// folds every accepted step it does not push, so an interval's samples are its two rows
-    /// and every accepted step strictly between them. Panics before the first row, which is
-    /// always a row: there is nothing open to fold into.
+    /// Folds a non-row accepted step, or a restart solve's row, into the interval open since the
+    /// last row. The engine folds every accepted step it does not push and every restart row,
+    /// so an interval's samples are its two rows, every accepted step strictly between them,
+    /// and each restart row from its first row's time up to its second's. Panics before the
+    /// first row, which is always a row: there is nothing open to fold into.
     pub fn sample(&mut self, row: &[Finite]) {
         assert_eq!(row.len(), self.columns.len());
         let Some(open) = &mut self.open else {
             panic!("a folded step before the first row is an engine bug");
         };
         open.fold(row);
+    }
+
+    /// Tests only: keeps the restart row at `at` beside the rows, for a run with a row at every
+    /// step, whose rows hold every sample but these.
+    #[cfg(any(test, feature = "step-rows"))]
+    pub(crate) fn keep_restart(&mut self, at: Time, row: &[Finite]) {
+        self.restarts
+            .push((at, row.iter().map(|value| value.get()).collect()));
+    }
+
+    /// Tests only: each restart row [`Self::keep_restart`] kept, with its time, in time order.
+    #[cfg(any(test, feature = "step-rows"))]
+    pub fn restarts(&self) -> &[(Time, Vec<f64>)] {
+        &self.restarts
     }
 
     /// Panics unless `at` is after the last row, the trace is under its row limit, and `row`

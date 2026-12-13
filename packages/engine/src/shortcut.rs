@@ -1681,7 +1681,7 @@ impl Measuring {
         let dt = seconds(self.last_at, at);
         if let Some(heats) = heats {
             // Each sample holds until the next, but the first after the restart holds back to
-            // it, as `Ratings::restarted` has it.
+            // it, as `Ratings::sample_restart` has it.
             let now: Vec<f64> = heats.iter().map(|h| h.stored(sample[h.reading])).collect();
             let held = self.heat_last.as_ref().unwrap_or(&now);
             for (sum, &x) in self.heat.iter_mut().zip(held) {
