@@ -558,7 +558,6 @@ fn a_block_ships_only_its_scene_firmware_readme_and_tests() {
         "tests/sub/a.test",
         "case/part.jsonc",
         "case/case.glb",
-        "case/case.3mf",
     ] {
         assert!(!is_block_file(path), "{path}");
     }

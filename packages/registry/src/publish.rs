@@ -368,7 +368,7 @@ mod tests {
         let shipped = ["block.jsonc", "scene.jsonc", "README.md", "build/a.ino.hex"];
         assert!(!needs_publishing_release(Some(1), shipped.into_iter()));
         assert!(needs_publishing_release(Some(2), shipped.into_iter()));
-        for own in ["case/part.jsonc", "case/case.3mf"] {
+        for own in ["case/part.jsonc", "case/case.glb"] {
             let paths = shipped.into_iter().chain([own]);
             assert!(needs_publishing_release(Some(1), paths), "{own}");
         }

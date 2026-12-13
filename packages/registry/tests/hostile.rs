@@ -278,8 +278,6 @@ fn a_file_is_binary_by_its_bytes_and_text_otherwise() {
         ("build/app.ino.hex", app),
         ("model.bin", glb),
         ("part.jsonc", rom),
-        // A print file is binary only once a Block may ship its own part folder.
-        ("case/case.3mf", b"PK\x03\x04\x14\x00\xff\x1b[2J"),
     ] {
         assert!(text_problem(path, bytes).is_some(), "{path}");
     }

@@ -932,6 +932,7 @@ fn block_files_problem(item: &Item) -> Result<(), String> {
         return Ok(());
     };
     let open = own_part::open();
+    let paths: Vec<&str> = block.head.files.iter().map(|f| f.path.as_str()).collect();
     if let Some(file) = block
         .head
         .files
@@ -939,12 +940,11 @@ fn block_files_problem(item: &Item) -> Result<(), String> {
         .find(|file| !own_part::ships(&file.path, open))
     {
         return Err(format!(
-            "lists `{}`, and a Block ships only {}",
+            "lists `{}`, and a {}",
             file.path,
-            own_part::shipped(open)
+            own_part::rule(&file.path, &paths, open)
         ));
     }
-    let paths: Vec<&str> = block.head.files.iter().map(|f| f.path.as_str()).collect();
     match own_part::loose(&paths) {
         Some(path) => Err(format!(
             "lists `{path}`, whose folder holds no part.jsonc, and a Block ships only {}",
@@ -958,11 +958,10 @@ fn block_files_problem(item: &Item) -> Result<(), String> {
 type BinaryKind = (&'static [&'static str], fn(&[u8]) -> bool);
 
 /// The binary files a registry serves, each by the extensions it takes, in any case, and the
-/// bytes it starts with: a 3D model, a print file, which is a zip archive, an image, a chip's
-/// ROM, and an ESP32 firmware image or partition table.
-const BINARY: [BinaryKind; 8] = [
+/// bytes it starts with: a 3D model, an image, a chip's ROM, and an ESP32 firmware image or
+/// partition table.
+const BINARY: [BinaryKind; 7] = [
     (&["glb"], |bytes| bytes.starts_with(b"glTF")),
-    (&["3mf"], |bytes| bytes.starts_with(b"PK\x03\x04")),
     (&["elf"], |bytes| bytes.starts_with(b"\x7fELF")),
     (&["png"], |bytes| bytes.starts_with(b"\x89PNG\r\n\x1a\n")),
     (&["jpg", "jpeg"], |bytes| bytes.starts_with(b"\xff\xd8\xff")),
@@ -982,11 +981,6 @@ const BINARY: [BinaryKind; 8] = [
 /// and the name must agree, so a file orbe or an editor can read as text is always checked as
 /// text, and a file named as text is never passed as binary.
 pub fn is_binary(path: &str, bytes: &[u8]) -> bool {
-    binary_in(path, bytes, own_part::open())
-}
-
-/// [`is_binary`], in a build that takes a Block's own part folder only if `open`.
-fn binary_in(path: &str, bytes: &[u8], open: bool) -> bool {
     let extension = path
         .rsplit_once('/')
         .map_or(path, |(_, name)| name)
@@ -994,22 +988,23 @@ fn binary_in(path: &str, bytes: &[u8], open: bool) -> bool {
         .map_or(String::new(), |(_, extension)| {
             extension.to_ascii_lowercase()
         });
-    // A `.3mf` is the print file of a Block's own part, so it is binary only where that is.
-    (open || extension != "3mf")
-        && std::str::from_utf8(bytes).is_err()
+    std::str::from_utf8(bytes).is_err()
         && BINARY
             .iter()
             .any(|(extensions, starts)| extensions.contains(&extension.as_str()) && starts(bytes))
 }
 
+/// The value a part file or a scene declares, `None` when it does not parse.
+pub(crate) fn declared(text: &str) -> Option<Value> {
+    jsonc_parser::parse_to_serde_value(text, &jsonc_parser::ParseOptions::default())
+        .ok()
+        .flatten()
+}
+
 /// The `format` a part file or a scene declares, `None` when it declares none or does not
 /// parse.
 pub(crate) fn declared_format(text: &str) -> Option<u32> {
-    let value: Value =
-        jsonc_parser::parse_to_serde_value(text, &jsonc_parser::ParseOptions::default())
-            .ok()
-            .flatten()?;
-    value
+    declared(text)?
         .get("format")
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
@@ -1024,12 +1019,7 @@ pub(crate) fn declared_format(text: &str) -> Option<u32> {
 /// and escapes no control character. A `.toml` file parses and escapes none. `None` for a file
 /// that is all of that, and for a binary file.
 pub fn text_problem(path: &str, bytes: &[u8]) -> Option<String> {
-    text_problem_in(path, bytes, own_part::open())
-}
-
-/// [`text_problem`], in a build that takes a Block's own part folder only if `open`.
-fn text_problem_in(path: &str, bytes: &[u8], open: bool) -> Option<String> {
-    if binary_in(path, bytes, open) {
+    if is_binary(path, bytes) {
         return None;
     }
     let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
@@ -1151,6 +1141,7 @@ fn folders_in(src: &Path, kind: &str, open: bool) -> Result<BTreeMap<String, Fol
                 clash.describe("")
             )));
         }
+        let paths: Vec<&str> = files.keys().map(String::as_str).collect();
         for rel in files.keys() {
             if let Some(problem) = path_problem(rel) {
                 return Err(Error::Invalid(format!(
@@ -1159,25 +1150,25 @@ fn folders_in(src: &Path, kind: &str, open: bool) -> Result<BTreeMap<String, Fol
             }
             if kind == "blocks" && !own_part::ships(rel, open) {
                 return Err(Error::Invalid(format!(
-                    "{kind}/{id}/{rel} is not a file a Block ships. A Block ships only {}",
-                    own_part::shipped(open)
+                    "{kind}/{id}/{rel} is not a file a Block ships. A {}",
+                    own_part::rule(rel, &paths, open)
                 )));
             }
-            if let Some(problem) = text_problem_in(rel, &files[rel], open) {
+            if let Some(problem) = text_problem(rel, &files[rel]) {
                 return Err(Error::Invalid(format!("{kind}/{id}/{rel} {problem}")));
             }
         }
         if kind == "blocks" {
-            let paths: Vec<&str> = files.keys().map(String::as_str).collect();
             if let Some(rel) = own_part::loose(&paths) {
                 return Err(Error::Invalid(format!(
                     "{kind}/{id}/{rel} is in a folder with no part.jsonc. A Block ships only {}",
                     own_part::shipped(open)
                 )));
             }
-            if let Some(rel) = own_part::unpublished(&path, &files) {
+            if let Some(rel) = own_part::left_out(&path, &paths) {
                 return Err(Error::Invalid(format!(
-                    "{kind}/{id}/{rel} is left out of every folder a registry publishes, so a Block's own part names its script otherwise, such as `case/case.py`"
+                    "{kind}/{id}/{rel} is not a file a Block ships. A {}",
+                    own_part::HOLDS
                 )));
             }
         }

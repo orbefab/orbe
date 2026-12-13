@@ -1535,7 +1535,7 @@ fn a_block_that_lists_a_file_a_block_does_not_ship_writes_nothing() {
         ".vscode/settings.json",
         ".github/workflows/ci.yml",
         "case/part.jsonc",
-        "case/case.3mf",
+        "case/case.glb",
         "PARTS/part.jsonc",
     ] {
         let (_tmp, reg) = cloned_registry();

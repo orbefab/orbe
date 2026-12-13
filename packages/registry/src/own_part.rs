@@ -1,19 +1,24 @@
-//! A folder of a Block's own part, such as a printed case: `case/` with its `part.jsonc`, the
-//! `.glb` the scene draws, the `.3mf` print file and the script that writes them. A Block
-//! ships one only with a scene at [`orbe_scene::MOUNT_SCENE_FORMAT`] or newer, and a build
-//! takes one only when it reads that scene format, so a build that does not treats such a
-//! Block as it treats any file a Block does not ship.
+//! A folder of a Block's own part, such as a printed case: `case/` with its `part.jsonc` and the
+//! `.glb` model the scene draws, and nothing else. How the model was made stays with whoever
+//! made it. A Block ships one only with a scene at [`orbe_scene::MOUNT_SCENE_FORMAT`] or newer,
+//! and a build takes one only when it reads that scene format, so a build that does not treats
+//! such a Block as it treats any file a Block does not ship.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use orbe_scene::{Diagnostic, MOUNT_SCENE_FORMAT};
+use serde_json::Value;
 
-use crate::{BLOCK_FILES, case_clash, declared_format, is_block_file, is_plain_name};
+use crate::{BLOCK_FILES, case_clash, declared, declared_format, is_block_file, is_plain_name};
 
 /// The folders a Block holds already, in any case. A part folder named like one would be that
 /// folder on a disk that ignores case.
 const HELD: [&str; 4] = ["firmware", "build", "tests", "parts"];
+
+/// What a folder of a Block's own part holds, after "A" in a message.
+pub(crate) const HOLDS: &str =
+    "folder of a Block's own part holds only its part.jsonc and the .glb model its part names";
 
 /// Whether a build that reads the scene formats `reads` takes a Block's own part folder.
 pub(crate) fn open_in(reads: &[u32]) -> bool {
@@ -32,8 +37,22 @@ pub(crate) fn shipped(open: bool) -> String {
         return BLOCK_FILES.to_string();
     }
     format!(
-        "{BLOCK_FILES}, and, with a scene at format {MOUNT_SCENE_FORMAT} or newer, a folder of its own part the scene names by its path, such as case/, with its part.jsonc and its .glb, .3mf, .json and .py files but model.py and asset.json"
+        "{BLOCK_FILES}, and, with a scene at format {MOUNT_SCENE_FORMAT} or newer, a folder of its own part the scene names by its path, such as case/, with its part.jsonc and its .glb model"
     )
+}
+
+/// The rule `path`, one of a Block's files `paths` that it does not ship, breaks, after "A" in
+/// a message. A file beside a part's `part.jsonc` breaks what that folder holds, and any other
+/// what a Block ships.
+pub(crate) fn rule(path: &str, paths: &[&str], open: bool) -> String {
+    let in_part_folder = path.split_once('/').is_some_and(|(folder, _)| {
+        is_part_folder(folder) && paths.contains(&format!("{folder}/part.jsonc").as_str())
+    });
+    if open && in_part_folder {
+        HOLDS.to_string()
+    } else {
+        format!("Block ships only {}", shipped(open))
+    }
 }
 
 /// Whether `path` is a file a Block ships, when a build takes a part folder only if `open`.
@@ -41,23 +60,25 @@ pub(crate) fn ships(path: &str, open: bool) -> bool {
     is_block_file(path) || open && is_own_part_file(path)
 }
 
-/// Whether `path` is a file in a folder of a Block's own part, such as `case/case.glb`: one
-/// level down, in a folder that is none of [`HELD`] in any case. `model.py` and `asset.json`
-/// are not, since no published folder holds them ([`orbe_scene::is_published`]), so a Block
-/// names its part's script otherwise, such as `case/case.py`.
+/// Whether `folder`, a Block's top folder, may be a folder of its own part: a plain name that
+/// is none of [`HELD`] in any case.
+fn is_part_folder(folder: &str) -> bool {
+    is_plain_name(folder) && !HELD.iter().any(|held| folder.eq_ignore_ascii_case(held))
+}
+
+/// Whether `path` is a file in a folder of a Block's own part, such as `case/case.glb`: its
+/// `part.jsonc` or a `.glb`, one level down, in a part folder.
 fn is_own_part_file(path: &str) -> bool {
     let [folder, name] = path.split('/').collect::<Vec<_>>()[..] else {
         return false;
     };
-    let extension = name
-        .rsplit_once('.')
-        .filter(|(stem, _)| !stem.is_empty())
-        .map(|(_, extension)| extension);
-    is_plain_name(folder)
+    let glb = name
+        .strip_suffix(".glb")
+        .is_some_and(|stem| !stem.is_empty());
+    is_part_folder(folder)
         && is_plain_name(name)
-        && !HELD.iter().any(|held| folder.eq_ignore_ascii_case(held))
-        && orbe_scene::is_published(name)
-        && (name == "part.jsonc" || matches!(extension, Some("glb" | "3mf" | "json" | "py")))
+        && orbe_scene::is_published(path)
+        && (name == "part.jsonc" || glb)
 }
 
 /// The Block's own part folders among its files `paths`.
@@ -85,14 +106,26 @@ pub(crate) fn loose<'p>(paths: &[&'p str]) -> Option<&'p str> {
     })
 }
 
-/// The first `model.py` or `asset.json` in a Block's own part folder in `dir`, the Block's
-/// folder on disk, by its path in the Block. A registry build leaves both out of every folder
-/// it publishes, so a Block that holds one is refused rather than shipped without it.
-pub(crate) fn unpublished(dir: &Path, files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
-    own_folders(files.keys().map(String::as_str))
+/// The first entry in a folder of a Block's own part on disk that is none of its files
+/// `paths`, by its path in the Block, with `dir` the Block's folder. A registry build leaves
+/// out what a part's own build writes, such as `model.py` or `__pycache__/`, so the folder is
+/// read again here and such an entry is refused rather than left behind.
+pub(crate) fn left_out(dir: &Path, paths: &[&str]) -> Option<String> {
+    own_folders(paths.iter().copied())
         .into_iter()
-        .flat_map(|folder| ["model.py", "asset.json"].map(|name| format!("{folder}/{name}")))
-        .find(|rel| std::fs::symlink_metadata(dir.join(rel)).is_ok())
+        .flat_map(|folder| {
+            let mut names: Vec<String> = std::fs::read_dir(dir.join(folder))
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+                .into_iter()
+                .map(move |name| format!("{folder}/{name}"))
+        })
+        .find(|rel| !paths.contains(&rel.as_str()))
 }
 
 /// Why a Block's own part folders are not ones a Block ships.
@@ -112,7 +145,8 @@ pub enum OwnPartProblem {
 /// Why the folders of its own part that Block `block` holds, among its `files` by path, are
 /// not ones a Block ships. `Ok` for a Block that holds none. A part folder needs a scene at
 /// [`MOUNT_SCENE_FORMAT`] or newer that this build reads, a `part.jsonc` the part reader
-/// reads, and that scene naming it by its path, as `./case`. Laid out beside the copy of each
+/// reads, and that scene naming it by its path, as `./case`. Its one model, if any, is the
+/// `<part>.glb` its part file's `part` names. Laid out beside the copy of each
 /// part the scene names in `parts/<id>/`, no two of its files are one on a disk that ignores
 /// case. `orbe registry build` and `orbe add` run this on a Block's files before anything is
 /// written.
@@ -131,13 +165,14 @@ pub(crate) fn own_part_problem_in<B: AsRef<[u8]>>(
 ) -> Result<(), OwnPartProblem> {
     let refused = |detail: String| Err(OwnPartProblem::Refused(detail));
     let open = open_in(reads);
-    if let Some(path) = files.keys().find(|path| !ships(path, open)) {
+    let paths: Vec<&str> = files.keys().map(String::as_str).collect();
+    if let Some(path) = paths.iter().find(|path| !ships(path, open)) {
         return refused(format!(
-            "lists `{path}`, and a Block ships only {}",
-            shipped(open)
+            "lists `{path}`, and a {}",
+            rule(path, &paths, open)
         ));
     }
-    let folders = own_folders(files.keys().map(String::as_str));
+    let folders = own_folders(paths.iter().copied());
     let Some(first) = folders.first() else {
         return Ok(());
     };
@@ -156,7 +191,6 @@ pub(crate) fn own_part_problem_in<B: AsRef<[u8]>>(
             "holds `{first}/`, a folder of its own part, and its scene is {is}. A Block holds one only with a scene at format {MOUNT_SCENE_FORMAT} or newer that this orbe reads"
         ));
     }
-    let paths: Vec<&str> = files.keys().map(String::as_str).collect();
     if let Some(path) = loose(&paths) {
         return refused(format!(
             "lists `{path}`, whose folder holds no part.jsonc, and a Block ships only {}",
@@ -184,6 +218,22 @@ pub(crate) fn own_part_problem_in<B: AsRef<[u8]>>(
         if !named.contains(*folder) {
             return refused(format!(
                 "holds `{rel}`, a part its scene does not name. A scene names a Block's own part by its path, as \"type\": \"./{folder}\""
+            ));
+        }
+        let model = declared(part)
+            .as_ref()
+            .and_then(|value| value.get("part"))
+            .and_then(Value::as_str)
+            .map(|name| format!("{folder}/{name}.glb"));
+        let prefix = format!("{folder}/");
+        if let Some(path) = paths.iter().find(|path| {
+            path.strip_prefix(&prefix)
+                .is_some_and(|name| name.ends_with(".glb"))
+                && Some(**path) != model.as_deref()
+        }) {
+            return refused(format!(
+                "lists `{path}`, and a {HOLDS}{}",
+                model.map_or(String::new(), |model| format!(", `{model}`"))
             ));
         }
     }
@@ -236,12 +286,6 @@ mod tests {
             ("scene.jsonc".to_string(), scene.into_bytes()),
             ("case/part.jsonc".to_string(), case_part()),
             ("case/case.glb".to_string(), b"glTF".to_vec()),
-            (
-                "case/case.3mf".to_string(),
-                b"PK\x03\x04\x14\x00\xff\xfe".to_vec(),
-            ),
-            ("case/case.py".to_string(), b"import build123d\n".to_vec()),
-            ("case/layout.json".to_string(), b"{}".to_vec()),
         ]);
         for (path, bytes) in extra {
             files.insert(path.to_string(), bytes.to_vec());
@@ -259,6 +303,9 @@ mod tests {
     #[test]
     fn a_block_with_a_scene_that_mounts_ships_its_own_part_folder() {
         own_part_problem_in("lamp-demo", &block(5, &[]), OPEN).expect("ships");
+        let mut no_model = block(5, &[]);
+        no_model.remove("case/case.glb");
+        own_part_problem_in("lamp-demo", &no_model, OPEN).expect("a part with no model ships");
         let plain = BTreeMap::from([("scene.jsonc".to_string(), b"{ \"format\": 1 }".to_vec())]);
         own_part_problem_in("lamp-demo", &plain, &[1, 2, 3, 4]).expect("holds none");
     }
@@ -270,18 +317,68 @@ mod tests {
         for format in [1, 4, 5] {
             assert_eq!(
                 refused(&block(format, &[]), &[1, 2, 3, 4]),
-                format!("lists `case/case.3mf`, and a Block ships only {BLOCK_FILES}")
+                format!("lists `case/case.glb`, and a Block ships only {BLOCK_FILES}")
             );
         }
-        for path in [
-            "case/part.jsonc",
-            "case/case.glb",
-            "case/case.3mf",
-            "case/case.py",
-        ] {
+        for path in ["case/part.jsonc", "case/case.glb"] {
             assert!(!ships(path, open_in(&[1, 2, 3, 4])), "{path}");
             assert!(ships(path, open_in(OPEN)), "{path}");
         }
+    }
+
+    /// A part folder holds the part file and its model. A build script, a layout, a STEP or a
+    /// print file stays with whoever made the part.
+    #[test]
+    fn a_part_folder_holds_only_its_part_file_and_model() {
+        for path in [
+            "case/case.py",
+            "case/layout.json",
+            "case/case.step",
+            "case/case.3mf",
+            "case/case.stl",
+            "case/README.md",
+            "case/model.py",
+            "case/asset.json",
+            "case/case.glb.py",
+            "case/sub/case.glb",
+            "case/.glb",
+        ] {
+            assert!(!ships(path, true), "{path}");
+            assert_eq!(
+                refused(&block(5, &[(path, b"x")]), OPEN),
+                format!(
+                    "lists `{path}`, and a folder of a Block's own part holds only its part.jsonc and the .glb model its part names"
+                )
+            );
+        }
+        assert_eq!(
+            refused(&block(5, &[("case/other.glb", b"glTF")]), OPEN),
+            "lists `case/other.glb`, and a folder of a Block's own part holds only its part.jsonc and the .glb model its part names, `case/case.glb`"
+        );
+        let unnamed = block(
+            5,
+            &[(
+                "case/part.jsonc",
+                br#"{ "format": 1, "part": "box", "version": "0.1.0", "title": "Case", "license": "MIT" }"#,
+            )],
+        );
+        assert!(
+            refused(&unnamed, OPEN).starts_with("lists `case/case.glb`, and a folder of"),
+            "the model is named by the part file's `part`"
+        );
+    }
+
+    /// Outside a part folder the message names everything a Block ships.
+    #[test]
+    fn a_stray_folder_names_what_a_block_ships() {
+        let detail = refused(&block(5, &[("docs/notes.md", b"x")]), OPEN);
+        assert_eq!(
+            detail,
+            format!(
+                "lists `docs/notes.md`, and a Block ships only {}",
+                shipped(true)
+            )
+        );
     }
 
     #[test]
@@ -316,7 +413,7 @@ mod tests {
         files.insert("CASE/part.jsonc".into(), case_part());
         assert_eq!(
             refused(&files, OPEN),
-            "would lay out `CASE/part.jsonc` and `case/case.3mf`, and a disk that ignores case holds the folder `CASE/` and the folder `case/` at one name"
+            "would lay out `CASE/part.jsonc` and `case/case.glb`, and a disk that ignores case holds the folder `CASE/` and the folder `case/` at one name"
         );
     }
 
@@ -354,46 +451,16 @@ mod tests {
 
     #[test]
     fn a_part_file_its_scene_does_not_name_is_refused() {
-        let files = block(
-            5,
-            &[("arm/part.jsonc", &case_part()), ("arm/arm.py", b"x = 1\n")],
-        );
+        let files = block(5, &[("arm/part.jsonc", &case_part())]);
         assert_eq!(
             refused(&files, OPEN),
             "holds `arm/part.jsonc`, a part its scene does not name. A scene names a Block's own part by its path, as \"type\": \"./arm\""
         );
     }
 
-    /// A registry build leaves `model.py` and `asset.json` out of every folder, so a Block
-    /// names its part's script otherwise and a record that lists one is refused.
-    #[test]
-    fn a_model_py_or_asset_json_in_a_part_folder_is_refused() {
-        for name in ["model.py", "asset.json"] {
-            let path = format!("case/{name}");
-            assert!(!ships(&path, true), "{path}");
-            let dir = tempfile::tempdir().unwrap();
-            std::fs::create_dir(dir.path().join("case")).unwrap();
-            std::fs::write(dir.path().join(&path), "x = 1\n").unwrap();
-            assert_eq!(unpublished(dir.path(), &block(5, &[])), Some(path));
-        }
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(unpublished(dir.path(), &block(5, &[])), None);
-    }
-
-    /// A `.3mf` that starts as a zip is binary only in a build that takes a part folder, so
-    /// before that it is checked as text, as any file named `.3mf` was.
-    #[test]
-    fn a_print_file_is_binary_only_with_the_part_folder() {
-        let print = b"PK\x03\x04\x14\x00\xff\x1b[2J";
-        assert!(crate::binary_in("case/case.3mf", print, true));
-        assert!(crate::binary_in("CASE.3MF", print, true));
-        assert!(!crate::binary_in("case/case.3mf", print, false));
-        assert!(!crate::binary_in("case.zip", print, true));
-        assert!(!crate::binary_in("case.3mf", b"glTF\xff", true));
-    }
-
-    /// The registry build reads a Block's part folder from disk only in a build that takes one,
-    /// and refuses a `model.py` beside it rather than leave it out.
+    /// The registry build reads a Block's part folder from disk only in a build that takes one.
+    /// What a registry build leaves out of every folder, such as a `model.py` or a
+    /// `__pycache__/`, is refused in a part folder rather than left behind.
     #[test]
     fn the_build_reads_a_part_folder_only_where_it_is_taken() {
         let src = tempfile::tempdir().unwrap();
@@ -403,26 +470,46 @@ mod tests {
             std::fs::write(dir.join(path), bytes).unwrap();
         }
         let read = crate::folders_in(src.path(), "blocks", true).expect("taken");
-        assert!(read["lamp-demo"].contains_key("case/case.3mf"));
+        assert!(read["lamp-demo"].contains_key("case/case.glb"));
         let message = crate::folders_in(src.path(), "blocks", false)
             .unwrap_err()
             .to_string();
         assert_eq!(
             message,
             format!(
-                "blocks/lamp-demo/case/case.3mf is not a file a Block ships. A Block ships only {BLOCK_FILES}"
+                "blocks/lamp-demo/case/case.glb is not a file a Block ships. A Block ships only {BLOCK_FILES}"
             )
         );
-        std::fs::write(dir.join("case/model.py"), "x = 1\n").unwrap();
+        std::fs::write(dir.join("case/case.py"), "x = 1\n").unwrap();
         let message = crate::folders_in(src.path(), "blocks", true)
             .unwrap_err()
             .to_string();
-        assert!(
-            message.starts_with(
-                "blocks/lamp-demo/case/model.py is left out of every folder a registry publishes"
-            ),
-            "{message}"
+        assert_eq!(
+            message,
+            format!("blocks/lamp-demo/case/case.py is not a file a Block ships. A {HOLDS}")
         );
+        std::fs::remove_file(dir.join("case/case.py")).unwrap();
+        for left in ["model.py", "asset.json", "__pycache__"] {
+            let path = dir.join("case").join(left);
+            if left.contains('.') {
+                std::fs::write(&path, "x = 1\n").unwrap();
+            } else {
+                std::fs::create_dir(&path).unwrap();
+            }
+            let message = crate::folders_in(src.path(), "blocks", true)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                message,
+                format!("blocks/lamp-demo/case/{left} is not a file a Block ships. A {HOLDS}")
+            );
+            if left.contains('.') {
+                std::fs::remove_file(&path).unwrap();
+            } else {
+                std::fs::remove_dir(&path).unwrap();
+            }
+        }
+        crate::folders_in(src.path(), "blocks", true).expect("taken again");
     }
 
     #[test]

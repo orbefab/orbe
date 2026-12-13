@@ -868,14 +868,14 @@ fn a_block_with_its_own_part_folder_does_not_build_before_its_scene_format() {
         put(&block, &format!("{folder}/part.jsonc"), part);
         put(&block, &format!("{folder}/evil.py"), "import os\n");
         fs::write(
-            block.join(format!("{folder}/case.3mf")),
-            b"PK\x03\x04\x14\x00\x00\x00\xff\xfe",
+            block.join(format!("{folder}/case.glb")),
+            b"glTF\x02\x00\xff\xfe",
         )
         .unwrap();
         let message = invalid(src.path());
         assert!(
             message.starts_with(&format!(
-                "blocks/lamp-demo/{folder}/case.3mf is not a file a Block ships. A Block ships only block.jsonc,"
+                "blocks/lamp-demo/{folder}/case.glb is not a file a Block ships. A Block ships only block.jsonc,"
             )),
             "{format} {folder}: {message}"
         );
