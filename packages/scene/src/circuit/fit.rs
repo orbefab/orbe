@@ -1,20 +1,36 @@
 //! Whether a printed part's mesh fits the parts around it.
 //!
-//! A keepout and a body stay oriented boxes. Each box shrinks before the test, so a face that
-//! only touches is a fit. The tests use
-//! add, subtract, multiply, divide, compare and `sqrt`, which IEEE 754 rounds the same on every
-//! target.
+//! A keepout and a body are oriented boxes. Each box pulls back [`MARGIN_MM`] a side, so a face
+//! that only touches is a fit, and a depth adds that back. The mesh's triangles are clipped to
+//! the box. Along each axis, solid holds where a piece of surface is and in each gap between
+//! pieces that one point inside the solid shows it fills, and the depth is how far that runs in
+//! from the faces the solid enters by. A point is inside the solid by the winding number of
+//! three rays, so a face drawn twice still counts once. The tests use add, subtract, multiply,
+//! divide, compare and `sqrt`, which IEEE 754 rounds the same on every target.
+
+use std::cmp::Ordering;
+use std::f64::consts::FRAC_1_SQRT_2;
 
 use serde_json::Value;
 
-use super::footprint::{Aabb, Mat4};
+use super::footprint::{Aabb, Mat4, NodeBox, four, three};
 use super::frame::Frame;
+use super::plug::turn;
 
-/// How far a keepout pulls back on each side, in mm, before a touching face counts as a hit.
-const KEEPOUT_MM: f64 = 0.05;
-/// How far a body box pulls back. The box is the mesh bounds, so it reaches past a solid
-/// that only touches the case.
-const BODY_MM: f64 = 0.5;
+/// How far a box pulls back on each side, in mm, before the test. A face that touches a box on
+/// the clock case overshoots it by float noise under 1e-6 mm, and a 0.1 mm cut still reaches
+/// past the pulled-back face. An axis thinner than two margins pulls back half its size
+/// instead, so a thin body is still checked.
+const MARGIN_MM: f64 = 0.05;
+
+/// A gap this thin between two stretches of surface along an axis, in mm, is float noise
+/// where two faces meet, and joins them. A float position in metres is good to about 1e-5 mm.
+const SEAM_MM: f64 = 1e-4;
+
+/// glTF's -90 degree turn about X to +Y up, the one transform the root node may carry.
+const TURN: [f64; 4] = [-FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2];
+/// How far each of the root's numbers may sit from [`TURN`], as the viewer allows.
+const TURN_TOLERANCE: f64 = 1e-6;
 
 /// One triangle of a mesh, in mm.
 #[derive(Clone, Copy)]
@@ -37,6 +53,56 @@ pub(super) struct Mesh {
     all: Aabb,
 }
 
+/// How far a mesh's solid reaches into a box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Reach {
+    /// This many mm in from the faces it enters by.
+    Depth(f64),
+    /// The box is solid all through.
+    Full,
+}
+
+impl Reach {
+    /// Whether this goes further than `other`.
+    pub(super) fn deeper(self, other: Reach) -> bool {
+        match (self, other) {
+            (Reach::Full, Reach::Depth(_)) => true,
+            (Reach::Depth(a), Reach::Depth(b)) => a > b,
+            _ => false,
+        }
+    }
+}
+
+/// Why a printed part's GLB gives no mesh to check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unread {
+    /// The bytes are not a binary glTF this reader takes.
+    NotGlb,
+    /// The scene has this many root nodes, not one.
+    Roots(usize),
+    /// The root carries more than glTF's turn to +Y up.
+    RootTurn,
+    /// The root node holds a mesh itself.
+    RootMesh,
+}
+
+impl Obb {
+    /// This box, which is in some frame, placed by `frame`.
+    pub(super) fn placed(&self, frame: &Frame) -> Obb {
+        Obb {
+            centre: frame.point(self.centre),
+            axis: self.axis.map(|axis| turn(&frame.turn, axis)),
+            half: self.half,
+        }
+    }
+
+    /// `point` in this box's own frame.
+    fn local(&self, point: [f64; 3]) -> [f64; 3] {
+        let from = sub(point, self.centre);
+        self.axis.map(|axis| dot(from, axis))
+    }
+}
+
 /// The oriented box of an axis-aligned box in `frame`.
 pub(super) fn obb_of(min: [f64; 3], max: [f64; 3], frame: &Frame) -> Obb {
     let centre = [0, 1, 2].map(|k| (min[k] + max[k]) * 0.5);
@@ -46,6 +112,27 @@ pub(super) fn obb_of(min: [f64; 3], max: [f64; 3], frame: &Frame) -> Obb {
         axis: frame.axes(),
         half,
     }
+}
+
+/// A body primitive's box in its part's frame, in mm. `None` when its node flattens an axis or
+/// a number is not finite.
+pub(super) fn obb_of_node(node: &NodeBox) -> Option<Obb> {
+    let mid = [0, 1, 2].map(|k| (node.min[k] + node.max[k]) * 0.5);
+    let span = [0, 1, 2].map(|k| (node.max[k] - node.min[k]) * 0.5);
+    let centre = node.node.apply(mid).map(|metres| metres * 1000.0);
+    let mut axis = [[0.0; 3]; 3];
+    let mut half = [0.0; 3];
+    for k in 0..3 {
+        let column = node.node.column(k);
+        let len = dot(column, column).sqrt();
+        if !len.is_finite() || len <= 1e-12 {
+            return None;
+        }
+        axis[k] = column.map(|component| component / len);
+        half[k] = span[k] * len * 1000.0;
+    }
+    let finite = centre.iter().chain(&half).all(|value| value.is_finite());
+    (finite && half.iter().all(|extent| *extent >= 0.0)).then_some(Obb { centre, axis, half })
 }
 
 /// `local` triangles, which are in a part's frame, placed by `frame`.
@@ -64,26 +151,144 @@ pub(super) fn placed_mesh(local: &[Tri], frame: &Frame) -> Mesh {
     Mesh { tris, bound, all }
 }
 
-/// How far `mesh` reaches into `solid`, after the box shrinks. `None` when it only touches.
-pub(super) fn depth_in_box(solid: &Obb, mesh: &Mesh) -> Option<f64> {
-    let box_ = inset(solid, KEEPOUT_MM)?;
-    cuts(&box_, mesh)
+/// How far the solid `mesh` encloses reaches into `solid`. `None` when it stays out or only
+/// touches.
+pub(super) fn reach(solid: &Obb, mesh: &Mesh) -> Option<Reach> {
+    reach_past(solid, mesh, MARGIN_MM)
 }
 
-/// How far `body` cuts into the solid `mesh` encloses, after the box shrinks.
-pub(super) fn depth_in_mesh(body: &Obb, mesh: &Mesh) -> Option<f64> {
-    let box_ = inset(body, BODY_MM)?;
-    if misses(&obb_bounds(&box_), &mesh.all) {
+/// [`reach`], with each side of `solid` pulled back `margin` mm.
+fn reach_past(solid: &Obb, mesh: &Mesh, margin: f64) -> Option<Reach> {
+    let pull = solid.half.map(|extent| {
+        if extent > 2.0 * margin {
+            margin
+        } else {
+            extent * 0.5
+        }
+    });
+    let half = [0, 1, 2].map(|k| solid.half[k] - pull[k]);
+    let inner = Obb { half, ..*solid };
+    let bounds = obb_bounds(&inner);
+    if misses(&bounds, &mesh.all) {
         return None;
     }
-    if let Some(depth) = cuts(&box_, mesh) {
-        return Some(depth);
+    // The surface inside the box: its bounds and, along each axis, the span of each piece.
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let mut spans: [Vec<(f64, f64)>; 3] = Default::default();
+    let mut poly = Vec::with_capacity(9);
+    let mut spare = Vec::with_capacity(9);
+    for (tri, bound) in mesh.tris.iter().zip(&mesh.bound) {
+        if misses(&bounds, bound) {
+            continue;
+        }
+        clip(
+            tri.p.map(|point| inner.local(point)),
+            &half,
+            &mut poly,
+            &mut spare,
+        );
+        if !has_area(&poly) {
+            continue;
+        }
+        for k in 0..3 {
+            let (from, to) = poly
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(from, to), point| {
+                    (from.min(point[k]), to.max(point[k]))
+                });
+            lo[k] = lo[k].min(from);
+            hi[k] = hi[k].max(to);
+            spans[k].push((from, to));
+        }
     }
-    if enclosed(box_.centre, mesh) {
-        Some(centre_depth(box_.centre, mesh))
+    if spans[0].is_empty() {
+        return inside(inner.centre, mesh).then_some(Reach::Full);
+    }
+    // How far solid runs in from each face of each axis, `None` for a face it does not meet.
+    let runs = [0, 1, 2].map(|k| {
+        let stretches = stretches(&inner, k, &mut spans[k], mesh);
+        let from_low = stretches
+            .first()
+            .filter(|first| first.0 <= -half[k])
+            .map(|first| first.1 + half[k]);
+        let from_high = stretches
+            .last()
+            .filter(|last| last.1 >= half[k])
+            .map(|last| half[k] - last.0);
+        (from_low, from_high)
+    });
+    // Solid that enters by one face of an axis reaches as far as it runs in from that face.
+    let entered = (0..3)
+        .filter_map(|k| match runs[k] {
+            (Some(run), None) | (None, Some(run)) => Some(run + pull[k]),
+            _ => None,
+        })
+        .reduce(f64::min);
+    if let Some(depth) = entered {
+        return Some(Reach::Depth(depth));
+    }
+    let through = |k: usize| runs[k].0.is_some_and(|run| run >= 2.0 * half[k]);
+    if (0..3).all(through) && inside(inner.centre, mesh) {
+        return Some(Reach::Full);
+    }
+    // Solid that enters by both faces of an axis and stops short of the far one reaches as far
+    // as its longer run. Solid that meets neither face reaches as far as it spans. Solid that
+    // runs through every axis it meets reaches through the box's thinnest side.
+    let depth = (0..3)
+        .filter_map(|k| match runs[k] {
+            (Some(low), Some(high)) => (!through(k)).then(|| low.max(high) + pull[k]),
+            (None, None) => Some(hi[k] - lo[k]),
+            _ => None,
+        })
+        .reduce(f64::max)
+        .unwrap_or_else(|| {
+            solid
+                .half
+                .iter()
+                .fold(f64::INFINITY, |thin, extent| thin.min(2.0 * extent))
+        });
+    Some(Reach::Depth(depth))
+}
+
+/// The stretches along axis `k` of `inner` that hold solid, low to high: each piece of surface
+/// `spans` lists, and each gap between them that solid fills. No surface crosses a gap, so one
+/// point tells whether solid fills all of it.
+fn stretches(inner: &Obb, k: usize, spans: &mut [(f64, f64)], mesh: &Mesh) -> Vec<(f64, f64)> {
+    spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let filled = |from: f64, to: f64| {
+        let at = (from + to) * 0.5;
+        inside(
+            [0, 1, 2].map(|j| inner.centre[j] + inner.axis[k][j] * at),
+            mesh,
+        )
+    };
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    let mut join = |from: f64, to: f64| match out.last_mut() {
+        Some(last) if from <= last.1 => last.1 = last.1.max(to),
+        _ => out.push((from, to)),
+    };
+    let end = inner.half[k];
+    let mut at = -end;
+    for &(from, to) in spans.iter() {
+        if from > at + SEAM_MM {
+            if filled(at, from) {
+                join(at, from);
+            }
+            join(from, to);
+        } else {
+            join(at.min(from), to);
+        }
+        at = at.max(to);
+    }
+    if end > at + SEAM_MM {
+        if filled(at, end) {
+            join(at, end);
+        }
     } else {
-        None
+        join(at, end);
     }
+    out
 }
 
 /// `mm` to the nearest tenth, and at least a tenth when a hit is real but shallower than that.
@@ -92,127 +297,124 @@ pub(super) fn shown(mm: f64) -> f64 {
     if tenths < 0.1 { 0.1 } else { tenths }
 }
 
-fn inset(solid: &Obb, margin: f64) -> Option<Obb> {
-    let half = solid.half.map(|extent| extent - margin);
-    if half.iter().any(|extent| *extent <= 0.0) {
-        None
-    } else {
-        Some(Obb { half, ..*solid })
-    }
-}
-
-fn cuts(box_: &Obb, mesh: &Mesh) -> Option<f64> {
-    let bounds = obb_bounds(box_);
-    if misses(&bounds, &mesh.all) {
-        return None;
-    }
-    let mut best: f64 = 0.0;
-    let mut hit = false;
-    for (tri, bound) in mesh.tris.iter().zip(&mesh.bound) {
-        if misses(&bounds, bound) {
+/// How many edges of `tris` lack a partner. A closed mesh walks each edge once each way, so
+/// an open hole, or a face turned the wrong way, leaves some unpaired.
+pub(super) fn open_edges(tris: &[Tri]) -> usize {
+    let key = |point: [f64; 3]| point.map(|component| (component + 0.0).to_bits());
+    let mut edges: Vec<([u64; 3], [u64; 3], i64)> = Vec::with_capacity(tris.len() * 3);
+    for tri in tris {
+        let [a, b, c] = tri.p.map(key);
+        if a == b || b == c || c == a {
             continue;
         }
-        if let Some(depth) = penetration(box_, tri) {
-            hit = true;
-            best = best.max(depth);
-        }
-    }
-    hit.then_some(best)
-}
-
-/// Separating axes of a box and a triangle. `None` when an axis separates them.
-fn penetration(box_: &Obb, tri: &Tri) -> Option<f64> {
-    let e0 = sub(tri.p[1], tri.p[0]);
-    let e1 = sub(tri.p[2], tri.p[1]);
-    let e2 = sub(tri.p[0], tri.p[2]);
-    let normal = cross(e0, sub(tri.p[2], tri.p[0]));
-    let mut depth = None;
-    for axis in box_.axis {
-        if !keep(&mut depth, overlap_on(box_, tri, axis)) {
-            return None;
-        }
-    }
-    if !keep(&mut depth, overlap_on(box_, tri, normal)) {
-        return None;
-    }
-    for axis in box_.axis {
-        for edge in [e0, e1, e2] {
-            if !keep(&mut depth, overlap_on(box_, tri, cross(axis, edge))) {
-                return None;
+        for (from, to) in [(a, b), (b, c), (c, a)] {
+            if from < to {
+                edges.push((from, to, 1));
+            } else {
+                edges.push((to, from, -1));
             }
         }
     }
-    depth
+    edges.sort_unstable();
+    let mut open = 0;
+    let mut at = 0;
+    while at < edges.len() {
+        let (from, to, _) = edges[at];
+        let mut ways = 0;
+        while at < edges.len() && edges[at].0 == from && edges[at].1 == to {
+            ways += edges[at].2;
+            at += 1;
+        }
+        if ways != 0 {
+            open += 1;
+        }
+    }
+    open
 }
 
-/// `false` when `overlap` is a separation. A degenerate axis is not one.
-fn keep(depth: &mut Option<f64>, overlap: Option<f64>) -> bool {
-    match overlap {
-        None => true,
-        Some(overlap) if overlap <= 1e-9 => false,
-        Some(overlap) => {
-            *depth = Some(match *depth {
-                Some(so_far) => so_far.min(overlap),
-                None => overlap,
-            });
-            true
+/// Whether `tris` enclose next to no volume for their size, as when every face is drawn both
+/// ways round.
+pub(super) fn encloses_nothing(tris: &[Tri]) -> bool {
+    let volume = signed_volume(tris);
+    let bound: Vec<Aabb> = tris.iter().map(tri_bounds).collect();
+    let Some(all) = union_bounds(&bound) else {
+        return true;
+    };
+    let size: f64 = (0..3).map(|k| all.max[k] - all.min[k]).product();
+    volume.abs().partial_cmp(&(size * 1e-6)) != Some(Ordering::Greater)
+}
+
+/// The volume `tris` enclose, in mm³, below zero for a mesh turned inside out.
+fn signed_volume(tris: &[Tri]) -> f64 {
+    tris.iter()
+        .map(|tri| dot(tri.p[0], cross(tri.p[1], tri.p[2])))
+        .sum::<f64>()
+        / 6.0
+}
+
+/// `poly` becomes `tri`, given in a box's frame, cut to the box of half sizes `half`. A cut
+/// point lands exactly on the face it was cut at.
+fn clip(tri: [[f64; 3]; 3], half: &[f64; 3], poly: &mut Vec<[f64; 3]>, spare: &mut Vec<[f64; 3]>) {
+    poly.clear();
+    poly.extend(tri);
+    for k in 0..3 {
+        for sign in [-1.0, 1.0] {
+            spare.clear();
+            let count = poly.len();
+            for index in 0..count {
+                let a = poly[index];
+                let b = poly[(index + 1) % count];
+                let past_a = sign * a[k] - half[k];
+                let past_b = sign * b[k] - half[k];
+                if past_a <= 0.0 {
+                    spare.push(a);
+                }
+                if (past_a < 0.0 && past_b > 0.0) || (past_a > 0.0 && past_b < 0.0) {
+                    let t = past_a / (past_a - past_b);
+                    let mut cut = [0, 1, 2].map(|j| a[j] + (b[j] - a[j]) * t);
+                    cut[k] = sign * half[k];
+                    spare.push(cut);
+                }
+            }
+            std::mem::swap(poly, spare);
+            if poly.is_empty() {
+                return;
+            }
         }
     }
 }
 
-/// Overlap along `axis`, in mm. `None` when `axis` is too short to be a direction.
-fn overlap_on(box_: &Obb, tri: &Tri, axis: [f64; 3]) -> Option<f64> {
-    let len2 = dot(axis, axis);
-    if len2 <= 1e-18 {
-        return None;
+/// Whether a clipped polygon covers any area, rather than a point or a line on the box.
+fn has_area(poly: &[[f64; 3]]) -> bool {
+    if poly.len() < 3 {
+        return false;
     }
-    let len = len2.sqrt();
-    let mut low = f64::INFINITY;
-    let mut high = f64::NEG_INFINITY;
-    for point in tri.p {
-        let projected = dot(point, axis);
-        low = low.min(projected);
-        high = high.max(projected);
+    let mut area = [0.0; 3];
+    for index in 1..poly.len() - 1 {
+        let part = cross(sub(poly[index], poly[0]), sub(poly[index + 1], poly[0]));
+        area = [0, 1, 2].map(|k| area[k] + part[k]);
     }
-    let tri_half = (high - low) * 0.5;
-    let tri_mid = (high + low) * 0.5;
-    let box_mid = dot(box_.centre, axis);
-    let box_rad: f64 = (0..3)
-        .map(|index| dot(box_.axis[index], axis).abs() * box_.half[index])
-        .sum();
-    let dist = (box_mid - tri_mid).abs();
-    Some((box_rad + tri_half - dist) / len)
+    dot(area, area) > 1e-18
 }
 
-fn enclosed(point: [f64; 3], mesh: &Mesh) -> bool {
+/// Whether `point` is in the solid: at least two of three rays have a winding number other
+/// than zero.
+fn inside(point: [f64; 3], mesh: &Mesh) -> bool {
     let mut votes = 0;
     for dir in ray_dirs() {
-        let mut hits = 0;
+        let mut winding: i64 = 0;
         for (tri, bound) in mesh.tris.iter().zip(&mesh.bound) {
-            if slab(point, dir, bound) && ray_t(point, dir, tri).is_some() {
-                hits += 1;
+            if slab(point, dir, bound)
+                && let Some(side) = crossing(point, dir, tri)
+            {
+                winding += side;
             }
         }
-        if hits % 2 == 1 {
+        if winding != 0 {
             votes += 1;
         }
     }
     votes >= 2
-}
-
-fn centre_depth(point: [f64; 3], mesh: &Mesh) -> f64 {
-    let mut near = f64::INFINITY;
-    for dir in ray_dirs() {
-        for (tri, bound) in mesh.tris.iter().zip(&mesh.bound) {
-            if !slab(point, dir, bound) {
-                continue;
-            }
-            if let Some(distance) = ray_t(point, dir, tri) {
-                near = near.min(distance);
-            }
-        }
-    }
-    if near.is_finite() { near } else { BODY_MM }
 }
 
 fn ray_dirs() -> [[f64; 3]; 3] {
@@ -224,7 +426,9 @@ fn ray_dirs() -> [[f64; 3]; 3] {
     })
 }
 
-fn ray_t(origin: [f64; 3], dir: [f64; 3], tri: &Tri) -> Option<f64> {
+/// +1 where a ray leaves through a triangle, -1 where it enters, taking a triangle's outside as
+/// the side its corners turn counterclockwise from. `None` when it misses.
+fn crossing(origin: [f64; 3], dir: [f64; 3], tri: &Tri) -> Option<i64> {
     let edge1 = sub(tri.p[1], tri.p[0]);
     let edge2 = sub(tri.p[2], tri.p[0]);
     let pvec = cross(dir, edge2);
@@ -242,7 +446,7 @@ fn ray_t(origin: [f64; 3], dir: [f64; 3], tri: &Tri) -> Option<f64> {
         return None;
     }
     let distance = dot(edge2, qvec) * inv;
-    (distance > 1e-8).then_some(distance)
+    (distance > 1e-8).then_some(if det < 0.0 { 1 } else { -1 })
 }
 
 fn slab(origin: [f64; 3], dir: [f64; 3], bound: &Aabb) -> bool {
@@ -338,31 +542,53 @@ fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 /// Triangles of a GLB, in the part frame, in mm.
 ///
-/// The root node's turn is glTF's conversion to Y-up. The vertex numbers stay in the part
-/// frame, so that turn is not applied. A child node's own transform is.
-pub(super) fn mesh_triangles(glb: &[u8]) -> Vec<Tri> {
-    let Some((json, bin)) = glb_parts(glb) else {
-        return Vec::new();
-    };
-    let Some(nodes) = json.get("nodes").and_then(Value::as_array) else {
-        return Vec::new();
-    };
+/// The GLB must hold one root node that carries only glTF's turn to +Y up and no mesh of its
+/// own, as the viewer takes it. The vertex numbers stay in the part frame, so that turn is not
+/// applied. Each node under the root applies its own transform.
+pub(super) fn mesh_triangles(glb: &[u8]) -> Result<Vec<Tri>, Unread> {
+    let (json, bin) = glb_parts(glb).ok_or(Unread::NotGlb)?;
+    let nodes = json
+        .get("nodes")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
     let scene = json.get("scene").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let Some(root) = json
+    let roots = json
         .get("scenes")
         .and_then(|scenes| scenes.get(scene))
         .and_then(|scene| scene.get("nodes"))
-        .and_then(|nodes| nodes.get(0))
-        .and_then(Value::as_u64)
-        .map(|index| index as usize)
-    else {
-        return Vec::new();
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let [root] = roots else {
+        return Err(Unread::Roots(roots.len()));
     };
+    let Some(root) = root.as_u64().and_then(|index| nodes.get(index as usize)) else {
+        return Err(Unread::Roots(0));
+    };
+    if root.get("mesh").is_some() {
+        return Err(Unread::RootMesh);
+    }
+    if !only_turn(root) {
+        return Err(Unread::RootTurn);
+    }
+    let root_index = roots[0].as_u64().unwrap_or(0) as usize;
     let mut out = Vec::new();
-    let mut stack = vec![(root, Mat4::IDENTITY, true, 0usize)];
-    let mut ancestors = Vec::new();
+    let mut stack: Vec<(usize, Mat4, usize)> = root
+        .get("children")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter_map(|child| {
+            child
+                .as_u64()
+                .map(|index| (index as usize, Mat4::IDENTITY, 1))
+        })
+        .collect();
+    let mut ancestors = vec![root_index];
     let mut visits = 0;
-    while let Some((index, parent, skip_turn, depth)) = stack.pop() {
+    while let Some((index, parent, depth)) = stack.pop() {
         ancestors.truncate(depth);
         if ancestors.contains(&index) {
             continue;
@@ -375,24 +601,57 @@ pub(super) fn mesh_triangles(glb: &[u8]) -> Vec<Tri> {
             break;
         }
         ancestors.push(index);
-        let local = if skip_turn {
-            Mat4::IDENTITY
-        } else {
-            Mat4::from_gltf_node(node)
-        };
-        let world = parent.mul(&local);
+        let world = parent.mul(&Mat4::from_gltf_node(node));
         if let Some(mesh) = node.get("mesh").and_then(Value::as_u64) {
             emit_mesh(&json, bin, mesh, &world, &mut out);
         }
         if let Some(children) = node.get("children").and_then(Value::as_array) {
             for child in children.iter().rev() {
                 if let Some(child) = child.as_u64() {
-                    stack.push((child as usize, world, false, depth + 1));
+                    stack.push((child as usize, world, depth + 1));
                 }
             }
         }
     }
-    out
+    Ok(out)
+}
+
+/// Whether a root node carries glTF's turn to +Y up and nothing else, as the viewer checks it.
+fn only_turn(node: &Value) -> bool {
+    if let Some(matrix) = node.get("matrix") {
+        // The same turn as a column-major matrix: X stays, Y takes Z, Z takes -Y.
+        let want = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let Some(items) = matrix.as_array().filter(|items| items.len() == 16) else {
+            return false;
+        };
+        return items
+            .iter()
+            .zip(want)
+            .enumerate()
+            .all(|(index, (item, want))| {
+                item.as_f64().is_some_and(|value| {
+                    if (12..15).contains(&index) {
+                        value == 0.0
+                    } else {
+                        (value - want).abs() < TURN_TOLERANCE
+                    }
+                })
+            });
+    }
+    let turned = node.get("rotation").and_then(four).is_some_and(|q| {
+        q.iter()
+            .zip(TURN)
+            .all(|(got, want)| (got - want).abs() < TURN_TOLERANCE)
+    });
+    let unshifted = node
+        .get("translation")
+        .is_none_or(|shift| three(shift).is_some_and(|shift| shift.iter().all(|v| *v == 0.0)));
+    let unscaled = node
+        .get("scale")
+        .is_none_or(|scale| three(scale).is_some_and(|scale| scale.iter().all(|v| *v == 1.0)));
+    turned && unshifted && unscaled
 }
 
 fn glb_parts(glb: &[u8]) -> Option<(Value, &[u8])> {
@@ -540,130 +799,184 @@ mod tests {
     use crate::diagnostic::{Code, Lint};
     use crate::files::Files;
 
-    fn axes() -> [[f64; 3]; 3] {
-        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    fn here() -> Frame {
+        Frame::of([0.0; 3], [0.0; 3])
     }
 
     fn cube() -> Obb {
-        Obb {
-            centre: [0.0; 3],
-            axis: axes(),
-            half: [1.0; 3],
-        }
+        obb_of([-1.0; 3], [1.0; 3], &here())
     }
 
+    /// The box from `min` to `max` as 12 triangles, each turning counterclockwise seen from
+    /// outside.
+    fn solid(min: [f64; 3], max: [f64; 3]) -> Vec<Tri> {
+        let corner =
+            |bits: usize| [0, 1, 2].map(|k| if bits >> k & 1 == 0 { min[k] } else { max[k] });
+        let faces = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ];
+        faces
+            .iter()
+            .flat_map(|q| {
+                [
+                    Tri {
+                        p: [corner(q[0]), corner(q[1]), corner(q[2])],
+                    },
+                    Tri {
+                        p: [corner(q[0]), corner(q[2]), corner(q[3])],
+                    },
+                ]
+            })
+            .collect()
+    }
+
+    fn reversed(tris: &[Tri]) -> Vec<Tri> {
+        tris.iter()
+            .map(|tri| Tri {
+                p: [tri.p[0], tri.p[2], tri.p[1]],
+            })
+            .collect()
+    }
+
+    /// A box with a box-shaped hollow in it.
+    fn hollow(outer: ([f64; 3], [f64; 3]), inner: ([f64; 3], [f64; 3])) -> Vec<Tri> {
+        let mut tris = solid(outer.0, outer.1);
+        tris.extend(reversed(&solid(inner.0, inner.1)));
+        tris
+    }
+
+    /// The depths a wall 0.3 mm into a 2 mm cube gives, square and turned, as native code
+    /// computes them.
+    const STRAIGHT_BITS: u64 = 4599075939470750515;
+    const SLANTED_BITS: u64 = 4609277153775458239;
+
     #[test]
-    fn the_fit_depth_of_a_triangle_in_a_box_has_the_same_bits_on_every_target() {
-        let tri = Tri {
-            p: [[0.5, 0.0, 0.0], [0.5, 0.2, 0.0], [0.5, 0.0, 0.2]],
+    fn the_fit_depth_of_a_wall_in_a_box_has_the_same_bits_on_every_target() {
+        let wall = placed_mesh(&solid([0.7, -3.0, -3.0], [3.0, 3.0, 3.0]), &here());
+        let Some(Reach::Depth(straight)) = reach(&cube(), &wall) else {
+            panic!("the wall reaches into the box");
         };
-        let depth = penetration(&cube(), &tri).expect("the triangle sits in the box");
-        assert_eq!(depth.to_bits(), 0.5f64.to_bits(), "{depth}");
+        let turned = obb_of(
+            [-1.0; 3],
+            [1.0; 3],
+            &Frame::of([0.3, 0.2, 0.1], [10.0, 20.0, 30.0]),
+        );
+        let Some(Reach::Depth(slanted)) = reach(&turned, &wall) else {
+            panic!("the wall reaches into the turned box");
+        };
+        assert_eq!(
+            (straight.to_bits(), slanted.to_bits()),
+            (STRAIGHT_BITS, SLANTED_BITS),
+            "{straight} {slanted}"
+        );
+        let filled = placed_mesh(&solid([-3.0; 3], [3.0; 3]), &here());
+        assert_eq!(reach(&cube(), &filled), Some(Reach::Full));
     }
 
     #[test]
     fn the_fit_of_a_touching_face_is_clear() {
-        let face = Tri {
-            p: [[1.0, -0.5, -0.5], [1.0, 0.5, -0.5], [1.0, 0.0, 0.5]],
-        };
-        let mesh = placed_mesh(&[face], &Frame::of([0.0; 3], [0.0; 3]));
-        assert!(depth_in_box(&cube(), &mesh).is_none());
-        let buried = Tri {
-            p: [[0.5, -0.2, -0.2], [0.5, 0.2, -0.2], [0.5, 0.0, 0.2]],
-        };
-        let mesh = placed_mesh(&[buried], &Frame::of([0.0; 3], [0.0; 3]));
-        assert!(depth_in_box(&cube(), &mesh).is_some());
+        let touch = placed_mesh(&solid([1.0, -3.0, -3.0], [3.0, 3.0, 3.0]), &here());
+        assert_eq!(reach(&cube(), &touch), None);
+        let graze = placed_mesh(&solid([0.96, -3.0, -3.0], [3.0, 3.0, 3.0]), &here());
+        assert_eq!(reach(&cube(), &graze), None);
+        let cut = placed_mesh(&solid([0.9, -3.0, -3.0], [3.0, 3.0, 3.0]), &here());
+        assert!(matches!(reach(&cube(), &cut), Some(Reach::Depth(depth)) if shown(depth) == 0.1));
     }
 
     #[test]
-    fn the_fit_parity_of_a_closed_box_has_the_same_answer_on_every_target() {
-        let p = [
-            [-1.0, -1.0, -1.0],
-            [1.0, -1.0, -1.0],
-            [1.0, 1.0, -1.0],
-            [-1.0, 1.0, -1.0],
-            [-1.0, -1.0, 1.0],
-            [1.0, -1.0, 1.0],
-            [1.0, 1.0, 1.0],
-            [-1.0, 1.0, 1.0],
-        ];
-        let quads = [
-            [0, 1, 2, 3],
-            [4, 7, 6, 5],
-            [0, 4, 5, 1],
-            [1, 5, 6, 2],
-            [2, 6, 7, 3],
-            [3, 7, 4, 0],
-        ];
-        let mut tris = Vec::new();
-        for face in quads {
-            tris.push(Tri {
-                p: [p[face[0]], p[face[1]], p[face[2]]],
-            });
-            tris.push(Tri {
-                p: [p[face[0]], p[face[2]], p[face[3]]],
-            });
+    fn the_fit_winding_of_a_closed_box_has_the_same_answer_on_every_target() {
+        let one = solid([-1.0; 3], [1.0; 3]);
+        let mut twice = one.clone();
+        twice.extend(one.clone());
+        let inverted = reversed(&one);
+        for tris in [&one, &twice, &inverted] {
+            let mesh = placed_mesh(tris, &here());
+            assert!(inside([0.0; 3], &mesh));
+            assert!(inside([0.9, -0.9, 0.5], &mesh));
+            assert!(!inside([3.0, 0.0, 0.0], &mesh));
+            assert!(!inside([0.0, 1.1, 0.0], &mesh));
         }
-        let mesh = placed_mesh(&tris, &Frame::of([0.0; 3], [0.0; 3]));
-        assert!(enclosed([0.0; 3], &mesh));
-        assert!(!enclosed([3.0, 0.0, 0.0], &mesh));
+        assert_eq!(open_edges(&one), 0);
+        assert_eq!(open_edges(&twice), 0);
+        assert_eq!(open_edges(&one[2..]), 4);
+        let mut both = one.clone();
+        both.extend(inverted);
+        assert!(!encloses_nothing(&one));
+        assert!(encloses_nothing(&both));
     }
 
-    fn json_glb(json: &Value) -> Vec<u8> {
-        let mut chunk = serde_json::to_vec(json).unwrap();
-        while !chunk.len().is_multiple_of(4) {
-            chunk.push(b' ');
-        }
-        let mut out = b"glTF".to_vec();
-        out.extend(2u32.to_le_bytes());
-        out.extend(u32::try_from(20 + chunk.len()).unwrap().to_le_bytes());
-        out.extend(u32::try_from(chunk.len()).unwrap().to_le_bytes());
-        out.extend(b"JSON");
-        out.extend(chunk);
-        out
-    }
-
-    /// `tris` in mm, written as a GLB whose root carries glTF's Y-up turn.
-    fn mesh_glb(tris: &[Tri]) -> Vec<u8> {
-        let mut pos = Vec::new();
-        let mut idx = Vec::new();
-        for (n, tri) in tris.iter().enumerate() {
-            for point in tri.p {
-                for component in point {
-                    pos.extend(((component / 1000.0) as f32).to_le_bytes());
+    /// `groups` in mm, each a child node's mesh under a root `root`, written as a GLB whose
+    /// accessors carry their bounds.
+    fn glb_with_root(groups: &[Vec<Tri>], root: Value, extra_nodes: &[Value]) -> Vec<u8> {
+        let mut bin = Vec::new();
+        let mut accessors = Vec::new();
+        let mut views = Vec::new();
+        let mut meshes = Vec::new();
+        for tris in groups {
+            let mut min = [f64::INFINITY; 3];
+            let mut max = [f64::NEG_INFINITY; 3];
+            let pos_at = bin.len();
+            for tri in tris {
+                for point in tri.p {
+                    for k in 0..3 {
+                        let metres = (point[k] / 1000.0) as f32;
+                        min[k] = min[k].min(f64::from(metres));
+                        max[k] = max[k].max(f64::from(metres));
+                        bin.extend(metres.to_le_bytes());
+                    }
                 }
             }
-            let base = u16::try_from(n * 3).unwrap();
-            for offset in 0..3 {
-                idx.extend((base + offset).to_le_bytes());
+            let pos_len = bin.len() - pos_at;
+            let idx_at = bin.len();
+            let count = tris.len() * 3;
+            for index in 0..count {
+                bin.extend(u32::try_from(index).unwrap().to_le_bytes());
             }
+            let view = views.len();
+            views.push(
+                serde_json::json!({ "buffer": 0, "byteOffset": pos_at, "byteLength": pos_len }),
+            );
+            views.push(
+                serde_json::json!({ "buffer": 0, "byteOffset": idx_at, "byteLength": count * 4 }),
+            );
+            let acc = accessors.len();
+            accessors.push(serde_json::json!({
+                "bufferView": view, "componentType": 5126, "count": count, "type": "VEC3",
+                "min": min, "max": max
+            }));
+            accessors.push(serde_json::json!({
+                "bufferView": view + 1, "componentType": 5125, "count": count, "type": "SCALAR"
+            }));
+            meshes.push(serde_json::json!({
+                "primitives": [{ "attributes": { "POSITION": acc }, "indices": acc + 1, "mode": 4 }]
+            }));
         }
-        let pos_len = pos.len();
-        let mut bin = pos;
-        bin.extend(idx);
-        while !bin.len().is_multiple_of(4) {
-            bin.push(0);
+        let mut nodes = vec![root];
+        for mesh in 0..groups.len() {
+            nodes.push(serde_json::json!({ "mesh": mesh }));
         }
-        let count = tris.len() * 3;
+        nodes.extend(extra_nodes.iter().cloned());
         let json = serde_json::json!({
+            "asset": { "version": "2.0" },
             "scene": 0,
             "scenes": [{ "nodes": [0] }],
-            "nodes": [{
-                "rotation": [-0.7071067811865475, 0.0, 0.0, 0.7071067811865475],
-                "mesh": 0
-            }],
-            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1, "mode": 4 }] }],
-            "accessors": [
-                { "bufferView": 0, "componentType": 5126, "count": count, "type": "VEC3" },
-                { "bufferView": 1, "componentType": 5123, "count": count, "type": "SCALAR" }
-            ],
-            "bufferViews": [
-                { "buffer": 0, "byteOffset": 0, "byteLength": pos_len, "byteStride": 12 },
-                { "buffer": 0, "byteOffset": pos_len, "byteLength": count * 2 }
-            ],
-            "buffers": [{ "byteLength": pos_len + count * 2 }]
+            "nodes": nodes,
+            "meshes": meshes,
+            "accessors": accessors,
+            "bufferViews": views,
+            "buffers": [{ "byteLength": bin.len() }]
         });
-        let mut json_bytes = serde_json::to_vec(&json).unwrap();
+        pack(&json, &bin)
+    }
+
+    /// A GLB of `json` and its binary chunk `bin`.
+    fn pack(json: &Value, bin: &[u8]) -> Vec<u8> {
+        let mut json_bytes = serde_json::to_vec(json).unwrap();
         while !json_bytes.len().is_multiple_of(4) {
             json_bytes.push(b' ');
         }
@@ -680,14 +993,23 @@ mod tests {
         out
     }
 
+    /// The root glTF puts over the part frame, with the meshes `1..=count` under it.
+    fn turn_root(count: usize) -> Value {
+        serde_json::json!({ "rotation": TURN, "children": (1..=count).collect::<Vec<_>>() })
+    }
+
+    fn mesh_glb(groups: &[Vec<Tri>]) -> Vec<u8> {
+        glb_with_root(groups, turn_root(groups.len()), &[])
+    }
+
     /// A body box from `min` to `max` mm, as the overlap lint reads accessor bounds.
     fn body_glb(min: [f64; 3], max: [f64; 3]) -> Vec<u8> {
         let metres = |point: [f64; 3]| point.map(|component| component / 1000.0);
-        json_glb(&serde_json::json!({
+        let mut chunk = serde_json::to_vec(&serde_json::json!({
             "scene": 0,
             "scenes": [{ "nodes": [0] }],
             "nodes": [
-                { "rotation": [-0.7071067811865475, 0.0, 0.0, 0.7071067811865475], "children": [1] },
+                { "rotation": TURN, "children": [1] },
                 { "mesh": 0 }
             ],
             "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
@@ -701,6 +1023,17 @@ mod tests {
             }],
             "bufferViews": [{ "buffer": 0, "byteLength": 12 }]
         }))
+        .unwrap();
+        while !chunk.len().is_multiple_of(4) {
+            chunk.push(b' ');
+        }
+        let mut out = b"glTF".to_vec();
+        out.extend(2u32.to_le_bytes());
+        out.extend(u32::try_from(20 + chunk.len()).unwrap().to_le_bytes());
+        out.extend(u32::try_from(chunk.len()).unwrap().to_le_bytes());
+        out.extend(b"JSON");
+        out.extend(chunk);
+        out
     }
 
     fn part(id: &str, extra: &str) -> String {
@@ -709,11 +1042,17 @@ mod tests {
         )
     }
 
-    fn fit_lines(files: &Files) -> Vec<String> {
-        match crate::lint(files, Path::new("proj/scene.jsonc")) {
+    /// Every fit, keepout and overlap line, as `code: message`.
+    fn fit_lines(files: &Files, scene: &Path) -> Vec<String> {
+        match crate::lint(files, scene) {
             Ok(found) => found
                 .into_iter()
-                .filter(|d| matches!(d.code, Code::Lint(Lint::Fit | Lint::Keepout)))
+                .filter(|d| {
+                    matches!(
+                        d.code,
+                        Code::Lint(Lint::Fit | Lint::Keepout | Lint::Overlap)
+                    )
+                })
                 .map(|d| format!("{}: {}", d.code, d.message))
                 .collect(),
             Err(err) => panic!("the scene did not read: {err:#?}"),
@@ -727,7 +1066,9 @@ mod tests {
         "model": { "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" } }
     }"#;
 
-    fn scene_of(case_glb: &[u8], block: &str, block_glb: Option<&[u8]>) -> Files {
+    /// A scene of `case`, a `fit: "mesh"` part, and `block`, both at the origin, with a supply
+    /// off to the side. `block_glb` is the block's body.
+    fn scene_of(case_glb: &[u8], block: &str, block_glb: Option<&[u8]>) -> Vec<String> {
         let scene = r#"{
             "format": 4,
             "parts": {
@@ -738,7 +1079,7 @@ mod tests {
             "layout": {
                 "case": { "at": [0, 0, 0] },
                 "block": { "at": [0, 0, 0] },
-                "supply": { "at": [200, 0, 0] }
+                "supply": { "at": [500, 0, 0] }
             },
             "ground": "supply.neg"
         }"#;
@@ -755,55 +1096,243 @@ mod tests {
         if let Some(glb) = block_glb {
             files.push(("proj/parts/block/block.glb", glb.to_vec()));
         }
-        Files::memory(files)
+        fit_lines(&Files::memory(files), Path::new("proj/scene.jsonc"))
+    }
+
+    fn block() -> String {
+        part("block", "")
     }
 
     #[test]
-    fn a_body_inside_the_mesh_warns_once_and_a_touch_does_not() {
-        let inside = Tri {
-            p: [[5.0, 5.0, 5.0], [5.0, 6.0, 5.0], [5.0, 5.0, 6.0]],
+    fn a_cut_shows_its_depth_and_a_touch_or_a_graze_does_not() {
+        let body = body_glb([0.0; 3], [10.0; 3]);
+        let cut = |depth: f64| {
+            let wall = solid([10.0 - depth, -5.0, -5.0], [20.0, 15.0, 15.0]);
+            scene_of(&mesh_glb(&[wall]), &block(), Some(&body))
         };
-        let block = part("block", r#""pins": { "A": [1] }"#);
-        let lines = fit_lines(&scene_of(
-            &mesh_glb(&[inside]),
-            &block,
-            Some(&body_glb([0.0, 0.0, 0.0], [10.0, 10.0, 10.0])),
-        ));
-        assert_eq!(lines.len(), 1, "{lines:#?}");
-        assert!(
-            lines[0].starts_with("scene.fit:")
-                && lines[0].contains("`block`")
-                && lines[0].contains("`case`"),
-            "{lines:#?}"
-        );
-
-        let touch = Tri {
-            p: [[10.0, 4.0, 4.0], [10.0, 6.0, 4.0], [10.0, 5.0, 6.0]],
-        };
-        let lines = fit_lines(&scene_of(
-            &mesh_glb(&[touch]),
-            &block,
-            Some(&body_glb([0.0, 0.0, 0.0], [10.0, 10.0, 10.0])),
-        ));
-        assert!(lines.is_empty(), "{lines:#?}");
+        let line = |depth: &str| vec![format!("scene.fit: `block` cuts {depth} mm into `case`")];
+        assert_eq!(cut(0.0), Vec::<String>::new());
+        assert_eq!(cut(0.04), Vec::<String>::new());
+        assert_eq!(cut(0.1), line("0.1"));
+        assert_eq!(cut(0.3), line("0.3"));
+        assert_eq!(cut(0.5), line("0.5"));
+        assert_eq!(cut(2.5), line("2.5"));
     }
 
     #[test]
-    fn a_mesh_in_a_keepout_names_the_keepout() {
-        let tri = Tri {
-            p: [[5.0, 5.0, 5.0], [5.0, 6.0, 5.0], [5.0, 5.0, 6.0]],
-        };
-        let block = part(
+    fn a_thin_body_inside_the_case_warns() {
+        let slab = mesh_glb(&[solid([-50.0, -50.0, -10.0], [50.0, 50.0, 10.0])]);
+        for thick in [0.05, 0.2, 0.8] {
+            let body = body_glb([-15.0, -15.0, -thick / 2.0], [15.0, 15.0, thick / 2.0]);
+            assert_eq!(
+                scene_of(&slab, &block(), Some(&body)),
+                vec!["scene.fit: `block` is inside `case`'s solid".to_string()],
+                "{thick} mm"
+            );
+        }
+    }
+
+    #[test]
+    fn a_keepout_is_checked_as_a_volume() {
+        let room = part(
             "block",
-            r#""keepouts": { "hole": { "box": [[0, 0, 0], [10, 10, 10]] } }"#,
+            r#""keepouts": { "plug": { "box": [[0, 0, 0], [2.54, 50, 18]] } }"#,
         );
-        let lines = fit_lines(&scene_of(&mesh_glb(&[tri]), &block, None));
-        assert_eq!(lines.len(), 1, "{lines:#?}");
+        let case =
+            |min: [f64; 3], max: [f64; 3]| scene_of(&mesh_glb(&[solid(min, max)]), &room, None);
+        let line = |what: &str| {
+            vec![format!(
+                "scene.keepout: `case` {what} `block`'s keepout `plug`"
+            )]
+        };
+        assert_eq!(case([-5.0, -5.0, -5.0], [10.0, 60.0, 30.0]), line("fills"));
+        assert_eq!(
+            case([-5.0, -5.0, 0.1], [10.0, 60.0, 30.0]),
+            line("reaches 17.9 mm into")
+        );
+        assert_eq!(
+            case([-5.0, -5.0, -5.0], [1.5, 60.0, 30.0]),
+            line("reaches 1.5 mm into")
+        );
+        assert_eq!(
+            case([-5.0, 20.0, 9.0], [1.0, 30.0, 30.0]),
+            line("reaches 1.0 mm into")
+        );
+        assert_eq!(
+            case([-5.0, -5.0, -5.0], [0.0, 60.0, 30.0]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_slot_cut_from_both_sides_shows_the_deeper_side() {
+        let body = body_glb([0.0, 0.0, 0.0], [1.6, 20.0, 20.0]);
+        let walls = mesh_glb(&[
+            solid([-5.0, -5.0, -5.0], [0.3, 25.0, 25.0]),
+            solid([1.4, -5.0, -5.0], [6.0, 25.0, 25.0]),
+        ]);
+        assert_eq!(
+            scene_of(&walls, &block(), Some(&body)),
+            vec!["scene.fit: `block` cuts 0.3 mm into `case`".to_string()]
+        );
+        let past_middle = mesh_glb(&[
+            solid([-5.0, -5.0, -5.0], [1.0, 25.0, 25.0]),
+            solid([1.4, -5.0, -5.0], [6.0, 25.0, 25.0]),
+        ]);
+        assert_eq!(
+            scene_of(&past_middle, &block(), Some(&body)),
+            vec!["scene.fit: `block` cuts 1.0 mm into `case`".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_keepout_crossed_at_both_ends_shows_how_far_each_end_reaches() {
+        let room = part(
+            "block",
+            r#""keepouts": { "window": { "box": [[0, 0, 0], [40, 20, 10]] } }"#,
+        );
+        // Two strips of a plate run across the window's ends, and a boss on one strip stops
+        // short of every face.
+        let strips = mesh_glb(&[
+            solid([-5.0, -5.0, 2.0], [5.0, 25.0, 4.0]),
+            solid([35.0, -5.0, 2.0], [45.0, 25.0, 4.0]),
+            solid([1.0, 5.0, 4.0], [4.0, 8.0, 4.5]),
+        ]);
+        assert_eq!(
+            scene_of(&strips, &room, None),
+            vec![
+                "scene.keepout: `case` reaches 5.0 mm into `block`'s keepout `window`".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_part_in_a_printed_case_is_not_an_overlap() {
+        let case = mesh_glb(&[hollow(
+            ([-50.0, -50.0, -10.0], [50.0, 50.0, 30.0]),
+            ([-48.0, -48.0, -8.0], [48.0, 48.0, 28.0]),
+        )]);
+        let body = body_glb([0.0; 3], [10.0; 3]);
+        assert_eq!(scene_of(&case, &block(), Some(&body)), Vec::<String>::new());
+        let wide = body_glb([0.0; 3], [48.3, 10.0, 10.0]);
+        assert_eq!(
+            scene_of(&case, &block(), Some(&wide)),
+            vec!["scene.fit: `block` cuts 0.3 mm into `case`".to_string()]
+        );
+    }
+
+    #[test]
+    fn two_printed_parts_are_not_checked_body_to_body() {
+        let floor = mesh_glb(&[solid([-50.0, -50.0, -5.0], [50.0, 50.0, 0.0])]);
+        let printed = part("block", r#""fit": "mesh""#);
+        let touching = mesh_glb(&[solid([-10.0, -10.0, 0.0], [10.0, 10.0, 20.0])]);
+        assert_eq!(
+            scene_of(&floor, &printed, Some(&touching)),
+            Vec::<String>::new()
+        );
+        let sunk = mesh_glb(&[solid([-10.0, -10.0, -3.0], [10.0, 10.0, 20.0])]);
+        assert_eq!(
+            scene_of(&floor, &printed, Some(&sunk)),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_mesh_that_is_not_closed_warns_once() {
+        let slab = solid([-50.0, -50.0, -10.0], [50.0, 50.0, 10.0]);
+        let body = body_glb([0.0; 3], [10.0, 10.0, 5.0]);
+        let mut open = slab.clone();
+        open.drain(2..4);
+        let lines = scene_of(&mesh_glb(&[open]), &block(), Some(&body));
+        let about_mesh: Vec<_> = lines
+            .iter()
+            .filter(|line| line.contains("mesh is open"))
+            .collect();
+        assert_eq!(about_mesh.len(), 1, "{lines:#?}");
         assert!(
-            lines[0].starts_with("scene.keepout:")
-                && lines[0].contains("`block`")
-                && lines[0].contains("`hole`"),
+            about_mesh[0].starts_with("scene.fit: `case`'s mesh is open at 4 edges"),
             "{lines:#?}"
+        );
+
+        let mut twice = slab.clone();
+        twice.extend(slab.clone());
+        assert_eq!(
+            scene_of(&mesh_glb(&[twice]), &block(), Some(&body)),
+            vec!["scene.fit: `block` is inside `case`'s solid".to_string()]
+        );
+
+        let mut both = slab.clone();
+        both.extend(reversed(&slab));
+        let lines = scene_of(&mesh_glb(&[both]), &block(), Some(&body));
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("encloses no volume"))
+                .count(),
+            1,
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn a_root_that_carries_more_than_the_turn_is_refused() {
+        let slab = vec![solid([-50.0, -50.0, -10.0], [50.0, 50.0, 10.0])];
+        let body = body_glb([55.0, 0.0, 0.0], [65.0, 10.0, 5.0]);
+        let refused = |glb: Vec<u8>, why: &str| {
+            assert_eq!(
+                scene_of(&glb, &block(), Some(&body)),
+                vec![format!(
+                    "scene.fit: `case`'s GLB {why}, so its fit is not checked"
+                )]
+            );
+        };
+        refused(
+            glb_with_root(
+                &slab,
+                serde_json::json!({ "rotation": TURN, "translation": [0.02, 0.0, 0.0], "children": [1] }),
+                &[],
+            ),
+            "root carries more than glTF's turn to +Y up",
+        );
+        refused(
+            glb_with_root(&slab, serde_json::json!({ "children": [1] }), &[]),
+            "root carries more than glTF's turn to +Y up",
+        );
+        refused(
+            glb_with_root(
+                &slab,
+                serde_json::json!({ "rotation": TURN, "mesh": 0 }),
+                &[],
+            ),
+            "root node holds a mesh",
+        );
+        let one = glb_with_root(&slab, turn_root(1), &[]);
+        let (mut json, bin) = glb_parts(&one).expect("the GLB reads");
+        json["scenes"][0]["nodes"] = serde_json::json!([0, 1]);
+        let two = pack(&json, bin);
+        refused(two, "has 2 root nodes, not one");
+
+        // A child's own shift is the mesh's, so the slab moves onto the block.
+        let shifted = glb_with_root(
+            &slab,
+            serde_json::json!({ "rotation": TURN, "children": [2] }),
+            &[serde_json::json!({ "translation": [0.02, 0.0, 0.0], "children": [1] })],
+        );
+        assert_eq!(
+            scene_of(&shifted, &block(), Some(&body)),
+            vec!["scene.fit: `block` is inside `case`'s solid".to_string()]
+        );
+        let matrix = glb_with_root(
+            &slab,
+            serde_json::json!({
+                "matrix": [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1],
+                "children": [1]
+            }),
+            &[],
+        );
+        assert_eq!(
+            scene_of(&matrix, &block(), Some(&body)),
+            Vec::<String>::new()
         );
     }
 
@@ -920,6 +1449,73 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn printed(glb: Vec<u8>) -> [(PathBuf, Arc<[u8]>); 2] {
+        let case = part("case", r#""fit": "mesh""#);
+        [
+            (
+                repo().join("parts/case/part.jsonc"),
+                Arc::<[u8]>::from(case.into_bytes()),
+            ),
+            (repo().join("parts/case/case.glb"), Arc::<[u8]>::from(glb)),
+        ]
+    }
+
+    /// Every lint line of a scene at `blocks/devkitc-wifi-ntp-clock/<name>`, which reads the
+    /// catalog from disk, with `edits` over it.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn lint_lines(name: &str, scene: String, edits: Vec<(PathBuf, Arc<[u8]>)>) -> Vec<String> {
+        let path = repo().join("blocks/devkitc-wifi-ntp-clock").join(name);
+        let mut files = vec![(path.clone(), Arc::<[u8]>::from(scene.into_bytes()))];
+        files.extend(edits);
+        match crate::lint(&Files::over_disk(files), &path) {
+            Ok(found) => found
+                .into_iter()
+                .map(|d| format!("{}: {}", d.code, d.message))
+                .collect(),
+            Err(err) => panic!("the scene did not read: {err:#?}"),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_cable_of_a_mated_pair_is_left_out_whichever_side_mates() {
+        let around = mesh_glb(&[solid([-300.0; 3], [300.0; 3])]);
+        let scene = |layout: &str| {
+            format!(
+                r#"{{
+                  "format": 4,
+                  "parts": {{
+                    "sock": {{ "type": "usb-b-socket" }},
+                    "usb": {{ "type": "usb-cable-b" }},
+                    "case": {{ "type": "case" }}
+                  }},
+                  "layout": {{ {layout}, "case": {{ "at": [0, 0, 0] }} }},
+                  "ground": "sock.GND"
+                }}"#
+            )
+        };
+        for layout in [
+            r#""sock": { "at": [0, 0, 0] }, "usb": { "mate": "sock" }"#,
+            r#""usb": { "at": [0, 0, 0] }, "sock": { "mate": "usb" }"#,
+        ] {
+            let fit: Vec<String> =
+                lint_lines("cable.jsonc", scene(layout), printed(around.clone()).into())
+                    .into_iter()
+                    .filter(|line| {
+                        line.starts_with("scene.fit") || line.starts_with("scene.keepout")
+                    })
+                    .collect();
+            assert_eq!(
+                fit,
+                vec!["scene.fit: `sock` is inside `case`'s solid".to_string()],
+                "{layout}"
+            );
+        }
+    }
+
+    /// The matrix's mounts and the keepouts a case leaves clear: each header's long pins and
+    /// their Dupont housings on the back, and the window in front of the LEDs.
+    #[cfg(not(target_arch = "wasm32"))]
     const MATRIX: &str = r#""format": 13,
       "mounts": {
         "h1": { "at": [-66.0, -13.0, 4.14], "hole": 3.0 },
@@ -928,15 +1524,17 @@ mod tests {
         "h4": { "at": [66.0, 13.0, 4.14], "hole": 3.0 }
       },
       "keepouts": {
-        "hdr_in_plug": { "box": [[64.77, -6.35, 6.68], [67.31, 6.35, 24.68]] },
-        "hdr_out_plug": { "box": [[-67.31, -6.35, 6.68], [-64.77, 6.35, 24.68]] },
+        "hdr_in_plug": { "box": [[64.77, -6.35, -18.0], [67.31, 6.35, 0.0]] },
+        "hdr_out_plug": { "box": [[-67.31, -6.35, -18.0], [-64.77, 6.35, 0.0]] },
         "window": { "box": [[-64.0, -16.0, 12.14], [64.0, 16.0, 52.14]] }
       },"#;
 
+    /// The Dupont housings under both of the DevKitC-1's headers.
     #[cfg(not(target_arch = "wasm32"))]
     const BOARD: &str = r#""format": 13,
       "keepouts": {
-        "j1_plug": { "box": [[-12.7, -24.7425, -18.0], [-10.16, 31.1375, 0.0]] }
+        "j1_plug": { "box": [[-12.7, -24.7425, -18.0], [-10.16, 31.1375, 0.0]] },
+        "j3_plug": { "box": [[10.16, -24.7425, -18.0], [12.7, 31.1375, 0.0]] }
       },"#;
 
     /// The plug's boot in the cable's frame. The mate sits at z = 14.19 turned 90° about Y,
@@ -945,22 +1543,18 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     const USB: &str = r#""format": 13, "keepouts": { "plug": { "box": [[-19.6, -4.6, 10.59], [-2.4, 4.6, 17.79]] } },"#;
 
+    /// Every lint line of the clock: the matrix on standoffs behind the window, the board behind
+    /// the matrix's Dupont housings with the cable in its UART socket, and the case at `glb_name`.
     #[cfg(not(target_arch = "wasm32"))]
-    const CASE: &str = r#"{
-      "format": 13, "part": "case", "version": "0.1.0", "title": "Clock case", "license": "MIT OR Apache-2.0",
-      "fit": "mesh"
-    }"#;
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn clock_fit(glb_name: &str, at: [f64; 3]) -> Vec<String> {
+    fn clock(glb_name: &str, board_at: [f64; 3]) -> Vec<String> {
         let glb = std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/mechanics/case")
                 .join(glb_name),
         )
         .unwrap_or_else(|err| panic!("read {glb_name}: {err}"));
-        let scene = repo().join("blocks/devkitc-wifi-ntp-clock/mechanics.jsonc");
-        let text = format!(
+        let [x, y, z] = board_at;
+        let scene = format!(
             r#"{{
               "format": 4,
               "parts": {{
@@ -974,58 +1568,58 @@ mod tests {
                 "case": {{ "type": "case" }}
               }},
               "layout": {{
-                "matrix": {{ "at": [0, 0, 27.0], "rotate": [180, 0, 0] }},
-                "board": {{ "at": [{}, {}, {}], "rotate": [180, 0, 90] }},
+                "matrix": {{ "at": [0, 0, 14.64], "rotate": [180, 0, 0] }},
+                "board": {{ "at": [{x}, {y}, {z}], "rotate": [180, 0, 90] }},
                 "usb": {{ "mate": "board.j2" }},
                 "case": {{ "at": [0, 0, 0] }}
               }},
-              "nets": {{ "GND": "board.GND" }}
-            }}"#,
-            at[0], at[1], at[2]
+              "nets": {{ "GND": "board.GND" }},
+              "wires": [
+                ["board.5V", "matrix.VCC"],
+                ["board.GND", "matrix.GND"],
+                ["board.GPIO11", "matrix.DIN"],
+                ["board.GPIO10", "matrix.CS"],
+                ["board.GPIO12", "matrix.CLK"]
+              ]
+            }}"#
         );
-        let files = Files::over_disk([
-            (scene.clone(), Arc::<[u8]>::from(text.into_bytes())),
+        let mut edits = vec![
             with_fields("max7219-matrix-4in1", "\"format\": 7,", MATRIX),
             with_fields("esp32s3-devkitc-1", "\"format\": 7,", BOARD),
             with_fields("usb-cable-micro-b", "\"format\": 10,", USB),
-            (
-                repo().join("parts/case/part.jsonc"),
-                Arc::<[u8]>::from(CASE.as_bytes()),
-            ),
-            (repo().join("parts/case/case.glb"), Arc::<[u8]>::from(glb)),
-        ]);
-        match crate::lint(&files, &scene) {
-            Ok(found) => found
-                .into_iter()
-                .filter(|d| matches!(d.code, Code::Lint(Lint::Fit | Lint::Keepout)))
-                .map(|d| format!("{}: {}", d.code, d.message))
-                .collect(),
-            Err(err) => panic!("the clock scene did not read: {err:#?}"),
-        }
+        ];
+        edits.extend(printed(glb));
+        lint_lines("mechanics.jsonc", scene, edits)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    const BOARD_AT: [f64; 3] = [-37.5675, 0.0, 43.1];
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_clock_case_fits_with_no_warning_at_all() {
+        assert_eq!(clock("case.glb", BOARD_AT), Vec::<String>::new());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn the_clock_case_fits_and_each_broken_copy_warns_once() {
-        let clean = clock_fit("case.glb", [-37.5675, 0.0, 35.4]);
-        let rail = clock_fit("case-rail.glb", [-37.5675, 0.0, 35.4]);
-        let moved = clock_fit("case.glb", [-37.5675, 0.0, 37.4]);
-        let usb = clock_fit("case-usb.glb", [-37.5675, 0.0, 35.4]);
-        let window = clock_fit("case-window.glb", [-37.5675, 0.0, 35.4]);
+    fn each_broken_clock_case_warns_once() {
+        let [x, y, z] = BOARD_AT;
         assert_eq!(
-            (clean, rail, moved, usb, window),
             (
-                vec![],
-                vec!["scene.fit: `board` cuts 1.4 mm into `case`".to_string()],
+                clock("case-through.glb", BOARD_AT),
+                clock("case.glb", [x - 2.0, y, z]),
+                clock("case-usb.glb", BOARD_AT),
+                clock("case-window.glb", BOARD_AT),
+            ),
+            (
+                vec!["scene.fit: `board` cuts 3.0 mm into `case`".to_string()],
+                vec!["scene.fit: `board` cuts 1.5 mm into `case`".to_string()],
                 vec![
-                    "scene.keepout: `case` reaches 1.5 mm into `board`'s keepout `j1_plug`"
-                        .to_string()
+                    "scene.keepout: `case` reaches 1.0 mm into `usb`'s keepout `plug`".to_string()
                 ],
                 vec![
-                    "scene.keepout: `case` reaches 0.9 mm into `usb`'s keepout `plug`".to_string()
-                ],
-                vec![
-                    "scene.keepout: `case` reaches 4.9 mm into `matrix`'s keepout `window`"
+                    "scene.keepout: `case` reaches 5.0 mm into `matrix`'s keepout `window`"
                         .to_string()
                 ],
             )

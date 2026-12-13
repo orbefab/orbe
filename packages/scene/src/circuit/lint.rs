@@ -17,7 +17,7 @@ use super::plug::Join;
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::{Code, Findings, Lint};
-use crate::model::{Instance, Part, TypeRef};
+use crate::model::{Instance, MateAs, Part, TypeRef};
 use crate::name::and_list;
 use crate::source::{FileId, Span};
 use crate::syntax::{self, Node};
@@ -572,11 +572,16 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
 }
 
 /// Two placed top-level parts whose bodies intersect in 3D space (excluding a part and the board
-/// it is seated on or the part it is mated with).
+/// it is seated on or the part it is mated with, and a `fit: "mesh"` part, which `mesh_fit`
+/// checks by its mesh).
 fn overlap(s: &Scope, out: &mut Findings) {
     for (i, a) in s.placed.iter().enumerate() {
         for b in &s.placed[i + 1..] {
             if a.board == Some(b.id) || b.board == Some(a.id) {
+                continue;
+            }
+            // A printed part's boxes wrap the hollow it holds parts in, so its mesh checks it.
+            if a.part.mech.fit.is_some() || b.part.mech.fit.is_some() {
                 continue;
             }
             let hits = a.world_boxes.iter().any(|ba| {
@@ -678,8 +683,52 @@ fn keepouts_under(
     }
 }
 
+/// The cable of each mated pair: the side whose own connector is a plug. A real cable bends where
+/// its model does not, so its body is left out of the fit, and its keepout still cuts the opening.
+fn cables(s: &Scope) -> BTreeSet<usize> {
+    let plug = |id: usize| {
+        s.circuit
+            .part(id)
+            .and_then(|part| part.mate.as_ref())
+            .is_some_and(|mate| mate.as_ == MateAs::Plug)
+    };
+    s.circuit
+        .mated
+        .iter()
+        .filter_map(|(&mated, with)| {
+            if plug(mated) {
+                Some(mated)
+            } else if with.target == with.top && plug(with.top) {
+                Some(with.top)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Why a `fit: "mesh"` part's GLB gives nothing to check, as a warning's words.
+fn unread(name: &str, why: fit::Unread) -> String {
+    match why {
+        fit::Unread::NotGlb => {
+            format!("`{name}`'s GLB does not read as binary glTF, so its fit is not checked")
+        }
+        fit::Unread::Roots(count) => {
+            format!("`{name}`'s GLB has {count} root nodes, not one, so its fit is not checked")
+        }
+        fit::Unread::RootTurn => format!(
+            "`{name}`'s GLB root carries more than glTF's turn to +Y up, so its fit is not checked"
+        ),
+        fit::Unread::RootMesh => {
+            format!("`{name}`'s GLB root node holds a mesh, so its fit is not checked")
+        }
+    }
+}
+
 /// `fit: "mesh"` parts: no mesh surface in another part's keepout, and no other part's body
-/// inside the mesh. A mated cable's body is left out; its keepout still cuts the opening.
+/// inside the mesh. Left out: a part mounted on the mesh part or the part it hangs from, the
+/// cable of a mated pair, and the body of another `fit: "mesh"` part, since boxes are no
+/// measure of a printed shape. Every keepout is still checked.
 fn mesh_fit(s: &Scope, out: &mut Findings) {
     let meshes: Vec<usize> = s
         .placed
@@ -691,64 +740,94 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
     if meshes.is_empty() {
         return;
     }
-    let mut cache: BTreeMap<FileId, Vec<fit::Tri>> = BTreeMap::new();
+    let cables = cables(s);
+    let mut glbs: BTreeMap<FileId, Option<Result<Vec<fit::Tri>, fit::Unread>>> = BTreeMap::new();
     let mut trees = BTreeMap::new();
+    let mut boxes = BoxCache::default();
+    let shape_hint = "export the printed shape as closed solids under one root node that holds only glTF's -90 degree turn about X";
     for mesh_i in meshes {
         let mesh = &s.placed[mesh_i];
-        let file = mesh.part.file;
-        let world = {
-            let local = cache.entry(file).or_insert_with(|| {
-                s.circuit
-                    .glb_bytes(mesh.part)
-                    .map(|bytes| fit::mesh_triangles(&bytes))
-                    .unwrap_or_default()
-            });
-            if local.is_empty() {
-                None
-            } else {
-                Some(fit::placed_mesh(local, &Frame::placed(mesh.placement)))
-            }
+        let mesh_name = mesh.instance.name.as_str();
+        let mesh_span = mesh.instance.name_span;
+        let read = glbs.entry(mesh.part.file).or_insert_with(|| {
+            s.circuit
+                .glb_bytes(mesh.part)
+                .map(|bytes| fit::mesh_triangles(&bytes))
+        });
+        let problem = match read {
+            None => Some(format!(
+                "`{mesh_name}` is checked by its mesh, and has no GLB beside its part file"
+            )),
+            Some(Err(why)) => Some(unread(mesh_name, *why)),
+            Some(Ok(tris)) if tris.is_empty() => Some(format!(
+                "`{mesh_name}`'s GLB has no triangles, so its fit is not checked"
+            )),
+            Some(Ok(_)) => None,
         };
-        let Some(world) = world else {
-            out.push(
-                Code::Lint(Lint::Fit),
-                mesh.instance.name_span,
-                format!(
-                    "`{}` is checked by its mesh, and its model has no triangles",
-                    mesh.instance.name
-                ),
-                "write the printed shape as a GLB beside the part file".into(),
-            );
+        if let Some(problem) = problem {
+            out.push(Code::Lint(Lint::Fit), mesh_span, problem, shape_hint.into());
+            continue;
+        }
+        let Some(Ok(local)) = read else {
             continue;
         };
-        let mesh_name = mesh.instance.name.clone();
-        let mesh_span = mesh.instance.name_span;
-        let mesh_id = mesh.id;
+        let open = fit::open_edges(local);
+        if open > 0 {
+            out.push(
+                Code::Lint(Lint::Fit),
+                mesh_span,
+                format!(
+                    "`{mesh_name}`'s mesh is open at {open} edges, so a part inside its solid can go unfound"
+                ),
+                shape_hint.into(),
+            );
+        } else if fit::encloses_nothing(local) {
+            out.push(
+                Code::Lint(Lint::Fit),
+                mesh_span,
+                format!(
+                    "`{mesh_name}`'s mesh encloses no volume, as when each face is drawn both ways, so a part inside it can go unfound"
+                ),
+                shape_hint.into(),
+            );
+        }
+        let world = fit::placed_mesh(local, &Frame::placed(mesh.placement));
         for other in &s.placed {
-            if other.id == mesh_id || mounted_together(s, mesh_id, other.id) {
+            if other.id == mesh.id || mounted_together(s, mesh.id, other.id) {
                 continue;
             }
-            // The plug's solid sits inside its socket, which is not the case failing to fit.
-            if !s.circuit.mated.contains_key(&other.id) {
-                let body = Frame::placed(other.placement);
-                let mut best: f64 = 0.0;
-                let mut hit = false;
-                for local_box in &other.local_boxes {
-                    let solid = fit::obb_of(local_box.min, local_box.max, &body);
-                    if let Some(depth) = fit::depth_in_mesh(&solid, &world) {
-                        hit = true;
-                        best = best.max(depth);
+            if other.part.mech.fit.is_none() && !cables.contains(&other.id) {
+                let mut worst: Option<(usize, fit::Reach)> = None;
+                let placed = s.circuit.instance_node_boxes(
+                    other.id,
+                    Frame::placed(other.placement),
+                    &mut trees,
+                    &mut boxes,
+                );
+                for (inst, frame, node) in placed {
+                    let Some(body) = fit::obb_of_node(&node) else {
+                        continue;
+                    };
+                    let Some(reach) = fit::reach(&body.placed(&frame), &world) else {
+                        continue;
+                    };
+                    if worst.is_none_or(|(_, so_far)| reach.deeper(so_far)) {
+                        worst = Some((inst, reach));
                     }
                 }
-                if hit {
-                    let depth = fit::shown(best);
+                if let Some((inst, reach)) = worst {
+                    let who = s.circuit.insts[inst].path.join(".");
+                    let message = match reach {
+                        fit::Reach::Depth(depth) => format!(
+                            "`{who}` cuts {:.1} mm into `{mesh_name}`",
+                            fit::shown(depth)
+                        ),
+                        fit::Reach::Full => format!("`{who}` is inside `{mesh_name}`'s solid"),
+                    };
                     out.push(
                         Code::Lint(Lint::Fit),
                         other.instance.name_span,
-                        format!(
-                            "`{}` cuts {depth:.1} mm into `{mesh_name}`",
-                            other.instance.name
-                        ),
+                        message,
                         format!(
                             "rebuild the case from `orbe layout --json`, or move `{}`",
                             other.instance.name
@@ -765,16 +844,20 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
                 &mut keepouts,
             );
             for (owner, name, solid) in keepouts {
-                let Some(depth) = fit::depth_in_box(&solid, &world) else {
-                    continue;
+                let message = match fit::reach(&solid, &world) {
+                    None => continue,
+                    Some(fit::Reach::Depth(depth)) => format!(
+                        "`{mesh_name}` reaches {:.1} mm into `{owner}`'s keepout `{name}`",
+                        fit::shown(depth)
+                    ),
+                    Some(fit::Reach::Full) => {
+                        format!("`{mesh_name}` fills `{owner}`'s keepout `{name}`")
+                    }
                 };
-                let depth = fit::shown(depth);
                 out.push(
                     Code::Lint(Lint::Keepout),
                     mesh_span,
-                    format!(
-                        "`{mesh_name}` reaches {depth:.1} mm into `{owner}`'s keepout `{name}`"
-                    ),
+                    message,
                     format!("rebuild the case from `orbe layout --json`, or move `{owner}`"),
                 );
             }

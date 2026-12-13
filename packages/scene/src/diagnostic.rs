@@ -63,7 +63,8 @@ pub enum Lint {
     Overlap,
     /// A printed part's mesh enters another part's keepout.
     Keepout,
-    /// A part's body cuts into a printed part's mesh.
+    /// A part's body cuts into a printed part's mesh, or that mesh cannot be checked. Two
+    /// printed parts are not checked against each other's bodies.
     Fit,
     /// A wire to a part on a moving joint is drawn at the joint's rest.
     MovingWire,
