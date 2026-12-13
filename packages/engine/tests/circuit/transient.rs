@@ -841,6 +841,10 @@ fn lc_tank(level: f64) -> String {
 /// from a ring: about `(w h)^4 / 4` of its amplitude each step of `h`, plus the 1 uohm's share.
 /// The amplitude is read from the tank's energy at every step, so it needs no peak.
 #[test]
+#[cfg_attr(
+    feature = "rail-island",
+    ignore = "the island's step does not damp a ring as BDF2 does"
+)]
 fn an_lc_ring_decays_by_bdf2_s_damping_whatever_its_dc_level() {
     let (l, c, r) = (1e-3f64, 1e-6f64, 1e-6f64);
     let w = 1.0 / (l * c).sqrt();

@@ -36,6 +36,8 @@ mod observe;
 mod op;
 mod output_stage;
 pub mod passive;
+#[cfg(feature = "rail-island")]
+mod rail;
 mod ratings;
 #[cfg(feature = "runner")]
 pub mod runner;

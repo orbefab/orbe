@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 20000000000,
+      "max_step_ps": 1000000000,
+      "grid_ps": 50000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "rst",
+    "vin",
+    "vout"
+  ],
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vin",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "u1",
+      "kind": "linear_regulator",
+      "pins": {
+        "in": "vin",
+        "out": "vout",
+        "gnd": "gnd"
+      },
+      "output_voltage": {
+        "value": 3.3,
+        "unit": "V"
+      },
+      "line_regulation": {
+        "value": 9.75609756097561e-05,
+        "unit": "1"
+      },
+      "output_resistance": {
+        "value": 0.00125,
+        "unit": "ohm"
+      },
+      "dropout_voltage": {
+        "value": 1.0857142857142859,
+        "unit": "V"
+      },
+      "dropout_resistance": {
+        "value": 0.14285714285714288,
+        "unit": "ohm"
+      },
+      "current_limit": {
+        "value": 1.2,
+        "unit": "A"
+      },
+      "quiescent_current": {
+        "value": 0.005,
+        "unit": "A"
+      },
+      "ground_current_ratio": {
+        "value": 0.0,
+        "unit": "1"
+      },
+      "ratings": {
+        "current": {
+          "value": 0.8,
+          "unit": "A"
+        },
+        "power": {
+          "value": 1.6233766233766234,
+          "unit": "W"
+        }
+      }
+    },
+    {
+      "name": "c1",
+      "kind": "capacitor",
+      "pins": {
+        "a": "vout",
+        "b": "gnd"
+      },
+      "capacitance": {
+        "value": 1e-05,
+        "unit": "F"
+      },
+      "initial": null
+    },
+    {
+      "name": "rr",
+      "kind": "resistor",
+      "pins": {
+        "a": "vout",
+        "b": "rst"
+      },
+      "resistance": {
+        "value": 10000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "crst",
+      "kind": "capacitor",
+      "pins": {
+        "a": "rst",
+        "b": "gnd"
+      },
+      "capacitance": {
+        "value": 1e-06,
+        "unit": "F"
+      },
+      "initial": null
+    },
+    {
+      "name": "rl",
+      "kind": "resistor",
+      "pins": {
+        "a": "vout",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 1000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "i1",
+      "kind": "current_source",
+      "pins": {
+        "p": "vout",
+        "n": "gnd"
+      },
+      "current": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0.0,
+          "unit": "A"
+        },
+        "pulsed": {
+          "value": 0.05,
+          "unit": "A"
+        },
+        "delay_ps": 2000000000,
+        "width_ps": 1000000000,
+        "period_ps": 5000000000
+      }
+    }
+  ]
+}

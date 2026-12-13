@@ -41,6 +41,9 @@ pub(crate) struct Circuit {
     ///
     /// [`Draw`]: orbe_model::Draw
     pub(crate) linear: bool,
+    /// The capacitors that step as one rail island. A session sets it once it knows its stores.
+    #[cfg(feature = "rail-island")]
+    pub(crate) rail: crate::rail::Rail,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -134,6 +137,8 @@ impl Circuit {
             nonlinear_parts,
             draw_actives,
             linear,
+            #[cfg(feature = "rail-island")]
+            rail: crate::rail::Rail::default(),
         };
         let watches = circuit
             .chips()
@@ -398,6 +403,9 @@ pub(crate) struct Integration<'h> {
     pub(crate) previous: &'h Solution,
     /// `None` for backward Euler, whose `c[2]` is 0.
     pub(crate) before: Option<&'h Solution>,
+    /// The rail island's companion, which its stores take in place of the formula's.
+    #[cfg(feature = "rail-island")]
+    pub(crate) island: Option<&'h crate::rail::Stamped<'h>>,
 }
 
 impl Integration<'_> {

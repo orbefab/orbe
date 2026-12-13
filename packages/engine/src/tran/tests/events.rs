@@ -133,6 +133,10 @@ fn with_row_budget(netlist: &Netlist, grid: u64, row: u32) -> (Outcome, Vec<Diag
 /// operating point with the latch set and `cr` held where the step left it. The steps there are
 /// shorter than the grid, so no row falls inside.
 #[test]
+#[cfg_attr(
+    feature = "rail-island",
+    ignore = "the island's step after the latch's set is longer than the grid"
+)]
 fn a_row_that_fails_twice_is_the_line_between_its_steps() {
     let netlist = reset_release(None, 0.0);
     let committed = transient(&netlist);

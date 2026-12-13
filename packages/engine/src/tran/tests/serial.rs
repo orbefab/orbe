@@ -412,6 +412,10 @@ fn analog_serial_with_a_reset_dip(fall: Time) -> Vec<u8> {
 /// first crosses 2.1 V, with 12.1 kohm and 50 nF, for a dip of a few uV that starts 2 us before
 /// the end, which leaves the reset its synchronizer's cycles.
 #[test]
+#[cfg_attr(
+    feature = "rail-island",
+    ignore = "the dip's level was searched to a few uV on BDF2's steps"
+)]
 fn a_reset_that_dips_over_a_stop_bit_end_drops_the_byte() {
     let end = alone(
         &analog_serial(),

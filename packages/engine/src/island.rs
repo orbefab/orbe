@@ -64,19 +64,23 @@
 //! inside the step and the picosecond it crosses a level, so ratings and the envelope see what
 //! happened between two landings that may be milliseconds apart.
 
-// The step loop does not take the island yet, so only its tests call it.
+// Only the step loop with `rail-island` on and the tests call it.
 #![cfg_attr(not(test), allow(dead_code))]
 
 mod block;
-mod dense;
+pub(crate) mod dense;
+pub(crate) mod lanes;
 mod modes;
 pub(crate) mod path;
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
+
 use path::Path;
 
 use block::Block;
+pub(crate) use lanes::{Lanes, MOST};
 use modes::{Modes, Scalars};
 
 /// `1 / j!`, for the block form's Taylor polynomials and the modal form's series.
@@ -131,14 +135,14 @@ pub(crate) enum History<'a> {
 #[derive(Clone, Debug)]
 pub(crate) struct Companion<'s> {
     pub(crate) conductance: &'s [f64],
-    pub(crate) source: Vec<f64>,
+    pub(crate) source: Lanes,
 }
 
 /// A step's local truncation error on each store, in the state's units, and the order its error
 /// grows with: 1 on a segment's first two steps and 2 after them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Error {
-    pub(crate) by_store: Vec<f64>,
+    pub(crate) by_store: Lanes,
     pub(crate) order: u32,
 }
 
@@ -161,7 +165,7 @@ struct Fit {
     /// `A = -C^-1 Y`.
     a: Vec<f64>,
     /// `Some` when `Y` is symmetric and its modes settled.
-    modes: Option<Modes>,
+    modes: Option<Arc<Modes>>,
 }
 
 /// One step of `h` on the fit.
@@ -174,16 +178,22 @@ struct Stepped {
 }
 
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "an island holds one, and its scalars in place cost no allocation per step size"
+)]
 enum Kind {
-    Modes { modes: Modes, scalars: Scalars },
+    Modes { modes: Arc<Modes>, scalars: Scalars },
     Block(Block),
 }
 
 impl Island {
-    /// An island of stores with these capacitances. `None` unless there is at least one and each
-    /// is finite and above 0.
+    /// An island of stores with these capacitances. `None` unless there are at least one and at
+    /// most [`MOST`], and each is finite and above 0.
     pub(crate) fn new(farad: Vec<f64>) -> Option<Island> {
-        let held = !farad.is_empty() && farad.iter().all(|&c| c > 0.0 && c.is_finite());
+        let held = !farad.is_empty()
+            && farad.len() <= MOST
+            && farad.iter().all(|&c| c > 0.0 && c.is_finite());
         held.then_some(Island {
             farad,
             block_only: false,
@@ -266,7 +276,8 @@ impl Island {
             a,
             modes: (symmetric && !self.block_only)
                 .then(|| Modes::new(&self.farad, y))
-                .flatten(),
+                .flatten()
+                .map(Arc::new),
         }
     }
 }
@@ -300,15 +311,15 @@ impl<'s> Step<'s> {
     }
 
     /// How the drive moved from `from` to `to`: `(to' - from') - A (to - from)`.
-    fn drive_change(&self, from: Point<'_>, to: Point<'_>) -> Vec<f64> {
+    fn drive_change(&self, from: Point<'_>, to: Point<'_>) -> Lanes {
         let k = self.k();
-        let moved: Vec<f64> = to
+        let moved: Lanes = to
             .state
             .iter()
             .zip(from.state)
             .map(|(t, f)| t - f)
             .collect();
-        let mut out = vec![0.0; k];
+        let mut out = Lanes::filled(k);
         dense::apply(k, &self.fit.a, &moved, &mut out);
         for (out, (t, f)) in out.iter_mut().zip(to.slope.iter().zip(from.slope)) {
             *out = (t - f) - *out;
@@ -323,17 +334,17 @@ impl<'s> Step<'s> {
             return None;
         }
         let k = self.k();
-        let source: Vec<f64> = match &self.stepped.kind {
+        let source: Lanes = match &self.stepped.kind {
             Kind::Modes { modes, scalars } => {
                 let y0 = modes.to_modes(start.state);
                 let s0 = modes.to_modes(start.slope);
-                let r: Vec<f64> = (0..k)
+                let r: Lanes = (0..k)
                     .map(|m| scalars.g[m] * y0[m] + scalars.q[m] * s0[m])
                     .collect();
                 modes.to_charges(&r).iter().map(|s| -s).collect()
             }
             Kind::Block(block) => {
-                let (mut held, mut moving) = (vec![0.0; k], vec![0.0; k]);
+                let (mut held, mut moving) = (Lanes::filled(k), Lanes::filled(k));
                 dense::apply(k, &self.stepped.conductance, start.state, &mut held);
                 dense::apply(k, &block.m, start.slope, &mut moving);
                 held.iter().zip(&moving).map(|(h, m)| -(h + m)).collect()
@@ -381,7 +392,7 @@ impl<'s> Step<'s> {
                 let (h, h1) = (change.1, earlier.1);
                 let curve = curvature(&change, &earlier);
                 let reach = h + h1 + earliest.1;
-                let turn: Vec<f64> = curve
+                let turn: Lanes = curve
                     .iter()
                     .zip(curvature(&earlier, &earliest))
                     .map(|(c, b)| (c - b) / reach)
@@ -389,14 +400,14 @@ impl<'s> Step<'s> {
                 // On the cubic through the four values, `q(s) = curve + turn (s + h1)`.
                 let bent = self.bent(&curve, false).0;
                 let (bent_turn, twisted) = self.bent(&turn, true);
-                let held_at = |s: f64| -> Vec<f64> {
+                let held_at = |s: f64| -> Lanes {
                     bent.iter()
                         .zip(&bent_turn)
                         .map(|(b, t)| b + (s + h1) * t)
                         .collect()
                 };
                 let (at_start, at_end) = (held_at(0.0), held_at(h));
-                let cubic: Vec<f64> = at_start
+                let cubic: Lanes = at_start
                     .iter()
                     .zip(twisted.iter().flatten())
                     .map(|(s, t)| s + t)
@@ -409,7 +420,7 @@ impl<'s> Step<'s> {
 
     /// `h (phi1 - phi2) v`: the step's error under a drive that moves by `v` at its start and
     /// then holds, in the step's basis.
-    fn held(&self, v: &[f64]) -> Vec<f64> {
+    fn held(&self, v: &[f64]) -> Lanes {
         let k = self.k();
         match &self.stepped.kind {
             Kind::Modes { modes, scalars } => modes
@@ -419,7 +430,7 @@ impl<'s> Step<'s> {
                 .map(|(v, d)| v * d)
                 .collect(),
             Kind::Block(block) => {
-                let mut out = vec![0.0; k];
+                let mut out = Lanes::filled(k);
                 dense::apply(k, &block.d, v, &mut out);
                 out
             }
@@ -429,16 +440,22 @@ impl<'s> Step<'s> {
     /// `W2 v`, the step's error under a drive that departs from its chord by `s (s - h) v`, and
     /// with `twice` also `W3 v`, its error under one that departs by `s^2 (s - h) v`, in the
     /// step's basis.
-    fn bent(&self, v: &[f64], twice: bool) -> (Vec<f64>, Option<Vec<f64>>) {
+    fn bent(&self, v: &[f64], twice: bool) -> (Lanes, Option<Lanes>) {
         match &self.stepped.kind {
             Kind::Modes { modes, scalars } => {
                 let v = modes.to_modes(v);
-                let weigh = |weights: &[f64]| -> Vec<f64> {
+                let weigh = |weights: &[f64]| -> Lanes {
                     v.iter().zip(weights).map(|(v, w)| v * w).collect()
                 };
                 (weigh(&scalars.w2), twice.then(|| weigh(&scalars.w3)))
             }
-            Kind::Block(block) => block.ladder.bent(v, twice),
+            Kind::Block(block) => {
+                let (bent, twisted) = block.ladder.bent(v, twice);
+                (
+                    bent.into_iter().collect(),
+                    twisted.map(|t| t.into_iter().collect()),
+                )
+            }
         }
     }
 
@@ -448,8 +465,8 @@ impl<'s> Step<'s> {
     /// sum over the modes, which can cancel where no candidate cancels alike, and a fit a few
     /// percent off on each mode is then far off on the sum. So it takes, of the sums the modes'
     /// ranges allow, the one largest in magnitude. `None` when a candidate is not finite.
-    fn bound<V: AsRef<[f64]>>(&self, candidates: &[V]) -> Option<Vec<f64>> {
-        let mut range: Vec<(f64, f64)> = candidates[0].as_ref().iter().map(|&v| (v, v)).collect();
+    fn bound<V: AsRef<[f64]>>(&self, candidates: &[V]) -> Option<Lanes> {
+        let mut range: Lanes<(f64, f64)> = candidates[0].as_ref().iter().map(|&v| (v, v)).collect();
         for candidate in candidates {
             for (range, &v) in range.iter_mut().zip(candidate.as_ref()) {
                 if !v.is_finite() {
@@ -467,11 +484,44 @@ impl<'s> Step<'s> {
             Kind::Modes { modes, .. } => modes.span(&range),
             Kind::Block(_) => range,
         };
-        let by_store: Vec<f64> = range
+        let by_store: Lanes = range
             .iter()
             .map(|&(lo, hi)| if lo.abs() > hi.abs() { lo } else { hi })
             .collect();
         by_store.iter().all(|e| e.is_finite()).then_some(by_store)
+    }
+
+    /// Each store's state over the step, from its start to its end, lies in its range here.
+    /// Each mode's coordinate has a slope that moves monotonically over a step, so the
+    /// coordinate turns at most once, and past the nearer of its ends by at most the step times
+    /// the lesser of its slopes at the two ends. A store's range is the sum of the modes'.
+    /// `None` in the block form, or for a point that is not finite.
+    pub(crate) fn reach(&self, start: Point<'_>, end: Point<'_>) -> Option<Lanes<(f64, f64)>> {
+        let Kind::Modes { modes, .. } = &self.stepped.kind else {
+            return None;
+        };
+        if !self.holds(start) || !self.holds(end) {
+            return None;
+        }
+        let h = self.stepped.h;
+        let (y0, z0) = (modes.to_modes(start.state), modes.to_modes(start.slope));
+        let (yh, zh) = (modes.to_modes(end.state), modes.to_modes(end.slope));
+        let ranges: Lanes<(f64, f64)> = (0..self.k())
+            .map(|m| {
+                let (lo, hi) = (y0[m].min(yh[m]), y0[m].max(yh[m]));
+                let past = z0[m].abs().min(zh[m].abs()) * h;
+                match (z0[m] > 0.0 && zh[m] < 0.0, z0[m] < 0.0 && zh[m] > 0.0) {
+                    (true, _) => (lo, hi + past),
+                    (_, true) => (lo - past, hi),
+                    _ => (lo, hi),
+                }
+            })
+            .collect();
+        let reach = modes.span(&ranges);
+        reach
+            .iter()
+            .all(|(lo, hi)| lo.is_finite() && hi.is_finite())
+            .then_some(reach)
     }
 
     /// The step's closed form from its start to its end, once its solve has landed. `None` for
@@ -481,7 +531,7 @@ impl<'s> Step<'s> {
             return None;
         }
         let h = self.stepped.h;
-        let rate: Vec<f64> = self
+        let rate: Lanes = self
             .drive_change(start, end)
             .iter()
             .map(|change| change / h)
@@ -491,9 +541,12 @@ impl<'s> Step<'s> {
         }
         let path = match &self.stepped.kind {
             Kind::Modes { modes, .. } => Path::modal(self.stepped.h_ps, modes, start, &rate),
-            Kind::Block(block) => {
-                Path::block(self.stepped.h_ps, (&self.fit.a, &block.ladder), start, rate)
-            }
+            Kind::Block(block) => Path::block(
+                self.stepped.h_ps,
+                (&self.fit.a, &block.ladder),
+                start,
+                rate.to_vec(),
+            ),
         };
         path.holds().then_some(path)
     }
@@ -505,7 +558,7 @@ fn seconds(ps: u64) -> f64 {
 
 /// The drive's second divided difference over two steps, from its change and the step's length
 /// on each, the later first.
-fn curvature((later, h): &(Vec<f64>, f64), (earlier, h1): &(Vec<f64>, f64)) -> Vec<f64> {
+fn curvature((later, h): &(Lanes, f64), (earlier, h1): &(Lanes, f64)) -> Lanes {
     later
         .iter()
         .zip(earlier)

@@ -527,6 +527,8 @@ mod tests {
                     coefficients: [1.0, -1.0, 0.0],
                     previous: &previous,
                     before: None,
+                    #[cfg(feature = "rail-island")]
+                    island: None,
                 }),
                 ..Conditions::NOMINAL
             };
@@ -830,6 +832,8 @@ mod tests {
                 coefficients: [1.0, -1.0, 0.0],
                 previous: &op.iterate.solution,
                 before: None,
+                #[cfg(feature = "rail-island")]
+                island: None,
             }),
             ..Conditions::NOMINAL
         };

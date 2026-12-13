@@ -5,6 +5,7 @@
 //! from the `libm` crate, which gives the same bits on every target.
 
 use super::INVERSE_FACTORIAL as FACTORIAL;
+use super::Lanes;
 use super::dense;
 
 /// Jacobi converges quadratically, so a 6 by 6 island settles in under ten sweeps. More than
@@ -67,29 +68,29 @@ impl Modes {
     }
 
     /// The modes' coordinates of a vector of the stores.
-    pub(super) fn to_modes(&self, v: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0; self.k];
+    pub(super) fn to_modes(&self, v: &[f64]) -> Lanes {
+        let mut out = Lanes::filled(self.k);
         dense::apply(self.k, &self.into, v, &mut out);
         out
     }
 
     /// The stores' vector of the modes' coordinates.
-    pub(super) fn to_stores(&self, v: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0; self.k];
+    pub(super) fn to_stores(&self, v: &[f64]) -> Lanes {
+        let mut out = Lanes::filled(self.k);
         dense::apply(self.k, &self.out, v, &mut out);
         out
     }
 
     /// `C x` of a stores' vector from its modes' coordinates `v`: `D Q v`, or `into^T v`.
-    pub(super) fn to_charges(&self, v: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0; self.k];
+    pub(super) fn to_charges(&self, v: &[f64]) -> Lanes {
+        let mut out = Lanes::filled(self.k);
         dense::apply_transposed(self.k, &self.into, v, &mut out);
         out
     }
 
     /// The least and the greatest of each store's value over the vectors whose coordinate on
     /// each mode `m` lies in `ranges[m]`, each mode taken on its own.
-    pub(super) fn span(&self, ranges: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    pub(super) fn span(&self, ranges: &[(f64, f64)]) -> Lanes<(f64, f64)> {
         let k = self.k;
         (0..k)
             .map(|i| {
@@ -110,14 +111,7 @@ impl Modes {
     /// step.
     pub(super) fn step(&self, h: f64) -> Option<(Scalars, Vec<f64>)> {
         let k = self.k;
-        let mut scalars = Scalars {
-            e: Vec::with_capacity(k),
-            w2: Vec::with_capacity(k),
-            w3: Vec::with_capacity(k),
-            d: Vec::with_capacity(k),
-            g: Vec::with_capacity(k),
-            q: Vec::with_capacity(k),
-        };
+        let mut scalars = Scalars::default();
         for &lambda in &self.lambda {
             let z = -lambda * h;
             let Phis {
@@ -145,7 +139,7 @@ impl Modes {
             }
         }
         let finite = [
-            &scalars.e,
+            &scalars.e[..],
             &scalars.w2,
             &scalars.w3,
             &scalars.d,
@@ -160,21 +154,21 @@ impl Modes {
 }
 
 /// One step's functions of `-l h` on each mode.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Scalars {
     /// `e^(-l h)`.
-    pub(super) e: Vec<f64>,
+    pub(super) e: Lanes,
     /// `h^3 (phi2 - 2 phi3)`, the error of a step under a drive that departs from its chord by
     /// `s (s - h)`.
-    pub(super) w2: Vec<f64>,
+    pub(super) w2: Lanes,
     /// `h^4 (2 phi3 - 6 phi4)`, the error under one that departs by `s^2 (s - h)`.
-    pub(super) w3: Vec<f64>,
+    pub(super) w3: Lanes,
     /// `h (phi1 - phi2)`.
-    pub(super) d: Vec<f64>,
+    pub(super) d: Lanes,
     /// The conductance, `phi1 / (h phi2)`, which is `1 / (h phi2) - l` without the cancellation.
-    pub(super) g: Vec<f64>,
+    pub(super) g: Lanes,
     /// `(phi1 - phi2) / phi2`, the source's weight on the drive at the step's start.
-    pub(super) q: Vec<f64>,
+    pub(super) q: Lanes,
 }
 
 /// `e^z`, `phi1(z) = (e^z - 1) / z`, `phi2(z) = (e^z - 1 - z) / z^2` and their difference.

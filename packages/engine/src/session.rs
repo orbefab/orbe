@@ -30,6 +30,8 @@ use crate::mna::Solver;
 use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton};
 use crate::observe::{self, Columns};
 use crate::op;
+#[cfg(feature = "rail-island")]
+use crate::rail;
 use crate::ratings::{Ratings, Sample, StepRows, SupplyMark, Timing};
 use crate::shortcut;
 use crate::step::Plan;
@@ -197,6 +199,9 @@ pub(crate) struct Accepted {
     /// Each guarded switch's state, `None` when no transistor may run as one. Boxed, so a step
     /// of a session that runs none moves no more than it did before the switches.
     switches: Option<Box<shortcut::Held>>,
+    /// What the rail island's next step reads: its fit here and the points before.
+    #[cfg(feature = "rail-island")]
+    island: rail::Past,
 }
 
 impl Accepted {
@@ -237,6 +242,15 @@ pub(crate) struct Landing {
     /// What the guards of a session that runs guarded switches made of the step. `None` in one
     /// that runs none.
     guarded: Option<Box<Guarded>>,
+    /// The rail island's stores took the formula, since the island refused the step.
+    #[cfg(feature = "rail-island")]
+    plain: bool,
+    /// The rail island's own error ratio and order, when it took the step.
+    #[cfg(feature = "rail-island")]
+    island: Option<(f64, u32)>,
+    /// The rail island's admittance, refitted on the landing's solve.
+    #[cfg(feature = "rail-island")]
+    y: Option<Vec<f64>>,
 }
 
 /// What the guards on the switches made of a step.
@@ -309,6 +323,11 @@ struct Restarting {
     /// The step converged only as backward Euler.
     euler: bool,
     reach: Time,
+    /// The rail island's own error ratio and order, and its admittance at the landing.
+    #[cfg(feature = "rail-island")]
+    island: Option<(f64, u32)>,
+    #[cfg(feature = "rail-island")]
+    y: Option<Vec<f64>>,
 }
 
 /// What a restart left: the point the next step starts from, each watch's level before the
@@ -736,6 +755,12 @@ impl Session {
         };
         let circuit = Circuit::with_actives(netlist, actives).map_err(fail)?;
         let stores = Stores::new(&circuit.netlist, &circuit.layout);
+        #[cfg(feature = "rail-island")]
+        let circuit = {
+            let mut circuit = circuit;
+            circuit.rail = rail::Rail::select(&circuit.netlist, &circuit.layout, &stores);
+            circuit
+        };
         let across = crate::topology::sources_across_capacitance(&circuit.netlist, &circuit.layout);
         let start = Iterate::initial(&circuit);
         let mut solver = Solver::new(&circuit.layout);
@@ -823,6 +848,8 @@ impl Session {
             reach: Time::ZERO,
             cycles,
             switches: held,
+            #[cfg(feature = "rail-island")]
+            island: rail::Past::default(),
         };
         let stats = RunStats {
             start_iterations: solver.solves.total(),
@@ -1652,6 +1679,8 @@ impl Session {
             reach: from.reach,
             cycles: from.cycles.clone(),
             switches: Some(Box::new(left.open())),
+            #[cfg(feature = "rail-island")]
+            island: rail::Past::default(),
         };
         // Newton iterations over every stalled attempt since the last step, as a run counts them.
         let mut iterations = 0;
@@ -1664,7 +1693,7 @@ impl Session {
                 cores,
                 h,
                 &point.iterate,
-                false,
+                Formula::STEP,
                 self.budget.step,
             ) {
                 Ok(converged) => converged,
@@ -2092,6 +2121,9 @@ impl Session {
         let mut iterations = 0;
         let mut reach = accepted.reach;
         let mut euler = false;
+        // The rail island refused a step toward this landing, so its stores take the formula.
+        #[cfg(feature = "rail-island")]
+        let mut plain = false;
         let work = self.solver.work;
         let max_step = self.transient.max_step;
         let mut first = true;
@@ -2147,6 +2179,19 @@ impl Session {
             };
             let cores = self.actives.cores();
             let solves = self.solver.solves.total();
+            // The island takes the step only when it can: with a fit at `from` and a step its
+            // math takes. Otherwise its stores take the formula, as every store does today.
+            #[cfg(feature = "rail-island")]
+            if !plain && !euler && !circuit.rail.ready(&from.island, h) {
+                plain = true;
+            }
+            #[cfg(feature = "rail-island")]
+            let island = !plain && !euler && !circuit.rail.is_empty();
+            let formula = Formula {
+                euler,
+                #[cfg(feature = "rail-island")]
+                plain,
+            };
             let tried = attempt(
                 circuit,
                 &mut self.solver,
@@ -2154,15 +2199,19 @@ impl Session {
                 cores,
                 h,
                 &from.iterate,
-                euler,
+                formula,
                 self.budget.step,
             );
             let solved = self.solver.solves.total() - solves;
             let fault = match tried {
                 Ok(converged) => {
                     let past = if euler { &Past::Start } else { &from.past };
-                    let error = match from.switches().skip.is_empty() {
-                        true => lte::error(
+                    #[cfg(not(feature = "rail-island"))]
+                    let skipped = false;
+                    #[cfg(feature = "rail-island")]
+                    let skipped = island;
+                    let error = match (from.switches().skip.is_empty(), skipped) {
+                        (true, false) => lte::error(
                             &self.stores,
                             past,
                             from.at,
@@ -2171,7 +2220,7 @@ impl Session {
                             (&converged.iterate.solution, &converged.moved),
                             &from.ranges,
                         ),
-                        false => lte::error_skipping(
+                        (false, false) => lte::error_skipping(
                             &self.stores,
                             past,
                             from.at,
@@ -2181,6 +2230,57 @@ impl Session {
                             &from.ranges,
                             &from.switches().skip,
                         ),
+                        #[cfg(feature = "rail-island")]
+                        (_, true) => {
+                            let skip = rail::skip(circuit.rail.mask(), &from.switches().skip);
+                            lte::error_skipping(
+                                &self.stores,
+                                past,
+                                from.at,
+                                &from.iterate.solution,
+                                h,
+                                (&converged.iterate.solution, &converged.moved),
+                                &from.ranges,
+                                &skip,
+                            )
+                        }
+                        #[cfg(not(feature = "rail-island"))]
+                        (_, true) => unreachable!("only the rail island skips its stores"),
+                    };
+                    // The island's own error, over each member's tolerance. A refusal takes the
+                    // step again with its stores on the formula.
+                    #[cfg(feature = "rail-island")]
+                    let (error, island_error) = match island {
+                        false => (error, None),
+                        true => match circuit.rail.error(
+                            &from.island,
+                            (from.at, &from.iterate.solution),
+                            h,
+                            &converged.iterate.solution,
+                        ) {
+                            None => {
+                                plain = true;
+                                continue;
+                            }
+                            Some(by_store) => {
+                                let (ratio, worst) = circuit.rail.ratio(
+                                    &self.stores,
+                                    &by_store.by_store,
+                                    from.at,
+                                    (&converged.iterate.solution, &converged.moved),
+                                    &from.ranges,
+                                );
+                                let merged = match ratio > error.ratio {
+                                    true => lte::Error {
+                                        ratio,
+                                        worst,
+                                        order: by_store.order,
+                                    },
+                                    false => error,
+                                };
+                                (merged, Some((ratio, by_store.order)))
+                            }
+                        },
                     };
                     // A step of 1 ps is accepted whatever its error.
                     if error.ratio > 1.0 && h > 1 {
@@ -2215,7 +2315,11 @@ impl Session {
                                     cores,
                                     h,
                                     &from.iterate,
-                                    false,
+                                    Formula {
+                                        euler: false,
+                                        #[cfg(feature = "rail-island")]
+                                        plain,
+                                    },
                                     self.budget.probe,
                                 )
                             },
@@ -2262,6 +2366,12 @@ impl Session {
                             }
                         }
                     }
+                    // The next step's island fits on this landing's solve, the last one solved.
+                    #[cfg(feature = "rail-island")]
+                    let y = match circuit.rail.due(&from.island) {
+                        true => circuit.rail.refit(&mut self.solver, circuit.layout.size()),
+                        false => None,
+                    };
                     return Ok(Landing {
                         h,
                         at,
@@ -2282,6 +2392,12 @@ impl Session {
                                 samples,
                             })
                         }),
+                        #[cfg(feature = "rail-island")]
+                        plain,
+                        #[cfg(feature = "rail-island")]
+                        island: island_error,
+                        #[cfg(feature = "rail-island")]
+                        y,
                     });
                 }
                 Err(Failure::Singular { row }) => {
@@ -2368,8 +2484,33 @@ impl Session {
             to: &landing,
             probes: Cell::new(Probes::default()),
         };
+        // The rows where an island store turns inside the step, which the envelope and the
+        // ratings sample as they sample a landing.
+        #[cfg(feature = "rail-island")]
+        let turns: Vec<(Time, Vec<Finite>)> = match landing.island {
+            None => Vec::new(),
+            Some(_) => (self.circuit.rail)
+                .turns(
+                    &accepted.island,
+                    (accepted.at, &accepted.iterate.solution),
+                    landing.at.as_ps() - accepted.at.as_ps(),
+                    (
+                        &landing.converged.iterate.solution,
+                        &landing.converged.moved,
+                    ),
+                    (&self.stores, &accepted.ranges),
+                )
+                .into_iter()
+                .filter_map(|at| match span.probe(at) {
+                    Probed::Solved(row) => Some((at, row)),
+                    Probed::Interpolated(_) => None,
+                })
+                .collect(),
+        };
+        #[cfg(not(feature = "rail-island"))]
+        let turns: Vec<(Time, Vec<Finite>)> = Vec::new();
         let landed = match &mut self.record {
-            Some(record) => record.landed(&span),
+            Some(record) => record.landed(&span, &turns),
             None => Ok(()),
         };
         let probes = span.probes.get();
@@ -2382,6 +2523,18 @@ impl Session {
         // accepted chip states. A rating that turned inside the step finds where in rows solved
         // there.
         let mut rows = SpanRows::new(&span);
+        #[cfg(feature = "rail-island")]
+        for (at, row) in &turns {
+            self.ratings.sample_temperatures(
+                *at,
+                row,
+                self.circuit.netlist.world(),
+                Some(&mut rows),
+            );
+            self.ratings
+                .sample_in(*at, row, self.actives.cores(), &accepted.chips, &mut rows);
+            rows.after = Some((*at, row));
+        }
         self.ratings.sample_temperatures(
             landing.at,
             &landing.row,
@@ -2397,6 +2550,18 @@ impl Session {
         );
         self.stats.rating_probes += rows.probes;
         self.stats.rating_iterations += rows.iterations;
+        #[cfg(feature = "island-check")]
+        if landing.island.is_some() {
+            check_island(
+                &self.circuit,
+                &self.solver,
+                &self.stores,
+                &accepted,
+                self.actives.cores(),
+                &landing,
+                (self.transient.max_step, self.budget.step),
+            );
+        }
         self.inputs.sample(
             landing.at,
             &landing.row,
@@ -2450,6 +2615,12 @@ impl Session {
             limit: _,
             estimated: _,
             guarded: _,
+            #[cfg(feature = "rail-island")]
+                plain: _,
+            #[cfg(feature = "rail-island")]
+            island,
+            #[cfg(feature = "rail-island")]
+            y,
         } = landing;
         let circuit = &self.circuit;
         let stores = &self.stores;
@@ -2490,6 +2661,10 @@ impl Session {
                 cut,
                 euler,
                 reach,
+                #[cfg(feature = "rail-island")]
+                island,
+                #[cfg(feature = "rail-island")]
+                y,
             };
             match self.restart(accepted, landing, None, Some(to)) {
                 Ok(restarted) => (
@@ -2547,6 +2722,17 @@ impl Session {
                     &ends,
                 ))
             });
+            #[cfg(feature = "rail-island")]
+            let island = match euler {
+                true => circuit.rail.start(&accepted.island, y),
+                false => circuit.rail.advance(
+                    &accepted.island,
+                    (accepted.at, &accepted.iterate.solution),
+                    keep(self.plan),
+                    y,
+                    None,
+                ),
+            };
             let mut next = Accepted {
                 at,
                 past: if euler {
@@ -2565,6 +2751,8 @@ impl Session {
                 reach,
                 cycles,
                 switches: switch_state,
+                #[cfg(feature = "rail-island")]
+                island,
             };
             // A switch that holds both its edges enters at a point that is not a restart.
             if let Some(switches) = &self.switches {
@@ -2653,6 +2841,10 @@ impl Session {
             cut,
             euler,
             reach,
+            #[cfg(feature = "rail-island")]
+            island,
+            #[cfg(feature = "rail-island")]
+            y,
         } = landing;
         let circuit = &self.circuit;
         let stores = &self.stores;
@@ -2752,6 +2944,17 @@ impl Session {
             },
         };
         self.stats.guessed += u64::from(held.guessed);
+        // What the edge did to the island, read on the restart's own solve, the last one solved.
+        #[cfg(feature = "rail-island")]
+        let edge = match scheduled || euler {
+            true => None,
+            false => Some(circuit.rail.edge(
+                &accepted.island,
+                y.as_deref(),
+                &mut self.solver,
+                circuit.layout.size(),
+            )),
+        };
         // A restart whose chips settled elsewhere teaches nothing about the chips it
         // started with.
         if !held.image_changed && restarted_chips.is_some_and(|chips| chips == held.chips) {
@@ -2792,7 +2995,18 @@ impl Session {
         // A restart that moved no store's slope keeps the segment and its step. A segment a
         // scheduled edge starts takes `EDGE_STEP`, up to its breakpoint 1 ns after the
         // edge. One a chip or a core starts takes what its stores allow, at least that.
+        #[cfg(not(feature = "rail-island"))]
         let smooth = stores.smooth(&converged.iterate.solution, &held.iterate.solution);
+        // The island carries its own past across an edge that left its admittance as it was, so
+        // there only the other stores' slopes start a segment, and its stores set no first step.
+        #[cfg(feature = "rail-island")]
+        let across: &[bool] = match edge {
+            Some(rail::Edge::Drive) => circuit.rail.mask(),
+            _ => &[],
+        };
+        #[cfg(feature = "rail-island")]
+        let smooth =
+            stores.smooth_except(&converged.iterate.solution, &held.iterate.solution, across);
         let ranges = ranges.with(stores, &held.iterate.solution);
         // A device capacitance whose slope a chip's or a core's edge moved is held to its
         // charge while it answers that edge.
@@ -2818,18 +3032,48 @@ impl Session {
             }
             (false, true) => Plan::RESTART,
             (false, false) => {
+                #[cfg(not(feature = "rail-island"))]
                 let (estimate, store) = stores.restart_step(
                     (&converged.iterate.solution, &held.iterate.solution),
                     (&accepted.iterate.solution, landed as f64 / 1e12),
                     &ranges,
                     at,
                 );
+                // The island asks for the step its own error last allowed.
+                #[cfg(feature = "rail-island")]
+                let (estimate, store) = stores.restart_step_except(
+                    (&converged.iterate.solution, &held.iterate.solution),
+                    (&accepted.iterate.solution, landed as f64 / 1e12),
+                    &ranges,
+                    at,
+                    across,
+                );
                 if let Some(store) = store {
                     self.leaders.restart_pacing[store] += 1;
                 }
                 self.estimated = !euler;
+                #[cfg(feature = "rail-island")]
+                let estimate = match island {
+                    Some((ratio, order)) if h == plan.h && !cut => {
+                        estimate.min(Plan::accepted(h, ratio, order, transient.max_step).h)
+                    }
+                    Some(_) => estimate.min(plan.h),
+                    None => estimate,
+                };
                 Plan::driven(estimate, transient.max_step)
             }
+        };
+        #[cfg(feature = "rail-island")]
+        let island = match edge {
+            None => circuit.rail.start(&accepted.island, y),
+            Some(rail::Edge::Drive) => circuit.rail.advance(
+                &accepted.island,
+                (accepted.at, &accepted.iterate.solution),
+                keep(self.plan),
+                y,
+                Some((&converged.iterate.solution, &held.iterate.solution)),
+            ),
+            Some(rail::Edge::Network(after)) => circuit.rail.start(&accepted.island, after.or(y)),
         };
         let past = match smooth && !euler {
             true => accepted
@@ -2863,6 +3107,8 @@ impl Session {
             reach,
             cycles,
             switches: switch_state,
+            #[cfg(feature = "rail-island")]
+            island,
         };
         let until = edges.as_ref().map(|&(_, until)| until);
         // A call that stands inside the edges the switches flipped through holds the
@@ -2984,7 +3230,11 @@ impl Span<'_> {
             self.cores,
             h,
             start,
-            false,
+            Formula {
+                euler: false,
+                #[cfg(feature = "rail-island")]
+                plain: self.to.plain,
+            },
             self.budget,
         );
         let row = converged
@@ -3012,6 +3262,9 @@ impl Span<'_> {
 /// for the other ratings of the same step. None is solved until a rating asks.
 struct SpanRows<'a, 's> {
     span: &'a Span<'s>,
+    /// The last row sampled inside the span, which the next sample's search starts from.
+    #[cfg(feature = "rail-island")]
+    after: Option<(Time, &'a [Finite])>,
     /// Each row asked for, `None` where both solves failed.
     solved: Vec<(Time, Option<Vec<Finite>>)>,
     /// Rows solved, and their Newton iterations.
@@ -3023,6 +3276,8 @@ impl<'a, 's> SpanRows<'a, 's> {
     fn new(span: &'a Span<'s>) -> Self {
         SpanRows {
             span,
+            #[cfg(feature = "rail-island")]
+            after: None,
             solved: Vec::new(),
             probes: 0,
             iterations: 0,
@@ -3032,10 +3287,18 @@ impl<'a, 's> SpanRows<'a, 's> {
 
 impl StepRows for SpanRows<'_, '_> {
     fn start(&self) -> Time {
+        #[cfg(feature = "rail-island")]
+        if let Some((at, _)) = self.after {
+            return at;
+        }
         self.span.from.at
     }
 
     fn start_row(&self) -> &[Finite] {
+        #[cfg(feature = "rail-island")]
+        if let Some((_, row)) = self.after {
+            return row;
+        }
         &self.span.from.row
     }
 
@@ -3194,8 +3457,28 @@ fn line(from: (Time, &[Finite]), to: (Time, &[Finite]), at: Time) -> Vec<Finite>
         .collect()
 }
 
-/// One step of `h` ps from `from`. `euler` uses backward Euler. Otherwise the step uses the
-/// formula `from`'s past gives. `from` is only read, so a retry calls this again.
+/// How a step's stores see the past.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Formula {
+    /// Backward Euler for every store.
+    pub(crate) euler: bool,
+    /// The rail island's stores take the formula too, as when the island refused the step.
+    #[cfg(feature = "rail-island")]
+    pub(crate) plain: bool,
+}
+
+impl Formula {
+    /// The formula `from`'s past gives, and the rail island's step for its stores.
+    pub(crate) const STEP: Formula = Formula {
+        euler: false,
+        #[cfg(feature = "rail-island")]
+        plain: false,
+    };
+}
+
+/// One step of `h` ps from `from`. `formula.euler` uses backward Euler. Otherwise the step uses
+/// the formula `from`'s past gives, and the rail island's step for its stores unless
+/// `formula.plain`. `from` is only read, so a retry calls this again.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn attempt(
     circuit: &Circuit,
@@ -3204,19 +3487,182 @@ pub(crate) fn attempt(
     cores: &[active::Core],
     h: u64,
     start: &Iterate,
-    euler: bool,
+    formula: Formula,
     budget: u32,
 ) -> Result<Converged, Failure> {
-    let past = if euler { &Past::Start } else { &from.past };
+    let past = if formula.euler {
+        &Past::Start
+    } else {
+        &from.past
+    };
+    #[cfg(feature = "rail-island")]
+    let stamped = match formula.euler || formula.plain {
+        true => None,
+        false => circuit
+            .rail
+            .companion(&from.island, &from.iterate.solution, h),
+    };
+    #[cfg_attr(not(feature = "rail-island"), allow(unused_mut))]
+    let mut integration = past.integration(from.at, &from.iterate.solution, h);
+    #[cfg(feature = "rail-island")]
+    {
+        integration.island = stamped.as_ref();
+    }
     let conditions = Conditions {
         at: Time::from_ps(from.at.as_ps() + h),
-        history: History::Step(past.integration(from.at, &from.iterate.solution, h)),
+        history: History::Step(integration),
         chips: &from.chips,
         cores,
         dropped: &from.switches().dropped,
         ..Conditions::NOMINAL
     };
     newton(circuit, solver, &conditions, start.clone(), budget)
+}
+
+/// How far apart the island's landing and plain BDF2's may be, over a member's tolerance and
+/// per tolerance of error plain BDF2's steps estimate they made between them. Each of them is
+/// held to its tolerance on its own step, and a chain of them adds up its errors, so it is
+/// plain BDF2 that lands the further off the closed form.
+#[cfg(feature = "island-check")]
+const AGREE: f64 = 2.0;
+
+/// The equal plain BDF2 steps that settle a step where the island and plain BDF2 disagree.
+#[cfg(feature = "island-check")]
+const FINE: u64 = 2000;
+
+/// Takes the island's step from `from` to `to` again in plain BDF2 steps, each held to its
+/// tolerance as every step is, on a scratch solver and with the drive the step was solved with.
+/// Where each member lands within [`AGREE`] times the steps' summed error of the island's
+/// landing, the step passes. Otherwise [`FINE`] equal steps take it once more, and it panics
+/// unless the island lands no further from them than plain BDF2 does, or than that bound. A step
+/// either path took only because 1 ps is taken whatever its error, a sub-step that cannot
+/// converge at 1 ps, an equal step that cannot converge, or a step of 1 ps the two disagree on,
+/// leaves the step unchecked.
+#[cfg(feature = "island-check")]
+fn check_island(
+    circuit: &Circuit,
+    solver: &Solver,
+    stores: &Stores,
+    from: &Accepted,
+    cores: &[active::Core],
+    to: &Landing,
+    (max_step, budget): (u64, u32),
+) {
+    if to.island.is_none_or(|(ratio, _)| ratio > 1.0) {
+        return;
+    }
+    let end = to.at.as_ps();
+    let mut solver = solver.scratch();
+    let mut made = 1.0;
+    let mut at = from.clone();
+    let mut h = Plan::RESTART.h;
+    let plain = Formula {
+        euler: false,
+        plain: true,
+    };
+    while at.at.as_ps() < end {
+        let step = h.min(end - at.at.as_ps());
+        let tried = attempt(
+            circuit,
+            &mut solver,
+            &at,
+            cores,
+            step,
+            &at.iterate,
+            plain,
+            budget,
+        );
+        let Ok(converged) = tried else {
+            if step == 1 {
+                return;
+            }
+            h = (step / 4).max(1);
+            continue;
+        };
+        let error = lte::error(
+            stores,
+            &at.past,
+            at.at,
+            &at.iterate.solution,
+            step,
+            (&converged.iterate.solution, &converged.moved),
+            &at.ranges,
+        );
+        if error.ratio > 1.0 {
+            if step == 1 {
+                return;
+            }
+            h = Plan::rejected(step, error.ratio, error.order).h;
+            continue;
+        }
+        made += error.ratio;
+        h = Plan::accepted(step, error.ratio, error.order, max_step).h;
+        let past = std::mem::replace(&mut at.past, Past::Start);
+        at.past = past.advance(
+            at.at,
+            at.iterate.solution.clone(),
+            step.saturating_mul(2) >= h,
+        );
+        at.ranges = at.ranges.with(stores, &converged.iterate.solution);
+        at.at = Time::from_ps(at.at.as_ps() + step);
+        at.iterate = converged.iterate;
+    }
+    let landed = &to.converged;
+    let next = (&landed.iterate.solution, &landed.moved[..]);
+    let (apart, _) = circuit.rail.apart(
+        stores,
+        (&landed.iterate.solution, &at.iterate.solution),
+        to.at,
+        next,
+        &from.ranges,
+    );
+    let total = end - from.at.as_ps();
+    // A step of 1 ps has no shorter steps to settle it.
+    if apart <= AGREE * made || total == 1 {
+        return;
+    }
+    // On a drive that turns within a nanosecond plain BDF2's estimate can fall under its own
+    // error too, so a run of `FINE` equal steps tells which of the two is off.
+    let mut fine = from.clone();
+    let steps = FINE.min(total);
+    for n in 1..=steps {
+        let step = from.at.as_ps() + total * n / steps - fine.at.as_ps();
+        let tried = attempt(
+            circuit,
+            &mut solver,
+            &fine,
+            cores,
+            step,
+            &fine.iterate,
+            plain,
+            budget,
+        );
+        let Ok(converged) = tried else {
+            return;
+        };
+        let past = std::mem::replace(&mut fine.past, Past::Start);
+        fine.past = past.advance(fine.at, fine.iterate.solution.clone(), true);
+        fine.at = Time::from_ps(fine.at.as_ps() + step);
+        fine.iterate = converged.iterate;
+    }
+    let off = |x: &crate::mna::Solution| {
+        (circuit.rail).apart(
+            stores,
+            (x, &fine.iterate.solution),
+            to.at,
+            next,
+            &from.ranges,
+        )
+    };
+    let (island, worst) = off(&landed.iterate.solution);
+    let (plain, _) = off(&at.iterate.solution);
+    assert!(
+        island <= plain.max(AGREE * made),
+        "the island's step from {:?} to {:?} lands {island} of store {worst:?}'s tolerance from \
+         {steps} equal steps, and plain BDF2's, whose steps made {made} of it, {plain}",
+        from.at,
+        to.at,
+    );
 }
 
 /// The guards on a step from `from` that landed at `at` on `row`, solved as `converged`: the
@@ -3442,6 +3888,8 @@ fn restart_holding(
         reach: from.reach,
         cycles: from.cycles.clone(),
         switches: Some(Box::new(held)),
+        #[cfg(feature = "rail-island")]
+        island: rail::Past::default(),
     })
 }
 

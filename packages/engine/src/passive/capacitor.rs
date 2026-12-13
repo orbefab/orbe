@@ -42,6 +42,21 @@ pub(crate) fn stamp_capacitor(
         },
         History::Restart { previous } => held(stamp, previous.node(a) - previous.node(b)),
         History::Step(step) => {
+            #[cfg(feature = "rail-island")]
+            if let Some(island) = step.island
+                && let Some(row) = island.row(stamp.layout.branch_row(stamp.part, k))
+            {
+                // The island's current reads every member's state. A member the fit leaves
+                // uncoupled reads an exact zero, kept off the matrix so it fills nothing.
+                let branch = crate::mna::Node::Row(stamp.layout.branch_row(stamp.part, k));
+                stamp.branch_row(a, b, k, 1.0, 0.0, row.source);
+                for ((&node, &sign), &g) in row.nodes.iter().zip(row.signs).zip(row.conductance) {
+                    if g != 0.0 {
+                        stamp.add(branch, crate::mna::Node::Row(node), -g * sign);
+                    }
+                }
+                return;
+            }
             let (g, rhs) = step.companion(capacitance, |x| x.node(a) - x.node(b));
             stamp.branch_row(a, b, k, 1.0, -g, rhs);
         }

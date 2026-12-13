@@ -1,0 +1,587 @@
+//! The rail island in the step loop: which stores take [`crate::island`]'s coupled exact step,
+//! the admittance each step refits, and the past its error reads.
+//!
+//! The island is every capacitor part with one end on ground, a parallel group counted once,
+//! whose other end is not held to ground by ideal voltage sources alone and has a DC path to
+//! ground through some part. A store held by sources cannot move apart from them, so it has no
+//! mode of its own, and its admittance would be infinite. A store with no DC path, as on a
+//! crystal pin, sees only `gmin`: no part drives it, so its step has no error to bound and the
+//! island would only carry it. The selection reads the netlist and nothing else.
+//!
+//! Each landing refits `Y`, the admittance the rest of the circuit shows the island, from the
+//! factorization of the landing's own solve: perturbing each island branch's right-hand side by
+//! one moves its states by `dv` and its currents by `di`, and the rest of the circuit gives
+//! `di = -Y dv` whatever the island's companion was, so `Y = -DI DV^-1`. A reciprocal
+//! neighbourhood gives a symmetric `Y`, which the factorization's rounding leaves a few ulps
+//! off. Each pair within `SYMMETRIC` of each other takes their mean, so such a `Y` takes the
+//! modal form. `Y` is then rounded to `KEPT_BITS` of mantissa, so a neighbourhood that does not
+//! change gives the same bits from step to step and the island's fit is reused.
+//!
+//! The island's error reads the drive at the two accepted points before a step's start. A
+//! restart at a chip's or a core's edge holds every state and moves the slopes. An edge that
+//! leaves `Y` as it was, as a draw that steps does, jumps the drive by the change of slope, and
+//! the drive then goes on along the curve it was on. So a restart refits `Y` on its own solve,
+//! and where `Y` held the island's past goes on across the edge, with each earlier
+//! slope moved by the jump, and its error keeps its order. An edge that moves `Y`, as a pin that
+//! lets go of a line does, sets the drive on a curve the past does not show, so there the island
+//! starts again from the new fit, with no past. It starts again too at t = 0, at a source's or a
+//! contact's edge, and after a step that converged only as backward Euler. Its stores take a
+//! segment's first step on the formula, as every store does, since that step's estimate is the
+//! one [`crate::island`] says can fall furthest under the truth. The second step's can too, and
+//! it is short: a scheduled edge's segment starts at 1 ns, and every step grows by at most 2.
+//!
+//! Every refusal of the island's math falls back to the step BDF2 takes today for that step.
+
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use orbe_model::Time;
+
+use crate::island::dense::Lu;
+use crate::island::path::Column;
+use crate::island::{Before, Error, Form, History, Island, Lanes, Point};
+use crate::lte::{Ranges, Stores};
+use crate::mna::{Layout, Node, Solution, Solver};
+use crate::netlist::{Model, Netlist};
+use crate::topology::{find, unite};
+
+/// How far apart, relative to the larger, two entries of `Y` across its diagonal may be and
+/// still be taken as one. The factorization leaves a reciprocal pair a few ulps apart.
+const SYMMETRIC: f64 = 1e-3;
+
+/// The mantissa bits `Y` keeps. Rounding it there moves it by under 3e-8 of itself, which the
+/// error estimate reads as drive like any misfit.
+const KEPT_BITS: u32 = 24;
+
+/// How far, relative to `Y`'s diagonal, an entry of `Y` may move across an edge for the island's
+/// past to go on across it. A refit of a neighbourhood the edge left as it was moves `Y` by under
+/// 1e-5, a few of its kept bits, and one whose pin let go of a line or took it moves `Y` by a
+/// tenth of its diagonal or more.
+const MOVED: f64 = 1e-5;
+
+/// The landings a fit serves before the next refit. A fit that has drifted from the circuit
+/// leaves its misfit in the drive, which the island's error reads, so a stale fit costs steps,
+/// never accuracy, while a refit costs `k` substitutions on each landing it runs on.
+const REFIT: u32 = 8;
+
+/// The island a run's stores form, or none.
+#[derive(Debug, Default)]
+pub(crate) struct Rail {
+    /// Each member's index in `Stores`, ascending.
+    members: Vec<usize>,
+    /// Each member's node row, its branch row, and the sign its state reads its node with.
+    nodes: Vec<usize>,
+    branches: Vec<usize>,
+    signs: Vec<f64>,
+    /// Whether each store in `Stores` is a member.
+    mask: Vec<bool>,
+    /// The members' capacitances and the fit and step last taken. A cache: a step from the same
+    /// bits of `Y` and `h` gives the same bits fitted afresh.
+    island: Option<RefCell<Island>>,
+}
+
+impl Rail {
+    /// The island of `stores`, as the module says.
+    pub(crate) fn select(netlist: &Netlist, layout: &Layout, stores: &Stores) -> Rail {
+        let index = |node: Node| match node {
+            Node::Ground => layout.size(),
+            Node::Row(row) => row,
+        };
+        let mut parent: Vec<usize> = (0..=layout.size()).collect();
+        for (_, part) in netlist.parts() {
+            if let Model::VoltageSource(source) = &part.model
+                && source.series_resistance.is_none()
+            {
+                let [p, n] = source.pins.map(Node::from);
+                unite(&mut parent, index(p), index(n));
+            }
+        }
+        let ground = find(&mut parent, layout.size());
+        let mut conducting: Vec<usize> = (0..=layout.size()).collect();
+        for (_, part) in netlist.parts() {
+            // A capacitor's own path is its hold at t = 0.
+            if matches!(part.model, Model::Capacitor(_)) {
+                continue;
+            }
+            let pins = part.model.pins();
+            for &(left, right) in part.model.dc_paths() {
+                let [left, right] = [pins[left], pins[right]].map(|net| index(Node::from(net)));
+                unite(&mut conducting, left, right);
+            }
+        }
+        let grounded = find(&mut conducting, layout.size());
+        let mut rail = Rail {
+            mask: vec![false; stores.len()],
+            ..Rail::default()
+        };
+        let mut farad = Vec::new();
+        for k in 0..stores.len() {
+            let Some((node, branch, size, sign)) = stores.grounded_part(k) else {
+                continue;
+            };
+            if find(&mut parent, node) == ground || find(&mut conducting, node) != grounded {
+                continue;
+            }
+            rail.members.push(k);
+            rail.nodes.push(node);
+            rail.branches.push(branch);
+            rail.signs.push(sign);
+            rail.mask[k] = true;
+            farad.push(size);
+        }
+        rail.island = Island::new(farad).map(RefCell::new);
+        if rail.island.is_none() {
+            rail.mask.fill(false);
+        }
+        rail
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.island.is_none()
+    }
+
+    /// Whether each store in `Stores` steps with the island.
+    pub(crate) fn mask(&self) -> &[bool] {
+        &self.mask
+    }
+
+    fn k(&self) -> usize {
+        self.members.len()
+    }
+
+    /// The island's states and slopes in `x`.
+    fn point(&self, x: &Solution) -> (Lanes, Lanes) {
+        let Some(island) = &self.island else {
+            return (Lanes::new(), Lanes::new());
+        };
+        let island = island.borrow();
+        let farad = island.farad();
+        let state = (self.nodes.iter().zip(&self.signs))
+            .map(|(&node, &sign)| sign * x.get(node))
+            .collect();
+        let slope = (self.branches.iter().zip(farad))
+            .map(|(&branch, &c)| x.get(branch) / c)
+            .collect();
+        (state, slope)
+    }
+
+    /// Whether a step from a point with past `past` refits on its landing: without a fit, at a
+    /// segment's start on a fit the island steps on, and once the fit has served [`REFIT`]
+    /// landings.
+    pub(crate) fn due(&self, past: &Past) -> bool {
+        let Some(y) = past.y.as_deref() else {
+            return self.island.is_some();
+        };
+        (past.earlier[0].is_none() && symmetric(self.k(), y)) || past.age + 1 >= REFIT
+    }
+
+    /// `Y` from the factorization of the last system `solver` solved, as the module says.
+    /// `None` without an island, when the memo answered that system, or when `DV` is singular
+    /// or a value is not finite.
+    pub(crate) fn refit(&self, solver: &mut Solver, size: usize) -> Option<Vec<f64>> {
+        self.island.as_ref()?;
+        let k = self.k();
+        let mut dv = vec![0.0; k * k];
+        let mut di = vec![0.0; k * k];
+        let mut b = vec![0.0; size];
+        for m in 0..k {
+            b[self.branches[m]] = 1.0;
+            let dx = solver.substitute(&b)?;
+            b[self.branches[m]] = 0.0;
+            for j in 0..k {
+                dv[j * k + m] = self.signs[j] * dx[self.nodes[j]];
+                di[j * k + m] = dx[self.branches[j]];
+            }
+        }
+        // `Y DV = -DI`, so `DV^T Y^T = -DI^T`, solved column by column of `Y^T`.
+        let dv_t: Vec<f64> = (0..k * k).map(|idx| dv[(idx % k) * k + idx / k]).collect();
+        let lu = Lu::new(k, &dv_t)?;
+        let minus_di_t: Vec<f64> = (0..k * k).map(|idx| -di[(idx % k) * k + idx / k]).collect();
+        let y_t = lu.solve_matrix(&minus_di_t);
+        let mut y: Vec<f64> = (0..k * k).map(|idx| y_t[(idx % k) * k + idx / k]).collect();
+        for i in 0..k {
+            for j in 0..i {
+                let (a, b) = (y[i * k + j], y[j * k + i]);
+                let scale = (y[i * k + i] * y[j * k + j]).abs().sqrt();
+                if (a - b).abs() <= SYMMETRIC * scale {
+                    let mean = 0.5 * (a + b);
+                    y[i * k + j] = mean;
+                    y[j * k + i] = mean;
+                }
+            }
+        }
+        for value in &mut y {
+            *value = round(*value);
+        }
+        y.iter().all(|y| y.is_finite()).then_some(y)
+    }
+
+    /// The companion of a step of `h_ps` from `at` on `x`. `None` without an island, without a
+    /// fit at `at`, or when the island's math refuses the step.
+    pub(crate) fn companion<'r>(
+        &'r self,
+        at: &Past,
+        x: &Solution,
+        h_ps: u64,
+    ) -> Option<Stamped<'r>> {
+        let y = at.y.as_deref()?;
+        let (state, slope) = self.point(x);
+        let mut island = self.island.as_ref()?.borrow_mut();
+        let step = island.step(y, h_ps)?;
+        let companion = step.companion(Point {
+            state: &state,
+            slope: &slope,
+        })?;
+        Some(Stamped {
+            rail: self,
+            conductance: companion.conductance.to_vec(),
+            source: companion.source,
+        })
+    }
+
+    /// The island's error on a step of `h_ps` from `from` at `at`, with past `past`, to `next`.
+    /// `None` without an island or a fit, or when the island's math refuses it.
+    pub(crate) fn error(
+        &self,
+        past: &Past,
+        (at, from): (Time, &Solution),
+        h_ps: u64,
+        next: &Solution,
+    ) -> Option<Error> {
+        let y = past.y.as_deref()?;
+        let (state, slope) = self.point(from);
+        let (end_state, end_slope) = self.point(next);
+        let mut island = self.island.as_ref()?.borrow_mut();
+        let step = island.step(y, h_ps)?;
+        fn before(earlier: &Earlier, to: Time) -> Before<'_> {
+            Before {
+                point: Point {
+                    state: &earlier.state,
+                    slope: &earlier.slope,
+                },
+                h_ps: to.as_ps() - earlier.at.as_ps(),
+            }
+        }
+        let history = match &past.earlier {
+            [None, _] => History::Start,
+            [Some(last), None] => History::One(before(last, at)),
+            [Some(last), Some(older)] => History::Two(before(last, at), before(older, last.at)),
+        };
+        step.error(
+            Point {
+                state: &state,
+                slope: &slope,
+            },
+            history,
+            Point {
+                state: &end_state,
+                slope: &end_slope,
+            },
+        )
+    }
+
+    /// The past after a step from `(at, from)` landed, with `y` fitted at its landing. `keep`
+    /// as [`crate::lte::Past::advance`] takes it. A restart at the landing, `held` after
+    /// `landed`, moves each earlier slope by the jump it gave the island.
+    pub(crate) fn advance(
+        &self,
+        past: &Past,
+        (at, from): (Time, &Solution),
+        keep: bool,
+        y: Option<Vec<f64>>,
+        restart: Option<(&Solution, &Solution)>,
+    ) -> Past {
+        if self.island.is_none() {
+            return Past::default();
+        }
+        let mut earlier = past.earlier;
+        if keep {
+            let (state, slope) = self.point(from);
+            earlier = [Some(Earlier { at, state, slope }), earlier[0]];
+        }
+        if let Some((landed, held)) = restart {
+            let (_, before) = self.point(landed);
+            let (_, after) = self.point(held);
+            for earlier in earlier.iter_mut().flatten() {
+                for ((slope, a), b) in earlier.slope.iter_mut().zip(&after).zip(&before) {
+                    *slope += a - b;
+                }
+            }
+        }
+        Past::after(past, y, earlier)
+    }
+
+    /// What a chip's or a core's edge did to the island: `Y` refitted on the factorization of
+    /// the last system `solver` solved, the restart's, against the fit at the landing, `y` or
+    /// else the one `past` holds, each entry within [`MOVED`] of the diagonal. A fit the island
+    /// takes no step on is not refitted, and its stores restart as every other store does.
+    pub(crate) fn edge(
+        &self,
+        past: &Past,
+        y: Option<&[f64]>,
+        solver: &mut Solver,
+        size: usize,
+    ) -> Edge {
+        let k = self.k();
+        if y.or(past.y.as_deref())
+            .is_some_and(|fit| !symmetric(k, fit))
+        {
+            return Edge::Network(None);
+        }
+        let after = self.refit(solver, size);
+        let held = |fit: &[f64], after: &[f64]| {
+            (0..k * k).all(|idx| {
+                let (i, j) = (idx / k, idx % k);
+                let scale = (after[i * k + i] * after[j * k + j]).abs().sqrt();
+                (fit[idx] - after[idx]).abs() <= MOVED * scale
+            })
+        };
+        match (y.or(past.y.as_deref()), &after) {
+            (Some(fit), Some(after)) if held(fit, after) => Edge::Drive,
+            _ => Edge::Network(after),
+        }
+    }
+
+    /// A past with no earlier point, keeping the fit at `y`, or the one `past` holds.
+    pub(crate) fn start(&self, past: &Past, y: Option<Vec<f64>>) -> Past {
+        Past::after(past, y, [None, None])
+    }
+
+    /// Whether the island can take a step of `h_ps` from a point with past `past`: it has a fit
+    /// there, an accepted point before it in its segment, and its math takes the step in the
+    /// modal form. The block form's error takes the largest of its fits on each store, and where
+    /// a fast mode and a slow one cancel on a store that falls far under the truth.
+    pub(crate) fn ready(&self, past: &Past, h_ps: u64) -> bool {
+        let (Some(island), Some(y), Some(_)) = (&self.island, past.y.as_deref(), &past.earlier[0])
+        else {
+            return false;
+        };
+        island
+            .borrow_mut()
+            .step(y, h_ps)
+            .is_some_and(|step| step.form() == Form::Modes)
+    }
+
+    /// The times strictly inside the island's step of `h_ps` from `from` at `at` to `next`
+    /// where a member's voltage turns past both its ends by more than its tolerance, earliest
+    /// first. A ratings sample or the envelope at the ends alone would miss such a turn. Each
+    /// member's range from [`crate::island::Step::reach`] rules most steps out without the
+    /// closed form. Empty without a fit, or where the island's math refuses the step.
+    pub(crate) fn turns(
+        &self,
+        past: &Past,
+        (at, from): (Time, &Solution),
+        h_ps: u64,
+        (next, moved): (&Solution, &[f64]),
+        (stores, ranges): (&Stores, &Ranges),
+    ) -> Vec<Time> {
+        let (Some(island), Some(y)) = (&self.island, past.y.as_deref()) else {
+            return Vec::new();
+        };
+        let (state, slope) = self.point(from);
+        let (end_state, end_slope) = self.point(next);
+        let mut island = island.borrow_mut();
+        let k = self.k();
+        let Some(step) = island.step(y, h_ps) else {
+            return Vec::new();
+        };
+        let start = Point {
+            state: &state,
+            slope: &slope,
+        };
+        let end = Point {
+            state: &end_state,
+            slope: &end_slope,
+        };
+        let to = Time::from_ps(at.as_ps() + h_ps);
+        let beyond = |m: usize, (lo, hi): (f64, f64)| {
+            let (a, b) = (state[m].min(end_state[m]), state[m].max(end_state[m]));
+            let past = (a - lo).max(hi - b).max(0.0);
+            stores.over(self.members[m], past, to, (next, moved), ranges) > 1.0
+        };
+        let reach = step.reach(start, end);
+        let wide: Vec<usize> = (0..k)
+            .filter(|&m| reach.as_ref().is_none_or(|reach| beyond(m, reach[m])))
+            .collect();
+        if wide.is_empty() {
+            return Vec::new();
+        }
+        let Some(path) = step.path(start, end) else {
+            return Vec::new();
+        };
+        let mut turns: Vec<Time> = wide
+            .into_iter()
+            .filter_map(|m| Some((m, path.extremes(&Column::state(k, m)?)?)))
+            .flat_map(|(m, extremes)| {
+                extremes
+                    .into_iter()
+                    .filter(move |turn| beyond(m, (turn.value, turn.value)))
+            })
+            .map(|turn| Time::from_ps(at.as_ps() + turn.at_ps))
+            .collect();
+        turns.sort_unstable();
+        turns.dedup();
+        turns
+    }
+
+    /// The worst member's error over its tolerance, as [`crate::lte::error`] reads a store's,
+    /// and that member's index in `Stores`, the first of any tie, `None` when every error is 0.
+    pub(crate) fn ratio(
+        &self,
+        stores: &Stores,
+        by_store: &[f64],
+        at: Time,
+        next: (&Solution, &[f64]),
+        ranges: &Ranges,
+    ) -> (f64, Option<usize>) {
+        let mut ratio = 0.0f64;
+        let mut worst = None;
+        for (&k, &error) in self.members.iter().zip(by_store) {
+            let over = stores.over(k, error, at, next, ranges);
+            if over > ratio {
+                worst = Some(k);
+            }
+            ratio = ratio.max(over);
+        }
+        (ratio, worst)
+    }
+}
+
+#[cfg(feature = "island-check")]
+impl Rail {
+    /// How far `plain` lands from `island` on the worst member, over its tolerance at `next`,
+    /// and that member's index in `Stores`.
+    pub(crate) fn apart(
+        &self,
+        stores: &Stores,
+        (island, plain): (&Solution, &Solution),
+        at: Time,
+        next: (&Solution, &[f64]),
+        ranges: &Ranges,
+    ) -> (f64, Option<usize>) {
+        let (island, _) = self.point(island);
+        let (plain, _) = self.point(plain);
+        let apart: Lanes = island.iter().zip(&plain).map(|(a, b)| a - b).collect();
+        self.ratio(stores, &apart, at, next, ranges)
+    }
+}
+
+/// Whether `y` is symmetric bit for bit, the only `Y` the island steps on.
+fn symmetric(k: usize, y: &[f64]) -> bool {
+    (0..k).all(|i| (0..i).all(|j| y[i * k + j].to_bits() == y[j * k + i].to_bits()))
+}
+
+/// Each store's skip: a member of the island, as `mask` marks it, or one `also` marks.
+pub(crate) fn skip<'m>(mask: &'m [bool], also: &[bool]) -> Cow<'m, [bool]> {
+    match also.is_empty() {
+        true => Cow::Borrowed(mask),
+        false => Cow::Owned(mask.iter().zip(also).map(|(a, b)| *a || *b).collect()),
+    }
+}
+
+/// `value` rounded to [`KEPT_BITS`] of mantissa, half away from zero.
+fn round(value: f64) -> f64 {
+    let drop = 52 - KEPT_BITS;
+    let bits = value.to_bits();
+    let half = 1u64 << (drop - 1);
+    let rounded = (bits + half) & !((1u64 << drop) - 1);
+    let out = f64::from_bits(rounded);
+    if out.is_finite() { out } else { value }
+}
+
+/// What an accepted point keeps for the island's next step: the admittance fitted at it, and the
+/// accepted points before it in the island's segment, the newer first, at most two.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Past {
+    y: Option<Arc<[f64]>>,
+    /// The landings since `y` was fitted.
+    age: u32,
+    earlier: [Option<Earlier>; 2],
+}
+
+impl Past {
+    fn after(past: &Past, y: Option<Vec<f64>>, earlier: [Option<Earlier>; 2]) -> Past {
+        match y {
+            Some(y) => Past {
+                y: Some(y.into()),
+                age: 0,
+                earlier,
+            },
+            None => Past {
+                y: past.y.clone(),
+                age: past.age.saturating_add(1),
+                earlier,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Earlier {
+    at: Time,
+    state: Lanes,
+    slope: Lanes,
+}
+
+/// What a chip's or a core's edge did to the island.
+pub(crate) enum Edge {
+    /// It left `Y` as it was and moved only the drive.
+    Drive,
+    /// It moved `Y`, to the fit here, `None` when the refit was refused or the island takes no
+    /// step on its fit.
+    Network(Option<Vec<f64>>),
+}
+
+/// A step's companion on the island's branch rows, ready to stamp.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Stamped<'r> {
+    rail: &'r Rail,
+    conductance: Vec<f64>,
+    source: Lanes,
+}
+
+impl PartialEq for Rail {
+    fn eq(&self, other: &Rail) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Stamped<'_> {
+    /// The member whose branch row is `branch`, with its row of the companion: each member's
+    /// node and the conductance on it, and the source.
+    #[inline]
+    pub(crate) fn row(&self, branch: usize) -> Option<Row<'_>> {
+        let m = self.rail.branches.iter().position(|&b| b == branch)?;
+        let k = self.rail.k();
+        Some(Row {
+            nodes: &self.rail.nodes,
+            signs: &self.rail.signs,
+            conductance: &self.conductance[m * k..(m + 1) * k],
+            source: self.source[m],
+        })
+    }
+}
+
+/// One member's companion row: its current is `sum conductance_j state_j + source`.
+pub(crate) struct Row<'s> {
+    pub(crate) nodes: &'s [usize],
+    pub(crate) signs: &'s [f64],
+    pub(crate) conductance: &'s [f64],
+    pub(crate) source: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounding_keeps_the_kept_bits_and_repeats() {
+        let a = 1.234_567_890_123_456;
+        let b = a * (1.0 + 1e-15);
+        assert_eq!(round(a).to_bits(), round(b).to_bits());
+        assert!((round(a) - a).abs() <= 3e-8 * a);
+        assert_eq!(round(0.0), 0.0);
+        assert_eq!(round(-a), -round(a));
+    }
+}

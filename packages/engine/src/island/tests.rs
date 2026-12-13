@@ -1365,7 +1365,7 @@ impl Case {
         };
         let error = step.error(point(2), history, point(3)).unwrap();
         assert_eq!(error.order, before as u32);
-        error.by_store
+        error.by_store.to_vec()
     }
 }
 

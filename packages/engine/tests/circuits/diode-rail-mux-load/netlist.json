@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 20000000000,
+      "max_step_ps": 1000000000,
+      "grid_ps": 50000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "rail",
+    "va",
+    "vin"
+  ],
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vin",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "rs",
+      "kind": "resistor",
+      "pins": {
+        "a": "vin",
+        "b": "va"
+      },
+      "resistance": {
+        "value": 0.5,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "d1",
+      "kind": "diode",
+      "pins": {
+        "anode": "va",
+        "cathode": "rail"
+      },
+      "saturation_current": {
+        "value": 9.4334e-08,
+        "unit": "A"
+      },
+      "emission_coefficient": {
+        "value": 2.0844,
+        "unit": "1"
+      },
+      "series_resistance": {
+        "value": 0.0317,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "current": {
+          "value": 1.0,
+          "unit": "A"
+        },
+        "power": null
+      }
+    },
+    {
+      "name": "c1",
+      "kind": "capacitor",
+      "pins": {
+        "a": "rail",
+        "b": "gnd"
+      },
+      "capacitance": {
+        "value": 1e-05,
+        "unit": "F"
+      },
+      "initial": null
+    },
+    {
+      "name": "rb",
+      "kind": "resistor",
+      "pins": {
+        "a": "rail",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 10000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "i1",
+      "kind": "current_source",
+      "pins": {
+        "p": "rail",
+        "n": "gnd"
+      },
+      "current": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0.0,
+          "unit": "A"
+        },
+        "pulsed": {
+          "value": 0.02,
+          "unit": "A"
+        },
+        "delay_ps": 500000000,
+        "width_ps": 2000000000,
+        "period_ps": 6000000000
+      }
+    },
+    {
+      "name": "i2",
+      "kind": "current_source",
+      "pins": {
+        "p": "rail",
+        "n": "gnd"
+      },
+      "current": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0.0,
+          "unit": "A"
+        },
+        "pulsed": {
+          "value": 0.02,
+          "unit": "A"
+        },
+        "delay_ps": 2500000000,
+        "width_ps": 2000000000,
+        "period_ps": 6000000000
+      }
+    },
+    {
+      "name": "i3",
+      "kind": "current_source",
+      "pins": {
+        "p": "rail",
+        "n": "gnd"
+      },
+      "current": {
+        "kind": "pulse",
+        "initial": {
+          "value": 0.0,
+          "unit": "A"
+        },
+        "pulsed": {
+          "value": 0.02,
+          "unit": "A"
+        },
+        "delay_ps": 4500000000,
+        "width_ps": 2000000000,
+        "period_ps": 6000000000
+      }
+    }
+  ]
+}

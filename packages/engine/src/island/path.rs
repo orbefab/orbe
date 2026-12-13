@@ -143,7 +143,7 @@ impl<'s> Path<'s> {
     pub(super) fn modal(h_ps: u64, modes: &'s Modes, start: Point<'_>, rate: &[f64]) -> Path<'s> {
         let y0 = modes.to_modes(start.state);
         let y1 = modes.to_modes(start.slope);
-        let rate = modes.to_modes(rate);
+        let rate = modes.to_modes(rate).to_vec();
         let y2 = (0..y0.len())
             .map(|m| -modes.lambda[m] * y1[m] + rate[m])
             .collect();
@@ -152,8 +152,8 @@ impl<'s> Path<'s> {
             h: h_ps as f64 / 1e12,
             form: Inner::Modes {
                 modes,
-                y0,
-                y1,
+                y0: y0.to_vec(),
+                y1: y1.to_vec(),
                 y2,
                 rate,
             },
@@ -255,7 +255,7 @@ impl<'s> Path<'s> {
                     y[m] = y0[m] + ramp * y1[m] + bend * rate[m];
                     dy[m] = e * y1[m] + ramp * rate[m];
                 }
-                (modes.to_stores(&y), modes.to_stores(&dy))
+                (modes.to_stores(&y).to_vec(), modes.to_stores(&dy).to_vec())
             }
             Inner::Block {
                 a,

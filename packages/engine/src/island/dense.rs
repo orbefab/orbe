@@ -57,7 +57,7 @@ pub(super) fn norm(k: usize, a: &[f64]) -> f64 {
 
 /// An LU factorization with partial pivoting. The pivot of each column is its largest entry
 /// in magnitude, the first of any tie.
-pub(super) struct Lu {
+pub(crate) struct Lu {
     k: usize,
     lu: Vec<f64>,
     rows: Vec<usize>,
@@ -65,7 +65,7 @@ pub(super) struct Lu {
 
 impl Lu {
     /// `None` when a pivot is zero or any entry is not finite.
-    pub(super) fn new(k: usize, a: &[f64]) -> Option<Lu> {
+    pub(crate) fn new(k: usize, a: &[f64]) -> Option<Lu> {
         let mut lu = a.to_vec();
         let mut rows: Vec<usize> = (0..k).collect();
         for col in 0..k {
@@ -122,7 +122,7 @@ impl Lu {
     }
 
     /// `a^-1 m`, column by column.
-    pub(super) fn solve_matrix(&self, m: &[f64]) -> Vec<f64> {
+    pub(crate) fn solve_matrix(&self, m: &[f64]) -> Vec<f64> {
         let k = self.k;
         let mut out = vec![0.0; k * k];
         let mut column = vec![0.0; k];

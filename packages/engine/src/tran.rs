@@ -205,12 +205,17 @@ impl Record {
             op: observe::op_point(columns, row),
             logic: (!signals.is_empty()).then(|| Logic::new(signals.to_vec(), levels.to_vec())),
         };
-        record.accept(Vec::new(), Time::ZERO, row)?;
+        record.accept(Vec::new(), &[], Time::ZERO, row)?;
         Ok(record)
     }
 
-    /// The rows inside `span`, then the step it lands on.
-    pub(crate) fn landed(&mut self, span: &Span<'_>) -> Result<(), Diagnostic> {
+    /// The rows inside `span`, then the step it lands on. `turns` are rows inside it too, at
+    /// times no row falls on, ascending, which fold into the interval they fall in.
+    pub(crate) fn landed(
+        &mut self,
+        span: &Span<'_>,
+        turns: &[(Time, Vec<Finite>)],
+    ) -> Result<(), Diagnostic> {
         let mut probes = Vec::new();
         // The step converged, so a row that fails both solves never rejects it.
         for at in self.rows.rows_in(self.transient, span.from.at, span.to.at) {
@@ -227,7 +232,7 @@ impl Record {
             };
             probes.push((at, probe));
         }
-        self.accept(probes, span.to.at, &span.to.row)
+        self.accept(probes, turns, span.to.at, &span.to.row)
     }
 
     /// The restart solve's `row` at an edge at `at`, the step just landed, which reads the state
@@ -253,6 +258,7 @@ impl Record {
     fn accept(
         &mut self,
         probes: Vec<(Time, Vec<Finite>)>,
+        turns: &[(Time, Vec<Finite>)],
         at: Time,
         row: &[Finite],
     ) -> Result<(), Diagnostic> {
@@ -269,8 +275,15 @@ impl Record {
                 });
             }
         }
+        let mut turns = turns.iter().peekable();
         for (probe_at, probe) in probes {
+            while let Some((_, turn)) = turns.next_if(|(turn_at, _)| *turn_at < probe_at) {
+                self.trace.sample(turn);
+            }
             self.trace.push(probe_at, &probe);
+        }
+        for (_, turn) in turns {
+            self.trace.sample(turn);
         }
         if kept {
             self.trace.push(at, row);

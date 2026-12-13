@@ -453,6 +453,8 @@ impl System {
             memo: Memo::default(),
             work: 0,
             solves: Solves::default(),
+            #[cfg(feature = "rail-island")]
+            last: None,
         };
         let solved = solver.solve(false);
         *self = solver.system;
@@ -512,6 +514,9 @@ pub(crate) struct Solver {
     pub(crate) work: u64,
     /// How each system so far was solved.
     pub(crate) solves: Solves,
+    /// The factorization the last system solved with, in `lus`. `None` after the memo answered.
+    #[cfg(feature = "rail-island")]
+    last: Option<usize>,
 }
 
 /// How a solver's systems were solved. Each is one Newton iteration.
@@ -546,6 +551,8 @@ impl Solver {
             memo: Memo::default(),
             work: 0,
             solves: Solves::default(),
+            #[cfg(feature = "rail-island")]
+            last: None,
         }
     }
 
@@ -560,6 +567,8 @@ impl Solver {
             memo: Memo::default(),
             work: 0,
             solves: Solves::default(),
+            #[cfg(feature = "rail-island")]
+            last: None,
         }
     }
 
@@ -586,10 +595,35 @@ impl Solver {
         }
         if remember && let Some(x) = self.memo.find(&self.system) {
             self.solves.memo += 1;
+            #[cfg(feature = "rail-island")]
+            {
+                self.last = None;
+            }
             return Ok(x);
         }
         #[cfg(test)]
         SOLVES.with(|solves| solves.set(solves.get() + 1));
+        let k = self.factor()?;
+        #[cfg(feature = "rail-island")]
+        {
+            self.last = Some(k);
+        }
+        let newest = &self.lus[k].variants[0];
+        let x = Solution::from(newest.factors.solve_in(
+            &newest.shape,
+            &self.system.b,
+            &mut self.scratch,
+            &mut self.work,
+        )?);
+        if remember {
+            self.memo.keep(&self.system, &x);
+        }
+        Ok(x)
+    }
+
+    /// Factors the system on the kept factorization of its pattern, or a new one, and gives
+    /// that factorization's index in `lus`.
+    fn factor(&mut self) -> Result<usize, Failure> {
         let system = &self.system;
         system
             .pattern
@@ -599,7 +633,7 @@ impl Solver {
             .lus
             .iter()
             .position(|lu| Arc::ptr_eq(&lu.pattern, &system.pattern) && lu.late() == late);
-        let k = match kept {
+        Ok(match kept {
             Some(k) => {
                 let lu = &mut self.lus[k];
                 let newest = &mut lu.variants[0];
@@ -664,18 +698,35 @@ impl Solver {
                 );
                 0
             }
+        })
+    }
+}
+
+#[cfg(feature = "rail-island")]
+impl Solver {
+    /// The solution of the last system solved with right-hand side `b` in place of its own, on
+    /// that system's factors. `None` when a value is not finite. Its work is not counted, since
+    /// it moves no step.
+    pub(crate) fn substitute(&mut self, b: &[f64]) -> Option<Vec<f64>> {
+        let k = match self.last {
+            Some(k) => k,
+            // The memo answered the last system, so it is factored here as a solve without the
+            // memo would have, and its work is not counted, as the memo's answer took none.
+            None => {
+                let (work, solves) = (self.work, self.solves);
+                let factored = self.factor();
+                (self.work, self.solves) = (work, solves);
+                let k = factored.ok()?;
+                self.last = Some(k);
+                k
+            }
         };
-        let newest = &self.lus[k].variants[0];
-        let x = Solution::from(newest.factors.solve_in(
-            &newest.shape,
-            &self.system.b,
-            &mut self.scratch,
-            &mut self.work,
-        )?);
-        if remember {
-            self.memo.keep(&self.system, &x);
-        }
-        Ok(x)
+        let newest = &self.lus.get(k)?.variants[0];
+        let mut work = 0;
+        newest
+            .factors
+            .solve_in(&newest.shape, b, &mut self.scratch, &mut work)
+            .ok()
     }
 }
 
@@ -1071,6 +1122,8 @@ mod tests {
             memo: Memo::default(),
             work: 0,
             solves: Solves::default(),
+            #[cfg(feature = "rail-island")]
+            last: None,
         }
     }
 

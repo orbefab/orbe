@@ -194,6 +194,16 @@ fn current_pulse_in_chunks_writes_the_batch_folder() {
 }
 
 #[test]
+fn a_diode_fed_rail_in_chunks_writes_the_batch_folder() {
+    chunks_write_the_batch_folder("diode-rail-mux-load", u64::MAX, BUDGET, 0x5eed_0012);
+}
+
+#[test]
+fn a_regulated_rail_with_a_reset_rc_in_chunks_writes_the_batch_folder() {
+    chunks_write_the_batch_folder("regulator-rail-reset", u64::MAX, BUDGET, 0x5eed_0013);
+}
+
+#[test]
 fn ne555_led_in_chunks_writes_the_batch_folder() {
     chunks_write_the_batch_folder("ne555-led", u64::MAX, BUDGET, 0x5eed_0007);
 }

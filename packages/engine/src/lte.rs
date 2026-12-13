@@ -255,6 +255,48 @@ impl Stores {
             .any(|store| store.slope_moved(step, held))
     }
 
+    /// [`Self::smooth`] over the stores `skip` leaves in, those that do not step with the rail
+    /// island, which carries its own past across a restart. A store past its end is left in.
+    #[cfg(feature = "rail-island")]
+    pub(crate) fn smooth_except(&self, step: &Solution, held: &Solution, skip: &[bool]) -> bool {
+        !self.stores.iter().enumerate().any(|(k, store)| {
+            !skip.get(k).is_some_and(|&skip| skip) && store.slope_moved(step, held)
+        })
+    }
+
+    /// Store `k` when it is a capacitor part with one end on ground: its other end's row, its
+    /// branch row, its capacitance, and the sign its state reads that end's voltage with.
+    #[cfg(feature = "rail-island")]
+    pub(crate) fn grounded_part(&self, k: usize) -> Option<(usize, usize, f64, f64)> {
+        let store = &self.stores[k];
+        if store.inductor || store.charge != 0.0 {
+            return None;
+        }
+        match store.ends {
+            [Node::Row(row), Node::Ground] => Some((row, store.branch, store.size, 1.0)),
+            [Node::Ground, Node::Row(row)] => Some((row, store.branch, store.size, -1.0)),
+            _ => None,
+        }
+    }
+
+    /// Store `k`'s `error` on a step to `next` from `at` over its tolerance, as [`error`] reads
+    /// it.
+    #[cfg(feature = "rail-island")]
+    pub(crate) fn over(
+        &self,
+        k: usize,
+        error: f64,
+        at: Time,
+        (next, moved): (&Solution, &[f64]),
+        ranges: &Ranges,
+    ) -> f64 {
+        let store = &self.stores[k];
+        let (lo, hi) = ranges.spans[k];
+        let x = store.state(next);
+        let answers = at.as_ps() < ranges.until[k];
+        error.abs() / (store.tolerance((lo.min(x), hi.max(x)), answers) + store.moved(moved))
+    }
+
     /// The first step, in whole ps, of the segment a chip's or a core's edge starts. `step` is
     /// the landing the edge came on, `held` its restart solve, and `before` the accepted point
     /// one step of `h_before` seconds earlier.
@@ -277,6 +319,34 @@ impl Stores {
         ranges: &Ranges,
         at: Time,
     ) -> (u64, Option<usize>) {
+        self.restart_step_with((step, held), (before, h_before), ranges, at, |_| false)
+    }
+
+    /// [`Self::restart_step`] over the stores `skip` leaves in, those that do not step with the
+    /// rail island across the jump. A store past `skip`'s end is left in.
+    #[cfg(feature = "rail-island")]
+    pub(crate) fn restart_step_except(
+        &self,
+        (step, held): (&Solution, &Solution),
+        (before, h_before): (&Solution, f64),
+        ranges: &Ranges,
+        at: Time,
+        skip: &[bool],
+    ) -> (u64, Option<usize>) {
+        self.restart_step_with((step, held), (before, h_before), ranges, at, |k| {
+            skip.get(k).is_some_and(|&s| s)
+        })
+    }
+
+    #[inline(always)]
+    fn restart_step_with(
+        &self,
+        (step, held): (&Solution, &Solution),
+        (before, h_before): (&Solution, f64),
+        ranges: &Ranges,
+        at: Time,
+        skip: impl Fn(usize) -> bool,
+    ) -> (u64, Option<usize>) {
         let mut seconds = f64::INFINITY;
         let mut set_by = None;
         for (k, (store, (&range, &until))) in self
@@ -285,6 +355,9 @@ impl Stores {
             .zip(ranges.spans.iter().zip(&ranges.until))
             .enumerate()
         {
+            if skip(k) {
+                continue;
+            }
             let tolerance = store.tolerance(range, at.as_ps() < until);
             let decays = tolerance / store.slope(held).abs();
             // A store allows at least `decays`, so one at or past the shortest yet is not it.
@@ -381,6 +454,8 @@ impl Past {
             coefficients,
             previous,
             before,
+            #[cfg(feature = "rail-island")]
+            island: None,
         }
     }
 }

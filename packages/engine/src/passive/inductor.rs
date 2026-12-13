@@ -83,6 +83,8 @@ mod tests {
                 coefficients: [1.0, -1.0, 0.0],
                 previous,
                 before: None,
+                #[cfg(feature = "rail-island")]
+                island: None,
             })
         });
         let want = 0.05 + 1e-9 * v / 1e-9;
