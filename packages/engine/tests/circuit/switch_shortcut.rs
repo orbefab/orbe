@@ -1,5 +1,5 @@
-//! A transistor that is fully on or off runs as an exact switch behind `Session::open_shortcut`
-//! and `simulate_shortcut`. Each test compares a run against full physics under vision rule 2:
+//! A transistor that is fully on or off runs as an exact switch in every `Session::open` and in
+//! `simulate_shortcut`. Each test compares a run against full physics under vision rule 2:
 //! the same warnings in the same order, of the same code on the same parts, the same
 //! observations and logic changes, and each column's mean within 0.1% of its span. Every time
 //! and value is exact, but where a test lists a move with its allowance: the time its analog
@@ -45,7 +45,7 @@ fn fixture_bytes(name: &str) -> Vec<u8> {
 /// `netlist` run with the shortcut, and the session's record of its switches.
 fn shortcut(netlist: &Netlist) -> (Results, Vec<SwitchEvent>) {
     let results = orbe_engine::simulate_shortcut(netlist).0;
-    let mut session = Session::open_shortcut(netlist.clone()).unwrap();
+    let mut session = Session::open(netlist.clone()).unwrap();
     assert_eq!(session.advance_to(END), Status::Stopped);
     (results, session.switch_log().to_vec())
 }
@@ -732,7 +732,7 @@ fn one_supply_feeds(branches: usize) {
             let short = orbe_engine::simulate_shortcut(&netlist).0;
             assert_rule_2(&name, &full, &short, &[crossing]);
             assert_same_bits(&name, &full, &short);
-            let session = Session::open_shortcut(netlist).unwrap();
+            let session = Session::open(netlist).unwrap();
             assert!(session.switch_modes().is_empty(), "{name}: no switch");
         }
     }
@@ -782,7 +782,7 @@ fn each_guard_locks_back_to_full_physics() {
 #[test]
 fn a_watch_runs_the_switch_on_full_physics() {
     let netlist = fixture("rheostat-load");
-    let mut session = Session::open_shortcut(netlist).unwrap();
+    let mut session = Session::open(netlist).unwrap();
     let q1 = Name::new("q1").unwrap();
     let mode = |session: &Session| {
         session
@@ -895,8 +895,8 @@ fn a_pin_that_drives_the_switch_reads_as_full_physics() {
     assert_eq!(entered(&log), ["q1"]);
     assert_eq!(locks(&log), []);
     let netlist = fixture(name);
-    let mut full = Session::open(netlist.clone()).unwrap();
-    let mut short = Session::open_shortcut(netlist).unwrap();
+    let mut full = Session::open_full(netlist.clone()).unwrap();
+    let mut short = Session::open(netlist).unwrap();
     let d8 = full
         .signals()
         .iter()
@@ -991,8 +991,8 @@ fn a_stop_inside_an_edge_reads_full_physics() {
     let name = "nano-buzzer";
     let netlist = fixture(name);
     let batch = orbe_engine::simulate(&netlist);
-    let mut full = Session::open(netlist.clone()).unwrap();
-    let mut short = Session::open_shortcut(netlist).unwrap();
+    let mut full = Session::open_full(netlist.clone()).unwrap();
+    let mut short = Session::open(netlist).unwrap();
     let d8 = full
         .signals()
         .iter()
@@ -1062,7 +1062,7 @@ fn split_reads_the_batch(seed: u64) {
     const ROW: u64 = 10_000_000;
     let mut rng = Rng(seed);
     let move_at = 2_000_000_000 + rng.below(8_000_000_000);
-    let mut session = Session::open_shortcut(netlist.clone()).unwrap();
+    let mut session = Session::open(netlist.clone()).unwrap();
     let rv1 = Name::new("rv1").unwrap();
     let mut landed = None;
     let mut stood = Vec::new();
@@ -1160,7 +1160,7 @@ fn chunked_reads_the_batch(name: &str, seed: u64) {
     let trace = results.trace().unwrap();
     let grid = trace.time()[1].as_ps();
     let mut rng = Rng(seed);
-    let mut session = Session::open_shortcut(netlist).unwrap();
+    let mut session = Session::open(netlist).unwrap();
     let mut on_rows = 0;
     loop {
         let now = session.now().as_ps();
@@ -1499,8 +1499,8 @@ fn a_call_inside_an_edge(bench: &Bench, call: Call) {
         for offset in bench.offsets {
             let at = Time::from_ps(edge.as_ps() + offset);
             let label = format!("{}: {call:?} {offset} ps after {edge:?}", bench.name);
-            let mut full = Session::open(bench.netlist.clone()).unwrap();
-            let mut short = Session::open_shortcut(bench.netlist.clone()).unwrap();
+            let mut full = Session::open_full(bench.netlist.clone()).unwrap();
+            let mut short = Session::open(bench.netlist.clone()).unwrap();
             let mut netlist = bench.netlist.clone();
             if call == Call::DeclaredBefore {
                 for session in [&mut full, &mut short] {

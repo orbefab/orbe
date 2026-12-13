@@ -44,7 +44,7 @@ fn frames_read_after_every_slice_change_no_reply() {
         .map(|line| {
             let reply = watched.run_with(&command(line), &mut |progress| {
                 sent.extend(frames.frame(
-                    progress.sample(),
+                    progress.sample().unwrap(),
                     progress.serial(),
                     progress.serial_start(),
                     None,
@@ -95,7 +95,7 @@ fn a_frame_inside_a_step_says_stepping() {
     let mut inside = Vec::new();
     let stepped = live.run_with(&command("step 5ms"), &mut |progress| {
         inside.extend(frames.frame(
-            progress.sample(),
+            progress.sample().unwrap(),
             progress.serial(),
             progress.serial_start(),
             None,
@@ -736,7 +736,7 @@ fn a_step_s_last_frame_reports_the_stop_it_reached() {
     assert!(live.run(&command("open")).ok());
     let mut states = Vec::new();
     let reply = live.run_with(&command("step 40ms"), &mut |progress| {
-        states.push(progress.sample().state);
+        states.push(progress.sample().unwrap().state);
         ControlFlow::Continue(())
     });
     assert!(reply.ok(), "{}", reply.text());
@@ -797,7 +797,7 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
     ] {
         let reply = live.run_with(&parse_at(line, &root), &mut |progress| {
             frames.extend(feed.burst(
-                progress.sample(),
+                progress.sample().unwrap(),
                 progress.serial(),
                 progress.serial_start(),
                 None,
@@ -849,7 +849,7 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
 
     let stepped = live.run_with(&parse_at("step 116ms", &root), &mut |progress| {
         fresh_frames.extend(feed.burst(
-            progress.sample(),
+            progress.sample().unwrap(),
             progress.serial(),
             progress.serial_start(),
             None,

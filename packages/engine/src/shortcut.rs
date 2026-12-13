@@ -126,8 +126,11 @@
 //! past the edges after all, the restart flips again, as that run flips. So a session split into
 //! calls writes what one run with its inputs writes.
 //!
-//! Unwired: only a test, or `orbe-run --shortcut` in a build with the `switch-shortcut`
-//! feature, builds [`Switches`].
+//! # Where it runs
+//!
+//! Every session builds [`Switches`]. A batch run steps every transistor on full physics, so the
+//! ngspice references check the exact models, unless a test or `orbe-run --shortcut` in a build
+//! with the `switch-shortcut` feature asks for the shortcut.
 
 use std::sync::Arc;
 
@@ -139,7 +142,7 @@ use crate::element::Device;
 use crate::finite::Finite;
 use crate::lte::Stores;
 use crate::mna::{Node, Probe, Solution};
-use crate::name::Name;
+use crate::name::{Name, Ref};
 use crate::netlist::{Model, NetId, Netlist, PartId, Transient};
 use crate::newton::{Circuit, Iterate};
 use crate::ratings::{Ratings, Selected, Sustained, Threshold, Warns};
@@ -1617,6 +1620,45 @@ impl Switches {
     pub(crate) fn parts(&self) -> impl Iterator<Item = PartId> + '_ {
         self.list.iter().map(|switch| switch.part)
     }
+
+    /// Each switch that touches a column of `columns`, by its part's name, in switch order, as
+    /// `Session::shortcut_touching` says.
+    pub(crate) fn touching(&self, netlist: &Netlist, columns: &[Ref]) -> Vec<Name> {
+        let ties = Ties::new(netlist);
+        let ground = ties.root(NetId::GROUND);
+        let net_named = |name: &Name| netlist.nets().find(|(_, n)| *n == name).map(|(id, _)| id);
+        let pin_net = |part: &Name, pin: &Name| {
+            let model = &netlist.part(netlist.part_id(part)?).model;
+            let k = model.pin_names().iter().position(|p| *p == pin.as_str())?;
+            model.pins().get(k).copied()
+        };
+        let mut parts = Vec::new();
+        let mut nets = Vec::new();
+        for column in columns {
+            match column {
+                Ref::Net(name) => nets.extend(net_named(name)),
+                Ref::Part(part) | Ref::Quantity(part, _) => parts.extend(netlist.part_id(part)),
+                Ref::Pin(part, pin) | Ref::Logic(part, pin) => nets.extend(pin_net(part, pin)),
+                Ref::World(_) => {}
+            }
+        }
+        nets.extend(
+            parts
+                .iter()
+                .flat_map(|&part| netlist.part(part).model.pins().iter().copied()),
+        );
+        self.list
+            .iter()
+            .filter(|switch| {
+                parts.contains(&switch.part)
+                    || switch
+                        .pins
+                        .iter()
+                        .any(|&own| ties.root(own) != ground && nets.contains(&own))
+            })
+            .map(|switch| netlist.part(switch.part).name.clone())
+            .collect()
+    }
 }
 
 /// The areas the edges `state` flipped through left out, by column, with `edge`'s added.
@@ -2183,7 +2225,7 @@ mod tests {
     fn a_probe_whose_edge_solve_fails_returns_the_fault() {
         use crate::diagnostic::{Diagnostic, Solve};
         use crate::session::{Budget, Session, Status};
-        let mut session = Session::open_shortcut(fixture("rheostat-load")).unwrap();
+        let mut session = Session::open(fixture("rheostat-load")).unwrap();
         let inside = Time::from_ps(3_161_224_491 + 2_000_000);
         assert_eq!(session.advance_to(inside), Status::Running);
         let probe = session.probe().unwrap();
