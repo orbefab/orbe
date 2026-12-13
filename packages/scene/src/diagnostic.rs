@@ -37,7 +37,7 @@ pub enum Code {
     FirmwareMissing,
     /// A part file's `format` is older or newer than the formats this binary reads.
     PartFormat,
-    /// A part's engine model `kind` is not in this binary.
+    /// A part's engine model `kind` is not one this binary lets a part name.
     EngineModel,
     /// A project file that exists could not be read.
     Io,
