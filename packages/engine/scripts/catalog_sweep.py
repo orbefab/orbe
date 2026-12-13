@@ -62,6 +62,7 @@ EXCLUSIONS = {
     "sk68xxmini-hs": "digital addressable LED behavioral model, not an analog SPICE device",
     "ssd1306-oled-128x64": "digital I2C OLED controller behavioral model, not an analog SPICE device",
     "st77916-round-lcd-360": "digital QSPI LCD controller behavioral model, not an analog SPICE device",
+    "st7789-tft": "digital SPI LCD controller behavioral model, not an analog SPICE device",
     "ws2812b-5050": "digital addressable LED behavioral model, not an analog SPICE device",
     "ws2812e-1313": "digital addressable LED behavioral model, not an analog SPICE device",
     # Host USB/jack stub sources: idle voltage sources whose primitive is exercised by every sweep circuit.

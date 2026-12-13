@@ -31,7 +31,8 @@ struct Row {
 /// reported so far.
 struct Host<C: Sheet> {
     native: Native<Tft<C>, Port>,
-    levels: [bool; 3],
+    /// `DC`, `RST`, the supply, `CS` and `SCLK`.
+    levels: [bool; 5],
     rows: Vec<Row>,
 }
 
@@ -51,13 +52,14 @@ impl<C: Sheet> Host<C> {
                 (spi::Engine::new(bus), duty::Pin),
                 OUTPUTS,
             ),
-            levels: [false, true, false],
+            levels: [false, true, false, true, false],
             rows: Vec::new(),
         }
     }
 
     fn set(&mut self, at: Time, dc: bool, rst: bool, vcc: bool) {
-        self.levels = [dc, rst, vcc];
+        let [_, _, _, cs, sclk] = self.levels;
+        self.levels = [dc, rst, vcc, cs, sclk];
         let levels = self.levels;
         self.native
             .input(Env::world_only(&World::default()), at, &levels);
@@ -65,8 +67,26 @@ impl<C: Sheet> Host<C> {
 
     fn dc(&mut self, at: Time, dc: bool) {
         if self.levels[0] != dc {
-            let [_, rst, vcc] = self.levels;
+            let [_, rst, vcc, _, _] = self.levels;
             self.set(at, dc, rst, vcc);
+        }
+    }
+
+    /// `CS` at `cs` and `SCLK` at `sclk` as pin levels, with no record.
+    fn pins(&mut self, at: Time, cs: bool, sclk: bool) {
+        self.levels[3] = cs;
+        self.levels[4] = sclk;
+        let levels = self.levels;
+        self.native
+            .input(Env::world_only(&World::default()), at, &levels);
+    }
+
+    /// `count` clocks on `SCLK` as pin edges with `CS` at `cs`, the `k`th rising at `at + k` µs.
+    fn clocks(&mut self, at: Time, cs: bool, count: u64) {
+        for k in 0..count {
+            let rise = Time::from_ps(at.as_ps() + k * 1_000_000);
+            self.pins(rise, cs, true);
+            self.pins(Time::from_ps(rise.as_ps() + 500_000), cs, false);
         }
     }
 
@@ -615,6 +635,48 @@ fn a_phase_that_is_not_whole_bytes_breaks_bus_and_runs_nothing() {
         ),
     );
     assert_eq!(core.broke(), [ProtocolRule::Bus]);
+}
+
+/// A byte clocked on the pins with `CS` low, as bit-banged SPI or a host that is not sending
+/// records clocks it, reaches the panel as no record. It cannot read those bits, so it breaks
+/// `bus` once, at the eighth rise, and the glass keeps what it had.
+#[test]
+fn a_byte_clocked_on_the_pins_with_cs_low_breaks_bus_once() {
+    let mut core = ready();
+    let before = core.frame();
+    core.clocks(ms(140), false, 7);
+    assert_eq!(core.broke(), []);
+    core.clocks(ms(141), false, 1);
+    assert_eq!(core.broke_at(ProtocolRule::Bus), Some(ms(141)));
+    core.clocks(ms(142), false, 64);
+    assert_eq!(core.broke(), [ProtocolRule::Bus]);
+    assert_eq!(core.broke_at(ProtocolRule::Bus), Some(ms(141)));
+    assert_eq!(core.frame(), before);
+}
+
+/// Clocks with `CS` high are for another target, a record between clocks is the byte they
+/// carried, and `CS` rising starts the count again, so none of these break `bus`.
+#[test]
+fn clocks_with_cs_high_or_a_record_between_them_break_nothing() {
+    let mut core = ready();
+    core.clocks(ms(140), true, 64);
+    core.clocks(ms(141), false, 7);
+    core.pins(ms(142), true, false);
+    core.clocks(ms(143), false, 7);
+    core.command(ms(144), INVON, &[]);
+    core.clocks(ms(145), false, 7);
+    assert_eq!(core.broke(), []);
+    assert!(core.panel().inverted);
+}
+
+/// An unpowered panel, or one held in reset, reads no clock.
+#[test]
+fn clocks_while_unpowered_or_in_reset_break_nothing() {
+    let mut core = Core::new(false);
+    core.clocks(ms(1), false, 16);
+    core.set(ms(2), false, false, true);
+    core.clocks(ms(3), false, 16);
+    assert_eq!(core.broke(), []);
 }
 
 /// An Arduino write on the S3 or an AVR is full duplex, so its record reads MISO, here a lane

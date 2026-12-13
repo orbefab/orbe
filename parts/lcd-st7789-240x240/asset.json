@@ -1,0 +1,46 @@
+{
+  "part": "lcd-st7789-240x240",
+  "source": {
+    "script": "model.py",
+    "sha256": "856e59bfddb7a08d054b3b9311e30b56c51f3f965466e43962a865ad4d54607b",
+    "bytes": 1612
+  },
+  "files": {
+    "lcd-st7789-240x240.glb": {
+      "sha256": "0c2fc6e8a48570cfb1830611efbde82635b1d0051351a3d29111f11e8cddcdb9",
+      "bytes": 22208
+    }
+  },
+  "box": {
+    "min": [-15.5, -22.500001, 2.54],
+    "max": [15.5, 22.500001, 4.14]
+  },
+  "kept_nodes": [],
+  "draw_calls": 1,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 1,
+      "primitives_out": 1
+    },
+    "composition": {
+      "children": 6,
+      "lowest_node": "u2/(unnamed)",
+      "z_mm": 1.495,
+      "draw_calls": 30
+    }
+  }
+}

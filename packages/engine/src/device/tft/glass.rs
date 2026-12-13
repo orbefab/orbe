@@ -29,7 +29,9 @@ fn on_round(x: usize, y: usize, side: i32) -> bool {
 /// What the glass shows of `frame`, the whole frame memory as `traces/display-<part>.rgb565`
 /// holds it, under `panel`: `panel.width` by `panel.height` pixels of red, green, blue and
 /// alpha, a byte each, rows top to bottom and each row left to right. Glass pixel `(x, y)` is
-/// frame memory column `glass_x + x` and row `glass_y + y`.
+/// frame memory column `glass_x + x` and row `glass_y + y`, or `glass_x + width - 1 - x` on a
+/// glass whose `glass_flip_x` is 1 and `glass_y + height - 1 - y` on one whose `glass_flip_y`
+/// is 1. A panel that carries none of these three settings has them 0.
 ///
 /// - A pixel off a round glass is transparent. On the glass, with the display flag clear, the
 ///   sleep flag set, or `RST` low, the pixel is opaque black.
@@ -37,7 +39,8 @@ fn on_round(x: usize, y: usize, side: i32) -> bool {
 ///   by bit replication. MADCTL's `BGR` bit swaps red and blue. INVON inverts each channel
 ///   (ST7789V v1.6, 9.1.16; ILI9341 V1.11, 8.2.16, every bit inverted; GC9A01A rev 1.0, 6.2.8,
 ///   the same sentence). Each of LCMCTRL's `XBGR` and `XINV` that differs from its reset value
-///   flips that one more time, on a row that has LCMCTRL (ST7789V v1.6, 9.2.10).
+///   flips that one more time, on a row that has LCMCTRL (ST7789V v1.6, 9.2.10). A glass
+///   whose `glass_inverted` is 1 is built inverted and flips it once more.
 ///
 /// The backlight dims nothing here. Its duty stays in the panel state, and
 /// [`light`](crate::display::light) gives the share of full light a viewer applies.
@@ -58,26 +61,25 @@ pub fn glass(panel: &Panel, frame: &[u8]) -> Vec<u8> {
             .get(name)
             .unwrap_or_else(|| panic!("a {} panel carries {name}", table.kind))
     };
+    let built = |name| panel.settings.get(name).unwrap_or(0) != 0;
     let (x, y) = (setting("glass_x") as usize, setting("glass_y") as usize);
+    let (flip_x, flip_y) = (built("glass_flip_x"), built("glass_flip_y"));
     let lcmctrl = setting("lcmctrl") as u8;
     let reset = table.lcmctrl.unwrap_or(lcmctrl);
     let bgr = effective(setting("madctl") as u8, lcmctrl, reset) & BGR != 0;
-    let inverted = panel.flags.inverted != ((lcmctrl ^ reset) & XINV != 0);
+    let inverted =
+        (panel.flags.inverted != ((lcmctrl ^ reset) & XINV != 0)) != built("glass_inverted");
     let invert = if inverted { 0xff } else { 0 };
     let flags = panel.flags;
     let lit = flags.display_on && !flags.sleep && !flags.reset;
     let (width, height) = (usize::from(panel.width), usize::from(panel.height));
     let mut pixels = vec![0; width * height * RGBA];
     for (row, out) in pixels.chunks_exact_mut(width * RGBA).enumerate() {
-        let start = ((y + row) * ram_width + x) * 2;
+        let from = if flip_y { height - 1 - row } else { row };
+        let start = ((y + from) * ram_width + x) * 2;
         let line = frame[start..start + width * 2].as_chunks::<2>().0;
-        for (column, (out, pixel)) in out
-            .as_chunks_mut::<RGBA>()
-            .0
-            .iter_mut()
-            .zip(line)
-            .enumerate()
-        {
+        for (column, out) in out.as_chunks_mut::<RGBA>().0.iter_mut().enumerate() {
+            let pixel = &line[if flip_x { width - 1 - column } else { column }];
             if table.round && !on_round(column, row, i32::try_from(width).expect("a glass fits")) {
                 continue;
             }
@@ -101,7 +103,7 @@ mod tests {
     use orbe_model::Settings;
 
     use super::*;
-    use crate::device::tft::model::SETTINGS;
+    use crate::device::tft::model::{BUILT_SETTINGS, SETTINGS};
     use crate::display::Flags;
 
     const W: usize = 240;
@@ -178,6 +180,64 @@ mod tests {
         assert_eq!(low.len(), 240 * 240 * RGBA);
         assert_eq!(at(&low, 240, 0, 79), [255, 0, 0, 255]);
         assert_eq!(at(&low, 240, 0, 80), [0, 0, 255, 255]);
+    }
+
+    /// `panel` with its glass built flipped on `x` and `y` and inverted as given.
+    fn built(mut panel: Panel, flip_x: bool, flip_y: bool, inverted: bool) -> Panel {
+        let values: Vec<u32> = SETTINGS
+            .iter()
+            .map(|name| panel.settings.get(name).unwrap())
+            .chain([flip_x, flip_y, inverted].map(u32::from))
+            .collect();
+        panel.settings = Settings::new(&BUILT_SETTINGS, values.try_into().unwrap());
+        panel
+    }
+
+    /// Red at frame memory column 239, row 239, and black elsewhere.
+    fn corner() -> Vec<u8> {
+        let mut frame = vec![0; W * H * 2];
+        frame[(239 * W + 239) * 2..][..2].copy_from_slice(&0xf800u16.to_be_bytes());
+        frame
+    }
+
+    #[test]
+    fn a_glass_scanned_from_its_last_column_and_row_shows_that_corner_at_its_top_left() {
+        let window = (0, 0, 240, 240);
+        let plain = glass(&panel(0, 0x2c, false, window), &corner());
+        assert_eq!(at(&plain, 240, 239, 239), [255, 0, 0, 255]);
+        assert_eq!(at(&plain, 240, 0, 0), [0, 0, 0, 255]);
+        let turned = glass(
+            &built(panel(0, 0x2c, false, window), true, true, false),
+            &corner(),
+        );
+        assert_eq!(at(&turned, 240, 0, 0), [255, 0, 0, 255]);
+        assert_eq!(at(&turned, 240, 239, 239), [0, 0, 0, 255]);
+        let across = glass(
+            &built(panel(0, 0x2c, false, window), true, false, false),
+            &corner(),
+        );
+        assert_eq!(at(&across, 240, 0, 239), [255, 0, 0, 255]);
+        let down = glass(
+            &built(panel(0, 0x2c, false, window), false, true, false),
+            &corner(),
+        );
+        assert_eq!(at(&down, 240, 239, 0), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_glass_built_inverted_shows_true_colour_under_invon() {
+        let whole = (0, 0, 240, 320);
+        let invon = glass(
+            &built(panel(0, 0x2c, true, whole), false, false, true),
+            &halves(),
+        );
+        assert_eq!(at(&invon, W, 10, 10), [255, 0, 0, 255]);
+        assert_eq!(at(&invon, W, 10, 300), [0, 0, 255, 255]);
+        let invoff = glass(
+            &built(panel(0, 0x2c, false, whole), false, false, true),
+            &halves(),
+        );
+        assert_eq!(at(&invoff, W, 10, 10), [0, 255, 255, 255]);
     }
 
     #[test]

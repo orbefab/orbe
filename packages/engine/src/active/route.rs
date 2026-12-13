@@ -4,9 +4,15 @@
 //!
 //! A line is the record's net and every net it reaches through resistors, stopping at fixed
 //! supply and ground rails. It may hold only the sender's own pin, pins that take that record
-//! kind, and resistors, so a series resistor or a pull-up or pull-down is fine. Anything else
-//! on it, such as a capacitor, a transistor or another chip's pin, would miss the edges, and
-//! the first such record ends the run with `chip.link_unsupported`.
+//! kind, and resistors, so a series resistor or a pull-up or pull-down is fine. On an SPI line,
+//! an LED fed through a resistor whose net holds nothing else, back to the sender's own supply
+//! or ground, reads nothing and is fine too, as the Nano's L LED on SCK is. Anything else on
+//! it, such as a capacitor, a transistor or another chip's pin, would miss the edges, and the
+//! first such record ends the run with `chip.link_unsupported`.
+//!
+//! An SPI target whose CS is on another net than the record's, such as a CS the firmware drives
+//! as a GPIO, takes the record while its CS reads low at the record's end, and not while it
+//! reads high. A CS between its VIL and VIH warns `chip.link_levels` and takes nothing.
 //!
 //! Each record that passes is then held to the levels it implies. The sender's high and low,
 //! from its output stage through the line's resistors to the rails as the solution holds them
@@ -115,7 +121,8 @@ pub(crate) struct Checked {
     pub(crate) fault: Option<Diagnostic>,
     /// Each level a taker would not read, or its rating would not take, with the taker's net.
     pub(crate) levels: LevelWarnings,
-    /// The takers that would not read a level as sent. They do not take the record.
+    /// The takers that would not read a level as sent, and the SPI targets framed by their
+    /// own `CS` that it does not select. They do not take the record.
     pub(crate) refused: Vec<PartId>,
 }
 
@@ -123,6 +130,12 @@ impl Checked {
     /// Whether the taker on netlist part `part` takes the record.
     pub(crate) fn takes(&self, part: Option<PartId>) -> bool {
         part.is_none_or(|part| !self.refused.contains(&part))
+    }
+
+    fn refuse(&mut self, part: PartId) {
+        if !self.refused.contains(&part) {
+            self.refused.push(part);
+        }
     }
 }
 
@@ -149,6 +162,8 @@ pub(crate) struct Routing {
     duty_targets: Vec<(PartId, usize)>,
     /// The output pins of each netlist part that sends records.
     outputs: Vec<(PartId, Output)>,
+    /// Each LED a resistor feeds from a net, which an SPI line holds as it holds a resistor.
+    led_loads: Vec<LedLoad>,
 }
 
 impl Routing {
@@ -223,6 +238,7 @@ impl Routing {
             levels,
             duty_targets,
             outputs,
+            led_loads: led_loads(&circuit.netlist),
         }
     }
 
@@ -266,8 +282,77 @@ impl Routing {
         if checked.fault.is_some() {
             checked.levels.clear();
             checked.refused.clear();
+        } else if let Some(landed) = landed {
+            self.frame_by_cs(netlist, sender, record, at, landed, &mut checked);
         }
         checked
+    }
+
+    /// Refuses each SPI target on `record`'s `SCLK` line whose `CS` is off the record's own
+    /// `CS` line, such as one a GPIO drives while the host drives no `CS` of its own, unless
+    /// its `CS` reads low at `landed`, as a target on the bench takes the clocks only while
+    /// selected. A `CS` that reads neither low nor high also warns `chip.link_levels`.
+    fn frame_by_cs(
+        &self,
+        netlist: &Netlist,
+        sender: PartId,
+        record: &Record,
+        at: Time,
+        landed: Landed<'_>,
+        checked: &mut Checked,
+    ) {
+        let RecordKind::Spi { nets, pins, .. } = &record.kind else {
+            return;
+        };
+        let (Some(sclk), Some(sclk_pin)) = (nets.sclk, pins.sclk) else {
+            return;
+        };
+        let x = landed.x;
+        for &(part, target) in &self.spi_targets {
+            let wired = netlist.part(part).model.pins();
+            let cs = wired[target[0]];
+            if self.line(wired[target[1]]) != self.line(sclk)
+                || nets.cs.is_some_and(|own| self.line(own) == self.line(cs))
+            {
+                continue;
+            }
+            let Some(taker) = self.taker(part) else {
+                checked.refuse(part);
+                continue;
+            };
+            let input = &taker.input;
+            let span = taker.span(x);
+            let volts = x.voltage(cs) - x.voltage(input.gnd);
+            if volts <= input.low * span {
+                continue;
+            }
+            checked.refuse(part);
+            if volts <= input.high * span {
+                let sent = Sent {
+                    sender,
+                    pin: sclk_pin,
+                    net: sclk,
+                    peripheral: record.peripheral,
+                    line: Line::SpiCs,
+                    at,
+                    high: false,
+                    low: true,
+                };
+                let diagnostic = Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
+                    pin: sent.pin_ref(netlist),
+                    other: pin_ref(netlist, part, target[0]),
+                    net: Ref::Net(netlist.net_name(cs).clone()),
+                    at,
+                    peripheral: record.peripheral,
+                    kind: LinkKind::Spi,
+                    level: LinkLevel::Low,
+                    volts,
+                    limit: LinkLimit::Vil,
+                    limit_volts: input.low * span,
+                }));
+                checked.levels.push((cs, LinkLevel::Low, diagnostic));
+            }
+        }
     }
 
     /// The first pin on `record`'s lines that would miss it, gathering into `checked` the
@@ -371,8 +456,12 @@ impl Routing {
             }
             RecordKind::Spi { nets, .. } => {
                 let target = takes.spi?;
-                let (cs, sclk) = (nets.cs?, nets.sclk?);
-                if !same(target.cs, cs) || !same(target.sclk, sclk) {
+                if !same(target.sclk, nets.sclk?) {
+                    return None;
+                }
+                // A netlist target whose `CS` is off the record's own takes it framed by its
+                // own `CS`, which [`Routing::check`] read. A test's target reads no level.
+                if part.is_none() && !nets.cs.is_some_and(|cs| same(target.cs, cs)) {
                     return None;
                 }
                 let data = match (part, target.pins) {
@@ -448,6 +537,9 @@ impl Routing {
                 }
                 let resistor = matches!(part.model, Model::Resistor(_));
                 if resistor && (through || self.is_pull_resistor(netlist, other_part, net)) {
+                    continue;
+                }
+                if self.lights(&sent, other_part) {
                     continue;
                 }
                 return Some(Diagnostic::ChipLinkUnsupported {
@@ -654,6 +746,21 @@ impl Routing {
         }
     }
 
+    /// Whether `part` is an LED that a resistor feeds from the SPI lane `sent` and that returns
+    /// its current to the sender's own `VCC` or `GND`. It shows the level the lane is held at.
+    fn lights(&self, sent: &Sent, part: PartId) -> bool {
+        if !matches!(sent.line, Line::SpiCs | Line::SpiSclk | Line::SpiData) {
+            return false;
+        }
+        let Some((_, output)) = (self.outputs.iter())
+            .find(|(sender, output)| *sender == sent.sender && output.pin == sent.net)
+        else {
+            return false;
+        };
+        (self.led_loads.iter())
+            .any(|load| load.led == part && load.on(sent.net, [output.vcc, output.gnd]))
+    }
+
     /// True for a 2-pin resistor whose other end sits on a fixed supply or ground rail.
     fn is_pull_resistor(&self, netlist: &Netlist, part: PartId, on_net: NetId) -> bool {
         let Model::Resistor(resistor) = &netlist.part(part).model else {
@@ -666,6 +773,60 @@ impl Routing {
         };
         other != on_net && self.fixed_rails[other.index()]
     }
+}
+
+/// An LED that a resistor feeds from `from`, with nothing but the two of them on the net
+/// between them, and its other pin on `to`. It draws current from `from` and reads nothing
+/// back, so it shows whatever level `from` holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LedLoad {
+    pub(crate) led: PartId,
+    pub(crate) resistor: PartId,
+    pub(crate) from: NetId,
+    pub(crate) to: NetId,
+}
+
+impl LedLoad {
+    /// Whether it hangs from `net` and returns its current to one of `rails`.
+    pub(crate) fn on(&self, net: NetId, rails: [NetId; 2]) -> bool {
+        self.from == net && rails.contains(&self.to)
+    }
+}
+
+/// Every [`LedLoad`] in `netlist`.
+pub(crate) fn led_loads(netlist: &Netlist) -> Vec<LedLoad> {
+    let mut net_pins: Vec<Vec<(PartId, usize)>> = vec![Vec::new(); netlist.nets().len()];
+    for (id, part) in netlist.parts() {
+        for (pin, &net) in part.model.pins().iter().enumerate() {
+            net_pins[net.index()].push((id, pin));
+        }
+    }
+    let mut loads = Vec::new();
+    for (led, part) in netlist.parts() {
+        let Model::Led(junction) = &part.model else {
+            continue;
+        };
+        for (k, &between) in junction.pins.iter().enumerate() {
+            let [first, second] = net_pins[between.index()][..] else {
+                continue;
+            };
+            let (resistor, end) = if first == (led, k) { second } else { first };
+            let Model::Resistor(r) = &netlist.part(resistor).model else {
+                continue;
+            };
+            let from = r.pins[1 - end];
+            let to = junction.pins[1 - k];
+            if from != between && to != between {
+                loads.push(LedLoad {
+                    led,
+                    resistor,
+                    from,
+                    to,
+                });
+            }
+        }
+    }
+    loads
 }
 
 /// One record line: who sent it, on which pin and net, and when it ended.

@@ -93,3 +93,66 @@ fn contacts_behind_the_panel_leave_each_example_its_batch_run() {
         assert_same_folder(&[], &batch, &streamed, &reference);
     }
 }
+
+/// `st7789-adafruit` with the panel's `CS` on a net of its own that a source holds at `volts`,
+/// apart from the replay's `CS`, as a GPIO drives a panel's `CS` while the SPI host drives none
+/// of its own.
+fn cs_held_at(volts: f64) -> crate::netlist::Netlist {
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&example("st7789-adafruit", u64::MAX)).unwrap();
+    json["nets"].as_array_mut().unwrap().push("lcs".into());
+    let parts = json["parts"].as_array_mut().unwrap();
+    for part in parts.iter_mut() {
+        if part["name"] == "lcd1" {
+            part["pins"]["CS"] = "lcs".into();
+        }
+    }
+    parts.push(serde_json::json!({
+        "name": "vcs",
+        "kind": "voltage_source",
+        "pins": { "p": "lcs", "n": "gnd" },
+        "voltage": { "value": volts, "unit": "V" },
+    }));
+    crate::netlist::parse(&serde_json::to_vec(&json).unwrap()).unwrap()
+}
+
+/// The frame memory `netlist` ends with, and the codes of its warnings.
+fn frame_and_codes(netlist: crate::netlist::Netlist) -> (Vec<u8>, Vec<&'static str>) {
+    let whole = transient(&netlist);
+    let stop = whole.stop;
+    let mut session = tran::record(netlist, &whole, Rows::Grid).unwrap();
+    assert_eq!(session.advance_to(stop), Status::Stopped);
+    let frame = session
+        .display(&Name::new("lcd1").unwrap())
+        .unwrap()
+        .image();
+    let results = finish(session);
+    let codes = results.diagnostics().iter().map(|d| d.code()).collect();
+    (frame, codes)
+}
+
+/// A panel whose `CS` is off the records' own reads its `CS` at each record's end. Held low,
+/// it takes every record and draws what the example draws. Held high, it is not selected and
+/// takes none, quietly. Held between its VIL and VIH, it takes none and warns that its `CS`
+/// is no low it reads.
+#[test]
+fn a_panel_with_its_own_cs_takes_the_records_while_that_cs_reads_low() {
+    let base = crate::netlist::parse(&example("st7789-adafruit", u64::MAX)).unwrap();
+    let (drawn, codes) = frame_and_codes(base);
+    assert!(drawn.iter().any(|&byte| byte != 0));
+    let (low, low_codes) = frame_and_codes(cs_held_at(0.0));
+    assert_eq!(low, drawn);
+    assert_eq!(low_codes, codes);
+    let (high, high_codes) = frame_and_codes(cs_held_at(3.3));
+    assert!(high.iter().all(|&byte| byte == 0));
+    assert_eq!(high_codes, codes);
+    let (between, between_codes) = frame_and_codes(cs_held_at(1.65));
+    assert!(between.iter().all(|&byte| byte == 0));
+    assert_eq!(
+        between_codes
+            .iter()
+            .filter(|&&code| code == "chip.link_levels")
+            .count(),
+        1
+    );
+}

@@ -10,6 +10,8 @@ The ESP32-S3 joins Wi-Fi on a network the scene describes: an access point, DHCP
 
 A DC motor runs on full physics, with its winding, back-EMF, inertia and friction. `orbe add nano-dc-motor-mosfet` sets a motor's speed by PWM through a MOSFET, and reads its inrush, its flyback and its rpm.
 
+A 1.3 inch ST7789 colour TFT takes the stock Adafruit ST7789 library on hardware SPI. `orbe add nano-lcd-st7789` draws coloured squares and a word on it from a Nano, and `orbe add devkitc-lcd-st7789` does the same from a DevKitC-1.
+
 ## Install
 
 ```sh
