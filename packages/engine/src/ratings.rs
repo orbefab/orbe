@@ -486,6 +486,9 @@ struct SupplySpan {
     to: Time,
     v_from: f64,
     v_to: f64,
+    /// Whether `v_from` is the rail's row at `from`. An episode's first span holds its first row
+    /// back to where the rail entered the band, and a restart holds its row back to the edge.
+    from_row: bool,
 }
 
 #[derive(Clone)]
@@ -499,19 +502,21 @@ struct SupplyEpisode {
     /// Steps intersecting the trailing [`SUPPLY_HOLD_PS`] window, oldest first. Only the front
     /// span can straddle `at - SUPPLY_HOLD_PS`.
     spans: VecDeque<SupplySpan>,
-    /// Monotone queue of `(span_end, min_sample)` for spans in the trailing window. The sample is
-    /// one row. A later row replaces it only by beating that row's voltage, and a tie extends the
-    /// row's lifetime without changing it.
+    /// Monotone non-decreasing queue of `(span_end, min_sample)` for spans in the trailing
+    /// window. Equal samples all stay, so the front is the earliest row at the minimum.
     min_q: VecDeque<(Time, SupplySample)>,
-    /// Monotone queue of `(span_end, max_sample)` for spans in the trailing window, paired with
-    /// [`Self::min_q`].
+    /// Monotone non-increasing queue of `(span_end, max_sample)` for spans in the trailing
+    /// window, whose front is the earliest row at the maximum.
     max_q: VecDeque<(Time, SupplySample)>,
-    /// Earliest row of the sample now in this episode. A later sample replaces it only by beating
-    /// its voltage, so a short first span can leave the window before the hold completes and the
-    /// row is still the one the hold reports.
+    /// The latest row's voltage, at the earliest row the rail has held it exactly since.
     plateau: SupplySample,
     /// Level held continuously for at least [`SUPPLY_HOLD_PS`] most recently in this episode.
-    held: Option<SupplySample>,
+    held: Option<f64>,
+    /// Each row until the first hold, then the row of each new held level, which the held
+    /// reading names.
+    levels: SupplyLevels,
+    /// Each new highest row until the first hold, which the reading of a shorter episode names.
+    top: SupplyLevels,
     over_ps: Option<u64>,
 }
 
@@ -3144,11 +3149,12 @@ impl Window {
     }
 }
 
-/// Last places two supply samples may sit apart and still be one voltage.
+/// Last places a supply row may sit from the level the rail holds and still read as that level.
 ///
-/// A settled DevKitC LED rail sits on a value and the place on either side of it, two
-/// places from edge to edge. One place reads those edges as different levels, so the
-/// reported time follows the steps.
+/// A settled DevKitC LED rail sits on a value and the place on either side of it, two places
+/// from edge to edge. Two places reach across that band from any of its values. With one, a row
+/// on one edge does not read as a level held on the other, so the reported time follows the
+/// steps.
 const VOLTAGE_TIE_ULPS: u32 = 2;
 
 /// The last place of a voltage whose magnitude is `scale`.
@@ -3169,45 +3175,94 @@ fn tie_gap(a: f64, b: f64) -> f64 {
     f64::from(VOLTAGE_TIE_ULPS) * voltage_ulp(a.abs().max(b.abs()))
 }
 
-/// Whether `a` and `b` are one voltage.
+/// Whether the row voltage `a` reads as the level `b`.
 fn same_voltage(a: f64, b: f64) -> bool {
     (a - b).abs() <= tie_gap(a, b)
 }
 
-/// `a` is below `b` by more than [`same_voltage`] allows.
-fn lower_beyond(a: f64, b: f64) -> bool {
-    b - a > voltage_ulp(a.abs().max(b.abs()))
+/// Rows a supply episode can report, in the order they came, for naming when the rail settled.
+///
+/// The reading is the row that came after the last one more than [`same_voltage`] from the latest
+/// row. Every row is compared with that latest row and never with a neighbour, so steps of one
+/// place cannot chain the reading back across a real change, and how finely the steps sample a
+/// level does not move it.
+#[derive(Clone, Default)]
+struct SupplyLevels {
+    /// Rows pushed so far, which numbers each row.
+    pushed: u64,
+    /// The earliest row a reading may name.
+    floor: Option<(u64, SupplySample)>,
+    /// Each voltage among the recent rows, with the row that came after its last visit. The
+    /// latest row's voltage has none.
+    levels: Vec<(f64, Option<(u64, SupplySample)>)>,
 }
 
-/// `a` is above `b` by more than [`same_voltage`] allows.
-fn higher_beyond(a: f64, b: f64) -> bool {
-    a - b > voltage_ulp(a.abs().max(b.abs()))
-}
+impl SupplyLevels {
+    fn latest(&self) -> Option<f64> {
+        self.levels
+            .iter()
+            .find_map(|&(v, next)| next.is_none().then_some(v))
+    }
 
-/// The lower and higher ends of a span. Ends that tie are one row, the earlier end, so the
-/// result is never one end's time with the other's voltage.
-fn span_ends(from: Time, to: Time, v_from: f64, v_to: f64) -> (SupplySample, SupplySample) {
-    let start = SupplySample {
-        at: from,
-        v: v_from,
-    };
-    let end = SupplySample { at: to, v: v_to };
-    if same_voltage(v_from, v_to) {
-        let earlier = if from <= to { start } else { end };
-        (earlier, earlier)
-    } else if v_from < v_to {
-        (start, end)
-    } else {
-        (end, start)
+    fn clear(&mut self) {
+        self.floor = None;
+        self.levels.clear();
+    }
+
+    fn push(&mut self, row: SupplySample) {
+        let numbered = (self.pushed, row);
+        self.pushed += 1;
+        for (_, next) in &mut self.levels {
+            if next.is_none() {
+                *next = Some(numbered);
+            }
+        }
+        // A later reading reaches back past this row only if this row reads as the latest one.
+        // A voltage more than four roundings from this row is then more than one rounding from
+        // that latest row, even where the two sit across a binade edge and the last place
+        // doubles, so the reading never reaches back past its visits. Forgetting it keeps the
+        // list to the few voltages within a handful of places.
+        let mut floor = self.floor.unwrap_or(numbered);
+        self.levels.retain(|&(v, next)| {
+            let near = (v - row.v).abs() <= 4.0 * tie_gap(v, row.v);
+            if !near
+                && let Some(next) = next
+                && next.0 > floor.0
+            {
+                floor = next;
+            }
+            near
+        });
+        self.floor = Some(floor);
+        match self.levels.iter_mut().find(|(v, _)| *v == row.v) {
+            Some(level) => level.1 = None,
+            None => self.levels.push((row.v, None)),
+        }
+    }
+
+    /// The row after the last one more than the rounding from the latest row.
+    fn reading(&self) -> Option<SupplySample> {
+        let latest = self.latest()?;
+        let mut first = self.floor?;
+        for &(v, next) in &self.levels {
+            if let Some(next) = next
+                && !same_voltage(v, latest)
+                && next.0 > first.0
+            {
+                first = next;
+            }
+        }
+        Some(first.1)
     }
 }
 
 impl SupplySpan {
-    /// Min and max of this span on `[from.max(cutoff), to]`. A span that straddles `cutoff`
-    /// interpolates there. Ends that tie are the earlier row, its own voltage included, which is
-    /// the span's start when the whole span ties.
+    /// Min and max samples of this span over `[from.max(cutoff), to]`, linearly interpolating at
+    /// `cutoff` when the span straddles it. Ends of one voltage are the earlier row. The start is
+    /// not a row when it is the cutoff or a value held back, so then they are the end.
     fn bounds_since(&self, cutoff: u64) -> (SupplySample, SupplySample) {
-        let (left_at, v_left) = if self.from.as_ps() < cutoff {
+        let straddles = self.from.as_ps() < cutoff;
+        let (left_at, v_left) = if straddles {
             let dt = (self.to.as_ps() - self.from.as_ps()) as f64;
             let rem = (self.to.as_ps() - cutoff) as f64;
             let v = self.v_to - (self.v_to - self.v_from) * (rem / dt);
@@ -3215,63 +3270,52 @@ impl SupplySpan {
         } else {
             (self.from, self.v_from)
         };
-        if same_voltage(v_left, self.v_to) && same_voltage(self.v_from, self.v_to) {
-            let (lo, hi) = span_ends(self.from, self.to, self.v_from, self.v_to);
-            (lo, hi)
-        } else if same_voltage(v_left, self.v_to) {
-            // The last microsecond sits on the end value. That end is the row. The cutoff is
-            // only where the window opened, and its interpolated voltage is not a sample.
-            let end = SupplySample {
-                at: self.to,
-                v: self.v_to,
-            };
-            (end, end)
-        } else if v_left < self.v_to {
-            (
-                SupplySample {
-                    at: left_at,
-                    v: v_left,
-                },
-                SupplySample {
-                    at: self.to,
-                    v: self.v_to,
-                },
-            )
+        let left = SupplySample {
+            at: left_at,
+            v: v_left,
+        };
+        let right = SupplySample {
+            at: self.to,
+            v: self.v_to,
+        };
+        if v_left < self.v_to {
+            (left, right)
+        } else if v_left > self.v_to {
+            (right, left)
+        } else if self.from_row && !straddles {
+            (left, left)
         } else {
-            (
-                SupplySample {
-                    at: self.to,
-                    v: self.v_to,
-                },
-                SupplySample {
-                    at: left_at,
-                    v: v_left,
-                },
-            )
+            (right, right)
         }
     }
 }
 
 impl SupplyEpisode {
     fn start(entry: SupplyEntry, start: Time, at: Time, v: f64, timing: Timing) -> SupplyEpisode {
+        let row = SupplySample { at, v };
         let mut ep = SupplyEpisode {
             entry,
             first: start,
             hold_since: start,
-            last: SupplySample { at, v },
+            last: row,
             spans: VecDeque::new(),
             min_q: VecDeque::new(),
             max_q: VecDeque::new(),
-            plateau: SupplySample { at: start, v },
+            plateau: row,
             held: None,
+            levels: SupplyLevels::default(),
+            top: SupplyLevels::default(),
             over_ps: timing.over_ps().map(|_| at.as_ps() - start.as_ps()),
         };
+        ep.levels.push(row);
+        ep.top.push(row);
         if at > start {
             ep.record_span(SupplySpan {
                 from: start,
                 to: at,
                 v_from: v,
                 v_to: v,
+                from_row: false,
             });
         }
         ep
@@ -3280,13 +3324,14 @@ impl SupplyEpisode {
     fn push(&mut self, at: Time, v: f64, restarted: bool) {
         let prev = self.last;
         self.last = SupplySample { at, v };
+        if v != self.plateau.v {
+            self.plateau = self.last;
+        }
+        if self.held.is_none() && at >= prev.at {
+            self.levels.push(self.last);
+        }
         if at <= prev.at {
             return;
-        }
-        // Compare the new row with the plateau's own voltage. A tie keeps that row, so a drift
-        // of one place per step cannot walk the value away from the time.
-        if !(same_voltage(self.plateau.v, v) && self.plateau.at <= at) {
-            self.plateau = SupplySample { at, v };
         }
         let v_from = if restarted { v } else { prev.v };
         self.record_span(SupplySpan {
@@ -3294,64 +3339,26 @@ impl SupplyEpisode {
             to: at,
             v_from,
             v_to: v,
+            from_row: !restarted,
         });
     }
 
-    /// Keeps `sample` while it is the extreme. A tie extends the row already stored. A row that
-    /// only ties with a neighbour, and not with this one, never becomes the value we compare
-    /// against next.
-    fn push_extreme(&mut self, end: Time, sample: SupplySample, low: bool) {
-        let queue = if low {
-            &mut self.min_q
-        } else {
-            &mut self.max_q
-        };
-        let beats = |candidate: f64, held: f64| {
-            if low {
-                lower_beyond(candidate, held)
-            } else {
-                higher_beyond(candidate, held)
-            }
-        };
-        let loses = |candidate: f64, held: f64| {
-            if low {
-                higher_beyond(candidate, held)
-            } else {
-                lower_beyond(candidate, held)
-            }
-        };
-        if let Some((_, back)) = queue.back().copied() {
-            if beats(sample.v, back.v) {
-                while queue
-                    .back()
-                    .is_some_and(|(_, held)| beats(sample.v, held.v))
-                {
-                    queue.pop_back();
-                }
-                queue.push_back((end, sample));
-            } else if loses(sample.v, back.v) {
-                queue.push_back((end, sample));
-            } else if let Some(back) = queue.back_mut()
-                && end > back.0
-            {
-                back.0 = end;
-                if sample.at < back.1.at {
-                    back.1 = sample;
-                }
-            }
-        } else {
-            queue.push_back((end, sample));
-        }
-    }
-
     fn record_span(&mut self, span: SupplySpan) {
-        let end = span.to;
-        let (s_lo, s_hi) = span_ends(span.from, span.to, span.v_from, span.v_to);
+        let (s_lo, s_hi) = span.bounds_since(span.from.as_ps());
         self.spans.push_back(span);
-        self.push_extreme(end, s_lo, true);
-        self.push_extreme(end, s_hi, false);
+        while self.min_q.back().is_some_and(|(_, back)| back.v > s_lo.v) {
+            self.min_q.pop_back();
+        }
+        self.min_q.push_back((span.to, s_lo));
+        while self.max_q.back().is_some_and(|(_, back)| back.v < s_hi.v) {
+            self.max_q.pop_back();
+        }
+        self.max_q.push_back((span.to, s_hi));
+        if self.held.is_none() && self.top.latest().is_none_or(|top| s_hi.v > top) {
+            self.top.push(s_hi);
+        }
 
-        let at = end;
+        let at = span.to;
         let cutoff = at.as_ps().saturating_sub(SUPPLY_HOLD_PS);
         while self.spans.front().is_some_and(|s| s.to.as_ps() <= cutoff) {
             self.spans.pop_front();
@@ -3376,40 +3383,55 @@ impl SupplyEpisode {
         }
 
         if at.as_ps() - self.hold_since.as_ps() >= SUPPLY_HOLD_PS
-            && let Some((mut lo, mut hi)) = self.window_bounds(cutoff)
+            && let Some((lo, hi)) = self.window_bounds(cutoff)
         {
-            // The window may start after the row the level actually began on, once a short span
-            // has slid out. That row stays the answer while the window still ties with it.
-            let row = self.plateau;
-            if same_voltage(row.v, hi.v) && row.at < hi.at {
-                hi = row;
+            let moved = match self.held {
+                None => Some(hi),
+                Some(cur) if hi.v < cur => Some(hi),
+                Some(cur) if lo.v > cur => Some(lo),
+                Some(_) => None,
+            };
+            if let Some(level) = moved {
+                self.held = Some(level.v);
+                self.top.clear();
+                let mut row = level;
+                // A level the window opened on partway along a span is named by that span's end
+                // row. The rail reached it between the two rows, and the later row places every
+                // mesh at or after the change.
+                if let Some(front) = self.spans.front()
+                    && front.from.as_ps() < cutoff
+                    && row.at.as_ps() == cutoff
+                {
+                    row = SupplySample {
+                        at: front.to,
+                        v: front.v_to,
+                    };
+                }
+                // The rail may have sat on this exact voltage since before the window opened.
+                if row.v == self.plateau.v && self.plateau.at < row.at {
+                    row = self.plateau;
+                }
+                self.levels.push(row);
             }
-            if same_voltage(row.v, lo.v) && row.at < lo.at {
-                lo = row;
-            }
-            // A later window replaces the held row only when it beats that row. Taking the new
-            // voltage at the old time would name a voltage the rail did not hold then.
-            self.held = Some(match self.held {
-                None => hi,
-                Some(cur) if lower_beyond(hi.v, cur.v) => hi,
-                Some(cur) if higher_beyond(lo.v, cur.v) => lo,
-                Some(cur) => cur,
-            });
         }
     }
 
     /// Min and max samples across `[at - SUPPLY_HOLD_PS, at]` (`cutoff = at - SUPPLY_HOLD_PS`).
+    /// Of equal samples, each is the earliest row.
     fn window_bounds(&self, cutoff: u64) -> Option<(SupplySample, SupplySample)> {
         let front = self.spans.front()?;
         if front.from.as_ps() < cutoff {
             let (mut lo, mut hi) = front.bounds_since(cutoff);
+            // The front span's end comes before every queued row. Its value at the cutoff is
+            // interpolated and is not a row, so a queued row of the same voltage replaces it.
+            let opened = |s: SupplySample| s.at.as_ps() == cutoff;
             if let Some(&(_, q_lo)) = self.min_q.front()
-                && (lower_beyond(q_lo.v, lo.v) || (same_voltage(q_lo.v, lo.v) && q_lo.at < lo.at))
+                && (q_lo.v < lo.v || (q_lo.v == lo.v && opened(lo)))
             {
                 lo = q_lo;
             }
             if let Some(&(_, q_hi)) = self.max_q.front()
-                && (higher_beyond(q_hi.v, hi.v) || (same_voltage(q_hi.v, hi.v) && q_hi.at < hi.at))
+                && (q_hi.v > hi.v || (q_hi.v == hi.v && opened(hi)))
             {
                 hi = q_hi;
             }
@@ -3421,8 +3443,9 @@ impl SupplyEpisode {
 
     fn reading(&self) -> (SupplySample, bool) {
         match self.held {
-            Some(held) => (held, true),
-            None => (self.max_q.front().map_or(self.last, |&(_, s)| s), false),
+            Some(_) => (self.levels.reading().unwrap_or(self.last), true),
+            None if self.max_q.is_empty() => (self.last, false),
+            None => (self.top.reading().unwrap_or(self.last), false),
         }
     }
 }
@@ -4996,8 +5019,9 @@ mod tests {
             if t == t1 || t1 == t0 {
                 return v1;
             }
-            let frac = (t - t0) as f64 / (t1 - t0) as f64;
-            return v0 + (v1 - v0) * frac;
+            // The interpolation the hold window does at its cutoff, so the two agree bit for bit.
+            let rem = (t1 - t) as f64 / (t1 - t0) as f64;
+            return v1 - (v1 - v0) * rem;
         }
         samples.last().unwrap().1
     }
@@ -5026,7 +5050,13 @@ mod tests {
 
     /// One reading per mesh. `flat` requires one `peak_ps`. A signal that moves may differ by one
     /// step of the coarsest mesh. The warning voltage is the voltage at `peak_ps`.
-    fn assert_peak_meshes(end: u64, steps: &[&[u64]], at: impl Fn(u64) -> f64, flat: bool) {
+    fn assert_peak_meshes(
+        what: &str,
+        end: u64,
+        steps: &[&[u64]],
+        at: impl Fn(u64) -> f64,
+        flat: bool,
+    ) {
         let mut peaks = Vec::new();
         let mut max_step = 0u64;
         for mesh in steps {
@@ -5037,18 +5067,18 @@ mod tests {
             assert_eq!(
                 voltage.to_bits(),
                 want.to_bits(),
-                "voltage {voltage} at {peak} ps, signal {want}"
+                "{what}: voltage {voltage} at {peak} ps on {mesh:?}, signal {want}"
             );
             peaks.push(peak);
         }
         let lo = *peaks.iter().min().unwrap();
         let hi = *peaks.iter().max().unwrap();
         if flat {
-            assert_eq!(lo, hi, "flat sag peaks {peaks:?}");
+            assert_eq!(lo, hi, "{what}: flat sag peaks {peaks:?}");
         } else {
             assert!(
                 hi - lo <= max_step,
-                "peaks {peaks:?} differ by {} ps, one step is {max_step}",
+                "{what}: peaks {peaks:?} differ by {} ps, one step is {max_step}",
                 hi - lo
             );
         }
@@ -5104,7 +5134,7 @@ mod tests {
             &[400_000, 1_700_000, 900_000],
         ];
         let end = 20_000_000;
-        assert_peak_meshes(end, flat_steps, |_| volts, true);
+        assert_peak_meshes("flat", end, flat_steps, |_| volts, true);
         let (irregular, _) =
             supply_reading(&on_steps(&[400_000, 1_700_000, 900_000], end, &|_| volts));
         assert_eq!(irregular, 0);
@@ -5118,6 +5148,7 @@ mod tests {
         let drift_end = 200_000_000;
         for (num, den) in [(1, 1), (1, 2), (2, 1), (3, 1)] {
             assert_peak_meshes(
+                "drift",
                 drift_end,
                 moving,
                 |t| {
@@ -5140,6 +5171,7 @@ mod tests {
         let dip_for = 5_000_000_000u64;
         let rise_for = 30_000_000u64;
         assert_peak_meshes(
+            "rise after a dip",
             dip_for + rise_for,
             moving,
             |t| {
@@ -5151,5 +5183,211 @@ mod tests {
             },
             false,
         );
+    }
+
+    /// Noise of `-amp` to `amp` last places for quantum `q` of signal `seed`.
+    fn noise_places(seed: u64, q: u64, amp: u64) -> i64 {
+        let mut x = ((seed << 32) | q).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        x ^= x >> 31;
+        x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x ^= x >> 29;
+        i64::try_from(x % (2 * amp + 1)).unwrap() - i64::try_from(amp).unwrap()
+    }
+
+    /// Meshes that step at most about 1 us, so each sees every level a 4 us noise quantum holds.
+    const FINE_MESHES: &[&[u64]] = &[
+        &[1_000_000],
+        &[1_001_000],
+        &[999_000],
+        &[400_000],
+        &[500_000],
+        &[100_000],
+        &[300_000, 1_000],
+        &[700_000, 50_000],
+        &[250_000, 900_000],
+    ];
+
+    /// A rail that sinks one last place every 40 us under noise of one or two places, each noise
+    /// level held for 4 us, reports one `peak_ps` to within a step on every mesh that sees each
+    /// level, at the voltage the rail had then.
+    #[test]
+    fn a_noisy_slow_supply_drift_reports_one_peak_on_every_fine_mesh() {
+        for amp in [1, 2] {
+            for seed in 0..6 {
+                assert_peak_meshes(
+                    &format!("noise of {amp} places, seed {seed}"),
+                    400_000_000,
+                    FINE_MESHES,
+                    |t| {
+                        let drift = i64::try_from(t / 40_000_000).unwrap();
+                        places_from(3.0, drift + noise_places(seed, t / 4_000_000, amp))
+                    },
+                    false,
+                );
+            }
+        }
+    }
+
+    /// A rail that holds one level under noise of one place, or steps two places, reads as that
+    /// level throughout, so every mesh reports the sag's first row.
+    #[test]
+    fn a_supply_sag_within_rounding_of_its_level_reports_its_first_row() {
+        let volts = 3.0_f64;
+        let meshes: &[&[u64]] = &[
+            &[1_000_000],
+            &[2_000_000],
+            &[400_000],
+            &[999_000],
+            &[1_001_000],
+            &[3_100_000, 200_000],
+            &[400_000, 1_700_000, 900_000],
+            &[10_000_000],
+        ];
+        let end = 60_000_000;
+        for every in [50_000, 500_000, 3_000_000] {
+            assert_peak_meshes(
+                &format!("one place each way every {every} ps"),
+                end,
+                meshes,
+                |t| places_from(volts, noise_places(7, t / every, 1)),
+                true,
+            );
+            assert_peak_meshes(
+                &format!("two places apart every {every} ps"),
+                end,
+                meshes,
+                |t| places_from(volts, 2 * i64::try_from((t / every) % 2).unwrap()),
+                true,
+            );
+        }
+        for places in [-2, 2] {
+            let (peak, voltage) = supply_reading(&on_steps(&[1_000_000], end, &|t| {
+                if t < 20_000_000 {
+                    volts
+                } else {
+                    places_from(volts, places)
+                }
+            }));
+            assert_eq!((peak, voltage.to_bits()), (0, volts.to_bits()));
+        }
+    }
+
+    /// An episode shorter than the hold reports from its highest row by the same rule: the
+    /// earliest row within rounding of it, at that row's own voltage.
+    #[test]
+    fn a_supply_episode_shorter_than_the_hold_reports_its_earliest_top_row() {
+        let volts = 3.0_f64;
+        let end = 800_000;
+        let meshes: &[&[u64]] = &[
+            &[100_000],
+            &[30_000],
+            &[45_000],
+            &[70_000, 5_000],
+            &[200_000, 10_000],
+        ];
+        assert_peak_meshes("short and flat", end, meshes, |_| volts, true);
+        assert_peak_meshes(
+            "short, rising one place every 0.3 us",
+            end,
+            meshes,
+            |t| places_from(volts, -i64::try_from(t / 300_000).unwrap()),
+            true,
+        );
+        let (first, first_v) = supply_reading(&on_steps(&[45_000], end, &|t| {
+            places_from(volts, -i64::try_from(t / 300_000).unwrap())
+        }));
+        assert_eq!((first, first_v.to_bits()), (0, volts.to_bits()));
+        assert_peak_meshes(
+            "short, stepping up 1 mV at 0.5 us",
+            end,
+            meshes,
+            |t| if t < 500_000 { volts } else { volts + 1e-3 },
+            false,
+        );
+        assert_peak_meshes(
+            "short, rising one place every 10 ns",
+            end,
+            meshes,
+            |t| places_from(volts, -i64::try_from(t / 10_000).unwrap()),
+            false,
+        );
+        let (dipped, dipped_v) = supply_reading(&[
+            (0, volts),
+            (200_000, 2.9),
+            (400_000, places_from(volts, -1)),
+            (600_000, 2.95),
+        ]);
+        assert_eq!((dipped, dipped_v.to_bits()), (0, volts.to_bits()));
+    }
+
+    /// The hold window's min and max are the extremes of the rows inside it and of the rail where
+    /// the window opens, exactly, and of rows at one voltage they name the earliest.
+    #[test]
+    fn the_supply_hold_window_bounds_are_its_true_extremes() {
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut windows = 0;
+        for sequence in 0..300u64 {
+            let start = 3.0_f64;
+            let mut rows = vec![(0u64, start)];
+            let mut ep = SupplyEpisode::start(
+                SupplyEntry::Start,
+                Time::ZERO,
+                Time::ZERO,
+                start,
+                Timing::Run,
+            );
+            let mut walk = 0i64;
+            for _ in 0..60 {
+                let step = match next() % 4 {
+                    0 => 1 + next() % 1_000,
+                    1 => 900_000 + next() % 200_000,
+                    _ => 1 + next() % 2_000_000,
+                };
+                let r = i64::try_from(next() % 7).unwrap();
+                let v = match sequence % 4 {
+                    0 => places_from(start, r - 3),
+                    1 => {
+                        walk += r % 3 - 1;
+                        places_from(start, walk)
+                    }
+                    2 => [2.9, 2.95, 3.0, 3.05][usize::try_from(r % 4).unwrap()],
+                    _ => start - 1e-4 * f64::from(u8::try_from(r).unwrap()),
+                };
+                let at = rows.last().unwrap().0 + step;
+                rows.push((at, v));
+                ep.push(Time::from_ps(at), v, false);
+                let cutoff = at.saturating_sub(SUPPLY_HOLD_PS);
+                let (lo, hi) = ep.window_bounds(cutoff).unwrap();
+                let inside: Vec<(u64, f64)> =
+                    rows.iter().copied().filter(|&(t, _)| t >= cutoff).collect();
+                let opens_on_a_row = inside.first().is_some_and(|&(t, _)| t == cutoff);
+                let opening = (!opens_on_a_row).then(|| (cutoff, voltage_at(&rows, cutoff)));
+                let values = inside.iter().chain(opening.iter()).map(|&(_, v)| v);
+                let want_lo = values.clone().fold(f64::INFINITY, f64::min);
+                let want_hi = values.fold(f64::NEG_INFINITY, f64::max);
+                for (got, want) in [(lo, want_lo), (hi, want_hi)] {
+                    let earliest = rows
+                        .iter()
+                        .find(|&&(t, v)| t >= cutoff && v == want)
+                        .map_or(cutoff, |&(t, _)| t);
+                    assert_eq!(
+                        (got.at.as_ps(), got.v.to_bits()),
+                        (earliest, want.to_bits()),
+                        "sequence {sequence} at {at} ps: got {} V at {} ps, want {want} V at \
+                         {earliest} ps",
+                        got.v,
+                        got.at.as_ps()
+                    );
+                }
+                windows += 1;
+            }
+        }
+        assert_eq!(windows, 18_000);
     }
 }
