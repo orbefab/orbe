@@ -84,6 +84,9 @@ pub(crate) struct Mechanics {
     pub(crate) keepouts: Vec<Keepout>,
     /// `"fit": "mesh"`, at that value: other parts are checked against this part's mesh.
     pub(crate) fit: Option<Span>,
+    /// The id in the `part` of a file a scene names by path, such as `case` for `./case`, which
+    /// names its model `case/case.glb`.
+    pub(crate) model: Option<String>,
 }
 
 /// A frame in the part's frame where a screw or another part attaches. Its +Z points out of

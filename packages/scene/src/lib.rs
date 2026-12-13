@@ -39,8 +39,8 @@ pub use breadboard::{PlugPart, breadboard_line};
 pub use catalog::Version;
 pub use circuit::{
     Amount, EnginePart, FilePath, Instance, Layout, LayoutJoint, LayoutKeepout, LayoutMount,
-    LayoutPart, MadeUp, MapParam, MapPart, Netlist, PartData, PinWhy, Placement, Pose, Reading,
-    RefMap, View, Wire,
+    LayoutPart, MadeUp, MapParam, MapPart, MountedOn, Netlist, PartData, PinWhy, Placement, Pose,
+    Reading, RefMap, View, Wire,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
 pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, read_file};
