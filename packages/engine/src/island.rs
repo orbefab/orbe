@@ -35,19 +35,23 @@
 //! drive whose curvature crosses zero near that mean the quadratic sees nothing while the step
 //! is off. That takes a fourth value.
 //!
-//! With the two accepted points before the start, the error is the largest on each store of the
-//! step's error under three fits of the drive: the quadratic through the last three values, the
-//! cubic through all four, and that cubic's `q` held at its value at the step's start or end.
-//! The cubic's error, `W2 q(0) + W3 q'` with `W3 = h^4 (2 phi3 - 6 phi4)`, is exact on every
-//! cubic drive. Its `q` is a line, so on each mode the larger of the two held values bounds the
-//! error too, and keeps a margin where the drive is not quite a cubic and its error cancels. The
-//! quadratic, whose points are nearer the step, bounds a drive that decays faster than the
-//! cubic's longer reach can fit. A segment's first two steps have fewer points, and no estimate
-//! from two or three values bounds every cubic. The first is held to `h (phi1 - phi2) (b1 - b0)`,
-//! the error of the same step with the drive held at its end, `h^2 b' / 2` as `h` goes to 0, as
-//! backward Euler's first step is. The second is held to the larger of that and the
-//! quadratic's. Every drive is read with the step's own `A`, so a refit `Y` changes the
-//! history's drives with it.
+//! With the two accepted points before the start, the step's error is read under four fits of
+//! the drive: the quadratic through the last three values, the cubic through all four, and that
+//! cubic's `q` held at its value at the step's start or end. The cubic's error,
+//! `W2 q(0) + W3 q'` with `W3 = h^4 (2 phi3 - 6 phi4)`, is exact on every cubic drive. Its `q` is
+//! a line, so on each mode the two held values bracket the error too, and keep a margin where
+//! the drive is not quite a cubic. The quadratic, whose points are nearer the step, bounds a
+//! drive that decays faster than the cubic's longer reach can fit. On each mode the error is
+//! taken to lie between the least and the greatest of the four, and on each store it is the sum
+//! over the modes largest in magnitude that those ranges allow, each mode taken on its own. A
+//! store's error can cancel across the modes where the fits' errors do not cancel alike, and the
+//! largest of the four fits' own sums then falls far under it. The block form has no modes, so
+//! it takes the largest of the four on each store. A segment's first two steps have fewer
+//! points, and no estimate from two or three values bounds every cubic. The first is held to
+//! `h (phi1 - phi2) (b1 - b0)`, the error of the same step with the drive held at its end,
+//! `h^2 b' / 2` as `h` goes to 0, as backward Euler's first step is. The second takes the range
+//! of that and the quadratic's. Every drive is read with the step's own `A`, so a refit `Y`
+//! changes the history's drives with it.
 //!
 //! A step's functions of `A h` come in one of two forms. When `Y` is symmetric bit for bit, as
 //! a reciprocal neighbourhood makes it, [`modes`] splits the island into its modes and each
@@ -343,7 +347,7 @@ impl<'s> Step<'s> {
 
     /// The step's local truncation error, from its start, the accepted points before it in its
     /// segment, and its end. `None` for a point that is not finite, a step of 0 ps between two
-    /// of them, or an error that is not finite.
+    /// of them, or a fit or an error that is not finite, as where the drive's change overflows.
     pub(crate) fn error(
         &self,
         start: Point<'_>,
@@ -361,18 +365,12 @@ impl<'s> Step<'s> {
         }
         // The drive's change over each step, with the step's length, the latest first.
         let change = (self.drive_change(start, end), self.stepped.h);
-        let error = match history {
-            History::Start => Error {
-                by_store: self.held(&change.0),
-                order: 1,
-            },
+        let (by_store, order) = match history {
+            History::Start => (self.bound(&[&self.held(&change.0)])?, 1),
             History::One(last) => {
                 let earlier = (self.drive_change(last.point, start), seconds(last.h_ps));
                 let bent = self.bent(&curvature(&change, &earlier), false).0;
-                Error {
-                    by_store: largest(&[&self.held(&change.0), &bent]),
-                    order: 1,
-                }
+                (self.bound(&[&self.held(&change.0), &bent])?, 1)
             }
             History::Two(last, older) => {
                 let earlier = (self.drive_change(last.point, start), seconds(last.h_ps));
@@ -403,33 +401,23 @@ impl<'s> Step<'s> {
                     .zip(twisted.iter().flatten())
                     .map(|(s, t)| s + t)
                     .collect();
-                Error {
-                    by_store: largest(&[&bent, &cubic, &at_start, &at_end]),
-                    order: 2,
-                }
+                (self.bound(&[&bent, &cubic, &at_start, &at_end])?, 2)
             }
         };
-        error
-            .by_store
-            .iter()
-            .all(|e| e.is_finite())
-            .then_some(error)
+        Some(Error { by_store, order })
     }
 
     /// `h (phi1 - phi2) v`: the step's error under a drive that moves by `v` at its start and
-    /// then holds.
+    /// then holds, in the step's basis.
     fn held(&self, v: &[f64]) -> Vec<f64> {
         let k = self.k();
         match &self.stepped.kind {
-            Kind::Modes { modes, scalars } => {
-                let modal: Vec<f64> = modes
-                    .to_modes(v)
-                    .iter()
-                    .zip(&scalars.d)
-                    .map(|(v, d)| v * d)
-                    .collect();
-                modes.to_stores(&modal)
-            }
+            Kind::Modes { modes, scalars } => modes
+                .to_modes(v)
+                .iter()
+                .zip(&scalars.d)
+                .map(|(v, d)| v * d)
+                .collect(),
             Kind::Block(block) => {
                 let mut out = vec![0.0; k];
                 dense::apply(k, &block.d, v, &mut out);
@@ -439,14 +427,14 @@ impl<'s> Step<'s> {
     }
 
     /// `W2 v`, the step's error under a drive that departs from its chord by `s (s - h) v`, and
-    /// with `twice` also `W3 v`, its error under one that departs by `s^2 (s - h) v`.
+    /// with `twice` also `W3 v`, its error under one that departs by `s^2 (s - h) v`, in the
+    /// step's basis.
     fn bent(&self, v: &[f64], twice: bool) -> (Vec<f64>, Option<Vec<f64>>) {
         match &self.stepped.kind {
             Kind::Modes { modes, scalars } => {
                 let v = modes.to_modes(v);
                 let weigh = |weights: &[f64]| -> Vec<f64> {
-                    let modal: Vec<f64> = v.iter().zip(weights).map(|(v, w)| v * w).collect();
-                    modes.to_stores(&modal)
+                    v.iter().zip(weights).map(|(v, w)| v * w).collect()
                 };
                 (weigh(&scalars.w2), twice.then(|| weigh(&scalars.w3)))
             }
@@ -454,8 +442,40 @@ impl<'s> Step<'s> {
         }
     }
 
+    /// The error on each store from its `candidates`, each in the step's basis: the modes'
+    /// coordinates in the modal form, the stores in the block form. On each coordinate, the
+    /// error is taken to lie between the least and the greatest candidate. A store of the modal form is a
+    /// sum over the modes, which can cancel where no candidate cancels alike, and a fit a few
+    /// percent off on each mode is then far off on the sum. So it takes, of the sums the modes'
+    /// ranges allow, the one largest in magnitude. `None` when a candidate is not finite.
+    fn bound<V: AsRef<[f64]>>(&self, candidates: &[V]) -> Option<Vec<f64>> {
+        let mut range: Vec<(f64, f64)> = candidates[0].as_ref().iter().map(|&v| (v, v)).collect();
+        for candidate in candidates {
+            for (range, &v) in range.iter_mut().zip(candidate.as_ref()) {
+                if !v.is_finite() {
+                    return None;
+                }
+                if v < range.0 {
+                    range.0 = v;
+                }
+                if v > range.1 {
+                    range.1 = v;
+                }
+            }
+        }
+        let range = match &self.stepped.kind {
+            Kind::Modes { modes, .. } => modes.span(&range),
+            Kind::Block(_) => range,
+        };
+        let by_store: Vec<f64> = range
+            .iter()
+            .map(|&(lo, hi)| if lo.abs() > hi.abs() { lo } else { hi })
+            .collect();
+        by_store.iter().all(|e| e.is_finite()).then_some(by_store)
+    }
+
     /// The step's closed form from its start to its end, once its solve has landed. `None` for
-    /// a point that is not finite.
+    /// a point that is not finite, or a closed form whose coefficients or end are not.
     pub(crate) fn path(&self, start: Point<'_>, end: Point<'_>) -> Option<Path<'s>> {
         if !self.holds(start) || !self.holds(end) {
             return None;
@@ -469,12 +489,13 @@ impl<'s> Step<'s> {
         if !rate.iter().all(|r| r.is_finite()) {
             return None;
         }
-        Some(match &self.stepped.kind {
+        let path = match &self.stepped.kind {
             Kind::Modes { modes, .. } => Path::modal(self.stepped.h_ps, modes, start, &rate),
             Kind::Block(block) => {
                 Path::block(self.stepped.h_ps, (&self.fit.a, &block.ladder), start, rate)
             }
-        })
+        };
+        path.holds().then_some(path)
     }
 }
 
@@ -489,17 +510,5 @@ fn curvature((later, h): &(Vec<f64>, f64), (earlier, h1): &(Vec<f64>, f64)) -> V
         .iter()
         .zip(earlier)
         .map(|(l, e)| (l / h - e / h1) / (h + h1))
-        .collect()
-}
-
-/// On each store, the candidate largest in magnitude, the first of any tie.
-fn largest(candidates: &[&[f64]]) -> Vec<f64> {
-    (0..candidates[0].len())
-        .map(|i| {
-            candidates.iter().map(|c| c[i]).fold(
-                0.0,
-                |best: f64, c| if c.abs() > best.abs() { c } else { best },
-            )
-        })
         .collect()
 }

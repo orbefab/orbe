@@ -194,7 +194,7 @@ fn run_against_exact(circuit: &Circuit, block_only: bool, x0: &[f64], steps: &[u
         let path = step.path(start, end).unwrap();
         for inside in [0, h / 7, h / 3, h / 2, h - 1, h] {
             let (want_x, want_slope) = exact(circuit, x0, seconds(now + inside));
-            let (got_x, got_slope) = path.at(inside);
+            let (got_x, got_slope) = path.at(inside).unwrap();
             volts = volts.max(max_gap(&got_x, &want_x));
             amps = amps.max(max_gap(&current(&got_slope), &current(&want_slope)) / terms);
         }
@@ -348,7 +348,7 @@ fn a_step_input_lands_in_one_step_and_its_first_error_is_at_rounding() {
         assert!(error.by_store.iter().all(|e| e.abs() < 1e-15), "{error:?}");
         let path = step.path(start, end).unwrap();
         // The rail dips by 5 mV within microseconds and the reset node follows it.
-        let dip = path.at(5_000_000).0;
+        let dip = path.at(5_000_000).unwrap().0;
         let (want_dip, _) = exact(&circuit, &x0, 5e-6);
         assert!(max_gap(&dip, &want_dip) < 1e-14, "{dip:?} {want_dip:?}");
     }
@@ -413,23 +413,23 @@ fn an_inrush_s_25_a_peak_and_its_crossing_are_located_to_the_picosecond() {
             )
             .unwrap();
         let farad = &circuit.farad;
-        let input = Column::flow(farad, 0);
-        let peak = path.peak(&input, true);
+        let input = Column::flow(farad, 0).unwrap();
+        let peak = path.peak(&input, true).unwrap();
         assert_eq!(peak.at_ps, 0, "{peak:?}");
         assert!((peak.value - 25.0).abs() < 1e-13, "{peak:?}");
         assert!(
-            path.extremes(&input).is_empty(),
+            path.extremes(&input).unwrap().is_empty(),
             "the 10 uF current only falls"
         );
-        let crossing = path.crossing(&input, 1.0, false).unwrap();
+        let crossing = path.crossing(&input, 1.0, false).unwrap().unwrap();
         let want = falls * 1e12;
         assert!(
             (crossing as f64 - want).abs() <= 1.0,
             "block {block_only}: crossed at {crossing} ps, closed form {want} ps"
         );
-        assert_eq!(path.crossing(&input, 1.0, true), None);
-        let output = Column::flow(farad, 1);
-        let turns = path.extremes(&output);
+        assert_eq!(path.crossing(&input, 1.0, true), Some(None));
+        let output = Column::flow(farad, 1).unwrap();
+        let turns = path.extremes(&output).unwrap();
         assert_eq!(turns.len(), 1, "{turns:?}");
         let turn = turns[0];
         assert!(turn.high);
@@ -444,7 +444,7 @@ fn an_inrush_s_25_a_peak_and_its_crossing_are_located_to_the_picosecond() {
             (turn.value - want_value).abs() < 1e-12,
             "{turn:?} {want_value}"
         );
-        assert_eq!(path.peak(&output, true), turn);
+        assert_eq!(path.peak(&output, true), Some(turn));
     }
 }
 
@@ -507,12 +507,12 @@ fn every_turn_found_is_a_turn_on_the_picoseconds_and_none_is_missed() {
         .unwrap();
     let mut found = 0;
     for i in 0..k {
-        for column in [Column::state(k, i), Column::flow(&circuit.farad, i)] {
+        for column in [Column::state(k, i), Column::flow(&circuit.farad, i)].map(Option::unwrap) {
             let value = |ps: u64| {
-                let (x, slope) = path.at(ps);
+                let (x, slope) = path.at(ps).unwrap();
                 dense::dot(&column.state, &x) + dense::dot(&column.slope, &slope)
             };
-            let turns = path.extremes(&column);
+            let turns = path.extremes(&column).unwrap();
             // A scan on a grid fine where the modes act, from 1 ps to the step's end.
             let grid: Vec<u64> = (0..=400u64)
                 .map(|n| (libm::pow(h as f64, n as f64 / 400.0)) as u64)
@@ -582,7 +582,7 @@ fn the_block_form_finds_the_turns_the_modes_find() {
         turns.push(
             (0..k)
                 .flat_map(|i| [Column::state(k, i), Column::flow(&circuit.farad, i)])
-                .map(|column| path.extremes(&column))
+                .map(|column| path.extremes(&column.unwrap()).unwrap())
                 .collect::<Vec<_>>(),
         );
     }
@@ -850,6 +850,197 @@ fn a_state_or_slope_that_is_not_finite_or_of_the_wrong_size_is_refused() {
     }
 }
 
+#[test]
+fn an_error_whose_fit_is_not_finite_is_refused() {
+    // Drives that change by 1e300 a picosecond overflow each step's divided difference, so the
+    // curvature is inf - inf. A 1 uF store through 1 ohm, and the 2-store rail in both forms.
+    let one = Circuit {
+        farad: vec![1e-6],
+        y: vec![1.0],
+        j0: vec![0.0],
+        j1: vec![0.0],
+    };
+    for (circuit, block_only) in [
+        (&one, false),
+        (&one, true),
+        (&rail(2), false),
+        (&rail(2), true),
+    ] {
+        let k = circuit.k();
+        let mut island = circuit.island(block_only);
+        let step = island.step(&circuit.y, 1).unwrap();
+        let zero = vec![0.0; k];
+        let (up, down) = (vec![1e300; k], vec![-1e300; k]);
+        let point = |slope| Point {
+            state: &zero,
+            slope,
+        };
+        let last = Before {
+            point: point(&down),
+            h_ps: 1,
+        };
+        let older = Before {
+            point: point(&up),
+            h_ps: 1,
+        };
+        let (start, end) = (point(&zero), point(&up));
+        assert_eq!(step.error(start, History::Two(last, older), end), None);
+        assert_eq!(step.error(start, History::One(last), end), None);
+        // The same points a step of 1 ms apart are finite.
+        let step = island.step(&circuit.y, 1_000_000_000).unwrap();
+        let last = Before {
+            point: point(&down),
+            h_ps: 1_000_000_000,
+        };
+        assert!(step.error(start, History::One(last), end).is_some());
+    }
+}
+
+#[test]
+fn a_conductance_past_f64_refuses_the_step() {
+    // 1e300 F at 1 ps is a conductance of 2e312 S.
+    for (farad, y) in [
+        (vec![1e300], vec![0.0]),
+        (vec![1e300], vec![1.0]),
+        (vec![1e300, 1e300], vec![1.0, -0.5, -0.5, 1.0]),
+        (vec![f64::MAX], vec![0.0]),
+    ] {
+        for block_only in [false, true] {
+            let mut island = Island::new(farad.clone()).unwrap();
+            island.block_only = block_only;
+            assert!(island.step(&y, 1).is_none(), "{farad:?} {block_only}");
+            // A step of 1 s, for a conductance of 2e300 S, is taken.
+            let fits = farad[0] == 1e300;
+            assert_eq!(island.step(&y, 1_000_000_000_000).is_some(), fits);
+        }
+    }
+}
+
+#[test]
+fn a_path_that_is_not_finite_is_refused() {
+    // A 1 fF store through 1 mS, a rate of 1e12 a second, whose slope of 1e300 has a
+    // curvature past f64, on a step that starts and ends alike.
+    let fast = Circuit {
+        farad: vec![1e-15],
+        y: vec![1e-3],
+        j0: vec![0.0],
+        j1: vec![0.0],
+    };
+    let (zero, slope) = ([0.0], [1e300]);
+    let still = Point {
+        state: &zero,
+        slope: &slope,
+    };
+    for block_only in [false, true] {
+        let mut island = fast.island(block_only);
+        let step = island.step(&fast.y, 1_000).unwrap();
+        assert!(step.path(still, still).is_none(), "block {block_only}");
+    }
+    // States and slopes whose sum along the step overflows.
+    let circuit = rail(2);
+    let (huge, steep) = ([1e308, -1e308], [1e308, 1e308]);
+    let far = Point {
+        state: &huge,
+        slope: &steep,
+    };
+    for block_only in [false, true] {
+        let mut island = circuit.island(block_only);
+        let step = island.step(&circuit.y, 1_000_000_000).unwrap();
+        assert!(step.path(far, far).is_none(), "block {block_only}");
+    }
+    // A store of 1e12 F at 1e303 V, past f64 on the modes' coordinates, `sqrt(C) x`.
+    let large = Circuit {
+        farad: vec![1e12],
+        y: vec![1.0],
+        j0: vec![0.0],
+        j1: vec![0.0],
+    };
+    let (high, flat) = ([1e303], [0.0]);
+    let held = Point {
+        state: &high,
+        slope: &flat,
+    };
+    let mut island = large.island(false);
+    let step = island.step(&large.y, 1_000).unwrap();
+    assert!(step.path(held, held).is_none());
+    // A path that holds, read through weights so large that the column is not finite.
+    let x = [3.3, 1.0];
+    let slope = circuit.slope(&x, 0.0);
+    let start = Point {
+        state: &x,
+        slope: &slope,
+    };
+    let column = Column {
+        state: vec![1e308, 1e308],
+        slope: vec![0.0, 0.0],
+    };
+    for block_only in [false, true] {
+        let mut island = circuit.island(block_only);
+        let step = island.step(&circuit.y, 1_000_000).unwrap();
+        let (x1, s1) = circuit.land(&step, start, seconds(1_000_000));
+        let end = Point {
+            state: &x1,
+            slope: &s1,
+        };
+        let path = step.path(start, end).unwrap();
+        assert!(path.at(500_000).is_some());
+        assert_eq!(path.extremes(&column), None, "block {block_only}");
+        assert_eq!(path.peak(&column, true), None, "block {block_only}");
+        assert_eq!(
+            path.crossing(&column, 0.0, true),
+            None,
+            "block {block_only}"
+        );
+    }
+}
+
+#[test]
+fn a_column_that_does_not_fit_the_island_is_refused() {
+    assert_eq!(Column::state(2, 2), None);
+    assert_eq!(Column::flow(&[1e-6], 1), None);
+    assert!(Column::state(2, 1).is_some());
+    assert!(Column::flow(&[1e-6], 0).is_some());
+    let circuit = rail(2);
+    let x = [3.3, 1.0];
+    let slope = circuit.slope(&x, 0.0);
+    let start = Point {
+        state: &x,
+        slope: &slope,
+    };
+    let column = |state: &[f64], slope: &[f64]| Column {
+        state: state.to_vec(),
+        slope: slope.to_vec(),
+    };
+    let bad = [
+        column(&[1.0], &[0.0]),
+        column(&[1.0, 0.0, 0.0], &[0.0, 0.0, 0.0]),
+        column(&[1.0, 0.0], &[0.0]),
+        column(&[1.0, 0.0], &[0.0, 0.0, 0.0]),
+        column(&[f64::NAN, 0.0], &[0.0, 0.0]),
+        column(&[1.0, 0.0], &[f64::INFINITY, 0.0]),
+    ];
+    for block_only in [false, true] {
+        let mut island = circuit.island(block_only);
+        let step = island.step(&circuit.y, 1_000_000).unwrap();
+        let (x1, s1) = circuit.land(&step, start, seconds(1_000_000));
+        let end = Point {
+            state: &x1,
+            slope: &s1,
+        };
+        let path = step.path(start, end).unwrap();
+        for column in &bad {
+            assert_eq!(path.extremes(column), None, "{column:?}");
+            assert_eq!(path.peak(column, true), None, "{column:?}");
+            assert_eq!(path.crossing(column, 3.0, false), None, "{column:?}");
+        }
+        let good = Column::state(2, 0).unwrap();
+        assert!(path.extremes(&good).is_some());
+        assert!(path.peak(&good, false).is_some());
+        assert!(path.crossing(&good, 3.0, false).is_some());
+        assert_eq!(path.crossing(&good, f64::NAN, false), None);
+    }
+}
+
 /// A small generator, xorshift64*, so the random cases are the same on every run and target.
 struct Rng(u64);
 
@@ -1041,6 +1232,8 @@ enum Bend {
     Smooth,
     /// Decaying exponentials whose time constants are down to a tenth of that span.
     Decaying,
+    /// Growing exponentials whose time constants are a tenth of that span to the span.
+    Fast,
 }
 
 /// A random case: an island, its steps `h`, `h1` and `h2` in ps, and each mode's drive.
@@ -1050,13 +1243,25 @@ struct Case {
     drives: Vec<Drive>,
 }
 
+/// Each step over the one before it, from `SHRINKING.0` to `SHRINKING.1`: the earlier steps
+/// from 1/2 to 16 times the step.
+const SHRINKING: (f64, f64) = (1.0 / 16.0, 2.0);
+
+/// Each step 2 to 10 times the one before it.
+const GROWING: (f64, f64) = (2.0, 10.0);
+
 fn case(rng: &mut Rng, k: usize, bend: Bend, skewed: bool) -> Case {
+    case_in(rng, k, bend, skewed, SHRINKING)
+}
+
+/// A random case whose each step over the one before it is from `growth.0` to `growth.1`.
+fn case_in(rng: &mut Rng, k: usize, bend: Bend, skewed: bool, growth: (f64, f64)) -> Case {
     let spread = [1.0, 1e3, 1e6][(rng.next() * 3.0) as usize];
     let slowest = rng.spread(10.0, 1e7);
     let island = known(rng, k, slowest, spread, skewed);
     let h = picoseconds(rng.spread(1e-12, 0.1));
-    let h1 = picoseconds(seconds(h) / rng.spread(1.0 / 16.0, 2.0));
-    let h2 = picoseconds(seconds(h1) / rng.spread(1.0 / 16.0, 2.0));
+    let h1 = picoseconds(seconds(h) / rng.spread(growth.0, growth.1));
+    let h2 = picoseconds(seconds(h1) / rng.spread(growth.0, growth.1));
     let span = seconds(h + h1 + h2);
     let tau = seconds(h) * rng.spread(0.3, 100.0);
     let drives = (0..k)
@@ -1067,19 +1272,20 @@ fn case(rng: &mut Rng, k: usize, bend: Bend, skewed: bool) -> Case {
                 Bend::Line => 1,
                 Bend::Quadratic => 2,
                 Bend::Cubic => 3,
-                Bend::Smooth | Bend::Decaying => 0,
+                Bend::Smooth | Bend::Decaying | Bend::Fast => 0,
             };
             for (j, c) in cubic.iter_mut().enumerate().take(degree + 1) {
                 *c = rng.between(-1.0, 1.0) / libm::pow(tau, j as f64);
             }
             let exponentials = match bend {
-                Bend::Smooth | Bend::Decaying => (0..1 + (rng.next() * 3.0) as usize)
+                Bend::Smooth | Bend::Decaying | Bend::Fast => (0..1 + (rng.next() * 3.0) as usize)
                     .map(|_| {
                         let (rate, sign) = match bend {
                             Bend::Smooth => (
                                 rng.spread(1e-3, 1.0),
                                 if rng.next() < 0.5 { -1.0 } else { 1.0 },
                             ),
+                            Bend::Fast => (rng.spread(1.0, 10.0), 1.0),
                             _ => (rng.spread(1e-3, 10.0), -1.0),
                         };
                         (rng.between(-1.0, 1.0), sign * rate / span)
@@ -1120,6 +1326,11 @@ impl Case {
     /// The island's estimate of the step's error, with the states at 0 and each slope the
     /// drive, since the estimate reads only the drive, `x' - A x`.
     fn estimate(&self, block_only: bool) -> Vec<f64> {
+        self.estimate_after(block_only, 2)
+    }
+
+    /// The estimate with `before` accepted points before the step's start, 1 or 2.
+    fn estimate_after(&self, block_only: bool, before: usize) -> Vec<f64> {
         let k = self.drives.len();
         let [h, h1, h2] = self.steps;
         let drive = |s: f64| -> Vec<f64> {
@@ -1138,18 +1349,22 @@ impl Case {
         let mut island = Island::new(self.island.farad.clone()).unwrap();
         island.block_only = block_only;
         let step = island.step(&self.island.y, h).unwrap();
-        let history = History::Two(
-            Before {
-                point: point(1),
-                h_ps: h1,
-            },
-            Before {
-                point: point(0),
-                h_ps: h2,
-            },
-        );
+        let last = Before {
+            point: point(1),
+            h_ps: h1,
+        };
+        let history = match before {
+            1 => History::One(last),
+            _ => History::Two(
+                last,
+                Before {
+                    point: point(0),
+                    h_ps: h2,
+                },
+            ),
+        };
         let error = step.error(point(2), history, point(3)).unwrap();
-        assert_eq!(error.order, 2);
+        assert_eq!(error.order, before as u32);
         error.by_store
     }
 }
@@ -1183,6 +1398,77 @@ fn worst_ratio(seed: u64, cases: usize, bend: Bend) -> f64 {
     worst
 }
 
+/// On 3,000 random cases of each drive, step growth and history, k from 1 to 6, by form: the
+/// worst true error over its estimate, with its k, the worst at k = 1, how many stores are
+/// above 1.05, and the estimate over the truth at the median, the 90th and the 99th percentile.
+/// Skips a store as [`worst_ratio`] does.
+#[test]
+#[ignore = "a sweep, to run in release"]
+fn sweep() {
+    for (label, growth) in [("shrinking", SHRINKING), ("growing", GROWING)] {
+        for before in [2, 1] {
+            for (seed, bend) in [
+                (11, Bend::Quadratic),
+                (12, Bend::Cubic),
+                (13, Bend::Smooth),
+                (14, Bend::Decaying),
+                (15, Bend::Fast),
+            ] {
+                let mut rng = Rng(seed);
+                // By form: the worst ratio and its k, the worst at k = 1, the count above
+                // 1.05, and every estimate over its truth.
+                let mut forms: [(f64, usize, f64, usize, Vec<f64>); 3] =
+                    std::array::from_fn(|_| (0.0, 0, 0.0, 0, Vec::new()));
+                for n in 0..3000 {
+                    let k = 1 + n % 6;
+                    for skewed in [false, true] {
+                        let case = case_in(&mut rng, k, bend, skewed, growth);
+                        let truth = case.truth();
+                        for block_only in [false, true] {
+                            if skewed && !block_only {
+                                continue;
+                            }
+                            let form = &mut forms[usize::from(block_only) + usize::from(skewed)];
+                            let estimate = case.estimate_after(block_only, before);
+                            for ((t, shares), e) in truth.iter().zip(&estimate) {
+                                if t.abs() < 1e-3 * shares {
+                                    continue;
+                                }
+                                let ratio = t.abs() / e.abs();
+                                if ratio > form.0 {
+                                    (form.0, form.1) = (ratio, k);
+                                }
+                                if k == 1 {
+                                    form.2 = form.2.max(ratio);
+                                }
+                                form.3 += usize::from(ratio > 1.05);
+                                form.4.push(e.abs() / t.abs());
+                            }
+                        }
+                    }
+                }
+                for (name, form) in ["modes", "block", "skewed"].iter().zip(&mut forms) {
+                    form.4.sort_by(f64::total_cmp);
+                    let over = &form.4;
+                    let at = |p: f64| over[((over.len() - 1) as f64 * p) as usize];
+                    println!(
+                        "{label:9} {before} {bend:9?} {name:6}: worst {:9.4} k{} k1 {:9.4} \
+                         >1.05 {:5} of {:5}, est/truth median {:.3} p90 {:.3} p99 {:.3}",
+                        form.0,
+                        form.1,
+                        form.2,
+                        form.3,
+                        over.len(),
+                        at(0.5),
+                        at(0.9),
+                        at(0.99),
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn the_error_bounds_the_true_error_of_any_cubic_drive() {
     for (seed, bend) in [(1, Bend::Quadratic), (2, Bend::Cubic)] {
@@ -1196,16 +1482,42 @@ fn the_error_bounds_the_true_error_of_any_cubic_drive() {
 }
 
 #[test]
-fn the_error_bounds_the_true_error_of_a_smooth_drive_to_a_few_percent() {
+fn the_error_bounds_the_true_error_of_a_smooth_drive_on_these_cases_to_5_percent() {
     // Exponentials rising or falling, whose time constants are at least the span of the four
     // points. Their fourth derivative moves the cubic from the drive by a share that falls
-    // with the square of that span over the time constant.
+    // with the square of that span over the time constant. A store whose modes' errors cancel
+    // can be further under the truth: `sweep` finds up to 1.38 in the modal form, 1.31 in the
+    // block form on a skewed `Y`, and 2.9 in the block form on a symmetric one.
     let worst = worst_ratio(3, 24, Bend::Smooth);
     assert!(worst > 0.5 && worst <= 1.05, "{worst}");
     // Decaying ones whose time constants are down to a tenth of the span: the quadratic
     // through the last three points bounds what the cubic's longer reach misses.
     let worst = worst_ratio(4, 24, Bend::Decaying);
     assert!(worst > 0.1 && worst <= 1.0, "{worst}");
+}
+
+#[test]
+fn a_smooth_drive_whose_modes_cancel_on_a_store_is_bounded() {
+    // The 647th symmetric case from seed 13, on 5 stores. On store 1 the modes' errors cancel to
+    // 0.4% of their sizes, and each of the four fits' own sums falls 2.9 times under the truth.
+    let mut rng = Rng(13);
+    let mut found = None;
+    for n in 0..=646 {
+        for skewed in [false, true] {
+            let case = case_in(&mut rng, 1 + n % 6, Bend::Smooth, skewed, SHRINKING);
+            if n == 646 && !skewed {
+                found = Some(case);
+            }
+        }
+    }
+    let case = found.unwrap();
+    let (truth, shares) = case.truth()[1];
+    assert!(truth.abs() < 1e-2 * shares, "{truth:e} {shares:e}");
+    let modes = case.estimate(false)[1];
+    assert!(modes.abs() >= truth.abs(), "{truth:e} {modes:e}");
+    // The block form has no modes to range over, and takes the largest of the four on a store.
+    let block = case.estimate(true)[1];
+    assert!(block.abs() < 0.5 * truth.abs(), "{truth:e} {block:e}");
 }
 
 #[test]
@@ -1337,9 +1649,11 @@ fn phi_bits_match_the_table() {
                 },
             )
             .unwrap();
-        let turn = path.peak(&Column::flow(&circuit.farad, 1), true);
-        let crossing = path.crossing(&Column::flow(&circuit.farad, 0), 1.0, false);
-        got.extend([turn.at_ps, turn.value.to_bits(), crossing.unwrap()]);
+        let turn = path
+            .peak(&Column::flow(&circuit.farad, 1).unwrap(), true)
+            .unwrap();
+        let crossing = path.crossing(&Column::flow(&circuit.farad, 0).unwrap(), 1.0, false);
+        got.extend([turn.at_ps, turn.value.to_bits(), crossing.unwrap().unwrap()]);
     }
     // The error's weights, which read `e^z`, and a cubic drive's error on a 3-store island.
     for z in [-1e-9, -0.25, -0.999, -1.0, -3.5, -40.0, -800.0, 0.7] {
@@ -1476,9 +1790,9 @@ const PHI_BITS: [u64; 96] = [
     0x3fcea55ace61a968,
     0x3fbc821772734300,
     // The modal then the block error
-    0xbdf2c1592a38f405,
-    0x3dfd7114657d7104,
-    0xbdec5a8a52faaeb7,
+    0xbdf2dd5b34049c4e,
+    0x3dfd7114657d7106,
+    0xbdec5a8a551e98ac,
     0xbdf2c1592a399cc0,
     0x3dfd7114657e74ec,
     0xbdec5a8a52fba968,
@@ -1506,6 +1820,7 @@ fn cost() {
             let mut island = circuit.island(block_only);
             let columns: Vec<Column> = (0..k)
                 .flat_map(|i| [Column::state(k, i), Column::flow(island.farad(), i)])
+                .map(Option::unwrap)
                 .collect();
             let base = 1_000_000_000u64;
             let (x1, s1) = {

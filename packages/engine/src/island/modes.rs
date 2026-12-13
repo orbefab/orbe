@@ -87,8 +87,27 @@ impl Modes {
         out
     }
 
+    /// The least and the greatest of each store's value over the vectors whose coordinate on
+    /// each mode `m` lies in `ranges[m]`, each mode taken on its own.
+    pub(super) fn span(&self, ranges: &[(f64, f64)]) -> Vec<(f64, f64)> {
+        let k = self.k;
+        (0..k)
+            .map(|i| {
+                let (mut lo, mut hi) = (0.0, 0.0);
+                for (&out, &(a, b)) in self.out[i * k..(i + 1) * k].iter().zip(ranges) {
+                    let (a, b) = (out * a, out * b);
+                    let (least, most) = if a < b { (a, b) } else { (b, a) };
+                    lo += least;
+                    hi += most;
+                }
+                (lo, hi)
+            })
+            .collect()
+    }
+
     /// The scalars of a step of `h` seconds, and its conductance `D Q diag(g) Q^T D`. `None`
-    /// when a mode grows past `f64`.
+    /// when a mode grows past `f64`, or the conductance does, as on a large store at a short
+    /// step.
     pub(super) fn step(&self, h: f64) -> Option<(Scalars, Vec<f64>)> {
         let k = self.k;
         let mut scalars = Scalars {
@@ -132,6 +151,7 @@ impl Modes {
             &scalars.d,
             &scalars.g,
             &scalars.q,
+            &conductance,
         ]
         .iter()
         .all(|v| v.iter().all(|v| v.is_finite()));

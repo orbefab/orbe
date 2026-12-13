@@ -15,8 +15,11 @@
 //!
 //! Any other sign change is found by Newton's method on its bracket, kept inside it by
 //! bisection, and then read at the picosecond on each side.
+//!
+//! A query refuses a column whose weights are not one finite number for each store, and any
+//! reading that is not finite, with `None`.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 
 use super::block::{Ladder, SAMPLED};
 use super::modes::{self, Modes};
@@ -37,24 +40,30 @@ pub(crate) struct Column {
 }
 
 impl Column {
-    /// Store `i`'s state, a capacitor's voltage, of an island of `k` stores.
-    pub(crate) fn state(k: usize, i: usize) -> Column {
-        let mut state = vec![0.0; k];
-        state[i] = 1.0;
-        Column {
-            state,
-            slope: vec![0.0; k],
-        }
+    /// Store `i`'s state, a capacitor's voltage, of an island of `k` stores. `None` unless `i`
+    /// is one of them.
+    pub(crate) fn state(k: usize, i: usize) -> Option<Column> {
+        (i < k).then(|| {
+            let mut state = vec![0.0; k];
+            state[i] = 1.0;
+            Column {
+                state,
+                slope: vec![0.0; k],
+            }
+        })
     }
 
-    /// Store `i`'s flow, a capacitor's current: its slope times its capacitance.
-    pub(crate) fn flow(farad: &[f64], i: usize) -> Column {
-        let mut slope = vec![0.0; farad.len()];
-        slope[i] = farad[i];
-        Column {
-            state: vec![0.0; farad.len()],
-            slope,
-        }
+    /// Store `i`'s flow, a capacitor's current: its slope times its capacitance. `None` unless
+    /// `i` is one of the stores.
+    pub(crate) fn flow(farad: &[f64], i: usize) -> Option<Column> {
+        (i < farad.len()).then(|| {
+            let mut slope = vec![0.0; farad.len()];
+            slope[i] = farad[i];
+            Column {
+                state: vec![0.0; farad.len()],
+                slope,
+            }
+        })
     }
 }
 
@@ -106,6 +115,30 @@ struct Sample {
 /// A column read at one time: its value, rate and curvature.
 type Reading = (f64, f64, f64);
 
+/// Reads a column at a time in seconds, and keeps whether every reading was finite.
+struct Reader<'c> {
+    read: Box<dyn Fn(f64) -> Reading + 'c>,
+    finite: Cell<bool>,
+}
+
+impl Reader<'_> {
+    fn at(&self, t: f64) -> Reading {
+        let reading = (self.read)(t);
+        if ![reading.0, reading.1, reading.2]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            self.finite.set(false);
+        }
+        reading
+    }
+
+    /// `out` when every reading so far was finite.
+    fn finite<T>(&self, out: T) -> Option<T> {
+        self.finite.get().then_some(out)
+    }
+}
+
 impl<'s> Path<'s> {
     pub(super) fn modal(h_ps: u64, modes: &'s Modes, start: Point<'_>, rate: &[f64]) -> Path<'s> {
         let y0 = modes.to_modes(start.state);
@@ -147,8 +180,65 @@ impl<'s> Path<'s> {
         }
     }
 
-    /// The island's states and slopes `at_ps` into the step.
-    pub(crate) fn at(&self, at_ps: u64) -> (Vec<f64>, Vec<f64>) {
+    /// Whether the path's coefficients, its curvature and third derivative at the start, and its
+    /// state and slope at the end are finite, which its step checks before it gives it out.
+    pub(super) fn holds(&self) -> bool {
+        let start_finite = match &self.form {
+            Inner::Modes {
+                modes,
+                y0,
+                y1,
+                y2,
+                rate,
+            } => {
+                let third: Vec<f64> = y2.iter().zip(&modes.lambda).map(|(y, l)| -l * y).collect();
+                [y0, y1, y2, rate, &third]
+                    .iter()
+                    .all(|v| v.iter().all(|v| v.is_finite()))
+            }
+            Inner::Block {
+                a, x0, s0, rate, ..
+            } => {
+                let k = x0.len();
+                let (mut curve, mut third) = (vec![0.0; k], vec![0.0; k]);
+                dense::apply(k, a, s0, &mut curve);
+                for (c, r) in curve.iter_mut().zip(rate) {
+                    *c += r;
+                }
+                dense::apply(k, a, &curve, &mut third);
+                curve.iter().chain(&third).all(|v| v.is_finite())
+            }
+        };
+        start_finite && self.at(self.h_ps).is_some()
+    }
+
+    fn k(&self) -> usize {
+        match &self.form {
+            Inner::Modes { y0, .. } => y0.len(),
+            Inner::Block { x0, .. } => x0.len(),
+        }
+    }
+
+    /// Whether `column` has one finite weight on each store's state and slope.
+    fn fits(&self, column: &Column) -> bool {
+        let k = self.k();
+        column.state.len() == k
+            && column.slope.len() == k
+            && column
+                .state
+                .iter()
+                .chain(&column.slope)
+                .all(|w| w.is_finite())
+    }
+
+    /// The island's states and slopes `at_ps` into the step. `None` when one is not finite.
+    pub(crate) fn at(&self, at_ps: u64) -> Option<(Vec<f64>, Vec<f64>)> {
+        let (state, slope) = self.at_unchecked(at_ps);
+        let finite = state.iter().chain(&slope).all(|v| v.is_finite());
+        finite.then_some((state, slope))
+    }
+
+    fn at_unchecked(&self, at_ps: u64) -> (Vec<f64>, Vec<f64>) {
         let t = seconds(at_ps.min(self.h_ps));
         match &self.form {
             Inner::Modes {
@@ -179,8 +269,14 @@ impl<'s> Path<'s> {
     }
 
     /// Every extreme of `column` strictly inside the step, earliest first.
-    pub(crate) fn extremes(&self, column: &Column) -> Vec<Extreme> {
-        self.turns(column)
+    pub(crate) fn extremes(&self, column: &Column) -> Option<Vec<Extreme>> {
+        let read = self.reader(column)?;
+        let extremes = self.interior(column, &read);
+        read.finite(extremes)
+    }
+
+    fn interior(&self, column: &Column, read: &Reader<'_>) -> Vec<Extreme> {
+        self.turns(column, read)
             .into_iter()
             .filter(|turn| turn.at_ps > 0 && turn.at_ps < self.h_ps)
             .collect()
@@ -188,20 +284,20 @@ impl<'s> Path<'s> {
 
     /// The column's highest value over the whole step, ends included, or its lowest when `high`
     /// is false. The earliest of a tie.
-    pub(crate) fn peak(&self, column: &Column, high: bool) -> Extreme {
-        let read = self.reader(column);
+    pub(crate) fn peak(&self, column: &Column, high: bool) -> Option<Extreme> {
+        let read = self.reader(column)?;
         let mut best = Extreme {
             at_ps: 0,
-            value: read(0.0).0,
+            value: read.at(0.0).0,
             high,
         };
         let candidates = self
-            .extremes(column)
+            .interior(column, &read)
             .into_iter()
             .filter(|turn| turn.high == high)
             .chain([Extreme {
                 at_ps: self.h_ps,
-                value: read(self.h).0,
+                value: read.at(self.h).0,
                 high,
             }]);
         for candidate in candidates {
@@ -213,39 +309,49 @@ impl<'s> Path<'s> {
                 best = candidate;
             }
         }
-        best
+        read.finite(best)
     }
 
     /// The first picosecond in `(0, h]` where `column` goes above `level`, from at or below it the
-    /// picosecond before, when `rising`, or goes to or below it from above when not.
-    pub(crate) fn crossing(&self, column: &Column, level: f64, rising: bool) -> Option<u64> {
-        let read = self.reader(column);
-        let above = |ps: u64| read(seconds(ps)).0 > level;
+    /// picosecond before, when `rising`, or goes to or below it from above when not: `Some(None)`
+    /// when it does not, and `None` for a level that is not finite.
+    pub(crate) fn crossing(
+        &self,
+        column: &Column,
+        level: f64,
+        rising: bool,
+    ) -> Option<Option<u64>> {
+        if !level.is_finite() {
+            return None;
+        }
+        let read = self.reader(column)?;
+        let above = |ps: u64| read.at(seconds(ps)).0 > level;
         let mut bounds = vec![0];
-        bounds.extend(self.turns(column).into_iter().map(|turn| turn.at_ps));
+        bounds.extend(self.turns(column, &read).into_iter().map(|turn| turn.at_ps));
         bounds.push(self.h_ps);
         bounds.dedup();
+        let mut crossed = None;
         for pair in bounds.windows(2) {
             let (from, to) = (pair[0], pair[1]);
             if above(from) == rising || above(to) != rising {
                 continue;
             }
             let t = root(seconds(from), seconds(to), |t| {
-                let (value, rate, _) = read(t);
+                let (value, rate, _) = read.at(t);
                 (value - level, rate)
             });
-            return Some(first(from, to, t, |ps| above(ps) == rising));
+            crossed = Some(first(from, to, t, |ps| above(ps) == rising));
+            break;
         }
-        None
+        read.finite(crossed)
     }
 
     /// Every turn of `column` on the whole picoseconds of `[0, h]`, earliest first: where its
     /// rate changes sign, the picosecond on either side that is higher for a peak, or lower
     /// for a trough.
-    fn turns(&self, column: &Column) -> Vec<Extreme> {
-        let read = self.reader(column);
+    fn turns(&self, column: &Column, read: &Reader<'_>) -> Vec<Extreme> {
         let bounds = self.bends(column);
-        let rises: Vec<bool> = bounds.iter().map(|&t| read(t).1 > 0.0).collect();
+        let rises: Vec<bool> = bounds.iter().map(|&t| read.at(t).1 > 0.0).collect();
         let mut turns: Vec<Extreme> = Vec::new();
         for (pair, rise) in bounds.windows(2).zip(rises.windows(2)) {
             let (u, v) = (pair[0], pair[1]);
@@ -254,12 +360,12 @@ impl<'s> Path<'s> {
                 continue;
             }
             let t = root(u, v, |t| {
-                let (_, rate, curve) = read(t);
+                let (_, rate, curve) = read.at(t);
                 (rate, curve)
             });
             let ps = (t * 1e12).clamp(0.0, self.h_ps as f64);
             let candidates = [libm::floor(ps) as u64, libm::ceil(ps) as u64];
-            let values = candidates.map(|ps| read(seconds(ps)).0);
+            let values = candidates.map(|ps| read.at(seconds(ps)).0);
             let second = match rising {
                 true => values[1] > values[0],
                 false => values[1] < values[0],
@@ -352,9 +458,12 @@ impl<'s> Path<'s> {
         })
     }
 
-    /// Reads `column` at a time in seconds.
-    fn reader<'c>(&'c self, column: &'c Column) -> Box<dyn Fn(f64) -> Reading + 'c> {
-        match &self.form {
+    /// Reads `column` at a time in seconds. `None` for a column that does not fit the island.
+    fn reader<'c>(&'c self, column: &'c Column) -> Option<Reader<'c>> {
+        if !self.fits(column) {
+            return None;
+        }
+        let read: Box<dyn Fn(f64) -> Reading + 'c> = match &self.form {
             Inner::Modes {
                 modes,
                 y0,
@@ -395,7 +504,11 @@ impl<'s> Path<'s> {
                     dense::dot(&column.state, &curve) + dense::dot(&column.slope, &third),
                 )
             }),
-        }
+        };
+        Some(Reader {
+            read,
+            finite: Cell::new(true),
+        })
     }
 
     /// The block form's state and slope at `t` seconds, from a sample when `t` is one.
