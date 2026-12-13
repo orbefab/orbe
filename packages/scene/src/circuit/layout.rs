@@ -71,10 +71,19 @@ const AT_ORIGIN: Placement = Placement {
     rotate: [0.0; 3],
 };
 
+/// Why [`Circuit::layout`] refuses a scene that otherwise reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LayoutFail {
+    /// A joint the pose names that the scene does not have, or a value that is not a number.
+    Pose { message: String, hint: String },
+    /// A computed place is not a finite length, so the report cannot write it.
+    Place { message: String, hint: String },
+}
+
 impl Circuit<'_> {
-    /// The layout at `pose`. `Err` holds the message and the hint for a joint `pose` names that
-    /// the scene does not have, or a value that is not a number.
-    pub(super) fn layout(&self, pose: &Pose) -> Result<Layout, (String, String)> {
+    /// The layout at `pose`. `Err` is a joint `pose` names that the scene does not have, a value
+    /// that is not a number, or a place that is not a finite length.
+    pub(super) fn layout(&self, pose: &Pose) -> Result<Layout, LayoutFail> {
         let mut cache = Cache::default();
         let mut refs = Vec::new();
         for inst in 1..self.insts.len() {
@@ -93,21 +102,24 @@ impl Circuit<'_> {
                         refs.join(", ")
                     ),
                 };
-                return Err((format!("the scene has no joint `{written}`"), hint));
+                return Err(LayoutFail::Pose {
+                    message: format!("the scene has no joint `{written}`"),
+                    hint,
+                });
             }
             if !value.is_finite() {
-                return Err((
-                    format!("`{written}` takes a number, not {value}"),
-                    "write the joint's value in the unit of what it follows, such as degrees"
+                return Err(LayoutFail::Pose {
+                    message: format!("`{written}` takes a number, not {value}"),
+                    hint: "write the joint's value in the unit of what it follows, such as degrees"
                         .into(),
-                ));
+                });
             }
         }
         let mut parts = BTreeMap::new();
         let tops: Vec<usize> = self.insts[ROOT].children.values().copied().collect();
         for top in tops {
             if let Some(frame) = self.scene_frame(top, pose, &mut cache) {
-                self.lay_out(top, frame, true, pose, &mut cache, &mut parts);
+                self.lay_out(top, frame, true, pose, &mut cache, &mut parts)?;
             }
         }
         Ok(Layout { units: "mm", parts })
@@ -123,10 +135,19 @@ impl Circuit<'_> {
         pose: &Pose,
         cache: &mut Cache,
         parts: &mut BTreeMap<String, LayoutPart>,
-    ) {
+    ) -> Result<(), LayoutFail> {
         let Some(part) = self.part(inst) else {
-            return;
+            return Ok(());
         };
+        // Rounding to a micrometre multiplies by 1e6, so a huge finite length becomes infinite
+        // and the report would not hold a number. Refuse that place instead.
+        let part_name = self.insts[inst].dotted();
+        let origin = frame.at.map(round);
+        let part_axes = axes(&frame);
+        finite_ok(
+            &part_name,
+            origin.into_iter().chain(part_axes.into_iter().flatten()),
+        )?;
         let joints: BTreeMap<String, LayoutJoint> = self
             .joints_of(inst, cache)
             .iter()
@@ -141,39 +162,50 @@ impl Circuit<'_> {
                 (name.clone(), laid)
             })
             .collect();
+        for joint in joints.values() {
+            finite_ok(&part_name, joint_numbers(joint))?;
+        }
         let mech = &part.mech;
         if top || !mech.mounts.is_empty() || !mech.keepouts.is_empty() || !joints.is_empty() {
-            let mounts = mech
-                .mounts
-                .iter()
-                .map(|m| {
-                    let at = frame.then(&Frame::of(m.at, m.rotate));
-                    let laid = LayoutMount {
-                        at: at.at.map(round),
-                        axes: axes(&at),
-                        hole: m.hole,
-                    };
-                    (m.name.clone(), laid)
-                })
-                .collect();
-            let keepouts = mech
-                .keepouts
-                .iter()
-                .map(|k| {
-                    let middle = [0, 1, 2].map(|i| (k.min[i] + k.max[i]) / 2.0);
-                    let laid = LayoutKeepout {
-                        centre: frame.point(middle).map(round),
-                        axes: axes(&frame),
-                        half: [0, 1, 2].map(|i| round((k.max[i] - k.min[i]) / 2.0)),
-                    };
-                    (k.name.clone(), laid)
-                })
-                .collect();
+            let mut mounts = BTreeMap::new();
+            for m in &mech.mounts {
+                let at = frame.then(&Frame::of(m.at, m.rotate));
+                let laid = LayoutMount {
+                    at: at.at.map(round),
+                    axes: axes(&at),
+                    hole: m.hole,
+                };
+                finite_ok(
+                    &part_name,
+                    laid.at
+                        .into_iter()
+                        .chain(laid.axes.into_iter().flatten())
+                        .chain(laid.hole),
+                )?;
+                mounts.insert(m.name.clone(), laid);
+            }
+            let mut keepouts = BTreeMap::new();
+            for k in &mech.keepouts {
+                let middle = [0, 1, 2].map(|i| (k.min[i] + k.max[i]) / 2.0);
+                let laid = LayoutKeepout {
+                    centre: frame.point(middle).map(round),
+                    axes: part_axes,
+                    half: [0, 1, 2].map(|i| round((k.max[i] - k.min[i]) / 2.0)),
+                };
+                finite_ok(
+                    &part_name,
+                    laid.centre
+                        .into_iter()
+                        .chain(laid.axes.into_iter().flatten())
+                        .chain(laid.half),
+                )?;
+                keepouts.insert(k.name.clone(), laid);
+            }
             parts.insert(
-                self.insts[inst].dotted(),
+                part_name,
                 LayoutPart {
-                    at: frame.at.map(round),
-                    axes: axes(&frame),
+                    at: origin,
+                    axes: part_axes,
                     mounts,
                     keepouts,
                     joints,
@@ -184,8 +216,29 @@ impl Circuit<'_> {
         for (name, &child) in &self.insts[inst].children {
             let at = placement(&tree["layout"][name.as_str()]).unwrap_or(AT_ORIGIN);
             let inner = frame.then(&Frame::placed(at));
-            self.lay_out(child, inner, false, pose, cache, parts);
+            self.lay_out(child, inner, false, pose, cache, parts)?;
         }
+        Ok(())
+    }
+}
+
+/// The numbers a joint writes into the report.
+fn joint_numbers(joint: &LayoutJoint) -> impl Iterator<Item = f64> {
+    joint
+        .value
+        .into_iter()
+        .chain(joint.at.into_iter().flatten())
+        .chain(joint.axes.into_iter().flatten().flatten())
+}
+
+fn finite_ok(part: &str, values: impl IntoIterator<Item = f64>) -> Result<(), LayoutFail> {
+    if values.into_iter().all(f64::is_finite) {
+        Ok(())
+    } else {
+        Err(LayoutFail::Place {
+            message: format!("`{part}` has no finite position"),
+            hint: "its place ran past what a length in mm can hold".into(),
+        })
     }
 }
 

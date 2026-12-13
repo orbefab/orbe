@@ -1140,14 +1140,48 @@ fn decode_layout(
                 })
             };
             match (field.key.as_str(), scene) {
-                ("at", _) if numbers(&[2, 3]) => {}
+                ("at", _) if numbers(&[2, 3]) => {
+                    let vals: Vec<f64> = field
+                        .value
+                        .items()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Node::number)
+                        .collect();
+                    mechanics::in_bound(
+                        out,
+                        Code::Layout,
+                        field.value.span,
+                        &vals,
+                        mechanics::LENGTH_MM,
+                        "mm",
+                        "`at`",
+                    );
+                }
                 ("at", _) => out.push(
                     Code::Layout,
                     field.value.span,
                     "`at` is [x, y] or [x, y, z] in mm",
                     "write [x, y] or [x, y, z]".into(),
                 ),
-                ("rotate", _) if numbers(&[3]) => {}
+                ("rotate", _) if numbers(&[3]) => {
+                    let vals: Vec<f64> = field
+                        .value
+                        .items()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Node::number)
+                        .collect();
+                    mechanics::in_bound(
+                        out,
+                        Code::Layout,
+                        field.value.span,
+                        &vals,
+                        mechanics::TURN_DEG,
+                        "degrees",
+                        "`rotate`",
+                    );
+                }
                 ("rotate", _) => out.push(
                     Code::Layout,
                     field.value.span,
@@ -1307,7 +1341,27 @@ fn decode_mate_decl(node: &Node, out: &mut Findings) -> Option<MateDecl> {
             .items()
             .and_then(|items| items.iter().map(Node::number).collect());
         match numbers.as_deref() {
-            Some(&[x, y, z]) => frame[index] = [x, y, z],
+            Some(&[x, y, z]) => {
+                let got = [x, y, z];
+                let (bound, unit) = if key == "at" {
+                    (mechanics::LENGTH_MM, "mm")
+                } else {
+                    (mechanics::TURN_DEG, "degrees")
+                };
+                if mechanics::in_bound(
+                    out,
+                    Code::Syntax,
+                    value.span,
+                    &got,
+                    bound,
+                    unit,
+                    &format!("`mate.{key}`"),
+                ) {
+                    frame[index] = got;
+                } else {
+                    ok = false;
+                }
+            }
             _ => {
                 out.push(
                     Code::Syntax,

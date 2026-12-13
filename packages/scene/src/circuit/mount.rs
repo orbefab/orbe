@@ -861,6 +861,72 @@ mod tests {
     }
 
     #[test]
+    fn a_huge_mount_offset_and_turn_are_refused() {
+        let scene = chain(
+            r#"{ "mount": "servo.horn", "at": [1e308, 0, 0], "rotate": [1e308, 0, 0] }"#,
+            r#"{ "at": [0, 0, 0] }"#,
+        );
+        let files = files(&scene);
+        let found = crate::read(&files, Path::new("proj/scene.jsonc"))
+            .err()
+            .expect("the scene is refused");
+        assert_eq!(
+            found
+                .iter()
+                .map(|d| (d.code, d.message.as_str(), d.hint.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    Code::Layout,
+                    "`at` is 1e308 mm, past 1e6 mm",
+                    "1e6 mm is a kilometre, further than a build places a part",
+                ),
+                (
+                    Code::Layout,
+                    "`rotate` is 1e308 degrees, past 1e6 degrees",
+                    "1e6 degrees is further than a placement turns",
+                ),
+            ]
+        );
+        let refused = crate::layout(&files, Path::new("proj/scene.jsonc"), &Pose::default());
+        assert!(matches!(refused, Err(crate::LayoutError::Scene(got)) if got.len() == 2));
+    }
+
+    /// A GLB whose `horn` node sits at `x_m` metres.
+    fn horn_glb(x_m: f64) -> Vec<u8> {
+        let json = format!(
+            r#"{{"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"children":[1]}},{{"name":"horn","translation":[{x_m:?},0,0.031]}}]}}"#
+        );
+        let mut chunk = json.into_bytes();
+        while !chunk.len().is_multiple_of(4) {
+            chunk.push(b' ');
+        }
+        let mut out = b"glTF".to_vec();
+        out.extend(2u32.to_le_bytes());
+        out.extend(u32::try_from(20 + chunk.len()).unwrap().to_le_bytes());
+        out.extend(u32::try_from(chunk.len()).unwrap().to_le_bytes());
+        out.extend(b"JSON");
+        out.extend(chunk);
+        out
+    }
+
+    #[test]
+    fn a_computed_place_that_is_not_finite_is_refused() {
+        // The horn's translation is finite in the model. In millimetres it is far enough that
+        // rounding the arm's place to a micrometre overflows. The scene's own numbers stay in bound.
+        let glb = horn_glb(1e305);
+        let files = files_with(CHAIN, &[("proj/parts/test-servo/test-servo.glb", &glb)]);
+        let err = crate::layout(&files, Path::new("proj/scene.jsonc"), &Pose::default());
+        assert_eq!(
+            err.expect_err("the place is refused"),
+            crate::LayoutError::Place {
+                message: "`arm` has no finite position".into(),
+                hint: "its place ran past what a length in mm can hold".into(),
+            }
+        );
+    }
+
+    #[test]
     fn a_part_checked_by_its_mesh_has_a_model() {
         let arm = String::from_utf8(ARM.to_vec())
             .unwrap()

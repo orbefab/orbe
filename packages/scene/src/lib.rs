@@ -145,10 +145,12 @@ pub enum LayoutError {
     Scene(Vec<Diagnostic>),
     /// A joint the pose names that the scene does not have, or a value that is not a number.
     Pose { message: String, hint: String },
+    /// A part's computed place is not a finite length, so the report cannot write it.
+    Place { message: String, hint: String },
 }
 
 /// Where each part of a scene that reads sits, with its mounts, keepouts and joints, each joint
-/// posed as `pose` says.
+/// posed as `pose` says. A place that is not a finite length is refused.
 pub fn layout(files: &Files, scene: &Path, pose: &Pose) -> Result<Layout, LayoutError> {
     let mut findings = diagnostic::Findings::default();
     let project = match project::load(files, scene, &mut findings) {
@@ -157,7 +159,12 @@ pub fn layout(files: &Files, scene: &Path, pose: &Pose) -> Result<Layout, Layout
     };
     match circuit::layout(&project, &mut findings, pose) {
         Some(Ok(layout)) => Ok(layout),
-        Some(Err((message, hint))) => Err(LayoutError::Pose { message, hint }),
+        Some(Err(circuit::LayoutFail::Pose { message, hint })) => {
+            Err(LayoutError::Pose { message, hint })
+        }
+        Some(Err(circuit::LayoutFail::Place { message, hint })) => {
+            Err(LayoutError::Place { message, hint })
+        }
         None => Err(LayoutError::Scene(
             findings.into_diagnostics(&project.sources),
         )),

@@ -29,6 +29,7 @@ mod plug;
 mod supply;
 mod view;
 
+pub(crate) use layout::LayoutFail;
 pub use layout::{Layout, LayoutJoint, LayoutKeepout, LayoutMount, LayoutPart};
 pub use map::{Amount, EnginePart, MapParam, MapPart, Reading, RefMap};
 pub use mount::Pose;
@@ -393,13 +394,12 @@ pub(crate) fn view_only(project: &Project) -> View {
 }
 
 /// The layout of a scene that checks, at `pose`. `None` when the scene has a finding, which
-/// goes to `out`, and `Some(Err)` with the message and the hint for a joint `pose` names that
-/// the scene does not have.
+/// goes to `out`, and `Some(Err)` when a joint `pose` names is missing or a place is not finite.
 pub(crate) fn layout(
     project: &Project,
     out: &mut Findings,
     pose: &Pose,
-) -> Option<Result<Layout, (String, String)>> {
+) -> Option<Result<Layout, LayoutFail>> {
     compile(project, out, &mut Findings::default(), None, None)?;
     if !out.is_empty() {
         return None;

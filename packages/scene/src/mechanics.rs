@@ -12,6 +12,42 @@ use crate::shape::{Shape, schema};
 use crate::source::Span;
 use crate::syntax::{Node, Prop};
 
+/// A kilometre, in mm. A board, a case or an arm never places a point this far out.
+pub(crate) const LENGTH_MM: f64 = 1e6;
+/// A million degrees. A placement never writes a turn this large, and its sine stays finite.
+pub(crate) const TURN_DEG: f64 = 1e6;
+
+/// Whether every number in `numbers` is finite and within `bound`. A miss is one finding.
+pub(crate) fn in_bound(
+    out: &mut Findings,
+    code: Code,
+    span: Span,
+    numbers: &[f64],
+    bound: f64,
+    unit: &str,
+    what: &str,
+) -> bool {
+    let Some(&bad) = numbers
+        .iter()
+        .find(|n| !(n.is_finite() && n.abs() <= bound))
+    else {
+        return true;
+    };
+    let limit = format!("{bound:.0e}");
+    let hint = if unit == "mm" {
+        format!("{limit} mm is a kilometre, further than a build places a part")
+    } else {
+        format!("{limit} degrees is further than a placement turns")
+    };
+    out.push(
+        code,
+        span,
+        format!("{what} is {bad:?} {unit}, past {limit} {unit}"),
+        hint,
+    );
+    false
+}
+
 /// Whether this build reads part format 13 and scene format 5.
 pub(crate) const READS: bool = cfg!(test);
 /// The oldest part format that writes `mounts`, `keepouts` and `fit`.
@@ -94,7 +130,7 @@ fn mount(entry: &Prop, out: &mut Findings) -> Option<MountDecl> {
     let node = &entry.value;
     node.props()?;
     let at = match node.get("at") {
-        Some(at) => three(at, "`at` is [x, y, z] in mm", out),
+        Some(at) => three(at, "`at` is [x, y, z] in mm", "`at`", LENGTH_MM, "mm", out),
         None => {
             out.push(
                 Code::Syntax,
@@ -106,7 +142,14 @@ fn mount(entry: &Prop, out: &mut Findings) -> Option<MountDecl> {
         }
     };
     let rotate = match node.get("rotate") {
-        Some(rotate) => three(rotate, "`rotate` is [rx, ry, rz] in degrees", out),
+        Some(rotate) => three(
+            rotate,
+            "`rotate` is [rx, ry, rz] in degrees",
+            "`rotate`",
+            TURN_DEG,
+            "degrees",
+            out,
+        ),
         None => Some([0.0; 3]),
     };
     let hole = node.get("hole").and_then(Node::number);
@@ -180,6 +223,18 @@ fn keepout(entry: &Prop, out: &mut Findings) -> Option<Keepout> {
         );
         return None;
     }
+    let corners = [min[0], min[1], min[2], max[0], max[1], max[2]];
+    if !in_bound(
+        out,
+        Code::Syntax,
+        written.span,
+        &corners,
+        LENGTH_MM,
+        "mm",
+        &format!("keepout `{}`'s box", entry.key),
+    ) {
+        return None;
+    }
     named.then(|| Keepout {
         name: entry.key.clone(),
         min,
@@ -187,15 +242,25 @@ fn keepout(entry: &Prop, out: &mut Findings) -> Option<Keepout> {
     })
 }
 
-/// Three numbers, or a finding that says `what` they are.
-fn three(node: &Node, what: &str, out: &mut Findings) -> Option<[f64; 3]> {
+/// Three numbers within `bound`, or a finding that says `shape` they are.
+fn three(
+    node: &Node,
+    shape: &str,
+    label: &str,
+    bound: f64,
+    unit: &str,
+    out: &mut Findings,
+) -> Option<[f64; 3]> {
     let numbers: Option<Vec<f64>> = node
         .items()
         .and_then(|items| items.iter().map(Node::number).collect());
     match numbers.as_deref() {
-        Some(&[x, y, z]) => Some([x, y, z]),
+        Some(&[x, y, z]) => {
+            let got = [x, y, z];
+            in_bound(out, Code::Syntax, node.span, &got, bound, unit, label).then_some(got)
+        }
         _ => {
-            out.push(Code::Syntax, node.span, what, format!("write {what}"));
+            out.push(Code::Syntax, node.span, shape, format!("write {shape}"));
             None
         }
     }
@@ -457,5 +522,41 @@ mod tests {
             one(&found),
             (Code::Name, "`horn` names both a mount and a joint")
         );
+    }
+
+    #[test]
+    fn a_length_or_a_turn_past_the_bound_is_refused() {
+        let found = part(r#""mounts": { "h1": { "at": [1e308, 0, 0] } }"#);
+        assert_eq!(one(&found), (Code::Syntax, "`at` is 1e308 mm, past 1e6 mm"));
+        assert_eq!(
+            found[0].hint,
+            "1e6 mm is a kilometre, further than a build places a part"
+        );
+        let found = part(r#""mounts": { "h1": { "at": [0, 0, 0], "rotate": [0, 1e308, 0] } }"#);
+        assert_eq!(
+            one(&found),
+            (Code::Syntax, "`rotate` is 1e308 degrees, past 1e6 degrees")
+        );
+        assert_eq!(
+            found[0].hint,
+            "1e6 degrees is further than a placement turns"
+        );
+        let found = part(r#""keepouts": { "k": { "box": [[0, 0, 0], [1, 1e308, 1]] } }"#);
+        assert_eq!(
+            one(&found),
+            (Code::Syntax, "keepout `k`'s box is 1e308 mm, past 1e6 mm")
+        );
+        let found =
+            part(r#""mate": { "kind": "usb-micro-b", "as": "socket", "at": [1e308, 0, 0] }"#);
+        assert_eq!(
+            one(&found),
+            (Code::Syntax, "`mate.at` is 1e308 mm, past 1e6 mm")
+        );
+        // The bound is inclusive. A kilometre and a million degrees still read.
+        let found = part(
+            r#""mounts": { "h1": { "at": [1000000, -1000000, 0], "rotate": [1000000, 0, -1000000] } },
+               "keepouts": { "k": { "box": [[-1000000, -1, 0], [1000000, 1, 1]] } }"#,
+        );
+        assert_eq!(found, Vec::new());
     }
 }
