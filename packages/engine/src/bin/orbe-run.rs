@@ -22,7 +22,8 @@ enum Command {
         /// `blobs` folder beside the netlist, in the order given. Repeatable.
         #[arg(long = "blobs", value_name = "DIR")]
         blobs: Vec<PathBuf>,
-        /// Tests only: lets each transistor that may run as a guarded switch do so.
+        /// Tests only: lets each transistor that may run as a guarded switch do so, as a
+        /// session does.
         #[cfg(feature = "switch-shortcut")]
         #[arg(long)]
         shortcut: bool,

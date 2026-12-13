@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "nmos-bss138-sot23",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "BSS138 N-channel MOSFET, SOT-23",
   "license": "MIT OR Apache-2.0",
   "summary": "onsemi BSS138 N-channel logic-level MOSFET in SOT-23, for 50 V and 0.22 A. The dot marks lead 1.",
@@ -125,5 +125,6 @@
     { "what": "voltage-dependent capacitances", "why": "A real BSS138's capacitances change with voltage, and the simulated ones are fixed, so gate charge is approximate." },
     { "what": "breakdown", "why": "A real BSS138 breaks down past 50 V drain or 20 V gate, and the simulation does not check those limits." },
     { "what": "temperature", "why": "A real BSS138 changes with temperature, and the simulated one keeps its 25 C fit." },
+    { "what": "edges driven hard from a pin", "why": "With no coil or other transistor on its circuit, it switches at once, without the edge's shape and heat, until a slow or weak drive, a fault or a near rating." },
   ],
 }

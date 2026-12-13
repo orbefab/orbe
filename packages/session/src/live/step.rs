@@ -13,8 +13,9 @@ use super::light;
 use super::serial::Arrived;
 use super::{Key, Open, Outcome, fail, failed, key, level, read_probe, t};
 use crate::command::Step;
+use crate::condition::Condition;
 use crate::duration::Duration;
-use crate::reply::{Change, Check, Code, Data, Error, Got, LedRead, Level, Met, Stepped};
+use crate::reply::{Change, Check, Code, Data, Error, Got, LedRead, Level, Light, Met, Stepped};
 use crate::target::Ref;
 
 /// What `play` held, then what the step returned. A step that did not run has no list of
@@ -61,23 +62,33 @@ struct Slice {
     arrived: Arrived,
 }
 
+/// What a step that ran reports at its end: the check of its `until`, each LED's light, and
+/// the hint for a light that held steady short of `until`.
+#[derive(Default)]
+struct StepEnd {
+    check: Option<Check>,
+    leds: Vec<LedRead>,
+    steady: Option<String>,
+}
+
 impl Open {
     /// The coil voltage at `now`. The pitch comes from the pin edges, so this only has to
     /// show whether the coil is actually moving.
-    fn note_tone(&mut self) {
+    fn note_tone(&mut self) -> Result<(), Error> {
         if self.tone.is_empty() {
-            return;
+            return Ok(());
         }
-        let probe = read_probe(&self.engine);
+        let probe = read_probe(&self.engine, &self.refs)?;
         self.tone.note(&probe, self.engine.now().as_ps());
+        Ok(())
     }
 
     /// Advances to `to`. A part that reads `hz` is probed often enough to see a narrow pulse,
     /// not once per solved landing: a stiff edge is a few hundred picosecond steps, and the
     /// pitch comes from the pin edges.
-    fn advance_for(&mut self, to: u64) -> Status {
+    fn advance_for(&mut self, to: u64) -> Result<Status, Error> {
         if self.tone.is_empty() {
-            return self.engine.advance_to(Time::from_ps(to));
+            return Ok(self.engine.advance_to(Time::from_ps(to)));
         }
         // Shorter than the high time of `analogWrite` duty 10 at about 490 Hz, so that
         // pulse still moves the coil watermark.
@@ -89,12 +100,12 @@ impl Open {
             }
             let dest = now.saturating_add(PROBE_PS).min(to);
             self.engine.advance_to(Time::from_ps(dest));
-            self.note_tone();
+            self.note_tone()?;
             if dest >= to || self.engine.status() != Status::Running {
                 break;
             }
         }
-        self.engine.status()
+        Ok(self.engine.status())
     }
 
     fn advance(
@@ -103,9 +114,9 @@ impl Open {
         end: u64,
         from: u64,
         pin: Option<(usize, Level)>,
-    ) -> (Status, Option<u64>) {
+    ) -> Result<(Status, Option<u64>), Error> {
         let Some((signal, want)) = pin else {
-            return (self.advance_for(to), None);
+            return Ok((self.advance_for(to)?, None));
         };
         let mut seen = 0;
         loop {
@@ -120,17 +131,17 @@ impl Open {
                 let after = at + 1;
                 if self.engine.now().as_ps() < after && after <= end {
                     self.engine.advance_to(Time::from_ps(after));
-                    self.note_tone();
+                    self.note_tone()?;
                 }
-                return (self.engine.status(), Some(at));
+                return Ok((self.engine.status(), Some(at)));
             }
             let now = self.engine.now().as_ps();
             if now >= to || self.engine.status() != Status::Running {
-                return (self.engine.status(), None);
+                return Ok((self.engine.status(), None));
             }
             let landing = self.engine.next_at().map_or(to, |at| at.as_ps().min(to));
             self.engine.advance_to(Time::from_ps(landing));
-            self.note_tone();
+            self.note_tone()?;
         }
     }
 
@@ -145,23 +156,23 @@ impl Open {
         from: u64,
         pin: Option<(usize, Level)>,
         found: &mut Vec<Change>,
-    ) -> (Status, Option<u64>, bool) {
+    ) -> Result<(Status, Option<u64>, bool), Error> {
         if self.light.lamps().is_empty() {
-            let (status, edge) = self.advance(to, end, from, pin);
-            return (status, edge, false);
+            let (status, edge) = self.advance(to, end, from, pin)?;
+            return Ok((status, edge, false));
         }
         loop {
             let now = self.engine.now().as_ps();
             let grid = light::Log::next_sample_after(now);
             let target = grid.map_or(to, |g| g.min(to));
-            let (status, edge) = self.advance(target, end, from, pin);
+            let (status, edge) = self.advance(target, end, from, pin)?;
             let reached = self.engine.now().as_ps();
             let on_grid = grid == Some(reached);
             if edge.is_some() || status != Status::Running || reached >= to {
-                return (status, edge, on_grid);
+                return Ok((status, edge, on_grid));
             }
             if on_grid {
-                let probe = read_probe(&self.engine);
+                let probe = read_probe(&self.engine, &self.refs)?;
                 found.extend(self.light.sample(&probe));
             }
         }
@@ -169,16 +180,101 @@ impl Open {
 
     /// When a condition read from the circuit or the serial first held in the slice that just
     /// ran: by the slice's end. A pin's edge is found by `advance`.
-    fn met_in(&self, bound: &Bound, slice: &Slice) -> Option<Met> {
+    fn met_in(&self, bound: &Bound, slice: &Slice) -> Result<Option<Met>, Error> {
         let by_ps = self.engine.now().as_ps();
-        match bound {
+        Ok(match bound {
             Bound::Level { .. } => None,
             Bound::SerialContains(text) => self
                 .serial
                 .met(&slice.arrived, text)
                 .map(|sent_at_ps| Met::Serial { by_ps, sent_at_ps }),
-            _ => self.observe(bound).0.then_some(Met::By(by_ps)),
+            _ => self.observe(bound)?.0.then_some(Met::By(by_ps)),
+        })
+    }
+
+    /// What the slice that just ran to `now` reads at its end, after the edges and bytes it
+    /// drained: the light-grid sample it landed on, the light `asked` waits for once met, and
+    /// each warning not yet in `known`. The tone notes the coil there.
+    fn read_slice(
+        &mut self,
+        now: u64,
+        sample_at_end: bool,
+        asked: Option<(usize, Light)>,
+        known: &mut BTreeSet<Key>,
+    ) -> Result<Vec<Change>, Error> {
+        let mut found = Vec::new();
+        let probe = read_probe(&self.engine, &self.refs)?;
+        if sample_at_end {
+            found.extend(self.light.sample(&probe));
         }
+        self.tone.note(&probe, now);
+        if let Some((index, want)) = asked
+            && let Some(change) = self.light.list_asked(index, want, &probe)
+        {
+            found.push(change);
+        }
+        for d in self.findings(&probe) {
+            // `list_supply` lists these once the step ends.
+            if matches!(d, EngineDiagnostic::RatingSupplyLow(_)) {
+                continue;
+            }
+            if d.at().is_some() && known.insert(key(&d)) {
+                found.push(Change::Diagnostic {
+                    by_ps: d.at().map_or(now, Time::as_ps),
+                    diagnostic: self.diagnostic(&d),
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    /// What a step that ran reports at its end, after `met`.
+    fn step_end(
+        &self,
+        until: Option<(&Condition, &Bound)>,
+        met: Option<Met>,
+    ) -> Result<StepEnd, Error> {
+        let check = match until {
+            None => None,
+            Some((condition, bound)) => {
+                let (passed, actual) = match (met, bound) {
+                    (Some(Met::At(at) | Met::Edge(at)), Bound::Level { pin, want, .. }) => {
+                        (true, format!("{pin} {} at {}", want.as_str(), t(at)))
+                    }
+                    (met, _) => (met.is_some(), self.observe(bound)?.1),
+                };
+                Some(Check {
+                    passed,
+                    expected: condition.to_string(),
+                    actual,
+                })
+            }
+        };
+        let probe = read_probe(&self.engine, &self.refs)?;
+        let leds = self
+            .light
+            .glows(&probe)
+            .into_iter()
+            .enumerate()
+            .map(|(index, glow)| LedRead {
+                part: self.light.lamps()[index].path.clone(),
+                state: glow.state,
+                brightness: glow.amperes,
+                over_ps: glow.over_ps,
+            })
+            .collect();
+        let steady = until.and_then(|(_, bound)| {
+            let Bound::Light { index, want, .. } = bound else {
+                return None;
+            };
+            let end = self.light.glow(*index, &probe);
+            self.light.steady_hint(*index, *want, end)
+        });
+        Ok(StepEnd {
+            check,
+            leds,
+            steady,
+        })
     }
 
     pub(super) fn stop_name(&self) -> String {
@@ -198,24 +294,30 @@ impl Open {
         during: &mut dyn FnMut(&Progress) -> ControlFlow<()>,
     ) -> Outcome {
         match self.step(step, during) {
-            Ok(data) => Ok(self.after_held(data)),
+            Ok(data) => self.after_held(data),
             Err(mut failed) => {
-                failed.data = self.after_held(failed.data);
+                failed.data = match self.after_held(failed.data) {
+                    Ok(data) => data,
+                    Err(listed) => listed.data,
+                };
                 Err(failed)
             }
         }
     }
 
-    /// What `play` held, then `data`, with the supply episodes the stretch opened or closed.
-    fn after_held(&mut self, data: Data) -> Data {
+    /// What `play` held, then `data`, with the supply episodes the stretch opened or closed. A
+    /// probe that fails there replies with its fault and that data.
+    fn after_held(&mut self, data: Data) -> Outcome {
         let mut data = match self.unlisted.take() {
             Some(held) => held_then(held, data),
             None => data,
         };
-        if let Data::Stepped(stepped) = &mut data {
-            self.list_supply(stepped);
+        if let Data::Stepped(stepped) = &mut data
+            && let Err(error) = self.list_supply(stepped)
+        {
+            return Err(failed(error, data));
         }
-        data
+        Ok(data)
     }
 
     /// Lists, at the end of `data`'s changes, each `rating.supply_low` episode that opened or
@@ -223,8 +325,8 @@ impl Open {
     /// first listing that ends inside it and once more on the one where it closes with a warning.
     /// One that opens and closes between listings lists once. A power cycle that closes before
     /// its first listing never lists, and the snapshot leaves it out too.
-    pub(super) fn list_supply(&mut self, stepped: &mut Stepped) {
-        let probe = read_probe(&self.engine);
+    pub(super) fn list_supply(&mut self, stepped: &mut Stepped) -> Result<(), Error> {
+        let probe = read_probe(&self.engine, &self.refs)?;
         let marks = self.engine.supply_marks(&probe);
         let fresh = |mark: &SupplyMark| {
             let listed = self.listed_supply.iter().find(|m| m.pin == mark.pin);
@@ -251,6 +353,7 @@ impl Open {
         }
         drop(probe);
         self.listed_supply = marks;
+        Ok(())
     }
 
     /// Steps as `step` asks. A step that runs ends `play`, and one refused before it runs
@@ -311,7 +414,15 @@ impl Open {
             Step::Until { timeout, .. } => from.saturating_add(timeout.as_ps()).min(self.stop_ps),
         };
         self.playing = false;
-        let probe = read_probe(&self.engine);
+        let probe = match read_probe(&self.engine, &self.refs) {
+            Ok(probe) => probe,
+            Err(error) => {
+                if pin.is_some() {
+                    self.engine.watch_edges(None);
+                }
+                return Err(fail(error));
+            }
+        };
         self.tone.note(&probe, from);
         let mut known: BTreeSet<Key> = self.findings(&probe).iter().map(key).collect();
         drop(probe);
@@ -328,50 +439,59 @@ impl Open {
         };
         let mut status = self.engine.status();
         list(self.drain(status != Status::Running).changes);
-        let mut met = until
-            .as_ref()
-            .filter(|(_, _, bound)| self.observe(bound).0)
-            .map(|_| Met::At(from));
+        // A probe that fails inside a left-out edge ends the step with its fault.
+        let mut fault = None;
+        let mut met = None;
+        if let Some((_, _, bound)) = &until {
+            match self.observe(bound) {
+                Ok((held, _)) => met = held.then_some(Met::At(from)),
+                Err(error) => fault = Some(error),
+            }
+        }
+        let asked = |until: &Option<(&Condition, Duration, Bound)>| match until {
+            Some((_, _, Bound::Light { index, want, .. })) => Some((*index, *want)),
+            _ => None,
+        };
         let mut now = from;
         let mut cancelled = false;
-        while met.is_none() && now < end && status == Status::Running {
+        while fault.is_none() && met.is_none() && now < end && status == Status::Running {
             let to = now.saturating_add(SLICE.as_ps()).min(end);
             let mut found = Vec::new();
-            let edge;
-            let sample_at_end;
-            (status, edge, sample_at_end) = self.advance_slice(to, end, from, pin, &mut found);
+            let mut edge = None;
+            let mut sample_at_end = false;
+            match self.advance_slice(to, end, from, pin, &mut found) {
+                Ok(ran) => (status, edge, sample_at_end) = ran,
+                Err(error) => {
+                    status = self.engine.status();
+                    fault = Some(error);
+                }
+            }
             now = self.engine.now().as_ps();
             let slice = self.drain(status != Status::Running);
-            if let Some((_, _, bound)) = &until {
-                met = edge.map(Met::Edge).or_else(|| self.met_in(bound, &slice));
+            if let Some((_, _, bound)) = &until
+                && fault.is_none()
+            {
+                met = match edge {
+                    Some(at) => Some(Met::Edge(at)),
+                    None => self.met_in(bound, &slice).unwrap_or_else(|error| {
+                        fault = Some(error);
+                        None
+                    }),
+                };
             }
             found.extend(slice.changes);
-            let probe = read_probe(&self.engine);
-            if sample_at_end {
-                found.extend(self.light.sample(&probe));
-            }
-            self.tone.note(&probe, now);
-            if let Some((_, _, Bound::Light { index, want, .. })) = &until
-                && met.is_some()
-                && let Some(change) = self.light.list_asked(*index, *want, &probe)
-            {
-                found.push(change);
-            }
-            for d in self.findings(&probe) {
-                // `list_supply` lists these once the step ends.
-                if matches!(d, EngineDiagnostic::RatingSupplyLow(_)) {
-                    continue;
-                }
-                if d.at().is_some() && known.insert(key(&d)) {
-                    found.push(Change::Diagnostic {
-                        by_ps: d.at().map_or(now, Time::as_ps),
-                        diagnostic: self.diagnostic(&d),
-                    });
+            if fault.is_none() {
+                let waited = asked(&until).filter(|_| met.is_some());
+                match self.read_slice(now, sample_at_end, waited, &mut known) {
+                    Ok(read) => found.extend(read),
+                    Err(error) => fault = Some(error),
                 }
             }
-            drop(probe);
             found.sort_by_key(Change::ps);
             list(found);
+            if fault.is_some() {
+                break;
+            }
             let progress = Progress {
                 open: self,
                 from_ps: from,
@@ -386,41 +506,26 @@ impl Open {
         if pin.is_some() {
             self.engine.watch_edges(None);
         }
-        let check = until.as_ref().map(|(condition, _, bound)| {
-            let (passed, actual) = match (met, bound) {
-                (Some(Met::At(at) | Met::Edge(at)), Bound::Level { pin, want, .. }) => {
-                    (true, format!("{pin} {} at {}", want.as_str(), t(at)))
-                }
-                (met, _) => (met.is_some(), self.observe(bound).1),
-            };
-            Check {
-                passed,
-                expected: condition.to_string(),
-                actual,
-            }
-        });
-        let glows = {
-            let probe = read_probe(&self.engine);
-            self.light.glows(&probe)
+        let ended = match fault {
+            Some(error) => Err(error),
+            None => self.step_end(
+                until
+                    .as_ref()
+                    .map(|(condition, _, bound)| (*condition, bound)),
+                met,
+            ),
         };
-        let leds = glows
-            .into_iter()
-            .enumerate()
-            .map(|(index, glow)| LedRead {
-                part: self.light.lamps()[index].path.clone(),
-                state: glow.state,
-                brightness: glow.amperes,
-                over_ps: glow.over_ps,
-            })
-            .collect();
-        let steady = until.as_ref().and_then(|(_, _, bound)| {
-            let Bound::Light { index, want, .. } = bound else {
-                return None;
-            };
-            let probe = read_probe(&self.engine);
-            let end = self.light.glow(*index, &probe);
-            self.light.steady_hint(*index, *want, end)
-        });
+        let (
+            StepEnd {
+                check,
+                leds,
+                steady,
+            },
+            fault,
+        ) = match ended {
+            Ok(end) => (end, None),
+            Err(error) => (StepEnd::default(), Some(error)),
+        };
         let data = Data::Stepped(Stepped {
             from_ps: from,
             met,
@@ -429,6 +534,9 @@ impl Open {
             check,
             leds,
         });
+        if let Some(error) = fault {
+            return Err(failed(error, data));
+        }
         if cancelled {
             return Err(failed(
                 Error::new(
@@ -441,7 +549,7 @@ impl Open {
         }
         match (status, until) {
             (Status::Faulted, _) => Err(failed(self.faulted(), data)),
-            (_, Some((_, timeout, _))) if met.is_none() => {
+            (_, Some((_, timeout, bound))) if met.is_none() => {
                 let error = if from.saturating_add(timeout.as_ps()) > self.stop_ps {
                     Error::new(
                         Code::Ended,
@@ -458,7 +566,7 @@ impl Open {
                         }),
                     )
                 };
-                Err(failed(error, data))
+                Err(failed(self.noting_shortcut(error, &bound), data))
             }
             _ => Ok(data),
         }

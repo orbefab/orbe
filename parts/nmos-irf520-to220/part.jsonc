@@ -30,5 +30,6 @@
     { "what": "voltage-dependent capacitances", "why": "A real IRF520's capacitances change with voltage, and the simulated ones are fixed, so gate charge is approximate." },
     { "what": "breakdown and avalanche", "why": "A real IRF520 breaks down or avalanches past 100 V drain or 20 V gate, and the simulation does not check those limits." },
     { "what": "temperature", "why": "A real IRF520 changes with temperature, and the simulated one keeps its 25 C fit." },
+    { "what": "edges driven hard from a pin", "why": "With no coil or other transistor on its circuit, it switches at once, without the edge's shape and heat, until a slow or weak drive, a fault or a near rating." },
   ],
 }

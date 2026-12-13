@@ -21,7 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-orbe-engine = { workspace = true, features = ["test-live"] }
+orbe-engine = { workspace = true, features = ["test-live", "test-edge-fault"] }
 schemars.workspace = true
 tempfile.workspace = true
 
