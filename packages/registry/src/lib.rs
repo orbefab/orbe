@@ -647,11 +647,13 @@ pub fn path_problem(path: &str) -> Option<&'static str> {
 }
 
 /// The files a Block ships, for a message that names them.
-pub const BLOCK_FILES: &str = "block.jsonc, scene.jsonc, README.md, firmware/NOTICE, firmware/LICENSE-<name>, the sketch's .ino, .h, .c and .cpp files in firmware/<sketch>/, its .hex and .bin images in build/, and .test and .screen files in tests/";
+pub const BLOCK_FILES: &str = "block.jsonc, scene.jsonc, README.md, firmware/NOTICE, firmware/LICENSE-<name>, the sketch's .ino, .h, .c and .cpp files in firmware/<sketch>/, its .hex and .bin images in build/, .test and .screen files in tests/, and a folder of its own part, such as case/, with its part.jsonc and its .glb, .3mf, .json and .py files";
 
 /// Whether `path` is a file a Block ships: [`BLOCK_FILES`]. Every name in it starts with a
 /// letter, a digit or `_`, and holds only those, `-` and `.`. `orbe add` writes every file of
-/// a Block but `block.jsonc` into the project, so a Block can write nothing else there.
+/// a Block but `block.jsonc` into the project, so a Block can write nothing else there. A file
+/// in a folder of the Block's own part also needs that folder's `part.jsonc`, which
+/// [`loose_block_file`] checks across the Block's files.
 pub fn is_block_file(path: &str) -> bool {
     let names: Vec<&str> = path.split('/').collect();
     if !names.iter().all(|name| is_plain_name(name)) {
@@ -667,8 +669,29 @@ pub fn is_block_file(path: &str) -> bool {
         ["firmware", _, name] => ends(name, &["ino", "h", "c", "cpp"]),
         ["build", name] => ends(name, &["hex", "bin"]),
         ["tests", name] => ends(name, &["test", "screen"]),
+        [folder, name] if part_folder(folder) => {
+            *name == "part.jsonc" || ends(name, &["glb", "3mf", "json", "py"])
+        }
         _ => false,
     }
+}
+
+/// Whether a Block's folder `folder` may hold a part of its own, such as `case`: any but its
+/// sketch, image and test folders, and `parts`, which a Block never holds.
+fn part_folder(folder: &str) -> bool {
+    !matches!(folder, "firmware" | "build" | "tests" | "parts")
+}
+
+/// The first of a Block's files `paths` in a folder of its own part, such as `case/case.glb`,
+/// whose folder holds no `part.jsonc`, so no scene reads it as a part.
+fn loose_block_file<'p>(paths: &[&'p str]) -> Option<&'p str> {
+    let parts: BTreeSet<&str> = paths
+        .iter()
+        .filter_map(|path| path.strip_suffix("/part.jsonc"))
+        .collect();
+    paths.iter().copied().find(|path| {
+        matches!(path.split('/').collect::<Vec<_>>()[..], [folder, _] if part_folder(folder) && !parts.contains(folder))
+    })
 }
 
 fn is_plain_name(name: &str) -> bool {
@@ -918,15 +941,21 @@ fn block_files_problem(item: &Item) -> Result<(), String> {
     let Item::Block(block) = item else {
         return Ok(());
     };
-    match block
+    if let Some(file) = block
         .head
         .files
         .iter()
         .find(|file| !is_block_file(&file.path))
     {
-        Some(file) => Err(format!(
+        return Err(format!(
             "lists `{}`, and a Block ships only {BLOCK_FILES}",
             file.path
+        ));
+    }
+    let paths: Vec<&str> = block.head.files.iter().map(|f| f.path.as_str()).collect();
+    match loose_block_file(&paths) {
+        Some(path) => Err(format!(
+            "lists `{path}`, whose folder holds no part.jsonc, and a Block ships only {BLOCK_FILES}"
         )),
         None => Ok(()),
     }
@@ -936,10 +965,11 @@ fn block_files_problem(item: &Item) -> Result<(), String> {
 type BinaryKind = (&'static [&'static str], fn(&[u8]) -> bool);
 
 /// The binary files a registry serves, each by the extensions it takes, in any case, and the
-/// bytes it starts with: a 3D model, an image, a chip's ROM, and an ESP32 firmware image or
-/// partition table.
-const BINARY: [BinaryKind; 7] = [
+/// bytes it starts with: a 3D model, a print file, which is a zip archive, an image, a chip's
+/// ROM, and an ESP32 firmware image or partition table.
+const BINARY: [BinaryKind; 8] = [
     (&["glb"], |bytes| bytes.starts_with(b"glTF")),
+    (&["3mf"], |bytes| bytes.starts_with(b"PK\x03\x04")),
     (&["elf"], |bytes| bytes.starts_with(b"\x7fELF")),
     (&["png"], |bytes| bytes.starts_with(b"\x89PNG\r\n\x1a\n")),
     (&["jpg", "jpeg"], |bytes| bytes.starts_with(b"\xff\xd8\xff")),
@@ -1112,6 +1142,14 @@ fn folders(src: &Path, kind: &str) -> Result<BTreeMap<String, Folder>, Error> {
             if let Some(problem) = text_problem(rel, &files[rel]) {
                 return Err(Error::Invalid(format!("{kind}/{id}/{rel} {problem}")));
             }
+        }
+        let paths: Vec<&str> = files.keys().map(String::as_str).collect();
+        if kind == "blocks"
+            && let Some(rel) = loose_block_file(&paths)
+        {
+            return Err(Error::Invalid(format!(
+                "{kind}/{id}/{rel} is in a folder with no part.jsonc. A Block ships only {BLOCK_FILES}"
+            )));
         }
         found.insert(id, files);
     }

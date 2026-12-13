@@ -226,7 +226,7 @@ fn every_file_but_a_binary_one_is_checked_as_text() {
     }
 }
 
-/// A file is binary when its bytes are: not UTF-8, starting as a model, an image, a ROM or an
+/// A file is binary when its bytes are: not UTF-8, starting as a model, a print file, an image, a ROM or an
 /// ESP32 image starts, under that kind's extension. A file named `.glb`, `.bin` or `.hex` whose
 /// bytes read as text is text, since a part param can read any file `"as": "text"`, and an
 /// Intel HEX image is text, with a carriage return before each newline.
@@ -241,6 +241,7 @@ fn a_file_is_binary_by_its_bytes_and_text_otherwise() {
         "build/app.ino.bin",
         "card.png",
         "card.JPG",
+        "case/case.3mf",
     ] {
         let problem = text_problem(path, escape.as_bytes());
         assert!(
@@ -260,8 +261,11 @@ fn a_file_is_binary_by_its_bytes_and_text_otherwise() {
     let app = b"\xe9\x06\x02\x2f\x1b[2J";
     let table = b"\xaa\x50\x01\x02\x1b[2J";
     let png = b"\x89PNG\r\n\x1a\n\x1b[2J";
+    let print = b"PK\x03\x04\x14\x00\xff\x1b[2J";
     for (path, bytes) in [
         ("model.glb", &glb[..]),
+        ("case/case.3mf", print),
+        ("CASE.3MF", print),
         ("MODEL.GLB", glb),
         ("esp32s3_rom.elf", rom),
         ("build/app.ino.bin", app),
@@ -278,6 +282,8 @@ fn a_file_is_binary_by_its_bytes_and_text_otherwise() {
         ("build/app.ino.hex", app),
         ("model.bin", glb),
         ("part.jsonc", rom),
+        ("case.zip", print),
+        ("case.3mf", glb),
     ] {
         assert!(text_problem(path, bytes).is_some(), "{path}");
     }

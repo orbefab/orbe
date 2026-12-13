@@ -836,6 +836,69 @@ fn a_block_that_holds_a_file_a_block_does_not_ship_does_not_build() {
     build(src.path()).expect("a Block of the files a Block ships builds");
 }
 
+/// A Block may ship a folder of its own part, such as a printed case with its model and its
+/// print file, and the scene names it by its path.
+#[test]
+fn a_block_ships_a_folder_of_its_own_part_with_its_print_file() {
+    let src = third_party();
+    let block = src.path().join("blocks/lamp-demo");
+    put(
+        &block,
+        "scene.jsonc",
+        r#"{ "format": 1, "parts": { "l1": { "type": "lamp" }, "case": { "type": "./case" } }, "ground": "l1.a" }"#,
+    );
+    put(
+        &block,
+        "case/part.jsonc",
+        r#"{ "format": 1, "part": "case", "version": "0.1.0", "title": "Case", "license": "MIT" }"#,
+    );
+    put(&block, "case/case.py", "import build123d\n");
+    put(&block, "case/layout.json", "{ \"units\": \"mm\" }\n");
+    fs::write(block.join("case/case.glb"), b"glTF\x02\x00\x00\x00\xff\xfe").unwrap();
+    fs::write(
+        block.join("case/case.3mf"),
+        b"PK\x03\x04\x14\x00\x00\x00\xff\xfe",
+    )
+    .unwrap();
+    let registry = build(src.path()).expect("a Block with its own part folder builds");
+    let record = record(&registry.output, "lamp-demo@0.1.0");
+    let paths: Vec<&str> = record["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|file| file["path"].as_str())
+        .filter(|path| path.starts_with("case/"))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "case/case.3mf",
+            "case/case.glb",
+            "case/case.py",
+            "case/layout.json",
+            "case/part.jsonc"
+        ]
+    );
+
+    fs::write(block.join("case/case.3mf"), "a print file that is text\n").unwrap();
+    build(src.path()).expect("a .3mf that reads as text is checked as text");
+    fs::write(block.join("case/case.3mf"), b"\x00\x01\xff\xfe").unwrap();
+    assert_eq!(
+        invalid(src.path()),
+        "blocks/lamp-demo/case/case.3mf is not UTF-8 text"
+    );
+    fs::remove_file(block.join("case/case.3mf")).unwrap();
+    fs::remove_file(block.join("case/part.jsonc")).unwrap();
+    put(
+        &block,
+        "scene.jsonc",
+        r#"{ "format": 1, "parts": { "l1": { "type": "lamp" } }, "ground": "l1.a" }"#,
+    );
+    assert!(invalid(src.path()).starts_with(
+        "blocks/lamp-demo/case/case.glb is in a folder with no part.jsonc. A Block ships only"
+    ));
+}
+
 /// Text that orbe prints or a project shows holds no control character, written or escaped.
 #[test]
 fn text_with_a_control_character_does_not_build() {

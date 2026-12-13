@@ -378,21 +378,39 @@ fn a_changed_item_at_a_published_version_is_named() {
 }
 
 /// A release whose record carries a control character in its text, or a Block that lists a
-/// file a Block does not ship, is not merged, so the site never serves it.
+/// file a Block does not ship, or a file in a folder with no part file, is not merged, so the
+/// site never serves it.
 #[test]
 fn a_built_record_a_client_would_refuse_is_not_published() {
     type Edit = fn(&mut serde_json::Value);
-    let cases: [(&str, Edit); 2] = [
-        ("lamp@1.2.0", |record| {
-            record["title"] = "Lamp\u{1b}[2J".into();
-        }),
-        ("lamp-demo@0.1.0", |record| {
-            let mut file = record["files"][0].clone();
-            file["path"] = ".mcp.json".into();
-            record["files"].as_array_mut().unwrap().push(file);
-        }),
+    let cases: [(&str, Edit, &str); 3] = [
+        (
+            "lamp@1.2.0",
+            |record| {
+                record["title"] = "Lamp\u{1b}[2J".into();
+            },
+            "holds a control character in `title`",
+        ),
+        (
+            "lamp-demo@0.1.0",
+            |record| {
+                let mut file = record["files"][0].clone();
+                file["path"] = ".mcp.json".into();
+                record["files"].as_array_mut().unwrap().push(file);
+            },
+            "lists `.mcp.json`, and a Block ships only",
+        ),
+        (
+            "lamp-demo@0.1.0",
+            |record| {
+                let mut file = record["files"][0].clone();
+                file["path"] = "case/case.glb".into();
+                record["files"].as_array_mut().unwrap().push(file);
+            },
+            "lists `case/case.glb`, whose folder holds no part.jsonc, and a Block ships only",
+        ),
     ];
-    for (address, edit) in cases {
+    for (address, edit, says) in cases {
         let src = common::third_party();
         let out = src.path().join("out");
         build(src.path()).unwrap().write(&out).unwrap();
@@ -405,11 +423,6 @@ fn a_built_record_a_client_would_refuse_is_not_published() {
             Err(Error::Invalid(message)) => message,
             Err(other) => panic!("{address}: {other}"),
             Ok(_) => panic!("{address}: read"),
-        };
-        let says = if address.starts_with("lamp@") {
-            "holds a control character in `title`"
-        } else {
-            "lists `.mcp.json`, and a Block ships only"
         };
         assert!(
             message.starts_with(&format!("{address}.json {says}")),
