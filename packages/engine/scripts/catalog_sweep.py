@@ -60,6 +60,7 @@ EXCLUSIONS = {
     "max7219-8x8": "digital LED-driver behavioral model, not an analog SPICE device",
     "servo-sg90": "digital PWM servo behavioral model, not an analog SPICE device",
     "sk68xxmini-hs": "digital addressable LED behavioral model, not an analog SPICE device",
+    "sh1106-oled-132x64": "digital I2C OLED controller behavioral model, not an analog SPICE device",
     "ssd1306-oled-128x64": "digital I2C OLED controller behavioral model, not an analog SPICE device",
     "st77916-round-lcd-360": "digital QSPI LCD controller behavioral model, not an analog SPICE device",
     "ws2812b-5050": "digital addressable LED behavioral model, not an analog SPICE device",
