@@ -164,6 +164,52 @@ fn a_part_on_sck_that_is_no_target_keeps_the_edges() {
     assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
 }
 
+/// An LED from `anode` to `cathode`, as the Nano's L LED is.
+fn led(name: &str, anode: &str, cathode: &str) -> String {
+    format!(
+        r#"{{ "name": "{name}", "kind": "led", "pins": {{ "anode": "{anode}", "cathode": "{cathode}" }},
+          "saturation_current": {{ "value": 6.711e-10, "unit": "A" }},
+          "emission_coefficient": {{ "value": 4.427, "unit": "1" }},
+          "series_resistance": {{ "value": 2.115, "unit": "ohm" }},
+          "ratings": {{ "current": null, "power": null }} }}"#
+    )
+}
+
+/// The Nano's L LED hangs on `SCK` through 1 kohm. It reads nothing back, so the bus still
+/// sends records, and while it does `SCK` holds its idle level and the LED shows that.
+#[test]
+fn an_led_through_a_resistor_on_sck_keeps_the_records() {
+    let parts = [
+        resistor("rrx", "rx", "gnd", 1000.0),
+        resistor("rl", "pb5", "l", 1000.0),
+        led("ledl", "l", "gnd"),
+    ];
+    let mcu = atmega("vcc", SPI_BURST, MHZ_16, FUSES);
+    let netlist = stepped_board(BURST_STOP, US, &["rx", "l"], &parts, mcu);
+    let (taken, trace, diagnostics) = finish(session(&netlist), BURST_STOP);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(data(&taken), BURST);
+    let sck = edges(&trace, "PB5");
+    assert!(sck.len() <= 1, "{sck:?}");
+}
+
+/// The same LED with a second path off the net between it and its resistor is no longer a
+/// load alone, and the bus keeps its edges.
+#[test]
+fn an_led_whose_resistor_net_reaches_another_part_keeps_the_edges() {
+    let parts = [
+        resistor("rrx", "rx", "gnd", 1000.0),
+        resistor("rl", "pb5", "l", 1000.0),
+        led("ledl", "l", "gnd"),
+        resistor("rtap", "l", "gnd", 10e3),
+    ];
+    let mcu = atmega("vcc", SPI_BURST, MHZ_16, FUSES);
+    let netlist = stepped_board(BURST_STOP, US, &["rx", "l"], &parts, mcu);
+    let (taken, trace, _) = finish(session(&netlist), BURST_STOP);
+    assert!(taken.is_empty(), "{taken:?}");
+    assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
+}
+
 #[test]
 fn another_pin_of_the_chip_on_sck_keeps_the_edges() {
     let mut mcu: serde_json::Value =

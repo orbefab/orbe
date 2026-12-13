@@ -1,10 +1,10 @@
 //! The colour TFT controller parts on 4-wire SPI: `st7789`, `ili9341` and `gc9a01`. [`model`] is the device
 //! all of them share, the command decoder, the registers and the frame memory, with a row per
 //! chip. [`glass`] draws what the panel shows. This file is each part's netlist struct, its JSON
-//! wire type, its row in the device table, and the electrical side: it reads `DC` and `RST`
-//! through watches and its supply through a comparator, and drives no pin. The host's SPI engine
-//! takes the `Spi` records on its `CS` and `SCLK` nets, and its PWM pin the `Duty` records on
-//! `BL`.
+//! wire type, its row in the device table, and the electrical side: it reads `DC`, `RST`, `CS`
+//! and `SCLK` through watches and its supply through a comparator, and drives no pin. The host's
+//! SPI engine takes the `Spi` records on its `CS` and `SCLK` nets, and its PWM pin the `Duty`
+//! records on `BL`. `CS` and `SCLK` as levels only tell it when a byte came as bare clocks.
 
 use serde::Deserialize;
 
@@ -85,7 +85,7 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
     Chip {
         part: Some(part),
         outputs: Vec::new(),
-        watches: vec![watch(DC), watch(RST), supply],
+        watches: vec![watch(DC), watch(RST), supply, watch(CS), watch(SCLK)],
         signals: vec![
             (St7789::PINS[DC], model::WATCH_DC),
             (St7789::PINS[RST], model::WATCH_RST),
@@ -131,11 +131,15 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
 /// The device of row `C`, with its glass window as params.
 fn device<C: model::Sheet>(glass: GlassWindow) -> model::Tft<C> {
     let int = |value: u16| FieldValue::Int(i64::from(value));
+    let flag = |set: bool| FieldValue::Int(i64::from(set));
     let fields = [
         ("glass_x", int(glass.x)),
         ("glass_y", int(glass.y)),
         ("glass_width", int(glass.width)),
         ("glass_height", int(glass.height)),
+        ("glass_flip_x", flag(glass.flip_x)),
+        ("glass_flip_y", flag(glass.flip_y)),
+        ("glass_inverted", flag(glass.inverted)),
     ];
     model::Tft::<C>::new(&Fields::new(&fields))
         .expect("parse keeps the glass inside the frame memory")
@@ -216,13 +220,22 @@ pub struct St7789 {
 }
 
 /// Columns `x` to `x + width - 1` and rows `y` to `y + height - 1` of a controller's frame
-/// memory, with MADCTL's MV clear: what its glass shows.
+/// memory, with MADCTL's MV clear: what its glass shows, and how the glass is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GlassWindow {
     pub x: u16,
     pub y: u16,
     pub width: u16,
     pub height: u16,
+    /// The glass scans its columns from the window's last, so its left column shows column
+    /// `x + width - 1`.
+    pub flip_x: bool,
+    /// The glass scans its rows from the window's last, so its top row shows row
+    /// `y + height - 1`.
+    pub flip_y: bool,
+    /// The glass is built inverted: each channel shows inverted from what the controller's
+    /// INVON state gives, as an IPS glass that shows true colour under INVON does.
+    pub inverted: bool,
 }
 
 /// An ST7789's voltage ratings. Each is `None` when the part leaves it unrated.
@@ -260,6 +273,12 @@ struct WireGlass {
     y: u16,
     width: u16,
     height: u16,
+    #[serde(default)]
+    flip_x: bool,
+    #[serde(default)]
+    flip_y: bool,
+    #[serde(default)]
+    inverted: bool,
 }
 
 /// `rail_margin` and `supply_voltage` are required, and `null` leaves that rating out.
@@ -307,6 +326,9 @@ fn resolve(ctx: ParseCtx<'_>, wire: WireSt7789, table: model::Table) -> Option<S
             y: 0,
             width: table.width,
             height: table.height,
+            flip_x: false,
+            flip_y: false,
+            inverted: false,
         }),
         Some(glass) => {
             let mut fits = true;
@@ -347,6 +369,9 @@ fn resolve(ctx: ParseCtx<'_>, wire: WireSt7789, table: model::Table) -> Option<S
                 y: glass.y,
                 width: glass.width,
                 height: glass.height,
+                flip_x: glass.flip_x,
+                flip_y: glass.flip_y,
+                inverted: glass.inverted,
             })
         }
     };

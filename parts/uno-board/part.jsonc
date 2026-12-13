@@ -14,7 +14,7 @@
 {
   "format": 7,
   "part": "uno-board",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "title": "Uno R3 compatible board",
   "summary": "Uno R3 compatible board: an ATmega328P in a DIP-28 socket at 16 MHz and a CH340G USB-serial chip on 68.6 x 53.3 mm, with female headers in the Uno positions.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "ch340g", "arduino", "uno", "r3"],
@@ -374,5 +374,6 @@
     { "what": "Q1", "why": "A 0.1286 ohm resistor stands in for Q1, the always-on USB switch, so Q1's own current, power and gate voltage are not read." },
     { "what": "Q1's ratings", "why": "Q1's 2 A and 0.5 W ratings never warn, though the USB host's 500 mA rating still warns first on an overload." },
     { "what": "Q1 beyond ratings", "pins": ["5V"], "why": "Beyond USB's rated 4.75 to 5.25 V and 500 mA, Q1's drop would change while its stand-in keeps 0.1286 ohm, so 5V can read high." },
+    { "what": "the L LED during hardware SPI", "pins": ["D13"], "why": "While hardware SPI sends a burst, the L LED shows D13's idle level, and the real LED flickers with SCK." },
   ],
 }

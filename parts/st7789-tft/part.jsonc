@@ -17,6 +17,11 @@
   },
   "real": { "maker": "Sitronix", "number": "ST7789V", "datasheet": "Sitronix ST7789V v1.6" },
   "pins": { "VCC": [1], "GND": [2], "DIN": [3], "SCLK": [4], "CS": [5], "DC": [6], "RST": [7], "BL": [8] },
+  "params": {
+    // An IPS glass built inverted shows true colour under INVON. The module that carries the
+    // panel says whether its glass is.
+    "glass_inverted": { "bool": true, "default": false, "sets": "/glass/inverted" },
+  },
   "model": {
     "kind": "st7789",
     "pins": { "VCC": "VCC", "GND": "GND", "CS": "CS", "SCLK": "SCLK", "DIN": "DIN", "DC": "DC", "RST": "RST", "BL": "BL" },
@@ -24,9 +29,12 @@
       "low": { "value": 0.3, "unit": "1", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.2, DC Characteristics, p. 38: VIL 0.3 VDDI maximum", "basis": "max" } } },
       "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.2, DC Characteristics, p. 38: VIH 0.7 VDDI minimum", "basis": "min" } } },
     },
-    // Adafruit ST7789's rotation 0 sets MY and writes rows 80 to 319, which land on rows 239 to
-    // 0 of the frame memory, so a 240 x 240 glass shows its top 240 rows.
-    "glass": { "x": 0, "y": 0, "width": 240, "height": 240 },
+    // Adafruit ST7789 1.12.0 (Adafruit_ST7789.cpp, init and setRotation) gives a 240 x 240
+    // panel a row start of 320 - 240 and rotation 0 MX and MY, and rotation 2 neither, so both
+    // write rows 0 to 239 of the frame memory, and rotation 0 puts the sketch's (0, 0) at
+    // column 239, row 239. Rotation 0 is upright on the module, so the glass scans from that
+    // corner.
+    "glass": { "x": 0, "y": 0, "width": 240, "height": 240, "flip_x": true, "flip_y": true },
     "ratings": {
       "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.1, Table 1 Absolute Operation Range, p. 37: VIN -0.3 to VDDI + 0.5 V. The one margin is the lower 0.3 V, so an input warns from VDDI + 0.3 V", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 4.6, "unit": "V", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.1, Table 1 Absolute Operation Range, p. 37: VDD and VDDI -0.3 to +4.6 V", "basis": "absolute_max" } } },

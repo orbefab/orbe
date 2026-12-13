@@ -140,6 +140,37 @@ fn a_colour_is_rgb_with_or_without_spaces_and_prints_without() {
 }
 
 #[test]
+fn a_pixel_names_its_column_row_and_colour() {
+    for text in [
+        "@lcd.display.screen pixel 30 40 rgb(255,0,0)",
+        "@lcd.display.screen pixel 30 40 rgb(255, 0, 0)",
+    ] {
+        let condition = Condition::parse(&words(text)).unwrap();
+        let Condition::Pixel(_, 30, 40, rgb) = &condition else {
+            panic!("{text} is {condition:?}");
+        };
+        assert_eq!(rgb.0, [255, 0, 0], "{text}");
+        assert_eq!(
+            condition.to_string(),
+            "@lcd.display.screen pixel 30 40 rgb(255,0,0)",
+            "{text}"
+        );
+    }
+    for (text, says) in [
+        ("@lcd pixel 30 rgb(255,0,0)", "names no pixel"),
+        ("@lcd pixel -1 0 rgb(255,0,0)", "not a pixel"),
+        ("@lcd pixel 0 70000 rgb(255,0,0)", "not a pixel"),
+        (
+            "@lcd pixel 0 0 rgb(256,0,0)",
+            "red, green and blue from 0 to 255",
+        ),
+    ] {
+        let error = Condition::parse(&words(text)).unwrap_err();
+        assert!(error.contains(says), "{text}: {error}");
+    }
+}
+
+#[test]
 fn a_bad_condition_says_what_to_write() {
     for (text, says) in [
         (

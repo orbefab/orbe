@@ -18,7 +18,7 @@ pub(crate) mod native;
 pub(crate) mod onewire;
 pub(crate) mod pulse;
 pub(crate) mod replay;
-mod route;
+pub(crate) mod route;
 #[cfg(test)]
 pub(crate) mod script;
 pub(crate) mod spi;

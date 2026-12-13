@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::active::route::led_loads;
 use crate::active::{Chip, Core, Output, Supply};
 use crate::diagnostic::{Diagnostic, FirmwareRule, ValueRule};
 use crate::mna::Node;
@@ -188,11 +189,12 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 
 /// Arms each ATmega328P whose SPI master drives only targets that read `Spi` records to send
 /// its bursts as records: every part on its `SCK`, its `MOSI` and the chip select of each target
-/// on that `SCK` is one of those targets, each target's `D0` is on `MOSI` and none drives
-/// `MISO`, each chip select is one port pin of its own, and each target reads its highs and
-/// lows on the chip's own supply. Any other part on those nets, such as a part that reads the
-/// edges, a resistor or another pin of the chip, keeps the edges, and so does a target on
-/// another supply.
+/// on that `SCK` is one of those targets, or a resistor that feeds an LED to the chip's own
+/// `VCC` or `GND` with nothing else between them, each target's `D0` is on `MOSI` and none
+/// drives `MISO`, each chip select is one port pin of its own, and each target reads its highs
+/// and lows on the chip's own supply. Any other part on those nets, such as a part that reads
+/// the edges, another resistor or another pin of the chip, keeps the edges, and so does a target
+/// on another supply.
 pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
     for k in 0..actives.len() {
         let Some(cs) = record_bus(netlist, actives, k) else {
@@ -258,10 +260,17 @@ fn record_bus(netlist: &Netlist, actives: &[Chip], k: usize) -> Option<Vec<usize
                 && target.takes.spi.and_then(|t| t.pins).map(|p| p[lane]) == Some(pin)
         })
     };
+    // An LED a resistor feeds from the pin to the chip's own rail draws current and reads
+    // nothing, so it shows the pin's idle level while the bytes go as records.
+    let loads = led_loads(netlist);
+    let lights = |net: NetId, output: usize, (id, _): (PartId, usize)| {
+        let output = &chip.outputs[output];
+        (loads.iter()).any(|load| load.resistor == id && load.on(net, [output.vcc, output.gnd]))
+    };
     let only = |net: NetId, output: usize, lane: usize| {
-        on(net)
-            .into_iter()
-            .all(|pin| pin == (part, PORT_PINS[output]) || target_pin(lane, pin))
+        on(net).into_iter().all(|pin| {
+            pin == (part, PORT_PINS[output]) || target_pin(lane, pin) || lights(net, output, pin)
+        })
     };
     if !only(net(sck), sck, 1) || !only(net(mosi), mosi, 2) {
         return None;
