@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds orbe-scene's unit tests for wasm32-wasip1 and runs, under node:wasi, the ones that hold a
-# placement to exact bits, such as a part mounted on a servo's horn. The same tests pass natively,
-# so a pass here means both targets give those bits. It needs rustup with the wasm32-wasip1 target
+# placement or a fit depth to exact bits, such as a part mounted on a servo's horn. The same tests
+# pass natively, so a pass here means both targets give those bits. It needs rustup with the wasm32-wasip1 target
 # and node with node:wasi. It installs nothing. A missing target exits 2 with the command that adds
 # it. A node without node:wasi prints a skip line and passes, unless CI is set, when it fails.
 #
@@ -43,9 +43,11 @@ if [[ -z $wasm ]]; then
   exit 1
 fi
 # The tests read their files from memory, so the run needs no folder.
-filter=circuit::mount::tests::the_chain_
-want=2
-report=$(node --disable-warning=ExperimentalWarning --input-type=module - "$wasm" "$filter" <<'JS'
+run_filter() {
+  local filter=$1
+  local want=$2
+  local report
+  if ! report=$(node --disable-warning=ExperimentalWarning --input-type=module - "$wasm" "$filter" <<'JS'
 import { WASI } from 'node:wasi';
 import { readFile } from 'node:fs/promises';
 
@@ -59,14 +61,17 @@ const mod = await WebAssembly.compile(await readFile(wasmPath));
 const inst = await WebAssembly.instantiate(mod, wasi.getImportObject());
 process.exitCode = wasi.start(inst);
 JS
-) || {
-  echo "$report" >&2
-  echo "wasi-check: orbe-scene's $filter tests failed under WASI" >&2
-  exit 1
+  ); then
+    echo "$report" >&2
+    echo "wasi-check: orbe-scene's $filter tests failed under WASI" >&2
+    exit 1
+  fi
+  if ! grep -q "test result: ok. $want passed" <<<"$report"; then
+    echo "$report" >&2
+    echo "wasi-check: expected $want of orbe-scene's $filter tests to pass under WASI" >&2
+    exit 1
+  fi
+  echo "wasi-check: $filter matches native under WASI ($want tests)"
 }
-if ! grep -q "test result: ok. $want passed" <<<"$report"; then
-  echo "$report" >&2
-  echo "wasi-check: expected $want of orbe-scene's $filter tests to pass under WASI" >&2
-  exit 1
-fi
-echo "wasi-check: orbe-scene's placements match native under WASI ($want tests)"
+run_filter 'circuit::mount::tests::the_chain_' 2
+run_filter 'circuit::fit::tests::the_fit_' 3

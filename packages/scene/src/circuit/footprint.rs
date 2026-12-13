@@ -120,7 +120,7 @@ impl Mat4 {
     }
 
     /// A glTF node's local transform (`matrix`, else `T * R * S`).
-    fn from_gltf_node(node: &Value) -> Mat4 {
+    pub(super) fn from_gltf_node(node: &Value) -> Mat4 {
         if let Some(items) = node.get("matrix").and_then(Value::as_array)
             && items.len() == 16
             && let Some(vals) = items.iter().map(Value::as_f64).collect::<Option<Vec<_>>>()

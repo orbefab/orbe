@@ -8,21 +8,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use orbe_engine::diagnostic::Diagnostic;
 use orbe_engine::name::Ref;
 
+use serde_json::Value;
+
+use super::fit;
 use super::footprint::{Aabb, BoxCache, Mat4};
+use super::frame::Frame;
 use super::plug::Join;
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::{Code, Findings, Lint};
 use crate::model::{Instance, Part, TypeRef};
 use crate::name::and_list;
-use crate::source::Span;
+use crate::source::{FileId, Span};
 use crate::syntax::{self, Node};
 
-const RULES: [fn(&Scope, &mut Findings); 8] = [
+const RULES: [fn(&Scope, &mut Findings); 10] = [
     unplaced,
     shorted,
     covered_hole,
     overlap,
+    mesh_fit,
+    moving_wire,
     unconnected,
     no_model,
     floating,
@@ -612,6 +618,229 @@ fn overlap(s: &Scope, out: &mut Findings) {
     }
 }
 
+/// A part mounted on another rests on it, so the pair is not a fit against each other.
+fn mounted_together(s: &Scope, a: usize, b: usize) -> bool {
+    let hangs = |from, onto| s.circuit.mounted.get(&from).is_some_and(|m| m.top == onto);
+    hangs(a, b) || hangs(b, a)
+}
+
+fn keepouts_under(
+    circuit: &Circuit,
+    inst: usize,
+    world: &Frame,
+    trees: &mut BTreeMap<FileId, Value>,
+    out: &mut Vec<(String, String, fit::Obb)>,
+) {
+    let (part_idx, owner, children) = {
+        let inst_at = &circuit.insts[inst];
+        let owner = if inst_at.path.is_empty() {
+            String::new()
+        } else {
+            inst_at.path.join(".")
+        };
+        let children: Vec<(String, usize)> = inst_at
+            .children
+            .iter()
+            .map(|(name, &child)| (name.clone(), child))
+            .collect();
+        (inst_at.part, owner, children)
+    };
+    let Some(part_idx) = part_idx else {
+        return;
+    };
+    let part = &circuit.project.parts[part_idx];
+    let file = part.file;
+    let owner = if owner.is_empty() {
+        part.label.clone()
+    } else {
+        owner
+    };
+    let boxes: Vec<(String, [f64; 3], [f64; 3])> = part
+        .mech
+        .keepouts
+        .iter()
+        .map(|keep| (keep.name.clone(), keep.min, keep.max))
+        .collect();
+    for (name, min, max) in boxes {
+        out.push((owner.clone(), name, fit::obb_of(min, max, world)));
+    }
+    if children.is_empty() {
+        return;
+    }
+    let tree = circuit.tree(trees, file);
+    for (name, child) in children {
+        let place = placement(&tree["layout"][&name]).unwrap_or(Placement {
+            at: [0.0; 3],
+            rotate: [0.0; 3],
+        });
+        let next = world.then(&Frame::placed(place));
+        keepouts_under(circuit, child, &next, trees, out);
+    }
+}
+
+/// `fit: "mesh"` parts: no mesh surface in another part's keepout, and no other part's body
+/// inside the mesh. A mated cable's body is left out; its keepout still cuts the opening.
+fn mesh_fit(s: &Scope, out: &mut Findings) {
+    let meshes: Vec<usize> = s
+        .placed
+        .iter()
+        .enumerate()
+        .filter(|(_, placed)| placed.part.mech.fit.is_some())
+        .map(|(index, _)| index)
+        .collect();
+    if meshes.is_empty() {
+        return;
+    }
+    let mut cache: BTreeMap<FileId, Vec<fit::Tri>> = BTreeMap::new();
+    let mut trees = BTreeMap::new();
+    for mesh_i in meshes {
+        let mesh = &s.placed[mesh_i];
+        let file = mesh.part.file;
+        let world = {
+            let local = cache.entry(file).or_insert_with(|| {
+                s.circuit
+                    .glb_bytes(mesh.part)
+                    .map(|bytes| fit::mesh_triangles(&bytes))
+                    .unwrap_or_default()
+            });
+            if local.is_empty() {
+                None
+            } else {
+                Some(fit::placed_mesh(local, &Frame::placed(mesh.placement)))
+            }
+        };
+        let Some(world) = world else {
+            out.push(
+                Code::Lint(Lint::Fit),
+                mesh.instance.name_span,
+                format!(
+                    "`{}` is checked by its mesh, and its model has no triangles",
+                    mesh.instance.name
+                ),
+                "write the printed shape as a GLB beside the part file".into(),
+            );
+            continue;
+        };
+        let mesh_name = mesh.instance.name.clone();
+        let mesh_span = mesh.instance.name_span;
+        let mesh_id = mesh.id;
+        for other in &s.placed {
+            if other.id == mesh_id || mounted_together(s, mesh_id, other.id) {
+                continue;
+            }
+            // The plug's solid sits inside its socket, which is not the case failing to fit.
+            if !s.circuit.mated.contains_key(&other.id) {
+                let body = Frame::placed(other.placement);
+                let mut best: f64 = 0.0;
+                let mut hit = false;
+                for local_box in &other.local_boxes {
+                    let solid = fit::obb_of(local_box.min, local_box.max, &body);
+                    if let Some(depth) = fit::depth_in_mesh(&solid, &world) {
+                        hit = true;
+                        best = best.max(depth);
+                    }
+                }
+                if hit {
+                    let depth = fit::shown(best);
+                    out.push(
+                        Code::Lint(Lint::Fit),
+                        other.instance.name_span,
+                        format!(
+                            "`{}` cuts {depth:.1} mm into `{mesh_name}`",
+                            other.instance.name
+                        ),
+                        format!(
+                            "rebuild the case from `orbe layout --json`, or move `{}`",
+                            other.instance.name
+                        ),
+                    );
+                }
+            }
+            let mut keepouts = Vec::new();
+            keepouts_under(
+                s.circuit,
+                other.id,
+                &Frame::placed(other.placement),
+                &mut trees,
+                &mut keepouts,
+            );
+            for (owner, name, solid) in keepouts {
+                let Some(depth) = fit::depth_in_box(&solid, &world) else {
+                    continue;
+                };
+                let depth = fit::shown(depth);
+                out.push(
+                    Code::Lint(Lint::Keepout),
+                    mesh_span,
+                    format!(
+                        "`{mesh_name}` reaches {depth:.1} mm into `{owner}`'s keepout `{name}`"
+                    ),
+                    format!("rebuild the case from `orbe layout --json`, or move `{owner}`"),
+                );
+            }
+        }
+    }
+}
+
+fn scene_top(s: &Scope, inst: usize) -> Option<usize> {
+    let name = s.circuit.insts[inst].path.first()?;
+    s.tops
+        .iter()
+        .find(|(placed, _, _)| &placed.name == name)
+        .map(|(_, id, _)| *id)
+}
+
+fn part_name<'a>(s: &'a Scope, id: usize) -> Option<&'a str> {
+    s.tops
+        .iter()
+        .find(|(_, placed, _)| *placed == id)
+        .map(|(inst, _, _)| inst.name.as_str())
+}
+
+/// The joint a part moves with, walking from a part up the mounts it hangs from.
+fn moving_joint(s: &Scope, mut at: usize) -> Option<String> {
+    for _ in 0..8 {
+        let mounted = s.circuit.mounted.get(&at)?;
+        if let Some(joint) = mounted.on_joint() {
+            let owner = part_name(s, mounted.top)?;
+            return Some(format!("{owner}.{joint}"));
+        }
+        at = mounted.top;
+    }
+    None
+}
+
+/// A wire to a part on a moving joint stays where it was drawn.
+fn moving_wire(s: &Scope, out: &mut Findings) {
+    if s.circuit.mounted.is_empty() {
+        return;
+    }
+    for wire in &s.circuit.project.scene.comp.wires {
+        let [a, b] = &wire.ends;
+        let moving = [a, b].into_iter().find_map(|end| {
+            let key = s.circuit.lookup(ROOT, end).ok().flatten()?;
+            let top = scene_top(s, s.circuit.pins[key].inst)?;
+            let joint = moving_joint(s, top)?;
+            let who = part_name(s, top)?;
+            Some((who.to_string(), joint))
+        });
+        let Some((who, joint)) = moving else {
+            continue;
+        };
+        out.push(
+            Code::Lint(Lint::MovingWire),
+            wire.span,
+            format!(
+                "`{}` to `{}` is drawn at rest while `{who}` moves with `{joint}`",
+                a.text, b.text
+            ),
+            format!(
+                "`{joint}` turns after the wire is drawn, so the wire stays where it was routed"
+            ),
+        );
+    }
+}
+
 /// A part with at most this many nets, such as a resistor, an LED or a transistor, uses each of
 /// them, so an open one is likely a mistake. A board leaves most of its pins open.
 const FEW_NETS: usize = 3;
@@ -669,8 +898,10 @@ fn unconnected(s: &Scope, out: &mut Findings) {
 
 fn no_model(s: &Scope, out: &mut Findings) {
     for &(instance, id, part) in &s.tops {
+        // A printed case has no pins. A warning here would be noise beside the fit check.
         if s.circuit.insts[id].dropped.is_some()
             || part.joins_only
+            || part.pins.is_empty()
             || !part.not_simulated.is_empty()
             || s.simulates(id)
         {

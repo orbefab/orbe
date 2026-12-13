@@ -56,6 +56,16 @@ enum Seat {
     Joint(String),
 }
 
+impl Mounted {
+    /// The joint this part sits on, when it hangs from a joint rather than a fixed mount.
+    pub(super) fn on_joint(&self) -> Option<&str> {
+        match &self.seat {
+            Seat::Joint(name) => Some(name),
+            Seat::Mount(_) => None,
+        }
+    }
+}
+
 /// The part files and GLB nodes read so far.
 #[derive(Default)]
 pub(super) struct Cache {

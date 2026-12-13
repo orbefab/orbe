@@ -18,6 +18,7 @@ use crate::syntax::Node;
 use crate::units::Unit;
 
 mod engine;
+mod fit;
 mod footprint;
 mod frame;
 mod layout;

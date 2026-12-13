@@ -139,6 +139,7 @@ pub(crate) fn passed(value: &Node) -> Option<&str> {
 
 pub(crate) struct Wire {
     pub(crate) ends: [Ref; 2],
+    pub(crate) span: Span,
 }
 
 /// What a scene and a part share.
@@ -1038,7 +1039,10 @@ fn decode_wires(sources: &Sources, node: &Node, out: &mut Findings) -> Vec<Wire>
             );
             continue;
         }
-        wires.push(Wire { ends: [a, b] });
+        wires.push(Wire {
+            ends: [a, b],
+            span: item.span,
+        });
     }
     wires
 }
