@@ -145,7 +145,8 @@ pub fn run_file(netlist: &Path, out: &Path, dirs: &[PathBuf]) -> Result<Results,
     write_run(run_with(&input, &blobs, Timestamp::now()), out)
 }
 
-/// Tests only: `run_file` with every transistor that may run as a guarded switch doing so.
+/// Tests only: `run_file` with every transistor that may run as a guarded switch doing so, as
+/// a session runs it.
 #[cfg(feature = "switch-shortcut")]
 pub fn run_file_shortcut(netlist: &Path, out: &Path, dirs: &[PathBuf]) -> Result<Results, Failure> {
     let input = fs::read(netlist).map_err(|e| io_failure(netlist, e))?;

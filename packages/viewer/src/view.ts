@@ -95,8 +95,8 @@ export interface Joint {
 }
 
 /** One entry of `part.jsonc`'s `not_simulated`, unchanged. It names a feature the engine
- * leaves out, such as light or temperature, not a part that is dropped. The viewer does not
- * read it yet. */
+ * leaves out, such as light or temperature, not a part that is dropped. Hover shows only the
+ * entry whose `what` is `SHORTCUT_NOTE` in `build.ts`. */
 export interface NotSimulated {
   readonly what: string;
   readonly why: string;
