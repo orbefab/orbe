@@ -95,6 +95,16 @@ pub fn part_findings(id: &str, files: &Folder) -> Vec<Diagnostic> {
     project::part_diagnostics(id, &text)
 }
 
+/// Findings the part-file reader reports for `blocks/<block>/<folder>/part.jsonc`, the part a
+/// Block's scene names by its path, `./<folder>`, with `text` that file's text.
+pub fn block_part_findings(block: &str, folder: &str, text: &str) -> Vec<Diagnostic> {
+    project::block_part_diagnostics(block, folder, &files::strip_bom(text.to_string()))
+}
+
+/// The scene format whose layout mounts one part on another. A Block ships a folder of its own
+/// part, such as a printed case, only with a scene at this format or newer.
+pub const MOUNT_SCENE_FORMAT: u32 = mechanics::SCENE_FORMAT;
+
 /// Findings the scene reader reports for `blocks/<id>/scene.jsonc` in `files`. [`read`] uses
 /// that reader on a scene. Empty when the file is missing or not UTF-8.
 pub fn block_findings(id: &str, files: &Folder) -> Vec<Diagnostic> {

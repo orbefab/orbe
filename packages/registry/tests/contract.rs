@@ -535,12 +535,6 @@ fn a_block_ships_only_its_scene_firmware_readme_and_tests() {
         "firmware/button/util.c",
         "firmware/button/util.cpp",
         "build/button.ino.partitions.bin",
-        "case/part.jsonc",
-        "case/case.glb",
-        "case/case.3mf",
-        "case/layout.json",
-        "case/case.py",
-        "arm/arm.glb",
     ] {
         assert!(is_block_file(path), "{path}");
     }
@@ -562,14 +556,9 @@ fn a_block_ships_only_its_scene_firmware_readme_and_tests() {
         "build/button.ino.elf",
         "tests/run.sh",
         "tests/sub/a.test",
-        "case/notes.txt",
-        "case/case.sh",
-        "case/sub/case.glb",
-        "case/.case.glb",
-        "build/case.glb",
-        "tests/part.jsonc",
-        "firmware/part.jsonc",
-        "parts/part.jsonc",
+        "case/part.jsonc",
+        "case/case.glb",
+        "case/case.3mf",
     ] {
         assert!(!is_block_file(path), "{path}");
     }

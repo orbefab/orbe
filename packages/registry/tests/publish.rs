@@ -378,8 +378,8 @@ fn a_changed_item_at_a_published_version_is_named() {
 }
 
 /// A release whose record carries a control character in its text, or a Block that lists a
-/// file a Block does not ship, or a file in a folder with no part file, is not merged, so the
-/// site never serves it.
+/// file a Block does not ship, such as a folder of its own part before a release reads one, is
+/// not merged, so the site never serves it.
 #[test]
 fn a_built_record_a_client_would_refuse_is_not_published() {
     type Edit = fn(&mut serde_json::Value);
@@ -407,7 +407,7 @@ fn a_built_record_a_client_would_refuse_is_not_published() {
                 file["path"] = "case/case.glb".into();
                 record["files"].as_array_mut().unwrap().push(file);
             },
-            "lists `case/case.glb`, whose folder holds no part.jsonc, and a Block ships only",
+            "lists `case/case.glb`, and a Block ships only",
         ),
     ];
     for (address, edit, says) in cases {

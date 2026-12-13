@@ -6,6 +6,8 @@
 pub mod budget;
 mod installed;
 mod item;
+mod own_part;
+pub use own_part::{OwnPartProblem, own_part_problem};
 pub mod pattern;
 mod publish;
 
@@ -308,6 +310,17 @@ pub fn build(src: &Path) -> Result<Registry, Error> {
     let manifest = manifest(src)?;
     let parts = folders(src, "parts")?;
     let blocks = folders(src, "blocks")?;
+    for (id, files) in &blocks {
+        match own_part_problem(id, files) {
+            Ok(()) => {}
+            Err(OwnPartProblem::Refused(detail)) => {
+                return Err(Error::Invalid(format!("blocks/{id} {detail}")));
+            }
+            Err(OwnPartProblem::Unread { finding, .. }) => {
+                return Err(Error::Check(vec![*finding]));
+            }
+        }
+    }
     if parts.is_empty() && blocks.is_empty() {
         return Err(Error::Invalid(format!(
             "{} holds no part in parts/ and no Block in blocks/",
@@ -647,13 +660,11 @@ pub fn path_problem(path: &str) -> Option<&'static str> {
 }
 
 /// The files a Block ships, for a message that names them.
-pub const BLOCK_FILES: &str = "block.jsonc, scene.jsonc, README.md, firmware/NOTICE, firmware/LICENSE-<name>, the sketch's .ino, .h, .c and .cpp files in firmware/<sketch>/, its .hex and .bin images in build/, .test and .screen files in tests/, and a folder of its own part, such as case/, with its part.jsonc and its .glb, .3mf, .json and .py files";
+pub const BLOCK_FILES: &str = "block.jsonc, scene.jsonc, README.md, firmware/NOTICE, firmware/LICENSE-<name>, the sketch's .ino, .h, .c and .cpp files in firmware/<sketch>/, its .hex and .bin images in build/, and .test and .screen files in tests/";
 
 /// Whether `path` is a file a Block ships: [`BLOCK_FILES`]. Every name in it starts with a
 /// letter, a digit or `_`, and holds only those, `-` and `.`. `orbe add` writes every file of
-/// a Block but `block.jsonc` into the project, so a Block can write nothing else there. A file
-/// in a folder of the Block's own part also needs that folder's `part.jsonc`, which
-/// [`loose_block_file`] checks across the Block's files.
+/// a Block but `block.jsonc` into the project, so a Block can write nothing else there.
 pub fn is_block_file(path: &str) -> bool {
     let names: Vec<&str> = path.split('/').collect();
     if !names.iter().all(|name| is_plain_name(name)) {
@@ -669,29 +680,8 @@ pub fn is_block_file(path: &str) -> bool {
         ["firmware", _, name] => ends(name, &["ino", "h", "c", "cpp"]),
         ["build", name] => ends(name, &["hex", "bin"]),
         ["tests", name] => ends(name, &["test", "screen"]),
-        [folder, name] if part_folder(folder) => {
-            *name == "part.jsonc" || ends(name, &["glb", "3mf", "json", "py"])
-        }
         _ => false,
     }
-}
-
-/// Whether a Block's folder `folder` may hold a part of its own, such as `case`: any but its
-/// sketch, image and test folders, and `parts`, which a Block never holds.
-fn part_folder(folder: &str) -> bool {
-    !matches!(folder, "firmware" | "build" | "tests" | "parts")
-}
-
-/// The first of a Block's files `paths` in a folder of its own part, such as `case/case.glb`,
-/// whose folder holds no `part.jsonc`, so no scene reads it as a part.
-fn loose_block_file<'p>(paths: &[&'p str]) -> Option<&'p str> {
-    let parts: BTreeSet<&str> = paths
-        .iter()
-        .filter_map(|path| path.strip_suffix("/part.jsonc"))
-        .collect();
-    paths.iter().copied().find(|path| {
-        matches!(path.split('/').collect::<Vec<_>>()[..], [folder, _] if part_folder(folder) && !parts.contains(folder))
-    })
 }
 
 fn is_plain_name(name: &str) -> bool {
@@ -941,21 +931,24 @@ fn block_files_problem(item: &Item) -> Result<(), String> {
     let Item::Block(block) = item else {
         return Ok(());
     };
+    let open = own_part::open();
     if let Some(file) = block
         .head
         .files
         .iter()
-        .find(|file| !is_block_file(&file.path))
+        .find(|file| !own_part::ships(&file.path, open))
     {
         return Err(format!(
-            "lists `{}`, and a Block ships only {BLOCK_FILES}",
-            file.path
+            "lists `{}`, and a Block ships only {}",
+            file.path,
+            own_part::shipped(open)
         ));
     }
     let paths: Vec<&str> = block.head.files.iter().map(|f| f.path.as_str()).collect();
-    match loose_block_file(&paths) {
+    match own_part::loose(&paths) {
         Some(path) => Err(format!(
-            "lists `{path}`, whose folder holds no part.jsonc, and a Block ships only {BLOCK_FILES}"
+            "lists `{path}`, whose folder holds no part.jsonc, and a Block ships only {}",
+            own_part::shipped(open)
         )),
         None => Ok(()),
     }
@@ -989,6 +982,11 @@ const BINARY: [BinaryKind; 8] = [
 /// and the name must agree, so a file orbe or an editor can read as text is always checked as
 /// text, and a file named as text is never passed as binary.
 pub fn is_binary(path: &str, bytes: &[u8]) -> bool {
+    binary_in(path, bytes, own_part::open())
+}
+
+/// [`is_binary`], in a build that takes a Block's own part folder only if `open`.
+fn binary_in(path: &str, bytes: &[u8], open: bool) -> bool {
     let extension = path
         .rsplit_once('/')
         .map_or(path, |(_, name)| name)
@@ -996,10 +994,25 @@ pub fn is_binary(path: &str, bytes: &[u8]) -> bool {
         .map_or(String::new(), |(_, extension)| {
             extension.to_ascii_lowercase()
         });
-    std::str::from_utf8(bytes).is_err()
+    // A `.3mf` is the print file of a Block's own part, so it is binary only where that is.
+    (open || extension != "3mf")
+        && std::str::from_utf8(bytes).is_err()
         && BINARY
             .iter()
             .any(|(extensions, starts)| extensions.contains(&extension.as_str()) && starts(bytes))
+}
+
+/// The `format` a part file or a scene declares, `None` when it declares none or does not
+/// parse.
+pub(crate) fn declared_format(text: &str) -> Option<u32> {
+    let value: Value =
+        jsonc_parser::parse_to_serde_value(text, &jsonc_parser::ParseOptions::default())
+            .ok()
+            .flatten()?;
+    value
+        .get("format")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
 }
 
 /// Why the file at `path`, with `bytes`, is not text a registry serves. Every file but an
@@ -1011,7 +1024,12 @@ pub fn is_binary(path: &str, bytes: &[u8]) -> bool {
 /// and escapes no control character. A `.toml` file parses and escapes none. `None` for a file
 /// that is all of that, and for a binary file.
 pub fn text_problem(path: &str, bytes: &[u8]) -> Option<String> {
-    if is_binary(path, bytes) {
+    text_problem_in(path, bytes, own_part::open())
+}
+
+/// [`text_problem`], in a build that takes a Block's own part folder only if `open`.
+fn text_problem_in(path: &str, bytes: &[u8], open: bool) -> Option<String> {
+    if binary_in(path, bytes, open) {
         return None;
     }
     let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
@@ -1089,6 +1107,11 @@ fn toml_control_problem(value: &toml::Value) -> Result<(), String> {
 /// The item folders in `src/<kind>/`, by id, each with every published file below it.
 /// Build output is left out. A missing `src/<kind>/` holds none.
 fn folders(src: &Path, kind: &str) -> Result<BTreeMap<String, Folder>, Error> {
+    folders_in(src, kind, own_part::open())
+}
+
+/// [`folders`], in a build that takes a Block's own part folder only if `open`.
+fn folders_in(src: &Path, kind: &str, open: bool) -> Result<BTreeMap<String, Folder>, Error> {
     let dir = src.join(kind);
     let mut found = BTreeMap::new();
     if fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
@@ -1134,22 +1157,29 @@ fn folders(src: &Path, kind: &str) -> Result<BTreeMap<String, Folder>, Error> {
                     "{kind}/{id}/{rel} has {problem}, so not every platform can hold it"
                 )));
             }
-            if kind == "blocks" && !is_block_file(rel) {
+            if kind == "blocks" && !own_part::ships(rel, open) {
                 return Err(Error::Invalid(format!(
-                    "{kind}/{id}/{rel} is not a file a Block ships. A Block ships only {BLOCK_FILES}"
+                    "{kind}/{id}/{rel} is not a file a Block ships. A Block ships only {}",
+                    own_part::shipped(open)
                 )));
             }
-            if let Some(problem) = text_problem(rel, &files[rel]) {
+            if let Some(problem) = text_problem_in(rel, &files[rel], open) {
                 return Err(Error::Invalid(format!("{kind}/{id}/{rel} {problem}")));
             }
         }
-        let paths: Vec<&str> = files.keys().map(String::as_str).collect();
-        if kind == "blocks"
-            && let Some(rel) = loose_block_file(&paths)
-        {
-            return Err(Error::Invalid(format!(
-                "{kind}/{id}/{rel} is in a folder with no part.jsonc. A Block ships only {BLOCK_FILES}"
-            )));
+        if kind == "blocks" {
+            let paths: Vec<&str> = files.keys().map(String::as_str).collect();
+            if let Some(rel) = own_part::loose(&paths) {
+                return Err(Error::Invalid(format!(
+                    "{kind}/{id}/{rel} is in a folder with no part.jsonc. A Block ships only {}",
+                    own_part::shipped(open)
+                )));
+            }
+            if let Some(rel) = own_part::unpublished(&path, &files) {
+                return Err(Error::Invalid(format!(
+                    "{kind}/{id}/{rel} is left out of every folder a registry publishes, so a Block's own part names its script otherwise, such as `case/case.py`"
+                )));
+            }
         }
         found.insert(id, files);
     }

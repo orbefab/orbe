@@ -5,7 +5,9 @@
 //! output is left out, and so are `model.py` and `asset.json`, the inputs a part's 3D model is
 //! built from. The GLB still ships. The names are fixed, because an installed project has no
 //! copy of the repo's `.gitignore` to read. Any other file is published, including one an
-//! author added beside `part.jsonc`.
+//! author added beside `part.jsonc`. A folder of a Block's own part is held to the same set,
+//! and a registry build refuses a `model.py` or `asset.json` in one rather than leave it out,
+//! so the Block names its part's script otherwise, such as `case/case.py`.
 
 use std::io;
 use std::path::{Path, PathBuf};

@@ -236,9 +236,10 @@ fn index_of(registry: &Registry) -> Result<Index, Error> {
 
 /// The orbe an item needs by itself. A part needs the lowest orbe that reads its format. A
 /// Block needs only what its parts need, and falls back to the release that published it when
-/// it depends on no part in this registry. A Block whose scene is past format 1 needs the
-/// release that published it too, since an older orbe refuses that scene. A part with no
-/// readable format needs the release that published it.
+/// it depends on no part in this registry. A Block whose scene is past format 1, or that ships
+/// a folder of its own part, needs the release that published it too, since an older orbe
+/// refuses that scene or that folder. A part with no readable format needs the release that
+/// published it.
 struct Own {
     own: Option<Version>,
     fallback: Version,
@@ -253,9 +254,11 @@ fn own_orbe(
 ) -> Own {
     let fallback = Version::parse(publishing).expect("publish checked each release version");
     if item.kind() == Kind::Block {
-        let own = file_format(registry, item, "scene.jsonc")
-            .is_some_and(|format| format > 1)
-            .then_some(fallback);
+        let own = needs_publishing_release(
+            file_format(registry, item, "scene.jsonc"),
+            item.head().files.iter().map(|file| file.path.as_str()),
+        )
+        .then_some(fallback);
         return Own { own, fallback };
     }
     let own = match file_format(registry, item, "part.jsonc") {
@@ -269,6 +272,16 @@ fn own_orbe(
         own: Some(own),
         fallback,
     }
+}
+
+/// Whether a Block whose scene declares `scene_format` and lists `paths` needs the release
+/// that published it: its scene is past format 1, or it ships a file outside
+/// [`crate::BLOCK_FILES`], such as a folder of its own part.
+fn needs_publishing_release<'p>(
+    scene_format: Option<u32>,
+    mut paths: impl Iterator<Item = &'p str>,
+) -> bool {
+    scene_format.is_some_and(|format| format > 1) || paths.any(|path| !crate::is_block_file(path))
 }
 
 /// A registry `orbe registry build` wrote into `dir`.
@@ -341,13 +354,23 @@ fn read_tree(root: &Path, dir: &Path, output: &mut BTreeMap<String, Vec<u8>>) ->
 fn file_format(registry: &Registry, item: &Item, path: &str) -> Option<u32> {
     let file = item.head().files.iter().find(|file| file.path == path)?;
     let bytes = registry.output.get(&file.url)?;
-    let text = std::str::from_utf8(bytes).ok()?;
-    let value: serde_json::Value =
-        jsonc_parser::parse_to_serde_value(text, &jsonc_parser::ParseOptions::default())
-            .ok()
-            .flatten()?;
-    value
-        .get("format")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
+    crate::declared_format(std::str::from_utf8(bytes).ok()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_publishing_release;
+
+    /// An older orbe refuses a Block's own part folder, so such a Block's floor is the release
+    /// that published it, whatever its scene's format.
+    #[test]
+    fn a_block_with_its_own_part_folder_needs_the_release_that_published_it() {
+        let shipped = ["block.jsonc", "scene.jsonc", "README.md", "build/a.ino.hex"];
+        assert!(!needs_publishing_release(Some(1), shipped.into_iter()));
+        assert!(needs_publishing_release(Some(2), shipped.into_iter()));
+        for own in ["case/part.jsonc", "case/case.3mf"] {
+            let paths = shipped.into_iter().chain([own]);
+            assert!(needs_publishing_release(Some(1), paths), "{own}");
+        }
+    }
 }

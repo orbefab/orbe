@@ -24,9 +24,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use orbe_registry::budget::{self, Size};
-use orbe_registry::{Index, Item, Kind, Row};
+use orbe_registry::{Index, Item, Kind, OwnPartProblem, Row};
 use orbe_scene::{
-    BlockCard, Card, CardFile, Code, PlugPart, Rating, Version, breadboard_line, is_id, shell_word,
+    BlockCard, Card, CardFile, Code, Diagnostic, PlugPart, Rating, Version, breadboard_line, is_id,
+    shell_word,
 };
 use serde_json::{Value, json};
 
@@ -422,6 +423,13 @@ fn install_block(
     let scene = files
         .get("scene.jsonc")
         .ok_or_else(|| registry(&url, "has no scene.jsonc", ""))?;
+    match orbe_registry::own_part_problem(&block.head.name, &files) {
+        Ok(()) => {}
+        Err(OwnPartProblem::Refused(detail)) => return Err(registry(&url, &detail, "")),
+        Err(OwnPartProblem::Unread { folder, finding }) => {
+            return Err(unread(&format!("{folder}/part.jsonc"), &finding));
+        }
+    }
     let mut forest = Forest {
         nodes: BTreeMap::new(),
     };
@@ -1675,25 +1683,30 @@ fn refuse_unreadable(forest: &Forest) -> Result<(), Fail> {
             };
             let part = orbe_scene::Folder::from([("part.jsonc".to_string(), bytes.to_vec())]);
             let found = orbe_scene::part_findings(id, &part);
-            let Some(first) = found.first() else {
-                continue;
-            };
-            let newer = first.code == Code::PartFormat
-                && first.message.contains("newer than this binary reads");
-            let hint = if newer {
-                UPDATE.to_string()
-            } else {
-                first.hint.clone()
-            };
-            return Err(fail(
-                first.code.as_str(),
-                format!("{id}: {}. nothing was written", first.message),
-                hint,
-                FAILED,
-            ));
+            if let Some(first) = found.first() {
+                return Err(unread(id, first));
+            }
         }
     }
     Ok(())
+}
+
+/// The part reader's `finding` in the part `what` names, which fails the whole command before
+/// anything is written. A part format newer than this binary reads asks for an update.
+fn unread(what: &str, finding: &Diagnostic) -> Fail {
+    let newer = finding.code == Code::PartFormat
+        && finding.message.contains("newer than this binary reads");
+    let hint = if newer {
+        UPDATE.to_string()
+    } else {
+        finding.hint.clone()
+    };
+    fail(
+        finding.code.as_str(),
+        format!("{what}: {}. nothing was written", finding.message),
+        hint,
+        FAILED,
+    )
 }
 
 fn place_all(

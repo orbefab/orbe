@@ -1523,7 +1523,9 @@ fn is_empty(dir: &Path) -> bool {
 }
 
 /// A Block writes only the files a Block ships. Each of these reaches an editor, an agent or
-/// CI from a project folder, so the record is refused and nothing is written.
+/// CI from a project folder, so the record is refused and nothing is written. A folder of a
+/// Block's own part ships only with a scene format this orbe does not read yet, so it is
+/// refused the same way, in any case.
 #[test]
 fn a_block_that_lists_a_file_a_block_does_not_ship_writes_nothing() {
     for rel in [
@@ -1532,6 +1534,9 @@ fn a_block_that_lists_a_file_a_block_does_not_ship_writes_nothing() {
         "CLAUDE.md",
         ".vscode/settings.json",
         ".github/workflows/ci.yml",
+        "case/part.jsonc",
+        "case/case.3mf",
+        "PARTS/part.jsonc",
     ] {
         let (_tmp, reg) = cloned_registry();
         rewrite_record(&reg, "nano-button-led", |record| {
