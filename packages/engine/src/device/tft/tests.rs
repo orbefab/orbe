@@ -815,27 +815,66 @@ fn a_row_past_239_is_stored_on_the_ili9341_and_dropped_on_the_gc9a01() {
     assert_eq!(round.broke(), [ProtocolRule::Command]);
 }
 
-/// With MV set the ILI9341 steps the page first (8.2.34). The GC9A01 steps the column first (5.2).
-#[test]
-fn mv_steps_the_page_on_the_ili9341_and_the_column_on_the_gc9a01() {
-    let pixels = [0xf8, 0x00, 0x07, 0xe0, 0x00, 0x1f, 0xff, 0xff];
-    let mut ili = awake::<Ili9341>();
-    ili.command(ms(220), MADCTL, &[MV]);
-    fill(&mut ili, ms(220), [10, 20, 11, 21], &pixels);
-    let frame = ili.frame();
-    assert_eq!(pixel(&frame, 20, 10), [0xf8, 0x00]);
-    assert_eq!(pixel(&frame, 21, 10), [0x07, 0xe0]);
-    assert_eq!(pixel(&frame, 20, 11), [0x00, 0x1f]);
-    assert_eq!(pixel(&frame, 21, 11), [0xff, 0xff]);
+/// MADCTL `28h` is MV and BGR. Columns 10 to 12 and pages 20 to 21, then eight pixels.
+/// Section 9.3's counter table steps the column first for every MADCTL setting, MV exchanges
+/// that address into the frame memory, and the two pixels past the window wrap onto the first
+/// two. 8.2.24 and 8.2.34 step the page first. The GC9A01's 5.2 table is the same column step.
+fn lands_the_column_counter<C: Sheet>() {
+    let pixels = [
+        0xf8, 0x00, 0x07, 0xe0, 0x00, 0x1f, 0xff, 0xff, 0xf8, 0x1f, 0x07, 0xff, 0xff, 0xe0, 0x84,
+        0x10,
+    ];
+    let landed = [
+        (20, 10, [0xff, 0xe0]),
+        (21, 10, [0xff, 0xff]),
+        (20, 11, [0x84, 0x10]),
+        (21, 11, [0xf8, 0x1f]),
+        (20, 12, [0x00, 0x1f]),
+        (21, 12, [0x07, 0xff]),
+    ];
+    let mut core = awake::<C>();
+    core.command(ms(220), MADCTL, &[MV | BGR]);
+    fill(&mut core, ms(220), [10, 20, 12, 21], &pixels);
+    let frame = core.frame();
+    for (x, y, bytes) in landed {
+        assert_eq!(pixel(&frame, x, y), bytes, "({x}, {y})");
+    }
+}
 
-    let mut round = awake::<Gc9a01>();
-    round.command(ms(220), MADCTL, &[MV]);
-    fill(&mut round, ms(220), [10, 20, 11, 21], &pixels);
-    let frame = round.frame();
-    assert_eq!(pixel(&frame, 20, 10), [0xf8, 0x00]);
-    assert_eq!(pixel(&frame, 20, 11), [0x07, 0xe0]);
-    assert_eq!(pixel(&frame, 21, 10), [0x00, 0x1f]);
-    assert_eq!(pixel(&frame, 21, 11), [0xff, 0xff]);
+#[test]
+fn madctl_28h_lands_the_3_by_2_window_as_the_column_counter_steps() {
+    lands_the_column_counter::<Ili9341>();
+    lands_the_column_counter::<Gc9a01>();
+}
+
+/// ILI9341 8.2.34 marks RAMWRC unavailable in Sleep In. The warning is `command` and the pixels
+/// are not written. RAMWR stays available (8.2.22) and writes. GC9A01 6.2.23 and ST7789V 9.1.33
+/// mark RAMWRC available, and those rows write with no warning.
+#[test]
+fn an_ili9341_ramwrc_in_sleep_warns_and_does_not_write() {
+    let mut ili = awake::<Ili9341>();
+    ili.command(ms(400), SLPIN, &[]);
+    ili.command(ms(410), RAMWRC, &[]);
+    ili.data(ms(410), &[0x00, 0x1f, 0xff, 0xff], Cs::Released);
+    assert!(ili.frame().iter().all(|byte| *byte == 0));
+    assert!(ili.rows.is_empty());
+    assert_eq!(ili.broke(), [ProtocolRule::Command]);
+    ili.command(ms(420), RAMWR, &[]);
+    ili.data(ms(420), &[0xf8, 0x00], Cs::Released);
+    assert_eq!(pixel(&ili.frame(), 0, 0), [0xf8, 0x00]);
+    assert_eq!(ili.broke(), [ProtocolRule::Command]);
+
+    ramwrc_in_sleep_writes::<Gc9a01>();
+    ramwrc_in_sleep_writes::<St7789v>();
+}
+
+fn ramwrc_in_sleep_writes<C: Sheet>() {
+    let mut core = awake::<C>();
+    core.command(ms(400), SLPIN, &[]);
+    core.command(ms(410), RAMWRC, &[]);
+    core.data(ms(410), &[0xf8, 0x00], Cs::Released);
+    assert_eq!(pixel(&core.frame(), 0, 0), [0xf8, 0x00]);
+    assert!(core.broke().is_empty());
 }
 
 #[test]
@@ -979,10 +1018,41 @@ fn an_ili9341_and_a_gc9a01_part_take_the_st7789_pins() {
     assert_eq!((ili.width, ili.height), (240, 320));
     let round = glass(&parse("gc9a01"));
     assert_eq!((round.width, round.height), (240, 240));
+    let square = String::from_utf8(part_json(
+        r#", "glass": { "x": 0, "y": 0, "width": 120, "height": 120 }"#,
+    ))
+    .unwrap()
+    .replace("\"kind\": \"st7789\"", "\"kind\": \"gc9a01\"");
+    assert!(crate::netlist::parse(square.as_bytes()).is_ok());
     let past = String::from_utf8(part_json(
         r#", "glass": { "x": 0, "y": 0, "width": 240, "height": 320 }"#,
     ))
     .unwrap()
     .replace("\"kind\": \"st7789\"", "\"kind\": \"gc9a01\"");
     assert!(crate::netlist::parse(past.as_bytes()).is_err());
+    let half = String::from_utf8(part_json(
+        r#", "glass": { "x": 0, "y": 0, "width": 240, "height": 120 }"#,
+    ))
+    .unwrap()
+    .replace("\"kind\": \"st7789\"", "\"kind\": \"gc9a01\"");
+    let errors = crate::netlist::parse(half.as_bytes()).unwrap_err();
+    let message = errors
+        .iter()
+        .map(|error| error.message_with(&|r| r.to_string()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            crate::diagnostic::Diagnostic::NetlistValue { field, rule, value, .. }
+                if field == "glass.height"
+                    && *rule == crate::diagnostic::ValueRule::Square
+                    && *value == 120.0
+        )),
+        "{message}"
+    );
+    assert!(
+        message.contains("#lcd1") && message.contains("round"),
+        "{message}"
+    );
 }

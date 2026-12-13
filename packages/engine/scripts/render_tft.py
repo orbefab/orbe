@@ -23,10 +23,22 @@ expected warnings and no other, each a `chip.protocol` on the part with its rule
 time. The check fails when the expected rows are none, and when the expected frame memory is
 blank.
 
-The controller, written from the ST7789V v1.6 sheet:
+The controller covers three chips, each from its own sheet. An `st7789` is an ST7789V v1.6 with
+frame memory 240 by 320. An `ili9341` is an ILI9341 V1.11 with the same 240 by 320. A `gc9a01`
+is a GC9A01A rev 1.0 with frame memory 240 by 240. On every chip a completed pixel increments
+the column counter and leaves the page counter. Past the end column the column returns to its
+start and the page increments. Past the end page both return to their starts. That is the
+ST7789V 8.12 table, where 8.12's prose and 9.1.33 step the page first. It is the ILI9341
+section 9.3 counter table for every MADCTL B7, B6 and B5 setting, where 8.2.24 and 8.2.34 step
+the page first when B5 is set. It is the GC9A01A section 5.2 counter table, where 6.2.23 steps
+the page first when B5 is set. The script follows those tables.
 
-- The frame memory is 240 by 320 pixels of two bytes. The glass shows the window the part's
-  `glass` places, the whole frame memory without one.
+The shared behavior below is the ST7789V sheet, and a row below names where its chip differs.
+
+- The frame memory is two bytes a pixel, 240 by 320 on an `st7789` and an `ili9341`, and 240 by
+  240 on a `gc9a01`. The glass shows the window the part's `glass` places, the whole frame
+  memory without one. A `gc9a01` glass is the circle of that square's diameter about its centre.
+  A round glass whose width and height differ is refused.
 - The controller runs while `VCC` is at least 1.65 V over `GND` (7.2). Power-on is a hardware
   reset, and power loss clears the frame memory. `RST` low resets the registers and drops the
   open command, and its waits start when it goes high. A transaction while `RST` is low or the
@@ -50,12 +62,12 @@ The controller, written from the ST7789V v1.6 sheet:
   pixels that land past it break rule `command`.
 - `RAMWR` starts at the window's corner and `RAMWRC` goes on from the last pixel, while COLMOD's
   low three bits are 5. Otherwise they break rule `pixel_format` and their bytes do nothing.
-  Each pixel goes along its row, then to the next row at the window's right edge, and back to
-  the top after the bottom row. That holds under MV too, as the table in 8.12 has it, where
-  8.12's prose and 9.1.33 step the row first, and the wrap is 8.12's, where 9.1.33 ignores the
-  pixels past the window. MV exchanges column and row, then MX mirrors the frame memory
-  column and MY its row (Figure 33). Each of LCMCTRL's XMY, XBGR, XMX and XMV that differs from
-  2Ch flips that MADCTL bit (9.2.10).
+  The column counter steps first on every chip, as the tables named above have it, and the wrap
+  is those tables' wrap. MV exchanges column and row, then MX mirrors the frame memory column
+  and MY its row (ST7789V Figure 33). Each of LCMCTRL's XMY, XBGR, XMX and XMV that differs from
+  2Ch flips that MADCTL bit (9.2.10). ILI9341 8.2.34 marks `RAMWRC` unavailable in Sleep In, so
+  those bytes are not written and the script breaks rule `command`. ST7789V 9.1.33 and GC9A01A
+  6.2.23 mark it available, and those chips write.
 - A pixel write that took bytes since its last row makes one at each release of chip select and
   when it closes, with its window and the first 16 hex digits of the SHA-256 of those bytes.
 - A read command breaks rule `read`. `VSCRSADD` breaks rule `scroll` when its start differs
@@ -99,7 +111,6 @@ class Table(NamedTuple):
     nop: bool
     swreset: bool
     swreset_settle_awake: bool
-    page_first_when_mv: bool
     round: bool
     reset_command: int
     reset_sleep_out: int
@@ -115,12 +126,12 @@ _ILI9341_READS = frozenset(
 _GC9A01_READS = frozenset([0x04, 0x09, 0x45, 0xDA, 0xDB, 0xDC])
 
 TABLES = {
-    "st7789": Table(240, 320, 0x06, 0x2C, _ST7789_READS, True, True, False, False, False, BUSY, SETTLE, None),
-    # ILI9341 V1.11: COLMOD 66h (8.2.33), page first when MV is set (8.2.34), reset waits (15.4 note 7).
-    "ili9341": Table(240, 320, 0x66, None, _ILI9341_READS, True, True, True, True, False, BUSY, SETTLE, None),
+    "st7789": Table(240, 320, 0x06, 0x2C, _ST7789_READS, True, True, False, False, BUSY, SETTLE, None),
+    # ILI9341 V1.11: COLMOD 66h (8.2.33), column counter first (9.3), reset waits (15.4 note 7).
+    "ili9341": Table(240, 320, 0x66, None, _ILI9341_READS, True, True, True, False, BUSY, SETTLE, None),
     # GC9A01A rev 1.0: 240 by 240 (5.3.1), no 00h or 01h (6.1), column end 013Fh at power-on (6.2.11),
     # no reset wait (6.2.3 and 6.2.4 name the sleep commands only), round glass of that square.
-    "gc9a01": Table(240, 240, 0x66, None, _GC9A01_READS, False, False, False, False, True, 0, 0, 0x013F),
+    "gc9a01": Table(240, 240, 0x66, None, _GC9A01_READS, False, False, False, True, 0, 0, 0x013F),
 }
 
 
@@ -153,6 +164,10 @@ class Registers:
 
 class Controller:
     def __init__(self, table, glass):
+        if table.round and glass["width"] != glass["height"]:
+            raise ValueError(
+                f"glass is {glass['width']} by {glass['height']}. A round glass is a circle about its centre, so its width and height are equal"
+            )
         self.table = table
         self.glass = glass
         self.frame = bytearray(table.width * table.height * 2)
@@ -288,6 +303,12 @@ class Controller:
                 self.broke("pixel_format")
                 self.open = {"kind": "skip"}
                 return
+            # ILI9341 V1.11 8.2.34 marks 3Ch unavailable in Sleep In. The bytes are not written.
+            # ST7789V 9.1.33 and GC9A01A 6.2.23 mark it available, and those chips write.
+            if command == 0x3C and regs.sleep and table is TABLES["ili9341"]:
+                self.broke("command")
+                self.open = {"kind": "skip"}
+                return
             if command == 0x2C:
                 regs.cursor = (regs.window[0], regs.window[1])
             window = list(regs.window)
@@ -335,8 +356,7 @@ class Controller:
                 at_byte = (y * self.table.width + x) * 2
                 self.frame[at_byte : at_byte + 2] = bytes([write["half"], byte])
             write["half"] = None
-            page_first = bool(self.table.page_first_when_mv and write["madctl"] & MV)
-            self.regs.cursor = advance(write["window"], *self.regs.cursor, page_first)
+            self.regs.cursor = step_column_counter(write["window"], *self.regs.cursor)
 
     def place(self, madctl, column, row):
         x, y = (row, column) if madctl & MV else (column, row)
@@ -446,15 +466,24 @@ class Controller:
         return bytes(out)
 
 
-def advance(window, column, row, page_first=False):
+def step_column_counter(window, column, row):
+    """One completed pixel, from the counter tables.
+
+    ST7789V v1.6 section 8.12, ILI9341 V1.11 section 9.3 and GC9A01A rev 1.0 section 5.2 each
+    say a completed pixel increments the column counter and leaves the page counter. When the
+    column is past the end column, the column returns to its start and the page increments.
+    When the page is past the end page, both return to their starts. ILI9341 9.3 gives that
+    for every MADCTL B7, B6 and B5 setting. The prose of ST7789V 8.12 and 9.1.33, of ILI9341
+    8.2.24 and 8.2.34, and of GC9A01A 6.2.23 steps the page first instead.
+    """
     x0, y0, x1, y1 = window
-    if page_first:
-        if row < y1:
-            return column, row + 1
-        return (column + 1 if column < x1 else x0), y0
-    if column < x1:
-        return column + 1, row
-    return x0, row + 1 if row < y1 else y0
+    column += 1
+    if column > x1:
+        column = x0
+        row += 1
+        if row > y1:
+            row = y0
+    return column, row
 
 
 def level(source):
@@ -488,6 +517,10 @@ def render(netlist, part):
     panel = parts[part]
     table = TABLES[panel["kind"]]
     glass = panel.get("glass") or {"x": 0, "y": 0, "width": table.width, "height": table.height}
+    if table.round and glass["width"] != glass["height"]:
+        raise ValueError(
+            f"{part} glass is {glass['width']} by {glass['height']}. A round glass is a circle about its centre, so its width and height are equal"
+        )
     pins = panel["pins"]
     sources = {p["pins"]["p"]: p for p in netlist["parts"] if p["kind"] == "voltage_source"}
     assert all(p["pins"]["n"] == netlist["ground"] for p in sources.values())

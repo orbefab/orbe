@@ -88,7 +88,8 @@ pub(crate) const SETTINGS: [&str; 5] = ["madctl", "colmod", "lcmctrl", "glass_x"
 
 /// A command the model does not run as sent: a register command short of parameters, a window
 /// whose start is past its end, a pixel past the frame memory, partial or idle mode, a MADCTL
-/// that sets a refresh order bit, or an LCMCTRL that flips the gate scan.
+/// that sets a refresh order bit, an LCMCTRL that flips the gate scan, or an ILI9341 `RAMWRC`
+/// while the controller is in Sleep In.
 const COMMAND: &str = "command";
 /// Pixels while the pixel format is not 16 bits.
 const PIXEL_FORMAT: &str = "pixel_format";
@@ -124,6 +125,8 @@ pub struct Table {
     pub swreset_settle_awake: bool,
     /// With MV set, the page counter steps before the column counter.
     pub page_first_when_mv: bool,
+    /// `RAMWRC` is available in Sleep In. A row that leaves it clear warns and does not write.
+    pub ramwrc_in_sleep: bool,
     /// The glass is the circle of diameter `width` about its centre. A corner pixel is absent.
     pub round: bool,
     /// After power-on and after `RST` rises, before any command.
@@ -162,6 +165,8 @@ impl Sheet for St7789v {
         // The table in 8.12 steps the column first with MV set. 8.12's prose and 9.1.33 step
         // the page first. The row follows the table.
         page_first_when_mv: false,
+        // 9.1.33 marks RAMWRC available in Sleep In.
+        ramwrc_in_sleep: true,
         round: false,
         reset_command_ps: BUSY_PS,
         reset_sleep_out_ps: SETTLE_PS,
@@ -196,10 +201,13 @@ impl Sheet for Ili9341 {
         // A reset during Sleep In does not add that wait. 15.4 note 7 still holds Sleep Out
         // for 120 ms after `RESX` rises.
         swreset_settle_awake: true,
-        // 8.2.24 and 8.2.34: with MADCTL B5 set, the page register steps first. Extra pixels
-        // are ignored in that same sentence, and kept when WEMODE is 1. WEMODE's reset value
-        // is 1 (8.3.28, the F6h default table), so a write past the window wraps.
-        page_first_when_mv: true,
+        // Section 9.3's counter table steps the column first for every MADCTL B7, B6 and B5
+        // setting. 8.2.24 and 8.2.34 step the page first when B5 is set. The row follows 9.3.
+        // 8.2.34 ignores pixels past the window, and wraps when WEMODE is 1. WEMODE resets
+        // to 1 (8.3.28), so a write past the window wraps.
+        page_first_when_mv: false,
+        // 8.2.34 marks RAMWRC unavailable in Sleep In. The bytes are not written.
+        ramwrc_in_sleep: false,
         round: false,
         // 15.4 note 7: 5 ms after `RESX` rises before a command, and Sleep Out waits 120 ms.
         reset_command_ps: BUSY_PS,
@@ -210,10 +218,12 @@ impl Sheet for Ili9341 {
 
 /// The GC9A01A, from GalaxyCore GC9A01A rev 1.0, 2019-07-02, LCD-DST-3014. The introduction
 /// and section 5.3.1 give a 240 by 240 frame memory, pages and columns `0000h` to `00EFh`.
-/// Section 5.1's map runs to page `013Fh` and calls the RAM 320 by 18 by 240 bits, and the row
-/// follows 5.3.1. COLMOD resets to `66h` (6.2.22). The command list (6.1) has no `00h` and no
-/// `01h`. Default tables name a software-reset column, and 6.4.8 says a software reset clears
-/// Inter_command, with no opcode, so `01h` is stored and does not reset.
+/// Section 5.1 locates each pixel by a (Page, Column) address (Y, X). Its map runs from
+/// `(00,00)h` to `(EF,13F)h`, pages `00h` to `EFh` and columns up to `13Fh`, and calls the RAM
+/// 320 by 18 by 240 bits. The row follows 5.3.1. COLMOD resets to `66h` (6.2.22). The command
+/// list (6.1) has no `00h` and no `01h`. Default tables name a software-reset column, and 6.4.8
+/// says a software reset clears Inter_command, with no opcode, so `01h` is stored and does not
+/// reset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gc9a01 {}
 
@@ -236,6 +246,8 @@ impl Sheet for Gc9a01 {
         // write past the window. 6.2.23's first sentence ignores those pixels, and its WEMODE
         // paragraph wraps when WEMODE is 1. F6h on this sheet (6.3.5) does not define WEMODE.
         page_first_when_mv: false,
+        // 6.2.23 marks RAMWRC available in Sleep In.
+        ramwrc_in_sleep: true,
         // 5.3.1 displays the square, including `(0, 0)`. The round module's glass is the circle
         // of that square's diameter about its centre, so a corner of the square is off the glass.
         // The sheet does not call the panel round.
@@ -783,6 +795,12 @@ impl<C: Sheet> Tft<C> {
                 if registers.colmod & 0x07 != 0x05 {
                     cx.broke(PIXEL_FORMAT, at);
                     Open::Skip
+                } else if command == RAMWRC && registers.sleep && !table.ramwrc_in_sleep {
+                    // The row's sheet marks RAMWRC unavailable in Sleep In, so the pixels are
+                    // not written. A command the sheet will not take warns `command` and does
+                    // not run, as partial mode does.
+                    cx.broke(COMMAND, at);
+                    Open::Skip
                 } else {
                     if command == RAMWR {
                         registers.cursor = (registers.window.x0, registers.window.y0);
@@ -963,9 +981,10 @@ fn row(pixels: &Pixels) -> Drawn {
 /// The next pixel's column and row.
 ///
 /// The column steps first, then the row, unless `page_first` is set. That flag is the row's
-/// reading of MV. ST7789V v1.6 8.12's table and GC9A01A rev 1.0 section 5.2 step the column
-/// first with MV set. ILI9341 V1.11 sections 8.2.24 and 8.2.34 step the page first then.
-/// ST7789V 8.12's prose and 9.1.33, and GC9A01A 6.2.23, say the other order.
+/// reading of MV. ST7789V v1.6 8.12's table, ILI9341 V1.11 section 9.3's counter table and
+/// GC9A01A rev 1.0 section 5.2 step the column first with MV set. ST7789V 8.12's prose and
+/// 9.1.33, ILI9341 8.2.24 and 8.2.34, and GC9A01A 6.2.23 step the page first. Each row follows
+/// its counter table.
 ///
 /// Past the window's last pixel the write wraps to its first. ST7789V 8.12 (p. 124) says so,
 /// and 9.1.33 says a `RAMWRC` ignores those pixels. ILI9341 8.2.34 ignores them and then says

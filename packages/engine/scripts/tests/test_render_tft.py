@@ -287,23 +287,51 @@ def test_row_300_is_kept_on_the_ili9341_and_dropped_on_the_gc9a01() -> None:
     assert set(round_panel.broken) == {"command"}
 
 
-def test_mv_steps_the_page_on_the_ili9341_and_the_column_on_the_gc9a01() -> None:
-    pixels = [0xF8, 0x00, 0x07, 0xE0, 0x00, 0x1F, 0xFF, 0xFF]
-    ili = awake("ili9341")
-    command(ili, 220 * MS, 0x36, [0x20])
-    paint(ili, 220 * MS, (10, 20, 11, 21), pixels)
-    assert mem(ili.frame, 240, 20, 10) == bytes([0xF8, 0x00])
-    assert mem(ili.frame, 240, 21, 10) == bytes([0x07, 0xE0])
-    assert mem(ili.frame, 240, 20, 11) == bytes([0x00, 0x1F])
-    assert mem(ili.frame, 240, 21, 11) == bytes([0xFF, 0xFF])
+def test_madctl_28h_lands_the_3_by_2_window_as_the_column_counter_steps() -> None:
+    """ILI9341 9.3 and GC9A01 5.2. Columns 10 to 12, pages 20 to 21, eight pixels, MV set."""
+    pixels = [0xF8, 0x00, 0x07, 0xE0, 0x00, 0x1F, 0xFF, 0xFF, 0xF8, 0x1F, 0x07, 0xFF, 0xFF, 0xE0, 0x84, 0x10]
+    landed = {
+        (20, 10): bytes([0xFF, 0xE0]),
+        (21, 10): bytes([0xFF, 0xFF]),
+        (20, 11): bytes([0x84, 0x10]),
+        (21, 11): bytes([0xF8, 0x1F]),
+        (20, 12): bytes([0x00, 0x1F]),
+        (21, 12): bytes([0x07, 0xFF]),
+    }
+    for kind in ("ili9341", "gc9a01"):
+        controller = awake(kind)
+        command(controller, 220 * MS, 0x36, [0x28])
+        paint(controller, 220 * MS, (10, 20, 12, 21), pixels)
+        for (x, y), pixel in landed.items():
+            assert mem(controller.frame, 240, x, y) == pixel
 
-    round_panel = awake("gc9a01")
-    command(round_panel, 220 * MS, 0x36, [0x20])
-    paint(round_panel, 220 * MS, (10, 20, 11, 21), pixels)
-    assert mem(round_panel.frame, 240, 20, 10) == bytes([0xF8, 0x00])
-    assert mem(round_panel.frame, 240, 20, 11) == bytes([0x07, 0xE0])
-    assert mem(round_panel.frame, 240, 21, 10) == bytes([0x00, 0x1F])
-    assert mem(round_panel.frame, 240, 21, 11) == bytes([0xFF, 0xFF])
+
+def test_ili9341_ramwrc_in_sleep_does_not_write_and_the_other_rows_do() -> None:
+    ili = awake("ili9341")
+    command(ili, 400 * MS, 0x10)
+    command(ili, 410 * MS, 0x3C)
+    send(ili, 410 * MS, True, [0x00, 0x1F, 0xFF, 0xFF])
+    assert ili.frame == bytearray(len(ili.frame))
+    assert ili.rows == []
+    assert set(ili.broken) == {"command"}
+    command(ili, 420 * MS, 0x2C)
+    send(ili, 420 * MS, True, [0xF8, 0x00])
+    assert mem(ili.frame, 240, 0, 0) == bytes([0xF8, 0x00])
+    assert set(ili.broken) == {"command"}
+
+    for kind in ("gc9a01", "st7789"):
+        controller = awake(kind)
+        command(controller, 400 * MS, 0x10)
+        command(controller, 410 * MS, 0x3C)
+        send(controller, 410 * MS, True, [0xF8, 0x00])
+        width = controller.table.width
+        assert mem(controller.frame, width, 0, 0) == bytes([0xF8, 0x00])
+        assert controller.broken == {}
+
+
+def test_a_round_glass_whose_sides_differ_is_refused() -> None:
+    with pytest.raises(ValueError, match="round glass"):
+        Controller(TABLES["gc9a01"], {"x": 0, "y": 0, "width": 240, "height": 120})
 
 
 def test_my_mirrors_inside_each_rows_height() -> None:

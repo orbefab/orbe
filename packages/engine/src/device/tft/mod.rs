@@ -331,6 +331,17 @@ fn resolve(ctx: ParseCtx<'_>, wire: WireSt7789, table: model::Table) -> Option<S
             let y = glass.y.min(table.height - 1);
             within("glass.width", glass.width, 1, table.width - x);
             within("glass.height", glass.height, 1, table.height - y);
+            // The circle is about the glass centre. Unequal sides would place it at half the
+            // width on both axes.
+            if table.round && glass.width != glass.height {
+                fits = false;
+                out.push(Diagnostic::NetlistValue {
+                    part: part_ref.clone(),
+                    field: "glass.height".into(),
+                    value: f64::from(glass.height),
+                    rule: ValueRule::Square,
+                });
+            }
             fits.then_some(GlassWindow {
                 x: glass.x,
                 y: glass.y,
