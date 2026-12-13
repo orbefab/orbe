@@ -284,7 +284,8 @@ fn a_step_past_its_work_stops_the_run_at_the_step_before() {
 
 /// Eight steps of the dense pulse end off the 20 ms grid, on a low level after interior
 /// highs. The failed run stores that last accepted step as its last row, so the interval
-/// ending there covers the steps folded after the previous row, and only those steps reach 1 V.
+/// ending there covers the steps and restarts folded after the previous row, the restart at
+/// that last step too, and only those reach 1 V.
 #[test]
 fn a_failed_runs_last_interval_ends_at_its_off_grid_last_step() {
     let netlist = dense_pulse();
@@ -327,14 +328,22 @@ fn a_failed_runs_last_interval_ends_at_its_off_grid_last_step() {
     assert!(step_trace.rows() > trace.rows());
     let rows: Vec<u64> = trace.time().iter().map(|t| t.as_ps()).collect();
     let step_t: Vec<u64> = step_trace.time().iter().map(|t| t.as_ps()).collect();
+    let last_row = rows.len() - 1;
     for j in 0..trace.columns().len() {
         let step_values = step_trace.column(j);
         for (k, &at) in rows.iter().enumerate().skip(1) {
             let from = step_t.partition_point(|&t| t < rows[k - 1]);
             let to = step_t.partition_point(|&t| t <= at);
-            let spanned = &step_values[from..to];
-            let low = spanned.iter().copied().fold(f64::INFINITY, f64::min);
-            let high = spanned.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            // A restart at a row's time is in the interval that row starts, except at the last.
+            let restarted = step_trace.restarts().iter().filter(|(t, _)| {
+                let t = t.as_ps();
+                t >= rows[k - 1] && (t < at || k == last_row && t == at)
+            });
+            let spanned = step_values[from..to]
+                .iter()
+                .chain(restarted.map(|(_, row)| &row[j]));
+            let low = spanned.clone().copied().fold(f64::INFINITY, f64::min);
+            let high = spanned.copied().fold(f64::NEG_INFINITY, f64::max);
             assert_eq!(trace.min_column(j)[k - 1], low, "interval {k}");
             assert_eq!(trace.max_column(j)[k - 1], high, "interval {k}");
         }
@@ -351,7 +360,7 @@ fn a_failed_runs_last_interval_ends_at_its_off_grid_last_step() {
 }
 
 /// In step-rows mode every accepted step is a row, so each interval's samples are exactly
-/// its two rows.
+/// its two rows and the restart at its first row, when that step restarted.
 #[test]
 fn in_step_rows_mode_each_interval_holds_exactly_its_two_rows() {
     let netlist = pulse_between_rows();
@@ -366,11 +375,18 @@ fn in_step_rows_mode_each_interval_holds_exactly_its_two_rows() {
     );
     let trace = outcome.trace.expect("the steps run keeps its rows");
     assert_eq!(trace.intervals(), trace.rows() - 1);
+    assert!(!trace.restarts().is_empty(), "the pulse's edges restart");
     for j in 0..trace.columns().len() {
         let (values, mins, maxs) = (trace.column(j), trace.min_column(j), trace.max_column(j));
         for (k, (low, high)) in values.iter().zip(&values[1..]).enumerate() {
-            assert_eq!(mins[k], low.min(*high));
-            assert_eq!(maxs[k], low.max(*high));
+            let at = trace.time()[k];
+            let restart = trace
+                .restarts()
+                .iter()
+                .find(|(t, _)| *t == at)
+                .map_or(*low, |(_, row)| row[j]);
+            assert_eq!(mins[k], low.min(*high).min(restart));
+            assert_eq!(maxs[k], low.max(*high).max(restart));
         }
     }
 }

@@ -230,6 +230,22 @@ impl Record {
         self.accept(probes, span.to.at, &span.to.row)
     }
 
+    /// The restart solve's `row` at an edge at `at`, the step just landed, which reads the state
+    /// just after the edge. It folds into the interval open since the last row. When the step
+    /// at `at` is a row, that interval starts at it, since the row holds the state before the
+    /// edge.
+    pub(crate) fn restarted(&mut self, at: Time, row: &[Finite]) {
+        debug_assert!(
+            self.trace.end().is_some_and(|end| end <= at),
+            "a restart is at or after the last row"
+        );
+        self.trace.sample(row);
+        #[cfg(any(test, feature = "step-rows"))]
+        if self.rows == Rows::Steps {
+            self.trace.keep_restart(at, row);
+        }
+    }
+
     /// `probes` are the rows before the step. They close intervals. They are not accepted
     /// steps, so the session does not sample a rating on them. A non-row step folds into the
     /// open interval, and a row closes it. A row past the trace's limit is `trace.too_large`,

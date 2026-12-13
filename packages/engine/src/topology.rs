@@ -3,6 +3,8 @@ use std::collections::{BTreeSet, VecDeque};
 use crate::netlist::{Chip, Conduction, Model, NetId, Netlist, PartId};
 
 use crate::diagnostic::Diagnostic;
+use crate::element;
+use crate::mna::{Layout, Node};
 use crate::name::Ref;
 
 /// A `net.floating` warning for each net with no DC path to ground, found from the netlist
@@ -191,6 +193,43 @@ fn firmware_supply(chip: &Chip) -> Option<Vec<(&'static str, NetId)>> {
         Chip::Esp32s3(mcu) => Some(mcu.supply_pins()),
         _ => None,
     }
+}
+
+/// Each voltage source with no series resistance whose terminals a loop of capacitances and
+/// other such sources joins, in part order. A jump in its level moves a capacitance's voltage
+/// at once, so the charge flows in no time. A restart solve's hold carries it in 1 fs, a
+/// current no part carries.
+pub(crate) fn sources_across_capacitance(netlist: &Netlist, layout: &Layout) -> Vec<PartId> {
+    let ideal = |model: &Model| match model {
+        Model::VoltageSource(source) if source.series_resistance.is_none() => {
+            Some(source.pins.map(Node::from))
+        }
+        _ => None,
+    };
+    let index = |node: Node| match node {
+        Node::Ground => layout.size(),
+        Node::Row(row) => row,
+    };
+    let mut joins = Vec::new();
+    for (id, part) in netlist.parts() {
+        for cap in element::Device::charges(&part.model) {
+            joins.push((id, cap.ends.map(|end| end.node(layout, id))));
+        }
+        if let Some(ends) = ideal(&part.model) {
+            joins.push((id, ends));
+        }
+    }
+    netlist
+        .parts()
+        .filter_map(|(source, part)| {
+            let [p, n] = ideal(&part.model)?;
+            let mut parent: Vec<usize> = (0..=layout.size()).collect();
+            for &(_, [a, b]) in joins.iter().filter(|&&(id, _)| id != source) {
+                unite(&mut parent, index(a), index(b));
+            }
+            (find(&mut parent, index(p)) == find(&mut parent, index(n))).then_some(source)
+        })
+        .collect()
 }
 
 pub(crate) fn find(parent: &mut [usize], mut index: usize) -> usize {
