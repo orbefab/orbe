@@ -17,6 +17,7 @@ mod diagnostic;
 mod files;
 mod holes;
 mod listed;
+mod mechanics;
 mod model;
 mod name;
 mod nesting;
@@ -37,8 +38,9 @@ use std::path::Path;
 pub use breadboard::{PlugPart, breadboard_line};
 pub use catalog::Version;
 pub use circuit::{
-    Amount, EnginePart, FilePath, Instance, MadeUp, MapParam, MapPart, Netlist, PartData, PinWhy,
-    Placement, Reading, RefMap, View, Wire,
+    Amount, EnginePart, FilePath, Instance, Layout, LayoutJoint, LayoutKeepout, LayoutMount,
+    LayoutPart, MadeUp, MapParam, MapPart, Netlist, PartData, PinWhy, Placement, Pose, Reading,
+    RefMap, View, Wire,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
 pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, read_file};
@@ -134,6 +136,39 @@ pub fn view(files: &Files, scene: &Path) -> Result<View, Vec<Diagnostic>> {
 /// file, line and column. Otherwise `read`'s errors.
 pub fn lint(files: &Files, scene: &Path) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
     compile(files, scene, true, None).map(|(_, warnings)| warnings)
+}
+
+/// What [`layout`] refuses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LayoutError {
+    /// The scene does not read: [`read`]'s errors.
+    Scene(Vec<Diagnostic>),
+    /// A joint the pose names that the scene does not have, or a value that is not a number.
+    Pose { message: String, hint: String },
+    /// A part's computed place is not a finite length, so the report cannot write it.
+    Place { message: String, hint: String },
+}
+
+/// Where each part of a scene that reads sits, with its mounts, keepouts and joints, each joint
+/// posed as `pose` says. A place that is not a finite length is refused.
+pub fn layout(files: &Files, scene: &Path, pose: &Pose) -> Result<Layout, LayoutError> {
+    let mut findings = diagnostic::Findings::default();
+    let project = match project::load(files, scene, &mut findings) {
+        Ok(project) => project,
+        Err(sources) => return Err(LayoutError::Scene(findings.into_diagnostics(&sources))),
+    };
+    match circuit::layout(&project, &mut findings, pose) {
+        Some(Ok(layout)) => Ok(layout),
+        Some(Err(circuit::LayoutFail::Pose { message, hint })) => {
+            Err(LayoutError::Pose { message, hint })
+        }
+        Some(Err(circuit::LayoutFail::Place { message, hint })) => {
+            Err(LayoutError::Place { message, hint })
+        }
+        None => Err(LayoutError::Scene(
+            findings.into_diagnostics(&project.sources),
+        )),
+    }
 }
 
 /// How `orbe check` and `orbe open` name the two counts: the parts the scene lists, and the

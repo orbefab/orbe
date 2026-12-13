@@ -6,6 +6,7 @@ mod command;
 mod condition;
 mod digit;
 mod duration;
+mod layout;
 mod live;
 mod reply;
 mod target;
@@ -26,6 +27,7 @@ pub const EXIT_LOST: u8 = 4;
 pub use command::{COMMANDS, Command, ParamSet, Spec, Step, Touch, UNTIL_TIMEOUT, WorldSet, spec};
 pub use condition::{Amount, Condition, Needle, Op, Rgb, State as Want, Unit};
 pub use duration::Duration;
+pub use layout::{LayoutAtError, layout_at};
 pub use live::{
     BRIGHTNESS_WINDOW, CHANGES, Channels, FrameState, Glass, Live, Pace, Progress, SERIAL_LINES,
     STEP_BUDGET, Sample, StepTimeoutHint, TEST_STEP_BUDGET, TOUCH_REPORT, test_step_budget,

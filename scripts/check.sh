@@ -94,7 +94,7 @@ lint_tracked() {
   uvx ruff@0.17.4 check "${py[@]}"
   uvx ruff@0.17.4 format --check "${py[@]}"
   # One scan, so a use in another file still counts. scripts/vulture-allow.txt drops
-  # five known lines only. dont_write_bytecode is the assignment's effect. location places
+  # six known lines only. dont_write_bytecode is the assignment's effect. location places
   # a build123d part. CE_PITCH and VIEW are unused, and the catalog hashes model.py, so
   # deleting them republishes the part. Another name, or one of these names in another file, is reported.
   local out status remaining
@@ -185,6 +185,7 @@ engine_ignored() {
 
 engine_wasm() {
   packages/engine/scripts/wasi-check.sh
+  packages/scene/scripts/wasi-check.sh
   scripts/check-wasm.sh "$@"
 }
 
