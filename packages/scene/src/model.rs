@@ -9,6 +9,7 @@ use orbe_engine::netlist::{MIN_GAP_PS, engine_kinds};
 use orbe_engine::world::Quantity;
 
 use crate::diagnostic::{Code, Findings, Reported};
+use crate::mechanics::{self, Mechanics, Mount};
 use crate::name::{NameKind, and_list, did_you_mean, problem};
 use crate::params::{Cover, Step, cover, dotted, pointer_of, step, tokens, within};
 use crate::shape::{self, ParamShape, schema, unknown_key};
@@ -337,6 +338,7 @@ pub(crate) struct Part {
     pub(crate) orbe: Option<String>,
     /// The connector this part mates with, when it is one.
     pub(crate) mate: Option<MateDecl>,
+    pub(crate) mech: Mechanics,
 }
 
 /// A plug or a socket.
@@ -433,6 +435,7 @@ pub(crate) struct Scene {
     pub(crate) comp: Comp,
     pub(crate) plugs: Vec<Plug>,
     pub(crate) mates: Vec<Mate>,
+    pub(crate) mounts: Vec<Mount>,
     pub(crate) nets: Vec<(String, Span, Ref)>,
     pub(crate) seed: u64,
     pub(crate) max_step_ps: u64,
@@ -572,7 +575,13 @@ fn whole_format(node: &Node) -> Option<u32> {
     }
 }
 
-fn name_ok(name: &str, span: Span, kind: NameKind, what: &str, out: &mut Findings) -> bool {
+pub(crate) fn name_ok(
+    name: &str,
+    span: Span,
+    kind: NameKind,
+    what: &str,
+    out: &mut Findings,
+) -> bool {
     match problem(name, kind) {
         None => true,
         Some(reason) => {
@@ -597,13 +606,19 @@ pub(crate) fn decode_scene(
         schema(out, root, "an object");
         return None;
     };
-    let format = format_ok(file, root, out, SCENE_FORMATS, None, "")?;
+    let formats = if mechanics::READS {
+        mechanics::SCENE_FORMATS
+    } else {
+        SCENE_FORMATS
+    };
+    let format = format_ok(file, root, out, formats, None, "")?;
     let mut scene = Scene {
         file,
         span: root.span,
         comp: Comp::default(),
         plugs: Vec::new(),
         mates: Vec::new(),
+        mounts: Vec::new(),
         nets: Vec::new(),
         seed: 0,
         max_step_ps: DEFAULT_MAX_STEP_PS,
@@ -630,7 +645,8 @@ pub(crate) fn decode_scene(
         }
     }
     if let Some(layout) = root.get("layout") {
-        (scene.plugs, scene.mates) = decode_layout(layout, &scene.comp, Some(format), out);
+        (scene.plugs, scene.mates, scene.mounts) =
+            decode_layout(layout, &scene.comp, Some(format), out);
     }
     Some(scene)
 }
@@ -647,7 +663,12 @@ pub(crate) fn decode_part(
         schema(out, root, "an object");
         return None;
     };
-    let format = format_ok(file, root, out, PART_FORMATS, Some(&label), add)?;
+    let formats = if mechanics::READS {
+        mechanics::PART_FORMATS
+    } else {
+        PART_FORMATS
+    };
+    let format = format_ok(file, root, out, formats, Some(&label), add)?;
     let mut part = Part {
         file,
         label,
@@ -665,9 +686,17 @@ pub(crate) fn decode_part(
         reported: None,
         orbe: None,
         mate: None,
+        mech: Mechanics::default(),
     };
     for prop in props {
         let value = &prop.value;
+        if mechanics::READS
+            && let Some((_, value_shape)) = mechanics::PART.iter().find(|(k, _)| *k == prop.key)
+        {
+            shape::check(value, value_shape, Some(&prop.key), out);
+            mechanics::decode(prop, format, &mut part.mech, out);
+            continue;
+        }
         let Some((_, value_shape)) = shape::PART.iter().find(|(k, _)| *k == prop.key) else {
             match prop.key.as_str() {
                 key @ ("sim" | "nets" | "world" | "network") => out.push(
@@ -767,6 +796,9 @@ pub(crate) fn decode_part(
         decode_layout(layout, &part.comp, None, out);
     }
     check_own_names(root, out);
+    if mechanics::READS {
+        mechanics::check_names(root, &part.mech, out);
+    }
     if let (Some(holes), Some(node)) = (&part.holes, root.get("holes")) {
         check_holes(holes, node, &part, out);
     }
@@ -1062,16 +1094,17 @@ fn decode_wire_hint(hint: &Node, out: &mut Findings) {
     }
 }
 
-/// Checks every placement, and returns the scene's plugs and mates. Only a scene plugs or mates
-/// a part, so `scene` is the scene's format, or `None` for a part's layout.
+/// Checks every placement, and returns the scene's plugs, mates and mounts. Only a scene plugs,
+/// mates or mounts a part, so `scene` is the scene's format, or `None` for a part's layout.
 fn decode_layout(
     node: &Node,
     comp: &Comp,
     scene: Option<u32>,
     out: &mut Findings,
-) -> (Vec<Plug>, Vec<Mate>) {
+) -> (Vec<Plug>, Vec<Mate>, Vec<Mount>) {
     let mut plugs = Vec::new();
     let mut mates = Vec::new();
+    let mut mounts = Vec::new();
     let Some(props) = node.props() else {
         out.push(
             Code::Layout,
@@ -1079,11 +1112,12 @@ fn decode_layout(
             "`layout` is an object of placements by part name",
             "each key is a part name and each value is { \"at\": [x, y] }".into(),
         );
-        return (plugs, mates);
+        return (plugs, mates, mounts);
     };
-    let keys: &[&str] = match scene {
-        Some(_) => &["at", "rotate", "on", "mate"],
-        None => &["at", "rotate"],
+    let keys: &[&str] = match (scene, mechanics::READS) {
+        (Some(_), true) => &["at", "rotate", "on", "mate", "mount"],
+        (Some(_), false) => &["at", "rotate", "on", "mate"],
+        (None, _) => &["at", "rotate"],
     };
     for prop in props {
         if !comp.parts.iter().any(|i| i.name == prop.key) {
@@ -1105,6 +1139,7 @@ fn decode_layout(
             continue;
         };
         let mated = fields.iter().any(|f| f.key == "mate");
+        let mounted = mechanics::READS && fields.iter().any(|f| f.key == "mount");
         for field in fields {
             let numbers = |lens: &[usize]| {
                 field.value.items().is_some_and(|i| {
@@ -1112,22 +1147,56 @@ fn decode_layout(
                 })
             };
             match (field.key.as_str(), scene) {
-                ("at", _) if numbers(&[2, 3]) => {}
+                ("at", _) if numbers(&[2, 3]) => {
+                    let vals: Vec<f64> = field
+                        .value
+                        .items()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Node::number)
+                        .collect();
+                    mechanics::in_bound(
+                        out,
+                        Code::Layout,
+                        field.value.span,
+                        &vals,
+                        mechanics::LENGTH_MM,
+                        "mm",
+                        "`at`",
+                    );
+                }
                 ("at", _) => out.push(
                     Code::Layout,
                     field.value.span,
                     "`at` is [x, y] or [x, y, z] in mm",
                     "write [x, y] or [x, y, z]".into(),
                 ),
-                ("rotate", _) if numbers(&[3]) => {}
+                ("rotate", _) if numbers(&[3]) => {
+                    let vals: Vec<f64> = field
+                        .value
+                        .items()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Node::number)
+                        .collect();
+                    mechanics::in_bound(
+                        out,
+                        Code::Layout,
+                        field.value.span,
+                        &vals,
+                        mechanics::TURN_DEG,
+                        "degrees",
+                        "`rotate`",
+                    );
+                }
                 ("rotate", _) => out.push(
                     Code::Layout,
                     field.value.span,
                     "`rotate` is [rx, ry, rz] in degrees",
                     "write [rx, ry, rz]".into(),
                 ),
-                // `mate` reports a part that also has `on`.
-                ("on", Some(_)) if mated => {}
+                // `mate` or `mount` reports a part that also has `on`.
+                ("on", Some(_)) if mated || mounted => {}
                 ("on", Some(_)) => {
                     if let Some(plug) = decode_on(&prop.key, &prop.value, field, out) {
                         plugs.push(plug);
@@ -1139,6 +1208,8 @@ fn decode_layout(
                     "only a scene's layout plugs a part in with `on`",
                     "place a part's child with `at` and `rotate`".into(),
                 ),
+                // `mount` reports a part that also has `mate`.
+                ("mate", Some(_)) if mounted => {}
                 ("mate", Some(format)) => {
                     if let Some(mate) = decode_mate(&prop.key, &prop.value, field, format, out) {
                         mates.push(mate);
@@ -1148,6 +1219,16 @@ fn decode_layout(
                     Code::Layout,
                     field.key_span,
                     "only a scene's layout mates a part with `mate`",
+                    "place a part's child with `at` and `rotate`".into(),
+                ),
+                ("mount", Some(format)) if mechanics::READS => {
+                    let mount = mechanics::decode_mount(&prop.key, &prop.value, field, format, out);
+                    mounts.extend(mount);
+                }
+                ("mount", None) if mechanics::READS => out.push(
+                    Code::Layout,
+                    field.key_span,
+                    "only a scene's layout mounts a part with `mount`",
                     "place a part's child with `at` and `rotate`".into(),
                 ),
                 (key, _) => out.push(
@@ -1163,7 +1244,7 @@ fn decode_layout(
             }
         }
     }
-    (plugs, mates)
+    (plugs, mates, mounts)
 }
 
 /// `"mate": "<part>"` or `"mate": "<board>.<child>"`: the named part's connector takes this
@@ -1267,7 +1348,27 @@ fn decode_mate_decl(node: &Node, out: &mut Findings) -> Option<MateDecl> {
             .items()
             .and_then(|items| items.iter().map(Node::number).collect());
         match numbers.as_deref() {
-            Some(&[x, y, z]) => frame[index] = [x, y, z],
+            Some(&[x, y, z]) => {
+                let got = [x, y, z];
+                let (bound, unit) = if key == "at" {
+                    (mechanics::LENGTH_MM, "mm")
+                } else {
+                    (mechanics::TURN_DEG, "degrees")
+                };
+                if mechanics::in_bound(
+                    out,
+                    Code::Syntax,
+                    value.span,
+                    &got,
+                    bound,
+                    unit,
+                    &format!("`mate.{key}`"),
+                ) {
+                    frame[index] = got;
+                } else {
+                    ok = false;
+                }
+            }
             _ => {
                 out.push(
                     Code::Syntax,

@@ -1,0 +1,44 @@
+{
+  "part": "test-servo",
+  "source": {
+    "script": "model.py",
+    "sha256": "665bd1489a7f43cee5fd4045808b156a381906a3963cf0810723c9051418f41f",
+    "bytes": 2974
+  },
+  "files": {
+    "test-servo.glb": {
+      "sha256": "546f5b276caa1050d67122f2b6fc90a8e46206f09146dd34408c3b3a0c2ec489",
+      "bytes": 16780
+    },
+    "test-servo.anchors.json": {
+      "sha256": "eb5f1ba58bbd00919ed3380480a994a4ad886dc64bf7354a43dee7cd2c94f50a",
+      "bytes": 402
+    }
+  },
+  "box": {
+    "min": [-23.9, -5.9, 0],
+    "max": [16.3, 15, 31]
+  },
+  "kept_nodes": ["horn"],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "connector",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": ["horn"]
+    },
+    "merge": {
+      "primitives_in": 3,
+      "primitives_out": 3
+    }
+  }
+}

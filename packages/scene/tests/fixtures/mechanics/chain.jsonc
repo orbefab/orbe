@@ -1,0 +1,15 @@
+// A servo turns an arm on its horn, and a link sits on the arm's tip, turned 45 degrees back.
+{
+  "format": 5,
+  "parts": {
+    "servo": { "type": "test-servo" },
+    "arm": { "type": "test-arm" },
+    "link": { "type": "test-link" },
+  },
+  "layout": {
+    "servo": { "at": [-26.67, 86, 0], "rotate": [0, 0, 30] },
+    "arm": { "mount": "servo.horn" },
+    "link": { "mount": "arm.tip", "rotate": [0, 0, -45] },
+  },
+  "ground": "servo.GND",
+}

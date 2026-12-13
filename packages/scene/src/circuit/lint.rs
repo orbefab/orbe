@@ -35,7 +35,7 @@ struct Placed<'p> {
     id: usize,
     part: &'p Part,
     placement: Placement,
-    /// The board this part is seated on via `on`, or the part it is mated with.
+    /// The board this part is seated on via `on`, or the part it is mated with or mounted on.
     board: Option<usize>,
     /// Body boxes in this part's own frame (mm, +Z up).
     local_boxes: Vec<Aabb>,
@@ -163,9 +163,10 @@ impl Circuit<'_> {
                         seated.placement,
                         seated.contacts.first().map(|contact| contact.board),
                     ),
-                    None => match self.mated.get(&id) {
-                        Some(mated) => (mated.placement, Some(mated.top)),
-                        None => (placement(&scene_val["layout"][&instance.name])?, None),
+                    None => match (self.mated.get(&id), self.mounted.get(&id)) {
+                        (Some(mated), _) => (mated.placement, Some(mated.top)),
+                        (None, Some(mounted)) => (mounted.placement, Some(mounted.top)),
+                        (None, None) => (placement(&scene_val["layout"][&instance.name])?, None),
                     },
                 };
                 let local_boxes =
@@ -267,7 +268,9 @@ fn unplaced(s: &Scope, out: &mut Findings) {
         .tops
         .iter()
         .filter(|(_, id, _)| {
-            !s.circuit.seated.contains_key(id) && !s.circuit.mated.contains_key(id)
+            !s.circuit.seated.contains_key(id)
+                && !s.circuit.mated.contains_key(id)
+                && !s.circuit.mounted.contains_key(id)
         })
         .map(|(instance, _, _)| *instance)
         .filter(|i| layout.and_then(|l| l.get(&i.name)?.get("at")).is_none())
