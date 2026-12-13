@@ -1,0 +1,50 @@
+//! A part file may name a screen kind only when the part reader lists it.
+//! `ili9341`, `gc9a01` and `sh1106` stay in the engine for its own tests.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::fs;
+
+use orbe_scene::{Code, Diagnostic};
+
+fn findings(id: &str, text: &str) -> Vec<Diagnostic> {
+    let mut files = BTreeMap::new();
+    files.insert("part.jsonc".to_string(), text.as_bytes().to_vec());
+    orbe_scene::part_findings(id, &files)
+}
+
+fn panel(kind: &str) -> String {
+    format!(
+        r#"{{
+  "format": 12,
+  "part": "panel",
+  "version": "0.1.0",
+  "title": "Panel",
+  "license": "MIT",
+  "pins": {{}},
+  "model": {{ "kind": "{kind}" }},
+  "readings": {{ "screen": {{ "of": "screen" }} }}
+}}"#
+    )
+}
+
+#[test]
+fn a_part_that_names_an_unlaunched_screen_is_refused() {
+    for kind in ["ili9341", "gc9a01", "sh1106"] {
+        let found = findings("panel", &panel(kind));
+        assert_eq!(found.len(), 1, "{kind}: {found:#?}");
+        assert_eq!(found[0].code, Code::EngineModel);
+        assert_eq!(
+            found[0].message,
+            format!("the engine model `{kind}` is not in this orbe yet")
+        );
+        assert_eq!(found[0].hint, "a part in this orbe cannot name it");
+    }
+}
+
+#[test]
+fn a_part_that_names_st7789_still_reads() {
+    let text = fs::read_to_string(common::repo().join("parts/st7789-tft/part.jsonc")).unwrap();
+    assert_eq!(findings("st7789-tft", &text), []);
+}
