@@ -166,7 +166,8 @@ class Controller:
     def __init__(self, table, glass):
         if table.round and glass["width"] != glass["height"]:
             raise ValueError(
-                f"glass is {glass['width']} by {glass['height']}. A round glass is a circle about its centre, so its width and height are equal"
+                f"glass is {glass['width']} by {glass['height']}. A round glass is a circle about its centre, "
+                "so its width and height are equal"
             )
         self.table = table
         self.glass = glass
@@ -519,7 +520,8 @@ def render(netlist, part):
     glass = panel.get("glass") or {"x": 0, "y": 0, "width": table.width, "height": table.height}
     if table.round and glass["width"] != glass["height"]:
         raise ValueError(
-            f"{part} glass is {glass['width']} by {glass['height']}. A round glass is a circle about its centre, so its width and height are equal"
+            f"{part} glass is {glass['width']} by {glass['height']}. A round glass is a circle about its centre, "
+            "so its width and height are equal"
         )
     pins = panel["pins"]
     sources = {p["pins"]["p"]: p for p in netlist["parts"] if p["kind"] == "voltage_source"}
