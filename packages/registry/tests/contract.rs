@@ -333,6 +333,7 @@ const HIDDEN: &[&str] = &[
     "sgm2212-sot223",
     "sscm110100",
     "st77916-round-lcd-360",
+    "st7789-tft",
     "sk68xxmini-hs",
     "tactile-switch-ntc013",
     "tactile-switch-smd",

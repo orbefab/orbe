@@ -1,0 +1,8 @@
+# The sketch fills the glass black, paints a red, a green and a blue square and writes "Hello"
+# in white. The library's init sends INVON, so the glass shows each colour inverted: the fill
+# and the squares light and the letters stay dark.
+open
+step 1500ms
+expect @lcd.display.screen lit
+expect @lcd.display.screen shows tests/hello.screen
+expect no diagnostics

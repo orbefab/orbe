@@ -1,0 +1,48 @@
+// A 1.3 inch 240 x 240 IPS TFT panel with its Sitronix ST7789V controller on the glass, the
+// panel the Waveshare 1.3inch LCD Module carries. The real panel has a 12-pin FPC with its
+// backlight on LEDA and LEDK. This part's tail carries the eight pins the engine's st7789
+// model reads, BL being the backlight's on level that a module's transistor makes of it. The
+// model is the engine's st7789 on 4-wire SPI.
+{
+  "format": 12,
+  "part": "st7789-tft",
+  "version": "0.1.0",
+  "title": "TFT panel, 1.3 inch 240 x 240, ST7789",
+  "summary": "1.3 inch 240 x 240 IPS TFT panel with an ST7789V on 4-wire SPI. Its glass shows rows 0 to 239 of the 240 x 320 frame memory. BL high lights it.",
+  "tags": ["tft", "lcd", "display", "screen", "st7789", "240x240", "spi", "1.3"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Sitronix ST7789V v1.6": "https://www.crystalfontz.com/controllers/uploaded/ST7789V_SPEC_V1.6.pdf",
+    "Waveshare 1.3inch LCD Module wiki": "https://www.waveshare.com/wiki/1.3inch_LCD_Module",
+  },
+  "real": { "maker": "Sitronix", "number": "ST7789V", "datasheet": "Sitronix ST7789V v1.6" },
+  "pins": { "VCC": [1], "GND": [2], "DIN": [3], "SCLK": [4], "CS": [5], "DC": [6], "RST": [7], "BL": [8] },
+  "model": {
+    "kind": "st7789",
+    "pins": { "VCC": "VCC", "GND": "GND", "CS": "CS", "SCLK": "SCLK", "DIN": "DIN", "DC": "DC", "RST": "RST", "BL": "BL" },
+    "input_threshold": {
+      "low": { "value": 0.3, "unit": "1", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.2, DC Characteristics, p. 38: VIL 0.3 VDDI maximum", "basis": "max" } } },
+      "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.2, DC Characteristics, p. 38: VIH 0.7 VDDI minimum", "basis": "min" } } },
+    },
+    // Adafruit ST7789's rotation 0 sets MY and writes rows 80 to 319, which land on rows 239 to
+    // 0 of the frame memory, so a 240 x 240 glass shows its top 240 rows.
+    "glass": { "x": 0, "y": 0, "width": 240, "height": 240 },
+    "ratings": {
+      "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.1, Table 1 Absolute Operation Range, p. 37: VIN -0.3 to VDDI + 0.5 V. The one margin is the lower 0.3 V, so an input warns from VDDI + 0.3 V", "basis": "absolute_max" } } },
+      "supply_voltage": { "value": 4.6, "unit": "V", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.1, Table 1 Absolute Operation Range, p. 37: VDD and VDDI -0.3 to +4.6 V", "basis": "absolute_max" } } },
+      "supply_min": { "value": 2.4, "unit": "V", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.2, DC Characteristics, p. 38: VDD 2.4 V minimum, with VDD and VDDI on one pin here", "basis": "min" } } },
+    },
+  },
+  "readings": { "screen": { "of": "screen" } },
+  "view": { "screen": [{ "node": "glass", "by": "screen" }] },
+  "not_simulated": [
+    { "what": "the backlight LEDs", "pins": ["BL"], "why": "The real panel lights from LEDA to LEDK, and this part reads BL as a level, lit while high, and draws no backlight current." },
+    { "what": "supply current", "pins": ["VCC"], "why": "The real panel draws current from VDD, and the simulated one draws nothing." },
+    { "what": "bit-banged SPI", "why": "A sketch that clocks the pins itself sends no SPI transfer the panel takes, so the glass stays blank. Use the hardware SPI constructor." },
+    { "what": "9-bit SPI and other pixel formats", "why": "The real ST7789V also takes 3-wire 9-bit SPI and 12-bit or 18-bit pixels, and the simulated one drops them and warns." },
+    { "what": "reading the panel and scrolling", "why": "The real ST7789V answers reads and scrolls the picture, and the simulated one answers nothing, keeps the picture still and warns." },
+    { "what": "partial, idle and refresh order modes", "why": "The real ST7789V runs PTLON, IDMON and MADCTL's ML and MH, and the simulated one warns and leaves the picture as it is." },
+    { "what": "tearing effect", "why": "The real panel can pulse TE once a frame, and this part has no TE pin." },
+    { "what": "power-on frame memory", "why": "The real frame memory powers on with random pixels, and the simulated one starts black." },
+  ],
+}

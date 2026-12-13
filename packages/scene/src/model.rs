@@ -40,7 +40,7 @@ const SCENE_KEYS: &[&str] = &[
 /// `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
 /// `detent_knob` model. Format 10 is format 9 plus `mate`. Format 11 is format 10 plus a
 /// continuous joint that follows a param the part hands to a child. Format 12 is format 11 plus
-/// the `dc_motor` model.
+/// the `dc_motor` and `st7789` models.
 pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 /// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 adds
 /// nothing a scene can use: orbe 0.6.0 reads it and refuses `mate`. Format 4 is format 3 plus a
@@ -52,7 +52,7 @@ const MATE_FORMAT: u32 = 10;
 const SCENE_MATE_FORMAT: u32 = 4;
 /// The oldest part format whose continuous joint follows a param the part hands to a child.
 const HANDED_JOINT_FORMAT: u32 = 11;
-/// The oldest part format that has the `dc_motor` model.
+/// The oldest part format that has the `dc_motor` and `st7789` models.
 const MOTOR_FORMAT: u32 = 12;
 /// The oldest part format whose file params take `"as": "blob"`.
 const BLOB_FORMAT: u32 = 2;
@@ -86,7 +86,14 @@ const ANGLE_FORMAT: u32 = 6;
 /// The oldest part format whose readings take `"of": "screen"` and whose view takes `screen`.
 const SCREEN_FORMAT: u32 = 6;
 /// The engine kinds that show a screen, which a reading `"of": "screen"` reads.
-const SCREEN_KINDS: [&str; 5] = ["ssd1306", "hd44780_i2c", "hd44780", "max7219", "st77916"];
+const SCREEN_KINDS: [&str; 6] = [
+    "ssd1306",
+    "hd44780_i2c",
+    "hd44780",
+    "max7219",
+    "st77916",
+    "st7789",
+];
 /// The engine kinds whose glass carries readable character lines and a backlight.
 const TEXT_KINDS: [&str; 2] = ["hd44780_i2c", "hd44780"];
 const WIRE_KINDS: &[&str] = &["jumper", "trace", "contact"];
@@ -3834,7 +3841,7 @@ fn decode_body(
             }
         }
     }
-    if format < MOTOR_FORMAT && kind == "dc_motor" {
+    if format < MOTOR_FORMAT && matches!(kind, "dc_motor" | "st7789") {
         out.push(
             Code::Syntax,
             kind_node.span,

@@ -192,7 +192,7 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 /// `MISO`, each chip select is one port pin of its own, and each target reads its highs and
 /// lows on the chip's own supply. Any other part on those nets, such as a part that reads the
 /// edges, a resistor or another pin of the chip, keeps the edges, and so does a target on
-/// another supply. No netlist part takes these records yet, so only a test's target arms one.
+/// another supply.
 pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
     for k in 0..actives.len() {
         let Some(cs) = record_bus(netlist, actives, k) else {
@@ -237,7 +237,7 @@ fn record_bus(netlist: &Netlist, actives: &[Chip], k: usize) -> Option<Vec<usize
         .filter(|&(j, other)| j != k && other.takes.spi.is_some_and(|t| t.sclk == net(sck)))
         .map(|(_, other)| other)
         .collect();
-    if targets.is_empty() || targets.iter().any(|target| target.part.is_some()) {
+    if targets.is_empty() {
         return None;
     }
     let on = |net: NetId| -> Vec<(PartId, usize)> {

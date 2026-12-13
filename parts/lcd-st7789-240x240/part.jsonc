@@ -1,0 +1,79 @@
+// The Waveshare 1.3inch LCD Module, a 1.3 inch 240 x 240 IPS TFT with an ST7789 on 4-wire SPI.
+// Seated frame: z = 0 is the header plastic's underside, so the board's underside is at z = 2.54
+// and its top at z = 4.14. The board is the wiki's 45 x 31 mm, centred on the origin, with the
+// header along the bottom edge, its pins 1.3 mm in from it (# verify). The wiring is the
+// Waveshare schematic. VCC goes straight to the panel's VDD and LEDA, with C1 to ground, and
+// DIN, CLK, CS, DC and RST go straight to the panel. BL drives U2's base through R2, and R3
+// pulls the base up to VCC, so the backlight is on while BL is high or left open. U2 then sinks
+// the backlight through R1, which the model leaves out with the LEDs. The schematic gives U2 as
+// NPN_SOT23, and the L8050 stands in.
+{
+  "format": 7,
+  "part": "lcd-st7789-240x240",
+  "version": "0.1.0",
+  "title": "TFT display module, 1.3 inch 240 x 240, ST7789, SPI",
+  "summary": "1.3 inch 240 x 240 colour IPS TFT module with an ST7789 on 4-wire SPI, for 3.3 V or 5 V. Adafruit ST7789's init(240, 240) drives it. BL high or open lights it.",
+  "tags": ["tft", "lcd", "display", "screen", "colour", "st7789", "240x240", "spi", "1.3"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Waveshare 1.3inch LCD Module wiki": "https://www.waveshare.com/wiki/1.3inch_LCD_Module",
+    "Waveshare 1.3inch LCD Module schematic": "https://files.waveshare.com/upload/0/0c/1.3inch_LCD_Module_Schematic.pdf",
+  },
+  "real": {
+    "generic": true,
+    "maker": "Waveshare",
+    "number": "1.3inch LCD Module",
+    "datasheet": "Waveshare 1.3inch LCD Module wiki",
+  },
+  "uses": {
+    "capacitor-0603": "0.2.0", "npn-l8050-sot23": "0.2.3", "pin-header-1x8": "0.1.0",
+    "resistor-0603": "0.2.0", "st7789-tft": "0.1.0",
+  },
+  "parts": {
+    "j": { "type": "pin-header-1x8" },
+    "display": { "type": "st7789-tft" },
+    "c1": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "C1, 1uF, VCC (panel pins 3 and 4) to ground", "basis": "nominal" } } } },
+    "r2": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "R2, 1K, BL to U2's base", "basis": "nominal" } } } },
+    "r3": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "R3, 10K, U2's base to VCC", "basis": "nominal" } } } },
+    "u2": { "type": "npn-l8050-sot23" },
+  },
+  "wires": [
+    ["j.1", "display.VCC", { "kind": "trace" }],
+    ["j.2", "display.GND", { "kind": "trace" }],
+    ["j.3", "display.DIN", { "kind": "trace" }],
+    ["j.4", "display.SCLK", { "kind": "trace" }],
+    ["j.5", "display.CS", { "kind": "trace" }],
+    ["j.6", "display.DC", { "kind": "trace" }],
+    ["j.7", "display.RST", { "kind": "trace" }],
+    ["j.8", "display.BL", { "kind": "trace" }],
+    ["j.1", "c1.a", { "kind": "trace" }],
+    ["j.2", "c1.b", { "kind": "trace" }],
+    ["j.8", "r2.a", { "kind": "trace" }],
+    ["r2.b", "u2.base", { "kind": "trace" }],
+    ["r3.a", "u2.base", { "kind": "trace" }],
+    ["j.1", "r3.b", { "kind": "trace" }],
+    ["j.2", "u2.emitter", { "kind": "trace" }],
+  ],
+  "layout": {
+    "j": { "at": [0, -21.2, 0] },
+    "display": { "at": [0, 4.0, 4.14] },
+    // Underside: a half turn about X hangs each child from the board's underside.
+    "c1": { "at": [-6.0, -16.0, 2.54], "rotate": [180, 0, 90] },
+    "r2": { "at": [4.0, -16.0, 2.54], "rotate": [180, 0, 0] },
+    "r3": { "at": [4.0, -13.5, 2.54], "rotate": [180, 0, 0] },
+    "u2": { "at": [8.5, -15.0, 2.54], "rotate": [180, 0, 0] },
+  },
+  "pins": { "VCC": "j.1", "GND": "j.2", "DIN": "j.3", "CLK": "j.4", "CS": "j.5", "DC": "j.6", "RST": "j.7", "BL": "j.8" },
+  "accepted_warnings": [
+    {
+      "code": "rating.voltage",
+      "pin": "display.VCC",
+      "why": "Waveshare rates the module for 3.3 V or 5 V and wires VCC to an Arduino's 5 V, while its schematic takes VCC straight to the panel's 4.6 V rated VDD."
+    }
+  ],
+  "not_simulated": [
+    { "what": "the header wired straight to the panel", "why": "The simulated panel takes VCC and the logic lines straight from the header, as the schematic draws them, and never warns on VCC, even past 5 V." },
+    { "what": "the backlight LEDs and R1", "pins": ["VCC"], "why": "The real module lights the panel's LEDs from VCC through U2 and R1, and the simulated one draws only U2's base current, since no sheet gives the LED current." },
+    { "what": "the PH2.0 connector", "why": "The real board also brings the same eight lines out on a PH2.0 connector, which this model leaves out." },
+  ],
+}

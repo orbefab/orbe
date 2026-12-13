@@ -348,6 +348,7 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-lvgl"
         | "LICENSE-onewire"
         | "LICENSE-printf"
+        | "LICENSE-st7735"
         | "LICENSE-xtensa" => Some("MIT"),
         "LICENSE-montserrat" | "LICENSE-fontawesome" => Some("OFL-1.1"),
         "LICENSE-newlib" => Some("LicenseRef-newlib"),
