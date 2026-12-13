@@ -134,7 +134,7 @@ def reverse_terminal(rs, rb, is_f, n_f, is_b, nbvt, volts):
     v0 = 0.0
     v1 = volts
     for _ in range(40):
-        r0, r1, terminal, jf, jb, gf, gb = parts(v0, v1)
+        r0, r1, terminal, jf, jb, _gf, _gb = parts(v0, v1)
         if max(abs(r0), abs(r1)) < 1e-15:
             return terminal, jf, jb
         eps = 1e-6

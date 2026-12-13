@@ -110,7 +110,19 @@ jobs:
         with:
           rust: true
           uv: true
+          node: true
           cache-save: ${{ env.CACHE_SAVE }}
+
+      - name: Install cargo-machete
+        run: |
+          version=0.10.1
+          dir="${RUNNER_TEMP}/cargo-machete"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/machete.tgz" \
+            "https://github.com/bnjbvr/cargo-machete/releases/download/v${version}/cargo-machete-v${version}-x86_64-unknown-linux-musl.tar.gz"
+          tar -xzf "$dir/machete.tgz" -C "$dir"
+          install -m 755 "$dir/cargo-machete-v${version}-x86_64-unknown-linux-musl/cargo-machete" "$HOME/.cargo/bin/cargo-machete"
+          cargo machete --version
 
       - name: Lint
         run: scripts/check.sh lint
