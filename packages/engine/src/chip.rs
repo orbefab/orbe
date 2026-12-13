@@ -82,6 +82,10 @@ pub(crate) enum Active<'n> {
     Atmega328p(&'n Atmega328p),
     SpiReplay(&'n SpiReplay),
     St7789(&'n St7789),
+    /// An `ili9341`, whose part has an `st7789`'s fields.
+    Ili9341(&'n St7789),
+    /// A `gc9a01`, whose part has an `st7789`'s fields.
+    Gc9a01(&'n St7789),
     St77916(&'n St77916),
     Ssd1306(&'n Ssd1306),
     /// An `sh1106`, whose part has an `ssd1306`'s fields.
@@ -113,6 +117,8 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Atmega328p(mcu) => Kind::Active(Active::Atmega328p(mcu)),
         Chip::SpiReplay(replay) => Kind::Active(Active::SpiReplay(replay)),
         Chip::St7789(panel) => Kind::Active(Active::St7789(panel)),
+        Chip::Ili9341(panel) => Kind::Active(Active::Ili9341(panel)),
+        Chip::Gc9a01(panel) => Kind::Active(Active::Gc9a01(panel)),
         Chip::St77916(panel) => Kind::Active(Active::St77916(panel)),
         Chip::Ssd1306(panel) => Kind::Active(Active::Ssd1306(panel)),
         Chip::Sh1106(panel) => Kind::Active(Active::Sh1106(panel)),
@@ -161,6 +167,8 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         Chip::Atmega328p(_)
         | Chip::SpiReplay(_)
         | Chip::St7789(_)
+        | Chip::Ili9341(_)
+        | Chip::Gc9a01(_)
         | Chip::St77916(_)
         | Chip::Ssd1306(_)
         | Chip::Sh1106(_)
@@ -194,6 +202,8 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Atmega328p(_)
         | Chip::SpiReplay(_)
         | Chip::St7789(_)
+        | Chip::Ili9341(_)
+        | Chip::Gc9a01(_)
         | Chip::St77916(_)
         | Chip::Ssd1306(_)
         | Chip::Sh1106(_)
@@ -290,7 +300,7 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Ne555(_) => &ne555::DC_PATHS,
         Chip::Atmega328p(_) => &crate::mcu::atmega328p::DC_PATHS,
         Chip::SpiReplay(_) => &crate::device::spi_replay::DC_PATHS,
-        Chip::St7789(_) => &crate::device::tft::DC_PATHS,
+        Chip::St7789(_) | Chip::Ili9341(_) | Chip::Gc9a01(_) => &crate::device::tft::DC_PATHS,
         Chip::St77916(_) => &crate::device::st77916::DC_PATHS,
         Chip::Ssd1306(_) | Chip::Sh1106(_) => &crate::device::ssd1306::DC_PATHS,
         Chip::Hd44780I2c(_) => &crate::device::hd44780_i2c::DC_PATHS,
@@ -341,6 +351,8 @@ pub(crate) fn temperature_rating(
         | Chip::DetentKnob(_)
         | Chip::Cst816(_)
         | Chip::St7789(_)
+        | Chip::Ili9341(_)
+        | Chip::Gc9a01(_)
         | Chip::St77916(_)
         | Chip::Ne555(_)
         | Chip::SpiReplay(_)
@@ -371,7 +383,9 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
         Chip::QuadratureEncoder(dev) => crate::device::quadrature_encoder::pin_ratings(dev),
         Chip::DetentKnob(dev) => crate::device::detent_knob::pin_ratings(dev),
         Chip::Cst816(dev) => crate::device::cst816::pin_ratings(dev),
-        Chip::St7789(panel) => crate::device::tft::pin_ratings(panel),
+        Chip::St7789(panel) | Chip::Ili9341(panel) | Chip::Gc9a01(panel) => {
+            crate::device::tft::pin_ratings(panel)
+        }
         Chip::St77916(panel) => crate::device::st77916::pin_ratings(panel),
         Chip::Ne555(chip) => ne555::pin_ratings(chip),
         Chip::SpiReplay(_) | Chip::PulsesReplay(_) => None,

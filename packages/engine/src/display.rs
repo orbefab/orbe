@@ -136,7 +136,7 @@ pub(crate) fn generation(view: View<'_>) -> Option<u64> {
 pub fn backlight_pin(kind: &str) -> Option<&'static str> {
     match kind {
         "st77916" => Some("BLK"),
-        "st7789" => Some("BL"),
+        "st7789" | "ili9341" | "gc9a01" => Some("BL"),
         _ => None,
     }
 }
@@ -172,7 +172,7 @@ pub fn light(panel: &Panel, pin_high: Option<bool>) -> f64 {
 pub fn glass(panel: &Panel, frame: &[u8]) -> Vec<u8> {
     match panel.kind {
         "st77916" => crate::device::st77916::glass(panel.flags, frame),
-        "st7789" => crate::device::tft::glass(panel, frame),
+        "st7789" | "ili9341" | "gc9a01" => crate::device::tft::glass(panel, frame),
         "ssd1306" | "sh1106" => crate::device::ssd1306::glass(panel, frame),
         "hd44780_i2c" | "hd44780" => crate::device::hd44780::glass(panel, frame),
         "max7219" => crate::device::max7219::glass(panel, frame),
@@ -435,6 +435,8 @@ mod tests {
         assert_eq!(light(&panel(), None), 1.0);
         assert_eq!(backlight_pin("st77916"), Some("BLK"));
         assert_eq!(backlight_pin("st7789"), Some("BL"));
+        assert_eq!(backlight_pin("ili9341"), Some("BL"));
+        assert_eq!(backlight_pin("gc9a01"), Some("BL"));
         assert_eq!(light(&oled(), Some(false)), 1.0);
         assert_eq!(backlight_pin("ssd1306"), None);
     }

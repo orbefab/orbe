@@ -23,10 +23,22 @@ expected warnings and no other, each a `chip.protocol` on the part with its rule
 time. The check fails when the expected rows are none, and when the expected frame memory is
 blank.
 
-The controller, written from the ST7789V v1.6 sheet:
+The controller covers three chips, each from its own sheet. An `st7789` is an ST7789V v1.6 with
+frame memory 240 by 320. An `ili9341` is an ILI9341 V1.11 with the same 240 by 320. A `gc9a01`
+is a GC9A01A rev 1.0 with frame memory 240 by 240. On every chip a completed pixel increments
+the column counter and leaves the page counter. Past the end column the column returns to its
+start and the page increments. Past the end page both return to their starts. That is the
+ST7789V 8.12 table, where 8.12's prose and 9.1.33 step the page first. It is the ILI9341
+section 9.3 counter table for every MADCTL B7, B6 and B5 setting, where 8.2.24 and 8.2.34 step
+the page first when B5 is set. It is the GC9A01A section 5.2 counter table, where 6.2.23 steps
+the page first when B5 is set. The script follows those tables.
 
-- The frame memory is 240 by 320 pixels of two bytes. The glass shows the window the part's
-  `glass` places, the whole frame memory without one.
+The shared behavior below is the ST7789V sheet, and a row below names where its chip differs.
+
+- The frame memory is two bytes a pixel, 240 by 320 on an `st7789` and an `ili9341`, and 240 by
+  240 on a `gc9a01`. The glass shows the window the part's `glass` places, the whole frame
+  memory without one. A `gc9a01` glass is the circle of that square's diameter about its centre.
+  A round glass whose width and height differ is refused.
 - The controller runs while `VCC` is at least 1.65 V over `GND` (7.2). Power-on is a hardware
   reset, and power loss clears the frame memory. `RST` low resets the registers and drops the
   open command, and its waits start when it goes high. A transaction while `RST` is low or the
@@ -50,12 +62,12 @@ The controller, written from the ST7789V v1.6 sheet:
   pixels that land past it break rule `command`.
 - `RAMWR` starts at the window's corner and `RAMWRC` goes on from the last pixel, while COLMOD's
   low three bits are 5. Otherwise they break rule `pixel_format` and their bytes do nothing.
-  Each pixel goes along its row, then to the next row at the window's right edge, and back to
-  the top after the bottom row. That holds under MV too, as the table in 8.12 has it, where
-  8.12's prose and 9.1.33 step the row first, and the wrap is 8.12's, where 9.1.33 ignores the
-  pixels past the window. MV exchanges column and row, then MX mirrors the frame memory
-  column and MY its row (Figure 33). Each of LCMCTRL's XMY, XBGR, XMX and XMV that differs from
-  2Ch flips that MADCTL bit (9.2.10).
+  The column counter steps first on every chip, as the tables named above have it, and the wrap
+  is those tables' wrap. MV exchanges column and row, then MX mirrors the frame memory column
+  and MY its row (ST7789V Figure 33). Each of LCMCTRL's XMY, XBGR, XMX and XMV that differs from
+  2Ch flips that MADCTL bit (9.2.10). ILI9341 8.2.34 marks `RAMWRC` unavailable in Sleep In, so
+  those bytes are not written and the script breaks rule `command`. ST7789V 9.1.33 and GC9A01A
+  6.2.23 mark it available, and those chips write.
 - A pixel write that took bytes since its last row makes one at each release of chip select and
   when it closes, with its window and the first 16 hex digits of the SHA-256 of those bytes.
 - A read command breaks rule `read`. `VSCRSADD` breaks rule `scroll` when its start differs
@@ -94,19 +106,32 @@ class Table(NamedTuple):
     width: int
     height: int
     colmod: int
-    lcmctrl: int
+    lcmctrl: int | None
     reads: frozenset
+    nop: bool
+    swreset: bool
+    swreset_settle_awake: bool
+    round: bool
+    reset_command: int
+    reset_sleep_out: int
+    power_on_x1: int | None
 
+
+_ST7789_READS = frozenset(
+    [0x04, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x2E, 0x3E, 0x45, 0x52, 0x54, 0x56, 0x5F, 0x68, 0xDA, 0xDB, 0xDC]
+)
+_ILI9341_READS = frozenset(
+    [0x04, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x2E, 0x3E, 0x45, 0x52, 0x54, 0x56, 0x5F, 0xDA, 0xDB, 0xDC]
+)
+_GC9A01_READS = frozenset([0x04, 0x09, 0x45, 0xDA, 0xDB, 0xDC])
 
 TABLES = {
-    "st7789": Table(
-        240,
-        320,
-        0x06,
-        0x2C,
-        frozenset([0x04, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x2E, 0x3E, 0x45, 0x52, 0x54, 0x56, 0x5F, 0x68])
-        | frozenset([0xDA, 0xDB, 0xDC]),
-    ),
+    "st7789": Table(240, 320, 0x06, 0x2C, _ST7789_READS, True, True, False, False, BUSY, SETTLE, None),
+    # ILI9341 V1.11: COLMOD 66h (8.2.33), column counter first (9.3), reset waits (15.4 note 7).
+    "ili9341": Table(240, 320, 0x66, None, _ILI9341_READS, True, True, True, False, BUSY, SETTLE, None),
+    # GC9A01A rev 1.0: 240 by 240 (5.3.1), no 00h or 01h (6.1), column end 013Fh at power-on (6.2.11),
+    # no reset wait (6.2.3 and 6.2.4 name the sleep commands only), round glass of that square.
+    "gc9a01": Table(240, 240, 0x66, None, _GC9A01_READS, False, False, False, True, 0, 0, 0x013F),
 }
 
 
@@ -118,15 +143,19 @@ def effective(madctl, lcmctrl, reset):
 
 
 class Registers:
-    def __init__(self, table, madctl, colmod):
+    def __init__(self, table, madctl, colmod, power_on=False):
         mv = madctl & MV
         self.sleep = True
         self.display_on = False
         self.inverted = False
         self.madctl = madctl
         self.colmod = colmod
-        self.lcmctrl = table.lcmctrl
-        self.window = [0, 0, (table.height if mv else table.width) - 1, (table.width if mv else table.height) - 1]
+        self.lcmctrl = 0 if table.lcmctrl is None else table.lcmctrl
+        x1 = (table.height if mv else table.width) - 1
+        y1 = (table.width if mv else table.height) - 1
+        if power_on and table.power_on_x1 is not None and not mv:
+            x1 = table.power_on_x1
+        self.window = [0, 0, x1, y1]
         self.cursor = (0, 0)
         self.tfa = 0
         self.vsp = 0
@@ -135,13 +164,18 @@ class Registers:
 
 class Controller:
     def __init__(self, table, glass):
+        if table.round and glass["width"] != glass["height"]:
+            raise ValueError(
+                f"glass is {glass['width']} by {glass['height']}. A round glass is a circle about its centre, "
+                "so its width and height are equal"
+            )
         self.table = table
         self.glass = glass
         self.frame = bytearray(table.width * table.height * 2)
         self.powered = False
         self.rst_low = False
         self.dc = False
-        self.regs = Registers(table, 0, table.colmod)
+        self.regs = Registers(table, 0, table.colmod, power_on=True)
         self.open = None
         self.after_reset(0)
         self.awake = False
@@ -150,13 +184,13 @@ class Controller:
         self.first = None
 
     def after_reset(self, at):
-        self.command_at = at + BUSY
-        self.sleep_out_at = at + SETTLE
+        self.command_at = at + self.table.reset_command
+        self.sleep_out_at = at + self.table.reset_sleep_out
         self.sleep_in_at = 0
         self.wake = None
 
-    def hardware_reset(self):
-        self.regs = Registers(self.table, 0, self.table.colmod)
+    def hardware_reset(self, power_on=False):
+        self.regs = Registers(self.table, 0, self.table.colmod, power_on)
         self.open = None
         self.awake = False
 
@@ -181,7 +215,7 @@ class Controller:
             if self.powered:
                 self.frame = bytearray(len(self.frame))
             self.powered = powered
-            self.hardware_reset()
+            self.hardware_reset(power_on=True)
             self.rst_low = False
             self.after_reset(at)
         if not powered:
@@ -222,10 +256,11 @@ class Controller:
         if at < self.command_at:
             self.broke("timing")
         self.open = None
-        if command == 0x01:
+        if command == 0x01 and table.swreset:
             if not regs.sleep and at < self.sleep_in_at:
                 self.broke("timing")
-            if regs.sleep:
+            hold = (not regs.sleep) if table.swreset_settle_awake else regs.sleep
+            if hold:
                 self.sleep_out_at = at + SETTLE
             self.regs = Registers(table, regs.madctl, regs.colmod)
             self.command_at = at + BUSY
@@ -255,7 +290,7 @@ class Controller:
             x0, y0, x1, y1 = regs.window
             start, end = (x0, x1) if command == 0x2A else (y0, y1)
             self.register(command, list(start.to_bytes(2, "big") + end.to_bytes(2, "big")))
-        elif command in (0x36, 0x3A, 0xC0):
+        elif command in (0x36, 0x3A) or (command == 0xC0 and table.lcmctrl is not None):
             value = {0x36: regs.madctl, 0x3A: regs.colmod, 0xC0: regs.lcmctrl}[command]
             self.register(command, [value])
         elif command == 0x33:
@@ -269,6 +304,12 @@ class Controller:
                 self.broke("pixel_format")
                 self.open = {"kind": "skip"}
                 return
+            # ILI9341 V1.11 8.2.34 marks 3Ch unavailable in Sleep In. The bytes are not written.
+            # ST7789V 9.1.33 and GC9A01A 6.2.23 mark it available, and those chips write.
+            if command == 0x3C and regs.sleep and table is TABLES["ili9341"]:
+                self.broke("command")
+                self.open = {"kind": "skip"}
+                return
             if command == 0x2C:
                 regs.cursor = (regs.window[0], regs.window[1])
             window = list(regs.window)
@@ -276,14 +317,15 @@ class Controller:
         elif command in table.reads:
             self.broke("read")
             self.open = {"kind": "skip"}
-        elif command != 0x00:
+        elif command != 0x00 or not table.nop:
             if command in (0x12, 0x39):
                 self.broke("command")
             regs.stored.add(command)
             self.open = {"kind": "skip"}
 
     def madctl(self):
-        return effective(self.regs.madctl, self.regs.lcmctrl, self.table.lcmctrl)
+        reset = self.regs.lcmctrl if self.table.lcmctrl is None else self.table.lcmctrl
+        return effective(self.regs.madctl, self.regs.lcmctrl, reset)
 
     def register(self, command, old):
         self.open = {"kind": "register", "command": command, "bytes": old, "taken": 0}
@@ -315,7 +357,7 @@ class Controller:
                 at_byte = (y * self.table.width + x) * 2
                 self.frame[at_byte : at_byte + 2] = bytes([write["half"], byte])
             write["half"] = None
-            self.regs.cursor = advance(write["window"], *self.regs.cursor)
+            self.regs.cursor = step_column_counter(write["window"], *self.regs.cursor)
 
     def place(self, madctl, column, row):
         x, y = (row, column) if madctl & MV else (column, row)
@@ -365,7 +407,8 @@ class Controller:
             regs.colmod = data[0]
         elif command == 0xC0:
             regs.lcmctrl = data[0]
-            if (data[0] ^ self.table.lcmctrl) & XGS:
+            reset = 0 if self.table.lcmctrl is None else self.table.lcmctrl
+            if (data[0] ^ reset) & XGS:
                 self.broke("command")
         elif command == 0x33:
             regs.tfa = data[0] << 8 | data[1]
@@ -397,10 +440,18 @@ class Controller:
         flags = state["flags"]
         lit = flags["display_on"] and not flags["sleep"] and not flags["reset"]
         bgr = self.madctl() & BGR
-        inverted = flags["inverted"] != bool((self.regs.lcmctrl ^ self.table.lcmctrl) & XINV)
+        reset = self.regs.lcmctrl if self.table.lcmctrl is None else self.table.lcmctrl
+        inverted = flags["inverted"] != bool((self.regs.lcmctrl ^ reset) & XINV)
         out = bytearray()
+        side = self.glass["width"]
         for y in range(self.glass["height"]):
             for x in range(self.glass["width"]):
+                if self.table.round:
+                    dx = 2 * x + 1 - side
+                    dy = 2 * y + 1 - side
+                    if dx * dx + dy * dy > side * side:
+                        out += bytes(4)
+                        continue
                 if not lit:
                     out += bytes([0, 0, 0, 255])
                     continue
@@ -416,11 +467,24 @@ class Controller:
         return bytes(out)
 
 
-def advance(window, column, row):
+def step_column_counter(window, column, row):
+    """One completed pixel, from the counter tables.
+
+    ST7789V v1.6 section 8.12, ILI9341 V1.11 section 9.3 and GC9A01A rev 1.0 section 5.2 each
+    say a completed pixel increments the column counter and leaves the page counter. When the
+    column is past the end column, the column returns to its start and the page increments.
+    When the page is past the end page, both return to their starts. ILI9341 9.3 gives that
+    for every MADCTL B7, B6 and B5 setting. The prose of ST7789V 8.12 and 9.1.33, of ILI9341
+    8.2.24 and 8.2.34, and of GC9A01A 6.2.23 steps the page first instead.
+    """
     x0, y0, x1, y1 = window
-    if column < x1:
-        return column + 1, row
-    return x0, row + 1 if row < y1 else y0
+    column += 1
+    if column > x1:
+        column = x0
+        row += 1
+        if row > y1:
+            row = y0
+    return column, row
 
 
 def level(source):
@@ -454,6 +518,11 @@ def render(netlist, part):
     panel = parts[part]
     table = TABLES[panel["kind"]]
     glass = panel.get("glass") or {"x": 0, "y": 0, "width": table.width, "height": table.height}
+    if table.round and glass["width"] != glass["height"]:
+        raise ValueError(
+            f"{part} glass is {glass['width']} by {glass['height']}. A round glass is a circle about its centre, "
+            "so its width and height are equal"
+        )
     pins = panel["pins"]
     sources = {p["pins"]["p"]: p for p in netlist["parts"] if p["kind"] == "voltage_source"}
     assert all(p["pins"]["n"] == netlist["ground"] for p in sources.values())

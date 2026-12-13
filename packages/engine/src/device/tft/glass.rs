@@ -2,7 +2,7 @@
 
 use crate::display::{Panel, widen};
 
-use super::model::{BGR, Sheet, St7789v, Table, XINV, effective};
+use super::model::{BGR, Gc9a01, Ili9341, Sheet, St7789v, Table, XINV, effective};
 
 /// Red, green, blue and alpha, a byte each.
 const RGBA: usize = 4;
@@ -11,8 +11,19 @@ const RGBA: usize = 4;
 fn table(kind: &str) -> Table {
     match kind {
         "st7789" => St7789v::TABLE,
+        "ili9341" => Ili9341::TABLE,
+        "gc9a01" => Gc9a01::TABLE,
         kind => panic!("a {kind} is no TFT controller"),
     }
+}
+
+/// Whether glass pixel `(x, y)` is on a round panel: its centre lies inside the circle of
+/// diameter `side` about the panel's centre. Doubled, the centre is `(2x + 1, 2y + 1)` and the
+/// circle's is `(side, side)`, so the test is exact in integers.
+fn on_round(x: usize, y: usize, side: i32) -> bool {
+    let offset = |k: usize| 2 * i32::try_from(k).expect("a column fits") + 1 - side;
+    let (dx, dy) = (offset(x), offset(y));
+    dx * dx + dy * dy <= side * side
 }
 
 /// What the glass shows of `frame`, the whole frame memory as `traces/display-<part>.rgb565`
@@ -20,11 +31,13 @@ fn table(kind: &str) -> Table {
 /// alpha, a byte each, rows top to bottom and each row left to right. Glass pixel `(x, y)` is
 /// frame memory column `glass_x + x` and row `glass_y + y`.
 ///
-/// - With the display flag clear, the sleep flag set, or `RST` low, every pixel is opaque black.
+/// - A pixel off a round glass is transparent. On the glass, with the display flag clear, the
+///   sleep flag set, or `RST` low, the pixel is opaque black.
 /// - Otherwise each pixel is its two bytes as big-endian RGB565, each channel widened to 8 bits
-///   by bit replication. MADCTL's `BGR` bit swaps red and blue, and INVON inverts each channel,
-///   as the sheet has them (ST7789V v1.6, 9.1.28 and 9.1.16). Each of LCMCTRL's `XBGR` and
-///   `XINV` that differs from its reset value flips that one more time (9.2.10).
+///   by bit replication. MADCTL's `BGR` bit swaps red and blue. INVON inverts each channel
+///   (ST7789V v1.6, 9.1.16; ILI9341 V1.11, 8.2.16, every bit inverted; GC9A01A rev 1.0, 6.2.8,
+///   the same sentence). Each of LCMCTRL's `XBGR` and `XINV` that differs from its reset value
+///   flips that one more time, on a row that has LCMCTRL (ST7789V v1.6, 9.2.10).
 ///
 /// The backlight dims nothing here. Its duty stays in the panel state, and
 /// [`light`](crate::display::light) gives the share of full light a viewer applies.
@@ -58,7 +71,16 @@ pub fn glass(panel: &Panel, frame: &[u8]) -> Vec<u8> {
     for (row, out) in pixels.chunks_exact_mut(width * RGBA).enumerate() {
         let start = ((y + row) * ram_width + x) * 2;
         let line = frame[start..start + width * 2].as_chunks::<2>().0;
-        for (out, pixel) in out.as_chunks_mut::<RGBA>().0.iter_mut().zip(line) {
+        for (column, (out, pixel)) in out
+            .as_chunks_mut::<RGBA>()
+            .0
+            .iter_mut()
+            .zip(line)
+            .enumerate()
+        {
+            if table.round && !on_round(column, row, i32::try_from(width).expect("a glass fits")) {
+                continue;
+            }
             if lit {
                 let [red, green, blue] = widen(u16::from_be_bytes(*pixel));
                 let rgb = if bgr {
