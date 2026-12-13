@@ -774,14 +774,14 @@ impl Open {
                     .map(|(k, pixel)| (k, narrow([pixel[0], pixel[1], pixel[2]])))
                     .collect();
                 if shown.len() != pixels.len() {
-                    return (
+                    return Ok((
                         false,
                         format!(
                             "{label} has {} pixels on its glass, and {file} holds {}",
                             shown.len(),
                             pixels.len()
                         ),
-                    );
+                    ));
                 }
                 let mut differ = shown
                     .iter()
@@ -820,7 +820,7 @@ impl Open {
                 let k = (usize::from(*y) * usize::from(glass.width) + usize::from(*x)) * 4;
                 let pixel = &glass.rgba[k..k + 4];
                 if pixel[3] == 0 {
-                    return (false, format!("{label} pixel {x} {y} is off its glass"));
+                    return Ok((false, format!("{label} pixel {x} {y} is off its glass")));
                 }
                 let seen = Rgb([pixel[0], pixel[1], pixel[2]]);
                 (seen == *want, format!("{label} pixel {x} {y} is {seen}"))
@@ -1101,7 +1101,10 @@ impl Open {
             | Bound::Backlight { engine, .. }
             | Bound::Wifi { engine, .. }
             | Bound::WifiIp { engine, .. } => vec![part(engine)],
-            Bound::ScreenLit { engines, .. } | Bound::Shows { engines, .. } => {
+            Bound::ScreenLit { engines, .. }
+            | Bound::Shows { engines, .. }
+            | Bound::ShowsColour { engines, .. }
+            | Bound::Pixel { engines, .. } => {
                 engines.iter().map(|engine| part(engine)).collect()
             }
             Bound::MatrixBrightness { path, .. } => self
