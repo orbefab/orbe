@@ -28,6 +28,13 @@ pub(crate) const OUTPUTS: usize = 0;
 pub(crate) const WATCH_DC: usize = 0;
 pub(crate) const WATCH_RST: usize = 1;
 pub(crate) const WATCH_VCC: usize = 2;
+pub(crate) const WATCH_CS: usize = 3;
+pub(crate) const WATCH_SCLK: usize = 4;
+
+/// `SCLK` rises this many times with `CS` low and no record between, one byte's clocks, before
+/// the panel says it cannot read them. A single edge, such as a host setting its clock's idle
+/// level, is no byte.
+const BARE_CLOCKS: u8 = 8;
 
 /// Rows of the frame memory in one page. A copy copies only the pages a write touched.
 const BAND_ROWS: usize = 8;
@@ -85,6 +92,17 @@ const XGS: u8 = 0x01;
 
 /// The settings its panel carries, by name.
 pub(crate) const SETTINGS: [&str; 5] = ["madctl", "colmod", "lcmctrl", "glass_x", "glass_y"];
+/// The settings of a panel whose glass is built flipped or inverted: [`SETTINGS`], then those.
+pub(crate) const BUILT_SETTINGS: [&str; 8] = [
+    "madctl",
+    "colmod",
+    "lcmctrl",
+    "glass_x",
+    "glass_y",
+    "glass_flip_x",
+    "glass_flip_y",
+    "glass_inverted",
+];
 
 /// A command the model does not run as sent: a register command short of parameters, a window
 /// whose start is past its end, a pixel past the frame memory, partial or idle mode, a MADCTL
@@ -99,7 +117,8 @@ const READ: &str = "read";
 const SCROLL: &str = "scroll";
 /// A command inside a wait the sheet sets. It still runs.
 const TIMING: &str = "timing";
-/// A transaction with a phase on more than one lane, or bits that are not whole bytes.
+/// A transaction with a phase on more than one lane, or bits that are not whole bytes, or a
+/// byte's clocks on `SCLK` with `CS` low and no record, as bit-banged SPI gives.
 const BUS: &str = "bus";
 
 /// One controller's row: what sets it apart from the others the model runs.
@@ -304,6 +323,10 @@ struct Controller {
     reset: bool,
     /// `DC` reads high.
     data: bool,
+    /// `SCLK` reads high.
+    clock: bool,
+    /// How often `SCLK` rose with `CS` low since `CS` was last high or a record came.
+    bare: u8,
     registers: Registers,
     open: Open,
     waits: Waits,
@@ -312,13 +335,23 @@ struct Controller {
     backlight: Option<Duty>,
 }
 
-/// Columns `x` to `x + width - 1` and rows `y` to `y + height - 1` of the frame memory.
+/// Columns `x` to `x + width - 1` and rows `y` to `y + height - 1` of the frame memory, and
+/// how the glass is built, scanned from its last column or row, or inverted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Glass {
     x: u16,
     y: u16,
     width: u16,
     height: u16,
+    flip_x: bool,
+    flip_y: bool,
+    inverted: bool,
+}
+
+impl Glass {
+    fn built(&self) -> bool {
+        self.flip_x || self.flip_y || self.inverted
+    }
 }
 
 /// The times the sheet's waits end.
@@ -514,7 +547,9 @@ impl<C: Sheet> Device for Tft<C> {
 
     /// `glass_x` and `glass_y` place the glass's top left pixel in the frame memory, 0 when
     /// absent, and `glass_width` and `glass_height` size it, the whole frame memory when absent.
-    /// The glass lies inside the frame memory.
+    /// The glass lies inside the frame memory. `glass_flip_x`, `glass_flip_y` and
+    /// `glass_inverted` are 1 for a glass built scanned from its last column, from its last
+    /// row, or inverted, and 0 or absent otherwise.
     fn new(params: &Params<'_>) -> Result<Tft<C>, Error> {
         let table = C::TABLE;
         assert!(
@@ -527,11 +562,19 @@ impl<C: Sheet> Device for Tft<C> {
                 u16::try_from(value).map_err(|_| Error("a glass field is from 0 to 65535"))
             }
         };
+        let flag = |name| match params.int(name) {
+            None | Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            Some(_) => Err(Error("a glass flag is 0 or 1")),
+        };
         let glass = Glass {
             x: field("glass_x", 0)?,
             y: field("glass_y", 0)?,
             width: field("glass_width", table.width)?,
             height: field("glass_height", table.height)?,
+            flip_x: flag("glass_flip_x")?,
+            flip_y: flag("glass_flip_y")?,
+            inverted: flag("glass_inverted")?,
         };
         let fits = |start: u16, size: u16, all: u16| {
             size > 0 && u32::from(start) + u32::from(size) <= u32::from(all)
@@ -546,6 +589,8 @@ impl<C: Sheet> Device for Tft<C> {
                 powered: false,
                 reset: false,
                 data: false,
+                clock: false,
+                bare: 0,
                 registers: Registers::power_on(&table),
                 open: Open::Idle,
                 waits: Waits::after_reset(Time::ZERO, &table),
@@ -578,10 +623,23 @@ impl<C: Sheet> Device for Tft<C> {
     /// controller off, and rising back to it is a power-on reset whose waits start there. `RST`
     /// going low, while powered, resets the registers and drops an open command with no row,
     /// and its waits start when it goes high. The frame memory keeps its pixels through it.
-    fn input(&mut self, _cx: &mut Cx, at: Time, levels: Levels) {
+    /// A byte's clocks on `SCLK` with `CS` low and no record are bits it cannot read, which
+    /// break rule `bus`.
+    fn input(&mut self, cx: &mut Cx, at: Time, levels: Levels) {
         let table = C::TABLE;
         let powered = levels.high(WATCH_VCC);
         let controller = &mut self.controller;
+        let clock = levels.high(WATCH_SCLK);
+        let rose = clock && !controller.clock;
+        controller.clock = clock;
+        if levels.high(WATCH_CS) {
+            controller.bare = 0;
+        } else if rose && powered && !controller.reset {
+            controller.bare = controller.bare.saturating_add(1);
+            if controller.bare == BARE_CLOCKS {
+                cx.broke(BUS, at);
+            }
+        }
         if powered != controller.powered {
             if controller.powered {
                 self.frame.clear();
@@ -639,16 +697,32 @@ impl<C: Sheet> Device for Tft<C> {
                 inverted: registers.inverted,
                 reset,
                 asleep: !awake,
-                settings: Settings::new(
-                    &SETTINGS,
-                    [
-                        u32::from(registers.madctl),
-                        u32::from(registers.colmod),
-                        u32::from(registers.lcmctrl),
-                        u32::from(glass.x),
-                        u32::from(glass.y),
-                    ],
-                ),
+                settings: if glass.built() {
+                    Settings::new(
+                        &BUILT_SETTINGS,
+                        [
+                            u32::from(registers.madctl),
+                            u32::from(registers.colmod),
+                            u32::from(registers.lcmctrl),
+                            u32::from(glass.x),
+                            u32::from(glass.y),
+                            u32::from(glass.flip_x),
+                            u32::from(glass.flip_y),
+                            u32::from(glass.inverted),
+                        ],
+                    )
+                } else {
+                    Settings::new(
+                        &SETTINGS,
+                        [
+                            u32::from(registers.madctl),
+                            u32::from(registers.colmod),
+                            u32::from(registers.lcmctrl),
+                            u32::from(glass.x),
+                            u32::from(glass.y),
+                        ],
+                    )
+                },
                 registers: stored as u16,
                 backlight,
             },
@@ -667,6 +741,7 @@ impl<C: Sheet> SpiTarget for Tft<C> {
         if !self.controller.powered {
             return;
         }
+        self.controller.bare = 0;
         let bits: u32 = spi.phases.iter().map(|phase| u32::from(phase.bits)).sum();
         let one_lane = spi.phases.iter().all(|phase| phase.lanes == Lanes::One)
             && (spi.data.is_empty() || spi.lanes == Lanes::One);
