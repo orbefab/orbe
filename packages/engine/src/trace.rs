@@ -188,7 +188,7 @@ impl Trace {
     /// last row. The engine folds every accepted step it does not push and every restart row,
     /// so an interval's samples are its two rows, every accepted step strictly between them,
     /// and each restart row from its first row's time up to its second's. Panics before the
-    /// first row, which is always a row: there is nothing open to fold into.
+    /// first row, which is always a row, since there is nothing open to fold into.
     pub fn sample(&mut self, row: &[Finite]) {
         assert_eq!(row.len(), self.columns.len());
         let Some(open) = &mut self.open else {

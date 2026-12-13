@@ -31,6 +31,12 @@ fn held_then(mut held: Stepped, data: Data) -> Data {
     Data::Stepped(held)
 }
 
+/// Whether a step lists `d` as it appears, as it does each finding with a time.
+/// `list_supply` lists each `rating.supply_low` once the step ends.
+fn listable(d: &EngineDiagnostic) -> bool {
+    d.at().is_some() && !matches!(d, EngineDiagnostic::RatingSupplyLow(_))
+}
+
 /// `step` advances in slices this long, so `--until` and a caller see each one.
 /// LED samples and state holds run on [`light::SAMPLE_GRID`], independent of slice boundaries.
 const SLICE: Duration = Duration::from_ms(1);
@@ -313,7 +319,17 @@ impl Open {
         self.playing = false;
         let probe = read_probe(&self.engine);
         self.tone.note(&probe, from);
-        let mut known: BTreeSet<Key> = self.findings(&probe).iter().map(key).collect();
+        let found = self.findings(&probe);
+        let mut known: BTreeSet<Key> = found.iter().map(key).collect();
+        let mut first: Vec<Change> = found
+            .iter()
+            .filter(|d| listable(d) && !self.seen.contains(&key(d)))
+            .map(|d| Change::Diagnostic {
+                by_ps: d.at().map_or(from, Time::as_ps),
+                diagnostic: self.diagnostic(d),
+            })
+            .collect();
+        let mut seen = known.clone();
         drop(probe);
         let mut changes = Vec::new();
         let mut more = 0;
@@ -327,7 +343,9 @@ impl Open {
             }
         };
         let mut status = self.engine.status();
-        list(self.drain(status != Status::Running).changes);
+        first.extend(self.drain(status != Status::Running).changes);
+        first.sort_by_key(Change::ps);
+        list(first);
         let mut met = until
             .as_ref()
             .filter(|(_, _, bound)| self.observe(bound).0)
@@ -357,18 +375,16 @@ impl Open {
             {
                 found.push(change);
             }
-            for d in self.findings(&probe) {
-                // `list_supply` lists these once the step ends.
-                if matches!(d, EngineDiagnostic::RatingSupplyLow(_)) {
-                    continue;
-                }
-                if d.at().is_some() && known.insert(key(&d)) {
+            let findings = self.findings(&probe);
+            for d in &findings {
+                if listable(d) && known.insert(key(d)) {
                     found.push(Change::Diagnostic {
                         by_ps: d.at().map_or(now, Time::as_ps),
-                        diagnostic: self.diagnostic(&d),
+                        diagnostic: self.diagnostic(d),
                     });
                 }
             }
+            seen = findings.iter().map(key).collect();
             drop(probe);
             found.sort_by_key(Change::ps);
             list(found);
@@ -383,6 +399,7 @@ impl Open {
                 break;
             }
         }
+        self.seen = seen;
         if pin.is_some() {
             self.engine.watch_edges(None);
         }
