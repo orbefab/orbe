@@ -52,11 +52,15 @@ use locate::{Flips, first_of, rounded_up};
 /// an LED's pulsed forward current. That limit is a second watch on the same quantity, a peak
 /// rating, so a sample over it warns at once while the filter still bounds the heat.
 ///
-/// Each filter starts at zero, as a cold part does. A solve that holds each capacitor at a
-/// voltage is never a sample: the t = 0 solve, and the restart solve at an edge. A capacitor
-/// held there draws whatever its hold takes, which is no current the circuit carries. The first
-/// accepted step is the first sample. Each sample holds until the next, except after an edge,
-/// where the next sample holds back to the edge, [`Self::restarted`]. A sustained rating with no
+/// Each filter starts at zero, as a cold part does. The t = 0 solve holds each capacitor at its
+/// `initial` voltage, and one held against a source there draws whatever its hold takes, which
+/// is no current the circuit carries, so it is never a sample. The first accepted step is the
+/// first sample. The restart solve at an edge holds each capacitor where the step left it, so it
+/// reads the currents just after the edge. It lasts no time, so a rating judged on one instant
+/// samples it, [`Self::sample_restart`], and one judged on a span does not. A restart where a
+/// source jumped across a capacitance is no sample, since its hold carries that charge in 1 fs.
+/// Each sample holds until the next, except after an edge, where the next sample holds back to
+/// the edge, [`Self::restarted`]. A sustained rating with no
 /// peak limit whose last sample is over is over now, [`Self::over_now`], before its filter
 /// crosses. One with a peak limit is not: its sheet bounds a pulse by that limit and the filter,
 /// so a pulse the sheet allows stays quiet throughout. A diode or zener power rating is never
@@ -83,7 +87,7 @@ pub(crate) struct Ratings {
     /// Each part's operating temperature, read against the world's schedule rather than a row.
     temperatures: Vec<temperature::TemperatureWatch>,
     last: Option<Time>,
-    /// The last sample was a step that restarted, so the next sample holds back to it.
+    /// The last sample was the restart at an edge, so the next sample holds back to it.
     restarted: bool,
     /// The filters' decays over the span to the sample being taken.
     decays: Decays,
@@ -374,6 +378,8 @@ struct Gauge {
     /// no watch, since such a pin passes only Newton's residual. A debug build checks that each
     /// stays under its rating.
     alone: Arc<[(usize, f64)]>,
+    /// A peak watch reads it, so [`Ratings::sample_restart`] does too.
+    instant: bool,
 }
 
 /// Below this absolute voltage the coil is between pulses. A peak that then sits outside
@@ -1093,6 +1099,7 @@ impl Ratings {
                         .map(|(vcc, gnd)| (columns.net(vcc), columns.net(gnd))),
                     currents: vec![0.0; outputs + 2],
                     alone: alone.into(),
+                    instant: false,
                 });
             }
             for window in &rated.windows {
@@ -1485,6 +1492,11 @@ impl Ratings {
                 flips: Flips::default(),
             });
         }
+        for watch in watches.iter().filter(|watch| watch.heat.is_none()) {
+            if let Read::Gauge { gauge, .. } = watch.read {
+                chips[gauge].instant = true;
+            }
+        }
         Ratings {
             timing,
             watches,
@@ -1514,11 +1526,38 @@ impl Ratings {
         }
     }
 
-    /// The step sampled last restarted at an edge. Its row holds the state before the edge,
-    /// and the restart solve holds each capacitor, so neither is the state after it. The next
-    /// sample is, and it holds back to the edge in each filter.
+    /// The step sampled last restarted at an edge. Its row holds the state before the edge, so
+    /// the next sample holds back to the edge in each filter.
     pub(crate) fn restarted(&mut self) {
         self.restarted = true;
+    }
+
+    /// The restart solve's `row` at an edge at `at`, the step sampled last, after
+    /// [`Self::restarted`]. It reads the state just after the edge, which the step's own row,
+    /// from before it, does not. It lasts no time, so only a rating judged on one instant reads
+    /// it. That is a peak current or power, and a voltage window, on a pin, on a resistor's drive
+    /// or at a supply's operating ceiling. A peak there counts, and one that goes over there went
+    /// over at the edge. A sustained rating's filter, a supply episode, a regulator's limit and a
+    /// body diode's spell each need a span, and leave it alone. The next sample still holds back
+    /// to the edge in each filter.
+    pub(crate) fn sample_restart(
+        &mut self,
+        at: Time,
+        row: &[Finite],
+        cores: &[active::Core],
+        states: &[chip::State],
+    ) {
+        debug_assert!(
+            self.restarted && self.last == Some(at),
+            "a restart follows the step it is at"
+        );
+        for gauge in self.chips.iter_mut().filter(|gauge| gauge.instant) {
+            gauge.read(at, row, &cores[gauge.active], states);
+        }
+        let (families, mut step) = self.families_mut(at, None);
+        for family in families {
+            family.sample_restart(&mut step, row);
+        }
     }
 
     /// Adds `heat`, in what watch `watch`'s filter stores times seconds, to that filter at the
@@ -1972,6 +2011,10 @@ impl<'a> Step<'a> {
 trait Rated {
     fn sample(&mut self, step: &mut Step, row: &[Finite]);
 
+    /// [`Self::sample`] of a restart row, [`Ratings::sample_restart`], for a rating judged on
+    /// one instant. One judged on a span does nothing.
+    fn sample_restart(&mut self, step: &mut Step, row: &[Finite]);
+
     /// It has nothing to report and no supply episode open, and a sample of `row` would leave
     /// it so. It reads `row` through the same method [`Self::sample`] reads it with, and
     /// changes nothing.
@@ -1981,6 +2024,7 @@ trait Rated {
 /// Every rated thing of one kind.
 trait Family {
     fn sample(&mut self, step: &mut Step, row: &[Finite]);
+    fn sample_restart(&mut self, step: &mut Step, row: &[Finite]);
     fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool;
     #[cfg(test)]
     fn len(&self) -> usize;
@@ -1990,6 +2034,12 @@ impl<T: Rated> Family for Vec<T> {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         for rated in self {
             rated.sample(step, row);
+        }
+    }
+
+    fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
+        for rated in self {
+            rated.sample_restart(step, row);
         }
     }
 
@@ -2139,6 +2189,12 @@ impl Rated for Watch {
         }
     }
 
+    fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
+        if self.heat.is_none() {
+            self.sample(step, row);
+        }
+    }
+
     /// A sample over the rating is not quiet on a watch with an over-now average, which may be
     /// over too, [`Ratings::over_now`].
     fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool {
@@ -2220,6 +2276,10 @@ impl Rated for Window {
         }
     }
 
+    fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
+        self.sample(step, row);
+    }
+
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
         self.excursion.is_none() && !self.read(row).over()
     }
@@ -2277,6 +2337,8 @@ impl Rated for SupplyWatch {
         }
         self.last_band = Some(band);
     }
+
+    fn sample_restart(&mut self, _: &mut Step, _: &[Finite]) {}
 
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
         self.excursion.is_none() && self.episode.is_none() && self.read(row).1 != SupplyBand::Low
@@ -2432,6 +2494,8 @@ impl Rated for RegulatorLimit {
         }
     }
 
+    fn sample_restart(&mut self, _: &mut Step, _: &[Finite]) {}
+
     /// A clamped regulator is not quiet even before it warns: whether it ever does depends on
     /// the samples after.
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
@@ -2537,6 +2601,10 @@ impl Rated for CoilDrive {
         }
     }
 
+    fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
+        self.sample(step, row);
+    }
+
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
         self.excursion.is_none() && !self.judges(row[self.column].get().abs())
     }
@@ -2607,6 +2675,10 @@ impl Rated for SupplyCeiling {
             }
             Some(_) => {}
         }
+    }
+
+    fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
+        self.sample(step, row);
     }
 
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
@@ -2734,6 +2806,8 @@ impl Rated for BodyDiode {
             self.found(&pending, held_ps);
         }
     }
+
+    fn sample_restart(&mut self, _: &mut Step, _: &[Finite]) {}
 
     /// A pending spell is not quiet: a sample that ends it may find it held long enough.
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
@@ -4101,7 +4175,8 @@ mod tests {
     }
 
     /// A load switched on at an edge, 50 ms in. The step's row holds the state before the edge,
-    /// 0 W, and the next step, 1 ms later, reads 0.989 W. That sample holds back to the edge, so
+    /// 0 W, the restart's row the 0.989 W after it, and the next step, 1 ms later, reads 0.989 W
+    /// too. The filter takes nothing from the restart and that sample holds back to the edge, so
     /// the filter holds 1 ms of it and the rating is over now from the edge.
     #[test]
     fn after_an_edge_the_next_sample_holds_back_to_it() {
@@ -4111,6 +4186,11 @@ mod tests {
             ratings.sample(Time::from_ps(k * MS), &values(0.0), &[], &[]);
         }
         ratings.restarted();
+        ratings.sample_restart(Time::from_ps(50 * MS), &values(0.989), &[], &[]);
+        assert!(
+            over_now(&ratings).is_empty(),
+            "the restart alone lasts no time"
+        );
         ratings.sample(Time::from_ps(51 * MS), &values(0.989), &[], &[]);
         let [excursion] = over_now(&ratings).try_into().unwrap();
         assert_eq!(excursion.first, Time::from_ps(50 * MS));
@@ -4119,6 +4199,23 @@ mod tests {
         ratings.sample(Time::from_ps(52 * MS), &values(0.989), &[], &[]);
         let [excursion] = over_now(&ratings).try_into().unwrap();
         assert!((excursion.peak / rise(2.0) - 1.0).abs() < 1e-9);
+    }
+
+    /// The same edge with its restart left unsampled, as after a source's jump across a
+    /// capacitance. The next step still holds back to the edge.
+    #[test]
+    fn after_an_unsampled_restart_the_next_sample_still_holds_back_to_the_edge() {
+        let (mut ratings, columns) = power_ratings(0.25);
+        let values = |power| row_power(&columns, power);
+        for k in 0..=50 {
+            ratings.sample(Time::from_ps(k * MS), &values(0.0), &[], &[]);
+        }
+        ratings.restarted();
+        ratings.sample(Time::from_ps(51 * MS), &values(0.989), &[], &[]);
+        let [excursion] = over_now(&ratings).try_into().unwrap();
+        assert_eq!(excursion.first, Time::from_ps(50 * MS));
+        let rise = 0.989 * -libm::expm1(-(MS as f64) / TAU);
+        assert!((excursion.peak / rise - 1.0).abs() < 1e-9);
     }
 
     /// A diode rated 30 mA as a mean with a 1 ms time constant and 160 mA peak, as an LED's
@@ -4722,6 +4819,12 @@ mod tests {
         // Edge restart at 20 ms followed by sustained reverse bias on mn (2.5 V) and mp (1.8 V).
         run.sample(Time::from_ps(20_000_000_000), &row(&[]), &[], &[]);
         run.restarted();
+        run.sample_restart(
+            Time::from_ps(20_000_000_000),
+            &row(&[("#net.ns", 2.5), ("#net.pd", 1.8)]),
+            &[],
+            &[],
+        );
         run.sample(
             Time::from_ps(20_000_001_000),
             &row(&[("#net.ns", 2.5), ("#net.pd", 1.8)]),

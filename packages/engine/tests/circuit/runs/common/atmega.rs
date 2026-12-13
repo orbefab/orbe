@@ -212,8 +212,14 @@ pub fn run_beside_steps(example: &str) -> Beside {
         for k in 0..rows - 1 {
             let from = step_t.partition_point(|&at| at <= folder.time[k]);
             let to = step_t.partition_point(|&at| at < folder.time[k + 1]);
+            let restarts = step_trace
+                .restarts()
+                .iter()
+                .filter(|(at, _)| (folder.time[k]..folder.time[k + 1]).contains(&at.as_ps()))
+                .map(|(_, row)| &row[j]);
             let samples = step_values[from..to]
                 .iter()
+                .chain(restarts)
                 .chain([&values[k], &values[k + 1]]);
             let low = samples.clone().copied().fold(f64::INFINITY, f64::min);
             let high = samples.copied().fold(f64::NEG_INFINITY, f64::max);

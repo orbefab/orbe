@@ -94,6 +94,10 @@ struct Open {
     /// `rating.supply_low` merges a pin's episodes, so its key cannot tell a new one from one
     /// already listed. See [`Self::list_supply`].
     listed_supply: Vec<SupplyMark>,
+    /// The findings when the last step ended, or at `open`. One a step finds at its start but
+    /// not here came at an input between them, such as a press's inrush, so it lists in that
+    /// step.
+    seen: BTreeSet<Key>,
     scene: String,
     stop_ps: u64,
     max_step_ps: u64,
@@ -681,6 +685,7 @@ impl Open {
             playing: false,
             unlisted: None,
             listed_supply: Vec::new(),
+            seen: BTreeSet::new(),
             scene,
             stop_ps: transient.stop_ps,
             max_step_ps: transient.max_step_ps,
@@ -710,6 +715,7 @@ impl Open {
         open.channels = open.bind_channels().map_err(fail)?;
         let probe = read_probe(&open.engine, &open.refs).map_err(fail)?;
         open.listed_supply = open.engine.supply_marks(&probe);
+        open.seen = open.findings(&probe).iter().map(key).collect();
         drop(probe);
         Ok(open)
     }

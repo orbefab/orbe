@@ -179,11 +179,13 @@ fn example(name: &str) -> String {
     fs::read_to_string(example_dir(name).join("netlist.json")).unwrap()
 }
 
-/// Each interval's envelope is the steps run's samples strictly inside it plus its two rows,
-/// and a row at the time of an accepted step is that step, bit for bit.
+/// Each interval's envelope is the steps run's samples strictly inside it, its two rows, and the
+/// steps run's restart rows from its first row up to its second, and a row at the time of an
+/// accepted step is that step, bit for bit.
 fn assert_rows_read_the_steps(run: &str, trace: &Trace, steps: &Trace) {
     assert_eq!(trace.intervals(), trace.rows() - 1, "{run}");
     let (rows, step_t) = (trace.time(), steps.time());
+    let restarts = steps.restarts();
     for (j, reference) in trace.columns().iter().enumerate() {
         let (values, step_values) = (trace.column(j), steps.column(j));
         for (k, at) in rows.iter().enumerate() {
@@ -199,9 +201,14 @@ fn assert_rows_read_the_steps(run: &str, trace: &Trace, steps: &Trace) {
             }
             let from = step_t.partition_point(|t| t <= &rows[k - 1]);
             let to = step_t.partition_point(|t| t < at);
+            let restarted = restarts
+                .iter()
+                .filter(|(t, _)| *t >= rows[k - 1] && t < at)
+                .map(|(_, row)| &row[j]);
             let samples = step_values[from..to]
                 .iter()
-                .chain([&values[k - 1], &values[k]]);
+                .chain([&values[k - 1], &values[k]])
+                .chain(restarted);
             let low = samples.clone().copied().fold(f64::INFINITY, f64::min);
             let high = samples.copied().fold(f64::NEG_INFINITY, f64::max);
             assert_eq!(
