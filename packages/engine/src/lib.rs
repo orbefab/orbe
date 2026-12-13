@@ -25,6 +25,8 @@ pub mod chip;
 pub mod device;
 mod element;
 mod inputs;
+#[cfg(feature = "rail-island")]
+mod island;
 mod ladder;
 mod lte;
 pub mod mcu;
