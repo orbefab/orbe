@@ -598,11 +598,12 @@ impl Open {
         })
     }
 
-    /// Whether the condition holds now, and what was seen.
-    pub(super) fn observe(&self, bound: &Bound) -> (bool, String) {
-        match bound {
+    /// Whether the condition holds now, and what was seen. A probe that fails inside a left-out
+    /// edge is its fault.
+    pub(super) fn observe(&self, bound: &Bound) -> Result<(bool, String), Error> {
+        Ok(match bound {
             Bound::Light { part, index, want } => {
-                let probe = read_probe(&self.engine);
+                let probe = read_probe(&self.engine, &self.refs)?;
                 let glow = self.light.glow(*index, &probe);
                 let instant = probe
                     .get(&self.light.lamps()[*index].column)
@@ -625,7 +626,7 @@ impl Open {
                 op,
                 value,
             } => {
-                let probe = read_probe(&self.engine);
+                let probe = read_probe(&self.engine, &self.refs)?;
                 let glow = self.light.glow(*index, &probe);
                 (
                     op.holds(glow.amperes, *value),
@@ -680,7 +681,7 @@ impl Open {
                 value,
                 unit,
             } => {
-                let seen = self.read(column);
+                let seen = self.read(column)?;
                 (
                     op.holds(seen, *value),
                     format!(
@@ -878,7 +879,7 @@ impl Open {
                 (found, actual)
             }
             Bound::Digit { path, want } => {
-                let shown = self.shown_digit(path).expect("bind checked the segments");
+                let shown = self.shown_digit(path)?;
                 (shown == *want, format!("{path}.digit is {shown}"))
             }
             Bound::Wifi {
@@ -942,7 +943,7 @@ impl Open {
             },
             Bound::DiagnosticContains(text) => {
                 let found: Vec<String> = self
-                    .diagnostics(&read_probe(&self.engine))
+                    .diagnostics(&read_probe(&self.engine, &self.refs)?)
                     .into_iter()
                     .filter(Diagnostic::runtime)
                     .map(|d| d.text())
@@ -960,7 +961,7 @@ impl Open {
             }
             Bound::NoDiagnostics => {
                 let found: Vec<String> = self
-                    .diagnostics(&read_probe(&self.engine))
+                    .diagnostics(&read_probe(&self.engine, &self.refs)?)
                     .into_iter()
                     .filter(Diagnostic::runtime)
                     .map(|d| d.text())
@@ -977,7 +978,7 @@ impl Open {
                     },
                 )
             }
-        }
+        })
     }
 
     /// The label and the engine name of the board's chip `@board.wifi` or `@board.wifi.ip`
@@ -1018,7 +1019,7 @@ impl Open {
 
     pub(super) fn expect(&self, condition: &Condition) -> Outcome {
         let bound = self.bind(condition).map_err(fail)?;
-        let (passed, actual) = self.observe(&bound);
+        let (passed, actual) = self.observe(&bound).map_err(fail)?;
         let check = Check {
             passed,
             expected: condition.to_string(),
@@ -1032,7 +1033,109 @@ impl Open {
             format!("expected {}", check.expected),
             "",
         );
-        Err(failed(error, Data::Checked(check)))
+        Err(failed(
+            self.noting_shortcut(error, &bound),
+            Data::Checked(check),
+        ))
+    }
+
+    /// `error`, the failure of a condition on `bound`, with a line more in its hint when the
+    /// condition reads a transistor the switch shortcut ran, or a part or net on one. The card
+    /// says what the shortcut leaves out, so the line names the card.
+    pub(super) fn noting_shortcut(&self, mut error: Error, bound: &Bound) -> Error {
+        let switches = self.engine.shortcut_touching(&self.columns_of(bound));
+        if switches.is_empty() {
+            return error;
+        }
+        let mut paths = Vec::new();
+        let mut cards = Vec::new();
+        for switch in &switches {
+            let found = self.refs.parts.iter().find(|(_, part)| {
+                part.engine
+                    .iter()
+                    .any(|engine| engine.name == switch.as_str())
+            });
+            let (path, ty) = found.map_or((switch.as_str(), None), |(path, part)| {
+                (path.as_str(), Some(part.ty.as_str()))
+            });
+            paths.push(path);
+            if let Some(ty) = ty
+                && !cards.contains(&ty)
+            {
+                cards.push(ty);
+            }
+        }
+        let cards: Vec<String> = cards.iter().map(|ty| format!("`orbe part {ty}`")).collect();
+        let note = format!(
+            "{} ran the switch shortcut, which leaves out each edge's shape and heat, as {} says",
+            join(&paths),
+            join(&cards)
+        );
+        error.hint = match error.hint.is_empty() {
+            true => note,
+            false => format!("{}; {note}", error.hint),
+        };
+        error
+    }
+
+    /// The engine columns, nets and parts a condition on `bound` reads.
+    fn columns_of(&self, bound: &Bound) -> Vec<EngineRef> {
+        let part = |engine: &str| EngineRef::Part(engine_name(engine));
+        let lamp = |index: usize| self.light.lamps()[index].column.clone();
+        match bound {
+            Bound::Light { index, .. } | Bound::Brightness { index, .. } => vec![lamp(*index)],
+            Bound::Hertz { index, .. } => vec![self.tone.column(*index).clone()],
+            Bound::Contact { signal, .. } | Bound::Level { signal, .. } => self
+                .engine
+                .signals()
+                .get(*signal)
+                .cloned()
+                .into_iter()
+                .collect(),
+            Bound::Compare { column, .. } => vec![column.clone()],
+            Bound::Angle { engine, .. }
+            | Bound::Color { engine, .. }
+            | Bound::TextContains { engine, .. }
+            | Bound::TextLine { engine, .. }
+            | Bound::TextBlank { engine, .. }
+            | Bound::Backlight { engine, .. }
+            | Bound::Wifi { engine, .. }
+            | Bound::WifiIp { engine, .. } => vec![part(engine)],
+            Bound::ScreenLit { engines, .. } | Bound::Shows { engines, .. } => {
+                engines.iter().map(|engine| part(engine)).collect()
+            }
+            Bound::MatrixBrightness { path, .. } => self
+                .ordered_screen_engines(path)
+                .iter()
+                .map(|engine| part(engine))
+                .collect(),
+            Bound::Digit { path, .. } => crate::digit::LETTERS
+                .into_iter()
+                .filter_map(|letter| {
+                    let child = format!("{path}.{}", crate::digit::segment(letter));
+                    self.light.position(&child).map(lamp)
+                })
+                .collect(),
+            Bound::SerialContains(_)
+            | Bound::DiagnosticContains(_)
+            | Bound::NoDiagnostics
+            | Bound::NetworkContains(_)
+            | Bound::HttpCount(..)
+            | Bound::HttpBodyContains(_)
+            | Bound::Mqtt { .. } => Vec::new(),
+        }
+    }
+}
+
+/// `a`, `a and b`, or `a, b and c`.
+fn join<S: AsRef<str>>(items: &[S]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.as_ref().to_string(),
+        [rest @ .., last] => {
+            let rest: Vec<&str> = rest.iter().map(AsRef::as_ref).collect();
+            format!("{} and {}", rest.join(", "), last.as_ref())
+        }
     }
 }
 

@@ -210,13 +210,10 @@ impl Held {
             budget,
             StepTimeoutHint::Session,
             &mut |progress, _elapsed| {
-                if watchers.due() {
-                    watchers.frame(
-                        progress.sample(),
-                        progress.serial(),
-                        progress.serial_start(),
-                        None,
-                    );
+                if watchers.due()
+                    && let Some(sample) = progress.sample()
+                {
+                    watchers.frame(sample, progress.serial(), progress.serial_start(), None);
                 }
                 // `close` ends the session. A hang-up leaves it where the step stopped.
                 if closing.load(Ordering::Relaxed) {

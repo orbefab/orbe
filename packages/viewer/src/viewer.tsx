@@ -158,12 +158,13 @@ function HoverLabel({ hover, box, scene, source, probing, probes }: { hover: Hov
   const hovered = useSyncExternalStore(hover.subscribe, hover.get);
   if (hovered === null) return null;
   const pinned = probes.some((probe) => probe.ref === hovered.ref);
-  if (pinned && hovered.strip === undefined && hovered.why === undefined && hovered.error === undefined) return null;
+  if (pinned && hovered.strip === undefined && hovered.why === undefined && hovered.note === undefined && hovered.error === undefined) return null;
   return (
     <Tip box={box} testid="hover-label" x={hovered.x} y={hovered.y}>
       {pinned ? null : <div>{hovered.ref}</div>}
       {hovered.strip === undefined ? null : <div className="text-orbe-muted">{hovered.strip}</div>}
       {hovered.why === undefined ? null : <div className="text-orbe-muted">not simulated: {hovered.why}</div>}
+      {hovered.note === undefined ? null : <div className="text-orbe-muted">{hovered.note}</div>}
       {hovered.error === undefined ? null : <div className="text-orbe-bad">error: {hovered.error}</div>}
       {probing && !pinned ? <ReadLine refName={hovered.ref} scene={scene} source={source} /> : null}
     </Tip>

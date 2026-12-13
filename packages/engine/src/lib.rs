@@ -61,7 +61,6 @@ pub use session::{
     NetworkRow, Planned, Probe, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status,
     WorldApplied, WorldChange,
 };
-#[cfg(any(test, feature = "switch-shortcut"))]
 pub use shortcut::{Guard as SwitchGuard, Mode as SwitchMode, SwitchChange, SwitchEvent};
 pub use topology::{Unsupplied, floating_nets, unsupplied_chips};
 
@@ -200,7 +199,8 @@ pub fn simulate_steps(netlist: &Netlist) -> Results {
 }
 
 /// Tests only: [`simulate_stats`] with every transistor that may run as a guarded switch doing
-/// so. Unwired: no build of `orbe` or `orbe-wasm` has the `switch-shortcut` feature.
+/// so, as a session runs it. A batch run leaves it off, so the ngspice references check full
+/// physics.
 #[cfg(feature = "switch-shortcut")]
 pub fn simulate_shortcut(netlist: &Netlist) -> (Results, RunStats) {
     simulate_budget(
