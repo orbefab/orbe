@@ -657,6 +657,64 @@ fn integrals_match_across_splits_of_rc_switch() {
     integrals_match_across_splits("rc-switch", 50_000_000_000);
 }
 
+/// `name` cut to `stop_ps`, advanced to each landing `next_at` names, stands on that accepted
+/// step, and its probe reads the step's row of a run that keeps a row at every step, bit for
+/// bit. Half way to a landing it stands between steps, and the calls there move no step.
+fn on_each_landing_reads_that_steps_row(name: &str, stop_ps: u64) {
+    let netlist = example(name, stop_ps);
+    let results = orbe_engine::simulate_steps(&netlist);
+    let trace = results.trace().unwrap();
+    let rows = trace.time();
+    assert!(rows.len() > 100, "{name}: {} steps", rows.len());
+    let mut session = Session::open(netlist).unwrap();
+    assert!(session.on_step());
+    let mut k = 0;
+    let mut between = 0;
+    loop {
+        let probe = session.probe().unwrap();
+        assert_eq!(probe.at(), rows[k]);
+        for (j, column) in trace.columns().iter().enumerate() {
+            assert_eq!(
+                probe.get(column).unwrap().get().to_bits(),
+                trace.column(j)[k].to_bits(),
+                "{name} {column} at {:?}",
+                rows[k]
+            );
+        }
+        drop(probe);
+        if session.status() != Status::Running {
+            break;
+        }
+        let next = session.next_at().expect("running");
+        let now = session.now().as_ps();
+        if next.as_ps() > now + 1 {
+            session.advance_to(Time::from_ps(now + (next.as_ps() - now) / 2));
+            assert!(!session.on_step());
+            between += 1;
+        }
+        session.advance_to(next);
+        assert!(session.on_step());
+        k += 1;
+    }
+    assert_eq!(k + 1, rows.len(), "{name}");
+    assert_eq!(session.status(), Status::Stopped);
+    assert!(
+        between > rows.len() / 2,
+        "{name}: {between} of {} steps",
+        rows.len()
+    );
+}
+
+#[test]
+fn a_session_on_each_landing_of_a_switch_reads_that_steps_row() {
+    on_each_landing_reads_that_steps_row("rc-switch", u64::MAX);
+}
+
+#[test]
+fn a_session_on_each_landing_of_a_chip_reads_that_steps_row() {
+    on_each_landing_reads_that_steps_row("atmega-fade", 200_000_000_000);
+}
+
 fn advance_at(session: &mut Session, times: &[u64]) {
     for &ps in times {
         session.advance_to(Time::from_ps(ps));
