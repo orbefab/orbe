@@ -3137,9 +3137,41 @@ impl Window {
     }
 }
 
+/// The last place of a voltage whose magnitude is `scale`.
+fn voltage_ulp(scale: f64) -> f64 {
+    let scale = scale.abs();
+    if scale == 0.0 {
+        return f64::MIN_POSITIVE;
+    }
+    let up = scale.next_up();
+    if up.is_finite() {
+        up - scale
+    } else {
+        scale - scale.next_down()
+    }
+}
+
+/// Whether `a` and `b` are one voltage.
+fn same_voltage(a: f64, b: f64) -> bool {
+    // A flat rail's samples land within one unit in the last place of that voltage, so a later row that close is the same extreme.
+    let scale = a.abs().max(b.abs());
+    (a - b).abs() <= voltage_ulp(scale)
+}
+
+/// `a` is below `b` by more than [`same_voltage`] allows.
+fn lower_beyond(a: f64, b: f64) -> bool {
+    b - a > voltage_ulp(a.abs().max(b.abs()))
+}
+
+/// `a` is above `b` by more than [`same_voltage`] allows.
+fn higher_beyond(a: f64, b: f64) -> bool {
+    a - b > voltage_ulp(a.abs().max(b.abs()))
+}
+
 impl SupplySpan {
-    /// Min and max samples of this span over `[from.max(cutoff), to]`, linearly interpolating at
-    /// `cutoff` when the span straddles it.
+    /// Min and max of this span on `[from.max(cutoff), to]`. A span that straddles `cutoff`
+    /// interpolates there. Ends that tie within the voltage's last place keep the in-window
+    /// values and share the earlier time, the span's start when the whole span ties.
     fn bounds_since(&self, cutoff: u64) -> (SupplySample, SupplySample) {
         let (left_at, v_left) = if self.from.as_ps() < cutoff {
             let dt = (self.to.as_ps() - self.from.as_ps()) as f64;
@@ -3157,12 +3189,22 @@ impl SupplySpan {
             at: self.to,
             v: self.v_to,
         };
-        if v_left < self.v_to {
+        if same_voltage(v_left, self.v_to) {
+            let (lo_v, hi_v) = if v_left <= self.v_to {
+                (v_left, self.v_to)
+            } else {
+                (self.v_to, v_left)
+            };
+            let at = if same_voltage(self.v_from, self.v_to) {
+                self.from
+            } else {
+                left_at
+            };
+            (SupplySample { at, v: lo_v }, SupplySample { at, v: hi_v })
+        } else if v_left < self.v_to {
             (left, right)
-        } else if v_left > self.v_to {
-            (right, left)
         } else {
-            (right, right)
+            (right, left)
         }
     }
 }
@@ -3209,11 +3251,19 @@ impl SupplyEpisode {
     fn record_span(&mut self, span: SupplySpan) {
         let (s_lo, s_hi) = span.bounds_since(span.from.as_ps());
         self.spans.push_back(span);
-        while self.min_q.back().is_some_and(|(_, back)| back.v >= s_lo.v) {
+        while self
+            .min_q
+            .back()
+            .is_some_and(|(_, back)| higher_beyond(back.v, s_lo.v))
+        {
             self.min_q.pop_back();
         }
         self.min_q.push_back((span.to, s_lo));
-        while self.max_q.back().is_some_and(|(_, back)| back.v <= s_hi.v) {
+        while self
+            .max_q
+            .back()
+            .is_some_and(|(_, back)| lower_beyond(back.v, s_hi.v))
+        {
             self.max_q.pop_back();
         }
         self.max_q.push_back((span.to, s_hi));
@@ -3245,10 +3295,19 @@ impl SupplyEpisode {
         if at.as_ps() - self.hold_since.as_ps() >= SUPPLY_HOLD_PS
             && let Some((lo, hi)) = self.window_bounds(cutoff)
         {
+            // Inside one last place the earlier time stands, and the reading still follows the further value.
             self.held = Some(match self.held {
                 None => hi,
-                Some(cur) if hi.v < cur.v => hi,
-                Some(cur) if lo.v > cur.v => lo,
+                Some(cur) if lower_beyond(hi.v, cur.v) => hi,
+                Some(cur) if hi.v < cur.v => SupplySample {
+                    at: cur.at,
+                    v: hi.v,
+                },
+                Some(cur) if higher_beyond(lo.v, cur.v) => lo,
+                Some(cur) if lo.v > cur.v => SupplySample {
+                    at: cur.at,
+                    v: lo.v,
+                },
                 Some(cur) => cur,
             });
         }
@@ -3260,12 +3319,12 @@ impl SupplyEpisode {
         if front.from.as_ps() < cutoff {
             let (mut lo, mut hi) = front.bounds_since(cutoff);
             if let Some(&(_, q_lo)) = self.min_q.front()
-                && q_lo.v <= lo.v
+                && (lower_beyond(q_lo.v, lo.v) || (same_voltage(q_lo.v, lo.v) && q_lo.at < lo.at))
             {
                 lo = q_lo;
             }
             if let Some(&(_, q_hi)) = self.max_q.front()
-                && q_hi.v >= hi.v
+                && (higher_beyond(q_hi.v, hi.v) || (same_voltage(q_hi.v, hi.v) && q_hi.at < hi.at))
             {
                 hi = q_hi;
             }
@@ -4797,5 +4856,75 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// `samples` of one supply pin, already in the low band, and that warning's `peak_ps`.
+    fn supply_peak(samples: &[(u64, f64)]) -> u64 {
+        let mut watch = SupplyWatch {
+            pin: "#u1.pin.VCC".parse().unwrap(),
+            column: 0,
+            gnd: 1,
+            min: 3.3,
+            min_rounded: significant(3.3),
+            clock_hz: None,
+            last_band: None,
+            episode: None,
+            excursion: None,
+            excursion_held: false,
+            began: 0,
+            closed: 0,
+            flips: Flips::default(),
+        };
+        let mut decays = Decays::default();
+        let chips: &[Gauge] = &[];
+        let mut row = [Finite::new(0.0).unwrap(), Finite::new(0.0).unwrap()];
+        let mut last = None;
+        for &(at, volts) in samples {
+            row[0] = Finite::new(volts).unwrap();
+            let mut step = Step {
+                at: Time::from_ps(at),
+                last,
+                restarted: false,
+                timing: Timing::Run,
+                chips,
+                decays: &mut decays,
+                inside: None,
+            };
+            Rated::sample(&mut watch, &mut step, &row);
+            last = Some(Time::from_ps(at));
+        }
+        watch.finding().expect("a low supply").peak_at.as_ps()
+    }
+
+    /// Two step meshes of one flat sag, including samples one last place apart, report one
+    /// `peak_ps`. A drop past that place still moves it.
+    #[test]
+    fn a_flat_supply_sag_reports_the_same_peak_on_every_step_mesh() {
+        let volts = 3.0_f64;
+        let near = volts.next_down();
+        let fine = supply_peak(&[
+            (0, volts),
+            (1_000_000, volts),
+            (2_000_000, volts),
+            (3_000_000, volts),
+        ]);
+        let coarse = supply_peak(&[(0, volts), (2_000_000, volts), (4_000_000, volts)]);
+        let rounded = supply_peak(&[
+            (0, volts),
+            (1_000_000, volts),
+            (2_000_000, near),
+            (3_000_000, near),
+        ]);
+        assert_eq!(fine, coarse);
+        assert_eq!(rounded, fine);
+        assert_eq!(fine, 0);
+
+        let dropped = supply_peak(&[
+            (0, volts),
+            (1_000_000, volts),
+            (2_000_000, 2.0),
+            (3_000_000, 2.0),
+        ]);
+        assert_ne!(dropped, fine);
     }
 }
