@@ -31,7 +31,7 @@
   },
   "parts": {
     "j": { "type": "pin-header-1x8" },
-    // The glass is built inverted, so INVON shows true colour: Adafruit ST7789 1.12.0 sends
+    // The glass is built inverted, so INVON shows true colour. Adafruit ST7789 1.12.0 sends
     // INVON in its init for these IPS panels (Adafruit_ST7789.cpp, generic_st7789, step 7) and
     // they show true colour with it. # verify on a bench.
     "display": { "type": "st7789-tft", "glass_inverted": true },

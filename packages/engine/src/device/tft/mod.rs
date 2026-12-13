@@ -220,7 +220,7 @@ pub struct St7789 {
 }
 
 /// Columns `x` to `x + width - 1` and rows `y` to `y + height - 1` of a controller's frame
-/// memory, with MADCTL's MV clear: what its glass shows, and how the glass is built.
+/// memory, with MADCTL's MV clear, that its glass shows, and how the glass is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GlassWindow {
     pub x: u16,
@@ -233,7 +233,7 @@ pub struct GlassWindow {
     /// The glass scans its rows from the window's last, so its top row shows row
     /// `y + height - 1`.
     pub flip_y: bool,
-    /// The glass is built inverted: each channel shows inverted from what the controller's
+    /// The glass is built inverted, so each channel shows inverted from what the controller's
     /// INVON state gives, as an IPS glass that shows true colour under INVON does.
     pub inverted: bool,
 }

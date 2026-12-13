@@ -1118,9 +1118,9 @@ impl Open {
         }
     }
 
-    /// The pixels of `file`, by its path from the scene's folder: two bytes a pixel, RGB565
-    /// high byte first, rows top to bottom and each row left to right, with none for a pixel off
-    /// a round glass.
+    /// The pixels of `file`, by its path from the scene's folder. It holds two bytes a pixel,
+    /// RGB565 high byte first, rows top to bottom and each row left to right, with none for a
+    /// pixel off a round glass.
     fn colour_picture(&self, file: &str) -> Result<Vec<u16>, Error> {
         let dir = Path::new(&self.scene).parent().unwrap_or(Path::new(""));
         let read = orbe_scene::read_project_file(&self.files, dir, file)
@@ -1171,7 +1171,7 @@ impl Open {
     }
 }
 
-/// A screen's glass: `width` by `height` pixels of red, green, blue and alpha, a byte each, rows
+/// A screen's glass, `width` by `height` pixels of red, green, blue and alpha, a byte each, rows
 /// top to bottom.
 struct Pixels {
     width: u16,

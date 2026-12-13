@@ -336,7 +336,7 @@ struct Controller {
 }
 
 /// Columns `x` to `x + width - 1` and rows `y` to `y + height - 1` of the frame memory, and
-/// how the glass is built: scanned from its last column or row, or inverted.
+/// how the glass is built, scanned from its last column or row, or inverted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Glass {
     x: u16,
