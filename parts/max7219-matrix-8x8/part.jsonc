@@ -104,9 +104,12 @@
     "hdr_in": { "at": [20.32, 0, 0], "rotate": [0, 0, 90] },
     "hdr_out": { "at": [-20.32, 0, 0], "rotate": [0, 0, 90] },
     "matrix": { "at": [0, 0, 4.14] },
-    "rset": { "at": [6.0, 0, 2.54], "rotate": [180, 0, 0] },
-    "c_bulk": { "at": [-6.0, 2.5, 2.54], "rotate": [180, 0, 0] },
-    "c_dec": { "at": [-6.0, -2.5, 2.54], "rotate": [180, 0, 0] },
+    // On the matrix face, in the gap beside the IN header and clear of the
+    // 32 mm matrix. Handson DSP-1172 page 2 shows R1 and C1 there, between
+    // that header and the MAX7219. C1 is toward VCC (lead 1, -Y).
+    "c_dec": { "at": [17.5, -3.2, 4.14], "rotate": [0, 0, 90] },
+    "rset": { "at": [17.5, -1.0, 4.14], "rotate": [0, 0, 90] },
+    "c_bulk": { "at": [17.5, 2.2, 4.14], "rotate": [0, 0, 90] },
   },
   "pins": {
     "VCC": ["hdr_in.1", "hdr_out.1"],
