@@ -89,26 +89,24 @@ impl Open {
         Ok(())
     }
 
-    /// Advances to `to`. A part that reads `hz` is probed often enough to see a narrow pulse,
-    /// not once per solved landing: a stiff edge is a few hundred picosecond steps, and the
-    /// pitch comes from the pin edges.
+    /// Advances to `to`. A part that reads `hz` notes the coil on each step the engine accepts
+    /// before `to`, where the row is already solved, so a note costs no solve. Each pin edge
+    /// lands a step, so a pulse of any width moves the coil watermark. The slice's read notes
+    /// the coil at `to`.
     fn advance_for(&mut self, to: u64) -> Result<Status, Error> {
         if self.tone.is_empty() {
             return Ok(self.engine.advance_to(Time::from_ps(to)));
         }
-        // Shorter than the high time of `analogWrite` duty 10 at about 490 Hz, so that
-        // pulse still moves the coil watermark.
-        const PROBE_PS: u64 = 20_000_000;
         loop {
             let now = self.engine.now().as_ps();
             if now >= to || self.engine.status() != Status::Running {
                 break;
             }
-            let dest = now.saturating_add(PROBE_PS).min(to);
-            self.engine.advance_to(Time::from_ps(dest));
-            self.note_tone()?;
-            if dest >= to || self.engine.status() != Status::Running {
-                break;
+            // A step held for an input declared at `now` lands no sooner, so go past it.
+            let landing = (self.engine.next_at()).map_or(to, |at| at.as_ps().max(now + 1).min(to));
+            self.engine.advance_to(Time::from_ps(landing));
+            if landing < to && self.engine.on_step() {
+                self.note_tone()?;
             }
         }
         Ok(self.engine.status())
