@@ -32,7 +32,6 @@ EXAMPLE = ROOT / "packages/engine/tests/circuits" / "esp32s3-echo"
 READY = re.compile(r"ready (\d+)\r?\n")
 GOT = re.compile(r"got (\d+)\r?\n")
 US = 10**6
-MS = 1000 * US
 
 
 def lines(serial_csv: str) -> list[tuple[int, str]]:

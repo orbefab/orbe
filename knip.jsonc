@@ -1,0 +1,53 @@
+{
+  // An export used in the same file is not dead code.
+  "ignoreExportsUsedInFile": true,
+  // playwright.config.ts exits unless ORBE_E2E is set. Listing it as an entry
+  // makes knip read the file and not run it. The plugin stays off for the same reason.
+  "playwright": false,
+  // .github/workflows/site.yml runs wrangler. The dependency is on apps/site
+  // and .github/wrangler, not the workspace root.
+  "ignoreBinaries": ["wrangler"],
+  // wasm-bindgen writes orbe_wasm.js when the package is built. The speed page
+  // imports the worker by the URL the browser serves.
+  "ignoreUnresolved": ["./orbe_wasm.js", "/pkg/worker.js"],
+  "workspaces": {
+    ".": {
+      "entry": [
+        "playwright.config.ts",
+        "e2e/**/*.spec.ts",
+        "e2e/headed-server.mjs",
+        "packages/wasm/worker.js",
+        "packages/wasm/tests/worker.mjs",
+        "packages/wasm/tests/speed.mjs",
+        "packages/wasm/tests/speed/index.html",
+        "packages/wasm/tests/speed/page.js",
+        "packages/wasm/tests/speed/timed-worker.js"
+      ],
+      "project": ["e2e/**/*.{ts,mjs}", "packages/wasm/**/*.{js,mjs}"]
+    },
+    "apps/site": {
+      // The pictures script runs scripts/pictures.ts. It loads picture-page.tsx from an HTML string.
+      "entry": ["scripts/picture-page.tsx", "e2e/**/*.spec.ts"],
+      "paths": {
+        "@/*": ["../../packages/brand/website/src/*"]
+      },
+      // @tailwindcss/vite loads tailwindcss. Brand CSS also imports it.
+      "ignoreDependencies": ["tailwindcss"]
+    },
+    "apps/viewer": {
+      "entry": ["e2e/**/*.spec.ts"]
+    },
+    "packages/brand": {
+      "paths": {
+        "@/*": ["website/src/*"]
+      },
+      // Brand has no tsconfig. JSX needs @types/react, and styles.css imports
+      // tailwindcss, which the site build provides.
+      "ignoreDependencies": ["@types/react", "tailwindcss"]
+    },
+    "packages/asset-step": {
+      // scripts/model.sh runs asset-step.mjs. node --test runs the test.
+      "entry": ["asset-step.mjs", "asset-step.test.mjs"]
+    }
+  }
+}
