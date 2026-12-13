@@ -56,6 +56,13 @@
       ],
       "what": "the regulator's input diode",
       "why": "A real Nano shows about 4 V on VIN from USB through the regulator's internal diode, and the simulated VIN reads about 0 V with USB only."
+    },
+    {
+      "pins": [
+        "D13"
+      ],
+      "what": "the L LED during hardware SPI",
+      "why": "While hardware SPI sends a burst, the L LED shows D13's idle level, and the real LED flickers with SCK."
     }
   ],
   "params": [
@@ -262,5 +269,5 @@
     "tactile-switch-smd": "0.2.0",
     "usb-mini-b": "0.3.0"
   },
-  "version": "0.3.0"
+  "version": "0.3.1"
 }
