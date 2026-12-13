@@ -1,13 +1,20 @@
 //! Whether a printed part's mesh fits the parts around it.
 //!
-//! A keepout and a body are oriented boxes. Each box pulls back [`MARGIN_MM`] a side, so a face
-//! that only touches is a fit, and a depth adds that back. The mesh's triangles are clipped to
-//! the box. Along each axis, solid holds where a piece of surface is and in each gap between
-//! pieces that one point inside the solid shows it fills, and the depth is how far that runs in
-//! from the faces the solid enters by. A point is inside the solid by the winding number of
-//! three rays, so a face drawn twice still counts once. The tests use add, subtract, multiply,
-//! divide, compare and `sqrt`, which IEEE 754 rounds the same on every target.
+//! A keepout and a body are oriented boxes. A clash is as deep as the box's faces must pull in,
+//! none of them further than that, before the box clears the solid the mesh encloses. Once two
+//! opposite faces meet, the box is a sheet that may sit anywhere between where they started, so
+//! a wall 5 mm into a board's edge is 5 mm deep, not half the board's thickness. A skin no
+//! thicker than two margins, such as a printed label or a display's glass, has no inside to
+//! measure, so its sheet may also sit past its faces, and a rib pressed through it is as deep as
+//! it reaches past the skin's outer face. A clash no deeper than [`MARGIN_MM`] is a touch.
+//!
+//! Whether a pulled-in box clears is exact. The mesh's triangles are clipped to it, and where no
+//! surface crosses it, one point shows whether the solid fills it. A point is inside the solid
+//! by the winding number of three rays, so a face drawn twice still counts once. The depth is
+//! halved down to [`DEPTH_TOLERANCE_MM`]. The tests use add, subtract, multiply, divide, compare
+//! and `sqrt`, which IEEE 754 rounds the same on every target.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::f64::consts::FRAC_1_SQRT_2;
 
@@ -17,15 +24,23 @@ use super::footprint::{Aabb, Mat4, NodeBox, four, three};
 use super::frame::Frame;
 use super::plug::turn;
 
-/// How far a box pulls back on each side, in mm, before the test. A face that touches a box on
-/// the clock case overshoots it by float noise under 1e-6 mm, and a 0.1 mm cut still reaches
-/// past the pulled-back face. An axis thinner than two margins pulls back half its size
-/// instead, so a thin body is still checked.
+/// A clash this deep or shallower, in mm, is a touch. A face that touches a box on the clock case
+/// overshoots it by float noise under 1e-6 mm, and a 0.1 mm cut is still found.
 const MARGIN_MM: f64 = 0.05;
 
-/// A gap this thin between two stretches of surface along an axis, in mm, is float noise
-/// where two faces meet, and joins them. A float position in metres is good to about 1e-5 mm.
+/// How close a reported depth is to the true one, in mm.
+const DEPTH_TOLERANCE_MM: f64 = 1e-6;
+
+/// A gap this thin across a sheet, in mm, between two pieces of surface is float noise where two
+/// faces meet, and closes. A float position in metres is good to about 1e-5 mm.
 const SEAM_MM: f64 = 1e-4;
+
+/// A body primitive thinner than this along an axis, in mm, is a bare face with no volume, such
+/// as a legend printed flat on a board with no walls or underside.
+const FLAT_MM: f64 = 1e-3;
+
+/// The most triangles a leaf of a mesh's tree holds.
+const LEAF: usize = 8;
 
 /// glTF's -90 degree turn about X to +Y up, the one transform the root node may carry.
 const TURN: [f64; 4] = [-FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2];
@@ -46,17 +61,36 @@ pub(super) struct Obb {
     half: [f64; 3],
 }
 
-/// Triangles of one mesh, with each triangle's bounds kept beside it.
+/// Triangles of one mesh, with each triangle's bounds kept beside it and a tree of bounds over
+/// them.
 pub(super) struct Mesh {
     tris: Vec<Tri>,
     bound: Vec<Aabb>,
     all: Aabb,
+    /// The root first.
+    tree: Vec<Branch>,
+    /// Triangle indices in the order the leaves hold them.
+    order: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct Branch {
+    bound: Aabb,
+    below: Below,
+}
+
+#[derive(Clone, Copy)]
+enum Below {
+    /// The two branches under this one.
+    Split(usize, usize),
+    /// A range of [`Mesh::order`].
+    Leaf(usize, usize),
 }
 
 /// How far a mesh's solid reaches into a box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Reach {
-    /// This many mm in from the faces it enters by.
+    /// The box's faces must pull in this many mm, none further, before it clears the solid.
     Depth(f64),
     /// The box is solid all through.
     Full,
@@ -101,6 +135,16 @@ impl Obb {
         let from = sub(point, self.centre);
         self.axis.map(|axis| dot(from, axis))
     }
+
+    /// The point `local` in this box's own frame, back where it sits.
+    fn world(&self, local: [f64; 3]) -> [f64; 3] {
+        [0, 1, 2].map(|j| {
+            self.centre[j]
+                + self.axis[0][j] * local[0]
+                + self.axis[1][j] * local[1]
+                + self.axis[2][j] * local[2]
+        })
+    }
 }
 
 /// The oriented box of an axis-aligned box in `frame`.
@@ -114,8 +158,8 @@ pub(super) fn obb_of(min: [f64; 3], max: [f64; 3], frame: &Frame) -> Obb {
     }
 }
 
-/// A body primitive's box in its part's frame, in mm. `None` when its node flattens an axis or
-/// a number is not finite.
+/// A body primitive's box in its part's frame, in mm. `None` when its node flattens an axis, the
+/// primitive is a bare face with no thickness, or a number is not finite.
 pub(super) fn obb_of_node(node: &NodeBox) -> Option<Obb> {
     let mid = [0, 1, 2].map(|k| (node.min[k] + node.max[k]) * 0.5);
     let span = [0, 1, 2].map(|k| (node.max[k] - node.min[k]) * 0.5);
@@ -132,7 +176,8 @@ pub(super) fn obb_of_node(node: &NodeBox) -> Option<Obb> {
         half[k] = span[k] * len * 1000.0;
     }
     let finite = centre.iter().chain(&half).all(|value| value.is_finite());
-    (finite && half.iter().all(|extent| *extent >= 0.0)).then_some(Obb { centre, axis, half })
+    let thick = half.iter().all(|extent| *extent * 2.0 >= FLAT_MM);
+    (finite && thick).then_some(Obb { centre, axis, half })
 }
 
 /// `local` triangles, which are in a part's frame, placed by `frame`.
@@ -148,147 +193,403 @@ pub(super) fn placed_mesh(local: &[Tri], frame: &Frame) -> Mesh {
         min: [0.0; 3],
         max: [0.0; 3],
     });
-    Mesh { tris, bound, all }
+    let (tree, order) = grow(&bound);
+    Mesh {
+        tris,
+        bound,
+        all,
+        tree,
+        order,
+    }
+}
+
+/// A tree of bounds over `bound`: each branch splits its triangles in half along the longest
+/// spread of their middles.
+fn grow(bound: &[Aabb]) -> (Vec<Branch>, Vec<usize>) {
+    let mut order: Vec<usize> = (0..bound.len()).collect();
+    let mut tree = Vec::new();
+    let Some(&first) = bound.first() else {
+        return (tree, order);
+    };
+    let blank = Branch {
+        bound: first,
+        below: Below::Leaf(0, 0),
+    };
+    tree.push(blank);
+    let mut stack = vec![(0, 0, order.len())];
+    while let Some((at, from, to)) = stack.pop() {
+        let mut all = bound[order[from]];
+        let mut low = [f64::INFINITY; 3];
+        let mut high = [f64::NEG_INFINITY; 3];
+        for &index in &order[from..to] {
+            let one = &bound[index];
+            for k in 0..3 {
+                all.min[k] = all.min[k].min(one.min[k]);
+                all.max[k] = all.max[k].max(one.max[k]);
+                let mid = one.min[k] + one.max[k];
+                low[k] = low[k].min(mid);
+                high[k] = high[k].max(mid);
+            }
+        }
+        let axis = (1..3).fold(0, |best, k| {
+            if high[k] - low[k] > high[best] - low[best] {
+                k
+            } else {
+                best
+            }
+        });
+        if to - from <= LEAF || high[axis] - low[axis] <= 0.0 {
+            tree[at] = Branch {
+                bound: all,
+                below: Below::Leaf(from, to),
+            };
+            continue;
+        }
+        let mid = (from + to) / 2;
+        let key = |index: &usize| bound[*index].min[axis] + bound[*index].max[axis];
+        order[from..to]
+            .select_nth_unstable_by(mid - from, |a, b| key(a).total_cmp(&key(b)).then(a.cmp(b)));
+        let split = tree.len();
+        tree.push(blank);
+        tree.push(blank);
+        tree[at] = Branch {
+            bound: all,
+            below: Below::Split(split, split + 1),
+        };
+        stack.push((split, from, mid));
+        stack.push((split + 1, mid, to));
+    }
+    (tree, order)
+}
+
+impl Mesh {
+    /// Calls `visit` with each triangle whose bounds `hits` takes.
+    fn each(&self, hits: impl Fn(&Aabb) -> bool, mut visit: impl FnMut(&Tri)) {
+        if self.tree.is_empty() {
+            return;
+        }
+        let mut stack = vec![0];
+        while let Some(at) = stack.pop() {
+            let branch = &self.tree[at];
+            if !hits(&branch.bound) {
+                continue;
+            }
+            match branch.below {
+                Below::Split(low, high) => {
+                    stack.push(high);
+                    stack.push(low);
+                }
+                Below::Leaf(from, to) => {
+                    for &index in &self.order[from..to] {
+                        if hits(&self.bound[index]) {
+                            visit(&self.tris[index]);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// How far the solid `mesh` encloses reaches into `solid`. `None` when it stays out or only
 /// touches.
 pub(super) fn reach(solid: &Obb, mesh: &Mesh) -> Option<Reach> {
-    reach_past(solid, mesh, MARGIN_MM)
-}
-
-/// [`reach`], with each side of `solid` pulled back `margin` mm.
-fn reach_past(solid: &Obb, mesh: &Mesh, margin: f64) -> Option<Reach> {
-    let pull = solid.half.map(|extent| {
-        if extent > 2.0 * margin {
-            margin
-        } else {
-            extent * 0.5
-        }
-    });
-    let half = [0, 1, 2].map(|k| solid.half[k] - pull[k]);
-    let inner = Obb { half, ..*solid };
-    let bounds = obb_bounds(&inner);
-    if misses(&bounds, &mesh.all) {
+    if misses(&obb_bounds(solid), &mesh.all) {
         return None;
     }
-    // The surface inside the box: its bounds and, along each axis, the span of each piece.
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    let mut spans: [Vec<(f64, f64)>; 3] = Default::default();
-    let mut poly = Vec::with_capacity(9);
-    let mut spare = Vec::with_capacity(9);
-    for (tri, bound) in mesh.tris.iter().zip(&mesh.bound) {
-        if misses(&bounds, bound) {
-            continue;
-        }
-        clip(
-            tri.p.map(|point| inner.local(point)),
-            &half,
-            &mut poly,
-            &mut spare,
-        );
-        if !has_area(&poly) {
-            continue;
-        }
-        for k in 0..3 {
-            let (from, to) = poly
-                .iter()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(from, to), point| {
-                    (from.min(point[k]), to.max(point[k]))
-                });
-            lo[k] = lo[k].min(from);
-            hi[k] = hi[k].max(to);
-            spans[k].push((from, to));
-        }
+    let clash = Clash {
+        solid,
+        mesh,
+        centre: Cell::new(None),
+    };
+    if clash.clears(MARGIN_MM) {
+        return None;
     }
-    if spans[0].is_empty() {
-        return inside(inner.centre, mesh).then_some(Reach::Full);
-    }
-    // How far solid runs in from each face of each axis, `None` for a face it does not meet.
-    let runs = [0, 1, 2].map(|k| {
-        let stretches = stretches(&inner, k, &mut spans[k], mesh);
-        let from_low = stretches
-            .first()
-            .filter(|first| first.0 <= -half[k])
-            .map(|first| first.1 + half[k]);
-        let from_high = stretches
-            .last()
-            .filter(|last| last.1 >= half[k])
-            .map(|last| half[k] - last.0);
-        (from_low, from_high)
-    });
-    // Solid that enters by one face of an axis reaches as far as it runs in from that face.
-    let entered = (0..3)
-        .filter_map(|k| match runs[k] {
-            (Some(run), None) | (None, Some(run)) => Some(run + pull[k]),
-            _ => None,
-        })
-        .reduce(f64::min);
-    if let Some(depth) = entered {
-        return Some(Reach::Depth(depth));
-    }
-    let through = |k: usize| runs[k].0.is_some_and(|run| run >= 2.0 * half[k]);
-    if (0..3).all(through) && inside(inner.centre, mesh) {
+    let mut clear = 2.0
+        * solid
+            .half
+            .iter()
+            .fold(0.0_f64, |most, half| most.max(*half));
+    if clash.filled() || !clash.clears(clear) {
         return Some(Reach::Full);
     }
-    // Solid that enters by both faces of an axis and stops short of the far one reaches as far
-    // as its longer run. Solid that meets neither face reaches as far as it spans. Solid that
-    // runs through every axis it meets reaches through the box's thinnest side.
-    let depth = (0..3)
-        .filter_map(|k| match runs[k] {
-            (Some(low), Some(high)) => (!through(k)).then(|| low.max(high) + pull[k]),
-            (None, None) => Some(hi[k] - lo[k]),
-            _ => None,
-        })
-        .reduce(f64::max)
-        .unwrap_or_else(|| {
-            solid
-                .half
-                .iter()
-                .fold(f64::INFINITY, |thin, extent| thin.min(2.0 * extent))
-        });
-    Some(Reach::Depth(depth))
+    let mut short = MARGIN_MM;
+    while clear - short > DEPTH_TOLERANCE_MM {
+        let mid = short + (clear - short) * 0.5;
+        if mid <= short || mid >= clear {
+            break;
+        }
+        if clash.clears(mid) {
+            clear = mid;
+        } else {
+            short = mid;
+        }
+    }
+    Some(Reach::Depth(clear))
 }
 
-/// The stretches along axis `k` of `inner` that hold solid, low to high: each piece of surface
-/// `spans` lists, and each gap between them that solid fills. No surface crosses a gap, so one
-/// point tells whether solid fills all of it.
-fn stretches(inner: &Obb, k: usize, spans: &mut [(f64, f64)], mesh: &Mesh) -> Vec<(f64, f64)> {
+/// A box and the mesh around it.
+struct Clash<'a> {
+    solid: &'a Obb,
+    mesh: &'a Mesh,
+    /// Whether the box's centre is in the solid, once asked.
+    centre: Cell<Option<bool>>,
+}
+
+/// Triangles clipped to a box: the corners of each, one after another, and where each ends.
+#[derive(Default)]
+struct Pieces {
+    corners: Vec<[f64; 3]>,
+    ends: Vec<usize>,
+    /// Each one's whole triangle, in the box's own frame.
+    whole: Vec<[[f64; 3]; 3]>,
+}
+
+impl Pieces {
+    fn each(&self) -> impl Iterator<Item = (&[[f64; 3]; 3], &[[f64; 3]])> {
+        let starts = std::iter::once(0).chain(self.ends.iter().copied());
+        starts
+            .zip(&self.ends)
+            .zip(&self.whole)
+            .map(|((start, &end), whole)| (whole, &self.corners[start..end]))
+    }
+}
+
+impl Clash<'_> {
+    fn inside(&self, local: [f64; 3]) -> bool {
+        inside(self.solid.world(local), self.mesh)
+    }
+
+    fn centre_inside(&self) -> bool {
+        if let Some(known) = self.centre.get() {
+            return known;
+        }
+        let known = self.inside([0.0; 3]);
+        self.centre.set(Some(known));
+        known
+    }
+
+    /// Each triangle that meets the box of half sizes `room` about the centre, clipped to it,
+    /// until `enough` says to stop.
+    fn pieces(&self, room: &[f64; 3], mut enough: impl FnMut(&Pieces) -> bool) -> Pieces {
+        let region = obb_bounds(&Obb {
+            half: *room,
+            ..*self.solid
+        });
+        let mut pieces = Pieces::default();
+        let mut poly = Vec::with_capacity(9);
+        let mut spare = Vec::with_capacity(9);
+        let done = Cell::new(false);
+        self.mesh.each(
+            |bound| !done.get() && !misses(&region, bound),
+            |tri| {
+                let local = tri.p.map(|point| self.solid.local(point));
+                clip(local, room, &mut poly, &mut spare);
+                if !poly.is_empty() {
+                    pieces.corners.extend_from_slice(&poly);
+                    pieces.ends.push(pieces.corners.len());
+                    pieces.whole.push(local);
+                    done.set(enough(&pieces));
+                }
+            },
+        );
+        pieces
+    }
+
+    /// Whether the solid fills the box pulled in [`MARGIN_MM`] a side, or to its middle where it
+    /// is thinner.
+    fn filled(&self) -> bool {
+        let half = self.solid.half.map(|extent| extent - extent.min(MARGIN_MM));
+        self.pieces(&half, |_| true).ends.is_empty() && self.centre_inside()
+    }
+
+    /// Whether the box clears the solid with no face pulled in further than `pull`. An axis whose
+    /// faces meet before that leaves a sheet free to sit within `pull` of both of them, in the
+    /// box, or past it for a skin.
+    fn clears(&self, pull: f64) -> bool {
+        let half = self.solid.half;
+        let sheet = [0, 1, 2].map(|k| pull >= half[k]);
+        let room = [0, 1, 2].map(|k| {
+            if !sheet[k] {
+                half[k] - pull
+            } else if half[k] <= MARGIN_MM {
+                pull - half[k]
+            } else {
+                (pull - half[k]).min(half[k])
+            }
+        });
+        let free: Vec<usize> = (0..3).filter(|&k| sheet[k]).collect();
+        if free.is_empty() {
+            // The pulled-in box is solid when any surface meets it, else as its centre is.
+            return self.pieces(&room, |_| true).ends.is_empty() && !self.centre_inside();
+        }
+        let pieces = self.pieces(&room, |_| false);
+        match free[..] {
+            [k] => self.clears_along(k, room[k], &pieces),
+            [j, k] => self.clears_across([j, k], [room[j], room[k]], &pieces),
+            _ => self.clears_anywhere(&room, &pieces),
+        }
+    }
+
+    /// One axis `k` is a sheet free to sit within `room` of the middle. A sheet clears where no
+    /// surface crosses it and the solid does not fill it.
+    fn clears_along(&self, k: usize, room: f64, pieces: &Pieces) -> bool {
+        let mut spans: Vec<(f64, f64)> = pieces
+            .each()
+            .map(|(_, poly)| span_of(poly.iter().map(|point| point[k])))
+            .collect();
+        gaps(&mut spans, room).into_iter().any(|at| {
+            let mut point = [0.0; 3];
+            point[k] = at;
+            !self.inside(point)
+        })
+    }
+
+    /// Two axes are free, so the box is a line that may sit anywhere in a rectangle across them.
+    /// The rectangle is cut into strips at every corner and crossing of the surface's shadows on
+    /// it, so within a strip each gap between shadows runs from side to side, and one line down
+    /// the middle of the strip meets every gap.
+    fn clears_across(&self, axes: [usize; 2], room: [f64; 2], pieces: &Pieces) -> bool {
+        let [j, k] = axes;
+        let shadows: Vec<Vec<[f64; 2]>> = pieces
+            .each()
+            .map(|(_, poly)| poly.iter().map(|point| [point[j], point[k]]).collect())
+            .collect();
+        let mut cuts = vec![-room[0], room[0]];
+        let mut edges: Vec<(usize, [f64; 2], [f64; 2])> = Vec::new();
+        for (index, shadow) in shadows.iter().enumerate() {
+            for (at, &from) in shadow.iter().enumerate() {
+                cuts.push(from[0]);
+                edges.push((index, from, shadow[(at + 1) % shadow.len()]));
+            }
+        }
+        edges.sort_unstable_by(|a, b| a.1[0].min(a.2[0]).total_cmp(&b.1[0].min(b.2[0])));
+        for (at, &(index, a0, a1)) in edges.iter().enumerate() {
+            let right = a0[0].max(a1[0]);
+            for &(other, b0, b1) in &edges[at + 1..] {
+                if b0[0].min(b1[0]) > right {
+                    break;
+                }
+                if other != index
+                    && let Some(x) = crossing_x(a0, a1, b0, b1)
+                {
+                    cuts.push(x);
+                }
+            }
+        }
+        cuts.retain(|x| x.abs() <= room[0]);
+        cuts.sort_unstable_by(f64::total_cmp);
+        cuts.dedup();
+        let mut lines: Vec<f64> = cuts
+            .windows(2)
+            .filter(|pair| pair[1] > pair[0] + SEAM_MM)
+            .map(|pair| (pair[0] + pair[1]) * 0.5)
+            .collect();
+        if lines.is_empty() {
+            lines.push(0.0);
+        }
+        lines.into_iter().any(|x| {
+            let mut spans: Vec<(f64, f64)> = shadows
+                .iter()
+                .filter_map(|shadow| cut_at(shadow, x))
+                .collect();
+            gaps(&mut spans, room[1]).into_iter().any(|y| {
+                let mut point = [0.0; 3];
+                point[j] = x;
+                point[k] = y;
+                !self.inside(point)
+            })
+        })
+    }
+
+    /// Every axis is free, so the box is a point that may sit anywhere in the box of half sizes
+    /// `room`. A surface through that box has the outside just off one of its sides.
+    fn clears_anywhere(&self, room: &[f64; 3], pieces: &Pieces) -> bool {
+        let within = |point: [f64; 3]| (0..3).all(|k| point[k].abs() < room[k]);
+        let mut crossed = false;
+        for (whole, poly) in pieces.each() {
+            let count = poly.len() as f64;
+            let middle = [0, 1, 2].map(|k| poly.iter().map(|point| point[k]).sum::<f64>() / count);
+            if !within(middle) {
+                continue;
+            }
+            crossed = true;
+            let [a, b, c] = *whole;
+            let normal = cross(sub(b, a), sub(c, a));
+            let len = dot(normal, normal).sqrt();
+            if len.is_nan() || len <= 0.0 {
+                continue;
+            }
+            for side in [-0.5 * SEAM_MM, 0.5 * SEAM_MM] {
+                let off = [0, 1, 2].map(|k| middle[k] + normal[k] / len * side);
+                if within(off) && !self.inside(off) {
+                    return true;
+                }
+            }
+        }
+        !crossed && !self.centre_inside()
+    }
+}
+
+/// The lowest and highest of `values`.
+fn span_of(values: impl Iterator<Item = f64>) -> (f64, f64) {
+    values.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+        (low.min(value), high.max(value))
+    })
+}
+
+/// The middle of each gap that `spans` leave between `-end` and `end`. A gap thinner than
+/// [`SEAM_MM`] closes. With no span, the middle itself.
+fn gaps(spans: &mut [(f64, f64)], end: f64) -> Vec<f64> {
+    if spans.is_empty() {
+        return vec![0.0];
+    }
     spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    let filled = |from: f64, to: f64| {
-        let at = (from + to) * 0.5;
-        inside(
-            [0, 1, 2].map(|j| inner.centre[j] + inner.axis[k][j] * at),
-            mesh,
-        )
-    };
-    let mut out: Vec<(f64, f64)> = Vec::new();
-    let mut join = |from: f64, to: f64| match out.last_mut() {
-        Some(last) if from <= last.1 => last.1 = last.1.max(to),
-        _ => out.push((from, to)),
-    };
-    let end = inner.half[k];
+    let mut out = Vec::new();
     let mut at = -end;
     for &(from, to) in spans.iter() {
         if from > at + SEAM_MM {
-            if filled(at, from) {
-                join(at, from);
-            }
-            join(from, to);
-        } else {
-            join(at.min(from), to);
+            out.push((at + from) * 0.5);
         }
         at = at.max(to);
     }
     if end > at + SEAM_MM {
-        if filled(at, end) {
-            join(at, end);
-        }
-    } else {
-        join(at, end);
+        out.push((at + end) * 0.5);
     }
     out
+}
+
+/// Where the segments `a0`–`a1` and `b0`–`b1` cross, along the first axis.
+fn crossing_x(a0: [f64; 2], a1: [f64; 2], b0: [f64; 2], b1: [f64; 2]) -> Option<f64> {
+    let along = [a1[0] - a0[0], a1[1] - a0[1]];
+    let other = [b1[0] - b0[0], b1[1] - b0[1]];
+    let gap = [b0[0] - a0[0], b0[1] - a0[1]];
+    let det = along[0] * other[1] - along[1] * other[0];
+    if det == 0.0 {
+        return None;
+    }
+    let s = (gap[0] * other[1] - gap[1] * other[0]) / det;
+    let u = (gap[0] * along[1] - gap[1] * along[0]) / det;
+    ((0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&u)).then(|| a0[0] + along[0] * s)
+}
+
+/// The span of the second axis where the convex `shadow` meets the line at `x` on the first.
+fn cut_at(shadow: &[[f64; 2]], x: f64) -> Option<(f64, f64)> {
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for (at, &a) in shadow.iter().enumerate() {
+        let b = shadow[(at + 1) % shadow.len()];
+        if a[0] == x {
+            low = low.min(a[1]);
+            high = high.max(a[1]);
+        }
+        if (a[0] < x && b[0] > x) || (a[0] > x && b[0] < x) {
+            let y = a[1] + (b[1] - a[1]) * ((x - a[0]) / (b[0] - a[0]));
+            low = low.min(y);
+            high = high.max(y);
+        }
+    }
+    (low <= high).then_some((low, high))
 }
 
 /// `mm` to the nearest tenth, and at least a tenth when a hit is real but shallower than that.
@@ -384,32 +685,20 @@ fn clip(tri: [[f64; 3]; 3], half: &[f64; 3], poly: &mut Vec<[f64; 3]>, spare: &m
     }
 }
 
-/// Whether a clipped polygon covers any area, rather than a point or a line on the box.
-fn has_area(poly: &[[f64; 3]]) -> bool {
-    if poly.len() < 3 {
-        return false;
-    }
-    let mut area = [0.0; 3];
-    for index in 1..poly.len() - 1 {
-        let part = cross(sub(poly[index], poly[0]), sub(poly[index + 1], poly[0]));
-        area = [0, 1, 2].map(|k| area[k] + part[k]);
-    }
-    dot(area, area) > 1e-18
-}
-
 /// Whether `point` is in the solid: at least two of three rays have a winding number other
 /// than zero.
 fn inside(point: [f64; 3], mesh: &Mesh) -> bool {
     let mut votes = 0;
     for dir in ray_dirs() {
         let mut winding: i64 = 0;
-        for (tri, bound) in mesh.tris.iter().zip(&mesh.bound) {
-            if slab(point, dir, bound)
-                && let Some(side) = crossing(point, dir, tri)
-            {
-                winding += side;
-            }
-        }
+        mesh.each(
+            |bound| slab(point, dir, bound),
+            |tri| {
+                if let Some(side) = crossing(point, dir, tri) {
+                    winding += side;
+                }
+            },
+        );
         if winding != 0 {
             votes += 1;
         }
@@ -671,6 +960,7 @@ fn glb_parts(glb: &[u8]) -> Option<(Value, &[u8])> {
 }
 
 fn emit_mesh(json: &Value, bin: &[u8], mesh: u64, world: &Mat4, out: &mut Vec<Tri>) {
+    let mirrored = dot(world.column(0), cross(world.column(1), world.column(2))) < 0.0;
     let Some(prims) = json
         .get("meshes")
         .and_then(|meshes| meshes.get(mesh as usize))
@@ -706,10 +996,12 @@ fn emit_mesh(json: &Value, bin: &[u8], mesh: u64, world: &Mat4, out: &mut Vec<Tr
             let [Some(a), Some(b), Some(c)] = picked else {
                 continue;
             };
-            let p = [a, b, c].map(|point| {
+            let [a, b, c] = [a, b, c].map(|point| {
                 let placed = world.apply(point);
                 placed.map(|component| component * 1000.0)
             });
+            // A mirrored node turns each face's corners the other way round.
+            let p = if mirrored { [a, c, b] } else { [a, b, c] };
             out.push(Tri { p });
         }
     }
@@ -850,30 +1142,42 @@ mod tests {
         tris
     }
 
-    /// The depths a wall 0.3 mm into a 2 mm cube gives, square and turned, as native code
-    /// computes them.
-    const STRAIGHT_BITS: u64 = 4599075939470750515;
-    const SLANTED_BITS: u64 = 4609277153775458239;
+    /// The depths native code gives for a wall 0.3 mm into a 2 mm cube, square and turned, and
+    /// for a wall 0.5 mm into a sheet, a rod and a cube's middle, where the box's faces meet.
+    const DEPTH_BITS: [u64; 5] = [
+        4599075945483704731,
+        4604976516724844134,
+        4602678821508035379,
+        4602678821508035379,
+        4617653344758084403,
+    ];
 
     #[test]
     fn the_fit_depth_of_a_wall_in_a_box_has_the_same_bits_on_every_target() {
-        let wall = placed_mesh(&solid([0.7, -3.0, -3.0], [3.0, 3.0, 3.0]), &here());
-        let Some(Reach::Depth(straight)) = reach(&cube(), &wall) else {
-            panic!("the wall reaches into the box");
+        let depth = |solid: Obb, mesh: &Mesh| match reach(&solid, mesh) {
+            Some(Reach::Depth(depth)) => depth,
+            other => panic!("{other:?}"),
         };
+        let wall = placed_mesh(&solid([0.7, -3.0, -3.0], [3.0, 3.0, 3.0]), &here());
         let turned = obb_of(
             [-1.0; 3],
             [1.0; 3],
             &Frame::of([0.3, 0.2, 0.1], [10.0, 20.0, 30.0]),
         );
-        let Some(Reach::Depth(slanted)) = reach(&turned, &wall) else {
-            panic!("the wall reaches into the turned box");
-        };
-        assert_eq!(
-            (straight.to_bits(), slanted.to_bits()),
-            (STRAIGHT_BITS, SLANTED_BITS),
-            "{straight} {slanted}"
-        );
+        let edge = placed_mesh(&solid([-9.0, -9.0, -9.0], [-4.5, 9.0, 9.0]), &here());
+        let rod = placed_mesh(&solid([-9.0, -0.3, -0.3], [9.0, 0.3, 0.3]), &here());
+        let got = [
+            depth(cube(), &wall),
+            depth(turned, &wall),
+            depth(obb_of([-5.0, -5.0, -0.1], [5.0, 5.0, 0.1], &here()), &edge),
+            depth(obb_of([-5.0, -0.1, -0.1], [5.0, 0.1, 0.1], &here()), &edge),
+            depth(obb_of([-5.0; 3], [5.0; 3], &here()), &rod),
+        ];
+        assert!((got[0] - 0.3).abs() < 1e-5, "{got:?}");
+        assert!((got[2] - 0.5).abs() < 1e-5, "{got:?}");
+        assert!((got[3] - 0.5).abs() < 1e-5, "{got:?}");
+        assert!((got[4] - 5.3).abs() < 1e-4, "{got:?}");
+        assert_eq!(got.map(f64::to_bits), DEPTH_BITS, "{got:?}");
         let filled = placed_mesh(&solid([-3.0; 3], [3.0; 3]), &here());
         assert_eq!(reach(&cube(), &filled), Some(Reach::Full));
     }
@@ -908,6 +1212,432 @@ mod tests {
         both.extend(inverted);
         assert!(!encloses_nothing(&one));
         assert!(encloses_nothing(&both));
+    }
+
+    /// A box from `min` to `max`, in mm.
+    type Block = ([f64; 3], [f64; 3]);
+
+    fn blocks_mesh(blocks: &[Block]) -> Vec<Tri> {
+        blocks
+            .iter()
+            .flat_map(|(min, max)| solid(*min, *max))
+            .collect()
+    }
+
+    /// The box with half sizes `half` turned by the rows of `axes` and set at `centre`.
+    fn turned(centre: [f64; 3], axes: [[f64; 3]; 3], half: [f64; 3]) -> Vec<Tri> {
+        solid(half.map(|extent| -extent), half)
+            .into_iter()
+            .map(|tri| Tri {
+                p: tri.p.map(|p| {
+                    [0, 1, 2].map(|j| {
+                        centre[j] + axes[0][j] * p[0] + axes[1][j] * p[1] + axes[2][j] * p[2]
+                    })
+                }),
+            })
+            .collect()
+    }
+
+    /// How far a solid that is the union of `blocks` reaches into the body box from `min` to
+    /// `max`, worked out from the blocks alone. The body's faces pull in, an axis whose faces
+    /// meet becomes a sheet anywhere within the pull of both, in the body or, for a skin, past
+    /// it, and every block must then sit off the pulled-in box along one of the three axes,
+    /// which is tried every way. It reads no triangle, so it checks [`reach`] from outside.
+    fn block_reach(min: [f64; 3], max: [f64; 3], blocks: &[Block]) -> Option<Reach> {
+        let centre = [0, 1, 2].map(|k| (min[k] + max[k]) * 0.5);
+        let half = [0, 1, 2].map(|k| (max[k] - min[k]) * 0.5);
+        let blocks: Vec<Block> = blocks
+            .iter()
+            .map(|(lo, hi)| {
+                (
+                    [0, 1, 2].map(|k| lo[k] - centre[k]),
+                    [0, 1, 2].map(|k| hi[k] - centre[k]),
+                )
+            })
+            .collect();
+        let fits = |pull: f64, along: &[usize]| {
+            (0..3).all(|k| {
+                let mine: Vec<(f64, f64)> = blocks
+                    .iter()
+                    .zip(along)
+                    .filter(|(_, axis)| **axis == k)
+                    .map(|(block, _)| (block.0[k], block.1[k]))
+                    .collect();
+                if pull < half[k] {
+                    let (from, to) = (-half[k] + pull, half[k] - pull);
+                    return mine.iter().all(|(lo, hi)| *hi < from || *lo > to);
+                }
+                let room = if half[k] <= MARGIN_MM {
+                    pull - half[k]
+                } else {
+                    (pull - half[k]).min(half[k])
+                };
+                let mut spans = mine;
+                spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut merged: Vec<(f64, f64)> = Vec::new();
+                for (lo, hi) in spans {
+                    match merged.last_mut() {
+                        Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+                        _ => merged.push((lo, hi)),
+                    }
+                }
+                !merged.iter().any(|(lo, hi)| *lo <= -room && *hi >= room)
+            })
+        };
+        let clears = |pull: f64| {
+            let count = u32::try_from(blocks.len()).unwrap();
+            (0..3usize.pow(count)).any(|code| {
+                let along: Vec<usize> = (0..count).map(|i| code / 3usize.pow(i) % 3).collect();
+                fits(pull, &along)
+            })
+        };
+        if clears(MARGIN_MM) {
+            return None;
+        }
+        let mut clear = 2.0 * half.iter().fold(0.0_f64, |most, extent| most.max(*extent));
+        if !clears(clear) {
+            return Some(Reach::Full);
+        }
+        let mut short = MARGIN_MM;
+        for _ in 0..80 {
+            let mid = (short + clear) * 0.5;
+            if clears(mid) {
+                clear = mid;
+            } else {
+                short = mid;
+            }
+        }
+        Some(Reach::Depth(clear))
+    }
+
+    fn agree(a: Option<Reach>, b: Option<Reach>) -> bool {
+        match (a, b) {
+            (Some(Reach::Depth(a)), Some(Reach::Depth(b))) => (a - b).abs() <= 1e-3,
+            (a, b) => a == b,
+        }
+    }
+
+    /// A body box, the solid around it as triangles and as blocks, and the depth it should get.
+    struct Clashing {
+        what: &'static str,
+        body: Block,
+        tris: Vec<Tri>,
+        blocks: Vec<Block>,
+        want: Option<Reach>,
+    }
+
+    fn of_blocks(
+        what: &'static str,
+        body: Block,
+        blocks: &[Block],
+        want: Option<Reach>,
+    ) -> Clashing {
+        Clashing {
+            what,
+            body,
+            tris: blocks_mesh(blocks),
+            blocks: blocks.to_vec(),
+            want,
+        }
+    }
+
+    /// The six slabs of a hollow from `outer` to `inner`.
+    fn shell(outer: Block, inner: Block) -> Vec<Block> {
+        let ((o0, o1), (i0, i1)) = (outer, inner);
+        (0..3)
+            .flat_map(|k| {
+                let mut low = o1;
+                low[k] = i0[k];
+                let mut high = o0;
+                high[k] = i1[k];
+                [(o0, low), (high, o1)]
+            })
+            .collect()
+    }
+
+    fn depth(mm: f64) -> Option<Reach> {
+        Some(Reach::Depth(mm))
+    }
+
+    fn check(cases: &[Clashing]) {
+        for case in cases {
+            let (min, max) = case.body;
+            let got = reach(
+                &obb_of(min, max, &here()),
+                &placed_mesh(&case.tris, &here()),
+            );
+            let blocks = block_reach(min, max, &case.blocks);
+            assert!(
+                agree(got, case.want) && agree(blocks, case.want),
+                "{}: mesh {got:?}, blocks {blocks:?}, want {:?}",
+                case.what,
+                case.want
+            );
+        }
+    }
+
+    #[test]
+    fn a_clash_is_as_deep_as_the_faces_must_pull_in() {
+        let walls = [
+            ([-2.0, -2.0, -2.0], [2.0, 14.0, 14.0]),
+            ([22.0, -2.0, -2.0], [26.0, 14.0, 14.0]),
+        ];
+        let rod = |at: f64| (([2.0, at, at]), [22.0, at + 2.0, at + 2.0]);
+        let column = ([4.0, -2.0, 4.0], [8.0, 8.0, 10.0]);
+        let skin = ([14.0, -2.0, -2.0], [20.0, 18.0, 18.0]);
+        let cube = ([0.0; 3], [20.0; 3]);
+        let pocket = ([-5.0; 3], [25.0; 3]);
+        let hollow_of = |outer: Block, inner: Block| hollow(outer, inner);
+        check(&[
+            of_blocks(
+                "an L 0.2 mm into two faces of a cube",
+                ([0.0; 3], [10.0; 3]),
+                &[
+                    ([-5.0, -5.0, -5.0], [0.2, 15.0, 15.0]),
+                    ([-5.0, -5.0, -5.0], [15.0, 15.0, 0.2]),
+                ],
+                depth(0.2),
+            ),
+            of_blocks(
+                "the same L into a 40 by 20 by 18 box",
+                ([0.0; 3], [40.0, 20.0, 18.0]),
+                &[
+                    ([-5.0, -5.0, -5.0], [0.2, 25.0, 23.0]),
+                    ([-5.0, -5.0, -5.0], [45.0, 25.0, 0.2]),
+                ],
+                depth(0.2),
+            ),
+            of_blocks(
+                "two rails 0.2 mm into a board's long sides",
+                ([0.0; 3], [128.0, 20.0, 1.6]),
+                &[
+                    ([2.0, -5.0, -5.0], [126.0, 0.2, 5.0]),
+                    ([2.0, 19.8, -5.0], [126.0, 25.0, 5.0]),
+                ],
+                depth(0.2),
+            ),
+            of_blocks(
+                "two tabs 0.2 mm into opposite ends",
+                ([0.0; 3], [40.0, 20.0, 10.0]),
+                &[
+                    ([-5.0, 0.0, -5.0], [0.2, 5.0, 15.0]),
+                    ([39.8, 15.0, -5.0], [45.0, 20.0, 15.0]),
+                ],
+                depth(0.2),
+            ),
+            of_blocks(
+                "a 0.2 mm graze and an 8 mm boss",
+                cube,
+                &[
+                    ([-5.0, -5.0, -5.0], [0.2, 25.0, 25.0]),
+                    ([8.0, 12.0, 8.0], [12.0, 25.0, 12.0]),
+                ],
+                depth(8.0),
+            ),
+            of_blocks(
+                "two plates inside a cube",
+                cube,
+                &[
+                    ([1.0, -5.0, -5.0], [1.5, 25.0, 25.0]),
+                    ([18.5, -5.0, -5.0], [19.0, 25.0, 25.0]),
+                ],
+                depth(1.5),
+            ),
+            Clashing {
+                what: "a pocket 0.2 mm too small on every side",
+                body: cube,
+                tris: hollow_of(pocket, ([0.2; 3], [19.8; 3])),
+                blocks: shell(pocket, ([0.2; 3], [19.8; 3])),
+                want: depth(0.2),
+            },
+            of_blocks(
+                "two end walls and a rod through the middle",
+                ([0.0; 3], [24.0, 12.0, 12.0]),
+                &[walls[0], walls[1], rod(5.0)],
+                depth(7.0),
+            ),
+            of_blocks(
+                "a body in the empty corner beside them",
+                ([10.0, 0.5, 0.5], [14.0, 2.0, 2.0]),
+                &[walls[0], walls[1], rod(5.0)],
+                None,
+            ),
+            of_blocks(
+                "end walls and a rod off the middle",
+                ([0.0; 3], [24.0, 12.0, 12.0]),
+                &[walls[0], walls[1], rod(0.5)],
+                depth(2.5),
+            ),
+            of_blocks(
+                "the same in a body 7 mm thick",
+                ([0.0; 3], [24.0, 9.0, 7.0]),
+                &[walls[0], walls[1], rod(0.5)],
+                depth(2.5),
+            ),
+            of_blocks(
+                "a 1 mm rod through a 20 mm cube",
+                ([-10.0; 3], [10.0; 3]),
+                &[([-30.0, -0.5, -0.5], [30.0, 0.5, 0.5])],
+                depth(10.5),
+            ),
+            of_blocks(
+                "a column 8 mm into a cube",
+                ([0.0; 3], [16.0; 3]),
+                &[column],
+                depth(8.0),
+            ),
+            of_blocks(
+                "that column and a 2 mm skin",
+                ([0.0; 3], [16.0; 3]),
+                &[column, skin],
+                depth(8.0),
+            ),
+            of_blocks(
+                "a body whose middle is on the solid's face",
+                ([8.0, -2.0, -2.0], [12.0, 2.0, 2.0]),
+                &[([-20.0; 3], [10.0, 20.0, 20.0])],
+                depth(2.0),
+            ),
+            Clashing {
+                what: "a body in a hollow's void",
+                body: ([-4.0; 3], [4.0; 3]),
+                tris: hollow_of(([-30.0; 3], [30.0; 3]), ([-10.0; 3], [10.0; 3])),
+                blocks: shell(([-30.0; 3], [30.0; 3]), ([-10.0; 3], [10.0; 3])),
+                want: None,
+            },
+            Clashing {
+                what: "a body from a hollow's void into its wall",
+                body: ([0.0, -2.0, -2.0], [20.0, 2.0, 2.0]),
+                tris: hollow_of(([-30.0; 3], [30.0; 3]), ([-10.0; 3], [10.0; 3])),
+                blocks: shell(([-30.0; 3], [30.0; 3]), ([-10.0; 3], [10.0; 3])),
+                want: depth(10.0),
+            },
+            of_blocks(
+                "a wall 5 mm into a board's edge",
+                ([0.0; 3], [60.0, 25.0, 1.6]),
+                &[([-5.0, -5.0, -5.0], [5.0, 30.0, 10.0])],
+                depth(5.0),
+            ),
+            of_blocks(
+                "a ledge 1 mm up into a board's underside",
+                ([0.0; 3], [60.0, 25.0, 1.6]),
+                &[([-5.0, -5.0, -5.0], [3.0, 30.0, 1.0])],
+                depth(1.0),
+            ),
+            of_blocks(
+                "a body buried in a slab",
+                ([0.0; 3], [10.0, 10.0, 5.0]),
+                &[([-50.0, -50.0, -10.0], [50.0, 50.0, 10.0])],
+                Some(Reach::Full),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_single_solid_l_reaches_as_far_as_its_two_blocks() {
+        // The L's outline across X and Z, run along Y, with its two caps cut into four
+        // triangles each.
+        let outline = [
+            [-5.0, -5.0],
+            [15.0, -5.0],
+            [15.0, 0.2],
+            [0.2, 0.2],
+            [0.2, 15.0],
+            [-5.0, 15.0],
+        ];
+        let at = |[x, z]: [f64; 2], y: f64| [x, y, z];
+        let mut tris = Vec::new();
+        for (index, &a) in outline.iter().enumerate() {
+            let b = outline[(index + 1) % outline.len()];
+            tris.push(Tri {
+                p: [at(a, -5.0), at(b, 15.0), at(b, -5.0)],
+            });
+            tris.push(Tri {
+                p: [at(a, -5.0), at(a, 15.0), at(b, 15.0)],
+            });
+        }
+        for [i, j, k] in [[0, 1, 2], [0, 2, 3], [0, 3, 5], [3, 4, 5]] {
+            let [a, b, c] = [outline[i], outline[j], outline[k]];
+            tris.push(Tri {
+                p: [at(a, -5.0), at(b, -5.0), at(c, -5.0)],
+            });
+            tris.push(Tri {
+                p: [at(a, 15.0), at(c, 15.0), at(b, 15.0)],
+            });
+        }
+        assert_eq!(open_edges(&tris), 0);
+        assert!(!encloses_nothing(&tris));
+        check(&[Clashing {
+            what: "one closed L 0.2 mm into two faces of a cube",
+            body: ([0.0; 3], [10.0; 3]),
+            tris,
+            blocks: vec![
+                ([-5.0, -5.0, -5.0], [0.2, 15.0, 15.0]),
+                ([-5.0, -5.0, -5.0], [15.0, 15.0, 0.2]),
+            ],
+            want: depth(0.2),
+        }]);
+    }
+
+    #[test]
+    fn a_rod_across_a_cube_from_corner_to_corner_is_not_the_cube_filled() {
+        let third = 1.0 / 3.0_f64.sqrt();
+        let along = [third; 3];
+        let across = [FRAC_1_SQRT_2, -FRAC_1_SQRT_2, 0.0];
+        let up = [1.0, 1.0, -2.0].map(|v: f64| v / 6.0_f64.sqrt());
+        let body = obb_of([0.0; 3], [20.0; 3], &here());
+        // The cube's middle is in the rod, so the depth runs past the middle until a cube
+        // about it pokes out of the rod: 10 + 0.2 / (4 / sqrt(6)) mm.
+        for (off, want) in [(0.0, 10.122_474), (2.0, 8.897_730)] {
+            let centre = [0, 1, 2].map(|k| 10.0 + up[k] * off);
+            let rod = turned(centre, [along, across, up], [20.0, 0.2, 0.2]);
+            let got = reach(&body, &placed_mesh(&rod, &here()));
+            assert!(
+                matches!(got, Some(Reach::Depth(mm)) if (mm - want).abs() < 1e-3),
+                "{off} mm off the middle: {got:?}, want {want}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_clash_says_how_deep_it_is_in_its_line() {
+        let walls_and = |rod: Block| {
+            mesh_glb(&[blocks_mesh(&[
+                ([-2.0, -2.0, -2.0], [2.0, 14.0, 14.0]),
+                ([22.0, -2.0, -2.0], [26.0, 14.0, 14.0]),
+                rod,
+            ])])
+        };
+        let body = body_glb([0.0; 3], [24.0, 12.0, 12.0]);
+        assert_eq!(
+            scene_of(
+                &walls_and(([2.0, 5.0, 5.0], [22.0, 7.0, 7.0])),
+                &block(),
+                Some(&body)
+            ),
+            vec!["scene.fit: `block` cuts 7.0 mm into `case`".to_string()]
+        );
+        let corner = body_glb([10.0, 0.5, 0.5], [14.0, 2.0, 2.0]);
+        assert_eq!(
+            scene_of(
+                &walls_and(([2.0, 5.0, 5.0], [22.0, 7.0, 7.0])),
+                &block(),
+                Some(&corner)
+            ),
+            Vec::<String>::new()
+        );
+        let rod = mesh_glb(&[solid([-30.0, -0.5, -0.5], [30.0, 0.5, 0.5])]);
+        let room = part(
+            "block",
+            r#""keepouts": { "room": { "box": [[-10, -10, -10], [10, 10, 10]] } }"#,
+        );
+        assert_eq!(
+            scene_of(&rod, &room, Some(&body_glb([-10.0; 3], [10.0; 3]))),
+            vec![
+                "scene.keepout: `case` reaches 10.5 mm into `block`'s keepout `room`".to_string(),
+                "scene.fit: `block` cuts 10.5 mm into `case`".to_string()
+            ]
+        );
     }
 
     /// `groups` in mm, each a child node's mesh under a root `root`, written as a GLB whose
@@ -1004,23 +1734,33 @@ mod tests {
 
     /// A body box from `min` to `max` mm, as the overlap lint reads accessor bounds.
     fn body_glb(min: [f64; 3], max: [f64; 3]) -> Vec<u8> {
+        bodies_glb(&[(min, max)])
+    }
+
+    /// One body node for each of `boxes`, in mm.
+    fn bodies_glb(boxes: &[Block]) -> Vec<u8> {
         let metres = |point: [f64; 3]| point.map(|component| component / 1000.0);
+        let count = boxes.len();
         let mut chunk = serde_json::to_vec(&serde_json::json!({
             "scene": 0,
             "scenes": [{ "nodes": [0] }],
-            "nodes": [
-                { "rotation": TURN, "children": [1] },
-                { "mesh": 0 }
-            ],
-            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
-            "accessors": [{
-                "bufferView": 0,
-                "componentType": 5126,
-                "count": 1,
-                "type": "VEC3",
-                "min": metres(min),
-                "max": metres(max)
-            }],
+            "nodes": std::iter::once(serde_json::json!({ "rotation": TURN, "children": (1..=count).collect::<Vec<_>>() }))
+                .chain((0..count).map(|mesh| serde_json::json!({ "mesh": mesh })))
+                .collect::<Vec<_>>(),
+            "meshes": (0..count)
+                .map(|at| serde_json::json!({ "primitives": [{ "attributes": { "POSITION": at } }] }))
+                .collect::<Vec<_>>(),
+            "accessors": boxes
+                .iter()
+                .map(|(min, max)| serde_json::json!({
+                    "bufferView": 0,
+                    "componentType": 5126,
+                    "count": 1,
+                    "type": "VEC3",
+                    "min": metres(*min),
+                    "max": metres(*max)
+                }))
+                .collect::<Vec<_>>(),
             "bufferViews": [{ "buffer": 0, "byteLength": 12 }]
         }))
         .unwrap();
@@ -1186,13 +1926,14 @@ mod tests {
     }
 
     #[test]
-    fn a_keepout_crossed_at_both_ends_shows_how_far_each_end_reaches() {
+    fn a_keepout_crossed_at_both_ends_is_as_deep_as_its_faces_must_pull_in() {
         let room = part(
             "block",
             r#""keepouts": { "window": { "box": [[0, 0, 0], [40, 20, 10]] } }"#,
         );
-        // Two strips of a plate run across the window's ends, and a boss on one strip stops
-        // short of every face.
+        // Two strips of a plate run across the window's ends 2 to 4 mm up its floor, and a
+        // boss on one strip stops short of every face. With every face 4 mm in, the floor is
+        // over the strips and the end is past the boss.
         let strips = mesh_glb(&[
             solid([-5.0, -5.0, 2.0], [5.0, 25.0, 4.0]),
             solid([35.0, -5.0, 2.0], [45.0, 25.0, 4.0]),
@@ -1201,7 +1942,7 @@ mod tests {
         assert_eq!(
             scene_of(&strips, &room, None),
             vec![
-                "scene.keepout: `case` reaches 5.0 mm into `block`'s keepout `window`".to_string()
+                "scene.keepout: `case` reaches 4.0 mm into `block`'s keepout `window`".to_string()
             ]
         );
     }
@@ -1337,6 +2078,184 @@ mod tests {
     }
 
     #[test]
+    fn a_mirrored_node_beside_its_twin_still_encloses_its_volume() {
+        let half = [solid([5.0, -10.0, -10.0], [15.0, 10.0, 10.0])];
+        let twins = glb_with_root(
+            &half,
+            serde_json::json!({ "rotation": TURN, "children": [1, 2] }),
+            &[serde_json::json!({ "mesh": 0, "scale": [-1.0, 1.0, 1.0] })],
+        );
+        assert_eq!(
+            scene_of(&twins, &block(), Some(&body_glb([-2.0; 3], [2.0; 3]))),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            scene_of(
+                &twins,
+                &block(),
+                Some(&body_glb([-12.0, -2.0, -2.0], [-8.0, 2.0, 2.0]))
+            ),
+            vec!["scene.fit: `block` is inside `case`'s solid".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_rib_through_a_skin_is_as_deep_as_it_reaches_past_the_skin() {
+        // A label 0.02 mm thick on a body, and a rib that runs across it and stops 0.3 mm under
+        // the label's face, 0.28 mm into the body.
+        let labelled = bodies_glb(&[
+            ([0.0; 3], [20.0, 20.0, 5.0]),
+            ([5.0, 5.0, 5.0], [15.0, 15.0, 5.02]),
+        ]);
+        let rib = |bottom: f64| mesh_glb(&[solid([8.0, -5.0, bottom], [12.0, 25.0, 30.0])]);
+        assert_eq!(
+            scene_of(&rib(4.72), &block(), Some(&labelled)),
+            vec!["scene.fit: `block` cuts 0.3 mm into `case`".to_string()]
+        );
+        assert_eq!(
+            scene_of(&rib(5.02), &block(), Some(&labelled)),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            scene_of(&rib(4.99), &block(), Some(&labelled)),
+            Vec::<String>::new()
+        );
+        // A thin body cut through away from its middle, by a wall too tall to slide off.
+        assert_eq!(
+            scene_of(
+                &mesh_glb(&[solid([-5.0, -5.0, -50.0], [6.0, 25.0, 50.0])]),
+                &block(),
+                Some(&body_glb([0.0; 3], [20.0, 20.0, 0.02]))
+            ),
+            vec!["scene.fit: `block` cuts 6.0 mm into `case`".to_string()]
+        );
+        // A face with no thickness holds no volume, and a solid that cuts it away from its
+        // middle cuts the body under it.
+        let printed = bodies_glb(&[
+            ([0.0; 3], [20.0, 20.0, 1.6]),
+            ([2.0, 2.0, 1.62], [18.0, 18.0, 1.62]),
+        ]);
+        assert_eq!(
+            scene_of(
+                &mesh_glb(&[solid([5.0, 5.0, 1.62], [8.0, 8.0, 30.0])]),
+                &block(),
+                Some(&printed)
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            scene_of(
+                &mesh_glb(&[solid([-5.0, -5.0, -5.0], [4.0, 25.0, 30.0])]),
+                &block(),
+                Some(&printed)
+            ),
+            vec!["scene.fit: `block` cuts 4.0 mm into `case`".to_string()]
+        );
+    }
+
+    /// A scene of `case`, a `fit: "mesh"` part with a mount `m1` at the origin, and `block`
+    /// mounted on it.
+    fn mounted_on_case(case_glb: &[u8], block: &str, block_glb: &[u8]) -> Vec<String> {
+        let scene = r#"{
+            "format": 5,
+            "parts": {
+                "case": { "type": "case" },
+                "block": { "type": "block" },
+                "supply": { "type": "supply", "voltage": "5" }
+            },
+            "layout": {
+                "case": { "at": [0, 0, 0] },
+                "block": { "mount": "case.m1" },
+                "supply": { "at": [500, 0, 0] }
+            },
+            "ground": "supply.neg"
+        }"#;
+        let case = part(
+            "case",
+            r#""fit": "mesh", "mounts": { "m1": { "at": [0, 0, 0] } }"#,
+        );
+        fit_lines(
+            &Files::memory([
+                ("proj/scene.jsonc", scene.as_bytes().to_vec()),
+                ("proj/parts/case/part.jsonc", case.into_bytes()),
+                ("proj/parts/case/case.glb", case_glb.to_vec()),
+                ("proj/parts/block/part.jsonc", block.as_bytes().to_vec()),
+                ("proj/parts/block/block.glb", block_glb.to_vec()),
+                ("proj/parts/supply/part.jsonc", SUPPLY.as_bytes().to_vec()),
+            ]),
+            Path::new("proj/scene.jsonc"),
+        )
+    }
+
+    #[test]
+    fn a_part_mounted_on_the_case_touches_it_only_at_the_mount() {
+        let room = part(
+            "block",
+            r#""keepouts": { "win": { "box": [[0, 0, 0], [10, 10, 10]] } }"#,
+        );
+        let body = body_glb([0.0; 3], [10.0; 3]);
+        let floor = mesh_glb(&[solid([-50.0, -50.0, -10.0], [50.0, 50.0, 0.0])]);
+        assert_eq!(mounted_on_case(&floor, &room, &body), Vec::<String>::new());
+        let buried = mesh_glb(&[solid([-50.0; 3], [50.0; 3])]);
+        assert_eq!(
+            mounted_on_case(&buried, &room, &body),
+            vec![
+                "scene.keepout: `case` fills `block`'s keepout `win`".to_string(),
+                "scene.fit: `block` is inside `case`'s solid".to_string()
+            ]
+        );
+    }
+
+    /// Every fit line of a servo with a printed arm on its horn, the arm's mesh `arm_glb`.
+    fn arm_on_servo(arm_glb: &[u8]) -> Vec<String> {
+        let scene = r#"{
+            "format": 5,
+            "parts": { "servo": { "type": "test-servo" }, "arm": { "type": "test-arm" } },
+            "layout": { "servo": { "at": [0, 0, 0] }, "arm": { "mount": "servo.horn" } },
+            "ground": "servo.GND"
+        }"#;
+        let arm = r#"{
+            "format": 13, "part": "test-arm", "version": "0.1.0", "title": "Test arm", "license": "MIT OR Apache-2.0",
+            "fit": "mesh"
+        }"#;
+        let files = Files::memory([
+            ("proj/scene.jsonc", scene.as_bytes().to_vec()),
+            (
+                "proj/parts/test-servo/part.jsonc",
+                include_bytes!("../../tests/fixtures/mechanics/parts/test-servo/part.jsonc")
+                    .to_vec(),
+            ),
+            (
+                "proj/parts/test-servo/test-servo.glb",
+                include_bytes!("../../tests/fixtures/mechanics/parts/test-servo/test-servo.glb")
+                    .to_vec(),
+            ),
+            (
+                "proj/parts/test-servo/test-servo.anchors.json",
+                include_bytes!(
+                    "../../tests/fixtures/mechanics/parts/test-servo/test-servo.anchors.json"
+                )
+                .to_vec(),
+            ),
+            ("proj/parts/test-arm/part.jsonc", arm.as_bytes().to_vec()),
+            ("proj/parts/test-arm/test-arm.glb", arm_glb.to_vec()),
+        ]);
+        fit_lines(&files, Path::new("proj/scene.jsonc"))
+    }
+
+    #[test]
+    fn a_printed_arm_on_a_horn_is_checked_against_its_servo() {
+        // The arm's origin is on the horn's top face.
+        let flat = mesh_glb(&[solid([-4.0, -4.0, 0.0], [4.0, 60.0, 3.0])]);
+        assert_eq!(arm_on_servo(&flat), Vec::<String>::new());
+        let around = mesh_glb(&[solid([-100.0; 3], [100.0; 3])]);
+        assert_eq!(
+            arm_on_servo(&around),
+            vec!["scene.fit: `servo` is inside `arm`'s solid".to_string()]
+        );
+    }
+
+    #[test]
     fn a_part_with_no_pins_is_not_a_missing_model() {
         let scene = r#"{
             "format": 1,
@@ -1464,7 +2383,18 @@ mod tests {
     /// catalog from disk, with `edits` over it.
     #[cfg(not(target_arch = "wasm32"))]
     fn lint_lines(name: &str, scene: String, edits: Vec<(PathBuf, Arc<[u8]>)>) -> Vec<String> {
-        let path = repo().join("blocks/devkitc-wifi-ntp-clock").join(name);
+        lint_in("devkitc-wifi-ntp-clock", name, scene, edits)
+    }
+
+    /// [`lint_lines`] for a scene in the Block `block`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn lint_in(
+        block: &str,
+        name: &str,
+        scene: String,
+        edits: Vec<(PathBuf, Arc<[u8]>)>,
+    ) -> Vec<String> {
+        let path = repo().join("blocks").join(block).join(name);
         let mut files = vec![(path.clone(), Arc::<[u8]>::from(scene.into_bytes()))];
         files.extend(edits);
         match crate::lint(&Files::over_disk(files), &path) {
@@ -1474,6 +2404,84 @@ mod tests {
                 .collect(),
             Err(err) => panic!("the scene did not read: {err:#?}"),
         }
+    }
+
+    /// Every fit and keepout line of the catalog part `kind`, its layout entry `place`, in a
+    /// printed case whose solid is `blocks`. An Uno runs the button Block's firmware.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn catalog_fit(kind: &str, place: &str, blocks: &[Block]) -> Vec<String> {
+        let firmware = if kind == "uno-board" {
+            r#", "firmware": "build/button.ino.hex""#
+        } else {
+            ""
+        };
+        let scene = format!(
+            r#"{{
+              "format": 4,
+              "parts": {{
+                "it": {{ "type": "{kind}"{firmware} }},
+                "case": {{ "type": "case" }},
+                "supply": {{ "type": "supply", "voltage": "5" }}
+              }},
+              "layout": {{
+                "it": {{ {place} }},
+                "case": {{ "at": [0, 0, 0] }},
+                "supply": {{ "at": [500, 0, 0] }}
+              }},
+              "ground": "supply.neg"
+            }}"#
+        );
+        let mut edits: Vec<(PathBuf, Arc<[u8]>)> = printed(mesh_glb(&[blocks_mesh(blocks)])).into();
+        edits.push((
+            repo().join("parts/supply/part.jsonc"),
+            Arc::from(SUPPLY.as_bytes()),
+        ));
+        lint_in("uno-button-led", "fit.jsonc", scene, edits)
+            .into_iter()
+            .filter(|line| line.starts_with("scene.fit") || line.starts_with("scene.keepout"))
+            .collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_legend_printed_flat_on_a_board_is_not_its_body() {
+        // The Uno's legend lies 0.02 mm over its board at z 1.62, the breadboard's at z 8.52,
+        // under its 0.05 mm top skin.
+        let up = r#""at": [0, 0, 0]"#;
+        let face_down = r#""at": [0, 0, 1.62], "rotate": [180, 0, 0]"#;
+        let cut = |mm: &str| vec![format!("scene.fit: `it` cuts {mm} mm into `case`")];
+        assert_eq!(
+            catalog_fit("uno-board", up, &[([5.0, -3.0, 1.62], [11.0, 3.0, 20.0])]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            catalog_fit(
+                "uno-board",
+                face_down,
+                &[([5.0, -3.0, -10.0], [11.0, 3.0, 0.0])]
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            catalog_fit("uno-board", up, &[([5.0, -3.0, 1.1], [11.0, 3.0, 20.0])]),
+            cut("0.5")
+        );
+        assert_eq!(
+            catalog_fit(
+                "breadboard-400",
+                up,
+                &[([8.0, 8.0, 8.52], [14.0, 14.0, 20.0])]
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            catalog_fit(
+                "breadboard-400",
+                up,
+                &[([8.0, 8.0, 8.05], [14.0, 14.0, 20.0])]
+            ),
+            cut("0.5")
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1613,13 +2621,13 @@ mod tests {
                 clock("case-window.glb", BOARD_AT),
             ),
             (
-                vec!["scene.fit: `board` cuts 3.0 mm into `case`".to_string()],
+                vec!["scene.fit: `board` cuts 5.7 mm into `case`".to_string()],
                 vec!["scene.fit: `board` cuts 1.5 mm into `case`".to_string()],
                 vec![
                     "scene.keepout: `case` reaches 1.0 mm into `usb`'s keepout `plug`".to_string()
                 ],
                 vec![
-                    "scene.keepout: `case` reaches 5.0 mm into `matrix`'s keepout `window`"
+                    "scene.keepout: `case` reaches 2.5 mm into `matrix`'s keepout `window`"
                         .to_string()
                 ],
             )

@@ -623,12 +623,6 @@ fn overlap(s: &Scope, out: &mut Findings) {
     }
 }
 
-/// A part mounted on another rests on it, so the pair is not a fit against each other.
-fn mounted_together(s: &Scope, a: usize, b: usize) -> bool {
-    let hangs = |from, onto| s.circuit.mounted.get(&from).is_some_and(|m| m.top == onto);
-    hangs(a, b) || hangs(b, a)
-}
-
 fn keepouts_under(
     circuit: &Circuit,
     inst: usize,
@@ -726,9 +720,10 @@ fn unread(name: &str, why: fit::Unread) -> String {
 }
 
 /// `fit: "mesh"` parts: no mesh surface in another part's keepout, and no other part's body
-/// inside the mesh. Left out: a part mounted on the mesh part or the part it hangs from, the
-/// cable of a mated pair, and the body of another `fit: "mesh"` part, since boxes are no
-/// measure of a printed shape. Every keepout is still checked.
+/// inside the mesh. A part mounted on the mesh part, or that the mesh part hangs from, is checked
+/// too: it touches only at the mount, and a touch is a fit. Left out: the cable of a mated pair,
+/// and the body of another `fit: "mesh"` part, since boxes are no measure of a printed shape.
+/// Every keepout is still checked.
 fn mesh_fit(s: &Scope, out: &mut Findings) {
     let meshes: Vec<usize> = s
         .placed
@@ -793,7 +788,7 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
         }
         let world = fit::placed_mesh(local, &Frame::placed(mesh.placement));
         for other in &s.placed {
-            if other.id == mesh.id || mounted_together(s, mesh.id, other.id) {
+            if other.id == mesh.id {
                 continue;
             }
             if other.part.mech.fit.is_none() && !cables.contains(&other.id) {
