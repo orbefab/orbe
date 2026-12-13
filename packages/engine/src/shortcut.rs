@@ -1706,7 +1706,7 @@ impl Measuring {
             last: row,
             last_at: at,
         };
-        // The restart solve is no sample the ratings take.
+        // The restart solve lasts no time, so it puts no heat in a sustained rating.
         measuring.take(at, restart, post, None);
         measuring
     }
