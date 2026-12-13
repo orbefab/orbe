@@ -66,9 +66,9 @@
 //! The coil must swing by 0.2 V from the start of that latest cycle to now, and within the
 //! last 17 ms, so a coil whose supply is cut or whose circuit is open reads 0 within 17 ms of
 //! its last swing, whatever the pins keep doing. A pin that has not rested moved within those
-//! 17 ms, so a coil it still drives swings there. Play probes the coil every 20 us and keeps
-//! its average between probes too, so a pulse narrower than that still moves it. A pitch
-//! above 20 kHz is not heard and reads 0.
+//! 17 ms, so a coil it still drives swings there. Play notes the coil on every step the engine
+//! accepts, and keeps its average between notes too. Each pin edge lands a step, so a pulse of
+//! any width moves it. A pitch above 20 kHz is not heard and reads 0.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

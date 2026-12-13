@@ -1015,6 +1015,15 @@ impl Session {
         }
     }
 
+    /// Whether the session stands on its last accepted step, or has ended. There [`Self::probe`]
+    /// reads that step's row and solves nothing. Between steps it solves the columns at `now`.
+    pub fn on_step(&self) -> bool {
+        match &self.state {
+            State::Running { accepted, now, .. } => *now == accepted.at,
+            State::Ended { .. } => true,
+        }
+    }
+
     /// The world's schedules, with each change `set` appended.
     pub fn world(&self) -> &crate::world::World {
         self.circuit.netlist.world()
