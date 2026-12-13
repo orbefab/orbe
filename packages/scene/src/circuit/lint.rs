@@ -760,7 +760,12 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
             Some(Ok(_)) => None,
         };
         if let Some(problem) = problem {
-            out.push(Code::Lint(Lint::Fit), mesh_span, problem, shape_hint.into());
+            out.push(
+                Code::Lint(Lint::FitUnchecked),
+                mesh_span,
+                problem,
+                shape_hint.into(),
+            );
             continue;
         }
         let Some(Ok(local)) = read else {
@@ -769,7 +774,7 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
         let open = fit::open_edges(local);
         if open > 0 {
             out.push(
-                Code::Lint(Lint::Fit),
+                Code::Lint(Lint::FitUnchecked),
                 mesh_span,
                 format!(
                     "`{mesh_name}`'s mesh is open at {open} edges, so a part inside its solid can go unfound"
@@ -778,7 +783,7 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
             );
         } else if fit::encloses_nothing(local) {
             out.push(
-                Code::Lint(Lint::Fit),
+                Code::Lint(Lint::FitUnchecked),
                 mesh_span,
                 format!(
                     "`{mesh_name}`'s mesh encloses no volume, as when each face is drawn both ways, so a part inside it can go unfound"
@@ -839,25 +844,49 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
                 &mut keepouts,
             );
             for (owner, name, solid) in keepouts {
-                let message = match fit::reach(&solid, &world) {
+                let (message, hint) = match fit::reach(&solid, &world) {
                     None => continue,
-                    Some(fit::Reach::Depth(depth)) => format!(
-                        "`{mesh_name}` reaches {:.1} mm into `{owner}`'s keepout `{name}`",
-                        fit::shown(depth)
-                    ),
-                    Some(fit::Reach::Full) => {
-                        format!("`{mesh_name}` fills `{owner}`'s keepout `{name}`")
+                    Some(fit::Reach::Depth(depth)) => {
+                        let shown = fit::shown(depth);
+                        let (faces, count) = face_names(fit::faces(&solid, &world, depth));
+                        let those = if count == 1 {
+                            "that face"
+                        } else {
+                            "those faces"
+                        };
+                        (
+                            format!(
+                                "`{mesh_name}` reaches {shown:.1} mm in from the {faces} of `{owner}`'s keepout `{name}`"
+                            ),
+                            format!(
+                                "cut `{mesh_name}` back so none of it is in the keepout within {shown:.1} mm of {those}, rebuild the case from `orbe layout --json`, or move `{owner}`"
+                            ),
+                        )
                     }
+                    Some(fit::Reach::Full) => (
+                        format!("`{mesh_name}` fills `{owner}`'s keepout `{name}`"),
+                        format!("rebuild the case from `orbe layout --json`, or move `{owner}`"),
+                    ),
                 };
-                out.push(
-                    Code::Lint(Lint::Keepout),
-                    mesh_span,
-                    message,
-                    format!("rebuild the case from `orbe layout --json`, or move `{owner}`"),
-                );
+                out.push(Code::Lint(Lint::Keepout), mesh_span, message, hint);
             }
         }
     }
+}
+
+/// The faces [`fit::faces`] marks, in the keepout's own frame, as "-Z face" or "-X and -Z
+/// faces", and how many there are.
+fn face_names(faces: [[bool; 2]; 3]) -> (String, usize) {
+    const NAMES: [[&str; 2]; 3] = [["-X", "+X"], ["-Y", "+Y"], ["-Z", "+Z"]];
+    let names: Vec<&str> = (0..3)
+        .flat_map(|k| {
+            (0..2)
+                .filter(move |&side| faces[k][side])
+                .map(move |side| NAMES[k][side])
+        })
+        .collect();
+    let noun = if names.len() == 1 { "face" } else { "faces" };
+    (format!("{} {noun}", and_list(&names)), names.len())
 }
 
 fn scene_top(s: &Scope, inst: usize) -> Option<usize> {

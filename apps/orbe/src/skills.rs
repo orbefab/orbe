@@ -428,7 +428,7 @@ mod tests {
             | Lint::CoveredHole
             | Lint::Overlap => Some(Code::Lint(lint).as_str()),
             // These read a part format no release reads yet, so the skill lists them when it does.
-            Lint::Keepout | Lint::Fit | Lint::MovingWire => None,
+            Lint::Keepout | Lint::Fit | Lint::FitUnchecked | Lint::MovingWire => None,
         };
         let rules: std::collections::BTreeSet<&str> = [
             Lint::Unplaced,

@@ -6,13 +6,17 @@
 //! a wall 5 mm into a board's edge is 5 mm deep, not half the board's thickness. A skin no
 //! thicker than two margins, such as a printed label or a display's glass, has no inside to
 //! measure, so its sheet may also sit past its faces, and a rib pressed through it is as deep as
-//! it reaches past the skin's outer face. A clash no deeper than [`MARGIN_MM`] is a touch.
+//! it reaches past the skin's outer face. A clash no deeper than [`MARGIN_MM`] is a touch. A box
+//! is filled only when no pull clears it, so a skin is never filled, and a body that sticks out
+//! of the solid by any more than a seam reads as deep as the pull that frees that part of it.
 //!
 //! Whether a pulled-in box clears is exact. The mesh's triangles are clipped to it, and where no
 //! surface crosses it, one point shows whether the solid fills it. A point is inside the solid
-//! by the winding number of three rays, so a face drawn twice still counts once. The depth is
-//! halved down to [`DEPTH_TOLERANCE_MM`]. The tests use add, subtract, multiply, divide, compare
-//! and `sqrt`, which IEEE 754 rounds the same on every target.
+//! by the winding number of three rays, so a face drawn twice still counts once, and closed
+//! shells that overlap count as one solid. A triangle whose corners lie on one line bounds
+//! nothing and is left out. The depth is halved down to [`DEPTH_TOLERANCE_MM`]. The tests use
+//! add, subtract, multiply, divide, compare and `sqrt`, which IEEE 754 rounds the same on every
+//! target.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -263,8 +267,8 @@ fn grow(bound: &[Aabb]) -> (Vec<Branch>, Vec<usize>) {
 }
 
 impl Mesh {
-    /// Calls `visit` with each triangle whose bounds `hits` takes.
-    fn each(&self, hits: impl Fn(&Aabb) -> bool, mut visit: impl FnMut(&Tri)) {
+    /// Calls `visit` with each triangle whose bounds `hits` takes, and its index.
+    fn each(&self, hits: impl Fn(&Aabb) -> bool, mut visit: impl FnMut(usize, &Tri)) {
         if self.tree.is_empty() {
             return;
         }
@@ -282,7 +286,7 @@ impl Mesh {
                 Below::Leaf(from, to) => {
                     for &index in &self.order[from..to] {
                         if hits(&self.bound[index]) {
-                            visit(&self.tris[index]);
+                            visit(index, &self.tris[index]);
                         }
                     }
                 }
@@ -297,20 +301,12 @@ pub(super) fn reach(solid: &Obb, mesh: &Mesh) -> Option<Reach> {
     if misses(&obb_bounds(solid), &mesh.all) {
         return None;
     }
-    let clash = Clash {
-        solid,
-        mesh,
-        centre: Cell::new(None),
-    };
-    if clash.clears(MARGIN_MM) {
+    let clash = Clash::new(solid, mesh);
+    if clash.clears_by(MARGIN_MM) {
         return None;
     }
-    let mut clear = 2.0
-        * solid
-            .half
-            .iter()
-            .fold(0.0_f64, |most, half| most.max(*half));
-    if clash.filled() || !clash.clears(clear) {
+    let mut clear = clash.far();
+    if !clash.clears_by(clear) {
         return Some(Reach::Full);
     }
     let mut short = MARGIN_MM;
@@ -319,7 +315,7 @@ pub(super) fn reach(solid: &Obb, mesh: &Mesh) -> Option<Reach> {
         if mid <= short || mid >= clear {
             break;
         }
-        if clash.clears(mid) {
+        if clash.clears_by(mid) {
             clear = mid;
         } else {
             short = mid;
@@ -328,12 +324,52 @@ pub(super) fn reach(solid: &Obb, mesh: &Mesh) -> Option<Reach> {
     Some(Reach::Depth(clear))
 }
 
+/// Which faces of `solid`, each axis's low then high, must pull in by `depth` for it to clear
+/// `mesh` while the others stay where they are. `depth` is one [`reach`] gave. A face is kept
+/// pulled only if letting it go back would leave a clash, so the faces named are enough and each
+/// of them is needed.
+pub(super) fn faces(solid: &Obb, mesh: &Mesh, depth: f64) -> [[bool; 2]; 3] {
+    let clash = Clash::new(solid, mesh);
+    // A sheet's gap must be wider than a seam, and the depth can sit within one of a face.
+    let by = depth + 2.0 * SEAM_MM;
+    let mut pull = [[by; 2]; 3];
+    for k in 0..3 {
+        for side in 0..2 {
+            pull[k][side] = 0.0;
+            if !clash.clears(&clash.trial(pull)) {
+                pull[k][side] = by;
+            }
+        }
+    }
+    pull.map(|ends| ends.map(|end| end > 0.0))
+}
+
 /// A box and the mesh around it.
 struct Clash<'a> {
     solid: &'a Obb,
     mesh: &'a Mesh,
-    /// Whether the box's centre is in the solid, once asked.
-    centre: Cell<Option<bool>>,
+    /// The last point in the box's frame asked about, and whether it is in the solid.
+    asked: Cell<Option<([f64; 3], bool)>>,
+}
+
+/// A box with its faces pulled in, in its own frame. Along each axis it spans `lo` to `hi`, or,
+/// once its two faces have passed each other, it is a sheet free to sit anywhere from `lo` to
+/// `hi`.
+#[derive(Clone, Copy)]
+struct Trial {
+    lo: [f64; 3],
+    hi: [f64; 3],
+    sheet: [bool; 3],
+}
+
+impl Trial {
+    fn mid(&self) -> [f64; 3] {
+        [0, 1, 2].map(|k| (self.lo[k] + self.hi[k]) * 0.5)
+    }
+
+    fn within(&self, point: [f64; 3]) -> bool {
+        (0..3).all(|k| point[k] > self.lo[k] && point[k] < self.hi[k])
+    }
 }
 
 /// Triangles clipped to a box: the corners of each, one after another, and where each ends.
@@ -343,37 +379,113 @@ struct Pieces {
     ends: Vec<usize>,
     /// Each one's whole triangle, in the box's own frame.
     whole: Vec<[[f64; 3]; 3]>,
+    /// Each one's triangle in the mesh.
+    source: Vec<usize>,
 }
 
 impl Pieces {
-    fn each(&self) -> impl Iterator<Item = (&[[f64; 3]; 3], &[[f64; 3]])> {
+    fn each(&self) -> impl Iterator<Item = (usize, &[[f64; 3]; 3], &[[f64; 3]])> {
         let starts = std::iter::once(0).chain(self.ends.iter().copied());
         starts
             .zip(&self.ends)
-            .zip(&self.whole)
-            .map(|((start, &end), whole)| (whole, &self.corners[start..end]))
+            .zip(self.whole.iter().zip(&self.source))
+            .map(|((start, &end), (whole, &source))| (source, whole, &self.corners[start..end]))
     }
 }
 
-impl Clash<'_> {
+impl<'a> Clash<'a> {
+    fn new(solid: &'a Obb, mesh: &'a Mesh) -> Self {
+        Clash {
+            solid,
+            mesh,
+            asked: Cell::new(None),
+        }
+    }
+
     fn inside(&self, local: [f64; 3]) -> bool {
         inside(self.solid.world(local), self.mesh)
     }
 
-    fn centre_inside(&self) -> bool {
-        if let Some(known) = self.centre.get() {
+    /// [`Clash::inside`], kept for the point most recently asked about, which the bisection asks
+    /// about again and again.
+    fn inside_kept(&self, local: [f64; 3]) -> bool {
+        if let Some((point, known)) = self.asked.get()
+            && point == local
+        {
             return known;
         }
-        let known = self.inside([0.0; 3]);
-        self.centre.set(Some(known));
+        let known = self.inside(local);
+        self.asked.set(Some((local, known)));
         known
     }
 
-    /// Each triangle that meets the box of half sizes `room` about the centre, clipped to it,
-    /// until `enough` says to stop.
-    fn pieces(&self, room: &[f64; 3], mut enough: impl FnMut(&Pieces) -> bool) -> Pieces {
+    /// The box with each axis's low and high face pulled in by `pull`. Two faces that pass each
+    /// other leave a sheet free to sit anywhere within the pull of both. A box thicker than two
+    /// margins keeps that sheet inside itself. A skin, no thicker, may slide past its faces.
+    fn trial(&self, pull: [[f64; 2]; 3]) -> Trial {
+        let half = self.solid.half;
+        let mut trial = Trial {
+            lo: [0.0; 3],
+            hi: [0.0; 3],
+            sheet: [false; 3],
+        };
+        for k in 0..3 {
+            let [low, high] = pull[k];
+            let h = half[k];
+            if low + high < 2.0 * h {
+                trial.lo[k] = low - h;
+                trial.hi[k] = h - high;
+            } else {
+                trial.sheet[k] = true;
+                trial.lo[k] = h - high;
+                trial.hi[k] = low - h;
+                if h > MARGIN_MM {
+                    trial.lo[k] = trial.lo[k].max(-h);
+                    trial.hi[k] = trial.hi[k].min(h);
+                }
+            }
+        }
+        trial
+    }
+
+    fn clears_by(&self, pull: f64) -> bool {
+        self.clears(&self.trial([[pull; 2]; 3]))
+    }
+
+    /// A pull that clears whatever the mesh holds, unless the solid fills the box: past twice the
+    /// largest half size every axis is a sheet free across the whole box, and a skin is slid past
+    /// the mesh's bounds.
+    fn far(&self) -> f64 {
+        let half = self.solid.half;
+        let mut far = 2.0 * half.iter().fold(0.0_f64, |most, extent| most.max(*extent));
+        let all = &self.mesh.all;
+        for (extent, axis) in half.iter().zip(&self.solid.axis) {
+            if *extent > MARGIN_MM {
+                continue;
+            }
+            let mut out = 0.0_f64;
+            for bits in 0..8 {
+                let corner = [0, 1, 2].map(|j| {
+                    if bits >> j & 1 == 0 {
+                        all.min[j]
+                    } else {
+                        all.max[j]
+                    }
+                });
+                out = out.max(dot(sub(corner, self.solid.centre), *axis).abs());
+            }
+            far = far.max(extent + out + 1.0);
+        }
+        far
+    }
+
+    /// Each triangle with area that meets the box `trial` sweeps, clipped to it, until `enough`
+    /// says to stop. A triangle whose corners lie on one line bounds nothing.
+    fn pieces(&self, trial: &Trial, mut enough: impl FnMut(&Pieces) -> bool) -> Pieces {
+        let mid = trial.mid();
         let region = obb_bounds(&Obb {
-            half: *room,
+            centre: self.solid.world(mid),
+            half: [0, 1, 2].map(|k| (trial.hi[k] - trial.lo[k]) * 0.5),
             ..*self.solid
         });
         let mut pieces = Pieces::default();
@@ -382,13 +494,17 @@ impl Clash<'_> {
         let done = Cell::new(false);
         self.mesh.each(
             |bound| !done.get() && !misses(&region, bound),
-            |tri| {
+            |index, tri| {
+                if flat(&tri.p) {
+                    return;
+                }
                 let local = tri.p.map(|point| self.solid.local(point));
-                clip(local, room, &mut poly, &mut spare);
+                clip(local, &trial.lo, &trial.hi, &mut poly, &mut spare);
                 if !poly.is_empty() {
                     pieces.corners.extend_from_slice(&poly);
                     pieces.ends.push(pieces.corners.len());
                     pieces.whole.push(local);
+                    pieces.source.push(index);
                     done.set(enough(&pieces));
                 }
             },
@@ -396,66 +512,48 @@ impl Clash<'_> {
         pieces
     }
 
-    /// Whether the solid fills the box pulled in [`MARGIN_MM`] a side, or to its middle where it
-    /// is thinner.
-    fn filled(&self) -> bool {
-        let half = self.solid.half.map(|extent| extent - extent.min(MARGIN_MM));
-        self.pieces(&half, |_| true).ends.is_empty() && self.centre_inside()
-    }
-
-    /// Whether the box clears the solid with no face pulled in further than `pull`. An axis whose
-    /// faces meet before that leaves a sheet free to sit within `pull` of both of them, in the
-    /// box, or past it for a skin.
-    fn clears(&self, pull: f64) -> bool {
-        let half = self.solid.half;
-        let sheet = [0, 1, 2].map(|k| pull >= half[k]);
-        let room = [0, 1, 2].map(|k| {
-            if !sheet[k] {
-                half[k] - pull
-            } else if half[k] <= MARGIN_MM {
-                pull - half[k]
-            } else {
-                (pull - half[k]).min(half[k])
-            }
-        });
-        let free: Vec<usize> = (0..3).filter(|&k| sheet[k]).collect();
+    /// Whether the box clears the solid as `trial` pulls it in.
+    fn clears(&self, trial: &Trial) -> bool {
+        let free: Vec<usize> = (0..3).filter(|&k| trial.sheet[k]).collect();
         if free.is_empty() {
-            // The pulled-in box is solid when any surface meets it, else as its centre is.
-            return self.pieces(&room, |_| true).ends.is_empty() && !self.centre_inside();
+            // The pulled-in box is solid when any surface meets it, else as its middle is.
+            return self.pieces(trial, |_| true).ends.is_empty() && !self.inside_kept(trial.mid());
         }
-        let pieces = self.pieces(&room, |_| false);
+        let pieces = self.pieces(trial, |_| false);
         match free[..] {
-            [k] => self.clears_along(k, room[k], &pieces),
-            [j, k] => self.clears_across([j, k], [room[j], room[k]], &pieces),
-            _ => self.clears_anywhere(&room, &pieces),
+            [k] => self.clears_along(k, trial, &pieces),
+            [j, k] => self.clears_across([j, k], trial, &pieces),
+            _ => self.clears_anywhere(trial, &pieces),
         }
     }
 
-    /// One axis `k` is a sheet free to sit within `room` of the middle. A sheet clears where no
-    /// surface crosses it and the solid does not fill it.
-    fn clears_along(&self, k: usize, room: f64, pieces: &Pieces) -> bool {
+    /// One axis `k` is a sheet. A sheet clears where no surface crosses it and the solid does not
+    /// fill it.
+    fn clears_along(&self, k: usize, trial: &Trial, pieces: &Pieces) -> bool {
         let mut spans: Vec<(f64, f64)> = pieces
             .each()
-            .map(|(_, poly)| span_of(poly.iter().map(|point| point[k])))
+            .map(|(_, _, poly)| span_of(poly.iter().map(|point| point[k])))
             .collect();
-        gaps(&mut spans, room).into_iter().any(|at| {
-            let mut point = [0.0; 3];
-            point[k] = at;
-            !self.inside(point)
-        })
+        gaps(&mut spans, trial.lo[k], trial.hi[k])
+            .into_iter()
+            .any(|at| {
+                let mut point = trial.mid();
+                point[k] = at;
+                !self.inside(point)
+            })
     }
 
     /// Two axes are free, so the box is a line that may sit anywhere in a rectangle across them.
     /// The rectangle is cut into strips at every corner and crossing of the surface's shadows on
     /// it, so within a strip each gap between shadows runs from side to side, and one line down
     /// the middle of the strip meets every gap.
-    fn clears_across(&self, axes: [usize; 2], room: [f64; 2], pieces: &Pieces) -> bool {
+    fn clears_across(&self, axes: [usize; 2], trial: &Trial, pieces: &Pieces) -> bool {
         let [j, k] = axes;
         let shadows: Vec<Vec<[f64; 2]>> = pieces
             .each()
-            .map(|(_, poly)| poly.iter().map(|point| [point[j], point[k]]).collect())
+            .map(|(_, _, poly)| poly.iter().map(|point| [point[j], point[k]]).collect())
             .collect();
-        let mut cuts = vec![-room[0], room[0]];
+        let mut cuts = vec![trial.lo[j], trial.hi[j]];
         let mut edges: Vec<(usize, [f64; 2], [f64; 2])> = Vec::new();
         for (index, shadow) in shadows.iter().enumerate() {
             for (at, &from) in shadow.iter().enumerate() {
@@ -477,58 +575,267 @@ impl Clash<'_> {
                 }
             }
         }
-        cuts.retain(|x| x.abs() <= room[0]);
+        cuts.retain(|x| *x >= trial.lo[j] && *x <= trial.hi[j]);
         cuts.sort_unstable_by(f64::total_cmp);
         cuts.dedup();
+        let mid = trial.mid();
         let mut lines: Vec<f64> = cuts
             .windows(2)
             .filter(|pair| pair[1] > pair[0] + SEAM_MM)
             .map(|pair| (pair[0] + pair[1]) * 0.5)
             .collect();
         if lines.is_empty() {
-            lines.push(0.0);
+            lines.push(mid[j]);
         }
         lines.into_iter().any(|x| {
             let mut spans: Vec<(f64, f64)> = shadows
                 .iter()
                 .filter_map(|shadow| cut_at(shadow, x))
                 .collect();
-            gaps(&mut spans, room[1]).into_iter().any(|y| {
-                let mut point = [0.0; 3];
-                point[j] = x;
-                point[k] = y;
-                !self.inside(point)
-            })
+            gaps(&mut spans, trial.lo[k], trial.hi[k])
+                .into_iter()
+                .any(|y| {
+                    let mut point = mid;
+                    point[j] = x;
+                    point[k] = y;
+                    !self.inside(point)
+                })
         })
     }
 
-    /// Every axis is free, so the box is a point that may sit anywhere in the box of half sizes
-    /// `room`. A surface through that box has the outside just off one of its sides.
-    fn clears_anywhere(&self, room: &[f64; 3], pieces: &Pieces) -> bool {
-        let within = |point: [f64; 3]| (0..3).all(|k| point[k].abs() < room[k]);
-        let mut crossed = false;
-        for (whole, poly) in pieces.each() {
+    /// Every axis is free, so the box is a point that may sit anywhere in `trial`. Where the
+    /// outside of the solid is in there, some of the solid's surface is beside it, with the
+    /// outside just off one side. A face of one solid that lies in another is not that surface,
+    /// and the other solid's faces cut it where it stops being so, so each part they cut a piece
+    /// into is tried.
+    fn clears_anywhere(&self, trial: &Trial, pieces: &Pieces) -> bool {
+        if pieces.ends.is_empty() {
+            return !self.inside_kept(trial.mid());
+        }
+        let outside_beside = |point: [f64; 3], normal: [f64; 3]| {
+            [-0.5 * SEAM_MM, 0.5 * SEAM_MM].into_iter().any(|side| {
+                let off = [0, 1, 2].map(|k| point[k] + normal[k] * side);
+                trial.within(off) && !self.inside(off)
+            })
+        };
+        let beside_middle = pieces.each().any(|(_, whole, poly)| {
             let count = poly.len() as f64;
             let middle = [0, 1, 2].map(|k| poly.iter().map(|point| point[k]).sum::<f64>() / count);
-            if !within(middle) {
-                continue;
-            }
-            crossed = true;
-            let [a, b, c] = *whole;
-            let normal = cross(sub(b, a), sub(c, a));
-            let len = dot(normal, normal).sqrt();
-            if len.is_nan() || len <= 0.0 {
-                continue;
-            }
-            for side in [-0.5 * SEAM_MM, 0.5 * SEAM_MM] {
-                let off = [0, 1, 2].map(|k| middle[k] + normal[k] / len * side);
-                if within(off) && !self.inside(off) {
-                    return true;
+            outside_beside(middle, unit_normal(whole))
+        });
+        beside_middle
+            || pieces.each().any(|(index, whole, poly)| {
+                let normal = unit_normal(whole);
+                self.parts_of(index, whole, poly)
+                    .into_iter()
+                    .any(|point| outside_beside(point, normal))
+            })
+    }
+
+    /// A point in each part that the mesh's other triangles cut the piece `poly` of triangle
+    /// `index`, `whole` in the box's frame, into. None when nothing cuts it away from its edges.
+    fn parts_of(&self, index: usize, whole: &[[f64; 3]; 3], poly: &[[f64; 3]]) -> Vec<[f64; 3]> {
+        let [a, b, _] = *whole;
+        let normal = unit_normal(whole);
+        let along = unit(sub(b, a));
+        let across = cross(normal, along);
+        let flat_at = |point: [f64; 3]| {
+            let from = sub(point, a);
+            [dot(from, along), dot(from, across)]
+        };
+        let shape: Vec<[f64; 2]> = poly.iter().map(|point| flat_at(*point)).collect();
+        let mut near = bounds_of(poly.iter().map(|point| self.solid.world(*point)));
+        for k in 0..3 {
+            near.min[k] -= SEAM_MM;
+            near.max[k] += SEAM_MM;
+        }
+        let mut cuts: Vec<([f64; 2], [f64; 2])> = Vec::new();
+        let mut found = Vec::with_capacity(3);
+        self.mesh.each(
+            |bound| !misses(&near, bound),
+            |other, tri| {
+                if other == index || flat(&tri.p) {
+                    return;
                 }
+                found.clear();
+                plane_cuts(
+                    tri.p.map(|point| self.solid.local(point)),
+                    a,
+                    normal,
+                    &mut found,
+                );
+                for &(from, to) in &found {
+                    let cut = (flat_at(from), flat_at(to));
+                    if cuts_into(&shape, cut) {
+                        cuts.push(cut);
+                    }
+                }
+            },
+        );
+        if cuts.is_empty() {
+            return Vec::new();
+        }
+        part_points(&shape, &cuts)
+            .into_iter()
+            .map(|[x, y]| [0, 1, 2].map(|k| a[k] + along[k] * x + across[k] * y))
+            .collect()
+    }
+}
+
+/// Whether a triangle's corners lie on one line, as near as a seam.
+fn flat(tri: &[[f64; 3]; 3]) -> bool {
+    let [a, b, c] = *tri;
+    let normal = cross(sub(b, a), sub(c, a));
+    let longest = [sub(b, a), sub(c, b), sub(a, c)]
+        .iter()
+        .fold(0.0_f64, |most, edge| most.max(dot(*edge, *edge)));
+    // A NaN corner leaves no area either.
+    let area = dot(normal, normal);
+    area.partial_cmp(&(SEAM_MM * SEAM_MM * longest)) != Some(Ordering::Greater)
+}
+
+fn unit(v: [f64; 3]) -> [f64; 3] {
+    let len = dot(v, v).sqrt();
+    v.map(|component| component / len)
+}
+
+fn unit_normal(tri: &[[f64; 3]; 3]) -> [f64; 3] {
+    let [a, b, c] = *tri;
+    unit(cross(sub(b, a), sub(c, a)))
+}
+
+fn bounds_of(points: impl Iterator<Item = [f64; 3]>) -> Aabb {
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for point in points {
+        for k in 0..3 {
+            min[k] = min[k].min(point[k]);
+            max[k] = max[k].max(point[k]);
+        }
+    }
+    Aabb { min, max }
+}
+
+/// Where `tri` meets the plane through `origin` across `normal`: one segment where it crosses,
+/// or its three edges where it lies in the plane.
+fn plane_cuts(
+    tri: [[f64; 3]; 3],
+    origin: [f64; 3],
+    normal: [f64; 3],
+    out: &mut Vec<([f64; 3], [f64; 3])>,
+) {
+    let off = tri.map(|point| dot(sub(point, origin), normal));
+    let on = 0.25 * SEAM_MM;
+    if off.iter().all(|d| d.abs() <= on) {
+        for at in 0..3 {
+            out.push((tri[at], tri[(at + 1) % 3]));
+        }
+        return;
+    }
+    let mut ends: Vec<[f64; 3]> = Vec::with_capacity(3);
+    for at in 0..3 {
+        let next = (at + 1) % 3;
+        let (p, q) = (tri[at], tri[next]);
+        let (dp, dq) = (off[at], off[next]);
+        if dp.abs() <= on {
+            ends.push(p);
+        }
+        if (dp > on && dq < -on) || (dp < -on && dq > on) {
+            let t = dp / (dp - dq);
+            ends.push([0, 1, 2].map(|k| p[k] + (q[k] - p[k]) * t));
+        }
+    }
+    let mut best: Option<([f64; 3], [f64; 3], f64)> = None;
+    for (at, &p) in ends.iter().enumerate() {
+        for &q in &ends[at + 1..] {
+            let gap = sub(q, p);
+            let length = dot(gap, gap);
+            if best.is_none_or(|(_, _, most)| length > most) {
+                best = Some((p, q, length));
             }
         }
-        !crossed && !self.centre_inside()
     }
+    if let Some((p, q, _)) = best {
+        out.push((p, q));
+    }
+}
+
+/// Whether the segment `cut` passes inside the convex `shape`, which turns counterclockwise, by
+/// more than a seam. One along an edge or outside cuts nothing off.
+fn cuts_into(shape: &[[f64; 2]], cut: ([f64; 2], [f64; 2])) -> bool {
+    let (from, to) = cut;
+    let run = [to[0] - from[0], to[1] - from[1]];
+    let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+    for (at, &e0) in shape.iter().enumerate() {
+        let e1 = shape[(at + 1) % shape.len()];
+        let edge = [e1[0] - e0[0], e1[1] - e0[1]];
+        let len = (edge[0] * edge[0] + edge[1] * edge[1]).sqrt();
+        if len.is_nan() || len <= 0.0 {
+            continue;
+        }
+        // How far in from this edge, along its inward normal, less a seam.
+        let inward = [-edge[1] / len, edge[0] / len];
+        let start = inward[0] * (from[0] - e0[0]) + inward[1] * (from[1] - e0[1]) - SEAM_MM;
+        let rate = inward[0] * run[0] + inward[1] * run[1];
+        if rate == 0.0 {
+            if start <= 0.0 {
+                return false;
+            }
+        } else if rate > 0.0 {
+            enter = enter.max(-start / rate);
+        } else {
+            leave = leave.min(-start / rate);
+        }
+        if enter >= leave {
+            return false;
+        }
+    }
+    true
+}
+
+/// A point in each part that the segments `cuts` split the convex `shape` into. The shape is cut
+/// into strips at every end and crossing of the segments, so within a strip the segments run
+/// from side to side in order, and one line down the strip's middle meets every part between
+/// them. A part thinner than a seam is left out.
+fn part_points(shape: &[[f64; 2]], cuts: &[([f64; 2], [f64; 2])]) -> Vec<[f64; 2]> {
+    let (left, right) = span_of(shape.iter().map(|point| point[0]));
+    let mut xs: Vec<f64> = shape.iter().map(|point| point[0]).collect();
+    for (at, &(a0, a1)) in cuts.iter().enumerate() {
+        xs.push(a0[0]);
+        xs.push(a1[0]);
+        for &(b0, b1) in &cuts[at + 1..] {
+            if let Some(x) = crossing_x(a0, a1, b0, b1) {
+                xs.push(x);
+            }
+        }
+    }
+    xs.retain(|x| *x >= left && *x <= right);
+    xs.sort_unstable_by(f64::total_cmp);
+    xs.dedup();
+    let mut out = Vec::new();
+    for pair in xs.windows(2) {
+        if pair[1] <= pair[0] + SEAM_MM {
+            continue;
+        }
+        let x = (pair[0] + pair[1]) * 0.5;
+        let Some((bottom, top)) = cut_at(shape, x) else {
+            continue;
+        };
+        let mut ys = vec![bottom, top];
+        ys.extend(
+            cuts.iter()
+                .filter_map(|&(a0, a1)| cut_at(&[a0, a1], x))
+                .map(|(y, _)| y)
+                .filter(|y| *y > bottom && *y < top),
+        );
+        ys.sort_unstable_by(f64::total_cmp);
+        for gap in ys.windows(2) {
+            if gap[1] > gap[0] + SEAM_MM {
+                out.push([x, (gap[0] + gap[1]) * 0.5]);
+            }
+        }
+    }
+    out
 }
 
 /// The lowest and highest of `values`.
@@ -538,23 +845,23 @@ fn span_of(values: impl Iterator<Item = f64>) -> (f64, f64) {
     })
 }
 
-/// The middle of each gap that `spans` leave between `-end` and `end`. A gap thinner than
+/// The middle of each gap that `spans` leave between `from` and `to`. A gap thinner than
 /// [`SEAM_MM`] closes. With no span, the middle itself.
-fn gaps(spans: &mut [(f64, f64)], end: f64) -> Vec<f64> {
+fn gaps(spans: &mut [(f64, f64)], from: f64, to: f64) -> Vec<f64> {
     if spans.is_empty() {
-        return vec![0.0];
+        return vec![(from + to) * 0.5];
     }
     spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
     let mut out = Vec::new();
-    let mut at = -end;
-    for &(from, to) in spans.iter() {
-        if from > at + SEAM_MM {
-            out.push((at + from) * 0.5);
+    let mut at = from;
+    for &(start, end) in spans.iter() {
+        if start > at + SEAM_MM {
+            out.push((at + start) * 0.5);
         }
-        at = at.max(to);
+        at = at.max(end);
     }
-    if end > at + SEAM_MM {
-        out.push((at + end) * 0.5);
+    if to > at + SEAM_MM {
+        out.push((at + to) * 0.5);
     }
     out
 }
@@ -653,27 +960,40 @@ fn signed_volume(tris: &[Tri]) -> f64 {
         / 6.0
 }
 
-/// `poly` becomes `tri`, given in a box's frame, cut to the box of half sizes `half`. A cut
-/// point lands exactly on the face it was cut at.
-fn clip(tri: [[f64; 3]; 3], half: &[f64; 3], poly: &mut Vec<[f64; 3]>, spare: &mut Vec<[f64; 3]>) {
+/// `poly` becomes `tri`, given in a box's frame, cut to the box from `lo` to `hi`. A cut point
+/// lands exactly on the face it was cut at.
+fn clip(
+    tri: [[f64; 3]; 3],
+    lo: &[f64; 3],
+    hi: &[f64; 3],
+    poly: &mut Vec<[f64; 3]>,
+    spare: &mut Vec<[f64; 3]>,
+) {
     poly.clear();
     poly.extend(tri);
     for k in 0..3 {
-        for sign in [-1.0, 1.0] {
+        for high in [false, true] {
+            let past = |point: [f64; 3]| {
+                if high {
+                    point[k] - hi[k]
+                } else {
+                    lo[k] - point[k]
+                }
+            };
             spare.clear();
             let count = poly.len();
             for index in 0..count {
                 let a = poly[index];
                 let b = poly[(index + 1) % count];
-                let past_a = sign * a[k] - half[k];
-                let past_b = sign * b[k] - half[k];
+                let past_a = past(a);
+                let past_b = past(b);
                 if past_a <= 0.0 {
                     spare.push(a);
                 }
                 if (past_a < 0.0 && past_b > 0.0) || (past_a > 0.0 && past_b < 0.0) {
                     let t = past_a / (past_a - past_b);
                     let mut cut = [0, 1, 2].map(|j| a[j] + (b[j] - a[j]) * t);
-                    cut[k] = sign * half[k];
+                    cut[k] = if high { hi[k] } else { lo[k] };
                     spare.push(cut);
                 }
             }
@@ -693,7 +1013,7 @@ fn inside(point: [f64; 3], mesh: &Mesh) -> bool {
         let mut winding: i64 = 0;
         mesh.each(
             |bound| slab(point, dir, bound),
-            |tri| {
+            |_, tri| {
                 if let Some(side) = crossing(point, dir, tri) {
                     winding += side;
                 }
@@ -786,15 +1106,7 @@ fn obb_bounds(box_: &Obb) -> Aabb {
 }
 
 fn tri_bounds(tri: &Tri) -> Aabb {
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    for point in tri.p {
-        for k in 0..3 {
-            min[k] = min[k].min(point[k]);
-            max[k] = max[k].max(point[k]);
-        }
-    }
-    Aabb { min, max }
+    bounds_of(tri.p.into_iter())
 }
 
 fn union_bounds(boxes: &[Aabb]) -> Option<Aabb> {
@@ -1294,7 +1606,14 @@ mod tests {
         if clears(MARGIN_MM) {
             return None;
         }
+        // Past this every axis is a sheet free across the body, and a skin is past every block.
         let mut clear = 2.0 * half.iter().fold(0.0_f64, |most, extent| most.max(*extent));
+        for k in (0..3).filter(|&k| half[k] <= MARGIN_MM) {
+            let out = blocks.iter().fold(0.0_f64, |most, (lo, hi)| {
+                most.max(lo[k].abs()).max(hi[k].abs())
+            });
+            clear = clear.max(half[k] + out + 1.0);
+        }
         if !clears(clear) {
             return Some(Reach::Full);
         }
@@ -1534,6 +1853,162 @@ mod tests {
     }
 
     #[test]
+    fn a_skin_under_a_wide_lid_is_as_deep_as_the_lid_reaches_past_it() {
+        let label = ([5.0, 5.0, 5.0], [15.0, 15.0, 5.02]);
+        let wire = ([-0.02, -0.02, -10.0], [0.02, 0.02, 10.0]);
+        let speck = ([-0.02; 3], [0.02; 3]);
+        let wall = ([-10.0, -10.0, -20.0], [0.2, 10.0, 20.0]);
+        check(&[
+            of_blocks(
+                "a lid 0.1 mm past a label's face and wider than it",
+                label,
+                &[([0.0, 0.0, 4.92], [20.0, 20.0, 30.0])],
+                depth(0.1),
+            ),
+            of_blocks(
+                "a lid 1 mm past it",
+                label,
+                &[([0.0, 0.0, 4.02], [20.0, 20.0, 30.0])],
+                depth(1.0),
+            ),
+            of_blocks(
+                "a lid 0.04 mm past it",
+                label,
+                &[([0.0, 0.0, 4.98], [20.0, 20.0, 30.0])],
+                None,
+            ),
+            of_blocks(
+                "a wire 0.2 mm under a wall's face",
+                wire,
+                &[wall],
+                depth(0.22),
+            ),
+            of_blocks("a speck 0.2 mm under it", speck, &[wall], depth(0.22)),
+        ]);
+    }
+
+    #[test]
+    fn closed_solids_that_overlap_are_one_solid() {
+        // Two walls through a cube, one along each of two axes, leave its far corner empty.
+        let walls = |c: f64| {
+            [
+                ([-10.0, -10.0, -10.0], [c, 10.0, 10.0]),
+                ([-10.0, -10.0, -10.0], [10.0, c, 10.0]),
+            ]
+        };
+        let cube = ([-5.0; 3], [5.0; 3]);
+        for c in [0.5, 1.0, 1.5, 2.0, 3.0] {
+            let blocks = walls(c);
+            assert_eq!(open_edges(&blocks_mesh(&blocks)), 0);
+            check(&[of_blocks("two walls", cube, &blocks, depth(5.0 + c))]);
+        }
+        check(&[
+            of_blocks(
+                "a block in two walls that overlap",
+                ([-4.0; 3], [-3.0; 3]),
+                &walls(2.0),
+                Some(Reach::Full),
+            ),
+            of_blocks(
+                "a cube the overlap of two walls fills",
+                cube,
+                &[
+                    ([-10.0, -10.0, -10.0], [2.0, 10.0, 10.0]),
+                    ([-1.0, -10.0, -10.0], [10.0, 10.0, 10.0]),
+                ],
+                Some(Reach::Full),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_body_that_sticks_out_of_the_solid_is_as_deep_as_the_pull_that_frees_it() {
+        let body = ([0.0; 3], [10.0; 3]);
+        let through = |x: f64| [([-5.0, -5.0, -5.0], [x, 15.0, 15.0])];
+        check(&[
+            of_blocks("0.03 mm out", body, &through(9.97), depth(9.97)),
+            of_blocks("0.06 mm out", body, &through(9.94), depth(9.94)),
+            of_blocks("none out", body, &through(10.0), Some(Reach::Full)),
+            of_blocks(
+                "inside",
+                ([2.0; 3], [8.0; 3]),
+                &[([0.0; 3], [10.0; 3])],
+                Some(Reach::Full),
+            ),
+            of_blocks(
+                "a 0.1 mm cube 0.02 mm out",
+                ([0.0; 3], [0.1; 3]),
+                &[([-5.0; 3], [0.08, 5.0, 5.0])],
+                depth(0.08),
+            ),
+        ]);
+        let line = |x: f64| {
+            scene_of(
+                &mesh_glb(&[blocks_mesh(&through(x))]),
+                &block(),
+                Some(&body_glb([0.0; 3], [10.0; 3])),
+            )
+        };
+        assert_eq!(
+            line(9.97),
+            vec!["scene.fit: `block` cuts 10.0 mm into `case`".to_string()]
+        );
+        assert_eq!(
+            line(9.94),
+            vec!["scene.fit: `block` cuts 9.9 mm into `case`".to_string()]
+        );
+        assert_eq!(
+            line(10.0),
+            vec!["scene.fit: `block` is inside `case`'s solid".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_triangle_with_no_area_bounds_nothing() {
+        let body = obb_of([-5.0; 3], [5.0; 3], &here());
+        let with_line = |wall: f64, line: [[f64; 3]; 3]| {
+            let mut tris = solid([wall, -10.0, -10.0], [10.0, 10.0, 10.0]);
+            tris.push(Tri { p: line });
+            reach(&body, &placed_mesh(&tris, &here()))
+        };
+        let in_air = [[-3.0, -1.0, 2.0], [-2.0, 0.0, 2.5], [-1.0, 1.0, 3.0]];
+        let at_middle = [[-1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        assert_eq!(with_line(5.0, in_air), None);
+        assert_eq!(with_line(5.0, at_middle), None);
+        let cut = with_line(4.5, at_middle);
+        assert!(
+            matches!(cut, Some(Reach::Depth(mm)) if (mm - 0.5).abs() < 1e-3),
+            "{cut:?}"
+        );
+    }
+
+    #[test]
+    fn a_keepout_behind_a_wall_names_the_face_to_cut_back_from() {
+        // A window 40 mm deep in front of a display's face, and a 2 mm wall 0.5 mm off that face
+        // whose opening stops `short` mm in from each end of the window.
+        let room = part(
+            "block",
+            r#""keepouts": { "window": { "box": [[-64, -16, 0], [64, 16, 40]] } }"#,
+        );
+        let wall = |open: f64| {
+            mesh_glb(&[blocks_mesh(&[
+                ([-90.0, -40.0, 0.5], [-open, 40.0, 2.5]),
+                ([open, -40.0, 0.5], [90.0, 40.0, 2.5]),
+                ([-open, -40.0, 0.5], [open, -16.0, 2.5]),
+                ([-open, 16.0, 0.5], [open, 40.0, 2.5]),
+            ])])
+        };
+        let line = "scene.keepout: `case` reaches 2.5 mm in from the -Z face of `block`'s keepout `window`";
+        assert_eq!(scene_of(&wall(59.0), &room, None), vec![line.to_string()]);
+        // Widening the opening by the depth leaves the wall in the window at the same depth.
+        assert_eq!(scene_of(&wall(61.5), &room, None), vec![line.to_string()]);
+        // Cutting the wall back 2.5 mm from that face, here its whole width in the window, clears.
+        assert_eq!(scene_of(&wall(64.0), &room, None), Vec::<String>::new());
+        let solid_wall = mesh_glb(&[solid([-90.0, -40.0, 0.5], [90.0, 40.0, 2.5])]);
+        assert_eq!(scene_of(&solid_wall, &room, None), vec![line.to_string()]);
+    }
+
+    #[test]
     fn a_single_solid_l_reaches_as_far_as_its_two_blocks() {
         // The L's outline across X and Z, run along Y, with its two caps cut into four
         // triangles each.
@@ -1634,7 +2109,8 @@ mod tests {
         assert_eq!(
             scene_of(&rod, &room, Some(&body_glb([-10.0; 3], [10.0; 3]))),
             vec![
-                "scene.keepout: `case` reaches 10.5 mm into `block`'s keepout `room`".to_string(),
+                "scene.keepout: `case` reaches 10.5 mm in from the +Z face of `block`'s keepout `room`"
+                    .to_string(),
                 "scene.fit: `block` cuts 10.5 mm into `case`".to_string()
             ]
         );
@@ -1790,7 +2266,7 @@ mod tests {
                 .filter(|d| {
                     matches!(
                         d.code,
-                        Code::Lint(Lint::Fit | Lint::Keepout | Lint::Overlap)
+                        Code::Lint(Lint::Fit | Lint::FitUnchecked | Lint::Keepout | Lint::Overlap)
                     )
                 })
                 .map(|d| format!("{}: {}", d.code, d.message))
@@ -1862,14 +2338,19 @@ mod tests {
     #[test]
     fn a_thin_body_inside_the_case_warns() {
         let slab = mesh_glb(&[solid([-50.0, -50.0, -10.0], [50.0, 50.0, 10.0])]);
-        for thick in [0.05, 0.2, 0.8] {
-            let body = body_glb([-15.0, -15.0, -thick / 2.0], [15.0, 15.0, thick / 2.0]);
+        let body = |thick: f64| body_glb([-15.0, -15.0, -thick / 2.0], [15.0, 15.0, thick / 2.0]);
+        for thick in [0.2, 0.8] {
             assert_eq!(
-                scene_of(&slab, &block(), Some(&body)),
+                scene_of(&slab, &block(), Some(&body(thick))),
                 vec!["scene.fit: `block` is inside `case`'s solid".to_string()],
                 "{thick} mm"
             );
         }
+        // A skin has no inside, so it is as deep as the slab reaches past it.
+        assert_eq!(
+            scene_of(&slab, &block(), Some(&body(0.05))),
+            vec!["scene.fit: `block` cuts 10.0 mm into `case`".to_string()]
+        );
     }
 
     #[test]
@@ -1888,15 +2369,15 @@ mod tests {
         assert_eq!(case([-5.0, -5.0, -5.0], [10.0, 60.0, 30.0]), line("fills"));
         assert_eq!(
             case([-5.0, -5.0, 0.1], [10.0, 60.0, 30.0]),
-            line("reaches 17.9 mm into")
+            line("reaches 17.9 mm in from the +Z face of")
         );
         assert_eq!(
             case([-5.0, -5.0, -5.0], [1.5, 60.0, 30.0]),
-            line("reaches 1.5 mm into")
+            line("reaches 1.5 mm in from the -X face of")
         );
         assert_eq!(
             case([-5.0, 20.0, 9.0], [1.0, 30.0, 30.0]),
-            line("reaches 1.0 mm into")
+            line("reaches 1.0 mm in from the -X face of")
         );
         assert_eq!(
             case([-5.0, -5.0, -5.0], [0.0, 60.0, 30.0]),
@@ -1942,7 +2423,7 @@ mod tests {
         assert_eq!(
             scene_of(&strips, &room, None),
             vec![
-                "scene.keepout: `case` reaches 4.0 mm into `block`'s keepout `window`".to_string()
+                "scene.keepout: `case` reaches 4.0 mm in from the -X and -Z faces of `block`'s keepout `window`".to_string()
             ]
         );
     }
@@ -1991,7 +2472,7 @@ mod tests {
             .collect();
         assert_eq!(about_mesh.len(), 1, "{lines:#?}");
         assert!(
-            about_mesh[0].starts_with("scene.fit: `case`'s mesh is open at 4 edges"),
+            about_mesh[0].starts_with("scene.fit_unchecked: `case`'s mesh is open at 4 edges"),
             "{lines:#?}"
         );
 
@@ -2023,7 +2504,7 @@ mod tests {
             assert_eq!(
                 scene_of(&glb, &block(), Some(&body)),
                 vec![format!(
-                    "scene.fit: `case`'s GLB {why}, so its fit is not checked"
+                    "scene.fit_unchecked: `case`'s GLB {why}, so its fit is not checked"
                 )]
             );
         };
@@ -2486,6 +2967,23 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn a_flat_lid_that_grazes_a_catalog_part_is_as_deep_as_the_graze() {
+        let up = r#""at": [0, 0, 0]"#;
+        let lid = |bottom: f64| [([-150.0, -150.0, bottom], [150.0, 150.0, 30.0])];
+        let cut = |mm: &str| vec![format!("scene.fit: `it` cuts {mm} mm into `case`")];
+        // The breadboard's top skin is 0.05 mm thick, up to z 8.55.
+        assert_eq!(catalog_fit("breadboard-400", up, &lid(8.45)), cut("0.1"));
+        assert_eq!(catalog_fit("breadboard-400", up, &lid(8.35)), cut("0.2"));
+        assert_eq!(
+            catalog_fit("breadboard-400", up, &lid(8.55)),
+            Vec::<String>::new()
+        );
+        // The display's glass is 0.05 mm thick, up to z 7.0.
+        assert_eq!(catalog_fit("hd44780-1602", up, &lid(6.9)), cut("0.1"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn the_cable_of_a_mated_pair_is_left_out_whichever_side_mates() {
         let around = mesh_glb(&[solid([-300.0; 3], [300.0; 3])]);
         let scene = |layout: &str| {
@@ -2624,10 +3122,11 @@ mod tests {
                 vec!["scene.fit: `board` cuts 5.7 mm into `case`".to_string()],
                 vec!["scene.fit: `board` cuts 1.5 mm into `case`".to_string()],
                 vec![
-                    "scene.keepout: `case` reaches 1.0 mm into `usb`'s keepout `plug`".to_string()
+                    "scene.keepout: `case` reaches 1.0 mm in from the +X face of `usb`'s keepout `plug`"
+                        .to_string()
                 ],
                 vec![
-                    "scene.keepout: `case` reaches 2.5 mm into `matrix`'s keepout `window`"
+                    "scene.keepout: `case` reaches 2.5 mm in from the -Z face of `matrix`'s keepout `window`"
                         .to_string()
                 ],
             )
