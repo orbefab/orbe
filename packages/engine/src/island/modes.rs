@@ -19,7 +19,7 @@ const SERIES: f64 = 1.0;
 /// 8.2e-18.
 const SERIES_DEGREE: usize = 16;
 
-const _: () = assert!(SERIES_DEGREE + 2 < FACTORIAL.len());
+const _: () = assert!(SERIES_DEGREE + 4 < FACTORIAL.len());
 
 /// The island's modes, slowest first.
 #[derive(Clone, Debug)]
@@ -93,20 +93,24 @@ impl Modes {
         let k = self.k;
         let mut scalars = Scalars {
             e: Vec::with_capacity(k),
-            p: Vec::with_capacity(k),
+            w2: Vec::with_capacity(k),
+            w3: Vec::with_capacity(k),
             d: Vec::with_capacity(k),
             g: Vec::with_capacity(k),
             q: Vec::with_capacity(k),
         };
         for &lambda in &self.lambda {
+            let z = -lambda * h;
             let Phis {
                 e,
                 phi1,
                 phi2,
                 phi1_minus_phi2,
-            } = phis(-lambda * h);
+            } = phis(z);
+            let (w2, w3) = bends(z, e);
             scalars.e.push(e);
-            scalars.p.push(h * phi2);
+            scalars.w2.push(h * h * h * w2);
+            scalars.w3.push(h * h * h * h * w3);
             scalars.d.push(h * phi1_minus_phi2);
             scalars.g.push(phi1 / (h * phi2));
             scalars.q.push(phi1_minus_phi2 / phi2);
@@ -121,9 +125,16 @@ impl Modes {
                 conductance[i * k + j] = sum;
             }
         }
-        let finite = [&scalars.e, &scalars.p, &scalars.d, &scalars.g, &scalars.q]
-            .iter()
-            .all(|v| v.iter().all(|v| v.is_finite()));
+        let finite = [
+            &scalars.e,
+            &scalars.w2,
+            &scalars.w3,
+            &scalars.d,
+            &scalars.g,
+            &scalars.q,
+        ]
+        .iter()
+        .all(|v| v.iter().all(|v| v.is_finite()));
         finite.then_some((scalars, conductance))
     }
 }
@@ -133,8 +144,11 @@ impl Modes {
 pub(super) struct Scalars {
     /// `e^(-l h)`.
     pub(super) e: Vec<f64>,
-    /// `h phi2`.
-    pub(super) p: Vec<f64>,
+    /// `h^3 (phi2 - 2 phi3)`, the error of a step under a drive that departs from its chord by
+    /// `s (s - h)`.
+    pub(super) w2: Vec<f64>,
+    /// `h^4 (2 phi3 - 6 phi4)`, the error under one that departs by `s^2 (s - h)`.
+    pub(super) w3: Vec<f64>,
     /// `h (phi1 - phi2)`.
     pub(super) d: Vec<f64>,
     /// The conductance, `phi1 / (h phi2)`, which is `1 / (h phi2) - l` without the cancellation.
@@ -177,6 +191,31 @@ pub(super) fn phis(z: f64) -> Phis {
         phi2: (phi1 - 1.0) / z,
         phi1_minus_phi2: (e - phi1) / z,
     }
+}
+
+/// `phi2 - 2 phi3` and `2 phi3 - 6 phi4` at `z`, from `e = e^z`. Each is the integral of
+/// `e^(z (1 - u))` against `u (1 - u)` or `u^2 (1 - u)` over `[0, 1]`, so it keeps its sign. They
+/// are written in `e^z` and powers of `z`, since `phi2 - 2 phi3` is `1 / z^2` where each of
+/// `phi2` and `2 phi3` is near `-1 / z`, and their difference would lose `|z|` of its bits.
+pub(super) fn bends(z: f64, e: f64) -> (f64, f64) {
+    if z.abs() < SERIES {
+        // sum z^j (j+1) / (j+3)! and sum z^j 2 (j+1) / (j+4)!, by Horner's rule.
+        let (mut w2, mut w3) = (0.0, 0.0);
+        for j in (0..=SERIES_DEGREE).rev() {
+            let weight = (j + 1) as f64;
+            w2 = w2 * z + weight * FACTORIAL[j + 3];
+            w3 = w3 * z + 2.0 * weight * FACTORIAL[j + 4];
+        }
+        return (w2, w3);
+    }
+    // ((z - 2) e^z + z + 2) / z^3 and ((2 z - 6) e^z + z^2 + 4 z + 6) / z^4, over z^2 last so
+    // a stiff mode does not overflow z^4.
+    let r = 1.0 / z;
+    let zz = z * z;
+    (
+        ((1.0 - 2.0 * r) * e + 1.0 + 2.0 * r) / zz,
+        ((2.0 * r - 6.0 * r * r) * e + 1.0 + 4.0 * r + 6.0 * r * r) / zz,
+    )
 }
 
 /// Diagonalizes the symmetric `s` in place by cyclic Jacobi rotations, in a fixed order, and

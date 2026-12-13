@@ -25,13 +25,29 @@
 //! landing is still one Newton solve of the whole circuit. As `h` goes to 0 it is the
 //! trapezoid's, `2 C (x1 - x0) / h - C x0'`.
 //!
-//! The error of a step is the drive's departure from a line. With the accepted point before the
-//! start `h1` earlier, it is `h phi2 ((b1 - b0) - (h / h1) (b0 - b_-1)) h / (3 (h + h1))`, the
-//! trapezoid's second difference in the fitted basis, `h^3 b'' / 12` as `h` goes to 0. A
-//! segment's first step has no point before it, so it is held to `h (phi1 - phi2) (b1 - b0)`,
+//! The error of a step is the drive's departure from its chord over the step. Where the drive
+//! is `b(s) = L(s) + s (s - h) q(s)` with `L` the chord, the step lands
+//! `int_0^h e^(A (h - s)) s (h - s) q(s) ds` from the closed form, and on each mode that is
+//! `W2 q(eta)` for some `eta` inside the step, with `W2 = h^3 (phi2 - 2 phi3)`, since the
+//! kernel has one sign. So the error reads the drive's curvature inside the step. Three drive
+//! values see it only as the quadratic through them, whose curvature is the drive's at their
+//! mean time, before the step's middle, and a third derivative moves the two apart. On a cubic
+//! drive whose curvature crosses zero near that mean the quadratic sees nothing while the step
+//! is off. That takes a fourth value.
+//!
+//! With the two accepted points before the start, the error is the largest on each store of the
+//! step's error under three fits of the drive: the quadratic through the last three values, the
+//! cubic through all four, and that cubic's `q` held at its value at the step's start or end.
+//! The cubic's error, `W2 q(0) + W3 q'` with `W3 = h^4 (2 phi3 - 6 phi4)`, is exact on every
+//! cubic drive. Its `q` is a line, so on each mode the larger of the two held values bounds the
+//! error too, and keeps a margin where the drive is not quite a cubic and its error cancels. The
+//! quadratic, whose points are nearer the step, bounds a drive that decays faster than the
+//! cubic's longer reach can fit. A segment's first two steps have fewer points, and no estimate
+//! from two or three values bounds every cubic. The first is held to `h (phi1 - phi2) (b1 - b0)`,
 //! the error of the same step with the drive held at its end, `h^2 b' / 2` as `h` goes to 0, as
-//! backward Euler's first step is. Every drive is read with the step's own `A`, so a refit `Y`
-//! changes the history's drives with it.
+//! backward Euler's first step is. The second is held to the larger of that and the
+//! quadratic's. Every drive is read with the step's own `A`, so a refit `Y` changes the
+//! history's drives with it.
 //!
 //! A step's functions of `A h` come in one of two forms. When `Y` is symmetric bit for bit, as
 //! a reciprocal neighbourhood makes it, [`modes`] splits the island into its modes and each
@@ -60,8 +76,8 @@ use block::Block;
 use modes::{Modes, Scalars};
 
 /// `1 / j!`, for the block form's Taylor polynomials and the modal form's series.
-const INVERSE_FACTORIAL: [f64; 20] = {
-    let mut out = [1.0; 20];
+const INVERSE_FACTORIAL: [f64; 24] = {
+    let mut out = [1.0; 24];
     let mut j = 1;
     while j < out.len() {
         out[j] = out[j - 1] / j as f64;
@@ -87,12 +103,23 @@ pub(crate) struct Point<'a> {
     pub(crate) slope: &'a [f64],
 }
 
-/// The accepted point before a step's start, and the step in ps from it to the start. With the
-/// start and the step's end it is the history the trapezoid's error reads.
+/// An accepted point before a step's start, and the step in ps from it to the next accepted
+/// point.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Before<'a> {
     pub(crate) point: Point<'a>,
     pub(crate) h_ps: u64,
+}
+
+/// The accepted points before a step's start that its error reads, the latest first.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum History<'a> {
+    /// A segment's first step.
+    Start,
+    /// A segment's second step.
+    One(Before<'a>),
+    /// Any later step.
+    Two(Before<'a>, Before<'a>),
 }
 
 /// The island's currents at a step's end from its states there: `conductance x + source`.
@@ -104,7 +131,7 @@ pub(crate) struct Companion<'s> {
 }
 
 /// A step's local truncation error on each store, in the state's units, and the order its error
-/// grows with: 1 on a segment's first step and 2 after it.
+/// grows with: 1 on a segment's first two steps and 2 after them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Error {
     pub(crate) by_store: Vec<f64>,
@@ -149,15 +176,16 @@ enum Kind {
 }
 
 impl Island {
-    /// An island of stores with these capacitances, each above 0.
-    pub(crate) fn new(farad: Vec<f64>) -> Island {
-        debug_assert!(farad.iter().all(|&c| c > 0.0 && c.is_finite()));
-        Island {
+    /// An island of stores with these capacitances. `None` unless there is at least one and each
+    /// is finite and above 0.
+    pub(crate) fn new(farad: Vec<f64>) -> Option<Island> {
+        let held = !farad.is_empty() && farad.iter().all(|&c| c > 0.0 && c.is_finite());
+        held.then_some(Island {
             farad,
             block_only: false,
             fit: None,
             stepped: None,
-        }
+        })
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -169,17 +197,14 @@ impl Island {
     }
 
     /// A step of `h_ps` with the island's admittance `y`, k by k and row-major. The fit is
-    /// reused while the bits of `y` repeat, and the step while `h_ps` repeats too. `None` when
-    /// the step cannot be taken in `f64`: a mode that grows past it, or a `y` that is not
-    /// finite.
+    /// reused while the bits of `y` repeat, and the step while `h_ps` repeats too. `None` for a
+    /// step of 0 ps, a `y` that is not k by k or not finite, and a step that cannot be taken in
+    /// `f64`, as a mode that grows past it.
     pub(crate) fn step(&mut self, y: &[f64], h_ps: u64) -> Option<Step<'_>> {
         let k = self.len();
-        assert_eq!(
-            y.len(),
-            k * k,
-            "an island of {k} stores takes a {k} by {k} admittance"
-        );
-        assert!(h_ps > 0, "a step is at least 1 ps");
+        if h_ps == 0 || y.len() != k * k || !y.iter().all(|y| y.is_finite()) {
+            return None;
+        }
         let same_fit = self.fit.as_ref().is_some_and(|fit| {
             fit.y_bits.len() == y.len()
                 && fit
@@ -262,6 +287,14 @@ impl<'s> Step<'s> {
         self.farad.len()
     }
 
+    /// Whether `point` has a finite state and slope for each store.
+    fn holds(&self, point: Point<'_>) -> bool {
+        let k = self.k();
+        point.state.len() == k
+            && point.slope.len() == k
+            && point.state.iter().chain(point.slope).all(|v| v.is_finite())
+    }
+
     /// How the drive moved from `from` to `to`: `(to' - from') - A (to - from)`.
     fn drive_change(&self, from: Point<'_>, to: Point<'_>) -> Vec<f64> {
         let k = self.k();
@@ -279,10 +312,14 @@ impl<'s> Step<'s> {
         out
     }
 
-    /// The step's companion from its start.
-    pub(crate) fn companion(&self, start: Point<'_>) -> Companion<'s> {
+    /// The step's companion from its start. `None` for a start that is not finite, or a source
+    /// that is not.
+    pub(crate) fn companion(&self, start: Point<'_>) -> Option<Companion<'s>> {
+        if !self.holds(start) {
+            return None;
+        }
         let k = self.k();
-        let source = match &self.stepped.kind {
+        let source: Vec<f64> = match &self.stepped.kind {
             Kind::Modes { modes, scalars } => {
                 let y0 = modes.to_modes(start.state);
                 let s0 = modes.to_modes(start.slope);
@@ -298,79 +335,171 @@ impl<'s> Step<'s> {
                 held.iter().zip(&moving).map(|(h, m)| -(h + m)).collect()
             }
         };
-        Companion {
+        source.iter().all(|s| s.is_finite()).then_some(Companion {
             conductance: &self.stepped.conductance,
             source,
-        }
+        })
     }
 
-    /// The step's local truncation error, from its start, the point before it if the segment
-    /// has one, and its end.
+    /// The step's local truncation error, from its start, the accepted points before it in its
+    /// segment, and its end. `None` for a point that is not finite, a step of 0 ps between two
+    /// of them, or an error that is not finite.
     pub(crate) fn error(
         &self,
         start: Point<'_>,
-        before: Option<Before<'_>>,
+        history: History<'_>,
         end: Point<'_>,
-    ) -> Error {
-        let change = self.drive_change(start, end);
-        let h = self.stepped.h;
-        let (difference, scale, order) = match before {
-            None => (change, 1.0, 1),
-            Some(before) => {
-                let last = self.drive_change(before.point, start);
-                let ratio = self.stepped.h_ps as f64 / before.h_ps as f64;
-                let h1 = before.h_ps as f64 / 1e12;
-                let v: Vec<f64> = change
+    ) -> Option<Error> {
+        let fair = |b: &Before<'_>| b.h_ps > 0 && self.holds(b.point);
+        let history_holds = match &history {
+            History::Start => true,
+            History::One(last) => fair(last),
+            History::Two(last, older) => fair(last) && fair(older),
+        };
+        if !self.holds(start) || !self.holds(end) || !history_holds {
+            return None;
+        }
+        // The drive's change over each step, with the step's length, the latest first.
+        let change = (self.drive_change(start, end), self.stepped.h);
+        let error = match history {
+            History::Start => Error {
+                by_store: self.held(&change.0),
+                order: 1,
+            },
+            History::One(last) => {
+                let earlier = (self.drive_change(last.point, start), seconds(last.h_ps));
+                let bent = self.bent(&curvature(&change, &earlier), false).0;
+                Error {
+                    by_store: largest(&[&self.held(&change.0), &bent]),
+                    order: 1,
+                }
+            }
+            History::Two(last, older) => {
+                let earlier = (self.drive_change(last.point, start), seconds(last.h_ps));
+                let earliest = (
+                    self.drive_change(older.point, last.point),
+                    seconds(older.h_ps),
+                );
+                let (h, h1) = (change.1, earlier.1);
+                let curve = curvature(&change, &earlier);
+                let reach = h + h1 + earliest.1;
+                let turn: Vec<f64> = curve
                     .iter()
-                    .zip(&last)
-                    .map(|(c, l)| c - ratio * l)
+                    .zip(curvature(&earlier, &earliest))
+                    .map(|(c, b)| (c - b) / reach)
                     .collect();
-                (v, h / (3.0 * (h + h1)), 2)
+                // On the cubic through the four values, `q(s) = curve + turn (s + h1)`.
+                let bent = self.bent(&curve, false).0;
+                let (bent_turn, twisted) = self.bent(&turn, true);
+                let held_at = |s: f64| -> Vec<f64> {
+                    bent.iter()
+                        .zip(&bent_turn)
+                        .map(|(b, t)| b + (s + h1) * t)
+                        .collect()
+                };
+                let (at_start, at_end) = (held_at(0.0), held_at(h));
+                let cubic: Vec<f64> = at_start
+                    .iter()
+                    .zip(twisted.iter().flatten())
+                    .map(|(s, t)| s + t)
+                    .collect();
+                Error {
+                    by_store: largest(&[&bent, &cubic, &at_start, &at_end]),
+                    order: 2,
+                }
             }
         };
-        let by_store = self.weigh(&difference, order);
-        Error {
-            by_store: by_store.iter().map(|e| e * scale).collect(),
-            order,
-        }
+        error
+            .by_store
+            .iter()
+            .all(|e| e.is_finite())
+            .then_some(error)
     }
 
-    /// `h (phi1 - phi2) v` for order 1, and `h phi2 v` for order 2.
-    fn weigh(&self, v: &[f64], order: u32) -> Vec<f64> {
+    /// `h (phi1 - phi2) v`: the step's error under a drive that moves by `v` at its start and
+    /// then holds.
+    fn held(&self, v: &[f64]) -> Vec<f64> {
         let k = self.k();
         match &self.stepped.kind {
             Kind::Modes { modes, scalars } => {
-                let weights = if order == 1 { &scalars.d } else { &scalars.p };
                 let modal: Vec<f64> = modes
                     .to_modes(v)
                     .iter()
-                    .zip(weights)
-                    .map(|(v, w)| v * w)
+                    .zip(&scalars.d)
+                    .map(|(v, d)| v * d)
                     .collect();
                 modes.to_stores(&modal)
             }
             Kind::Block(block) => {
-                let matrix = if order == 1 { &block.d } else { &block.p };
                 let mut out = vec![0.0; k];
-                dense::apply(k, matrix, v, &mut out);
+                dense::apply(k, &block.d, v, &mut out);
                 out
             }
         }
     }
 
-    /// The step's closed form from its start to its end, once its solve has landed.
-    pub(crate) fn path(&self, start: Point<'_>, end: Point<'_>) -> Path<'s> {
+    /// `W2 v`, the step's error under a drive that departs from its chord by `s (s - h) v`, and
+    /// with `twice` also `W3 v`, its error under one that departs by `s^2 (s - h) v`.
+    fn bent(&self, v: &[f64], twice: bool) -> (Vec<f64>, Option<Vec<f64>>) {
+        match &self.stepped.kind {
+            Kind::Modes { modes, scalars } => {
+                let v = modes.to_modes(v);
+                let weigh = |weights: &[f64]| -> Vec<f64> {
+                    let modal: Vec<f64> = v.iter().zip(weights).map(|(v, w)| v * w).collect();
+                    modes.to_stores(&modal)
+                };
+                (weigh(&scalars.w2), twice.then(|| weigh(&scalars.w3)))
+            }
+            Kind::Block(block) => block.ladder.bent(v, twice),
+        }
+    }
+
+    /// The step's closed form from its start to its end, once its solve has landed. `None` for
+    /// a point that is not finite.
+    pub(crate) fn path(&self, start: Point<'_>, end: Point<'_>) -> Option<Path<'s>> {
+        if !self.holds(start) || !self.holds(end) {
+            return None;
+        }
         let h = self.stepped.h;
         let rate: Vec<f64> = self
             .drive_change(start, end)
             .iter()
             .map(|change| change / h)
             .collect();
-        match &self.stepped.kind {
+        if !rate.iter().all(|r| r.is_finite()) {
+            return None;
+        }
+        Some(match &self.stepped.kind {
             Kind::Modes { modes, .. } => Path::modal(self.stepped.h_ps, modes, start, &rate),
             Kind::Block(block) => {
                 Path::block(self.stepped.h_ps, (&self.fit.a, &block.ladder), start, rate)
             }
-        }
+        })
     }
+}
+
+fn seconds(ps: u64) -> f64 {
+    ps as f64 / 1e12
+}
+
+/// The drive's second divided difference over two steps, from its change and the step's length
+/// on each, the later first.
+fn curvature((later, h): &(Vec<f64>, f64), (earlier, h1): &(Vec<f64>, f64)) -> Vec<f64> {
+    later
+        .iter()
+        .zip(earlier)
+        .map(|(l, e)| (l / h - e / h1) / (h + h1))
+        .collect()
+}
+
+/// On each store, the candidate largest in magnitude, the first of any tie.
+fn largest(candidates: &[&[f64]]) -> Vec<f64> {
+    (0..candidates[0].len())
+        .map(|i| {
+            candidates.iter().map(|c| c[i]).fold(
+                0.0,
+                |best: f64, c| if c.abs() > best.abs() { c } else { best },
+            )
+        })
+        .collect()
 }

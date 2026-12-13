@@ -19,7 +19,7 @@ pub(super) const SAMPLED: u32 = 6;
 /// More squarings than this means `‖A h‖` is over `2^100`, beyond any circuit's stiffness.
 const MOST_SQUARINGS: u32 = 100;
 
-const _: () = assert!(DEGREE + 2 < INVERSE_FACTORIAL.len());
+const _: () = assert!(DEGREE + 4 < INVERSE_FACTORIAL.len());
 
 /// `e^(A d)`, `d phi1(A d)` and `d^2 phi2(A d)` at `d = delta0 * 2^j` for every `j` from 0 to
 /// `squarings`, so `h` at the top. Moving a state of the island by `d` from a point where its
@@ -31,6 +31,8 @@ pub(super) struct Ladder {
     pub(super) delta0: f64,
     /// Level `j` holds `E`, `F1` and `F2`, k by k each, from `j * 3 k^2`.
     levels: Vec<f64>,
+    /// `W2` and `W3` at `delta0`, k by k each, as [`Ladder::bent`] takes them.
+    bends: Vec<f64>,
 }
 
 impl Ladder {
@@ -52,7 +54,8 @@ impl Ladder {
         }
         let n = k * k;
         let mut levels = vec![0.0; (squarings as usize + 1) * 3 * n];
-        taylor(k, a, delta0, &mut levels[..3 * n]);
+        let mut bends = vec![0.0; 2 * n];
+        taylor(k, a, delta0, &mut levels[..3 * n], &mut bends);
         let mut delta = delta0;
         let mut ei = vec![0.0; n];
         for j in 0..squarings as usize {
@@ -74,12 +77,52 @@ impl Ladder {
             }
             delta *= 2.0;
         }
-        levels.iter().all(|v| v.is_finite()).then_some(Ladder {
+        let finite = levels.iter().chain(&bends).all(|v| v.is_finite());
+        finite.then_some(Ladder {
             k,
             squarings,
             delta0,
             levels,
+            bends,
         })
+    }
+
+    /// `W2 v = int_0^h e^(A (h - s)) s (h - s) ds v`, and with `twice` also
+    /// `W3 v = int_0^h e^(A (h - s)) s^2 (h - s) ds v`. Each doubles up the ladder as
+    /// `W2(2d) = (E + I) W2 + d F1^2` and `W3(2d) = (E + I) W3 + d (2 F1 F2 + W2)` at `d`, which
+    /// on a stiff mode add terms of one sign where `h F2 - 2 F3` would cancel them. Applied to `v`
+    /// level by level, so each costs k by k products with a vector, not with a matrix.
+    pub(super) fn bent(&self, v: &[f64], twice: bool) -> (Vec<f64>, Option<Vec<f64>>) {
+        let k = self.k;
+        let (w2_0, w3_0) = self.bends.split_at(k * k);
+        let mut w2 = vec![0.0; k];
+        dense::apply(k, w2_0, v, &mut w2);
+        let mut w3 = twice.then(|| {
+            let mut out = vec![0.0; k];
+            dense::apply(k, w3_0, v, &mut out);
+            out
+        });
+        let [mut f1v, mut f1f1v, mut f2v, mut f1f2v, mut moved] = [(); 5].map(|_| vec![0.0; k]);
+        let mut d = self.delta0;
+        for j in 0..self.squarings {
+            let (e, f1, f2) = self.level(j);
+            dense::apply(k, f1, v, &mut f1v);
+            dense::apply(k, f1, &f1v, &mut f1f1v);
+            if let Some(w3) = &mut w3 {
+                dense::apply(k, f2, v, &mut f2v);
+                dense::apply(k, f1, &f2v, &mut f1f2v);
+                dense::apply(k, e, w3, &mut moved);
+                for i in 0..k {
+                    w3[i] = moved[i] + w3[i] + d * (2.0 * f1f2v[i] + w2[i]);
+                }
+            }
+            dense::apply(k, e, &w2, &mut moved);
+            for i in 0..k {
+                w2[i] = moved[i] + w2[i] + d * f1f1v[i];
+            }
+            d *= 2.0;
+        }
+        (w2, w3)
     }
 
     /// `E`, `F1` and `F2` at `delta0 * 2^j`.
@@ -166,8 +209,9 @@ impl Ladder {
     }
 }
 
-/// The Taylor polynomials of `E`, `F1` and `F2` at `d`, written to `out` as one level.
-fn taylor(k: usize, a: &[f64], d: f64, out: &mut [f64]) {
+/// The Taylor polynomials of `E`, `F1` and `F2` at `d`, written to `out` as one level, and of
+/// `W2` and `W3`, written to `bends`.
+fn taylor(k: usize, a: &[f64], d: f64, out: &mut [f64], bends: &mut [f64]) {
     let n = k * k;
     let x: Vec<f64> = a.iter().map(|a| a * d).collect();
     let mut powers = vec![dense::identity(k)];
@@ -178,18 +222,26 @@ fn taylor(k: usize, a: &[f64], d: f64, out: &mut [f64]) {
     }
     let (e, f) = out.split_at_mut(n);
     let (f1, f2) = f.split_at_mut(n);
-    // The smallest terms first, so they are not lost against the largest.
+    let (w2, w3) = bends.split_at_mut(n);
+    // The smallest terms first, so they are not lost against the largest. `W2` is
+    // `d^3 sum X^j (j + 1) / (j + 3)!` and `W3` is `d^4 sum X^j 2 (j + 1) / (j + 4)!`.
     for idx in 0..n {
         let (mut se, mut s1, mut s2) = (0.0, 0.0, 0.0);
+        let (mut sw2, mut sw3) = (0.0, 0.0);
         for j in (0..=DEGREE).rev() {
             let p = powers[j][idx];
             se += p * INVERSE_FACTORIAL[j];
             s1 += p * INVERSE_FACTORIAL[j + 1];
             s2 += p * INVERSE_FACTORIAL[j + 2];
+            let weight = (j + 1) as f64;
+            sw2 += p * (weight * INVERSE_FACTORIAL[j + 3]);
+            sw3 += p * (2.0 * weight * INVERSE_FACTORIAL[j + 4]);
         }
         e[idx] = se;
         f1[idx] = s1 * d;
         f2[idx] = s2 * d * d;
+        w2[idx] = sw2 * d * d * d;
+        w3[idx] = sw3 * d * d * d * d;
     }
 }
 
@@ -197,9 +249,7 @@ fn taylor(k: usize, a: &[f64], d: f64, out: &mut [f64]) {
 #[derive(Clone, Debug)]
 pub(super) struct Block {
     pub(super) ladder: Ladder,
-    /// `h phi2`, which the trapezoid's error reads.
-    pub(super) p: Vec<f64>,
-    /// `h (phi1 - phi2)`, which the first step's error reads.
+    /// `h (phi1 - phi2)`, which a segment's first two steps' error reads.
     pub(super) d: Vec<f64>,
     /// `C (h phi2)^-1 h (phi1 - phi2)`, the source's weight on the slope at the start.
     pub(super) m: Vec<f64>,
@@ -226,6 +276,6 @@ impl Block {
         let finite = [&conductance, &m]
             .iter()
             .all(|m| m.iter().all(|v| v.is_finite()));
-        finite.then_some((Block { ladder, p, d, m }, conductance))
+        finite.then_some((Block { ladder, d, m }, conductance))
     }
 }
