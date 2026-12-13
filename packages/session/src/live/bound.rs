@@ -1104,9 +1104,7 @@ impl Open {
             Bound::ScreenLit { engines, .. }
             | Bound::Shows { engines, .. }
             | Bound::ShowsColour { engines, .. }
-            | Bound::Pixel { engines, .. } => {
-                engines.iter().map(|engine| part(engine)).collect()
-            }
+            | Bound::Pixel { engines, .. } => engines.iter().map(|engine| part(engine)).collect(),
             Bound::MatrixBrightness { path, .. } => self
                 .ordered_screen_engines(path)
                 .iter()
