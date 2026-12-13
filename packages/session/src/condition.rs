@@ -15,8 +15,12 @@ pub enum Condition {
     /// `@pixel rgb(255,0,0)`: every LED of an addressable part shows that colour.
     Color(Ref, Rgb),
     /// `@oled.display.screen shows tests/hello.screen`: the screen shows the rows the file
-    /// holds, by its path from the scene's folder.
+    /// holds, by its path from the scene's folder. A file named `.rgb565` holds each pixel of the
+    /// glass instead.
     Shows(Ref, String),
+    /// `@lcd.display.screen pixel 30 30 rgb(255,0,0)`: the glass pixel at column 30, row 30
+    /// shows that colour.
+    Pixel(Ref, u16, u16, Rgb),
     /// `@lcd.text contains "Hello"`: the visible LCD text contains `Needle`.
     TextContains(Ref, Needle),
     /// `@lcd.text line 0 "Hello"`: visible LCD line `0` or `1` matches (trailing spaces trimmed).
@@ -362,6 +366,24 @@ impl Condition {
                 let colour = words[1..].concat();
                 Ok(Condition::Color(Ref::parse(r)?, Rgb::parse(&colour)?))
             }
+            [r, "pixel", x, y, first, ..] if r.starts_with('@') && first.starts_with("rgb(") => {
+                let at = |word: &str| {
+                    word.parse::<u16>().map_err(|_| {
+                        format!("`{word}` is not a pixel; write its column and row from 0, such as `pixel 30 30 rgb(255,0,0)`")
+                    })
+                };
+                let colour = words[4..].concat();
+                Ok(Condition::Pixel(
+                    Ref::parse(r)?,
+                    at(x)?,
+                    at(y)?,
+                    Rgb::parse(&colour)?,
+                ))
+            }
+            [r, "pixel", ..] if r.starts_with('@') => Err(format!(
+                "`{}` names no pixel; write its column, row and colour, such as `{r} pixel 30 30 rgb(255,0,0)`",
+                words.join(" ")
+            )),
             [r, "shows", file] if r.starts_with('@') => {
                 Ok(Condition::Shows(Ref::parse(r)?, file.to_string()))
             }
@@ -429,6 +451,7 @@ impl fmt::Display for Condition {
             }
             Condition::Color(r, rgb) => write!(f, "{r} {rgb}"),
             Condition::Shows(r, file) => write!(f, "{r} shows {file}"),
+            Condition::Pixel(r, x, y, rgb) => write!(f, "{r} pixel {x} {y} {rgb}"),
             Condition::TextContains(r, text) => write!(f, "{r} contains {:?}", text.as_str()),
             Condition::TextLine(r, row, text) => write!(f, "{r} line {row} {text:?}"),
             Condition::TextBlank(r) => write!(f, "{r} blank"),

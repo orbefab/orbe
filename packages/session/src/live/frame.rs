@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{Live, Open, Progress, read_probe};
-use crate::reply::{Code, Diagnostic, Level};
+use crate::reply::{Code, Diagnostic, Error, Level};
 use crate::target::{
     QUANTITIES, angle_reading, one_engine, rgb_reading, screen_reading, touch_engine,
 };
@@ -358,7 +358,7 @@ impl Live {
     }
 
     pub fn sample(&self) -> Option<Sample> {
-        self.open.as_ref().map(Open::sample)
+        self.open.as_ref().and_then(Open::sample)
     }
 }
 
@@ -374,16 +374,16 @@ impl Progress<'_> {
     }
 
     /// A sample taken inside a step. It reads `stepping` unless the slice it follows stopped or
-    /// faulted the session, which it reports as is.
-    pub fn sample(&self) -> Sample {
-        let sample = self.open.sample();
-        match sample.state {
+    /// faulted the session, which it reports as is. `None` where [`Live::sample`] has none.
+    pub fn sample(&self) -> Option<Sample> {
+        let sample = self.open.sample()?;
+        Some(match sample.state {
             FrameState::Stopped | FrameState::Faulted => sample,
             _ => Sample {
                 state: FrameState::Stepping,
                 ..sample
             },
-        }
+        })
     }
 }
 
@@ -415,7 +415,7 @@ impl Open {
     /// The scene's board pins that `snapshot` shows and that a chip pin drives, every LED the
     /// part data says glows, every pressable switch, and every addressable LED, each with what
     /// reads it.
-    pub(super) fn bind_channels(&self) -> Bound {
+    pub(super) fn bind_channels(&self) -> Result<Bound, Error> {
         let mut bound = Bound::default();
         let wired = self.wired_nets();
         for top in &self.refs.top {
@@ -434,7 +434,7 @@ impl Open {
                 }
             }
         }
-        let probe = read_probe(&self.engine);
+        let probe = read_probe(&self.engine, &self.refs)?;
         for (path, part) in &self.refs.parts {
             let Some(data) = self.view.parts.get(&part.ty) else {
                 continue;
@@ -572,7 +572,7 @@ impl Open {
                 .then_with(|| a_name.cmp(b_name))
         });
         bound.params = params;
-        bound
+        Ok(bound)
     }
 
     /// What screen `k` of the channels shows now. The pixels are drawn only when the panel's
@@ -628,10 +628,12 @@ impl Open {
             .map_or(*initial, |(_, closed)| *closed)
     }
 
-    fn sample(&self) -> Sample {
-        let probe = read_probe(&self.engine);
+    /// What a frame shows now. `None` inside an edge the switch shortcut left out whose solve
+    /// fails, where the command's reply carries the fault.
+    fn sample(&self) -> Option<Sample> {
+        let probe = read_probe(&self.engine, &self.refs).ok()?;
         let bound = &self.channels;
-        Sample {
+        Some(Sample {
             t_ps: self.engine.now().as_ps(),
             state: match self.engine.status() {
                 Status::Running if self.playing => FrameState::Playing,
@@ -713,7 +715,7 @@ impl Open {
                 .engine
                 .fault()
                 .map(|fault| Diagnostic::new(fault).text()),
-        }
+        })
     }
 }
 

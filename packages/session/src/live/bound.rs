@@ -5,6 +5,7 @@ use std::fmt::Write;
 use std::io;
 use std::path::Path;
 
+use orbe_engine::display::widen;
 use orbe_engine::name::Ref as EngineRef;
 
 use super::{Open, Outcome, engine_name, fail, failed, quantity, read_probe, t, unit_of};
@@ -83,6 +84,21 @@ pub(super) enum Bound {
         engines: Vec<String>,
         file: String,
         rows: Vec<String>,
+    },
+    /// `@lcd.display.screen shows <file>.rgb565`: each pixel of the glass, as RGB565.
+    ShowsColour {
+        label: String,
+        engines: Vec<String>,
+        file: String,
+        pixels: Vec<u16>,
+    },
+    /// `@lcd.display.screen pixel 30 30 rgb(255,0,0)`.
+    Pixel {
+        label: String,
+        engines: Vec<String>,
+        x: u16,
+        y: u16,
+        want: Rgb,
     },
     /// `@lcd.text contains "Hello"`.
     TextContains {
@@ -207,6 +223,37 @@ impl Open {
                 }
             },
             Condition::SerialContains(text) => Bound::SerialContains(text.as_str().to_string()),
+            Condition::Shows(r, file) if file.ends_with(".rgb565") => {
+                let (label, engines) = self.screen_target(r)?;
+                let pixels = self.colour_picture(file)?;
+                Bound::ShowsColour {
+                    label,
+                    engines,
+                    file: file.clone(),
+                    pixels,
+                }
+            }
+            Condition::Pixel(r, x, y, want) => {
+                let (label, engines) = self.screen_target(r)?;
+                let glass = self.glass_of(&engines);
+                if *x >= glass.width || *y >= glass.height {
+                    return Err(Error::new(
+                        Code::NoReading,
+                        format!(
+                            "pixel {x} {y} is off {label}, which is {} by {} pixels",
+                            glass.width, glass.height
+                        ),
+                        "count a column from 0 at the left and a row from 0 at the top",
+                    ));
+                }
+                Bound::Pixel {
+                    label,
+                    engines,
+                    x: *x,
+                    y: *y,
+                    want: *want,
+                }
+            }
             Condition::Shows(r, file) => {
                 let (label, engines) = self.screen_target(r)?;
                 let rows = self.picture(file)?;
@@ -551,11 +598,12 @@ impl Open {
         })
     }
 
-    /// Whether the condition holds now, and what was seen.
-    pub(super) fn observe(&self, bound: &Bound) -> (bool, String) {
-        match bound {
+    /// Whether the condition holds now, and what was seen. A probe that fails inside a left-out
+    /// edge is its fault.
+    pub(super) fn observe(&self, bound: &Bound) -> Result<(bool, String), Error> {
+        Ok(match bound {
             Bound::Light { part, index, want } => {
-                let probe = read_probe(&self.engine);
+                let probe = read_probe(&self.engine, &self.refs)?;
                 let glow = self.light.glow(*index, &probe);
                 let instant = probe
                     .get(&self.light.lamps()[*index].column)
@@ -578,7 +626,7 @@ impl Open {
                 op,
                 value,
             } => {
-                let probe = read_probe(&self.engine);
+                let probe = read_probe(&self.engine, &self.refs)?;
                 let glow = self.light.glow(*index, &probe);
                 (
                     op.holds(glow.amperes, *value),
@@ -633,7 +681,7 @@ impl Open {
                 value,
                 unit,
             } => {
-                let seen = self.read(column);
+                let seen = self.read(column)?;
                 (
                     op.holds(seen, *value),
                     format!(
@@ -709,6 +757,74 @@ impl Open {
                     ),
                 }
             }
+            Bound::ShowsColour {
+                label,
+                engines,
+                file,
+                pixels,
+            } => {
+                let glass = self.glass_of(engines);
+                let width = usize::from(glass.width);
+                // A pixel off a round glass is transparent, and the file holds none for it.
+                let shown: Vec<(usize, u16)> = glass
+                    .rgba
+                    .chunks(4)
+                    .enumerate()
+                    .filter(|(_, pixel)| pixel[3] != 0)
+                    .map(|(k, pixel)| (k, narrow([pixel[0], pixel[1], pixel[2]])))
+                    .collect();
+                if shown.len() != pixels.len() {
+                    return Ok((
+                        false,
+                        format!(
+                            "{label} has {} pixels on its glass, and {file} holds {}",
+                            shown.len(),
+                            pixels.len()
+                        ),
+                    ));
+                }
+                let mut differ = shown
+                    .iter()
+                    .zip(pixels)
+                    .filter(|((_, seen), want)| seen != *want);
+                match differ.next() {
+                    None => (true, format!("{label} shows {file}")),
+                    Some(((k, seen), want)) => {
+                        let more = differ.count();
+                        (
+                            false,
+                            format!(
+                                "{label} pixel {} {} is {}, and {file} has {}{}",
+                                k % width,
+                                k / width,
+                                Rgb(widen(*seen)),
+                                Rgb(widen(*want)),
+                                match more {
+                                    0 => String::new(),
+                                    1 => "; 1 more pixel differs".to_string(),
+                                    n => format!("; {n} more pixels differ"),
+                                }
+                            ),
+                        )
+                    }
+                }
+            }
+            Bound::Pixel {
+                label,
+                engines,
+                x,
+                y,
+                want,
+            } => {
+                let glass = self.glass_of(engines);
+                let k = (usize::from(*y) * usize::from(glass.width) + usize::from(*x)) * 4;
+                let pixel = &glass.rgba[k..k + 4];
+                if pixel[3] == 0 {
+                    return Ok((false, format!("{label} pixel {x} {y} is off its glass")));
+                }
+                let seen = Rgb([pixel[0], pixel[1], pixel[2]]);
+                (seen == *want, format!("{label} pixel {x} {y} is {seen}"))
+            }
             Bound::TextContains {
                 label,
                 engine,
@@ -763,7 +879,7 @@ impl Open {
                 (found, actual)
             }
             Bound::Digit { path, want } => {
-                let shown = self.shown_digit(path).expect("bind checked the segments");
+                let shown = self.shown_digit(path)?;
                 (shown == *want, format!("{path}.digit is {shown}"))
             }
             Bound::Wifi {
@@ -827,7 +943,7 @@ impl Open {
             },
             Bound::DiagnosticContains(text) => {
                 let found: Vec<String> = self
-                    .diagnostics(&read_probe(&self.engine))
+                    .diagnostics(&read_probe(&self.engine, &self.refs)?)
                     .into_iter()
                     .filter(Diagnostic::runtime)
                     .map(|d| d.text())
@@ -845,7 +961,7 @@ impl Open {
             }
             Bound::NoDiagnostics => {
                 let found: Vec<String> = self
-                    .diagnostics(&read_probe(&self.engine))
+                    .diagnostics(&read_probe(&self.engine, &self.refs)?)
                     .into_iter()
                     .filter(Diagnostic::runtime)
                     .map(|d| d.text())
@@ -862,7 +978,7 @@ impl Open {
                     },
                 )
             }
-        }
+        })
     }
 
     /// The label and the engine name of the board's chip `@board.wifi` or `@board.wifi.ip`
@@ -903,7 +1019,7 @@ impl Open {
 
     pub(super) fn expect(&self, condition: &Condition) -> Outcome {
         let bound = self.bind(condition).map_err(fail)?;
-        let (passed, actual) = self.observe(&bound);
+        let (passed, actual) = self.observe(&bound).map_err(fail)?;
         let check = Check {
             passed,
             expected: condition.to_string(),
@@ -917,7 +1033,110 @@ impl Open {
             format!("expected {}", check.expected),
             "",
         );
-        Err(failed(error, Data::Checked(check)))
+        Err(failed(
+            self.noting_shortcut(error, &bound),
+            Data::Checked(check),
+        ))
+    }
+
+    /// `error`, the failure of a condition on `bound`, with a line more in its hint when the
+    /// condition reads a transistor the switch shortcut ran, or a part or net on one. The card
+    /// says what the shortcut leaves out, so the line names the card.
+    pub(super) fn noting_shortcut(&self, mut error: Error, bound: &Bound) -> Error {
+        let switches = self.engine.shortcut_touching(&self.columns_of(bound));
+        if switches.is_empty() {
+            return error;
+        }
+        let mut paths = Vec::new();
+        let mut cards = Vec::new();
+        for switch in &switches {
+            let found = self.refs.parts.iter().find(|(_, part)| {
+                part.engine
+                    .iter()
+                    .any(|engine| engine.name == switch.as_str())
+            });
+            let (path, ty) = found.map_or((switch.as_str(), None), |(path, part)| {
+                (path.as_str(), Some(part.ty.as_str()))
+            });
+            paths.push(path);
+            if let Some(ty) = ty
+                && !cards.contains(&ty)
+            {
+                cards.push(ty);
+            }
+        }
+        let cards: Vec<String> = cards.iter().map(|ty| format!("`orbe part {ty}`")).collect();
+        let note = format!(
+            "{} ran the switch shortcut, which leaves out each edge's shape and heat, as {} says",
+            join(&paths),
+            join(&cards)
+        );
+        error.hint = match error.hint.is_empty() {
+            true => note,
+            false => format!("{}; {note}", error.hint),
+        };
+        error
+    }
+
+    /// The engine columns, nets and parts a condition on `bound` reads.
+    fn columns_of(&self, bound: &Bound) -> Vec<EngineRef> {
+        let part = |engine: &str| EngineRef::Part(engine_name(engine));
+        let lamp = |index: usize| self.light.lamps()[index].column.clone();
+        match bound {
+            Bound::Light { index, .. } | Bound::Brightness { index, .. } => vec![lamp(*index)],
+            Bound::Hertz { index, .. } => vec![self.tone.column(*index).clone()],
+            Bound::Contact { signal, .. } | Bound::Level { signal, .. } => self
+                .engine
+                .signals()
+                .get(*signal)
+                .cloned()
+                .into_iter()
+                .collect(),
+            Bound::Compare { column, .. } => vec![column.clone()],
+            Bound::Angle { engine, .. }
+            | Bound::Color { engine, .. }
+            | Bound::TextContains { engine, .. }
+            | Bound::TextLine { engine, .. }
+            | Bound::TextBlank { engine, .. }
+            | Bound::Backlight { engine, .. }
+            | Bound::Wifi { engine, .. }
+            | Bound::WifiIp { engine, .. } => vec![part(engine)],
+            Bound::ScreenLit { engines, .. }
+            | Bound::Shows { engines, .. }
+            | Bound::ShowsColour { engines, .. }
+            | Bound::Pixel { engines, .. } => engines.iter().map(|engine| part(engine)).collect(),
+            Bound::MatrixBrightness { path, .. } => self
+                .ordered_screen_engines(path)
+                .iter()
+                .map(|engine| part(engine))
+                .collect(),
+            Bound::Digit { path, .. } => crate::digit::LETTERS
+                .into_iter()
+                .filter_map(|letter| {
+                    let child = format!("{path}.{}", crate::digit::segment(letter));
+                    self.light.position(&child).map(lamp)
+                })
+                .collect(),
+            Bound::SerialContains(_)
+            | Bound::DiagnosticContains(_)
+            | Bound::NoDiagnostics
+            | Bound::NetworkContains(_)
+            | Bound::HttpCount(..)
+            | Bound::HttpBodyContains(_)
+            | Bound::Mqtt { .. } => Vec::new(),
+        }
+    }
+}
+
+/// `a`, `a and b`, or `a, b and c`.
+fn join<S: AsRef<str>>(items: &[S]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.as_ref().to_string(),
+        [rest @ .., last] => {
+            let rest: Vec<&str> = rest.iter().map(AsRef::as_ref).collect();
+            format!("{} and {}", rest.join(", "), last.as_ref())
+        }
     }
 }
 
@@ -966,6 +1185,68 @@ impl Open {
         }
     }
 
+    /// What the screens `engines` show, side by side as [`screens`](Open::screens) stitches
+    /// their rows.
+    fn glass_of(&self, engines: &[String]) -> Pixels {
+        let tiles: Vec<Pixels> = engines
+            .iter()
+            .map(|engine| {
+                let display = self
+                    .engine
+                    .display(&engine_name(engine))
+                    .expect("a part with a reading of screen is a display");
+                let panel = display.panel();
+                Pixels {
+                    width: panel.width,
+                    height: panel.height,
+                    rgba: display.pixels(),
+                }
+            })
+            .collect();
+        let height = tiles.iter().map(|tile| tile.height).max().unwrap_or(0);
+        let width = tiles.iter().map(|tile| tile.width).sum();
+        let mut rgba = Vec::with_capacity(usize::from(width) * usize::from(height) * 4);
+        for row in 0..usize::from(height) {
+            for tile in &tiles {
+                let span = usize::from(tile.width) * 4;
+                match tile.rgba.get(row * span..(row + 1) * span) {
+                    Some(line) => rgba.extend_from_slice(line),
+                    None => rgba.resize(rgba.len() + span, 0),
+                }
+            }
+        }
+        Pixels {
+            width,
+            height,
+            rgba,
+        }
+    }
+
+    /// The pixels of `file`, by its path from the scene's folder. It holds two bytes a pixel,
+    /// RGB565 high byte first, rows top to bottom and each row left to right, with none for a
+    /// pixel off a round glass.
+    fn colour_picture(&self, file: &str) -> Result<Vec<u16>, Error> {
+        let dir = Path::new(&self.scene).parent().unwrap_or(Path::new(""));
+        let read = orbe_scene::read_project_file(&self.files, dir, file)
+            .map_err(|(message, hint)| Error::new(Code::NoReading, message, hint))?;
+        let bytes = read.map_err(|err| {
+            Error::new(
+                Code::NoReading,
+                format!("cannot read `{file}`: {err}"),
+                "name a file by its path from the scene's folder",
+            )
+        })?;
+        let (pairs, rest) = bytes.as_chunks::<2>();
+        if !rest.is_empty() {
+            return Err(Error::new(
+                Code::NoReading,
+                format!("`{file}` holds {} bytes, and a pixel is two", bytes.len()),
+                "write each pixel as RGB565, high byte first",
+            ));
+        }
+        Ok(pairs.iter().map(|&pair| u16::from_be_bytes(pair)).collect())
+    }
+
     /// The rows of `file`, by its path from the scene's folder: one line a row, `#` lit and
     /// `.` dark, as `get` writes them.
     fn picture(&self, file: &str) -> Result<Vec<String>, Error> {
@@ -992,6 +1273,19 @@ impl Open {
             .filter(|row| !row.is_empty())
             .collect())
     }
+}
+
+/// A screen's glass, `width` by `height` pixels of red, green, blue and alpha, a byte each, rows
+/// top to bottom.
+struct Pixels {
+    width: u16,
+    height: u16,
+    rgba: Vec<u8>,
+}
+
+/// A glass colour as RGB565, each channel's top bits.
+fn narrow([red, green, blue]: [u8; 3]) -> u16 {
+    u16::from(red >> 3) << 11 | u16::from(green >> 2) << 5 | u16::from(blue >> 3)
 }
 
 fn no_screen(r: &crate::target::Ref) -> Error {

@@ -244,7 +244,7 @@ impl Live {
             (Command::Step(step), Some(open)) => open.step_and_list(step, during),
             (Command::Play, Some(open)) => open.play(),
             (Command::Pause, Some(open)) => open.pause(),
-            (Command::Snapshot, Some(open)) => Ok(open.snapshot()),
+            (Command::Snapshot, Some(open)) => open.snapshot().map_err(fail),
             (Command::Expect(condition), Some(open)) => open.expect(condition),
         };
         match result {
@@ -365,7 +365,7 @@ impl Live {
             parts: open.refs.top.clone(),
             engine_parts: netlist.parts,
             nets: netlist.nets.len(),
-            diagnostics: open.diagnostics(&read_probe(&open.engine)),
+            diagnostics: open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?),
             made_up: netlist.made_up,
         };
         self.open = Some(open);
@@ -497,12 +497,33 @@ fn engine_name(name: &str) -> Name {
     Name::new(name).expect("the reader writes valid engine names")
 }
 
-/// The engine's columns at `now`. A session opens the engine without the switch shortcut, so it
-/// never holds a restart whose edges a probe solves, and every probe has a row.
-fn read_probe(engine: &Session) -> Probe<'_> {
-    engine
-        .probe()
-        .expect("an engine without the switch shortcut solves every probe")
+/// The engine's columns at `now`. Inside the edges the switch shortcut left out, the engine
+/// solves them on full physics, and when that solve fails its fault is the reply, as for a run
+/// that faulted. The engine runs on where it stood, so the next call reads again.
+fn read_probe<'e>(engine: &'e Session, refs: &RefMap) -> Result<Probe<'e>, Error> {
+    engine.probe().map_err(|fault| faulted(Some(&fault), refs))
+}
+
+/// The reply to `fault`, the one that ended the run or one a probe met.
+fn faulted(fault: Option<&EngineDiagnostic>, refs: &RefMap) -> Error {
+    let code = fault.map_or("unknown", |d| d.code());
+    let hint = if fault.is_some_and(|d| radio_without_network(refs, d)) {
+        "the sketch started the radio and the scene has no `network`; add `network` to scene.jsonc with \"format\": 2, as `orbe skills get wifi` shows"
+    } else {
+        "run `snapshot` to see the diagnostics, fix the scene or firmware, then `open` again"
+    };
+    Error::new(
+        Code::Faulted,
+        format!("the simulation faulted with {code}"),
+        hint,
+    )
+}
+
+/// Whether `d` is a sketch starting the Wi-Fi radio in a scene with no `network`.
+fn radio_without_network(refs: &RefMap, d: &EngineDiagnostic) -> bool {
+    refs.network.is_none()
+        && d.code() == "chip.unsupported_setting"
+        && d.message_with(&|r| r.to_string()).contains("Wi-Fi")
 }
 
 fn quantity(part: &str, quantity: Quantity) -> EngineRef {
@@ -635,7 +656,7 @@ impl Open {
         })?;
         let transient = Transient::of(json);
         let mut reports: BTreeMap<String, Vec<Quantity>> = BTreeMap::new();
-        for column in read_probe(&engine).refs() {
+        for column in read_probe(&engine, &refs).map_err(fail)?.refs() {
             if let EngineRef::Quantity(part, q) = column {
                 reports
                     .entry(part.as_str().to_string())
@@ -647,9 +668,11 @@ impl Open {
         let pin_names = pin_names(&refs);
         let edges = engine.edge_cursor();
         let contacts = frame::contacts(json);
-        let light = light::Log::open(&refs, &reports, &read_probe(&engine));
+        let probe = read_probe(&engine, &refs).map_err(fail)?;
+        let light = light::Log::open(&refs, &reports, &probe);
         let mut tone = tone::Log::build(&refs, &reports, &signals);
-        tone.note(&read_probe(&engine), engine.now().as_ps());
+        tone.note(&probe, engine.now().as_ps());
+        drop(probe);
         let network = network::Log::default();
         let network_names = network::Names::new(&engine, &refs);
         let mut open = Open {
@@ -689,13 +712,11 @@ impl Open {
             .filter_map(touch_engine)
             .map(|engine| (engine.to_string(), Finger::default()))
             .collect();
-        open.channels = open.bind_channels();
-        open.listed_supply = open.engine.supply_marks(&read_probe(&open.engine));
-        open.seen = open
-            .findings(&read_probe(&open.engine))
-            .iter()
-            .map(key)
-            .collect();
+        open.channels = open.bind_channels().map_err(fail)?;
+        let probe = read_probe(&open.engine, &open.refs).map_err(fail)?;
+        open.listed_supply = open.engine.supply_marks(&probe);
+        open.seen = open.findings(&probe).iter().map(key).collect();
+        drop(probe);
         Ok(open)
     }
 
@@ -756,13 +777,18 @@ impl Open {
     fn pause(&mut self) -> Outcome {
         self.playing = false;
         let mut played = self.unlisted.take();
-        if let Some(held) = &mut played {
-            self.list_supply(held);
-        }
-        Ok(Data::Paced {
+        let listed = match &mut played {
+            Some(held) => self.list_supply(held),
+            None => Ok(()),
+        };
+        let data = Data::Paced {
             playing: false,
             played,
-        })
+        };
+        match listed {
+            Ok(()) => Ok(data),
+            Err(error) => Err(failed(error, data)),
+        }
     }
 
     fn resolve(&self, r: &Ref) -> Result<Target, Error> {
@@ -829,7 +855,7 @@ impl Open {
                     None => r.to_string(),
                 }
             });
-            diagnostic.json["message"] = if self.radio_without_network(d) {
+            diagnostic.json["message"] = if radio_without_network(&self.refs, d) {
                 message.replace(
                     "which the model does not simulate",
                     "which runs only when the scene has `network`",
@@ -840,13 +866,6 @@ impl Open {
             .into();
         }
         diagnostic
-    }
-
-    /// Whether `d` is a sketch starting the Wi-Fi radio in a scene with no `network`.
-    fn radio_without_network(&self, d: &EngineDiagnostic) -> bool {
-        self.refs.network.is_none()
-            && d.code() == "chip.unsupported_setting"
-            && d.message_with(&|r| r.to_string()).contains("Wi-Fi")
     }
 
     fn declare(&mut self, planned: &[(Command, Duration)]) {
@@ -1260,27 +1279,19 @@ impl Open {
     }
 
     fn faulted(&self) -> Error {
-        let code = self.engine.fault().map_or("unknown", |d| d.code());
-        let hint = if self
-            .engine
-            .fault()
-            .is_some_and(|d| self.radio_without_network(d))
-        {
-            "the sketch started the radio and the scene has no `network`; add `network` to scene.jsonc with \"format\": 2, as `orbe skills get wifi` shows"
-        } else {
-            "run `snapshot` to see the diagnostics, fix the scene or firmware, then `open` again"
-        };
-        Error::new(
-            Code::Faulted,
-            format!("the simulation faulted with {code}"),
-            hint,
-        )
+        faulted(self.engine.fault(), &self.refs)
     }
 
     /// The digit `path` shows. Each of `seg_a` through `seg_g` is one LED lamp. A segment
     /// counts when a viewer sees it glow, above the `digit` reading's `above`, or above the
     /// segment's `dim` reading when the part states none.
     pub(super) fn shown_digit(&self, path: &str) -> Result<String, Error> {
+        let probe = read_probe(&self.engine, &self.refs)?;
+        self.digit_on(path, &probe)
+    }
+
+    /// The digit `path` shows on `probe`, as [`Self::shown_digit`] says.
+    fn digit_on(&self, path: &str, probe: &Probe) -> Result<String, Error> {
         let mut indices = Vec::new();
         for letter in crate::digit::LETTERS {
             let child = format!("{path}.{}", crate::digit::segment(letter));
@@ -1299,7 +1310,7 @@ impl Open {
             .and_then(|reading| reading.above.as_ref())
             .filter(|above| above.unit == "A")
             .map_or(self.light.lamps()[indices[0]].dim, |above| above.value);
-        let seen = self.light.seen(&indices, &read_probe(&self.engine), above);
+        let seen = self.light.seen(&indices, probe, above);
         let lit: Vec<&str> = crate::digit::LETTERS
             .into_iter()
             .zip(seen)
@@ -1322,12 +1333,14 @@ impl Open {
                 format!("{path}.{}", q.as_str()),
                 Reading::Quantity {
                     unit: unit_of(q),
-                    value: self.read(&quantity(&engine, q)),
+                    value: self.read(&quantity(&engine, q))?,
                 },
             ),
             Target::Brightness { path } => {
                 let index = self.light.require(&self.refs, &path)?;
-                let glow = self.light.glow(index, &read_probe(&self.engine));
+                let glow = self
+                    .light
+                    .glow(index, &read_probe(&self.engine, &self.refs)?);
                 (
                     format!("{path}.brightness"),
                     Reading::Brightness {
@@ -1444,7 +1457,7 @@ impl Open {
                         value: Reading::Shown(self.shown_digit(&path)?),
                     });
                 }
-                let value = self.part(&path).ok_or_else(|| {
+                let value = self.part(&path)?.ok_or_else(|| {
                     Error::new(
                         Code::NoReading,
                         format!("`{path}` has no reading of its own"),
@@ -1493,11 +1506,11 @@ impl Open {
     }
 
     /// A column `column` checked, or a net, which is always one.
-    fn read(&self, column: &EngineRef) -> f64 {
-        read_probe(&self.engine)
+    fn read(&self, column: &EngineRef) -> Result<f64, Error> {
+        Ok(read_probe(&self.engine, &self.refs)?
             .get(column)
             .expect("a checked column")
-            .get()
+            .get())
     }
 
     fn level_before_now(&self, signal: usize) -> Level {
@@ -1519,7 +1532,7 @@ impl Open {
         let net = net.ok_or_else(|| self.not_simulated(path, pin))?;
         Ok(Reading::Pin {
             level: self.signals.get(net).map(|&k| self.level_before_now(k)),
-            v: self.read(&EngineRef::Net(engine_name(net))),
+            v: self.read(&EngineRef::Net(engine_name(net)))?,
         })
     }
 
@@ -1741,26 +1754,27 @@ impl Open {
     /// A part's own reading: its 7-segment digit, character LCD text, screen glass, or its light
     /// state, brightness, colours, relay contact, frequency, shaft angle and engine quantities.
     /// `None` when it has none.
-    fn part(&self, path: &str) -> Option<Reading> {
+    fn part(&self, path: &str) -> Result<Option<Reading>, Error> {
         let part = &self.refs.parts[path];
         if digit_reading(part) {
-            return self.shown_digit(path).ok().map(Reading::Shown);
+            let probe = read_probe(&self.engine, &self.refs)?;
+            return Ok(self.digit_on(path, &probe).ok().map(Reading::Shown));
         }
         if text_reading(part).is_some() {
-            return lcd_engine(&self.refs, path)
+            return Ok(lcd_engine(&self.refs, path)
                 .ok()
-                .map(|engine| Reading::Text(self.lcd_text(&engine)));
+                .map(|engine| Reading::Text(self.lcd_text(&engine))));
         }
         let screens = self.ordered_screen_engines(path);
         if !screens.is_empty() {
-            return Some(Reading::Screen(self.screens(&screens)));
+            return Ok(Some(Reading::Screen(self.screens(&screens))));
         }
         let contact = self.contact_closed(path);
         let engine = one_engine(path, part, Code::NoReading).ok();
         let color = engine
             .as_deref()
             .and_then(|engine| rgb_reading(part).map(|_| self.colors(engine)));
-        let probe = read_probe(&self.engine);
+        let probe = read_probe(&self.engine, &self.refs)?;
         let mut quantities: Vec<(String, Unit, f64)> = engine
             .as_deref()
             .map(|engine| {
@@ -1792,14 +1806,16 @@ impl Open {
             .map(|index| self.light.glow(index, &probe));
         let state = glow.map(|glow| glow.state);
         let brightness = glow.map(|glow| (glow.amperes, glow.over_ps));
-        (state.is_some() || contact.is_some() || color.is_some() || !quantities.is_empty())
-            .then_some(Reading::Part {
-                state,
-                brightness,
-                color,
-                contact,
-                quantities,
-            })
+        Ok(
+            (state.is_some() || contact.is_some() || color.is_some() || !quantities.is_empty())
+                .then_some(Reading::Part {
+                    state,
+                    brightness,
+                    color,
+                    contact,
+                    quantities,
+                }),
+        )
     }
 
     /// The part's relay contact, closed when its coil current is past pull-in. `None` when the
@@ -1843,7 +1859,7 @@ impl Open {
             })
     }
 
-    fn snapshot(&self) -> Data {
+    fn snapshot(&self) -> Result<Data, Error> {
         let wired = self.wired_nets();
         let mut parts = Vec::new();
         for top in &self.refs.top {
@@ -1860,19 +1876,19 @@ impl Open {
             parts.push(PartState {
                 name: top.clone(),
                 ty: part.ty.clone(),
-                value: self.part(top),
+                value: self.part(top)?,
                 pins,
             });
         }
         let lines: Vec<&str> = self.serial.text().lines().collect();
         let serial = lines[lines.len().saturating_sub(SERIAL_LINES)..].join("\n");
-        Data::Snapshot(Snapshot {
+        Ok(Data::Snapshot(Snapshot {
             scene: self.scene.clone(),
             parts,
             serial,
             serial_held: self.serial.held(),
-            diagnostics: self.diagnostics(&read_probe(&self.engine)),
-        })
+            diagnostics: self.diagnostics(&read_probe(&self.engine, &self.refs)?),
+        }))
     }
 }
 
@@ -2005,6 +2021,105 @@ mod tests {
             .unwrap()
             .unwrap();
         live.run(&command)
+    }
+
+    fn line(live: &mut Live, text: &str) -> Reply {
+        live.run(&Command::parse(text, Path::new("")).unwrap().unwrap())
+    }
+
+    /// `blocks/nano-buzzer` opened as `orbe open` opens it. A 2N2222 switches the buzzer from
+    /// D8's tone through 1 kohm, so it runs the switch shortcut once its first two edges ran on
+    /// full physics.
+    fn buzzer() -> Live {
+        let scene =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-buzzer/scene.jsonc");
+        let mut live = Live::new("t", Files::disk());
+        let opened = live.run(&Command::Open(scene));
+        assert!(opened.ok(), "{}", opened.text());
+        live
+    }
+
+    fn entered(live: &Live) -> Vec<String> {
+        let engine = &live.open.as_ref().unwrap().engine;
+        engine
+            .switch_log()
+            .iter()
+            .filter(|event| matches!(event.change, orbe_engine::SwitchChange::Entered(_)))
+            .map(|event| event.part.as_str().to_string())
+            .collect()
+    }
+
+    /// A read inside an edge the shortcut left out solves that edge on full physics. When that
+    /// solve fails, every command that reads there replies with its fault, as a session that
+    /// faulted does, and runs nothing. The session stands where it stood, so once the solve
+    /// works again the next call reads what it read before, and time goes on.
+    #[test]
+    fn a_read_whose_edge_solve_fails_replies_with_the_fault() {
+        let mut live = buzzer();
+        assert!(step(&mut live, "100ms").ok());
+        assert_eq!(entered(&live), ["q1"]);
+        // D8's next rise turns q1 on in the shortcut, and the step stops 1 ps after it, inside
+        // the edge the shortcut left out.
+        let inside = step(&mut live, "--until @nano.D8 high");
+        assert!(inside.ok(), "{}", inside.text());
+        let before = line(&mut live, "get @q1.p");
+        assert!(before.ok(), "{}", before.text());
+
+        live.open.as_mut().unwrap().engine.starve_restarts(true);
+        for text in ["get @q1.p", "expect @q1.p > 0W", "snapshot", "step 1ms"] {
+            let reply = line(&mut live, text);
+            let error = reply.error.as_ref().expect(text);
+            assert_eq!(error.code, Code::Faulted, "{text}: {}", reply.text());
+            assert_eq!(
+                error.message, "the simulation faulted with solver.convergence",
+                "{text}"
+            );
+            assert_eq!(
+                (reply.t_ps, reply.state),
+                (inside.t_ps, State::Paused),
+                "{text}"
+            );
+        }
+
+        live.open.as_mut().unwrap().engine.starve_restarts(false);
+        assert_eq!(line(&mut live, "get @q1.p"), before);
+        let after = step(&mut live, "1ms");
+        assert!(after.ok(), "{}", after.text());
+        assert_eq!(after.t_ps, inside.t_ps + 1_000_000_000);
+    }
+
+    /// A failed expect or until on a reading of a transistor the shortcut ran, or of a part on
+    /// its nets, says so in its hint and names the card. One that reads elsewhere, or before
+    /// the transistor entered, does not.
+    #[test]
+    fn a_failed_condition_on_a_switch_the_shortcut_ran_says_so() {
+        const NOTE: &str = "q1 ran the switch shortcut, which leaves out each edge's shape and heat, as `orbe part npn-2n2222-to92` says";
+        let mut live = buzzer();
+        let early = line(&mut live, "expect @bz1.v > 10V");
+        assert_eq!(early.error.unwrap().hint, "", "q1 has not entered");
+
+        assert!(step(&mut live, "100ms").ok());
+        assert_eq!(entered(&live), ["q1"]);
+        for text in [
+            "expect @bz1.v > 10V",
+            "expect @q1.ic > 1A",
+            "expect @bz1.hz > 2000Hz",
+        ] {
+            let failed = line(&mut live, text);
+            let error = failed.error.as_ref().expect(text);
+            assert_eq!(error.code, Code::ExpectFailed, "{text}");
+            assert_eq!(error.hint, NOTE, "{text}");
+        }
+        let elsewhere = line(&mut live, "expect @nano.led_pwr off");
+        assert_eq!(elsewhere.error.unwrap().hint, "");
+
+        let until = step(&mut live, "--until @bz1.v > 10V --timeout 5ms");
+        let error = until.error.unwrap();
+        assert_eq!(error.code, Code::UntilTimeout);
+        assert_eq!(
+            error.hint,
+            format!("step longer with `--timeout`, or check the circuit with `snapshot`; {NOTE}")
+        );
     }
 
     #[test]

@@ -1,0 +1,44 @@
+{
+  "part": "st7789-tft",
+  "source": {
+    "script": "model.py",
+    "sha256": "4932b77e50878a2c9c047d80b92212e6e0747b29b4474cfc56bc50f1ea881c59",
+    "bytes": 2914
+  },
+  "files": {
+    "st7789-tft.glb": {
+      "sha256": "4a1304d4467c31f5692fb4cfb42a501f6a21d29eab8a74246dbafbf99ed9b863",
+      "bytes": 10968
+    },
+    "st7789-tft.anchors.json": {
+      "sha256": "fa5d83b7b5dcff67725b3657d2b440341a328ed8bb74d221b19999bb9dd7dfff",
+      "bytes": 979
+    }
+  },
+  "box": {
+    "min": [-13.08, -17.61, 0],
+    "max": [13.08, 14.61, 1.56]
+  },
+  "kept_nodes": ["glass"],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 8,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "panel",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": ["glass"]
+    },
+    "merge": {
+      "primitives_in": 11,
+      "primitives_out": 4
+    }
+  }
+}

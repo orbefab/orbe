@@ -1,0 +1,35 @@
+// An ESP32-S3-DevKitC-1 drives a 1.3 inch 240 x 240 ST7789 TFT module over SPI2 at 3.3 V. The
+// DevKitC-1 spans columns 1 to 22 with J1 in row h: GND in h1, GPIO12 (SCK) in h5, GPIO11
+// (MOSI) in h6, GPIO10 in h7, GPIO6 in h17, GPIO5 in h18, GPIO4 in h19, and 3V3 in h21 and h22.
+// The module's header, VCC, GND, DIN, CLK, CS, DC, RST and BL, plugs into j23 to j30, and its
+// board hangs off that edge of the breadboard. GPIO10 is CS, GPIO4 DC, GPIO5 RST and GPIO6 BL.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "build/hello.ino.bin",
+      "partitions": "build/hello.ino.partitions.bin",
+    },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j2`
+    "lcd": { "type": "lcd-st7789-240x240" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j2" },
+    "lcd": { "on": { "VCC": "bb.j23" } }, // GND in j24 and on to BL in j30
+  },
+  "nets": { "GND": "board.GND" },
+  "wires": [
+    ["bb.i21", "bb.g23", { "color": "#d12b2b" }], // 3V3 to VCC
+    ["bb.j1", "bb.g24", { "color": "#161616" }], // GND to GND
+    ["bb.j6", "bb.g25", { "color": "#e67e22" }], // GPIO11 (MOSI) to DIN
+    ["bb.j5", "bb.g26", { "color": "#2980b9" }], // GPIO12 (SCK) to CLK
+    ["bb.j7", "bb.h27", { "color": "#f1c40f" }], // GPIO10 to CS
+    ["bb.j19", "bb.h28"], // GPIO4 to DC
+    ["bb.j18", "bb.h29"], // GPIO5 to RST
+    ["bb.j17", "bb.h30"], // GPIO6 to BL
+  ],
+}

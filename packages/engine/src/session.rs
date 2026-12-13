@@ -126,10 +126,11 @@ const MAX_STEPS: u64 = 100_000_000;
 /// step may take. A test lowers one to make that solve fail, `steps` to end a dense schedule at
 /// the step limit, or `work` to end a run at the work limit.
 ///
-/// `shortcut` lets transistors run as a guarded switch, as [`crate::shortcut`] says. Only a test
-/// sets it, or `orbe-run --shortcut` in a build with the `switch-shortcut` feature. A test sets
-/// `open_restart` to give each rung of a restart solve with a switch's capacitances open its own
-/// budget, so that solve alone fails.
+/// `shortcut` lets transistors run as a guarded switch, as [`crate::shortcut`] says. A session
+/// sets it, through [`SESSION_BUDGET`]. A batch run leaves it off, so the ngspice references
+/// check full physics, unless a test or `orbe-run --shortcut` in a build with the
+/// `switch-shortcut` feature sets it. A test sets `open_restart` to give each rung of a restart
+/// solve with a switch's capacitances open its own budget, so that solve alone fails.
 #[derive(Clone, Copy)]
 pub(crate) struct Budget {
     pub(crate) step: u32,
@@ -161,6 +162,12 @@ pub(crate) const BUDGET: Budget = Budget {
     work: STEP_WORK,
     shortcut: false,
     open_restart: None,
+};
+
+/// A session's budget: [`BUDGET`] with every transistor that may run as a guarded switch doing so.
+pub(crate) const SESSION_BUDGET: Budget = Budget {
+    shortcut: true,
+    ..BUDGET
 };
 
 /// The whole state a step starts from. Replaced, never mutated, on accept. A retry, a
@@ -519,7 +526,6 @@ pub struct Session {
     switches: Option<shortcut::Switches>,
     /// When each switch entered the shortcut, a watch took it out, or a guard locked it, in the
     /// order of accepted time.
-    #[cfg_attr(not(any(test, feature = "switch-shortcut")), allow(dead_code))]
     switch_log: Vec<shortcut::SwitchEvent>,
     /// The restart whose edges the last call stands inside, while a call may stand there, as
     /// the crate's `shortcut` module says.
@@ -691,14 +697,17 @@ pub(crate) struct StartFailure {
 impl Session {
     /// Solves the operating point at t = 0 and the step after it, and keeps no trace. The step
     /// after t = 0 can fail, and then the session it returns has faulted.
+    ///
+    /// Every transistor that may run as a guarded switch does so, as the crate's `shortcut`
+    /// module says, where a batch run steps it on full physics.
     pub fn open(netlist: Netlist) -> Result<Session, Refused> {
-        Session::open_with(netlist, BUDGET)
+        Session::open_with(netlist, SESSION_BUDGET)
     }
 
     /// `open` on the netlist `json` parses to, finding each blob the netlist names in `blobs`.
     pub fn open_json(json: &[u8], blobs: &Blobs) -> Result<Session, Refused> {
         let netlist = crate::netlist::parse_with(json, blobs).map_err(Refused::Invalid)?;
-        Session::open_with(netlist, BUDGET)
+        Session::open_with(netlist, SESSION_BUDGET)
     }
 
     pub(crate) fn open_with(netlist: Netlist, budget: Budget) -> Result<Session, Refused> {
@@ -875,24 +884,49 @@ impl Session {
         Ok(session)
     }
 
-    /// Tests only: `open` with every transistor that may run as a guarded switch doing so, as
-    /// the crate's `shortcut` module says. Unwired: no build of `orbe` or `orbe-wasm` has it.
+    /// Tests only: `open` with every transistor on full physics, as a batch run steps it.
     #[cfg(any(test, feature = "switch-shortcut"))]
-    pub fn open_shortcut(netlist: Netlist) -> Result<Session, Refused> {
-        Session::open_with(
-            netlist,
-            Budget {
-                shortcut: true,
-                ..BUDGET
-            },
-        )
+    pub fn open_full(netlist: Netlist) -> Result<Session, Refused> {
+        Session::open_with(netlist, BUDGET)
     }
 
-    /// Tests only: when each switch entered the shortcut, a watch took it out, or a guard
-    /// locked it, through the last accepted step.
-    #[cfg(any(test, feature = "switch-shortcut"))]
+    /// When each switch entered the shortcut, a watch took it out, or a guard locked it,
+    /// through the last accepted step.
     pub fn switch_log(&self) -> &[shortcut::SwitchEvent] {
         &self.switch_log
+    }
+
+    /// The guarded switches that entered the shortcut by the last accepted step and touch a
+    /// column of `columns`, each once, in part order. A switch touches a column of itself, of a
+    /// net one of its pins is on, of a pin on such a net, and of a part with a pin on one.
+    /// Ground and every net an ideal source holds over it are left out of its nets, since every
+    /// part that draws touches them.
+    pub fn shortcut_touching(&self, columns: &[Ref]) -> Vec<Name> {
+        let Some(switches) = &self.switches else {
+            return Vec::new();
+        };
+        let entered: BTreeSet<&Name> = self
+            .switch_log
+            .iter()
+            .filter(|event| matches!(event.change, shortcut::SwitchChange::Entered(_)))
+            .map(|event| &event.part)
+            .collect();
+        switches
+            .touching(&self.circuit.netlist, columns)
+            .into_iter()
+            .filter(|part| entered.contains(part))
+            .collect()
+    }
+
+    /// Tests only: gives each rung of a restart solve one Newton iteration while `starve` is
+    /// set, and its own budget back when it is not, so a test downstream can make the full
+    /// physics solve of a probe inside a left-out edge fail.
+    #[cfg(any(test, feature = "test-edge-fault"))]
+    pub fn starve_restarts(&mut self, starve: bool) {
+        self.budget.restart = match starve {
+            true => 1,
+            false => SESSION_BUDGET.restart,
+        };
     }
 
     /// Tests only: each guarded switch's part and mode at the last accepted step, in part

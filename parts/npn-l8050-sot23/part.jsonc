@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "npn-l8050-sot23",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "NPN transistor, L8050 (SOT-23)",
   "summary": "Leshan L8050QLT1G NPN transistor in SOT-23, marked 1YC, for up to 800 mA.",
   "tags": ["transistor", "bjt", "npn", "switch", "sot-23"],
@@ -135,6 +135,7 @@
     { "what": "beta roll-off", "why": "A real L8050's gain falls at high and low current, and the simulated one keeps a fixed gain." },
     { "what": "switching times", "why": "A real saturated transistor takes time to turn off, and the simulated one has no storage time." },
     { "what": "breakdown", "why": "A real L8050 breaks down past 25 V collector-emitter, 40 V collector-base or 5 V emitter-base, and the simulation does not check those limits." },
-    { "what": "temperature", "why": "A real L8050 changes with temperature, and the simulated one keeps its 25 C fit." }
+    { "what": "temperature", "why": "A real L8050 changes with temperature, and the simulated one keeps its 25 C fit." },
+    { "what": "edges driven hard from a pin", "why": "With no coil or other transistor on its circuit, it switches at once, without the edge's shape and heat, until a slow or weak drive, a fault or a near rating." }
   ]
 }

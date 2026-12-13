@@ -120,7 +120,7 @@ It checks that every Block in the registry plays live in a browser, so a change 
 
 Speed targets follow what each use needs:
 
-- **Catalog Blocks in the browser:** dedicated Worker median at least 1.5x real time (667 ms per simulated s) and first picture at most 5 s. Both are gates that fail the check. Switched power stages may run below 1x in the browser as labelled slow motion rather than taking a physics shortcut. A catalog Block with a switched power stage that plays below the Worker bar takes a `rate` entry in `EXEMPT` in `packages/wasm/tests/speed.mjs` naming its measured rate and that it is a switched power stage.
+- **Catalog Blocks in the browser:** dedicated Worker median at least 1.5x real time (667 ms per simulated s) and first picture at most 5 s. Both are gates that fail the check. A transistor driven hard from a pin switches at once after its first edges, as [the switch shortcut](engine/engine.md#the-switch-shortcut) says. A switched power stage that stays on full physics, such as one with a coil on its circuit, may run below 1x in the browser as labelled slow motion. A catalog Block with a switched power stage that plays below the Worker bar takes a `rate` entry in `EXEMPT` in `packages/wasm/tests/speed.mjs` naming its measured rate and that it is a switched power stage.
 - **Native CLI runs (`orbe step` and `orbe test`):** every scene at least 0.25x real time natively, or at least 0.15x for switched power stages, so multi-second steps and waits stay well inside the step timeouts.
 - **Core-speed regression alarm (`main thread 4x`):** 1.25x real time (800 ms per simulated s) under Chrome's 4x CPU throttle. A median under 1.25x prints an `ALARM` line, does not fail the check, and is never a reason for a physics shortcut.
 
