@@ -568,6 +568,24 @@ impl Timer {
         self.detect_edge(prev, high, at, 0)
     }
 
+    /// A reset holds the chip at `cycle`: an edge that reached the capture unit or the external
+    /// clock by then captures and counts nothing, and the noise canceler holds the level it took.
+    /// `aco` is the comparator's output, which the capture front-end takes without an edge.
+    pub(crate) fn settle(&mut self, cycle: u64, aco: bool, clock: &ClockView) {
+        while self.cap_len > 0 && self.edges.cap[0] <= cycle {
+            pop_sorted(&mut self.edges.cap, &mut self.cap_len);
+        }
+        while self.ext_len > 0 && self.edges.ext[0] <= cycle {
+            pop_sorted(&mut self.edges.ext, &mut self.ext_len);
+        }
+        if self.filter_due <= cycle {
+            self.filtered = self.filter_level;
+            self.filter_due = u64::MAX;
+        }
+        self.aco_level = aco;
+        self.reschedule(clock);
+    }
+
     pub(crate) fn materialize(&mut self, cycle: u64, clock: &ClockView) {
         if self.hold_write || cycle <= self.anchor {
             return;
