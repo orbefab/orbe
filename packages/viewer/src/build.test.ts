@@ -1,7 +1,7 @@
-import { BoxGeometry, type CylinderGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Raycaster, Vector3 } from "three";
+import { Box3, BoxGeometry, type CylinderGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { buildScene, disposeBuilt, drawnBoxes, fromGltf, hitOn, isPickTarget, SHORTCUT_NOTE, tagOf } from "./build";
+import { buildScene, disposeBuilt, drawnBoxes, fromGltf, hitOn, isPickTarget, SEE_THROUGH_OPACITY, SHORTCUT_NOTE, showPrinted, tagOf } from "./build";
 import { poseFrame, wrapAngle } from "./pose";
 import type { FrameMessage, Instance, PartData, SceneMessage } from "./protocol";
 
@@ -718,3 +718,218 @@ describe("poseFrame turns", () => {
     expect(built.errors).toEqual(['@joy: the child joy.sw drew no node "cap" to turn']);
   });
 });
+
+/** A file of this repo, by its path from the repo root. Node runs the tests, and the viewer's
+ * types leave Node's out. */
+function repoFile(path: string): ArrayBuffer {
+  const node = globalThis as unknown as {
+    process: { getBuiltinModule(id: "node:fs"): { readFileSync(path: URL): Uint8Array } };
+  };
+  const bytes = node.process.getBuiltinModule("node:fs").readFileSync(new URL(`../../../${path}`, import.meta.url));
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+const MECHANICS = "packages/scene/tests/fixtures/mechanics/parts";
+
+/** A flat link, 8 mm wide and 3 mm thick, from its pivot along +Y, as the scene's test arm and
+ * link are drawn. */
+function link(length: number): Group {
+  const group = new Group();
+  const mesh = new Mesh(new BoxGeometry(8, length + 8, 3), new MeshStandardMaterial({ color: GLB_COLOUR }));
+  mesh.position.set(0, length / 2, 1.5);
+  group.add(mesh);
+  return group;
+}
+
+/** Where `point` of the instance `ref` lands in the scene's frame, in mm. */
+function inScene(root: Group, ref: string, point: readonly [number, number, number]): number[] {
+  const group = root.getObjectByName(ref);
+  if (group === undefined) throw new Error(`no ${ref}`);
+  root.updateMatrixWorld(true);
+  return root.worldToLocal(group.localToWorld(new Vector3(...point))).toArray();
+}
+
+describe("mounted parts", () => {
+  test("an arm on a servo's horn and a link on the arm's tip follow the horn to orbe's tip", async () => {
+    const gltf = await new GLTFLoader().parseAsync(repoFile(`${MECHANICS}/test-servo/test-servo.glb`), "");
+    const chain = new Map<string, Group | Error>([
+      ["servo.glb", fromGltf(gltf, "servo.glb")],
+      ["arm.glb", link(60)],
+      ["link.glb", link(40)],
+    ]);
+    const horn = { node: "horn", turn: [0, 0, -1], range: 180, by: { param: "angle", min: 0, max: 180 } } as const;
+    // The scene of packages/scene/tests/fixtures/mechanics/chain.jsonc as orbe sends it: each
+    // `mount` is what mount.rs's `the_view_hangs_each_mounted_part_on_what_it_sits_on` reads.
+    const built = buildScene(
+      scene(
+        [
+          { name: "servo", part: "test-servo", params: {}, children: [], placement: { at: [-26.67, 86, 0], rotate: [0, 0, 30] } },
+          {
+            name: "arm",
+            part: "test-arm",
+            params: {},
+            children: [],
+            placement: { at: [-26.67, 86, 31], rotate: [0, 0, 30] },
+            mount: { on: "servo", joint: "horn", frame: { at: [0, 0, 31], rotate: [0, 0, 0] } },
+          },
+          {
+            name: "link",
+            part: "test-link",
+            params: {},
+            children: [],
+            placement: { at: [-56.67, 137.961524, 34], rotate: [0, 0, -15] },
+            mount: { on: "arm", frame: { at: [0, 60, 3], rotate: [0, 0, -45] } },
+          },
+        ],
+        {
+          parts: {
+            "test-servo": partData("servo.glb", { joints: { horn } }),
+            "test-arm": partData("arm.glb"),
+            "test-link": partData("link.glb"),
+          },
+          channels: { pins: [], leds: [], switches: [], pixels: [], horns: ["@servo"] },
+        }
+      ),
+      chain
+    );
+    expect(built.errors).toEqual([]);
+    expect(built.root.getObjectByName("@arm")?.parent?.name).toBe("horn");
+    expect(built.root.getObjectByName("@link")?.parent?.name).toBe("@arm");
+    // The link's tip, 1.5 mm into its 3 mm thickness, as mount.rs's chain tests place it.
+    const rust: [number, [number, number, number]][] = [
+      [0, [-117.26855727862905, 66.35276180410084, 35.5]],
+      [6.157, [-118.85319056470155, 76.18307955582046, 35.5]],
+      [62.715, [-85.66314267318712, 157.51168902519655, 35.5]],
+      [90, [-46.31723819589917, 176.59855727862904, 35.5]],
+      [173.178, [60.95331514346139, 116.269905731024, 35.5]],
+      [180, [63.92855727862905, 105.64723819589918, 35.5]],
+    ];
+    for (const [deg, want] of rust) {
+      poseFrame(built, { ...frame([]), horn_deg: [deg] }, [], []);
+      const tip = inScene(built.root, "@link", [0, 40, 1.5]);
+      for (const [k, value] of tip.entries()) expect(Math.abs(value - (want[k] ?? Number.NaN))).toBeLessThan(1e-9);
+    }
+    // With no frame the horn rests at 90 degrees, where the session placed each part.
+    poseFrame(built, null, [], []);
+    const rest = inScene(built.root, "@link", [0, 0, 0]);
+    for (const [k, value] of rest.entries()) expect(value).toBeCloseTo([-56.67, 137.961524, 34][k] ?? Number.NaN, 5);
+  });
+
+  test("a part on a mount hangs under the part it sits on, and moves with it", () => {
+    const built = buildScene(
+      scene([
+        { name: "base", part: "board", params: {}, children: [], placement: { at: [10, 0, 0], rotate: [0, 0, 0] } },
+        {
+          name: "top",
+          part: "board",
+          params: {},
+          children: [],
+          placement: { at: [11, 2, 3], rotate: [0, 0, 90] },
+          mount: { on: "base", frame: { at: [1, 2, 3], rotate: [0, 0, 90] } },
+        },
+      ]),
+      models
+    );
+    expect(built.errors).toEqual([]);
+    const base = built.root.getObjectByName("@base");
+    expect(built.root.getObjectByName("@top")?.parent).toBe(base);
+    expect(inScene(built.root, "@top", [1, 0, 0]).map((v) => Math.round(v * 1e9) / 1e9)).toEqual([11, 3, 3]);
+    base?.position.set(20, 0, 0);
+    expect(inScene(built.root, "@top", [0, 0, 0]).map((v) => Math.round(v * 1e9) / 1e9)).toEqual([21, 2, 3]);
+  });
+
+  test("a mount the viewer cannot hang is an error on that part, which stays where it was placed", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const placed = { at: [5, 0, 0], rotate: [0, 0, 0] } as const;
+    const frameAt = { at: [0, 0, 0], rotate: [0, 0, 0] } as const;
+    const built = buildScene(
+      scene([
+        { name: "a", part: "board", params: {}, children: [], placement: at, mount: { on: "b", frame: frameAt } },
+        { name: "b", part: "board", params: {}, children: [], placement: at, mount: { on: "a", frame: frameAt } },
+        { name: "c", part: "board", params: {}, children: [], placement: placed, mount: { on: "nope", frame: frameAt } },
+        { name: "d", part: "pot", params: {}, children: [], placement: placed, mount: { on: "a", joint: "knob", frame: frameAt } },
+        { name: "e", part: "pot", params: {}, children: [], placement: placed, mount: { on: "d", joint: "shaft", frame: frameAt } },
+      ]),
+      models
+    );
+    expect(built.errors).toEqual([
+      "@b: it sits on @a, which sits on it",
+      "@c: the scene has no part @nope to mount it on",
+      '@d: @a has no joint "knob"',
+      '@e: @d has no joint "shaft"',
+    ]);
+    expect(built.root.getObjectByName("@c")?.parent).toBe(built.root);
+    expect(inScene(built.root, "@c", [0, 0, 0])).toEqual([5, 0, 0]);
+  });
+});
+
+describe("a printed part checked by its mesh", () => {
+  test("build123d's export of a box in one compound reads at its true size and turn", async () => {
+    const gltf = await new GLTFLoader().parseAsync(repoFile(`${MECHANICS}/test-case/test-case.glb`), "");
+    const box = new Box3().setFromObject(fromGltf(gltf, "test-case.glb"));
+    // model.py's block, 40 x 30 x 20 mm from (5, -10, 0) in the part frame.
+    const got = [...box.min.toArray(), ...box.max.toArray()];
+    for (const [k, want] of [5, -10, 0, 45, 20, 20].entries()) expect(Math.abs((got[k] ?? Number.NaN) - want)).toBeLessThan(1e-3);
+  });
+
+  /** Two pins 40 mm apart joined by a jumper, inside a 100 x 60 x 50 mm case drawn as `fit`
+   * says, or with no case. */
+  function cased(fit: "mesh" | undefined | null) {
+    const shell = new Group();
+    const mesh = new Mesh(new BoxGeometry(100, 60, 50), new MeshStandardMaterial({ color: GLB_COLOUR }));
+    mesh.name = "shell";
+    mesh.position.set(20, 0, 25);
+    shell.add(mesh);
+    const lead = { lead: 1, node: "pin", also: [], at: [0, 0, 1], axis: [0, 0, 1], kind: "leg" } as const;
+    const pin = partData("pin.glb", { anchors: [lead], leads: { a: [1] } });
+    const instances: Instance[] = [
+      { name: "p1", part: "pin", params: {}, children: [], placement: { at: [0, 0, 5], rotate: [0, 0, 0] } },
+      { name: "p2", part: "pin", params: {}, children: [], placement: { at: [40, 0, 5], rotate: [0, 0, 0] } },
+    ];
+    if (fit !== null) instances.push({ name: "case", part: "case", params: {}, children: [], placement: at });
+    return buildScene(
+      scene(instances, {
+        parts: { ...parts, pin, case: partData("case.glb", fit === undefined || fit === null ? {} : { fit }) },
+        wires: [{ ends: ["p1.a", "p2.a"], kind: "jumper" }],
+      }),
+      new Map([...models, ["pin.glb", body("pin")], ["case.glb", shell]])
+    );
+  }
+
+  test("it draws see-through, and a jumper inside it routes as if it were not there", () => {
+    const top = (built: ReturnType<typeof cased>) => Math.max(...(built.wires[0]?.path.points ?? []).map((point) => point[1]));
+    const open = cased(null);
+    const solid = cased(undefined);
+    const printed = cased("mesh");
+    expect([open.errors, solid.errors, printed.errors]).toEqual([[], [], []]);
+    expect(top(solid)).toBeGreaterThan(50);
+    expect(top(printed)).toBe(top(open));
+    const shell = printed.root.getObjectByName("@case")?.getObjectByName("shell");
+    if (!(shell instanceof Mesh) || !(shell.material instanceof MeshStandardMaterial)) throw new Error("no shell");
+    expect([shell.material.transparent, shell.material.opacity, shell.material.depthWrite]).toEqual([true, SEE_THROUGH_OPACITY, false]);
+    const drawn = solid.root.getObjectByName("@case")?.getObjectByName("shell") as Mesh<BoxGeometry, MeshStandardMaterial>;
+    expect([drawn.material.transparent, drawn.material.opacity]).toEqual([false, 1]);
+    // The case still frames the camera.
+    expect(printed.boxes.length).toBe(open.boxes.length + 1);
+  });
+
+  test("the view bar's toggle draws it solid and see-through again, and nothing else", () => {
+    const printed = cased("mesh");
+    const shell = printed.root.getObjectByName("@case")?.getObjectByName("shell");
+    if (!(shell instanceof Mesh) || !(shell.material instanceof MeshStandardMaterial)) throw new Error("no shell");
+    const material = shell.material;
+    expect(printed.printed).toEqual([material]);
+    const look = () => [material.transparent, material.opacity, material.depthWrite];
+    const version = material.version;
+    expect(look()).toEqual([true, SEE_THROUGH_OPACITY, false]);
+    showPrinted(printed.printed, false);
+    expect(look()).toEqual([false, 1, true]);
+    expect(material.version).toBeGreaterThan(version);
+    showPrinted(printed.printed, true);
+    expect(look()).toEqual([true, SEE_THROUGH_OPACITY, false]);
+    // A scene with no printed part has nothing for the toggle to change.
+    expect(cased(undefined).printed).toEqual([]);
+    expect(cased(null).printed).toEqual([]);
+  });
+});
+

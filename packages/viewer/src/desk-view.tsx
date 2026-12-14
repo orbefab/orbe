@@ -61,13 +61,17 @@ export function ChipRow({
 
 const TOOL = "grid h-8 min-w-8 place-items-center rounded px-2 text-[12px] text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg data-[pressed]:bg-orbe-field data-[pressed]:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg";
 
-/** Top or 3D, frame, the camera pad and scene only. Scene only keeps only this bar. */
+/** Top or 3D, frame, the camera pad, printed parts see-through or solid, and scene only.
+ * Scene only keeps only this bar. */
 export function ViewBar({
   mode,
   setMode,
   pad,
   desk,
   dispatch,
+  printed,
+  seeThrough,
+  setSeeThrough,
   sceneOnlyOnly,
 }: {
   mode: CameraMode;
@@ -75,6 +79,10 @@ export function ViewBar({
   pad: CameraPad;
   desk: Desk;
   dispatch: (action: DeskAction) => void;
+  /** The scene draws a printed part, such as a case, so the bar offers to draw it solid. */
+  printed: boolean;
+  seeThrough: boolean;
+  setSeeThrough: (on: boolean) => void;
   /** The pad and the panels need a live session; a still scene shows the camera's own buttons. */
   sceneOnlyOnly: boolean;
 }) {
@@ -89,6 +97,18 @@ export function ViewBar({
       <Toggle aria-label="Camera pad" className={TOOL} onPressedChange={(open) => dispatch({ type: "pad", open })} pressed={desk.pad} title="Camera pad">
         ✥
       </Toggle>
+      {printed ? (
+        <Toggle
+          aria-label="See-through printed parts"
+          className={TOOL}
+          data-testid="see-through"
+          onPressedChange={setSeeThrough}
+          pressed={seeThrough}
+          title="See-through printed parts"
+        >
+          {seeThrough ? "See-through" : "Solid"}
+        </Toggle>
+      ) : null}
       {sceneOnlyOnly ? null : (
         <Toggle
           aria-label="Scene only (H)"

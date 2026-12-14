@@ -9,6 +9,7 @@ import {
   DoubleSide,
   Euler,
   Group,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -21,7 +22,7 @@ import { fourBands } from "./bands";
 import { glowColour } from "./glow";
 import { type Footprint, layOut } from "./layout";
 import { darkGlass, planarUv, type ScreenBinding } from "./screen";
-import type { Anchor, InstanceBase, LiveParam, PartData, Placement, Ref, SceneMessage, Vec3, Wire } from "./protocol";
+import type { Anchor, Instance, InstanceBase, LiveParam, PartData, Placement, Ref, SceneMessage, Vec3, Wire } from "./protocol";
 import { instanceAt, type LeadAt, leadRef, leadsOf, partOf, refOf } from "./refs";
 import { type Box, routeWire, type WireEnd, type WirePath } from "./wire-geometry";
 
@@ -36,6 +37,10 @@ export const SHORTCUT_NOTE = "edges driven hard from a pin";
 
 const GLTF_TURN = new Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
 const TURN_TOLERANCE = 1e-6;
+
+/** How opaque a printed part checked by its mesh, such as a case, draws, so the parts inside it
+ * show through. */
+export const SEE_THROUGH_OPACITY = 0.3;
 
 /** A GLB's nodes in the part frame, in mm. Refuses a GLB whose one root carries anything
  * other than glTF's -90 degree turn about X, a mesh included. */
@@ -273,6 +278,9 @@ export interface BuiltScene {
   readonly errors: readonly string[];
   /** The materials the build cloned for its instances. No model shares them. */
   readonly materials: readonly MeshStandardMaterial[];
+  /** The materials of every printed part, checked by its mesh, such as a case. They draw
+   * see-through until {@link showPrinted} draws them solid. */
+  readonly printed: readonly MeshStandardMaterial[];
 }
 
 function place(object: Object3D, placement: Placement): void {
@@ -281,6 +289,27 @@ function place(object: Object3D, placement: Placement): void {
   object.position.set(x, y, z);
   // Three's ZYX order is R = Rz·Ry·Rx, the turn about fixed X, then Y, then Z.
   object.rotation.set(rx, ry, rz, "ZYX");
+}
+
+/** `placement` as a matrix, as `place` sets it. */
+function placed(placement: Placement): Matrix4 {
+  const object = new Group();
+  place(object, placement);
+  object.updateMatrix();
+  return object.matrix;
+}
+
+/** Draws the printed parts' `materials` see-through, so the parts inside them show, or
+ * solid. */
+export function showPrinted(materials: readonly MeshStandardMaterial[], seeThrough: boolean): void {
+  for (const material of materials) {
+    material.transparent = seeThrough;
+    material.opacity = seeThrough ? SEE_THROUGH_OPACITY : 1;
+    material.depthWrite = !seeThrough;
+    // Three builds an opaque material's shader to drop alpha, so a change of `transparent`
+    // needs a new one.
+    material.needsUpdate = true;
+  }
 }
 
 /** Gives every mesh under `node` a material of its own, so one instance's colour or glow
@@ -366,8 +395,11 @@ interface Builder {
   readonly childTurns: ChildTurn[];
   /** Each drawn body, by its instance's path joined by dots. */
   readonly bodies: Map<string, Object3D>;
+  /** The group of each instance whose part draws see-through. */
+  readonly seeThrough: Set<Group>;
   readonly errors: string[];
   readonly materials: MeshStandardMaterial[];
+  readonly printed: MeshStandardMaterial[];
 }
 
 /** The instance's value of `name`, its own param or a child's as `"x.position"`. */
@@ -490,6 +522,14 @@ function drawBody(builder: Builder, group: Group, instance: InstanceBase, path: 
       turns.push({ node: namedNode(body, joint.node, instance.part), ...posed });
     }
   }
+  if (part.fit === "mesh") {
+    const materials = ownMaterials(body, cloned);
+    // A GLB written with no finish loads as bare metal, which draws dark.
+    for (const material of materials) material.metalness = 0;
+    showPrinted(materials, true);
+    builder.printed.push(...materials);
+    builder.seeThrough.add(group);
+  }
   group.add(body);
   builder.bodies.set(path.join("."), body);
   builder.glows.push(...glows);
@@ -541,9 +581,79 @@ function footprint(object: Object3D): Footprint {
   return { minX: box.min.x, minY: box.min.y, maxX: box.max.x, maxY: box.max.y };
 }
 
-function boxOf(object: Object3D): Box {
-  const box = new Box3().setFromObject(object);
+/** The box around every mesh under `object`, leaving out what is under each object of `skip`
+ * but `object` itself. */
+function boxOf(object: Object3D, skip: ReadonlySet<Object3D>): Box {
+  const box = new Box3();
+  const holdsSkipped = (node: Object3D): boolean => {
+    let found = false;
+    node.traverse((inner) => {
+      if (inner !== object && skip.has(inner)) found = true;
+    });
+    return found;
+  };
+  const own = new Box3();
+  const add = (node: Object3D): void => {
+    if (node !== object && skip.has(node)) return;
+    if (!holdsSkipped(node)) {
+      box.expandByObject(node);
+      return;
+    }
+    if (node instanceof Mesh) {
+      node.updateWorldMatrix(false, false);
+      node.geometry.boundingBox ?? node.geometry.computeBoundingBox();
+      if (node.geometry.boundingBox !== null) box.union(own.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld));
+    }
+    for (const child of node.children) add(child);
+  };
+  add(object);
   return { min: box.min.toArray(), max: box.max.toArray() };
+}
+
+/** `node`'s transform in `owner`'s frame, `owner` one of its ancestors, from each object's own
+ * matrix. */
+function relative(node: Object3D, owner: Object3D): Matrix4 {
+  const matrix = new Matrix4();
+  for (let at: Object3D | null = node; at !== null && at !== owner; at = at.parent) matrix.premultiply(at.matrix);
+  return matrix;
+}
+
+/** The node that carries a part mounted on `mount.joint` of the part at `on`. */
+function jointNode(builder: Builder, on: string, joint: string): Object3D {
+  const path = on.split(".");
+  const target = instanceAt(builder.scene, path);
+  const node = target?.part.joints[joint]?.node;
+  if (node === undefined) throw new Error(`${refOf(path)} has no joint "${joint}"`);
+  const slash = node.indexOf("/");
+  const body = builder.bodies.get(slash < 0 ? on : `${on}.${node.slice(0, slash)}`);
+  const found = body?.getObjectByName(slash < 0 ? node : node.slice(slash + 1));
+  if (found === undefined) throw new Error(`${refOf(path)} drew no node "${node}" for its joint "${joint}"`);
+  return found;
+}
+
+/** Hangs the group of each part the scene mounts under what carries it: the node of the joint
+ * it sits on, else the group of the part it sits on. The node's turn then carries it, and a
+ * part on a part that moves moves too. Each object's matrix must be up to date. */
+function hang(builder: Builder, instances: readonly Instance[], groups: readonly Group[]): void {
+  for (const [index, instance] of instances.entries()) {
+    const { mount } = instance;
+    const group = groups[index];
+    if (mount === undefined || group === undefined) continue;
+    try {
+      const owner = builder.groups.get(mount.on);
+      if (owner === undefined) throw new Error(`the scene has no part ${refOf(mount.on.split("."))} to mount it on`);
+      const parent = mount.joint === undefined ? owner : jointNode(builder, mount.on, mount.joint);
+      if (within(parent, group)) throw new Error(`it sits on ${refOf(mount.on.split("."))}, which sits on it`);
+      // The frame is in the owner's frame, so undo the node's own place under the owner, and
+      // with it the 1000x scale of a GLB body.
+      const local = relative(parent, owner).invert().multiply(placed(mount.frame));
+      local.decompose(group.position, group.quaternion, group.scale);
+      group.updateMatrix();
+      parent.add(group);
+    } catch (error) {
+      builder.errors.push(`${refOf([instance.name])}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 }
 
 function anchorOf(builder: Builder, at: LeadAt): { group: Group; anchor: Anchor } {
@@ -595,8 +705,10 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     turns: [],
     childTurns: [],
     bodies: new Map(),
+    seeThrough: new Set(),
     errors: [],
     materials: [],
+    printed: [],
   };
   const root = new Group();
   root.rotation.copy(TO_THREE);
@@ -626,6 +738,8 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
   }
   for (const group of groups) root.add(group);
   root.updateMatrixWorld(true);
+  hang(builder, scene.instances, groups);
+  root.updateMatrixWorld(true);
 
   const slides = builder.presses.map(({ node, owner, slide, channel }) => {
     const parent = node.parent ?? owner;
@@ -647,7 +761,11 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     return { node, rest: node.quaternion.clone(), axis: turned, angle, channel, horn, value };
   });
 
-  const boxes = groups.map(boxOf);
+  // A part hung under another keeps its own box, and wires route through a see-through part.
+  const tops = new Set<Object3D>(groups);
+  const boxes = groups.map((group) => boxOf(group, tops));
+  const through = new Set<Object3D>([...tops, ...builder.seeThrough]);
+  const solid = groups.filter((group) => !builder.seeThrough.has(group)).map((group) => boxOf(group, through));
   const wires: DrawnWire[] = [];
   for (const [index, wire] of scene.wires.filter((item) => item.kind === "jumper").entries()) {
     try {
@@ -661,7 +779,7 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
       });
       const ends = a && b ? nearestPair(a, b) : undefined;
       if (ends === undefined) throw new Error("no ends");
-      wires.push({ path: routeWire(ends, boxes), colour: wireColour(wire, index) });
+      wires.push({ path: routeWire(ends, solid), colour: wireColour(wire, index) });
     } catch (error) {
       builder.errors.push(`wire ${wire.ends.join(" - ")}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -688,6 +806,7 @@ export function buildScene(scene: SceneMessage, models: ReadonlyMap<string, Grou
     boxes: [...boxes, ...wireBoxes],
     errors: builder.errors,
     materials: builder.materials,
+    printed: builder.printed,
   };
 }
 

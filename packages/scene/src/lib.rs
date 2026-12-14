@@ -39,8 +39,8 @@ pub use breadboard::{PlugPart, breadboard_line};
 pub use catalog::Version;
 pub use circuit::{
     Amount, EnginePart, FilePath, Instance, Layout, LayoutJoint, LayoutKeepout, LayoutMount,
-    LayoutPart, MadeUp, MapParam, MapPart, Netlist, PartData, PinWhy, Placement, Pose, Reading,
-    RefMap, View, Wire,
+    LayoutPart, MadeUp, MapParam, MapPart, MountedOn, Netlist, PartData, PinWhy, Placement, Pose,
+    Reading, RefMap, View, Wire,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
 pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, read_file};
@@ -94,6 +94,16 @@ pub fn part_findings(id: &str, files: &Folder) -> Vec<Diagnostic> {
     };
     project::part_diagnostics(id, &text)
 }
+
+/// Findings the part-file reader reports for `blocks/<block>/<folder>/part.jsonc`, the part a
+/// Block's scene names by its path, `./<folder>`, with `text` that file's text.
+pub fn block_part_findings(block: &str, folder: &str, text: &str) -> Vec<Diagnostic> {
+    project::block_part_diagnostics(block, folder, &files::strip_bom(text.to_string()))
+}
+
+/// The scene format whose layout mounts one part on another. A Block ships a folder of its own
+/// part, such as a printed case, only with a scene at this format or newer.
+pub const MOUNT_SCENE_FORMAT: u32 = mechanics::SCENE_FORMAT;
 
 /// Findings the scene reader reports for `blocks/<id>/scene.jsonc` in `files`. [`read`] uses
 /// that reader on a scene. Empty when the file is missing or not UTF-8.

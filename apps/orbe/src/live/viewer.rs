@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -59,8 +59,8 @@ pub(super) enum Viewer {
     Left(u64),
 }
 
-/// The part models the page may load, by URL path, such as `/parts/led-5mm/led-5mm.glb`, each
-/// with the project folder that reads it.
+/// The part models the page may load, by URL path, such as `/parts/led-5mm/led-5mm.glb` or a
+/// Block's own part's `/case/case.glb`, each with the project folder that reads it.
 pub(super) type Models = Arc<Mutex<BTreeMap<String, PathBuf>>>;
 
 struct Site {
@@ -235,13 +235,15 @@ fn serve(mut stream: TcpStream, site: &Site, events: &Sender<Event>) {
     if head.method != "GET" && !only_head {
         return respond(&mut stream, 405, "text/plain", b"GET only", false);
     }
+    let root = site.models.lock().unwrap().get(&head.path).cloned();
     let body = if head.path.starts_with("/parts/") {
-        let root = site.models.lock().unwrap().get(&head.path).cloned();
         let (id, rel) = head.path["/parts/".len()..]
             .split_once('/')
             .unwrap_or_default();
         root.and_then(|root| orbe_scene::part_file(&Files::disk(), &root, id, rel))
             .map(Cow::Owned)
+    } else if let Some(root) = root {
+        model_inside(&root, &head.path).map(Cow::Owned)
     } else {
         site.page.get(&head.path)
     };
@@ -249,6 +251,23 @@ fn serve(mut stream: TcpStream, site: &Site, events: &Sender<Event>) {
         Some(body) => respond(&mut stream, 200, content_type(&head.path), &body, only_head),
         None => respond(&mut stream, 404, "text/plain", b"not found", only_head),
     }
+}
+
+/// The model at the URL path `path` that is a file inside the project folder `root`, such as a
+/// Block's own part's `/case/case.glb`. A path with a name that is not plain, or that a link
+/// leads out of `root`, is none.
+fn model_inside(root: &Path, path: &str) -> Option<Vec<u8>> {
+    let rel = Path::new(path.strip_prefix('/')?);
+    if !rel
+        .components()
+        .all(|name| matches!(name, Component::Normal(_)))
+    {
+        return None;
+    }
+    Files::disk()
+        .read_inside(&root.join(rel), root)
+        .ok()
+        .flatten()
 }
 
 /// The client's `Sec-WebSocket-Key` when the upgrade carries the token, this listener's Host
@@ -452,6 +471,57 @@ mod tests {
         assert_eq!(head.query, "t=abc");
         assert_eq!(head.header("host"), Some("127.0.0.1:9"));
         assert_eq!(&bytes[end..], frame.as_slice());
+    }
+
+    /// The response to a GET of `path` from a site that serves `models`.
+    fn get(models: BTreeMap<String, PathBuf>, path: &str) -> Vec<u8> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let host = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let mut client = TcpStream::connect(&host).unwrap();
+        client
+            .write_all(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
+            .unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let (events, _) = mpsc::channel();
+        let site = Site {
+            page: Page::Built(&[]),
+            models: Arc::new(Mutex::new(models)),
+            host,
+            origin: "http://127.0.0.1".to_string(),
+            token: "abc".to_string(),
+        };
+        serve(server, &site, &events);
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).unwrap();
+        response
+    }
+
+    /// A Block's own part's model is a file in the project the scene names by its URL, such as
+    /// `/case/case.glb`. Only a URL the scene names is served, and a link out of the project
+    /// or a `..` serves nothing.
+    #[test]
+    fn a_model_inside_the_project_is_served_by_the_url_the_scene_names() {
+        let project = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = project.path().to_path_buf();
+        std::fs::create_dir(root.join("case")).unwrap();
+        std::fs::write(root.join("case/case.glb"), b"glTF case").unwrap();
+        std::fs::write(root.join("case/other.glb"), b"glTF other").unwrap();
+        std::fs::write(outside.path().join("secret.glb"), b"glTF secret").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path().join("secret.glb"), root.join("case/out.glb"))
+            .unwrap();
+        let models = BTreeMap::from(
+            ["/case/case.glb", "/case/out.glb", "/case/../case/case.glb"]
+                .map(|url| (url.to_string(), root.clone())),
+        );
+        let served = get(models.clone(), "/case/case.glb");
+        assert!(served.starts_with(b"HTTP/1.1 200 OK"));
+        assert!(served.ends_with(b"\r\n\r\nglTF case"));
+        for url in ["/case/other.glb", "/case/out.glb", "/case/../case/case.glb"] {
+            let served = get(models.clone(), url);
+            assert!(served.starts_with(b"HTTP/1.1 404 Not Found"), "{url}");
+        }
     }
 
     #[test]
