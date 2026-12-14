@@ -290,6 +290,212 @@ fn close_during_a_long_step_returns() {
     assert!(runtime.sockets().is_empty(), "close left the session");
 }
 
+/// Opens a session whose `step` and `play` never return from t = 5 ms on, as a stuck engine
+/// would not, and which ends as stuck after 1 s with no finished slice.
+fn stuck_session(runtime: &Runtime, dir: &Path, name: &str) {
+    let open = Run::new(
+        runtime
+            .command(dir, &["open", "--session", name])
+            .env("ORBE_TEST_HANG_AT", "5ms")
+            .env("ORBE_TEST_STALL", "1s")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(open.code, 0, "{}{}", open.stdout, open.stderr);
+}
+
+/// The crash log a stuck session left says what was stuck, and where.
+fn assert_stuck_log(text: &str, what: &str) {
+    let path = crashed_log(text);
+    let log = fs::read_to_string(path).unwrap();
+    assert!(log.contains(&format!("is stuck: {what} at t=")), "{log}");
+    assert!(log.contains("finished no 1 ms slice in 1 s"), "{log}");
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the clock shows the stuck step was answered inside the client's wait"
+)]
+fn a_step_that_stops_finishing_slices_ends_the_session_and_says_why() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    stuck_session(&runtime, dir.path(), "stuck");
+    let started = std::time::Instant::now();
+    let run = runtime.orbe(dir.path(), &["step", "1s", "--session", "stuck"]);
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "the step took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(run.code, 4, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr.contains(
+            "error[session_crashed]: the process of session `stuck` ended before it answered"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert_stuck_log(&run.stderr, "a step");
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the clock shows pause was answered inside the client's wait"
+)]
+fn pause_during_a_stuck_play_is_answered_with_why() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    stuck_session(&runtime, dir.path(), "played");
+    runtime
+        .orbe(dir.path(), &["play", "--session", "played"])
+        .ok();
+    // Past the first tick, so the play is stuck before `pause` arrives.
+    std::thread::sleep(Duration::from_millis(300));
+    let started = std::time::Instant::now();
+    let run = runtime.orbe(dir.path(), &["pause", "--session", "played"]);
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "pause took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(run.code, 4, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr
+            .contains("error[session_crashed]: the process of session `played`"),
+        "{}",
+        run.stderr
+    );
+    assert_stuck_log(&run.stderr, "`play`");
+}
+
+/// Opens a session whose slices each take at least `slice` of wall time, as a slow scene's do,
+/// and which ends as stuck after `stall` with no finished slice.
+fn slow_session(runtime: &Runtime, dir: &Path, name: &str, slice: &str, stall: &str) {
+    let open = Run::new(
+        runtime
+            .command(dir, &["open", "--session", name])
+            .env("ORBE_TEST_SLICE_WALL", slice)
+            .env("ORBE_TEST_STALL", stall)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(open.code, 0, "{}{}", open.stdout, open.stderr);
+}
+
+/// Slices of 100 ms against a 500 ms watch: a 16 ms `play` tick takes 1.6 s, and a `step` as
+/// long, but each finishes a slice well inside the watch, so neither ends the session.
+#[test]
+fn a_slow_scene_that_finishes_its_slices_plays_and_steps() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    slow_session(&runtime, dir.path(), "slow", "100ms", "500ms");
+    let step = runtime.orbe(dir.path(), &["step", "16ms", "--session", "slow"]);
+    assert_eq!(step.code, 0, "{}{}", step.stdout, step.stderr);
+    runtime
+        .orbe(dir.path(), &["play", "--session", "slow"])
+        .ok();
+    std::thread::sleep(Duration::from_millis(2_500));
+    let pause = runtime.orbe(dir.path(), &["pause", "--session", "slow"]);
+    assert_eq!(pause.code, 0, "{}{}", pause.stdout, pause.stderr);
+}
+
+/// A session process stopped with `SIGSTOP` for three times its watch, inside a `play` tick,
+/// is no stuck engine: once `SIGCONT` lets it go on, it plays on and answers `pause`.
+#[test]
+fn a_session_stopped_and_continued_during_play_plays_on() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    slow_session(&runtime, dir.path(), "paused", "20ms", "1s");
+    runtime
+        .orbe(dir.path(), &["play", "--session", "paused"])
+        .ok();
+    std::thread::sleep(Duration::from_millis(300));
+    let pid = runtime.daemon();
+    kill("-STOP", pid);
+    std::thread::sleep(Duration::from_secs(3));
+    kill("-CONT", pid);
+    std::thread::sleep(Duration::from_millis(500));
+    let pause = runtime.orbe(dir.path(), &["pause", "--session", "paused"]);
+    assert_eq!(pause.code, 0, "{}{}", pause.stdout, pause.stderr);
+    assert!(!gone(pid), "the session process ended");
+}
+
+/// What is left in a closed session's folder.
+fn left_files(runtime: &Runtime, name: &str) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(runtime.sessions().join(name))
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// `close` to a session stuck in `play` or in a `step`, with a watch longer than the client's
+/// wait: the one `close` ends the process within seconds, removes its files, keeps the stuck
+/// run's report as `<pid>.crashed`, and exits 0.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the clock shows close ended the stuck session well inside the client's wait"
+)]
+fn close_ends_a_stuck_session_in_one_call() {
+    for stuck in ["play", "step"] {
+        let dir = project("open\n");
+        let runtime = Runtime::new();
+        let open = Run::new(
+            runtime
+                .command(dir.path(), &["open", "--session", stuck])
+                .env("ORBE_TEST_HANG_AT", "5ms")
+                .env("ORBE_TEST_STALL", "60s")
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(open.code, 0, "{}{}", open.stdout, open.stderr);
+        let stepping = if stuck == "play" {
+            runtime.orbe(dir.path(), &["play", "--session", stuck]).ok();
+            None
+        } else {
+            Some(runtime.spawn(dir.path(), &["step", "1s", "--session", stuck]))
+        };
+        // Past t = 5 ms, so the run is stuck before `close` arrives.
+        std::thread::sleep(Duration::from_millis(300));
+        let started = std::time::Instant::now();
+        let close = runtime.orbe(dir.path(), &["close", "--session", stuck]);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{stuck}: close took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(close.code, 0, "{stuck}: {}{}", close.stdout, close.stderr);
+        assert!(
+            close
+                .stdout
+                .contains("removed the socket of a process that ended without closing"),
+            "{stuck}: {}",
+            close.stdout
+        );
+        let left = left_files(&runtime, stuck);
+        assert!(
+            left.len() == 1 && left[0].ends_with(".crashed"),
+            "{stuck}: {left:?}"
+        );
+        let log = fs::read_to_string(runtime.sessions().join(stuck).join(&left[0])).unwrap();
+        assert!(log.contains("is stuck:"), "{stuck}: {log}");
+        assert!(
+            runtime.daemons().is_empty(),
+            "{stuck}: the process lives on"
+        );
+        if let Some(stepping) = stepping {
+            let _ = stepping.wait_with_output();
+        }
+    }
+}
+
 /// The path a crash message names, `<pid>.crashed` in the session's folder.
 fn crashed_log(text: &str) -> &str {
     text.lines()

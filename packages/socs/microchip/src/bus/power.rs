@@ -276,17 +276,43 @@ impl Bus {
         self.note_schedule();
     }
 
-    /// Move to `cycle` while reset holds the core, where no device event fires. §11.1 holds the
-    /// registers at their reset values, so no flag sets. It does not say whether the pin
-    /// synchronizer samples meanwhile. This model lets it, so `ExtInt` takes the levels that came
-    /// through it and sets no flag. A first `IN` from `PINx` reads them. A change on the last
-    /// cycle of the start-up time-out reaches the edge detector after the first instruction. A
-    /// first `STS` to `EICRA` or `PCMSK2` arms an edge for it only when the host has set the
-    /// stored register, since reset clears the register file.
+    /// Move to `cycle` while reset holds the core, where no event of the chip's fires. §11.1 holds
+    /// the registers at their reset values, so no flag sets. It does not say whether the pin
+    /// synchronizer samples meanwhile. This model lets it, so each device takes the levels that
+    /// came through it by `cycle` and sets no flag: `ExtInt` its pins, the comparator `ACO`, and
+    /// Timer1's capture front-end `ICP1` and `ACO`. A first `IN` from `PINx` or `ACSR` reads
+    /// them. A change on the last cycle of the start-up time-out reaches the edge detector after
+    /// the first instruction. A first `STS` to `EICRA` or `PCMSK2` arms an edge for it only when
+    /// the host has set the stored register, since reset clears the register file.
+    ///
+    /// What the host sends keeps its own time: a frame on `RXD` and a host SPI master's edges
+    /// reach the pads on their cycles, and the devices settle what those edges changed.
     pub(crate) fn set_cycle(&mut self, cycle: u64) {
+        loop {
+            let at = self.next_event.min(cycle);
+            self.settle(at);
+            if self.next_event <= at {
+                // Only the host's events are left at `at`.
+                self.cycle = at;
+                self.fire_devices(at);
+                self.note_schedule();
+            } else if at == cycle {
+                break;
+            }
+        }
         self.cycle = cycle;
-        if let Some(Device::ExtInt(ext)) = self.slot_dev_mut(self.index.extint) {
-            ext.settle(cycle);
+    }
+
+    /// Every device takes what reached it by `cycle` while reset holds the chip. The comparator
+    /// goes first, since Timer1's capture front-end takes its output.
+    fn settle(&mut self, cycle: u64) {
+        if let Some(Device::Acmp(acmp)) = self.slot_dev_mut(self.index.acmp) {
+            acmp.settle(cycle);
+        }
+        let aco = self.aco_high();
+        let clock = self.clock_view();
+        for dev in &mut self.devices {
+            dev.settle(cycle, aco, &clock);
         }
         self.note_schedule();
     }
