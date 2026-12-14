@@ -2210,4 +2210,69 @@ t=50ms (from 50ms), @led1 off at 50ms
         let actual = &unmet.check().unwrap().actual;
         assert!(actual.starts_with("led1 off, i="), "{}", unmet.text());
     }
+
+    /// `blocks/nano-buzzer` opened as [`buzzer`] opens it, with every transistor on full
+    /// physics, as a batch run steps it.
+    fn buzzer_full() -> Live {
+        let scene =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-buzzer/scene.jsonc");
+        let netlist = orbe_scene::read(&Files::disk(), &scene).unwrap();
+        let mut open = Open::new(
+            &netlist.json,
+            &netlist.blobs,
+            netlist.refs,
+            netlist.view,
+            "scene.jsonc".into(),
+            Files::disk(),
+        )
+        .unwrap_or_else(|f| panic!("{:?}", f.error));
+        open.engine = Session::open_json_full(netlist.json.as_bytes(), &netlist.blobs).unwrap();
+        let mut live = Live::new("t", Files::disk());
+        live.open = Some(open);
+        live
+    }
+
+    /// A wait on a reading of a switch's nets runs that switch on full physics while it waits,
+    /// so it stops where full physics stops and reads there what full physics reads. Once the
+    /// wait ends, the switch enters the shortcut again.
+    #[test]
+    fn an_until_on_a_switch_reads_as_full_physics() {
+        let mut short = buzzer();
+        let mut full = buzzer_full();
+        for live in [&mut short, &mut full] {
+            assert!(step(live, "100ms").ok());
+        }
+        assert_eq!(entered(&short), ["q1"]);
+        assert_eq!(entered(&full), [] as [&str; 0]);
+
+        for wait in ["--until @bz1.v > 3V", "--until @bz1.v < 1V"] {
+            let (waited, reference) = (step(&mut short, wait), step(&mut full, wait));
+            assert!(waited.ok(), "{}", waited.text());
+            assert_eq!(waited.t_ps, reference.t_ps, "{wait}");
+            for text in ["get @bz1.v", "get @q1.ic", "get @q1.p"] {
+                assert_eq!(
+                    line(&mut short, text),
+                    line(&mut full, text),
+                    "{wait}: {text}"
+                );
+            }
+        }
+        assert!(step(&mut short, "5ms").ok());
+        let changes: Vec<orbe_engine::SwitchChange> = (short.open.as_ref().unwrap().engine)
+            .switch_log()
+            .iter()
+            .map(|event| event.change)
+            .collect();
+        assert!(
+            matches!(
+                changes[..],
+                [
+                    orbe_engine::SwitchChange::Entered(_),
+                    orbe_engine::SwitchChange::Watched,
+                    orbe_engine::SwitchChange::Entered(_),
+                ]
+            ),
+            "{changes:?}"
+        );
+    }
 }

@@ -397,6 +397,12 @@ impl Open {
         if let Some((signal, _)) = pin {
             self.engine.watch_edges(Some(signal));
         }
+        // A switch on a net the condition reads runs full physics while the wait lasts, so the
+        // shortcut moves neither what the condition reads nor when it holds.
+        if let Some((_, _, bound)) = &until {
+            let columns = self.columns_of(bound);
+            self.engine.watch_switches_touching(&columns);
+        }
         let from = self.engine.now().as_ps();
         let end = match step {
             Step::For(length) => from
@@ -423,6 +429,9 @@ impl Open {
             Err(error) => {
                 if pin.is_some() {
                     self.engine.watch_edges(None);
+                }
+                if until.is_some() {
+                    self.engine.watch_switches_touching(&[]);
                 }
                 return Err(fail(error));
             }
@@ -522,6 +531,9 @@ impl Open {
         self.seen = seen;
         if pin.is_some() {
             self.engine.watch_edges(None);
+        }
+        if until.is_some() {
+            status = self.engine.watch_switches_touching(&[]);
         }
         let ended = match fault {
             Some(error) => Err(error),
