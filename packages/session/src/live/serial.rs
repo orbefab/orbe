@@ -363,7 +363,13 @@ mod tests {
     }
 
     fn deliver(feed: &mut Feed, serial: &Serial, page: &mut Page) {
-        for frame in feed.burst(paused(), serial.text(), serial.start(), None) {
+        for frame in feed.burst(
+            paused(),
+            serial.text(),
+            serial.start(),
+            &crate::live::NetworkLines::default(),
+            None,
+        ) {
             page.apply(&frame);
         }
     }

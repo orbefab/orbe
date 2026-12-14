@@ -64,6 +64,10 @@ export interface FrameMessage {
   /** Mean current in amperes since the previous frame, per `channels.leds`. The frame after a
    * page joins carries the present current. */
   readonly led_a: readonly number[];
+  /** Network lines new since the previous frame, at most 256, or the bounded log a join shows.
+   * Absent when none arrived and this frame is not a join's view of lines the session already
+   * has. */
+  readonly network?: NetworkText;
   /** Each value per the scene's `params`: the value from `t_ps` on, or from where the param's
    * last `set` lands when that is later. Absent when the scene has none. */
   readonly params?: readonly number[];
@@ -129,6 +133,31 @@ export interface LiveParam {
   /** The unit of the bounds, `step`, `start` and a frame's values, as the part file writes it,
    * such as `1` or `m`. Empty for a bool param. */
   readonly unit: string;
+}
+
+/** One thing the network did. */
+export interface NetworkLine {
+  /** When the network did it, in picoseconds since t = 0. */
+  readonly t_ps: number;
+  /** The line as `step` lists it, such as `dhcp board 192.168.4.2`. At most 1024 UTF-8 bytes: a
+   * longer line is cut there and ends in `…`. */
+  readonly text: string;
+}
+
+/** Network lines since the previous frame, at most 256: what the scene's network did, each as
+ * the line `step` lists and `network contains` searches, such as `mqtt broker pub cmd/relay on`. */
+export interface NetworkText {
+  /** Index of the first of `lines` in the session's network lines, which count from 0 at `open`. */
+  readonly from: number;
+  /** The lines to append, or, when `replace` is true, the lines to show instead. At most 256.
+   * More new lines than that are these now and the rest on later frames. */
+  readonly lines: readonly NetworkLine[];
+  /** True when `lines` is not an append onto the lines already sent before `from`. A new scene
+   * opened, or this is the bounded log a viewer that just joined should show. */
+  readonly replace?: boolean;
+  /** True when `lines` leaves out earlier lines the session still has: a joined view of a log
+   * longer than 256 lines. Absent when nothing before `lines` was left out. */
+  readonly trimmed?: boolean;
 }
 
 /** The value a viewer sends in `set` for a part's live param: a number in the param's unit, a

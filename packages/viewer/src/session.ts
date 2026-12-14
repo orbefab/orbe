@@ -5,7 +5,8 @@ import type { Command, Reply, ReplyError, ToViewer } from "./protocol";
 export interface SessionSource {
   /** Calls `listener` with every message from now on, and returns the unsubscribe. A source
    * sends the current scene, then the latest frame, to each new listener. That frame carries
-   * the serial text already delivered, bounded to 4096 bytes. */
+   * the serial text already delivered, bounded to 4096 bytes, and the network lines already
+   * delivered, bounded to 256. */
   subscribe(listener: (message: ToViewer) => void): () => void;
   /** Rejects when the command never reached the session. */
   send(command: Command): Promise<Reply>;

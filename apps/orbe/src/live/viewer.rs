@@ -44,8 +44,9 @@ const POLL: Duration = Duration::from_millis(5);
 pub(super) enum Out {
     /// A scene message or a command's reply, sent in order.
     Text(Arc<str>),
-    /// A frame. Of the frames waiting that carry no serial, only the latest is sent. A frame
-    /// that carries serial is sent, so a log split across frames arrives whole.
+    /// A frame. Of the frames waiting that carry no serial and no network lines, only the
+    /// latest is sent. A frame that carries either is sent, so a log split across frames
+    /// arrives whole.
     Frame(Arc<str>),
     /// The last message, then the close. `done` hears once both are sent.
     Close(Arc<str>, Sender<()>),
@@ -359,7 +360,7 @@ fn relay(
                     socket.write(Message::text(&*text))?;
                 }
                 Out::Frame(text) => {
-                    if text.contains("\"serial\":") {
+                    if text.contains("\"serial\":") || text.contains("\"network\":") {
                         if let Some(pending) = frame.take() {
                             socket.write(Message::text(&*pending))?;
                         }
@@ -634,6 +635,49 @@ mod tests {
         relay(&mut socket, 0, &queue, &events).unwrap();
         drop(socket);
         assert_eq!(client.join().unwrap(), ["frame", "reply", "last"]);
+    }
+
+    /// A frame that carries serial or network lines is sent even when a newer frame waits, so
+    /// a log split across frames arrives whole. Of the rest, only the newest goes.
+    #[test]
+    fn a_frame_with_lines_is_never_skipped() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let host = listener.local_addr().unwrap();
+        let client = thread::spawn(move || {
+            let stream = TcpStream::connect(host).unwrap();
+            let (mut socket, _) =
+                tungstenite::client(format!("ws://{host}/session"), stream).unwrap();
+            let mut got = Vec::new();
+            while let Ok(Message::Text(text)) = socket.read() {
+                got.push(text.to_string());
+            }
+            got
+        });
+        let (server, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept(server).unwrap();
+        let (out, queue) = mpsc::channel();
+        let (done, _heard) = mpsc::channel();
+        let frames = [
+            r#"{"type":"frame","t_ps":1}"#,
+            r#"{"type":"frame","t_ps":2,"network":{"from":0,"lines":[]}}"#,
+            r#"{"type":"frame","t_ps":3}"#,
+            r#"{"type":"frame","t_ps":4,"serial":{"from":0,"text":"a"}}"#,
+            r#"{"type":"frame","t_ps":5}"#,
+            r#"{"type":"frame","t_ps":6}"#,
+        ];
+        for frame in frames {
+            out.send(Out::Frame(frame.into())).unwrap();
+        }
+        out.send(Out::Close("last".into(), done)).unwrap();
+        let (events, _inbox) = mpsc::channel();
+        relay(&mut socket, 0, &queue, &events).unwrap();
+        drop(socket);
+        assert_eq!(
+            client.join().unwrap(),
+            [
+                frames[0], frames[1], frames[2], frames[3], frames[5], "last"
+            ]
+        );
     }
 
     /// Frames queued in one poll go out as the newest, with each screen's newest glass. A frame

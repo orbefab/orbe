@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 
 use orbe_session::viewer::{self as messages, Feed, TICK};
 use orbe_session::{
-    Code, Command, Data, Error, Files, Live, Pace, Reply, STEP_BUDGET, Sample, StepTimeoutHint,
-    test_step_budget,
+    Code, Command, Data, Error, Files, Live, NetworkLines, Pace, Reply, STEP_BUDGET, Sample,
+    StepTimeoutHint, test_step_budget,
 };
 use orbe_session::{EXIT_IO as IO, EXIT_LOST as LOST};
 use serde_json::Value;
@@ -178,13 +178,20 @@ impl Watchers {
         }
     }
 
-    /// Sends a frame of `sample` when it shows something new, including serial text since the
-    /// previous frame.
-    fn frame(&mut self, sample: Sample, serial: &str, start: u64, pace: Option<Pace>) {
+    /// Sends a frame of `sample` when it shows something new, including serial text and
+    /// network lines since the previous frame.
+    fn frame(
+        &mut self,
+        sample: Sample,
+        serial: &str,
+        start: u64,
+        network: &NetworkLines,
+        pace: Option<Pace>,
+    ) {
         if self.viewers.is_empty() {
             return;
         }
-        let frames = self.feed.burst(sample, serial, start, pace);
+        let frames = self.feed.burst(sample, serial, start, network, pace);
         self.send_all(frames);
     }
 
@@ -286,7 +293,13 @@ impl Held {
                 if watchers.due()
                     && let Some(sample) = progress.sample()
                 {
-                    watchers.frame(sample, progress.serial(), progress.serial_start(), None);
+                    watchers.frame(
+                        sample,
+                        progress.serial(),
+                        progress.serial_start(),
+                        &progress.network(),
+                        None,
+                    );
                 }
                 // `close` ends the session. A hang-up leaves it where the step stopped.
                 if closing.load(Ordering::Relaxed) {
@@ -376,7 +389,13 @@ impl Held {
     fn frame(&mut self, pace: Option<Pace>) {
         let Held { live, watchers, .. } = self;
         if let Some(sample) = live.sample() {
-            watchers.frame(sample, live.serial(), live.serial_start(), pace);
+            watchers.frame(
+                sample,
+                live.serial(),
+                live.serial_start(),
+                &live.network(),
+                pace,
+            );
         }
     }
 

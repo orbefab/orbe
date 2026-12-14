@@ -24,7 +24,7 @@ use crate::viewer::{ClosedMessage, FrameMessage, ReplyMessage, SENT, SceneMessag
 #[expect(dead_code, reason = "only its schema is read")]
 enum ToViewer<'a> {
     Scene(SceneMessage<'a>),
-    Frame(FrameMessage<'a>),
+    Frame(Box<FrameMessage<'a>>),
     Closed(ClosedMessage<'a>),
 }
 

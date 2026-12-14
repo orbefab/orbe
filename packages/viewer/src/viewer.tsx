@@ -21,7 +21,7 @@ import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type BuiltScene, drawnBoxes, tagOf } from "./build";
 import type { CameraMode } from "./camera-frame";
 import { CameraRig, createCameraPad, createFramingStore } from "./camera-rig";
-import { Card, PartBody, Placeholder, ProbesBody, SerialBody, useProbeRead, WarningsBody } from "./cards";
+import { Card, NetworkBody, PartBody, Placeholder, ProbesBody, SerialBody, useProbeRead, WarningsBody } from "./cards";
 import {
   type CardId,
   CARDS,
@@ -469,7 +469,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
       case "warnings":
         return <WarningsBody source={source} />;
       case "network":
-        return <Placeholder why="Packets the firmware sends or receives over a network." />;
+        return <NetworkBody source={source} />;
       case "output":
         return <Placeholder why="What the session prints besides serial, such as a log of the commands it ran." />;
     }
@@ -707,10 +707,12 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           // What arrived while its card was out of sight.
           const wide = (box?.offsetWidth ?? PHONE_PX) >= PHONE_PX;
           const lines = message.serial !== undefined && message.serial.replace !== true ? Math.max(1, message.serial.text.split("\n").length - 1) : 0;
+          const sent = message.network !== undefined && message.network.replace !== true ? message.network.lines.length : 0;
           const warned = before === null ? 0 : Math.max(0, message.diagnostics - before.diagnostics);
           const missed: Partial<Record<CardId, number>> = {};
           if (lines > 0 && message.serial?.text !== "" && !shows(deskNow.current, "serial", !wide)) missed.serial = lines;
           if (warned > 0 && !shows(deskNow.current, "warnings", !wide)) missed.warnings = warned;
+          if (sent > 0 && !shows(deskNow.current, "network", !wide)) missed.network = sent;
           if (Object.keys(missed).length > 0) {
             setUnread((now) => {
               const next = { ...now };

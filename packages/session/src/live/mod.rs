@@ -59,6 +59,7 @@ pub use frame::{Channels, FrameState, Glass, Pace, Sample};
 #[cfg(test)]
 pub(crate) use frame::{FrameMemory, Source};
 pub(crate) use frame::{LiveParam, WorldQuantity};
+pub use network::NetworkLines;
 pub use step::{CHANGES, Progress};
 
 /// The serial lines a snapshot shows, from the end.
