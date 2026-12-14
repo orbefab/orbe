@@ -172,6 +172,28 @@ fn a_press_lights_the_led_while_it_plays() {
 }
 
 #[test]
+fn ticks_that_wake_late_play_at_real_time() {
+    let mut session = Session::start("t", block("nano-button-led", "")).unwrap();
+    messages(&mut session);
+    session.command(r#"{"id": 1, "cmd": "play"}"#);
+    messages(&mut session);
+    // The Worker's timer fires a millisecond late on every tick: none of it is lost.
+    let mut walled = 0.0;
+    let mut t_ps = 0;
+    for _ in 0..60 {
+        session.tick(17.0);
+        walled += 17.0;
+        let frame = messages(&mut session)
+            .into_iter()
+            .rfind(|m| m["type"] == "frame")
+            .expect("a frame each tick");
+        t_ps = frame["t_ps"].as_u64().unwrap();
+        assert!(t_ps as f64 <= walled * 1e9, "play runs ahead of real time");
+    }
+    assert_eq!(t_ps, 1_020_000_000_000);
+}
+
+#[test]
 fn a_block_missing_a_part_is_refused_as_orbe_open_says() {
     let Err(text) = Session::start("t", block("nano-button-led", "led-5mm")) else {
         panic!("opened without led-5mm");
