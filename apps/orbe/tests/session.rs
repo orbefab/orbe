@@ -304,6 +304,14 @@ fn stuck_session(runtime: &Runtime, dir: &Path, name: &str) {
     assert_eq!(open.code, 0, "{}{}", open.stdout, open.stderr);
 }
 
+/// Waits until the run of session `name` hangs, as its log says.
+fn wait_hung(runtime: &Runtime, name: &str) {
+    let log = runtime.sessions().join(name).join("log");
+    wait_until("the run hangs", || {
+        fs::read_to_string(&log).is_ok_and(|log| log.contains("the run hangs at"))
+    });
+}
+
 /// The crash log a stuck session left says what was stuck, and where.
 fn assert_stuck_log(text: &str, what: &str) {
     let path = crashed_log(text);
@@ -351,8 +359,7 @@ fn pause_during_a_stuck_play_is_answered_with_why() {
     runtime
         .orbe(dir.path(), &["play", "--session", "played"])
         .ok();
-    // Past the first tick, so the play is stuck before `pause` arrives.
-    std::thread::sleep(Duration::from_millis(300));
+    wait_hung(&runtime, "played");
     let started = std::time::Instant::now();
     let run = runtime.orbe(dir.path(), &["pause", "--session", "played"]);
     assert!(
@@ -462,8 +469,7 @@ fn close_ends_a_stuck_session_in_one_call() {
         } else {
             Some(runtime.spawn(dir.path(), &["step", "1s", "--session", stuck]))
         };
-        // Past t = 5 ms, so the run is stuck before `close` arrives.
-        std::thread::sleep(Duration::from_millis(300));
+        wait_hung(&runtime, stuck);
         let started = std::time::Instant::now();
         let close = runtime.orbe(dir.path(), &["close", "--session", stuck]);
         assert!(

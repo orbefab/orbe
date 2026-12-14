@@ -104,8 +104,9 @@ struct Held {
 }
 
 /// In a debug build, `ORBE_TEST_HANG_AT`, the simulated time from which a `step` or a tick never
-/// returns, as a stuck engine would not, and `ORBE_TEST_SLICE_WALL`, the wall time each slice
-/// takes at least, as a slow scene's would. A release build has neither.
+/// returns, as a stuck engine would not, with a line in the log when it starts, and
+/// `ORBE_TEST_SLICE_WALL`, the wall time each slice takes at least, as a slow scene's would. A
+/// release build has neither.
 #[derive(Clone, Copy, Default)]
 struct Seams {
     hang_at: Option<u64>,
@@ -140,6 +141,10 @@ impl Seams {
     /// A run is at `t_ps`.
     fn hang(self, t_ps: u64) {
         if self.hang_at.is_some_and(|at| t_ps >= at) {
+            eprintln!(
+                "the run hangs at t={}",
+                orbe_session::Duration::from_ps(t_ps)
+            );
             loop {
                 thread::sleep(Duration::from_secs(1));
             }
