@@ -87,6 +87,10 @@ struct Open {
     fingers: Fingers,
     /// Time runs at real speed between commands, since a `play`.
     playing: bool,
+    /// Wall time since play began that its ticks have not yet run, at most
+    /// [`OWED`](crate::viewer::OWED). Later ticks make it up, up to
+    /// [`CATCH_UP`](crate::viewer::CATCH_UP) each.
+    owed: std::time::Duration,
     /// What `play`'s ticks ran, from where that stretch started. The CLI's next `pause` or
     /// `step` lists it and clears it. A page's `pause` leaves it.
     unlisted: Option<Stepped>,
@@ -299,12 +303,19 @@ impl Live {
     }
 
     /// One `play` tick, `wall` after the one before: advances a playing session by as much
-    /// simulated time, up to one [`TICK`](crate::viewer::TICK) at speed 1, or to its stop when
-    /// that is nearer, as a `step` would, and keeps its changes for the CLI's next `pause` or
-    /// `step`. Play ends at the stop or a fault. Returns the tick's pace while it still plays.
+    /// simulated time, with the wall time earlier ticks did not run, up to one
+    /// [`TICK`](crate::viewer::TICK) and [`CATCH_UP`](crate::viewer::CATCH_UP) at speed 1, or to
+    /// its stop when that is nearer, as a `step` would, and keeps its changes for the CLI's next
+    /// `pause` or `step`. What it does not run it carries to the next tick, up to
+    /// [`OWED`](crate::viewer::OWED), so a tick that comes late is made up and play stays at
+    /// real time, and simulated time since play began never passes the wall time. Play ends at
+    /// the stop or a fault. Returns the tick's pace while it still plays.
     pub fn tick(&mut self, wall: std::time::Duration) -> Option<Pace> {
+        use crate::viewer::{CATCH_UP, OWED, TICK};
         let open = self.open.as_mut().filter(|open| open.playing)?;
-        let simulated = wall.min(crate::viewer::TICK);
+        let due = open.owed.saturating_add(wall);
+        let simulated = due.min(TICK + CATCH_UP);
+        open.owed = (due - simulated).min(OWED);
         let ps = simulated.as_nanos() as u64 * 1000;
         let length = ps.min(open.stop_ps - open.engine.now().as_ps());
         let step = Step::For(Duration::from_ps(length));
@@ -683,6 +694,7 @@ impl Open {
             fingers: Fingers::new(),
             contacts,
             playing: false,
+            owed: std::time::Duration::ZERO,
             unlisted: None,
             listed_supply: Vec::new(),
             seen: BTreeSet::new(),
@@ -764,6 +776,9 @@ impl Open {
                 )));
             }
             Status::Running => {}
+        }
+        if !self.playing {
+            self.owed = std::time::Duration::ZERO;
         }
         self.playing = true;
         Ok(Data::Paced {
