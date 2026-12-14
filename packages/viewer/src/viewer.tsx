@@ -618,6 +618,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
   const [live, setLive] = useState(false);
   const [built, setBuilt] = useState<BuiltScene | null>(null);
   const [mode, setMode] = useState<CameraMode>("tilted");
+  const [seeThrough, setSeeThrough] = useState(true);
   const frame = useRef<FrameMessage | null>(null);
   const ledPeak = useRef<number[]>([]);
   const screens = useRef<(ScreenImage | undefined)[]>([]);
@@ -859,7 +860,19 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
     [onCreated],
   );
 
-  const bar = <ViewBar desk={desk} dispatch={dispatch} mode={mode} pad={pad} sceneOnlyOnly={!live} setMode={setMode} />;
+  const bar = (
+    <ViewBar
+      desk={desk}
+      dispatch={dispatch}
+      mode={mode}
+      pad={pad}
+      printed={(built?.printed.length ?? 0) > 0}
+      sceneOnlyOnly={!live}
+      seeThrough={seeThrough}
+      setMode={setMode}
+      setSeeThrough={setSeeThrough}
+    />
+  );
   const padView = desk.pad ? <CameraPadView pad={pad} top={mode === "top"} /> : null;
   return (
     <div
@@ -889,6 +902,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
                 probing={probing}
                 scene={scene}
                 screens={screens}
+                seeThrough={seeThrough}
                 selected={desk.selected}
                 send={send}
               />

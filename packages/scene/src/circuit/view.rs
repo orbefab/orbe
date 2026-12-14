@@ -42,6 +42,21 @@ pub struct Instance {
     pub not_simulated: Option<String>,
     /// `None` only for a scene instance the scene's `layout` leaves out.
     pub placement: Option<Placement>,
+    /// What a part the scene mounts sits on, so it moves with that part's joint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mount: Option<MountedOn>,
+}
+
+/// The part a scene's `mount` sets a part on, and where on it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MountedOn {
+    /// That part, by its path from the scene, such as `servo` or `base.servo`.
+    pub on: String,
+    /// The joint of `on` it sits on, whose node carries it. Absent on a mount.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joint: Option<String>,
+    /// Its frame in `on`'s frame, with each joint of `on` where the model draws it.
+    pub frame: Placement,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -68,6 +83,9 @@ pub struct PartData {
     /// A board's strips, each the holes one clip joins, by hole pin.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub strips: Vec<Vec<String>>,
+    /// `"mesh"` on a printed part, such as a case, that other parts sit inside.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit: Option<&'static str>,
 }
 
 /// A node of the part's model that moves: it slides along `slide` or turns about `turn`.
@@ -266,6 +284,7 @@ impl Circuit<'_> {
                     children: self.instances(id, trees),
                     not_simulated: inst.dropped.clone(),
                     placement,
+                    mount: self.mounted_on(id),
                 })
             })
             .collect()
@@ -366,6 +385,7 @@ impl Circuit<'_> {
                 .as_ref()
                 .map(|h| h.strips.clone())
                 .unwrap_or_default(),
+            fit: part.mech.fit.map(|_| "mesh"),
         }
     }
 
@@ -373,7 +393,7 @@ impl Circuit<'_> {
     /// A Block's part, and a part handed in with the files, is `/parts/<id>/<id>.glb`.
     fn model_url(&self, part: &crate::model::Part) -> Option<String> {
         let root = self.project.sources.root();
-        let id = &part.label;
+        let (id, beside) = part.model_id();
         let rel = format!("{id}.glb");
         let file = &self.project.sources.file(part.file).path;
         if let Some(folder) = file.parent() {
@@ -381,6 +401,9 @@ impl Circuit<'_> {
             if self.project.files.kind_inside(&glb, root) == Some(crate::files::Kind::File) {
                 return Some(format!("/{}", display(root, &glb)));
             }
+        }
+        if beside {
+            return None;
         }
         let (files, store) = (self.project.files, self.project.store);
         store
@@ -390,7 +413,7 @@ impl Circuit<'_> {
 
     /// `<id>.anchors.json` beside the part file, or the same file of a part handed in.
     pub(super) fn anchors_of(&self, part: &crate::model::Part) -> Vec<Value> {
-        let id = &part.label;
+        let (id, beside) = part.model_id();
         let rel = format!("{id}.anchors.json");
         let file = &self.project.sources.file(part.file).path;
         if let Some(folder) = file.parent() {
@@ -399,6 +422,9 @@ impl Circuit<'_> {
             if let Ok(Some(bytes)) = self.project.files.read_inside(&path, &home) {
                 return anchors(Some(bytes));
             }
+        }
+        if beside {
+            return Vec::new();
         }
         let root = self.project.sources.root();
         let (files, store) = (self.project.files, self.project.store);

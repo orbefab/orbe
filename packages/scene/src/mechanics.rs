@@ -84,6 +84,9 @@ pub(crate) struct Mechanics {
     pub(crate) keepouts: Vec<Keepout>,
     /// `"fit": "mesh"`, at that value: other parts are checked against this part's mesh.
     pub(crate) fit: Option<Span>,
+    /// The id in the `part` of a file a scene names by path, such as `case` for `./case`, which
+    /// names its model `case/case.glb`.
+    pub(crate) model: Option<String>,
 }
 
 /// A frame in the part's frame where a screw or another part attaches. Its +Z points out of
@@ -394,6 +397,26 @@ mod tests {
     fn one(found: &[Diagnostic]) -> (Code, &str) {
         assert_eq!(found.len(), 1, "one finding, got {found:#?}");
         (found[0].code, found[0].message.as_str())
+    }
+
+    /// A Block's own part reads as the scene reads it, under the Block's folder, and a file
+    /// that is not a part, such as `{}`, is refused.
+    #[test]
+    fn a_blocks_own_part_reads_as_its_scene_reads_it() {
+        let case = r#"{ "format": 13, "part": "case", "version": "0.1.0", "title": "Case",
+                        "license": "MIT", "fit": "mesh" }"#;
+        assert_eq!(
+            crate::block_part_findings("clock", "case", case),
+            Vec::new()
+        );
+        let found = crate::block_part_findings("clock", "case", "{}");
+        assert!(!found.is_empty());
+        assert!(
+            found
+                .iter()
+                .all(|d| d.file.ends_with("blocks/clock/case/part.jsonc")),
+            "{found:#?}"
+        );
     }
 
     #[test]

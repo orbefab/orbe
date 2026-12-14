@@ -422,7 +422,7 @@ pub(super) struct BoxCache {
 
 impl Circuit<'_> {
     pub(super) fn glb_bytes(&self, part: &Part) -> Option<Vec<u8>> {
-        let id = &part.label;
+        let (id, beside) = part.model_id();
         let rel = format!("{id}.glb");
         let file = &self.project.sources.file(part.file).path;
         if let Some(folder) = file.parent() {
@@ -431,6 +431,9 @@ impl Circuit<'_> {
             if let Ok(Some(bytes)) = self.project.files.read_inside(&path, &home) {
                 return Some(bytes);
             }
+        }
+        if beside {
+            return None;
         }
         let root = self.project.sources.root();
         self.project.store.read(self.project.files, root, id, &rel)

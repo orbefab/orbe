@@ -225,6 +225,24 @@ pub(crate) fn part_diagnostics(id: &str, text: &str) -> Vec<Diagnostic> {
     )
 }
 
+/// Findings [`parse_part`] reports for the text of `blocks/<block>/<folder>/part.jsonc`, read
+/// as the scene reads the part it names as `./<folder>`.
+pub(crate) fn block_part_diagnostics(block: &str, folder: &str, text: &str) -> Vec<Diagnostic> {
+    reader_diagnostics(
+        &format!("blocks/{block}/{folder}/part.jsonc"),
+        text,
+        |sources, file, out| {
+            parse_part(
+                sources,
+                file,
+                format!("{folder}/part.jsonc"),
+                out,
+                "orbe add",
+            );
+        },
+    )
+}
+
 /// Findings [`parse_scene`] reports for the text of `blocks/<id>/scene.jsonc`.
 pub(crate) fn scene_diagnostics(id: &str, text: &str) -> Vec<Diagnostic> {
     reader_diagnostics(
