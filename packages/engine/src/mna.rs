@@ -705,9 +705,9 @@ impl Solver {
 #[cfg(feature = "rail-island")]
 impl Solver {
     /// The solution of the last system solved with right-hand side `b` in place of its own, on
-    /// that system's factors. `None` when a value is not finite. Its work is not counted, since
-    /// it moves no step.
-    pub(crate) fn substitute(&mut self, b: &[f64]) -> Option<Vec<f64>> {
+    /// that system's factors, written into `x`. `None` when a value is not finite. Its work is
+    /// not counted, since it moves no step.
+    pub(crate) fn substitute(&mut self, b: &[f64], x: &mut [f64]) -> Option<()> {
         let k = match self.last {
             Some(k) => k,
             // The memo answered the last system, so it is factored here as a solve without the
@@ -725,7 +725,7 @@ impl Solver {
         let mut work = 0;
         newest
             .factors
-            .solve_in(&newest.shape, b, &mut self.scratch, &mut work)
+            .solve_into(&newest.shape, b, &mut self.scratch, &mut work, x)
             .ok()
     }
 }

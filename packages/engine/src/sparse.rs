@@ -743,6 +743,20 @@ impl Factors {
         scratch: &mut Scratch,
         work: &mut u64,
     ) -> Result<Vec<f64>, Failure> {
+        let mut x = vec![0.0; b.len()];
+        self.solve_into(shape, b, scratch, work, &mut x)?;
+        Ok(x)
+    }
+
+    /// `solve_in`, written into `x`.
+    pub(crate) fn solve_into(
+        &self,
+        shape: &Shape,
+        b: &[f64],
+        scratch: &mut Scratch,
+        work: &mut u64,
+        x: &mut [f64],
+    ) -> Result<(), Failure> {
         let n = b.len();
         let rest = &mut scratch.rest;
         rest.clear();
@@ -771,14 +785,13 @@ impl Factors {
             }
             *work += span.len() as u64 + 1;
         }
-        let mut x = vec![0.0; n];
         for (k, &col) in shape.order.iter().enumerate() {
             if !y[k].is_finite() {
                 return Err(Failure::NonFinite { col });
             }
             x[col] = y[k];
         }
-        Ok(x)
+        Ok(())
     }
 }
 

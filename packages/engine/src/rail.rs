@@ -82,6 +82,17 @@ pub(crate) struct Rail {
     /// The members' capacitances and the fit and step last taken. A cache: a step from the same
     /// bits of `Y` and `h` gives the same bits fitted afresh.
     island: Option<RefCell<Island>>,
+    /// The refit's work space, kept between refits so that one allocates only its `Y`.
+    fit: RefCell<Fit>,
+}
+
+/// A refit's right-hand side and solution, and the transposes of `DV` and `-DI`.
+#[derive(Debug, Default)]
+struct Fit {
+    b: Vec<f64>,
+    dx: Vec<f64>,
+    dv_t: Vec<f64>,
+    minus_di_t: Vec<f64>,
 }
 
 impl Rail {
@@ -189,23 +200,31 @@ impl Rail {
     pub(crate) fn refit(&self, solver: &mut Solver, size: usize) -> Option<Vec<f64>> {
         self.island.as_ref()?;
         let k = self.k();
-        let mut dv = vec![0.0; k * k];
-        let mut di = vec![0.0; k * k];
-        let mut b = vec![0.0; size];
+        let mut fit = self.fit.borrow_mut();
+        let Fit {
+            b,
+            dx,
+            dv_t,
+            minus_di_t,
+        } = &mut *fit;
+        b.clear();
+        b.resize(size, 0.0);
+        dx.resize(size, 0.0);
+        dv_t.resize(k * k, 0.0);
+        minus_di_t.resize(k * k, 0.0);
+        // `Y DV = -DI`, so `DV^T Y^T = -DI^T`, solved column by column of `Y^T`. Substitution
+        // `m` gives column `m` of `DV` and `DI`, so row `m` of their transposes.
         for m in 0..k {
             b[self.branches[m]] = 1.0;
-            let dx = solver.substitute(&b)?;
+            solver.substitute(b, dx)?;
             b[self.branches[m]] = 0.0;
             for j in 0..k {
-                dv[j * k + m] = self.signs[j] * dx[self.nodes[j]];
-                di[j * k + m] = dx[self.branches[j]];
+                dv_t[m * k + j] = self.signs[j] * dx[self.nodes[j]];
+                minus_di_t[m * k + j] = -dx[self.branches[j]];
             }
         }
-        // `Y DV = -DI`, so `DV^T Y^T = -DI^T`, solved column by column of `Y^T`.
-        let dv_t: Vec<f64> = (0..k * k).map(|idx| dv[(idx % k) * k + idx / k]).collect();
-        let lu = Lu::new(k, &dv_t)?;
-        let minus_di_t: Vec<f64> = (0..k * k).map(|idx| -di[(idx % k) * k + idx / k]).collect();
-        let y_t = lu.solve_matrix(&minus_di_t);
+        let lu = Lu::new(k, dv_t)?;
+        let y_t = lu.solve_matrix(minus_di_t);
         let mut y: Vec<f64> = (0..k * k).map(|idx| y_t[(idx % k) * k + idx / k]).collect();
         for i in 0..k {
             for j in 0..i {
