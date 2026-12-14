@@ -8,7 +8,7 @@
     "arduino",
     "nano"
   ],
-  "description": "Nano-compatible board: an ATmega328P at 16 MHz and a CH340G USB-serial chip on 18 x 43.2 mm, with 30 pins on two rows that plug into a breadboard.",
+  "description": "Nano-compatible board: ATmega328P at 16 MHz and CH340G USB-serial. D13 drives led_l, so its pull-up reads low. The CH340G drives D0 through 1k and powers 3V3. sw_reset grounds RESET.",
   "docs": [
     {
       "name": "Arduino Nano A000005 datasheet",
@@ -63,6 +63,14 @@
       ],
       "what": "the L LED during hardware SPI",
       "why": "While hardware SPI sends a burst, the L LED shows D13's idle level, and the real LED flickers with SCK."
+    },
+    {
+      "what": "upload auto-reset",
+      "why": "On the real board the CH340G's DTR resets the chip through a capacitor for an upload, and the simulated board runs no upload."
+    },
+    {
+      "what": "the TX and RX LEDs",
+      "why": "The real CH340G blinks the TX and RX LEDs with USB serial traffic, and the simulated board leaves them out."
     }
   ],
   "params": [
@@ -269,5 +277,5 @@
     "tactile-switch-smd": "0.2.0",
     "usb-mini-b": "0.3.0"
   },
-  "version": "0.3.1"
+  "version": "0.3.2"
 }
