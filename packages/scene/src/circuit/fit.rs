@@ -406,11 +406,12 @@ fn keep_only(tris: &mut Vec<Tri>, vertex: &mut Vec<[usize; 3]>, keep: &[bool]) {
     vertex.retain(|_| kept.next().copied().unwrap_or(false));
 }
 
-/// `tris` with each set of corners that lie within [`WELD`] of one another, and of no corner
-/// further off, moved onto the least of them. Where corners within the weld chain on to corners
-/// further apart than it, none of them moves, so no two corners a real feature apart become one.
-/// The sets do not hang on the order of `tris`. Each corner comes with a number for its point,
-/// the same for corners that are then the same point.
+/// `tris` with each set of corners joined by steps of at most [`WELD`] along every axis,
+/// from one corner to another, moved onto the least of them. Where those steps chain on to
+/// corners further apart than the weld, none of them moves, so no two corners a real feature
+/// apart become one. The sets hang only on how far each corner is from each other one, so not
+/// on the order of `tris`, nor on how the mesh faces. Each corner comes with a number for its
+/// point, the same for corners that are then the same point.
 fn welded(tris: &[Tri]) -> (Vec<Tri>, Vec<[usize; 3]>) {
     let mut out = tris.to_vec();
     let (points, mut vertex) = numbered(tris);
@@ -426,7 +427,8 @@ fn welded(tris: &[Tri]) -> (Vec<Tri>, Vec<[usize; 3]>) {
     if !(weld > 0.0 && weld.is_finite()) {
         return (out, vertex);
     }
-    // Points in cubes of the grid `weld` wide, each cube's points together.
+    // Points in cubes of the grid `weld` wide, each cube's points together. The grid only
+    // finds the points that may be near one another: each pair is then measured.
     let mut cells: Vec<([i64; 3], usize)> = points
         .iter()
         .enumerate()
@@ -439,17 +441,13 @@ fn welded(tris: &[Tri]) -> (Vec<Tri>, Vec<[usize; 3]>) {
         })
         .collect();
     cells.sort_unstable();
-    let mut cubes: Vec<([i64; 3], Aabb)> = Vec::new();
-    let mut cube_of = vec![0_usize; points.len()];
+    let mut cubes: Vec<([i64; 3], usize, usize)> = Vec::new();
+    let mut from = 0;
     for group in cells.chunk_by(|a, b| a.0 == b.0) {
-        let bound = union_points(group.iter().map(|&(_, at)| points[at]));
-        for &(_, at) in group {
-            cube_of[at] = cubes.len();
-        }
-        cubes.push((group[0].0, bound));
+        cubes.push((group[0].0, from, from + group.len()));
+        from += group.len();
     }
-    drop(cells);
-    let mut parent: Vec<usize> = (0..cubes.len()).collect();
+    let mut parent: Vec<usize> = (0..points.len()).collect();
     let root = |parent: &mut Vec<usize>, mut at: usize| {
         while parent[at] != at {
             parent[at] = parent[parent[at]];
@@ -457,23 +455,38 @@ fn welded(tris: &[Tri]) -> (Vec<Tri>, Vec<[usize; 3]>) {
         }
         at
     };
-    let near = |a: &Aabb, b: &Aabb| {
-        (0..3).all(|k| a.min[k] - b.max[k] <= weld && b.min[k] - a.max[k] <= weld)
+    // Whether two points are a step of the weld apart. Turning the mesh over negates both
+    // sides of each difference exactly, so it moves no answer.
+    let near = |a: &[f64; 3], b: &[f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= weld);
+    let join = |a: usize, b: usize, parent: &mut Vec<usize>| {
+        if near(&points[a], &points[b]) {
+            let (a, b) = (root(parent, a), root(parent, b));
+            parent[a.max(b)] = a.min(b);
+        }
     };
-    // Each cube against the cubes after it in order that touch it: the next along Z, and three
-    // in each of the next four rows. Each row's cursor only moves on.
+    // Each cube's points against one another, and against those of the cubes after it in
+    // order that touch it: the next along Z, and three in each of the next four rows. Each
+    // row's cursor only moves on.
     let rows: [[i64; 2]; 4] = [[0, 1], [1, -1], [1, 0], [1, 1]];
     let mut cursor = [0_usize; 4];
     for at in 0..cubes.len() {
-        let ([x, y, z], bound) = cubes[at];
-        let join = |other: usize, parent: &mut Vec<usize>| {
-            if near(&bound, &cubes[other].1) {
-                let (a, b) = (root(parent, at), root(parent, other));
-                parent[a.max(b)] = a.min(b);
+        let ([x, y, z], start, end) = cubes[at];
+        let mine = &cells[start..end];
+        for (step, &(_, a)) in mine.iter().enumerate() {
+            for &(_, b) in &mine[step + 1..] {
+                join(a, b, &mut parent);
+            }
+        }
+        let against = |other: usize, parent: &mut Vec<usize>| {
+            let (_, start, end) = cubes[other];
+            for &(_, a) in mine {
+                for &(_, b) in &cells[start..end] {
+                    join(a, b, parent);
+                }
             }
         };
         if at + 1 < cubes.len() && cubes[at + 1].0 == [x, y, z + 1] {
-            join(at + 1, &mut parent);
+            against(at + 1, &mut parent);
         }
         for (row, [dx, dy]) in rows.into_iter().enumerate() {
             let from = [x + dx, y + dy, z - 1];
@@ -482,15 +495,16 @@ fn welded(tris: &[Tri]) -> (Vec<Tri>, Vec<[usize; 3]>) {
             }
             let mut other = cursor[row];
             while other < cubes.len() && cubes[other].0 <= [x + dx, y + dy, z + 1] {
-                join(other, &mut parent);
+                against(other, &mut parent);
                 other += 1;
             }
         }
     }
+    drop(cells);
     // Each set's bounds and least point.
-    let mut sets: Vec<Option<(Aabb, usize, bool)>> = vec![None; cubes.len()];
+    let mut sets: Vec<Option<(Aabb, usize, bool)>> = vec![None; points.len()];
     for (at, point) in points.iter().enumerate() {
-        let top = root(&mut parent, cube_of[at]);
+        let top = root(&mut parent, at);
         sets[top] = Some(match sets[top] {
             None => (
                 Aabb {
@@ -519,7 +533,7 @@ fn welded(tris: &[Tri]) -> (Vec<Tri>, Vec<[usize; 3]>) {
         });
     }
     let onto: Vec<usize> = (0..points.len())
-        .map(|at| match sets[root(&mut parent, cube_of[at])] {
+        .map(|at| match sets[root(&mut parent, at)] {
             Some((bound, least, true)) if (0..3).all(|k| bound.max[k] - bound.min[k] <= weld) => {
                 least
             }
@@ -3514,6 +3528,82 @@ mod tests {
             two.extend(solid([10.0 + gap, 0.0, 0.0], [20.0, 10.0, 10.0]));
             assert_eq!(solids(&two).err(), flaw, "{gap}");
         }
+    }
+
+    /// `tris` turned over in X, each face still turning counterclockwise seen from outside.
+    fn mirrored_x(tris: &[Tri]) -> Vec<Tri> {
+        tris.iter()
+            .map(|tri| {
+                let p = tri.p.map(|[x, y, z]| [-x, y, z]);
+                Tri {
+                    p: [p[0], p[2], p[1]],
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn corners_weld_by_how_far_each_is_from_another_whichever_way_the_mesh_faces() {
+        // A mesh 200 mm wide whose X span is half a weld past a whole number of welds, so that
+        // turning it over in X moves every corner half a weld across the cubes the weld looks
+        // in. Near the middle, a corner and its copy lifted off z = 0 by a rounding error, a
+        // corner 0.9 of a weld from them, and one 1.45 welds from all three.
+        let w = 200.0 * WELD;
+        let span = 100.0 + 0.5 * w;
+        let at = (50.0 / w).floor() * w;
+        let one = [at + 0.05 * w, at + 0.95 * w, 0.0];
+        let lifted = [one[0], one[1], 1e-16];
+        let two = [at + 0.95 * w, at + 0.05 * w, 0.0];
+        let far = [at + 1.5 * w, at + 1.5 * w, 0.0];
+        let tris = vec![
+            Tri {
+                p: [[0.0; 3], [span, 0.0, 0.0], [0.0, 200.0, 0.0]],
+            },
+            Tri {
+                p: [[0.0; 3], [0.0, 0.0, 100.0], one],
+            },
+            Tri {
+                p: [lifted, two, far],
+            },
+        ];
+        let turned: Vec<Tri> = tris
+            .iter()
+            .map(|tri| Tri {
+                p: tri.p.map(|[x, y, z]| [-x, y, z]),
+            })
+            .collect();
+        for tris in [tris, turned] {
+            let (_, vertex) = welded(&tris);
+            assert_eq!(vertex[1][2], vertex[2][0], "the lifted copy is its corner");
+            assert_eq!(
+                vertex[2][0], vertex[2][1],
+                "0.9 of a weld apart is one corner"
+            );
+            assert_ne!(
+                vertex[2][0], vertex[2][2],
+                "1.45 welds from each is its own"
+            );
+        }
+        // Three boxes with corners at those three points, between two that set the mesh's
+        // bounds, are the same set of solids or the same flaw however they face and whatever
+        // order they come in.
+        let mut boxes = solid([0.0; 3], [10.0; 3]);
+        boxes.extend(solid([span - 10.0, 190.0, 0.0], [span, 200.0, 10.0]));
+        boxes.extend(solid(
+            [one[0] - 5.0, one[1], 0.0],
+            [one[0], one[1] + 5.0, 5.0],
+        ));
+        boxes.extend(solid(
+            [two[0], two[1] - 5.0, 0.0],
+            [two[0] + 5.0, two[1], 5.0],
+        ));
+        boxes.extend(solid(far, [far[0] + 5.0, far[1] + 5.0, 5.0]));
+        let want = solids(&boxes).err();
+        let mut backwards = boxes.clone();
+        backwards.reverse();
+        assert_eq!(solids(&mirrored_x(&boxes)).err(), want);
+        assert_eq!(solids(&backwards).err(), want);
+        assert_eq!(solids(&mirrored_x(&backwards)).err(), want);
     }
 
     #[test]
