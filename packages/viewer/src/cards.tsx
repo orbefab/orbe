@@ -21,10 +21,11 @@ export function Badge({ count }: { count: number }) {
 }
 
 /** How far a title must move before a press becomes a drag, in CSS px. */
-const DRAG_PX = 6;
+export const DRAG_PX = 6;
 
 /** A card: a title bar that folds it, moves it to the other rail or closes it, and a body that
- * scrolls. On a wide stage the title also drags the card, which snaps to a rail when dropped. */
+ * scrolls. A click on the bar folds it. On a wide stage a drag past {@link DRAG_PX} moves the
+ * card, which snaps to a rail when dropped. A header button keeps its own click. */
 export function Card({
   id,
   title,
@@ -76,8 +77,8 @@ export function Card({
         className={`flex shrink-0 select-none items-center gap-1 border-b border-orbe-line px-1.5 py-0.5 text-[11px] text-orbe-muted ${wide ? "cursor-grab active:cursor-grabbing" : ""}`}
         onPointerCancel={end}
         onPointerDown={(event) => {
-          if (!wide || event.button !== 0 || (event.target as HTMLElement).closest("button") !== null) return;
-          event.currentTarget.setPointerCapture(event.pointerId);
+          if (event.button !== 0 || (event.target as HTMLElement).closest("button") !== null) return;
+          if (wide) event.currentTarget.setPointerCapture(event.pointerId);
           drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moving: false };
         }}
         onPointerMove={(event) => {
@@ -87,12 +88,18 @@ export function Card({
           const y = event.clientY - now.y;
           if (!now.moving && x * x + y * y < DRAG_PX * DRAG_PX) return;
           now.moving = true;
-          setOffset({ x, y });
+          if (wide) setOffset({ x, y });
         }}
         onPointerUp={(event) => {
-          const moved = drag.current?.moving === true;
+          const now = drag.current;
+          if (now === null || now.id !== event.pointerId) return;
+          const moved = now.moving;
           end();
-          if (moved) onDrop(event.clientX, event.clientY);
+          if (moved) {
+            if (wide) onDrop(event.clientX, event.clientY);
+            return;
+          }
+          onFold();
         }}
         style={{ touchAction: wide ? "none" : undefined }}
       >
