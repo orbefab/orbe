@@ -20,6 +20,18 @@ pub struct StepUpdate<'a> {
     pub t_ps: u64,
     pub end_ps: u64,
     pub elapsed: Duration,
+    pub phase: StepPhase,
+}
+
+/// Where a `step` line is when it reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepPhase {
+    /// It is about to run, at the time the line before it left. `end_ps` is that time too.
+    Start,
+    /// It finished a slice.
+    Slice,
+    /// It returned, passed or not.
+    End,
 }
 
 #[derive(Clone, Debug)]
@@ -71,8 +83,8 @@ pub fn run(files: Files, file: &Path, text: &str, root: &Path) -> Report {
 }
 
 /// Runs a test file's text on a scene in `files`, holding each `step` to `step_budget` of wall
-/// time and calling `on_step` after each slice of a `step`. Paths in it start from `root`, the
-/// project folder above `tests/`.
+/// time and calling `on_step` as each `step` starts, after each of its slices, and as it
+/// returns. Paths in it start from `root`, the project folder above `tests/`.
 pub fn run_with(
     files: Files,
     file: &Path,
@@ -103,7 +115,19 @@ pub fn run_with(
                 if matches!(command, Command::Expect(_)) {
                     checked = true;
                 }
-                live.run_with_budget(
+                let stepping = matches!(command, Command::Step(_));
+                let before_ps = lines.last().map_or(0, |line: &Line| line.reply.t_ps);
+                if stepping {
+                    on_step(StepUpdate {
+                        line: line_number,
+                        text: line_text,
+                        t_ps: before_ps,
+                        end_ps: before_ps,
+                        elapsed: Duration::ZERO,
+                        phase: StepPhase::Start,
+                    });
+                }
+                let reply = live.run_with_budget(
                     &command,
                     step_budget,
                     StepTimeoutHint::Test,
@@ -114,10 +138,22 @@ pub fn run_with(
                             t_ps: progress.t_ps(),
                             end_ps: progress.end_ps,
                             elapsed,
+                            phase: StepPhase::Slice,
                         });
                         ControlFlow::Continue(())
                     },
-                )
+                );
+                if stepping {
+                    on_step(StepUpdate {
+                        line: line_number,
+                        text: line_text,
+                        t_ps: reply.t_ps,
+                        end_ps: reply.t_ps,
+                        elapsed: Duration::ZERO,
+                        phase: StepPhase::End,
+                    });
+                }
+                reply
             }
             Err(reason) => live.refuse(Error::new(Code::Usage, reason, "")),
         };

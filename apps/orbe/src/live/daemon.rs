@@ -33,6 +33,7 @@ use serde_json::Value;
 
 use super::page::Page;
 use super::place::{Name, Place};
+use super::stall::Watch;
 use super::viewer::{self, Models, Out, Viewer};
 use super::{Ask, Request, read_line};
 
@@ -53,6 +54,12 @@ const WRITE: Duration = Duration::from_secs(5);
 
 /// How long the ending process waits for its viewers to take their close.
 const FAREWELL: Duration = Duration::from_secs(1);
+
+/// How long a `step` or a `play` tick may go without finishing a 1 ms slice before the process
+/// ends as stuck. A scene that plays at a thousandth of real time still finishes a slice a
+/// second, and a client waits 30 s for the answer to `pause` or `snapshot`, so a stuck engine
+/// ends the process inside that wait and the client reads why, not a time-out.
+const STALL: Duration = Duration::from_secs(20);
 
 /// A request, or why it did not read as one, with the connection its reply goes back on.
 pub(super) struct Job {
@@ -84,6 +91,11 @@ struct Held {
     /// Set when a connection reads `close`, so the `step` already running stops. Cleared when
     /// that `close` itself runs, which is after the step has returned.
     closing: Arc<AtomicBool>,
+    /// Armed while a `step` or a tick runs, and told of each slice it finishes.
+    watch: Watch,
+    /// `ORBE_TEST_HANG_AT`: in a debug build, the simulated time from which a `step` or a
+    /// tick never returns, as a stuck engine would not.
+    hang_at: Option<u64>,
 }
 
 /// The viewers, and the feed of messages they were sent.
@@ -205,11 +217,18 @@ impl Held {
         let watchers = &mut self.watchers;
         let mut closed = false;
         let budget = test_step_budget(step_budget, STEP_BUDGET);
+        let stepping = matches!(command, Command::Step(_));
+        if stepping {
+            self.watch.arm("a step", self.live.report(Data::None).t_ps);
+        }
+        let (watch, hang_at) = (&self.watch, self.hang_at);
         let mut reply = self.live.run_with_budget(
             command,
             budget,
             StepTimeoutHint::Session,
             &mut |progress, _elapsed| {
+                watch.beat(progress.t_ps());
+                hang_from(hang_at, progress.t_ps());
                 if watchers.due()
                     && let Some(sample) = progress.sample()
                 {
@@ -226,6 +245,9 @@ impl Held {
                 }
             },
         );
+        if stepping {
+            self.watch.disarm();
+        }
         if closed {
             say_session_closed(&mut reply);
         }
@@ -324,7 +346,11 @@ impl Held {
     fn tick(&mut self) {
         let Some(ticked) = self.ticked else { return };
         let now = wall();
+        let t_ps = self.live.report(Data::None).t_ps;
+        self.watch.arm("`play`", t_ps);
+        hang_from(self.hang_at, t_ps);
         let pace = self.live.tick(now.duration_since(ticked));
+        self.watch.disarm();
         self.ticked = pace.is_some().then_some(now);
         self.frame(pace);
     }
@@ -476,6 +502,31 @@ pub fn run(name: &Name) -> ExitCode {
     let idle = test_duration("ORBE_TEST_IDLE_TIMEOUT").unwrap_or(IDLE);
     #[cfg(not(debug_assertions))]
     let idle = IDLE;
+    #[cfg(debug_assertions)]
+    let stall = test_duration("ORBE_TEST_STALL").unwrap_or(STALL);
+    #[cfg(not(debug_assertions))]
+    let stall = STALL;
+    #[cfg(debug_assertions)]
+    let hang_at = std::env::var("ORBE_TEST_HANG_AT")
+        .ok()
+        .and_then(|text| orbe_session::Duration::parse(&text).ok())
+        .map(|at| at.as_ps());
+    #[cfg(not(debug_assertions))]
+    let hang_at = None;
+    let stuck_name = name.to_string();
+    let watch = Watch::start(
+        move |stalled| stalled.quiet >= stall,
+        move |stalled| {
+            // The crash hook keeps this text and the log as `<pid>.crashed`, ends the process,
+            // and the client waiting on it says the session ended before it answered.
+            panic!(
+                "session `{stuck_name}` is stuck: {} at t={} finished no 1 ms slice in {} s, so it could not stop, pause or answer. This is an orbe bug; report it with the scene and its firmware",
+                stalled.what,
+                stalled.at(),
+                stalled.quiet.as_secs(),
+            )
+        },
+    );
     let (events, queue) = mpsc::channel();
     let reading = Arc::new(AtomicUsize::new(0));
     let closing = Arc::new(AtomicBool::new(false));
@@ -489,6 +540,8 @@ pub fn run(name: &Name) -> ExitCode {
         events: events.clone(),
         ticked: None,
         closing: Arc::clone(&closing),
+        watch,
+        hang_at,
     };
     thread::spawn(move || accept(listener, &events, &reading, &closing));
     let (why, unanswered) = serve(&mut held, &queue, idle, timer);
@@ -710,6 +763,16 @@ fn test_duration(name: &str) -> Option<Duration> {
         .ok()
         .and_then(|text| orbe_session::Duration::parse(&text).ok())
         .map(|duration| Duration::from_nanos(duration.as_ps() / 1000))
+}
+
+/// In a debug build with `ORBE_TEST_HANG_AT` set, a run that reached `at` never returns, as a
+/// stuck engine would not.
+fn hang_from(at: Option<u64>, t_ps: u64) {
+    if at.is_some_and(|at| t_ps >= at) {
+        loop {
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
 }
 
 /// `ORBE_TEST_STOP` from the shell that ran `open`, a test seam for a stop shorter than 2 hours.

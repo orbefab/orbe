@@ -40,7 +40,7 @@ use std::process::ExitCode;
 
 use clap::{Arg, ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
 use orbe_scene::{Diagnostic, Files};
-use orbe_session::test::{self, Report};
+use orbe_session::test::{self, Report, StepPhase};
 use serde_json::{Value, json};
 
 #[derive(Parser)]
@@ -661,6 +661,62 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
 /// Wall time after which a running `orbe test` step prints one progress line to stderr.
 const STEP_PROGRESS_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// How long past its wall-time limit a `step` may go on before `orbe test` stops the run as
+/// stuck. A step checks its limit after each 1 ms slice, so only one whose slice never ends
+/// gets this far.
+const STEP_STUCK_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// In a debug build, `ORBE_TEST_HANG_AT`: the simulated time from which a test's `step` never
+/// returns, as a stuck engine would not.
+fn test_hang_at() -> Option<u64> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("ORBE_TEST_HANG_AT")
+            .ok()
+            .and_then(|value| orbe_session::Duration::parse(&value).ok())
+            .map(|at| at.as_ps())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
+/// Watches each test `step` from another thread, so a step whose engine never finishes a slice,
+/// and so never reads its wall-time limit, still fails once it runs `budget` and
+/// [`STEP_STUCK_GRACE`]: it prints the failure and ends the run with exit code 1, since the
+/// stuck step never gives its thread back.
+fn watch_test_steps(budget: std::time::Duration, json: bool) -> live::stall::Watch {
+    live::stall::Watch::start(
+        move |stalled| stalled.running >= budget + STEP_STUCK_GRACE,
+        move |stalled| {
+            let limit = orbe_session::Duration::from_ps(
+                u64::try_from(budget.as_nanos())
+                    .unwrap_or(u64::MAX)
+                    .saturating_mul(1000),
+            );
+            let message = format!(
+                "step stopped responding at t={} after the {limit} wall-time limit: it finished no 1 ms slice in the last {} s, so the run ends here",
+                stalled.at(),
+                stalled.quiet.as_secs(),
+            );
+            let hint = "the engine is stuck inside this step, which is an orbe bug; report it with the scene, its firmware and this test";
+            if json {
+                print_json(&json!({
+                    "ok": false,
+                    "error": { "code": "step_timeout", "message": message, "hint": hint, "at": stalled.what },
+                }));
+            } else {
+                println!(
+                    "FAIL {}\n  error[step_timeout]: {message}\n    hint: {hint}",
+                    stalled.what
+                );
+            }
+            std::process::exit(i32::from(FAILED));
+        },
+    )
+}
+
 fn step_progress_after() -> std::time::Duration {
     #[cfg(debug_assertions)]
     {
@@ -735,6 +791,8 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
         }
     };
     let progress_after = step_progress_after();
+    let watch = watch_test_steps(step_budget, json);
+    let hang_at = test_hang_at();
     let mut reports = Vec::new();
     for located in &files {
         let (file, root) = (&located.file, &located.root);
@@ -759,6 +817,21 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             root,
             step_budget,
             &mut |update| {
+                match update.phase {
+                    StepPhase::Start => watch.arm(
+                        format!("{}:{}: {}", file.display(), update.line, update.text),
+                        update.t_ps,
+                    ),
+                    StepPhase::Slice => {
+                        watch.beat(update.t_ps);
+                        if hang_at.is_some_and(|at| update.t_ps >= at) {
+                            loop {
+                                std::thread::sleep(std::time::Duration::from_secs(1));
+                            }
+                        }
+                    }
+                    StepPhase::End => watch.disarm(),
+                }
                 if !json
                     && !reported_progress
                     && update.elapsed >= progress_after

@@ -10,6 +10,7 @@
 mod daemon;
 mod page;
 mod place;
+pub(crate) mod stall;
 mod viewer;
 
 use std::fs;

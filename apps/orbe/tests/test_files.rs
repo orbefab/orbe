@@ -705,7 +705,8 @@ fn orbe_with_env(dir: &std::path::Path, args: &[&str], envs: &[(&str, &str)]) ->
         .args(args)
         .current_dir(dir)
         .env_remove("ORBE_TEST_STEP_BUDGET")
-        .env_remove("ORBE_TEST_STEP_PROGRESS");
+        .env_remove("ORBE_TEST_STEP_PROGRESS")
+        .env_remove("ORBE_TEST_HANG_AT");
     for (key, value) in envs {
         command.env(key, value);
     }
@@ -891,6 +892,48 @@ fn a_long_test_prints_one_progress_line_to_stderr_unless_json() {
     assert_eq!(json.code, 0, "{}{}", json.stdout, json.stderr);
     assert!(json.stderr.is_empty(), "{}", json.stderr);
     assert_eq!(json.json()["ok"], true);
+}
+
+/// A step whose engine never finishes a slice still fails once it has run its 1 s limit and
+/// the 2 s grace, so its last slice is 2 or 3 s old.
+#[test]
+fn a_test_step_that_stops_finishing_slices_fails_at_its_limit() {
+    let dir = project("open\nstep 100ms\nexpect no diagnostics\n");
+    let run = orbe_with_env(
+        dir.path(),
+        &["test", "--step-timeout", "1s"],
+        &[("ORBE_TEST_HANG_AT", "5ms")],
+    );
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    let quiet = run
+        .stdout
+        .strip_prefix(
+            "FAIL tests/a.test:2: step 100ms\n  error[step_timeout]: step stopped responding at t=5ms after the 1s wall-time limit: it finished no 1 ms slice in the last ",
+        )
+        .and_then(|rest| rest.split_once(" s, so the run ends here\n"))
+        .unwrap_or_else(|| panic!("{}", run.stdout))
+        .0;
+    assert!(matches!(quiet, "2" | "3"), "{}", run.stdout);
+    assert!(
+        run.stdout
+            .contains("hint: the engine is stuck inside this step"),
+        "{}",
+        run.stdout
+    );
+
+    let json = orbe_with_env(
+        dir.path(),
+        &["test", "--step-timeout", "1s", "--json"],
+        &[("ORBE_TEST_HANG_AT", "5ms")],
+    );
+    assert_eq!(json.code, 1, "{}{}", json.stdout, json.stderr);
+    let envelope = json.json();
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert_eq!(envelope["error"]["code"], "step_timeout", "{envelope}");
+    assert_eq!(
+        envelope["error"]["at"], "tests/a.test:2: step 100ms",
+        "{envelope}"
+    );
 }
 
 /// `blocks/uno-button-led` with a 10 kohm pull-up from 5V to D6. D6 is the comparator's `AIN0`,

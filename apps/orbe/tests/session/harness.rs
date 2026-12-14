@@ -62,7 +62,9 @@ impl Runtime {
             .env_remove("ORBE_TEST_IDLE_TIMEOUT")
             .env_remove("ORBE_TEST_STEP_BUDGET")
             .env_remove("ORBE_TEST_STEP_PROGRESS")
-            .env_remove("ORBE_TEST_STOP");
+            .env_remove("ORBE_TEST_STOP")
+            .env_remove("ORBE_TEST_HANG_AT")
+            .env_remove("ORBE_TEST_STALL");
         crate::registry_env::apply_if(&mut command, args);
         command
     }
