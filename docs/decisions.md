@@ -173,6 +173,7 @@ Type checking, linting and runtime diagnostics are separate.
 - A serial byte reaches a session, `orbe test` and the serial trace when its stop bit ends, as on a bench. The end of each stop bit is a stop of its chip, so a step lands there, in a batch run and in a session alike. A byte that ends as the next start bit begins costs no step, and the last byte of a print costs one.
 - `orbe search` with no words lists every part a scene can place, grouped by its first category, then the Blocks. A part that only exists inside a board is left out. With words, the search is unchanged.
 - `orbe part` adds one line on how the part plugs into a breadboard, derived from its anchors and the hole pitch. A part whose legs cannot sit one to a hole says when two legs would share a strip and short. `--json` is the card, unchanged.
+- `play`, from the CLI or in the browser, keeps real time on a scene the engine keeps up with. A tick that comes late is made up over the ticks after it, at most 4 ms more each and 64 ms in all, so the simulated time since `play` never passes the wall time, a slow engine still plays in slow motion, and a command waits at most about one tick. Pacing decides only how much time runs per wall second, never what a reading at a given time says.
 - `scripts/install.sh` gives its downloads a 15 second connect timeout, three tries, and fails a transfer that stays under 1 byte/s for 30 seconds.
 
 ## Later

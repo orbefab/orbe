@@ -36,6 +36,7 @@ import {
   shows,
   squeezed,
   type Surface,
+  titleAction,
 } from "./desk";
 import { BAR, CameraPadView, ChipRow, ViewBar } from "./desk-view";
 import { useSize, useTraced } from "./hooks";
@@ -499,7 +500,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
         }}
         onClose={() => dispatch({ type: "close", card: id })}
         onDrop={drop(id)}
-        onFold={() => dispatch(squeezedNow && wide ? { type: "raise", card: id } : { type: "fold", card: id })}
+        onFold={() => dispatch({ type: titleAction(squeezedNow && wide), card: id })}
         onSwap={() => dispatch({ type: "swap", card: id })}
         title={id === "part" && part !== null ? part : CARDS[id].title}
         wide={wide}

@@ -15,10 +15,18 @@ use crate::command::{Command, spec};
 use crate::live::{Channels, FrameState, Glass, Live, LiveParam, Pace, Sample, WorldQuantity};
 use crate::reply::{Code, Data, Envelope, Error, Reply};
 
-/// `play` advances this much simulated time per tick at most, one tick of wall time at speed 1,
-/// so a slow engine plays in slow motion and a command waits at most one tick. A `step` sends
-/// viewers a frame at most this often.
+/// `play` ticks this often, and each runs the wall time since the last, at speed 1. A tick runs
+/// at most this much simulated time and [`CATCH_UP`], so a slow engine plays in slow motion and
+/// a command waits at most about one tick. A `step` sends viewers a frame at most this often.
 pub const TICK: Duration = Duration::from_millis(16);
+
+/// The most simulated time past one [`TICK`] a `play` tick runs to make up wall time earlier
+/// ticks did not run, such as when the machine wakes a tick late.
+pub const CATCH_UP: Duration = Duration::from_millis(4);
+
+/// The most wall time `play` carries into later ticks. Past it, a stall or a slow engine is lost
+/// to slow motion, and play does not race to make it up.
+pub const OWED: Duration = Duration::from_millis(64);
 
 /// The most UTF-8 bytes of serial text one frame carries. A page holds the same bound.
 const SERIAL_FRAME: usize = 4096;

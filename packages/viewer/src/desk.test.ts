@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { CARD_MIN_PX, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, pressed, railCards, readDesk, shows, squeezed, TITLE_PX } from "./desk";
+import { CARD_MIN_PX, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, pressed, railCards, readDesk, shows, squeezed, TITLE_PX, titleAction } from "./desk";
 
 const run = (desk: Desk, ...actions: DeskAction[]) => actions.reduce(deskReducer, desk);
 const openCards = (desk: Desk) => Object.entries(desk.cards).filter(([, state]) => state !== "closed").map(([card]) => card);
@@ -99,6 +99,25 @@ test("a stage too narrow for the board between two full rails folds the rail rai
   expect(crowded(every, 400, 260).size).toBe(0);
   const oneRail = run(every, ...(["serial", "warnings", "network", "output"] as const).map((card): DeskAction => ({ type: "close", card })));
   expect(crowded(oneRail, 144, 260).size).toBe(0);
+});
+
+test("a title press on a card the stage folded raises that rail instead of folding the card", () => {
+  const every = run(
+    defaultDesk("cli"),
+    { type: "raise", card: "warnings" },
+    { type: "raise", card: "network" },
+    { type: "raise", card: "output" },
+    { type: "select", part: "@ldr" },
+    { type: "raise", card: "probes" },
+    { type: "raise", card: "inputs" },
+  );
+  const folds = crowded(every, 144, 260);
+  expect(folds.has("serial")).toBe(true);
+  const back = run(every, { type: titleAction(folds.has("serial")), card: "serial" });
+  expect({ serial: back.cards.serial, latest: back.raised.at(-1) }).toEqual({ serial: "open", latest: "serial" });
+  const now = crowded(back, 144, 260);
+  expect([now.has("serial"), now.has("inputs")]).toEqual([false, true]);
+  expect(run(defaultDesk("cli"), { type: titleAction(false), card: "serial" }).cards.serial).toBe("folded");
 });
 
 test("a chip on a card the stage folds to its title reads unpressed, and one press unfolds and raises it", () => {
