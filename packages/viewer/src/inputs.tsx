@@ -67,7 +67,7 @@ interface Refusal {
 }
 
 /** Typed text, sent verbatim to the session's `set` once, on Enter or when the field loses focus,
- * and its refusal. */
+ * and its refusal. Text left empty, or as the field shows the frame's value, sends nothing. */
 function useTyped(control: Control, frame: { readonly current: { readonly frame: number } }, apply: (event: ThumbEvent) => void, send: Send) {
   const [typed, setTyped] = useState<string | null>(null);
   const [why, setWhy] = useState<Refusal | null>(null);
@@ -86,23 +86,30 @@ function useTyped(control: Control, frame: { readonly current: { readonly frame:
     setTyped(value);
     setWhy(null);
   }, []);
-  const submit = useCallback(() => {
-    if (typed === null || sent.current === typed) return;
-    sent.current = typed;
-    const id = ++seq.current;
-    setWhy(null);
-    void send(control.commandText(typed), false).then((reply) => {
-      if (reply === null || seq.current !== id) return;
-      if (!reply.ok) {
-        setWhy({ message: reply.error.message, hint: reply.error.hint });
+  const submit = useCallback(
+    (shown: string) => {
+      if (typed === null || typed.trim() === "" || typed.trim() === shown) {
+        reset();
         return;
       }
-      sent.current = null;
-      setTyped(null);
-      const accepted = acceptedValue(reply);
-      if (accepted !== null) apply({ type: "land", value: accepted, frame: frame.current.frame });
-    });
-  }, [apply, control, frame, send, typed]);
+      if (sent.current === typed) return;
+      sent.current = typed;
+      const id = ++seq.current;
+      setWhy(null);
+      void send(control.commandText(typed), false).then((reply) => {
+        if (reply === null || seq.current !== id) return;
+        if (!reply.ok) {
+          setWhy({ message: reply.error.message, hint: reply.error.hint });
+          return;
+        }
+        sent.current = null;
+        setTyped(null);
+        const accepted = acceptedValue(reply);
+        if (accepted !== null) apply({ type: "land", value: accepted, frame: frame.current.frame });
+      });
+    },
+    [apply, control, frame, reset, send, typed],
+  );
   return { typed, why, reset, change, submit };
 }
 
@@ -114,12 +121,8 @@ function InputRow({ control, frame, off, send, caption }: { control: Control; fr
   const { thumb, live, apply } = useThumb(control, frame, set);
   const { typed, why, reset, change, submit } = useTyped(control, live, apply, send);
   const shown = shownValue(thumb, frame);
-  // Leaving the field, by Tab or a click elsewhere, sends what was typed, as Enter does. A field
-  // left empty or as it shows sends nothing.
-  const leave = () => {
-    if (typed === null || typed.trim() === "" || typed.trim() === formatValue(shown)) reset();
-    else submit();
-  };
+  // Enter and leaving the field, by Tab or a click elsewhere, send what was typed alike.
+  const commit = () => submit(formatValue(shown));
   const { id, label, unit } = control;
   // A slider's buttons walk its stops, a stepper's its step.
   const nextOf = (from: number, direction: -1 | 1): number | undefined => {
@@ -208,12 +211,12 @@ function InputRow({ control, frame, off, send, caption }: { control: Control; fr
           disabled={off}
           id={`${id}-value`}
           inputMode="decimal"
-          onBlur={leave}
+          onBlur={commit}
           onChange={(event) => change(event.currentTarget.value)}
           onFocus={(event) => event.currentTarget.select()}
           onKeyDown={(event) => {
             if (event.key === "Escape") reset();
-            else if (event.key === "Enter") submit();
+            else if (event.key === "Enter") commit();
             else key(event);
           }}
           value={typed ?? formatValue(shown)}
