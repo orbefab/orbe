@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::footprint::glb_nodes;
 use super::frame::{Frame, about};
 use super::plug::compose;
-use super::view::{Joint, Placement, joints, placement};
+use super::view::{Joint, MountedOn, Placement, joints, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::Code;
 use crate::mechanics::Mount;
@@ -112,7 +112,8 @@ impl Circuit<'_> {
                     span,
                     format!(
                         "`{}` is checked by its mesh, and `{}.glb` is not beside its part file",
-                        part.label, part.label
+                        part.label,
+                        part.model_id().0
                     ),
                     "write the part's model there, or remove `fit`".into(),
                 );
@@ -243,7 +244,7 @@ impl Circuit<'_> {
                 return None;
             };
             if self.node_frame(target, &joint.node, cache).is_none() {
-                let model = format!("{}.glb", target_part.label);
+                let model = format!("{}.glb", target_part.model_id().0);
                 let message = if joint.node.contains('/') || self.glb_bytes(target_part).is_some() {
                     format!(
                         "`{part_text}`'s joint `{seat_name}` moves the node `{}`, which its model does not hold, so `{name}` has nowhere to sit",
@@ -278,6 +279,30 @@ impl Circuit<'_> {
                 offset: Frame::of(mount.at, mount.rotate),
             },
         ))
+    }
+
+    /// What `inst` sits on when the scene mounts it, for a viewer that hangs it there. Its frame
+    /// is in that part's frame with the joint's node where the model draws it, so a viewer that
+    /// hangs it under the node moves it as the node moves.
+    pub(super) fn mounted_on(&self, inst: usize) -> Option<MountedOn> {
+        let mounted = self.mounted.get(&inst)?;
+        let mut cache = Cache::default();
+        let (joint, seat) = match &mounted.seat {
+            Seat::Mount(frame) => (None, *frame),
+            Seat::Joint(name) => {
+                let node = self
+                    .joints_of(mounted.target, &mut cache)
+                    .remove(name)?
+                    .node;
+                let frame = self.node_frame(mounted.target, &node, &mut cache)?;
+                (Some(name.clone()), frame)
+            }
+        };
+        Some(MountedOn {
+            on: self.insts[mounted.target].dotted(),
+            joint,
+            frame: seat.then(&mounted.offset).placement(),
+        })
     }
 
     /// A scene part's frame in the scene, with each joint at its value in `pose`. `None` for a
@@ -471,6 +496,9 @@ mod tests {
     const ARM: &[u8] = include_bytes!("../../tests/fixtures/mechanics/parts/test-arm/part.jsonc");
     const LINK: &[u8] = include_bytes!("../../tests/fixtures/mechanics/parts/test-link/part.jsonc");
     const CHAIN: &str = include_str!("../../tests/fixtures/mechanics/chain.jsonc");
+    const CASE: &str = include_str!("../../tests/fixtures/mechanics/parts/test-case/part.jsonc");
+    const CASE_GLB: &[u8] =
+        include_bytes!("../../tests/fixtures/mechanics/parts/test-case/test-case.glb");
 
     /// The chain's parts with `scene` as `proj/scene.jsonc`, from memory, so the test reads
     /// no file system and runs the same under WASI.
@@ -938,5 +966,118 @@ mod tests {
                 "`test-arm` is checked by its mesh, and `test-arm.glb` is not beside its part file"
             )]
         );
+    }
+
+    #[test]
+    fn the_view_hangs_each_mounted_part_on_what_it_sits_on() {
+        let view = crate::view(&files(CHAIN), Path::new("proj/scene.jsonc")).expect("it reads");
+        let mount = |name: &str| {
+            view.instances
+                .iter()
+                .find(|i| i.name == name)
+                .expect("the scene has it")
+                .mount
+                .clone()
+        };
+        assert_eq!(mount("servo"), None);
+        // The horn's node sits on the top of the horn, so the arm's frame is the node's.
+        assert_eq!(
+            mount("arm"),
+            Some(MountedOn {
+                on: "servo".into(),
+                joint: Some("horn".into()),
+                frame: Placement {
+                    at: [0.0, 0.0, 31.0],
+                    rotate: [0.0; 3],
+                },
+            })
+        );
+        assert_eq!(
+            mount("link"),
+            Some(MountedOn {
+                on: "arm".into(),
+                joint: None,
+                frame: Placement {
+                    at: [0.0, 60.0, 3.0],
+                    rotate: [0.0, 0.0, -45.0],
+                },
+            })
+        );
+        let json = serde_json::to_value(&view).expect("a view is JSON");
+        assert_eq!(
+            json["instances"][1]["mount"],
+            serde_json::json!({ "on": "servo", "joint": "horn", "frame": { "at": [0.0, 0.0, 31.0], "rotate": [0.0, 0.0, 0.0] } })
+        );
+        assert!(json["instances"][0].get("mount").is_none());
+    }
+
+    /// A scene that places the test case by its path, `./case`, with `part` as its part file.
+    fn case_files(part: &str) -> Files {
+        let scene = r#"{ "format": 4, "parts": { "case": { "type": "./case" } }, "layout": { "case": { "at": [0, 0, 0] } } }"#;
+        Files::memory(BTreeMap::from([
+            ("proj/scene.jsonc", scene.as_bytes().to_vec()),
+            ("proj/case/part.jsonc", part.as_bytes().to_vec()),
+            ("proj/case/test-case.glb", CASE_GLB.to_vec()),
+        ]))
+    }
+
+    /// The case's body box in the scene, its part data in the view, and each layout finding.
+    fn case_read(
+        files: &Files,
+    ) -> (
+        Option<super::super::footprint::Aabb>,
+        crate::PartData,
+        Vec<String>,
+    ) {
+        let mut out = Findings::default();
+        let project = project::load(files, Path::new("proj/scene.jsonc"), &mut out)
+            .ok()
+            .expect("the scene loads");
+        let (body, data) = {
+            let circuit = super::super::read_far(&project, &mut out);
+            let inst = circuit.insts[ROOT].children["case"];
+            let boxes = circuit.instance_boxes(
+                inst,
+                &super::super::footprint::Mat4::IDENTITY,
+                &mut BTreeMap::new(),
+                &mut super::super::footprint::BoxCache::default(),
+            );
+            let mut view = circuit.view(None);
+            let data = view
+                .parts
+                .remove("case/part.jsonc")
+                .expect("the view has the case");
+            (super::super::footprint::Aabb::union_all(&boxes), data)
+        };
+        (body, data, out.messages_since(0, Code::Layout))
+    }
+
+    #[test]
+    fn a_case_named_by_path_reads_the_model_build123d_exports_at_its_true_size() {
+        let (body, data, layout) = case_read(&case_files(CASE));
+        assert_eq!(layout, Vec::<String>::new(), "the case's model is found");
+        let body = body.expect("the case has a body");
+        // model.py's block, 40 x 30 x 20 mm from (5, -10, 0).
+        for (got, want) in body
+            .min
+            .iter()
+            .chain(&body.max)
+            .zip([5.0, -10.0, 0.0, 45.0, 20.0, 20.0])
+        {
+            assert!((got - want).abs() < 0.001, "the case reads as {body:?}");
+        }
+        assert_eq!(data.model.as_deref(), Some("/case/test-case.glb"));
+        assert_eq!(data.fit, Some("mesh"));
+    }
+
+    #[test]
+    fn a_part_named_by_path_below_format_13_reads_no_model() {
+        let older = CASE
+            .replace(r#""format": 13"#, r#""format": 12"#)
+            .replace(r#""fit": "mesh","#, "");
+        let (body, data, _) = case_read(&case_files(&older));
+        assert!(body.is_none());
+        assert_eq!(data.model, None);
+        assert_eq!(data.fit, None);
     }
 }
