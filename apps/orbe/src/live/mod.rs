@@ -10,7 +10,6 @@
 mod daemon;
 mod page;
 mod place;
-pub(crate) mod stall;
 mod viewer;
 
 use std::fs;
@@ -633,12 +632,22 @@ impl Client {
 
     /// Ends the session: `close` to its process, or, for a socket a crashed process left, the
     /// socket and the other runtime files removed. Output that process left stays as
-    /// `<pid>.crashed`.
+    /// `<pid>.crashed`. A process that ends before it answers `close`, as one whose engine is
+    /// stuck does, has ended the session too, and its files go the same way.
     fn close(&self) -> Result<Done, Refusal> {
         match self.find()? {
-            Found::Listening(stream) => self
-                .send(stream, Ask::Run(Ok(Command::Close)))
-                .map(Done::Reply),
+            Found::Listening(stream) => match self.send(stream, Ask::Run(Ok(Command::Close))) {
+                Err(refused)
+                    if refused.error.code == Code::SessionCrashed && self.process_dead() =>
+                {
+                    let log = self.dead_files()?;
+                    Ok(Done::Stale(Stale {
+                        session: self.name.clone(),
+                        log,
+                    }))
+                }
+                answered => answered.map(Done::Reply),
+            },
             Found::Missing => Err(self.no_session()),
             Found::Stale => {
                 let log = self.dead_files()?;

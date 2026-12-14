@@ -32,6 +32,7 @@ mod out;
 mod part;
 mod registry_client;
 mod skills;
+mod stall;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -686,8 +687,8 @@ fn test_hang_at() -> Option<u64> {
 /// and so never reads its wall-time limit, still fails once it runs `budget` and
 /// [`STEP_STUCK_GRACE`]: it prints the failure and ends the run with exit code 1, since the
 /// stuck step never gives its thread back.
-fn watch_test_steps(budget: std::time::Duration, json: bool) -> live::stall::Watch {
-    live::stall::Watch::start(
+fn watch_test_steps(budget: std::time::Duration, json: bool) -> stall::Watch {
+    stall::Watch::start(
         move |stalled| stalled.running >= budget + STEP_STUCK_GRACE,
         move |stalled| {
             let limit = orbe_session::Duration::from_ps(

@@ -33,9 +33,9 @@ use serde_json::Value;
 
 use super::page::Page;
 use super::place::{Name, Place};
-use super::stall::Watch;
 use super::viewer::{self, Models, Out, Viewer};
 use super::{Ask, Request, read_line};
+use crate::stall::Watch;
 
 /// The process ends after this long with no command while it is not playing, page or not.
 /// The hour does not run during `play`. A tick can be late when the machine is busy,
@@ -60,6 +60,12 @@ const FAREWELL: Duration = Duration::from_secs(1);
 /// second, and a client waits 30 s for the answer to `pause` or `snapshot`, so a stuck engine
 /// ends the process inside that wait and the client reads why, not a time-out.
 const STALL: Duration = Duration::from_secs(20);
+
+/// How long a `step` or a `play` tick that a `close` waits on may go without finishing a slice
+/// before the process ends. A running step stops at its next slice once it reads `close`, and a
+/// tick ends within its 16 ms, so one that has finished none for this long never will, and the
+/// session was to end anyway.
+const CLOSE_STALL: Duration = Duration::from_secs(2);
 
 /// A request, or why it did not read as one, with the connection its reply goes back on.
 pub(super) struct Job {
@@ -93,9 +99,52 @@ struct Held {
     closing: Arc<AtomicBool>,
     /// Armed while a `step` or a tick runs, and told of each slice it finishes.
     watch: Watch,
-    /// `ORBE_TEST_HANG_AT`: in a debug build, the simulated time from which a `step` or a
-    /// tick never returns, as a stuck engine would not.
+    /// What a debug build's tests make of each slice.
+    seams: Seams,
+}
+
+/// In a debug build, `ORBE_TEST_HANG_AT`, the simulated time from which a `step` or a tick never
+/// returns, as a stuck engine would not, and `ORBE_TEST_SLICE_WALL`, the wall time each slice
+/// takes at least, as a slow scene's would. A release build has neither.
+#[derive(Clone, Copy, Default)]
+struct Seams {
     hang_at: Option<u64>,
+    slice_wall: Option<Duration>,
+}
+
+impl Seams {
+    #[cfg(debug_assertions)]
+    fn from_env() -> Seams {
+        Seams {
+            hang_at: std::env::var("ORBE_TEST_HANG_AT")
+                .ok()
+                .and_then(|text| orbe_session::Duration::parse(&text).ok())
+                .map(|at| at.as_ps()),
+            slice_wall: test_duration("ORBE_TEST_SLICE_WALL"),
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn from_env() -> Seams {
+        Seams::default()
+    }
+
+    /// A slice reached `t_ps`.
+    fn slice(self, t_ps: u64) {
+        if let Some(wall) = self.slice_wall {
+            thread::sleep(wall);
+        }
+        self.hang(t_ps);
+    }
+
+    /// A run is at `t_ps`.
+    fn hang(self, t_ps: u64) {
+        if self.hang_at.is_some_and(|at| t_ps >= at) {
+            loop {
+                thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
 }
 
 /// The viewers, and the feed of messages they were sent.
@@ -221,14 +270,14 @@ impl Held {
         if stepping {
             self.watch.arm("a step", self.live.report(Data::None).t_ps);
         }
-        let (watch, hang_at) = (&self.watch, self.hang_at);
+        let (watch, seams) = (&self.watch, self.seams);
         let mut reply = self.live.run_with_budget(
             command,
             budget,
             StepTimeoutHint::Session,
             &mut |progress, _elapsed| {
                 watch.beat(progress.t_ps());
-                hang_from(hang_at, progress.t_ps());
+                seams.slice(progress.t_ps());
                 if watchers.due()
                     && let Some(sample) = progress.sample()
                 {
@@ -347,10 +396,16 @@ impl Held {
         let Some(ticked) = self.ticked else { return };
         let now = wall();
         let t_ps = self.live.report(Data::None).t_ps;
-        self.watch.arm("`play`", t_ps);
-        hang_from(self.hang_at, t_ps);
-        let pace = self.live.tick(now.duration_since(ticked));
-        self.watch.disarm();
+        let (watch, seams) = (&self.watch, self.seams);
+        watch.arm("`play`", t_ps);
+        seams.hang(t_ps);
+        let pace = self
+            .live
+            .tick_with(now.duration_since(ticked), &mut |progress| {
+                watch.beat(progress.t_ps());
+                seams.slice(progress.t_ps());
+            });
+        watch.disarm();
         self.ticked = pace.is_some().then_some(now);
         self.frame(pace);
     }
@@ -506,16 +561,14 @@ pub fn run(name: &Name) -> ExitCode {
     let stall = test_duration("ORBE_TEST_STALL").unwrap_or(STALL);
     #[cfg(not(debug_assertions))]
     let stall = STALL;
-    #[cfg(debug_assertions)]
-    let hang_at = std::env::var("ORBE_TEST_HANG_AT")
-        .ok()
-        .and_then(|text| orbe_session::Duration::parse(&text).ok())
-        .map(|at| at.as_ps());
-    #[cfg(not(debug_assertions))]
-    let hang_at = None;
+    let closing = Arc::new(AtomicBool::new(false));
+    let asked_to_close = Arc::clone(&closing);
     let stuck_name = name.to_string();
     let watch = Watch::start(
-        move |stalled| stalled.quiet >= stall,
+        move |stalled| {
+            stalled.quiet >= stall
+                || asked_to_close.load(Ordering::Relaxed) && stalled.quiet >= CLOSE_STALL.min(stall)
+        },
         move |stalled| {
             // The crash hook keeps this text and the log as `<pid>.crashed`, ends the process,
             // and the client waiting on it says the session ended before it answered.
@@ -529,7 +582,6 @@ pub fn run(name: &Name) -> ExitCode {
     );
     let (events, queue) = mpsc::channel();
     let reading = Arc::new(AtomicUsize::new(0));
-    let closing = Arc::new(AtomicBool::new(false));
     let timer = unopened_timer(events.clone(), UNOPENED.min(idle), Arc::clone(&reading));
     let mut held = Held {
         live: Live::new(name.as_str(), Files::disk()),
@@ -541,7 +593,7 @@ pub fn run(name: &Name) -> ExitCode {
         ticked: None,
         closing: Arc::clone(&closing),
         watch,
-        hang_at,
+        seams: Seams::from_env(),
     };
     thread::spawn(move || accept(listener, &events, &reading, &closing));
     let (why, unanswered) = serve(&mut held, &queue, idle, timer);
@@ -763,16 +815,6 @@ fn test_duration(name: &str) -> Option<Duration> {
         .ok()
         .and_then(|text| orbe_session::Duration::parse(&text).ok())
         .map(|duration| Duration::from_nanos(duration.as_ps() / 1000))
-}
-
-/// In a debug build with `ORBE_TEST_HANG_AT` set, a run that reached `at` never returns, as a
-/// stuck engine would not.
-fn hang_from(at: Option<u64>, t_ps: u64) {
-    if at.is_some_and(|at| t_ps >= at) {
-        loop {
-            thread::sleep(Duration::from_secs(1));
-        }
-    }
 }
 
 /// `ORBE_TEST_STOP` from the shell that ran `open`, a test seam for a stop shorter than 2 hours.
