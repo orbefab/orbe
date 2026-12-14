@@ -23,7 +23,7 @@
 
 use std::cell::Cell;
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::FRAC_1_SQRT_2;
 
 use serde_json::Value;
@@ -1893,10 +1893,13 @@ fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 /// The GLB must hold one root node that carries only glTF's turn to +Y up and no mesh of its
 /// own, as the viewer takes it. The vertex numbers stay in the part frame, so that turn is not
 /// applied. Each node under the root applies its own transform. Triangle strips and fans are
-/// read as triangles. Points and lines bound nothing and are passed over. Before any triangle
-/// of a primitive is made, the count it would bring the total to is held to
-/// [`MOST_TRIANGLES`], and the corners and indices read so far to [`MOST_READ`], so a small GLB
-/// that places one mesh many times is refused, not expanded.
+/// read as triangles. Points and lines bound nothing and are passed over. Before any corner or
+/// index of a primitive is read, the count of triangles it would bring the total to is held to
+/// [`MOST_TRIANGLES`], and the corners and indices it would bring the reading to are held to
+/// [`MOST_READ`], both from the counts its accessors declare, so a small GLB that places one
+/// mesh many times is refused, not expanded, and a large one is refused before any of it is
+/// read. A list of corners is read once, for every primitive that draws from it, and indices
+/// are read where they lie in the binary chunk, one triangle at a time.
 pub(super) fn mesh_triangles(glb: &[u8]) -> Result<Shape, Unread> {
     let (json, bin) = glb_parts(glb).ok_or(Unread::NotGlb)?;
     let nodes = json
@@ -1929,6 +1932,7 @@ pub(super) fn mesh_triangles(glb: &[u8]) -> Result<Shape, Unread> {
     let mut out = Vec::new();
     let mut left = BTreeSet::new();
     let mut budget = MOST_READ;
+    let mut lists = BTreeMap::new();
     let mut stack = Vec::new();
     push_children(&mut stack, root, Mat4::IDENTITY, 1);
     let mut ancestors = vec![root_index];
@@ -1960,6 +1964,7 @@ pub(super) fn mesh_triangles(glb: &[u8]) -> Result<Shape, Unread> {
                         out: &mut out,
                         left: &mut left,
                         budget: &mut budget,
+                        lists: &mut lists,
                     };
                     emit_mesh(&json, bin, mesh, &world, &mut read)?;
                 }
@@ -2090,11 +2095,13 @@ struct Read<'a> {
     left: &'a mut BTreeSet<Left>,
     /// How many more corners and indices it may read.
     budget: &'a mut usize,
+    /// Each `POSITION` accessor read so far, by its number, its corners in metres.
+    lists: &'a mut BTreeMap<u64, Vec<[f64; 3]>>,
 }
 
 impl Read<'_> {
-    /// Takes `count` corners or indices read from the budget, or refuses when it is past it.
-    /// Each read is no longer than the binary chunk it is read from, so the budget bounds the
+    /// Takes `count` corners or indices from the budget, or refuses when it is past it. Each
+    /// count is no longer than the binary chunk it is read from, so the budget bounds the
     /// reading a small GLB can ask for by placing one mesh many times.
     fn spend(&mut self, count: usize) -> Result<(), Unread> {
         *self.budget = self.budget.checked_sub(count).ok_or(Unread::TooMany)?;
@@ -2103,7 +2110,9 @@ impl Read<'_> {
 }
 
 /// The most corners and indices a GLB may have the reader read: twice the three corners of each
-/// of [`MOST_TRIANGLES`].
+/// of [`MOST_TRIANGLES`]. A list of corners counts once, however many primitives draw from it,
+/// as an exporter writes one list for a mesh of many materials, since it is read once. A list
+/// of indices counts each time a primitive is placed, as each placement reads it again.
 pub(super) const MOST_READ: usize = 6 * MOST_TRIANGLES;
 
 fn emit_mesh(
@@ -2144,27 +2153,23 @@ fn emit_mesh(
             read.left.insert(Left::Unreadable);
             continue;
         };
-        let Some(pos) = read_vec3(json, bin, position) else {
+        let Some(corners) = corner_span(json, bin, position) else {
             read.left.insert(Left::Unreadable);
             continue;
         };
-        read.spend(pos.len())?;
-        let indices = match prim.get("indices") {
-            None => (0..pos.len() as u32).collect(),
+        let (count, indices) = match prim.get("indices") {
+            None => (corners.count, None),
             Some(index) => {
-                let Some(index) = index.as_u64() else {
+                let Some(indices) = index
+                    .as_u64()
+                    .and_then(|index| index_span(json, bin, index))
+                else {
                     read.left.insert(Left::Unreadable);
                     continue;
                 };
-                let Some(indices) = read_indices(json, bin, index) else {
-                    read.left.insert(Left::Unreadable);
-                    continue;
-                };
-                read.spend(indices.len())?;
-                indices
+                (indices.0.count, Some(indices))
             }
         };
-        let count = indices.len();
         // Fewer than three corners draw no triangle, and a list's corners come in threes.
         if count < 3 || (mode == 4 && count % 3 != 0) {
             read.left.insert(Left::Unreadable);
@@ -2177,23 +2182,34 @@ fn emit_mesh(
         if made > MOST_TRIANGLES - read.out.len() {
             return Err(Unread::TooMany);
         }
-        let corners: Vec<[u32; 3]> = match mode {
-            4 => indices.as_chunks::<3>().0.to_vec(),
-            5 => (2..count)
-                .map(|at| {
-                    if at % 2 == 0 {
-                        [indices[at - 2], indices[at - 1], indices[at]]
-                    } else {
-                        [indices[at - 2], indices[at], indices[at - 1]]
-                    }
-                })
-                .collect(),
-            _ => (2..count)
-                .map(|at| [indices[at - 1], indices[at], indices[0]])
-                .collect(),
+        if indices.is_some() {
+            read.spend(count)?;
+        }
+        if !read.lists.contains_key(&position) {
+            read.spend(corners.count)?;
+            let Some(list) = (0..corners.count)
+                .map(|number| corner_at(bin, corners, number))
+                .collect()
+            else {
+                read.left.insert(Left::Unreadable);
+                continue;
+            };
+            read.lists.insert(position, list);
+        }
+        let list = &read.lists[&position];
+        let index = |at: usize| match indices {
+            None => Some(at),
+            Some((span, size)) => index_at(bin, span, size, at),
         };
-        for corner in corners {
-            let [Some(a), Some(b), Some(c)] = corner.map(|index| pos.get(index as usize).copied())
+        for at in 0..made {
+            let picks = match mode {
+                4 => [3 * at, 3 * at + 1, 3 * at + 2],
+                5 if at % 2 == 0 => [at, at + 1, at + 2],
+                5 => [at, at + 2, at + 1],
+                _ => [at + 1, at + 2, 0],
+            };
+            let [Some(a), Some(b), Some(c)] =
+                picks.map(|pick| index(pick).and_then(|number| list.get(number).copied()))
             else {
                 read.left.insert(Left::Unreadable);
                 continue;
@@ -2218,27 +2234,30 @@ fn emit_mesh(
     Ok(())
 }
 
-fn read_vec3(json: &Value, bin: &[u8], index: u64) -> Option<Vec<[f64; 3]>> {
+/// The span of a `POSITION` accessor of three floats, or `None` when it is not one.
+fn corner_span(json: &Value, bin: &[u8], index: u64) -> Option<Span> {
     let acc = json.get("accessors")?.get(usize::try_from(index).ok()?)?;
     if acc.get("type").and_then(Value::as_str) != Some("VEC3")
         || acc.get("componentType") != Some(&Value::from(5126))
     {
         return None;
     }
-    let (count, offset, stride) = view_span(json, bin, acc, 12)?;
-    (0..count)
-        .map(|index| {
-            let at = offset + index * stride;
-            Some([
-                f32_at(bin, at)? as f64,
-                f32_at(bin, at + 4)? as f64,
-                f32_at(bin, at + 8)? as f64,
-            ])
-        })
-        .collect()
+    view_span(json, bin, acc, 12)
 }
 
-fn read_indices(json: &Value, bin: &[u8], index: u64) -> Option<Vec<u32>> {
+/// Corner `number` of `span`, or `None` past its end.
+fn corner_at(bin: &[u8], span: Span, number: usize) -> Option<[f64; 3]> {
+    if number >= span.count {
+        return None;
+    }
+    let at = span.offset + number * span.stride;
+    let bytes: &[u8; 12] = bin.get(at..at + 12)?.try_into().ok()?;
+    let (floats, _) = bytes.as_chunks::<4>();
+    Some([0, 1, 2].map(|k| f64::from(f32::from_le_bytes(floats[k]))))
+}
+
+/// The span of an accessor of indices and the bytes in each, or `None` when it is not one.
+fn index_span(json: &Value, bin: &[u8], index: u64) -> Option<(Span, usize)> {
     let acc = json.get("accessors")?.get(usize::try_from(index).ok()?)?;
     if acc.get("type").and_then(Value::as_str) != Some("SCALAR") {
         return None;
@@ -2249,28 +2268,37 @@ fn read_indices(json: &Value, bin: &[u8], index: u64) -> Option<Vec<u32>> {
         5125 => 4,
         _ => return None,
     };
-    let (count, offset, stride) = view_span(json, bin, acc, size)?;
-    (0..count)
-        .map(|index| {
-            let at = offset + index * stride;
-            Some(match size {
-                1 => *bin.get(at)? as u32,
-                2 => u16::from_le_bytes(bin.get(at..at + 2)?.try_into().ok()?) as u32,
-                _ => u32::from_le_bytes(bin.get(at..at + 4)?.try_into().ok()?),
-            })
-        })
-        .collect()
+    Some((view_span(json, bin, acc, size)?, size))
 }
 
-/// An accessor's count, and where its first element starts in `bin` and how far apart its
-/// elements are, each `packed` bytes. `None` unless every element lies in `bin`. A sparse
-/// accessor, which changes some elements after they are read, is not followed.
-fn view_span(
-    json: &Value,
-    bin: &[u8],
-    acc: &Value,
-    packed: usize,
-) -> Option<(usize, usize, usize)> {
+/// Index `at` of `span`, each `size` bytes, or `None` past its end.
+fn index_at(bin: &[u8], span: Span, size: usize, at: usize) -> Option<usize> {
+    if at >= span.count {
+        return None;
+    }
+    let from = span.offset + at * span.stride;
+    let index = match size {
+        1 => *bin.get(from)? as u32,
+        2 => u16::from_le_bytes(bin.get(from..from + 2)?.try_into().ok()?) as u32,
+        _ => u32::from_le_bytes(bin.get(from..from + 4)?.try_into().ok()?),
+    };
+    usize::try_from(index).ok()
+}
+
+/// Where an accessor's elements lie in the binary chunk.
+#[derive(Clone, Copy)]
+struct Span {
+    count: usize,
+    /// Where its first element starts.
+    offset: usize,
+    /// How far apart its elements start.
+    stride: usize,
+}
+
+/// An accessor's span in `bin`, its elements each `packed` bytes. `None` unless every element
+/// lies in `bin`. A sparse accessor, which changes some elements after they are read, is not
+/// followed.
+fn view_span(json: &Value, bin: &[u8], acc: &Value, packed: usize) -> Option<Span> {
     if acc.get("sparse").is_some() {
         return None;
     }
@@ -2298,11 +2326,11 @@ fn view_span(
             return None;
         }
     }
-    Some((count, base, stride))
-}
-
-fn f32_at(bin: &[u8], at: usize) -> Option<f32> {
-    Some(f32::from_le_bytes(bin.get(at..at + 4)?.try_into().ok()?))
+    Some(Span {
+        count,
+        offset: base,
+        stride,
+    })
 }
 
 #[cfg(test)]
@@ -4525,7 +4553,8 @@ mod tests {
         let glb = pack(&json, &bin);
         assert!(glb.len() < 64 * 1024, "{}", glb.len());
         assert_eq!(mesh_triangles(&glb).err(), Some(Unread::TooMany));
-        // One triangle of a mesh that reads 100,000 corners, placed by 130 nodes.
+        // One triangle of a mesh whose list holds 100,000 corners, placed by 130 nodes, reads
+        // the list once and only the corners it draws.
         let mut many = json.clone();
         let corners = 100_000;
         let mut big = vec![0; corners * 12];
@@ -4546,8 +4575,20 @@ mod tests {
             { "buffer": 0, "byteOffset": corners * 12, "byteLength": 3 }
         ]);
         many["buffers"][0]["byteLength"] = big.len().into();
+        let placed = mesh_triangles(&pack(&many, &big)).expect("the GLB reads");
+        assert_eq!((placed.tris.len(), placed.left.len()), (130, 0));
+        // One list of more indices than the reader reads is refused from its count.
+        let past = MOST_READ + 3;
+        let mut long = json.clone();
+        long["nodes"] = serde_json::json!([{ "rotation": TURN, "children": [1] }, { "mesh": 0 }]);
+        long["meshes"][0]["primitives"][0]["mode"] = 4.into();
+        long["accessors"][1]["count"] = past.into();
+        long["bufferViews"][1]["byteLength"] = past.into();
+        let mut bin = bin.clone();
+        bin.resize(36 + past, 0);
+        long["buffers"][0]["byteLength"] = bin.len().into();
         assert_eq!(
-            mesh_triangles(&pack(&many, &big)).err(),
+            mesh_triangles(&pack(&long, &bin)).err(),
             Some(Unread::TooMany)
         );
         assert_eq!(
@@ -4556,6 +4597,75 @@ mod tests {
                 "scene.fit_unchecked: `case`'s GLB places more than {MOST_TRIANGLES} triangles, or reads more than {MOST_READ} corners and indices to place them, so its fit is not checked"
             )]
         );
+    }
+
+    /// The box from the origin to `n` mm along each axis, each face cut into `n` by `n`
+    /// squares, as triangles turning counterclockwise seen from outside.
+    fn tiled(n: usize) -> Vec<Tri> {
+        let size = n as f64;
+        let mut tris = Vec::new();
+        for quad in solid([0.0; 3], [size; 3]).chunks(2) {
+            let [o, a, _] = quad[0].p;
+            let d = quad[1].p[2];
+            let step = |from: [f64; 3], to: [f64; 3]| [0, 1, 2].map(|k| (to[k] - from[k]) / size);
+            let (u, v) = (step(o, a), step(o, d));
+            let at =
+                |i: usize, j: usize| [0, 1, 2].map(|k| o[k] + u[k] * i as f64 + v[k] * j as f64);
+            for i in 0..n {
+                for j in 0..n {
+                    let [p, q, r, s] = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+                    tris.push(Tri { p: [p, q, r] });
+                    tris.push(Tri { p: [p, r, s] });
+                }
+            }
+        }
+        tris
+    }
+
+    #[test]
+    fn primitives_that_share_one_list_of_corners_read_it_once() {
+        // A box of 202,800 triangles on 101,402 corners, drawn as 120 primitives that each
+        // index into the one list of corners, as exporters write a mesh of many materials.
+        let tris = tiled(130);
+        let (points, vertex) = numbered(&tris);
+        assert_eq!((tris.len(), points.len()), (202_800, 101_402));
+        let parts = 120;
+        assert!(parts * points.len() > MOST_READ);
+        let mut bin = Vec::new();
+        for point in &points {
+            for value in point {
+                bin.extend(((value / 1000.0) as f32).to_le_bytes());
+            }
+        }
+        let index_at = bin.len();
+        for corner in vertex.as_flattened() {
+            bin.extend(u32::try_from(*corner).unwrap().to_le_bytes());
+        }
+        let each = tris.len() * 3 / parts;
+        let json = serde_json::json!({
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "rotation": TURN, "children": [1] }, { "mesh": 0 }],
+            "meshes": [{ "primitives": (1..=parts)
+                .map(|acc| serde_json::json!({ "attributes": { "POSITION": 0 }, "indices": acc }))
+                .collect::<Vec<_>>() }],
+            "accessors": std::iter::once(serde_json::json!(
+                { "bufferView": 0, "componentType": 5126, "count": points.len(), "type": "VEC3" }
+            ))
+            .chain((0..parts).map(|part| serde_json::json!({
+                "bufferView": 1, "byteOffset": part * each * 4, "componentType": 5125,
+                "count": each, "type": "SCALAR"
+            })))
+            .collect::<Vec<_>>(),
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": index_at },
+                { "buffer": 0, "byteOffset": index_at, "byteLength": bin.len() - index_at }
+            ],
+            "buffers": [{ "byteLength": bin.len() }]
+        });
+        let shape = mesh_triangles(&pack(&json, &bin)).expect("the GLB reads");
+        assert_eq!((shape.tris.len(), shape.left.len()), (tris.len(), 0));
+        assert_eq!(solids(&shape.tris).err(), None);
     }
 
     #[test]
