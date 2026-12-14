@@ -716,6 +716,11 @@ fn unread(name: &str, why: fit::Unread) -> String {
         fit::Unread::RootMesh => {
             format!("`{name}`'s GLB root node holds a mesh, so its fit is not checked")
         }
+        fit::Unread::TooMany => format!(
+            "`{name}`'s GLB places more than {} triangles, or reads more than {} corners and indices to place them, so its fit is not checked",
+            fit::MOST_TRIANGLES,
+            fit::MOST_READ
+        ),
     }
 }
 
@@ -787,11 +792,16 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
             Some(Ok(_)) => None,
         };
         if let Some(problem) = problem {
+            let hint = if matches!(read, Some(Err(fit::Unread::TooMany))) {
+                "export the printed shape with fewer triangles, at a coarser tolerance"
+            } else {
+                shape_hint
+            };
             out.push(
                 Code::Lint(Lint::FitUnchecked),
                 mesh_span,
                 problem,
-                shape_hint.into(),
+                hint.into(),
             );
             continue;
         }
@@ -883,6 +893,10 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
 fn flawed(name: &str, flaw: fit::Flaw) -> (String, String) {
     let merge = "fuse the solids that touch or overlap into one solid before export, as a boolean union does";
     let (why, hint) = match flaw {
+        fit::Flaw::Empty => (
+            format!("`{name}`'s mesh has no face with area"),
+            "export the printed shape as closed solids",
+        ),
         fit::Flaw::Open(count) => (
             format!("`{name}`'s mesh is open at {}", edges(count)),
             "export the printed shape as closed solids",
@@ -906,6 +920,10 @@ fn flawed(name: &str, flaw: fit::Flaw) -> (String, String) {
             "export the printed shape as solids, not bare faces",
         ),
         fit::Flaw::Meet => (format!("`{name}`'s solids touch or overlap"), merge),
+        fit::Flaw::Crosses => (
+            format!("`{name}`'s mesh has a solid whose surface crosses or touches itself"),
+            "repair that solid so its faces meet only along their shared edges, as a boolean union leaves them",
+        ),
         fit::Flaw::Inward => (
             format!("`{name}`'s mesh has a shell that faces inward and is no hollow in a solid"),
             "turn every face of each solid outward before export",

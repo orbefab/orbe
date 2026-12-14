@@ -74,4 +74,4 @@ JS
   echo "wasi-check: $filter matches native under WASI ($want tests)"
 }
 run_filter 'circuit::mount::tests::the_chain_' 2
-run_filter 'circuit::fit::tests::the_fit_' 3
+run_filter 'circuit::fit::tests::the_fit_' 4

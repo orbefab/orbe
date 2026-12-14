@@ -8,16 +8,18 @@
 //! [`MARGIN_MM`] is a touch. A box the case's solid holds all of is inside it.
 //!
 //! The case is checked only when its triangles are a set of solids: closed shells, each face
-//! turned outward from the solid, no two shells meeting, and a shell inside another only as a
-//! hollow, or as a solid inside a hollow. Anything else is a [`Flaw`], and its fit is not checked.
-//! On such a case each triangle has the solid on one side and air on the other, so where its
-//! surface crosses a box, and whether a point is in it, say exactly where the solid is.
+//! turned outward from the solid, no shell crossing or touching itself or another, and a shell
+//! inside another only as a hollow, or as a solid inside a hollow. Anything else is a [`Flaw`],
+//! and its fit is not checked. On such a case each triangle has the solid on one side and air on
+//! the other, so where its surface crosses a box, and whether a point is in it, say exactly where
+//! the solid is. Whether triangles cross or touch, and which side of a triangle a point is on,
+//! are signs found exactly, by Shewchuk's adaptive arithmetic, so no tolerance decides them.
 //!
 //! Whether a pulled-in box clears the case is exact. The case's triangles are clipped to it, and
 //! where no surface crosses it, one point shows whether the solid fills it. A point is inside by
-//! the winding number of three rays. The depth is halved down to [`DEPTH_TOLERANCE_MM`]. The
-//! tests use add, subtract, multiply, divide, compare and `sqrt`, which IEEE 754 rounds the same
-//! on every target.
+//! the winding number of one ray. The depth is halved down to [`DEPTH_TOLERANCE_MM`]. The tests
+//! use add, subtract, multiply, divide, compare and `sqrt`, which IEEE 754 rounds the same on
+//! every target.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -46,16 +48,27 @@ const SEAM_MM: f64 = 1e-4;
 /// as a legend printed flat on a board with no walls or underside.
 const FLAT_MM: f64 = 1e-3;
 
-/// Twice a triangle's area, in mm², under which no ray of the winding test counts it. Such a
-/// triangle is no part of a solid's surface, so no test counts it.
+/// Twice a triangle's area, in mm², under which a box's clip leaves it out, and a shell made
+/// only of such triangles bounds nothing.
 const NO_AREA: f64 = 1e-12;
+
+/// How close two corners may be, as a share of the mesh's largest extent, and still be one
+/// corner: 2^-22. A float in metres holds a corner to 2^-24 of its size, and an exporter that
+/// writes each face on its own can round a corner they share a step or two apart on two faces,
+/// or write 1e-16 mm on one where the other has 0. On a 200 mm case this is 5e-5 mm, a
+/// thousandth of the finest printed layer.
+const WELD: f64 = 1.0 / 4_194_304.0;
+
+/// The most triangles a GLB may place, counted before they are made. A printed case
+/// tessellated finely has a few hundred thousand, which take under a second to check, and a
+/// million take under 2 s.
+pub(super) const MOST_TRIANGLES: usize = 2_000_000;
 
 /// The most triangles a leaf of a mesh's tree holds.
 const LEAF: usize = 8;
 
-/// How far from zero, as a share of the sum of its terms' sizes, a sign test must land to be
-/// trusted. Rounding moves it by under 1e-15 of that, so a sign this close to zero is taken as
-/// zero, and two shells that close are taken to meet.
+/// How far from zero, as a share of the sum of its terms' sizes, the side of a shadow's edge its
+/// middle is on must land to be trusted. Rounding moves it by under 1e-15 of that.
 const SIGN_TOLERANCE: f64 = 1e-14;
 
 /// glTF's -90 degree turn about X to +Y up, the one transform the root node may carry.
@@ -80,12 +93,13 @@ pub(super) struct Obb {
 /// Triangles with each triangle's bounds kept beside it and a tree of bounds over them.
 pub(super) struct Mesh {
     tris: Vec<Tri>,
-    bound: Vec<Aabb>,
     all: Aabb,
     /// The root first.
     tree: Vec<Branch>,
     /// Triangle indices in the order the leaves hold them.
     order: Vec<usize>,
+    /// Each triangle's bounds, in that order.
+    bound: Vec<Aabb>,
 }
 
 /// A printed part's solids, placed.
@@ -127,6 +141,9 @@ pub(super) enum Unread {
     RootTurn,
     /// The root node holds a mesh itself.
     RootMesh,
+    /// The nodes place more than [`MOST_TRIANGLES`] triangles, or have the reader read more than
+    /// [`MOST_READ`] corners and indices to place them.
+    TooMany,
 }
 
 /// Something in a GLB the reader leaves out of the mesh, so its fit is not all checked.
@@ -150,6 +167,8 @@ pub(super) struct Shape {
 /// Why a printed part's triangles are not a set of solids, so its fit is not checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Flaw {
+    /// No triangle with area is left once the ones with a repeated corner are dropped.
+    Empty,
     /// This many edges are run by one face alone, so the mesh is open there.
     Open(usize),
     /// This many edges are run by two faces the same way round, as where one face of a solid is
@@ -162,6 +181,9 @@ pub(super) enum Flaw {
     Flat,
     /// Two shells meet: they touch, or cross.
     Meet,
+    /// A shell's surface crosses or touches itself away from the edges and corners its faces
+    /// share.
+    Crosses,
     /// A shell faces inward and is no hollow in a solid.
     Inward,
     /// A solid lies in another solid's material.
@@ -170,7 +192,7 @@ pub(super) enum Flaw {
 
 /// A printed part's triangles, in its own frame, checked to be a set of solids.
 pub(super) struct Solids {
-    tris: Vec<Tri>,
+    mesh: Mesh,
 }
 
 impl Obb {
@@ -235,14 +257,22 @@ pub(super) fn obb_of_node(node: &NodeBox) -> Option<Obb> {
 
 /// `local` triangles, in a part's frame, as a set of solids, or why they are not one.
 ///
-/// A triangle with two corners the same is no face, and a shell whose every triangle has no
-/// area bounds nothing, so both are dropped. Every edge left must be run by exactly two
-/// triangles, one each way round, which cuts the triangles into closed shells. Each shell must
-/// enclose volume and meet no other shell. A shell inside an odd number of others is a hollow
-/// and must face inward; any other must face outward.
+/// Corners within [`WELD`] of each other are first made one corner. A triangle with two corners
+/// the same is then no face, and a shell whose every triangle has no area bounds nothing, so
+/// both are dropped. Every edge left must be run by exactly two triangles, one each way round,
+/// which cuts the triangles into closed shells. Each shell must enclose volume, and no two
+/// triangles may share a point except where they share an edge or a corner of one shell. A
+/// shell inside an odd number of others is a hollow and must face inward; any other must face
+/// outward.
 pub(super) fn solids(local: &[Tri]) -> Result<Solids, Flaw> {
-    let mut tris: Vec<Tri> = local.iter().filter(|tri| !repeats(tri)).copied().collect();
-    let mut found = shells(&tris);
+    let (mut tris, mut vertex) = welded(local);
+    // A triangle with two corners the same is no face.
+    let keep: Vec<bool> = vertex
+        .iter()
+        .map(|&[a, b, c]| a != b && b != c && c != a)
+        .collect();
+    keep_only(&mut tris, &mut vertex, &keep);
+    let mut found = shells(vertex);
     let bare = |shell: &Vec<usize>, tris: &[Tri]| shell.iter().all(|&at| no_area(&tris[at].p));
     if found.shells.iter().any(|shell| bare(shell, &tris)) {
         let mut keep = vec![true; tris.len()];
@@ -251,9 +281,12 @@ pub(super) fn solids(local: &[Tri]) -> Result<Solids, Flaw> {
                 keep[at] = false;
             }
         }
-        let mut kept = keep.iter();
-        tris.retain(|_| kept.next().copied().unwrap_or(false));
-        found = shells(&tris);
+        let mut vertex = std::mem::take(&mut found.vertex);
+        keep_only(&mut tris, &mut vertex, &keep);
+        found = shells(vertex);
+    }
+    if tris.is_empty() {
+        return Err(Flaw::Empty);
     }
     if found.open > 0 {
         return Err(Flaw::Open(found.open));
@@ -264,70 +297,88 @@ pub(super) fn solids(local: &[Tri]) -> Result<Solids, Flaw> {
     if found.shared > 0 {
         return Err(Flaw::Shared(found.shared));
     }
-    let shells: Vec<Vec<Tri>> = found
-        .shells
-        .iter()
-        .map(|shell| shell.iter().map(|&at| tris[at]).collect())
-        .collect();
-    let mut outward = Vec::with_capacity(shells.len());
-    for shell in &shells {
-        let (volume, area) = volume_and_area(shell);
+    let mut outward = Vec::with_capacity(found.shells.len());
+    for shell in &found.shells {
+        let (volume, area) = volume_and_area(shell.iter().map(|&at| &tris[at]));
         if volume.abs().partial_cmp(&(area * SEAM_MM)) != Some(Ordering::Greater) {
             return Err(Flaw::Flat);
         }
         outward.push(volume > 0.0);
     }
-    if let [true] = outward[..] {
-        return Ok(Solids { tris });
+    let mesh = mesh_of(tris);
+    if let Some(flaw) = contact(&mesh, &found) {
+        return Err(flaw);
     }
-    let meshes: Vec<Mesh> = shells.into_iter().map(mesh_of).collect();
-    let bounds: Vec<Aabb> = meshes.iter().map(|mesh| mesh.all).collect();
-    let (tree, order) = grow(&bounds);
-    let near = |bound: &Aabb, visit: &mut dyn FnMut(usize) -> bool| {
-        each_in(&tree, &order, &bounds, |other| !misses(bound, other), visit)
-    };
-    for (at, mesh) in meshes.iter().enumerate() {
-        if near(&mesh.all, &mut |other| {
-            other > at && meet(mesh, &meshes[other])
-        }) {
-            return Err(Flaw::Meet);
-        }
-    }
-    for (at, mesh) in meshes.iter().enumerate() {
-        // No shell meets this one, so any corner of it is inside each shell around it.
-        let corner = mesh.tris[0].p[0];
-        let mut around = 0_usize;
-        let spot = Aabb {
-            min: corner,
-            max: corner,
-        };
-        near(&spot, &mut |other| {
-            if other != at && inside(corner, &meshes[other]) {
-                around += 1;
+    // No shell shares a point with another, so a corner of one is inside or outside each other
+    // shell, and one ray from it tells which.
+    for (at, shell) in found.shells.iter().enumerate() {
+        let corner = mesh.tris[shell[0]].p[0];
+        let mut hits: Vec<(usize, i64)> = Vec::new();
+        mesh.along_x(corner, |index, _| {
+            let other = found.of[index];
+            if other != at {
+                let side = ray_side(corner, &mesh.tris[index].p);
+                if side != 0 {
+                    hits.push((other, side));
+                }
             }
-            false
         });
+        hits.sort_unstable();
+        let around = hits
+            .chunk_by(|a, b| a.0 == b.0)
+            .filter(|crossings| crossings.iter().map(|hit| hit.1).sum::<i64>() != 0)
+            .count();
         match (outward[at], around.is_multiple_of(2)) {
             (false, true) => return Err(Flaw::Inward),
             (true, false) => return Err(Flaw::Within),
             _ => {}
         }
     }
-    Ok(Solids { tris })
+    Ok(Solids { mesh })
 }
 
-/// `solids` placed by `frame`.
+/// `solids` placed by `frame`. The placed triangles keep the tree's split, which only sets the
+/// order they are visited in, and each bound is taken anew.
 pub(super) fn placed_case(solids: &Solids, frame: &Frame) -> Case {
+    let local = &solids.mesh;
+    let tris: Vec<Tri> = local
+        .tris
+        .iter()
+        .map(|tri| Tri {
+            p: tri.p.map(|point| frame.point(point)),
+        })
+        .collect();
+    let bound: Vec<Aabb> = local
+        .order
+        .iter()
+        .map(|&index| tri_bounds(&tris[index]))
+        .collect();
+    let mut tree = local.tree.clone();
+    // A branch comes before the branches under it.
+    for at in (0..tree.len()).rev() {
+        let below = match tree[at].below {
+            Below::Leaf(from, to) => union_bounds(&bound[from..to]),
+            Below::Split(low, high) => union_bounds(&[tree[low].bound, tree[high].bound]),
+        };
+        if let Some(below) = below {
+            tree[at].bound = below;
+        }
+    }
+    let all = tree.first().map_or(
+        Aabb {
+            min: [0.0; 3],
+            max: [0.0; 3],
+        },
+        |root| root.bound,
+    );
     Case {
-        mesh: mesh_of(
-            solids
-                .tris
-                .iter()
-                .map(|tri| Tri {
-                    p: tri.p.map(|point| frame.point(point)),
-                })
-                .collect(),
-        ),
+        mesh: Mesh {
+            tris,
+            all,
+            tree,
+            order: local.order.clone(),
+            bound,
+        },
     }
 }
 
@@ -337,20 +388,203 @@ fn mesh_of(tris: Vec<Tri>) -> Mesh {
         min: [0.0; 3],
         max: [0.0; 3],
     });
-    let (tree, order) = grow(&bound);
+    let (tree, order, bound) = grow(bound);
     Mesh {
         tris,
-        bound,
         all,
         tree,
         order,
+        bound,
     }
 }
 
-/// Whether two corners of `tri` are the same point, so it has one edge, run both ways.
-fn repeats(tri: &Tri) -> bool {
-    let [a, b, c] = tri.p;
-    a == b || b == c || c == a
+/// `tris` and their corners' `vertex` numbers where `keep` holds.
+fn keep_only(tris: &mut Vec<Tri>, vertex: &mut Vec<[usize; 3]>, keep: &[bool]) {
+    let mut kept = keep.iter();
+    tris.retain(|_| kept.next().copied().unwrap_or(false));
+    let mut kept = keep.iter();
+    vertex.retain(|_| kept.next().copied().unwrap_or(false));
+}
+
+/// `tris` with each set of corners that lie within [`WELD`] of one another, and of no corner
+/// further off, moved onto the least of them. Where corners within the weld chain on to corners
+/// further apart than it, none of them moves, so no two corners a real feature apart become one.
+/// The sets do not hang on the order of `tris`. Each corner comes with a number for its point,
+/// the same for corners that are then the same point.
+fn welded(tris: &[Tri]) -> (Vec<Tri>, Vec<[usize; 3]>) {
+    let mut out = tris.to_vec();
+    let (points, mut vertex) = numbered(tris);
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for point in &points {
+        for k in 0..3 {
+            low[k] = low[k].min(point[k]);
+            high[k] = high[k].max(point[k]);
+        }
+    }
+    let weld = (0..3).fold(0.0_f64, |most, k| most.max(high[k] - low[k])) * WELD;
+    if !(weld > 0.0 && weld.is_finite()) {
+        return (out, vertex);
+    }
+    // Points in cubes of the grid `weld` wide, each cube's points together.
+    let mut cells: Vec<([i64; 3], usize)> = points
+        .iter()
+        .enumerate()
+        .map(|(at, point)| {
+            // At most 2^22 cubes along any axis, so the cast is exact.
+            (
+                [0, 1, 2].map(|k| ((point[k] - low[k]) / weld).floor() as i64),
+                at,
+            )
+        })
+        .collect();
+    cells.sort_unstable();
+    let mut cubes: Vec<([i64; 3], Aabb)> = Vec::new();
+    let mut cube_of = vec![0_usize; points.len()];
+    for group in cells.chunk_by(|a, b| a.0 == b.0) {
+        let bound = union_points(group.iter().map(|&(_, at)| points[at]));
+        for &(_, at) in group {
+            cube_of[at] = cubes.len();
+        }
+        cubes.push((group[0].0, bound));
+    }
+    drop(cells);
+    let mut parent: Vec<usize> = (0..cubes.len()).collect();
+    let root = |parent: &mut Vec<usize>, mut at: usize| {
+        while parent[at] != at {
+            parent[at] = parent[parent[at]];
+            at = parent[at];
+        }
+        at
+    };
+    let near = |a: &Aabb, b: &Aabb| {
+        (0..3).all(|k| a.min[k] - b.max[k] <= weld && b.min[k] - a.max[k] <= weld)
+    };
+    // Each cube against the cubes after it in order that touch it: the next along Z, and three
+    // in each of the next four rows. Each row's cursor only moves on.
+    let rows: [[i64; 2]; 4] = [[0, 1], [1, -1], [1, 0], [1, 1]];
+    let mut cursor = [0_usize; 4];
+    for at in 0..cubes.len() {
+        let ([x, y, z], bound) = cubes[at];
+        let join = |other: usize, parent: &mut Vec<usize>| {
+            if near(&bound, &cubes[other].1) {
+                let (a, b) = (root(parent, at), root(parent, other));
+                parent[a.max(b)] = a.min(b);
+            }
+        };
+        if at + 1 < cubes.len() && cubes[at + 1].0 == [x, y, z + 1] {
+            join(at + 1, &mut parent);
+        }
+        for (row, [dx, dy]) in rows.into_iter().enumerate() {
+            let from = [x + dx, y + dy, z - 1];
+            while cursor[row] < cubes.len() && cubes[cursor[row]].0 < from {
+                cursor[row] += 1;
+            }
+            let mut other = cursor[row];
+            while other < cubes.len() && cubes[other].0 <= [x + dx, y + dy, z + 1] {
+                join(other, &mut parent);
+                other += 1;
+            }
+        }
+    }
+    // Each set's bounds and least point.
+    let mut sets: Vec<Option<(Aabb, usize, bool)>> = vec![None; cubes.len()];
+    for (at, point) in points.iter().enumerate() {
+        let top = root(&mut parent, cube_of[at]);
+        sets[top] = Some(match sets[top] {
+            None => (
+                Aabb {
+                    min: *point,
+                    max: *point,
+                },
+                at,
+                false,
+            ),
+            Some((bound, least, _)) => {
+                let lower = point
+                    .iter()
+                    .zip(&points[least])
+                    .map(|(a, b)| a.total_cmp(b))
+                    .find(|order| order.is_ne());
+                (
+                    union_points([bound.min, bound.max, *point].into_iter()),
+                    if lower == Some(Ordering::Less) {
+                        at
+                    } else {
+                        least
+                    },
+                    true,
+                )
+            }
+        });
+    }
+    let onto: Vec<usize> = (0..points.len())
+        .map(|at| match sets[root(&mut parent, cube_of[at])] {
+            Some((bound, least, true)) if (0..3).all(|k| bound.max[k] - bound.min[k] <= weld) => {
+                least
+            }
+            _ => at,
+        })
+        .collect();
+    for (tri, numbers) in out.iter_mut().zip(&mut vertex) {
+        for (corner, number) in tri.p.iter_mut().zip(numbers) {
+            if onto[*number] != *number {
+                *number = onto[*number];
+                *corner = points[*number];
+            }
+        }
+    }
+    (out, vertex)
+}
+
+/// Each point among the corners of `tris` once, its bits the same for 0 and -0, and each
+/// corner's number in that list.
+fn numbered(tris: &[Tri]) -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {
+    // A table of point numbers keyed on the point's bits, never more than half full. Only
+    // lookups touch it, so nothing hangs on where in it a point lands.
+    let size = (tris.len() * 3).next_power_of_two() * 2;
+    let mut slots = vec![u32::MAX; size];
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    let mut vertex = vec![[0_usize; 3]; tris.len()];
+    for (tri, numbers) in tris.iter().zip(&mut vertex) {
+        for (point, number) in tri.p.iter().zip(numbers) {
+            let bits = point.map(|component| (component + 0.0).to_bits());
+            let mut at = bits.iter().fold(0, |hash, &part| mix(hash ^ part)) as usize & (size - 1);
+            *number = loop {
+                match slots[at] {
+                    u32::MAX => {
+                        slots[at] = points.len() as u32;
+                        points.push(bits.map(f64::from_bits));
+                        break points.len() - 1;
+                    }
+                    known if points[known as usize].map(f64::to_bits) == bits => {
+                        break known as usize;
+                    }
+                    _ => at = (at + 1) & (size - 1),
+                }
+            };
+        }
+    }
+    (points, vertex)
+}
+
+/// SplitMix64's finish, which spreads every bit of `value` over all of the result.
+fn mix(mut value: u64) -> u64 {
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+fn union_points(points: impl Iterator<Item = [f64; 3]>) -> Aabb {
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for point in points {
+        for k in 0..3 {
+            min[k] = min[k].min(point[k]);
+            max[k] = max[k].max(point[k]);
+        }
+    }
+    Aabb { min, max }
 }
 
 /// Triangles cut into shells across the edges two of them run one each way, and how many edges
@@ -358,6 +592,10 @@ fn repeats(tri: &Tri) -> bool {
 struct Shells {
     /// Each shell's triangle indices.
     shells: Vec<Vec<usize>>,
+    /// Each triangle's shell.
+    of: Vec<usize>,
+    /// Each triangle's corners, as one number for each point.
+    vertex: Vec<[usize; 3]>,
     /// Edges run by one triangle.
     open: usize,
     /// Edges run by two triangles the same way.
@@ -366,42 +604,25 @@ struct Shells {
     shared: usize,
 }
 
-/// The shells of `tris`: two triangles are in one shell when they share an edge that no other
-/// triangle runs along, one each way round.
-fn shells(tris: &[Tri]) -> Shells {
-    // Corners with the same bits are one vertex.
-    let key = |point: [f64; 3]| point.map(|component| (component + 0.0).to_bits());
-    let mut corners: Vec<([u64; 3], usize)> = Vec::with_capacity(tris.len() * 3);
-    for (index, tri) in tris.iter().enumerate() {
-        for (corner, point) in tri.p.iter().enumerate() {
-            corners.push((key(*point), index * 3 + corner));
-        }
-    }
-    corners.sort_unstable();
-    let mut vertex = vec![0_usize; corners.len()];
-    let mut next = 0;
-    for (at, (point, corner)) in corners.iter().enumerate() {
-        if at > 0 && corners[at - 1].0 != *point {
-            next += 1;
-        }
-        vertex[*corner] = next;
-    }
-    drop(corners);
+/// The shells of the triangles whose corners are the points `vertex` numbers: two triangles are
+/// in one shell when they share an edge that no other triangle runs along, one each way round.
+fn shells(vertex: Vec<[usize; 3]>) -> Shells {
     // Each edge as its two vertices, lower first, then the triangle and whether it runs the
-    // edge from the higher vertex.
-    let mut edges: Vec<((usize, usize), usize, bool)> = Vec::with_capacity(tris.len() * 3);
-    for index in 0..tris.len() {
-        let [a, b, c] = [0, 1, 2].map(|corner| vertex[index * 3 + corner]);
+    // edge from the higher vertex. The reader's cap keeps every number within 32 bits.
+    let mut edges: Vec<(u64, u32, bool)> = Vec::with_capacity(vertex.len() * 3);
+    for (index, &[a, b, c]) in vertex.iter().enumerate() {
         for (from, to) in [(a, b), (b, c), (c, a)] {
+            let edge = |low: usize, high: usize| ((low as u64) << 32) | high as u64;
             match from.cmp(&to) {
-                Ordering::Less => edges.push(((from, to), index, false)),
-                Ordering::Greater => edges.push(((to, from), index, true)),
+                Ordering::Less => edges.push((edge(from, to), index as u32, false)),
+                Ordering::Greater => edges.push((edge(to, from), index as u32, true)),
                 Ordering::Equal => {}
             }
         }
     }
     edges.sort_unstable();
-    let mut parent: Vec<usize> = (0..tris.len()).collect();
+    let count = vertex.len();
+    let mut parent: Vec<usize> = (0..count).collect();
     let root = |parent: &mut Vec<usize>, mut at: usize| {
         while parent[at] != at {
             parent[at] = parent[parent[at]];
@@ -411,6 +632,8 @@ fn shells(tris: &[Tri]) -> Shells {
     };
     let mut out = Shells {
         shells: Vec::new(),
+        of: vec![0; count],
+        vertex,
         open: 0,
         turned: 0,
         shared: 0,
@@ -420,19 +643,23 @@ fn shells(tris: &[Tri]) -> Shells {
             [_] => out.open += 1,
             [one, two] if one.2 == two.2 => out.turned += 1,
             [one, two] => {
-                let (a, b) = (root(&mut parent, one.1), root(&mut parent, two.1));
+                let (a, b) = (
+                    root(&mut parent, one.1 as usize),
+                    root(&mut parent, two.1 as usize),
+                );
                 parent[a.max(b)] = a.min(b);
             }
             _ => out.shared += 1,
         }
     }
-    let mut slot = vec![usize::MAX; tris.len()];
-    for index in 0..tris.len() {
+    let mut slot = vec![usize::MAX; count];
+    for index in 0..count {
         let top = root(&mut parent, index);
         if slot[top] == usize::MAX {
             slot[top] = out.shells.len();
             out.shells.push(Vec::new());
         }
+        out.of[index] = slot[top];
         out.shells[slot[top]].push(index);
     }
     out
@@ -441,14 +668,14 @@ fn shells(tris: &[Tri]) -> Shells {
 /// The volume `tris` enclose, in mm³, below zero for a shell turned inside out, and their area,
 /// in mm². The volume is taken about a corner of the shell, so a shell far from the origin loses
 /// no digits to it.
-fn volume_and_area(tris: &[Tri]) -> (f64, f64) {
-    let Some(first) = tris.first() else {
+fn volume_and_area<'a>(mut tris: impl Iterator<Item = &'a Tri>) -> (f64, f64) {
+    let Some(first) = tris.next() else {
         return (0.0, 0.0);
     };
     let from = first.p[0];
     let mut volume = 0.0;
     let mut area = 0.0;
-    for tri in tris {
+    for tri in std::iter::once(first).chain(tris) {
         let [a, b, c] = tri.p.map(|point| sub(point, from));
         volume += dot(a, cross(b, c));
         let normal = cross(sub(b, a), sub(c, a));
@@ -457,79 +684,241 @@ fn volume_and_area(tris: &[Tri]) -> (f64, f64) {
     (volume / 6.0, area / 2.0)
 }
 
-/// Whether some triangle of `a` meets some triangle of `b`, touching or crossing.
-fn meet(a: &Mesh, b: &Mesh) -> bool {
-    if a.tree.is_empty() || b.tree.is_empty() {
-        return false;
-    }
-    let mut stack = vec![(0, 0)];
-    while let Some((i, j)) = stack.pop() {
-        let (x, y) = (&a.tree[i], &b.tree[j]);
-        if misses(&x.bound, &y.bound) {
-            continue;
+/// Why the shells `found` cuts `mesh` into are no set of solids, if two of its triangles share
+/// a point they may not: one of two shells, or one away from the edge or corner they share in
+/// one shell. Each test is exact, so triangles that only touch share a point.
+fn contact(mesh: &Mesh, found: &Shells) -> Option<Flaw> {
+    let planes: Vec<Plane> = mesh.tris.iter().map(|tri| Plane::of(&tri.p)).collect();
+    let mut flaw = None;
+    mesh.each_pair(|p, q| {
+        // A triangle whose corners lie on one line is no surface. Its points lie on its
+        // longest edge, which the triangle beside it runs too.
+        if planes[p].normal == [0; 3] || planes[q].normal == [0; 3] {
+            return false;
         }
-        let size = |bound: &Aabb| (0..3).map(|k| bound.max[k] - bound.min[k]).sum::<f64>();
-        match (x.below, y.below) {
-            (Below::Leaf(from, to), Below::Leaf(on, end)) => {
-                for &p in &a.order[from..to] {
-                    for &q in &b.order[on..end] {
-                        if !misses(&a.bound[p], &b.bound[q]) && touch(&a.tris[p], &b.tris[q]) {
-                            return true;
-                        }
-                    }
-                }
-            }
-            (Below::Split(low, high), Below::Leaf(..)) => {
-                stack.extend([(low, j), (high, j)]);
-            }
-            (Below::Split(low, high), Below::Split(..)) if size(&x.bound) >= size(&y.bound) => {
-                stack.extend([(low, j), (high, j)]);
-            }
-            (_, Below::Split(low, high)) => {
-                stack.extend([(i, low), (i, high)]);
+        let s = Face {
+            p: &mesh.tris[p].p,
+            plane: planes[p],
+        };
+        let t = Face {
+            p: &mesh.tris[q].p,
+            plane: planes[q],
+        };
+        let (vs, vt) = (found.vertex[p], found.vertex[q]);
+        let mut shared = [(0, 0); 3];
+        let mut count = 0;
+        for (i, mine) in vs.iter().enumerate() {
+            if let Some(j) = vt.iter().position(|other| other == mine) {
+                shared[count] = (i, j);
+                count += 1;
             }
         }
-    }
-    false
+        let one = found.of[p] == found.of[q];
+        let meets = match shared[..count] {
+            [] => touch(&s, &t),
+            _ if !one => true,
+            [(i, j)] => meets_past_corner(&s, i, &t, j),
+            [(i0, j0), (i1, j1)] => folds(&s, i0, i1, t.p[3 - j0 - j1]),
+            _ => true,
+        };
+        if meets {
+            flaw = Some(if one { Flaw::Crosses } else { Flaw::Meet });
+        }
+        meets
+    });
+    flaw
 }
 
-/// Whether the triangles `s` and `t`, each with its edges and inside, share a point. Where the
-/// signs cannot tell, they are taken to.
-fn touch(s: &Tri, t: &Tri) -> bool {
-    if no_area(&s.p) || no_area(&t.p) {
+/// What the contact test asks of a triangle's plane, worked out once.
+#[derive(Clone, Copy)]
+struct Plane {
+    /// The sign of each part of the normal, exact.
+    normal: [i8; 3],
+    /// The axis [`flatten`] drops.
+    drop: usize,
+    /// An axis all three corners share their coordinate along, if any.
+    level: Option<usize>,
+}
+
+impl Plane {
+    fn of(tri: &[[f64; 3]; 3]) -> Plane {
+        let normal = normal_signs(tri);
+        let [a, b, c] = *tri;
+        Plane {
+            normal: normal.map(sign),
+            drop: largest(normal),
+            level: (0..3).find(|&k| a[k] == b[k] && b[k] == c[k]),
+        }
+    }
+}
+
+/// A triangle of the mesh with its [`Plane`].
+struct Face<'a> {
+    p: &'a [[f64; 3]; 3],
+    plane: Plane,
+}
+
+impl Face<'_> {
+    /// [`orient`] of `point` against this triangle.
+    fn side(&self, point: [f64; 3]) -> i8 {
+        let [a, b, c] = *self.p;
+        match self.plane.level {
+            Some(k) => self.plane.normal[k] * ((point[k] < a[k]) as i8 - (point[k] > a[k]) as i8),
+            None => orient(a, b, c, point),
+        }
+    }
+
+    /// `point`, in this triangle's plane, as [`flatten`] sees it.
+    fn flat(&self, point: [f64; 3]) -> [f64; 2] {
+        let drop = self.plane.drop;
+        [point[(drop + 1) % 3], point[(drop + 2) % 3]]
+    }
+
+    /// [`orient_flat`] of the corners of a triangle in this plane whose normal has the signs
+    /// `normal`, as this triangle's [`Face::flat`] sees them.
+    fn turn(&self, normal: [i8; 3]) -> i8 {
+        normal[self.plane.drop]
+    }
+}
+
+/// Whether the triangles `s` and `t`, each with its edges and inside, share a point.
+fn touch(s: &Face, t: &Face) -> bool {
+    let of_t = s.p.map(|point| t.side(point));
+    let apart = |side: [i8; 3]| side[0] != 0 && side[0] == side[1] && side[1] == side[2];
+    if apart(of_t) {
         return false;
+    }
+    let of_s = t.p.map(|point| s.side(point));
+    if apart(of_s) {
+        return false;
+    }
+    if of_s == [0; 3] {
+        let (one, other) = (s.p.map(|p| s.flat(p)), t.p.map(|p| s.flat(p)));
+        return overlap_flat(one, s.turn(s.plane.normal), other, s.turn(t.plane.normal));
     }
     // Two triangles that share a point share one on an edge of one of them.
-    let edges = |tri: &Tri| [0, 1, 2].map(|k| (tri.p[k], tri.p[(k + 1) % 3]));
-    edges(s).iter().any(|&(p, q)| crosses(p, q, t))
-        || edges(t).iter().any(|&(p, q)| crosses(p, q, s))
+    (0..3).any(|k| {
+        let next = (k + 1) % 3;
+        crosses(s.p[k], s.p[next], [of_t[k], of_t[next]], t)
+            || crosses(t.p[k], t.p[next], [of_s[k], of_s[next]], s)
+    })
 }
 
-/// Whether the segment from `p` to `q` shares a point with the triangle `tri`.
-fn crosses(p: [f64; 3], q: [f64; 3], tri: &Tri) -> bool {
-    let [a, b, c] = tri.p;
-    let (sp, sq) = (orient(a, b, c, p), orient(a, b, c, q));
-    if sp * sq > 0 {
+/// Whether the triangles `s` and `t`, which share the corner `s.p[i]`, also `t.p[j]`, and no
+/// other, share any other point.
+fn meets_past_corner(s: &Face, i: usize, t: &Face, j: usize) -> bool {
+    let v = s.p[i];
+    let [a, b] = [s.p[(i + 1) % 3], s.p[(i + 2) % 3]];
+    let [c, d] = [t.p[(j + 1) % 3], t.p[(j + 2) % 3]];
+    // A triangle whose other corners lie on one side of the other's plane meets that plane
+    // only in the shared corner.
+    let [sa, sb] = [t.side(a), t.side(b)];
+    if sa * sb > 0 {
         return false;
     }
-    if sp == 0 && sq == 0 {
-        // In the triangle's plane: drop the axis its normal leans on most.
-        let normal = cross(sub(b, a), sub(c, a));
-        let drop = (1..3).fold(0, |best, k| {
-            if normal[k].abs() > normal[best].abs() {
-                k
-            } else {
-                best
-            }
-        });
-        let flat = |point: [f64; 3]| {
-            let [u, v] = [(drop + 1) % 3, (drop + 2) % 3];
-            [point[u], point[v]]
-        };
-        return crosses_flat(flat(p), flat(q), [flat(a), flat(b), flat(c)]);
+    let [sc, sd] = [s.side(c), s.side(d)];
+    if sc * sd > 0 {
+        return false;
+    }
+    if sc == 0 && sd == 0 {
+        // In one plane they share more than the corner just when an edge from it runs into
+        // the other.
+        let f = |point: [f64; 3]| s.flat(point);
+        let (turn_s, turn_t) = (s.turn(s.plane.normal), s.turn(t.plane.normal));
+        let (v, a, b, c, d) = (f(v), f(a), f(b), f(c), f(d));
+        // Each test of an edge against the other's two edges from the corner, by four turns.
+        let [ac, ad, bc, bd] = [(a, c), (a, d), (b, c), (b, d)].map(|(p, q)| orient_flat(v, p, q));
+        let within = |first: i8, second: i8, turn: i8| first * turn >= 0 && second * turn >= 0;
+        return within(-ac, ad, turn_t)
+            || within(-bc, bd, turn_t)
+            || within(ac, -bc, turn_s)
+            || within(ad, -bd, turn_s);
+    }
+    // Such a point on an edge of one of them is on the edge across from the corner, or on an
+    // edge from it that lies in the other's plane and runs into it.
+    let into = |to: [f64; 3], side: i8, face: &Face, from: [f64; 3], ends: [[f64; 3]; 2]| {
+        let f = |point: [f64; 3]| face.flat(point);
+        side == 0
+            && in_wedge(
+                f(to),
+                [f(from), f(ends[0]), f(ends[1])],
+                face.turn(face.plane.normal),
+            )
+    };
+    crosses(a, b, [sa, sb], t)
+        || crosses(c, d, [sc, sd], s)
+        || into(a, sa, t, v, [c, d])
+        || into(b, sb, t, v, [c, d])
+        || into(c, sc, s, v, [a, b])
+        || into(d, sd, s, v, [a, b])
+}
+
+/// Whether `to` lies between the two edges of `tri` from its first corner, on them included,
+/// where `turn` is [`orient_flat`] of `tri`'s corners.
+fn in_wedge(to: [f64; 2], tri: [[f64; 2]; 3], turn: i8) -> bool {
+    let [v, c, d] = tri;
+    orient_flat(v, c, to) * turn >= 0 && orient_flat(v, to, d) * turn >= 0
+}
+
+/// Whether `s`, which shares its edge from `s.p[i0]` to `s.p[i1]` with a triangle whose third
+/// corner is `b`, lies in one plane with it on one side of that edge, so one folds onto the
+/// other.
+fn folds(s: &Face, i0: usize, i1: usize, b: [f64; 3]) -> bool {
+    if s.side(b) != 0 {
+        return false;
+    }
+    let f = |point: [f64; 3]| s.flat(point);
+    let (u, w, a) = (f(s.p[i0]), f(s.p[i1]), f(s.p[3 - i0 - i1]));
+    orient_flat(u, w, a) == orient_flat(u, w, f(b))
+}
+
+/// Whether the segment from `p` to `q` shares a point with the triangle `tri`, given which
+/// side of `tri`'s plane each end is on.
+fn crosses(p: [f64; 3], q: [f64; 3], side: [i8; 2], tri: &Face) -> bool {
+    let [a, b, c] = *tri.p;
+    if side[0] * side[1] > 0 {
+        return false;
+    }
+    if side == [0, 0] {
+        let f = |point: [f64; 3]| tri.flat(point);
+        return crosses_flat(f(p), f(q), [f(a), f(b), f(c)]);
     }
     let sides = [orient(p, q, a, b), orient(p, q, b, c), orient(p, q, c, a)];
     sides.iter().all(|side| *side >= 0) || sides.iter().all(|side| *side <= 0)
+}
+
+/// Whether two triangles in a plane share a point, given [`orient_flat`] of each one's
+/// corners: unless the line along some edge of one has the whole other on its far side, they
+/// do.
+fn overlap_flat(s: [[f64; 2]; 3], turn_s: i8, t: [[f64; 2]; 3], turn_t: i8) -> bool {
+    let parts = |one: [[f64; 2]; 3], turn: i8, other: [[f64; 2]; 3]| {
+        (0..3).any(|k| {
+            let (from, to) = (one[k], one[(k + 1) % 3]);
+            other
+                .iter()
+                .all(|&point| orient_flat(from, to, point) == -turn)
+        })
+    };
+    !parts(s, turn_s, t) && !parts(t, turn_t, s)
+}
+
+/// The axis along which `normal` is largest, the first of any tie.
+fn largest(normal: [f64; 3]) -> usize {
+    (1..3).fold(0, |best, k| {
+        if normal[k].abs() > normal[best].abs() {
+            k
+        } else {
+            best
+        }
+    })
+}
+
+/// A point in `tri`'s plane, seen along the axis `tri`'s shadow is largest across, which keeps
+/// every sign of [`orient_flat`] in that plane, or turns every one over.
+fn flatten(tri: [[f64; 3]; 3]) -> impl Fn([f64; 3]) -> [f64; 2] {
+    let drop = largest(normal_signs(&tri));
+    let [u, v] = [(drop + 1) % 3, (drop + 2) % 3];
+    move |point: [f64; 3]| [point[u], point[v]]
 }
 
 /// [`crosses`] in a plane.
@@ -558,28 +947,65 @@ fn segments_meet(p: [f64; 2], q: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
         || (d4 == 0 && on(p, q, b))
 }
 
-/// Which side of the plane through `a`, `b` and `c` the point `d` is on, or 0 when it is on it
-/// or too close for rounding to tell.
+/// Which side of the plane through `a`, `b` and `c` the point `d` is on, exactly, or 0 when it
+/// is on it: 1 on the side `a`, `b` and `c` turn clockwise seen from.
 fn orient(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> i8 {
-    let (ad, bd, cd) = (sub(a, d), sub(b, d), sub(c, d));
-    let terms = [
-        ad[0] * (bd[1] * cd[2]),
-        -ad[0] * (bd[2] * cd[1]),
-        bd[0] * (cd[1] * ad[2]),
-        -bd[0] * (cd[2] * ad[1]),
-        cd[0] * (ad[1] * bd[2]),
-        -cd[0] * (ad[2] * bd[1]),
-    ];
-    sign_of(&terms)
+    // Most faces of a case lie square across an axis, and there the side is a comparison. The
+    // adaptive sum is slowest when the answer is 0, as it is for every point of such a face.
+    for k in 0..3 {
+        if a[k] == b[k] && b[k] == c[k] {
+            let [u, v] = [(k + 1) % 3, (k + 2) % 3];
+            let facing = orient_flat([a[u], a[v]], [b[u], b[v]], [c[u], c[v]]);
+            return facing * ((d[k] < a[k]) as i8 - (d[k] > a[k]) as i8);
+        }
+    }
+    let at = |p: [f64; 3]| robust::Coord3D {
+        x: p[0],
+        y: p[1],
+        z: p[2],
+    };
+    sign(robust::orient3d(at(a), at(b), at(c), at(d)))
 }
 
-/// [`orient`] in a plane: which side of the line from `a` to `b` the point `c` is on.
+/// [`orient`] in a plane: which side of the line from `a` to `b` the point `c` is on, 1 on its
+/// left.
 fn orient_flat(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> i8 {
-    let terms = [
-        (a[0] - c[0]) * (b[1] - c[1]),
-        -(a[1] - c[1]) * (b[0] - c[0]),
-    ];
-    sign_of(&terms)
+    sign(flat_turn(a, b, c))
+}
+
+/// Twice the area of the triangle `a`, `b`, `c` in a plane, below zero when they turn clockwise,
+/// with its sign exact.
+fn flat_turn(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    if (a[0] == b[0] && b[0] == c[0]) || (a[1] == b[1] && b[1] == c[1]) {
+        return 0.0;
+    }
+    let at = |p: [f64; 2]| robust::Coord { x: p[0], y: p[1] };
+    robust::orient2d(at(a), at(b), at(c))
+}
+
+/// The normal of `tri`, each part with its sign exact: twice the area of its shadow across X,
+/// Y and Z.
+fn normal_signs(tri: &[[f64; 3]; 3]) -> [f64; 3] {
+    let [a, b, c] = *tri;
+    [0, 1, 2].map(|k| {
+        let [u, v] = [(k + 1) % 3, (k + 2) % 3];
+        flat_turn([a[u], a[v]], [b[u], b[v]], [c[u], c[v]])
+    })
+}
+
+/// Whether the corners of `tri` lie on one line, exactly.
+fn collinear(tri: &[[f64; 3]; 3]) -> bool {
+    normal_signs(tri).iter().all(|part| *part == 0.0)
+}
+
+fn sign(value: f64) -> i8 {
+    if value > 0.0 {
+        1
+    } else if value < 0.0 {
+        -1
+    } else {
+        0
+    }
 }
 
 /// The sign of the sum of `terms`, or 0 when it is within [`SIGN_TOLERANCE`] of their sizes.
@@ -597,72 +1023,73 @@ fn sign_of(terms: &[f64]) -> i8 {
 }
 
 /// A tree of bounds over `bound`: each branch splits its triangles in half along the longest
-/// spread of their middles.
-fn grow(bound: &[Aabb]) -> (Vec<Branch>, Vec<usize>) {
-    let mut order: Vec<usize> = (0..bound.len()).collect();
+/// spread of their middles. With it, the triangle indices in the order its leaves hold them,
+/// and their bounds in that order.
+fn grow(bound: Vec<Aabb>) -> (Vec<Branch>, Vec<usize>, Vec<Aabb>) {
+    let mut items: Vec<(Aabb, usize)> = bound.into_iter().zip(0..).collect();
     let mut tree = Vec::new();
-    let Some(&first) = bound.first() else {
-        return (tree, order);
-    };
-    let blank = Branch {
-        bound: first,
-        below: Below::Leaf(0, 0),
-    };
-    tree.push(blank);
-    let mut stack = vec![(0, 0, order.len())];
-    while let Some((at, from, to)) = stack.pop() {
-        let mut all = bound[order[from]];
-        let mut low = [f64::INFINITY; 3];
-        let mut high = [f64::NEG_INFINITY; 3];
-        for &index in &order[from..to] {
-            let one = &bound[index];
-            for k in 0..3 {
-                all.min[k] = all.min[k].min(one.min[k]);
-                all.max[k] = all.max[k].max(one.max[k]);
-                let mid = one.min[k] + one.max[k];
-                low[k] = low[k].min(mid);
-                high[k] = high[k].max(mid);
+    if let Some(&(first, _)) = items.first() {
+        let blank = Branch {
+            bound: first,
+            below: Below::Leaf(0, 0),
+        };
+        tree.push(blank);
+        let mut stack = vec![(0, 0, items.len())];
+        while let Some((at, from, to)) = stack.pop() {
+            let mut all = items[from].0;
+            let mut low = [f64::INFINITY; 3];
+            let mut high = [f64::NEG_INFINITY; 3];
+            for (one, _) in &items[from..to] {
+                for k in 0..3 {
+                    all.min[k] = all.min[k].min(one.min[k]);
+                    all.max[k] = all.max[k].max(one.max[k]);
+                    let mid = one.min[k] + one.max[k];
+                    low[k] = low[k].min(mid);
+                    high[k] = high[k].max(mid);
+                }
             }
-        }
-        let axis = (1..3).fold(0, |best, k| {
-            if high[k] - low[k] > high[best] - low[best] {
-                k
-            } else {
-                best
+            let axis = (1..3).fold(0, |best, k| {
+                if high[k] - low[k] > high[best] - low[best] {
+                    k
+                } else {
+                    best
+                }
+            });
+            if to - from <= LEAF || high[axis] - low[axis] <= 0.0 {
+                tree[at] = Branch {
+                    bound: all,
+                    below: Below::Leaf(from, to),
+                };
+                continue;
             }
-        });
-        if to - from <= LEAF || high[axis] - low[axis] <= 0.0 {
+            let mid = (from + to) / 2;
+            let key = |item: &(Aabb, usize)| item.0.min[axis] + item.0.max[axis];
+            items[from..to].select_nth_unstable_by(mid - from, |a, b| {
+                key(a).total_cmp(&key(b)).then(a.1.cmp(&b.1))
+            });
+            let split = tree.len();
+            tree.push(blank);
+            tree.push(blank);
             tree[at] = Branch {
                 bound: all,
-                below: Below::Leaf(from, to),
+                below: Below::Split(split, split + 1),
             };
-            continue;
+            stack.push((split, from, mid));
+            stack.push((split + 1, mid, to));
         }
-        let mid = (from + to) / 2;
-        let key = |index: &usize| bound[*index].min[axis] + bound[*index].max[axis];
-        order[from..to]
-            .select_nth_unstable_by(mid - from, |a, b| key(a).total_cmp(&key(b)).then(a.cmp(b)));
-        let split = tree.len();
-        tree.push(blank);
-        tree.push(blank);
-        tree[at] = Branch {
-            bound: all,
-            below: Below::Split(split, split + 1),
-        };
-        stack.push((split, from, mid));
-        stack.push((split + 1, mid, to));
     }
-    (tree, order)
+    let (bound, order) = items.into_iter().unzip();
+    (tree, order, bound)
 }
 
-/// Calls `visit` with each index whose bounds `hits` takes, in a tree [`grow`] gave, until it
-/// says to stop. Whether it did.
+/// Calls `visit` with each index whose bounds `hits` takes, and those bounds, in a tree
+/// [`grow`] gave, until it says to stop. Whether it did.
 fn each_in(
     tree: &[Branch],
     order: &[usize],
     bound: &[Aabb],
     hits: impl Fn(&Aabb) -> bool,
-    mut visit: impl FnMut(usize) -> bool,
+    mut visit: impl FnMut(usize, &Aabb) -> bool,
 ) -> bool {
     if tree.is_empty() {
         return false;
@@ -679,8 +1106,8 @@ fn each_in(
                 stack.push(low);
             }
             Below::Leaf(from, to) => {
-                for &index in &order[from..to] {
-                    if hits(&bound[index]) && visit(index) {
+                for (&index, one) in order[from..to].iter().zip(&bound[from..to]) {
+                    if hits(one) && visit(index, one) {
                         return true;
                     }
                 }
@@ -693,10 +1120,87 @@ fn each_in(
 impl Mesh {
     /// Calls `visit` with each triangle whose bounds `hits` takes.
     fn each(&self, hits: impl Fn(&Aabb) -> bool, mut visit: impl FnMut(&Tri)) {
-        each_in(&self.tree, &self.order, &self.bound, hits, |index| {
+        each_in(&self.tree, &self.order, &self.bound, hits, |index, _| {
             visit(&self.tris[index]);
             false
         });
+    }
+
+    /// Calls `visit` with the index of each triangle a ray along +X from `point` may cross, and
+    /// its bounds.
+    fn along_x(&self, point: [f64; 3], mut visit: impl FnMut(usize, &Aabb)) {
+        let hits = |bound: &Aabb| {
+            point[0] <= bound.max[0]
+                && (1..3).all(|k| bound.min[k] <= point[k] && point[k] <= bound.max[k])
+        };
+        each_in(
+            &self.tree,
+            &self.order,
+            &self.bound,
+            hits,
+            |index, bound| {
+                visit(index, bound);
+                false
+            },
+        );
+    }
+
+    /// Calls `visit` with each two triangles whose bounds meet, until it says to stop. Whether
+    /// it did.
+    fn each_pair(&self, mut visit: impl FnMut(usize, usize) -> bool) -> bool {
+        if self.tree.is_empty() {
+            return false;
+        }
+        let mut stack = vec![(0, 0)];
+        while let Some((i, j)) = stack.pop() {
+            let (x, y) = (&self.tree[i], &self.tree[j]);
+            if i == j {
+                match x.below {
+                    Below::Leaf(from, to) => {
+                        for p in from..to {
+                            for q in p + 1..to {
+                                if !misses(&self.bound[p], &self.bound[q])
+                                    && visit(self.order[p], self.order[q])
+                                {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                    Below::Split(low, high) => {
+                        stack.extend([(low, low), (high, high), (low, high)])
+                    }
+                }
+                continue;
+            }
+            if misses(&x.bound, &y.bound) {
+                continue;
+            }
+            let size = |bound: &Aabb| (0..3).map(|k| bound.max[k] - bound.min[k]).sum::<f64>();
+            match (x.below, y.below) {
+                (Below::Leaf(from, to), Below::Leaf(on, end)) => {
+                    for p in from..to {
+                        for q in on..end {
+                            if !misses(&self.bound[p], &self.bound[q])
+                                && visit(self.order[p], self.order[q])
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                (Below::Split(low, high), Below::Leaf(..)) => {
+                    stack.extend([(low, j), (high, j)]);
+                }
+                (Below::Split(low, high), Below::Split(..)) if size(&x.bound) >= size(&y.bound) => {
+                    stack.extend([(low, j), (high, j)]);
+                }
+                (_, Below::Split(low, high)) => {
+                    stack.extend([(i, low), (i, high)]);
+                }
+            }
+        }
+        false
     }
 }
 
@@ -1006,10 +1510,25 @@ impl<'a> Clash<'a> {
         if lines.is_empty() {
             lines.push(mid[j]);
         }
+        // The lines run in order along `j`, so each cuts only the shadows that span it, picked
+        // up as the lines reach them and dropped once passed.
+        let along: Vec<(f64, f64)> = shadows
+            .iter()
+            .map(|shadow| span_of(shadow.iter().map(|point| point[0])))
+            .collect();
+        let mut by_start: Vec<usize> = (0..shadows.len()).collect();
+        by_start.sort_unstable_by(|a, b| along[*a].0.total_cmp(&along[*b].0));
+        let mut next = 0;
+        let mut spanning: Vec<usize> = Vec::new();
         lines.into_iter().any(|x| {
-            let mut spans: Vec<(f64, f64)> = shadows
+            while next < by_start.len() && along[by_start[next]].0 <= x {
+                spanning.push(by_start[next]);
+                next += 1;
+            }
+            spanning.retain(|&index| along[index].1 >= x);
+            let mut spans: Vec<(f64, f64)> = spanning
                 .iter()
-                .filter_map(|shadow| cut_at(shadow, x))
+                .filter_map(|&index| cut_at(&shadows[index], x))
                 .collect();
             gaps(&mut spans, trial.lo[k], trial.hi[k])
                 .into_iter()
@@ -1216,85 +1735,77 @@ fn clip(
     }
 }
 
-/// Whether `point` is in the solid: at least two of three rays have a winding number other
-/// than zero.
+/// Whether `point` is in the solid, not on its surface: no triangle holds it, and the winding
+/// number of a ray from it along +X is not zero. Each test is exact, so on a set of solids this
+/// is the solid's inside to the last bit, and a box that only touches the solid clears it.
 fn inside(point: [f64; 3], mesh: &Mesh) -> bool {
     if (0..3).any(|k| !(point[k] >= mesh.all.min[k] && point[k] <= mesh.all.max[k])) {
         return false;
     }
-    let mut votes = 0;
-    for dir in ray_dirs() {
-        let mut winding: i64 = 0;
-        mesh.each(
-            |bound| slab(point, dir, bound),
-            |tri| {
-                if let Some(side) = crossing(point, dir, tri) {
-                    winding += side;
-                }
-            },
-        );
-        if winding != 0 {
-            votes += 1;
-        }
-    }
-    votes >= 2
+    let mut winding: i64 = 0;
+    let mut on = false;
+    mesh.along_x(point, |index, bound| {
+        let tri = &mesh.tris[index].p;
+        on = on
+            || ((0..3).all(|k| bound.min[k] <= point[k] && point[k] <= bound.max[k])
+                && holds(tri, point));
+        winding += ray_side(point, tri);
+    });
+    !on && winding != 0
 }
 
-fn ray_dirs() -> [[f64; 3]; 3] {
-    // Unequal components, so a ray through a box centre misses the diagonals of its faces.
-    let raw: [[f64; 3]; 3] = [[3.0, 0.4, 0.9], [0.5, 3.0, 0.8], [0.7, 0.3, 3.0]];
-    raw.map(|dir| {
-        let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
-        dir.map(|component| component / len)
-    })
+/// Whether the point `p` lies on `tri`, its edges included.
+fn holds(tri: &[[f64; 3]; 3], p: [f64; 3]) -> bool {
+    let [a, b, c] = *tri;
+    if orient(a, b, c, p) != 0 || collinear(tri) {
+        return false;
+    }
+    let flat = flatten(*tri);
+    let sides = [(a, b), (b, c), (c, a)].map(|(u, w)| orient_flat(flat(u), flat(w), flat(p)));
+    sides.iter().all(|side| *side >= 0) || sides.iter().all(|side| *side <= 0)
 }
 
-/// +1 where a ray leaves through a triangle, -1 where it enters, taking a triangle's outside as
-/// the side its corners turn counterclockwise from. `None` when it misses.
-fn crossing(origin: [f64; 3], dir: [f64; 3], tri: &Tri) -> Option<i64> {
-    let edge1 = sub(tri.p[1], tri.p[0]);
-    let edge2 = sub(tri.p[2], tri.p[0]);
-    let pvec = cross(dir, edge2);
-    let det = dot(edge1, pvec);
-    if det.abs() < NO_AREA {
-        return None;
+/// How a ray along +X from `point` crosses `tri`: 1 where it leaves through the side `tri`'s
+/// corners turn counterclockwise seen from, -1 where it enters, 0 where it misses. The ray
+/// starts from `point` moved a vanishing amount along +Y, less along +Z and less again along
+/// -X. That breaks every tie of an exact sign the same way for each triangle, so a ray along a
+/// closed surface's edge or through its corner crosses it once, and a point on it counts as
+/// just outside along -X.
+fn ray_side(point: [f64; 3], tri: &[[f64; 3]; 3]) -> i64 {
+    let [a, b, c] = *tri;
+    let yz = |p: [f64; 3]| [p[1], p[2]];
+    let facing = sign(flat_turn(yz(a), yz(b), yz(c)));
+    if facing == 0 {
+        return 0;
     }
-    let inv = 1.0 / det;
-    let tvec = sub(origin, tri.p[0]);
-    let u = dot(tvec, pvec) * inv;
-    let qvec = cross(tvec, edge1);
-    let v = dot(dir, qvec) * inv;
-    // The boundary is left out, so a ray that skims an edge is not counted twice.
-    if u < 0.0 || v < 0.0 || u + v >= 1.0 {
-        return None;
-    }
-    let distance = dot(edge2, qvec) * inv;
-    (distance > 1e-8).then_some(if det < 0.0 { 1 } else { -1 })
-}
-
-fn slab(origin: [f64; 3], dir: [f64; 3], bound: &Aabb) -> bool {
-    let mut enter: f64 = 0.0;
-    let mut leave = f64::INFINITY;
-    for k in 0..3 {
-        if dir[k].abs() < 1e-15 {
-            if origin[k] < bound.min[k] || origin[k] > bound.max[k] {
-                return false;
-            }
-            continue;
+    for (u, w) in [(a, b), (b, c), (c, a)] {
+        let mut side = orient_flat(yz(u), yz(w), yz(point));
+        if side == 0 {
+            // The point moved along +Y, then +Z, decides.
+            side = if u[2] == w[2] {
+                sign(w[1] - u[1])
+            } else {
+                sign(u[2] - w[2])
+            };
         }
-        let inv = 1.0 / dir[k];
-        let mut near = (bound.min[k] - origin[k]) * inv;
-        let mut far = (bound.max[k] - origin[k]) * inv;
-        if near > far {
-            std::mem::swap(&mut near, &mut far);
-        }
-        enter = enter.max(near);
-        leave = leave.min(far);
-        if enter > leave {
-            return false;
+        if side != facing {
+            return 0;
         }
     }
-    leave >= 0.0
+    let mut ahead = orient(a, b, c, point);
+    if ahead == 0 {
+        let normal = normal_signs(tri);
+        ahead = [-normal[1], -normal[2], normal[0]]
+            .into_iter()
+            .map(sign)
+            .find(|part| *part != 0)
+            .unwrap_or(0);
+    }
+    if ahead == facing {
+        i64::from(facing)
+    } else {
+        0
+    }
 }
 
 fn obb_bounds(box_: &Obb) -> Aabb {
@@ -1368,7 +1879,10 @@ fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 /// The GLB must hold one root node that carries only glTF's turn to +Y up and no mesh of its
 /// own, as the viewer takes it. The vertex numbers stay in the part frame, so that turn is not
 /// applied. Each node under the root applies its own transform. Triangle strips and fans are
-/// read as triangles. Points and lines bound nothing and are passed over.
+/// read as triangles. Points and lines bound nothing and are passed over. Before any triangle
+/// of a primitive is made, the count it would bring the total to is held to
+/// [`MOST_TRIANGLES`], and the corners and indices read so far to [`MOST_READ`], so a small GLB
+/// that places one mesh many times is refused, not expanded.
 pub(super) fn mesh_triangles(glb: &[u8]) -> Result<Shape, Unread> {
     let (json, bin) = glb_parts(glb).ok_or(Unread::NotGlb)?;
     let nodes = json
@@ -1400,6 +1914,7 @@ pub(super) fn mesh_triangles(glb: &[u8]) -> Result<Shape, Unread> {
     }
     let mut out = Vec::new();
     let mut left = BTreeSet::new();
+    let mut budget = MOST_READ;
     let mut stack = Vec::new();
     push_children(&mut stack, root, Mat4::IDENTITY, 1);
     let mut ancestors = vec![root_index];
@@ -1419,10 +1934,21 @@ pub(super) fn mesh_triangles(glb: &[u8]) -> Result<Shape, Unread> {
             break;
         }
         ancestors.push(index);
-        let world = parent.mul(&Mat4::from_gltf_node(node));
+        let Some(own) = node_transform(node) else {
+            left.insert(Left::Unreadable);
+            continue;
+        };
+        let world = parent.mul(&own);
         if let Some(mesh) = node.get("mesh") {
             match mesh.as_u64() {
-                Some(mesh) => emit_mesh(&json, bin, mesh, &world, &mut out, &mut left),
+                Some(mesh) => {
+                    let mut read = Read {
+                        out: &mut out,
+                        left: &mut left,
+                        budget: &mut budget,
+                    };
+                    emit_mesh(&json, bin, mesh, &world, &mut read)?;
+                }
                 None => {
                     left.insert(Left::Unreadable);
                 }
@@ -1434,6 +1960,30 @@ pub(super) fn mesh_triangles(glb: &[u8]) -> Result<Shape, Unread> {
         tris: out,
         left: left.into_iter().collect(),
     })
+}
+
+/// A child node's own transform, or `None` when it is not one glTF allows: a `matrix` of 16
+/// numbers whose last row is 0, 0, 0, 1, with no `translation`, `rotation` or `scale` beside
+/// it, or each of those three of 3, 4 and 3 numbers.
+fn node_transform(node: &Value) -> Option<Mat4> {
+    let parts = [("translation", 3), ("rotation", 4), ("scale", 3)];
+    if let Some(matrix) = node.get("matrix") {
+        let items = matrix.as_array().filter(|items| items.len() == 16)?;
+        let numbers: Vec<f64> = items.iter().map(Value::as_f64).collect::<Option<_>>()?;
+        let affine = [numbers[3], numbers[7], numbers[11], numbers[15]] == [0.0, 0.0, 0.0, 1.0];
+        if !affine || parts.iter().any(|(key, _)| node.get(key).is_some()) {
+            return None;
+        }
+    }
+    for (key, len) in parts {
+        if let Some(value) = node.get(key) {
+            let items = value.as_array().filter(|items| items.len() == len)?;
+            if items.iter().any(|item| item.as_f64().is_none()) {
+                return None;
+            }
+        }
+    }
+    Some(Mat4::from_gltf_node(node))
 }
 
 /// Puts each child of `node`, placed by `world`, on `stack`, or `None` for one it cannot read.
@@ -1520,14 +2070,35 @@ fn whole(value: &Value) -> Option<usize> {
     value.as_u64().and_then(|value| usize::try_from(value).ok())
 }
 
+/// What [`mesh_triangles`] has read so far.
+struct Read<'a> {
+    out: &'a mut Vec<Tri>,
+    left: &'a mut BTreeSet<Left>,
+    /// How many more corners and indices it may read.
+    budget: &'a mut usize,
+}
+
+impl Read<'_> {
+    /// Takes `count` corners or indices read from the budget, or refuses when it is past it.
+    /// Each read is no longer than the binary chunk it is read from, so the budget bounds the
+    /// reading a small GLB can ask for by placing one mesh many times.
+    fn spend(&mut self, count: usize) -> Result<(), Unread> {
+        *self.budget = self.budget.checked_sub(count).ok_or(Unread::TooMany)?;
+        Ok(())
+    }
+}
+
+/// The most corners and indices a GLB may have the reader read: twice the three corners of each
+/// of [`MOST_TRIANGLES`].
+pub(super) const MOST_READ: usize = 6 * MOST_TRIANGLES;
+
 fn emit_mesh(
     json: &Value,
     bin: &[u8],
     mesh: u64,
     world: &Mat4,
-    out: &mut Vec<Tri>,
-    left: &mut BTreeSet<Left>,
-) {
+    read: &mut Read<'_>,
+) -> Result<(), Unread> {
     let mirrored = dot(world.column(0), cross(world.column(1), world.column(2))) < 0.0;
     let Some(prims) = json
         .get("meshes")
@@ -1535,12 +2106,12 @@ fn emit_mesh(
         .and_then(|mesh| mesh.get("primitives"))
         .and_then(Value::as_array)
     else {
-        left.insert(Left::Unreadable);
-        return;
+        read.left.insert(Left::Unreadable);
+        return Ok(());
     };
     for prim in prims {
         let Some(mode) = prim.get("mode").map_or(Some(4), Value::as_u64) else {
-            left.insert(Left::Unreadable);
+            read.left.insert(Left::Unreadable);
             continue;
         };
         // Points and lines.
@@ -1548,39 +2119,52 @@ fn emit_mesh(
             continue;
         }
         if mode > 6 {
-            left.insert(Left::Drawn);
+            read.left.insert(Left::Drawn);
             continue;
         }
-        let Some(pos) = prim
+        let Some(position) = prim
             .get("attributes")
             .and_then(|attrs| attrs.get("POSITION"))
             .and_then(Value::as_u64)
-            .and_then(|index| read_vec3(json, bin, index))
         else {
-            left.insert(Left::Unreadable);
+            read.left.insert(Left::Unreadable);
             continue;
         };
+        let Some(pos) = read_vec3(json, bin, position) else {
+            read.left.insert(Left::Unreadable);
+            continue;
+        };
+        read.spend(pos.len())?;
         let indices = match prim.get("indices") {
             None => (0..pos.len() as u32).collect(),
-            Some(index) => match index
-                .as_u64()
-                .and_then(|index| read_indices(json, bin, index))
-            {
-                Some(indices) => indices,
-                None => {
-                    left.insert(Left::Unreadable);
+            Some(index) => {
+                let Some(index) = index.as_u64() else {
+                    read.left.insert(Left::Unreadable);
                     continue;
-                }
-            },
+                };
+                let Some(indices) = read_indices(json, bin, index) else {
+                    read.left.insert(Left::Unreadable);
+                    continue;
+                };
+                read.spend(indices.len())?;
+                indices
+            }
         };
         let count = indices.len();
+        // Fewer than three corners draw no triangle, and a list's corners come in threes.
+        if count < 3 || (mode == 4 && count % 3 != 0) {
+            read.left.insert(Left::Unreadable);
+        }
+        let made = if mode == 4 {
+            count / 3
+        } else {
+            count.saturating_sub(2)
+        };
+        if made > MOST_TRIANGLES - read.out.len() {
+            return Err(Unread::TooMany);
+        }
         let corners: Vec<[u32; 3]> = match mode {
-            4 => {
-                if count % 3 != 0 {
-                    left.insert(Left::Unreadable);
-                }
-                indices.as_chunks::<3>().0.to_vec()
-            }
+            4 => indices.as_chunks::<3>().0.to_vec(),
             5 => (2..count)
                 .map(|at| {
                     if at % 2 == 0 {
@@ -1597,7 +2181,7 @@ fn emit_mesh(
         for corner in corners {
             let [Some(a), Some(b), Some(c)] = corner.map(|index| pos.get(index as usize).copied())
             else {
-                left.insert(Left::Unreadable);
+                read.left.insert(Left::Unreadable);
                 continue;
             };
             let [a, b, c] = [a, b, c].map(|point| {
@@ -1609,14 +2193,15 @@ fn emit_mesh(
                 .iter()
                 .all(|value| value.is_finite())
             {
-                left.insert(Left::NotFinite);
+                read.left.insert(Left::NotFinite);
                 continue;
             }
             // A mirrored node turns each face's corners the other way round.
             let p = if mirrored { [a, c, b] } else { [a, b, c] };
-            out.push(Tri { p });
+            read.out.push(Tri { p });
         }
     }
+    Ok(())
 }
 
 fn read_vec3(json: &Value, bin: &[u8], index: u64) -> Option<Vec<[f64; 3]>> {
@@ -2563,6 +3148,374 @@ mod tests {
         );
     }
 
+    /// The face of four corners as two triangles, each turned so it faces along `out`.
+    fn quad(corners: [[f64; 3]; 4], out: [f64; 3]) -> [Tri; 2] {
+        let [a, b, c, d] = corners;
+        let facing = |p: [[f64; 3]; 3]| {
+            let normal = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+            if dot(normal, out) < 0.0 {
+                Tri {
+                    p: [p[0], p[2], p[1]],
+                }
+            } else {
+                Tri { p }
+            }
+        };
+        [facing([a, b, c]), facing([a, c, d])]
+    }
+
+    /// A 30 mm cube with a square pocket 10 mm across sunk from its +X face down to
+    /// `x = bottom`. Below `x = 0` the pocket runs out through the cube's -X face, which stays
+    /// whole, so the one shell crosses itself.
+    fn pocketed(bottom: f64) -> Vec<Tri> {
+        let mut tris = Vec::new();
+        let x = [1.0, 0.0, 0.0];
+        let y = [0.0, 1.0, 0.0];
+        let z = [0.0, 0.0, 1.0];
+        let minus = |v: [f64; 3]| v.map(|component| -component);
+        let plain = [
+            (
+                [
+                    [0.0, 0.0, 0.0],
+                    [0.0, 30.0, 0.0],
+                    [0.0, 30.0, 30.0],
+                    [0.0, 0.0, 30.0],
+                ],
+                minus(x),
+            ),
+            (
+                [
+                    [0.0, 0.0, 0.0],
+                    [30.0, 0.0, 0.0],
+                    [30.0, 0.0, 30.0],
+                    [0.0, 0.0, 30.0],
+                ],
+                minus(y),
+            ),
+            (
+                [
+                    [0.0, 30.0, 0.0],
+                    [30.0, 30.0, 0.0],
+                    [30.0, 30.0, 30.0],
+                    [0.0, 30.0, 30.0],
+                ],
+                y,
+            ),
+            (
+                [
+                    [0.0, 0.0, 0.0],
+                    [30.0, 0.0, 0.0],
+                    [30.0, 30.0, 0.0],
+                    [0.0, 30.0, 0.0],
+                ],
+                minus(z),
+            ),
+            (
+                [
+                    [0.0, 0.0, 30.0],
+                    [30.0, 0.0, 30.0],
+                    [30.0, 30.0, 30.0],
+                    [0.0, 30.0, 30.0],
+                ],
+                z,
+            ),
+        ];
+        for (corners, out) in plain {
+            tris.extend(quad(corners, out));
+        }
+        let ring = |a: f64, b: f64| [30.0, a, b];
+        let outer = [
+            ring(0.0, 0.0),
+            ring(30.0, 0.0),
+            ring(30.0, 30.0),
+            ring(0.0, 30.0),
+        ];
+        let inner = [
+            ring(10.0, 10.0),
+            ring(20.0, 10.0),
+            ring(20.0, 20.0),
+            ring(10.0, 20.0),
+        ];
+        for k in 0..4 {
+            tris.extend(quad(
+                [outer[k], outer[(k + 1) % 4], inner[(k + 1) % 4], inner[k]],
+                x,
+            ));
+        }
+        let at = |x: f64, a: f64, b: f64| [x, a, b];
+        let walls = [
+            (
+                [
+                    at(bottom, 10.0, 10.0),
+                    at(30.0, 10.0, 10.0),
+                    at(30.0, 10.0, 20.0),
+                    at(bottom, 10.0, 20.0),
+                ],
+                y,
+            ),
+            (
+                [
+                    at(bottom, 20.0, 10.0),
+                    at(30.0, 20.0, 10.0),
+                    at(30.0, 20.0, 20.0),
+                    at(bottom, 20.0, 20.0),
+                ],
+                minus(y),
+            ),
+            (
+                [
+                    at(bottom, 10.0, 10.0),
+                    at(30.0, 10.0, 10.0),
+                    at(30.0, 20.0, 10.0),
+                    at(bottom, 20.0, 10.0),
+                ],
+                z,
+            ),
+            (
+                [
+                    at(bottom, 10.0, 20.0),
+                    at(30.0, 10.0, 20.0),
+                    at(30.0, 20.0, 20.0),
+                    at(bottom, 20.0, 20.0),
+                ],
+                minus(z),
+            ),
+            (
+                [
+                    at(bottom, 10.0, 10.0),
+                    at(bottom, 20.0, 10.0),
+                    at(bottom, 20.0, 20.0),
+                    at(bottom, 10.0, 20.0),
+                ],
+                x,
+            ),
+        ];
+        for (corners, out) in walls {
+            tris.extend(quad(corners, out));
+        }
+        tris
+    }
+
+    #[test]
+    fn a_solid_whose_surface_crosses_itself_is_not_checked() {
+        assert!(solids(&pocketed(5.0)).is_ok());
+        assert!(solids(&pocketed(1e-9)).is_ok());
+        // A pocket pushed out through the far face, and one whose floor lies on that face.
+        assert_eq!(solids(&pocketed(-10.0)).err(), Some(Flaw::Crosses));
+        assert_eq!(solids(&pocketed(0.0)).err(), Some(Flaw::Crosses));
+        // A body in the empty air the pushed-out pocket runs through.
+        assert_eq!(
+            body_in(pocketed(-10.0), [-8.0, 12.0, 12.0], [-2.0, 18.0, 18.0]),
+            vec![
+                "scene.fit_unchecked: `case`'s mesh has a solid whose surface crosses or touches itself, so its fit is not checked"
+                    .to_string()
+            ]
+        );
+        assert_eq!(
+            body_in(pocketed(5.0), [6.0, 12.0, 12.0], [25.0, 18.0, 18.0]),
+            Vec::<String>::new()
+        );
+    }
+
+    /// `tris` listed from a triangle with `corner`, that corner first.
+    fn led_by(tris: &[Tri], corner: [f64; 3]) -> Vec<Tri> {
+        let at = tris
+            .iter()
+            .position(|tri| tri.p.contains(&corner))
+            .expect("a triangle has the corner");
+        let mut out = tris.to_vec();
+        out.swap(0, at);
+        while out[0].p[0] != corner {
+            let [a, b, c] = out[0].p;
+            out[0].p = [b, c, a];
+        }
+        out
+    }
+
+    /// What the exact tests decide on shapes where a rounding would decide otherwise: a corner
+    /// a rounding error off on some faces, a surface that crosses itself or only touches itself,
+    /// a sliver under a bar far off, and a box a hair inside another.
+    #[test]
+    fn the_fit_check_of_a_shape_has_the_same_answer_on_every_target() {
+        let clean = solid([0.0; 3], [10.0; 3]);
+        let body = obb_of([-1.0, 2.0, -1.0], [1.0, 4.0, 1.0], &here());
+        let want = reach(&body, &case_of(&clean));
+        assert_eq!(reach(&body, &case_of(&lifted(&clean))), want);
+        assert_eq!(solids(&pocketed(-10.0)).err(), Some(Flaw::Crosses));
+        assert_eq!(solids(&pocketed(0.0)).err(), Some(Flaw::Crosses));
+        assert_eq!(solids(&pocketed(1e-9)).err(), None);
+        let mut nested = solid([-10.0; 3], [10.0; 3]);
+        nested.extend(reversed(&led_by(
+            &solid([-5.0; 3], [10.0 - 1e-12, 5.0, 5.0]),
+            [10.0 - 1e-12, -5.0, -5.0],
+        )));
+        assert_eq!(solids(&nested).err(), None);
+        let case = case_of(&nested);
+        assert!(inside([10.0 - 5e-13, 0.0, 0.0], &case.mesh));
+        assert!(!inside([10.0 - 2e-12, 0.0, 0.0], &case.mesh));
+        assert!(!inside([10.0 - 1e-12, 0.0, 0.0], &case.mesh));
+    }
+
+    #[test]
+    fn a_shell_a_hair_inside_another_is_inside_it() {
+        let outer = solid([-10.0; 3], [10.0; 3]);
+        for gap in [1e-12, 1e-10, 2e-9, 1e-6, 1.0] {
+            // A box with its +X face `gap` short of the outer box's, listed from a corner on it.
+            let face = 10.0 - gap;
+            let inner = led_by(&solid([-5.0; 3], [face, 5.0, 5.0]), [face, -5.0, -5.0]);
+            let with = |more: &[Tri]| {
+                let mut tris = outer.clone();
+                tris.extend_from_slice(more);
+                solids(&tris).err()
+            };
+            assert_eq!(with(&inner), Some(Flaw::Within), "{gap}");
+            assert_eq!(with(&reversed(&inner)), None, "{gap}");
+            // A box turned inside out in a hollow is no hollow.
+            let mut hollowed = reversed(&solid([-8.0; 3], [8.0; 3]));
+            let face = 8.0 - gap;
+            hollowed.extend(reversed(&led_by(
+                &solid([-5.0; 3], [face, 5.0, 5.0]),
+                [face, -5.0, -5.0],
+            )));
+            assert_eq!(with(&hollowed), Some(Flaw::Inward), "{gap}");
+        }
+    }
+
+    #[test]
+    fn a_sliver_far_from_another_solid_does_not_meet_it() {
+        for h in [1e-12, 2e-12, 5e-12, 1e-11, 5e-11] {
+            // A 1 mm cube whose top is cut into four triangles about a corner `h` from its edge,
+            // so one of them is a sliver.
+            let mut tris = solid([0.0; 3], [1.0; 3]);
+            let up = [0.0, 0.0, 1.0];
+            let [a, b, c, d] = [
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ];
+            let m = [0.5, h, 1.0];
+            let top: Vec<Tri> = [[a, b, m], [b, c, m], [c, d, m], [d, a, m]]
+                .into_iter()
+                .map(|p| quad([p[0], p[1], p[2], p[2]], up)[0])
+                .collect();
+            tris.splice(2..4, top);
+            assert!(!no_area(&tris[2].p), "{h}");
+            // A bar along the cube's diagonal whose long edge passes 10.1 mm over the sliver, so
+            // its faces' bounds take in the cube.
+            let along = unit([1.0, 1.0, 1.0]);
+            let across = unit([1.0, -1.0, 0.0]);
+            let axes = [along, across, cross(along, across)];
+            let bar = |z: f64| {
+                let centre = [0, 1, 2].map(|k| [0.5, 0.0, z][k] + 0.1 * (axes[1][k] + axes[2][k]));
+                turned(centre, axes, [30.0, 0.1, 0.1])
+            };
+            tris.extend(bar(11.1));
+            assert_eq!(solids(&tris).err(), None, "{h}");
+            // Lowered onto the top, it meets it.
+            tris.truncate(14);
+            tris.extend(bar(1.0));
+            assert_eq!(solids(&tris).err(), Some(Flaw::Meet), "{h}");
+        }
+    }
+
+    #[test]
+    fn a_mesh_with_no_face_left_is_not_checked() {
+        let cube = solid([0.0; 3], [10.0; 3]);
+        let points: Vec<Tri> = cube.iter().map(|tri| Tri { p: [tri.p[0]; 3] }).collect();
+        assert_eq!(solids(&points).err(), Some(Flaw::Empty));
+        let lines: Vec<Tri> = cube
+            .iter()
+            .map(|tri| Tri {
+                p: [[0.0; 3], [1.0, 2.0, 3.0], [2.0, 4.0, 6.0]].map(|step| add(tri.p[0], step)),
+            })
+            .collect();
+        assert_eq!(solids(&lines).err(), Some(Flaw::Empty));
+        // A node that scales its mesh to nothing.
+        let body = body_glb([-5.0; 3], [5.0; 3]);
+        let empty = vec![
+            "scene.fit_unchecked: `case`'s mesh has no face with area, so its fit is not checked"
+                .to_string(),
+        ];
+        for scale in [[0.0; 3], [1.0, 0.0, 0.0]] {
+            let glb = glb_with_root(
+                &[solid([-50.0, -50.0, -10.0], [50.0, 50.0, 10.0])],
+                serde_json::json!({ "rotation": TURN, "children": [2] }),
+                &[serde_json::json!({ "mesh": 0, "scale": scale })],
+            );
+            assert_eq!(scene_of(&glb, &block(), Some(&body)), empty);
+        }
+    }
+
+    fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+        [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+    }
+
+    /// `tris` with each corner on `z = 0` lifted by a rounding error on every other face, as an
+    /// exporter that writes each face on its own writes them.
+    fn lifted(tris: &[Tri]) -> Vec<Tri> {
+        tris.iter()
+            .enumerate()
+            .map(|(at, tri)| Tri {
+                p: tri.p.map(|point| {
+                    if point[2] == 0.0 && at / 2 % 2 == 1 {
+                        [
+                            point[0],
+                            point[1],
+                            1.1102230246251565e-16 * (1 + at % 3) as f64,
+                        ]
+                    } else {
+                        point
+                    }
+                }),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn corners_a_rounding_error_apart_are_one_corner() {
+        // A plate and a boss fused on z = 0 and exported by Open Cascade one face at a time.
+        let glb = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/mechanics/fused/boss-on-plate.glb"),
+        )
+        .expect("read the fixture");
+        let shape = mesh_triangles(&glb).expect("the GLB reads");
+        assert_eq!(solids(&shape.tris).err(), None);
+        assert_eq!(
+            scene_of(
+                &glb,
+                &block(),
+                Some(&body_glb([-4.0, -4.0, -1.5], [4.0, 4.0, -0.5]))
+            ),
+            vec!["scene.fit: `block` is inside `case`'s solid".to_string()]
+        );
+        assert_eq!(
+            scene_of(
+                &glb,
+                &block(),
+                Some(&body_glb([3.0, 3.0, 0.5], [4.0, 4.0, 1.5]))
+            ),
+            Vec::<String>::new()
+        );
+        // The same, by hand, in either order, gives the depth of the box drawn cleanly.
+        let clean = solid([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let noisy = lifted(&clean);
+        let mut backwards = noisy.clone();
+        backwards.reverse();
+        let body = obb_of([-1.0, 2.0, -1.0], [1.0, 4.0, 1.0], &here());
+        let want = reach(&body, &case_of(&clean));
+        assert!(matches!(want, Some(Got::Depth(_))), "{want:?}");
+        assert_eq!(reach(&body, &case_of(&noisy)), want);
+        assert_eq!(reach(&body, &case_of(&backwards)), want);
+        // Two boxes 0.001 mm apart stay two solids. Closer than the weld, they share corners.
+        for (gap, flaw) in [(1e-3, None), (1e-6, Some(Flaw::Shared(5)))] {
+            let mut two = clean.clone();
+            two.extend(solid([10.0 + gap, 0.0, 0.0], [20.0, 10.0, 10.0]));
+            assert_eq!(solids(&two).err(), flaw, "{gap}");
+        }
+    }
+
     #[test]
     fn two_walls_that_overlap_are_not_checked_and_fused_leave_a_graze_quiet() {
         // A 0.08 mm cube and a 0.04 mm speck grazed 0.045 and 0.035 mm from two sides.
@@ -3449,6 +4402,134 @@ mod tests {
             ),
             vec!["scene.fit: `block` is inside `case`'s solid".to_string()]
         );
+    }
+
+    #[test]
+    fn a_glb_that_places_more_triangles_than_any_case_is_not_read() {
+        // A strip of 1500 one-byte indices placed by 2000 nodes is three million triangles.
+        let mut bin = Vec::new();
+        for point in [[0.0f32, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0]] {
+            for value in point {
+                bin.extend(value.to_le_bytes());
+            }
+        }
+        bin.extend((0..1500).map(|at| (at % 3) as u8));
+        let nodes = 2000;
+        let json = serde_json::json!({
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": std::iter::once(serde_json::json!({ "rotation": TURN, "children": (1..=nodes).collect::<Vec<_>>() }))
+                .chain((0..nodes).map(|_| serde_json::json!({ "mesh": 0 })))
+                .collect::<Vec<_>>(),
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1, "mode": 5 }] }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+                { "bufferView": 1, "componentType": 5121, "count": 1500, "type": "SCALAR" }
+            ],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+                { "buffer": 0, "byteOffset": 36, "byteLength": 1500 }
+            ],
+            "buffers": [{ "byteLength": bin.len() }]
+        });
+        let glb = pack(&json, &bin);
+        assert!(glb.len() < 64 * 1024, "{}", glb.len());
+        assert_eq!(mesh_triangles(&glb).err(), Some(Unread::TooMany));
+        // One triangle of a mesh that reads 100,000 corners, placed by 130 nodes.
+        let mut many = json.clone();
+        let corners = 100_000;
+        let mut big = vec![0; corners * 12];
+        big[12..16].copy_from_slice(&0.01f32.to_le_bytes());
+        big[28..32].copy_from_slice(&0.01f32.to_le_bytes());
+        big.extend([0, 1, 2]);
+        many["nodes"] = std::iter::once(
+            serde_json::json!({ "rotation": TURN, "children": (1..=130).collect::<Vec<_>>() }),
+        )
+        .chain((0..130).map(|_| serde_json::json!({ "mesh": 0 })))
+        .collect::<Vec<_>>()
+        .into();
+        many["meshes"][0]["primitives"][0]["mode"] = 4.into();
+        many["accessors"][0]["count"] = corners.into();
+        many["accessors"][1]["count"] = 3.into();
+        many["bufferViews"] = serde_json::json!([
+            { "buffer": 0, "byteOffset": 0, "byteLength": corners * 12 },
+            { "buffer": 0, "byteOffset": corners * 12, "byteLength": 3 }
+        ]);
+        many["buffers"][0]["byteLength"] = big.len().into();
+        assert_eq!(
+            mesh_triangles(&pack(&many, &big)).err(),
+            Some(Unread::TooMany)
+        );
+        assert_eq!(
+            scene_of(&glb, &block(), Some(&body_glb([-5.0; 3], [5.0; 3]))),
+            vec![format!(
+                "scene.fit_unchecked: `case`'s GLB places more than {MOST_TRIANGLES} triangles, or reads more than {MOST_READ} corners and indices to place them, so its fit is not checked"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_node_or_primitive_that_does_not_read_is_left_out() {
+        let unread = "scene.fit_unchecked: `case`'s GLB has a node or mesh this reader cannot follow, such as a compressed one, so its fit is not all checked";
+        let body = body_glb([-5.0; 3], [5.0; 3]);
+        let slab = glb_with_root(
+            &[solid([-50.0, -50.0, -10.0], [50.0, 50.0, 10.0])],
+            turn_root(1),
+            &[],
+        );
+        let (json, bin) = glb_parts(&slab).expect("the GLB reads");
+        let mut identity = [0.0; 16];
+        for k in 0..4 {
+            identity[k * 5] = 1.0;
+        }
+        let mut perspective = identity;
+        perspective[3] = 1.0;
+        perspective[15] = 2.0;
+        for transform in [
+            serde_json::json!({ "translation": "far" }),
+            serde_json::json!({ "translation": [1.0, 2.0] }),
+            serde_json::json!({ "rotation": [0.0, 0.0, 0.0] }),
+            serde_json::json!({ "scale": [1.0, "1", 1.0] }),
+            serde_json::json!({ "matrix": identity[..15].to_vec() }),
+            serde_json::json!({ "matrix": perspective.to_vec() }),
+            serde_json::json!({ "matrix": identity.to_vec(), "scale": [2.0, 2.0, 2.0] }),
+        ] {
+            let mut broken = json.clone();
+            for (key, value) in transform.as_object().expect("an object") {
+                broken["nodes"][1][key] = value.clone();
+            }
+            assert_eq!(
+                scene_of(&pack(&broken, bin), &block(), Some(&body)),
+                vec![
+                    unread.to_string(),
+                    "scene.fit_unchecked: `case`'s GLB has no triangles, so its fit is not checked"
+                        .to_string()
+                ],
+                "{transform}"
+            );
+        }
+        let mut whole = json.clone();
+        whole["nodes"][1]["matrix"] = identity.to_vec().into();
+        assert_eq!(
+            scene_of(&pack(&whole, bin), &block(), Some(&body)),
+            vec!["scene.fit: `block` is inside `case`'s solid".to_string()]
+        );
+        // A strip or fan of fewer than three corners beside a closed box.
+        for mode in [5, 6] {
+            let glb = faces_glb([-50.0, -50.0, -10.0], [50.0, 50.0, 10.0], 4);
+            let (mut json, bin) = glb_parts(&glb).expect("the GLB reads");
+            let accessors = json["accessors"].as_array_mut().expect("accessors");
+            let short = accessors.len();
+            accessors.push(serde_json::json!({
+                "bufferView": 3, "componentType": 5125, "count": 2, "type": "SCALAR"
+            }));
+            json["meshes"][1]["primitives"]
+                .as_array_mut()
+                .expect("primitives")
+                .push(serde_json::json!({ "attributes": { "POSITION": 2 }, "indices": short, "mode": mode }));
+            let lines = scene_of(&pack(&json, bin), &block(), Some(&body));
+            assert!(lines.contains(&unread.to_string()), "{mode}: {lines:#?}");
+        }
     }
 
     #[test]
