@@ -1,0 +1,5 @@
+// A printed case whose GLB comes from build123d's own export, checked by its mesh.
+{
+  "format": 13, "part": "test-case", "version": "0.1.0", "title": "Test case", "license": "MIT OR Apache-2.0",
+  "fit": "mesh",
+}

@@ -22,7 +22,7 @@ import {
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { OrbitControlsImpl } from "./camera-rig";
-import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, hitOn, type Tag, tagOf } from "./build";
+import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, hitOn, showPrinted, type Tag, tagOf } from "./build";
 import { DialPacer, DragAngle, stepsOf } from "./dial";
 import { bloomsOf, litOnly } from "./glow";
 import { PixelBloomEffect, type Shining } from "./pixel-bloom";
@@ -310,6 +310,7 @@ export function SceneView({
   selected,
   probing,
   outlines,
+  seeThrough,
   onPick,
   claim,
 }: {
@@ -329,6 +330,8 @@ export function SceneView({
   /** A press picks a probe instead of pressing, turning or touching. */
   probing: boolean;
   outlines: boolean;
+  /** Printed parts, such as a case, draw see-through, else solid. */
+  seeThrough: boolean;
   onPick: (pick: Pick) => void;
   /** Set while a finger turns a dial, touches a glass or holds a press, so the page does not
    * scroll under it and no gesture hint shows. */
@@ -353,6 +356,7 @@ export function SceneView({
   // Before the frame that first draws it, so the camera frames that frame.
   useLayoutEffect(() => onBuilt(built), [built, onBuilt]);
   useEffect(() => () => disposeBuilt(built), [built]);
+  useLayoutEffect(() => showPrinted(built.printed, seeThrough), [built, seeThrough]);
 
   const gl = useThree((state) => state.gl);
   const stage = useThree((state) => state.scene);

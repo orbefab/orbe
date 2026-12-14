@@ -34,7 +34,7 @@ pub(crate) use layout::LayoutFail;
 pub use layout::{Layout, LayoutJoint, LayoutKeepout, LayoutMount, LayoutPart};
 pub use map::{Amount, EnginePart, MapParam, MapPart, Reading, RefMap};
 pub use mount::Pose;
-pub use view::{Instance, PartData, PinWhy, Placement, View, Wire};
+pub use view::{Instance, MountedOn, PartData, PinWhy, Placement, View, Wire};
 
 const ROOT: usize = 0;
 const NAME_LIMIT: usize = 64;
