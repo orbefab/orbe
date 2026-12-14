@@ -313,7 +313,6 @@ pub(crate) fn compile(
     circuit.join_inside();
     circuit.plug();
     circuit.mount();
-    circuit.check_fit();
     circuit.mate();
     circuit.check_scene_wires(scene);
     circuit.apply_models();

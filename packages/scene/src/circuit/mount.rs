@@ -110,26 +110,6 @@ impl Circuit<'_> {
         }
     }
 
-    /// Refuses a part checked by its mesh that has no GLB.
-    pub(super) fn check_fit(&mut self) {
-        let project = self.project;
-        for part in &project.parts {
-            if let Some(span) = part.mech.fit
-                && self.glb_bytes(part).is_none()
-            {
-                self.out.push(
-                    Code::Layout,
-                    span,
-                    format!(
-                        "`{}` is checked by its mesh, and `{}.glb` is not beside its part file",
-                        part.label, part.label
-                    ),
-                    "write the part's model there, or remove `fit`".into(),
-                );
-            }
-        }
-    }
-
     /// Checks one `mount` and finds what it hangs from.
     fn link(&mut self, mount: &Mount, cache: &mut Cache) -> Option<(usize, Mounted)> {
         let project = self.project;
@@ -933,20 +913,6 @@ mod tests {
                 message: "`arm` has no finite position".into(),
                 hint: "its place ran past what a length in mm can hold".into(),
             }
-        );
-    }
-
-    #[test]
-    fn a_part_checked_by_its_mesh_has_a_model() {
-        let arm = String::from_utf8(ARM.to_vec())
-            .unwrap()
-            .replace(r#""mounts""#, r#""fit": "mesh", "mounts""#);
-        let swapped = files_with(CHAIN, &[("proj/parts/test-arm/part.jsonc", arm.as_bytes())]);
-        assert_eq!(
-            refused(&swapped),
-            [layout_refusal(
-                "`test-arm` is checked by its mesh, and `test-arm.glb` is not beside its part file"
-            )]
         );
     }
 }

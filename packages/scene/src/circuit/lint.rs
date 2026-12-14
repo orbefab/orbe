@@ -719,6 +719,21 @@ fn unread(name: &str, why: fit::Unread) -> String {
     }
 }
 
+/// What a `fit: "mesh"` part's GLB holds that the reader leaves out, as a warning's words.
+fn left_out(name: &str, why: fit::Left) -> String {
+    match why {
+        fit::Left::Drawn => format!(
+            "`{name}`'s GLB draws a mesh as neither triangles, strips, fans, points nor lines, so that mesh's fit is not checked"
+        ),
+        fit::Left::Unreadable => format!(
+            "`{name}`'s GLB has a node or mesh this reader cannot follow, such as a compressed one, so its fit is not all checked"
+        ),
+        fit::Left::NotFinite => format!(
+            "`{name}`'s GLB has triangles whose corners are not finite numbers, so they are not checked"
+        ),
+    }
+}
+
 /// `fit: "mesh"` parts: no mesh surface in another part's keepout, and no other part's body
 /// inside the mesh. A part mounted on the mesh part, or that the mesh part hangs from, is checked
 /// too: it touches only at the mount, and a touch is a fit. Left out: the cable of a mated pair,
@@ -736,7 +751,7 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
         return;
     }
     let cables = cables(s);
-    let mut glbs: BTreeMap<FileId, Option<Result<Vec<fit::Tri>, fit::Unread>>> = BTreeMap::new();
+    let mut glbs: BTreeMap<FileId, Option<Result<fit::Shape, fit::Unread>>> = BTreeMap::new();
     let mut trees = BTreeMap::new();
     let mut boxes = BoxCache::default();
     let shape_hint = "export the printed shape as closed solids under one root node that holds only glTF's -90 degree turn about X";
@@ -749,12 +764,23 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
                 .glb_bytes(mesh.part)
                 .map(|bytes| fit::mesh_triangles(&bytes))
         });
+        if let Some(Ok(shape)) = read {
+            for &why in &shape.left {
+                out.push(
+                    Code::Lint(Lint::FitUnchecked),
+                    mesh_span,
+                    left_out(mesh_name, why),
+                    "export the printed shape as plain triangles with float corners, uncompressed"
+                        .into(),
+                );
+            }
+        }
         let problem = match read {
             None => Some(format!(
                 "`{mesh_name}` is checked by its mesh, and has no GLB beside its part file"
             )),
             Some(Err(why)) => Some(unread(mesh_name, *why)),
-            Some(Ok(tris)) if tris.is_empty() => Some(format!(
+            Some(Ok(shape)) if shape.tris.is_empty() => Some(format!(
                 "`{mesh_name}`'s GLB has no triangles, so its fit is not checked"
             )),
             Some(Ok(_)) => None,
@@ -768,10 +794,11 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
             );
             continue;
         }
-        let Some(Ok(local)) = read else {
+        let Some(Ok(fit::Shape { tris: local, .. })) = read else {
             continue;
         };
-        let open = fit::open_edges(local);
+        let split = fit::split(local);
+        let open = split.open;
         if open > 0 {
             out.push(
                 Code::Lint(Lint::FitUnchecked),
@@ -791,39 +818,26 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
                 shape_hint.into(),
             );
         }
-        let world = fit::placed_mesh(local, &Frame::placed(mesh.placement));
+        let case = fit::placed_case(&split, &Frame::placed(mesh.placement));
         for other in &s.placed {
             if other.id == mesh.id {
                 continue;
             }
             if other.part.mech.fit.is_none() && !cables.contains(&other.id) {
-                let mut worst: Option<(usize, fit::Reach)> = None;
                 let placed = s.circuit.instance_node_boxes(
                     other.id,
                     Frame::placed(other.placement),
                     &mut trees,
                     &mut boxes,
                 );
-                for (inst, frame, node) in placed {
-                    let Some(body) = fit::obb_of_node(&node) else {
-                        continue;
-                    };
-                    let Some(reach) = fit::reach(&body.placed(&frame), &world) else {
-                        continue;
-                    };
-                    if worst.is_none_or(|(_, so_far)| reach.deeper(so_far)) {
-                        worst = Some((inst, reach));
-                    }
-                }
-                if let Some((inst, reach)) = worst {
-                    let who = s.circuit.insts[inst].path.join(".");
-                    let message = match reach {
-                        fit::Reach::Depth(depth) => format!(
-                            "`{who}` cuts {:.1} mm into `{mesh_name}`",
-                            fit::shown(depth)
-                        ),
-                        fit::Reach::Full => format!("`{who}` is inside `{mesh_name}`'s solid"),
-                    };
+                let bodies: Vec<(usize, fit::Obb, Option<fit::Reach>)> = placed
+                    .into_iter()
+                    .filter_map(|(inst, frame, node)| {
+                        let body = fit::obb_of_node(&node)?.placed(&frame);
+                        Some((inst, body, fit::reach(&body, &case, true)))
+                    })
+                    .collect();
+                if let Some(message) = body_clash(s, other.id, mesh_name, &bodies, &case) {
                     out.push(
                         Code::Lint(Lint::Fit),
                         other.instance.name_span,
@@ -844,11 +858,12 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
                 &mut keepouts,
             );
             for (owner, name, solid) in keepouts {
-                let (message, hint) = match fit::reach(&solid, &world) {
+                let (message, hint) = match fit::reach(&solid, &case, false) {
                     None => continue,
                     Some(fit::Reach::Depth(depth)) => {
                         let shown = fit::shown(depth);
-                        let (faces, count) = face_names(fit::faces(&solid, &world, depth));
+                        let least = at_least(fit::exact(&solid, &case, false, depth));
+                        let (faces, count) = face_names(fit::faces(&solid, &case, depth));
                         let those = if count == 1 {
                             "that face"
                         } else {
@@ -856,14 +871,14 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
                         };
                         (
                             format!(
-                                "`{mesh_name}` reaches {shown:.1} mm in from the {faces} of `{owner}`'s keepout `{name}`"
+                                "`{mesh_name}` reaches {least}{shown:.1} mm in from the {faces} of `{owner}`'s keepout `{name}`"
                             ),
                             format!(
-                                "cut `{mesh_name}` back so none of it is in the keepout within {shown:.1} mm of {those}, rebuild the case from `orbe layout --json`, or move `{owner}`"
+                                "cut `{mesh_name}` back so none of it is in the keepout within {least}{shown:.1} mm of {those}, rebuild the case from `orbe layout --json`, or move `{owner}`"
                             ),
                         )
                     }
-                    Some(fit::Reach::Full) => (
+                    Some(fit::Reach::Inside) => (
                         format!("`{mesh_name}` fills `{owner}`'s keepout `{name}`"),
                         format!("rebuild the case from `orbe layout --json`, or move `{owner}`"),
                     ),
@@ -872,6 +887,53 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
             }
         }
     }
+}
+
+/// "at least " for a depth that is not [`fit::exact`].
+fn at_least(exact: bool) -> &'static str {
+    if exact { "" } else { "at least " }
+}
+
+/// The line for a part whose body boxes, each with how far the case reaches into it, meet a
+/// printed case. The part is inside the case's solid when each of its boxes is. Otherwise it
+/// cuts as deep as its deepest box, where a box the case holds counts as deep as it must slide
+/// to come out, and at least that deep when any box's depth is not exact.
+fn body_clash(
+    s: &Scope,
+    part: usize,
+    mesh_name: &str,
+    bodies: &[(usize, fit::Obb, Option<fit::Reach>)],
+    case: &fit::Case,
+) -> Option<String> {
+    if !bodies.is_empty()
+        && bodies
+            .iter()
+            .all(|(_, _, reach)| *reach == Some(fit::Reach::Inside))
+    {
+        let who = s.circuit.insts[part].path.join(".");
+        return Some(format!("`{who}` is inside `{mesh_name}`'s solid"));
+    }
+    let depths: Vec<(usize, &fit::Obb, f64)> = bodies
+        .iter()
+        .filter_map(|(inst, body, reach)| match reach {
+            None => None,
+            Some(fit::Reach::Depth(depth)) => Some((*inst, body, *depth)),
+            Some(fit::Reach::Inside) => Some((*inst, body, fit::depth(body, case))),
+        })
+        .collect();
+    let &(inst, _, mm) = depths
+        .iter()
+        .reduce(|worst, next| if next.2 > worst.2 { next } else { worst })?;
+    // One box short of exact makes the deepest a lower bound, so the rest need not be asked.
+    let exact = depths
+        .iter()
+        .all(|(_, body, depth)| fit::exact(body, case, true, *depth));
+    let who = s.circuit.insts[inst].path.join(".");
+    Some(format!(
+        "`{who}` cuts {}{:.1} mm into `{mesh_name}`",
+        at_least(exact),
+        fit::shown(mm)
+    ))
 }
 
 /// The faces [`fit::faces`] marks, in the keepout's own frame, as "-Z face" or "-X and -Z
