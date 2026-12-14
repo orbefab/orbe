@@ -638,7 +638,7 @@ impl Client {
         match self.find()? {
             Found::Listening(stream) => match self.send(stream, Ask::Run(Ok(Command::Close))) {
                 Err(refused)
-                    if refused.error.code == Code::SessionCrashed && self.process_dead() =>
+                    if refused.error.code == Code::SessionCrashed && self.process_ended() =>
                 {
                     let log = self.dead_files()?;
                     Ok(Done::Stale(Stale {
@@ -932,10 +932,6 @@ impl Client {
         self.crash_refusal(how, log)
     }
 
-    fn crashed(&self, how: &str) -> Refusal {
-        self.crashed_parked(how, true)
-    }
-
     fn crash_refusal(&self, how: &str, log: Option<PathBuf>) -> Refusal {
         let mut hint = self.open_hint("to start it again");
         if let Some(log) = log {
@@ -954,6 +950,12 @@ impl Client {
             Some(pid) => !place::pid_alive(pid),
             None => true,
         }
+    }
+
+    /// The process has ended, or ends within the wait [`Self::exited`] gives it. Its socket and
+    /// connections close before it becomes a zombie, so one look just after can find it alive.
+    fn process_ended(&self) -> bool {
+        self.place.read_pid(&self.name).is_none_or(Self::exited)
     }
 
     /// Renames a dead session's nonempty log to `<pid>.crashed` before a new process truncates
@@ -1001,12 +1003,8 @@ impl Client {
     /// The runtime files of a dead session, removed. `Err` is a process that is still alive,
     /// reported as `session_crashed` and left in place, or a file that could not be removed.
     fn dead_files(&self) -> Result<Option<PathBuf>, Refusal> {
-        if self
-            .place
-            .read_pid(&self.name)
-            .is_some_and(place::pid_alive)
-        {
-            return Err(self.crashed("ended without closing"));
+        if !self.process_ended() {
+            return Err(self.crash_refusal("ended without closing", None));
         }
         self.remove_dead()
     }

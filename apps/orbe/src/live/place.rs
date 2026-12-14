@@ -161,10 +161,10 @@ impl Place {
     }
 }
 
-/// `kill(pid, 0)`: the process exists and is not a zombie. A zombie has ended; its parent
-/// has not reaped it yet. A client that sees the socket close must still keep the crash log.
-/// A child of this process that has ended is reaped here, which needs no `/proc`, so it reads
-/// as dead on macOS too.
+/// The process exists and has not ended. A zombie has ended; its parent has not reaped it
+/// yet. A client that sees the socket close must still keep the crash log. A child of this
+/// process that has ended is reaped here, which needs no `/proc`, so it reads as dead on macOS
+/// too. Where `/proc` has no entry for the pid, `kill(pid, 0)` decides.
 pub(super) fn pid_alive(pid: u32) -> bool {
     let Some(raw) = rustix::process::Pid::from_raw(pid as i32) else {
         return false;
@@ -172,16 +172,18 @@ pub(super) fn pid_alive(pid: u32) -> bool {
     if let Ok(Some(_)) = rustix::process::waitpid(Some(raw), rustix::process::WaitOptions::NOHANG) {
         return false;
     }
-    rustix::process::test_kill_process(raw).is_ok() && !zombie(pid)
+    // `/proc` before `kill`: with `kill` first, a zombie reaped between the two calls has no
+    // entry left to read, and reads as alive.
+    match state(pid) {
+        Some(state) => !matches!(state, 'Z' | 'X'),
+        None => rustix::process::test_kill_process(raw).is_ok(),
+    }
 }
 
-fn zombie(pid: u32) -> bool {
-    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
-    stat.rsplit(") ")
-        .next()
-        .is_some_and(|rest| rest.starts_with('Z'))
+/// The state letter in `/proc/<pid>/stat`, such as `R` or `Z`.
+fn state(pid: u32) -> Option<char> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit_once(") ")?.1.chars().next()
 }
 
 pub(super) fn holds_output(path: &Path) -> bool {
