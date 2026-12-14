@@ -237,10 +237,6 @@ pub(super) fn ps(cycle: u64, clock_hz: u32) -> u64 {
 
 /// `toggle.S` drives PB5 low at cycle 2 and toggles it at 4 and every 100 cycles after.
 #[test]
-#[cfg_attr(
-    feature = "rail-island",
-    ignore = "the island steps on from a pin's edge by its own error, not on a 1 ns step"
-)]
 fn a_pin_edge_lands_at_its_cycles_picosecond_into_an_rc() {
     let netlist = board(
         30 * US,
@@ -262,7 +258,11 @@ fn a_pin_edge_lands_at_its_cycles_picosecond_into_an_rc() {
         .take_while(|&at| at < 30 * US)
         .collect();
     assert_eq!(&edges[..3], [135_634, 271_268, 7_052_952]);
+    // The rail island steps on from an edge by its own error, not on a 1 ns step.
     for &edge in &edges {
+        let landed = pb5.iter().any(|&(at, _)| at == edge);
+        assert!(landed, "a step lands at {edge} ps");
+        #[cfg(not(feature = "rail-island"))]
         assert!(restarted(&pb5, edge), "a restart at {edge} ps");
     }
     assert!(

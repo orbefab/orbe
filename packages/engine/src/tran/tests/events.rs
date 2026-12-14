@@ -133,10 +133,6 @@ fn with_row_budget(netlist: &Netlist, grid: u64, row: u32) -> (Outcome, Vec<Diag
 /// operating point with the latch set and `cr` held where the step left it. The steps there are
 /// shorter than the grid, so no row falls inside.
 #[test]
-#[cfg_attr(
-    feature = "rail-island",
-    ignore = "the island's step after the latch's set is longer than the grid"
-)]
 fn a_row_that_fails_twice_is_the_line_between_its_steps() {
     let netlist = reset_release(None, 0.0);
     let committed = transient(&netlist);
@@ -216,7 +212,11 @@ fn a_row_that_fails_twice_is_the_line_between_its_steps() {
             );
         }
     }
-    assert_eq!(from_restart, 0);
+    // The rail island steps `cr` on from the latch's set by its own error, so a step there can
+    // outlast the grid, and the row inside it is the line from the restart solve, checked above.
+    if cfg!(not(feature = "rail-island")) {
+        assert_eq!(from_restart, 0);
+    }
 }
 
 /// Every probe is the run's row at its time, and only a probe between steps can be the line.

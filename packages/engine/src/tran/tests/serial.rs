@@ -414,7 +414,7 @@ fn analog_serial_with_a_reset_dip(fall: Time) -> Vec<u8> {
 #[test]
 #[cfg_attr(
     feature = "rail-island",
-    ignore = "the dip's level was searched to a few uV on BDF2's steps"
+    ignore = "the dip crosses 2.1 V only on BDF2's steps: at a 10 ns step cap it bottoms 22 uV over it, and the island lands 8 uV over it"
 )]
 fn a_reset_that_dips_over_a_stop_bit_end_drops_the_byte() {
     let end = alone(

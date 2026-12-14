@@ -345,10 +345,6 @@ fn the_rows_written_change_no_edge_and_no_end() {
 }
 
 #[test]
-#[cfg_attr(
-    feature = "rail-island",
-    ignore = "the island steps on from an output edge by its own error, not on a 1 ns step"
-)]
 fn a_flip_that_changes_no_drive_cuts_the_step_without_a_restart() {
     let results = driven_astable(10.0 / 3.0);
     let trace = trace(&results);

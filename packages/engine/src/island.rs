@@ -41,17 +41,29 @@
 //! `W2 q(0) + W3 q'` with `W3 = h^4 (2 phi3 - 6 phi4)`, is exact on every cubic drive. Its `q` is
 //! a line, so on each mode the two held values bracket the error too, and keep a margin where
 //! the drive is not quite a cubic. The quadratic, whose points are nearer the step, bounds a
-//! drive that decays faster than the cubic's longer reach can fit. On each mode the error is
-//! taken to lie between the least and the greatest of the four, and on each store it is the sum
-//! over the modes largest in magnitude that those ranges allow, each mode taken on its own. A
-//! store's error can cancel across the modes where the fits' errors do not cancel alike, and the
-//! largest of the four fits' own sums then falls far under it. The block form has no modes, so
-//! it takes the largest of the four on each store. A segment's first two steps have fewer
+//! drive that decays faster than the cubic's longer reach can fit. A fifth fit, below, bounds a
+//! curvature that sets in at the step's start. On each mode the error is taken to lie between
+//! the least and the greatest of the five, and on each store it is the sum over the modes
+//! largest in magnitude that those ranges allow, each mode taken on its own. A store's error can
+//! cancel across the modes where the fits' errors do not cancel alike, and the largest of the
+//! fits' own sums then falls far under it. The block form has no modes, so it takes the largest
+//! of the five on each store. A segment's first two steps have fewer
 //! points, and no estimate from two or three values bounds every cubic. The first is held to
 //! `h (phi1 - phi2) (b1 - b0)`, the error of the same step with the drive held at its end,
 //! `h^2 b' / 2` as `h` goes to 0, as backward Euler's first step is. The second takes the range
 //! of that and the quadratic's. Every drive is read with the step's own `A`, so a refit `Y`
 //! changes the history's drives with it.
+//!
+//! The fifth fit holds the error of a curvature that sets in at the step's start, as where a part
+//! leaves its linear range or a chip's edge switches on a draw that bends, and that the points
+//! before cannot show. Fitted through them, the polynomials spread its change over their whole
+//! reach, and on a step of `h` after one of `h1` read about `h / (h + h1)` of it. A short step
+//! after a long one, as at an edge, then lands outside the bound: an SSD1306 module's regulator
+//! turning on read 6.5 tolerances off a fine reference, and a MAX7219 entering its draw's ramp
+//! 10.6. So the drive's change over the step less what the quadratic through the three values
+//! before it foretells is taken as moving at the step's start, `h (phi1 - phi2)` times it,
+//! which bounds such a change wherever it sets in on a mode slower than the step. On a smooth
+//! drive it reads the cubic's third derivative and can stand twice over the truth.
 //!
 //! A step's functions of `A h` come in one of two forms. When `Y` is symmetric bit for bit, as
 //! a reciprocal neighbourhood makes it, [`modes`] splits the island into its modes and each
@@ -391,10 +403,11 @@ impl<'s> Step<'s> {
                 );
                 let (h, h1) = (change.1, earlier.1);
                 let curve = curvature(&change, &earlier);
+                let curve_before = curvature(&earlier, &earliest);
                 let reach = h + h1 + earliest.1;
                 let turn: Lanes = curve
                     .iter()
-                    .zip(curvature(&earlier, &earliest))
+                    .zip(&curve_before)
                     .map(|(c, b)| (c - b) / reach)
                     .collect();
                 // On the cubic through the four values, `q(s) = curve + turn (s + h1)`.
@@ -412,7 +425,18 @@ impl<'s> Step<'s> {
                     .zip(twisted.iter().flatten())
                     .map(|(s, t)| s + t)
                     .collect();
-                (self.bound(&[&bent, &cubic, &at_start, &at_end])?, 2)
+                // The drive's change over the step less what the quadratic through the three
+                // values before it foretells.
+                let unforeseen: Lanes = curve
+                    .iter()
+                    .zip(&curve_before)
+                    .map(|(c, b)| (c - b) * h * (h + h1))
+                    .collect();
+                let unforeseen = self.held(&unforeseen);
+                (
+                    self.bound(&[&bent, &cubic, &at_start, &at_end, &unforeseen])?,
+                    2,
+                )
             }
         };
         Some(Error { by_store, order })

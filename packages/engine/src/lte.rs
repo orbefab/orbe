@@ -264,6 +264,19 @@ impl Stores {
         })
     }
 
+    /// Each row an inductor's end is on.
+    #[cfg(feature = "rail-island")]
+    pub(crate) fn coil_rows(&self) -> Vec<usize> {
+        (self.stores.iter())
+            .filter(|store| store.inductor)
+            .flat_map(|store| store.ends)
+            .filter_map(|end| match end {
+                Node::Row(row) => Some(row),
+                Node::Ground => None,
+            })
+            .collect()
+    }
+
     /// Store `k` when it is a capacitor part with one end on ground: its other end's row, its
     /// branch row, its capacitance, and the sign its state reads that end's voltage with.
     #[cfg(feature = "rail-island")]

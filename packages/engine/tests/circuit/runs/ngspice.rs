@@ -318,7 +318,7 @@ const FREE_RUNNING_SHARE: f64 = 3e-3;
 #[test]
 #[cfg_attr(
     feature = "rail-island",
-    ignore = "with `c1` off the formula the ring's capacitances answer the edges at their charge floor and fall 22 ns behind"
+    ignore = "the island steps `c1` exactly, so it no longer sets the ring's steps, and at their own tolerance the ring's 125 cycles drift 1.8 times the bound"
 )]
 fn a_ring_beside_a_free_running_ne555_keeps_to_ngspice() {
     let fixture =

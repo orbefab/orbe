@@ -6,7 +6,10 @@
 //! ground through some part. A store held by sources cannot move apart from them, so it has no
 //! mode of its own, and its admittance would be infinite. A store with no DC path, as on a
 //! crystal pin, sees only `gmin`: no part drives it, so its step has no error to bound and the
-//! island would only carry it. The selection reads the netlist and nothing else.
+//! island would only carry it. A store on an inductor's end is left out too. The island reads
+//! the rest of the circuit as an admittance and a drive, and a coil rings with the store at a
+//! rate no admittance holds: an LC tank stepped so gained 4.6e-6 of its amplitude over 20
+//! periods, where its 1 uohm takes 2e-6. The selection reads the netlist and nothing else.
 //!
 //! Each landing refits `Y`, the admittance the rest of the circuit shows the island, from the
 //! factorization of the landing's own solve: perturbing each island branch's right-hand side by
@@ -115,12 +118,16 @@ impl Rail {
             mask: vec![false; stores.len()],
             ..Rail::default()
         };
+        let coils = stores.coil_rows();
         let mut farad = Vec::new();
         for k in 0..stores.len() {
             let Some((node, branch, size, sign)) = stores.grounded_part(k) else {
                 continue;
             };
-            if find(&mut parent, node) == ground || find(&mut conducting, node) != grounded {
+            if find(&mut parent, node) == ground
+                || find(&mut conducting, node) != grounded
+                || coils.contains(&node)
+            {
                 continue;
             }
             rail.members.push(k);

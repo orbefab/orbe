@@ -159,10 +159,6 @@ fn cycles(at: Time) -> u64 {
 /// charging scene end on steps a retry landed short of the copy. At 1 ms slices, 16 ms and
 /// 37 ms end calls that took no landing, after a landing at which the core was not kept.
 #[test]
-#[cfg_attr(
-    feature = "rail-island",
-    ignore = "an island step can leave the contact's landing up to `max_step` past the last commit"
-)]
 fn a_contact_after_quiet_frames_runs_the_core_again_for_one_step_at_most() {
     const MS: u64 = 1_000_000_000;
     for (name, input) in scenes() {
@@ -185,6 +181,9 @@ fn a_contact_after_quiet_frames_runs_the_core_again_for_one_step_at_most() {
             assert_eq!(applied.at, lands, "{what}");
             let after = committed_cycles(&session);
             let kept: Vec<Time> = session.actives.kept().collect();
+            // The rail island steps the charging scene's 1 uF on without a retry, so its contact
+            // can land past the last kept core, and the core runs again for one step at most.
+            #[cfg(not(feature = "rail-island"))]
             assert!(kept.contains(&lands), "{what}: the contact landed no chip");
             for k in 0..spans.len() {
                 let replayed = after[k] - before[k];

@@ -1515,9 +1515,51 @@ fn a_smooth_drive_whose_modes_cancel_on_a_store_is_bounded() {
     assert!(truth.abs() < 1e-2 * shares, "{truth:e} {shares:e}");
     let modes = case.estimate(false)[1];
     assert!(modes.abs() >= truth.abs(), "{truth:e} {modes:e}");
-    // The block form has no modes to range over, and takes the largest of the four on a store.
+    // The block form has no modes to range over, and takes the largest of the five on a store.
+    // The four polynomial fits fall 2.9 times under the truth there, and the fit of a curvature
+    // that sets in at the step's start, which reads this drive's third derivative, is over it.
     let block = case.estimate(true)[1];
-    assert!(block.abs() < 0.5 * truth.abs(), "{truth:e} {block:e}");
+    assert!(block.abs() >= truth.abs(), "{truth:e} {block:e}");
+}
+
+#[test]
+fn a_curvature_that_sets_in_at_a_short_step_s_start_is_bounded() {
+    // A store through a 100 us pole whose drive is flat until the step's start and bends from
+    // there, as a draw entering its ramp at a chip's edge does, on a step a twentieth of the
+    // two before it. The polynomials through the four values spread the bend over their reach,
+    // and fell 14 times under the truth.
+    let lambda = 1.0 / 100e-6;
+    let (h, h1) = (5_000_000, 100_000_000);
+    let bend = Drive {
+        cubic: [0.0, 0.0, 1e9, 0.0],
+        exponentials: Vec::new(),
+    };
+    let truth = true_error(lambda, seconds(h), &bend);
+    let (zero, end) = ([0.0], [bend.at(seconds(h))]);
+    let flat = Point {
+        state: &zero,
+        slope: &zero,
+    };
+    let before = Before {
+        point: flat,
+        h_ps: h1,
+    };
+    for block_only in [false, true] {
+        let mut island = Island::new(vec![1e-6]).unwrap();
+        island.block_only = block_only;
+        let step = island.step(&[lambda * 1e-6], h).unwrap();
+        let end = Point {
+            state: &zero,
+            slope: &end,
+        };
+        let error = step.error(flat, History::Two(before, before), end).unwrap();
+        let estimate = error.by_store[0];
+        assert!(estimate.abs() >= truth.abs(), "{truth:e} {estimate:e}");
+        assert!(
+            estimate.abs() <= 3.5 * truth.abs(),
+            "{truth:e} {estimate:e}"
+        );
+    }
 }
 
 #[test]
@@ -1546,7 +1588,9 @@ fn a_drive_on_a_line_leaves_the_error_at_rounding() {
 fn a_cubic_drive_whose_curvature_rises_through_the_step_is_bounded() {
     // A store held at 1 V through a 100 us pole, whose target rises as 0.05 (t / tau)^3 from
     // the earliest point, with three steps of 100 us. Three points read the curvature at the
-    // step's start, 4/5 of what it is at the middle, and fell 22% under the truth.
+    // step's start, 4/5 of what it is at the middle, and fell 22% under the truth. The fit of a
+    // curvature that sets in at the step's start reads this one's third derivative, and holds
+    // the estimate at twice the truth.
     let tau = 100e-6;
     let h_ps = 100_000_000;
     let lambda = 1.0 / tau;
@@ -1586,7 +1630,7 @@ fn a_cubic_drive_whose_curvature_rises_through_the_step_is_bounded() {
             "{truth:e} {estimate:e}"
         );
         assert!(
-            estimate.abs() <= 1.2 * truth.abs(),
+            estimate.abs() <= 2.1 * truth.abs(),
             "{truth:e} {estimate:e}"
         );
         assert_eq!(estimate.signum(), truth.signum());
@@ -1790,12 +1834,12 @@ const PHI_BITS: [u64; 96] = [
     0x3fcea55ace61a968,
     0x3fbc821772734300,
     // The modal then the block error
-    0xbdf2dd5b34049c4e,
-    0x3dfd7114657d7106,
-    0xbdec5a8a551e98ac,
-    0xbdf2c1592a399cc0,
-    0x3dfd7114657e74ec,
-    0xbdec5a8a52fba968,
+    0xbe2ed75eec2dea5d,
+    0x3e37ef0cc4e2556f,
+    0xbe271044895f514f,
+    0xbe2ebdcec93e9247,
+    0x3e37ef0cc4e3e176,
+    0xbe271044880e4b36,
 ];
 
 /// Times the island's work for one step, in ns, on islands of 1, 2 and 6 stores. Run it alone,
