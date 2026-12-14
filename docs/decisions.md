@@ -1,20 +1,20 @@
 # Decisions
 
-Investigations may challenge any of these, with reasons.
+A decision holds until a later one, with its reasons, replaces it.
 
 ## Firmware toolchains are not ours (Oct 31 2026)
-The engine runs firmware built with any toolchain, and users bring whatever they like. Orbefab never builds its own compiler. The skills recommend existing tools: arduino-cli for AVR/Arduino, ESP-IDF for ESP32.
+The engine runs firmware built with any toolchain, and users bring whatever they like. Orbefab never builds its own compiler. The skills recommend existing tools: arduino-cli, with the Arduino AVR core for the Nano and the Uno and Espressif's Arduino core for the ESP32-S3.
 
 ## Entry points (Nov 1 2026)
-- The CLI is `orbe`. If it ships through npm, where `orbe` is taken, a scoped package can still install an `orbe` binary.
+- The CLI is `orbe`, and `install.sh` installs it. `orbe` is taken on npm, so a package there, if one ships, is scoped and still installs an `orbe` binary.
 - A background process per session holds the simulation, so short commands share state. Headless is the normal case for agents and CI. Headed opens the viewer on the same session, and the person can interact too.
-- The simulation pauses between commands by default, and plays, pauses or steps when told. Sessions end after 2 hours.
+- The simulation pauses between commands by default, and plays, pauses or steps when told. A session stops at 2 hours of simulated time.
 - Files are the record: the scene, part files, tests and the paths of firmware the user built. The live session is the agent's working loop.
 - Scenes are data files. No Python scenes at first.
 - Tests are command files, `tests/*.test`, with `expect` lines.
 - Output is plain text, or JSON with `--json`.
 - A recording is for replay and checking only. To continue, rerun the commands on the scene.
-- The ESP32-S3 gets its time from a scheduled `console` file the scene names. There is no live send command.
+- The ESP32-S3 gets the time of day from the scene's `network.time`, the UTC clock at t = 0, which SNTP answers from. No command sends text to a board's serial.
 - Skills work with every agent: a thin stub, installed with skills.sh, points at the CLI, which serves the full skill for its own version.
 - No MCP server for now. One comes only if a use appears.
 - No legacy. Nothing is kept for compatibility with old scenes.
@@ -29,7 +29,7 @@ A command does what it names and nothing in the background. Where `orbe` could g
 - A part is one real physical object, defined in one file, `part.jsonc`. Every field is optional except `format`. A part may have an engine model, children (`parts`, `wires`, `layout`), both or neither.
 - [Part formats](registry.md#part-formats) says what a part `format` covers and what each number adds.
 - A part with no model that only joins the wires that reach its pins, such as a pin header, says so with `"joins_only": true`. `orbe lint` then asks it for no model.
-- `registry.jsonc`'s `unlisted` names the parts `orbe search` and the site's parts list leave out. A part file's `listed` field is ignored, so hiding a part does not change its record, and the part format stays 1.
+- `registry.jsonc`'s `unlisted` names the parts `orbe search` and the site's parts list leave out. A part file's `listed` field is ignored, so hiding a part changes neither its record nor its part format.
 - A scene is not a part. We ship parts only.
 - A param is a number, a choice or a file. A choice picks a named set of values and may tint the 3D model. A param never changes pins or shape. A 5 mm or 3 mm colour is its own part, because a choice cannot set the brightness readings: each colour has its own forward fit, ratings and light thresholds. `led-5mm` and `led-3mm` are the red ones and have no color param. The outline is one script per size, and each colour's model paints its own tint. A 0603 or 0805 still shares one fit and takes a required `color` choice.
 - A part with children passes a param to a child with `{ "param": "<name>" }` on the child, as a prop passes through a component. The whole value passes, with no arithmetic for now.
@@ -53,11 +53,11 @@ A command does what it names and nothing in the background. Where `orbe` could g
 - `orbe add <id>…` downloads the latest parts, and the parts they use, into the project's `parts/<id>/`. A part a board is built from is nested at `parts/<board>/parts/<dep>/`. `orbe add` installs the highest version. `id@version` is a usage error, and the hint is the bare id. A folder already at `parts/<id>/` for an id the command names is `part_exists`: the command writes nothing, and the hint says to remove it and run the same `orbe add`.
 - `orbe add`, `orbe search`, `orbe part` and `orbe blocks` fetch. `orbe check`, `orbe open`, `orbe test` and `orbe show` never do. A missing folder is `part_missing`, and the hint is the `orbe add` command that downloads it.
 - The copy is the project's. Editing it is the user's, and `orbe check`, `orbe open` and `orbe test` read `parts/<id>/` as it is. They do not compare it to the registry. The hash of a part's published files is the folder hash a registry record stores. Build output in the folder is not one of those files, and neither are `model.py` and `asset.json`. Those build the 3D model. The GLB is published. A fresh clone holds every part it downloaded and can check them offline.
-- Parts from other registries are named `@<registry>/<id>`. The first release reads the official registry only.
+- Parts from other registries are named `@<registry>/<id>`. `orbe` reads the official registry only, and refuses that form.
 - 3D models live in plain git, in the part's folder.
 
 ## Blocks (Nov 8 2026)
-- A Block is a small circuit that works: a board, parts, firmware and tests. `blocks/<id>/` holds `block.jsonc`, `scene.jsonc`, `firmware/`, `build/<name>.ino.hex`, `tests/` and `README.md`. It replaces `examples/`.
+- A Block is a small circuit that works: a board, parts, firmware and tests. `blocks/<id>/` holds `block.jsonc`, `scene.jsonc`, `firmware/`, `build/<name>.ino.hex`, `tests/` and `README.md`.
 - `block.jsonc` holds what a Block's catalog card needs from the Block itself: `block` (its id, the folder's name), `version`, `title`, `summary`, `board`, `tags` and `license`. It does not list parts, since the scene names them.
 - A Block commits no part copies. A folder that holds `block.jsonc` is a Block, and the reader resolves each id its scene names from the `parts/` beside `blocks/`, when the folder above `blocks/` holds `registry.jsonc`, as a registry's source does. A Block anywhere else, such as one downloaded on its own, reads no `parts/`, so it never reads above its own folder, and each id it names is missing with a hint to remove `block.jsonc`. A Block in this repo then always runs the parts of the commit it sits in, so a part change that breaks a Block fails that commit's checks.
 - A Block is self-contained. Its sketch and the licences that image carries sit in `firmware/`. The scene names the image as `build/<name>.ino.hex`, the file `arduino-cli compile --output-dir build` writes, so a build overwrites the shipped image. The path works in the Block and after it is installed.
@@ -92,15 +92,14 @@ A command does what it names and nothing in the background. Where `orbe` could g
 - `layout` sits in the parent, keyed by name, with `{ "at": [x, y, z], "rotate": [rx, ry, rz] }` in mm and degrees. The rotation is about the parent's fixed X, then Y, then Z, URDF's order. In a scene, `on` plugs a part into a board's holes in place of `at`, as [Breadboards](#breadboards-nov-8-2026) says, and `mate` puts a part's connector into another's, as [Connectors](#connectors-dec-3-2026) says.
 - A net takes the name of its smallest label. A hole never names a net. The ground net is named `GND` when the scene's `nets` does not give that name to another net. Otherwise it keeps the name it already has, such as `nano__GND` when `nets` uses `GND` for another net, or the name the scene gave this net. A scene can name nets in `nets`, such as `"GND": "nano.GND"`.
 - Nested names flatten for the engine by joining with `__`, so `@nano.D13` is the net `nano__D13`. Names may not contain `__`.
-- A viewer edit goes to the file that holds what it changes. If that file is used more than once, the viewer asks first. A part with no position is placed by the viewer for drawing only, and nothing is written until a person drags it.
-- Two hashes: one over every project file read, which guards writes, and one over the netlist, which says whether the simulation is current.
+- A part with no position is placed by the viewer for drawing only. The viewer writes no file.
 - The ESP32-S3 takes one file param per flash image, `partitions` and `app`. Its ROM is a file in the chip part's folder, named by a file param's `default`.
 
 ## Checking (Nov 4 2026)
 Type checking, linting and runtime diagnostics are separate.
 - `orbe check` type-checks: do the files describe a valid circuit? Every finding is an error. `orbe open` runs it first.
 - `orbe lint` runs `orbe check`, then lint rules that never block, such as a part with no position or an unconnected pin. It includes the engine's static checks, such as a floating net.
-- A part lists the pins its design leaves open in `open`, such as `"open": ["AREF"]` on the Nano and the Uno. `net.floating` is left out for the net of one of those pins while no scene wire reaches it and every other pin on the net, other than a hole, belongs to that part or a part inside it. A hole that only seats that pin, with nothing else in its strip, does not reach the net. A scene wire, another part's pin, or a wire to a hole on the net still warns. `open` does not change the model, so the part format stays 1. A binary that does not know the key refuses the part file.
+- A part lists the pins its design leaves open in `open`, such as `"open": ["AREF"]` on the Nano and the Uno. `net.floating` is left out for the net of one of those pins while no scene wire reaches it and every other pin on the net, other than a hole, belongs to that part or a part inside it. A hole that only seats that pin, with nothing else in its strip, does not reach the net. A scene wire, another part's pin, or a wire to a hole on the net still warns. `open` does not change the model, so it raises no part format, though a binary that does not know the key refuses the part file.
 - A part that holds both a source and a chip, such as a board, runs with nothing wired to it, so lint does not call it unconnected. The rule reads the engine model kinds, not part names.
 - Runtime diagnostics come only from `run`, `step` and `test`.
 - `orbe open` shows type errors and the engine's static warnings.
@@ -113,9 +112,9 @@ Type checking, linting and runtime diagnostics are separate.
 
 ## The uno board (Nov 8 2026)
 - It is drawn as the common CH340G clone, with the ATmega328P in a DIP-28 socket. Its files transcribe connectivity, values by role and measured positions, and they copy no drawing, text or logo. The only licensed source is the CC0 photo of the clone. Arduino's board and schematic files are not used, so every file of the part is MIT OR Apache-2.0.
-- Its bare board is its own `model.py`: the outline, the holes, and a printed pin legend with no names or logos. It holds 21 leaf parts, 50 children in all.
+- Its bare board is its own `model.py`: the outline, the holes, and a printed pin legend with no names or logos. It holds 21 leaf parts, 51 children in all.
 - It runs from USB through F1 and Q1, as the Nano does. 3V3 comes from its LP2985, on the engine's fit. VIN, the barrel jack and the 5 V regulator are not simulated, and a wire to VIN is an error that says so.
-- Q1 is `pmos-fdn340p-sot23` on the engine's `pmos` kind. R15 and R1 (10k placeholders) bias its gate; because VIN, D1 and the 5 V regulator stay out, R15's far end sits on ground rather than VIN, so the divider holds the gate near 2.5 V and USB keeps Q1 on.
+- Q1 is `pmos-fdn340p-sot23`, drawn and not simulated. It never switches on this board, and its device capacitance on the 5 V rail made every pin edge cost the solver extra steps, so a 0.1286 ohm resistor, Q1's own model at this gate drive, carries the USB current in its place. R15 and R1 (10k placeholders) bias its gate; because VIN, D1 and the 5 V regulator stay out, R15's far end sits on ground rather than VIN, so the divider holds the gate near 2.5 V and USB keeps Q1 on.
 - D13 drives the L LED through 1k, as on RobotDyn's board. D13 with its pull-up on then reads low, about 1.45 V. A clone that buffers D13 through an LM358 reads high there.
 - The 16 MHz clock is an HC-49 crystal, as the clone's photo shows. The crystal is not simulated. Its load capacitors are, held at 0 V as the resonator part holds its own, so each clock pin has a DC path.
 - The capacitor on AREF starts where the circuit's DC solution puts it, with no held voltage. A 0 V hold would pull a rail wired to AREF to 0 V at t = 0. AREF with nothing wired to it has no DC path. The part lists `AREF` in `open`, and a hole that only seats the pin does not reach it, as [Checking](#checking-nov-4-2026) says.
@@ -177,16 +176,15 @@ Type checking, linting and runtime diagnostics are separate.
 - `scripts/install.sh` gives its downloads a 15 second connect timeout, three tries, and fails a transfer that stays under 1 byte/s for 30 seconds.
 
 ## Later
-Mates between parts, joints between two parts, importing outside CAD, PCB routing, drawing traces, per-instance placement overrides, and an `orbe lsp` for editors.
+Joints between two parts, importing outside CAD, PCB routing, drawing traces, per-instance placement overrides, an `orbe lsp` for editors, whole-scene screenshots from the CLI, taken from an open viewer or else a Chrome, Chromium or Edge already on the machine, and the ESP32-C3 and the original ESP32. The engine models the ATmega328P and the ESP32-S3 today.
+
+When the viewer edits a scene, an edit goes to the file that holds what it changes, and the viewer asks first if that file is used more than once. A hash over every project file read guards the write, and a hash over the netlist says whether the simulation is current.
 
 ## Repo (Oct 31 2026)
-One private repo for the whole branch: `orbefab/embedded`, since renamed `orbefab/orbe`. The current sim-engine code moves in first, then maker-sandbox, then the rest (Blocks and skills). The sandbox then builds against the current engine instead of a frozen copy.
+One repo, `orbefab/orbe`, holds the engine, the CLI, the viewer, the parts, the Blocks and the skills, so the viewer, the parts and the Blocks always build and run against the engine of the same commit.
 
 ## Parts model (Oct 31 2026)
-Every part (circuit parts, sensors, dev boards) should eventually have its sim model, specs and 3D model, organized together. An inventory of what exists is the next step.
-
-## 3D models (Oct 31 2026)
-The finished models a part needs end up living in this repo with that part.
+A part's engine model, its specs and its 3D model live together in its folder, `parts/<id>/`.
 
 ## Part model scripts (Nov 8 2026)
 A part's 3D model is `parts/<id>/model.py`. The script uses build123d and the helpers in `packages/cad`. The 5 mm and 3 mm outlines live once in `packages/cad`; each colour's `model.py` paints its tint. `scripts/model.sh` builds `<id>.glb` and runs the asset step. Rebuild only the parts you changed. The same bytes on every run are proven on Linux x86_64.
@@ -196,37 +194,22 @@ A part's 3D model is `parts/<id>/model.py`. The script uses build123d and the he
 - Everything is a part, and parts can nest.
 - ICs (e.g. the 328P) are black boxes: the smallest unit, never broken down further.
 - A board is a part built from other parts. To change one, you edit your project's copy of it (see "Catalog and projects").
-- Prior art: sim-all-proto ADR 0010 (parts nest) and the layered-sim Uno/Nano composites. Today's sim-engine board example is flat.
-
-## Complete-part order (Nov 2 2026)
-The first boards taken to complete (sim, specs, 3D):
-1. The nano board, for the first demo (a button and an LED).
-2. The uno board.
-3. The knob (Guition) as its own separate part, which also happens to use an ESP32-S3. It replaces the plain ESP32-S3 dev board in the order.
-4. Then others.
-
-The ESP32-C3 and the original ESP32 come later (sim-engine models only the S3 today).
 
 ## Licensing (Oct 31 2026)
-- The code is under MIT OR Apache-2.0, at the user's option (Nov 2 2026), the same as `orbefab/sim-engine`.
+- The code is under MIT OR Apache-2.0, at the user's option (Nov 2 2026).
 - Part files here (sim models, specs, 3D) use the same license as the code.
 - A third-party file a part carries, such as the ESP32-S3 ROM, keeps its own license. It ships with the upstream license files, unchanged, beside it.
-- Third-party CAD keeps its own license (SO-ARM100 Apache-2.0, Adafruit MIT).
-- The Waveshare Bus Servo Adapter model has no license and can't go public; it would need our own remodel.
+- Third-party CAD keeps its own license. A model with no license does not ship, and its part takes a model of our own.
 
-## Parts catalog timing (Oct 31 2026)
-The old trigger (a second view, a second shell or ~15 parts) is met, since both web and local visualizers are planned. The catalog is designed in the parts-organization investigation and filled as the engine moves in, starting with the nano board.
-
-## Visualizer shells (Oct 31 2026, framework Nov 2 2026)
-A web visualizer (the sandbox) and a local-computer visualizer share one viewer: three.js with React Three Fiber, reusing maker-sandbox's bench.
+## Viewer (Oct 31 2026, framework Nov 2 2026)
+The local page and the site share one viewer, `packages/viewer`: three.js with React Three Fiber.
 - Locally it's a browser tab that the session process serves, with the page built into the CLI. Nothing else installs.
-- In the sandbox the same page runs the engine's session loop in a Web Worker, compiled to WebAssembly.
+- On the site the same viewer runs the session in a Web Worker, compiled to WebAssembly.
 - The viewer's world is Y-up in mm. Parts are authored in their own frame, mm with +Z up, and one mapping converts between the two.
-- Whole-scene screenshots use an open viewer, or else a Chrome, Chromium or Edge already on the machine.
-- The viewer sends input commands only. It can't restart a session. Its edits go to the file that holds what they change (see "Scenes") and show as not simulated until the next open.
+- The viewer sends the CLI's own commands: `press`, `release`, `set`, `play` and `pause`, which change the session, and `get` and `snapshot`, which only read it. It can't restart a session, and it writes no file.
 
 ## No 2D views (Nov 2 2026)
 Parts have no 2D schematic view. The top-down view is a camera on the 3D scene.
 
 ## Engine naming (Nov 1 2026)
-Inside this repo the simulator is just "engine" (perhaps; may change if it clashes with a visualization engine). `orbefab/sim-engine` isn't renamed; it's archived once its code has moved.
+Inside this repo the simulator is the engine: `packages/engine`, the crate `orbe-engine`.
