@@ -311,6 +311,15 @@ impl Live {
     /// real time, and simulated time since play began never passes the wall time. Play ends at
     /// the stop or a fault. Returns the tick's pace while it still plays.
     pub fn tick(&mut self, wall: std::time::Duration) -> Option<Pace> {
+        self.tick_with(wall, &mut |_| {})
+    }
+
+    /// [`Self::tick`], calling `during` after each 1 ms slice it finishes.
+    pub fn tick_with(
+        &mut self,
+        wall: std::time::Duration,
+        during: &mut dyn FnMut(&Progress),
+    ) -> Option<Pace> {
         use crate::viewer::{CATCH_UP, OWED, TICK};
         let open = self.open.as_mut().filter(|open| open.playing)?;
         let due = open.owed.saturating_add(wall);
@@ -319,7 +328,10 @@ impl Live {
         let ps = simulated.as_nanos() as u64 * 1000;
         let length = ps.min(open.stop_ps - open.engine.now().as_ps());
         let step = Step::For(Duration::from_ps(length));
-        let ran = open.step(&step, &mut |_| ControlFlow::Continue(()));
+        let ran = open.step(&step, &mut |progress| {
+            during(progress);
+            ControlFlow::Continue(())
+        });
         open.playing = ran.is_ok() && open.engine.status() == Status::Running;
         if let Ok(Data::Stepped(stepped)) | Err(Data::Stepped(stepped)) =
             ran.map_err(|failed| failed.data)

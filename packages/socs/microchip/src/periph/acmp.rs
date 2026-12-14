@@ -189,6 +189,16 @@ impl Acmp {
         self.next
     }
 
+    /// A reset holds the chip at `cycle`: an output change the synchronizer passed by then is in
+    /// `ACO`, and `ACI` keeps its reset value.
+    pub(crate) fn settle(&mut self, cycle: u64) {
+        if self.aco_due <= cycle {
+            self.aco = self.pending;
+            self.aco_due = u64::MAX;
+            self.next = u64::MAX;
+        }
+    }
+
     /// `ACO` or `ACI` may have changed. The bus forwards the notice.
     pub(crate) fn fire(&mut self, at: u64) {
         if self.aco_due != at {
