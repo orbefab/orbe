@@ -4,7 +4,7 @@
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use orbe_session::viewer::{self, Feed, TICK};
+use orbe_session::viewer::{self, CATCH_UP, Feed, OWED, TICK};
 use orbe_session::{Code, Command, Data, Duration, Files, FrameState, Live, Reading, Reply, State};
 use serde_json::{Value, json};
 
@@ -646,19 +646,147 @@ fn an_open_restarts_the_feed_with_its_scene() {
 }
 
 #[test]
-fn a_tick_runs_at_most_one_tick_of_simulated_time_and_says_its_pace() {
+fn a_tick_runs_at_most_one_tick_and_its_catch_up_and_says_its_pace() {
     let mut live = opened();
     assert!(live.run(&Command::Play).ok());
     let pace = live.tick(TICK * 2).unwrap();
-    assert_eq!(live.sample().unwrap().t_ps, 16_000_000_000);
-    assert_eq!(pace.ratio, 0.5);
+    assert_eq!(live.sample().unwrap().t_ps, 20_000_000_000);
+    assert_eq!(pace.ratio, 0.625);
     let pace = live.tick(TICK / 2).unwrap();
-    assert_eq!(live.sample().unwrap().t_ps, 24_000_000_000);
+    assert_eq!(live.sample().unwrap().t_ps, 40_000_000_000);
+    assert_eq!(pace.ratio, 2.5);
+    let pace = live.tick(TICK).unwrap();
+    assert_eq!(live.sample().unwrap().t_ps, 56_000_000_000);
     assert_eq!(pace.ratio, 1.0);
     let mut feed = Feed::default();
     let frame = feed.now(&live, Some(pace)).into_iter().next().unwrap();
     assert_eq!(frame["ratio"].as_f64(), Some(1.0));
     assert!(frame.get("speed").is_none(), "{frame}");
+}
+
+/// The session's time, in picoseconds.
+fn now_ps(live: &Live) -> u64 {
+    live.sample().unwrap().t_ps
+}
+
+fn ps(wall: std::time::Duration) -> u64 {
+    wall.as_nanos() as u64 * 1000
+}
+
+/// Plays `live` through ticks `wall` apart, and checks after each that play never ran ahead
+/// of the wall time since it began, and that no tick ran more than one tick and its catch-up.
+/// Returns the simulated time over the wall time.
+fn play_through(live: &mut Live, walls: impl IntoIterator<Item = std::time::Duration>) -> f64 {
+    let start = now_ps(live);
+    let mut walled = 0;
+    for wall in walls {
+        let before = now_ps(live);
+        assert!(live.tick(wall).is_some(), "play ended");
+        walled += ps(wall);
+        let after = now_ps(live);
+        assert!(
+            after - before <= ps(TICK + CATCH_UP),
+            "one tick ran {}",
+            after - before
+        );
+        assert!(
+            after - start <= walled,
+            "{} ps ahead of real time",
+            after - start - walled
+        );
+    }
+    (now_ps(live) - start) as f64 / walled as f64
+}
+
+#[test]
+fn a_late_tick_is_made_up_so_play_keeps_real_time() {
+    let mut live = opened();
+    assert!(live.run(&Command::Play).ok());
+    // Ticks that each wake 1 ms late, as on a busy machine, lose nothing.
+    let ms = std::time::Duration::from_millis;
+    let rate = play_through(&mut live, std::iter::repeat_n(ms(17), 59));
+    assert_eq!(rate, 1.0);
+    assert_eq!(now_ps(&live), ps(ms(17 * 59)));
+    // A tick 30 ms late runs one tick and its catch-up, and the next seven on time make up the
+    // rest, so play is back at the wall time.
+    let at = now_ps(&live);
+    let walls = std::iter::once(ms(46)).chain(std::iter::repeat_n(TICK, 7));
+    let rate = play_through(&mut live, walls);
+    assert_eq!(rate, 1.0);
+    assert_eq!(now_ps(&live) - at, ps(ms(46 + 7 * 16)));
+}
+
+#[test]
+fn a_slow_engine_plays_in_slow_motion_and_never_past_real_time() {
+    let mut live = opened();
+    assert!(live.run(&Command::Play).ok());
+    let ms = std::time::Duration::from_millis;
+    // An engine that takes 2.5 times the simulated time it runs: each tick comes as late as
+    // the one before took. Play settles at one tick and its catch-up every 2.5 times as long,
+    // 0.4x.
+    let mut wall = TICK;
+    let start = now_ps(&live);
+    let mut walled = 0;
+    for _ in 0..50 {
+        let before = now_ps(&live);
+        assert!(live.tick(wall).is_some());
+        walled += ps(wall);
+        let ran = now_ps(&live) - before;
+        assert!(ran <= ps(TICK + CATCH_UP), "one tick ran {ran}");
+        assert!(now_ps(&live) - start <= walled);
+        wall = std::time::Duration::from_nanos(ran / 1000 * 5 / 2);
+    }
+    assert_eq!(ps(wall), ps(TICK + CATCH_UP) * 5 / 2);
+    // A stall of a second makes up only `OWED` of it after the tick it delays, then play is on
+    // time again.
+    let at = now_ps(&live);
+    let stall = ms(1000);
+    let ticks = 40;
+    let rate = play_through(
+        &mut live,
+        std::iter::once(stall).chain(std::iter::repeat_n(TICK, ticks)),
+    );
+    assert!(rate < 0.5, "{rate}");
+    assert_eq!(
+        now_ps(&live) - at,
+        ps(TICK + CATCH_UP) + ps(OWED) + ps(TICK) * ticks as u64
+    );
+    // Uneven ticks, some quick and some late, never pass real time.
+    play_through(
+        &mut live,
+        [3, 40, 1, 1, 90, 16, 16, 2, 30, 0, 16, 120, 5, 5, 5, 5]
+            .into_iter()
+            .cycle()
+            .take(200)
+            .map(ms),
+    );
+}
+
+#[test]
+fn a_command_waits_at_most_one_tick_while_play_makes_up_time() {
+    let mut live = opened();
+    assert!(live.run(&Command::Play).ok());
+    // A long stall leaves play the most time it carries to make up.
+    assert!(live.tick(std::time::Duration::from_millis(500)).is_some());
+    let before = now_ps(&live);
+    assert!(live.tick(TICK).is_some());
+    let pressed = live.run(&command("press @btn1"));
+    assert!(pressed.ok(), "{}", pressed.text());
+    assert_eq!(pressed.state, State::Playing);
+    assert_eq!(pressed.t_ps, now_ps(&live));
+    assert_eq!(pressed.t_ps - before, ps(TICK + CATCH_UP));
+}
+
+#[test]
+fn time_owed_does_not_carry_past_a_pause() {
+    let mut live = opened();
+    assert!(live.run(&Command::Play).ok());
+    assert!(live.tick(std::time::Duration::from_millis(500)).is_some());
+    assert!(live.run(&Command::Pause).ok());
+    assert!(live.run(&Command::Play).ok());
+    let before = now_ps(&live);
+    assert!(live.tick(TICK).is_some());
+    assert_eq!(now_ps(&live) - before, ps(TICK));
 }
 
 /// Each catalog part's files by `<id>/<path>`.
