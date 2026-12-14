@@ -77,6 +77,8 @@ export function Card({
         className={`flex shrink-0 select-none items-center gap-1 border-b border-orbe-line px-1.5 py-0.5 text-[11px] text-orbe-muted ${wide ? "cursor-grab active:cursor-grabbing" : ""}`}
         onPointerCancel={end}
         onPointerDown={(event) => {
+          // A narrow header does not capture the pointer, so a release outside it never ends the press.
+          drag.current = null;
           if (event.button !== 0 || (event.target as HTMLElement).closest("button") !== null) return;
           if (wide) event.currentTarget.setPointerCapture(event.pointerId);
           drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moving: false };
