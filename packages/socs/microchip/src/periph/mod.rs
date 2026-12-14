@@ -558,6 +558,16 @@ impl Device {
         }
     }
 
+    /// A reset holds the chip at `cycle`. What a pad changed by then is in the device's levels,
+    /// and no flag it holds at its reset value sets. `aco` is the comparator's settled output.
+    pub(crate) fn settle(&mut self, cycle: u64, aco: bool, clock: &ClockView) {
+        match self {
+            Device::ExtInt(ext) => ext.settle(cycle),
+            Device::Timer(timer) => timer.settle(cycle, aco, clock),
+            _ => {}
+        }
+    }
+
     pub(crate) fn reschedule(&mut self, clock: &ClockView) {
         match self {
             Device::Timer(timer) => timer.reschedule(clock),

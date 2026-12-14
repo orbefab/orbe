@@ -614,13 +614,6 @@ impl Cpu {
             _ => u64::MAX,
         };
         let counters_held = self.counters_held();
-        // An event a device scheduled while a reset held the counters, such as the comparator
-        // taking a pin the host drove at power-on, is behind the bus once they run. It fires
-        // now, as the first tick of a fetching core would fire it, so the coast is not capped
-        // at a cycle already past.
-        if !counters_held {
-            self.bus.fire_overdue();
-        }
         let next = if counters_held {
             u64::MAX
         } else {
