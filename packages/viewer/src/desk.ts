@@ -224,6 +224,12 @@ export function shows(desk: Desk, card: CardId, phone: boolean): boolean {
   return desk.cards[card] !== "closed" && (!phone || phoneCard(desk) === card);
 }
 
+/** What a press on a card's title does. A card the stage has folded for room stays open in the
+ * desk, so the press raises it and its rail comes back. Any other press folds. */
+export function titleAction(stageFolded: boolean): "raise" | "fold" {
+  return stageFolded ? "raise" : "fold";
+}
+
 /** Whether `card`'s chip reads pressed: the card is up and open, folded to its title neither by
  * its own title nor by the stage, whose `folds` are the cards {@link squeezed} and
  * {@link crowded} fold for room. A chip that is not pressed opens and raises its card. */
