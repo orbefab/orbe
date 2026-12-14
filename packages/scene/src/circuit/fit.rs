@@ -5,20 +5,19 @@
 //! each other, the box is a sheet free to sit anywhere between them, in the box or past it. So a
 //! wall 5 mm into a board's edge is 5 mm deep, not half the board's thickness, and a lid 0.1 mm
 //! past a label's face is 0.1 mm deep however wide the lid is. A clash no deeper than
-//! [`MARGIN_MM`] is a touch. A box that one of the case's solids holds all of is inside it.
+//! [`MARGIN_MM`] is a touch. A box the case's solid holds all of is inside it.
 //!
-//! The case is cut into its solids: each closed shell, its triangles joined edge to edge, with
-//! the shells turned inside out that it holds as hollows, and every open shell together as one
-//! more. A box clears the case exactly when it clears each solid, so whether it clashes is exact,
-//! and it is at least as deep as the deepest solid in it. That is its depth, unless two solids
-//! meet the box at that depth and they are not shown to leave room together, when the depth is
-//! a lower bound.
+//! The case is checked only when its triangles are a set of solids: closed shells, each face
+//! turned outward from the solid, no two shells meeting, and a shell inside another only as a
+//! hollow, or as a solid inside a hollow. Anything else is a [`Flaw`], and its fit is not checked.
+//! On such a case each triangle has the solid on one side and air on the other, so where its
+//! surface crosses a box, and whether a point is in it, say exactly where the solid is.
 //!
-//! Whether a pulled-in box clears a solid is exact. The solid's triangles are clipped to it, and
-//! where no surface crosses it, one point shows whether the solid fills it. A point is inside a
-//! solid by the winding number of three rays, so a face drawn twice still counts once. The depth
-//! is halved down to [`DEPTH_TOLERANCE_MM`]. The tests use add, subtract, multiply, divide,
-//! compare and `sqrt`, which IEEE 754 rounds the same on every target.
+//! Whether a pulled-in box clears the case is exact. The case's triangles are clipped to it, and
+//! where no surface crosses it, one point shows whether the solid fills it. A point is inside by
+//! the winding number of three rays. The depth is halved down to [`DEPTH_TOLERANCE_MM`]. The
+//! tests use add, subtract, multiply, divide, compare and `sqrt`, which IEEE 754 rounds the same
+//! on every target.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -39,7 +38,8 @@ const MARGIN_MM: f64 = 0.05;
 const DEPTH_TOLERANCE_MM: f64 = 1e-6;
 
 /// A gap this thin across a sheet, in mm, between two pieces of surface is float noise where two
-/// faces meet, and closes. A float position in metres is good to about 1e-5 mm.
+/// faces meet, and closes. A float position in metres is good to about 1e-5 mm. A shell thinner
+/// than this on average encloses no volume.
 const SEAM_MM: f64 = 1e-4;
 
 /// A body primitive thinner than this along an axis, in mm, is a bare face with no volume, such
@@ -52,6 +52,11 @@ const NO_AREA: f64 = 1e-12;
 
 /// The most triangles a leaf of a mesh's tree holds.
 const LEAF: usize = 8;
+
+/// How far from zero, as a share of the sum of its terms' sizes, a sign test must land to be
+/// trusted. Rounding moves it by under 1e-15 of that, so a sign this close to zero is taken as
+/// zero, and two shells that close are taken to meet.
+const SIGN_TOLERANCE: f64 = 1e-14;
 
 /// glTF's -90 degree turn about X to +Y up, the one transform the root node may carry.
 const TURN: [f64; 4] = [-FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2];
@@ -72,8 +77,7 @@ pub(super) struct Obb {
     half: [f64; 3],
 }
 
-/// Triangles of one solid, with each triangle's bounds kept beside it and a tree of bounds over
-/// them.
+/// Triangles with each triangle's bounds kept beside it and a tree of bounds over them.
 pub(super) struct Mesh {
     tris: Vec<Tri>,
     bound: Vec<Aabb>,
@@ -86,7 +90,7 @@ pub(super) struct Mesh {
 
 /// A printed part's solids, placed.
 pub(super) struct Case {
-    solids: Vec<Mesh>,
+    mesh: Mesh,
 }
 
 #[derive(Clone, Copy)]
@@ -106,10 +110,9 @@ enum Below {
 /// How far a case reaches into a box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Reach {
-    /// How far, in mm, the box's faces must pull in, none further, before it clears each of the
-    /// case's solids. [`exact`] says whether that clears them all together too.
+    /// How far, in mm, the box's faces must pull in, none further, before it clears the case.
     Depth(f64),
-    /// One of the case's solids holds all of the box.
+    /// The case's solid holds all of the box.
     Inside,
 }
 
@@ -142,6 +145,32 @@ pub(super) struct Shape {
     pub(super) tris: Vec<Tri>,
     /// Each kind of thing left out, once, in order.
     pub(super) left: Vec<Left>,
+}
+
+/// Why a printed part's triangles are not a set of solids, so its fit is not checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flaw {
+    /// This many edges are run by one face alone, so the mesh is open there.
+    Open(usize),
+    /// This many edges are run by two faces the same way round, as where one face of a solid is
+    /// turned over.
+    Turned(usize),
+    /// This many edges are run by more than two faces, as where two solids share an edge or a
+    /// face, or a face is drawn twice.
+    Shared(usize),
+    /// A shell encloses no volume.
+    Flat,
+    /// Two shells meet: they touch, or cross.
+    Meet,
+    /// A shell faces inward and is no hollow in a solid.
+    Inward,
+    /// A solid lies in another solid's material.
+    Within,
+}
+
+/// A printed part's triangles, in its own frame, checked to be a set of solids.
+pub(super) struct Solids {
+    tris: Vec<Tri>,
 }
 
 impl Obb {
@@ -204,40 +233,101 @@ pub(super) fn obb_of_node(node: &NodeBox) -> Option<Obb> {
     (finite && thick).then_some(Obb { centre, axis, half })
 }
 
-/// A printed part's triangles, in its own frame, cut into solids.
-pub(super) struct Split {
-    solids: Vec<Vec<Tri>>,
-    /// How many edges lack a partner. A closed mesh walks each edge once each way, so an open
-    /// hole, or a face turned the wrong way, leaves some unpaired.
-    pub(super) open: usize,
-}
-
-/// `local` triangles, in a part's frame, cut into solids.
-pub(super) fn split(local: &[Tri]) -> Split {
-    let (shells, open) = shells(local);
-    Split {
-        solids: solids_of(local, shells),
-        open,
+/// `local` triangles, in a part's frame, as a set of solids, or why they are not one.
+///
+/// A triangle with two corners the same is no face, and a shell whose every triangle has no
+/// area bounds nothing, so both are dropped. Every edge left must be run by exactly two
+/// triangles, one each way round, which cuts the triangles into closed shells. Each shell must
+/// enclose volume and meet no other shell. A shell inside an odd number of others is a hollow
+/// and must face inward; any other must face outward.
+pub(super) fn solids(local: &[Tri]) -> Result<Solids, Flaw> {
+    let mut tris: Vec<Tri> = local.iter().filter(|tri| !repeats(tri)).copied().collect();
+    let mut found = shells(&tris);
+    let bare = |shell: &Vec<usize>, tris: &[Tri]| shell.iter().all(|&at| no_area(&tris[at].p));
+    if found.shells.iter().any(|shell| bare(shell, &tris)) {
+        let mut keep = vec![true; tris.len()];
+        for shell in found.shells.iter().filter(|shell| bare(shell, &tris)) {
+            for &at in shell {
+                keep[at] = false;
+            }
+        }
+        let mut kept = keep.iter();
+        tris.retain(|_| kept.next().copied().unwrap_or(false));
+        found = shells(&tris);
     }
+    if found.open > 0 {
+        return Err(Flaw::Open(found.open));
+    }
+    if found.turned > 0 {
+        return Err(Flaw::Turned(found.turned));
+    }
+    if found.shared > 0 {
+        return Err(Flaw::Shared(found.shared));
+    }
+    let shells: Vec<Vec<Tri>> = found
+        .shells
+        .iter()
+        .map(|shell| shell.iter().map(|&at| tris[at]).collect())
+        .collect();
+    let mut outward = Vec::with_capacity(shells.len());
+    for shell in &shells {
+        let (volume, area) = volume_and_area(shell);
+        if volume.abs().partial_cmp(&(area * SEAM_MM)) != Some(Ordering::Greater) {
+            return Err(Flaw::Flat);
+        }
+        outward.push(volume > 0.0);
+    }
+    if let [true] = outward[..] {
+        return Ok(Solids { tris });
+    }
+    let meshes: Vec<Mesh> = shells.into_iter().map(mesh_of).collect();
+    let bounds: Vec<Aabb> = meshes.iter().map(|mesh| mesh.all).collect();
+    let (tree, order) = grow(&bounds);
+    let near = |bound: &Aabb, visit: &mut dyn FnMut(usize) -> bool| {
+        each_in(&tree, &order, &bounds, |other| !misses(bound, other), visit)
+    };
+    for (at, mesh) in meshes.iter().enumerate() {
+        if near(&mesh.all, &mut |other| {
+            other > at && meet(mesh, &meshes[other])
+        }) {
+            return Err(Flaw::Meet);
+        }
+    }
+    for (at, mesh) in meshes.iter().enumerate() {
+        // No shell meets this one, so any corner of it is inside each shell around it.
+        let corner = mesh.tris[0].p[0];
+        let mut around = 0_usize;
+        let spot = Aabb {
+            min: corner,
+            max: corner,
+        };
+        near(&spot, &mut |other| {
+            if other != at && inside(corner, &meshes[other]) {
+                around += 1;
+            }
+            false
+        });
+        match (outward[at], around.is_multiple_of(2)) {
+            (false, true) => return Err(Flaw::Inward),
+            (true, false) => return Err(Flaw::Within),
+            _ => {}
+        }
+    }
+    Ok(Solids { tris })
 }
 
-/// `split`'s solids placed by `frame`.
-pub(super) fn placed_case(split: &Split, frame: &Frame) -> Case {
+/// `solids` placed by `frame`.
+pub(super) fn placed_case(solids: &Solids, frame: &Frame) -> Case {
     Case {
-        solids: split
-            .solids
-            .iter()
-            .map(|solid| {
-                mesh_of(
-                    solid
-                        .iter()
-                        .map(|tri| Tri {
-                            p: tri.p.map(|point| frame.point(point)),
-                        })
-                        .collect(),
-                )
-            })
-            .collect(),
+        mesh: mesh_of(
+            solids
+                .tris
+                .iter()
+                .map(|tri| Tri {
+                    p: tri.p.map(|point| frame.point(point)),
+                })
+                .collect(),
+        ),
     }
 }
 
@@ -257,48 +347,60 @@ fn mesh_of(tris: Vec<Tri>) -> Mesh {
     }
 }
 
-/// The shells of `tris`, each with whether some edge of it lacks a partner, and how many edges
-/// of them all lack one. Two triangles are in one shell when they share an edge that no other
-/// triangle runs along, one each way round. Two closed shells that share an edge each run it
-/// both ways, so they stay apart.
-fn shells(tris: &[Tri]) -> (Vec<(Vec<usize>, bool)>, usize) {
+/// Whether two corners of `tri` are the same point, so it has one edge, run both ways.
+fn repeats(tri: &Tri) -> bool {
+    let [a, b, c] = tri.p;
+    a == b || b == c || c == a
+}
+
+/// Triangles cut into shells across the edges two of them run one each way, and how many edges
+/// are run otherwise.
+struct Shells {
+    /// Each shell's triangle indices.
+    shells: Vec<Vec<usize>>,
+    /// Edges run by one triangle.
+    open: usize,
+    /// Edges run by two triangles the same way.
+    turned: usize,
+    /// Edges run by more than two triangles.
+    shared: usize,
+}
+
+/// The shells of `tris`: two triangles are in one shell when they share an edge that no other
+/// triangle runs along, one each way round.
+fn shells(tris: &[Tri]) -> Shells {
     // Corners with the same bits are one vertex.
     let key = |point: [f64; 3]| point.map(|component| (component + 0.0).to_bits());
-    let mut corners: Vec<([u64; 3], u32)> = Vec::with_capacity(tris.len() * 3);
+    let mut corners: Vec<([u64; 3], usize)> = Vec::with_capacity(tris.len() * 3);
     for (index, tri) in tris.iter().enumerate() {
         for (corner, point) in tri.p.iter().enumerate() {
-            corners.push((key(*point), (index * 3 + corner) as u32));
+            corners.push((key(*point), index * 3 + corner));
         }
     }
     corners.sort_unstable();
-    let mut vertex = vec![0_u32; corners.len()];
+    let mut vertex = vec![0_usize; corners.len()];
     let mut next = 0;
     for (at, (point, corner)) in corners.iter().enumerate() {
         if at > 0 && corners[at - 1].0 != *point {
             next += 1;
         }
-        vertex[*corner as usize] = next;
+        vertex[*corner] = next;
     }
     drop(corners);
-    // Each edge as its two vertices, lower first, then the triangle, its top bit set when the
-    // triangle runs the edge from the higher vertex.
-    const BACK: u32 = 1 << 31;
-    let mut edges: Vec<(u64, u32)> = Vec::with_capacity(tris.len() * 3);
+    // Each edge as its two vertices, lower first, then the triangle and whether it runs the
+    // edge from the higher vertex.
+    let mut edges: Vec<((usize, usize), usize, bool)> = Vec::with_capacity(tris.len() * 3);
     for index in 0..tris.len() {
         let [a, b, c] = [0, 1, 2].map(|corner| vertex[index * 3 + corner]);
         for (from, to) in [(a, b), (b, c), (c, a)] {
             match from.cmp(&to) {
-                Ordering::Less => edges.push(((from as u64) << 32 | to as u64, index as u32)),
-                Ordering::Greater => {
-                    edges.push(((to as u64) << 32 | from as u64, index as u32 | BACK));
-                }
+                Ordering::Less => edges.push(((from, to), index, false)),
+                Ordering::Greater => edges.push(((to, from), index, true)),
                 Ordering::Equal => {}
             }
         }
     }
     edges.sort_unstable();
-    let way = |edge: &(u64, u32)| if edge.1 & BACK == 0 { 1_i64 } else { -1 };
-    let tri = |edge: &(u64, u32)| (edge.1 & !BACK) as usize;
     let mut parent: Vec<usize> = (0..tris.len()).collect();
     let root = |parent: &mut Vec<usize>, mut at: usize| {
         while parent[at] != at {
@@ -307,117 +409,191 @@ fn shells(tris: &[Tri]) -> (Vec<(Vec<usize>, bool)>, usize) {
         }
         at
     };
-    let groups: Vec<&[(u64, u32)]> = edges.chunk_by(|a, b| a.0 == b.0).collect();
-    let mut open = 0;
-    for group in &groups {
-        if let [one, two] = group
-            && way(one) != way(two)
-        {
-            let (a, b) = (root(&mut parent, tri(one)), root(&mut parent, tri(two)));
-            parent[a.max(b)] = a.min(b);
-        }
-        if group.iter().map(way).sum::<i64>() != 0 {
-            open += 1;
-        }
-    }
-    // An edge is open in a shell when that shell's triangles do not run it as often each way.
-    let mut unpaired = Vec::new();
-    let mut ways: Vec<(usize, i64)> = Vec::new();
-    for group in groups {
-        ways.clear();
-        ways.extend(
-            group
-                .iter()
-                .map(|edge| (root(&mut parent, tri(edge)), way(edge))),
-        );
-        ways.sort_unstable();
-        for same in ways.chunk_by(|a, b| a.0 == b.0) {
-            if same.iter().map(|way| way.1).sum::<i64>() != 0 {
-                unpaired.push(same[0].0);
+    let mut out = Shells {
+        shells: Vec::new(),
+        open: 0,
+        turned: 0,
+        shared: 0,
+    };
+    for group in edges.chunk_by(|a, b| a.0 == b.0) {
+        match group {
+            [_] => out.open += 1,
+            [one, two] if one.2 == two.2 => out.turned += 1,
+            [one, two] => {
+                let (a, b) = (root(&mut parent, one.1), root(&mut parent, two.1));
+                parent[a.max(b)] = a.min(b);
             }
+            _ => out.shared += 1,
         }
     }
     let mut slot = vec![usize::MAX; tris.len()];
-    let mut out: Vec<(Vec<usize>, bool)> = Vec::new();
     for index in 0..tris.len() {
         let top = root(&mut parent, index);
         if slot[top] == usize::MAX {
-            slot[top] = out.len();
-            out.push((Vec::new(), false));
+            slot[top] = out.shells.len();
+            out.shells.push(Vec::new());
         }
-        out[slot[top]].0.push(index);
+        out.shells[slot[top]].push(index);
     }
-    for index in unpaired {
-        let top = root(&mut parent, index);
-        out[slot[top]].1 = true;
-    }
-    (out, open)
+    out
 }
 
-/// `tris` cut into solids. A closed shell that encloses negative volume is a hollow in the
-/// smallest closed shell around it, or a solid of its own, turned inside out, when none is. The
-/// open shells are one more solid.
-fn solids_of(tris: &[Tri], shells: Vec<(Vec<usize>, bool)>) -> Vec<Vec<Tri>> {
-    let mut closed: Vec<(Vec<Tri>, f64)> = Vec::new();
-    let mut open: Vec<Tri> = Vec::new();
-    for (indices, is_open) in shells {
-        let shell: Vec<Tri> = indices.iter().map(|&index| tris[index]).collect();
-        if is_open {
-            open.extend(shell);
-        } else {
-            let volume = signed_volume(&shell);
-            closed.push((shell, volume));
-        }
+/// The volume `tris` enclose, in mm³, below zero for a shell turned inside out, and their area,
+/// in mm². The volume is taken about a corner of the shell, so a shell far from the origin loses
+/// no digits to it.
+fn volume_and_area(tris: &[Tri]) -> (f64, f64) {
+    let Some(first) = tris.first() else {
+        return (0.0, 0.0);
+    };
+    let from = first.p[0];
+    let mut volume = 0.0;
+    let mut area = 0.0;
+    for tri in tris {
+        let [a, b, c] = tri.p.map(|point| sub(point, from));
+        volume += dot(a, cross(b, c));
+        let normal = cross(sub(b, a), sub(c, a));
+        area += dot(normal, normal).sqrt();
     }
-    let mut into: Vec<usize> = (0..closed.len()).collect();
-    if closed.iter().any(|(_, volume)| *volume < 0.0) {
-        let bounds: Vec<Aabb> = closed
-            .iter()
-            .map(|(shell, _)| bounds_of(shell.iter().flat_map(|tri| tri.p)))
-            .collect();
-        // A shell asked about a few times is tried triangle by triangle; one asked about more
-        // gets a tree, which costs about as much to grow as those few tries.
-        let mut asked = vec![0_usize; closed.len()];
-        let mut trees: Vec<Option<Mesh>> = closed.iter().map(|_| None).collect();
-        for (index, (shell, volume)) in closed.iter().enumerate() {
-            if *volume >= 0.0 {
-                continue;
-            }
-            let bound = bounds[index];
-            let [a, b, c] = shell[0].p;
-            let on = [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.0);
-            let mut best: Option<usize> = None;
-            for (at, (holder, size)) in closed.iter().enumerate() {
-                let around = (0..3).all(|k| {
-                    bounds[at].min[k] <= bound.min[k] && bounds[at].max[k] >= bound.max[k]
-                });
-                if *size <= 0.0 || !around || best.is_some_and(|so_far| closed[so_far].1 <= *size) {
-                    continue;
-                }
-                asked[at] += 1;
-                let holds = if asked[at] <= 8 {
-                    winds(on, holder)
-                } else {
-                    inside(on, trees[at].get_or_insert_with(|| mesh_of(holder.clone())))
-                };
-                if holds {
-                    best = Some(at);
+    (volume / 6.0, area / 2.0)
+}
+
+/// Whether some triangle of `a` meets some triangle of `b`, touching or crossing.
+fn meet(a: &Mesh, b: &Mesh) -> bool {
+    if a.tree.is_empty() || b.tree.is_empty() {
+        return false;
+    }
+    let mut stack = vec![(0, 0)];
+    while let Some((i, j)) = stack.pop() {
+        let (x, y) = (&a.tree[i], &b.tree[j]);
+        if misses(&x.bound, &y.bound) {
+            continue;
+        }
+        let size = |bound: &Aabb| (0..3).map(|k| bound.max[k] - bound.min[k]).sum::<f64>();
+        match (x.below, y.below) {
+            (Below::Leaf(from, to), Below::Leaf(on, end)) => {
+                for &p in &a.order[from..to] {
+                    for &q in &b.order[on..end] {
+                        if !misses(&a.bound[p], &b.bound[q]) && touch(&a.tris[p], &b.tris[q]) {
+                            return true;
+                        }
+                    }
                 }
             }
-            if let Some(best) = best {
-                into[index] = best;
+            (Below::Split(low, high), Below::Leaf(..)) => {
+                stack.extend([(low, j), (high, j)]);
+            }
+            (Below::Split(low, high), Below::Split(..)) if size(&x.bound) >= size(&y.bound) => {
+                stack.extend([(low, j), (high, j)]);
+            }
+            (_, Below::Split(low, high)) => {
+                stack.extend([(i, low), (i, high)]);
             }
         }
     }
-    let mut solids: Vec<Vec<Tri>> = vec![Vec::new(); closed.len()];
-    for (index, (shell, _)) in closed.into_iter().enumerate() {
-        solids[into[index]].extend(shell);
+    false
+}
+
+/// Whether the triangles `s` and `t`, each with its edges and inside, share a point. Where the
+/// signs cannot tell, they are taken to.
+fn touch(s: &Tri, t: &Tri) -> bool {
+    if no_area(&s.p) || no_area(&t.p) {
+        return false;
     }
-    solids.retain(|solid| !solid.is_empty());
-    if !open.is_empty() {
-        solids.push(open);
+    // Two triangles that share a point share one on an edge of one of them.
+    let edges = |tri: &Tri| [0, 1, 2].map(|k| (tri.p[k], tri.p[(k + 1) % 3]));
+    edges(s).iter().any(|&(p, q)| crosses(p, q, t))
+        || edges(t).iter().any(|&(p, q)| crosses(p, q, s))
+}
+
+/// Whether the segment from `p` to `q` shares a point with the triangle `tri`.
+fn crosses(p: [f64; 3], q: [f64; 3], tri: &Tri) -> bool {
+    let [a, b, c] = tri.p;
+    let (sp, sq) = (orient(a, b, c, p), orient(a, b, c, q));
+    if sp * sq > 0 {
+        return false;
     }
-    solids
+    if sp == 0 && sq == 0 {
+        // In the triangle's plane: drop the axis its normal leans on most.
+        let normal = cross(sub(b, a), sub(c, a));
+        let drop = (1..3).fold(0, |best, k| {
+            if normal[k].abs() > normal[best].abs() {
+                k
+            } else {
+                best
+            }
+        });
+        let flat = |point: [f64; 3]| {
+            let [u, v] = [(drop + 1) % 3, (drop + 2) % 3];
+            [point[u], point[v]]
+        };
+        return crosses_flat(flat(p), flat(q), [flat(a), flat(b), flat(c)]);
+    }
+    let sides = [orient(p, q, a, b), orient(p, q, b, c), orient(p, q, c, a)];
+    sides.iter().all(|side| *side >= 0) || sides.iter().all(|side| *side <= 0)
+}
+
+/// [`crosses`] in a plane.
+fn crosses_flat(p: [f64; 2], q: [f64; 2], tri: [[f64; 2]; 3]) -> bool {
+    let within = |point: [f64; 2]| {
+        let sides = [0, 1, 2].map(|k| orient_flat(tri[k], tri[(k + 1) % 3], point));
+        sides.iter().all(|side| *side >= 0) || sides.iter().all(|side| *side <= 0)
+    };
+    if within(p) || within(q) {
+        return true;
+    }
+    (0..3).any(|k| segments_meet(p, q, tri[k], tri[(k + 1) % 3]))
+}
+
+/// Whether two segments in a plane share a point.
+fn segments_meet(p: [f64; 2], q: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
+    let on = |from: [f64; 2], to: [f64; 2], point: [f64; 2]| {
+        (0..2).all(|k| point[k] >= from[k].min(to[k]) && point[k] <= from[k].max(to[k]))
+    };
+    let [d1, d2] = [orient_flat(a, b, p), orient_flat(a, b, q)];
+    let [d3, d4] = [orient_flat(p, q, a), orient_flat(p, q, b)];
+    (d1 * d2 < 0 && d3 * d4 < 0)
+        || (d1 == 0 && on(a, b, p))
+        || (d2 == 0 && on(a, b, q))
+        || (d3 == 0 && on(p, q, a))
+        || (d4 == 0 && on(p, q, b))
+}
+
+/// Which side of the plane through `a`, `b` and `c` the point `d` is on, or 0 when it is on it
+/// or too close for rounding to tell.
+fn orient(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> i8 {
+    let (ad, bd, cd) = (sub(a, d), sub(b, d), sub(c, d));
+    let terms = [
+        ad[0] * (bd[1] * cd[2]),
+        -ad[0] * (bd[2] * cd[1]),
+        bd[0] * (cd[1] * ad[2]),
+        -bd[0] * (cd[2] * ad[1]),
+        cd[0] * (ad[1] * bd[2]),
+        -cd[0] * (ad[2] * bd[1]),
+    ];
+    sign_of(&terms)
+}
+
+/// [`orient`] in a plane: which side of the line from `a` to `b` the point `c` is on.
+fn orient_flat(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> i8 {
+    let terms = [
+        (a[0] - c[0]) * (b[1] - c[1]),
+        -(a[1] - c[1]) * (b[0] - c[0]),
+    ];
+    sign_of(&terms)
+}
+
+/// The sign of the sum of `terms`, or 0 when it is within [`SIGN_TOLERANCE`] of their sizes.
+fn sign_of(terms: &[f64]) -> i8 {
+    let sum: f64 = terms.iter().sum();
+    let size: f64 = terms.iter().map(|term| term.abs()).sum();
+    let bound = size * SIGN_TOLERANCE;
+    if sum > bound {
+        1
+    } else if sum < -bound {
+        -1
+    } else {
+        0
+    }
 }
 
 /// A tree of bounds over `bound`: each branch splits its triangles in half along the longest
@@ -479,32 +655,48 @@ fn grow(bound: &[Aabb]) -> (Vec<Branch>, Vec<usize>) {
     (tree, order)
 }
 
-impl Mesh {
-    /// Calls `visit` with each triangle whose bounds `hits` takes.
-    fn each(&self, hits: impl Fn(&Aabb) -> bool, mut visit: impl FnMut(&Tri)) {
-        if self.tree.is_empty() {
-            return;
+/// Calls `visit` with each index whose bounds `hits` takes, in a tree [`grow`] gave, until it
+/// says to stop. Whether it did.
+fn each_in(
+    tree: &[Branch],
+    order: &[usize],
+    bound: &[Aabb],
+    hits: impl Fn(&Aabb) -> bool,
+    mut visit: impl FnMut(usize) -> bool,
+) -> bool {
+    if tree.is_empty() {
+        return false;
+    }
+    let mut stack = vec![0];
+    while let Some(at) = stack.pop() {
+        let branch = &tree[at];
+        if !hits(&branch.bound) {
+            continue;
         }
-        let mut stack = vec![0];
-        while let Some(at) = stack.pop() {
-            let branch = &self.tree[at];
-            if !hits(&branch.bound) {
-                continue;
+        match branch.below {
+            Below::Split(low, high) => {
+                stack.push(high);
+                stack.push(low);
             }
-            match branch.below {
-                Below::Split(low, high) => {
-                    stack.push(high);
-                    stack.push(low);
-                }
-                Below::Leaf(from, to) => {
-                    for &index in &self.order[from..to] {
-                        if hits(&self.bound[index]) {
-                            visit(&self.tris[index]);
-                        }
+            Below::Leaf(from, to) => {
+                for &index in &order[from..to] {
+                    if hits(&bound[index]) && visit(index) {
+                        return true;
                     }
                 }
             }
         }
+    }
+    false
+}
+
+impl Mesh {
+    /// Calls `visit` with each triangle whose bounds `hits` takes.
+    fn each(&self, hits: impl Fn(&Aabb) -> bool, mut visit: impl FnMut(&Tri)) {
+        each_in(&self.tree, &self.order, &self.bound, hits, |index| {
+            visit(&self.tris[index]);
+            false
+        });
     }
 }
 
@@ -512,33 +704,23 @@ impl Mesh {
 /// once its faces pass each other it may sit past them, as a part moves out of the way. A
 /// keepout does not, since its depth is how far the case reaches into the room it keeps.
 pub(super) fn reach(solid: &Obb, case: &Case, slides: bool) -> Option<Reach> {
-    let bound = obb_bounds(solid);
-    if case.solids.iter().all(|mesh| misses(&bound, &mesh.all)) {
+    if misses(&obb_bounds(solid), &case.mesh.all) {
         return None;
     }
-    let fit = Fit::new(solid, case, slides);
-    let margin = fit.together.trial_by(MARGIN_MM);
-    if fit.clears(&margin) {
-        return (!fit.clears_together(&margin)).then_some(Reach::Depth(MARGIN_MM));
+    let clash = Clash::new(solid, &case.mesh, slides);
+    if clash.clears(&clash.trial_by(MARGIN_MM)) {
+        return None;
     }
-    if fit.each.iter().any(Clash::held) {
+    if clash.held() {
         return Some(Reach::Inside);
     }
-    Some(Reach::Depth(fit.depth()))
+    Some(Reach::Depth(clash.depth()))
 }
 
-/// How far `case` reaches into the body `solid`, which it reaches into, counting a body one
+/// How far `case` reaches into the body `solid`, which it reaches into, counting a body the
 /// solid holds: the pull at which the body, its faces past each other, slides out of the case.
 pub(super) fn depth(solid: &Obb, case: &Case) -> f64 {
-    Fit::new(solid, case, true).depth()
-}
-
-/// Whether `depth`, which [`reach`] or [`depth`] gave for `solid`, is all of it: the box pulled in
-/// by it clears the solids together, and not only one by one. When it does not, the case reaches
-/// at least that deep.
-pub(super) fn exact(solid: &Obb, case: &Case, slides: bool, depth: f64) -> bool {
-    let fit = Fit::new(solid, case, slides);
-    fit.clears_together(&fit.together.trial_by(depth))
+    Clash::new(solid, &case.mesh, true).depth()
 }
 
 /// Which faces of the keepout `solid`, each axis's low then high, must pull in by `depth` for it
@@ -546,14 +728,14 @@ pub(super) fn exact(solid: &Obb, case: &Case, slides: bool, depth: f64) -> bool 
 /// pulled only if letting it go back would leave a clash, so the faces named are enough and each
 /// of them is needed.
 pub(super) fn faces(solid: &Obb, case: &Case, depth: f64) -> [[bool; 2]; 3] {
-    let fit = Fit::new(solid, case, false);
+    let clash = Clash::new(solid, &case.mesh, false);
     // A sheet's gap must be wider than a seam, and the depth can sit within one of a face.
     let by = depth + 2.0 * SEAM_MM;
     let mut pull = [[by; 2]; 3];
     for k in 0..3 {
         for side in 0..2 {
             pull[k][side] = 0.0;
-            if !fit.clears(&fit.together.trial(pull)) {
+            if !clash.clears(&clash.trial(pull)) {
                 pull[k][side] = by;
             }
         }
@@ -561,82 +743,13 @@ pub(super) fn faces(solid: &Obb, case: &Case, depth: f64) -> [[bool; 2]; 3] {
     pull.map(|ends| ends.map(|end| end > 0.0))
 }
 
-/// A box and each solid of a case around it, one by one and together.
-struct Fit<'a> {
-    each: Vec<Clash<'a>>,
-    together: Clash<'a>,
-}
-
-impl<'a> Fit<'a> {
-    fn new(solid: &'a Obb, case: &'a Case, slides: bool) -> Self {
-        Fit {
-            each: case
-                .solids
-                .iter()
-                .map(|mesh| Clash::new(solid, vec![mesh], slides))
-                .collect(),
-            together: Clash::new(solid, case.solids.iter().collect(), slides),
-        }
-    }
-
-    /// Whether the box clears every solid as `trial` pulls it in.
-    fn clears(&self, trial: &Trial) -> bool {
-        self.each.iter().all(|clash| clash.clears(trial))
-    }
-
-    fn clears_by(&self, pull: f64) -> bool {
-        self.clears(&self.together.trial_by(pull))
-    }
-
-    /// Whether the box, which clears each solid as `trial` pulls it in, is shown to clear them
-    /// all at once. A box with no sheet, or that meets one solid, does. A sheet that crosses no
-    /// surface of any solid is wholly in or out of each, so with a free axis or two each gap
-    /// between the pieces is tried. With every axis free, it is a point found beside a piece of
-    /// surface and outside every solid.
-    fn clears_together(&self, trial: &Trial) -> bool {
-        if !trial.sheet.contains(&true)
-            || self.each.iter().filter(|clash| clash.meets(trial)).count() < 2
-        {
-            return true;
-        }
-        self.together.clears(trial)
-    }
-
-    /// The least pull that clears every solid.
-    fn depth(&self) -> f64 {
-        let half = self.together.solid.half;
-        let widest = half.iter().fold(0.0_f64, |most, extent| most.max(*extent));
-        let far = self.together.far();
-        // Past twice the largest half size every axis is a sheet free across the box. A body a
-        // solid holds slides out further.
-        let mut short = MARGIN_MM;
-        let mut clear = (2.0 * widest).max(2.0 * MARGIN_MM);
-        while clear < far && !self.clears_by(clear) {
-            short = clear;
-            clear = (2.0 * clear).min(far);
-        }
-        while clear - short > DEPTH_TOLERANCE_MM {
-            let mid = short + (clear - short) * 0.5;
-            if mid <= short || mid >= clear {
-                break;
-            }
-            if self.clears_by(mid) {
-                clear = mid;
-            } else {
-                short = mid;
-            }
-        }
-        clear
-    }
-}
-
-/// A box and solids around it.
+/// A box and the solid around it.
 struct Clash<'a> {
     solid: &'a Obb,
-    meshes: Vec<&'a Mesh>,
+    mesh: &'a Mesh,
     /// Whether a sheet may sit past the box's faces.
     slides: bool,
-    /// The last point in the box's frame asked about, and whether it is in a solid.
+    /// The last point in the box's frame asked about, and whether it is in the solid.
     asked: Cell<Option<([f64; 3], bool)>>,
 }
 
@@ -661,18 +774,17 @@ impl Trial {
 }
 
 impl<'a> Clash<'a> {
-    fn new(solid: &'a Obb, meshes: Vec<&'a Mesh>, slides: bool) -> Self {
+    fn new(solid: &'a Obb, mesh: &'a Mesh, slides: bool) -> Self {
         Clash {
             solid,
-            meshes,
+            mesh,
             slides,
             asked: Cell::new(None),
         }
     }
 
     fn inside(&self, local: [f64; 3]) -> bool {
-        let point = self.solid.world(local);
-        self.meshes.iter().any(|mesh| inside(point, mesh))
+        inside(self.solid.world(local), self.mesh)
     }
 
     /// [`Clash::inside`], kept for the point most recently asked about, which the bisection asks
@@ -721,12 +833,36 @@ impl<'a> Clash<'a> {
         self.trial([[pull; 2]; 3])
     }
 
-    /// A pull past which some axis is a sheet free to sit beyond every solid.
+    /// The least pull that clears the solid.
+    fn depth(&self) -> f64 {
+        let half = self.solid.half;
+        let widest = half.iter().fold(0.0_f64, |most, extent| most.max(*extent));
+        let far = self.far();
+        // Past twice the largest half size every axis is a sheet free across the box. A body the
+        // solid holds slides out further.
+        let mut short = MARGIN_MM;
+        let mut clear = (2.0 * widest).max(2.0 * MARGIN_MM);
+        while clear < far && !self.clears(&self.trial_by(clear)) {
+            short = clear;
+            clear = (2.0 * clear).min(far);
+        }
+        while clear - short > DEPTH_TOLERANCE_MM {
+            let mid = short + (clear - short) * 0.5;
+            if mid <= short || mid >= clear {
+                break;
+            }
+            if self.clears(&self.trial_by(mid)) {
+                clear = mid;
+            } else {
+                short = mid;
+            }
+        }
+        clear
+    }
+
+    /// A pull past which some axis is a sheet free to sit beyond the solid.
     fn far(&self) -> f64 {
-        let Some(all) = union_bounds(&self.meshes.iter().map(|mesh| mesh.all).collect::<Vec<_>>())
-        else {
-            return 2.0 * MARGIN_MM;
-        };
+        let all = self.mesh.all;
         let mut far = f64::INFINITY;
         for (extent, axis) in self.solid.half.iter().zip(&self.solid.axis) {
             let mut out = 0.0_f64;
@@ -765,31 +901,25 @@ impl<'a> Clash<'a> {
         let mut poly = Vec::with_capacity(9);
         let mut spare = Vec::with_capacity(9);
         let done = Cell::new(false);
-        for mesh in &self.meshes {
-            mesh.each(
-                |bound| !done.get() && !misses(&region, bound),
-                |tri| {
-                    if done.get() || no_area(&tri.p) {
-                        return;
-                    }
-                    let local = tri.p.map(|point| self.solid.local(point));
-                    clip(local, &trial.lo, &trial.hi, &mut poly, &mut spare);
-                    if !poly.is_empty() && visit(&poly, &local) {
-                        done.set(true);
-                    }
-                },
-            );
-            if done.get() {
-                break;
-            }
-        }
+        self.mesh.each(
+            |bound| !done.get() && !misses(&region, bound),
+            |tri| {
+                if done.get() || no_area(&tri.p) {
+                    return;
+                }
+                let local = tri.p.map(|point| self.solid.local(point));
+                clip(local, &trial.lo, &trial.hi, &mut poly, &mut spare);
+                if !poly.is_empty() && visit(&poly, &local) {
+                    done.set(true);
+                }
+            },
+        );
         done.get()
     }
 
-    /// Whether the box clears the solids as `trial` pulls it in.
+    /// Whether the box clears the solid as `trial` pulls it in.
     fn clears(&self, trial: &Trial) -> bool {
-        let region = self.region(trial);
-        if self.meshes.iter().all(|mesh| misses(&region, &mesh.all)) {
+        if misses(&self.region(trial), &self.mesh.all) {
             return true;
         }
         let free: Vec<usize> = (0..3).filter(|&k| trial.sheet[k]).collect();
@@ -802,14 +932,7 @@ impl<'a> Clash<'a> {
         }
     }
 
-    /// Whether some surface meets the box `trial` sweeps, or a solid holds its middle.
-    fn meets(&self, trial: &Trial) -> bool {
-        let region = self.region(trial);
-        !self.meshes.iter().all(|mesh| misses(&region, &mesh.all))
-            && (self.pieces(trial, |_, _| true) || self.inside_kept(trial.mid()))
-    }
-
-    /// Whether one solid holds all of the box: a point anywhere in it is in the solid.
+    /// Whether the solid holds all of the box: a point anywhere in it is in the solid.
     fn held(&self) -> bool {
         let half = self.solid.half;
         let whole = Trial {
@@ -820,8 +943,8 @@ impl<'a> Clash<'a> {
         !self.clears(&whole)
     }
 
-    /// One axis `k` is a sheet. A sheet clears where no surface crosses it and no solid fills
-    /// it.
+    /// One axis `k` is a sheet. A sheet clears where no surface crosses it and the solid does
+    /// not fill it.
     fn clears_along(&self, k: usize, trial: &Trial) -> bool {
         let mut spans: Vec<(f64, f64)> = Vec::new();
         self.pieces(trial, |poly, _| {
@@ -856,6 +979,7 @@ impl<'a> Clash<'a> {
                 edges.push((index, from, shadow[(at + 1) % shadow.len()]));
             }
         }
+        inner_edges_out(&shadows, &mut edges);
         edges.sort_unstable_by(|a, b| a.1[0].min(a.2[0]).total_cmp(&b.1[0].min(b.2[0])));
         for (at, &(index, a0, a1)) in edges.iter().enumerate() {
             let right = a0[0].max(a1[0]);
@@ -899,7 +1023,7 @@ impl<'a> Clash<'a> {
     }
 
     /// Every axis is free, so the box is a point that may sit anywhere in `trial`. Where the
-    /// outside of a solid is in there and its middle is not, some of the solid's surface is
+    /// outside of the solid is in there and its middle is not, some of the solid's surface is
     /// beside it, with the outside just off one side of each piece of it.
     fn clears_anywhere(&self, trial: &Trial) -> bool {
         if !self.inside_kept(trial.mid()) {
@@ -915,6 +1039,51 @@ impl<'a> Clash<'a> {
             })
         })
     }
+}
+
+/// Drops from `edges` each edge that shadows on both sides of it share. It lies inside their
+/// union, so no gap ends on it and where it crosses another edge changes no gap. A
+/// surface seen face on is many shadows, and this leaves only its outline.
+fn inner_edges_out(shadows: &[Vec<[f64; 2]>], edges: &mut Vec<(usize, [f64; 2], [f64; 2])>) {
+    let middles: Vec<[f64; 2]> = shadows
+        .iter()
+        .map(|shadow| {
+            let count = shadow.len() as f64;
+            [0, 1].map(|k| shadow.iter().map(|point| point[k]).sum::<f64>() / count)
+        })
+        .collect();
+    let bits = |point: [f64; 2]| point.map(|value| (value + 0.0).to_bits());
+    let mut keyed: Vec<([[u64; 2]; 2], i8, usize)> = edges
+        .iter()
+        .enumerate()
+        .map(|(at, &(index, from, to))| {
+            let (low, high) = if (from[0], from[1]) <= (to[0], to[1]) {
+                (from, to)
+            } else {
+                (to, from)
+            };
+            let middle = middles[index];
+            let terms = [
+                (high[0] - low[0]) * (middle[1] - low[1]),
+                -(high[1] - low[1]) * (middle[0] - low[0]),
+            ];
+            ([bits(low), bits(high)], sign_of(&terms), at)
+        })
+        .collect();
+    keyed.sort_unstable();
+    let mut inner = vec![false; edges.len()];
+    for group in keyed.chunk_by(|a, b| a.0 == b.0) {
+        if group.iter().any(|edge| edge.1 < 0) && group.iter().any(|edge| edge.1 > 0) {
+            for edge in group {
+                inner[edge.2] = true;
+            }
+        }
+    }
+    let mut at = 0;
+    edges.retain(|_| {
+        at += 1;
+        !inner[at - 1]
+    });
 }
 
 /// Whether no ray of the winding test counts `tri`, as when its corners lie on one line.
@@ -933,18 +1102,6 @@ fn unit_normal(tri: &[[f64; 3]; 3]) -> [f64; 3] {
     let normal = cross(sub(b, a), sub(c, a));
     let len = dot(normal, normal).sqrt();
     normal.map(|component| component / len)
-}
-
-fn bounds_of(points: impl Iterator<Item = [f64; 3]>) -> Aabb {
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    for point in points {
-        for k in 0..3 {
-            min[k] = min[k].min(point[k]);
-            max[k] = max[k].max(point[k]);
-        }
-    }
-    Aabb { min, max }
 }
 
 /// The lowest and highest of `values`.
@@ -1014,26 +1171,6 @@ pub(super) fn shown(mm: f64) -> f64 {
     if tenths < 0.1 { 0.1 } else { tenths }
 }
 
-/// Whether `tris` enclose next to no volume for their size, as when every face is drawn both
-/// ways round.
-pub(super) fn encloses_nothing(tris: &[Tri]) -> bool {
-    let volume = signed_volume(tris);
-    let bound: Vec<Aabb> = tris.iter().map(tri_bounds).collect();
-    let Some(all) = union_bounds(&bound) else {
-        return true;
-    };
-    let size: f64 = (0..3).map(|k| all.max[k] - all.min[k]).product();
-    volume.abs().partial_cmp(&(size * 1e-6)) != Some(Ordering::Greater)
-}
-
-/// The volume `tris` enclose, in mm³, below zero for a mesh turned inside out.
-fn signed_volume(tris: &[Tri]) -> f64 {
-    tris.iter()
-        .map(|tri| dot(tri.p[0], cross(tri.p[1], tri.p[2])))
-        .sum::<f64>()
-        / 6.0
-}
-
 /// `poly` becomes `tri`, given in a box's frame, cut to the box from `lo` to `hi`. A cut point
 /// lands exactly on the face it was cut at.
 fn clip(
@@ -1101,20 +1238,6 @@ fn inside(point: [f64; 3], mesh: &Mesh) -> bool {
         }
     }
     votes >= 2
-}
-
-/// [`inside`] for triangles with no tree, each of them tried.
-fn winds(point: [f64; 3], tris: &[Tri]) -> bool {
-    ray_dirs()
-        .into_iter()
-        .filter(|dir| {
-            tris.iter()
-                .filter_map(|tri| crossing(point, *dir, tri))
-                .sum::<i64>()
-                != 0
-        })
-        .count()
-        >= 2
 }
 
 fn ray_dirs() -> [[f64; 3]; 3] {
@@ -1197,7 +1320,15 @@ fn obb_bounds(box_: &Obb) -> Aabb {
 }
 
 fn tri_bounds(tri: &Tri) -> Aabb {
-    bounds_of(tri.p.into_iter())
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for point in tri.p {
+        for k in 0..3 {
+            min[k] = min[k].min(point[k]);
+            max[k] = max[k].max(point[k]);
+        }
+    }
+    Aabb { min, max }
 }
 
 fn union_bounds(boxes: &[Aabb]) -> Option<Aabb> {
@@ -1245,10 +1376,11 @@ pub(super) fn mesh_triangles(glb: &[u8]) -> Result<Shape, Unread> {
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let scene = json.get("scene").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let scene = json.get("scene").map_or(Some(0), whole);
     let roots = json
         .get("scenes")
-        .and_then(|scenes| scenes.get(scene))
+        .zip(scene)
+        .and_then(|(scenes, scene)| scenes.get(scene))
         .and_then(|scene| scene.get("nodes"))
         .and_then(Value::as_array)
         .map(Vec::as_slice)
@@ -1256,7 +1388,8 @@ pub(super) fn mesh_triangles(glb: &[u8]) -> Result<Shape, Unread> {
     let [root] = roots else {
         return Err(Unread::Roots(roots.len()));
     };
-    let Some(root) = root.as_u64().and_then(|index| nodes.get(index as usize)) else {
+    let Some((root_index, root)) = whole(root).and_then(|index| Some((index, nodes.get(index)?)))
+    else {
         return Err(Unread::Roots(0));
     };
     if root.get("mesh").is_some() {
@@ -1265,7 +1398,6 @@ pub(super) fn mesh_triangles(glb: &[u8]) -> Result<Shape, Unread> {
     if !only_turn(root) {
         return Err(Unread::RootTurn);
     }
-    let root_index = roots[0].as_u64().unwrap_or(0) as usize;
     let mut out = Vec::new();
     let mut left = BTreeSet::new();
     let mut stack = Vec::new();
@@ -1319,7 +1451,7 @@ fn push_children(
         return;
     };
     for child in children.iter().rev() {
-        stack.push((child.as_u64().map(|index| index as usize), world, depth));
+        stack.push((whole(child), world, depth));
     }
 }
 
@@ -1365,16 +1497,27 @@ fn glb_parts(glb: &[u8]) -> Option<(Value, &[u8])> {
     if glb.len() < 20 || &glb[..4] != b"glTF" || &glb[16..20] != b"JSON" {
         return None;
     }
-    let json_len = u32::from_le_bytes(glb[12..16].try_into().ok()?) as usize;
-    let json_end = 20 + json_len;
+    let json_len = usize::try_from(u32::from_le_bytes(glb[12..16].try_into().ok()?)).ok()?;
+    let json_end = json_len.checked_add(20)?;
     let json = serde_json::from_slice(glb.get(20..json_end)?).ok()?;
-    if glb.len() < json_end + 8 || &glb[json_end + 4..json_end + 8] != b"BIN\0" {
+    let Some(head) = glb.get(json_end..json_end.saturating_add(8)) else {
+        return Some((json, &[]));
+    };
+    if head.len() < 8 || &head[4..8] != b"BIN\0" {
         return Some((json, &[]));
     }
-    let bin_len = u32::from_le_bytes(glb[json_end..json_end + 4].try_into().ok()?) as usize;
-    let bin_at = json_end + 8;
-    let bin = glb.get(bin_at..bin_at + bin_len).unwrap_or(&[]);
+    let bin_len = usize::try_from(u32::from_le_bytes(head[..4].try_into().ok()?)).ok()?;
+    let bin_at = json_end.checked_add(8)?;
+    let bin = bin_at
+        .checked_add(bin_len)
+        .and_then(|end| glb.get(bin_at..end))
+        .unwrap_or(&[]);
     Some((json, bin))
+}
+
+/// `value` as an index or size, or `None` when it is no whole number or does not fit.
+fn whole(value: &Value) -> Option<usize> {
+    value.as_u64().and_then(|value| usize::try_from(value).ok())
 }
 
 fn emit_mesh(
@@ -1388,7 +1531,7 @@ fn emit_mesh(
     let mirrored = dot(world.column(0), cross(world.column(1), world.column(2))) < 0.0;
     let Some(prims) = json
         .get("meshes")
-        .and_then(|meshes| meshes.get(mesh as usize))
+        .and_then(|meshes| meshes.get(usize::try_from(mesh).ok()?))
         .and_then(|mesh| mesh.get("primitives"))
         .and_then(Value::as_array)
     else {
@@ -1477,28 +1620,27 @@ fn emit_mesh(
 }
 
 fn read_vec3(json: &Value, bin: &[u8], index: u64) -> Option<Vec<[f64; 3]>> {
-    let acc = json.get("accessors")?.get(index as usize)?;
+    let acc = json.get("accessors")?.get(usize::try_from(index).ok()?)?;
     if acc.get("type").and_then(Value::as_str) != Some("VEC3")
         || acc.get("componentType") != Some(&Value::from(5126))
     {
         return None;
     }
-    let count = acc.get("count").and_then(Value::as_u64)? as usize;
-    let (offset, stride) = view_span(json, bin, acc, 12)?;
-    let mut out = Vec::with_capacity(count);
-    for index in 0..count {
-        let at = offset + index * stride;
-        out.push([
-            f32_at(bin, at)? as f64,
-            f32_at(bin, at + 4)? as f64,
-            f32_at(bin, at + 8)? as f64,
-        ]);
-    }
-    Some(out)
+    let (count, offset, stride) = view_span(json, bin, acc, 12)?;
+    (0..count)
+        .map(|index| {
+            let at = offset + index * stride;
+            Some([
+                f32_at(bin, at)? as f64,
+                f32_at(bin, at + 4)? as f64,
+                f32_at(bin, at + 8)? as f64,
+            ])
+        })
+        .collect()
 }
 
 fn read_indices(json: &Value, bin: &[u8], index: u64) -> Option<Vec<u32>> {
-    let acc = json.get("accessors")?.get(index as usize)?;
+    let acc = json.get("accessors")?.get(usize::try_from(index).ok()?)?;
     if acc.get("type").and_then(Value::as_str) != Some("SCALAR") {
         return None;
     }
@@ -1508,39 +1650,56 @@ fn read_indices(json: &Value, bin: &[u8], index: u64) -> Option<Vec<u32>> {
         5125 => 4,
         _ => return None,
     };
-    let count = acc.get("count").and_then(Value::as_u64)? as usize;
-    let (offset, stride) = view_span(json, bin, acc, size)?;
-    let mut out = Vec::with_capacity(count);
-    for index in 0..count {
-        let at = offset + index * stride;
-        let value = match size {
-            1 => *bin.get(at)? as u32,
-            2 => u16::from_le_bytes(bin.get(at..at + 2)?.try_into().ok()?) as u32,
-            _ => u32::from_le_bytes(bin.get(at..at + 4)?.try_into().ok()?),
-        };
-        out.push(value);
-    }
-    Some(out)
+    let (count, offset, stride) = view_span(json, bin, acc, size)?;
+    (0..count)
+        .map(|index| {
+            let at = offset + index * stride;
+            Some(match size {
+                1 => *bin.get(at)? as u32,
+                2 => u16::from_le_bytes(bin.get(at..at + 2)?.try_into().ok()?) as u32,
+                _ => u32::from_le_bytes(bin.get(at..at + 4)?.try_into().ok()?),
+            })
+        })
+        .collect()
 }
 
-fn view_span(json: &Value, bin: &[u8], acc: &Value, packed: usize) -> Option<(usize, usize)> {
+/// An accessor's count, and where its first element starts in `bin` and how far apart its
+/// elements are, each `packed` bytes. `None` unless every element lies in `bin`. A sparse
+/// accessor, which changes some elements after they are read, is not followed.
+fn view_span(
+    json: &Value,
+    bin: &[u8],
+    acc: &Value,
+    packed: usize,
+) -> Option<(usize, usize, usize)> {
+    if acc.get("sparse").is_some() {
+        return None;
+    }
+    let count = whole(acc.get("count")?)?;
     let view = json
         .get("bufferViews")?
-        .get(acc.get("bufferView").and_then(Value::as_u64)? as usize)?;
-    if view.get("buffer").and_then(Value::as_u64).unwrap_or(0) != 0 {
+        .get(whole(acc.get("bufferView")?)?)?;
+    if view.get("buffer").map_or(Some(0), whole)? != 0 {
         return None;
     }
-    let base = view.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize
-        + acc.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let stride = view
-        .get("byteStride")
-        .and_then(Value::as_u64)
-        .map(|stride| stride as usize)
-        .unwrap_or(packed);
-    if stride < packed || base + packed > bin.len() {
+    let base = view
+        .get("byteOffset")
+        .map_or(Some(0), whole)?
+        .checked_add(acc.get("byteOffset").map_or(Some(0), whole)?)?;
+    let stride = view.get("byteStride").map_or(Some(packed), whole)?;
+    if stride < packed {
         return None;
     }
-    Some((base, stride))
+    if count > 0 {
+        let end = (count - 1)
+            .checked_mul(stride)?
+            .checked_add(base)?
+            .checked_add(packed)?;
+        if end > bin.len() {
+            return None;
+        }
+    }
+    Some((count, base, stride))
 }
 
 fn f32_at(bin: &[u8], at: usize) -> Option<f32> {
@@ -1621,51 +1780,35 @@ mod tests {
         4617653344758084403,
     ];
 
+    /// `tris` as a case at the origin. They must be a set of solids.
     fn case_of(tris: &[Tri]) -> Case {
-        placed_case(&split(tris), &here())
+        let solids = solids(tris).unwrap_or_else(|flaw| panic!("not solids: {flaw:?}"));
+        placed_case(&solids, &here())
     }
 
     /// How far a case reaches into a box, as the lint says it.
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Got {
-        Depth(Depth),
+        Depth(f64),
         Inside,
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    struct Depth {
-        mm: f64,
-        at_least: bool,
-    }
-
-    /// [`super::reach`] for a body, which slides, with whether its depth is all of it.
+    /// [`super::reach`] for a body, which slides.
     fn reach(solid: &Obb, case: &Case) -> Option<Got> {
         super::reach(solid, case, true).map(|reach| match reach {
             Reach::Inside => Got::Inside,
-            Reach::Depth(mm) => Got::Depth(Depth {
-                mm,
-                at_least: !exact(solid, case, true, mm),
-            }),
+            Reach::Depth(mm) => Got::Depth(mm),
         })
     }
 
     fn depth(mm: f64) -> Option<Got> {
-        Some(Got::Depth(Depth {
-            mm,
-            at_least: false,
-        }))
-    }
-
-    fn at_least(mm: f64) -> Option<Got> {
-        Some(Got::Depth(Depth { mm, at_least: true }))
+        Some(Got::Depth(mm))
     }
 
     /// Whether `a` and `b` are the same, a depth to within 1e-3 mm.
     fn same(a: Option<Got>, b: Option<Got>) -> bool {
         match (a, b) {
-            (Some(Got::Depth(a)), Some(Got::Depth(b))) => {
-                a.at_least == b.at_least && (a.mm - b.mm).abs() <= 1e-3
-            }
+            (Some(Got::Depth(a)), Some(Got::Depth(b))) => (a - b).abs() <= 1e-3,
             (a, b) => a == b,
         }
     }
@@ -1673,10 +1816,7 @@ mod tests {
     #[test]
     fn the_fit_depth_of_a_wall_in_a_box_has_the_same_bits_on_every_target() {
         let depth = |solid: Obb, case: &Case| match reach(&solid, case) {
-            Some(Got::Depth(Depth {
-                mm,
-                at_least: false,
-            })) => mm,
+            Some(Got::Depth(mm)) => mm,
             other => panic!("{other:?}"),
         };
         let wall = case_of(&solid([0.7, -3.0, -3.0], [3.0, 3.0, 3.0]));
@@ -1710,9 +1850,7 @@ mod tests {
         let graze = case_of(&solid([0.96, -3.0, -3.0], [3.0, 3.0, 3.0]));
         assert_eq!(reach(&cube(), &graze), None);
         let cut = case_of(&solid([0.9, -3.0, -3.0], [3.0, 3.0, 3.0]));
-        assert!(
-            matches!(reach(&cube(), &cut), Some(Got::Depth(depth)) if shown(depth.mm) == 0.1 && !depth.at_least)
-        );
+        assert!(matches!(reach(&cube(), &cut), Some(Got::Depth(mm)) if shown(mm) == 0.1));
     }
 
     #[test]
@@ -1728,23 +1866,89 @@ mod tests {
             assert!(!inside([3.0, 0.0, 0.0], &mesh));
             assert!(!inside([0.0, 1.1, 0.0], &mesh));
         }
-        assert_eq!(split(&one).open, 0);
-        assert_eq!(split(&twice).open, 0);
-        assert_eq!(split(&one[2..]).open, 4);
+        let flaw = |tris: &[Tri]| solids(tris).err();
+        assert_eq!(flaw(&one), None);
+        assert_eq!(flaw(&twice), Some(Flaw::Shared(18)));
+        assert_eq!(flaw(&one[2..]), Some(Flaw::Open(4)));
+        assert_eq!(flaw(&inverted), Some(Flaw::Inward));
         let mut both = one.clone();
         both.extend(inverted);
-        assert!(!encloses_nothing(&one));
-        assert!(encloses_nothing(&both));
+        assert_eq!(flaw(&both), Some(Flaw::Shared(18)));
+        let mut turned = one.clone();
+        turned[0] = reversed(&one[..1])[0];
+        assert_eq!(flaw(&turned), Some(Flaw::Turned(3)));
     }
 
     /// A box from `min` to `max`, in mm.
     type Block = ([f64; 3], [f64; 3]);
 
+    /// The union of `blocks` as one closed mesh. Their faces cut space into a grid of cells,
+    /// and each face between a filled cell and an empty one is drawn, turned out of the filled.
     fn blocks_mesh(blocks: &[Block]) -> Vec<Tri> {
-        blocks
-            .iter()
-            .flat_map(|(min, max)| solid(*min, *max))
-            .collect()
+        let mut lines: [Vec<f64>; 3] = Default::default();
+        for (lo, hi) in blocks {
+            for k in 0..3 {
+                lines[k].extend([lo[k], hi[k]]);
+            }
+        }
+        for line in &mut lines {
+            line.sort_by(f64::total_cmp);
+            line.dedup();
+        }
+        let filled = |cell: [usize; 3]| {
+            let mid = [0, 1, 2].map(|k| (lines[k][cell[k]] + lines[k][cell[k] + 1]) * 0.5);
+            blocks
+                .iter()
+                .any(|(lo, hi)| (0..3).all(|k| lo[k] < mid[k] && mid[k] < hi[k]))
+        };
+        let cells = [0, 1, 2].map(|k| lines[k].len() - 1);
+        let mut tris = Vec::new();
+        for x in 0..cells[0] {
+            for y in 0..cells[1] {
+                for z in 0..cells[2] {
+                    let cell = [x, y, z];
+                    if !filled(cell) {
+                        continue;
+                    }
+                    for k in 0..3 {
+                        for out in [false, true] {
+                            let mut next = cell;
+                            let beside = if out {
+                                next[k] += 1;
+                                next[k] < cells[k] && filled(next)
+                            } else {
+                                next[k] > 0 && {
+                                    next[k] -= 1;
+                                    filled(next)
+                                }
+                            };
+                            if beside {
+                                continue;
+                            }
+                            let (u, v) = ((k + 1) % 3, (k + 2) % 3);
+                            let at = |du: usize, dv: usize| {
+                                let mut point = [0.0; 3];
+                                point[k] = lines[k][cell[k] + usize::from(out)];
+                                point[u] = lines[u][cell[u] + du];
+                                point[v] = lines[v][cell[v] + dv];
+                                point
+                            };
+                            let quad = [at(0, 0), at(1, 0), at(1, 1), at(0, 1)];
+                            let face = [
+                                Tri {
+                                    p: [quad[0], quad[1], quad[2]],
+                                },
+                                Tri {
+                                    p: [quad[0], quad[2], quad[3]],
+                                },
+                            ];
+                            tris.extend(if out { face.to_vec() } else { reversed(&face) });
+                        }
+                    }
+                }
+            }
+        }
+        tris
     }
 
     /// The box with half sizes `half` turned by the rows of `axes` and set at `centre`.
@@ -1845,7 +2049,7 @@ mod tests {
     }
 
     /// A body box, the solid around it as triangles and as blocks, and what [`reach`] should
-    /// give. A lower bound must be no deeper than what the blocks give.
+    /// give, which the blocks must give too.
     struct Clashing {
         what: &'static str,
         body: Block,
@@ -1883,14 +2087,8 @@ mod tests {
             let (min, max) = case.body;
             let got = reach(&obb_of(min, max, &here()), &case_of(&case.tris));
             let blocks = block_reach(min, max, &case.blocks);
-            let truth = match (case.want, blocks) {
-                (Some(Got::Depth(want)), Some(Got::Depth(blocks))) if want.at_least => {
-                    blocks.mm >= want.mm - 1e-3
-                }
-                (want, blocks) => same(want, blocks),
-            };
             assert!(
-                same(got, case.want) && truth,
+                same(got, case.want) && same(blocks, case.want),
                 "{}: mesh {got:?}, blocks {blocks:?}, want {:?}",
                 case.what,
                 case.want
@@ -2067,16 +2265,8 @@ mod tests {
         let plate = obb_of([0.0; 3], [10.0, 10.0, 2.0], &here());
         let case = case_of(&solid([-50.0, -50.0, -10.0], [50.0, 50.0, 2.5]));
         assert_eq!(reach(&plate, &case), Some(Got::Inside));
-        let got = depth_of(&plate, &case);
-        assert!(!got.at_least && (got.mm - 2.5).abs() < 1e-3, "{got:?}");
-    }
-
-    fn depth_of(solid: &Obb, case: &Case) -> Depth {
-        let mm = super::depth(solid, case);
-        Depth {
-            mm,
-            at_least: !exact(solid, case, true, mm),
-        }
+        let got = super::depth(&plate, &case);
+        assert!((got - 2.5).abs() < 1e-3, "{got:?}");
     }
 
     #[test]
@@ -2101,12 +2291,11 @@ mod tests {
             let solid = obb_of(min, max, &here());
             let case = case_of(&blocks_mesh(&blocks));
             let (blocks_say, blocks_slide) = block_fit(min, max, &blocks);
-            let got = depth_of(&solid, &case);
+            let got = super::depth(&solid, &case);
             assert!(
                 reach(&solid, &case) == Some(Got::Inside)
                     && blocks_say == Some(Got::Inside)
-                    && !got.at_least
-                    && (got.mm - slide).abs() <= 1e-3
+                    && (got - slide).abs() <= 1e-3
                     && (blocks_slide - slide).abs() <= 1e-3,
                 "{what}: {got:?}, blocks {blocks_slide}"
             );
@@ -2133,7 +2322,7 @@ mod tests {
     }
 
     #[test]
-    fn closed_solids_that_overlap_clash_as_one_and_are_deep_at_least_as_either() {
+    fn solids_that_overlap_are_not_checked_and_their_union_is() {
         // Two walls through a cube, one along each of two axes, leave its far corner empty.
         let walls = |c: f64| {
             [
@@ -2144,27 +2333,19 @@ mod tests {
         let cube = ([-5.0; 3], [5.0; 3]);
         for c in [0.5, 1.0, 1.5, 2.0, 3.0] {
             let blocks = walls(c);
-            assert_eq!(split(&blocks_mesh(&blocks)).open, 0);
-            check(&[of_blocks("two walls", cube, &blocks, at_least(5.0 + c))]);
+            let apart: Vec<Tri> = blocks.iter().flat_map(|(lo, hi)| solid(*lo, *hi)).collect();
+            assert!(matches!(solids(&apart), Err(Flaw::Meet | Flaw::Shared(_))));
+            check(&[of_blocks("two walls fused", cube, &blocks, depth(5.0 + c))]);
         }
         check(&[
             of_blocks(
-                "a block in two walls that overlap",
+                "a block in two fused walls",
                 ([-4.0; 3], [-3.0; 3]),
                 &walls(2.0),
                 Some(Got::Inside),
             ),
             of_blocks(
-                "a cube the overlap of two walls fills",
-                cube,
-                &[
-                    ([-10.0, -10.0, -10.0], [2.0, 10.0, 10.0]),
-                    ([-1.0, -10.0, -10.0], [10.0, 10.0, 10.0]),
-                ],
-                at_least(7.0),
-            ),
-            of_blocks(
-                "two walls that overlap, 0.3 mm into the cube",
+                "two fused walls 0.3 mm into the cube",
                 cube,
                 &[
                     ([-10.0, -10.0, -10.0], [-4.7, 10.0, 10.0]),
@@ -2173,6 +2354,16 @@ mod tests {
                 depth(0.3),
             ),
         ]);
+        // Fused walls that fill a cube between them hold it, though neither wall does alone, and
+        // it slides out past the far one.
+        let fill = blocks_mesh(&[
+            ([-10.0, -10.0, -10.0], [2.0, 10.0, 10.0]),
+            ([-1.0, -10.0, -10.0], [10.0, 10.0, 10.0]),
+        ]);
+        let body = obb_of(cube.0, cube.1, &here());
+        assert_eq!(reach(&body, &case_of(&fill)), Some(Got::Inside));
+        let slide = super::depth(&body, &case_of(&fill));
+        assert!((slide - 15.0).abs() < 1e-3, "{slide}");
     }
 
     /// A box turned so that its face across `normal`, a unit direction, lies at `at` along it
@@ -2203,52 +2394,236 @@ mod tests {
     }
 
     #[test]
-    fn two_turned_solids_that_overlap_are_never_read_as_filling_a_box_they_leave_open() {
-        // x + y <= sum and y + z <= sum leave the cube's corner open, so it comes clear once a
-        // point past sum / 2 on every axis is in it. Each solid alone takes as long, and the two
-        // together are said to take at least that.
+    fn two_turned_solids_that_overlap_are_not_checked() {
         let r = FRAC_1_SQRT_2;
         let (a, b) = ([r, r, 0.0], [0.0, r, r]);
         let z = [0.0, 0.0, 1.0];
         let y = [0.0, 1.0, 0.0];
-        for (sum, half, sides, flip, want) in [
-            (6.0, 30.0, [z, z], false, "8.0"),
-            (9.0, 8.0, [y, y], true, "9.5"),
-        ] {
+        for (sum, half, sides, flip) in [(6.0, 30.0, [z, z], false), (9.0, 8.0, [y, y], true)] {
             let both = [
                 wall(a, sum * r, half, sides[0], false),
                 wall(b, sum * r, half, sides[1], flip),
             ];
-            assert_eq!(split(&both.concat()).open, 0);
-            let cube = obb_of([-5.0; 3], [5.0; 3], &here());
-            let got = reach(&cube, &case_of(&both.concat()));
-            let mm: f64 = want.parse().expect("a number");
-            assert!(same(got, at_least(mm)), "{sum}: {got:?}");
+            assert_eq!(solids(&both.concat()).err(), Some(Flaw::Meet));
             assert_eq!(
                 scene_of(
                     &mesh_glb(&both),
                     &block(),
                     Some(&body_glb([-5.0; 3], [5.0; 3]))
                 ),
-                vec![format!(
-                    "scene.fit: `block` cuts at least {want} mm into `case`"
-                )]
+                vec![MEET.to_string()]
+            );
+        }
+    }
+
+    const MEET: &str =
+        "scene.fit_unchecked: `case`'s solids touch or overlap, so its fit is not checked";
+
+    /// The lint lines of a case of `tris` around a body from `min` to `max`.
+    fn body_in(tris: Vec<Tri>, min: [f64; 3], max: [f64; 3]) -> Vec<String> {
+        scene_of(&mesh_glb(&[tris]), &block(), Some(&body_glb(min, max)))
+    }
+
+    #[test]
+    fn a_hollow_is_the_hollow_of_the_shell_around_it() {
+        let mut tris = hollow(([-30.0; 3], [30.0; 3]), ([-10.0; 3], [10.0; 3]));
+        // A solid island in the hollow, apart from its walls.
+        tris.extend(solid([-8.0, -3.0, -3.0], [0.0, 3.0, 3.0]));
+        let case = case_of(&tris);
+        let clear = obb_of([2.0, -2.0, -2.0], [8.0, 2.0, 2.0], &here());
+        assert_eq!(reach(&clear, &case), None);
+        let held = obb_of([-7.0, -2.0, -2.0], [-1.0, 2.0, 2.0], &here());
+        assert_eq!(reach(&held, &case), Some(Got::Inside));
+        let wall = obb_of([-25.0, -2.0, -2.0], [-15.0, 2.0, 2.0], &here());
+        assert_eq!(reach(&wall, &case), Some(Got::Inside));
+        // An island that runs into the hollow's wall meets it.
+        let mut boss = hollow(([-30.0; 3], [30.0; 3]), ([-10.0; 3], [10.0; 3]));
+        boss.extend(solid([-12.0, -3.0, -3.0], [0.0, 3.0, 3.0]));
+        assert_eq!(solids(&boss).err(), Some(Flaw::Meet));
+        // A hollow in the island is a hollow again.
+        let mut nested = tris.clone();
+        nested.extend(reversed(&solid([-6.0, -1.0, -1.0], [-2.0, 1.0, 1.0])));
+        let case = case_of(&nested);
+        let void = obb_of([-5.0, -0.5, -0.5], [-3.0, 0.5, 0.5], &here());
+        assert_eq!(reach(&void, &case), None);
+    }
+
+    /// Every flaw a printed case can have, each a case of a separate check that once read it
+    /// as solids, now says it is not checked and gives no other line. The same shapes fused into
+    /// one solid get the exact answer.
+    #[test]
+    fn a_case_that_is_not_a_set_of_solids_is_not_checked() {
+        let unchecked = |why: &str| {
+            vec![format!(
+                "scene.fit_unchecked: `case`{why}, so its fit is not checked"
+            )]
+        };
+        // A hollow box beside a smaller cup whose walls pass through the hollow's walls, with a
+        // body in the hollow's empty air.
+        let mut stolen = hollow(([-30.0; 3], [30.0; 3]), ([-20.0; 3], [20.0; 3]));
+        stolen.extend(blocks_mesh(&[
+            ([-22.0, -22.0, -22.0], [22.0, 22.0, -10.0]),
+            ([-22.0, -22.0, -10.0], [-18.0, 22.0, 22.0]),
+            ([18.0, -22.0, -10.0], [22.0, 22.0, 22.0]),
+            ([-18.0, -22.0, -10.0], [18.0, -18.0, 22.0]),
+            ([-18.0, 18.0, -10.0], [18.0, 22.0, 22.0]),
+        ]));
+        assert_eq!(
+            body_in(stolen, [-5.0, -5.0, 2.0], [5.0, 5.0, 12.0]),
+            vec![MEET.to_string()]
+        );
+        // A hollow box sharing a face with a box beside it.
+        let mut shared = hollow(([-20.0; 3], [20.0; 3]), ([-10.0; 3], [10.0; 3]));
+        shared.extend(solid([20.0, -20.0, -20.0], [40.0, 20.0, 20.0]));
+        assert!(matches!(solids(&shared), Err(Flaw::Shared(_))));
+        let lines = body_in(shared, [-4.0; 3], [4.0; 3]);
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        assert!(
+            lines[0].contains("more than two faces run along"),
+            "{lines:#?}"
+        );
+        // Fused, the cavity is empty air and the box beside is solid.
+        let fused = blocks_mesh(&[
+            ([-20.0, -20.0, -20.0], [40.0, 20.0, -10.0]),
+            ([-20.0, -20.0, 10.0], [40.0, 20.0, 20.0]),
+            ([-20.0, -20.0, -10.0], [40.0, -10.0, 10.0]),
+            ([-20.0, 10.0, -10.0], [40.0, 20.0, 10.0]),
+            ([-20.0, -10.0, -10.0], [-10.0, 10.0, 10.0]),
+            ([10.0, -10.0, -10.0], [40.0, 10.0, 10.0]),
+        ]);
+        assert_eq!(
+            body_in(fused.clone(), [-4.0; 3], [4.0; 3]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            body_in(fused, [25.0, -4.0, -4.0], [33.0, 4.0, 4.0]),
+            vec!["scene.fit: `block` is inside `case`'s solid".to_string()]
+        );
+        // A hollow box with a crack in its outer shell.
+        let mut cracked = hollow(([-30.0; 3], [30.0; 3]), ([-20.0; 3], [20.0; 3]));
+        cracked.remove(0);
+        assert_eq!(
+            body_in(cracked, [-5.0; 3], [5.0; 3]),
+            unchecked("'s mesh is open at 3 edges")
+        );
+        // An L with a box turned inside out across its corner, and a body where both are.
+        let mut l_and_out = blocks_mesh(&[
+            ([0.0; 3], [10.0, 30.0, 30.0]),
+            ([10.0, 0.0, 0.0], [30.0, 30.0, 10.0]),
+        ]);
+        l_and_out.extend(reversed(&solid([5.0; 3], [25.0; 3])));
+        assert_eq!(
+            body_in(l_and_out, [6.0; 3], [9.0; 3]),
+            vec![MEET.to_string()]
+        );
+        // A box turned inside out wholly in a solid is a hollow in it.
+        let mut pocket = solid([0.0; 3], [30.0; 3]);
+        pocket.extend(reversed(&solid([5.0; 3], [25.0; 3])));
+        assert_eq!(body_in(pocket, [6.0; 3], [9.0; 3]), Vec::<String>::new());
+        // A hollow box with every face turned over.
+        let flipped = reversed(&hollow(([-30.0; 3], [30.0; 3]), ([-20.0; 3], [20.0; 3])));
+        let inward = unchecked("'s mesh has a shell that faces inward and is no hollow in a solid");
+        assert_eq!(body_in(flipped, [-5.0; 3], [5.0; 3]), inward);
+        // A box drawn both ways beside a box far off, and a body in the first.
+        let mut doubled = solid([200.0; 3], [210.0; 3]);
+        doubled.extend(solid([0.0; 3], [10.0; 3]));
+        doubled.extend(reversed(&solid([0.0; 3], [10.0; 3])));
+        let lines = body_in(doubled, [2.0; 3], [8.0; 3]);
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        assert!(
+            lines[0].contains("more than two faces run along"),
+            "{lines:#?}"
+        );
+        // Two small boxes far apart are two solids, and a box turned inside out beside one is not.
+        let mut specks = solid([0.0; 3], [1.0; 3]);
+        specks.extend(solid([200.0; 3], [201.0; 3]));
+        assert_eq!(
+            body_in(specks.clone(), [0.25; 3], [0.75; 3]),
+            vec!["scene.fit: `block` is inside `case`'s solid".to_string()]
+        );
+        specks.extend(reversed(&solid([100.0; 3], [101.0; 3])));
+        assert_eq!(body_in(specks, [0.25; 3], [0.75; 3]), inward);
+        // A solid inside another's material.
+        let mut within = solid([0.0; 3], [30.0; 3]);
+        within.extend(solid([5.0; 3], [25.0; 3]));
+        assert_eq!(
+            body_in(within, [6.0; 3], [9.0; 3]),
+            unchecked(" has a solid inside another solid")
+        );
+        // A closed shell of two faces drawn on one another encloses nothing.
+        let mut flat = solid([0.0; 3], [10.0; 3]);
+        let sheet = [[50.0, 0.0, 0.0], [60.0, 0.0, 0.0], [50.0, 10.0, 0.0]];
+        flat.push(Tri { p: sheet });
+        flat.push(Tri {
+            p: [sheet[0], sheet[2], sheet[1]],
+        });
+        assert_eq!(
+            body_in(flat, [2.0; 3], [8.0; 3]),
+            unchecked("'s mesh has a shell that encloses no volume")
+        );
+    }
+
+    #[test]
+    fn two_walls_that_overlap_are_not_checked_and_fused_leave_a_graze_quiet() {
+        // A 0.08 mm cube and a 0.04 mm speck grazed 0.045 and 0.035 mm from two sides.
+        for (half, graze) in [(0.04, 0.045), (0.02, 0.035)] {
+            let face = -half + graze;
+            let blocks = [
+                ([-5.0, -5.0, -5.0], [face, 5.0, 5.0]),
+                ([-6.0, -6.0, -6.0], [6.0, face, 6.0]),
+            ];
+            let apart: Vec<Tri> = blocks.iter().flat_map(|(lo, hi)| solid(*lo, *hi)).collect();
+            assert_eq!(
+                body_in(apart, [-half; 3], [half; 3]),
+                vec![MEET.to_string()]
+            );
+            assert_eq!(
+                body_in(blocks_mesh(&blocks), [-half; 3], [half; 3]),
+                Vec::<String>::new()
+            );
+            let room = part(
+                "block",
+                &format!(
+                    r#""keepouts": {{ "tiny": {{ "box": [[{0}, {0}, {0}], [{1}, {1}, {1}]] }} }}"#,
+                    -half, half
+                ),
+            );
+            assert_eq!(
+                scene_of(&mesh_glb(&[blocks_mesh(&blocks)]), &room, None),
+                Vec::<String>::new()
             );
         }
     }
 
     #[test]
-    fn a_hollow_belongs_to_the_shell_around_it_and_not_a_solid_beside_it() {
-        // A boss of its own runs into the hollow of a box. A body in the hollow clear of the boss
-        // is clear, and one in the boss is inside it.
-        let mut tris = hollow(([-30.0; 3], [30.0; 3]), ([-10.0; 3], [10.0; 3]));
-        tris.extend(solid([-12.0, -3.0, -3.0], [0.0, 3.0, 3.0]));
-        let case = case_of(&tris);
-        assert_eq!(case.solids.len(), 2);
-        let clear = obb_of([2.0, -2.0, -2.0], [8.0, 2.0, 2.0], &here());
-        assert_eq!(reach(&clear, &case), None);
-        let held = obb_of([-8.0, -2.0, -2.0], [-2.0, 2.0, 2.0], &here());
-        assert_eq!(reach(&held, &case), Some(Got::Inside));
+    fn a_body_across_two_halves_of_a_solid_is_inside_once_they_are_fused() {
+        let halves = [
+            ([-50.0; 3], [0.001, 50.0, 50.0]),
+            ([-0.001, -50.0, -50.0], [50.0, 50.0, 50.0]),
+        ];
+        let apart: Vec<Tri> = halves.iter().flat_map(|(lo, hi)| solid(*lo, *hi)).collect();
+        assert_eq!(body_in(apart, [-5.0; 3], [5.0; 3]), vec![MEET.to_string()]);
+        let touching = [
+            ([-50.0; 3], [0.0, 50.0, 50.0]),
+            ([0.0, -50.0, -50.0], [50.0, 50.0, 50.0]),
+        ];
+        let apart: Vec<Tri> = touching
+            .iter()
+            .flat_map(|(lo, hi)| solid(*lo, *hi))
+            .collect();
+        assert!(solids(&apart).is_err());
+        let fused = blocks_mesh(&halves);
+        assert_eq!(
+            body_in(fused.clone(), [-5.0; 3], [5.0; 3]),
+            vec!["scene.fit: `block` is inside `case`'s solid".to_string()]
+        );
+        let body = obb_of([-5.0; 3], [5.0; 3], &here());
+        let slide = super::depth(&body, &case_of(&fused));
+        assert!((slide - 55.0).abs() < 1e-3, "{slide}");
+        let skin = obb_of([-5.0, -5.0, -0.04], [5.0, 5.0, 0.04], &here());
+        assert_eq!(reach(&skin, &case_of(&fused)), Some(Got::Inside));
+        let slide = super::depth(&skin, &case_of(&fused));
+        assert!((slide - 50.04).abs() < 1e-3, "{slide}");
     }
 
     #[test]
@@ -2346,8 +2721,7 @@ mod tests {
                 });
             }
         }
-        assert_eq!(split(&tris).open, 0);
-        assert!(!encloses_nothing(&tris));
+        assert!(solids(&tris).is_ok());
         let body = obb_of([-5.0, -2.0, 0.02], [0.1, 2.0, 0.18], &here());
         let got = reach(&body, &case_of(&tris));
         assert!(same(got, depth(0.1)), "{got:?}");
@@ -2411,8 +2785,7 @@ mod tests {
                 p: [at(a, 15.0), at(c, 15.0), at(b, 15.0)],
             });
         }
-        assert_eq!(split(&tris).open, 0);
-        assert!(!encloses_nothing(&tris));
+        assert!(solids(&tris).is_ok());
         check(&[Clashing {
             what: "one closed L 0.2 mm into two faces of a cube",
             body: ([0.0; 3], [10.0; 3]),
@@ -2789,9 +3162,11 @@ mod tests {
         // boss on one strip stops short of every face. With every face 4 mm in, the floor is
         // over the strips and the end is past the boss.
         let strips = mesh_glb(&[
-            solid([-5.0, -5.0, 2.0], [5.0, 25.0, 4.0]),
+            blocks_mesh(&[
+                ([-5.0, -5.0, 2.0], [5.0, 25.0, 4.0]),
+                ([1.0, 5.0, 4.0], [4.0, 8.0, 4.5]),
+            ]),
             solid([35.0, -5.0, 2.0], [45.0, 25.0, 4.0]),
-            solid([1.0, 5.0, 4.0], [4.0, 8.0, 4.5]),
         ]);
         assert_eq!(
             scene_of(&strips, &room, None),
@@ -2833,39 +3208,30 @@ mod tests {
     }
 
     #[test]
-    fn a_mesh_that_is_not_closed_warns_once() {
+    fn a_mesh_that_is_not_closed_warns_once_and_is_not_checked() {
         let slab = solid([-50.0, -50.0, -10.0], [50.0, 50.0, 10.0]);
         let body = body_glb([0.0; 3], [10.0, 10.0, 5.0]);
         let mut open = slab.clone();
         open.drain(2..4);
-        let lines = scene_of(&mesh_glb(&[open]), &block(), Some(&body));
-        let about_mesh: Vec<_> = lines
-            .iter()
-            .filter(|line| line.contains("mesh is open"))
-            .collect();
-        assert_eq!(about_mesh.len(), 1, "{lines:#?}");
-        assert!(
-            about_mesh[0].starts_with("scene.fit_unchecked: `case`'s mesh is open at 4 edges"),
-            "{lines:#?}"
+        assert_eq!(
+            scene_of(&mesh_glb(&[open]), &block(), Some(&body)),
+            vec![
+                "scene.fit_unchecked: `case`'s mesh is open at 4 edges, so its fit is not checked"
+                    .to_string()
+            ]
         );
-
+        let shared = "scene.fit_unchecked: `case`'s mesh has 18 edges that more than two faces run along, as where two solids share an edge or a face, or a face is drawn twice, so its fit is not checked";
         let mut twice = slab.clone();
         twice.extend(slab.clone());
         assert_eq!(
             scene_of(&mesh_glb(&[twice]), &block(), Some(&body)),
-            vec!["scene.fit: `block` is inside `case`'s solid".to_string()]
+            vec![shared.to_string()]
         );
-
         let mut both = slab.clone();
         both.extend(reversed(&slab));
-        let lines = scene_of(&mesh_glb(&[both]), &block(), Some(&body));
         assert_eq!(
-            lines
-                .iter()
-                .filter(|line| line.contains("encloses no volume"))
-                .count(),
-            1,
-            "{lines:#?}"
+            scene_of(&mesh_glb(&[both]), &block(), Some(&body)),
+            vec![shared.to_string()]
         );
     }
 
@@ -3037,8 +3403,23 @@ mod tests {
         }
         let mut odd = json.clone();
         odd["accessors"][2]["count"] = 2.into();
-        let lines = scene_of(&pack(&odd, bin), &block(), Some(&body));
-        assert!(lines.contains(&unread.to_string()), "{lines:#?}");
+        // Offsets and counts past any length are refused, not added up, and a sparse accessor,
+        // which changes some corners after they are read, is not followed.
+        let mut far = json.clone();
+        far["bufferViews"][0]["byteOffset"] = (u64::MAX - 4).into();
+        let mut many = json.clone();
+        many["accessors"][0]["count"] = u64::MAX.into();
+        let mut strided = json.clone();
+        strided["bufferViews"][0]["byteStride"] = (u64::MAX / 2).into();
+        let mut sparse = json.clone();
+        sparse["accessors"][0]["sparse"] = serde_json::json!({ "count": 1 });
+        for broken in [odd, far, many, strided, sparse] {
+            let lines = scene_of(&pack(&broken, bin), &block(), Some(&body));
+            assert!(lines.contains(&unread.to_string()), "{lines:#?}");
+        }
+        let mut long = pack(&json, bin);
+        long[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(mesh_triangles(&long).err(), Some(Unread::NotGlb));
         assert_eq!(
             scene_with(None, &block(), Some(&body)),
             vec![

@@ -66,8 +66,8 @@ pub enum Lint {
     /// A part's body cuts into a printed part's mesh. Two printed parts are not checked against
     /// each other's bodies.
     Fit,
-    /// A printed part's mesh cannot be read, or is not closed, so its fit is not checked or not
-    /// all of it is.
+    /// A printed part's mesh cannot be read, or is not a set of solids that do not meet, so its
+    /// fit is not checked or not all of it is.
     FitUnchecked,
     /// A wire to a part on a moving joint is drawn at the joint's rest.
     MovingWire,

@@ -752,6 +752,7 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
     }
     let cables = cables(s);
     let mut glbs: BTreeMap<FileId, Option<Result<fit::Shape, fit::Unread>>> = BTreeMap::new();
+    let mut checked: BTreeMap<FileId, Result<fit::Solids, fit::Flaw>> = BTreeMap::new();
     let mut trees = BTreeMap::new();
     let mut boxes = BoxCache::default();
     let shape_hint = "export the printed shape as closed solids under one root node that holds only glTF's -90 degree turn about X";
@@ -797,28 +798,18 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
         let Some(Ok(fit::Shape { tris: local, .. })) = read else {
             continue;
         };
-        let split = fit::split(local);
-        let open = split.open;
-        if open > 0 {
-            out.push(
-                Code::Lint(Lint::FitUnchecked),
-                mesh_span,
-                format!(
-                    "`{mesh_name}`'s mesh is open at {open} edges, so a part inside its solid can go unfound"
-                ),
-                shape_hint.into(),
-            );
-        } else if fit::encloses_nothing(local) {
-            out.push(
-                Code::Lint(Lint::FitUnchecked),
-                mesh_span,
-                format!(
-                    "`{mesh_name}`'s mesh encloses no volume, as when each face is drawn both ways, so a part inside it can go unfound"
-                ),
-                shape_hint.into(),
-            );
-        }
-        let case = fit::placed_case(&split, &Frame::placed(mesh.placement));
+        let solids = match checked
+            .entry(mesh.part.file)
+            .or_insert_with(|| fit::solids(local))
+        {
+            Ok(solids) => solids,
+            Err(flaw) => {
+                let (message, hint) = flawed(mesh_name, *flaw);
+                out.push(Code::Lint(Lint::FitUnchecked), mesh_span, message, hint);
+                continue;
+            }
+        };
+        let case = fit::placed_case(solids, &Frame::placed(mesh.placement));
         for other in &s.placed {
             if other.id == mesh.id {
                 continue;
@@ -862,7 +853,6 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
                     None => continue,
                     Some(fit::Reach::Depth(depth)) => {
                         let shown = fit::shown(depth);
-                        let least = at_least(fit::exact(&solid, &case, false, depth));
                         let (faces, count) = face_names(fit::faces(&solid, &case, depth));
                         let those = if count == 1 {
                             "that face"
@@ -871,10 +861,10 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
                         };
                         (
                             format!(
-                                "`{mesh_name}` reaches {least}{shown:.1} mm in from the {faces} of `{owner}`'s keepout `{name}`"
+                                "`{mesh_name}` reaches {shown:.1} mm in from the {faces} of `{owner}`'s keepout `{name}`"
                             ),
                             format!(
-                                "cut `{mesh_name}` back so none of it is in the keepout within {least}{shown:.1} mm of {those}, rebuild the case from `orbe layout --json`, or move `{owner}`"
+                                "cut `{mesh_name}` back so none of it is in the keepout within {shown:.1} mm of {those}, rebuild the case from `orbe layout --json`, or move `{owner}`"
                             ),
                         )
                     }
@@ -889,15 +879,54 @@ fn mesh_fit(s: &Scope, out: &mut Findings) {
     }
 }
 
-/// "at least " for a depth that is not [`fit::exact`].
-fn at_least(exact: bool) -> &'static str {
-    if exact { "" } else { "at least " }
+/// Why a `fit: "mesh"` part's triangles are not checked, and what to do, as a warning's words.
+fn flawed(name: &str, flaw: fit::Flaw) -> (String, String) {
+    let merge = "fuse the solids that touch or overlap into one solid before export, as a boolean union does";
+    let (why, hint) = match flaw {
+        fit::Flaw::Open(count) => (
+            format!("`{name}`'s mesh is open at {}", edges(count)),
+            "export the printed shape as closed solids",
+        ),
+        fit::Flaw::Turned(count) => (
+            format!(
+                "`{name}`'s mesh has {} where two faces turn opposite ways, as when a face is turned over",
+                edges(count)
+            ),
+            "turn every face of each solid outward before export",
+        ),
+        fit::Flaw::Shared(count) => (
+            format!(
+                "`{name}`'s mesh has {} that more than two faces run along, as where two solids share an edge or a face, or a face is drawn twice",
+                edges(count)
+            ),
+            "fuse solids that share an edge or a face into one solid before export, and draw each face once",
+        ),
+        fit::Flaw::Flat => (
+            format!("`{name}`'s mesh has a shell that encloses no volume"),
+            "export the printed shape as solids, not bare faces",
+        ),
+        fit::Flaw::Meet => (format!("`{name}`'s solids touch or overlap"), merge),
+        fit::Flaw::Inward => (
+            format!("`{name}`'s mesh has a shell that faces inward and is no hollow in a solid"),
+            "turn every face of each solid outward before export",
+        ),
+        fit::Flaw::Within => (format!("`{name}` has a solid inside another solid"), merge),
+    };
+    (format!("{why}, so its fit is not checked"), hint.into())
+}
+
+fn edges(count: usize) -> String {
+    if count == 1 {
+        "1 edge".into()
+    } else {
+        format!("{count} edges")
+    }
 }
 
 /// The line for a part whose body boxes, each with how far the case reaches into it, meet a
 /// printed case. The part is inside the case's solid when each of its boxes is. Otherwise it
 /// cuts as deep as its deepest box, where a box the case holds counts as deep as it must slide
-/// to come out, and at least that deep when any box's depth is not exact.
+/// to come out.
 fn body_clash(
     s: &Scope,
     part: usize,
@@ -913,25 +942,17 @@ fn body_clash(
         let who = s.circuit.insts[part].path.join(".");
         return Some(format!("`{who}` is inside `{mesh_name}`'s solid"));
     }
-    let depths: Vec<(usize, &fit::Obb, f64)> = bodies
+    let (inst, mm) = bodies
         .iter()
         .filter_map(|(inst, body, reach)| match reach {
             None => None,
-            Some(fit::Reach::Depth(depth)) => Some((*inst, body, *depth)),
-            Some(fit::Reach::Inside) => Some((*inst, body, fit::depth(body, case))),
+            Some(fit::Reach::Depth(depth)) => Some((*inst, *depth)),
+            Some(fit::Reach::Inside) => Some((*inst, fit::depth(body, case))),
         })
-        .collect();
-    let &(inst, _, mm) = depths
-        .iter()
-        .reduce(|worst, next| if next.2 > worst.2 { next } else { worst })?;
-    // One box short of exact makes the deepest a lower bound, so the rest need not be asked.
-    let exact = depths
-        .iter()
-        .all(|(_, body, depth)| fit::exact(body, case, true, *depth));
+        .reduce(|worst, next| if next.1 > worst.1 { next } else { worst })?;
     let who = s.circuit.insts[inst].path.join(".");
     Some(format!(
-        "`{who}` cuts {}{:.1} mm into `{mesh_name}`",
-        at_least(exact),
+        "`{who}` cuts {:.1} mm into `{mesh_name}`",
         fit::shown(mm)
     ))
 }
