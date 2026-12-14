@@ -135,6 +135,14 @@ jobs:
           rustup target add aarch64-apple-darwin
           cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
 
+      # `orbe` keeps its live commands behind `cfg(unix)` and answers them with a usage error
+      # elsewhere, while `orbe test` runs everywhere. A build for a target that is not Unix
+      # catches code outside those modules that reaches into them. Its tests are Unix-only.
+      - name: Lint orbe off Unix
+        run: |
+          rustup target add wasm32-wasip1
+          cargo clippy -p orbe --bins --locked --target wasm32-wasip1 -- -D warnings
+
   rust-tests:
     name: rust-tests ${{ matrix.shard }}
     runs-on: ubuntu-24.04
