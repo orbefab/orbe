@@ -892,3 +892,42 @@ fn a_long_test_prints_one_progress_line_to_stderr_unless_json() {
     assert!(json.stderr.is_empty(), "{}", json.stderr);
     assert_eq!(json.json()["ok"], true);
 }
+
+/// `blocks/uno-button-led` with a 10 kohm pull-up from 5V to D6. D6 is the comparator's `AIN0`,
+/// which is on from reset, so the pull-up changes the comparator's output while the Uno's 65 ms
+/// start from reset holds its counters.
+#[test]
+fn an_uno_with_d6_held_high_from_power_on_runs_its_test() {
+    let dir = tempfile::tempdir().unwrap();
+    live::common::copy_dir(
+        &live::common::repo().join("blocks/uno-button-led"),
+        dir.path(),
+    );
+    fs::remove_file(dir.path().join("block.jsonc")).unwrap();
+    live::common::link_parts(dir.path());
+    let scene = dir.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    let text = text
+        .replace(
+            "    \"led1\": { \"type\": \"led-5mm\" },\n",
+            "    \"led1\": { \"type\": \"led-5mm\" },\n    \"r3\": { \"type\": \"resistor-axial\", \"resistance\": \"10k\" },\n",
+        )
+        .replace(
+            "    \"led1\": { \"on\": { \"anode\": \"bb.c26\" } },",
+            "    \"r3\": { \"at\": [-90, 50, 0] },\n    \"led1\": { \"on\": { \"anode\": \"bb.c26\" } },",
+        )
+        .replace(
+            "  \"wires\": [\n",
+            "  \"wires\": [\n    [\"uno.5V\", \"r3.a\"],\n    [\"r3.b\", \"uno.D6\"],\n",
+        );
+    assert_eq!(text.matches("r3").count(), 4, "{text}");
+    fs::write(&scene, text).unwrap();
+
+    let run = orbe(dir.path(), &["test", "--step-timeout", "30s"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("PASS tests/button.test (scene.jsonc)"),
+        "{}",
+        run.stdout
+    );
+}

@@ -2,8 +2,9 @@
 
 use crate::common::{ldi, spin};
 
-use orbe_microchip::{Bootloader, Cpu, PinDrive, Refused, ResetKind, SupplyChannel};
+use orbe_microchip::{Bootloader, Cpu, Level, PinDrive, Port, Refused, ResetKind, SupplyChannel};
 
+const ACSR: u16 = 0x50;
 const MCUSR: u16 = 0x54;
 const WDTCSR: u16 = 0x60;
 const SREG: u16 = 0x5F;
@@ -12,6 +13,7 @@ const SPH: u16 = 0x5E;
 const NOP: u16 = 0x0000;
 const WDRF: u8 = 1 << 3;
 const WDE: u8 = 1 << 3;
+const ACO: u8 = 1 << 5;
 
 /// Table 9-4, `CKSEL0` 1 and `SUT` 11 at 16 MHz: the 16K CK start-up, then 14 CK and 65 ms.
 const START: u64 = 16_384 + 14 + 1_040_000;
@@ -68,6 +70,30 @@ fn optiboot_reaches_the_sketch_26_cycles_after_a_power_on() {
     assert_eq!(stack, [0x3F, 0xF7, 0x3F, 0x05]);
     assert_eq!(cpu.peek(25), 0x18);
     assert_eq!(cpu.peek(SREG), 0x02);
+}
+
+/// The comparator is on from reset (`ACD` 0), so a part that holds `AIN0` (`PD6`) above `AIN1`
+/// (`PD7`) from power-on, such as an LCD data line's pull-up, changes its output while the reset
+/// holds the counters. The start-up still ends on time, and Optiboot still reaches the sketch, on
+/// the Uno's high fuse and the Nano's.
+#[test]
+fn ain0_held_high_through_the_start_from_reset_still_reaches_the_sketch() {
+    for high in [0xDE, 0xDA] {
+        let mut cpu = powered(high, Bootloader::Optiboot, &[NOP; 4]);
+        cpu.drive_pin(Port::D.pin_id(6), Level::High);
+        cpu.run_until(START + 1_000);
+        assert_eq!(
+            cpu.cycles(),
+            START + 1_000,
+            "high fuse {high:#04x}: the core ran to the limit"
+        );
+        assert_ne!(cpu.pc(), 0, "high fuse {high:#04x}: the sketch runs");
+        assert_ne!(
+            cpu.peek(ACSR) & ACO,
+            0,
+            "high fuse {high:#04x}: AIN0 above AIN1"
+        );
+    }
 }
 
 /// The Nano's high fuse `0xDA` puts the reset vector at `0x3C00`, 768 erased words below Optiboot.
