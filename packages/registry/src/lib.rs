@@ -6,6 +6,8 @@
 pub mod budget;
 mod installed;
 mod item;
+mod own_part;
+pub use own_part::{OwnPartProblem, own_part_problem};
 pub mod pattern;
 mod publish;
 
@@ -308,6 +310,17 @@ pub fn build(src: &Path) -> Result<Registry, Error> {
     let manifest = manifest(src)?;
     let parts = folders(src, "parts")?;
     let blocks = folders(src, "blocks")?;
+    for (id, files) in &blocks {
+        match own_part_problem(id, files) {
+            Ok(()) => {}
+            Err(OwnPartProblem::Refused(detail)) => {
+                return Err(Error::Invalid(format!("blocks/{id} {detail}")));
+            }
+            Err(OwnPartProblem::Unread { finding, .. }) => {
+                return Err(Error::Check(vec![*finding]));
+            }
+        }
+    }
     if parts.is_empty() && blocks.is_empty() {
         return Err(Error::Invalid(format!(
             "{} holds no part in parts/ and no Block in blocks/",
@@ -918,15 +931,24 @@ fn block_files_problem(item: &Item) -> Result<(), String> {
     let Item::Block(block) = item else {
         return Ok(());
     };
-    match block
+    let open = own_part::open();
+    let paths: Vec<&str> = block.head.files.iter().map(|f| f.path.as_str()).collect();
+    if let Some(file) = block
         .head
         .files
         .iter()
-        .find(|file| !is_block_file(&file.path))
+        .find(|file| !own_part::ships(&file.path, open))
     {
-        Some(file) => Err(format!(
-            "lists `{}`, and a Block ships only {BLOCK_FILES}",
-            file.path
+        return Err(format!(
+            "lists `{}`, and a {}",
+            file.path,
+            own_part::rule(&file.path, &paths, open)
+        ));
+    }
+    match own_part::loose(&paths) {
+        Some(path) => Err(format!(
+            "lists `{path}`, whose folder holds no part.jsonc, and a Block ships only {}",
+            own_part::shipped(open)
         )),
         None => Ok(()),
     }
@@ -970,6 +992,22 @@ pub fn is_binary(path: &str, bytes: &[u8]) -> bool {
         && BINARY
             .iter()
             .any(|(extensions, starts)| extensions.contains(&extension.as_str()) && starts(bytes))
+}
+
+/// The value a part file or a scene declares, `None` when it does not parse.
+pub(crate) fn declared(text: &str) -> Option<Value> {
+    jsonc_parser::parse_to_serde_value(text, &jsonc_parser::ParseOptions::default())
+        .ok()
+        .flatten()
+}
+
+/// The `format` a part file or a scene declares, `None` when it declares none or does not
+/// parse.
+pub(crate) fn declared_format(text: &str) -> Option<u32> {
+    declared(text)?
+        .get("format")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
 }
 
 /// Why the file at `path`, with `bytes`, is not text a registry serves. Every file but an
@@ -1059,6 +1097,11 @@ fn toml_control_problem(value: &toml::Value) -> Result<(), String> {
 /// The item folders in `src/<kind>/`, by id, each with every published file below it.
 /// Build output is left out. A missing `src/<kind>/` holds none.
 fn folders(src: &Path, kind: &str) -> Result<BTreeMap<String, Folder>, Error> {
+    folders_in(src, kind, own_part::open())
+}
+
+/// [`folders`], in a build that takes a Block's own part folder only if `open`.
+fn folders_in(src: &Path, kind: &str, open: bool) -> Result<BTreeMap<String, Folder>, Error> {
     let dir = src.join(kind);
     let mut found = BTreeMap::new();
     if fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
@@ -1098,19 +1141,35 @@ fn folders(src: &Path, kind: &str) -> Result<BTreeMap<String, Folder>, Error> {
                 clash.describe("")
             )));
         }
+        let paths: Vec<&str> = files.keys().map(String::as_str).collect();
         for rel in files.keys() {
             if let Some(problem) = path_problem(rel) {
                 return Err(Error::Invalid(format!(
                     "{kind}/{id}/{rel} has {problem}, so not every platform can hold it"
                 )));
             }
-            if kind == "blocks" && !is_block_file(rel) {
+            if kind == "blocks" && !own_part::ships(rel, open) {
                 return Err(Error::Invalid(format!(
-                    "{kind}/{id}/{rel} is not a file a Block ships. A Block ships only {BLOCK_FILES}"
+                    "{kind}/{id}/{rel} is not a file a Block ships. A {}",
+                    own_part::rule(rel, &paths, open)
                 )));
             }
             if let Some(problem) = text_problem(rel, &files[rel]) {
                 return Err(Error::Invalid(format!("{kind}/{id}/{rel} {problem}")));
+            }
+        }
+        if kind == "blocks" {
+            if let Some(rel) = own_part::loose(&paths) {
+                return Err(Error::Invalid(format!(
+                    "{kind}/{id}/{rel} is in a folder with no part.jsonc. A Block ships only {}",
+                    own_part::shipped(open)
+                )));
+            }
+            if let Some(rel) = own_part::left_out(&path, &paths) {
+                return Err(Error::Invalid(format!(
+                    "{kind}/{id}/{rel} is not a file a Block ships. A {}",
+                    own_part::HOLDS
+                )));
             }
         }
         found.insert(id, files);

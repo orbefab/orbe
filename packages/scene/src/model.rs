@@ -372,6 +372,16 @@ pub(crate) struct MateDecl {
 }
 
 impl Part {
+    /// The id the part's model and anchors files are named by, and whether those files are
+    /// only beside the part file. A part read by id is named by that id, and a store may hold
+    /// its files. A part read by path at part format 13 is named by its file's `part`.
+    pub(crate) fn model_id(&self) -> (&str, bool) {
+        match &self.mech.model {
+            Some(id) => (id, true),
+            None => (&self.label, false),
+        }
+    }
+
     pub(crate) fn pin(&self, name: &str) -> Option<&Pin> {
         self.pins.iter().find(|p| p.name == name)
     }
@@ -846,6 +856,14 @@ pub(crate) fn decode_part(
                 format!("its pins: {}", part.pin_list()),
             );
         }
+    }
+    if mechanics::READS
+        && format >= mechanics::PART_FORMAT
+        && !is_id(&part.label)
+        && let Some(id) = root.get("part").and_then(Node::str)
+        && is_id(id)
+    {
+        part.mech.model = Some(id.to_string());
     }
     Some(part)
 }

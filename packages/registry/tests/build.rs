@@ -836,6 +836,53 @@ fn a_block_that_holds_a_file_a_block_does_not_ship_does_not_build() {
     build(src.path()).expect("a Block of the files a Block ships builds");
 }
 
+/// A folder of a Block's own part, such as a printed case, ships only with a scene format this
+/// build does not read yet, so this build refuses one as any file a Block does not ship,
+/// whatever the scene's format, the folder's case or what its part file holds.
+#[test]
+fn a_block_with_its_own_part_folder_does_not_build_before_its_scene_format() {
+    for (format, folder, part) in [
+        (
+            1,
+            "case",
+            r#"{ "format": 1, "part": "case", "version": "0.1.0", "title": "Case", "license": "MIT" }"#,
+        ),
+        (
+            5,
+            "case",
+            r#"{ "format": 13, "part": "case", "version": "0.1.0", "title": "Case", "license": "MIT", "fit": "mesh" }"#,
+        ),
+        (1, "case", "{}"),
+        (1, "PARTS", "{}"),
+        (1, "Firmware", "{}"),
+    ] {
+        let src = third_party();
+        let block = src.path().join("blocks/lamp-demo");
+        put(
+            &block,
+            "scene.jsonc",
+            &format!(
+                r#"{{ "format": {format}, "parts": {{ "l1": {{ "type": "lamp" }}, "case": {{ "type": "./{folder}" }} }}, "ground": "l1.a" }}"#
+            ),
+        );
+        put(&block, &format!("{folder}/part.jsonc"), part);
+        put(&block, &format!("{folder}/evil.py"), "import os\n");
+        fs::write(
+            block.join(format!("{folder}/case.glb")),
+            b"glTF\x02\x00\xff\xfe",
+        )
+        .unwrap();
+        let message = invalid(src.path());
+        assert!(
+            message.starts_with(&format!(
+                "blocks/lamp-demo/{folder}/case.glb is not a file a Block ships. A Block ships only block.jsonc,"
+            )),
+            "{format} {folder}: {message}"
+        );
+        assert!(!message.contains("own part"), "{message}");
+    }
+}
+
 /// Text that orbe prints or a project shows holds no control character, written or escaped.
 #[test]
 fn text_with_a_control_character_does_not_build() {

@@ -36,6 +36,19 @@ export interface InstanceBase {
  * the viewer lays it out for drawing only. */
 export interface Instance extends InstanceBase {
   readonly placement: Placement | null;
+  /** The part the scene's `mount` sets it on. `placement` is where it rests. */
+  readonly mount?: MountedOn;
+}
+
+/** The part a scene's `mount` sets a part on, and where on it. */
+export interface MountedOn {
+  /** That part, by its path from the scene joined by dots, such as `servo` or `base.servo`. */
+  readonly on: string;
+  /** The joint of `on` it sits on, whose node carries it as the joint moves. Absent on a
+   * mount. */
+  readonly joint?: string;
+  /** Its frame in `on`'s frame, with each joint of `on` where the model draws it. */
+  readonly frame: Placement;
 }
 
 /** A child of a part, placed by its parent's `layout`. A child the layout leaves out sits at
@@ -126,6 +139,9 @@ export interface PartData {
   /** A board's strips, each the hole pins one clip joins, such as `["a1", "b1", "c1", "d1",
    * "e1"]`. Absent on a part with no holes. */
   readonly strips?: readonly (readonly string[])[];
+  /** `"mesh"` on a printed part, such as a case, that other parts sit inside. It draws
+   * see-through, and wires route through it. */
+  readonly fit?: "mesh";
 }
 
 /** A pin pair. Each end is a pin ref from the scene's top, without the `@`, such as
