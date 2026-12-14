@@ -1436,10 +1436,7 @@ fn emit_mesh(
                 if count % 3 != 0 {
                     left.insert(Left::Unreadable);
                 }
-                indices
-                    .chunks_exact(3)
-                    .map(|three| [three[0], three[1], three[2]])
-                    .collect()
+                indices.as_chunks::<3>().0.to_vec()
             }
             5 => (2..count)
                 .map(|at| {
