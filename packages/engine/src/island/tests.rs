@@ -554,6 +554,80 @@ fn every_turn_found_is_a_turn_on_the_picoseconds_and_none_is_missed() {
     assert!(found >= 4, "the case turns its columns, found {found}");
 }
 
+/// On spans of a 50 ms step from 1 ns to the whole of it, each store leaves the line between its
+/// ends by no more than the bound says, and the split falls strictly inside the span.
+#[test]
+fn a_bend_bounds_each_store_s_departure_from_its_line() {
+    let k = 6;
+    let circuit = rail(k);
+    let x0 = [3.0, 0.5, 4.0, 1.0, 2.5, 0.0];
+    let s0 = circuit.slope(&x0, 0.0);
+    let start = Point {
+        state: &x0,
+        slope: &s0,
+    };
+    let h = 50_000_000_000;
+    let mut island = circuit.island(false);
+    let step = island.step(&circuit.y, h).unwrap();
+    let (x1, slope1) = circuit.land(&step, start, seconds(h));
+    let end = Point {
+        state: &x1,
+        slope: &slope1,
+    };
+    let path = step.path(start, end).unwrap();
+    let limit = [1e-3, 2e-3, 1e-3, 5e-4, 1e-3, 1e-3];
+    let mut bent = 0;
+    for span in [
+        (0, 1_000),
+        (0, h),
+        (1_000_000, 1_000_000_000),
+        (10_000_000, 20_000_000_000),
+        (20_000_000_000, h),
+    ] {
+        let (ratio, split) = path.bend(span, &limit).unwrap();
+        assert!(span.0 < split && split < span.1, "{span:?} {split}");
+        let states = |ps: u64| path.at(ps).unwrap().0;
+        let (from, to) = (states(span.0), states(span.1));
+        let width = (span.1 - span.0) as f64;
+        // Linear and logarithmic in the span, fine where the fast modes act.
+        let grid = (1..2000u64)
+            .map(|n| span.0 + (width * n as f64 / 2000.0) as u64)
+            .chain((0..400).map(|n| span.0 + libm::pow(width, n as f64 / 400.0) as u64));
+        let mut seen = 0.0f64;
+        for ps in grid.filter(|&ps| ps > span.0 && ps < span.1) {
+            let x = states(ps);
+            let share = (ps - span.0) as f64 / width;
+            for i in 0..k {
+                let line = from[i] + (to[i] - from[i]) * share;
+                seen = seen.max((x[i] - line).abs() / limit[i]);
+            }
+        }
+        assert!(
+            seen <= ratio * (1.0 + 1e-9) + 1e-9,
+            "{span:?}: {seen} over the bound {ratio}"
+        );
+        bent += usize::from(ratio > 1.0);
+    }
+    assert!(bent >= 2, "the case bends its spans");
+    let mut block = circuit.island(true);
+    let step = block.step(&circuit.y, h).unwrap();
+    let (x1, slope1) = circuit.land(&step, start, seconds(h));
+    let path = step
+        .path(
+            start,
+            Point {
+                state: &x1,
+                slope: &slope1,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        path.bend((0, h), &limit),
+        None,
+        "the block form has no modes to bound"
+    );
+}
+
 #[test]
 fn the_block_form_finds_the_turns_the_modes_find() {
     let k = 3;

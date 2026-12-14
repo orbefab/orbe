@@ -140,6 +140,11 @@ pub struct RunStats {
     /// Rows solved inside a step to find where a rating turned in it, and their iterations.
     pub rating_probes: u64,
     pub rating_iterations: u64,
+    /// Rows solved inside a rail island's step for its readers, and their iterations.
+    #[cfg(feature = "rail-island")]
+    pub inside_probes: u64,
+    #[cfg(feature = "rail-island")]
+    pub inside_iterations: u64,
     /// How each of `iterations` solved its system: the memo of a linear circuit held it, it
     /// was refactored on kept pivots, factored again with pivoting because a kept pivot failed,
     /// or factored on a fresh column order.

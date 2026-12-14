@@ -23,7 +23,7 @@ use std::cell::{Cell, OnceCell};
 
 use super::block::{Ladder, SAMPLED};
 use super::modes::{self, Modes};
-use super::{Point, dense};
+use super::{Lanes, Point, dense};
 
 /// Where a root is taken to be found, in seconds.
 const RESOLUTION: f64 = 1e-16;
@@ -266,6 +266,80 @@ impl<'s> Path<'s> {
                 ..
             } => ladder.state_at(a, (x0, s0), rate, t),
         }
+    }
+
+    /// How far each store leaves the line between its values at `from_ps` and `to_ps` into the
+    /// step, over `limit` for that store, at most, and a time strictly between the two where
+    /// the store furthest over its limit leaves it most. A mode's slope only rises or only falls,
+    /// so its own departure from its line has one turn, where its slope is the line's, and that
+    /// has a closed form. A store's departure is bounded by the sum of its modes'. `None` in the
+    /// block form, between two picoseconds side by side, or where a value is not finite.
+    pub(crate) fn bend(&self, (from_ps, to_ps): (u64, u64), limit: &[f64]) -> Option<(f64, u64)> {
+        let Inner::Modes {
+            modes,
+            y0,
+            y1,
+            y2,
+            rate,
+        } = &self.form
+        else {
+            return None;
+        };
+        if to_ps <= from_ps.saturating_add(1) || to_ps > self.h_ps {
+            return None;
+        }
+        let k = y0.len();
+        let (a, b) = (seconds(from_ps), seconds(to_ps));
+        let span = b - a;
+        let mut away: Lanes = Lanes::filled(k);
+        let mut at: Lanes = Lanes::filled(k);
+        for m in 0..k {
+            let lambda = modes.lambda[m];
+            let value = |t: f64| {
+                let (_, ramp, bend) = shape(lambda, t);
+                y0[m] + ramp * y1[m] + bend * rate[m]
+            };
+            let (from, to) = (value(a), value(b));
+            let line = (to - from) / span;
+            let (e, ramp, _) = shape(lambda, a);
+            // `y'(a + s) = y'(a) + y''(a) s phi1(-l s)`, which is the line's slope at one `s`.
+            let curve = y2[m] * e;
+            let need = line - (e * y1[m] + ramp * rate[m]);
+            let s = match (curve == 0.0, lambda == 0.0) {
+                (true, _) => 0.5 * span,
+                (false, true) => need / curve,
+                (false, false) => -libm::log1p(-lambda * need / curve) / lambda,
+            };
+            let s = match s.is_finite() && s > 0.0 && s < span {
+                true => s,
+                false => 0.5 * span,
+            };
+            away[m] = (value(a + s) - from - line * s).abs();
+            at[m] = a + s;
+        }
+        let mut worst = (0.0f64, None);
+        for (i, &limit) in limit.iter().enumerate().take(k) {
+            let shares = (0..k).map(|m| modes.out[i * k + m].abs() * away[m]);
+            let total: f64 = shares.clone().sum();
+            let ratio = total / limit;
+            if !ratio.is_finite() {
+                return None;
+            }
+            if ratio > worst.0 {
+                let largest =
+                    shares
+                        .enumerate()
+                        .fold((0, -1.0), |best, (m, share)| match share > best.1 {
+                            true => (m, share),
+                            false => best,
+                        });
+                worst = (ratio, Some(at[largest.0]));
+            }
+        }
+        let split = worst.1.map_or(from_ps + (to_ps - from_ps) / 2, |t| {
+            (libm::round(t * 1e12) as u64).clamp(from_ps + 1, to_ps - 1)
+        });
+        Some((worst.0, split))
     }
 
     /// Every extreme of `column` strictly inside the step, earliest first.

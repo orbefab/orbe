@@ -42,7 +42,7 @@ use std::sync::Arc;
 use orbe_model::Time;
 
 use crate::island::dense::Lu;
-use crate::island::path::Column;
+use crate::island::path::{Column, Path};
 use crate::island::{Before, Error, Form, History, Island, Lanes, Point};
 use crate::lte::{Ranges, Stores};
 use crate::mna::{Layout, Node, Solution, Solver};
@@ -62,6 +62,16 @@ const KEPT_BITS: u32 = 24;
 /// 1e-5, a few of its kept bits, and one whose pin let go of a line or took it moves `Y` by a
 /// tenth of its diagonal or more.
 const MOVED: f64 = 1e-5;
+
+/// The share of its range a member may leave the line between two rows a step's readers take,
+/// [`Rail::inside`]. A BDF2 step held to 1e-7 of a decay's range, `2/9 (lh)^3`, leaves the line
+/// between its ends by `(lh)^2 / 8`, about 1e-5 of it, so the readers take the island's step as
+/// finely as they took BDF2's. At 1e-4 a capacitor's current, which a fast mode bends more than
+/// its voltage, lost 1e-3 of its span in its integral on the DevKitC rail.
+const BEND: f64 = 1e-5;
+
+/// The most rows [`Rail::inside`] takes inside one step.
+const MOST_ROWS: usize = 256;
 
 /// The landings a fit serves before the next refit. A fit that has drifted from the circuit
 /// leaves its misfit in the drive, which the island's error reads, so a stale fit costs steps,
@@ -389,28 +399,37 @@ impl Rail {
             .is_some_and(|step| step.form() == Form::Modes)
     }
 
-    /// The times strictly inside the island's step of `h_ps` from `from` at `at` to `next`
-    /// where a member's voltage turns past both its ends by more than its tolerance, earliest
-    /// first. A ratings sample or the envelope at the ends alone would miss such a turn. Each
-    /// member's range from [`crate::island::Step::reach`] rules most steps out without the
-    /// closed form. Empty without a fit, or where the island's math refuses the step.
-    pub(crate) fn turns(
+    /// The times strictly inside the island's step of `h_ps` from `from` at `at` to `next` where
+    /// the step's readers, the ratings, the envelope and the integrals, take a row as they take
+    /// a landing, earliest first, and whether the step bent. Every one of them reads the rows
+    /// they take as if the circuit moved straight between them, as it does over a short step.
+    ///
+    /// The island's step can be thousands of times longer than BDF2's, and its closed form can
+    /// swing a member far from the line between its ends. Every other reading of the circuit
+    /// moves with the members' states, so a step where some member leaves that line by more than
+    /// [`BEND`] of its range is bent. Its rows split it at the time the member leaves its line
+    /// most, and again in each piece, until no member leaves the line of a piece by more than
+    /// that, or [`MOST_ROWS`] are taken. A step that does not bend takes a row where a member's
+    /// voltage turns past both its ends by more than its tolerance, which the ends would miss.
+    /// Each member's range from [`crate::island::Step::reach`] rules most such turns out without
+    /// the closed form. Empty without a fit, or where the island's math refuses the step.
+    pub(crate) fn inside(
         &self,
         past: &Past,
         (at, from): (Time, &Solution),
         h_ps: u64,
         (next, moved): (&Solution, &[f64]),
         (stores, ranges): (&Stores, &Ranges),
-    ) -> Vec<Time> {
+    ) -> Inside {
         let (Some(island), Some(y)) = (&self.island, past.y.as_deref()) else {
-            return Vec::new();
+            return Inside::default();
         };
         let (state, slope) = self.point(from);
         let (end_state, end_slope) = self.point(next);
         let mut island = island.borrow_mut();
         let k = self.k();
         let Some(step) = island.step(y, h_ps) else {
-            return Vec::new();
+            return Inside::default();
         };
         let start = Point {
             state: &state,
@@ -421,6 +440,24 @@ impl Rail {
             slope: &end_slope,
         };
         let to = Time::from_ps(at.as_ps() + h_ps);
+        let Some(path) = step.path(start, end) else {
+            return Inside::default();
+        };
+        let limit: Lanes = (self.members.iter())
+            .map(|&member| {
+                let (range, tolerance) = stores.range(member, to, next, ranges);
+                BEND * range + tolerance
+            })
+            .collect();
+        let pieces = split(&path, h_ps, &limit);
+        if !pieces.is_empty() {
+            return Inside {
+                at: (pieces.into_iter())
+                    .map(|ps| Time::from_ps(at.as_ps() + ps))
+                    .collect(),
+                bent: true,
+            };
+        }
         let beyond = |m: usize, (lo, hi): (f64, f64)| {
             let (a, b) = (state[m].min(end_state[m]), state[m].max(end_state[m]));
             let past = (a - lo).max(hi - b).max(0.0);
@@ -430,12 +467,6 @@ impl Rail {
         let wide: Vec<usize> = (0..k)
             .filter(|&m| reach.as_ref().is_none_or(|reach| beyond(m, reach[m])))
             .collect();
-        if wide.is_empty() {
-            return Vec::new();
-        }
-        let Some(path) = step.path(start, end) else {
-            return Vec::new();
-        };
         let mut turns: Vec<Time> = wide
             .into_iter()
             .filter_map(|m| Some((m, path.extremes(&Column::state(k, m)?)?)))
@@ -448,7 +479,10 @@ impl Rail {
             .collect();
         turns.sort_unstable();
         turns.dedup();
-        turns
+        Inside {
+            at: turns,
+            bent: false,
+        }
     }
 
     /// The worst member's error over its tolerance, as [`crate::lte::error`] reads a store's,
@@ -491,6 +525,44 @@ impl Rail {
         let apart: Lanes = island.iter().zip(&plain).map(|(a, b)| a - b).collect();
         self.ratio(stores, &apart, at, next, ranges)
     }
+}
+
+/// Where a step's readers take rows inside it, and whether it bent, [`Rail::inside`].
+#[derive(Debug, Default)]
+pub(crate) struct Inside {
+    /// Ascending, strictly inside the step.
+    pub(crate) at: Vec<Time>,
+    pub(crate) bent: bool,
+}
+
+/// The picoseconds into a step of `h_ps` on `path` that split it into pieces on which no member
+/// leaves its line by more than its `limit`, ascending, at most [`MOST_ROWS`]. The piece
+/// furthest over splits first, so a step that needs more rows than that keeps them where its
+/// members bend most.
+fn split(path: &Path<'_>, h_ps: u64, limit: &[f64]) -> Vec<u64> {
+    let mut out = Vec::new();
+    let mut open: Vec<(f64, u64, u64, u64)> = Vec::new();
+    let try_piece = |open: &mut Vec<(f64, u64, u64, u64)>, from: u64, to: u64| {
+        if let Some((ratio, at)) = path.bend((from, to), limit)
+            && ratio > 1.0
+        {
+            open.push((ratio, from, to, at));
+        }
+    };
+    try_piece(&mut open, 0, h_ps);
+    while out.len() < MOST_ROWS {
+        let worst = (0..open.len())
+            .max_by(|&i, &j| (open[i].0.total_cmp(&open[j].0)).then(open[j].1.cmp(&open[i].1)));
+        let Some(worst) = worst else {
+            break;
+        };
+        let (_, from, to, at) = open.swap_remove(worst);
+        out.push(at);
+        try_piece(&mut open, from, at);
+        try_piece(&mut open, at, to);
+    }
+    out.sort_unstable();
+    out
 }
 
 /// Whether `y` is symmetric bit for bit, the only `Y` the island steps on.

@@ -38,6 +38,8 @@ use crate::step::Plan;
 use crate::tran::{Breakpoints, Outcome, Record, Rows};
 use crate::watch::{self, Levels};
 
+#[cfg(feature = "island-check")]
+mod check;
 mod input;
 mod inside;
 pub(crate) mod predict;
@@ -251,7 +253,16 @@ pub(crate) struct Landing {
     /// The rail island's admittance, refitted on the landing's solve.
     #[cfg(feature = "rail-island")]
     y: Option<Vec<f64>>,
+    /// The rows inside the rail island's step its readers take, [`crate::rail::Rail::inside`],
+    /// and whether it bent, when they were solved before it landed.
+    #[cfg(feature = "rail-island")]
+    inside: Option<RowsInside>,
 }
+
+/// The rows inside a rail island's step its readers take, each at its time, and whether the step
+/// bent, [`crate::rail::Inside`].
+#[cfg(feature = "rail-island")]
+type RowsInside = (Vec<(Time, Vec<Finite>)>, bool);
 
 /// What the guards on the switches made of a step.
 pub(crate) struct Guarded {
@@ -553,6 +564,9 @@ pub struct Session {
     /// restart that flips again after a call ran its edges on full physics holds a step before
     /// it.
     delivered: Time,
+    /// What the rail island's check keeps over the run.
+    #[cfg(feature = "island-check")]
+    held: check::Held,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -906,6 +920,8 @@ impl Session {
             switch_log,
             inside: None,
             delivered: Time::ZERO,
+            #[cfg(feature = "island-check")]
+            held: check::Held::default(),
         };
         session.state = session.solved(accepted, None);
         Ok(session)
@@ -2086,6 +2102,8 @@ impl Session {
     /// sent, so the ended session and its folder show the line up to `at`. One on a line that
     /// would miss it ends a run that stopped with that fault instead.
     fn ended(&mut self, at: Time, row: Vec<Finite>, end: End) -> State {
+        #[cfg(feature = "island-check")]
+        self.held.settle();
         let end = match (self.actives.cut(&self.circuit, at), end) {
             (Some(fault), End::Stop) => End::Fault(fault),
             (_, end) => end,
@@ -2297,10 +2315,68 @@ impl Session {
                     let levels = circuit
                         .watches
                         .levels(&converged.iterate.solution, Some(&from.levels));
+                    // The rows inside an island step are solved before it lands, so a watch that
+                    // flips inside it and back cuts it as one that flips at its end does.
+                    #[cfg(feature = "rail-island")]
+                    let (inside, flipped) = match island_error.is_some() && levels == from.levels {
+                        false => (None, None),
+                        true => {
+                            let found = circuit.rail.inside(
+                                &from.island,
+                                (from.at, &from.iterate.solution),
+                                h,
+                                (&converged.iterate.solution, &converged.moved),
+                                (&self.stores, &from.ranges),
+                            );
+                            let mut rows = Vec::new();
+                            let mut flipped = None;
+                            for inner in found.at {
+                                let (solved, solves) = solve_inside(
+                                    circuit,
+                                    &self.solver,
+                                    from,
+                                    cores,
+                                    inner,
+                                    [&from.iterate, &converged.iterate],
+                                    self.budget.row,
+                                );
+                                self.stats.inside_probes += 1;
+                                self.stats.inside_iterations += solves;
+                                let Some(solved) = solved else {
+                                    continue;
+                                };
+                                let flips = circuit
+                                    .watches
+                                    .levels(&solved.iterate.solution, Some(&from.levels));
+                                if flips != from.levels {
+                                    flipped = Some((inner, solved));
+                                    break;
+                                }
+                                if let Ok(row) = observe::row(
+                                    circuit,
+                                    &self.columns,
+                                    &solved.iterate.solution,
+                                    inner,
+                                    Side::Before,
+                                ) {
+                                    rows.push((inner, row));
+                                }
+                            }
+                            match flipped {
+                                None => (Some((rows, found.bent)), None),
+                                Some(flipped) => (None, Some(flipped)),
+                            }
+                        }
+                    };
+                    #[cfg(feature = "rail-island")]
+                    let cut = levels != from.levels || flipped.is_some();
+                    #[cfg(not(feature = "rail-island"))]
                     let cut = levels != from.levels;
                     let (at, converged, levels) = if !cut {
                         (at, converged, levels)
                     } else {
+                        #[cfg(feature = "rail-island")]
+                        let (at, converged) = flipped.unwrap_or((at, converged));
                         let solves = self.solver.solves.total();
                         let located = watch::locate(
                             &circuit.watches,
@@ -2398,6 +2474,8 @@ impl Session {
                         island: island_error,
                         #[cfg(feature = "rail-island")]
                         y,
+                        #[cfg(feature = "rail-island")]
+                        inside,
                     });
                 }
                 Err(Failure::Singular { row }) => {
@@ -2474,6 +2552,10 @@ impl Session {
             None => Vec::new(),
             Some(guarded) => guarded.take(&mut accepted, &mut self.switch_log),
         };
+        // The rows inside an island step that its readers take as they take a landing: the
+        // envelope, the ratings, the inputs and the integrals.
+        #[cfg(feature = "rail-island")]
+        let solved_inside = landing.inside.take();
         let span = Span {
             circuit: &self.circuit,
             columns: &self.columns,
@@ -2484,13 +2566,13 @@ impl Session {
             to: &landing,
             probes: Cell::new(Probes::default()),
         };
-        // The rows where an island store turns inside the step, which the envelope and the
-        // ratings sample as they sample a landing.
+        // A step a watch cut short takes its rows here.
         #[cfg(feature = "rail-island")]
-        let turns: Vec<(Time, Vec<Finite>)> = match landing.island {
-            None => Vec::new(),
-            Some(_) => (self.circuit.rail)
-                .turns(
+        let (turns, bent): RowsInside = match (landing.island, solved_inside) {
+            (None, _) => (Vec::new(), false),
+            (Some(_), Some(inside)) => inside,
+            (Some(_), None) => {
+                let inside = self.circuit.rail.inside(
                     &accepted.island,
                     (accepted.at, &accepted.iterate.solution),
                     landing.at.as_ps() - accepted.at.as_ps(),
@@ -2499,16 +2581,24 @@ impl Session {
                         &landing.converged.moved,
                     ),
                     (&self.stores, &accepted.ranges),
-                )
-                .into_iter()
-                .filter_map(|at| match span.probe(at) {
-                    Probed::Solved(row) => Some((at, row)),
-                    Probed::Interpolated(_) => None,
-                })
-                .collect(),
+                );
+                let rows = (inside.at.into_iter())
+                    .filter_map(|at| match span.probe(at) {
+                        Probed::Solved(row) => Some((at, row)),
+                        Probed::Interpolated(_) => None,
+                    })
+                    .collect();
+                (rows, inside.bent)
+            }
         };
         #[cfg(not(feature = "rail-island"))]
         let turns: Vec<(Time, Vec<Finite>)> = Vec::new();
+        #[cfg(feature = "rail-island")]
+        {
+            let inside = span.probes.take();
+            self.stats.inside_probes += inside.rows;
+            self.stats.inside_iterations += inside.iterations;
+        }
         let landed = match &mut self.record {
             Some(record) => record.landed(&span, &turns),
             None => Ok(()),
@@ -2523,43 +2613,75 @@ impl Session {
         // accepted chip states. A rating that turned inside the step finds where in rows solved
         // there.
         let mut rows = SpanRows::new(&span);
+        #[cfg(feature = "island-check")]
+        let before = self.ratings.clone();
         #[cfg(feature = "rail-island")]
-        for (at, row) in &turns {
+        for (at, row) in turns
+            .iter()
+            .map(|(at, row)| (*at, &row[..]))
+            .chain([(landing.at, &landing.row[..])])
+        {
             self.ratings.sample_temperatures(
-                *at,
+                at,
                 row,
                 self.circuit.netlist.world(),
                 Some(&mut rows),
             );
-            self.ratings
-                .sample_in(*at, row, self.actives.cores(), &accepted.chips, &mut rows);
-            rows.after = Some((*at, row));
+            let (cores, chips) = (self.actives.cores(), &accepted.chips[..]);
+            match bent {
+                true => self.ratings.sample_along(at, row, cores, chips, &mut rows),
+                false => self.ratings.sample_in(at, row, cores, chips, &mut rows),
+            }
+            if at < landing.at {
+                rows.after = Some((at, row));
+            }
         }
-        self.ratings.sample_temperatures(
-            landing.at,
-            &landing.row,
-            self.circuit.netlist.world(),
-            Some(&mut rows),
-        );
-        self.ratings.sample_in(
-            landing.at,
-            &landing.row,
-            self.actives.cores(),
-            &accepted.chips,
-            &mut rows,
-        );
+        #[cfg(not(feature = "rail-island"))]
+        {
+            self.ratings.sample_temperatures(
+                landing.at,
+                &landing.row,
+                self.circuit.netlist.world(),
+                Some(&mut rows),
+            );
+            self.ratings.sample_in(
+                landing.at,
+                &landing.row,
+                self.actives.cores(),
+                &accepted.chips,
+                &mut rows,
+            );
+        }
         self.stats.rating_probes += rows.probes;
         self.stats.rating_iterations += rows.iterations;
         #[cfg(feature = "island-check")]
+        self.held.widen(&landing.row);
+        #[cfg(feature = "island-check")]
         if landing.island.is_some() {
-            check_island(
-                &self.circuit,
-                &self.solver,
-                &self.stores,
-                &accepted,
+            check::check(check::Fed {
+                circuit: &self.circuit,
+                columns: &self.columns,
+                solver: &self.solver,
+                stores: &self.stores,
+                from: &accepted,
+                cores: self.actives.cores(),
+                to: &landing,
+                inside: (&turns, bent),
+                ratings: (&before, &self.ratings),
+                held: &mut self.held,
+                max_step: self.transient.max_step,
+                budget: self.budget.step,
+            });
+        }
+        #[cfg(feature = "rail-island")]
+        for (at, row) in &turns {
+            self.inputs.sample(
+                *at,
+                row,
+                &self.circuit.netlist,
+                &self.circuit.actives,
                 self.actives.cores(),
-                &landing,
-                (self.transient.max_step, self.budget.step),
+                |k, output| self.actives.read(k, output),
             );
         }
         self.inputs.sample(
@@ -2587,9 +2709,22 @@ impl Session {
         // A refused step ends on the accepted row, so it is not counted. The count is before
         // the restart solve, so a failed restart still includes the landing it ends on.
         let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
+        #[cfg(feature = "rail-island")]
+        let left = {
+            let mut left = (accepted.at, &left[..]);
+            for (at, row) in &turns {
+                trapezoid(&mut self.integrals, left, (*at, row));
+                left = (*at, row);
+            }
+            left.1
+        };
+        #[cfg(feature = "rail-island")]
+        let accepted_at = turns.last().map_or(accepted.at, |(at, _)| *at);
+        #[cfg(not(feature = "rail-island"))]
+        let accepted_at = accepted.at;
         trapezoid(
             &mut self.integrals,
-            (accepted.at, left),
+            (accepted_at, left),
             (landing.at, &landing.row),
         );
         self.stats.landings += 1;
@@ -2621,6 +2756,8 @@ impl Session {
             island,
             #[cfg(feature = "rail-island")]
             y,
+            #[cfg(feature = "rail-island")]
+                inside: _,
         } = landing;
         let circuit = &self.circuit;
         let stores = &self.stores;
@@ -3519,150 +3656,39 @@ pub(crate) fn attempt(
     newton(circuit, solver, &conditions, start.clone(), budget)
 }
 
-/// How far apart the island's landing and plain BDF2's may be, over a member's tolerance and
-/// per tolerance of error plain BDF2's steps estimate they made between them. Each of them is
-/// held to its tolerance on its own step, and a chain of them adds up its errors, so it is
-/// plain BDF2 that lands the further off the closed form.
-#[cfg(feature = "island-check")]
-const AGREE: f64 = 2.0;
-
-/// The equal plain BDF2 steps that settle a step where the island and plain BDF2 disagree.
-#[cfg(feature = "island-check")]
-const FINE: u64 = 2000;
-
-/// Takes the island's step from `from` to `to` again in plain BDF2 steps, each held to its
-/// tolerance as every step is, on a scratch solver and with the drive the step was solved with.
-/// Where each member lands within [`AGREE`] times the steps' summed error of the island's
-/// landing, the step passes. Otherwise [`FINE`] equal steps take it once more, and it panics
-/// unless the island lands no further from them than plain BDF2 does, or than that bound. A step
-/// either path took only because 1 ps is taken whatever its error, a sub-step that cannot
-/// converge at 1 ps, an equal step that cannot converge, or a step of 1 ps the two disagree on,
-/// leaves the step unchecked.
-#[cfg(feature = "island-check")]
-fn check_island(
+/// The solve of a step from `from` to `at`, inside a step the rail island took, from the first
+/// of `starts` it converges from, on a scratch copy of `solver` as [`Span::probe`] solves a row,
+/// and the iterations it took. `None` when it converges from none.
+#[cfg(feature = "rail-island")]
+fn solve_inside(
     circuit: &Circuit,
     solver: &Solver,
-    stores: &Stores,
     from: &Accepted,
     cores: &[active::Core],
-    to: &Landing,
-    (max_step, budget): (u64, u32),
-) {
-    if to.island.is_none_or(|(ratio, _)| ratio > 1.0) {
-        return;
-    }
-    let end = to.at.as_ps();
-    let mut solver = solver.scratch();
-    let mut made = 1.0;
-    let mut at = from.clone();
-    let mut h = Plan::RESTART.h;
-    let plain = Formula {
-        euler: false,
-        plain: true,
-    };
-    while at.at.as_ps() < end {
-        let step = h.min(end - at.at.as_ps());
+    at: Time,
+    starts: [&Iterate; 2],
+    budget: u32,
+) -> (Option<Converged>, u64) {
+    let h = at.as_ps() - from.at.as_ps();
+    let mut iterations = 0;
+    for start in starts {
+        let mut scratch = solver.scratch();
         let tried = attempt(
             circuit,
-            &mut solver,
-            &at,
+            &mut scratch,
+            from,
             cores,
-            step,
-            &at.iterate,
-            plain,
+            h,
+            start,
+            Formula::STEP,
             budget,
         );
-        let Ok(converged) = tried else {
-            if step == 1 {
-                return;
-            }
-            h = (step / 4).max(1);
-            continue;
-        };
-        let error = lte::error(
-            stores,
-            &at.past,
-            at.at,
-            &at.iterate.solution,
-            step,
-            (&converged.iterate.solution, &converged.moved),
-            &at.ranges,
-        );
-        if error.ratio > 1.0 {
-            if step == 1 {
-                return;
-            }
-            h = Plan::rejected(step, error.ratio, error.order).h;
-            continue;
+        iterations += scratch.solves.total();
+        if let Ok(converged) = tried {
+            return (Some(converged), iterations);
         }
-        made += error.ratio;
-        h = Plan::accepted(step, error.ratio, error.order, max_step).h;
-        let past = std::mem::replace(&mut at.past, Past::Start);
-        at.past = past.advance(
-            at.at,
-            at.iterate.solution.clone(),
-            step.saturating_mul(2) >= h,
-        );
-        at.ranges = at.ranges.with(stores, &converged.iterate.solution);
-        at.at = Time::from_ps(at.at.as_ps() + step);
-        at.iterate = converged.iterate;
     }
-    let landed = &to.converged;
-    let next = (&landed.iterate.solution, &landed.moved[..]);
-    let (apart, _) = circuit.rail.apart(
-        stores,
-        (&landed.iterate.solution, &at.iterate.solution),
-        to.at,
-        next,
-        &from.ranges,
-    );
-    let total = end - from.at.as_ps();
-    // A step of 1 ps has no shorter steps to settle it.
-    if apart <= AGREE * made || total == 1 {
-        return;
-    }
-    // On a drive that turns within a nanosecond plain BDF2's estimate can fall under its own
-    // error too, so a run of `FINE` equal steps tells which of the two is off.
-    let mut fine = from.clone();
-    let steps = FINE.min(total);
-    for n in 1..=steps {
-        let step = from.at.as_ps() + total * n / steps - fine.at.as_ps();
-        let tried = attempt(
-            circuit,
-            &mut solver,
-            &fine,
-            cores,
-            step,
-            &fine.iterate,
-            plain,
-            budget,
-        );
-        let Ok(converged) = tried else {
-            return;
-        };
-        let past = std::mem::replace(&mut fine.past, Past::Start);
-        fine.past = past.advance(fine.at, fine.iterate.solution.clone(), true);
-        fine.at = Time::from_ps(fine.at.as_ps() + step);
-        fine.iterate = converged.iterate;
-    }
-    let off = |x: &crate::mna::Solution| {
-        (circuit.rail).apart(
-            stores,
-            (x, &fine.iterate.solution),
-            to.at,
-            next,
-            &from.ranges,
-        )
-    };
-    let (island, worst) = off(&landed.iterate.solution);
-    let (plain, _) = off(&at.iterate.solution);
-    assert!(
-        island <= plain.max(AGREE * made),
-        "the island's step from {:?} to {:?} lands {island} of store {worst:?}'s tolerance from \
-         {steps} equal steps, and plain BDF2's, whose steps made {made} of it, {plain}",
-        from.at,
-        to.at,
-    );
+    (None, iterations)
 }
 
 /// The guards on a step from `from` that landed at `at` on `row`, solved as `converged`: the

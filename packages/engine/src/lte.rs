@@ -292,6 +292,17 @@ impl Stores {
         }
     }
 
+    /// Store `k`'s range through `next`, as [`error`] widens it, and its tolerance there.
+    #[cfg(feature = "rail-island")]
+    pub(crate) fn range(&self, k: usize, at: Time, next: &Solution, ranges: &Ranges) -> (f64, f64) {
+        let store = &self.stores[k];
+        let (lo, hi) = ranges.spans[k];
+        let x = store.state(next);
+        let (lo, hi) = (lo.min(x), hi.max(x));
+        let answers = at.as_ps() < ranges.until[k];
+        (hi - lo, store.tolerance((lo, hi), answers))
+    }
+
     /// Store `k`'s `error` on a step to `next` from `at` over its tolerance, as [`error`] reads
     /// it.
     #[cfg(feature = "rail-island")]
