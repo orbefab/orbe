@@ -164,7 +164,7 @@ impl Place {
 /// The process exists and has not ended. A zombie has ended; its parent has not reaped it
 /// yet. A client that sees the socket close must still keep the crash log. A child of this
 /// process that has ended is reaped here, which needs no `/proc`, so it reads as dead on macOS
-/// too. Where `/proc` has no entry for the pid, `kill(pid, 0)` decides.
+/// too. A pid this user cannot signal belongs to another user, so it is not a session.
 pub(super) fn pid_alive(pid: u32) -> bool {
     let Some(raw) = rustix::process::Pid::from_raw(pid as i32) else {
         return false;
@@ -172,11 +172,13 @@ pub(super) fn pid_alive(pid: u32) -> bool {
     if let Ok(Some(_)) = rustix::process::waitpid(Some(raw), rustix::process::WaitOptions::NOHANG) {
         return false;
     }
-    // `/proc` before `kill`: with `kill` first, a zombie reaped between the two calls has no
-    // entry left to read, and reads as alive.
+    if rustix::process::test_kill_process(raw).is_err() {
+        return false;
+    }
     match state(pid) {
         Some(state) => !matches!(state, 'Z' | 'X'),
-        None => rustix::process::test_kill_process(raw).is_ok(),
+        // On Linux the entry is gone only when the process was reaped after `kill` saw it.
+        None => !cfg!(target_os = "linux"),
     }
 }
 
@@ -270,5 +272,14 @@ mod tests {
         .unwrap();
         assert!(!pid_alive(child.id()), "the ended child reads as alive");
         assert!(child.try_wait().is_err(), "the child was not reaped");
+    }
+
+    /// A pid file left from before a reboot can name another user's process, such as pid 1.
+    #[test]
+    fn another_users_process_reads_as_dead() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        assert!(!pid_alive(1), "pid 1 reads as a session of this user");
     }
 }
