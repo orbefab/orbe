@@ -698,3 +698,24 @@ fn eight_rails_whose_steps_are_refused_cost_about_what_plain_steps_do() {
         "{iterations} iterations: {stats:?}"
     );
 }
+
+/// The nano-buzzer Block's netlist to 67 ms, where its transistor first switches the buzzer.
+/// The Nano's 100 nF 3V3 rail sits still, so its power's bar is the 1 pW floor, and on a step
+/// of picoseconds its current reads its companion's conductance times its voltage's last place.
+/// Read as a bend, that refused the step, and each half read a larger rounding than the whole:
+/// the run took 32,442 iterations, against plain BDF2's 2,139.
+#[cfg(feature = "rail-island")]
+#[test]
+fn a_still_rail_at_its_floor_does_not_refuse_a_switching_board_s_steps() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/circuit/island/nano-buzzer.json"
+    );
+    let netlist = orbe_engine::netlist::parse(&std::fs::read(path).unwrap()).unwrap();
+    let (_, stats) = orbe_engine::simulate_stats(&netlist);
+    let iterations = stats.iterations + stats.inside_iterations;
+    assert!(
+        iterations <= 3 * 2_139,
+        "{iterations} iterations: {stats:?}"
+    );
+}
