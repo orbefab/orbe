@@ -2,11 +2,15 @@
 # Shared turn-taking lock for heavy local work, in three classes, shared by every worktree of
 # one user:
 #
-#   build  Compiles and test suites. Two run at once, each in its own slot. Each gets
-#          CARGO_BUILD_JOBS=4 and NEXTEST_TEST_THREADS=4 unless the caller set them, so the two
-#          together run about as many compiler jobs as the machine has cores, and
-#          ORBE_VIEWER_PORT 4174 in slot 1 or 4184 in slot 2 unless the caller set it, so two
-#          viewer suites can serve at once. It waits only for a free slot and for quiet jobs.
+#   build  Compiles and test suites. Two run at once, each in its own slot. Each slot owns a
+#          block of four cores, and its job and every process the job starts run only on them,
+#          so a job that starts more work than that cannot take the machine. Slot 1 runs on the
+#          first four CPUs the job may use and slot 2 on the next four, and the rest stay free.
+#          Each job gets CARGO_BUILD_JOBS=4 and NEXTEST_TEST_THREADS=4 unless the caller set
+#          them, and ORBE_VIEWER_PORT 4174 in slot 1 or 4184 in slot 2 unless the caller set it,
+#          so two viewer suites can serve at once. It waits only for a free slot and for quiet
+#          jobs. Where taskset(1) is not installed, or the job may use fewer CPUs than the slots
+#          need, it runs unpinned and says so once.
 #   light  A run of something already built, such as `orbe run`, `orbe test` or `orbe-run`, a
 #          dev server, or a browser check whose build is done. Any number run at once, beside
 #          builds. It waits only for quiet jobs.
@@ -24,11 +28,13 @@
 #
 # It uses flock(1) on files named /tmp/orbe-check-<uid>.*. Every job holds `.lock` on FD 9,
 # shared for light and build and exclusive for quiet. A build job also holds `.slot1` or
-# `.slot2` on FD 7. A light or build job takes `.gate` shared on its way in, and a quiet job
-# takes it exclusively while it waits, so new jobs queue behind it. Child processes inherit
-# FD 9 and FD 7 and keep the lock until they all exit, so a command that can leave a server or
-# a browser behind runs with `7>&- 9>&-`. Each job writes its class, worktree, command and
-# start time to `.jobs/<pid>`, and a waiting job prints those of the running ones.
+# `.slot2` on FD 7, and pins the process that took it with `taskset -p`, so all it starts
+# later runs on the slot's cores. A light or build job takes `.gate` shared on its way in, and
+# a quiet job takes it exclusively while it waits, so new jobs queue behind it. Child
+# processes inherit FD 9 and FD 7 and keep the lock until they all exit, so a command that can
+# leave a server or a browser behind runs with `7>&- 9>&-`. Each job writes its class,
+# worktree, command and start time to `.jobs/<pid>`, and a waiting job prints those of the
+# running ones.
 #
 # Scripts from before the classes take `.lock` exclusively and write `.holder`. They still run
 # alone: they wait for every job of every class, and no job starts while one runs. A light or
@@ -81,7 +87,7 @@ check_lock() {
       _check_lock_say slot "$script" "build: waiting for a free build slot. Running:"
       sleep 1
     done
-    _check_lock_build_env
+    _check_lock_build_env "$script"
     _check_lock_note "build slot ${_check_lock_slot}" "$label"
     export ORBE_CHECK_LOCK_HELD=build
     return 0
@@ -115,7 +121,7 @@ check_lock() {
         _check_lock_say slot "$script" "build: waiting for a free build slot. Running:"
         sleep 1
       done
-      _check_lock_build_env
+      _check_lock_build_env "$script"
       _check_lock_note "build slot ${_check_lock_slot}" "$label"
       ;;
     quiet)
@@ -139,11 +145,16 @@ check_lock() {
   export ORBE_CHECK_LOCK_HELD=$class
 }
 
-# After its compile, a script that took the build class runs on as a light job and frees its
-# slot for another build. It does nothing when the slot is not this script's.
+# After its compile, a script that took the build class runs on as a light job, on the CPUs
+# it had before, and frees its slot for another build. It does nothing when the slot is not
+# this script's.
 check_lock_release_slot() {
   if [[ -z ${_check_lock_slot:-} ]]; then
     return 0
+  fi
+  if [[ -n ${_check_lock_cpus_before:-} ]]; then
+    taskset -cp "$_check_lock_cpus_before" "$BASHPID" >/dev/null 2>&1 || true
+    _check_lock_cpus_before=""
   fi
   exec 7>&-
   _check_lock_slot=""
@@ -229,13 +240,62 @@ _check_lock_take_slot() {
   return 1
 }
 
+# The cores each build slot owns, and its default compiler jobs and test threads.
+_check_lock_slot_cores=4
+
 _check_lock_build_env() {
-  export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
-  export NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-4}
+  export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$_check_lock_slot_cores}
+  export NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-$_check_lock_slot_cores}
   if [[ -z ${ORBE_VIEWER_PORT:-} ]]; then
     export ORBE_VIEWER_PORT=$((4164 + 10 * _check_lock_slot))
     _check_lock_set_port=1
   fi
+  _check_lock_pin "$1"
+}
+
+# Pins this process, and so every process it starts later, to the cores of its build slot.
+# The CPUs it may use split into one block per slot, in order, and slot n takes block n. It
+# keeps the CPUs it had, for check_lock_release_slot.
+_check_lock_pin() {
+  local script=$1 allowed part lo hi cpu need first block
+  local -a cpus=()
+  if ! command -v taskset >/dev/null 2>&1; then
+    _check_lock_unpinned "$script" "taskset is not installed"
+    return 0
+  fi
+  allowed=$(taskset -cp "$BASHPID" 2>/dev/null) || allowed=""
+  allowed=${allowed##*: }
+  for part in ${allowed//,/ }; do
+    if [[ $part =~ ^([0-9]+)-([0-9]+)$ ]]; then
+      lo=${BASH_REMATCH[1]} hi=${BASH_REMATCH[2]}
+    elif [[ $part =~ ^[0-9]+$ ]]; then
+      lo=$part hi=$part
+    else
+      cpus=()
+      break
+    fi
+    for ((cpu = lo; cpu <= hi; cpu++)); do
+      cpus+=("$cpu")
+    done
+  done
+  need=$((_check_lock_slot_cores * _check_lock_nslots))
+  if ((${#cpus[@]} < need)); then
+    _check_lock_unpinned "$script" "it may use ${#cpus[@]} CPUs, fewer than the ${need} that ${_check_lock_nslots} build slots of ${_check_lock_slot_cores} need"
+    return 0
+  fi
+  first=$(((_check_lock_slot - 1) * _check_lock_slot_cores))
+  block=$(IFS=,; echo "${cpus[*]:first:_check_lock_slot_cores}")
+  if ! taskset -cp "$block" "$BASHPID" >/dev/null 2>&1; then
+    _check_lock_unpinned "$script" "taskset could not pin it to CPUs ${block}"
+    return 0
+  fi
+  _check_lock_cpus_before=$allowed
+}
+
+_check_lock_unpinned() {
+  [[ -n ${_check_lock_said_unpinned:-} ]] && return 0
+  _check_lock_said_unpinned=1
+  echo "${1}: build slot ${_check_lock_slot} runs unpinned, since $2" >&2
 }
 
 # Writes this job's line, read by _check_lock_jobs.

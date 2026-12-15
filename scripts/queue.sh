@@ -7,12 +7,13 @@
 # Put one heavy step in each call:
 #
 #   (default)  Compile, clippy, or run a test suite, such as `cargo build -p orbe` or
-#              `cargo nextest run -p orbe-scene`. Two run at once, each with
-#              CARGO_BUILD_JOBS=4 and NEXTEST_TEST_THREADS=4 unless already set. `--build`
-#              names this class too.
+#              `cargo nextest run -p orbe-scene`. Two run at once, each in a build slot with
+#              four cores of its own. The command and every process it starts run only on
+#              those cores, whatever thread counts they set. Each gets CARGO_BUILD_JOBS=4 and
+#              NEXTEST_TEST_THREADS=4 unless already set. `--build` names this class too.
 #   --light    Run something already built: `orbe run`, `orbe test`, `orbe-run`, a dev server,
 #              or a browser check after its build. It runs beside builds and other light jobs,
-#              and gets a free ORBE_VIEWER_PORT unless one is set.
+#              runs on every core, and gets a free ORBE_VIEWER_PORT unless one is set.
 #   --quiet    Anything that times speed. It waits for the running jobs, keeps new ones from
 #              starting, and runs alone. Build what it times in an earlier call.
 #
@@ -26,7 +27,8 @@
 # with their class, worktree, command and age. A check script run inside it skips the
 # classes it already holds; a check script that times speed exits 2 inside a default or
 # light call, so run such a script on its own or with --quiet. Like the check scripts, it
-# skips locking in CI or where flock is not installed.
+# skips locking in CI or where flock is not installed. A build job runs unpinned where
+# taskset is not installed or the machine has fewer CPUs than the slots need.
 set -euo pipefail
 
 usage() {

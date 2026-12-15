@@ -4,9 +4,12 @@
 # running jobs, keeps new ones of every class from starting, then runs alone; a quiet job waits
 # for a script from before the classes, which holds the whole lock, and new jobs do not start
 # while such a script waits; build jobs get CARGO_BUILD_JOBS and NEXTEST_TEST_THREADS of 4
-# unless set, and a viewer port per slot; a nested call skips what it holds, and a quiet call
-# inside a build job exits 2. Each job is a short wait on a file in place of real work. The
-# test takes its own lock files, so it never waits behind a real job.
+# unless set, and a viewer port per slot; the two build slots run on disjoint blocks of four
+# CPUs and a light job on all of them, or each build job runs unpinned and says so where
+# taskset is missing or the machine has too few CPUs; a script that frees its slot gets its
+# CPUs back; a nested call skips what it holds, and a quiet call inside a build job exits 2.
+# Each job is a short wait on a file in place of real work. The test takes its own lock files,
+# so it never waits behind a real job.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset CI ORBE_CHECK_LOCK_HELD CARGO_BUILD_JOBS NEXTEST_TEST_THREADS ORBE_VIEWER_PORT ORBE_CHECK_BUILD_SLOTS
@@ -40,6 +43,9 @@ cat >"$work/job" <<'EOF'
 #!/usr/bin/env bash
 touch "$W/start.$1"
 echo "${CARGO_BUILD_JOBS:-}|${NEXTEST_TEST_THREADS:-}|${ORBE_VIEWER_PORT:-}|${ORBE_CHECK_LOCK_HELD:-}" >"$W/env.$1"
+if command -v taskset >/dev/null 2>&1; then
+  taskset -cp $$ | sed 's/.*: //' >"$W/cpus.$1"
+fi
 until [[ -e $W/stop.$1 || -e $W/stop.all ]]; do sleep 0.05; done
 touch "$W/end.$1"
 EOF
@@ -109,6 +115,37 @@ if command -v node >/dev/null 2>&1; then
   IFS='|' read -r jobs _ lport held <"$work/env.l1"
   [[ -z $jobs && $held == light ]] || fail "l1 ran with '$(cat "$work/env.l1")'"
   [[ $lport =~ ^[0-9]+$ && $lport != 4174 && $lport != 4184 ]] || fail "a light job got viewer port '$lport'"
+fi
+
+# The two slots run on disjoint blocks of four of the CPUs the test may use, and a light job
+# runs on all of them. Without taskset or eight CPUs, each build job says once that it runs
+# unpinned.
+# cpus LIST: prints each CPU of a list such as 0-3,8, one a line.
+cpus() {
+  local part
+  for part in ${1//,/ }; do
+    seq "${part%-*}" "${part#*-}"
+  done
+}
+cpu_count() { cpus "$1" | wc -l; }
+all_cpus=""
+if command -v taskset >/dev/null 2>&1; then
+  all_cpus=$(taskset -cp $$ | sed 's/.*: //')
+fi
+if [[ -n $all_cpus && $(cpu_count "$all_cpus") -ge 8 ]]; then
+  cpus1=$(cat "$work/cpus.b1")
+  cpus2=$(cat "$work/cpus.b2")
+  [[ $(cpu_count "$cpus1") == 4 && $(cpu_count "$cpus2") == 4 ]] ||
+    fail "the build slots ran on CPUs '$cpus1' and '$cpus2', not four each"
+  [[ $({ cpus "$cpus1"; cpus "$cpus2"; } | sort -u | wc -l) == 8 ]] ||
+    fail "the build slots share CPUs: '$cpus1' and '$cpus2'"
+  [[ $(cat "$work/cpus.l1") == "$all_cpus" ]] || fail "a light job ran on CPUs '$(cat "$work/cpus.l1")', not '$all_cpus'"
+  if grep -q "runs unpinned" "$work/err.b1"; then
+    fail "b1 ran pinned but said: $(cat "$work/err.b1")"
+  fi
+else
+  said b1 "build slot [12] runs unpinned"
+  [[ $(grep -c "runs unpinned" "$work/err.b1") == 1 ]] || fail "b1 said more than once that it runs unpinned"
 fi
 
 stop b1
@@ -189,5 +226,33 @@ started l5
 started b7
 stop l5
 stop b7
+
+# A script that frees its build slot runs on as a light job on the CPUs it had before.
+if [[ -n $all_cpus && $(cpu_count "$all_cpus") -ge 8 ]]; then
+  # shellcheck disable=SC2016 # the inner script expands its own variables
+  (cd "$repo" && bash -c '
+    source scripts/check-lock.sh
+    check_lock release release build
+    taskset -cp $BASHPID | sed "s/.*: //" >"$W/cpus.held"
+    check_lock_release_slot
+    taskset -cp $BASHPID | sed "s/.*: //" >"$W/cpus.freed"')
+  [[ $(cpu_count "$(cat "$work/cpus.held")") == 4 ]] || fail "a build script ran on CPUs '$(cat "$work/cpus.held")'"
+  [[ $(cat "$work/cpus.freed") == "$all_cpus" ]] ||
+    fail "a script that freed its slot ran on CPUs '$(cat "$work/cpus.freed")', not '$all_cpus'"
+fi
+
+# Without taskset a build job runs unpinned and says so once.
+bin=$work/no-taskset
+mkdir "$bin"
+IFS=: read -ra path_dirs <<<"$PATH"
+for dir in "${path_dirs[@]}"; do
+  [[ -d $dir && $dir == /* ]] && cp -sn "$dir"/* "$bin/" 2>/dev/null || true
+done
+rm -f "$bin/taskset"
+PATH=$bin "$repo/scripts/queue.sh" true 2>"$work/err.no-taskset" ||
+  fail "a build job without taskset failed: $(cat "$work/err.no-taskset")"
+said no-taskset "build slot 1 runs unpinned, since taskset is not installed"
+[[ $(grep -c "runs unpinned" "$work/err.no-taskset") == 1 ]] ||
+  fail "a build job without taskset said more than once that it runs unpinned"
 
 echo "scripts/check-lock.test.sh: ok"
