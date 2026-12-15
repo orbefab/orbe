@@ -5,11 +5,12 @@
 # --time times every Block, those included. It runs packages/wasm/tests/speed.mjs, which plays
 # each AVR Block in orbe-wasm's worker.js in headless Chromium, 5 times interleaved, and fails
 # when a dedicated Worker median misses its bar (1.5x real time) or exceeds its 5 s first-picture
-# budget. An EXEMPT entry waives the 1.5x bar and fails when the median is more than 20% below
-# that Block's measured floor. knob-dial also runs on the main thread at 4x CPU throttle and
-# fails more than 20% below its own floor. A 1.25x alarm used to watch that thread for every AVR
-# Block and did not fail the check. It watched play rate on the page thread. knob-dial was the
-# Block under the line. A first-picture exemption waives only the 5 s budget.
+# budget. An EXEMPT entry with since, floor and why waives the 1.5x bar and fails when the median
+# is more than 20% below that Block's measured floor. An entry with only firstPicture waives the
+# 5 s budget, needs no floor, and leaves the Block on the 1.5x bar. knob-dial also runs on the
+# main thread at 4x CPU throttle and fails more than 20% below its own floor. A 1.25x alarm used
+# to watch that thread for every AVR Block and did not fail the check. It watched play rate on the
+# page thread. knob-dial was the Block under the line.
 # docs/wasm.md#speed says how it measures and states the speed tiers.
 #
 # Usage: scripts/check-speed.sh [--profile BLOCK] [PKG_DIR REGISTRY_DIR]

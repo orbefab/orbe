@@ -1,5 +1,6 @@
 # Simulated seconds per wall second of the 2 s netlist (stop_ps 2000000000000).
-# Each floor is the median of 3 quiet runs on 2026-12-14.
+# Each floor is the median of 3 quiet runs on 2026-12-14 on the build machine (12 threads).
+# Another machine needs its own floors.
 # scripts/run-hashes.sh --time fails when a median is more than 20% below its floor.
 # A median exactly 20% below still passes.
 devkitc-button-led 5.723

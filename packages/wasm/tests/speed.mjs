@@ -2,8 +2,9 @@
 // worker.js, in headless Chromium, and fails when a Worker median misses its play-rate bar or
 // first-picture budget. Each run is one row, and the report is made from rows. A Worker run is the
 // page's dedicated Worker, unthrottled.
-// An EXEMPT Block is not held to the Worker 1.5x bar. It has a measured floor, and the check fails
-// when its median is more than 20% below that floor. knob-dial also runs on the page's main thread
+// An EXEMPT entry with since, floor and why is not held to the Worker 1.5x bar. The check fails
+// when its median is more than 20% below that floor. An entry with only firstPicture waives the
+// 5 s budget, needs no floor, and stays on the 1.5x bar. knob-dial also runs on the page's main thread
 // under Chrome's 4x CPU throttle, which does not reach a Worker, and fails more than 20% below its
 // own floor. That thread used to be timed for every AVR Block, and a median under 1.25x printed an
 // alarm without failing. The alarm watched play rate on the page thread. knob-dial was the Block
@@ -29,7 +30,7 @@ const PROFILE_INTERVAL_US = 100;
 /** A median more than 20% below its stored floor fails. Exactly 20% below still passes. */
 const FLOOR_KEEP = 0.8;
 
-/** Dedicated Worker, unthrottled. A Block with no EXEMPT entry fails below `bar`. */
+/** Dedicated Worker, unthrottled. A Block with no floor exemption fails below `bar`. */
 const WORKER = { label: "Worker 1x", where: "worker", throttle: 1, bar: 1.5 };
 
 /** The page's main thread under Chrome's 4x CPU throttle. The throttle does not reach a Worker.
@@ -76,12 +77,13 @@ if (profiled !== undefined && !ids.includes(profiled)) {
 // not real time. scripts/run-hashes.sh --time times every Block, these included, and fails more
 // than 20% below its native floor. Every AVR Block runs here so its Worker rate and first-picture
 // time are measured and printed.
-// An EXEMPT entry waives the Worker 1.5x bar. `floor` is the Worker real-time factor measured
-// on 2026-12-14, the median of 5 runs. `since` is the day the exemption was set, and `why` is
-// why the 1.5x bar does not hold. The check
-// fails when the median is more than 20% below `floor`. The Worker run uses a wall-time cap on the
-// timed span so a slow Block still reports its rate and checks first-picture without timing out.
-// - `firstPicture` waives the Worker first-picture budget (5 s).
+// An EXEMPT entry with `since`, `floor` and `why` waives the Worker 1.5x bar. `floor` is the
+// Worker real-time factor measured on 2026-12-14, the median of 5 runs. `since` is the day the
+// exemption was set, and `why` is why the 1.5x bar does not hold. The check fails when the median
+// is more than 20% below `floor`. That Worker run uses a wall-time cap on the timed span so a slow
+// Block still reports its rate and checks first-picture without timing out.
+// - `firstPicture` alone waives only the Worker first-picture budget (5 s). It needs no floor, and
+//   the Block stays on the 1.5x bar. That run has no wall-time cap.
 // PAGE is timed on the main thread at 4x as well as in the Worker. The Worker run keeps the 1.5x
 // bar. The main-thread floor was measured the same day, and that run fails more than 20% below it.
 const EXEMPT = {
@@ -118,7 +120,7 @@ const PAGE = {
     why: "LVGL dial on the round screen, on the page thread at 4x CPU throttle",
   },
 };
-function checkEntry(table, id, entry) {
+function checkFloor(table, id, entry) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.since)) {
     console.error(`speed: ${table} ${id} needs since as YYYY-MM-DD`);
     process.exit(2);
@@ -132,12 +134,35 @@ function checkEntry(table, id, entry) {
     process.exit(2);
   }
 }
+/** A floor lifts the Worker 1.5x bar. A firstPicture string alone does not. */
+function exemptFloor(entry) {
+  return typeof entry?.floor === "number" ? entry.floor : undefined;
+}
+function checkExempt(id, entry) {
+  for (const key of Object.keys(entry)) {
+    if (key !== "firstPicture" && key !== "since" && key !== "floor" && key !== "why") {
+      console.error(`speed: EXEMPT ${id} has unknown field ${key}`);
+      process.exit(2);
+    }
+  }
+  const hasPicture = entry.firstPicture !== undefined;
+  const liftsBar = entry.since !== undefined || entry.floor !== undefined || entry.why !== undefined;
+  if (!hasPicture && !liftsBar) {
+    console.error(`speed: EXEMPT ${id} needs since, floor and why, or a firstPicture reason`);
+    process.exit(2);
+  }
+  if (hasPicture && (typeof entry.firstPicture !== "string" || entry.firstPicture.length === 0 || entry.firstPicture.includes("\n"))) {
+    console.error(`speed: EXEMPT ${id} needs a one-line firstPicture reason`);
+    process.exit(2);
+  }
+  if (liftsBar) checkFloor("EXEMPT", id, entry);
+}
 for (const id of Object.keys(EXEMPT)) {
   if (!ids.includes(id)) {
     console.error(`speed: EXEMPT names ${id}, which is not in the registry`);
     process.exit(2);
   }
-  checkEntry("EXEMPT", id, EXEMPT[id]);
+  checkExempt(id, EXEMPT[id]);
 }
 const measured = ids.filter((id) => !id.startsWith("devkitc-"));
 for (const id of Object.keys(PAGE)) {
@@ -145,7 +170,7 @@ for (const id of Object.keys(PAGE)) {
     console.error(`speed: PAGE names ${id}, which is not timed in the browser`);
     process.exit(2);
   }
-  checkEntry("PAGE", id, PAGE[id]);
+  checkFloor("PAGE", id, PAGE[id]);
 }
 const modesFor = (id) =>
   SCENES[id] === undefined && PAGE[id] !== undefined ? [["worker", WORKER], ["main", MAIN]] : [["worker", WORKER]];
@@ -267,6 +292,7 @@ const aside = ids.filter((id) => !measured.includes(id));
 if (aside.length > 0) console.log(`speed: not timed in the browser: ${aside.join(", ")}`);
 for (const id of Object.keys(EXEMPT)) {
   const entry = EXEMPT[id];
+  if (exemptFloor(entry) === undefined) continue;
   console.log(`speed: ${id} exempt from Worker ${WORKER.bar}x since ${entry.since}, floor ${entry.floor}x (${entry.why})`);
 }
 for (const id of Object.keys(PAGE)) {
@@ -283,7 +309,7 @@ console.log(`speed: Chromium ${browser.version()}, ${measured.length - scenes.le
 const rows = [];
 for (let run = 0; run < RUNS; run += 1) {
   for (const block of measured) {
-    const maxSpanWallMs = EXEMPT[block] === undefined ? null : EXEMPT_SPAN_WALL_MS;
+    const maxSpanWallMs = exemptFloor(EXEMPT[block]) === undefined ? null : EXEMPT_SPAN_WALL_MS;
     for (const [mode, how] of modesFor(block)) {
       const { wallMs, simMs, firstPictureMs } = await measure(block, how, { maxSpanWallMs });
       rows.push({ block, mode, run, msPerSimS: (wallMs / simMs) * 1000, firstPictureMs });
@@ -317,7 +343,7 @@ let failedRate = 0;
 let failedFirstPicture = 0;
 for (const c of cells) {
   const entry = c.mode === "main" ? PAGE[c.block] : EXEMPT[c.block];
-  const usesFloor = entry !== undefined && (c.mode === "main" || c.mode === "worker");
+  const usesFloor = exemptFloor(entry) !== undefined && (c.mode === "main" || c.mode === "worker");
   const floorLine = usesFloor ? entry.floor * FLOOR_KEEP : null;
   const rateUnder = usesFloor ? c.x < floorLine : c.x < c.how.bar;
   if (rateUnder) failedRate += 1;
