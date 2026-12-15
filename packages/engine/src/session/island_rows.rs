@@ -8,8 +8,10 @@
 //! unknown then answers the members' departure from their line as the landing's linearized
 //! circuit does, while the drive of the rest of the circuit moves on its line, as the island's
 //! step takes it to. A part that moves far between the row and the landing is off by the
-//! second order of that move. A row whose watches read other levels than the step's start is
-//! solved by Newton's method instead, so a flip inside the step cuts it as before.
+//! second order of that move, so each nonlinear part checks its law at the row, linearized at
+//! the landing, as Newton's own iterations do. A row a part does not pass, or whose watches read
+//! other levels than the step's start, is solved by Newton's method instead, so a flip inside
+//! the step cuts it as before.
 //!
 //! The readers integrate each column on the trapezoid through the rows, where the members move
 //! on their closed form between them. The difference on each member has a closed form too,
@@ -26,7 +28,7 @@ use crate::active;
 use crate::finite::Finite;
 use crate::lte::Stores;
 use crate::mna::{Solution, Solver};
-use crate::newton::{Circuit, Converged, Side};
+use crate::newton::{self, Circuit, Converged, Side};
 use crate::observe::{self, Columns};
 use crate::rail::{Departures, Responses};
 
@@ -118,8 +120,12 @@ pub(crate) fn rows(
         let share = (inner.as_ps() - from.at.as_ps()) as f64 / h as f64;
         let linear = (responses.as_ref()).and_then(|r| rail.linear_row(r, ends, share, state));
         let flips = |x: &Solution| circuit.watches.levels(x, Some(&from.levels)) != from.levels;
+        let within = |x: &Solution| {
+            let junctions = &converged.iterate.junctions;
+            newton::linearized_within(circuit, (inner, Side::Before), junctions, x)
+        };
         let solved = match linear {
-            Some(x) if !(watch && flips(&x)) => {
+            Some(x) if within(&x) && !(watch && flips(&x)) => {
                 stats.inside_rows += 1;
                 #[cfg(test)]
                 if tests::watching() {

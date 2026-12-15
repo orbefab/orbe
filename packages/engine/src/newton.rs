@@ -617,6 +617,35 @@ pub(crate) fn newton(
     }))
 }
 
+/// Whether `x`, a solution not solved by Newton's method, meets every nonlinear part's law
+/// within Newton's tolerance when each part is taken as linearized at `junctions`, its junction
+/// voltages at a converged iterate: the check Newton's own iterations pass, read at `x`. No part
+/// may need its junction limited there either.
+#[cfg(feature = "rail-island")]
+pub(crate) fn linearized_within(
+    circuit: &Circuit,
+    (at, side): (Time, Side),
+    junctions: &[f64],
+    x: &Solution,
+) -> bool {
+    let layout = &circuit.layout;
+    let mut next = [0.0; 8];
+    circuit.nonlinear_parts.iter().all(|&id| {
+        let slots = layout.junction_slots(id);
+        let Some(next) = next.get_mut(..slots.len()) else {
+            return false;
+        };
+        let probe = Probe {
+            layout,
+            part: id,
+            x,
+        };
+        let update =
+            (circuit.netlist.part(id).model).update(&probe, at, side, &junctions[slots], next);
+        !update.limited && update.mismatch <= 1.0
+    })
+}
+
 /// Tight "stamp unchanged" tolerances for skipping the confirmation solve. Tighter than
 /// `RELTOL`/`VNTOL`/`ABSTOL` so an actively moving exponential junction (e.g. a BJT moving by
 /// 0.5 mV on an oscillator edge) still runs its confirmation solve, while a device whose bias
