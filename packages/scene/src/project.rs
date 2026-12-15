@@ -216,13 +216,14 @@ pub(crate) fn parse_scene(sources: &Sources, file: FileId, out: &mut Findings) -
 
 /// Findings [`parse_part`] reports for the text of `parts/<id>/part.jsonc`.
 pub(crate) fn part_diagnostics(id: &str, text: &str) -> Vec<Diagnostic> {
-    reader_diagnostics(
-        &format!("parts/{id}/part.jsonc"),
-        text,
-        |sources, file, out| {
-            parse_part(sources, file, id.to_string(), out, "orbe add");
-        },
-    )
+    part_file_diagnostics(&format!("parts/{id}/part.jsonc"), id, text)
+}
+
+/// Findings [`parse_part`] reports for the text of the part file at `rel`, the part `id`.
+pub(crate) fn part_file_diagnostics(rel: &str, id: &str, text: &str) -> Vec<Diagnostic> {
+    reader_diagnostics(rel, text, |sources, file, out| {
+        parse_part(sources, file, id.to_string(), out, "orbe add");
+    })
 }
 
 /// Findings [`parse_part`] reports for the text of `blocks/<block>/<folder>/part.jsonc`, read
@@ -243,15 +244,11 @@ pub(crate) fn block_part_diagnostics(block: &str, folder: &str, text: &str) -> V
     )
 }
 
-/// Findings [`parse_scene`] reports for the text of `blocks/<id>/scene.jsonc`.
-pub(crate) fn scene_diagnostics(id: &str, text: &str) -> Vec<Diagnostic> {
-    reader_diagnostics(
-        &format!("blocks/{id}/scene.jsonc"),
-        text,
-        |sources, file, out| {
-            parse_scene(sources, file, out);
-        },
-    )
+/// Findings [`parse_scene`] reports for the text of the scene at `rel`.
+pub(crate) fn scene_diagnostics(rel: &str, text: &str) -> Vec<Diagnostic> {
+    reader_diagnostics(rel, text, |sources, file, out| {
+        parse_scene(sources, file, out);
+    })
 }
 
 fn reader_diagnostics(
@@ -683,6 +680,16 @@ impl<'a> Loader<'a> {
             && let Some(std::path::Component::Normal(name)) = rest.components().next()
         {
             let id = name.to_string_lossy();
+            // `parts/@<registry>/<id>/` is where a part of that registry was kept, which this
+            // orbe refuses as it refuses `@<registry>/<id>`.
+            if id.starts_with('@') && self.files.is_dir(&parts.join(name)) {
+                let mut named = id.to_string();
+                if let Some(std::path::Component::Normal(next)) = rest.components().nth(1) {
+                    named = format!("{named}/{}", next.to_string_lossy());
+                }
+                crate::model::refuse_registry_type(&named, span, self.out);
+                return None;
+            }
             let folder = parts.join(name);
             if self.files.is_dir(&folder) || self.files.is_file(&folder.join("part.jsonc")) {
                 self.out.push(

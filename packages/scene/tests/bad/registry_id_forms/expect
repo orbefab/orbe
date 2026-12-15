@@ -1,0 +1,7 @@
+scene.type parts/pulled-button.jsonc:5:13 | this orbe reads the @orbefab registry only | name the part by its id, as "uses": { "tactile-switch-6mm": "0.1.0" }
+scene.type scene.jsonc:9:23 | this orbe reads the @orbefab registry only | name the part by its id, as "type": "led-5mm"
+scene.type scene.jsonc:10:21 | this orbe reads the @orbefab registry only | name the part by its id
+scene.type scene.jsonc:11:21 | this orbe reads the @orbefab registry only | name the part by its id
+scene.type scene.jsonc:12:21 | this orbe reads the @orbefab registry only | name the part by its id
+scene.type scene.jsonc:13:21 | this orbe reads the @orbefab registry only | name the part by its id
+scene.type scene.jsonc:14:21 | this orbe reads the @orbefab registry only | name the part by its id, as "type": "led-5mm"

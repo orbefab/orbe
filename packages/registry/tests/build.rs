@@ -416,6 +416,34 @@ fn a_part_that_uses_a_version_the_registry_lacks_does_not_build() {
     assert!(invalid(src.path()).contains("uses `lamp@1.0.0`, which these parts lack"));
 }
 
+/// A part that lists a part it is built from as `@acme/lamp` is refused by the reader `orbe
+/// check` runs, with the finding a `type` that names it gets.
+#[test]
+fn a_part_that_uses_another_registry_does_not_build() {
+    let src = third_party();
+    put(
+        src.path(),
+        "parts/lamp-pair/part.jsonc",
+        r#"{ "format": 1, "part": "lamp-pair", "version": "0.1.0", "title": "Two lamps", "license": "MIT", "uses": { "@acme/lamp": "1.2.0" }, "parts": { "a": { "type": "lamp" } } }"#,
+    );
+    let found = match build(src.path()) {
+        Err(Error::Check(found)) => found,
+        Err(other) => panic!("{other}"),
+        Ok(_) => panic!("the build accepted a part that uses `@acme/lamp`"),
+    };
+    assert_eq!(
+        found,
+        vec![Diagnostic {
+            code: Code::Type,
+            file: "parts/lamp-pair/part.jsonc".into(),
+            line: 1,
+            column: 107,
+            message: "this orbe reads the @orbefab registry only".into(),
+            hint: "name the part by its id, as \"uses\": { \"lamp\": \"1.2.0\" }".into(),
+        }]
+    );
+}
+
 /// Whether this volume treats `a` and `A` as one name.
 fn volume_folds_case() -> bool {
     let dir = tempfile::tempdir().unwrap();

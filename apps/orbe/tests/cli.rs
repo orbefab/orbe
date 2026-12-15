@@ -536,6 +536,30 @@ fn a_registry_id_reads_the_orbefab_registry_only() {
     assert!(!dir.path().join("parts").exists());
 }
 
+/// A form of `@<registry>/<id>` with no id to read, such as `@acme` or `@acme/LED`, gave a
+/// hint that named the registry, nothing, or a word that is not an id. Its hint now says to
+/// name the part by its id.
+#[test]
+fn a_registry_name_with_no_id_says_to_name_one() {
+    let dir = scene_only();
+    for command in ["add", "part"] {
+        for raw in ["@", "@acme", "@acme/", "@acme/LED", "@acme/a/b"] {
+            let (output, stdout, stderr) = orbe_in(dir.path(), &[command, raw]);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{command} {raw}: {stdout}{stderr}"
+            );
+            assert_eq!(
+                stderr,
+                "error[usage]: this orbe reads the @orbefab registry only\n  hint: name the part by its id\n",
+                "{command} {raw}"
+            );
+        }
+    }
+    assert!(!dir.path().join("parts").exists());
+}
+
 /// A scene that names `@acme/led-5mm` fails `orbe check` with the refusal `orbe add` gives,
 /// whether or not a folder `parts/@acme/led-5mm` is there.
 #[test]

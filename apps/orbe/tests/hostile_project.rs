@@ -126,7 +126,7 @@ fn a_chain_of_parts_deeper_than_the_stack_is_refused_without_a_crash() {
 }
 
 /// A part holds 910 parts, inside the limit a part has. The scene names it by path, it places
-/// `m` by id from the project's `parts/`, `m` places `@orbefab/n` from its own `parts/`, and
+/// `m` by id from the project's `parts/`, `m` places `n` from its own `parts/`, and
 /// `n` places a leaf by id from its own `parts/`. The scene places it 1000 times. The walk
 /// counted each part the scene placed on its own, never the scene as a whole, so `orbe check`
 /// built 911,000 parts and ran until killed. The whole scene is counted now.
@@ -139,11 +139,8 @@ fn a_scene_that_places_a_large_part_many_times_is_refused_at_once() {
         &part("host", &vec!["m".into(); 10]),
     );
     let m = root.join("parts/m");
-    write(
-        &m.join("part.jsonc"),
-        &part("m", &vec!["@orbefab/n".into(); 10]),
-    );
-    let n = m.join("parts/@orbefab/n");
+    write(&m.join("part.jsonc"), &part("m", &vec!["n".into(); 10]));
+    let n = m.join("parts/n");
     write(&n.join("part.jsonc"), &part("n", &vec!["leaf".into(); 8]));
     write(&n.join("parts/leaf/part.jsonc"), &part("leaf", &[]));
     write(
@@ -160,14 +157,19 @@ fn a_scene_that_places_a_large_part_many_times_is_refused_at_once() {
             "{command}: {stdout}{stderr}"
         );
     }
-    // One of it holds 10 + 100 + 800 parts, under the limit, and is not refused for it.
+    // One of it holds 10 + 100 + 800 parts, under the limit, and is not refused for it. Every
+    // part reads, so the one finding is the ground this bare scene does not name.
     write(
         &root.join("scene.jsonc"),
         &scene(&["./kit/host.jsonc".into()]),
     );
-    let (_, stdout, stderr) = run_within(root, &["check"], Duration::from_secs(60));
-    assert!(!stdout.contains("holds"), "{stdout}{stderr}");
-    assert!(!stdout.contains("missing"), "{stdout}{stderr}");
+    let (code, stdout, stderr) = run_within(root, &["check"], Duration::from_secs(60));
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert_eq!(
+        stdout,
+        "scene.jsonc:1:1: error[scene.ground]: nothing in the scene names a ground\n  hint: name one in the scene, as \"ground\": \"<part>.<pin>\"\n1 error in scene.jsonc\n",
+        "{stderr}"
+    );
 }
 
 /// Text a project wrote reached the terminal raw from every command but `orbe add`, `part`,

@@ -47,7 +47,7 @@ pub use diagnostic::{Code, Diagnostic, Lint};
 pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, read_file};
 pub use holes::{holes_text, strip_text};
 pub use listed::{ScenePart, WrittenValue, scene_parts};
-pub use model::{PART_FORMATS, SCENE_FORMATS, STOP_PS, is_id};
+pub use model::{PART_FORMATS, REGISTRY_ONLY, SCENE_FORMATS, STOP_PS, is_id, registry_ref};
 pub use name::did_you_mean;
 pub use nesting::{
     DEEPEST, MOST_INSIDE, MOST_PLACED, nesting_problem, scene_too_many, too_deep, too_many,
@@ -97,6 +97,29 @@ pub fn part_findings(id: &str, files: &Folder) -> Vec<Diagnostic> {
     project::part_diagnostics(id, &text)
 }
 
+/// Findings the part-file reader reports for `bytes`, a `part.jsonc` a project will hold at
+/// `rel`, such as `parts/host/parts/m/part.jsonc`, a part's own copy of `m`. The folder that
+/// holds the file is the part's id. Empty when the bytes are not UTF-8.
+pub fn part_file_findings(rel: &str, bytes: &[u8]) -> Vec<Diagnostic> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Vec::new();
+    };
+    let id = rel
+        .strip_suffix("/part.jsonc")
+        .and_then(|folder| folder.rsplit('/').next())
+        .unwrap_or(rel);
+    project::part_file_diagnostics(rel, id, &files::strip_bom(text.to_string()))
+}
+
+/// Findings the scene reader reports for `bytes`, a scene a project will hold at `rel`, such
+/// as the `scene.jsonc` a Block writes. Empty when the bytes are not UTF-8.
+pub fn scene_file_findings(rel: &str, bytes: &[u8]) -> Vec<Diagnostic> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Vec::new();
+    };
+    project::scene_diagnostics(rel, &files::strip_bom(text.to_string()))
+}
+
 /// Findings the part-file reader reports for `blocks/<block>/<folder>/part.jsonc`, the part a
 /// Block's scene names by its path, `./<folder>`, with `text` that file's text.
 pub fn block_part_findings(block: &str, folder: &str, text: &str) -> Vec<Diagnostic> {
@@ -113,7 +136,7 @@ pub fn block_findings(id: &str, files: &Folder) -> Vec<Diagnostic> {
     let Some(text) = utf8_file(files, "scene.jsonc") else {
         return Vec::new();
     };
-    project::scene_diagnostics(id, &text)
+    project::scene_diagnostics(&format!("blocks/{id}/scene.jsonc"), &text)
 }
 
 fn utf8_file(files: &Folder, rel: &str) -> Option<String> {
