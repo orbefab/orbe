@@ -2333,7 +2333,8 @@ fn view_span(json: &Value, bin: &[u8], acc: &Value, packed: usize) -> Option<Spa
     })
 }
 
-#[cfg(test)]
+// These tests read part format 13 or scene format 5, which only the preview gate opens.
+#[cfg(all(test, feature = "preview"))]
 mod tests {
     use std::path::Path;
     #[cfg(not(target_arch = "wasm32"))]

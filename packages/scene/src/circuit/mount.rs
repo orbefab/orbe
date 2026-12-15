@@ -467,7 +467,8 @@ fn moved(frame: Frame, joint: &Joint, value: f64) -> Frame {
     }
 }
 
-#[cfg(test)]
+// These tests read part format 13 or scene format 5, which only the preview gate opens.
+#[cfg(all(test, feature = "preview"))]
 mod tests {
     use std::path::Path;
 
