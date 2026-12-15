@@ -2653,8 +2653,8 @@ fn a_record_or_an_install_of_too_many_files_is_refused() {
     }
 }
 
-/// A part that ships the parts it places in its own folder, `parts/m/`, `@orbefab/n` in
-/// `parts/m/parts/@orbefab/n/` and a leaf below that, and names none of them in its record. `orbe add` walked only
+/// A part that ships the parts it places in its own folder, `parts/m/`, `n` in
+/// `parts/m/parts/n/` and a leaf below that, and names none of them in its record. `orbe add` walked only
 /// placements by bare id and the copies records named, so it saw a leaf, and it counted each
 /// part a Block's scene placed on its own. A part holding 1092 parts, and a Block placing one
 /// of 910 parts 1000 times, installed, and `orbe check` then built them all. `orbe add` now
@@ -2673,13 +2673,10 @@ fn parts_a_part_ships_in_its_own_folder_are_walked_as_check_reads_them() {
     let host = |count: usize| -> Vec<(String, String)> {
         vec![
             ("part.jsonc".into(), part("host", "m", count)),
-            ("parts/m/part.jsonc".into(), part("m", "@orbefab/n", 10)),
+            ("parts/m/part.jsonc".into(), part("m", "n", 10)),
+            ("parts/m/parts/n/part.jsonc".into(), part("n", "leaf", 8)),
             (
-                "parts/m/parts/@orbefab/n/part.jsonc".into(),
-                part("n", "leaf", 8),
-            ),
-            (
-                "parts/m/parts/@orbefab/n/parts/leaf/part.jsonc".into(),
+                "parts/m/parts/n/parts/leaf/part.jsonc".into(),
                 part("leaf", "", 0),
             ),
         ]
@@ -2734,6 +2731,77 @@ fn parts_a_part_ships_in_its_own_folder_are_walked_as_check_reads_them() {
             "the scene holds more than 10000 parts at any depth, and a scene holds at most 10000"
         ),
         "{stderr}"
+    );
+    assert!(is_empty(project.path()));
+}
+
+/// A part that ships a copy of a part, `parts/m/part.jsonc`, that names its child as
+/// `@acme/leaf`, and a Block whose scene names `@acme/led-5mm`. `orbe add` read only a part's
+/// own `part.jsonc` and wrote both, and `orbe check` then refused the project. It reads them as
+/// `orbe check` does now, and refuses each at the place `orbe check` names, writing nothing.
+#[test]
+fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
+    let host = r#"{ "format": 11, "part": "host", "version": "0.1.0", "title": "host", "license": "MIT",
+  "parts": { "c0": { "type": "m" } },
+  "pins": { "a": [1] } }
+"#;
+    let m = r#"{ "format": 11, "part": "m", "version": "0.1.0", "title": "m", "license": "MIT",
+  "parts": { "c0": { "type": "@acme/leaf" } },
+  "pins": { "a": [1] } }
+"#;
+    let (_tmp, reg) = cloned_registry();
+    publish_files(
+        &reg,
+        "host",
+        &[
+            ("part.jsonc", host.as_bytes()),
+            ("parts/m/part.jsonc", m.as_bytes()),
+        ],
+    );
+    let project = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_on(project.path(), &["add", "host"], &reg);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert_eq!(
+        stderr,
+        "error[scene.type]: parts/host/parts/m/part.jsonc:2:30: this orbe reads the @orbefab registry only. nothing was written\n  hint: name the part by its id, as \"type\": \"leaf\"\n"
+    );
+    assert!(is_empty(project.path()));
+    // `orbe check` names the same place in the files laid out by hand.
+    let laid = tempfile::tempdir().unwrap();
+    for (rel, text) in [
+        ("parts/host/part.jsonc", host),
+        ("parts/host/parts/m/part.jsonc", m),
+        (
+            "scene.jsonc",
+            "{ \"format\": 4, \"parts\": { \"h\": { \"type\": \"host\" } } }\n",
+        ),
+    ] {
+        let path = laid.path().join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let (code, stdout, stderr) = run_on(laid.path(), &["check", "scene.jsonc"], &reg);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stdout.contains("parts/host/parts/m/part.jsonc:2:30: error[scene.type]: this orbe reads the @orbefab registry only\n  hint: name the part by its id, as \"type\": \"leaf\"\n"),
+        "{stdout}"
+    );
+
+    let (_tmp, reg) = cloned_registry();
+    let scene = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../blocks/uno-button-led/scene.jsonc"
+    ))
+    .unwrap();
+    let scene = scene.replace("\"type\": \"led-5mm\"", "\"type\": \"@acme/led-5mm\"");
+    rewrite_record(&reg, "uno-button-led", |record| {
+        put_file(&reg, record, "scene.jsonc", scene.as_bytes());
+    });
+    let (code, stdout, stderr) = run_on(project.path(), &["add", "uno-button-led"], &reg);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert_eq!(
+        stderr,
+        "error[scene.type]: scene.jsonc:12:23: this orbe reads the @orbefab registry only. nothing was written\n  hint: name the part by its id, as \"type\": \"led-5mm\"\n"
     );
     assert!(is_empty(project.path()));
 }

@@ -1,0 +1,8 @@
+// A part that names its child from another registry.
+{
+  "format": 1,
+  "parts": {
+    "inner": { "type": "@acme/tactile-switch-6mm" },
+  },
+  "pins": { "a": "inner.a", "b": "inner.b" },
+}

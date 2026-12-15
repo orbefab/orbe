@@ -725,6 +725,7 @@ pub(crate) fn decode_part(
         shape::check(value, value_shape, Some(&prop.key), out);
         match prop.key.as_str() {
             "parts" => part.comp.parts = decode_instances(value, out),
+            "uses" => refuse_registry_uses(value, out),
             "wires" => part.comp.wires = decode_wires(sources, value, out),
             "ground" => part.comp.ground = decode_ref(value, out),
             "pins" => part.pins = decode_pins(value, out),
@@ -964,18 +965,54 @@ pub fn is_id(text: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// An id, or `@<registry>/<id>`.
-fn is_type_id(text: &str) -> bool {
-    match text.strip_prefix('@').and_then(|t| t.split_once('/')) {
-        Some((registry, id)) => is_id(registry) && is_id(id),
-        None => is_id(text),
-    }
+/// Why a part named as `@<registry>/<id>` is refused, wherever it is named: this orbe reads
+/// `@orbefab` only, by bare id.
+pub const REGISTRY_ONLY: &str = "this orbe reads the @orbefab registry only";
+
+/// What a name that starts with `@` asks for: a part of a registry, `@<registry>/<id>`, which
+/// this orbe refuses. Its bare id when it has one, such as `led-5mm` in `@acme/led-5mm`, and
+/// `None` for a form with none to read, such as `@`, `@acme`, `@acme/` or `@acme/LED`. A name
+/// that does not start with `@` is not one.
+pub fn registry_ref(text: &str) -> Option<Option<&str>> {
+    let rest = text.strip_prefix('@')?;
+    Some(
+        rest.split_once('/')
+            .map(|(_, id)| id)
+            .filter(|id| is_id(id)),
+    )
 }
 
+/// The finding for a part named as `@<registry>/<id>` at `span`. `example` writes the bare id
+/// back in the form the name was written in, such as `"type": "led-5mm"`. A name with no bare
+/// id gets no example.
+fn refuse_registry_ref(
+    id: Option<&str>,
+    span: Span,
+    out: &mut Findings,
+    example: impl FnOnce(&str) -> String,
+) {
+    let hint = match id {
+        Some(id) => format!("name the part by its id, as {}", example(id)),
+        None => "name the part by its id".to_string(),
+    };
+    out.push(Code::Type, span, REGISTRY_ONLY, hint);
+}
+
+/// The finding for a `type` that names `text`, `@<registry>/<id>`, at `span`.
+pub(crate) fn refuse_registry_type(text: &str, span: Span, out: &mut Findings) {
+    let id = registry_ref(text).flatten();
+    refuse_registry_ref(id, span, out, |id| format!("\"type\": \"{id}\""));
+}
+
+/// A `type` is a bare id or a ./ or ../ path. `@<registry>/<id>` is refused as `orbe add`
+/// refuses it: this orbe reads `@orbefab` only, by bare id.
 fn classify_type(text: &str, span: Span, out: &mut Findings) -> Option<TypeRef> {
-    if text.starts_with("./") || text.starts_with("../") {
+    if text.starts_with('@') {
+        refuse_registry_type(text, span, out);
+        None
+    } else if text.starts_with("./") || text.starts_with("../") {
         Some(TypeRef::Path(text.to_string()))
-    } else if is_type_id(text) {
+    } else if is_id(text) {
         Some(TypeRef::Id(text.to_string()))
     } else {
         out.push(
@@ -986,6 +1023,18 @@ fn classify_type(text: &str, span: Span, out: &mut Findings) -> Option<TypeRef> 
                 .into(),
         );
         None
+    }
+}
+
+/// A part file's `uses` names each part it is built from by bare id, as `type` does.
+fn refuse_registry_uses(uses: &Node, out: &mut Findings) {
+    for prop in uses.props().unwrap_or_default() {
+        if let Some(id) = registry_ref(&prop.key) {
+            let version = prop.value.str().unwrap_or("0.1.0");
+            refuse_registry_ref(id, prop.key_span, out, |id| {
+                format!("\"uses\": {{ \"{id}\": \"{version}\" }}")
+            });
+        }
     }
 }
 

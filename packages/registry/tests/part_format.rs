@@ -238,7 +238,7 @@ fn passed_to(part: &Value, name: &str) -> Option<(String, String)> {
     for spec in specs.values() {
         let spec = spec.as_object()?;
         let ty = spec.get("type")?.as_str()?;
-        if ty.starts_with('.') || ty.starts_with('@') {
+        if ty.starts_with('.') {
             continue;
         }
         for (key, value) in spec {

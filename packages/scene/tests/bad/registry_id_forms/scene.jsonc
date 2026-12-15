@@ -1,0 +1,23 @@
+// Each form of a name from another registry, written where a scene or a part file names a part.
+{
+  "format": 4,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "btn1": { "type": "./parts/pulled-button.jsonc" },
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "./parts/@acme/led-5mm" },
+    "a1": { "type": "@" },
+    "a2": { "type": "@acme" },
+    "a3": { "type": "@acme/" },
+    "a4": { "type": "@acme/LED" },
+    "a5": { "type": "@ACME/led-5mm" },
+  },
+  "wires": [
+    ["nano.D2", "btn1.out"],
+    ["btn1.vcc", "nano.5V"],
+    ["btn1.gnd", "nano.GND"],
+    ["nano.D13", "r1.a"],
+  ],
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } }
+}

@@ -207,14 +207,8 @@ fn check_ids(ids: &[String]) -> Result<Vec<String>, Fail> {
 /// A bare id. `@scope/id` and `id@version` are usage errors: this orbe reads `@orbefab` only,
 /// and it installs the latest version.
 fn parse_add_arg(raw: &str) -> Result<String, Fail> {
-    if let Some(rest) = raw.strip_prefix('@') {
-        let bare = rest.split_once('/').map(|(_, id)| id).unwrap_or(rest);
-        return Err(fail(
-            "usage",
-            "this orbe reads the @orbefab registry only".into(),
-            format!("orbe add {bare}"),
-            USAGE,
-        ));
+    if let Some(id) = orbe_scene::registry_ref(raw) {
+        return Err(registry_arg(id, "add"));
     }
     if let Some((id, _)) = raw.split_once('@') {
         return Err(fail(
@@ -235,15 +229,19 @@ fn parse_add_arg(raw: &str) -> Result<String, Fail> {
     Ok(raw.to_string())
 }
 
+/// `@<registry>/<id>` on the command line: this orbe reads `@orbefab` only, by bare id. The
+/// hint runs `command` on that id, or, for a form with none to read, says to name one.
+fn registry_arg(id: Option<&str>, command: &str) -> Fail {
+    let hint = match id {
+        Some(id) => format!("orbe {command} {id}"),
+        None => "name the part by its id".to_string(),
+    };
+    fail("usage", orbe_scene::REGISTRY_ONLY.into(), hint, USAGE)
+}
+
 fn one_id(raw: &str, command: &str) -> Option<Fail> {
-    if let Some(rest) = raw.strip_prefix('@') {
-        let bare = rest.split_once('/').map(|(_, id)| id).unwrap_or(rest);
-        return Some(fail(
-            "usage",
-            "this orbe reads the @orbefab registry only".into(),
-            format!("orbe {command} {bare}"),
-            USAGE,
-        ));
+    if let Some(id) = orbe_scene::registry_ref(raw) {
+        return Some(registry_arg(id, command));
     }
     if let Some((id, _)) = raw.split_once('@') {
         return Some(fail(
@@ -423,6 +421,9 @@ fn install_block(
     let scene = files
         .get("scene.jsonc")
         .ok_or_else(|| registry(&url, "has no scene.jsonc", ""))?;
+    if let Some(first) = orbe_scene::scene_file_findings("scene.jsonc", scene).first() {
+        return Err(unread_at(first));
+    }
     match orbe_registry::own_part_problem(&block.head.name, &files) {
         Ok(()) => {}
         Err(OwnPartProblem::Refused(detail)) => return Err(registry(&url, &detail, "")),
@@ -1342,7 +1343,7 @@ fn require_same(url: &str, name: &str, version: &str, row: &Row) -> Result<(), F
 fn scoped_dep(url: &str, dep: &orbe_registry::Dependency) -> Fail {
     registry(
         url,
-        &format!("depends on `{dep}`, and this orbe reads the @orbefab registry only"),
+        &format!("depends on `{dep}`, and {}", orbe_scene::REGISTRY_ONLY),
         "",
     )
 }
@@ -1586,9 +1587,9 @@ fn is_a_link(dir: Option<&Path>, id: &str, rel: &str) -> Fail {
 /// `parts/<id>/` with the copies nested in it, and `files` at the project's root, as a Block
 /// writes them. [`orbe_scene::nesting`] then reads it from its scene, with each of `also`
 /// placed too, as the scene reader reads a project: every `type` a scene or a part file names,
-/// by id, by `@<registry>/<id>` or by path, found in the placing part's own `parts/` or in the
-/// project's, whether this command writes it or it is already there. The parts placed are
-/// counted across the whole scene. Run after [`refuse_large`], so the layout is bounded.
+/// by id or by path, found in the placing part's own `parts/` or in the project's, whether
+/// this command writes it or it is already there. The parts placed are counted across the
+/// whole scene. Run after [`refuse_large`], so the layout is bounded.
 fn refuse_nesting(
     index_url: &str,
     root: &Path,
@@ -1664,9 +1665,10 @@ fn refuse_large(
     }
 }
 
-/// A part this binary's reader refuses is not written, nor one with no `part.jsonc` to read. A
-/// format newer than this binary reads asks for the install command. Any other finding keeps
-/// that finding's own hint.
+/// A part this binary's reader refuses is not written, nor one with no `part.jsonc` to read,
+/// nor one that ships a copy of a part, `parts/<id>/part.jsonc` at any depth, that the reader
+/// refuses. A format newer than this binary reads asks for the install command. Any other
+/// finding keeps that finding's own hint.
 fn refuse_unreadable(forest: &Forest) -> Result<(), Fail> {
     for (id, versions) in &forest.nodes {
         for node in versions.values() {
@@ -1686,9 +1688,25 @@ fn refuse_unreadable(forest: &Forest) -> Result<(), Fail> {
             if let Some(first) = found.first() {
                 return Err(unread(id, first));
             }
+            for (rel, bytes) in &node.files {
+                if rel.starts_with("parts/") && rel.ends_with("/part.jsonc") {
+                    let rel = format!("parts/{id}/{rel}");
+                    let found = orbe_scene::part_file_findings(&rel, bytes);
+                    if let Some(first) = found.first() {
+                        return Err(unread_at(first));
+                    }
+                }
+            }
         }
     }
     Ok(())
+}
+
+/// [`unread`] for a file the project will hold, named with the place of `finding` in it, as
+/// `orbe check` names it once the file is written.
+fn unread_at(finding: &Diagnostic) -> Fail {
+    let at = format!("{}:{}:{}", finding.file, finding.line, finding.column);
+    unread(&at, finding)
 }
 
 /// The part reader's `finding` in the part `what` names, which fails the whole command before

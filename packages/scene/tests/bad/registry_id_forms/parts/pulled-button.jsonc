@@ -1,0 +1,12 @@
+// A push button with its pull-down, which lists the parts it is built from by another
+// registry's name.
+{
+  "format": 1,
+  "uses": { "@acme/tactile-switch-6mm": "0.1.0", "resistor-axial": "0.1.0" },
+  "parts": {
+    "sw": { "type": "tactile-switch-6mm" },
+    "r": { "type": "resistor-axial", "resistance": "10k" },
+  },
+  "wires": [["sw.a", "r.a"]],
+  "pins": { "out": "sw.a", "vcc": "sw.b", "gnd": "r.b" },
+}
