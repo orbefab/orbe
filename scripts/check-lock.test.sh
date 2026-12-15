@@ -246,7 +246,9 @@ bin=$work/no-taskset
 mkdir "$bin"
 IFS=: read -ra path_dirs <<<"$PATH"
 for dir in "${path_dirs[@]}"; do
-  [[ -d $dir && $dir == /* ]] && cp -sn "$dir"/* "$bin/" 2>/dev/null || true
+  if [[ -d $dir && $dir == /* ]]; then
+    cp -sn "$dir"/* "$bin/" 2>/dev/null || true
+  fi
 done
 rm -f "$bin/taskset"
 PATH=$bin "$repo/scripts/queue.sh" true 2>"$work/err.no-taskset" ||
