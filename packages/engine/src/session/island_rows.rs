@@ -437,8 +437,12 @@ pub(crate) fn rows(
                 })
                 .collect()
         };
-        // Each column's rounding, read once where some column first stands past its bar.
+        // Each column's rounding, read once where some column first stands past its bar. A
+        // capacitor's current reads its companion's conductance, at most the trapezoid's
+        // `2 / h`, times its voltage's last place, which grows as the step shrinks: a 100 nF
+        // rail at 3.3 V reads 24 pW in its power on a 6 ps step.
         let mut rounding: Option<Vec<f64>> = None;
+        let companion = 2.0 / (h as f64 * 1e-12);
         let mut within = |apart: &[f64]| {
             if apart
                 .iter()
@@ -449,7 +453,7 @@ pub(crate) fn rows(
             }
             let rounding = rounding.get_or_insert_with(|| {
                 let landed = &converged.iterate.solution;
-                let bits = last_bits(circuit, (columns, stores), landed, at, (ULPS, 0.0));
+                let bits = last_bits(circuit, (columns, stores), landed, at, (ULPS, companion));
                 let states = (responses.as_ref())
                     .map(|r| state_bits((circuit, columns), r, landed, at, ULPS));
                 let states = states.unwrap_or_else(|| vec![0.0; bits.len()]);
