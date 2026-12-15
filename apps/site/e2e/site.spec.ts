@@ -82,6 +82,7 @@ async function instrument(page: Page): Promise<void> {
     const workers: { terminated: boolean; created: number }[] = [];
     const created: string[] = [];
     const revoked = new Set<string>();
+    const sent: string[] = [];
     const Original = window.Worker;
     window.Worker = class extends Original {
       created: number;
@@ -96,6 +97,10 @@ async function instrument(page: Page): Promise<void> {
         this.terminated = true;
         super.terminate();
       }
+      override postMessage(message: unknown, options?: StructuredSerializeOptions): void {
+        if (typeof message === "string") sent.push((JSON.parse(message) as { cmd: string }).cmd);
+        super.postMessage(message, options);
+      }
     };
     const create = URL.createObjectURL.bind(URL);
     const revoke = URL.revokeObjectURL.bind(URL);
@@ -108,7 +113,7 @@ async function instrument(page: Page): Promise<void> {
       revoked.add(url);
       revoke(url);
     };
-    window.orbeTrack = { workers, created, revoked };
+    window.orbeTrack = { workers, created, revoked, sent };
   });
 }
 
@@ -1006,10 +1011,13 @@ test.describe("nano-button-led", () => {
   });
 
   test("a mouse click on the hold control presses once, not twice", async () => {
+    const holds = () => page.evaluate(() => window.orbeTrack?.sent.filter((cmd) => cmd === "press" || cmd === "release") ?? []);
+    const before = (await holds()).length;
     await page.getByTestId("hold-to-press").click();
-    // A second, click-driven press would hold for 300 ms.
-    await page.waitForTimeout(150);
-    expect(await ledGlow(page)).toBeLessThan(0.05);
+    // The browser's click after the pointer's release must not press again. The commands the
+    // page sent count the presses, however late the LED's frames draw.
+    await waitGlow(page, false);
+    expect((await holds()).slice(before)).toEqual(["press", "release"]);
   });
 
   test("hiding the page releases a hold", async () => {
