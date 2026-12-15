@@ -21,10 +21,14 @@
 //! it adds: a junction's current, a regulator's ground current as well as its output law, an
 //! op-amp's supply split. An active chip's draw is the one other term linearized at the
 //! iterate, and is read from [`orbe_model::Draw::at`]. A row passes when every residual is
-//! within Newton's tolerance: on a node, `RELTOL` of the largest current the part carries at
-//! any of its pins, and `ABSTOL`; on a branch's law, `RELTOL` of the largest voltage at its
-//! pins, and `VNTOL`. A part whose junction Newton would limit from the landing's fails, as it
-//! fails Newton's own check.
+//! within Newton's tolerance: on a pin's net, `RELTOL` of the current the part carries at that
+//! pin, and `ABSTOL`; on a node of its own, which the current through the part flows through,
+//! `RELTOL` of the largest current it carries at any pin, and `ABSTOL`; on a branch's law,
+//! `RELTOL` of the largest voltage at its pins, and `VNTOL`. Each pin takes its own scale
+//! because one pin may carry a thousand times another's current: an op-amp sourcing 33 mA at
+//! its output scaled every pin's tolerance to 33 nA, over the whole 15 nA its inputs draw, and
+//! their bias current turned off inside a step unseen. A part whose junction Newton would
+//! limit from the landing's fails, as it fails Newton's own check.
 
 use crate::element::Device;
 use crate::mna::{Node, Probe, Solution, Stamp, System};
@@ -221,21 +225,9 @@ impl<'a> Laws<'a> {
             scratch.drain(&part.rows, entries, rhs);
             terms(&part.entries, &part.rhs, x, &mut linear);
             terms(entries, rhs, x, &mut own);
-            let pins = 0..part.pins;
-            let current = pins.clone().fold(0.0f64, |most, k| {
-                most.max(linear[k].abs()).max(own[k].abs())
-            });
-            let voltage =
-                (part.rows[pins].iter()).fold(0.0f64, |most, &row| most.max(x[row].abs()));
-            for k in 0..part.rows.len() {
-                let residual = linear[k] - own[k] - behind * part.start[k];
-                let tolerance = match part.nodes[k] {
-                    true => RELTOL * current + ABSTOL,
-                    false => RELTOL * voltage + VNTOL,
-                };
-                if residual.is_nan() || residual.abs() > tolerance {
-                    return false;
-                }
+            let residual = |k: usize| linear[k] - own[k] - behind * part.start[k];
+            if !meets(part, (&linear, &own), x, residual) {
+                return false;
             }
         }
         draws.iter().all(|drawn| {
@@ -243,8 +235,37 @@ impl<'a> Laws<'a> {
             let (v1, i1, g1) = drawn.landing;
             let linear = i1 + g1 * (v - v1);
             let (own, _) = drawn.draw.at(v);
-            let residual = linear - own - behind * drawn.start;
-            residual.abs() <= RELTOL * linear.abs().max(own.abs()) + ABSTOL
+            drawn_within(linear - own - behind * drawn.start, linear, own)
         })
     }
+}
+
+/// Whether `residual(k)` on each of `part`'s rows is within Newton's tolerance there, as the
+/// module says, where its terms read `linear` as the landing linearizes them and `own` as `x`
+/// does, at `x`.
+fn meets(
+    part: &Part,
+    (linear, own): (&[f64], &[f64]),
+    x: &[f64],
+    residual: impl Fn(usize) -> f64,
+) -> bool {
+    let pins = 0..part.pins;
+    let carries = |k: usize| linear[k].abs().max(own[k].abs());
+    let current = pins.clone().fold(0.0f64, |most, k| most.max(carries(k)));
+    let voltage = (part.rows[pins].iter()).fold(0.0f64, |most, &row| most.max(x[row].abs()));
+    (0..part.rows.len()).all(|k| {
+        let tolerance = match (part.nodes[k], k < part.pins) {
+            (true, true) => RELTOL * carries(k) + ABSTOL,
+            (true, false) => RELTOL * current + ABSTOL,
+            (false, _) => RELTOL * voltage + VNTOL,
+        };
+        let residual = residual(k);
+        !residual.is_nan() && residual.abs() <= tolerance
+    })
+}
+
+/// Whether a draw's `residual` is within Newton's tolerance of the larger of its `linear` and
+/// `own` currents.
+fn drawn_within(residual: f64, linear: f64, own: f64) -> bool {
+    residual.abs() <= RELTOL * linear.abs().max(own.abs()) + ABSTOL
 }

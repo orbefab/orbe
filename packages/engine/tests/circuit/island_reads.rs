@@ -32,22 +32,27 @@ fn capacitor(name: &str, a: &str, farad: f64) -> Value {
     })
 }
 
-/// A source on `src` that steps from `from` to 0 V at 1 ms.
-fn falling(from: f64) -> Value {
+/// A source on `src` that starts at `initial` and steps to each level at its time.
+fn steps(initial: f64, events: &[(u64, f64)]) -> Value {
+    let events: Vec<Value> = (events.iter())
+        .map(|&(at, level)| json!({ "t_ps": at, "level": val(level, "V") }))
+        .collect();
     json!({
         "name": "v1", "kind": "voltage_source", "pins": { "p": "src", "n": "gnd" },
-        "voltage": {
-            "kind": "steps", "initial": val(from, "V"),
-            "events": [{ "t_ps": MS, "level": val(0.0, "V") }],
-        },
+        "voltage": { "kind": "steps", "initial": val(initial, "V"), "events": events },
     })
 }
 
-fn diode(anode: &str) -> Value {
+/// A source on `src` that steps from `from` to 0 V at 1 ms.
+fn falling(from: f64) -> Value {
+    steps(from, &[(MS, 0.0)])
+}
+
+fn diode(anode: &str, cathode: &str, series: f64) -> Value {
     json!({
-        "name": "d1", "kind": "diode", "pins": { "anode": anode, "cathode": "gnd" },
+        "name": "d1", "kind": "diode", "pins": { "anode": anode, "cathode": cathode },
         "saturation_current": val(1e-14, "A"), "emission_coefficient": val(1.0, "1"),
-        "series_resistance": val(1.0, "ohm"),
+        "series_resistance": val(series, "ohm"),
         "ratings": { "current": null, "power": null },
     })
 }
@@ -61,6 +66,28 @@ fn regulator(input: &str, output: &str, quiescent: f64) -> Value {
         "dropout_resistance": val(0.15, "ohm"), "current_limit": val(1.2, "A"),
         "quiescent_current": val(quiescent, "A"), "ground_current_ratio": val(0.0, "1"),
         "ratings": { "current": null, "power": null },
+    })
+}
+
+/// A source holding `net` at `volts`.
+fn source(name: &str, net: &str, volts: f64) -> Value {
+    json!({
+        "name": name, "kind": "voltage_source", "pins": { "p": net, "n": "gnd" },
+        "voltage": val(volts, "V"),
+    })
+}
+
+/// An op-amp on `vcc` with inputs `in_p` and `in_n`, driving `out`, that draws 15 nA at each
+/// input until the input nears `vcc`.
+fn op_amp((in_p, in_n): (&str, &str), output_resistance: f64, short_circuit: f64) -> Value {
+    json!({
+        "name": "u1", "kind": "op_amp",
+        "pins": { "in_p": in_p, "in_n": in_n, "out": "out", "vcc": "vcc", "gnd": "gnd" },
+        "input_headroom": val(0.0, "V"), "gain_bandwidth": val(1e6, "Hz"),
+        "slew_rate": val(1e6, "V/s"), "open_loop_gain": val(1e5, "1"),
+        "input_bias_current": val(1.5e-8, "A"), "swing_high": val(0.0025, "V"),
+        "swing_low": val(0.051, "V"), "output_resistance": val(output_resistance, "ohm"),
+        "short_circuit_current": val(short_circuit, "A"), "supply_current": val(1.05e-4, "A"),
     })
 }
 
@@ -211,7 +238,7 @@ fn a_diode_that_turns_off_inside_a_step_reads_its_curve() {
         resistor("r_load", "src", "rail", 1.0),
         capacitor("c1", "rail", 100e-6),
         resistor("r_led", "rail", "anode", 1e6),
-        diode("anode"),
+        diode("anode", "gnd", 1.0),
     ];
     let netlist = netlist(&["src", "rail", "anode"], parts, (5 * MS, 2 * MS, 50 * US));
     assert_holds(&netlist, true);
@@ -225,7 +252,7 @@ fn a_diode_behind_a_slow_rail_reads_its_curve() {
         resistor("r_load", "src", "rail", 0.05),
         capacitor("c1", "rail", 2e-3),
         resistor("r_led", "rail", "anode", 1e5),
-        diode("anode"),
+        diode("anode", "gnd", 1.0),
     ];
     let netlist = netlist(&["src", "rail", "anode"], parts, (5 * MS, 2 * MS, 50 * US));
     assert_holds(&netlist, true);
@@ -259,30 +286,64 @@ fn a_regulator_in_dropout_reads_its_ground_current() {
 /// nonlinear current of its pins, moves its supply pin's voltage.
 #[test]
 fn an_op_amp_on_a_falling_rail_reads_its_supply_current() {
-    let reference = json!({
-        "name": "vref", "kind": "voltage_source", "pins": { "p": "inp", "n": "gnd" },
-        "voltage": val(1.0, "V"),
-    });
-    let op_amp = json!({
-        "name": "u1", "kind": "op_amp",
-        "pins": { "in_p": "inp", "in_n": "out", "out": "out", "vcc": "vcc", "gnd": "gnd" },
-        "input_headroom": val(0.0, "V"), "gain_bandwidth": val(1e6, "Hz"),
-        "slew_rate": val(1e6, "V/s"), "open_loop_gain": val(1e5, "1"),
-        "input_bias_current": val(1.5e-8, "A"), "swing_high": val(0.0025, "V"),
-        "swing_low": val(0.051, "V"), "output_resistance": val(30.0, "ohm"),
-        "short_circuit_current": val(0.04, "A"), "supply_current": val(1.05e-4, "A"),
-    });
     let parts = vec![
         falling(5.0),
         resistor("r_load", "src", "rail", 0.05),
         capacitor("c1", "rail", 2e-3),
         resistor("r_sense", "rail", "vcc", 1e4),
-        reference,
-        op_amp,
+        source("vref", "inp", 1.0),
+        op_amp(("inp", "out"), 30.0, 0.04),
         resistor("r_out", "out", "gnd", 1e4),
     ];
     let netlist = netlist(
         &["src", "rail", "vcc", "inp", "out"],
+        parts,
+        (5 * MS, 2 * MS, 50 * US),
+    );
+    assert_holds(&netlist, true);
+}
+
+/// The follower above behind 1 ohm, loaded by 33 ohm. Its output sources 30 mA, two thousand
+/// times the 15 nA its input draws, and as the rail falls past its input the bias current turns
+/// off while the output current falls with the rail.
+#[test]
+fn a_follower_sourcing_30_ma_reads_its_input_s_bias_current() {
+    let parts = vec![
+        falling(5.0),
+        resistor("r_load", "src", "rail", 0.05),
+        capacitor("c1", "rail", 2e-3),
+        resistor("r_sense", "rail", "vcc", 1.0),
+        source("vref", "inp", 1.0),
+        op_amp(("inp", "out"), 1.0, 0.05),
+        resistor("r_out", "out", "gnd", 33.0),
+    ];
+    let netlist = netlist(
+        &["src", "rail", "vcc", "inp", "out"],
+        parts,
+        (5 * MS, 2 * MS, 50 * US),
+    );
+    assert_holds(&netlist, true);
+}
+
+/// A comparator on the same rail behind 1 ohm, its output pulled to 5 V through 150 ohm and
+/// sinking 33 mA, with 1 V on its plus input through 100 kohm and 2 V on its minus input. As the
+/// rail falls past each input the input's 15 nA turns off, which moves the plus input by 1.5 mV.
+#[test]
+fn a_comparator_sinking_33_ma_reads_its_inputs_bias_current() {
+    let parts = vec![
+        falling(5.0),
+        resistor("r_load", "src", "rail", 0.05),
+        capacitor("c1", "rail", 2e-3),
+        resistor("r_sense", "rail", "vcc", 1.0),
+        source("vp_src", "vref_p", 1.0),
+        resistor("r_in", "vref_p", "inp", 1e5),
+        source("vn_src", "inn", 2.0),
+        source("vpull_src", "vpull", 5.0),
+        op_amp(("inp", "inn"), 1.0, 0.04),
+        resistor("r_out", "vpull", "out", 150.0),
+    ];
+    let netlist = netlist(
+        &["src", "rail", "vcc", "vref_p", "inp", "inn", "vpull", "out"],
         parts,
         (5 * MS, 2 * MS, 50 * US),
     );
