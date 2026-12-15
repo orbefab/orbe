@@ -29,7 +29,7 @@ use crate::active;
 use crate::finite::Finite;
 use crate::lte::Stores;
 use crate::mna::{Solution, Solver};
-use crate::newton::{self, Circuit, Converged, Side};
+use crate::newton::{Circuit, Conditions, Converged, History, Laws, Side};
 use crate::observe::{self, Columns};
 use crate::rail::{Departures, Responses};
 
@@ -103,107 +103,137 @@ pub(crate) fn rows(
     let rail = &circuit.rail;
     let h = at.as_ps() - from.at.as_ps();
     let next = (&converged.iterate.solution, &converged.moved[..]);
-    let found = rail.inside(
-        &from.island,
-        (from.at, &from.iterate.solution),
-        h,
-        next,
-        (stores, &from.ranges),
-    );
+    let start = (from.at, &from.iterate.solution);
+    let mut found = rail.inside(&from.island, start, h, next, (stores, &from.ranges));
     stats.island_steps += 1;
     stats.island_bent += u64::from(found.bent);
+    let bent = found.bent;
     let needed = !found.at.is_empty() || found.departures.is_some_and(|d| d.over);
     let responses = match (needed, fresh) {
         (false, _) => None,
         (true, true) => rail.responses(solver, circuit.layout.size()),
         (true, false) => responses_again(circuit, solver, from, cores, (at, converged), budget),
     };
+    // The landing's own conditions, which every part's laws are read in.
+    let integration = from.past.integration(from.at, &from.iterate.solution, h);
+    let conditions = Conditions {
+        at,
+        history: History::Step(integration),
+        chips: &from.chips,
+        cores,
+        dropped: &from.switches().dropped,
+        ..Conditions::NOMINAL
+    };
+    let mut laws = (responses.is_some() && !circuit.linear)
+        .then(|| Laws::new(circuit, &conditions, &converged.iterate, &from.iterate));
+    let mut hold = |x: Solution, behind: f64| match laws.as_mut() {
+        Some(laws) => laws.hold(x, behind),
+        None => (true, x),
+    };
     let ends = (&from.iterate.solution, &converged.iterate.solution);
-    let mut rows = Vec::with_capacity(found.at.len());
+    let mut rows: Vec<(Time, Vec<Finite>)> = Vec::with_capacity(found.at.len());
     let mut dropped = false;
-    for (&inner, state) in found.at.iter().zip(&found.states) {
-        let share = (inner.as_ps() - from.at.as_ps()) as f64 / h as f64;
-        let linear = (responses.as_ref()).and_then(|r| rail.linear_row(r, ends, share, state));
-        let flips = |x: &Solution| circuit.watches.levels(x, Some(&from.levels)) != from.levels;
-        let within = |x: &Solution| {
-            let junctions = &converged.iterate.junctions;
-            newton::linearized_within(circuit, (inner, Side::Before), junctions, x)
-        };
-        let solved = match linear {
-            Some(x) if within(&x) && !(watch && flips(&x)) => {
-                stats.inside_rows += 1;
-                #[cfg(test)]
-                if tests::watching() {
-                    let newton = step_again(circuit, solver, from, cores, inner, converged, budget);
-                    tests::against_newton(&newton, &x);
+    loop {
+        let mut added = Vec::with_capacity(found.at.len());
+        for (&inner, state) in found.at.iter().zip(&found.states) {
+            let share = (inner.as_ps() - from.at.as_ps()) as f64 / h as f64;
+            let linear = (responses.as_ref()).and_then(|r| rail.linear_row(r, ends, share, state));
+            let flips = |x: &Solution| circuit.watches.levels(x, Some(&from.levels)) != from.levels;
+            let (linear, held) = match linear {
+                Some(x) => {
+                    let (held, x) = hold(x, 1.0 - share);
+                    (Some(x), held)
                 }
-                Some(x)
-            }
-            linear => {
-                let (solved, solves) = solve_inside(
-                    circuit,
-                    solver,
-                    from,
-                    cores,
-                    inner,
-                    [&from.iterate, &converged.iterate],
-                    budget,
-                );
-                stats.inside_probes += 1;
-                stats.inside_iterations += solves;
-                match solved {
-                    Some(solved) if watch && flips(&solved.iterate.solution) => {
-                        return (Found::Flipped(inner, solved), responses);
+                None => (None, false),
+            };
+            let solved = match linear {
+                Some(x) if held && !(watch && flips(&x)) => {
+                    stats.inside_rows += 1;
+                    #[cfg(test)]
+                    if tests::watching() {
+                        let newton =
+                            step_again(circuit, solver, from, cores, inner, converged, budget);
+                        tests::against_newton(&newton, &x);
                     }
-                    Some(solved) => Some(solved.iterate.solution),
-                    // A row that cannot be solved reads the line it would have stood on.
-                    None => linear,
+                    Some(x)
                 }
+                linear => {
+                    let (solved, solves) = solve_inside(
+                        circuit,
+                        solver,
+                        from,
+                        cores,
+                        inner,
+                        [&from.iterate, &converged.iterate],
+                        budget,
+                    );
+                    stats.inside_probes += 1;
+                    stats.inside_iterations += solves;
+                    match solved {
+                        Some(solved) if watch && flips(&solved.iterate.solution) => {
+                            return (Found::Flipped(inner, solved), responses);
+                        }
+                        Some(solved) => Some(solved.iterate.solution),
+                        // A row that cannot be solved reads the line it would have stood on.
+                        None => linear,
+                    }
+                }
+            };
+            match solved.map(|x| observe::row(circuit, columns, &x, inner, Side::Before)) {
+                Some(Ok(row)) => added.push((inner, row)),
+                _ => dropped = true,
             }
+        }
+        rows.extend(added);
+        rows.sort_by_key(|(at, _)| *at);
+        let kept: Vec<Time> = rows.iter().map(|(at, _)| *at).collect();
+        let departures = match dropped {
+            false => found.departures,
+            true => rail.departures(&from.island, start, h, next, (stores, &from.ranges), &kept),
         };
-        match solved.map(|x| observe::row(circuit, columns, &x, inner, Side::Before)) {
-            Some(Ok(row)) => rows.push((inner, row)),
-            _ => dropped = true,
+        let correction = (departures.filter(|d| d.over))
+            .zip(responses.as_ref())
+            .and_then(|(d, r)| correction(circuit, columns, r, (at, converged), (d, h), &mut hold));
+        // Where some member departs from the trapezoid through the rows by more than its
+        // tolerance, and the landing's linearized circuit cannot carry that to each column, the
+        // readers take rows halfway between, until none does.
+        let finer = match (departures.is_some_and(|d| d.over), &correction, dropped) {
+            (true, None, false) => {
+                rail.finer(&from.island, start, h, next, (stores, &from.ranges), &kept)
+            }
+            _ => None,
+        };
+        match finer {
+            Some(finer) => {
+                stats.inside_halved += 1;
+                found = finer;
+            }
+            None => {
+                stats.inside_corrected += u64::from(correction.is_some());
+                let rows = RowsInside {
+                    rows,
+                    bent,
+                    correction,
+                };
+                return (Found::Rows(rows), responses);
+            }
         }
     }
-    let departures = match dropped {
-        false => found.departures,
-        true => {
-            let kept: Vec<Time> = rows.iter().map(|(at, _)| *at).collect();
-            rail.departures(
-                &from.island,
-                (from.at, &from.iterate.solution),
-                h,
-                next,
-                (stores, &from.ranges),
-                &kept,
-            )
-        }
-    };
-    let correction = (departures.filter(|d| d.over))
-        .zip(responses.as_ref())
-        .and_then(|(d, r)| correction(circuit, columns, r, (at, converged), (d, h)));
-    stats.inside_corrected += u64::from(correction.is_some());
-    let rows = RowsInside {
-        rows,
-        bent: found.bent,
-        correction,
-    };
-    (Found::Rows(rows), responses)
 }
 
 /// Each column's change along the responses `r` that move the members by `departures`, read by
 /// a central difference at the landing `to` at `at`, a step of `h_ps`. The difference moves the
 /// members as far as they stray from their line over the step on average, their departures over
 /// its length, within [`FINEST`] and [`NUDGE`]. `None` where a row cannot be read, or where a
-/// nonlinear part does not meet its law at either end of the difference, linearized at the
-/// landing: there the landing's linearized circuit does not answer the members' departure.
+/// nonlinear part does not meet its law at either end of the difference, `hold` as [`Laws`]
+/// reads it: there the landing's linearized circuit does not answer the members' departure.
 fn correction(
     circuit: &Circuit,
     columns: &Columns,
     r: &Responses,
     (at, to): (Time, &Converged),
     (departures, h_ps): (Departures, u64),
+    mut hold: impl FnMut(Solution, f64) -> (bool, Solution),
 ) -> Option<Vec<f64>> {
     let by = &departures.by_member;
     let largest = by.iter().fold(0.0f64, |most, e| most.max(e.abs()));
@@ -214,10 +244,10 @@ fn correction(
     let scale = strays.clamp(FINEST, NUDGE) / largest;
     let rail = &circuit.rail;
     let x = &to.iterate.solution;
-    let junctions = &to.iterate.junctions;
-    let read = |scale: f64| {
+    let mut read = |scale: f64| {
         let moved = rail.moved(r, x, by, scale)?;
-        if !newton::linearized_within(circuit, (at, Side::Before), junctions, &moved) {
+        let (held, moved) = hold(moved, 0.0);
+        if !held {
             return None;
         }
         observe::row(circuit, columns, &moved, at, Side::Before).ok()

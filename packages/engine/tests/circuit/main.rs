@@ -7,6 +7,7 @@ mod dc_motor;
 mod divider;
 mod inductor;
 mod inrush;
+mod island_reads;
 mod junction;
 mod led_forward;
 mod long_steps;

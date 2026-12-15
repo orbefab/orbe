@@ -1607,7 +1607,9 @@ impl Session {
     /// Every analog column at `now`. On an accepted step it is that step's row. Between steps it
     /// is solved from the last accepted step the way a row is, so at a row time it is that row.
     /// The integrals run from t = 0 to that time. Between steps they add the trapezoid from the
-    /// accepted step to these values, and that piece is not stored.
+    /// accepted step to these values, and that piece is not stored. Inside a step the rail
+    /// island took, they add what a step of the island to `now` would: the trapezoid through
+    /// its rows and the members' departure from it.
     ///
     /// Inside the edges a held restart flipped the guarded switches through, the columns are
     /// solved on full physics, as [`Self::edge_row`] says, as a row there would have been. When
@@ -1619,7 +1621,20 @@ impl Session {
                 now,
                 next,
             } if *now > accepted.at => {
-                let (values, interpolated) = if let Some(inside) = self.held() {
+                let held = self.held();
+                #[cfg(feature = "rail-island")]
+                if held.is_none()
+                    && let Some((values, integrals)) = self.island_probe(accepted, next, *now)
+                {
+                    return Ok(Probe {
+                        at: *now,
+                        columns: &self.columns,
+                        values,
+                        interpolated: false,
+                        integrals,
+                    });
+                }
+                let (values, interpolated) = if let Some(inside) = held {
                     (self.edge_row(&inside.left, accepted, *now)?, false)
                 } else if *now == next.at {
                     // A step held at `now` for a declared input is the probe's solve, done once.
@@ -1655,6 +1670,88 @@ impl Session {
             interpolated,
             integrals,
         })
+    }
+
+    /// [`Self::probe`]'s values and integrals at `now`, after `accepted` and up to `next`, a step
+    /// the rail island took: the step to `now` solved as [`Span::probe`] solves it, or the
+    /// landing itself at its own time, and its rows and departures read as a landing's are, on
+    /// a scratch solver. `None` where the island did not take `next`, or where neither solve
+    /// converges, so the probe reads as it does on any step.
+    #[cfg(feature = "rail-island")]
+    fn island_probe(
+        &self,
+        accepted: &Accepted,
+        next: &Landing,
+        now: Time,
+    ) -> Option<(Vec<Finite>, Vec<f64>)> {
+        next.island?;
+        let circuit = &self.circuit;
+        let cores = self.actives.cores();
+        let from = next.from().unwrap_or(accepted);
+        let solve = |start: &Iterate| {
+            let mut solver = self.solver.scratch();
+            let h = now.as_ps() - from.at.as_ps();
+            let budget = self.budget.row;
+            let converged = attempt(
+                circuit,
+                &mut solver,
+                from,
+                cores,
+                h,
+                start,
+                Formula::STEP,
+                budget,
+            );
+            let converged = converged.ok()?;
+            let row = observe::row(
+                circuit,
+                &self.columns,
+                &converged.iterate.solution,
+                now,
+                Side::Before,
+            );
+            Some((row.ok()?, converged, solver))
+        };
+        let (values, converged, mut solver, fresh) = match now == next.at {
+            true => (
+                next.row.clone(),
+                next.converged.clone(),
+                self.solver.scratch(),
+                false,
+            ),
+            false => {
+                let (values, converged, solver) =
+                    solve(&from.iterate).or_else(|| solve(&next.converged.iterate))?;
+                (values, converged, solver, true)
+            }
+        };
+        let (found, _) = island_rows::rows(
+            island_rows::Step {
+                circuit,
+                columns: &self.columns,
+                stores: &self.stores,
+                from,
+                cores,
+                to: (now, &converged),
+                budget: self.budget.row,
+            },
+            &mut solver,
+            fresh,
+            false,
+            &mut RunStats::default(),
+        );
+        let island_rows::Found::Rows(inside) = found else {
+            unreachable!("rows that watch no level");
+        };
+        let mut integrals = self.integrals.clone();
+        let mut left = (from.at, &from.restart_row.as_ref().unwrap_or(&from.row)[..]);
+        for (at, row) in &inside.rows {
+            trapezoid(&mut integrals, left, (*at, row));
+            left = (*at, row);
+        }
+        trapezoid(&mut integrals, left, (now, &values));
+        inside.add_to(&mut integrals);
+        Some((values, integrals))
     }
 
     /// The row at `at` inside the edges `left` says the guarded switches flipped through at the
@@ -2621,7 +2718,7 @@ impl Session {
         // there.
         let mut rows = SpanRows::new(&span);
         #[cfg(feature = "island-check")]
-        let before = self.ratings.clone();
+        let before = landing.island.is_some().then(|| self.ratings.clone());
         #[cfg(feature = "rail-island")]
         for (at, row) in turns
             .iter()
@@ -2664,7 +2761,7 @@ impl Session {
         #[cfg(feature = "island-check")]
         self.held.widen(&landing.row);
         #[cfg(feature = "island-check")]
-        if landing.island.is_some() {
+        if let Some(before) = &before {
             check::check(check::Fed {
                 circuit: &self.circuit,
                 columns: &self.columns,
@@ -2675,7 +2772,7 @@ impl Session {
                 to: &landing,
                 inside: (turns, bent),
                 correction: inside.correction.as_deref(),
-                ratings: (&before, &self.ratings),
+                ratings: (before, &self.ratings),
                 held: &mut self.held,
                 max_step: self.transient.max_step,
                 budget: self.budget.step,

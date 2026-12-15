@@ -644,6 +644,68 @@ impl Rail {
         self.departures_on(&path, &rows, h_ps, (stores, ranges), to, (next, moved))
     }
 
+    /// The rows that halve each piece rows at `rows` split the island's step of `h_ps` from
+    /// `from` at `at` to `next` into, as [`Self::inside`] gives rows, with the members' states
+    /// there, and the departures through `rows` and them together. Where the members' closed
+    /// form integrates past the trapezoid through `rows` by more than its tolerance, and the
+    /// landing's linearized circuit cannot carry that to each column, these rows bring the
+    /// trapezoid to it: halving each piece takes its miss to a quarter. `None` where the halves
+    /// would pass [`MOST_ROWS`], where a piece is a picosecond, or where the island's math
+    /// refuses the step.
+    pub(crate) fn finer(
+        &self,
+        past: &Past,
+        (at, from): (Time, &Solution),
+        h_ps: u64,
+        (next, moved): (&Solution, &[f64]),
+        (stores, ranges): (&Stores, &Ranges),
+        rows: &[Time],
+    ) -> Option<Inside> {
+        if 2 * rows.len() + 1 > MOST_ROWS {
+            return None;
+        }
+        let (island, y) = (self.island.as_ref()?, past.y.as_deref()?);
+        let (state, slope) = self.point(from);
+        let (end_state, end_slope) = self.point(next);
+        let mut island = island.borrow_mut();
+        let step = island.step(y, h_ps)?;
+        let path = step.path(
+            Point {
+                state: &state,
+                slope: &slope,
+            },
+            Point {
+                state: &end_state,
+                slope: &end_slope,
+            },
+        )?;
+        let old: Vec<u64> = rows.iter().map(|t| t.as_ps() - at.as_ps()).collect();
+        let ends: Vec<u64> = (std::iter::once(0).chain(old.iter().copied()))
+            .chain([h_ps])
+            .collect();
+        let halves: Vec<u64> = (ends.windows(2))
+            .map(|piece| piece[0] + (piece[1] - piece[0]) / 2)
+            .collect();
+        if ends.windows(2).any(|piece| piece[1] - piece[0] < 2) {
+            return None;
+        }
+        let states = (halves.iter())
+            .map(|&ps| Some(path.at(ps)?.0.iter().copied().collect()))
+            .collect::<Option<Vec<Lanes>>>()?;
+        let mut all: Vec<u64> = old.into_iter().chain(halves.iter().copied()).collect();
+        all.sort_unstable();
+        let to = Time::from_ps(at.as_ps() + h_ps);
+        let departures = self.departures_on(&path, &all, h_ps, (stores, ranges), to, (next, moved));
+        Some(Inside {
+            at: (halves.into_iter())
+                .map(|ps| Time::from_ps(at.as_ps() + ps))
+                .collect(),
+            states,
+            bent: false,
+            departures,
+        })
+    }
+
     /// The worst member's error over its tolerance, as [`crate::lte::error`] reads a store's,
     /// and that member's index in `Stores`, the first of any tie, `None` when every error is 0.
     pub(crate) fn ratio(

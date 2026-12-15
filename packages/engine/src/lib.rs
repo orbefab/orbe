@@ -156,6 +156,10 @@ pub struct RunStats {
     pub island_bent: u64,
     #[cfg(feature = "rail-island")]
     pub inside_corrected: u64,
+    /// Rounds of rows halfway between the rows of a rail island's step whose departure the
+    /// landing's linearized circuit could not carry to its integrals.
+    #[cfg(feature = "rail-island")]
+    pub inside_halved: u64,
     /// How each of `iterations` solved its system: the memo of a linear circuit held it, it
     /// was refactored on kept pivots, factored again with pivoting because a kept pivot failed,
     /// or factored on a fresh column order.

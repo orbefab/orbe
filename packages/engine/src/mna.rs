@@ -245,6 +245,14 @@ impl Layout {
         rows.charges + k
     }
 
+    /// The rows of `part`'s own internal nodes and branches.
+    #[cfg(feature = "rail-island")]
+    pub(crate) fn own_rows(&self, part: PartId) -> impl Iterator<Item = usize> {
+        let rows = &self.part_rows[part.index()];
+        let internal = rows.internal..rows.branch.max(rows.internal);
+        internal.chain(rows.branch..rows.branch + rows.branches)
+    }
+
     pub(crate) fn junction_slots(&self, part: PartId) -> Range<usize> {
         self.part_rows[part.index()].junctions.clone()
     }
@@ -422,6 +430,30 @@ impl System {
         self.pattern = Arc::new(wider);
         self.values = values;
         self.off.clear();
+    }
+
+    /// Moves what stamps added on `rows` out of a system on an empty pattern, such as
+    /// [`System::new`] makes, and clears them: each entry as its row's index in `rows`, its
+    /// column and its value into `entries`, and each row's right-hand side into `rhs`. Every
+    /// entry must lie on one of `rows`.
+    #[cfg(feature = "rail-island")]
+    pub(crate) fn drain(
+        &mut self,
+        rows: &[usize],
+        entries: &mut Vec<(usize, usize, f64)>,
+        rhs: &mut Vec<f64>,
+    ) {
+        debug_assert!(self.values.is_empty(), "a system on an empty pattern");
+        entries.clear();
+        for (row, col, value) in self.off.drain(..) {
+            let at = rows.iter().position(|&r| r == row);
+            debug_assert!(at.is_some(), "an entry on row {row}, off {rows:?}");
+            if let Some(at) = at {
+                entries.push((at, col, value));
+            }
+        }
+        rhs.clear();
+        rhs.extend(rows.iter().map(|&row| std::mem::take(&mut self.b[row])));
     }
 
     /// The first row whose value or right-hand side is not finite.
