@@ -1,10 +1,14 @@
-// Times every Block of a registry build, and each test scene SCENES names, in the package's
+// Times every AVR Block of a registry build, and each test scene SCENES names, in the package's
 // worker.js, in headless Chromium, and fails when a Worker median misses its play-rate bar or
 // first-picture budget. Each run is one row, and the report is made from rows. A Worker run is the
 // page's dedicated Worker, unthrottled.
-// A main-thread run imports the same worker.js on the page under Chrome's 4x CPU throttle, which
-// does not reach a Worker, and prints an ALARM line below 1.25x without failing the run. Runs are
-// interleaved: run 1 of every Block and mode, then run 2. docs/wasm.md#speed says more.
+// An EXEMPT Block is not held to the Worker 1.5x bar. It has a measured floor, and the check fails
+// when its median is more than 20% below that floor. knob-dial also runs on the page's main thread
+// under Chrome's 4x CPU throttle, which does not reach a Worker, and fails more than 20% below its
+// own floor. That thread used to be timed for every AVR Block, and a median under 1.25x printed an
+// alarm without failing. The alarm watched play rate on the page thread. knob-dial was the Block
+// under the line. Runs are interleaved: run 1 of every Block and mode, then run 2.
+// docs/wasm.md#speed says more.
 // Usage: node packages/wasm/tests/speed.mjs PKG_DIR REGISTRY_DIR [--profile BLOCK]
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -22,12 +26,15 @@ const FIRST_PICTURE_BUDGET_MS = 5000;
 const PROFILE_TOP = 15;
 const PROFILE_INTERVAL_US = 100;
 
-/** Where a run plays, how hard the CPU is throttled, and the real-time factor its median checks.
- * A gated mode fails the run below its bar; an alarm mode prints ALARM without failing. */
-const MODES = {
-  worker: { label: "Worker 1x", where: "worker", throttle: 1, bar: 1.5, gate: true },
-  main4x: { label: "main thread 4x", where: "main", throttle: 4, bar: 1.25, gate: false },
-};
+/** A median more than 20% below its stored floor fails. Exactly 20% below still passes. */
+const FLOOR_KEEP = 0.8;
+
+/** Dedicated Worker, unthrottled. A Block with no EXEMPT entry fails below `bar`. */
+const WORKER = { label: "Worker 1x", where: "worker", throttle: 1, bar: 1.5 };
+
+/** The page's main thread under Chrome's 4x CPU throttle. The throttle does not reach a Worker.
+ * `--profile` samples this thread. PAGE names the Blocks the check holds to a floor here. */
+const MAIN = { label: "main thread 4x", where: "main", throttle: 4 };
 
 const args = process.argv.slice(2);
 const at = args.indexOf("--profile");
@@ -65,40 +72,83 @@ if (profiled !== undefined && !ids.includes(profiled)) {
   console.error(`speed: the registry has no Block ${profiled}. It has ${ids.join(", ")}`);
   process.exit(2);
 }
-// An ESP32-S3 Block (`devkitc-*`) is not timed and not held to the AVR bar, because it is not real
-// time. Every AVR Block runs so its rate and first-picture time are measured and printed. An entry
-// here waives only the bar it names, either until speed work fixes it or as a lasting `rate` entry
-// for a switched power stage that plays in slow motion in the browser.
-// - `rate` waives the Worker play-rate bar. Worker 1x runs with a wall-time cap on the timed span
-//   so slow Blocks still report their rate and check first-picture without timing out. Main thread
-//   4x is skipped because the Block is below its Worker bar.
+// An ESP32-S3 Block (`devkitc-*`) is not timed here and not held to the Worker bar, because it is
+// not real time. scripts/run-hashes.sh --time times every Block, these included, and fails more
+// than 20% below its native floor. Every AVR Block runs here so its Worker rate and first-picture
+// time are measured and printed.
+// An EXEMPT entry waives the Worker 1.5x bar. `floor` is the Worker real-time factor measured
+// on 2026-12-14, the median of 5 runs. `since` is the day the exemption was set, and `why` is
+// why the 1.5x bar does not hold. The check
+// fails when the median is more than 20% below `floor`. The Worker run uses a wall-time cap on the
+// timed span so a slow Block still reports its rate and checks first-picture without timing out.
 // - `firstPicture` waives the Worker first-picture budget (5 s).
+// PAGE is timed on the main thread at 4x as well as in the Worker. The Worker run keeps the 1.5x
+// bar. The main-thread floor was measured the same day, and that run fails more than 20% below it.
 const EXEMPT = {
   "nano-dc-motor-mosfet": {
-    rate: "2026-12-09: the motor and its MOSFET run on full physics; the switch shortcut does not apply to a motor circuit. A switched power stage: the motor's 490 Hz PWM through a MOSFET and a flyback diode runs about 0.094x real time natively and under 0.02x in the Worker, and the capped window, which holds only the full-duty start, reads about 0.36x",
+    since: "2026-12-09",
+    floor: 0.359,
+    why: "switched power stage: 490 Hz PWM through a MOSFET and a flyback diode",
   },
   "nano-lcd1602": {
-    rate: "the stock HelloWorld rewrites the LCD with no delay, tens of thousands of pin edges a second, and runs about 1.1x real time",
+    since: "2026-11-27",
+    floor: 0.953,
+    why: "HelloWorld rewrites the LCD with no delay, tens of thousands of pin edges a second",
   },
   "nano-max7219-scroll": {
-    rate: "MD_Parola scrolling over hardware SPI runs about 36 simulated ms per wall second natively, about 28x slower than real time",
+    since: "2026-11-27",
+    floor: 0.027,
+    why: "MD_Parola scrolling over hardware SPI",
   },
   "nano-neopixel-ring": {
-    rate: "bit-banging 16 WS2812B pixels at 800 kHz runs about 0.88x real time in the Worker and 0.22x on the main thread at 4x throttle",
+    since: "2026-11-27",
+    floor: 1.19,
+    why: "bit-banging 16 WS2812B pixels at 800 kHz",
   },
   "nano-oled": {
-    rate: "the startup I2C framebuffer transfer runs past the 200 ms warm-up to 232 ms while coupled to the 10 uF reset RC on the 3.3 V rail, so the 2 s timed window runs about 1.07x real time in the Worker and 0.26x on the main thread at 4x throttle",
+    since: "2026-11-25",
+    floor: 1.92,
+    why: "startup I2C framebuffer transfer stays coupled to the reset RC on the 3.3 V rail",
   },
 };
+const PAGE = {
+  "knob-dial": {
+    since: "2026-12-14",
+    floor: 1.013,
+    why: "LVGL dial on the round screen, on the page thread at 4x CPU throttle",
+  },
+};
+function checkEntry(table, id, entry) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.since)) {
+    console.error(`speed: ${table} ${id} needs since as YYYY-MM-DD`);
+    process.exit(2);
+  }
+  if (typeof entry.floor !== "number" || !(entry.floor > 0) || !Number.isFinite(entry.floor)) {
+    console.error(`speed: ${table} ${id} needs a floor above 0`);
+    process.exit(2);
+  }
+  if (typeof entry.why !== "string" || entry.why.length === 0 || entry.why.includes("\n")) {
+    console.error(`speed: ${table} ${id} needs a one-line reason`);
+    process.exit(2);
+  }
+}
 for (const id of Object.keys(EXEMPT)) {
   if (!ids.includes(id)) {
     console.error(`speed: EXEMPT names ${id}, which is not in the registry`);
     process.exit(2);
   }
+  checkEntry("EXEMPT", id, EXEMPT[id]);
 }
 const measured = ids.filter((id) => !id.startsWith("devkitc-"));
+for (const id of Object.keys(PAGE)) {
+  if (!measured.includes(id)) {
+    console.error(`speed: PAGE names ${id}, which is not timed in the browser`);
+    process.exit(2);
+  }
+  checkEntry("PAGE", id, PAGE[id]);
+}
 const modesFor = (id) =>
-  EXEMPT[id]?.rate === undefined && SCENES[id] === undefined ? Object.entries(MODES) : [["worker", MODES.worker]];
+  SCENES[id] === undefined && PAGE[id] !== undefined ? [["worker", WORKER], ["main", MAIN]] : [["worker", WORKER]];
 /** A test scene's files: its Block's, its own scene.jsonc, and the parts of the Blocks it names. */
 async function sceneFiles({ block, scene, parts }) {
   const { files } = await loadBlock(index, block, readBytes);
@@ -193,7 +243,7 @@ async function measure(block, mode, { profile = false, maxSpanWallMs = null } = 
 const load = () => loadavg().map((n) => n.toFixed(2)).join(" ");
 
 if (profiled !== undefined) {
-  const mode = MODES.main4x;
+  const mode = MAIN;
   const out = await measure(profiled, mode, { profile: true });
   const profile = out.profile;
   const nodes = new Map(profile.nodes.map((node) => [node.id, node]));
@@ -214,10 +264,14 @@ if (profiled !== undefined) {
 }
 
 const aside = ids.filter((id) => !measured.includes(id));
-if (aside.length > 0) console.log(`speed: not timed: ${aside.join(", ")}`);
-const rateExemptIds = measured.filter((id) => EXEMPT[id]?.rate !== undefined);
-if (rateExemptIds.length > 0) {
-  console.log(`speed: exempt from play-rate bar: ${rateExemptIds.map((id) => `${id} (${EXEMPT[id].rate})`).join(", ")}`);
+if (aside.length > 0) console.log(`speed: not timed in the browser: ${aside.join(", ")}`);
+for (const id of Object.keys(EXEMPT)) {
+  const entry = EXEMPT[id];
+  console.log(`speed: ${id} exempt from Worker ${WORKER.bar}x since ${entry.since}, floor ${entry.floor}x (${entry.why})`);
+}
+for (const id of Object.keys(PAGE)) {
+  const entry = PAGE[id];
+  console.log(`speed: ${id} main thread 4x floor ${entry.floor}x since ${entry.since} (${entry.why})`);
 }
 const firstPictureExempt = measured.filter((id) => EXEMPT[id]?.firstPicture !== undefined);
 if (firstPictureExempt.length > 0) {
@@ -229,7 +283,7 @@ console.log(`speed: Chromium ${browser.version()}, ${measured.length - scenes.le
 const rows = [];
 for (let run = 0; run < RUNS; run += 1) {
   for (const block of measured) {
-    const maxSpanWallMs = EXEMPT[block]?.rate === undefined ? null : EXEMPT_SPAN_WALL_MS;
+    const maxSpanWallMs = EXEMPT[block] === undefined ? null : EXEMPT_SPAN_WALL_MS;
     for (const [mode, how] of modesFor(block)) {
       const { wallMs, simMs, firstPictureMs } = await measure(block, how, { maxSpanWallMs });
       rows.push({ block, mode, run, msPerSimS: (wallMs / simMs) * 1000, firstPictureMs });
@@ -254,21 +308,19 @@ const cells = measured.flatMap((block) =>
     }
     const own = SCENES[block]?.bar;
     const bar = own ?? how.bar;
-    return { block, how: { ...how, bar }, median, min: ms[0], max: ms[ms.length - 1], x: 1000 / median, firstPicture };
+    return { block, mode, how: { ...how, bar }, median, min: ms[0], max: ms[ms.length - 1], x: 1000 / median, firstPicture };
   }),
 );
 const width = Math.max(...measured.map((id) => id.length));
-const labelWidth = Math.max(...Object.values(MODES).map((how) => how.label.length));
+const labelWidth = Math.max(WORKER.label.length, MAIN.label.length);
 let failedRate = 0;
 let failedFirstPicture = 0;
-let alarmed = 0;
 for (const c of cells) {
-  const rateExempt = EXEMPT[c.block]?.rate !== undefined;
-  const rateUnder = !rateExempt && c.x < c.how.bar;
-  const ratePass = !c.how.gate || !rateUnder;
-  const rateAlarm = !c.how.gate && rateUnder;
-  if (!ratePass) failedRate += 1;
-  if (rateAlarm) alarmed += 1;
+  const entry = c.mode === "main" ? PAGE[c.block] : EXEMPT[c.block];
+  const usesFloor = entry !== undefined && (c.mode === "main" || c.mode === "worker");
+  const floorLine = usesFloor ? entry.floor * FLOOR_KEEP : null;
+  const rateUnder = usesFloor ? c.x < floorLine : c.x < c.how.bar;
+  if (rateUnder) failedRate += 1;
   let fpPass = true;
   let fpText = "";
   if (c.firstPicture !== null) {
@@ -279,22 +331,17 @@ for (const c of cells) {
     const fpStatus = exempt ? "exempt" : `budget ${FIRST_PICTURE_BUDGET_MS} ms${fpPass ? "" : " FAIL"}`;
     fpText = `; first picture ${fpRange}, ${fpStatus}`;
   }
-  const pass = ratePass && fpPass;
-  const status = !pass ? "FAIL " : rateAlarm ? "ALARM" : "ok   ";
+  const pass = !rateUnder && fpPass;
+  const status = pass ? "ok   " : "FAIL ";
   const ms = `${c.median.toFixed(1)} ms per simulated s (${c.min.toFixed(1)} to ${c.max.toFixed(1)})`;
-  const rateStatus = rateExempt
-    ? "exempt"
-    : c.how.gate
-      ? `bar ${c.how.bar}x`
-      : `alarm ${c.how.bar}x`;
-  console.log(`${status} ${c.block.padEnd(width)}  ${c.how.label.padEnd(labelWidth)}  ${ms}, ${c.x.toFixed(2)}x real time, ${rateStatus}${fpText}`);
+  const rateStatus = usesFloor
+    ? `floor ${entry.floor}x since ${entry.since}${rateUnder ? ` FAIL under ${floorLine.toFixed(3)}x` : ""}`
+    : `bar ${c.how.bar}x`;
+  console.log(`${status} ${c.block.padEnd(width)}  ${c.how.label.padEnd(labelWidth)}  ${ms}, ${c.x.toFixed(3)}x real time, ${rateStatus}${fpText}`);
 }
-const rateChecked = cells.filter((c) => c.how.gate && EXEMPT[c.block]?.rate === undefined).length;
-const alarmChecked = cells.filter((c) => !c.how.gate && EXEMPT[c.block]?.rate === undefined).length;
 const fpChecked = measured.filter((id) => EXEMPT[id]?.firstPicture === undefined).length;
 const failures = [];
-if (failedRate > 0) failures.push(`${failedRate} of ${rateChecked} Worker medians miss their bar`);
+if (failedRate > 0) failures.push(`${failedRate} of ${cells.length} medians miss their bar`);
 if (failedFirstPicture > 0) failures.push(`${failedFirstPicture} of ${fpChecked} first-picture medians exceed ${FIRST_PICTURE_BUDGET_MS} ms`);
-const alarmNote = alarmed > 0 ? ` (${alarmed} of ${alarmChecked} main-thread 4x medians under ${MODES.main4x.bar}x alarm)` : "";
-console.log(failures.length === 0 ? `speed: every Block keeps up${alarmNote}` : `speed: ${failures.join("; ")}${alarmNote}`);
+console.log(failures.length === 0 ? "speed: every Block keeps up" : `speed: ${failures.join("; ")}`);
 process.exit(failures.length === 0 ? 0 : 1);
