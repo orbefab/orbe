@@ -228,6 +228,14 @@ fn assert_holds(netlist: &Value, integrals: bool) {
     );
 }
 
+/// Holds `netlist` as [`assert_holds`] does with its integrals, with the rail island on. Plain
+/// BDF2 itself misses these by more than the bar, so with the island off they hold nothing.
+fn assert_island_holds(netlist: &Value) {
+    if cfg!(feature = "rail-island") {
+        assert_holds(netlist, true);
+    }
+}
+
 /// 2 V into 100 uF through 1 ohm that falls to 0 V at 1 ms, with a diode on the rail behind
 /// 1 Mohm. The diode conducts 1.5 uA at the cut and is off 2 ms later, so a step across the
 /// decay starts with it on and lands with it off.
@@ -347,6 +355,99 @@ fn a_comparator_sinking_33_ma_reads_its_inputs_bias_current() {
         parts,
         (5 * MS, 2 * MS, 50 * US),
     );
+    assert_holds(&netlist, true);
+}
+
+/// A pin's 5 V pulse from 1 ms to 3 ms through 101 ohm into 5 uF, clamped by a diode to 4.35 V
+/// behind 0.01 ohm. The rail reaches the clamp near the pulse's end, and the clamp turns on
+/// inside a step that does not bend: off at its start and conducting at its landing, whose
+/// slope overstates how far the rail's departure from its line moves the clamp's current.
+/// Plain BDF2 misses the clamp's power by 1.2 times the bar.
+#[test]
+fn a_clamp_that_turns_on_inside_a_step_reads_its_integral() {
+    let parts = vec![
+        steps(0.0, &[(MS, 5.0), (3 * MS, 0.0)]),
+        resistor("ra", "src", "r1", 101.0),
+        capacitor("ca", "r1", 5e-6),
+        source("vcl_src", "vcl", 4.35),
+        diode("r1", "vcl", 0.01),
+    ];
+    let netlist = netlist(&["src", "r1", "vcl"], parts, (5 * MS, 2 * MS, 50 * US));
+    assert_island_holds(&netlist);
+}
+
+/// 1000 V at 1 ms through 1 ohm into 100 uF and through 1 ohm into 300 uF, the first clamped by
+/// a diode to 999.35 V behind 0.01 ohm. The clamp turns on as the rail nears its end, across
+/// bent steps whose rows it changes regime between. Plain BDF2 misses its power by 2.3 times
+/// the bar.
+#[test]
+fn a_clamp_that_turns_on_across_bent_steps_reads_its_integral() {
+    let parts = vec![
+        steps(0.0, &[(MS, 1000.0)]),
+        resistor("ra0", "src", "r0", 1.0),
+        capacitor("ca0", "r0", 100e-6),
+        resistor("ra1", "src", "r1", 1.0),
+        capacitor("ca1", "r1", 300e-6),
+        source("vcl_src", "vcl", 999.35),
+        diode("r0", "vcl", 0.01),
+    ];
+    let netlist = netlist(
+        &["src", "r0", "r1", "vcl"],
+        parts,
+        (5 * MS, 5 * MS, 50 * US),
+    );
+    assert_island_holds(&netlist);
+}
+
+/// 48 V at 1 ms behind 0.05 ohm onto seven rails, each through 1 ohm, of 1 uF to 900 uF, the
+/// fastest clamped by a diode to 47.35 V. A step across the charge takes the most rows a step
+/// may, and still leaves its trapezoid off the rails' closed form.
+#[test]
+fn seven_rails_past_the_most_rows_read_their_integrals() {
+    let mut parts = vec![
+        steps(0.0, &[(MS, 48.0)]),
+        resistor("r_src", "src", "bus", 0.05),
+    ];
+    let farads = [1e-6, 15e-6, 35e-6, 80e-6, 180e-6, 400e-6, 900e-6];
+    let rails: Vec<String> = (0..farads.len()).map(|k| format!("r{k}")).collect();
+    for (k, (rail, farad)) in rails.iter().zip(farads).enumerate() {
+        parts.push(resistor(&format!("ra{k}"), "bus", rail, 1.0));
+        parts.push(capacitor(&format!("ca{k}"), rail, farad));
+    }
+    parts.push(source("vcl_src", "vcl", 47.35));
+    parts.push(diode("r0", "vcl", 0.01));
+    let mut nets = vec!["src", "bus", "vcl"];
+    nets.extend(rails.iter().map(String::as_str));
+    let netlist = netlist(&nets, parts, (5 * MS, 5 * MS, 50 * US));
+    assert_holds(&netlist, true);
+}
+
+/// A pin's 5 V pulse from 1 ms to 15 ms behind 0.2 ohm onto eight rails of time constants
+/// from 3 ms down to 1 us, in steps of up to 20 ms, with a diode from 0.52 V into the slowest,
+/// which conducts microamperes as that rail nears 0 V. Steps across the pulse's edges take the
+/// most rows a step may and still leave their trapezoid off the rails' closed form.
+#[test]
+fn eight_rails_past_the_most_rows_read_their_integrals() {
+    let mut parts = vec![
+        steps(0.0, &[(MS, 5.0), (15 * MS, 0.0)]),
+        resistor("r_src", "src", "bus", 0.2),
+    ];
+    let taus = [3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5, 3e-6, 1e-6];
+    let rails: Vec<String> = (0..taus.len()).map(|k| format!("r{k}")).collect();
+    for (k, (rail, tau)) in rails.iter().zip(taus).enumerate() {
+        let ohm = if k == 0 {
+            1.0
+        } else {
+            10.0 * f64::from(1 << k)
+        };
+        parts.push(resistor(&format!("ra{k}"), "bus", rail, ohm));
+        parts.push(capacitor(&format!("ca{k}"), rail, tau / ohm));
+    }
+    parts.push(source("vcl_src", "vcl", 0.52));
+    parts.push(diode("vcl", "r0", 0.01));
+    let mut nets = vec!["src", "bus", "vcl"];
+    nets.extend(rails.iter().map(String::as_str));
+    let netlist = netlist(&nets, parts, (40 * MS, 20 * MS, 500 * US));
     assert_holds(&netlist, true);
 }
 

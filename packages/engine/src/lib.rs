@@ -160,6 +160,10 @@ pub struct RunStats {
     /// landing's linearized circuit could not carry to its integrals.
     #[cfg(feature = "rail-island")]
     pub inside_halved: u64,
+    /// Steps the rail island took whose rows could not bring their trapezoid to the members'
+    /// closed form, which were taken again in half, or at 1 ps with its stores on the formula.
+    #[cfg(feature = "rail-island")]
+    pub island_refused: u64,
     /// How each of `iterations` solved its system: the memo of a linear circuit held it, it
     /// was refactored on kept pivots, factored again with pivoting because a kept pivot failed,
     /// or factored on a fresh column order.

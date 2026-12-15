@@ -50,6 +50,8 @@ pub(crate) struct Laws<'a> {
     rhs: Vec<f64>,
     /// The solution checked, with its junctions as Newton would limit them from the landing's.
     at: Iterate,
+    /// Whether the step's start meets the landing's linearization, [`Laws::at_start`].
+    at_start: bool,
 }
 
 /// One nonlinear part.
@@ -101,7 +103,8 @@ impl<'a> Laws<'a> {
         let mut scratch = System::new(layout);
         let (mut entries, mut rhs) = (Vec::new(), Vec::new());
         let (mut at_start, mut own) = (Vec::new(), Vec::new());
-        let parts = (circuit.nonlinear_parts.iter())
+        let mut at_start_held = true;
+        let parts: Vec<Part> = (circuit.nonlinear_parts.iter())
             .map(|&id| {
                 let model = &circuit.netlist.part(id).model;
                 let mut rows: Vec<usize> = Vec::new();
@@ -127,7 +130,7 @@ impl<'a> Laws<'a> {
                 terms(&lin_entries, &lin_rhs, x0, &mut at_start);
                 terms(&entries, &rhs, x0, &mut own);
                 let start = at_start.iter().zip(&own).map(|(a, b)| a - b).collect();
-                Part {
+                let part = Part {
                     id,
                     rows,
                     pins,
@@ -135,10 +138,12 @@ impl<'a> Laws<'a> {
                     entries: lin_entries,
                     rhs: lin_rhs,
                     start,
-                }
+                };
+                at_start_held &= meets(&part, (&at_start, &own), x0, |k| part.start[k]);
+                part
             })
             .collect();
-        let draws = (circuit.draw_actives.iter())
+        let draws: Vec<Drawn> = (circuit.draw_actives.iter())
             .filter_map(|&k| {
                 let chip = &circuit.actives[k];
                 let (vcc, gnd) = chip.draw?;
@@ -151,7 +156,9 @@ impl<'a> Laws<'a> {
                 let v1 = supply(&landing.solution);
                 let (i1, g1) = draw.at(v1);
                 let v0 = supply(&start.solution);
-                let start = i1 + g1 * (v0 - v1) - draw.at(v0).0;
+                let (linear, own) = (i1 + g1 * (v0 - v1), draw.at(v0).0);
+                let start = linear - own;
+                at_start_held &= drawn_within(start, linear, own);
                 Some(Drawn {
                     vcc,
                     gnd,
@@ -171,7 +178,15 @@ impl<'a> Laws<'a> {
             entries,
             rhs,
             at: landing.clone(),
+            at_start: at_start_held,
         }
+    }
+
+    /// Whether the step's start meets every law as the landing's linearization of it, within
+    /// Newton's tolerance as the module says. Where it does, every part keeps the landing's
+    /// slope across the step, up to its curvature over a move Newton cannot tell from none.
+    pub(crate) fn at_start(&self) -> bool {
+        self.at_start
     }
 
     /// Whether `x`, standing `behind` of the step back from its landing toward its start, `1 - s`
@@ -194,6 +209,7 @@ impl<'a> Laws<'a> {
             entries,
             rhs,
             at,
+            at_start: _,
         } = self;
         let layout = &circuit.layout;
         let (at_time, side) = (conditions.at, conditions.side());

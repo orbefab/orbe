@@ -18,8 +18,16 @@
 //! [`crate::rail::Departures`]. Each column answers it through the same responses, so where a
 //! member's is over its tolerance times the step, each column's integral takes the column's
 //! change along the responses that move the members by it, read by a central difference at the
-//! landing as wide as the members stray. Where a nonlinear part does not meet its law at either
-//! end of it, the step keeps the trapezoid.
+//! landing as wide as the members stray. That change is the landing's, and the members depart
+//! all along the step, so it holds only where the landing's linearization holds across the
+//! step: at its start, at every row inside it, and at each end of the difference. A diode that
+//! conducts at the start and is off at the landing answers a departure early in the step far
+//! more than its landing's slope says, and a correction read at that landing missed its current's
+//! integral by four times its bound. Where the linearization does not hold, the readers take
+//! rows halfway between the rows, until the trapezoid through them is within tolerance. Where
+//! no more rows can be taken, as at [`crate::rail::Rail::finer`]'s limits or past a row that
+//! could not be read, the step is refused and taken again in half. A refused step of 1 ps is
+//! taken with its stores on the formula.
 
 use orbe_model::Time;
 
@@ -27,11 +35,12 @@ use super::{Accepted, Formula, attempt, solve_inside};
 use crate::RunStats;
 use crate::active;
 use crate::finite::Finite;
-use crate::lte::Stores;
+use crate::lte::{self, Past, Stores};
 use crate::mna::{Solution, Solver};
 use crate::newton::{Circuit, Conditions, Converged, History, Laws, Side};
 use crate::observe::{self, Columns};
 use crate::rail::{Departures, Responses};
+use crate::step::Plan;
 
 /// The most the central difference moves the member that departs most, in volts: far under any
 /// part's own curvature.
@@ -62,10 +71,13 @@ impl RowsInside {
     }
 }
 
-/// What a step's rows found: the rows, or a watch that flipped at a row, with that row's solve.
+/// What a step's rows found: the rows, a watch that flipped at a row, with that row's solve, or
+/// that no rows the step can take bring its trapezoid to the members' closed form, so its
+/// readers cannot take the step.
 pub(crate) enum Found {
     Rows(RowsInside),
     Flipped(Time, Converged),
+    Refused,
 }
 
 /// What the rows of one step read.
@@ -105,8 +117,6 @@ pub(crate) fn rows(
     let next = (&converged.iterate.solution, &converged.moved[..]);
     let start = (from.at, &from.iterate.solution);
     let mut found = rail.inside(&from.island, start, h, next, (stores, &from.ranges));
-    stats.island_steps += 1;
-    stats.island_bent += u64::from(found.bent);
     let bent = found.bent;
     let needed = !found.at.is_empty() || found.departures.is_some_and(|d| d.over);
     let responses = match (needed, fresh) {
@@ -126,6 +136,9 @@ pub(crate) fn rows(
     };
     let mut laws = (responses.is_some() && !circuit.linear)
         .then(|| Laws::new(circuit, &conditions, &converged.iterate, &from.iterate));
+    // The landing's linearization holds across the step only where its start meets it too,
+    // and every row inside held it.
+    let mut across = laws.as_ref().is_none_or(Laws::at_start);
     let mut hold = |x: Solution, behind: f64| match laws.as_mut() {
         Some(laws) => laws.hold(x, behind),
         None => (true, x),
@@ -158,6 +171,7 @@ pub(crate) fn rows(
                     Some(x)
                 }
                 linear => {
+                    across = false;
                     let (solved, solves) = solve_inside(
                         circuit,
                         solver,
@@ -191,13 +205,14 @@ pub(crate) fn rows(
             false => found.departures,
             true => rail.departures(&from.island, start, h, next, (stores, &from.ranges), &kept),
         };
-        let correction = (departures.filter(|d| d.over))
+        let over = departures.is_none_or(|d| d.over);
+        let correction = (departures.filter(|d| d.over && across))
             .zip(responses.as_ref())
             .and_then(|(d, r)| correction(circuit, columns, r, (at, converged), (d, h), &mut hold));
         // Where some member departs from the trapezoid through the rows by more than its
         // tolerance, and the landing's linearized circuit cannot carry that to each column, the
         // readers take rows halfway between, until none does.
-        let finer = match (departures.is_some_and(|d| d.over), &correction, dropped) {
+        let finer = match (over, &correction, dropped) {
             (true, None, false) => {
                 rail.finer(&from.island, start, h, next, (stores, &from.ranges), &kept)
             }
@@ -208,7 +223,12 @@ pub(crate) fn rows(
                 stats.inside_halved += 1;
                 found = finer;
             }
+            // Rows that cannot be halved further, or a row that could not be read, leave the
+            // trapezoid as far from the members' closed form as they stand: the step is refused.
+            None if over && correction.is_none() => return (Found::Refused, responses),
             None => {
+                stats.island_steps += 1;
+                stats.island_bent += u64::from(bent);
                 stats.inside_corrected += u64::from(correction.is_some());
                 let rows = RowsInside {
                     rows,
@@ -258,6 +278,85 @@ fn correction(
             .map(|(u, d)| (u.get() - d.get()) / (2.0 * scale))
             .collect(),
     )
+}
+
+/// Plain BDF2 for every store, the rail island's too.
+pub(crate) const PLAIN: Formula = Formula {
+    euler: false,
+    plain: true,
+};
+
+/// The step from `from` to `to` taken in plain BDF2 steps on `solver`, each held to its
+/// tolerance as every step is, as the session would have stepped it with no island: from a
+/// restart's first step after an edge, and otherwise from the whole step, which its error cuts.
+/// `landed` takes each landing, and ends the steps with `None`. Gives the last solution and the
+/// sum of the steps' errors over their tolerances. `None` where a step of 1 ps cannot converge
+/// or is over its tolerance.
+pub(crate) fn plain(
+    (circuit, stores): (&Circuit, &Stores),
+    from: &Accepted,
+    cores: &[active::Core],
+    to: Time,
+    solver: &mut Solver,
+    (max_step, budget): (u64, u32),
+    mut landed: impl FnMut(Time, &Solution) -> Option<()>,
+) -> Option<(Solution, f64)> {
+    let end = to.as_ps();
+    let mut made = 0.0;
+    let mut at = from.clone();
+    let mut h = match from.restart_row {
+        Some(_) => Plan::RESTART.h,
+        None => end - from.at.as_ps(),
+    };
+    while at.at.as_ps() < end {
+        let step = h.min(end - at.at.as_ps());
+        let tried = attempt(
+            circuit,
+            solver,
+            &at,
+            cores,
+            step,
+            &at.iterate,
+            PLAIN,
+            budget,
+        );
+        let Ok(converged) = tried else {
+            if step == 1 {
+                return None;
+            }
+            h = (step / 4).max(1);
+            continue;
+        };
+        let error = lte::error(
+            stores,
+            &at.past,
+            at.at,
+            &at.iterate.solution,
+            step,
+            (&converged.iterate.solution, &converged.moved),
+            &at.ranges,
+        );
+        if error.ratio > 1.0 {
+            if step == 1 {
+                return None;
+            }
+            h = Plan::rejected(step, error.ratio, error.order).h;
+            continue;
+        }
+        made += error.ratio;
+        h = Plan::accepted(step, error.ratio, error.order, max_step).h;
+        let past = std::mem::replace(&mut at.past, Past::Start);
+        at.past = past.advance(
+            at.at,
+            at.iterate.solution.clone(),
+            step.saturating_mul(2) >= h,
+        );
+        at.ranges = at.ranges.with(stores, &converged.iterate.solution);
+        at.at = Time::from_ps(at.at.as_ps() + step);
+        at.iterate = converged.iterate;
+        landed(at.at, &at.iterate.solution)?;
+    }
+    Some((at.iterate.solution, made))
 }
 
 /// The responses on the landing `to` of a step from `from` that a watch cut short, which the

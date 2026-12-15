@@ -1740,8 +1740,12 @@ impl Session {
             false,
             &mut RunStats::default(),
         );
-        let island_rows::Found::Rows(inside) = found else {
-            unreachable!("rows that watch no level");
+        let inside = match found {
+            island_rows::Found::Rows(inside) => inside,
+            island_rows::Found::Flipped(..) => unreachable!("rows that watch no level"),
+            // Rows that cannot carry the step to `now` leave it to plain BDF2's steps, as the
+            // run leaves a step its rows refuse.
+            island_rows::Found::Refused => return self.plain_probe(from, now, &mut solver),
         };
         let mut integrals = self.integrals.clone();
         let mut left = (from.at, &from.restart_row.as_ref().unwrap_or(&from.row)[..]);
@@ -1752,6 +1756,39 @@ impl Session {
         trapezoid(&mut integrals, left, (now, &values));
         inside.add_to(&mut integrals);
         Some((values, integrals))
+    }
+
+    /// [`Self::island_probe`]'s values and integrals at `now`, after `from`, where the island's
+    /// rows refuse the step there: the step taken in plain BDF2 steps on `solver`, and its
+    /// integrals the trapezoid through their rows. `None` where those steps fail.
+    #[cfg(feature = "rail-island")]
+    fn plain_probe(
+        &self,
+        from: &Accepted,
+        now: Time,
+        solver: &mut crate::mna::Solver,
+    ) -> Option<(Vec<Finite>, Vec<f64>)> {
+        let circuit = &self.circuit;
+        let mut integrals = self.integrals.clone();
+        let mut left = (
+            from.at,
+            from.restart_row.as_ref().unwrap_or(&from.row).clone(),
+        );
+        island_rows::plain(
+            (circuit, &self.stores),
+            from,
+            self.actives.cores(),
+            now,
+            solver,
+            (self.transient.max_step, self.budget.step),
+            |at, x| {
+                let row = observe::row(circuit, &self.columns, x, at, Side::Before).ok()?;
+                trapezoid(&mut integrals, (left.0, &left.1), (at, &row));
+                left = (at, row);
+                Some(())
+            },
+        )?;
+        Some((left.1, integrals))
     }
 
     /// The row at `at` inside the edges `left` says the guarded switches flipped through at the
@@ -2465,6 +2502,14 @@ impl Session {
                                     island_rows::Found::Flipped(at, solved) => {
                                         (None, Some((at, solved)), None)
                                     }
+                                    island_rows::Found::Refused => {
+                                        self.stats.island_refused += 1;
+                                        match Plan::halve(h) {
+                                            Some(next) => plan = next,
+                                            None => plain = true,
+                                        }
+                                        continue;
+                                    }
                                 }
                             }
                         };
@@ -2472,6 +2517,8 @@ impl Session {
                     let cut = levels != from.levels || flipped.is_some();
                     #[cfg(not(feature = "rail-island"))]
                     let cut = levels != from.levels;
+                    #[cfg(feature = "rail-island")]
+                    let mut inside = inside;
                     let (at, converged, levels) = if !cut {
                         (at, converged, levels)
                     } else {
@@ -2507,6 +2554,40 @@ impl Session {
                         let levels = circuit
                             .watches
                             .levels(&converged.iterate.solution, Some(&from.levels));
+                        // The rows of the island's step a watch cut short, which its readers
+                        // may refuse as they may the whole step's.
+                        #[cfg(feature = "rail-island")]
+                        if island_error.is_some() {
+                            let (found, _) = island_rows::rows(
+                                island_rows::Step {
+                                    circuit,
+                                    columns: &self.columns,
+                                    stores: &self.stores,
+                                    from,
+                                    cores,
+                                    to: (located, &converged),
+                                    budget: self.budget.row,
+                                },
+                                &mut self.solver,
+                                false,
+                                false,
+                                &mut self.stats,
+                            );
+                            match found {
+                                island_rows::Found::Rows(rows) => inside = Some(rows),
+                                island_rows::Found::Flipped(..) => {
+                                    unreachable!("rows that watch no level")
+                                }
+                                island_rows::Found::Refused => {
+                                    self.stats.island_refused += 1;
+                                    match Plan::halve(h) {
+                                        Some(next) => plan = next,
+                                        None => plain = true,
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
                         (located, converged, levels)
                     };
                     // The row holds the chip states it was solved with.
@@ -2655,33 +2736,12 @@ impl Session {
             Some(guarded) => guarded.take(&mut accepted, &mut self.switch_log),
         };
         // The rows inside an island step that its readers take as they take a landing: the
-        // envelope, the ratings, the inputs and the integrals. A step a watch cut short takes
-        // its rows here.
+        // envelope, the ratings, the inputs and the integrals.
         #[cfg(feature = "rail-island")]
         let inside: RowsInside = match (landing.island, landing.inside.take()) {
             (None, _) => RowsInside::default(),
             (Some(_), Some(inside)) => inside,
-            (Some(_), None) => {
-                let (found, _) = island_rows::rows(
-                    island_rows::Step {
-                        circuit: &self.circuit,
-                        columns: &self.columns,
-                        stores: &self.stores,
-                        from: &accepted,
-                        cores: self.actives.cores(),
-                        to: (landing.at, &landing.converged),
-                        budget: self.budget.row,
-                    },
-                    &mut self.solver,
-                    false,
-                    false,
-                    &mut self.stats,
-                );
-                match found {
-                    island_rows::Found::Rows(rows) => rows,
-                    island_rows::Found::Flipped(..) => unreachable!("rows that watch no level"),
-                }
-            }
+            (Some(_), None) => unreachable!("an island's step lands with its rows"),
         };
         #[cfg(feature = "rail-island")]
         let (turns, bent): (&[(Time, Vec<Finite>)], bool) = (&inside.rows, inside.bent);

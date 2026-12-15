@@ -14,15 +14,15 @@ use orbe_model::Time;
 use crate::active;
 use crate::chip;
 use crate::finite::Finite;
-use crate::lte::{self, Past, Stores};
+use crate::lte::{Past, Stores};
 use crate::mna::{Solution, Solver};
 use crate::name::{Quantity, Ref};
 use crate::newton::{ABSTOL, Circuit, Side, VNTOL};
 use crate::observe::{self, Columns};
 use crate::ratings::Ratings;
-use crate::step::Plan;
 
-use super::{Accepted, Formula, Landing, attempt};
+use super::island_rows::{self, PLAIN};
+use super::{Accepted, Landing, attempt};
 
 /// How far apart the island's landing and plain BDF2's may be, over a member's tolerance and
 /// per tolerance of error plain BDF2's steps estimate they made between them. Each of them is
@@ -509,9 +509,8 @@ fn read(
 }
 
 /// The island's step taken again in plain BDF2 steps, each held to its tolerance as every step
-/// is, as the session would have stepped it with no island: from the restart's first step after
-/// an edge, and otherwise from the whole step, which its error cuts. `None` where a step of 1 ps
-/// cannot converge or is over its tolerance.
+/// is, as the session would have stepped it with no island, [`island_rows::plain`]. `None`
+/// where a step of 1 ps cannot converge or is over its tolerance.
 fn plain(
     circuit: &Circuit,
     (columns, stores): (&Columns, &Stores),
@@ -521,73 +520,23 @@ fn plain(
     solver: &mut Solver,
     (max_step, budget): (u64, u32),
 ) -> Option<Run> {
-    let end = to.at.as_ps();
     let mut run = Run {
         rows: Vec::new(),
         end: from.iterate.solution.clone(),
         flipped: false,
         made: 1.0,
     };
-    let mut at = from.clone();
-    let mut h = match from.restart_row {
-        Some(_) => Plan::RESTART.h,
-        None => end - from.at.as_ps(),
-    };
-    while at.at.as_ps() < end {
-        let step = h.min(end - at.at.as_ps());
-        let tried = attempt(
-            circuit,
-            solver,
-            &at,
-            cores,
-            step,
-            &at.iterate,
-            PLAIN,
-            budget,
-        );
-        let Ok(converged) = tried else {
-            if step == 1 {
-                return None;
-            }
-            h = (step / 4).max(1);
-            continue;
-        };
-        let error = lte::error(
-            stores,
-            &at.past,
-            at.at,
-            &at.iterate.solution,
-            step,
-            (&converged.iterate.solution, &converged.moved),
-            &at.ranges,
-        );
-        if error.ratio > 1.0 {
-            if step == 1 {
-                return None;
-            }
-            h = Plan::rejected(step, error.ratio, error.order).h;
-            continue;
-        }
-        run.made += error.ratio;
-        h = Plan::accepted(step, error.ratio, error.order, max_step).h;
-        let past = std::mem::replace(&mut at.past, Past::Start);
-        at.past = past.advance(
-            at.at,
-            at.iterate.solution.clone(),
-            step.saturating_mul(2) >= h,
-        );
-        at.ranges = at.ranges.with(stores, &converged.iterate.solution);
-        at.at = Time::from_ps(at.at.as_ps() + step);
-        at.iterate = converged.iterate;
-        landed(
-            &mut run,
-            circuit,
-            columns,
-            from,
-            (at.at, &at.iterate.solution),
-        )?;
-    }
-    run.end = at.iterate.solution;
+    let (end, made) = island_rows::plain(
+        (circuit, stores),
+        from,
+        cores,
+        to.at,
+        solver,
+        (max_step, budget),
+        |at, x| landed(&mut run, circuit, columns, from, (at, x)),
+    )?;
+    run.end = end;
+    run.made += made;
     Some(run)
 }
 
@@ -655,9 +604,3 @@ fn landed(
     run.flipped |= circuit.watches.levels(x, Some(&from.levels)) != from.levels;
     Some(())
 }
-
-/// Plain BDF2 for every store, the rail island's too.
-const PLAIN: Formula = Formula {
-    euler: false,
-    plain: true,
-};
