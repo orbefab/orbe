@@ -126,7 +126,7 @@ impl<'a> Laws<'a> {
                 terms(&lin_entries, &lin_rhs, x0, &mut at_start);
                 terms(&entries, &rhs, x0, &mut own);
                 let start = at_start.iter().zip(&own).map(|(a, b)| a - b).collect();
-                let part = Part {
+                Part {
                     id,
                     rows,
                     pins,
@@ -134,8 +134,7 @@ impl<'a> Laws<'a> {
                     entries: lin_entries,
                     rhs: lin_rhs,
                     start,
-                };
-                part
+                }
             })
             .collect();
         let draws: Vec<Drawn> = (circuit.draw_actives.iter())

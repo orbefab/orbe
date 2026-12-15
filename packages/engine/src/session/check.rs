@@ -592,7 +592,7 @@ fn stops(
 /// read up to `at`, between the step's `ends`. `None` where the step to `at` does not converge.
 fn probe(
     (circuit, (columns, _), from, cores): Over<'_>,
-    (inside, (start, end)): (&RowsInside, ((Time, &[Finite]), (Time, &[Finite]))),
+    (inside, (start, end)): (&RowsInside, Ends<'_>),
     at: Time,
     solver: &Solver,
     budget: u32,
@@ -670,6 +670,9 @@ fn intervals(
     }
     out
 }
+
+/// A step's start and landing: each one's time and row.
+type Ends<'a> = ((Time, &'a [Finite]), (Time, &'a [Finite]));
 
 /// What a step is taken over: the circuit, its columns and stores, the accepted point it starts
 /// from, and the cores.
