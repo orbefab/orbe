@@ -74,8 +74,24 @@ const ROUNDING: f64 = 1e-10;
 /// The last bits of each unknown a solve may leave off, in units in the last place: one in the
 /// island's solve and one in the equal steps'. A column read from unknowns far larger than
 /// itself reads their rounding: a diode's current behind 0.01 ohm between two nodes near 400 V
-/// moves in steps of 1.1e-11 A, past its 1 pA floor.
+/// moves in steps of 1.1e-11 A, past its 1 pA floor. A capacitor's current is its own unknown,
+/// but the island's solve reads it as its companion's conductance times its ends' voltages, so
+/// it is known no better than that conductance times their last place: on a Nano's 1 uF 3V3
+/// capacitor over a step of 2 ps, the island reads 2^-41 A at rest, where the equal steps read
+/// 0. The equal steps' own rounding of it is [`COARSE`]'s to read.
 const ULPS: f64 = 2.0;
+
+/// The most a capacitor's companion conductance on the island's step of `h` seconds may be,
+/// over its capacitance: the trapezoid's, which the island's companion falls from to `1 / h` as
+/// the step grows past the island's time constants.
+fn companion(h: f64) -> f64 {
+    2.0 / h
+}
+
+/// One unit in the last place of `v`.
+fn ulp(v: f64) -> f64 {
+    f64::from_bits(v.abs().to_bits() + 1) - v.abs()
+}
 
 /// What the island's step fed its readers.
 pub(super) struct Fed<'a> {
@@ -351,7 +367,8 @@ pub(super) fn check(fed: Fed<'_>) {
         return;
     };
     let rough = read(start, &coarse.rows, before, (cores, chips), true);
-    let lsb = |x: &Solution, at: Time| last_bits(circuit, columns, x, at);
+    let h = (to.at.as_ps() - from.at.as_ps()) as f64 * 1e-12;
+    let lsb = |x: &Solution, at: Time| last_bits(circuit, (columns, stores), x, (at, h));
     let last: Vec<f64> = (lsb(&from.iterate.solution, from.at).iter())
         .zip(&lsb(&landed.iterate.solution, to.at))
         .map(|(a, b)| a.max(*b))
@@ -435,24 +452,34 @@ pub(super) fn check(fed: Fed<'_>) {
 
 /// How far each column moves when every unknown of `x` moves by [`ULPS`] in its last place,
 /// as far as its sign pattern over the unknowns can move it: a column is known no better than
-/// the unknowns it is read from. Each pattern flips the sign on the unknowns whose index has one
-/// bit set, so any two unknowns move apart in one of them.
-fn last_bits(circuit: &Circuit, columns: &Columns, x: &Solution, at: Time) -> Vec<f64> {
+/// the unknowns it is read from. A capacitor's current, at `at` on the island's step of `h`
+/// seconds, takes the last place of its companion's current, as [`ULPS`] says. Each pattern
+/// flips the sign on the unknowns whose index has one bit set, so any two unknowns move apart in
+/// one of them.
+fn last_bits(
+    circuit: &Circuit,
+    (columns, stores): (&Columns, &Stores),
+    x: &Solution,
+    (at, h): (Time, f64),
+) -> Vec<f64> {
     let Ok(row) = observe::row(circuit, columns, x, at, Side::Before) else {
         return vec![0.0; columns.refs().len()];
     };
+    let mut last: Vec<f64> = x.components().iter().map(|&v| ulp(v)).collect();
+    for (branch, farad, volts) in stores.capacitors(x) {
+        last[branch] = last[branch].max(farad * companion(h) * ulp(volts));
+    }
     let x = x.components();
     let mut most = vec![0.0f64; row.len()];
     let bits = usize::BITS - x.len().leading_zeros();
     for bit in 0..=bits {
-        let moved: Vec<f64> = (x.iter().enumerate())
-            .map(|(k, &v)| {
-                let ulp = f64::from_bits(v.abs().to_bits() + 1) - v.abs();
+        let moved: Vec<f64> = (x.iter().zip(&last).enumerate())
+            .map(|(k, (&v, &last))| {
                 let sign = match bit < bits && k >> bit & 1 == 1 {
                     true => -1.0,
                     false => 1.0,
                 };
-                v + sign * ULPS * ulp
+                v + sign * ULPS * last
             })
             .collect();
         if let Ok(read) = observe::row(circuit, columns, &Solution::from(moved), at, Side::Before) {

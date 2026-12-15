@@ -244,6 +244,19 @@ impl Stores {
         self.stores[k].part
     }
 
+    /// Each capacitor store's branch row, its capacitance, and the larger magnitude of its ends'
+    /// voltages in `x`.
+    #[cfg(feature = "island-check")]
+    pub(crate) fn capacitors<'s>(
+        &'s self,
+        x: &'s Solution,
+    ) -> impl Iterator<Item = (usize, f64, f64)> + 's {
+        (self.stores.iter().filter(|store| !store.inductor)).map(|store| {
+            let [a, b] = store.ends.map(|end| x.node(end).abs());
+            (store.branch, store.size, a.max(b))
+        })
+    }
+
     /// Whether a restart solve `held` left every store's slope where the step `step` put it,
     /// within Newton's tolerance on a capacitor's current or an inductor's voltage. The states
     /// are held across a restart, so then the points before it still lie on one smooth curve,
