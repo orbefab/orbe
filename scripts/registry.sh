@@ -6,7 +6,9 @@
 # all the way down. A format no tag reads names the next release.
 #
 # The working tree is built too, as the next release, the version
-# scripts/next-version.sh prints for it. A part or Block it changes at a version a tag published fails the run,
+# scripts/next-version.sh --no-run prints for it. --no-run compares no run results, so it names
+# the minor where a run would decide. That differs only when no format changed, and then no
+# record names that version. A part or Block it changes at a version a tag published fails the run,
 # since the site keeps serving the tag's bytes at that version. --with-tree also
 # merges the working tree into <out>, as the next release would serve it.
 #
@@ -80,7 +82,7 @@ for tag in "${tags[@]}"; do
   comma=$',\n'
 done
 
-next=$(scripts/next-version.sh)
+next=$(scripts/next-version.sh --no-run)
 tree_formats=$(formats . "the working tree")
 "$orbe" registry build . "$work/reg-tree"
 printf '%s{"version":"%s","formats":[%s],"dir":"%s","tree":true}' "$comma" "$next" "$tree_formats" "$work/reg-tree" >> "$manifest"
