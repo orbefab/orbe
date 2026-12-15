@@ -300,6 +300,12 @@ export function viewSettled(page: Page): Promise<unknown> {
   );
 }
 
+/** Waits until the page has drawn two more frames, so a change a test made shows on the canvas
+ * and in the camera's matrices, however seldom a slow page draws. */
+export function twoFrames(page: Page): Promise<unknown> {
+  return page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
+
 /** Opens a card from its chip, unless it shows already. */
 export async function openCard(page: Page, card: string): Promise<void> {
   const chip = page.locator(`[data-testid="chip-${card}"]`);

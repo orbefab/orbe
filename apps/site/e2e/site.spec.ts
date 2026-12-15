@@ -1350,9 +1350,7 @@ test("a plain wheel over the stage scrolls the page and Ctrl + wheel zooms", asy
   const zy = zoomBox.y + zoomBox.height / 2;
   await session.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: zx, y: zy, deltaX: 0, deltaY: -240, modifiers: ctrl });
   await session.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: zx, y: zy, deltaX: 0, deltaY: -240, modifiers: ctrl });
-  await page.waitForTimeout(200);
-  const zoomed = await viewDistance(page);
-  expect(Math.abs(zoomed - afterDistance), JSON.stringify({ afterDistance, zoomed })).toBeGreaterThan(afterDistance * 0.05);
+  await expect.poll(async () => Math.abs((await viewDistance(page)) - afterDistance)).toBeGreaterThan(afterDistance * 0.05);
   await context.close();
 });
 
@@ -1384,12 +1382,12 @@ test("two fingers orbit the stage", async ({ browser, host }) => {
     await page.waitForTimeout(16);
   }
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await page.waitForTimeout(300);
-  const after = await page.evaluate(() => window.orbeViewer.get().camera.position.toArray() as number[]);
-  expect(
-    before.some((value, index) => Math.abs(value - (after[index] ?? value)) > 0.5),
-    JSON.stringify({ before, after }),
-  ).toBe(true);
+  await expect
+    .poll(async () => {
+      const after = await page.evaluate(() => window.orbeViewer.get().camera.position.toArray() as number[]);
+      return Math.max(...before.map((value, index) => Math.abs(value - (after[index] ?? value))));
+    })
+    .toBeGreaterThan(0.5);
   await context.close();
 });
 
@@ -1441,9 +1439,14 @@ for (const viewport of [
       await page.waitForTimeout(16);
     }
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const camera = async () => {
+      const after = await page.evaluate(() => window.orbeViewer.get().camera.position.toArray() as number[]);
+      return Math.max(...before.map((value, k) => Math.abs(value - (after[k] ?? value))));
+    };
+    await expect.poll(camera).toBeGreaterThan(1);
+    // Long enough for a late tap to reach the Worker, or a late scroll, which the test expects none of.
     await page.waitForTimeout(400);
-    const after = await page.evaluate(() => window.orbeViewer.get().camera.position.toArray() as number[]);
-    const moved = Math.max(...before.map((value, k) => Math.abs(value - (after[k] ?? value))));
+    const moved = await camera();
     const toKnob = await page.evaluate(
       (from) => (window as unknown as { orbeSent: string[] }).orbeSent.slice(from).filter((text) => /"cmd":"(press|release|set)"/.test(text)),
       from,

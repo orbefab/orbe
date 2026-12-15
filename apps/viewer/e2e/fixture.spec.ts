@@ -1,5 +1,5 @@
 import type { Browser, BrowserContext, CDPSession, Page } from "@playwright/test";
-import { collectLogs, expect, pointOn, rendersDir, shot, startCards, test, textOf, viewSettled, waitState } from "../../../e2e/support";
+import { collectLogs, expect, pointOn, rendersDir, shot, startCards, test, textOf, twoFrames, viewSettled, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 const near = (a: number[], b: number[], tolerance = 1e-3) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
@@ -204,8 +204,10 @@ async function click(page: Page, at: { x: number; y: number }) {
 const touch = (cdp: CDPSession, type: string, points: { x: number; y: number; id: number }[]) =>
   cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(({ x, y, id }) => ({ x, y, id })) });
 
-const lookAt = (page: Page, ref: string, node: string, distance: number) =>
-  page.evaluate(
+/** Points the camera at `ref`'s `node` from `distance` mm, and waits until the page draws it. A
+ * point projects through the camera's matrices, which only a drawn frame refreshes. */
+async function lookAt(page: Page, ref: string, node: string, distance: number) {
+  await page.evaluate(
     ([ref, node, distance]) => {
       const { scene, camera, controls } = window.orbeViewer.get();
       const target = scene.getObjectByName(ref).getObjectByName(node).getWorldPosition(camera.position.clone());
@@ -213,9 +215,12 @@ const lookAt = (page: Page, ref: string, node: string, distance: number) =>
       controls.target.copy(target);
       camera.position.copy(target).add(offset);
       controls.update();
+      camera.updateMatrixWorld();
     },
     [ref, node, distance] as const,
   );
+  await twoFrames(page);
+}
 
 async function downOn(page: Page, ref: string, rest: number[]) {
   await play(page);
@@ -959,7 +964,6 @@ test.describe("viewer page", () => {
 
     test("hover on a not-simulated pin shows its reason", async () => {
       await lookAt(page, "@header", "housing-1", 45);
-      await page.waitForTimeout(300);
       const pin = await hoverUntil(page, await pointOn(page, "@header", "housing-1"), "@header.1");
       const text = await label(page);
       expect({ pin: pin !== null, text }).toEqual({
@@ -971,7 +975,6 @@ test.describe("viewer page", () => {
 
     test("hover on a not-simulated part shows its reason", async () => {
       await lookAt(page, "@nano.led_tx", "body", 45);
-      await page.waitForTimeout(300);
       const led = await hoverUntil(page, await pointOn(page, "@nano.led_tx", "body"), "@nano.led_tx");
       const text = await label(page);
       expect({ led: led !== null, text }).toEqual({
