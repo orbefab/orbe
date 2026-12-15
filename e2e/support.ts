@@ -141,6 +141,8 @@ declare global {
       workers: { terminated: boolean; created: number }[];
       created: string[];
       revoked: Set<string>;
+      /** Each `cmd` the page sent a session's Worker, in order. */
+      sent: string[];
     };
     orbeGlowSpan?: { min: number; max: number };
     orbeHalo?: { points: number[]; first?: Uint8Array; last?: Uint8Array };
