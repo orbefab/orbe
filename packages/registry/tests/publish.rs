@@ -3,7 +3,7 @@
 mod common;
 
 use common::{put, record};
-use orbe_registry::{Error, Release, build, publish, read_built, unbumped};
+use orbe_registry::{Release, build, publish, unbumped};
 
 /// The version the next release takes, which `scripts/next-version.sh` prints.
 const NEXT: &str = "0.3.0";
@@ -380,8 +380,11 @@ fn a_changed_item_at_a_published_version_is_named() {
 /// A release whose record carries a control character in its text, or a Block that lists a
 /// file a Block does not ship, such as a folder of its own part before a release reads one, is
 /// not merged, so the site never serves it.
+#[cfg(not(feature = "preview"))]
 #[test]
 fn a_built_record_a_client_would_refuse_is_not_published() {
+    use orbe_registry::{Error, read_built};
+
     type Edit = fn(&mut serde_json::Value);
     let cases: [(&str, Edit, &str); 3] = [
         (

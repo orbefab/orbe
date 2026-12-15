@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds orbe-scene's unit tests for wasm32-wasip1 and runs, under node:wasi, the ones that hold a
-# placement or a fit depth to exact bits, such as a part mounted on a servo's horn. The same tests
+# placement or a fit depth to exact bits, such as a part mounted on a servo's horn. Those tests read the
+# formats only the preview gate opens, so it builds them with `--features preview`. The same tests
 # pass natively, so a pass here means both targets give those bits. It needs rustup with the wasm32-wasip1 target
 # and node with node:wasi. It installs nothing. A missing target exits 2 with the command that adds
 # it. A node without node:wasi prints a skip line and passes, unless CI is set, when it fails.
@@ -36,7 +37,7 @@ cd "$repo"
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
 check_lock "packages/scene/scripts/wasi-check.sh" "packages/scene/scripts/wasi-check.sh"
-wasm=$(cargo test -p orbe-scene --lib --target wasm32-wasip1 --no-run --locked --message-format json |
+wasm=$(cargo test -p orbe-scene --lib --features preview --target wasm32-wasip1 --no-run --locked --message-format json |
   sed -n 's/.*"executable":"\([^"]*orbe_scene-[^"]*\.wasm\)".*/\1/p' | tail -n 1)
 if [[ -z $wasm ]]; then
   echo "wasi-check: cargo named no orbe-scene test binary for wasm32-wasip1" >&2

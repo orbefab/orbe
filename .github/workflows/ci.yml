@@ -2,7 +2,8 @@
 # scripts/check.sh says what each command runs.
 # Lint (`check.sh lint`), the Rust tests (`check.sh rust`, two nextest
 # `--partition hash:N/2` shards) and the released-client check run in parallel
-# on every pull request, push to main and nightly.
+# on every pull request, push to main and nightly. Both lint and the Rust tests
+# run once more with the preview gate open, as the header of scripts/check.sh says.
 # wiki.wireshark.org refuses GitHub's runners, so orbe-net's WPA2-PSK replay test
 # skips here and the release runs it.
 # The viewer checks, the Block browser suite and the engine checks (`check.sh

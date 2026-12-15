@@ -12,6 +12,7 @@ use crate::diagnostic::{Code, Findings, Reported};
 use crate::mechanics::{self, Mechanics, Mount};
 use crate::name::{NameKind, and_list, did_you_mean, problem};
 use crate::params::{Cover, Step, cover, dotted, pointer_of, step, tokens, within};
+use crate::preview;
 use crate::shape::{self, ParamShape, schema, unknown_key};
 use crate::source::{FileId, Sources, Span};
 use crate::syntax::{Json, Node, Prop};
@@ -41,12 +42,21 @@ const SCENE_KEYS: &[&str] = &[
 /// `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
 /// `detent_knob` model. Format 10 is format 9 plus `mate`. Format 11 is format 10 plus a
 /// continuous joint that follows a param the part hands to a child. Format 12 is format 11 plus
-/// the `dc_motor` and `st7789` models.
+/// the `dc_motor` and `st7789` models. `scripts/registry.sh` reads this line from each release
+/// tag.
+#[cfg(not(feature = "preview"))]
 pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+/// Part `format` values this binary reads, with the preview gate open.
+#[cfg(feature = "preview")]
+pub const PART_FORMATS: &[u32] = crate::preview::PART_FORMATS;
 /// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 adds
 /// nothing a scene can use: orbe 0.6.0 reads it and refuses `mate`. Format 4 is format 3 plus a
 /// layout entry's `mate`, so orbe 0.6.0 refuses a scene that mates by its format.
+#[cfg(not(feature = "preview"))]
 pub const SCENE_FORMATS: &[u32] = &[1, 2, 3, 4];
+/// Scene `format` values this binary reads, with the preview gate open.
+#[cfg(feature = "preview")]
+pub const SCENE_FORMATS: &[u32] = crate::preview::SCENE_FORMATS;
 /// The oldest part format that declares a connector's `mate`.
 const MATE_FORMAT: u32 = 10;
 /// The oldest scene format whose layout mates a part with `mate`.
@@ -88,7 +98,7 @@ const ANGLE_FORMAT: u32 = 6;
 const SCREEN_FORMAT: u32 = 6;
 /// Screen kinds a part file may name, and that a reading `"of": "screen"` reads.
 /// The engine draws a glass for other kinds too, and a part that names one of those
-/// is refused until the kind is added here.
+/// is refused until the kind is added here, except in a build with the preview gate open.
 const SCREEN_KINDS: &[&str] = &[
     "ssd1306",
     "hd44780_i2c",
@@ -619,12 +629,7 @@ pub(crate) fn decode_scene(
         schema(out, root, "an object");
         return None;
     };
-    let formats = if mechanics::READS {
-        mechanics::SCENE_FORMATS
-    } else {
-        SCENE_FORMATS
-    };
-    let format = format_ok(file, root, out, formats, None, "")?;
+    let format = format_ok(file, root, out, SCENE_FORMATS, None, "")?;
     let mut scene = Scene {
         file,
         span: root.span,
@@ -676,12 +681,7 @@ pub(crate) fn decode_part(
         schema(out, root, "an object");
         return None;
     };
-    let formats = if mechanics::READS {
-        mechanics::PART_FORMATS
-    } else {
-        PART_FORMATS
-    };
-    let format = format_ok(file, root, out, formats, Some(&label), add)?;
+    let format = format_ok(file, root, out, PART_FORMATS, Some(&label), add)?;
     let mut part = Part {
         file,
         label,
@@ -703,7 +703,7 @@ pub(crate) fn decode_part(
     };
     for prop in props {
         let value = &prop.value;
-        if mechanics::READS
+        if preview::OPEN
             && let Some((_, value_shape)) = mechanics::PART.iter().find(|(k, _)| *k == prop.key)
         {
             shape::check(value, value_shape, Some(&prop.key), out);
@@ -809,7 +809,7 @@ pub(crate) fn decode_part(
         decode_layout(layout, &part.comp, None, out);
     }
     check_own_names(root, out);
-    if mechanics::READS {
+    if preview::OPEN {
         mechanics::check_names(root, &part.mech, out);
     }
     if let (Some(holes), Some(node)) = (&part.holes, root.get("holes")) {
@@ -858,7 +858,7 @@ pub(crate) fn decode_part(
             );
         }
     }
-    if mechanics::READS
+    if preview::OPEN
         && format >= mechanics::PART_FORMAT
         && !is_id(&part.label)
         && let Some(id) = root.get("part").and_then(Node::str)
@@ -1138,7 +1138,7 @@ fn decode_layout(
         );
         return (plugs, mates, mounts);
     };
-    let keys: &[&str] = match (scene, mechanics::READS) {
+    let keys: &[&str] = match (scene, preview::OPEN) {
         (Some(_), true) => &["at", "rotate", "on", "mate", "mount"],
         (Some(_), false) => &["at", "rotate", "on", "mate"],
         (None, _) => &["at", "rotate"],
@@ -1163,7 +1163,7 @@ fn decode_layout(
             continue;
         };
         let mated = fields.iter().any(|f| f.key == "mate");
-        let mounted = mechanics::READS && fields.iter().any(|f| f.key == "mount");
+        let mounted = preview::OPEN && fields.iter().any(|f| f.key == "mount");
         for field in fields {
             let numbers = |lens: &[usize]| {
                 field.value.items().is_some_and(|i| {
@@ -1245,11 +1245,11 @@ fn decode_layout(
                     "only a scene's layout mates a part with `mate`",
                     "place a part's child with `at` and `rotate`".into(),
                 ),
-                ("mount", Some(format)) if mechanics::READS => {
+                ("mount", Some(format)) if preview::OPEN => {
                     let mount = mechanics::decode_mount(&prop.key, &prop.value, field, format, out);
                     mounts.extend(mount);
                 }
-                ("mount", None) if mechanics::READS => out.push(
+                ("mount", None) if preview::OPEN => out.push(
                     Code::Layout,
                     field.key_span,
                     "only a scene's layout mounts a part with `mount`",
@@ -3771,7 +3771,7 @@ fn decode_body(
         );
         return None;
     };
-    if orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind) {
+    if !preview::OPEN && orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind) {
         out.push(
             Code::EngineModel,
             kind_node.span,
