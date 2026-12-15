@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-lcd-st7789",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Colour squares on a 1.3 inch ST7789 TFT",
   "summary": "An Arduino Nano drives a 240 x 240 ST7789 colour TFT module over hardware SPI with Adafruit ST7789 and Adafruit GFX. The sketch draws red, green and blue squares and the word Hello.",
   "board": "nano-board",

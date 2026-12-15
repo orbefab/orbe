@@ -53,7 +53,8 @@ A line that gets five noes goes in.
 ## orbe's bounds
 
 - Real hardware knowledge misleads where orbe differs, so those facts stay. Time is paused between commands. A read sees the state just before its time. What a whole chip family leaves unsimulated stays too. The toolchain contract names the board, the core version and the file the scene loads.
-- A part's facts live on its card, `parts/<id>/part.jsonc`, which `orbe part <id>` prints. A skill holds no part-specific fact and no part list. It points to `orbe search` and `orbe part <id>`. `arduino` and `esp32` may describe their own boards.
+- A part's facts live on its card, `parts/<id>/part.jsonc`, which `orbe part <id>` prints. A skill holds no part-specific fact and no part list. It points to `orbe search` and `orbe part <id>`.
+- A board is a part too. Its pins, supplies, on-board parts and quirks go on its card, and a skill points the reader at `orbe part <board>`. `arduino` and `esp32` keep what the chip family does, with runnable examples, since that holds on every board it sits on.
 - orbe behaves like the bench or fails loudly. A skill never teaches a way around a model that is silently wrong. Fix the model, or make it refuse with a hint.
 - No hidden actions. `docs/decisions.md` says why. A skill never asks an agent to guess or quietly fix what orbe refused.
 
@@ -63,7 +64,7 @@ A line that gets five noes goes in.
 | --- | --- |
 | A CLI, scene, test or session contract, a simulator-wide limit, a check's blind spot | CLI skill |
 | A repo contract, a check loop or an authoring habit no lint enforces | contributor skill |
-| A part's pins, ratings, timing quirks and what it leaves out | the part card |
+| A part's or a board's pins, supplies, ratings, quirks and what it leaves out | the part card |
 | A flag, a reload rule, how to recover from one error | `--help` or the error's `hint:` |
 | Architecture, schemas, formats and design decisions | `docs/` |
 

@@ -86,7 +86,7 @@ fn the_arduino_sketch_is_the_one_the_prebuilt_firmware_was_built_from() {
 }
 
 #[test]
-fn the_nano_pins_the_skills_call_not_simulated_are_the_ones_the_reader_leaves_out() {
+fn the_nano_block_leaves_no_board_pin_open() {
     let scene = common::repo().join("blocks/nano-button-led/scene.jsonc");
     let netlist = orbe_scene::read(&Files::disk(), &scene).expect("the Nano Block checks");
     let left_out: BTreeSet<&str> = netlist.refs.parts["nano"]
@@ -99,7 +99,7 @@ fn the_nano_pins_the_skills_call_not_simulated_are_the_ones_the_reader_leaves_ou
 }
 
 #[test]
-fn the_uno_pins_the_skills_call_not_simulated_are_the_ones_the_reader_leaves_out() {
+fn the_uno_block_leaves_only_vin_open() {
     let scene = common::repo().join("blocks/uno-button-led/scene.jsonc");
     let netlist = orbe_scene::read(&Files::disk(), &scene).expect("the Uno Block checks");
     let left_out: BTreeSet<&str> = netlist.refs.parts["uno"]
