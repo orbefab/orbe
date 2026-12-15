@@ -16,6 +16,7 @@ import {
   startCards,
   test,
   textOf,
+  twoFrames,
   viewSettled,
   waitState,
   type OrbeEnvelope,
@@ -283,7 +284,8 @@ test.describe("live session", () => {
     const lit = orbe("get", "@led1");
     const read = (lit.data?.value?.i ?? 0) / LED_FULL_A;
     expect({ paused: paused.ok, state: lit.data?.value?.state }).toEqual({ paused: true, state: "lit" });
-    // The glow shows the paused frame once the page draws it, which a slow page does seldom.
+    // The glow before pause already matches the held current, so wait for paused frames to be drawn first.
+    await twoFrames(page);
     await expect.poll(async () => Math.abs((await ledGlow(page)) - read) / read, { timeout: 10_000 }).toBeLessThanOrEqual(0.05);
     await shot(page, "headed-paused-lit");
   });
