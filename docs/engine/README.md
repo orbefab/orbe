@@ -81,7 +81,7 @@ scripts/run-hashes.sh > /tmp/engine-after
 diff -u /tmp/engine-before /tmp/engine-after
 ```
 
-`--time` adds a `time circuits/<name> <milliseconds>` line for each circuit after the hashes. The number is the median wall time of five runs. Leave `--time` off when you diff two manifests.
+`--time` adds a `time circuits/<name> <milliseconds>` line for each circuit after the hashes. The number is the median wall time of five runs. It also runs every Block's 2 s netlist three times and prints simulated seconds per wall second. The median is the middle run. Each Block has a floor in `scripts/block-speed-floors`, and the script exits 1 when a median is more than 20% below its floor. Those extra runs happen only with `--time`. Leave `--time` off when you diff two manifests. The timing waits until the 1-minute load is at most 2.
 
 The runs go through `orbe-run`. `RUNNER` selects the binary `scripts/run-hashes.sh` runs. When `RUNNER` is unset, the script builds release `orbe-run`.
 

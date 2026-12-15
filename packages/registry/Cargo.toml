@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# `orbe-scene`'s preview gate, so this crate's tests run in the build each one describes.
+preview = ["orbe-scene/preview"]
+
 [dependencies]
 jsonc-parser = { workspace = true, features = ["serde"] }
 orbe-scene = { workspace = true, features = ["schema"] }

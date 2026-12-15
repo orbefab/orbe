@@ -18,6 +18,7 @@ use crate::syntax::Node;
 use crate::units::Unit;
 
 mod engine;
+mod fit;
 mod footprint;
 mod frame;
 mod layout;
@@ -312,7 +313,6 @@ pub(crate) fn compile(
     circuit.join_inside();
     circuit.plug();
     circuit.mount();
-    circuit.check_fit();
     circuit.mate();
     circuit.check_scene_wires(scene);
     circuit.apply_models();

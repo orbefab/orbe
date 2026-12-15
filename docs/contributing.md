@@ -37,4 +37,16 @@ scripts/check.sh fast
 | [`skills/orbe`](../skills/orbe/SKILL.md) | The stub an agent installs. |
 | [`docs/`](./) | Finalized docs: [`decisions.md`](decisions.md), [`viewer.md`](viewer.md), [`registry.md`](registry.md), [`wasm.md`](wasm.md), [`site.md`](site.md), [`engine/`](engine/README.md). |
 
+## Unlaunched features
+
+A release tag ships everything on main, so a feature that takes more than one PR lands where nothing a user runs reaches it. Its part or scene format, or an engine kind a part may name, stays behind the preview gate, the `preview` feature of `orbe-scene`. A default build refuses such a file as a release does. Build with the gate open to try one:
+
+```sh
+scripts/queue.sh cargo build -p orbe --features preview
+```
+
+That `orbe --version` ends in `(preview)`, and `scripts/release-build.sh` refuses to ship it. Only `--features` opens the gate. `scripts/check.sh lint` fails on a `Cargo.toml` that turns it on, and runs clippy both ways. `scripts/check.sh rust` runs the tests of `orbe-scene`, `orbe-registry` and [`apps/orbe/tests/preview.rs`](../apps/orbe/tests/preview.rs) again with the gate open. A test of the default refusal takes `#[cfg(not(feature = "preview"))]`, and a test of the opened path `#[cfg(feature = "preview")]`.
+
+[`packages/scene/src/preview.rs`](../packages/scene/src/preview.rs) lists what the gate opens. Each entry has a test in `apps/orbe/tests/preview.rs` that opens a scene using it and runs that scene through `orbe test`, with a test that the default build refuses the same scene. The launch PR moves the format into `PART_FORMATS` or `SCENE_FORMATS`, or the kind into `SCREEN_KINDS`, takes it out of `preview.rs`, drops the refusal test and the `cfg` on the run, and lands the parts, Blocks, skill text and README lines with it.
+
 Pull requests are welcome. Before you open one, run the checks [`AGENTS.md`](../AGENTS.md) names for what you changed.

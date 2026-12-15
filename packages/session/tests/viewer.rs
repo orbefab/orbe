@@ -5,7 +5,9 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use orbe_session::viewer::{self, CATCH_UP, Feed, OWED, TICK};
-use orbe_session::{Code, Command, Data, Duration, Files, FrameState, Live, Reading, Reply, State};
+use orbe_session::{
+    Code, Command, Data, Duration, Files, FrameState, Live, NetworkLines, Reading, Reply, State,
+};
 use serde_json::{Value, json};
 
 fn first_target() -> PathBuf {
@@ -47,6 +49,7 @@ fn frames_read_after_every_slice_change_no_reply() {
                     progress.sample().unwrap(),
                     progress.serial(),
                     progress.serial_start(),
+                    &progress.network(),
                     None,
                 ));
                 ControlFlow::Continue(())
@@ -55,6 +58,7 @@ fn frames_read_after_every_slice_change_no_reply() {
                 watched.sample().unwrap(),
                 watched.serial(),
                 watched.serial_start(),
+                &watched.network(),
                 None,
             ));
             reply
@@ -98,6 +102,7 @@ fn a_frame_inside_a_step_says_stepping() {
             progress.sample().unwrap(),
             progress.serial(),
             progress.serial_start(),
+            &progress.network(),
             None,
         ));
         ControlFlow::Continue(())
@@ -112,6 +117,7 @@ fn a_frame_inside_a_step_says_stepping() {
         live.sample().unwrap(),
         live.serial(),
         live.serial_start(),
+        &live.network(),
         None,
     );
     assert_eq!(
@@ -152,6 +158,7 @@ fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
             live.sample().unwrap(),
             live.serial(),
             live.serial_start(),
+            &live.network(),
             None,
         )
         .unwrap();
@@ -170,6 +177,7 @@ fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
                 live.sample().unwrap(),
                 live.serial(),
                 live.serial_start(),
+                &live.network(),
                 None
             )
             .is_none()
@@ -180,6 +188,7 @@ fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
         live.sample().unwrap(),
         live.serial(),
         live.serial_start(),
+        &live.network(),
         None,
     );
     assert!(
@@ -192,6 +201,7 @@ fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
             live.sample().unwrap(),
             live.serial(),
             live.serial_start(),
+            &live.network(),
             None,
         )
         .unwrap();
@@ -260,6 +270,7 @@ fn a_paused_set_shows_on_the_next_frame_and_moves_the_divider_once_time_runs() {
             live.sample().unwrap(),
             live.serial(),
             live.serial_start(),
+            &live.network(),
             None,
         )
         .unwrap();
@@ -278,6 +289,7 @@ fn a_paused_set_shows_on_the_next_frame_and_moves_the_divider_once_time_runs() {
             live.sample().unwrap(),
             live.serial(),
             live.serial_start(),
+            &live.network(),
             None,
         )
         .expect("a paused set sends a frame");
@@ -293,6 +305,7 @@ fn a_paused_set_shows_on_the_next_frame_and_moves_the_divider_once_time_runs() {
             live.sample().unwrap(),
             live.serial(),
             live.serial_start(),
+            &live.network(),
             None,
         )
         .unwrap();
@@ -334,6 +347,7 @@ fn a_change_the_scene_schedules_shows_only_once_time_reaches_it() {
                     live.sample().unwrap(),
                     live.serial(),
                     live.serial_start(),
+                    &live.network(),
                     None,
                 )
                 .unwrap()["world"]
@@ -928,6 +942,7 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
                 progress.sample().unwrap(),
                 progress.serial(),
                 progress.serial_start(),
+                &progress.network(),
                 None,
             ));
             ControlFlow::Continue(())
@@ -937,6 +952,7 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
             live.sample().unwrap(),
             live.serial(),
             live.serial_start(),
+            &live.network(),
             None,
         ));
     }
@@ -980,6 +996,7 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
             progress.sample().unwrap(),
             progress.serial(),
             progress.serial_start(),
+            &progress.network(),
             None,
         ));
         ControlFlow::Continue(())
@@ -989,6 +1006,7 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
         live.sample().unwrap(),
         live.serial(),
         live.serial_start(),
+        &live.network(),
         None,
     ));
 
@@ -1043,6 +1061,89 @@ fn a_second_viewer_joins_mid_run_and_sees_the_current_log() {
     }
 }
 
+fn relay() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/devkitc-wifi-mqtt-relay")
+}
+
+/// The lines a frame's `network` carries, as text.
+fn network_lines(frame: &Value) -> Vec<String> {
+    (frame["network"]["lines"].as_array().into_iter().flatten())
+        .map(|line| line["text"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The frames carry each network line once, in order, as `step` lists it, and a viewer that
+/// joins later sees the lines the session already has.
+#[test]
+fn network_lines_reach_each_frame_once_and_a_joiner_sees_them_all() {
+    let root = relay();
+    let mut live = Live::new("t", Files::disk());
+    let opened = live.run(&parse_at("open", &root));
+    assert!(opened.ok(), "{}", opened.text());
+    let mut feed = Feed::default();
+    let joined = feed.join(&live);
+    assert!(
+        joined
+            .iter()
+            .all(|message| message.get("network").is_none()),
+        "nothing happened on the network yet: {joined:?}"
+    );
+
+    let mut seen: Vec<String> = Vec::new();
+    let take = |frames: Vec<Value>, seen: &mut Vec<String>| {
+        for frame in frames {
+            if let Some(network) = frame.get("network") {
+                assert_eq!(
+                    network["from"].as_u64().unwrap() as usize,
+                    seen.len(),
+                    "{network}"
+                );
+                assert!(network.get("replace").is_none(), "{network}");
+                seen.extend(network_lines(&frame));
+            }
+        }
+    };
+    let stepped = live.run(&parse_at(
+        "step --until network.mqtt state/relay off --timeout 10s",
+        &root,
+    ));
+    assert!(stepped.ok(), "{}", stepped.text());
+    take(feed.after(&live, &stepped), &mut seen);
+    assert!(
+        seen.iter()
+            .any(|line| line == "mqtt board connected as devkitc-relay"),
+        "{seen:?}"
+    );
+    let published = live.run(&parse_at("set network.mqtt.publish cmd/relay on", &root));
+    assert!(published.ok(), "{}", published.text());
+    take(feed.after(&live, &published), &mut seen);
+    let stepped = live.run(&parse_at(
+        "step --until network.mqtt state/relay on --timeout 1s",
+        &root,
+    ));
+    assert!(stepped.ok(), "{}", stepped.text());
+    take(feed.after(&live, &stepped), &mut seen);
+    for line in [
+        "mqtt broker pub cmd/relay on",
+        "mqtt board pub state/relay on",
+    ] {
+        assert!(seen.iter().any(|seen| seen == line), "{line}: {seen:?}");
+    }
+    assert!(
+        feed.now(&live, None).is_empty(),
+        "a line already sent is not sent again"
+    );
+
+    let frame = Feed::default()
+        .join(&live)
+        .into_iter()
+        .find(|message| message["type"] == "frame")
+        .expect("a joiner gets a frame");
+    assert_eq!(frame["network"]["from"], 0);
+    assert_eq!(frame["network"]["replace"], true);
+    assert_eq!(network_lines(&frame), seen);
+}
+
 fn oled() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-oled")
 }
@@ -1060,7 +1161,9 @@ fn a_screen_with_no_new_frame_draws_no_pixels() {
     let blank = live.sample().unwrap();
     assert!(live.run(&parse_at("step 300ms", &root)).ok());
     let drawn = live.sample().unwrap();
-    let frame = feed.frame(drawn.clone(), "", 0, None).unwrap();
+    let frame = feed
+        .frame(drawn.clone(), "", 0, &NetworkLines::default(), None)
+        .unwrap();
     assert_eq!(frame["screens"][0]["lit"], true, "{frame}");
     assert_eq!(frame["screen_light"], json!([1.0]));
     assert!(!std::sync::Arc::ptr_eq(
@@ -1074,7 +1177,9 @@ fn a_screen_with_no_new_frame_draws_no_pixels() {
         &still.screens[0].rgba
     ));
     assert_eq!(drawn.screens, still.screens);
-    let frame = feed.frame(still, "", 0, None).unwrap();
+    let frame = feed
+        .frame(still, "", 0, &NetworkLines::default(), None)
+        .unwrap();
     assert!(frame.get("screens").is_none(), "{frame}");
 }
 
@@ -1093,7 +1198,15 @@ fn a_frame_carries_the_servo_s_horn_angle() {
     feed.join(&live);
     let mut horn = |live: &mut Live, line: &str| {
         assert!(live.run(&parse_at(line, &root)).ok());
-        let frame = feed.frame(live.sample().unwrap(), "", 0, None).unwrap();
+        let frame = feed
+            .frame(
+                live.sample().unwrap(),
+                "",
+                0,
+                &NetworkLines::default(),
+                None,
+            )
+            .unwrap();
         frame["horn_deg"][0]
             .as_f64()
             .unwrap_or_else(|| panic!("{frame}"))

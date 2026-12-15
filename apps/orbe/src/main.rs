@@ -44,10 +44,18 @@ use orbe_scene::{Diagnostic, Files};
 use orbe_session::test::{self, Report, StepPhase};
 use serde_json::{Value, json};
 
+/// What `orbe --version` prints after `orbe`. A build with the preview gate open says so, and
+/// `scripts/release-build.sh` refuses to ship it.
+const VERSION: &str = if orbe_scene::PREVIEW {
+    concat!(env!("CARGO_PKG_VERSION"), " (preview)")
+} else {
+    env!("CARGO_PKG_VERSION")
+};
+
 #[derive(Parser)]
 #[command(
     name = "orbe",
-    version,
+    version = VERSION,
     about = "A hardware simulator for agents",
     after_help = "An agent new to orbe runs `orbe skills get core` first."
 )]

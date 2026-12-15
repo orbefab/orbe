@@ -10,10 +10,14 @@ publish.workspace = true
 [features]
 # JSON Schemas of the card types, for the registry. The browser build never needs them.
 schema = ["dep:schemars"]
+# Opens every format and engine kind that has not launched. `src/preview.rs` says what it opens.
+# Nothing turns it on but `--features`, and a release build refuses a binary built with it.
+preview = []
 
 [dependencies]
 jsonc-parser.workspace = true
 libm.workspace = true
+robust.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

@@ -181,6 +181,55 @@ test.describe("light divider", () => {
     await shot(page, "world-300");
   });
 
+  test("typed text applies once on Enter, Tab and a click away, Escape drops it, and an empty or unchanged field sends nothing", async () => {
+    const field = page.locator(FIELD);
+    const tabbed = sets.length;
+    await field.click();
+    await field.fill("30");
+    await field.press("Tab");
+    expect(await landed(tabbed, 30)).toEqual({ sent: ["30"], ...shown("30") });
+    await shot(page, "world-tab-30");
+
+    const left = sets.length;
+    await field.click();
+    await field.fill("50");
+    await page.locator('[data-testid="time"]').click();
+    expect(await landed(left, 50)).toEqual({ sent: ["50"], ...shown("50") });
+
+    const entered = sets.length;
+    await field.click();
+    await field.fill("70");
+    await field.press("Enter");
+    await field.press("Tab");
+    expect(await landed(entered, 70)).toEqual({ sent: ["70"], ...shown("70") });
+
+    const dropped = sets.length;
+    await field.click();
+    await field.fill("20");
+    await field.press("Escape");
+    await field.press("Tab");
+    await page.waitForTimeout(800);
+    expect({ sent: sets.slice(dropped), field: await field.inputValue() }).toEqual({ sent: [], field: "70" });
+
+    // Enter on a field left empty, or showing the frame's value again, sends nothing, as Tab does.
+    const kept = sets.length;
+    const error = page.locator('[data-testid="world-light-error"]');
+    await field.click();
+    await field.fill("");
+    await field.press("Enter");
+    await page.waitForTimeout(800);
+    const empty = { field: await field.inputValue(), error: await error.count() };
+    await field.fill("30");
+    await field.fill("70");
+    await field.press("Enter");
+    await page.waitForTimeout(800);
+    expect({ sent: sets.slice(kept), empty, same: { field: await field.inputValue(), error: await error.count() } }).toEqual({
+      sent: [],
+      empty: { field: "70", error: 0 },
+      same: { field: "70", error: 0 },
+    });
+  });
+
   test("the page refused no set", async () => {
     const errors = await page.evaluate(() => document.querySelector('[data-testid="errors"]')?.textContent ?? "");
     expect({

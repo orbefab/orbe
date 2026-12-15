@@ -4,13 +4,16 @@
 # `lint` runs shellcheck on every shell script git tracks or would add, `scripts/main-baseline.test.sh`,
 # `scripts/check-lock.test.sh`, `scripts/site-assemble.test.sh`, `scripts/site-wrangler.sh check`,
 # ruff and vulture on every such Python file, knip, `scripts/core-deps.sh`, cargo-machete,
-# rustfmt, clippy, and clippy on orbe-model, orbe-scene, orbe-session and orbe-wasm for wasm32.
+# rustfmt, clippy, clippy again with the preview gate open (`--features orbe/preview`), a check
+# that no Cargo.toml turns that gate on, and clippy on orbe-model, orbe-scene, orbe-session and
+# orbe-wasm for wasm32.
 # `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
 # prints `engine=false` (including uncommitted and untracked edits), in which case it skips
 # Rust lint and tests and runs shellcheck, the main-baseline, check-lock and site-assemble tests,
 # the wrangler lock check, ruff, vulture and knip only.
 # `ORBE_CHECK_ALL=1` forces everything.
-# `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`.
+# `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`, then
+# the tests of orbe-scene, orbe-registry and `apps/orbe/tests/preview.rs` with the preview gate open.
 # `orbe-avr` and `orbe-microchip` are in that workspace run. Pass `--partition <spec>` (such as
 # `hash:1/2`) after `rust` to run one nextest shard.
 # `full` first fetches the capture orbe-net's WPA2-PSK replay test reads, which skips without it.
@@ -143,6 +146,13 @@ lint() {
   cargo machete --skip-target-dir
   cargo fmt --all --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
+  cargo clippy --workspace --all-targets --locked --features orbe/preview -- -D warnings
+  # Only `--features` opens the preview gate, so no manifest may turn it on but a crate's own
+  # `preview` feature, which passes it on.
+  if git grep -nE '"([a-z-]+/)?preview"' -- '*Cargo.toml' | grep -vE '^[^:]+:[0-9]+:preview = \['; then
+    echo "scripts/check.sh: the Cargo.toml line above turns on the preview gate. Only --features may." >&2
+    exit 1
+  fi
   cargo clippy -p orbe-engine --all-targets --locked --features runner -- -D warnings
   cargo clippy -p orbe-model -p orbe-scene -p orbe-session -p orbe-wasm \
     --target wasm32-unknown-unknown --locked -- -D warnings
@@ -151,6 +161,10 @@ lint() {
 rust() {
   blobs=$(packages/engine/scripts/blobs.sh)
   rust_tests --workspace "$@"
+  # Again with the preview gate open: the crates whose reading it changes, and the end-to-end
+  # run of each feature it opens.
+  rust_tests -p orbe-scene -p orbe-registry -p orbe --features orbe/preview \
+    -E 'package(orbe-scene) | package(orbe-registry) | binary_id(orbe::preview)' "$@"
 }
 
 engine_changed() {

@@ -7,6 +7,7 @@ import { type Traced, useGets, useLatest, useScenes } from "./hooks";
 import type { Ref, SceneMessage } from "./protocol";
 import { findPins, fmt, frameReadings, gotField, PART_FIELDS, PIN_ROWS, pinsToOffer, type Probe, PROBE_COLOURS, probeValue, rangeText } from "./readings";
 import { instanceAt } from "./refs";
+import { applyNetwork, EMPTY_NETWORK, lineTime, NETWORK_TRIMMED, type NetworkView } from "./network";
 import { applySerial, EMPTY_SERIAL, serialShown, type SerialView } from "./serial";
 import type { SessionSource } from "./session";
 
@@ -442,6 +443,43 @@ export function SerialBody({ source }: { source: SessionSource }) {
     <pre className="m-0 h-full overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-orbe-mono text-[12px] leading-[1.45] text-orbe-fg" data-testid="serial" ref={box}>
       {view.text === "" ? <span className="text-orbe-muted">No serial output yet.</span> : serialShown(view)}
     </pre>
+  );
+}
+
+/** What the scene's network did, each line as `orbe step` lists it, with its time. */
+export function NetworkBody({ source }: { source: SessionSource }) {
+  const [view, setView] = useState<NetworkView>(EMPTY_NETWORK);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(
+    () =>
+      source.subscribe((message) => {
+        if (message.type === "scene") setView(EMPTY_NETWORK);
+        if (message.type === "frame" && message.network !== undefined) {
+          const update = message.network;
+          setView((current) => applyNetwork(current, update));
+        }
+      }),
+    [source],
+  );
+  useEffect(() => {
+    const node = box.current;
+    if (node !== null) node.scrollTop = node.scrollHeight;
+  }, [view.lines, view.trimmed]);
+  return (
+    <div className="m-0 h-full overflow-auto px-3 py-2 font-orbe-mono text-[12px] leading-[1.45] text-orbe-fg" data-testid="network" ref={box}>
+      {view.lines.length === 0 ? (
+        <span className="text-orbe-muted">No network lines yet. A scene with a network lists here what its boards do on it: joins, DHCP, DNS, HTTP and MQTT.</span>
+      ) : (
+        <>
+          {view.trimmed ? <div className="text-orbe-muted">{NETWORK_TRIMMED}</div> : null}
+          {view.lines.map((line, k) => (
+            <div className="whitespace-pre-wrap break-all" data-testid="network-line" key={view.end - view.lines.length + k}>
+              <span className="text-orbe-muted tabular-nums">{lineTime(line.t_ps)}</span> {line.text}
+            </div>
+          ))}
+        </>
+      )}
+    </div>
   );
 }
 

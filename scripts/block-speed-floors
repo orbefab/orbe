@@ -1,0 +1,44 @@
+# Simulated seconds per wall second of the 2 s netlist (stop_ps 2000000000000).
+# Each floor is the median of 3 quiet runs on 2026-12-14 on the build machine (12 threads).
+# Another machine needs its own floors.
+# scripts/run-hashes.sh --time fails when a median is more than 20% below its floor.
+# A median exactly 20% below still passes.
+devkitc-button-led 5.723
+devkitc-ds18b20 0.750
+devkitc-gy-bmp280 1.612
+devkitc-lcd-st7789 0.570
+devkitc-rotary-encoder 4.419
+devkitc-wifi-bmp280-poster 0.833
+devkitc-wifi-mqtt-relay 0.970
+devkitc-wifi-ntp-clock 0.842
+knob-dial 3.922
+nano-7seg-count 29.025
+nano-9v-regulator 32.352
+nano-aa-pack 30.861
+nano-button-led 18.901
+nano-buzzer 0.402
+nano-dc-motor-mosfet 0.118
+nano-ds18b20 12.375
+nano-joystick 36.674
+nano-keypad 9.733
+nano-lcd-st7789 3.417
+nano-lcd1602 1.566
+nano-lcd1602-i2c 8.691
+nano-led-fade 22.235
+nano-light-comparator 18.428
+nano-max7219-matrix 0.867
+nano-max7219-scroll 0.045
+nano-mpu6050 8.752
+nano-neopixel-ring 1.703
+nano-neopixel-stick 13.583
+nano-oled 1.782
+nano-pir 19.004
+nano-relay-led 15.087
+nano-rgb-led 29.307
+nano-rotary-encoder 10.315
+nano-servo-sweep 34.392
+nano-shift-leds 23.260
+nano-thermistor 33.921
+nano-tmp36 35.197
+nano-ultrasonic 21.101
+uno-button-led 18.024

@@ -84,6 +84,11 @@ impl Mat4 {
         Mat4(out)
     }
 
+    /// Column `k`: the X, Y and Z axes for 0 to 2, the shift for 3.
+    pub(super) fn column(&self, k: usize) -> [f64; 3] {
+        [self.0[k * 4], self.0[k * 4 + 1], self.0[k * 4 + 2]]
+    }
+
     pub(super) fn apply(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
         let m = &self.0;
         [
@@ -120,7 +125,7 @@ impl Mat4 {
     }
 
     /// A glTF node's local transform (`matrix`, else `T * R * S`).
-    fn from_gltf_node(node: &Value) -> Mat4 {
+    pub(super) fn from_gltf_node(node: &Value) -> Mat4 {
         if let Some(items) = node.get("matrix").and_then(Value::as_array)
             && items.len() == 16
             && let Some(vals) = items.iter().map(Value::as_f64).collect::<Option<Vec<_>>>()
@@ -167,7 +172,7 @@ fn rotation_matrix([rx, ry, rz]: [f64; 3]) -> [[f64; 3]; 3] {
     ]
 }
 
-fn three(value: &Value) -> Option<[f64; 3]> {
+pub(super) fn three(value: &Value) -> Option<[f64; 3]> {
     let items = value.as_array()?;
     match items[..] {
         [ref x, ref y, ref z] => Some([x.as_f64()?, y.as_f64()?, z.as_f64()?]),
@@ -175,7 +180,7 @@ fn three(value: &Value) -> Option<[f64; 3]> {
     }
 }
 
-fn four(value: &Value) -> Option<[f64; 4]> {
+pub(super) fn four(value: &Value) -> Option<[f64; 4]> {
     let items = value.as_array()?;
     match items[..] {
         [ref x, ref y, ref z, ref w] => Some([x.as_f64()?, y.as_f64()?, z.as_f64()?, w.as_f64()?]),
@@ -250,13 +255,24 @@ fn walk(json: &Value, mut visit: impl FnMut(&Value, &Mat4)) {
     }
 }
 
-/// Body boxes of one GLB in its part frame (mm, +Z up), read from the JSON chunk's `POSITION`
-/// accessors. Excludes `leg` anchor `node` meshes (the leads below the body) and `socket` anchor
-/// `also` meshes (solder tails under a board), while keeping header housings and body meshes.
-fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
-    let Some(json) = glb_json(glb) else {
-        return Vec::new();
-    };
+/// One body primitive's `POSITION` bounds in its node's frame, in metres, with the node's matrix in
+/// the part frame.
+#[derive(Clone, Copy)]
+pub(super) struct NodeBox {
+    pub(super) min: [f64; 3],
+    pub(super) max: [f64; 3],
+    pub(super) node: Mat4,
+}
+
+/// Calls `visit` with each body node's matrix in the part frame and its primitives' `POSITION`
+/// bounds in the node's frame, both in metres. Leaves out `leg` anchor `node` meshes (the leads
+/// below the body) and `socket` anchor `also` meshes (solder tails under a board), while keeping
+/// header housings and body meshes.
+fn body_meshes(
+    json: &Value,
+    anchors: &[Value],
+    mut visit: impl FnMut(&Mat4, &[([f64; 3], [f64; 3])]),
+) {
     let meshes = json
         .get("meshes")
         .and_then(Value::as_array)
@@ -292,8 +308,7 @@ fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
         }
     }
 
-    let mut out = Vec::new();
-    walk(&json, |node, world| {
+    walk(json, |node, world| {
         let skipped = node
             .get("name")
             .and_then(Value::as_str)
@@ -305,9 +320,7 @@ fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
         else {
             return;
         };
-        let mut min = [f64::INFINITY; 3];
-        let mut max = [f64::NEG_INFINITY; 3];
-        let mut found = false;
+        let mut bounds = Vec::new();
         if let Some(prims) = meshes
             .get(mesh_idx as usize)
             .and_then(|m| m.get("primitives"))
@@ -324,26 +337,59 @@ fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
                 let Some(acc) = accessors.get(pos_idx as usize) else {
                     continue;
                 };
-                let (Some(lo), Some(hi)) = (three(&acc["min"]), three(&acc["max"])) else {
-                    continue;
-                };
-                for xi in [lo[0], hi[0]] {
-                    for yi in [lo[1], hi[1]] {
-                        for zi in [lo[2], hi[2]] {
-                            let p = world.apply([xi, yi, zi]);
-                            found = true;
-                            for k in 0..3 {
-                                let mm = p[k] * 1000.0;
-                                min[k] = min[k].min(mm);
-                                max[k] = max[k].max(mm);
-                            }
+                if let (Some(lo), Some(hi)) = (three(&acc["min"]), three(&acc["max"])) {
+                    bounds.push((lo, hi));
+                }
+            }
+        }
+        visit(world, &bounds);
+    });
+}
+
+/// Body boxes of one GLB in its part frame (mm, +Z up), one per node, read from the JSON chunk's
+/// `POSITION` accessors, as [`body_meshes`] picks them.
+fn glb_body_boxes(glb: &[u8], anchors: &[Value]) -> Vec<Aabb> {
+    let Some(json) = glb_json(glb) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    body_meshes(&json, anchors, |world, prims| {
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for (lo, hi) in prims {
+            for xi in [lo[0], hi[0]] {
+                for yi in [lo[1], hi[1]] {
+                    for zi in [lo[2], hi[2]] {
+                        let p = world.apply([xi, yi, zi]);
+                        for k in 0..3 {
+                            let mm = p[k] * 1000.0;
+                            min[k] = min[k].min(mm);
+                            max[k] = max[k].max(mm);
                         }
                     }
                 }
             }
         }
-        if found {
+        if !prims.is_empty() {
             out.push(Aabb { min, max });
+        }
+    });
+    out
+}
+
+/// Each body primitive of one GLB with its node's matrix, as [`body_meshes`] picks them.
+fn glb_node_boxes(glb: &[u8], anchors: &[Value]) -> Vec<NodeBox> {
+    let Some(json) = glb_json(glb) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    body_meshes(&json, anchors, |world, prims| {
+        for &(min, max) in prims {
+            out.push(NodeBox {
+                min,
+                max,
+                node: *world,
+            });
         }
     });
     out
@@ -371,6 +417,7 @@ pub(super) fn glb_nodes(glb: &[u8]) -> BTreeMap<String, Frame> {
 #[derive(Default)]
 pub(super) struct BoxCache {
     by_file: BTreeMap<FileId, Vec<Aabb>>,
+    nodes: BTreeMap<FileId, Vec<NodeBox>>,
 }
 
 impl Circuit<'_> {
@@ -405,6 +452,50 @@ impl Circuit<'_> {
         };
         cache.by_file.insert(part.file, boxes.clone());
         boxes
+    }
+
+    fn part_node_boxes(&self, part: &Part, cache: &mut BoxCache) -> Vec<NodeBox> {
+        if let Some(cached) = cache.nodes.get(&part.file) {
+            return cached.clone();
+        }
+        let boxes = match self.glb_bytes(part) {
+            Some(bytes) => glb_node_boxes(&bytes, &self.anchors_of(part)),
+            None => Vec::new(),
+        };
+        cache.nodes.insert(part.file, boxes.clone());
+        boxes
+    }
+
+    /// Every body primitive under `inst`, as [`Circuit::instance_boxes`] walks them, with the
+    /// instance it belongs to and that instance's frame in mm, placed in `world`.
+    pub(super) fn instance_node_boxes(
+        &self,
+        inst: usize,
+        world: Frame,
+        trees: &mut BTreeMap<FileId, Value>,
+        cache: &mut BoxCache,
+    ) -> Vec<(usize, Frame, NodeBox)> {
+        let mut out = Vec::new();
+        let mut stack = vec![(inst, world)];
+        while let Some((at, frame)) = stack.pop() {
+            let Some(part) = self.part(at) else {
+                continue;
+            };
+            for node in self.part_node_boxes(part, cache) {
+                out.push((at, frame, node));
+            }
+            if !self.insts[at].children.is_empty() {
+                let tree = self.tree(trees, part.file);
+                for (name, &child) in &self.insts[at].children {
+                    let place = placement(&tree["layout"][name.as_str()]).unwrap_or(Placement {
+                        at: [0.0; 3],
+                        rotate: [0.0; 3],
+                    });
+                    stack.push((child, frame.then(&Frame::placed(place))));
+                }
+            }
+        }
+        out
     }
 
     /// Every body box under `inst` (its own GLB and all children recursively, placed by each

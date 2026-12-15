@@ -11,7 +11,8 @@
 # sits beside the tarball, in the form sha256sum writes. The default output
 # directory is .scratch/release.
 # Needs the repo's Node dependencies (pnpm install --frozen-lockfile), Node 24,
-# pnpm, cargo and rustc. A tag build refuses a tag that is not v<version>.
+# pnpm, cargo and rustc. A tag build refuses a tag that is not v<version>. Any
+# build refuses a binary whose --version says it is a preview build.
 # Outside CI, scripts/check-lock.sh takes the shared per-user check lock.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -108,6 +109,11 @@ if ! grep -a -q -F "$marker" "$bin"; then
 fi
 
 reported=$("$bin" --version)
+# A build with `--features preview` opens formats and engine kinds that have not launched, and
+# says so in its version. A release never ships one.
+if [[ $reported == *"(preview)"* ]]; then
+  fail "$bin is a preview build: --version printed '$reported'. Build it without --features preview, and check that no Cargo.toml turns the preview feature on."
+fi
 version=${reported#orbe }
 version=${version%% *}
 case $version in

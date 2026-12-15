@@ -1,7 +1,7 @@
 // The Inputs card: each world quantity and live param as a typed number between large − and +
 // buttons, and each bool as one large switch. A held button walks the value and sends one `set`
-// when it lifts. Enter sends the typed text to the session verbatim, as `orbe set` reads it, so
-// nothing snaps to a grid on the page.
+// when it lifts. Enter, Tab or leaving the field sends the typed text to the session verbatim, as
+// `orbe set` reads it, so nothing snaps to a grid on the page. Escape drops it.
 
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLatest, useRepeat } from "./hooks";
@@ -66,36 +66,50 @@ interface Refusal {
   readonly hint: string;
 }
 
-/** Typed text, sent verbatim to the session's `set` on Enter, and its refusal. */
+/** Typed text, sent verbatim to the session's `set` once, on Enter or when the field loses focus,
+ * and its refusal. Text left empty, or as the field shows the frame's value, sends nothing. */
 function useTyped(control: Control, frame: { readonly current: { readonly frame: number } }, apply: (event: ThumbEvent) => void, send: Send) {
   const [typed, setTyped] = useState<string | null>(null);
   const [why, setWhy] = useState<Refusal | null>(null);
   const seq = useRef(0);
+  // The text already sent, so leaving the field after Enter, or after a refusal, sends nothing more.
+  const sent = useRef<string | null>(null);
   const reset = useCallback(() => {
     seq.current += 1;
+    sent.current = null;
     setTyped(null);
     setWhy(null);
   }, []);
   const change = useCallback((value: string) => {
     seq.current += 1;
+    sent.current = null;
     setTyped(value);
     setWhy(null);
   }, []);
-  const submit = useCallback(() => {
-    if (typed === null) return;
-    const id = ++seq.current;
-    setWhy(null);
-    void send(control.commandText(typed), false).then((reply) => {
-      if (reply === null || seq.current !== id) return;
-      if (!reply.ok) {
-        setWhy({ message: reply.error.message, hint: reply.error.hint });
+  const submit = useCallback(
+    (shown: string) => {
+      if (typed === null || typed.trim() === "" || typed.trim() === shown) {
+        reset();
         return;
       }
-      setTyped(null);
-      const accepted = acceptedValue(reply);
-      if (accepted !== null) apply({ type: "land", value: accepted, frame: frame.current.frame });
-    });
-  }, [apply, control, frame, send, typed]);
+      if (sent.current === typed) return;
+      sent.current = typed;
+      const id = ++seq.current;
+      setWhy(null);
+      void send(control.commandText(typed), false).then((reply) => {
+        if (reply === null || seq.current !== id) return;
+        if (!reply.ok) {
+          setWhy({ message: reply.error.message, hint: reply.error.hint });
+          return;
+        }
+        sent.current = null;
+        setTyped(null);
+        const accepted = acceptedValue(reply);
+        if (accepted !== null) apply({ type: "land", value: accepted, frame: frame.current.frame });
+      });
+    },
+    [apply, control, frame, reset, send, typed],
+  );
   return { typed, why, reset, change, submit };
 }
 
@@ -107,6 +121,8 @@ function InputRow({ control, frame, off, send, caption }: { control: Control; fr
   const { thumb, live, apply } = useThumb(control, frame, set);
   const { typed, why, reset, change, submit } = useTyped(control, live, apply, send);
   const shown = shownValue(thumb, frame);
+  // Enter and leaving the field, by Tab or a click elsewhere, send what was typed alike.
+  const commit = () => submit(formatValue(shown));
   const { id, label, unit } = control;
   // A slider's buttons walk its stops, a stepper's its step.
   const nextOf = (from: number, direction: -1 | 1): number | undefined => {
@@ -195,12 +211,12 @@ function InputRow({ control, frame, off, send, caption }: { control: Control; fr
           disabled={off}
           id={`${id}-value`}
           inputMode="decimal"
-          onBlur={reset}
+          onBlur={commit}
           onChange={(event) => change(event.currentTarget.value)}
           onFocus={(event) => event.currentTarget.select()}
           onKeyDown={(event) => {
             if (event.key === "Escape") reset();
-            else if (event.key === "Enter") submit();
+            else if (event.key === "Enter") commit();
             else key(event);
           }}
           value={typed ?? formatValue(shown)}

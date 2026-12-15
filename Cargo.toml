@@ -65,6 +65,8 @@ x25519-dalek = { version = "2.0.1", default-features = false }
 # Exact, because a new libm can move the last bits of a run.
 libm = "=0.2.16"
 strsim = "0.11"
+# Exact signs of orientation tests, by Shewchuk's adaptive arithmetic, for a printed case's mesh.
+robust = "1.2"
 # Reads a part's or a Block's REUSE.toml, which gives files with no SPDX line their licence.
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 rustix = { version = "1", features = ["fs"] }

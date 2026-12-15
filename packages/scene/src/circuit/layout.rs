@@ -252,7 +252,8 @@ fn axes(frame: &Frame) -> [[f64; 3]; 3] {
     })
 }
 
-#[cfg(test)]
+// These tests read part format 13 or scene format 5, which only the preview gate opens.
+#[cfg(all(test, feature = "preview"))]
 mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
