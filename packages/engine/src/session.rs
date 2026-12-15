@@ -890,6 +890,13 @@ impl Session {
         Session::open_with(netlist, BUDGET)
     }
 
+    /// Tests only: `open_json` with every transistor on full physics, as a batch run steps it.
+    #[cfg(any(test, feature = "switch-shortcut"))]
+    pub fn open_json_full(json: &[u8], blobs: &Blobs) -> Result<Session, Refused> {
+        let netlist = crate::netlist::parse_with(json, blobs).map_err(Refused::Invalid)?;
+        Session::open_with(netlist, BUDGET)
+    }
+
     /// When each switch entered the shortcut, a watch took it out, or a guard locked it,
     /// through the last accepted step.
     pub fn switch_log(&self) -> &[shortcut::SwitchEvent] {
@@ -944,12 +951,12 @@ impl Session {
             .collect()
     }
 
-    /// Tests only: runs each guarded switch with a pin on one of `nets` on full physics, from
-    /// the last accepted step, until a call with other nets. A switch a watch no longer covers
-    /// enters again at the next accepted step where it may. The held step is solved again. A
-    /// session with no switch, or one that has ended, is left as it is. Inside the edges a
-    /// restart flipped through, they first run on full physics from the restart to `now`.
-    #[cfg(any(test, feature = "switch-shortcut"))]
+    /// Runs each guarded switch with a pin on one of `nets` on full physics, from the last
+    /// accepted step, until a call with other nets. A switch a watch no longer covers enters
+    /// again at the next accepted step where it may. The held step is solved again. A session
+    /// with no switch, one that has ended, or one whose switches the call marks as they already
+    /// stand, is left as it is. Inside the edges a restart flipped through, they first run on
+    /// full physics from the restart to `now`.
     pub fn watch_switch_nets(&mut self, nets: &[Name]) -> Status {
         let ids: Vec<crate::netlist::NetId> = self
             .circuit
@@ -958,7 +965,26 @@ impl Session {
             .filter(|(_, name)| nets.contains(name))
             .map(|(id, _)| id)
             .collect();
-        if self.switches.is_none() || !matches!(self.state, State::Running { .. }) {
+        self.watch_switch_ids(&ids)
+    }
+
+    /// [`Self::watch_switch_nets`] on the nets through which a switch touches a column of
+    /// `columns`, as [`Self::shortcut_touching`] says, so a wait for a condition on those
+    /// columns reads full physics. An empty `columns` ends the watch.
+    pub fn watch_switches_touching(&mut self, columns: &[Ref]) -> Status {
+        let ids = match &self.switches {
+            Some(switches) => switches.nets_touching(&self.circuit.netlist, columns),
+            None => Vec::new(),
+        };
+        self.watch_switch_ids(&ids)
+    }
+
+    fn watch_switch_ids(&mut self, ids: &[crate::netlist::NetId]) -> Status {
+        let (Some(switches), State::Running { accepted, .. }) = (&self.switches, &self.state)
+        else {
+            return self.status();
+        };
+        if !switches.watch_moves(accepted.switches(), ids) {
             return self.status();
         }
         let ran = self.run_inside();
@@ -974,7 +1000,7 @@ impl Session {
         let changed = switches.watch(
             &mut held,
             &self.circuit,
-            &ids,
+            ids,
             accepted.at,
             &mut self.switch_log,
         );

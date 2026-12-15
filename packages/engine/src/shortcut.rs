@@ -106,7 +106,9 @@
 //!    crossing moves no further than vision rule 2 allows.
 //! 4. Back feed. Current back through an on switch past its body diode's drop, or a transistor
 //!    that conducts backwards.
-//! 5. Watching. A switch on a net a caller watches runs full physics while the watch lasts.
+//! 5. Watching. A switch on a net a caller watches runs full physics while the watch lasts, and
+//!    enters again after it on the edges it measured. `step --until` watches the nets its
+//!    condition reads.
 //! 6. Solve. A solve with capacitances open that does not converge locks every switch still in
 //!    the shortcut, and the solve runs again on full physics.
 //!
@@ -248,7 +250,6 @@ pub enum SwitchChange {
     /// It entered the shortcut, on or off.
     Entered(Mode),
     /// A watch on one of its nets took it back to full physics until the watch ends.
-    #[cfg_attr(not(any(test, feature = "switch-shortcut")), allow(dead_code))]
     Watched,
     /// A guard took it back to full physics, or kept it there, for the rest of the run.
     Locked(Guard),
@@ -1565,11 +1566,17 @@ impl Switches {
         self.sync(held);
     }
 
+    /// Whether a watch on `nets` would mark any switch otherwise than `held` marks it.
+    pub(crate) fn watch_moves(&self, held: &Held, nets: &[NetId]) -> bool {
+        self.list.iter().zip(&held.states).any(|(switch, state)| {
+            switch.pins.iter().any(|net| nets.contains(net)) != state.watched
+        })
+    }
+
     /// Marks each switch with a pin on one of `nets` watched, and every other one not. A switch
     /// the watch takes out of the shortcut runs full physics from here, and one whose watch
     /// ended may enter again, on the edges it measured, at the next accepted point where it
     /// may. Whether the solve changes.
-    #[cfg_attr(not(any(test, feature = "switch-shortcut")), allow(dead_code))]
     pub(crate) fn watch(
         &self,
         held: &mut Held,
@@ -1624,6 +1631,19 @@ impl Switches {
     /// Each switch that touches a column of `columns`, by its part's name, in switch order, as
     /// `Session::shortcut_touching` says.
     pub(crate) fn touching(&self, netlist: &Netlist, columns: &[Ref]) -> Vec<Name> {
+        let nets = self.nets_touching(netlist, columns);
+        self.list
+            .iter()
+            .filter(|switch| switch.pins.iter().any(|own| nets.contains(own)))
+            .map(|switch| netlist.part(switch.part).name.clone())
+            .collect()
+    }
+
+    /// The nets through which a switch touches a column of `columns`: the net of a net or pin
+    /// column, each pin's net of a part column, a switch's own pins for its own column. Ground
+    /// and every net an ideal source holds over it are left out, since every part that draws
+    /// touches them.
+    pub(crate) fn nets_touching(&self, netlist: &Netlist, columns: &[Ref]) -> Vec<NetId> {
         let ties = Ties::new(netlist);
         let ground = ties.root(NetId::GROUND);
         let net_named = |name: &Name| netlist.nets().find(|(_, n)| *n == name).map(|(id, _)| id);
@@ -1632,32 +1652,24 @@ impl Switches {
             let k = model.pin_names().iter().position(|p| *p == pin.as_str())?;
             model.pins().get(k).copied()
         };
-        let mut parts = Vec::new();
         let mut nets = Vec::new();
         for column in columns {
             match column {
                 Ref::Net(name) => nets.extend(net_named(name)),
-                Ref::Part(part) | Ref::Quantity(part, _) => parts.extend(netlist.part_id(part)),
+                Ref::Part(part) | Ref::Quantity(part, _) => nets.extend(
+                    netlist
+                        .part_id(part)
+                        .into_iter()
+                        .flat_map(|part| netlist.part(part).model.pins().iter().copied()),
+                ),
                 Ref::Pin(part, pin) | Ref::Logic(part, pin) => nets.extend(pin_net(part, pin)),
                 Ref::World(_) => {}
             }
         }
-        nets.extend(
-            parts
-                .iter()
-                .flat_map(|&part| netlist.part(part).model.pins().iter().copied()),
-        );
-        self.list
-            .iter()
-            .filter(|switch| {
-                parts.contains(&switch.part)
-                    || switch
-                        .pins
-                        .iter()
-                        .any(|&own| ties.root(own) != ground && nets.contains(&own))
-            })
-            .map(|switch| netlist.part(switch.part).name.clone())
-            .collect()
+        nets.retain(|&net| ties.root(net) != ground);
+        nets.sort_unstable();
+        nets.dedup();
+        nets
     }
 }
 
