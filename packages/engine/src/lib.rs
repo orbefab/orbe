@@ -145,6 +145,17 @@ pub struct RunStats {
     pub inside_probes: u64,
     #[cfg(feature = "rail-island")]
     pub inside_iterations: u64,
+    /// Rows inside a rail island's step read from its closed form.
+    #[cfg(feature = "rail-island")]
+    pub inside_rows: u64,
+    /// Steps the rail island took that landed, those that bent, and those whose integrals took
+    /// the members' departure from their trapezoid.
+    #[cfg(feature = "rail-island")]
+    pub island_steps: u64,
+    #[cfg(feature = "rail-island")]
+    pub island_bent: u64,
+    #[cfg(feature = "rail-island")]
+    pub inside_corrected: u64,
     /// How each of `iterations` solved its system: the memo of a linear circuit held it, it
     /// was refactored on kept pivots, factored again with pivoting because a kept pivot failed,
     /// or factored on a fresh column order.

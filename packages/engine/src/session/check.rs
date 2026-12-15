@@ -65,6 +65,9 @@ pub(super) struct Fed<'a> {
     pub(super) to: &'a Landing,
     /// The rows inside the step the readers took, and whether it bent.
     pub(super) inside: (&'a [(Time, Vec<Finite>)], bool),
+    /// What each column's integral took besides the trapezoid through the rows, in its unit
+    /// times seconds.
+    pub(super) correction: Option<&'a [f64]>,
     /// The ratings before the step, and after it took the step's rows.
     pub(super) ratings: (&'a Ratings, &'a Ratings),
     pub(super) held: &'a mut Held,
@@ -182,6 +185,7 @@ pub(super) fn check(fed: Fed<'_>) {
         cores,
         to,
         inside: (inside, bent),
+        correction,
         ratings: (before, after),
         held,
         max_step,
@@ -214,10 +218,13 @@ pub(super) fn check(fed: Fed<'_>) {
     }
     let chips = &from.chips;
     let start = (from.at, &start[..]);
-    let island = Readings {
+    let mut island = Readings {
         heat: after.heats(),
         ..read(start, &island_rows, before, (cores, chips), bent)
     };
+    for (area, by) in island.area.iter_mut().zip(correction.unwrap_or_default()) {
+        *area += by;
+    }
     let base = read(start, &plain.rows, before, (cores, chips), false);
     let h = (to.at.as_ps() - from.at.as_ps()) as f64 / 1e12;
     let limits = before.limits();

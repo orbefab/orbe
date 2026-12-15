@@ -96,13 +96,36 @@ pub(crate) struct Rail {
     fit: RefCell<Fit>,
 }
 
-/// A refit's right-hand side and solution, and the transposes of `DV` and `-DI`.
+/// A refit's transposes of `DV` and `-DI`.
 #[derive(Debug, Default)]
 struct Fit {
-    b: Vec<f64>,
-    dx: Vec<f64>,
     dv_t: Vec<f64>,
     minus_di_t: Vec<f64>,
+}
+
+/// The whole solution's response to a unit of each member's companion source on one
+/// factorization, [`Rail::responses`], and `DV`, how each member's state answers each.
+pub(crate) struct Responses {
+    size: usize,
+    /// Member `m`'s response at `m * size`.
+    dx: Vec<f64>,
+    /// Row `j`, column `m`: member `j`'s state in member `m`'s response.
+    dv: Vec<f64>,
+    states: Lu,
+}
+
+impl Responses {
+    /// `x += scale * sum_m delta_m dx_m`.
+    fn add(&self, delta: &[f64], scale: f64, x: &mut [f64]) {
+        for (d, dx) in delta.iter().zip(self.dx.chunks_exact(self.size)) {
+            let d = d * scale;
+            if d != 0.0 {
+                for (x, dx) in x.iter_mut().zip(dx) {
+                    *x += d * dx;
+                }
+            }
+        }
+    }
 }
 
 impl Rail {
@@ -208,29 +231,54 @@ impl Rail {
     /// `None` without an island, when the memo answered that system, or when `DV` is singular
     /// or a value is not finite.
     pub(crate) fn refit(&self, solver: &mut Solver, size: usize) -> Option<Vec<f64>> {
+        self.fit(&self.responses(solver, size)?)
+    }
+
+    /// The whole solution's response to a unit of each member's companion source, on the
+    /// factorization of the last system `solver` solved: `k` substitutions. `None` without an
+    /// island, or when `DV` is singular or a value is not finite.
+    pub(crate) fn responses(&self, solver: &mut Solver, size: usize) -> Option<Responses> {
         self.island.as_ref()?;
         let k = self.k();
+        let mut b = vec![0.0; size];
+        let mut dx = vec![0.0; k * size];
+        for (m, out) in dx.chunks_exact_mut(size).enumerate() {
+            b[self.branches[m]] = 1.0;
+            solver.substitute(&b, out)?;
+            b[self.branches[m]] = 0.0;
+        }
+        let mut dv = vec![0.0; k * k];
+        for j in 0..k {
+            for m in 0..k {
+                dv[j * k + m] = self.signs[j] * dx[m * size + self.nodes[j]];
+            }
+        }
+        let states = Lu::new(k, &dv)?;
+        dx.iter().all(|v| v.is_finite()).then_some(Responses {
+            size,
+            dx,
+            dv,
+            states,
+        })
+    }
+
+    /// `Y = -DI DV^-1` from `responses`, as the module says. `None` when `DV` is singular or a
+    /// value is not finite.
+    pub(crate) fn fit(&self, responses: &Responses) -> Option<Vec<f64>> {
+        let k = self.k();
+        let size = responses.size;
         let mut fit = self.fit.borrow_mut();
         let Fit {
-            b,
-            dx,
-            dv_t,
-            minus_di_t,
+            dv_t, minus_di_t, ..
         } = &mut *fit;
-        b.clear();
-        b.resize(size, 0.0);
-        dx.resize(size, 0.0);
         dv_t.resize(k * k, 0.0);
         minus_di_t.resize(k * k, 0.0);
-        // `Y DV = -DI`, so `DV^T Y^T = -DI^T`, solved column by column of `Y^T`. Substitution
-        // `m` gives column `m` of `DV` and `DI`, so row `m` of their transposes.
+        // `Y DV = -DI`, so `DV^T Y^T = -DI^T`, solved column by column of `Y^T`. Response `m`
+        // gives column `m` of `DV` and `DI`, so row `m` of their transposes.
         for m in 0..k {
-            b[self.branches[m]] = 1.0;
-            solver.substitute(b, dx)?;
-            b[self.branches[m]] = 0.0;
             for j in 0..k {
-                dv_t[m * k + j] = self.signs[j] * dx[self.nodes[j]];
-                minus_di_t[m * k + j] = -dx[self.branches[j]];
+                dv_t[m * k + j] = responses.dv[j * k + m];
+                minus_di_t[m * k + j] = -responses.dx[m * size + self.branches[j]];
             }
         }
         let lu = Lu::new(k, dv_t)?;
@@ -251,6 +299,49 @@ impl Rail {
             *value = round(*value);
         }
         y.iter().all(|y| y.is_finite()).then_some(y)
+    }
+
+    /// The row a step from `x0` to `x1` reads at `share` of it, where the members stand at
+    /// `state`, from `responses` on `x1`'s factorization: the line between the step's ends, moved
+    /// along the responses until each member's state is its own. Every other unknown answers
+    /// the members' departure from the line as the landing's linearized circuit does, and the
+    /// rest of the circuit's drive moves on its line, as the island's step takes it to. `None`
+    /// where a value is not finite.
+    pub(crate) fn linear_row(
+        &self,
+        responses: &Responses,
+        (x0, x1): (&Solution, &Solution),
+        share: f64,
+        state: &[f64],
+    ) -> Option<Solution> {
+        let k = self.k();
+        let (x0, x1) = (x0.components(), x1.components());
+        let mut x: Vec<f64> = x0
+            .iter()
+            .zip(x1)
+            .map(|(a, b)| a + share * (b - a))
+            .collect();
+        let mut delta: Lanes = (0..k)
+            .map(|j| state[j] - self.signs[j] * x[self.nodes[j]])
+            .collect();
+        responses.states.solve(&mut delta);
+        responses.add(&delta, 1.0, &mut x);
+        x.iter().all(|v| v.is_finite()).then(|| Solution::from(x))
+    }
+
+    /// `x` moved along `responses` until each member's state has moved by `by` times `scale`.
+    pub(crate) fn moved(
+        &self,
+        responses: &Responses,
+        x: &Solution,
+        by: &[f64],
+        scale: f64,
+    ) -> Option<Solution> {
+        let mut delta: Lanes = by.iter().copied().collect();
+        responses.states.solve(&mut delta);
+        let mut x = x.components().to_vec();
+        responses.add(&delta, scale, &mut x);
+        x.iter().all(|v| v.is_finite()).then(|| Solution::from(x))
     }
 
     /// The companion of a step of `h_ps` from `at` on `x`. `None` without an island, without a
@@ -401,8 +492,10 @@ impl Rail {
 
     /// The times strictly inside the island's step of `h_ps` from `from` at `at` to `next` where
     /// the step's readers, the ratings, the envelope and the integrals, take a row as they take
-    /// a landing, earliest first, and whether the step bent. Every one of them reads the rows
-    /// they take as if the circuit moved straight between them, as it does over a short step.
+    /// a landing, earliest first, each member's state there, whether the step bent, and how far
+    /// the members' closed form integrates past the trapezoid through those rows. Every reader
+    /// takes the rows as if the circuit moved straight between them, as it does over a short
+    /// step.
     ///
     /// The island's step can be thousands of times longer than BDF2's, and its closed form can
     /// swing a member far from the line between its ends. Every other reading of the circuit
@@ -450,39 +543,105 @@ impl Rail {
             })
             .collect();
         let pieces = split(&path, h_ps, &limit);
-        if !pieces.is_empty() {
-            return Inside {
-                at: (pieces.into_iter())
-                    .map(|ps| Time::from_ps(at.as_ps() + ps))
-                    .collect(),
-                bent: true,
-            };
-        }
-        let beyond = |m: usize, (lo, hi): (f64, f64)| {
-            let (a, b) = (state[m].min(end_state[m]), state[m].max(end_state[m]));
-            let past = (a - lo).max(hi - b).max(0.0);
-            stores.over(self.members[m], past, to, (next, moved), ranges) > 1.0
-        };
-        let reach = step.reach(start, end);
-        let wide: Vec<usize> = (0..k)
-            .filter(|&m| reach.as_ref().is_none_or(|reach| beyond(m, reach[m])))
-            .collect();
-        let mut turns: Vec<Time> = wide
-            .into_iter()
-            .filter_map(|m| Some((m, path.extremes(&Column::state(k, m)?)?)))
-            .flat_map(|(m, extremes)| {
-                extremes
+        let (rows, bent) = match pieces.is_empty() {
+            false => (pieces, true),
+            true => {
+                let beyond = |m: usize, (lo, hi): (f64, f64)| {
+                    let (a, b) = (state[m].min(end_state[m]), state[m].max(end_state[m]));
+                    let past = (a - lo).max(hi - b).max(0.0);
+                    stores.over(self.members[m], past, to, (next, moved), ranges) > 1.0
+                };
+                let reach = step.reach(start, end);
+                let wide: Vec<usize> = (0..k)
+                    .filter(|&m| reach.as_ref().is_none_or(|reach| beyond(m, reach[m])))
+                    .collect();
+                let mut turns: Vec<u64> = wide
                     .into_iter()
-                    .filter(move |turn| beyond(m, (turn.value, turn.value)))
+                    .filter_map(|m| Some((m, path.extremes(&Column::state(k, m)?)?)))
+                    .flat_map(|(m, extremes)| {
+                        extremes
+                            .into_iter()
+                            .filter(move |turn| beyond(m, (turn.value, turn.value)))
+                    })
+                    .map(|turn| turn.at_ps)
+                    .collect();
+                turns.sort_unstable();
+                turns.dedup();
+                (turns, false)
+            }
+        };
+        let states: Vec<Lanes> = (rows.iter())
+            .map_while(|&ps| {
+                path.at(ps)
+                    .map(|(state, _)| state.iter().copied().collect())
             })
-            .map(|turn| Time::from_ps(at.as_ps() + turn.at_ps))
             .collect();
-        turns.sort_unstable();
-        turns.dedup();
-        Inside {
-            at: turns,
-            bent: false,
+        if states.len() < rows.len() {
+            return Inside::default();
         }
+        let departures =
+            self.departures_on(&path, &rows, h_ps, (stores, ranges), to, (next, moved));
+        Inside {
+            at: (rows.into_iter())
+                .map(|ps| Time::from_ps(at.as_ps() + ps))
+                .collect(),
+            states,
+            bent,
+            departures,
+        }
+    }
+
+    /// How far the members' closed form on `path` integrates past the trapezoid through rows at
+    /// `rows` picoseconds into its step of `h_ps`, and whether any member's exceeds its
+    /// tolerance times the step, as [`Departures`] says.
+    fn departures_on(
+        &self,
+        path: &Path<'_>,
+        rows: &[u64],
+        h_ps: u64,
+        (stores, ranges): (&Stores, &Ranges),
+        to: Time,
+        next: (&Solution, &[f64]),
+    ) -> Option<Departures> {
+        let times: Vec<u64> = (std::iter::once(0).chain(rows.iter().copied()))
+            .chain([h_ps])
+            .collect();
+        let by_member = path.departures(&times)?;
+        let h = h_ps as f64 / 1e12;
+        let over = (self.members.iter().zip(by_member.iter()))
+            .any(|(&member, &e)| stores.over(member, e / h, to, next, ranges) > 1.0);
+        Some(Departures { by_member, over })
+    }
+
+    /// [`Inside::departures`] again, for rows at `rows`, ascending and strictly inside the step,
+    /// where the readers took other rows than [`Self::inside`] gave.
+    pub(crate) fn departures(
+        &self,
+        past: &Past,
+        (at, from): (Time, &Solution),
+        h_ps: u64,
+        (next, moved): (&Solution, &[f64]),
+        (stores, ranges): (&Stores, &Ranges),
+        rows: &[Time],
+    ) -> Option<Departures> {
+        let (island, y) = (self.island.as_ref()?, past.y.as_deref()?);
+        let (state, slope) = self.point(from);
+        let (end_state, end_slope) = self.point(next);
+        let mut island = island.borrow_mut();
+        let step = island.step(y, h_ps)?;
+        let path = step.path(
+            Point {
+                state: &state,
+                slope: &slope,
+            },
+            Point {
+                state: &end_state,
+                slope: &end_slope,
+            },
+        )?;
+        let rows: Vec<u64> = rows.iter().map(|t| t.as_ps() - at.as_ps()).collect();
+        let to = Time::from_ps(at.as_ps() + h_ps);
+        self.departures_on(&path, &rows, h_ps, (stores, ranges), to, (next, moved))
     }
 
     /// The worst member's error over its tolerance, as [`crate::lte::error`] reads a store's,
@@ -527,12 +686,29 @@ impl Rail {
     }
 }
 
-/// Where a step's readers take rows inside it, and whether it bent, [`Rail::inside`].
+/// Where a step's readers take rows inside it, each member's state there, whether it bent, and
+/// how far the members' closed form leaves the trapezoid through those rows, [`Rail::inside`].
 #[derive(Debug, Default)]
 pub(crate) struct Inside {
     /// Ascending, strictly inside the step.
     pub(crate) at: Vec<Time>,
+    /// Each member's state at each of `at`.
+    pub(crate) states: Vec<Lanes>,
     pub(crate) bent: bool,
+    /// `None` where the island's math refuses it.
+    pub(crate) departures: Option<Departures>,
+}
+
+/// How far each member's closed form over a step integrates past the trapezoid through the rows
+/// its readers take, in volt seconds, and whether one is over its tolerance times the step.
+/// Every reader integrates a column on that trapezoid, and every column moves with the members
+/// through the circuit, so a column's integral misses by its response to the members' moving
+/// by these. Under a member's tolerance per second of the step, the miss is under what BDF2's
+/// own error leaves in it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Departures {
+    pub(crate) by_member: Lanes,
+    pub(crate) over: bool,
 }
 
 /// The picoseconds into a step of `h_ps` on `path` that split it into pieces on which no member

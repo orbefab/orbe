@@ -42,6 +42,8 @@ use crate::watch::{self, Levels};
 mod check;
 mod input;
 mod inside;
+#[cfg(feature = "rail-island")]
+mod island_rows;
 pub(crate) mod predict;
 
 #[cfg(test)]
@@ -259,10 +261,8 @@ pub(crate) struct Landing {
     inside: Option<RowsInside>,
 }
 
-/// The rows inside a rail island's step its readers take, each at its time, and whether the step
-/// bent, [`crate::rail::Inside`].
 #[cfg(feature = "rail-island")]
-type RowsInside = (Vec<(Time, Vec<Finite>)>, bool);
+use island_rows::RowsInside;
 
 /// What the guards on the switches made of a step.
 pub(crate) struct Guarded {
@@ -2341,59 +2341,36 @@ impl Session {
                     let levels = circuit
                         .watches
                         .levels(&converged.iterate.solution, Some(&from.levels));
-                    // The rows inside an island step are solved before it lands, so a watch that
+                    // The rows inside an island step are read before it lands, so a watch that
                     // flips inside it and back cuts it as one that flips at its end does.
                     #[cfg(feature = "rail-island")]
-                    let (inside, flipped) = match island_error.is_some() && levels == from.levels {
-                        false => (None, None),
-                        true => {
-                            let found = circuit.rail.inside(
-                                &from.island,
-                                (from.at, &from.iterate.solution),
-                                h,
-                                (&converged.iterate.solution, &converged.moved),
-                                (&self.stores, &from.ranges),
-                            );
-                            let mut rows = Vec::new();
-                            let mut flipped = None;
-                            for inner in found.at {
-                                let (solved, solves) = solve_inside(
-                                    circuit,
-                                    &self.solver,
-                                    from,
-                                    cores,
-                                    inner,
-                                    [&from.iterate, &converged.iterate],
-                                    self.budget.row,
+                    let (inside, flipped, responses) =
+                        match island_error.is_some() && levels == from.levels {
+                            false => (None, None, None),
+                            true => {
+                                let (found, responses) = island_rows::rows(
+                                    island_rows::Step {
+                                        circuit,
+                                        columns: &self.columns,
+                                        stores: &self.stores,
+                                        from,
+                                        cores,
+                                        to: (at, &converged),
+                                        budget: self.budget.row,
+                                    },
+                                    &mut self.solver,
+                                    true,
+                                    true,
+                                    &mut self.stats,
                                 );
-                                self.stats.inside_probes += 1;
-                                self.stats.inside_iterations += solves;
-                                let Some(solved) = solved else {
-                                    continue;
-                                };
-                                let flips = circuit
-                                    .watches
-                                    .levels(&solved.iterate.solution, Some(&from.levels));
-                                if flips != from.levels {
-                                    flipped = Some((inner, solved));
-                                    break;
-                                }
-                                if let Ok(row) = observe::row(
-                                    circuit,
-                                    &self.columns,
-                                    &solved.iterate.solution,
-                                    inner,
-                                    Side::Before,
-                                ) {
-                                    rows.push((inner, row));
+                                match found {
+                                    island_rows::Found::Rows(rows) => (Some(rows), None, responses),
+                                    island_rows::Found::Flipped(at, solved) => {
+                                        (None, Some((at, solved)), None)
+                                    }
                                 }
                             }
-                            match flipped {
-                                None => (Some((rows, found.bent)), None),
-                                Some(flipped) => (None, Some(flipped)),
-                            }
-                        }
-                    };
+                        };
                     #[cfg(feature = "rail-island")]
                     let cut = levels != from.levels || flipped.is_some();
                     #[cfg(not(feature = "rail-island"))]
@@ -2468,11 +2445,13 @@ impl Session {
                             }
                         }
                     }
-                    // The next step's island fits on this landing's solve, the last one solved.
+                    // The next step's island fits on this landing's solve, the last one solved,
+                    // whose responses its rows may have read already.
                     #[cfg(feature = "rail-island")]
-                    let y = match circuit.rail.due(&from.island) {
-                        true => circuit.rail.refit(&mut self.solver, circuit.layout.size()),
-                        false => None,
+                    let y = match (circuit.rail.due(&from.island), responses.filter(|_| !cut)) {
+                        (false, _) => None,
+                        (true, Some(responses)) => circuit.rail.fit(&responses),
+                        (true, None) => circuit.rail.refit(&mut self.solver, circuit.layout.size()),
                     };
                     return Ok(Landing {
                         h,
@@ -2579,9 +2558,38 @@ impl Session {
             Some(guarded) => guarded.take(&mut accepted, &mut self.switch_log),
         };
         // The rows inside an island step that its readers take as they take a landing: the
-        // envelope, the ratings, the inputs and the integrals.
+        // envelope, the ratings, the inputs and the integrals. A step a watch cut short takes
+        // its rows here.
         #[cfg(feature = "rail-island")]
-        let solved_inside = landing.inside.take();
+        let inside: RowsInside = match (landing.island, landing.inside.take()) {
+            (None, _) => RowsInside::default(),
+            (Some(_), Some(inside)) => inside,
+            (Some(_), None) => {
+                let (found, _) = island_rows::rows(
+                    island_rows::Step {
+                        circuit: &self.circuit,
+                        columns: &self.columns,
+                        stores: &self.stores,
+                        from: &accepted,
+                        cores: self.actives.cores(),
+                        to: (landing.at, &landing.converged),
+                        budget: self.budget.row,
+                    },
+                    &mut self.solver,
+                    false,
+                    false,
+                    &mut self.stats,
+                );
+                match found {
+                    island_rows::Found::Rows(rows) => rows,
+                    island_rows::Found::Flipped(..) => unreachable!("rows that watch no level"),
+                }
+            }
+        };
+        #[cfg(feature = "rail-island")]
+        let (turns, bent): (&[(Time, Vec<Finite>)], bool) = (&inside.rows, inside.bent);
+        #[cfg(not(feature = "rail-island"))]
+        let turns: &[(Time, Vec<Finite>)] = &[];
         let span = Span {
             circuit: &self.circuit,
             columns: &self.columns,
@@ -2592,33 +2600,6 @@ impl Session {
             to: &landing,
             probes: Cell::new(Probes::default()),
         };
-        // A step a watch cut short takes its rows here.
-        #[cfg(feature = "rail-island")]
-        let (turns, bent): RowsInside = match (landing.island, solved_inside) {
-            (None, _) => (Vec::new(), false),
-            (Some(_), Some(inside)) => inside,
-            (Some(_), None) => {
-                let inside = self.circuit.rail.inside(
-                    &accepted.island,
-                    (accepted.at, &accepted.iterate.solution),
-                    landing.at.as_ps() - accepted.at.as_ps(),
-                    (
-                        &landing.converged.iterate.solution,
-                        &landing.converged.moved,
-                    ),
-                    (&self.stores, &accepted.ranges),
-                );
-                let rows = (inside.at.into_iter())
-                    .filter_map(|at| match span.probe(at) {
-                        Probed::Solved(row) => Some((at, row)),
-                        Probed::Interpolated(_) => None,
-                    })
-                    .collect();
-                (rows, inside.bent)
-            }
-        };
-        #[cfg(not(feature = "rail-island"))]
-        let turns: Vec<(Time, Vec<Finite>)> = Vec::new();
         #[cfg(feature = "rail-island")]
         {
             let inside = span.probes.take();
@@ -2626,7 +2607,7 @@ impl Session {
             self.stats.inside_iterations += inside.iterations;
         }
         let landed = match &mut self.record {
-            Some(record) => record.landed(&span, &turns),
+            Some(record) => record.landed(&span, turns),
             None => Ok(()),
         };
         let probes = span.probes.get();
@@ -2692,7 +2673,8 @@ impl Session {
                 from: &accepted,
                 cores: self.actives.cores(),
                 to: &landing,
-                inside: (&turns, bent),
+                inside: (turns, bent),
+                correction: inside.correction.as_deref(),
                 ratings: (&before, &self.ratings),
                 held: &mut self.held,
                 max_step: self.transient.max_step,
@@ -2700,7 +2682,7 @@ impl Session {
             });
         }
         #[cfg(feature = "rail-island")]
-        for (at, row) in &turns {
+        for (at, row) in turns {
             self.inputs.sample(
                 *at,
                 row,
@@ -2738,7 +2720,7 @@ impl Session {
         #[cfg(feature = "rail-island")]
         let left = {
             let mut left = (accepted.at, &left[..]);
-            for (at, row) in &turns {
+            for (at, row) in turns {
                 trapezoid(&mut self.integrals, left, (*at, row));
                 left = (*at, row);
             }
@@ -2753,6 +2735,9 @@ impl Session {
             (accepted_at, left),
             (landing.at, &landing.row),
         );
+        // The members' closed form between the rows, which the trapezoid misses.
+        #[cfg(feature = "rail-island")]
+        inside.add_to(&mut self.integrals);
         self.stats.landings += 1;
         self.stats.restart_estimates += u64::from(landing.estimated);
         match landing.limit {

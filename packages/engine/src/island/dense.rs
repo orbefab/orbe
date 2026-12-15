@@ -99,7 +99,7 @@ impl Lu {
     }
 
     /// Solves `a x = b` in place of `b`.
-    pub(super) fn solve(&self, b: &mut [f64]) {
+    pub(crate) fn solve(&self, b: &mut [f64]) {
         let k = self.k;
         let mut x: Vec<f64> = self.rows.iter().map(|&row| b[row]).collect();
         for i in 0..k {

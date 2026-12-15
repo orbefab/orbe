@@ -1,6 +1,6 @@
 use super::block::{DEGREE, Ladder, THETA};
 use super::dense::{self, Lu};
-use super::modes::{bends, phis};
+use super::modes::{bends, phis, trapezoid_misses};
 use super::path::Column;
 use super::*;
 
@@ -626,6 +626,102 @@ fn a_bend_bounds_each_store_s_departure_from_its_line() {
         None,
         "the block form has no modes to bound"
     );
+}
+
+/// Each store's integral over each piece of a 50 ms step, past the trapezoid through the
+/// piece's ends, reads what Simpson's rule on a grid graded toward each piece's start reads of
+/// the closed form, where the rail's fast modes act.
+#[test]
+fn a_departure_reads_the_closed_form_s_integral_past_the_trapezoid() {
+    let k = 6;
+    let circuit = rail(k);
+    let x0 = [3.0, 0.5, 4.0, 1.0, 2.5, 0.0];
+    let s0 = circuit.slope(&x0, 0.0);
+    let start = Point {
+        state: &x0,
+        slope: &s0,
+    };
+    let h = 50_000_000_000;
+    let mut island = circuit.island(false);
+    let step = island.step(&circuit.y, h).unwrap();
+    let (x1, slope1) = circuit.land(&step, start, seconds(h));
+    let end = Point {
+        state: &x1,
+        slope: &slope1,
+    };
+    let path = step.path(start, end).unwrap();
+    let states = |ps: u64| path.at(ps).unwrap().0;
+    for rows in [
+        vec![0, h],
+        vec![0, 1_000_000, h],
+        vec![0, 2_000, 30_000_000, 4_000_000_000, h],
+    ] {
+        let got = path.departures(&rows).unwrap();
+        let mut want = vec![0.0; k];
+        for pair in rows.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            // Even picoseconds from `a`, graded as the fourth power, so each midpoint is whole.
+            let mut grid: Vec<u64> = (0..=4000u64)
+                .map(|n| {
+                    let share = libm::pow(n as f64 / 4000.0, 4.0);
+                    a + 2 * (libm::round(share * (b - a) as f64 / 2.0) as u64)
+                })
+                .collect();
+            grid.push(b);
+            grid.dedup();
+            let (from, to) = (states(a), states(b));
+            for cell in grid.windows(2) {
+                let (u, v) = (cell[0], cell[1]);
+                if v - u < 2 {
+                    continue;
+                }
+                let (fu, fm, fv) = (states(u), states((u + v) / 2), states(v));
+                for i in 0..k {
+                    want[i] += seconds(v - u) * (fu[i] + 4.0 * fm[i] + fv[i]) / 6.0;
+                }
+            }
+            for i in 0..k {
+                want[i] -= seconds(b - a) * 0.5 * (from[i] + to[i]);
+            }
+        }
+        let largest = want.iter().fold(0.0f64, |m, w| m.max(w.abs()));
+        assert!(
+            largest > 1e-9,
+            "{rows:?}: the case departs from its trapezoid"
+        );
+        for i in 0..k {
+            assert!(
+                (got[i] - want[i]).abs() <= 1e-6 * largest + 1e-15,
+                "{rows:?} store {i}: {} against {}",
+                got[i],
+                want[i]
+            );
+        }
+    }
+    assert_eq!(
+        path.departures(&[0, h, h]),
+        None,
+        "times that do not ascend"
+    );
+    assert_eq!(path.departures(&[0, h + 1]), None, "a time past the step");
+}
+
+/// The trapezoid's miss on a mode is its series below `|z| = 1` and its closed form above, and the
+/// two meet there. With no decay it is the trapezoid's `-T^3 f'' / 12` on a quadratic.
+#[test]
+fn a_trapezoid_s_miss_meets_its_series() {
+    for z in [-1.0, 1.0] {
+        let below = trapezoid_misses(z * (1.0 - 1e-12));
+        let n = libm::exp(z) * (1.0 - 0.5 * z) - 1.0 - 0.5 * z;
+        let above = (n / (z * z), n / (z * z * z));
+        assert!((below.0 - above.0).abs() <= 1e-10 * above.0.abs(), "{z}");
+        assert!((below.1 - above.1).abs() <= 1e-10 * above.1.abs(), "{z}");
+    }
+    assert_eq!(trapezoid_misses(0.0), (0.0, -1.0 / 12.0));
+    // A stiff mode settles at once, `y' / l` from its start, where the trapezoid through its
+    // ends takes half of that over the piece, so it misses by `T y' / (2 l)`.
+    let (slope, rate) = trapezoid_misses(-1e6);
+    assert!((slope * 1e6 - 0.5).abs() < 1e-5 && (rate * 1e12 + 0.5).abs() < 1e-5);
 }
 
 #[test]
