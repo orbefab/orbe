@@ -62,6 +62,10 @@ const POLL: Duration = Duration::from_millis(10);
 /// How many times `open` reaches a process, when the one it reached ended before it answered.
 const TRIES: u32 = 5;
 
+/// A process that answered on its way out is given this many 2 ms looks, 3 s, to end: longer
+/// than it waits for its viewers to take their close.
+const ENDING: u32 = 1500;
+
 /// A killed process can close a connection just before its socket, so a connection that ended
 /// with no reply looks at a socket that still answers this many more times, `POLL` apart.
 const DYING: u32 = 10;
@@ -844,11 +848,23 @@ impl Client {
             )
         })?;
         wire.push('\n');
+        let pid = self.place.read_pid(&self.name);
         (&stream)
             .write_all(wire.as_bytes())
             .map_err(|_| self.unanswered(park))?;
         let line = match read_reply(&stream, deadline, || self.process_dead()) {
-            Ok(line) => line,
+            Ok(line) => {
+                // A process removes its pid file just before it answers its last command, a
+                // `close` or a failed first `open`, and then still says goodbye to its viewers.
+                // The command returns once that process has ended, so nothing a user runs next
+                // finds it, or its lock, still there.
+                if let Some(pid) = pid
+                    && self.place.read_pid(&self.name) != Some(pid)
+                {
+                    Self::ends_within(pid, ENDING);
+                }
+                line
+            }
             Err(ReadEnd::TimedOut) => {
                 return Err(self.refuse(
                     Code::IoError,
@@ -981,7 +997,12 @@ impl Client {
 
     /// `pid` has exited. A process that is still alive after the wait is running.
     fn exited(pid: u32) -> bool {
-        for _ in 0..100 {
+        Self::ends_within(pid, 100)
+    }
+
+    /// `pid` has exited, looked at every 2 ms, `looks` times at most.
+    fn ends_within(pid: u32, looks: u32) -> bool {
+        for _ in 0..looks {
             if !place::pid_alive(pid) {
                 return true;
             }
