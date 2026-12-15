@@ -1956,8 +1956,8 @@ const PHI_BITS: [u64; 96] = [
     0x3e087c9bf0905230,
     0x3f04fae103bf8e1e,
     0xbf8b0726ec352fe9,
-    0xbf4c651208566106,
-    0xbf214e077f56c7c8,
+    0xbf4c651208566105,
+    0xbf214e077f56c7c5,
     // The block conductance and source
     0x3f7063fb7d3ef42b,
     0x3e7322a66fab3f07,

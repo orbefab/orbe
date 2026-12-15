@@ -18,6 +18,9 @@
 //! Since `E - h (phi1 - phi2) A = phi1`, the source is also `s = -(G x0 + M x0')`, with
 //! `M = C (h phi2)^-1 h (phi1 - phi2)`, so the step's currents are `G (x1 - x0) - M x0'`. The
 //! module computes it that way, and reads every drive as a change, `(x1' - x0') - A (x1 - x0)`.
+//! It takes `G x0` through the same `G` the step stamps, so a state the step holds still
+//! reads a current of the solve's rounding of `G (x1 - x0)`, not of `G x0`'s: through the
+//! modes, a 200 uF rail held at 48 V over 37 ps read 60 nA where it moved 1e-13 A.
 //! On a held rail the drive itself is the large `C^-1 Y x_inf`, millions of volts a second, and
 //! its rounding would land in currents of milliamperes.
 //!
@@ -348,12 +351,12 @@ impl<'s> Step<'s> {
         let k = self.k();
         let source: Lanes = match &self.stepped.kind {
             Kind::Modes { modes, scalars } => {
-                let y0 = modes.to_modes(start.state);
+                let mut held = Lanes::filled(k);
+                dense::apply(k, &self.stepped.conductance, start.state, &mut held);
                 let s0 = modes.to_modes(start.slope);
-                let r: Lanes = (0..k)
-                    .map(|m| scalars.g[m] * y0[m] + scalars.q[m] * s0[m])
-                    .collect();
-                modes.to_charges(&r).iter().map(|s| -s).collect()
+                let r: Lanes = (0..k).map(|m| scalars.q[m] * s0[m]).collect();
+                let moving = modes.to_charges(&r);
+                held.iter().zip(&moving).map(|(h, m)| -(h + m)).collect()
             }
             Kind::Block(block) => {
                 let (mut held, mut moving) = (Lanes::filled(k), Lanes::filled(k));
