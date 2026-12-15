@@ -75,17 +75,19 @@ const ROUNDING: f64 = 1e-10;
 /// island's solve and one in the equal steps'. A column read from unknowns far larger than
 /// itself reads their rounding: a diode's current behind 0.01 ohm between two nodes near 400 V
 /// moves in steps of 1.1e-11 A, past its 1 pA floor. A capacitor's current is its own unknown,
-/// but the island's solve reads it as its companion's conductance times its ends' voltages, so
-/// it is known no better than that conductance times their last place: on a Nano's 1 uF 3V3
+/// but each solve reads it as its companion's conductance times its ends' voltages, so it is
+/// known no better than that conductance times their last place: on a Nano's 1 uF 3V3
 /// capacitor over a step of 2 ps, the island reads 2^-41 A at rest, where the equal steps read
-/// 0. The equal steps' own rounding of it is [`COARSE`]'s to read.
+/// 0, and on a DevKitC-1's 10 uF capacitor across its 5 V USB supply the equal steps read
+/// 2.8e-11 A where the island reads 0.
 const ULPS: f64 = 2.0;
 
-/// The most a capacitor's companion conductance on the island's step of `h` seconds may be,
-/// over its capacitance: the trapezoid's, which the island's companion falls from to `1 / h` as
-/// the step grows past the island's time constants.
+/// The most a capacitor's companion conductance may be, over its capacitance, in either solve
+/// of a step of `h` seconds: the island's at most the trapezoid's `2 / h`, which it falls from
+/// to `1 / h` as the step grows past the island's time constants, and BDF2's `1.5 / h` on each
+/// of [`FINE`] equal steps.
 fn companion(h: f64) -> f64 {
-    2.0 / h
+    (2.0_f64).max(1.5 * FINE as f64) / h
 }
 
 /// One unit in the last place of `v`.
