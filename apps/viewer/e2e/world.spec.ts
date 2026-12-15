@@ -56,7 +56,7 @@ test.describe("light divider", () => {
   const orbe = (...args: string[]): OrbeEnvelope => orbeJson(process.env.ORBE ?? "", args, env);
 
   /** The `set`s sent since `from`, once the frame shows `light` and nothing more was sent for a
-   * while longer than the field waits after a key. */
+   * while longer than the field waits after a key, and once the session's divider reads it. */
   async function landed(from: number, light: number) {
     await page.waitForFunction(
       ([field, light]) => document.querySelector(field)?.getAttribute("data-frame") === light,
@@ -64,6 +64,8 @@ test.describe("light divider", () => {
       { timeout: 10_000 },
     );
     await page.waitForTimeout(800);
+    // A session that has just started playing solves the divider on its next step.
+    await expect.poll(() => near(pinVoltage(orbe("get", "@ldr.a")), mid(light)), { timeout: 10_000 }).toBe(true);
     const field = page.locator(FIELD);
     return {
       sent: sets.slice(from),
@@ -155,7 +157,7 @@ test.describe("light divider", () => {
     await page.waitForTimeout(900);
     const whileHeld = sets.length - from;
     await page.mouse.up();
-    await page.waitForTimeout(800);
+    await expect.poll(() => sets.length).toBeGreaterThan(from);
     const sent = sets.slice(from);
     const value = typeof sent[0] === "number" ? sent[0] : Number.NaN;
     const after = await landed(from, value);

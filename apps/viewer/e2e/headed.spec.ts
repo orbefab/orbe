@@ -16,6 +16,7 @@ import {
   startCards,
   test,
   textOf,
+  viewSettled,
   waitState,
   type OrbeEnvelope,
 } from "../../../e2e/support";
@@ -260,7 +261,7 @@ test.describe("live session", () => {
   test("play runs the session: `orbe get` sees it playing past t = 0", async () => {
     await page.click('[data-testid="play"]');
     await waitState(page, "playing");
-    await page.waitForTimeout(500);
+    await expect.poll(() => orbe("get", "@led1").t_ps ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
     const before = orbe("get", "@led1");
     expect({ state: before.state, past: (before.t_ps ?? 0) > 0 }).toEqual({ state: "playing", past: true });
     await shot(page, "headed-playing");
@@ -279,15 +280,11 @@ test.describe("live session", () => {
     await shot(page, "headed-pressed-lit");
     const paused = orbe("pause");
     await waitState(page, "paused");
-    await page.waitForTimeout(200);
     const lit = orbe("get", "@led1");
-    const drawn = await ledGlow(page);
     const read = (lit.data?.value?.i ?? 0) / LED_FULL_A;
-    expect({
-      paused: paused.ok,
-      state: lit.data?.value?.state,
-      close: Math.abs(drawn - read) <= 0.05 * read,
-    }).toEqual({ paused: true, state: "lit", close: true });
+    expect({ paused: paused.ok, state: lit.data?.value?.state }).toEqual({ paused: true, state: "lit" });
+    // The glow shows the paused frame once the page draws it, which a slow page does seldom.
+    await expect.poll(async () => Math.abs((await ledGlow(page)) - read) / read, { timeout: 10_000 }).toBeLessThanOrEqual(0.05);
     await shot(page, "headed-paused-lit");
   });
 
@@ -313,9 +310,8 @@ test.describe("live session", () => {
     await page.mouse.down();
     await page.mouse.move(250, 560, { steps: 8 });
     await page.mouse.up();
-    await page.waitForTimeout(300);
+    await expect.poll(async () => moved(await cameraOf(page), framed)).toBeGreaterThan(5);
     const orbited = await cameraOf(page);
-    expect(moved(orbited, framed), JSON.stringify({ framed, orbited })).toBeGreaterThan(5);
     const before = await drawn(page);
     expect(orbe("open", SCENE).ok).toBe(true);
     await expect.poll(() => drawn(page), { timeout: 30_000 }).not.toBe(before);
@@ -327,11 +323,12 @@ test.describe("live session", () => {
 
   test("`orbe open` of the same scene with a model the page has not loaded keeps the camera too", async () => {
     await damping(page, false);
+    const framed = await cameraOf(page);
     await page.mouse.move(150, 600);
     await page.mouse.down();
     await page.mouse.move(110, 620, { steps: 8 });
     await page.mouse.up();
-    await page.waitForTimeout(300);
+    await expect.poll(async () => moved(await cameraOf(page), framed)).toBeGreaterThan(5);
     const orbited = await cameraOf(page);
     const text = readFileSync(join(REPO, SCENE), "utf8").replace('"led1": { "type": "led-5mm" }', '"led1": { "type": "led-5mm-green" }');
     expect(text).toContain("led-5mm-green");
@@ -366,9 +363,7 @@ test.describe("live session", () => {
       const opened = orbe("open", `${WIDER}/scene.jsonc`, "--session", name);
       expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
       await page.waitForFunction(() => window.orbeViewer.get().scene.getObjectByName("@bb2") !== undefined, null, { timeout: 30_000 });
-      await page.waitForTimeout(500);
-      const after = await cameraOf(page);
-      expect(moved(after, orbited), JSON.stringify({ orbited, after })).toBeGreaterThan(5);
+      await expect.poll(async () => moved(await cameraOf(page), orbited), { timeout: 10_000 }).toBeGreaterThan(5);
       await shot(page, "headed-reopened-wider");
     } finally {
       rmSync(join(REPO, WIDER), { recursive: true, force: true });
@@ -446,7 +441,7 @@ test.describe("live session", () => {
       await view.evaluate(() => {
         window.orbeViewer!.get().controls.enableDamping = false;
       });
-      await view.waitForTimeout(500);
+      await viewSettled(view);
       await show([0, 0, 0]);
       const points = await haloPoints(view, "@ring", 60);
       expect(points).toBeGreaterThan(1000);

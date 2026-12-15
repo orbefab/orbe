@@ -1,5 +1,5 @@
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, headedSession, orbeJson, shot, test, waitState, type OrbeEnvelope } from "../../../e2e/support";
+import { collectLogs, expect, headedSession, orbeJson, shot, test, twoFrames, waitState, type OrbeEnvelope } from "../../../e2e/support";
 
 // blocks/knob-dial: a Guition JC3636K718 whose sketch moves its value by 5 each detent, from 0 to
 // 100, prints `value=<n> mode=<warm|cool>` on each change, and switches the mode on a tap. The
@@ -363,7 +363,7 @@ test.describe("dial", () => {
      * creeping for many frames, so the camera is still for the next test. */
     const reframe = async () => {
       await page.keyboard.press("f");
-      await page.waitForTimeout(1000);
+      await twoFrames(page);
       const left = await page.evaluate(() => {
         const { camera, controls } = window.orbeViewer.get();
         let last: number[] = [];
@@ -394,9 +394,14 @@ test.describe("dial", () => {
         await page.waitForTimeout(16);
       }
       await fingers("touchEnd", []);
+      const moved = async () => {
+        const now = await cameraOf(page);
+        return Math.max(...now.map((v, k) => Math.abs(v - (camera[k] as number))));
+      };
+      await expect.poll(moved).toBeGreaterThan(1);
+      // Long enough for a late tap or turn to reach the session, which the test expects none of.
       await page.waitForTimeout(400);
-      const now = await cameraOf(page);
-      return Math.max(...now.map((v, k) => Math.abs(v - (camera[k] as number))));
+      return moved();
     };
     const from = sent.length;
     // Both fingers in one touch event, as a pinch often lands: the first finger's grace has not
