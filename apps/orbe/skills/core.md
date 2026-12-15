@@ -100,7 +100,7 @@ closed at t=104ms
 
 The warning is `scene.unplaced`, since this example places only the board and its cable.
 
-A ref starts with `@`. `@led1` is a part (`lit`, `dim` or `off`, plus `i`, `v` and `p`). `@led1.i` is one quantity of a part, the `<ref>.<quantity>` form. `@nano.D13` is a pin (`high` or `low` only when a chip pin is on that net, plus the voltage). A ref can name a part inside a part, as `@nano.mcu.PB5` (the chip pin; on a Nano or Uno the chip is `mcu`). Quote `<` and `>` in a shell, as `orbe expect @led1.i '>' 5mA`. Time moves only in `step` or `play`. A read is from just before that time, so step after an input. `step --until` waits 10s unless you pass `--timeout`.
+A ref starts with `@`. `@led1` is a part (`lit`, `dim` or `off`, plus `i`, `v` and `p`). `@led1.i` is one quantity of a part, the `<ref>.<quantity>` form. `@nano.D13` is a pin (`high` or `low` only when a chip pin is on that net, plus the voltage). A ref can name a part inside a part, as `@nano.mcu.PB5`, a pin of the chip that `orbe part nano-board` lists as `mcu`. Quote `<` and `>` in a shell, as `orbe expect @led1.i '>' 5mA`. Time moves only in `step` or `play`. A read is from just before that time, so step after an input. `step --until` waits 10s unless you pass `--timeout`.
 
 ## Troubleshooting
 
@@ -126,7 +126,7 @@ Load a topic only when you need it.
 
 | Load | When you need |
 | --- | --- |
-| `orbe skills get arduino` | Nano or Uno firmware, the board, or its chip's warnings |
-| `orbe skills get esp32` | ESP32-S3 firmware for an `esp32s3-devkitc-1` or a `jc3636k718`, the boards, or the chip's warnings |
+| `orbe skills get arduino` | Nano or Uno firmware, or its chip's warnings |
+| `orbe skills get esp32` | ESP32-S3 firmware for an `esp32s3-devkitc-1` or a `jc3636k718`, or the chip's warnings |
 | `orbe skills get scenes` | A scene key, `world`, layout and seating, the copy in `parts/`, a rating, or what is not simulated |
 | `orbe skills get testing` | A test file, when a step or a set lands, a session, the page, or a session error |

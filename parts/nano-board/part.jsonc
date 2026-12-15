@@ -7,7 +7,7 @@
   "part": "nano-board",
   "version": "0.3.2",
   "title": "Nano (CH340 clone)",
-  "summary": "Nano-compatible board: ATmega328P at 16 MHz and CH340G USB-serial. D13 drives led_l, so its pull-up reads low. The CH340G drives D0 through 1k and powers 3V3. sw_reset grounds RESET.",
+  "summary": "Nano clone: ATmega328P at 16 MHz. Its CH340G holds D0 high through 1k and feeds 3V3, 30 mA max. D13 drives led_l, so its pull-up reads low. sw_reset grounds RESET.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "arduino", "nano"],
   "license": "MIT OR Apache-2.0",
   "docs": {

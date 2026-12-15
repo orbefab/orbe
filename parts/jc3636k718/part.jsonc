@@ -27,9 +27,9 @@
 {
   "format": 11,
   "part": "jc3636k718",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Guition JC3636K718 round knob display (ESP32-S3)",
-  "summary": "Guition JC3636K718: ESP32-S3R8 with 8 MB PSRAM, 1.8 inch round 360 x 360 ST77916 touch screen, detent knob on GPIO1 (clockwise)/GPIO2 and 12 RGB LEDs on GPIO0. Turn @<id>.detents.",
+  "summary": "Guition JC3636K718: ESP32-S3R8, 8 MB PSRAM, round 360 x 360 ST77916 QSPI screen, CST816S IRQ on GPIO7, knob on GPIO1 (clockwise)/GPIO2, LEDs px1 to px12 chained from GPIO0. Turn @<id>.detents.",
   "tags": ["board", "microcontroller", "esp32-s3", "esp32", "esp32s3", "display", "round", "touch", "knob", "st77916", "cst816", "psram", "guition"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -41,7 +41,7 @@
   "uses": {
     "capacitor-0603": "0.2.0", "cst816s-qfn20": "0.1.0", "esp32s3r8-qfn56": "0.1.0",
     "eta6003q3q": "0.1.0", "resistor-0603": "0.2.0", "sscm110100": "0.1.0",
-    "st77916-round-lcd-360": "0.1.0", "tlv62569-sot23-5": "0.1.0", "ws2812e-1313": "0.1.0",
+    "st77916-round-lcd-360": "0.1.1", "tlv62569-sot23-5": "0.1.0", "ws2812e-1313": "0.1.0",
   },
   "params": { "app": {}, "partitions": {}, "detents": { "default": 0 } },
   "ground": "chg.GND",

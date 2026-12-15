@@ -14,12 +14,12 @@ pub const SKILLS: &[Skill] = &[
     },
     Skill {
         name: "arduino",
-        about: "Load for Nano or Uno firmware, the board, or its chip's warnings.",
+        about: "Load for Nano or Uno firmware, or its chip's warnings.",
         text: include_str!("../skills/arduino.md"),
     },
     Skill {
         name: "esp32",
-        about: "Load for ESP32-S3 firmware on an esp32s3-devkitc-1 or a jc3636k718, the boards, or the chip's errors.",
+        about: "Load for ESP32-S3 firmware on an esp32s3-devkitc-1 or a jc3636k718, or the chip's errors.",
         text: include_str!("../skills/esp32.md"),
     },
     Skill {
@@ -485,31 +485,16 @@ mod tests {
                 .collect();
             assert!(missing.is_empty(), "{id}'s card omits {missing:?}");
         }
-        let esp32 = find("esp32").unwrap().text();
-        let block = section(esp32, "esp32s3-devkitc-1");
+        let devkit = orbe_scene::card(&parts, "esp32s3-devkitc-1").unwrap();
+        let summary = devkit.description.unwrap_or_default();
         assert!(
-            block.contains("`GPIO38`") && block.contains("`LED_BUILTIN`"),
-            "esp32 must state the GPIO38 versus LED_BUILTIN difference"
+            summary.contains("GPIO38") && summary.contains("LED_BUILTIN"),
+            "the DevKitC-1 card must state the GPIO38 versus LED_BUILTIN difference"
         );
     }
 
     fn repo_parts() -> std::path::PathBuf {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../parts")
-    }
-
-    fn section<'a>(text: &'a str, id: &str) -> &'a str {
-        let head = format!("### `{id}`\n");
-        let start = text
-            .find(&head)
-            .unwrap_or_else(|| panic!("{id} has no section"));
-        let from = &text[start..];
-        let rest = &from[head.len()..];
-        let end = ["\n### ", "\n## "]
-            .iter()
-            .filter_map(|next| rest.find(next))
-            .min()
-            .map_or(from.len(), |at| head.len() + at);
-        &from[..end]
     }
 
     /// Files of a Block whose scene holds one catalog part `id`. The scene file is
