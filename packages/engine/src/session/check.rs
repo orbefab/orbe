@@ -16,7 +16,8 @@ use crate::chip;
 use crate::finite::Finite;
 use crate::lte::{self, Past, Stores};
 use crate::mna::{Solution, Solver};
-use crate::newton::{Circuit, Side, VNTOL};
+use crate::name::{Quantity, Ref};
+use crate::newton::{ABSTOL, Circuit, Side, VNTOL};
 use crate::observe::{self, Columns};
 use crate::ratings::Ratings;
 use crate::step::Plan;
@@ -47,12 +48,34 @@ const SPAN: f64 = 1e-3;
 /// reading after it, may differ: a tenth of the 3 significant digits a rating is judged to.
 const RATING: f64 = 1e-4;
 
-/// A floor on every column, in its own unit: the 1 nV Newton solves a node to. A column that
-/// has moved less than that over the run reads its solve's error.
-const FLOOR: f64 = VNTOL;
+/// A floor on each column in its own unit, the bar a reading is held to: 1 nV, the voltage
+/// Newton solves a node to, 1 pA, the current it solves a branch to, and 1 pW. A column that
+/// has moved less than that over the run reads its solve's error. One floor of 1 nV on every
+/// column let a current that missed by 10 nA of a 15 nA span pass.
+fn floor(reference: &Ref) -> f64 {
+    match reference {
+        Ref::Quantity(
+            _,
+            Quantity::Ib
+            | Quantity::Ic
+            | Quantity::Id
+            | Quantity::Iin
+            | Quantity::Iout
+            | Quantity::I,
+        ) => ABSTOL,
+        Ref::Quantity(_, Quantity::P) => 1e-12,
+        _ => VNTOL,
+    }
+}
 
 /// The share of a reading's own size it may differ by in rounding, summed over many rows.
 const ROUNDING: f64 = 1e-10;
+
+/// The last bits of each unknown a solve may leave off, in units in the last place: one in the
+/// island's solve and one in the equal steps'. A column read from unknowns far larger than
+/// itself reads their rounding: a diode's current behind 0.01 ohm between two nodes near 400 V
+/// moves in steps of 1.1e-11 A, past its 1 pA floor.
+const ULPS: f64 = 2.0;
 
 /// What the island's step fed its readers.
 pub(super) struct Fed<'a> {
@@ -83,7 +106,7 @@ pub(super) struct Fed<'a> {
 #[derive(Default)]
 pub(crate) struct Held {
     spans: Vec<(f64, f64)>,
-    /// By column, its least, greatest and integral: how far past [`FLOOR`] and [`ROUNDING`],
+    /// By column, its least, greatest and integral: how far past its [`floor`] and [`ROUNDING`],
     /// per second of the step for an integral, and what it read.
     worst: Vec<[Option<(f64, String)>; 3]>,
 }
@@ -243,7 +266,7 @@ pub(super) fn check(fed: Fed<'_>) {
     };
     let refs = columns.refs();
     for (c, reference) in refs.iter().enumerate() {
-        let bound = SPAN * held.span(c) + FLOOR;
+        let bound = SPAN * held.span(c) + floor(reference);
         let name = || format!("{reference:?}");
         differ(
             format!("least {}", name()),
@@ -328,6 +351,11 @@ pub(super) fn check(fed: Fed<'_>) {
         return;
     };
     let rough = read(start, &coarse.rows, before, (cores, chips), true);
+    let lsb = |x: &Solution, at: Time| last_bits(circuit, columns, x, at);
+    let last: Vec<f64> = (lsb(&from.iterate.solution, from.at).iter())
+        .zip(&lsb(&landed.iterate.solution, to.at))
+        .map(|(a, b)| a.max(*b))
+        .collect();
     for apart in apart {
         let column = match apart.pick {
             Pick::Least(c) => Some((c, 0, truth.least[c], 1.0)),
@@ -337,12 +365,13 @@ pub(super) fn check(fed: Fed<'_>) {
         };
         let known = (reads(apart.pick, &truth) - reads(apart.pick, &rough)).abs();
         if let Some((c, k, fine_value, per)) = column {
+            let known = known + last[c] * per;
             let island_off = (apart.island - fine_value).abs();
             if island_off <= AGREE * (apart.plain - fine_value).abs() + known {
                 continue;
             }
             let rounding = ROUNDING * apart.island.abs().max(apart.plain.abs());
-            let excess = (island_off - rounding - known) / per - FLOOR;
+            let excess = (island_off - rounding - known) / per - floor(&refs[c]);
             let worst = &mut held.worst[c][k];
             if worst.as_ref().is_none_or(|(was, _)| excess > *was) {
                 let what = format!(
@@ -402,6 +431,37 @@ pub(super) fn check(fed: Fed<'_>) {
             apart.bound,
         );
     }
+}
+
+/// How far each column moves when every unknown of `x` moves by [`ULPS`] in its last place,
+/// as far as its sign pattern over the unknowns can move it: a column is known no better than
+/// the unknowns it is read from. Each pattern flips the sign on the unknowns whose index has one
+/// bit set, so any two unknowns move apart in one of them.
+fn last_bits(circuit: &Circuit, columns: &Columns, x: &Solution, at: Time) -> Vec<f64> {
+    let Ok(row) = observe::row(circuit, columns, x, at, Side::Before) else {
+        return vec![0.0; columns.refs().len()];
+    };
+    let x = x.components();
+    let mut most = vec![0.0f64; row.len()];
+    let bits = usize::BITS - x.len().leading_zeros();
+    for bit in 0..=bits {
+        let moved: Vec<f64> = (x.iter().enumerate())
+            .map(|(k, &v)| {
+                let ulp = f64::from_bits(v.abs().to_bits() + 1) - v.abs();
+                let sign = match bit < bits && k >> bit & 1 == 1 {
+                    true => -1.0,
+                    false => 1.0,
+                };
+                v + sign * ULPS * ulp
+            })
+            .collect();
+        if let Ok(read) = observe::row(circuit, columns, &Solution::from(moved), at, Side::Before) {
+            for ((most, a), b) in most.iter_mut().zip(&read).zip(&row) {
+                *most = most.max((a.get() - b.get()).abs());
+            }
+        }
+    }
+    most
 }
 
 /// The readings of `rows` after `start`: each column's least and greatest value and its
