@@ -536,6 +536,31 @@ fn a_registry_id_reads_the_orbefab_registry_only() {
     assert!(!dir.path().join("parts").exists());
 }
 
+/// A scene that names `@acme/led-5mm` fails `orbe check` with the refusal `orbe add` gives,
+/// whether or not a folder `parts/@acme/led-5mm` is there.
+#[test]
+fn a_registry_id_in_a_scene_fails_check() {
+    let project = common::project("nano-button");
+    let scene = project.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    fs::write(
+        &scene,
+        text.replace("\"type\": \"led-5mm\"", "\"type\": \"@acme/led-5mm\""),
+    )
+    .unwrap();
+    let expected = "scene.jsonc:10:23: error[scene.type]: this orbe reads the @orbefab registry only\n  hint: name the part by its id, as \"type\": \"led-5mm\"\n1 error in scene.jsonc\n";
+    let (output, stdout, _) = orbe_in(project.path(), &["check", "scene.jsonc"]);
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert_eq!(stdout, expected);
+
+    let copy = project.path().join("parts/@acme/led-5mm");
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    fs::rename(project.path().join("parts/led-5mm"), &copy).unwrap();
+    let (output, stdout, _) = orbe_in(project.path(), &["check", "scene.jsonc"]);
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert_eq!(stdout, expected);
+}
+
 #[test]
 fn add_usage_is_exit_2_and_json_stays_on_stdout() {
     let dir = tempfile::tempdir().unwrap();

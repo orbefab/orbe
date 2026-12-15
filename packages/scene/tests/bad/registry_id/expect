@@ -1,0 +1,2 @@
+scene.type parts/button.jsonc:5:24 | this orbe reads the @orbefab registry only | name the part by its id, as "type": "tactile-switch-6mm"
+scene.type scene.jsonc:10:23 | this orbe reads the @orbefab registry only | name the part by its id, as "type": "led-5mm"

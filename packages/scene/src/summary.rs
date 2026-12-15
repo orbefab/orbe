@@ -487,11 +487,6 @@ pub fn block_card(id: &str, files: &Folder, parts: &[Card]) -> Result<BlockCard,
         if ty.starts_with("./") || ty.starts_with("../") {
             continue;
         }
-        if ty.starts_with('@') {
-            return Err(format!(
-                "`{id}` scene.jsonc names `{ty}`, and a Block runs the parts of the registry it is published with"
-            ));
-        }
         pending.push(ty.to_string());
     }
     while let Some(want) = pending.pop() {

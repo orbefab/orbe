@@ -312,9 +312,9 @@ pub(crate) fn load<'f>(
 /// holds too many parts or nests too deep, or the scene holds too many. A scene that is not
 /// there or does not read places only `also`. `orbe add` runs this on the project as it will
 /// be once written, so it refuses what `orbe check` would, and walks every way a scene or a
-/// part names a part: an id, `@<registry>/<id>`, a `./` path, a copy in the placing part's
-/// own `parts/`, and the project's `parts/`. `orbe add` writes copies, so the project is read
-/// as one that reads its copies even when the folder holds `block.jsonc`.
+/// part names a part: an id, a `./` path, a copy in the placing part's own `parts/`, and the
+/// project's `parts/`. `orbe add` writes copies, so the project is read as one that reads its
+/// copies even when the folder holds `block.jsonc`.
 pub fn nesting(files: &Files, scene_path: &Path, also: &[String]) -> Option<String> {
     let mut out = Findings::default();
     let mut loader = Loader::new(files, scene_path, &mut out);

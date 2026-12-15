@@ -249,7 +249,7 @@ mod tests {
             let built: BTreeSet<String> = children
                 .iter()
                 .filter_map(|inst| inst.value.get("type").and_then(crate::syntax::Node::str))
-                .filter(|ty| !ty.starts_with('.') && !ty.starts_with('@'))
+                .filter(|ty| !ty.starts_with('.'))
                 .map(str::to_string)
                 .collect();
             let used: BTreeSet<String> = tree

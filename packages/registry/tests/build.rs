@@ -372,7 +372,22 @@ fn a_block_whose_parts_are_not_in_the_registry_does_not_build() {
         "blocks/lamp-demo/scene.jsonc",
         r#"{ "format": 1, "parts": { "l1": { "type": "@acme/lamp" } } }"#,
     );
-    assert!(invalid(src.path()).contains("`@acme/lamp`"));
+    let found = match build(src.path()) {
+        Err(Error::Check(found)) => found,
+        Err(other) => panic!("{other}"),
+        Ok(_) => panic!("the build accepted a Block that names `@acme/lamp`"),
+    };
+    assert_eq!(
+        found,
+        vec![Diagnostic {
+            code: Code::Type,
+            file: "blocks/lamp-demo/scene.jsonc".into(),
+            line: 1,
+            column: 43,
+            message: "this orbe reads the @orbefab registry only".into(),
+            hint: "name the part by its id, as \"type\": \"lamp\"".into(),
+        }]
+    );
 }
 
 #[test]

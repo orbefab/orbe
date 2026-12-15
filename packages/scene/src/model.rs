@@ -964,18 +964,21 @@ pub fn is_id(text: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// An id, or `@<registry>/<id>`.
-fn is_type_id(text: &str) -> bool {
-    match text.strip_prefix('@').and_then(|t| t.split_once('/')) {
-        Some((registry, id)) => is_id(registry) && is_id(id),
-        None => is_id(text),
-    }
-}
-
+/// A `type` is a bare id or a ./ or ../ path. `@<registry>/<id>` is refused as `orbe add`
+/// refuses it: this orbe reads `@orbefab` only, by bare id.
 fn classify_type(text: &str, span: Span, out: &mut Findings) -> Option<TypeRef> {
-    if text.starts_with("./") || text.starts_with("../") {
+    if let Some(rest) = text.strip_prefix('@') {
+        let bare = rest.split_once('/').map_or(rest, |(_, id)| id);
+        out.push(
+            Code::Type,
+            span,
+            "this orbe reads the @orbefab registry only",
+            format!("name the part by its id, as \"type\": \"{bare}\""),
+        );
+        None
+    } else if text.starts_with("./") || text.starts_with("../") {
         Some(TypeRef::Path(text.to_string()))
-    } else if is_type_id(text) {
+    } else if is_id(text) {
         Some(TypeRef::Id(text.to_string()))
     } else {
         out.push(
