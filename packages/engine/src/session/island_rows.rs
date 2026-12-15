@@ -18,7 +18,8 @@
 //! [`crate::rail::Departures`]. Each column answers it through the same responses, so where a
 //! member's is over its tolerance times the step, each column's integral takes the column's
 //! change along the responses that move the members by it, read by a central difference at the
-//! landing.
+//! landing as wide as the members stray. Where a nonlinear part does not meet its law at either
+//! end of it, the step keeps the trapezoid.
 
 use orbe_model::Time;
 
@@ -32,9 +33,13 @@ use crate::newton::{self, Circuit, Converged, Side};
 use crate::observe::{self, Columns};
 use crate::rail::{Departures, Responses};
 
-/// How far the central difference moves the member that departs most, in volts: far above the
-/// 1 nV a solve resolves, and far under any part's own curvature.
+/// The most the central difference moves the member that departs most, in volts: far under any
+/// part's own curvature.
 const NUDGE: f64 = 1e-4;
+
+/// The least the central difference moves it, in volts, where the difference of a column's
+/// reads still stands far above their rounding.
+const FINEST: f64 = 1e-9;
 
 /// The rows inside a rail island's step its readers take, each at its time, whether the step
 /// bent, and what each column's integral over the step takes besides their trapezoid, in its
@@ -177,7 +182,7 @@ pub(crate) fn rows(
     };
     let correction = (departures.filter(|d| d.over))
         .zip(responses.as_ref())
-        .and_then(|(d, r)| correction(circuit, columns, r, (at, &converged.iterate.solution), d));
+        .and_then(|(d, r)| correction(circuit, columns, r, (at, converged), (d, h)));
     stats.inside_corrected += u64::from(correction.is_some());
     let rows = RowsInside {
         rows,
@@ -188,23 +193,33 @@ pub(crate) fn rows(
 }
 
 /// Each column's change along the responses `r` that move the members by `departures`, read by
-/// a central difference at the landing `x` at `at`. `None` where a row cannot be read.
+/// a central difference at the landing `to` at `at`, a step of `h_ps`. The difference moves the
+/// members as far as they stray from their line over the step on average, their departures over
+/// its length, within [`FINEST`] and [`NUDGE`]. `None` where a row cannot be read, or where a
+/// nonlinear part does not meet its law at either end of the difference, linearized at the
+/// landing: there the landing's linearized circuit does not answer the members' departure.
 fn correction(
     circuit: &Circuit,
     columns: &Columns,
     r: &Responses,
-    (at, x): (Time, &Solution),
-    departures: Departures,
+    (at, to): (Time, &Converged),
+    (departures, h_ps): (Departures, u64),
 ) -> Option<Vec<f64>> {
     let by = &departures.by_member;
     let largest = by.iter().fold(0.0f64, |most, e| most.max(e.abs()));
     if largest == 0.0 || !largest.is_finite() {
         return None;
     }
-    let scale = NUDGE / largest;
+    let strays = largest / (h_ps as f64 / 1e12);
+    let scale = strays.clamp(FINEST, NUDGE) / largest;
     let rail = &circuit.rail;
+    let x = &to.iterate.solution;
+    let junctions = &to.iterate.junctions;
     let read = |scale: f64| {
         let moved = rail.moved(r, x, by, scale)?;
+        if !newton::linearized_within(circuit, (at, Side::Before), junctions, &moved) {
+            return None;
+        }
         observe::row(circuit, columns, &moved, at, Side::Before).ok()
     };
     let (up, down) = (read(scale)?, read(-scale)?);
