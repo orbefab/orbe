@@ -31,7 +31,7 @@ A run folder is the same on x86-64 and `wasm32-wasip1`, byte for byte, `created_
 - Every crate takes the workspace lint `unsafe_code = "forbid"`.
 - `packages/engine/scripts/wasi-check.sh` compares every example's folder from both targets in `scripts/check.sh full`.
 
-A feature that takes more than one PR lands its engine code unwired, where no part, Block or skill reaches it, because a release tag ships everything on main and the catalog keeps a published part for good. Its parts, Blocks, skill text and README lines land together in one launch PR, as `AGENTS.md` says.
+A feature that takes more than one PR lands its engine code unwired, where no part, Block or skill reaches it, because a release tag ships everything on main and the catalog keeps a published part for good. A kind a part may name, or a format, waits behind the preview gate, with a run in `apps/orbe/tests/preview.rs`, as [contributing.md](../../../docs/contributing.md#unlaunched-features) says. Its parts, Blocks, skill text and README lines land together in one launch PR, as `AGENTS.md` says.
 
 ## Behave like the bench or fail loudly
 
