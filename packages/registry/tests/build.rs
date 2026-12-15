@@ -839,6 +839,7 @@ fn a_block_that_holds_a_file_a_block_does_not_ship_does_not_build() {
 /// A folder of a Block's own part, such as a printed case, ships only with a scene format this
 /// build does not read yet, so this build refuses one as any file a Block does not ship,
 /// whatever the scene's format, the folder's case or what its part file holds.
+#[cfg(not(feature = "preview"))]
 #[test]
 fn a_block_with_its_own_part_folder_does_not_build_before_its_scene_format() {
     for (format, folder, part) in [

@@ -2,8 +2,8 @@
 //! `keepouts`, the boxes a case leaves clear, and `fit`, which marks a printed part such as a
 //! case. A scene's layout puts a part on another part's mount or joint with `mount`.
 //!
-//! Only this crate's own tests read them for now. A part file that writes them takes part
-//! format 13, a scene that mounts takes scene format 5, and this binary reads neither.
+//! A part file that writes them takes part format 13, and a scene that mounts takes scene
+//! format 5. Only a build with the preview gate open reads either ([`crate::preview`]).
 
 use crate::diagnostic::{Code, Findings};
 use crate::model::{Ref, name_ok};
@@ -48,16 +48,10 @@ pub(crate) fn in_bound(
     false
 }
 
-/// Whether this build reads part format 13 and scene format 5.
-pub(crate) const READS: bool = cfg!(test);
 /// The oldest part format that writes `mounts`, `keepouts` and `fit`.
 pub(crate) const PART_FORMAT: u32 = 13;
 /// The oldest scene format whose layout mounts a part with `mount`.
 pub(crate) const SCENE_FORMAT: u32 = 5;
-/// [`crate::PART_FORMATS`] and part format 13.
-pub(crate) const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
-/// [`crate::SCENE_FORMATS`] and scene format 5.
-pub(crate) const SCENE_FORMATS: &[u32] = &[1, 2, 3, 4, 5];
 
 const MOUNT: Shape = Shape::Obj(
     "a mount",
@@ -375,7 +369,8 @@ pub(crate) fn decode_mount(
     })
 }
 
-#[cfg(test)]
+// These tests read part format 13 or scene format 5, which only the preview gate opens.
+#[cfg(all(test, feature = "preview"))]
 mod tests {
     use crate::diagnostic::{Code, Diagnostic};
     use crate::project::part_diagnostics;

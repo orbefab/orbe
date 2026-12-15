@@ -8,21 +8,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use orbe_engine::diagnostic::Diagnostic;
 use orbe_engine::name::Ref;
 
+use serde_json::Value;
+
+use super::fit;
 use super::footprint::{Aabb, BoxCache, Mat4};
+use super::frame::Frame;
 use super::plug::Join;
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::{Code, Findings, Lint};
-use crate::model::{Instance, Part, TypeRef};
+use crate::model::{Instance, MateAs, Part, TypeRef};
 use crate::name::and_list;
-use crate::source::Span;
+use crate::source::{FileId, Span};
 use crate::syntax::{self, Node};
 
-const RULES: [fn(&Scope, &mut Findings); 8] = [
+const RULES: [fn(&Scope, &mut Findings); 10] = [
     unplaced,
     shorted,
     covered_hole,
     overlap,
+    mesh_fit,
+    moving_wire,
     unconnected,
     no_model,
     floating,
@@ -566,11 +572,16 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
 }
 
 /// Two placed top-level parts whose bodies intersect in 3D space (excluding a part and the board
-/// it is seated on or the part it is mated with).
+/// it is seated on or the part it is mated with, and a `fit: "mesh"` part, which `mesh_fit`
+/// checks by its mesh).
 fn overlap(s: &Scope, out: &mut Findings) {
     for (i, a) in s.placed.iter().enumerate() {
         for b in &s.placed[i + 1..] {
             if a.board == Some(b.id) || b.board == Some(a.id) {
+                continue;
+            }
+            // A printed part's boxes wrap the hollow it holds parts in, so its mesh checks it.
+            if a.part.mech.fit.is_some() || b.part.mech.fit.is_some() {
                 continue;
             }
             let hits = a.world_boxes.iter().any(|ba| {
@@ -609,6 +620,432 @@ fn overlap(s: &Scope, out: &mut Findings) {
                 ),
             );
         }
+    }
+}
+
+fn keepouts_under(
+    circuit: &Circuit,
+    inst: usize,
+    world: &Frame,
+    trees: &mut BTreeMap<FileId, Value>,
+    out: &mut Vec<(String, String, fit::Obb)>,
+) {
+    let (part_idx, owner, children) = {
+        let inst_at = &circuit.insts[inst];
+        let owner = if inst_at.path.is_empty() {
+            String::new()
+        } else {
+            inst_at.path.join(".")
+        };
+        let children: Vec<(String, usize)> = inst_at
+            .children
+            .iter()
+            .map(|(name, &child)| (name.clone(), child))
+            .collect();
+        (inst_at.part, owner, children)
+    };
+    let Some(part_idx) = part_idx else {
+        return;
+    };
+    let part = &circuit.project.parts[part_idx];
+    let file = part.file;
+    let owner = if owner.is_empty() {
+        part.label.clone()
+    } else {
+        owner
+    };
+    let boxes: Vec<(String, [f64; 3], [f64; 3])> = part
+        .mech
+        .keepouts
+        .iter()
+        .map(|keep| (keep.name.clone(), keep.min, keep.max))
+        .collect();
+    for (name, min, max) in boxes {
+        out.push((owner.clone(), name, fit::obb_of(min, max, world)));
+    }
+    if children.is_empty() {
+        return;
+    }
+    let tree = circuit.tree(trees, file);
+    for (name, child) in children {
+        let place = placement(&tree["layout"][&name]).unwrap_or(Placement {
+            at: [0.0; 3],
+            rotate: [0.0; 3],
+        });
+        let next = world.then(&Frame::placed(place));
+        keepouts_under(circuit, child, &next, trees, out);
+    }
+}
+
+/// The cable of each mated pair: the side whose own connector is a plug. A real cable bends where
+/// its model does not, so its body is left out of the fit, and its keepout still cuts the opening.
+fn cables(s: &Scope) -> BTreeSet<usize> {
+    let plug = |id: usize| {
+        s.circuit
+            .part(id)
+            .and_then(|part| part.mate.as_ref())
+            .is_some_and(|mate| mate.as_ == MateAs::Plug)
+    };
+    s.circuit
+        .mated
+        .iter()
+        .filter_map(|(&mated, with)| {
+            if plug(mated) {
+                Some(mated)
+            } else if with.target == with.top && plug(with.top) {
+                Some(with.top)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Why a `fit: "mesh"` part's GLB gives nothing to check, as a warning's words.
+fn unread(name: &str, why: fit::Unread) -> String {
+    match why {
+        fit::Unread::NotGlb => {
+            format!("`{name}`'s GLB does not read as binary glTF, so its fit is not checked")
+        }
+        fit::Unread::Roots(count) => {
+            format!("`{name}`'s GLB has {count} root nodes, not one, so its fit is not checked")
+        }
+        fit::Unread::RootTurn => format!(
+            "`{name}`'s GLB root carries more than glTF's turn to +Y up, so its fit is not checked"
+        ),
+        fit::Unread::RootMesh => {
+            format!("`{name}`'s GLB root node holds a mesh, so its fit is not checked")
+        }
+        fit::Unread::TooMany => format!(
+            "`{name}`'s GLB places more than {} triangles, or reads more than {} corners and indices to place them, so its fit is not checked",
+            fit::MOST_TRIANGLES,
+            fit::MOST_READ
+        ),
+    }
+}
+
+/// What a `fit: "mesh"` part's GLB holds that the reader leaves out, as a warning's words.
+fn left_out(name: &str, why: fit::Left) -> String {
+    match why {
+        fit::Left::Drawn => format!(
+            "`{name}`'s GLB draws a mesh as neither triangles, strips, fans, points nor lines, so that mesh's fit is not checked"
+        ),
+        fit::Left::Unreadable => format!(
+            "`{name}`'s GLB has a node or mesh this reader cannot follow, such as a compressed one, so its fit is not all checked"
+        ),
+        fit::Left::NotFinite => format!(
+            "`{name}`'s GLB has triangles whose corners are not finite numbers, so they are not checked"
+        ),
+    }
+}
+
+/// `fit: "mesh"` parts: no mesh surface in another part's keepout, and no other part's body
+/// inside the mesh. A part mounted on the mesh part, or that the mesh part hangs from, is checked
+/// too: it touches only at the mount, and a touch is a fit. Left out: the cable of a mated pair,
+/// and the body of another `fit: "mesh"` part, since boxes are no measure of a printed shape.
+/// Every keepout is still checked.
+fn mesh_fit(s: &Scope, out: &mut Findings) {
+    let meshes: Vec<usize> = s
+        .placed
+        .iter()
+        .enumerate()
+        .filter(|(_, placed)| placed.part.mech.fit.is_some())
+        .map(|(index, _)| index)
+        .collect();
+    if meshes.is_empty() {
+        return;
+    }
+    let cables = cables(s);
+    let mut glbs: BTreeMap<FileId, Option<Result<fit::Shape, fit::Unread>>> = BTreeMap::new();
+    let mut checked: BTreeMap<FileId, Result<fit::Solids, fit::Flaw>> = BTreeMap::new();
+    let mut trees = BTreeMap::new();
+    let mut boxes = BoxCache::default();
+    let shape_hint = "export the printed shape as closed solids under one root node that holds only glTF's -90 degree turn about X";
+    for mesh_i in meshes {
+        let mesh = &s.placed[mesh_i];
+        let mesh_name = mesh.instance.name.as_str();
+        let mesh_span = mesh.instance.name_span;
+        let read = glbs.entry(mesh.part.file).or_insert_with(|| {
+            s.circuit
+                .glb_bytes(mesh.part)
+                .map(|bytes| fit::mesh_triangles(&bytes))
+        });
+        if let Some(Ok(shape)) = read {
+            for &why in &shape.left {
+                out.push(
+                    Code::Lint(Lint::FitUnchecked),
+                    mesh_span,
+                    left_out(mesh_name, why),
+                    "export the printed shape as plain triangles with float corners, uncompressed"
+                        .into(),
+                );
+            }
+        }
+        let problem = match read {
+            None => Some(format!(
+                "`{mesh_name}` is checked by its mesh, and has no GLB beside its part file"
+            )),
+            Some(Err(why)) => Some(unread(mesh_name, *why)),
+            Some(Ok(shape)) if shape.tris.is_empty() => Some(format!(
+                "`{mesh_name}`'s GLB has no triangles, so its fit is not checked"
+            )),
+            Some(Ok(_)) => None,
+        };
+        if let Some(problem) = problem {
+            let hint = if matches!(read, Some(Err(fit::Unread::TooMany))) {
+                "export the printed shape with fewer triangles, at a coarser tolerance"
+            } else {
+                shape_hint
+            };
+            out.push(
+                Code::Lint(Lint::FitUnchecked),
+                mesh_span,
+                problem,
+                hint.into(),
+            );
+            continue;
+        }
+        let Some(Ok(fit::Shape { tris: local, .. })) = read else {
+            continue;
+        };
+        let solids = match checked
+            .entry(mesh.part.file)
+            .or_insert_with(|| fit::solids(local))
+        {
+            Ok(solids) => solids,
+            Err(flaw) => {
+                let (message, hint) = flawed(mesh_name, *flaw);
+                out.push(Code::Lint(Lint::FitUnchecked), mesh_span, message, hint);
+                continue;
+            }
+        };
+        let case = fit::placed_case(solids, &Frame::placed(mesh.placement));
+        for other in &s.placed {
+            if other.id == mesh.id {
+                continue;
+            }
+            if other.part.mech.fit.is_none() && !cables.contains(&other.id) {
+                let placed = s.circuit.instance_node_boxes(
+                    other.id,
+                    Frame::placed(other.placement),
+                    &mut trees,
+                    &mut boxes,
+                );
+                let bodies: Vec<(usize, fit::Obb, Option<fit::Reach>)> = placed
+                    .into_iter()
+                    .filter_map(|(inst, frame, node)| {
+                        let body = fit::obb_of_node(&node)?.placed(&frame);
+                        Some((inst, body, fit::reach(&body, &case, true)))
+                    })
+                    .collect();
+                if let Some(message) = body_clash(s, other.id, mesh_name, &bodies, &case) {
+                    out.push(
+                        Code::Lint(Lint::Fit),
+                        other.instance.name_span,
+                        message,
+                        format!(
+                            "rebuild the case from `orbe layout --json`, or move `{}`",
+                            other.instance.name
+                        ),
+                    );
+                }
+            }
+            let mut keepouts = Vec::new();
+            keepouts_under(
+                s.circuit,
+                other.id,
+                &Frame::placed(other.placement),
+                &mut trees,
+                &mut keepouts,
+            );
+            for (owner, name, solid) in keepouts {
+                let (message, hint) = match fit::reach(&solid, &case, false) {
+                    None => continue,
+                    Some(fit::Reach::Depth(depth)) => {
+                        let shown = fit::shown(depth);
+                        let (faces, count) = face_names(fit::faces(&solid, &case, depth));
+                        let those = if count == 1 {
+                            "that face"
+                        } else {
+                            "those faces"
+                        };
+                        (
+                            format!(
+                                "`{mesh_name}` reaches {shown:.1} mm in from the {faces} of `{owner}`'s keepout `{name}`"
+                            ),
+                            format!(
+                                "cut `{mesh_name}` back so none of it is in the keepout within {shown:.1} mm of {those}, rebuild the case from `orbe layout --json`, or move `{owner}`"
+                            ),
+                        )
+                    }
+                    Some(fit::Reach::Inside) => (
+                        format!("`{mesh_name}` fills `{owner}`'s keepout `{name}`"),
+                        format!("rebuild the case from `orbe layout --json`, or move `{owner}`"),
+                    ),
+                };
+                out.push(Code::Lint(Lint::Keepout), mesh_span, message, hint);
+            }
+        }
+    }
+}
+
+/// Why a `fit: "mesh"` part's triangles are not checked, and what to do, as a warning's words.
+fn flawed(name: &str, flaw: fit::Flaw) -> (String, String) {
+    let merge = "fuse the solids that touch or overlap into one solid before export, as a boolean union does";
+    let (why, hint) = match flaw {
+        fit::Flaw::Empty => (
+            format!("`{name}`'s mesh has no face with area"),
+            "export the printed shape as closed solids",
+        ),
+        fit::Flaw::Open(count) => (
+            format!("`{name}`'s mesh is open at {}", edges(count)),
+            "export the printed shape as closed solids",
+        ),
+        fit::Flaw::Turned(count) => (
+            format!(
+                "`{name}`'s mesh has {} where two faces turn opposite ways, as when a face is turned over",
+                edges(count)
+            ),
+            "turn every face of each solid outward before export",
+        ),
+        fit::Flaw::Shared(count) => (
+            format!(
+                "`{name}`'s mesh has {} that more than two faces run along, as where two solids share an edge or a face, or a face is drawn twice",
+                edges(count)
+            ),
+            "fuse solids that share an edge or a face into one solid before export, and draw each face once",
+        ),
+        fit::Flaw::Flat => (
+            format!("`{name}`'s mesh has a shell that encloses no volume"),
+            "export the printed shape as solids, not bare faces",
+        ),
+        fit::Flaw::Meet => (format!("`{name}`'s solids touch or overlap"), merge),
+        fit::Flaw::Crosses => (
+            format!("`{name}`'s mesh has a solid whose surface crosses or touches itself"),
+            "repair that solid so its faces meet only along their shared edges, as a boolean union leaves them",
+        ),
+        fit::Flaw::Inward => (
+            format!("`{name}`'s mesh has a shell that faces inward and is no hollow in a solid"),
+            "turn every face of each solid outward before export",
+        ),
+        fit::Flaw::Within => (format!("`{name}` has a solid inside another solid"), merge),
+    };
+    (format!("{why}, so its fit is not checked"), hint.into())
+}
+
+fn edges(count: usize) -> String {
+    if count == 1 {
+        "1 edge".into()
+    } else {
+        format!("{count} edges")
+    }
+}
+
+/// The line for a part whose body boxes, each with how far the case reaches into it, meet a
+/// printed case. The part is inside the case's solid when each of its boxes is. Otherwise it
+/// cuts as deep as its deepest box, where a box the case holds counts as deep as it must slide
+/// to come out.
+fn body_clash(
+    s: &Scope,
+    part: usize,
+    mesh_name: &str,
+    bodies: &[(usize, fit::Obb, Option<fit::Reach>)],
+    case: &fit::Case,
+) -> Option<String> {
+    if !bodies.is_empty()
+        && bodies
+            .iter()
+            .all(|(_, _, reach)| *reach == Some(fit::Reach::Inside))
+    {
+        let who = s.circuit.insts[part].path.join(".");
+        return Some(format!("`{who}` is inside `{mesh_name}`'s solid"));
+    }
+    let (inst, mm) = bodies
+        .iter()
+        .filter_map(|(inst, body, reach)| match reach {
+            None => None,
+            Some(fit::Reach::Depth(depth)) => Some((*inst, *depth)),
+            Some(fit::Reach::Inside) => Some((*inst, fit::depth(body, case))),
+        })
+        .reduce(|worst, next| if next.1 > worst.1 { next } else { worst })?;
+    let who = s.circuit.insts[inst].path.join(".");
+    Some(format!(
+        "`{who}` cuts {:.1} mm into `{mesh_name}`",
+        fit::shown(mm)
+    ))
+}
+
+/// The faces [`fit::faces`] marks, in the keepout's own frame, as "-Z face" or "-X and -Z
+/// faces", and how many there are.
+fn face_names(faces: [[bool; 2]; 3]) -> (String, usize) {
+    const NAMES: [[&str; 2]; 3] = [["-X", "+X"], ["-Y", "+Y"], ["-Z", "+Z"]];
+    let names: Vec<&str> = (0..3)
+        .flat_map(|k| {
+            (0..2)
+                .filter(move |&side| faces[k][side])
+                .map(move |side| NAMES[k][side])
+        })
+        .collect();
+    let noun = if names.len() == 1 { "face" } else { "faces" };
+    (format!("{} {noun}", and_list(&names)), names.len())
+}
+
+fn scene_top(s: &Scope, inst: usize) -> Option<usize> {
+    let name = s.circuit.insts[inst].path.first()?;
+    s.tops
+        .iter()
+        .find(|(placed, _, _)| &placed.name == name)
+        .map(|(_, id, _)| *id)
+}
+
+fn part_name<'a>(s: &'a Scope, id: usize) -> Option<&'a str> {
+    s.tops
+        .iter()
+        .find(|(_, placed, _)| *placed == id)
+        .map(|(inst, _, _)| inst.name.as_str())
+}
+
+/// The joint a part moves with, walking from a part up the mounts it hangs from.
+fn moving_joint(s: &Scope, mut at: usize) -> Option<String> {
+    for _ in 0..8 {
+        let mounted = s.circuit.mounted.get(&at)?;
+        if let Some(joint) = mounted.on_joint() {
+            let owner = part_name(s, mounted.top)?;
+            return Some(format!("{owner}.{joint}"));
+        }
+        at = mounted.top;
+    }
+    None
+}
+
+/// A wire to a part on a moving joint stays where it was drawn.
+fn moving_wire(s: &Scope, out: &mut Findings) {
+    if s.circuit.mounted.is_empty() {
+        return;
+    }
+    for wire in &s.circuit.project.scene.comp.wires {
+        let [a, b] = &wire.ends;
+        let moving = [a, b].into_iter().find_map(|end| {
+            let key = s.circuit.lookup(ROOT, end).ok().flatten()?;
+            let top = scene_top(s, s.circuit.pins[key].inst)?;
+            let joint = moving_joint(s, top)?;
+            let who = part_name(s, top)?;
+            Some((who.to_string(), joint))
+        });
+        let Some((who, joint)) = moving else {
+            continue;
+        };
+        out.push(
+            Code::Lint(Lint::MovingWire),
+            wire.span,
+            format!(
+                "`{}` to `{}` is drawn at rest while `{who}` moves with `{joint}`",
+                a.text, b.text
+            ),
+            format!(
+                "`{joint}` turns after the wire is drawn, so the wire stays where it was routed"
+            ),
+        );
     }
 }
 
@@ -669,8 +1106,10 @@ fn unconnected(s: &Scope, out: &mut Findings) {
 
 fn no_model(s: &Scope, out: &mut Findings) {
     for &(instance, id, part) in &s.tops {
+        // A printed case has no pins. A warning here would be noise beside the fit check.
         if s.circuit.insts[id].dropped.is_some()
             || part.joins_only
+            || part.pins.is_empty()
             || !part.not_simulated.is_empty()
             || s.simulates(id)
         {

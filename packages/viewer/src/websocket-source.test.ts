@@ -87,6 +87,28 @@ describe("websocketSource", () => {
     expect(replay.serial).toEqual({ from: 0, text: "light 1\r\ndark 2\r\n", replace: true });
   });
 
+  test("a late listener sees the network lines the session already delivered, and a new scene drops them", () => {
+    const socket = new FakeSocket();
+    const source = websocketSource(() => socket as unknown as WebSocket);
+    socket.open();
+    socket.receive(scene);
+    const joined = { t_ps: 1e12, text: "mqtt board connected as devkitc-relay" };
+    const published = { t_ps: 2e12, text: "mqtt broker pub cmd/relay on" };
+    socket.receive({ ...frame(0), network: { from: 0, lines: [joined] } });
+    socket.receive({ ...frame(1), network: { from: 1, lines: [published] } });
+    socket.receive(frame(2));
+    const late: ToViewer[] = [];
+    source.subscribe((message) => late.push(message));
+    const replay = late[1] as FrameMessage;
+    expect(replay.seq).toBe(2);
+    expect(replay.network).toEqual({ from: 0, lines: [joined, published], replace: true });
+    socket.receive(scene);
+    socket.receive(frame(3));
+    const fresh: ToViewer[] = [];
+    source.subscribe((message) => fresh.push(message));
+    expect((fresh[1] as FrameMessage).network).toBeUndefined();
+  });
+
   test("a late listener sees each screen's last glass, which frames carry only when it changes", () => {
     const socket = new FakeSocket();
     const source = websocketSource(() => socket as unknown as WebSocket);
