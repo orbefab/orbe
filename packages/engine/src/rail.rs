@@ -16,8 +16,13 @@
 //! one moves its states by `dv` and its currents by `di`, and the rest of the circuit gives
 //! `di = -Y dv` whatever the island's companion was, so `Y = -DI DV^-1`. A reciprocal
 //! neighbourhood gives a symmetric `Y`, which the factorization's rounding leaves a few ulps
-//! off. Each pair within `SYMMETRIC` of each other takes their mean, so such a `Y` takes the
-//! modal form. `Y` is then rounded to `KEPT_BITS` of mantissa, so a neighbourhood that does not
+//! off. Each pair within `SYMMETRIC` of each other takes the value between them nearest zero,
+//! so such a `Y` takes the modal form. That value adds no coupling either direction lacks. A
+//! part that carries one member's voltage to another's node and nothing back, as a pin's input
+//! does, leaves one entry 0 and the other small, and their mean coupled the second member back
+//! into the first: on a Nano, a 3V3 rail its regulator holds still followed the OLED's rail by
+//! 2.5 pV, and its regulator's current by 2.5 pA. A coupling the fit drops is drive, which the
+//! step's error reads as any misfit. `Y` is then rounded to `KEPT_BITS` of mantissa, so a neighbourhood that does not
 //! change gives the same bits from step to step and the island's fit is reused.
 //!
 //! The island's error reads the drive at the two accepted points before a step's start. A
@@ -49,8 +54,9 @@ use crate::mna::{Layout, Node, Solution, Solver};
 use crate::netlist::{Model, Netlist};
 use crate::topology::{find, unite};
 
-/// How far apart, relative to the larger, two entries of `Y` across its diagonal may be and
-/// still be taken as one. The factorization leaves a reciprocal pair a few ulps apart.
+/// How far apart, over the geometric mean of their rows' diagonal entries, two entries of `Y`
+/// across its diagonal may be and still be taken as one. The factorization leaves a reciprocal
+/// pair a few ulps apart.
 const SYMMETRIC: f64 = 1e-3;
 
 /// The mantissa bits `Y` keeps. Rounding it there moves it by under 3e-8 of itself, which the
@@ -289,9 +295,13 @@ impl Rail {
                 let (a, b) = (y[i * k + j], y[j * k + i]);
                 let scale = (y[i * k + i] * y[j * k + j]).abs().sqrt();
                 if (a - b).abs() <= SYMMETRIC * scale {
-                    let mean = 0.5 * (a + b);
-                    y[i * k + j] = mean;
-                    y[j * k + i] = mean;
+                    let nearest = match a.signum() == b.signum() {
+                        true if a.abs() <= b.abs() => a,
+                        true => b,
+                        false => 0.0,
+                    };
+                    y[i * k + j] = nearest;
+                    y[j * k + i] = nearest;
                 }
             }
         }
