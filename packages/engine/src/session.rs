@@ -2580,7 +2580,7 @@ impl Session {
                                 }
                                 island_rows::Found::Refused => {
                                     self.stats.island_refused += 1;
-                                    match Plan::halve(h) {
+                                    match Plan::halve(located.as_ps() - from.at.as_ps()) {
                                         Some(next) => plan = next,
                                         None => plain = true,
                                     }
