@@ -232,27 +232,6 @@ pub(super) fn bends(z: f64, e: f64) -> (f64, f64) {
     )
 }
 
-/// `phi2 - phi1 / 2` and `phi3 - phi2 / 2` at `z`. A mode's integral over a piece of `T` that
-/// starts at `y` with slope `y'` and drive rate `r` is `y T + y' T^2 phi2 + r T^3 phi3`, and the
-/// trapezoid through its ends is `T / 2` times `2 y + y' T phi1 + r T^2 phi2`, so the closed form
-/// leaves the trapezoid by `y' T^2 (phi2 - phi1 / 2) + r T^3 (phi3 - phi2 / 2)`. Both are
-/// `N / z^2` and `N / z^3` with `N = e^z (1 - z / 2) - 1 - z / 2`, whose terms cancel to the
-/// third order near 0, so there they are summed as series.
-pub(super) fn trapezoid_misses(z: f64) -> (f64, f64) {
-    if z.abs() < SERIES {
-        // sum -j / (2 (j+2)!) z^j and sum -(j+1) / (2 (j+3)!) z^j, by Horner's rule.
-        let (mut slope, mut rate) = (0.0, 0.0);
-        for j in (0..=SERIES_DEGREE).rev() {
-            slope = slope * z - 0.5 * j as f64 * FACTORIAL[j + 2];
-            rate = rate * z - 0.5 * (j + 1) as f64 * FACTORIAL[j + 3];
-        }
-        return (slope, rate);
-    }
-    let n = libm::exp(z) * (1.0 - 0.5 * z) - 1.0 - 0.5 * z;
-    let slope = n / (z * z);
-    (slope, slope / z)
-}
-
 /// Diagonalizes the symmetric `s` in place by cyclic Jacobi rotations, in a fixed order, and
 /// gathers the rotations in `q`, whose columns become the eigenvectors. An off-diagonal entry
 /// too small to move either diagonal entry it couples is set to zero, so small eigenvalues keep

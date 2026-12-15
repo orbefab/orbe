@@ -246,7 +246,7 @@ impl Stores {
 
     /// Each capacitor store's branch row, its capacitance, and the larger magnitude of its ends'
     /// voltages in `x`.
-    #[cfg(feature = "island-check")]
+    #[cfg(feature = "rail-island")]
     pub(crate) fn capacitors<'s>(
         &'s self,
         x: &'s Solution,

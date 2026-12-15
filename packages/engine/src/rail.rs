@@ -339,19 +339,9 @@ impl Rail {
         x.iter().all(|v| v.is_finite()).then(|| Solution::from(x))
     }
 
-    /// `x` moved along `responses` until each member's state has moved by `by` times `scale`.
-    pub(crate) fn moved(
-        &self,
-        responses: &Responses,
-        x: &Solution,
-        by: &[f64],
-        scale: f64,
-    ) -> Option<Solution> {
-        let mut delta: Lanes = by.iter().copied().collect();
-        responses.states.solve(&mut delta);
-        let mut x = x.components().to_vec();
-        responses.add(&delta, scale, &mut x);
-        x.iter().all(|v| v.is_finite()).then(|| Solution::from(x))
+    /// Each member's state in `x`.
+    pub(crate) fn states(&self, x: &Solution) -> Lanes {
+        self.point(x).0
     }
 
     /// The companion of a step of `h_ps` from `at` on `x`. `None` without an island, without a
@@ -501,11 +491,10 @@ impl Rail {
     }
 
     /// The times strictly inside the island's step of `h_ps` from `from` at `at` to `next` where
-    /// the step's readers, the ratings, the envelope and the integrals, take a row as they take
-    /// a landing, earliest first, each member's state there, whether the step bent, and how far
-    /// the members' closed form integrates past the trapezoid through those rows. Every reader
-    /// takes the rows as if the circuit moved straight between them, as it does over a short
-    /// step.
+    /// its members bend, earliest first, each member's state there, and whether the step bent.
+    /// The step's readers, the ratings, the envelope and the integrals, take a row at each as
+    /// they take a landing, and [`crate::session`] reads more rows between them where a column
+    /// still bends.
     ///
     /// The island's step can be thousands of times longer than BDF2's, and its closed form can
     /// swing a member far from the line between its ends. Every other reading of the circuit
@@ -589,51 +578,26 @@ impl Rail {
         if states.len() < rows.len() {
             return Inside::default();
         }
-        let departures =
-            self.departures_on(&path, &rows, h_ps, (stores, ranges), to, (next, moved));
         Inside {
             at: (rows.into_iter())
                 .map(|ps| Time::from_ps(at.as_ps() + ps))
                 .collect(),
             states,
             bent,
-            departures,
         }
     }
 
-    /// How far the members' closed form on `path` integrates past the trapezoid through rows at
-    /// `rows` picoseconds into its step of `h_ps`, and whether any member's exceeds its
-    /// tolerance times the step, as [`Departures`] says.
-    fn departures_on(
-        &self,
-        path: &Path<'_>,
-        rows: &[u64],
-        h_ps: u64,
-        (stores, ranges): (&Stores, &Ranges),
-        to: Time,
-        next: (&Solution, &[f64]),
-    ) -> Option<Departures> {
-        let times: Vec<u64> = (std::iter::once(0).chain(rows.iter().copied()))
-            .chain([h_ps])
-            .collect();
-        let by_member = path.departures(&times)?;
-        let h = h_ps as f64 / 1e12;
-        let over = (self.members.iter().zip(by_member.iter()))
-            .any(|(&member, &e)| stores.over(member, e / h, to, next, ranges) > 1.0);
-        Some(Departures { by_member, over })
-    }
-
-    /// [`Inside::departures`] again, for rows at `rows`, ascending and strictly inside the step,
-    /// where the readers took other rows than [`Self::inside`] gave.
-    pub(crate) fn departures(
+    /// Each member's state at each of `at_ps`, picoseconds into the island's step of `h_ps`
+    /// from `from` to `next`, on its closed form. `None` without a fit, where the island's math
+    /// refuses the step, or where a state is not finite.
+    pub(crate) fn states_at(
         &self,
         past: &Past,
-        (at, from): (Time, &Solution),
+        from: &Solution,
         h_ps: u64,
-        (next, moved): (&Solution, &[f64]),
-        (stores, ranges): (&Stores, &Ranges),
-        rows: &[Time],
-    ) -> Option<Departures> {
+        next: &Solution,
+        at_ps: &[u64],
+    ) -> Option<Vec<Lanes>> {
         let (island, y) = (self.island.as_ref()?, past.y.as_deref()?);
         let (state, slope) = self.point(from);
         let (end_state, end_slope) = self.point(next);
@@ -649,71 +613,9 @@ impl Rail {
                 slope: &end_slope,
             },
         )?;
-        let rows: Vec<u64> = rows.iter().map(|t| t.as_ps() - at.as_ps()).collect();
-        let to = Time::from_ps(at.as_ps() + h_ps);
-        self.departures_on(&path, &rows, h_ps, (stores, ranges), to, (next, moved))
-    }
-
-    /// The rows that halve each piece rows at `rows` split the island's step of `h_ps` from
-    /// `from` at `at` to `next` into, as [`Self::inside`] gives rows, with the members' states
-    /// there, and the departures through `rows` and them together. Where the members' closed
-    /// form integrates past the trapezoid through `rows` by more than its tolerance, and the
-    /// landing's linearized circuit cannot carry that to each column, these rows bring the
-    /// trapezoid to it: halving each piece takes its miss to a quarter. `None` where the halves
-    /// would pass [`MOST_ROWS`], where a piece is a picosecond, or where the island's math
-    /// refuses the step.
-    pub(crate) fn finer(
-        &self,
-        past: &Past,
-        (at, from): (Time, &Solution),
-        h_ps: u64,
-        (next, moved): (&Solution, &[f64]),
-        (stores, ranges): (&Stores, &Ranges),
-        rows: &[Time],
-    ) -> Option<Inside> {
-        if 2 * rows.len() + 1 > MOST_ROWS {
-            return None;
-        }
-        let (island, y) = (self.island.as_ref()?, past.y.as_deref()?);
-        let (state, slope) = self.point(from);
-        let (end_state, end_slope) = self.point(next);
-        let mut island = island.borrow_mut();
-        let step = island.step(y, h_ps)?;
-        let path = step.path(
-            Point {
-                state: &state,
-                slope: &slope,
-            },
-            Point {
-                state: &end_state,
-                slope: &end_slope,
-            },
-        )?;
-        let old: Vec<u64> = rows.iter().map(|t| t.as_ps() - at.as_ps()).collect();
-        let ends: Vec<u64> = (std::iter::once(0).chain(old.iter().copied()))
-            .chain([h_ps])
-            .collect();
-        let halves: Vec<u64> = (ends.windows(2))
-            .map(|piece| piece[0] + (piece[1] - piece[0]) / 2)
-            .collect();
-        if ends.windows(2).any(|piece| piece[1] - piece[0] < 2) {
-            return None;
-        }
-        let states = (halves.iter())
+        (at_ps.iter())
             .map(|&ps| Some(path.at(ps)?.0.iter().copied().collect()))
-            .collect::<Option<Vec<Lanes>>>()?;
-        let mut all: Vec<u64> = old.into_iter().chain(halves.iter().copied()).collect();
-        all.sort_unstable();
-        let to = Time::from_ps(at.as_ps() + h_ps);
-        let departures = self.departures_on(&path, &all, h_ps, (stores, ranges), to, (next, moved));
-        Some(Inside {
-            at: (halves.into_iter())
-                .map(|ps| Time::from_ps(at.as_ps() + ps))
-                .collect(),
-            states,
-            bent: false,
-            departures,
-        })
+            .collect()
     }
 
     /// The worst member's error over its tolerance, as [`crate::lte::error`] reads a store's,
@@ -758,8 +660,8 @@ impl Rail {
     }
 }
 
-/// Where a step's readers take rows inside it, each member's state there, whether it bent, and
-/// how far the members' closed form leaves the trapezoid through those rows, [`Rail::inside`].
+/// Where a step's readers take rows inside it, each member's state there, and whether it bent,
+/// [`Rail::inside`].
 #[derive(Debug, Default)]
 pub(crate) struct Inside {
     /// Ascending, strictly inside the step.
@@ -767,20 +669,6 @@ pub(crate) struct Inside {
     /// Each member's state at each of `at`.
     pub(crate) states: Vec<Lanes>,
     pub(crate) bent: bool,
-    /// `None` where the island's math refuses it.
-    pub(crate) departures: Option<Departures>,
-}
-
-/// How far each member's closed form over a step integrates past the trapezoid through the rows
-/// its readers take, in volt seconds, and whether one is over its tolerance times the step.
-/// Every reader integrates a column on that trapezoid, and every column moves with the members
-/// through the circuit, so a column's integral misses by its response to the members' moving
-/// by these. Under a member's tolerance per second of the step, the miss is under what BDF2's
-/// own error leaves in it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Departures {
-    pub(crate) by_member: Lanes,
-    pub(crate) over: bool,
 }
 
 /// The picoseconds into a step of `h_ps` on `path` that split it into pieces on which no member

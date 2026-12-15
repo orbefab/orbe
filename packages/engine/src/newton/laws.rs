@@ -14,8 +14,7 @@
 //! A part that keeps its regime across the step curves alike at both, and the two terms cancel
 //! to its curvature over the row's distance from the ends. A part that changes regime, a diode
 //! on at the start and off at the landing, leaves the start's term whole, however well the
-//! landing's linearization holds at the row. A solution moved along the responses from the
-//! landing alone, as the integrals' correction reads, has `s = 1`.
+//! landing's linearization holds at the row.
 //!
 //! Each part's terms are read by stamping it alone, so the residual takes every current and law
 //! it adds: a junction's current, a regulator's ground current as well as its output law, an
@@ -50,8 +49,6 @@ pub(crate) struct Laws<'a> {
     rhs: Vec<f64>,
     /// The solution checked, with its junctions as Newton would limit them from the landing's.
     at: Iterate,
-    /// Whether the step's start meets the landing's linearization, [`Laws::at_start`].
-    at_start: bool,
 }
 
 /// One nonlinear part.
@@ -103,7 +100,6 @@ impl<'a> Laws<'a> {
         let mut scratch = System::new(layout);
         let (mut entries, mut rhs) = (Vec::new(), Vec::new());
         let (mut at_start, mut own) = (Vec::new(), Vec::new());
-        let mut at_start_held = true;
         let parts: Vec<Part> = (circuit.nonlinear_parts.iter())
             .map(|&id| {
                 let model = &circuit.netlist.part(id).model;
@@ -139,7 +135,6 @@ impl<'a> Laws<'a> {
                     rhs: lin_rhs,
                     start,
                 };
-                at_start_held &= meets(&part, (&at_start, &own), x0, |k| part.start[k]);
                 part
             })
             .collect();
@@ -158,7 +153,6 @@ impl<'a> Laws<'a> {
                 let v0 = supply(&start.solution);
                 let (linear, own) = (i1 + g1 * (v0 - v1), draw.at(v0).0);
                 let start = linear - own;
-                at_start_held &= drawn_within(start, linear, own);
                 Some(Drawn {
                     vcc,
                     gnd,
@@ -178,15 +172,7 @@ impl<'a> Laws<'a> {
             entries,
             rhs,
             at: landing.clone(),
-            at_start: at_start_held,
         }
-    }
-
-    /// Whether the step's start meets every law as the landing's linearization of it, within
-    /// Newton's tolerance as the module says. Where it does, every part keeps the landing's
-    /// slope across the step, up to its curvature over a move Newton cannot tell from none.
-    pub(crate) fn at_start(&self) -> bool {
-        self.at_start
     }
 
     /// Whether `x`, standing `behind` of the step back from its landing toward its start, `1 - s`
@@ -209,7 +195,6 @@ impl<'a> Laws<'a> {
             entries,
             rhs,
             at,
-            at_start: _,
         } = self;
         let layout = &circuit.layout;
         let (at_time, side) = (conditions.at, conditions.side());

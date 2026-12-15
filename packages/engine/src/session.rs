@@ -567,6 +567,9 @@ pub struct Session {
     /// What the rail island's check keeps over the run.
     #[cfg(feature = "island-check")]
     held: check::Held,
+    /// Each column's span over the run so far, which the rail island's rows hold it to.
+    #[cfg(feature = "rail-island")]
+    bars: island_rows::Bars,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -850,6 +853,8 @@ impl Session {
         let held = switches
             .as_ref()
             .map(|switches| Box::new(switches.start(&circuit, actives.cores(), &start.chips)));
+        #[cfg(feature = "rail-island")]
+        let bars = island_rows::Bars::new(&columns, &row);
         let accepted = Accepted {
             at: Time::ZERO,
             iterate: start.iterate,
@@ -922,6 +927,8 @@ impl Session {
             delivered: Time::ZERO,
             #[cfg(feature = "island-check")]
             held: check::Held::default(),
+            #[cfg(feature = "rail-island")]
+            bars,
         };
         session.state = session.solved(accepted, None);
         Ok(session)
@@ -1608,8 +1615,8 @@ impl Session {
     /// is solved from the last accepted step the way a row is, so at a row time it is that row.
     /// The integrals run from t = 0 to that time. Between steps they add the trapezoid from the
     /// accepted step to these values, and that piece is not stored. Inside a step the rail
-    /// island took, they add what a step of the island to `now` would: the trapezoid through
-    /// its rows and the members' departure from it.
+    /// island took, they add that step's own curve up to `now`: the lines between its rows and
+    /// the parabolas its pieces took, so a stop and the landing read one curve.
     ///
     /// Inside the edges a held restart flipped the guarded switches through, the columns are
     /// solved on full physics, as [`Self::edge_row`] says, as a row there would have been. When
@@ -1674,9 +1681,9 @@ impl Session {
 
     /// [`Self::probe`]'s values and integrals at `now`, after `accepted` and up to `next`, a step
     /// the rail island took: the step to `now` solved as [`Span::probe`] solves it, or the
-    /// landing itself at its own time, and its rows and departures read as a landing's are, on
-    /// a scratch solver. `None` where the island did not take `next`, or where neither solve
-    /// converges, so the probe reads as it does on any step.
+    /// landing itself at its own time, and the integrals the landing's own rows read up to
+    /// `now`, [`RowsInside::integrals_to`]. `None` where the island did not take `next`, or
+    /// where neither solve converges, so the probe reads as it does on any step.
     #[cfg(feature = "rail-island")]
     fn island_probe(
         &self,
@@ -1685,13 +1692,13 @@ impl Session {
         now: Time,
     ) -> Option<(Vec<Finite>, Vec<f64>)> {
         next.island?;
+        let inside = next.inside.as_ref()?;
         let circuit = &self.circuit;
         let cores = self.actives.cores();
         let from = next.from().unwrap_or(accepted);
         let solve = |start: &Iterate| {
             let mut solver = self.solver.scratch();
             let h = now.as_ps() - from.at.as_ps();
-            let budget = self.budget.row;
             let converged = attempt(
                 circuit,
                 &mut solver,
@@ -1700,7 +1707,7 @@ impl Session {
                 h,
                 start,
                 Formula::STEP,
-                budget,
+                self.budget.row,
             );
             let converged = converged.ok()?;
             let row = observe::row(
@@ -1710,85 +1717,19 @@ impl Session {
                 now,
                 Side::Before,
             );
-            Some((row.ok()?, converged, solver))
+            row.ok()
         };
-        let (values, converged, mut solver, fresh) = match now == next.at {
-            true => (
-                next.row.clone(),
-                next.converged.clone(),
-                self.solver.scratch(),
-                false,
-            ),
-            false => {
-                let (values, converged, solver) =
-                    solve(&from.iterate).or_else(|| solve(&next.converged.iterate))?;
-                (values, converged, solver, true)
-            }
+        let values = match now == next.at {
+            true => next.row.clone(),
+            false => solve(&from.iterate).or_else(|| solve(&next.converged.iterate))?,
         };
-        let (found, _) = island_rows::rows(
-            island_rows::Step {
-                circuit,
-                columns: &self.columns,
-                stores: &self.stores,
-                from,
-                cores,
-                to: (now, &converged),
-                budget: self.budget.row,
-            },
-            &mut solver,
-            fresh,
-            false,
-            &mut RunStats::default(),
-        );
-        let inside = match found {
-            island_rows::Found::Rows(inside) => inside,
-            island_rows::Found::Flipped(..) => unreachable!("rows that watch no level"),
-            // Rows that cannot carry the step to `now` leave it to plain BDF2's steps, as the
-            // run leaves a step its rows refuse.
-            island_rows::Found::Refused => return self.plain_probe(from, now, &mut solver),
-        };
+        let start = from.restart_row.as_ref().unwrap_or(&from.row);
+        let read = inside.integrals_to((from.at, start), (next.at, &next.row), now);
         let mut integrals = self.integrals.clone();
-        let mut left = (from.at, &from.restart_row.as_ref().unwrap_or(&from.row)[..]);
-        for (at, row) in &inside.rows {
-            trapezoid(&mut integrals, left, (*at, row));
-            left = (*at, row);
+        for (sum, by) in integrals.iter_mut().zip(read) {
+            *sum += by;
         }
-        trapezoid(&mut integrals, left, (now, &values));
-        inside.add_to(&mut integrals);
         Some((values, integrals))
-    }
-
-    /// [`Self::island_probe`]'s values and integrals at `now`, after `from`, where the island's
-    /// rows refuse the step there: the step taken in plain BDF2 steps on `solver`, and its
-    /// integrals the trapezoid through their rows. `None` where those steps fail.
-    #[cfg(feature = "rail-island")]
-    fn plain_probe(
-        &self,
-        from: &Accepted,
-        now: Time,
-        solver: &mut crate::mna::Solver,
-    ) -> Option<(Vec<Finite>, Vec<f64>)> {
-        let circuit = &self.circuit;
-        let mut integrals = self.integrals.clone();
-        let mut left = (
-            from.at,
-            from.restart_row.as_ref().unwrap_or(&from.row).clone(),
-        );
-        island_rows::plain(
-            (circuit, &self.stores),
-            from,
-            self.actives.cores(),
-            now,
-            solver,
-            (self.transient.max_step, self.budget.step),
-            |at, x| {
-                let row = observe::row(circuit, &self.columns, x, at, Side::Before).ok()?;
-                trapezoid(&mut integrals, (left.0, &left.1), (at, &row));
-                left = (at, row);
-                Some(())
-            },
-        )?;
-        Some((left.1, integrals))
     }
 
     /// The row at `at` inside the edges `left` says the guarded switches flipped through at the
@@ -2482,6 +2423,13 @@ impl Session {
                         match island_error.is_some() && levels == from.levels {
                             false => (None, None, None),
                             true => {
+                                let row = observe::row(
+                                    circuit,
+                                    &self.columns,
+                                    &converged.iterate.solution,
+                                    at,
+                                    Side::Before,
+                                );
                                 let (found, responses) = island_rows::rows(
                                     island_rows::Step {
                                         circuit,
@@ -2490,6 +2438,8 @@ impl Session {
                                         from,
                                         cores,
                                         to: (at, &converged),
+                                        row: row.as_deref().ok(),
+                                        bars: &self.bars,
                                         budget: self.budget.row,
                                     },
                                     &mut self.solver,
@@ -2558,6 +2508,13 @@ impl Session {
                         // may refuse as they may the whole step's.
                         #[cfg(feature = "rail-island")]
                         if island_error.is_some() {
+                            let row = observe::row(
+                                circuit,
+                                &self.columns,
+                                &converged.iterate.solution,
+                                located,
+                                Side::Before,
+                            );
                             let (found, _) = island_rows::rows(
                                 island_rows::Step {
                                     circuit,
@@ -2566,6 +2523,8 @@ impl Session {
                                     from,
                                     cores,
                                     to: (located, &converged),
+                                    row: row.as_deref().ok(),
+                                    bars: &self.bars,
                                     budget: self.budget.row,
                                 },
                                 &mut self.solver,
@@ -2820,6 +2779,10 @@ impl Session {
         self.stats.rating_iterations += rows.iterations;
         #[cfg(feature = "island-check")]
         self.held.widen(&landing.row);
+        #[cfg(feature = "rail-island")]
+        for row in (turns.iter().map(|(_, row)| &row[..])).chain([&landing.row[..]]) {
+            self.bars.widen(row);
+        }
         #[cfg(feature = "island-check")]
         if let Some(before) = &before {
             check::check(check::Fed {
@@ -2830,10 +2793,10 @@ impl Session {
                 from: &accepted,
                 cores: self.actives.cores(),
                 to: &landing,
-                inside: (turns, bent),
-                correction: inside.correction.as_deref(),
+                inside: &inside,
                 ratings: (before, &self.ratings),
                 held: &mut self.held,
+                grid: self.transient.grid,
                 max_step: self.transient.max_step,
                 budget: self.budget.step,
             });
@@ -2892,7 +2855,7 @@ impl Session {
             (accepted_at, left),
             (landing.at, &landing.row),
         );
-        // The members' closed form between the rows, which the trapezoid misses.
+        // What each column bends between the rows, which the trapezoid misses.
         #[cfg(feature = "rail-island")]
         inside.add_to(&mut self.integrals);
         self.stats.landings += 1;

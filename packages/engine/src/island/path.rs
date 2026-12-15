@@ -342,41 +342,6 @@ impl<'s> Path<'s> {
         Some((worst.0, split))
     }
 
-    /// How far each store's state integrates past the trapezoid through its values at `at_ps`,
-    /// ascending picoseconds from 0 to the step's end, in volt seconds. Each mode has the closed
-    /// form of [`modes::trapezoid_misses`] on each piece. `None` in the block form, for times
-    /// that do not ascend inside the step, or where a value is not finite.
-    pub(crate) fn departures(&self, at_ps: &[u64]) -> Option<Lanes> {
-        let Inner::Modes {
-            modes,
-            y0,
-            y1,
-            rate,
-            ..
-        } = &self.form
-        else {
-            return None;
-        };
-        let k = y0.len();
-        let ordered = at_ps.windows(2).all(|pair| pair[0] < pair[1]);
-        if !ordered || at_ps.last().is_some_and(|&last| last > self.h_ps) {
-            return None;
-        }
-        let mut miss = Lanes::filled(k);
-        for pair in at_ps.windows(2) {
-            let (a, span) = (seconds(pair[0]), seconds(pair[1] - pair[0]));
-            for m in 0..k {
-                let lambda = modes.lambda[m];
-                let (e, ramp, _) = shape(lambda, a);
-                let slope = e * y1[m] + ramp * rate[m];
-                let (on_slope, on_rate) = modes::trapezoid_misses(-lambda * span);
-                miss[m] += span * span * (on_slope * slope + span * on_rate * rate[m]);
-            }
-        }
-        let out = modes.to_stores(&miss);
-        out.iter().all(|v| v.is_finite()).then_some(out)
-    }
-
     /// Every extreme of `column` strictly inside the step, earliest first.
     pub(crate) fn extremes(&self, column: &Column) -> Option<Vec<Extreme>> {
         let read = self.reader(column)?;

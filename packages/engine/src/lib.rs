@@ -149,19 +149,16 @@ pub struct RunStats {
     #[cfg(feature = "rail-island")]
     pub inside_rows: u64,
     /// Steps the rail island took that landed, those that bent, and those whose integrals took
-    /// the members' departure from their trapezoid.
+    /// Simpson's correction between their rows.
     #[cfg(feature = "rail-island")]
     pub island_steps: u64,
     #[cfg(feature = "rail-island")]
     pub island_bent: u64,
     #[cfg(feature = "rail-island")]
     pub inside_corrected: u64,
-    /// Rounds of rows halfway between the rows of a rail island's step whose departure the
-    /// landing's linearized circuit could not carry to its integrals.
-    #[cfg(feature = "rail-island")]
-    pub inside_halved: u64,
-    /// Steps the rail island took whose rows could not bring their trapezoid to the members'
-    /// closed form, which were taken again in half, or at 1 ps with its stores on the formula.
+    /// Steps the rail island took whose rows could not be read, or that needed more rows than
+    /// a step may take, which were taken again in half, or at 1 ps with its stores on the
+    /// formula.
     #[cfg(feature = "rail-island")]
     pub island_refused: u64,
     /// How each of `iterations` solved its system: the memo of a linear circuit held it, it

@@ -5,7 +5,8 @@
 //! BDF2 does, or than the bound.
 //!
 //! The readings are each member's state at the landing, each column's least and greatest value
-//! over the rows the envelope folds, each column's integral, each current or power rating's
+//! over the rows the envelope folds, each column's integral over the step and over each
+//! interval between the run's stops inside it, each current or power rating's
 //! largest sample and its filter's reading after the step, and each watch's level, which must
 //! not flip inside a step the island lands with every level where it started.
 
@@ -14,15 +15,16 @@ use orbe_model::Time;
 use crate::active;
 use crate::chip;
 use crate::finite::Finite;
-use crate::lte::{Past, Stores};
+use crate::lte::{self, Past, Stores};
 use crate::mna::{Solution, Solver};
-use crate::name::{Quantity, Ref};
-use crate::newton::{ABSTOL, Circuit, Side, VNTOL};
+
+use crate::newton::{Circuit, Side};
 use crate::observe::{self, Columns};
 use crate::ratings::Ratings;
+use crate::step::Plan;
 
-use super::island_rows::{self, PLAIN};
-use super::{Accepted, Landing, attempt};
+use super::island_rows::{RowsInside, SPAN, ULPS, floor, last_bits};
+use super::{Accepted, Formula, Landing, attempt};
 
 /// How far apart the island's landing and plain BDF2's may be, over a member's tolerance and
 /// per tolerance of error plain BDF2's steps estimate they made between them. Each of them is
@@ -38,61 +40,18 @@ const FINE: u64 = 2000;
 /// are known: a capacitor's current on a step of picoseconds reads the rounding of its voltage.
 const COARSE: u64 = FINE / 4;
 
-/// The share of a column's span over the run so far by which its least or greatest value over
-/// a step, or its integral over the step per second of it, may differ: ten times the share of
-/// its range the island holds a member's departure from its chord to, room for a column that is
-/// a product of members, such as a power, which bends faster than either.
-const SPAN: f64 = 1e-3;
-
 /// The share of its limit by which a rating's largest sample over a step, or its filter's
 /// reading after it, may differ: a tenth of the 3 significant digits a rating is judged to.
 const RATING: f64 = 1e-4;
 
-/// A floor on each column in its own unit, the bar a reading is held to: 1 nV, the voltage
-/// Newton solves a node to, 1 pA, the current it solves a branch to, and 1 pW. A column that
-/// has moved less than that over the run reads its solve's error. One floor of 1 nV on every
-/// column let a current that missed by 10 nA of a 15 nA span pass.
-fn floor(reference: &Ref) -> f64 {
-    match reference {
-        Ref::Quantity(
-            _,
-            Quantity::Ib
-            | Quantity::Ic
-            | Quantity::Id
-            | Quantity::Iin
-            | Quantity::Iout
-            | Quantity::I,
-        ) => ABSTOL,
-        Ref::Quantity(_, Quantity::P) => 1e-12,
-        _ => VNTOL,
-    }
-}
-
 /// The share of a reading's own size it may differ by in rounding, summed over many rows.
 const ROUNDING: f64 = 1e-10;
 
-/// The last bits of each unknown a solve may leave off, in units in the last place: one in the
-/// island's solve and one in the equal steps'. A column read from unknowns far larger than
-/// itself reads their rounding: a diode's current behind 0.01 ohm between two nodes near 400 V
-/// moves in steps of 1.1e-11 A, past its 1 pA floor. A capacitor's current is its own unknown,
-/// but each solve reads it as its companion's conductance times its ends' voltages, so it is
-/// known no better than that conductance times their last place: on a Nano's 1 uF 3V3
-/// capacitor over a step of 2 ps, the island reads 2^-41 A at rest, where the equal steps read
-/// 0, and on a DevKitC-1's 10 uF capacitor across its 5 V USB supply the equal steps read
-/// 2.8e-11 A where the island reads 0.
-const ULPS: f64 = 2.0;
-
 /// The most a capacitor's companion conductance may be, over its capacitance, in either solve
-/// of a step of `h` seconds: the island's at most the trapezoid's `2 / h`, which it falls from
-/// to `1 / h` as the step grows past the island's time constants, and BDF2's `1.5 / h` on each
-/// of [`FINE`] equal steps.
-fn companion(h: f64) -> f64 {
-    (2.0_f64).max(1.5 * FINE as f64) / h
-}
-
-/// One unit in the last place of `v`.
-fn ulp(v: f64) -> f64 {
-    f64::from_bits(v.abs().to_bits() + 1) - v.abs()
+/// of a step of `total` ps, `h` seconds: the island's at most the trapezoid's `2 / h`, and
+/// BDF2's `1.5 / h` on each of the equal steps, at most one a picosecond.
+fn companion(total: u64, h: f64) -> f64 {
+    (2.0_f64).max(1.5 * FINE.min(total) as f64) / h
 }
 
 /// What the island's step fed its readers.
@@ -104,14 +63,14 @@ pub(super) struct Fed<'a> {
     pub(super) from: &'a Accepted,
     pub(super) cores: &'a [active::Core],
     pub(super) to: &'a Landing,
-    /// The rows inside the step the readers took, and whether it bent.
-    pub(super) inside: (&'a [(Time, Vec<Finite>)], bool),
-    /// What each column's integral took besides the trapezoid through the rows, in its unit
-    /// times seconds.
-    pub(super) correction: Option<&'a [f64]>,
+    /// The rows inside the step the readers took, whether it bent, and what each column's
+    /// integral took besides the trapezoid through them.
+    pub(super) inside: &'a RowsInside,
     /// The ratings before the step, and after it took the step's rows.
     pub(super) ratings: (&'a Ratings, &'a Ratings),
     pub(super) held: &'a mut Held,
+    /// The run's grid, the stops its integrals are read at.
+    pub(super) grid: u64,
     pub(super) max_step: u64,
     pub(super) budget: u32,
 }
@@ -225,10 +184,10 @@ pub(super) fn check(fed: Fed<'_>) {
         from,
         cores,
         to,
-        inside: (inside, bent),
-        correction,
+        inside: rows_inside,
         ratings: (before, after),
         held,
+        grid,
         max_step,
         budget,
     } = fed;
@@ -241,12 +200,13 @@ pub(super) fn check(fed: Fed<'_>) {
         (columns, stores),
         from,
         cores,
-        to,
+        to.at,
         &mut solver,
         (max_step, budget),
     ) else {
         return;
     };
+    let (inside, bent) = (&rows_inside.rows[..], rows_inside.bent);
     let start = from.restart_row.as_ref().unwrap_or(&from.row);
     let island_rows: Vec<(Time, Vec<Finite>)> = inside
         .iter()
@@ -263,9 +223,20 @@ pub(super) fn check(fed: Fed<'_>) {
         heat: after.heats(),
         ..read(start, &island_rows, before, (cores, chips), bent)
     };
-    for (area, by) in island.area.iter_mut().zip(correction.unwrap_or_default()) {
+    for (area, by) in
+        (island.area.iter_mut()).zip(rows_inside.correction.as_deref().unwrap_or_default())
+    {
         *area += by;
     }
+    let step = (circuit, (columns, stores), from, cores);
+    stops(
+        step,
+        (to, rows_inside, &plain.rows),
+        grid,
+        &mut solver,
+        held,
+        budget,
+    );
     let base = read(start, &plain.rows, before, (cores, chips), false);
     let h = (to.at.as_ps() - from.at.as_ps()) as f64 / 1e12;
     let limits = before.limits();
@@ -348,7 +319,7 @@ pub(super) fn check(fed: Fed<'_>) {
             (columns, stores),
             from,
             cores,
-            to,
+            to.at,
             &mut solver,
             (steps, budget),
         )
@@ -370,11 +341,22 @@ pub(super) fn check(fed: Fed<'_>) {
     };
     let rough = read(start, &coarse.rows, before, (cores, chips), true);
     let h = (to.at.as_ps() - from.at.as_ps()) as f64 * 1e-12;
-    let lsb = |x: &Solution, at: Time| last_bits(circuit, (columns, stores), x, (at, h));
-    let last: Vec<f64> = (lsb(&from.iterate.solution, from.at).iter())
-        .zip(&lsb(&landed.iterate.solution, to.at))
-        .map(|(a, b)| a.max(*b))
-        .collect();
+    // A value is known to the last bits of its unknowns, a capacitor's current through the
+    // larger of the two solves' companions. An integral is known to each end's last bits over
+    // the step, and a capacitor current's, which is the charge `C (v1 - v0)`, to `C` times its
+    // voltage's last place. The fine run's integral may drift by one last place of its states
+    // on each of its steps, as [`stops`] says.
+    let lsb = |ulps: f64, conductance: f64| {
+        let bits = |x: &Solution, at: Time| {
+            last_bits(circuit, (columns, stores), x, at, (ulps, conductance))
+        };
+        (bits(&from.iterate.solution, from.at).iter())
+            .zip(&bits(&landed.iterate.solution, to.at))
+            .map(|(a, b)| a.max(*b))
+            .collect::<Vec<f64>>()
+    };
+    let (last, charge) = (lsb(ULPS, companion(total, h)), lsb(ULPS, 1.0 / h));
+    let drift = lsb(1.0, FINE.min(total) as f64 / h);
     for apart in apart {
         let column = match apart.pick {
             Pick::Least(c) => Some((c, 0, truth.least[c], 1.0)),
@@ -384,7 +366,11 @@ pub(super) fn check(fed: Fed<'_>) {
         };
         let known = (reads(apart.pick, &truth) - reads(apart.pick, &rough)).abs();
         if let Some((c, k, fine_value, per)) = column {
-            let known = known + last[c] * per;
+            let known = known
+                + match apart.pick {
+                    Pick::Area(_) => (charge[c] + drift[c]) * per,
+                    _ => last[c],
+                };
             let island_off = (apart.island - fine_value).abs();
             if island_off <= AGREE * (apart.plain - fine_value).abs() + known {
                 continue;
@@ -452,46 +438,247 @@ pub(super) fn check(fed: Fed<'_>) {
     }
 }
 
-/// How far each column moves when every unknown of `x` moves by [`ULPS`] in its last place,
-/// as far as its sign pattern over the unknowns can move it: a column is known no better than
-/// the unknowns it is read from. A capacitor's current, at `at` on the island's step of `h`
-/// seconds, takes the last place of its companion's current, as [`ULPS`] says. Each pattern
-/// flips the sign on the unknowns whose index has one bit set, so any two unknowns move apart in
-/// one of them.
-fn last_bits(
-    circuit: &Circuit,
-    (columns, stores): (&Columns, &Stores),
-    x: &Solution,
-    (at, h): (Time, f64),
-) -> Vec<f64> {
-    let Ok(row) = observe::row(circuit, columns, x, at, Side::Before) else {
-        return vec![0.0; columns.refs().len()];
-    };
-    let mut last: Vec<f64> = x.components().iter().map(|&v| ulp(v)).collect();
-    for (branch, farad, volts) in stores.capacitors(x) {
-        last[branch] = last[branch].max(farad * companion(h) * ulp(volts));
+/// The most stops inside one step the check reads. A step with more reads that many, spread
+/// evenly over them.
+const MOST_STOPS: usize = 64;
+
+/// The run's stops inside the island's step, one each `grid` ps, read as a live session reads
+/// one, [`probe`]: each column's integral from one stop to the next, the step's ends included,
+/// is what a run's integrals read over a grid interval. It is held to the column's bar over the
+/// interval, against Simpson's rule through rows solved at the interval's ends and middle, and
+/// where the two differ, against [`FINE`] equal steps over the step, or within [`AGREE`] times
+/// as far from them as `plain`'s rows read it, as [`check`] holds the step. A store the island
+/// does not take is stepped by BDF2 inside the island's step as plain BDF2 steps it, to its own
+/// tolerance: a Nano's reset capacitor, 100 nF from DTR to RESET, decays over 1 ms, and BDF2
+/// lands a step of 1 ms on it 0.9 uV from the equal steps, 40 times the bar of a RESET that
+/// spans 21 uV. A stop whose step does not converge leaves the step unchecked.
+fn stops(
+    step: Over<'_>,
+    (landing, inside, plain): (&Landing, &RowsInside, &[(Time, Vec<Finite>)]),
+    grid: u64,
+    solver: &mut Solver,
+    held: &mut Held,
+    budget: u32,
+) {
+    let (circuit, (columns, stores), from, cores) = step;
+    let to = landing.at;
+    let (start, end) = (from.at.as_ps(), to.as_ps());
+    let first = (start / grid + 1) * grid;
+    let mut times: Vec<u64> = (first..end).step_by(grid as usize).collect();
+    if times.len() > MOST_STOPS {
+        let n = times.len();
+        times = (0..MOST_STOPS).map(|k| times[k * n / MOST_STOPS]).collect();
     }
-    let x = x.components();
-    let mut most = vec![0.0f64; row.len()];
-    let bits = usize::BITS - x.len().leading_zeros();
-    for bit in 0..=bits {
-        let moved: Vec<f64> = (x.iter().zip(&last).enumerate())
-            .map(|(k, (&v, &last))| {
-                let sign = match bit < bits && k >> bit & 1 == 1 {
-                    true => -1.0,
-                    false => 1.0,
-                };
-                v + sign * ULPS * last
-            })
-            .collect();
-        if let Ok(read) = observe::row(circuit, columns, &Solution::from(moved), at, Side::Before) {
-            for ((most, a), b) in most.iter_mut().zip(&read).zip(&row) {
-                *most = most.max((a.get() - b.get()).abs());
+    if times.is_empty() {
+        return;
+    }
+    let begin = from.restart_row.as_ref().unwrap_or(&from.row);
+    let n = begin.len();
+    let read = |at: u64| {
+        let ends = ((from.at, &begin[..]), (to, &landing.row[..]));
+        probe(step, (inside, ends), Time::from_ps(at), solver, budget)
+    };
+    // Each stop's row and each column's integral since `from`, the step's ends included.
+    let mut points = vec![(start, begin.clone(), vec![0.0; n])];
+    for &at in &times {
+        let Some((row, area)) = read(at) else {
+            return;
+        };
+        points.push((at, row, area));
+    }
+    let area = inside.integrals_to((from.at, begin), (to, &landing.row), to);
+    let area = area.iter().map(|a| a / 1e12).collect();
+    points.push((end, landing.row.clone(), area));
+    let refs = columns.refs();
+    let bar = |c: usize| SPAN * held.span(c) + floor(&refs[c]);
+    // Each interval and column whose integral the island reads further from Simpson's rule
+    // than the bar, with the island's integral.
+    let mut apart = Vec::new();
+    for (p, pair) in points.windows(2).enumerate() {
+        let ((a, left, before), (b, right, after)) = (&pair[0], &pair[1]);
+        let len = (b - a) as f64 / 1e12;
+        let middle = match b - a >= 2 {
+            true => match read(a + (b - a) / 2) {
+                Some((row, _)) => Some(row),
+                None => return,
+            },
+            false => None,
+        };
+        for c in 0..n {
+            let (l, r) = (left[c].get(), right[c].get());
+            let rule = match &middle {
+                Some(m) => len / 6.0 * (l + 4.0 * m[c].get() + r),
+                None => len * 0.5 * (l + r),
+            };
+            let island = after[c] - before[c];
+            // The island's integral over the interval is the difference of two sums since the
+            // step's start, each rounded once on each of its terms.
+            let sums = inside.terms() as f64 * f64::EPSILON * (before[c].abs() + after[c].abs());
+            let rounding = ROUNDING * island.abs().max(rule.abs()) + sums;
+            if (island - rule).abs() > bar(c) * len + rounding {
+                apart.push((p, c, island, sums));
             }
         }
     }
-    most
+    if apart.is_empty() {
+        return;
+    }
+    let run = |steps, solver: &mut Solver| {
+        equal(
+            circuit,
+            (columns, stores),
+            from,
+            cores,
+            to,
+            solver,
+            (steps, budget),
+        )
+    };
+    let (Some(fine), Some(coarse)) = (run(FINE, solver), run(COARSE, solver)) else {
+        return;
+    };
+    let at = |rows: &[(Time, Vec<Finite>)]| {
+        let times: Vec<u64> = points.iter().map(|(at, ..)| *at).collect();
+        intervals((from.at, begin), rows, &times)
+    };
+    let (truth, rough, plain) = (at(&fine.rows), at(&coarse.rows), at(plain));
+    let landing = &fine.end;
+    // Each of the fine run's steps, `fine_h` seconds, rounds its states to their last place and
+    // carries that into the next step.
+    let fine_h = (end - start) as f64 / FINE.min(end - start) as f64 / 1e12;
+    for (p, c, island, sums) in apart {
+        let (a, b) = (points[p].0, points[p + 1].0);
+        let len = (b - a) as f64 / 1e12;
+        let (fine_value, rough_value) = (truth[p + 1][c], rough[p + 1][c]);
+        let plain = plain[p + 1][c];
+        // A capacitor current's integral over the interval is its charge, which the island's
+        // ends know to `C` times their voltage's last place. The fine run's may drift by that
+        // much on each of its steps in the interval: a 200 uF rail at 48 V that moves 1.7 of
+        // its last places on each step of 50 ps drifts 0.36 of one a step.
+        let bits = |x: &Solution, at: Time, (ulps, h): (f64, f64)| {
+            last_bits(circuit, (columns, stores), x, at, (ulps, 1.0 / h))[c] * len
+        };
+        let charge =
+            bits(&from.iterate.solution, from.at, (ULPS, len)).max(bits(landing, to, (ULPS, len)));
+        let drift = bits(&from.iterate.solution, from.at, (1.0, fine_h)).max(bits(
+            landing,
+            to,
+            (1.0, fine_h),
+        ));
+        let known = (fine_value - rough_value).abs() + charge + drift + sums;
+        let island_off = (island - fine_value).abs();
+        let plain_off = (plain - fine_value).abs();
+        if island_off <= AGREE * plain_off + known {
+            continue;
+        }
+        let rounding = ROUNDING * island.abs().max(fine_value.abs());
+        let excess = (island_off - rounding - known) / len - floor(&refs[c]);
+        let worst = &mut held.worst[c][2];
+        if worst.as_ref().is_none_or(|(was, _)| excess > *was) {
+            let what = format!(
+                "the island's step from {:?} to {to:?} reads integral {:?} over the interval \
+                 from {a} ps to {b} ps {island}, {island_off} from {FINE} equal steps' \
+                 {fine_value}, where plain BDF2 reads {plain}",
+                from.at, refs[c],
+            );
+            *worst = Some((excess, what));
+        }
+    }
 }
+
+/// The island's reading at a stop `at` inside its step from `from`, as a live session takes
+/// it, [`super::Session::island_probe`]: its row there, solved on the step to `at`, and each
+/// column's integral since `from`, in its unit times seconds, that the step's rows `inside`
+/// read up to `at`, between the step's `ends`. `None` where the step to `at` does not converge.
+fn probe(
+    (circuit, (columns, _), from, cores): Over<'_>,
+    (inside, (start, end)): (&RowsInside, ((Time, &[Finite]), (Time, &[Finite]))),
+    at: Time,
+    solver: &Solver,
+    budget: u32,
+) -> Option<(Vec<Finite>, Vec<f64>)> {
+    let mut scratch = solver.scratch();
+    let total = at.as_ps() - from.at.as_ps();
+    let converged = attempt(
+        circuit,
+        &mut scratch,
+        from,
+        cores,
+        total,
+        &from.iterate,
+        Formula::STEP,
+        budget,
+    )
+    .ok()?;
+    let values = observe::row(
+        circuit,
+        columns,
+        &converged.iterate.solution,
+        at,
+        Side::Before,
+    );
+    let area = inside.integrals_to(start, end, at);
+    Some((values.ok()?, area.iter().map(|a| a / 1e12).collect()))
+}
+
+/// Each column's integral of the line through `rows` after `start`, in its unit times seconds,
+/// over each interval up to each of `times`, from `start` or the time before, earliest first,
+/// none past the last row. Each is summed over its own interval, not read as the difference of
+/// two sums since `start`, so it carries the rounding of its own rows alone.
+fn intervals(
+    start: (Time, &[Finite]),
+    rows: &[(Time, Vec<Finite>)],
+    times: &[u64],
+) -> Vec<Vec<f64>> {
+    let mut area = vec![0.0; start.1.len()];
+    let mut out = Vec::with_capacity(times.len());
+    let mut times = times.iter().peekable();
+    let mut left = (start.0.as_ps(), start.1);
+    for (at, row) in rows {
+        let right = at.as_ps();
+        // Where the interval since the last time starts inside this row's piece.
+        let mut since = left.0;
+        while let Some(&&t) = times.peek()
+            && t <= right
+        {
+            let span = (right - left.0).max(1) as f64;
+            let line = |c: usize, t: u64| {
+                let (l, r) = (left.1[c].get(), row[c].get());
+                l + (t - left.0) as f64 / span * (r - l)
+            };
+            let h = (t - since) as f64 / 1e12;
+            let piece = (area.iter().enumerate())
+                .map(|(c, area)| area + h * 0.5 * (line(c, since) + line(c, t)))
+                .collect();
+            out.push(piece);
+            area.iter_mut().for_each(|a| *a = 0.0);
+            since = t;
+            times.next();
+        }
+        let h = (right - since) as f64 / 1e12;
+        let span = (right - left.0).max(1) as f64;
+        for (c, area) in area.iter_mut().enumerate() {
+            let (l, r) = (left.1[c].get(), row[c].get());
+            let from = l + (since - left.0) as f64 / span * (r - l);
+            *area += h * 0.5 * (from + r);
+        }
+        left = (right, row);
+    }
+    while times.next().is_some() {
+        out.push(std::mem::take(&mut area));
+        area = vec![0.0; start.1.len()];
+    }
+    out
+}
+
+/// What a step is taken over: the circuit, its columns and stores, the accepted point it starts
+/// from, and the cores.
+type Over<'a> = (
+    &'a Circuit,
+    (&'a Columns, &'a Stores),
+    &'a Accepted,
+    &'a [active::Core],
+);
 
 /// The readings of `rows` after `start`: each column's least and greatest value and its
 /// trapezoid, each rating's largest sample, `start`'s included, and each sustained rating's reading after `before`
@@ -538,14 +725,14 @@ fn read(
 }
 
 /// The island's step taken again in plain BDF2 steps, each held to its tolerance as every step
-/// is, as the session would have stepped it with no island, [`island_rows::plain`]. `None`
+/// is, as the session would have stepped it with no island, [`plain_steps`]. `None`
 /// where a step of 1 ps cannot converge or is over its tolerance.
 fn plain(
     circuit: &Circuit,
     (columns, stores): (&Columns, &Stores),
     from: &Accepted,
     cores: &[active::Core],
-    to: &Landing,
+    to: Time,
     solver: &mut Solver,
     (max_step, budget): (u64, u32),
 ) -> Option<Run> {
@@ -555,11 +742,11 @@ fn plain(
         flipped: false,
         made: 1.0,
     };
-    let (end, made) = island_rows::plain(
+    let (end, made) = plain_steps(
         (circuit, stores),
         from,
         cores,
-        to.at,
+        to,
         solver,
         (max_step, budget),
         |at, x| landed(&mut run, circuit, columns, from, (at, x)),
@@ -576,11 +763,11 @@ fn equal(
     (columns, stores): (&Columns, &Stores),
     from: &Accepted,
     cores: &[active::Core],
-    to: &Landing,
+    to: Time,
     solver: &mut Solver,
     (steps, budget): (u64, u32),
 ) -> Option<Run> {
-    let total = to.at.as_ps() - from.at.as_ps();
+    let total = to.as_ps() - from.at.as_ps();
     let steps = steps.min(total);
     let mut run = Run {
         rows: Vec::new(),
@@ -617,6 +804,85 @@ fn equal(
     }
     run.end = fine.iterate.solution;
     Some(run)
+}
+
+/// Plain BDF2 for every store, the rail island's too.
+const PLAIN: Formula = Formula {
+    euler: false,
+    plain: true,
+};
+
+/// The step from `from` to `to` taken in plain BDF2 steps on `solver`, each held to its
+/// tolerance as every step is, as the session would have stepped it with no island: from a
+/// restart's first step after an edge, and otherwise from the whole step, which its error cuts.
+/// `landed` takes each landing, and ends the steps with `None`. Gives the last solution and the
+/// sum of the steps' errors over their tolerances. `None` where a step of 1 ps cannot converge
+/// or is over its tolerance.
+fn plain_steps(
+    (circuit, stores): (&Circuit, &Stores),
+    from: &Accepted,
+    cores: &[active::Core],
+    to: Time,
+    solver: &mut Solver,
+    (max_step, budget): (u64, u32),
+    mut landed: impl FnMut(Time, &Solution) -> Option<()>,
+) -> Option<(Solution, f64)> {
+    let end = to.as_ps();
+    let mut made = 0.0;
+    let mut at = from.clone();
+    let mut h = match from.restart_row {
+        Some(_) => Plan::RESTART.h,
+        None => end - from.at.as_ps(),
+    };
+    while at.at.as_ps() < end {
+        let step = h.min(end - at.at.as_ps());
+        let tried = attempt(
+            circuit,
+            solver,
+            &at,
+            cores,
+            step,
+            &at.iterate,
+            PLAIN,
+            budget,
+        );
+        let Ok(converged) = tried else {
+            if step == 1 {
+                return None;
+            }
+            h = (step / 4).max(1);
+            continue;
+        };
+        let error = lte::error(
+            stores,
+            &at.past,
+            at.at,
+            &at.iterate.solution,
+            step,
+            (&converged.iterate.solution, &converged.moved),
+            &at.ranges,
+        );
+        if error.ratio > 1.0 {
+            if step == 1 {
+                return None;
+            }
+            h = Plan::rejected(step, error.ratio, error.order).h;
+            continue;
+        }
+        made += error.ratio;
+        h = Plan::accepted(step, error.ratio, error.order, max_step).h;
+        let past = std::mem::replace(&mut at.past, Past::Start);
+        at.past = past.advance(
+            at.at,
+            at.iterate.solution.clone(),
+            step.saturating_mul(2) >= h,
+        );
+        at.ranges = at.ranges.with(stores, &converged.iterate.solution);
+        at.at = Time::from_ps(at.at.as_ps() + step);
+        at.iterate = converged.iterate;
+        landed(at.at, &at.iterate.solution)?;
+    }
+    Some((at.iterate.solution, made))
 }
 
 /// A step of `run` landed at `at` on `x`: its row, and whether a watch reads other than at the
