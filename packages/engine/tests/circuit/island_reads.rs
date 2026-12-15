@@ -253,6 +253,42 @@ fn a_regulator_in_dropout_reads_its_ground_current() {
     assert_holds(&netlist, true);
 }
 
+/// 5 V into 2 mF through 0.05 ohm that falls to 0 V at 1 ms, powering through 10 kohm an
+/// op-amp that follows 1 V into 10 kohm. As the rail decays its output falls out of the
+/// follower onto the rail, and the share of its output current its supply carries, a
+/// nonlinear current of its pins, moves its supply pin's voltage.
+#[test]
+fn an_op_amp_on_a_falling_rail_reads_its_supply_current() {
+    let reference = json!({
+        "name": "vref", "kind": "voltage_source", "pins": { "p": "inp", "n": "gnd" },
+        "voltage": val(1.0, "V"),
+    });
+    let op_amp = json!({
+        "name": "u1", "kind": "op_amp",
+        "pins": { "in_p": "inp", "in_n": "out", "out": "out", "vcc": "vcc", "gnd": "gnd" },
+        "input_headroom": val(0.0, "V"), "gain_bandwidth": val(1e6, "Hz"),
+        "slew_rate": val(1e6, "V/s"), "open_loop_gain": val(1e5, "1"),
+        "input_bias_current": val(1.5e-8, "A"), "swing_high": val(0.0025, "V"),
+        "swing_low": val(0.051, "V"), "output_resistance": val(30.0, "ohm"),
+        "short_circuit_current": val(0.04, "A"), "supply_current": val(1.05e-4, "A"),
+    });
+    let parts = vec![
+        falling(5.0),
+        resistor("r_load", "src", "rail", 0.05),
+        capacitor("c1", "rail", 2e-3),
+        resistor("r_sense", "rail", "vcc", 1e4),
+        reference,
+        op_amp,
+        resistor("r_out", "out", "gnd", 1e4),
+    ];
+    let netlist = netlist(
+        &["src", "rail", "vcc", "inp", "out"],
+        parts,
+        (5 * MS, 2 * MS, 50 * US),
+    );
+    assert_holds(&netlist, true);
+}
+
 /// 5 V onto 100 uF through 1 ohm at 1 ms, in steps of up to 5 ms: the charge, 100 us long, is
 /// inside one step, and a session that stops inside it reads each column's integral there.
 #[test]
