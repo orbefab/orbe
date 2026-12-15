@@ -32,6 +32,13 @@ fn capacitor(name: &str, a: &str, farad: f64) -> Value {
     })
 }
 
+/// A capacitor from `a` to ground that starts at `volts`.
+fn charged(name: &str, a: &str, farad: f64, volts: f64) -> Value {
+    let mut part = capacitor(name, a, farad);
+    part["initial"] = val(volts, "V");
+    part
+}
+
 /// A source on `src` that starts at `initial` and steps to each level at its time.
 fn steps(initial: f64, events: &[(u64, f64)]) -> Value {
     let events: Vec<Value> = (events.iter())
@@ -226,6 +233,39 @@ fn assert_holds(netlist: &Value, integrals: bool) {
         "integrals: {:?}",
         &misses[..misses.len().min(5)]
     );
+}
+
+/// Holds each grid interval's integral of `netlist` to the bar against the reference, with the
+/// rail island on.
+fn assert_island_integrals_hold(netlist: &Value) {
+    if !cfg!(feature = "rail-island") {
+        return;
+    }
+    let reference = run(&fine(netlist));
+    let reference = reference.trace().unwrap();
+    let times = reference.time();
+    let island = integrals(netlist, times);
+    let plain = integrals(&fine(netlist), times);
+    let misses = integral_misses(&island, &plain, reference);
+    assert!(
+        misses[0].0 <= 1.0,
+        "integrals: {:?}",
+        &misses[..misses.len().min(5)]
+    );
+}
+
+/// An op-amp of 10 MHz on `vcc` with inputs `inp` and `inn`, driving `out`, that draws no
+/// input current.
+fn follower(name: &str, (inp, inn, out): (&str, &str, &str)) -> Value {
+    json!({
+        "name": name, "kind": "op_amp",
+        "pins": { "in_p": inp, "in_n": inn, "out": out, "vcc": "vcc", "gnd": "gnd" },
+        "input_headroom": val(0.0, "V"), "gain_bandwidth": val(1e7, "Hz"),
+        "slew_rate": val(1e8, "V/s"), "open_loop_gain": val(1e6, "1"),
+        "input_bias_current": val(0.0, "A"), "swing_high": val(0.0025, "V"),
+        "swing_low": val(0.051, "V"), "output_resistance": val(1.0, "ohm"),
+        "short_circuit_current": val(0.04, "A"), "supply_current": val(1.05e-4, "A"),
+    })
 }
 
 /// Holds `netlist` as [`assert_holds`] does with its integrals, with the rail island on. Plain
@@ -486,4 +526,175 @@ fn a_load_step_at_the_current_limit_reads_its_integrals() {
     let rl2 = parts.iter_mut().find(|part| part["name"] == "rl2").unwrap();
     rl2["resistance"]["value"] = json!(2.8);
     assert_holds(&netlist, cfg!(feature = "rail-island"));
+}
+
+/// 48 V behind 50 mohm onto 200 uF, bled through 10 ohm from 0.1 F at 48.05 V, beside 2 uF
+/// that falls from 5 V through 1 ohm. A source's current behind 50 mohm moves 20 A per volt
+/// of the rail's last place, so its rows carry that rounding into each integral.
+#[test]
+fn a_48_v_rail_behind_50_mohm_reads_its_integrals() {
+    let parts = vec![
+        source("v0", "src0", 0.0),
+        resistor("rs0", "src0", "r0", 1.0),
+        charged("c0", "r0", 2e-6, 5.0),
+        source("v1", "src1", 48.0),
+        resistor("rs1", "src1", "r1", 0.05),
+        charged("c1", "r1", 2e-4, 48.0002487562189),
+        charged("c2", "r2", 0.1, 48.05),
+        resistor("rbleed", "r2", "r1", 10.0),
+    ];
+    let nets = ["src0", "r0", "src1", "r1", "r2"];
+    let netlist = netlist(&nets, parts, (MS, MS, 5 * US));
+    assert_island_integrals_hold(&netlist);
+}
+
+/// 5 V into 100 uF through 1 kohm, held toward 5 V through 1 kohm, whose source falls to 0 V
+/// at 1 ms, in steps of up to 2 ms, read every 10 us. Each resistor's power is the square of a
+/// current that decays on one line inside a step, and each stop reads its integral there.
+#[test]
+fn a_stop_inside_a_2_ms_step_reads_a_resistor_s_power() {
+    let parts = vec![
+        source("v_ref", "v5", 5.0),
+        steps(5.0, &[(MS, 0.0)]),
+        resistor("r1", "src", "nf", 1000.0),
+        charged("c1", "nf", 1e-4, 5.0),
+        resistor("r2", "nf", "v5", 1000.0),
+    ];
+    let netlist = netlist(&["v5", "src", "nf"], parts, (5 * MS, 2 * MS, 10 * US));
+    assert_holds(&netlist, true);
+}
+
+/// 48 V at 1 ms behind 10 mohm onto 1 mF, divided by 1 Mohm and 13.2 kohm into a follower on
+/// 10 V that drives 10 uF through 1 ohm. The follower carries the rail's voltage into its
+/// output and nothing back, so the island's `Y` couples the 10 uF rail to the 1 mF one but not
+/// the other way, 9.2e-4 of its diagonal. With `island-check` each step is held to equal
+/// steps.
+#[test]
+fn a_follower_that_reads_a_rail_one_way_holds_each_step() {
+    let parts = vec![
+        source("vcc_src", "vcc", 10.0),
+        steps(0.0, &[(MS, 48.0), (3 * MS, 0.0)]),
+        resistor("rs0", "src", "r0", 0.01),
+        capacitor("c0", "r0", 1e-3),
+        resistor("rdiv_t", "r0", "inp", 1e6),
+        resistor("rdiv_b", "inp", "gnd", 13171.225937183384),
+        follower("u1", ("inp", "out", "out")),
+        resistor("r_ser", "out", "r1", 1.0),
+        capacitor("c1", "r1", 1e-5),
+        resistor("r_ld", "r1", "gnd", 100.0),
+    ];
+    let nets = ["vcc", "src", "r0", "inp", "out", "r1"];
+    let netlist = netlist(&nets, parts, (5 * MS, 2 * MS, 50 * US));
+    assert_holds(&netlist, true);
+}
+
+/// Two followers about 5 V, the first carrying a 100 uF rail into 10 uF, the second
+/// inverting the 10 uF rail back into the 100 uF one, so the island's `Y` couples the two rails
+/// with opposite signs either way.
+#[test]
+fn two_followers_coupled_opposite_ways_hold_each_step() {
+    let parts = vec![
+        source("vcc_src", "vcc", 10.0),
+        source("vmid_src", "vmid", 5.0),
+        steps(5.0, &[(MS, 6.0), (3 * MS, 4.0)]),
+        resistor("rs0", "src", "r0", 1.0),
+        charged("c0", "r0", 1e-4, 5.0),
+        resistor("rd1_t", "r0", "inp1", 1e6),
+        resistor("rd1_b", "inp1", "vmid", 400.0),
+        follower("u1", ("inp1", "out1", "out1")),
+        resistor("rser1", "out1", "r1", 1.0),
+        charged("c1", "r1", 1e-5, 5.0),
+        resistor("rld1", "r1", "vmid", 100.0),
+        resistor("rin2", "r1", "inn2", 1e6),
+        resistor("rf2", "inn2", "out2", 400.0),
+        follower("u2", ("vmid", "inn2", "out2")),
+        resistor("rser2", "out2", "r0", 1.0),
+    ];
+    let nets = [
+        "vcc", "vmid", "src", "r0", "inp1", "out1", "r1", "inn2", "out2",
+    ];
+    let netlist = netlist(&nets, parts, (5 * MS, 2 * MS, 50 * US));
+    assert_holds(&netlist, true);
+}
+
+/// 5 V at 10 ns behind 0.2 ohm onto 1 pF, 0.2 ps, clamped by a diode to 4.35 V behind
+/// 10 mohm. The rail charges in under a picosecond onto the clamp and never past it, so the
+/// clamp's current rises to where it settles and no further. BDF2 at 1 ps, five time constants,
+/// rings past it to 82 mA, and swings the capacitor's power below zero.
+#[test]
+fn a_rail_faster_than_a_picosecond_charges_onto_its_clamp_without_ringing() {
+    if !cfg!(feature = "rail-island") {
+        return;
+    }
+    let parts = vec![
+        steps(0.0, &[(10_000, 5.0)]),
+        resistor("ra0", "src", "r0", 0.2),
+        capacitor("ca0", "r0", 1e-12),
+        source("vcl_src", "vcl", 4.35),
+        diode("r0", "vcl", 0.01),
+    ];
+    let netlist = netlist(&["src", "r0", "vcl"], parts, (30_000, 10_000, 1_000));
+    let results = run(&netlist);
+    let trace = results.trace().unwrap();
+    let column = |name: &str| {
+        let mut names = trace.columns().iter().map(|c| c.to_string());
+        names.position(|c| c.ends_with(name)).unwrap()
+    };
+    let (d1, ca0) = (column("d1.i"), column("ca0.p"));
+    let settled = *trace.column(d1).last().unwrap();
+    let most = trace
+        .max_column(d1)
+        .iter()
+        .copied()
+        .fold(f64::MIN, f64::max);
+    assert!(most <= settled * (1.0 + 1e-3), "{most} past {settled}");
+    let least = trace
+        .min_column(ca0)
+        .iter()
+        .copied()
+        .fold(f64::MAX, f64::min);
+    assert!(least >= -1e-12, "{least}");
+}
+
+/// 5 V at 10 ms behind 0.2 ohm onto eight rails from 3 mF behind 1 ohm to 781 pF behind
+/// 1.28 kohm, with a diode from 0.52 V onto the largest. The diode turns off as that rail rises
+/// past it inside the island's steps, so some are refused and taken again. A refused step solves
+/// at most eight rows by Newton's method first, so the run costs about what plain BDF2 does,
+/// 3,297 iterations, where taking such steps again in ever smaller halves cost 20,169.
+#[cfg(feature = "rail-island")]
+#[test]
+fn eight_rails_whose_steps_are_refused_cost_about_what_plain_steps_do() {
+    let mut parts = vec![
+        source("vcc_src", "vcc", 5.0),
+        steps(0.0, &[(10 * MS, 5.0)]),
+        resistor("r_src", "src", "bus", 0.2),
+    ];
+    let rails = [
+        (1.0, 3e-3),
+        (20.0, 5e-5),
+        (40.0, 7.499999999999999e-6),
+        (80.0, 1.25e-6),
+        (160.0, 1.875e-7),
+        (320.0, 3.1250000000000005e-8),
+        (640.0, 4.6875e-9),
+        (1280.0, 7.8125e-10),
+    ];
+    for (k, (ohm, farad)) in rails.into_iter().enumerate() {
+        let rail = format!("r{k}");
+        parts.push(resistor(&format!("ra{k}"), "bus", &rail, ohm));
+        parts.push(capacitor(&format!("ca{k}"), &rail, farad));
+    }
+    parts.push(source("vcl_src", "vcl", 0.52));
+    parts.push(diode("vcl", "r0", 0.01));
+    let nets = [
+        "vcc", "src", "bus", "vcl", "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7",
+    ];
+    let netlist = netlist(&nets, parts, (30 * MS, 20 * MS, 200 * US));
+    let netlist = orbe_engine::netlist::parse(netlist.to_string().as_bytes()).unwrap();
+    let (_, stats) = orbe_engine::simulate_stats(&netlist);
+    let iterations = stats.iterations + stats.inside_iterations;
+    assert!(
+        iterations <= 2 * 3_297,
+        "{iterations} iterations: {stats:?}"
+    );
 }
