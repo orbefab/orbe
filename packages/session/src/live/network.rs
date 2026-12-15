@@ -22,6 +22,46 @@ pub(super) struct Log {
     lines: Vec<(u64, String)>,
 }
 
+/// The network's lines since `open`, as `step` lists them and `network contains` searches
+/// them, each with the time of its row. A line's index counts from 0 at `open`, and the session
+/// keeps every line, so an index names the same line for the whole run.
+#[derive(Clone, Debug, Default)]
+pub struct NetworkLines<'a> {
+    read: &'a [(u64, String)],
+    /// The lines of rows the engine made since the session last read them.
+    pending: Vec<(u64, String)>,
+}
+
+impl NetworkLines<'_> {
+    /// How many lines there are.
+    pub fn len(&self) -> u64 {
+        (self.read.len() + self.pending.len()) as u64
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The lines from index `from` up to `to`, each with the time of its row in ps.
+    pub fn range(&self, from: u64, to: u64) -> impl Iterator<Item = (u64, &str)> {
+        (self.read.iter().chain(&self.pending))
+            .skip(from as usize)
+            .take(to.saturating_sub(from) as usize)
+            .map(|(at_ps, text)| (*at_ps, text.as_str()))
+    }
+}
+
+#[cfg(test)]
+impl<'a> NetworkLines<'a> {
+    /// Lines that are all read, for a test.
+    pub(crate) fn of(read: &'a [(u64, String)]) -> Self {
+        NetworkLines {
+            read,
+            pending: Vec::new(),
+        }
+    }
+}
+
 /// How the network's rows name things: each station by the scene part of the chip whose radio
 /// holds it, the access point by its scene name.
 pub(super) struct Names {
@@ -88,6 +128,17 @@ impl Log {
         engine
             .network_since(self.read)
             .map_or(&[], |(rows, _)| rows)
+    }
+
+    /// Every line so far, with the ones the engine made since the last drain, as a page reads
+    /// them.
+    pub(super) fn view<'s>(&'s self, engine: &Session, names: &Names) -> NetworkLines<'s> {
+        NetworkLines {
+            read: &self.lines,
+            pending: (self.pending(engine).iter())
+                .filter_map(|row| Some((row.row.at.as_ps(), line(row, names)?)))
+                .collect(),
+        }
     }
 
     /// Every line so far, with the ones the engine made since the last drain.
@@ -278,6 +329,11 @@ const PATHS: &str = "network, network.time, network.aps.<name>, network.aps.<nam
 impl Open {
     fn network_map(&self) -> Result<&NetworkMap, Error> {
         self.refs.network.as_ref().ok_or_else(no_network)
+    }
+
+    /// Every network line since `open`, as a page reads them.
+    pub(super) fn network_lines(&self) -> NetworkLines<'_> {
+        self.network.view(&self.engine, &self.network_names)
     }
 
     /// Reads the network's lines since the last call, as changes.

@@ -3,7 +3,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test } from "vitest";
-import { Card, DRAG_PX } from "./cards";
+import { Card, DRAG_PX, NetworkBody } from "./cards";
+import { NETWORK_TRIMMED } from "./network";
+import type { FrameMessage, ToViewer } from "./protocol";
+import type { SessionSource } from "./session";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -160,4 +163,33 @@ test("move and close keep their own clicks", () => {
   gesture(move, [{ x: 300, y: 8 }]);
   gesture(close, [{ x: 340, y: 8 }]);
   expect({ fold: calls.fold, swap: calls.swap, close: calls.close, drop: calls.drop }).toEqual({ fold: 0, swap: 1, close: 1, drop: [] });
+});
+
+test("the Network card lists each line with its time, follows new lines and starts again on a new scene", () => {
+  const listeners = new Set<(message: ToViewer) => void>();
+  const source: SessionSource = {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    send: () => Promise.reject(new Error("no session")),
+    close() {},
+  };
+  const say = (message: ToViewer) => act(() => listeners.forEach((listener) => listener(message)));
+  const frame = (network: FrameMessage["network"]) => ({ type: "frame", seq: 0, t_ps: 0, state: "playing", pins: [], led_a: [], switches: [], pixel_rgb: [], diagnostics: 0, network }) as FrameMessage;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => root.render(<NetworkBody source={source} />));
+  const shown = () => [...host.querySelectorAll('[data-testid="network-line"]')].map((line) => line.textContent);
+  expect(host.textContent).toContain("No network lines yet.");
+  say(frame({ from: 0, lines: [{ t_ps: 1_500_000_000_000, text: "mqtt board connected as devkitc-relay" }] }));
+  say(frame({ from: 1, lines: [{ t_ps: 2_250_000_000_000, text: "mqtt broker pub cmd/relay on" }] }));
+  expect(shown()).toEqual(["1.500 s mqtt board connected as devkitc-relay", "2.250 s mqtt broker pub cmd/relay on"]);
+  say(frame({ from: 40, lines: [{ t_ps: 9e12, text: "home down" }], replace: true, trimmed: true }));
+  expect(shown()).toEqual(["9.000 s home down"]);
+  expect(host.textContent).toContain(NETWORK_TRIMMED);
+  say({ type: "scene" } as ToViewer);
+  expect(shown()).toEqual([]);
 });
