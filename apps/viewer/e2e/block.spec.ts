@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, orbeJson, REPO, type RepoBlock, shot, showBlock, startCards, test, textOf, waitBlockReady, waitState } from "../../../e2e/support";
+import { collectLogs, expect, openCard, orbeJson, REPO, type RepoBlock, shot, showBlock, startCards, test, textOf, waitBlockReady, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 
@@ -47,6 +47,19 @@ for (const block of BLOCKS) {
       await showBlock(page, block, null);
       expect(await textOf(page, "errors")).toBeNull();
     });
+
+    if (block.kind === "network") {
+      test("the Network card lists what the board did on the network, its MQTT publish too, as `orbe step` does", async () => {
+        await openCard(page, "network");
+        const card = page.locator('[data-testid="network"]');
+        for (const line of ["dhcp board 192.168.1.100", "mqtt board connected as devkitc-relay", "mqtt board sub cmd/relay", "mqtt board pub state/relay off"]) {
+          await expect(card, line).toContainText(line, { timeout: 60_000 });
+        }
+        const lines = await page.locator('[data-testid="network-line"]').allTextContents();
+        expect(lines.every((line) => /^\d+\.\d{3} s \S/.test(line)), lines.join("\n")).toBe(true);
+        await shot(page, `${block.id}-network`);
+      });
+    }
 
     test("the page logged no error", () => {
       expect(logs.some((line) => line.startsWith("pageerror"))).toBe(false);

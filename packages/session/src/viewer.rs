@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 
 use crate::Files;
 use crate::command::{Command, spec};
-use crate::live::{Channels, FrameState, Glass, Live, LiveParam, Pace, Sample, WorldQuantity};
+use crate::live::{
+    Channels, FrameState, Glass, Live, LiveParam, NetworkLines, Pace, Sample, WorldQuantity,
+};
 use crate::reply::{Code, Data, Envelope, Error, Reply};
 
 /// `play` ticks this often, and each runs the wall time since the last, at speed 1. A tick runs
@@ -30,6 +32,14 @@ pub const OWED: Duration = Duration::from_millis(64);
 
 /// The most UTF-8 bytes of serial text one frame carries. A page holds the same bound.
 const SERIAL_FRAME: usize = 4096;
+
+/// The most network lines one frame carries, and the most a join shows. A page holds the same
+/// bound.
+const NETWORK_FRAME: u64 = 256;
+
+/// The most UTF-8 bytes of one network line a frame carries. A longer line, such as an MQTT
+/// publish with a large payload, is cut there and ends in `…`.
+const NETWORK_LINE: usize = 1024;
 
 /// The commands a viewer sends. `get` and `snapshot` only read, so a page shows a pin's voltage,
 /// a part's current and the diagnostics as `orbe get` and `orbe snapshot` print them.
@@ -157,6 +167,11 @@ pub(crate) struct FrameMessage<'a> {
     /// already has.
     #[serde(skip_serializing_if = "Option::is_none")]
     serial: Option<SerialText>,
+    /// Network lines new since the previous frame, at most 256, or the bounded log a join
+    /// shows. Absent when none arrived and this frame is not a join's view of lines the session
+    /// already has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network: Option<NetworkText>,
 }
 
 /// What a screen's glass shows: `width` by `height` pixels, rows top to bottom and each row
@@ -224,6 +239,38 @@ pub(crate) struct SerialText {
     /// cut. Absent when nothing before `text` was left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     trimmed: Option<bool>,
+}
+
+/// Network lines since the previous frame, at most 256: what the scene's network did, each as
+/// the line `step` lists and `network contains` searches, such as `mqtt broker pub cmd/relay on`.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct NetworkText {
+    /// Index of the first of `lines` in the session's network lines, which count from 0 at
+    /// `open`.
+    from: u64,
+    /// The lines to append, or, when `replace` is true, the lines to show instead. At most 256.
+    /// More new lines than that are these now and the rest on later frames.
+    lines: Vec<NetworkLine>,
+    /// True when `lines` is not an append onto the lines already sent before `from`. A new
+    /// scene opened, or this is the bounded log a viewer that just joined should show.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replace: Option<bool>,
+    /// True when `lines` leaves out earlier lines the session still has: a joined view of a log
+    /// longer than 256 lines. Absent when nothing before `lines` was left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trimmed: Option<bool>,
+}
+
+/// One thing the network did.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct NetworkLine {
+    /// When the network did it, in picoseconds since t = 0.
+    t_ps: u64,
+    /// The line as `step` lists it, such as `dhcp board 192.168.4.2`. At most 1024 UTF-8 bytes:
+    /// a longer line is cut there and ends in `…`.
+    text: String,
 }
 
 /// The reply to the viewer's command `id`. Only the viewer that sent the command gets it. `id`
@@ -353,7 +400,8 @@ pub fn part_scene(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Value, Stri
 
 /// The `scene` and `frame` messages a session's viewers get. It numbers the frames, and gives
 /// each LED its mean current since the frame before. `end` is how much serial text it has sent,
-/// as an absolute UTF-8 index into the bytes since this scene opened.
+/// as an absolute UTF-8 index into the bytes since this scene opened, and `lines` how many
+/// network lines.
 #[derive(Default)]
 pub struct Feed {
     seq: u64,
@@ -363,29 +411,42 @@ pub struct Feed {
     /// The scene just opened. The next text replaces what a page shows, unless nothing has
     /// been sent yet and the new log still starts at byte 0.
     opened: bool,
+    /// Index of the next network line to send.
+    lines: u64,
+    /// The scene just opened. The next network lines replace what a page shows, unless none
+    /// has been sent yet.
+    lines_opened: bool,
 }
 
 impl Feed {
     /// What a viewer that joins gets: the open scene, then a frame of each LED's present
     /// current, so a new viewer never sees a mean over time no viewer watched. The frame carries
-    /// the session's current serial text, bounded to [`SERIAL_FRAME`] bytes, so a joiner starts
-    /// from the log the session still has.
+    /// the session's current serial text, bounded to [`SERIAL_FRAME`] bytes, and its last
+    /// [`NETWORK_FRAME`] network lines, so a joiner starts from the logs the session still has.
     pub fn join(&mut self, live: &Live) -> Vec<Value> {
         self.last = None;
         let start = live.serial_start();
         let current = live.serial().to_string();
-        // A joiner is shown the tail the session still has. The shared cursor moves to the
+        let network = live.network();
+        // A joiner is shown the tail the session still has. The shared cursors move to the
         // end of that tail, so the next frame does not send it again.
         self.end = start + current.len() as u64;
         self.opened = false;
+        self.lines = network.len();
+        self.lines_opened = false;
         let snapshot = serial_snapshot_ending(&current, self.end);
+        let lines = network_snapshot(&network);
         let mut out: Vec<Value> = live.scene().into_iter().collect();
         if let Some(sample) = live.sample()
-            && let Some(mut frame) = self.frame(sample, &current, start, None)
+            && let Some(mut frame) = self.frame(sample, &current, start, &network, None)
         {
             if let Some(snapshot) = snapshot {
                 frame["serial"] =
                     serde_json::to_value(snapshot).expect("a serial update serializes");
+            }
+            if let Some(lines) = lines {
+                frame["network"] =
+                    serde_json::to_value(lines).expect("a network update serializes");
             }
             out.push(frame);
         }
@@ -409,42 +470,44 @@ impl Feed {
         out
     }
 
-    /// The serial cursor belongs to the scene that just opened.
+    /// The serial and network cursors belong to the scene that just opened.
     fn note_opened(&mut self) {
         self.opened = true;
+        self.lines_opened = true;
     }
 
     /// The frames of `live` at `now`: one when the circuit shows something new, then one more
-    /// for each serial chunk still unread. `pace` is a `play` tick's.
+    /// for each serial chunk or batch of network lines still unread. `pace` is a `play` tick's.
     pub fn now(&mut self, live: &Live, pace: Option<Pace>) -> Vec<Value> {
         match live.sample() {
             Some(sample) => {
                 let start = live.serial_start();
-                self.burst(sample, live.serial(), start, pace)
+                self.burst(sample, live.serial(), start, &live.network(), pace)
             }
             None => Vec::new(),
         }
     }
 
     /// Every frame [`Feed::frame`] would send for this sample, so a continuation longer than
-    /// [`SERIAL_FRAME`] bytes arrives whole, one chunk a frame. Later chunks keep the first
-    /// frame's LED means.
+    /// [`SERIAL_FRAME`] bytes or [`NETWORK_FRAME`] lines arrives whole, one chunk a frame.
+    /// Later chunks keep the first frame's LED means.
     pub fn burst(
         &mut self,
         sample: Sample,
         serial: &str,
         start: u64,
+        network: &NetworkLines,
         pace: Option<Pace>,
     ) -> Vec<Value> {
         let mut out = Vec::new();
         let mut led_a: Option<Value> = None;
-        while let Some(mut frame) = self.frame(sample.clone(), serial, start, pace) {
+        while let Some(mut frame) = self.frame(sample.clone(), serial, start, network, pace) {
             if let Some(led) = &led_a {
                 frame["led_a"] = led.clone();
             } else {
                 led_a = Some(frame["led_a"].clone());
             }
-            let pending = serial_pending(self.end, serial, start);
+            let pending = serial_pending(self.end, serial, start) || self.lines < network.len();
             out.push(frame);
             if !pending {
                 break;
@@ -454,19 +517,23 @@ impl Feed {
     }
 
     /// The `frame` message for `sample`, or `None` when it shows what the last one did and
-    /// `serial` is still the text the previous frame ended on. An LED's current is its mean
-    /// since the last frame, or its present current when no time passed. `serial` is the
-    /// session's serial text and `start` is the absolute UTF-8 index of its first byte. The
-    /// frame carries at most [`SERIAL_FRAME`] unread bytes. [`Feed::burst`] sends the rest.
+    /// `serial` is still the text the previous frame ended on and no network line is new. An
+    /// LED's current is its mean since the last frame, or its present current when no time
+    /// passed. `serial` is the session's serial text and `start` is the absolute UTF-8 index of
+    /// its first byte. `network` is every network line since `open`. The frame carries at most
+    /// [`SERIAL_FRAME`] unread bytes and [`NETWORK_FRAME`] unread lines. [`Feed::burst`] sends
+    /// the rest.
     pub fn frame(
         &mut self,
         sample: Sample,
         serial: &str,
         start: u64,
+        network: &NetworkLines,
         pace: Option<Pace>,
     ) -> Option<Value> {
         let update = serial_update(&mut self.end, &mut self.opened, serial, start);
-        if update.is_none() && self.last.as_ref() == Some(&sample) {
+        let lines = network_update(&mut self.lines, &mut self.lines_opened, network);
+        if update.is_none() && lines.is_none() && self.last.as_ref() == Some(&sample) {
             return None;
         }
         let led_a: Vec<f64> = match &self.last {
@@ -500,6 +567,7 @@ impl Feed {
             diagnostics: sample.diagnostics,
             fault: sample.fault.as_deref(),
             serial: update,
+            network: lines,
         };
         let frame = serde_json::to_value(frame).expect("a frame serializes");
         self.seq += 1;
@@ -580,6 +648,62 @@ fn replaced(end: &mut u64, current: &str, start: u64) -> SerialText {
 /// Whether `current` still holds bytes at or past `end`.
 fn serial_pending(end: u64, current: &str, start: u64) -> bool {
     start + current.len() as u64 > end
+}
+
+/// The network lines a frame should carry. `sent` is the index of the next line to send. A
+/// scene that just opened replaces what a page shows, unless no line was sent before it.
+fn network_update(
+    sent: &mut u64,
+    opened: &mut bool,
+    network: &NetworkLines,
+) -> Option<NetworkText> {
+    let total = network.len();
+    let replace = (std::mem::take(opened) && *sent != 0) || *sent > total;
+    if replace {
+        *sent = 0;
+    } else if *sent == total {
+        return None;
+    }
+    let from = *sent;
+    let to = total.min(from + NETWORK_FRAME);
+    *sent = to;
+    Some(NetworkText {
+        from,
+        lines: network_lines(network, from, to),
+        replace: replace.then_some(true),
+        trimmed: None,
+    })
+}
+
+/// The last [`NETWORK_FRAME`] lines, as a viewer that has seen nothing should show them.
+/// Absent when there are none.
+fn network_snapshot(network: &NetworkLines) -> Option<NetworkText> {
+    let total = network.len();
+    if total == 0 {
+        return None;
+    }
+    let from = total.saturating_sub(NETWORK_FRAME);
+    Some(NetworkText {
+        from,
+        lines: network_lines(network, from, total),
+        replace: Some(true),
+        trimmed: (from > 0).then_some(true),
+    })
+}
+
+/// Lines `from` up to `to`, each cut to [`NETWORK_LINE`] bytes.
+fn network_lines(network: &NetworkLines, from: u64, to: u64) -> Vec<NetworkLine> {
+    network
+        .range(from, to)
+        .map(|(t_ps, text)| NetworkLine {
+            t_ps,
+            text: if text.len() <= NETWORK_LINE {
+                text.to_string()
+            } else {
+                format!("{}…", utf8_prefix(text, NETWORK_LINE - '…'.len_utf8()))
+            },
+        })
+        .collect()
 }
 
 /// The bounded serial a viewer that has seen nothing should show. The whole log when it fits
@@ -696,18 +820,29 @@ mod tests {
     fn serial_text_arrives_once_and_a_shorter_log_replaces_it() {
         let mut feed = Feed::default();
         let sample = paused();
-        let bare = feed.frame(sample.clone(), "", 0, None).unwrap();
+        let bare = feed
+            .frame(sample.clone(), "", 0, &NetworkLines::default(), None)
+            .unwrap();
         assert!(bare.get("serial").is_none(), "{bare}");
 
-        let first = feed.frame(sample.clone(), "ab", 0, None).unwrap();
+        let first = feed
+            .frame(sample.clone(), "ab", 0, &NetworkLines::default(), None)
+            .unwrap();
         assert_eq!(first["serial"], json!({ "from": 0, "text": "ab" }));
-        assert!(feed.frame(sample.clone(), "ab", 0, None).is_none());
+        assert!(
+            feed.frame(sample.clone(), "ab", 0, &NetworkLines::default(), None)
+                .is_none()
+        );
 
-        let next = feed.frame(sample.clone(), "abcd", 0, None).unwrap();
+        let next = feed
+            .frame(sample.clone(), "abcd", 0, &NetworkLines::default(), None)
+            .unwrap();
         assert_eq!(next["serial"], json!({ "from": 2, "text": "cd" }));
         assert_eq!(next["seq"], first["seq"].as_u64().unwrap() + 1);
 
-        let shrunk = feed.frame(sample.clone(), "ab", 0, None).unwrap();
+        let shrunk = feed
+            .frame(sample.clone(), "ab", 0, &NetworkLines::default(), None)
+            .unwrap();
         assert_eq!(
             shrunk["serial"],
             json!({ "from": 0, "text": "ab", "replace": true })
@@ -716,7 +851,7 @@ mod tests {
         let mut long = "é".repeat(3000);
         long.push('z');
         feed.note_opened();
-        let frames = feed.burst(sample.clone(), &long, 0, None);
+        let frames = feed.burst(sample.clone(), &long, 0, &NetworkLines::default(), None);
         let mut got = String::new();
         for (index, frame) in frames.iter().enumerate() {
             let serial = &frame["serial"];
@@ -734,14 +869,22 @@ mod tests {
         }
         assert_eq!(got, long);
 
-        let more = feed.burst(sample.clone(), &format!("{long}!"), 0, None);
+        let more = feed.burst(
+            sample.clone(),
+            &format!("{long}!"),
+            0,
+            &NetworkLines::default(),
+            None,
+        );
         assert_eq!(more.len(), 1, "{more:?}");
         assert_eq!(
             more[0]["serial"],
             json!({ "from": long.len() as u64, "text": "!" })
         );
 
-        let cleared = feed.frame(sample, "", 0, None).unwrap();
+        let cleared = feed
+            .frame(sample, "", 0, &NetworkLines::default(), None)
+            .unwrap();
         assert_eq!(
             cleared["serial"],
             json!({ "from": 0, "text": "", "replace": true })
@@ -753,12 +896,12 @@ mod tests {
         let mut feed = Feed::default();
         let sample = paused();
         let mut log = "A".repeat(100);
-        let first = feed.burst(sample.clone(), &log, 0, None);
+        let first = feed.burst(sample.clone(), &log, 0, &NetworkLines::default(), None);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0]["serial"], json!({ "from": 0, "text": log }));
 
         log.push_str(&"B".repeat(5000));
-        let frames = feed.burst(sample.clone(), &log, 0, None);
+        let frames = feed.burst(sample.clone(), &log, 0, &NetworkLines::default(), None);
         assert!(frames.len() > 1, "{}", frames.len());
         let mut got = "A".repeat(100);
         let mut end = got.len();
@@ -777,7 +920,7 @@ mod tests {
         assert_eq!(end, log.len());
 
         log.push('C');
-        let last = feed.burst(sample, &log, 0, None);
+        let last = feed.burst(sample, &log, 0, &NetworkLines::default(), None);
         assert_eq!(last.len(), 1, "{last:?}");
         assert_eq!(
             last[0]["serial"],
@@ -790,10 +933,10 @@ mod tests {
         let mut feed = Feed::default();
         let sample = paused();
         let log = "x".repeat(8000);
-        let first = feed.burst(sample.clone(), &log, 0, None);
+        let first = feed.burst(sample.clone(), &log, 0, &NetworkLines::default(), None);
         assert!(first.len() > 1, "{}", first.len());
         let next = format!("{}YZ", &log[100..]);
-        let frames = feed.burst(sample, &next, 100, None);
+        let frames = feed.burst(sample, &next, 100, &NetworkLines::default(), None);
         assert_eq!(frames.len(), 1, "{frames:?}");
         assert!(frames[0]["serial"].get("replace").is_none(), "{frames:?}");
         assert_eq!(frames[0]["serial"]["text"], "YZ");
@@ -821,6 +964,89 @@ mod tests {
     }
 
     /// A 1 by 2 glass of `byte` drawn from the frame memory of `generation`, giving `light`.
+    fn lines(count: u64) -> Vec<(u64, String)> {
+        (0..count)
+            .map(|k| (k * 1000, format!("line {k}")))
+            .collect()
+    }
+
+    #[test]
+    fn network_lines_arrive_once_in_batches_and_a_new_scene_replaces_them() {
+        let mut feed = Feed::default();
+        let sample = paused();
+        let bare = feed
+            .frame(sample.clone(), "", 0, &NetworkLines::default(), None)
+            .unwrap();
+        assert!(bare.get("network").is_none(), "{bare}");
+
+        let two = lines(2);
+        let first = feed
+            .frame(sample.clone(), "", 0, &NetworkLines::of(&two), None)
+            .unwrap();
+        assert_eq!(
+            first["network"],
+            json!({ "from": 0, "lines": [
+                { "t_ps": 0, "text": "line 0" },
+                { "t_ps": 1000, "text": "line 1" },
+            ] })
+        );
+        assert!(
+            (feed.frame(sample.clone(), "", 0, &NetworkLines::of(&two), None)).is_none(),
+            "no new line and nothing else new sends nothing"
+        );
+
+        let many = lines(2 + 300);
+        let frames = feed.burst(sample.clone(), "", 0, &NetworkLines::of(&many), None);
+        assert_eq!(frames.len(), 2, "300 new lines are 256 and then 44");
+        assert_eq!(frames[0]["network"]["from"], 2);
+        assert_eq!(frames[0]["network"]["lines"].as_array().unwrap().len(), 256);
+        assert_eq!(frames[1]["network"]["from"], 258);
+        assert_eq!(frames[1]["network"]["lines"].as_array().unwrap().len(), 44);
+        assert!(frames.iter().all(|f| f["network"].get("replace").is_none()));
+
+        feed.note_opened();
+        let opened = feed
+            .frame(sample.clone(), "", 0, &NetworkLines::default(), None)
+            .unwrap();
+        assert_eq!(
+            opened["network"],
+            json!({ "from": 0, "lines": [], "replace": true }),
+            "a new scene with no lines yet clears what the page shows"
+        );
+        feed.note_opened();
+        let after = feed
+            .frame(sample, "", 0, &NetworkLines::of(&two), None)
+            .unwrap();
+        assert_eq!(
+            after["network"]["lines"].as_array().unwrap().len(),
+            2,
+            "nothing was sent since the last replace, so the new scene's lines append"
+        );
+        assert!(after["network"].get("replace").is_none());
+    }
+
+    #[test]
+    fn a_joined_view_of_the_network_is_its_last_lines_and_a_long_line_is_cut() {
+        let mut many = lines(300);
+        many.push((300_000, format!("mqtt broker pub big {}", "é".repeat(1000))));
+        let snapshot = network_snapshot(&NetworkLines::of(&many)).unwrap();
+        assert_eq!(snapshot.from, 301 - 256);
+        assert_eq!(snapshot.lines.len(), 256);
+        assert_eq!(
+            (snapshot.replace, snapshot.trimmed),
+            (Some(true), Some(true))
+        );
+        let long = &snapshot.lines.last().unwrap().text;
+        assert!(long.len() <= NETWORK_LINE && long.ends_with('…'), "{long}");
+        assert!(long.starts_with("mqtt broker pub big éé"));
+
+        let few = lines(3);
+        let snapshot = network_snapshot(&NetworkLines::of(&few)).unwrap();
+        assert_eq!((snapshot.from, snapshot.lines.len()), (0, 3));
+        assert_eq!(snapshot.trimmed, None);
+        assert!(network_snapshot(&NetworkLines::default()).is_none());
+    }
+
     fn glass(byte: u8, generation: u64, light: f64) -> Glass {
         let panel = orbe_engine::display::Panel {
             kind: "st77916",
@@ -857,7 +1083,9 @@ mod tests {
             screens: vec![glass(0, 1, 1.0)],
             ..paused()
         };
-        let frame = feed.frame(first.clone(), "", 0, None).unwrap();
+        let frame = feed
+            .frame(first.clone(), "", 0, &NetworkLines::default(), None)
+            .unwrap();
         assert_eq!(
             frame["screens"],
             json!([{ "width": 1, "height": 2, "rgba": "AAAAAAAAAAA=", "lit": false }])
@@ -867,18 +1095,24 @@ mod tests {
             t_ps: 1,
             ..first.clone()
         };
-        let same = feed.frame(later, "", 0, None).unwrap();
+        let same = feed
+            .frame(later, "", 0, &NetworkLines::default(), None)
+            .unwrap();
         assert!(same.get("screens").is_none(), "{same}");
         let changed = Sample {
             t_ps: 2,
             screens: vec![glass(255, 2, 1.0)],
             ..first
         };
-        let frame = feed.frame(changed, "", 0, None).unwrap();
+        let frame = feed
+            .frame(changed, "", 0, &NetworkLines::default(), None)
+            .unwrap();
         assert_eq!(frame["screens"][0]["rgba"], "//////////8=");
         assert_eq!(frame["screens"][0]["lit"], true);
         assert!(paused().screens.is_empty());
-        let bare = Feed::default().frame(paused(), "", 0, None).unwrap();
+        let bare = Feed::default()
+            .frame(paused(), "", 0, &NetworkLines::default(), None)
+            .unwrap();
         assert!(bare.get("screens").is_none(), "{bare}");
         assert!(bare.get("screen_light").is_none(), "{bare}");
     }
@@ -893,23 +1127,31 @@ mod tests {
             screens: vec![glass(0, 7, 1.0)],
             ..paused()
         };
-        feed.frame(first.clone(), "", 0, None).unwrap();
+        feed.frame(first.clone(), "", 0, &NetworkLines::default(), None)
+            .unwrap();
         let same_generation = Sample {
             t_ps: 1,
             screens: vec![glass(255, 7, 1.0)],
             ..first.clone()
         };
-        let frame = feed.frame(same_generation, "", 0, None).unwrap();
+        let frame = feed
+            .frame(same_generation, "", 0, &NetworkLines::default(), None)
+            .unwrap();
         assert!(frame.get("screens").is_none(), "{frame}");
         let dimmed = Sample {
             t_ps: 2,
             screens: vec![glass(0, 7, 0.3)],
             ..first
         };
-        let frame = feed.frame(dimmed.clone(), "", 0, None).unwrap();
+        let frame = feed
+            .frame(dimmed.clone(), "", 0, &NetworkLines::default(), None)
+            .unwrap();
         assert!(frame.get("screens").is_none(), "{frame}");
         assert_eq!(frame["screen_light"], json!([0.3]));
-        assert!(feed.frame(dimmed, "", 0, None).is_none());
+        assert!(
+            feed.frame(dimmed, "", 0, &NetworkLines::default(), None)
+                .is_none()
+        );
     }
 
     #[test]

@@ -56,6 +56,16 @@ enum Seat {
     Joint(String),
 }
 
+impl Mounted {
+    /// The joint this part sits on, when it hangs from a joint rather than a fixed mount.
+    pub(super) fn on_joint(&self) -> Option<&str> {
+        match &self.seat {
+            Seat::Joint(name) => Some(name),
+            Seat::Mount(_) => None,
+        }
+    }
+}
+
 /// The part files and GLB nodes read so far.
 #[derive(Default)]
 pub(super) struct Cache {
@@ -96,27 +106,6 @@ impl Circuit<'_> {
                 None => {
                     self.mounted.remove(&inst);
                 }
-            }
-        }
-    }
-
-    /// Refuses a part checked by its mesh that has no GLB.
-    pub(super) fn check_fit(&mut self) {
-        let project = self.project;
-        for part in &project.parts {
-            if let Some(span) = part.mech.fit
-                && self.glb_bytes(part).is_none()
-            {
-                self.out.push(
-                    Code::Layout,
-                    span,
-                    format!(
-                        "`{}` is checked by its mesh, and `{}.glb` is not beside its part file",
-                        part.label,
-                        part.model_id().0
-                    ),
-                    "write the part's model there, or remove `fit`".into(),
-                );
             }
         }
     }
@@ -478,7 +467,8 @@ fn moved(frame: Frame, joint: &Joint, value: f64) -> Frame {
     }
 }
 
-#[cfg(test)]
+// These tests read part format 13 or scene format 5, which only the preview gate opens.
+#[cfg(all(test, feature = "preview"))]
 mod tests {
     use std::path::Path;
 
@@ -951,20 +941,6 @@ mod tests {
                 message: "`arm` has no finite position".into(),
                 hint: "its place ran past what a length in mm can hold".into(),
             }
-        );
-    }
-
-    #[test]
-    fn a_part_checked_by_its_mesh_has_a_model() {
-        let arm = String::from_utf8(ARM.to_vec())
-            .unwrap()
-            .replace(r#""mounts""#, r#""fit": "mesh", "mounts""#);
-        let swapped = files_with(CHAIN, &[("proj/parts/test-arm/part.jsonc", arm.as_bytes())]);
-        assert_eq!(
-            refused(&swapped),
-            [layout_refusal(
-                "`test-arm` is checked by its mesh, and `test-arm.glb` is not beside its part file"
-            )]
         );
     }
 

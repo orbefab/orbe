@@ -35,7 +35,7 @@ rm -rf .scratch/site apps/site/dist
 df -h /
 ```
 
-3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged, then run the WPA2-PSK replay test and, alone on a quiet machine, the speed check. `CI` on `main` covers every other check in `scripts/check.sh full`; the replay test's capture host refuses CI runners. After step 5 merges, confirm `CI` on `main` is green on that commit too before tagging. If the speed check misses and the load average it prints at the start is above about 4, run `scripts/check-speed.sh` again once the machine is quiet.
+3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged, then run the WPA2-PSK replay test and, alone on a quiet machine, the speed checks. `scripts/check-speed.sh` times the browser. `scripts/run-hashes.sh --time` checks every Block against the floor in `scripts/block-speed-floors`. `CI` on `main` covers every other check in `scripts/check.sh full`; the replay test's capture host refuses CI runners. After step 5 merges, confirm `CI` on `main` is green on that commit too before tagging. If `scripts/check-speed.sh` misses and the load average it prints at the start is above about 4, run it again once the machine is quiet.
 
 ```sh
 git fetch origin
@@ -43,9 +43,10 @@ gh run list --workflow ci.yml --branch main --commit "$(git rev-parse origin/mai
 packages/engine/scripts/blobs.sh --induction >/dev/null
 scripts/queue.sh cargo nextest run -p orbe-net --test induction
 scripts/check-speed.sh
+scripts/run-hashes.sh --time
 ```
 
-A patch skips `scripts/check-speed.sh` and still confirms that `CI` on `main` is green.
+A patch skips `scripts/check-speed.sh` and `scripts/run-hashes.sh --time` and still confirms that `CI` on `main` is green.
 
 4. Run the ESP32-S3 differential check on Linux.
 

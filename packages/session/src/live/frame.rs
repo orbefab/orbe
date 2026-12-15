@@ -313,6 +313,15 @@ impl Live {
             .unwrap_or(0)
     }
 
+    /// Every network line since `open`, as `step` lists them and `network contains` searches
+    /// them. Empty when no scene is open.
+    pub fn network(&self) -> super::NetworkLines<'_> {
+        self.open
+            .as_ref()
+            .map(Open::network_lines)
+            .unwrap_or_default()
+    }
+
     /// The `scene` message for the open scene.
     pub fn scene(&self) -> Option<Value> {
         let open = self.open.as_ref()?;
@@ -371,6 +380,11 @@ impl Progress<'_> {
     /// Absolute UTF-8 index of the first byte [`Self::serial`] still holds.
     pub fn serial_start(&self) -> u64 {
         self.open.serial.start()
+    }
+
+    /// Every network line since `open`, as [`Live::network`] reads them.
+    pub fn network(&self) -> super::NetworkLines<'_> {
+        self.open.network_lines()
     }
 
     /// A sample taken inside a step. It reads `stepping` unless the slice it follows stopped or

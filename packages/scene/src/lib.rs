@@ -24,6 +24,7 @@ mod nesting;
 mod network;
 mod outline;
 mod params;
+mod preview;
 mod project;
 mod published;
 mod reuse;
@@ -57,6 +58,7 @@ pub use outline::{
     passed_to,
 };
 pub use params::on_step;
+pub use preview::OPEN as PREVIEW;
 pub use project::{
     BLOCK, REGISTRY, hash_files, hex, is_project, is_registry_name, nesting, part_file, shell_word,
 };
