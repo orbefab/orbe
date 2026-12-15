@@ -36,6 +36,7 @@ use super::i2c::{self, I2C0, I2C1, I2c};
 use super::icache;
 use super::ledc::{self, Ledc};
 use super::matrix::{self, Matrix};
+use super::mcpwm::{self, Mcpwm};
 use super::pcnt::{self, Pcnt};
 use super::psram::{self, Psram, PsramKind, Spi0Regs};
 use super::rmt::{self, Rmt};
@@ -79,6 +80,8 @@ pub(crate) const SPI2: u32 = SPI2_BASE;
 pub(crate) const SPI3: u32 = SPI3_BASE;
 const SYSCON: u32 = 0x6002_6000;
 pub(crate) const LEDC: u32 = 0x6001_9000;
+pub(crate) const MCPWM0: u32 = 0x6001_e000;
+pub(crate) const MCPWM1: u32 = 0x6002_c000;
 pub(crate) const PCNT: u32 = 0x6001_7000;
 pub(crate) const RMT: u32 = 0x6001_6000;
 pub(crate) const USB_SERIAL_JTAG: u32 = 0x6003_8000;
@@ -98,6 +101,14 @@ const INTERRUPT_CORE0: u32 = 0x600c_2000;
 pub(crate) const EXTMEM: u32 = 0x600c_4000;
 const MMU_TABLE: Range<u32> = flash::MMU_TABLE..flash::MMU_TABLE + 4 * flash::ENTRIES as u32;
 const BLOCK: u32 = 0x1000;
+
+/// A change of a PWM output on a GPIO matrix signal, LEDC's or MCPWM's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Edge {
+    pub(crate) at: Tick,
+    pub(crate) signal: u16,
+    pub(crate) level: bool,
+}
 
 /// What a GDMA OUT channel read: the SRAM offsets of its descriptors and buffers, the
 /// physical PSRAM ranges of its buffers in external RAM, the same in the order sent with each
@@ -220,12 +231,14 @@ pub(crate) struct Soc {
     /// `SYSTEM_RSA_PD_CTRL_REG` (`0x600c_0040`), resets with `SYSTEM_RSA_MEM_PD` set.
     rsa_pd_ctrl: u32,
     pub(crate) ledc: Ledc,
+    pub(crate) mcpwm: Mcpwm,
     pub(crate) pcnt: Pcnt,
     pub(crate) i2c: [I2c; 2],
     pub(crate) rmt: Rmt,
     pub(crate) uart: Uarts,
-    /// The changes of the LEDC channels' signals that the chip has not taken, in time order.
-    pub(crate) edges: Vec<ledc::Edge>,
+    /// The changes of the LEDC channels' and MCPWM generators' signals that the chip has not
+    /// taken, in time order.
+    pub(crate) edges: Vec<Edge>,
     /// The `Duty` records those updates and the routes to netted pads made, in time order.
     pub(crate) duties: Vec<Duty>,
     gates: Gates,
@@ -491,6 +504,8 @@ fn effect(addr: u32) -> Option<Effect> {
         (SHA, sha::INT_ENA) => Effect::Refuse(!sha::INT_ENA_ALLOWED, interrupt("SHA")),
         (RSA, rsa::INT_ENA) => Effect::Refuse(!rsa::INT_ENA_ALLOWED, interrupt("RSA")),
         (LEDC, ledc::INT_ENA) => Effect::Refuse(!ledc::INT_ENA_ALLOWED, interrupt("LEDC")),
+        (MCPWM0, mcpwm::INT_ENA) => Effect::Refuse(u32::MAX, interrupt("MCPWM0")),
+        (MCPWM1, mcpwm::INT_ENA) => Effect::Refuse(u32::MAX, interrupt("MCPWM1")),
         (PCNT, pcnt::INT_ENA) => Effect::Refuse(!pcnt::INT_ENA_ALLOWED, interrupt("PCNT")),
         (RMT, 0x78) => Effect::Refuse(!(1 | 1 << 8 | 1 << 12), interrupt("RMT")),
         (uart::UART0, 0x0c) => Effect::Refuse(!uart::ENA_ALLOWED, interrupt("UART0")),
@@ -535,12 +550,13 @@ fn effect(addr: u32) -> Option<Effect> {
     })
 }
 
-/// The watchdog deadline, the next LEDC event and the I2C controllers', whether each I2C runs,
-/// and any active AES DMA deadline.
+/// The watchdog deadline, the next LEDC and MCPWM events and the I2C controllers', whether each
+/// I2C runs, and any active AES DMA deadline.
 #[derive(Debug, PartialEq, Eq)]
 struct Armed {
     deadline: Option<Expiry>,
     ledc: Option<Tick>,
+    mcpwm: Option<Tick>,
     i2c_runs: [bool; 2],
     i2c: [Option<Tick>; 2],
     aes: Option<Tick>,
@@ -574,6 +590,7 @@ impl Soc {
             rsa: Rsa::new(),
             rsa_pd_ctrl: 1,
             ledc: Ledc::new(),
+            mcpwm: Mcpwm::new(),
             pcnt: Pcnt::new(),
             i2c: [I2c::new(0), I2c::new(1)],
             rmt: Rmt::new(),
@@ -630,6 +647,9 @@ impl Soc {
             soc.idle_i2c(port);
         }
         soc.idle_ledc();
+        for unit in 0..mcpwm::UNITS {
+            soc.idle_mcpwm(unit);
+        }
         soc.idle_rmt();
         for &signal in &uart::SIGNAL {
             soc.gpio.set_signal(signal, true);
@@ -695,9 +715,16 @@ impl Soc {
         }
     }
 
+    /// Puts MCPWM unit `unit`'s six outputs at their power-on level, low.
+    fn idle_mcpwm(&mut self, unit: usize) {
+        for output in 0..6 {
+            self.gpio.set_signal(mcpwm::SIGNALS[unit] + output, false);
+        }
+    }
+
     /// Lets every LEDC update due at or before `through` take effect, each with a `Duty` record
-    /// on every netted pad that carries its channel, and every PWM edge then pass.
-    pub(crate) fn settle_ledc(&mut self, through: Tick) {
+    /// on every netted pad that carries its channel, and every LEDC and MCPWM edge then pass.
+    pub(crate) fn settle_pwm(&mut self, through: Tick) {
         self.ledc.settle(through, self.clock.source.apb());
         for effect in self.ledc.take_done_through(through) {
             for (pad, channel, inverted) in self.ledc_pads() {
@@ -706,17 +733,38 @@ impl Soc {
                 }
             }
         }
-        self.edges.extend(self.ledc.take_edges_through(through));
+        self.mcpwm.settle(through);
+        let ledc = self.ledc.take_edges_through(through).into_iter();
+        let mut edges: Vec<Edge> = ledc
+            .map(|edge| Edge {
+                at: edge.at,
+                signal: ledc::SIGNAL + u16::from(edge.channel),
+                level: edge.level,
+            })
+            .chain(self.mcpwm.take_edges_through(through))
+            .collect();
+        edges.sort_by_key(|edge| edge.at);
+        self.edges.extend(edges);
     }
 
     /// Whether a netted pad carries an LEDC channel, or an update has yet to take effect or an
     /// edge to drive its signal. A reset then would leave a pad's last `Duty` record stale, or
     /// let the edge drive its signal after the reset.
     fn ledc_runs(&self) -> bool {
+        let signals = ledc::SIGNAL..ledc::SIGNAL + ledc::CHANNELS as u16;
         self.ledc.pending()
             || self.ledc.fading()
-            || !self.edges.is_empty()
+            || self.edges.iter().any(|edge| signals.contains(&edge.signal))
             || !self.ledc_pads().is_empty()
+    }
+
+    /// Whether a timer of MCPWM unit `unit` counts, or an edge of its outputs waits to drive
+    /// its signal, which a reset would leave to land after it.
+    fn mcpwm_runs(&self, unit: usize) -> bool {
+        let signals = mcpwm::SIGNALS[unit]..mcpwm::SIGNALS[unit] + 6;
+        self.mcpwm.counts_unit(unit)
+            || self.mcpwm.has_output()
+            || self.edges.iter().any(|edge| signals.contains(&edge.signal))
     }
 
     /// Each netted pad that drives an LEDC channel's signal from the matrix, lowest first, with
@@ -1480,8 +1528,8 @@ impl Soc {
     /// that starts no DMA hash and leaves its interrupt alone: a block hash runs at its store and
     /// raises nothing. So does a store to an SPI1 register other than `INT_ENA`: SPI1 raises no
     /// line, a flash command it starts has no event, and a store that sets `INT_ENA` ends the
-    /// run. While LEDC has output waiting, each of these stores rearms the run, so then none is
-    /// quiet.
+    /// run. While LEDC or MCPWM has output waiting, each of these stores rearms the run, so then
+    /// none is quiet.
     pub(crate) fn quiet_store(&self, addr: u32) -> bool {
         let word = addr & !3;
         let (base, offset) = (word & !(BLOCK - 1), word & (BLOCK - 1));
@@ -1491,7 +1539,7 @@ impl Soc {
             SPI1 => offset != spi1::INT_ENA,
             _ => false,
         };
-        quiet && !self.ledc.has_output()
+        quiet && !self.ledc.has_output() && !self.mcpwm.has_output()
     }
 
     pub(crate) fn sram_offset(addr: u32, fetch: bool) -> Option<u32> {
@@ -1710,6 +1758,8 @@ impl Soc {
             }
             RSA => self.rsa.read(now, offset),
             LEDC => self.ledc.read(now, offset, self.clock.source.apb()),
+            MCPWM0 => self.mcpwm.read(0, now, offset),
+            MCPWM1 => self.mcpwm.read(1, now, offset),
             PCNT => self.pcnt.read(now, offset),
             RMT => self.rmt.read(now, offset),
             base if i2c::index(base).is_some() => {
@@ -2102,6 +2152,30 @@ impl Soc {
                         "reset_while_running",
                     ),
                     (
+                        self.mcpwm.counts_unit(0) && !gates.clocked(Block::Mcpwm0),
+                        "MCPWM0",
+                        "clock_off_while_running",
+                    ),
+                    (
+                        held.contains(&Block::Mcpwm0)
+                            && !self.gates.held(Block::Mcpwm0)
+                            && self.mcpwm_runs(0),
+                        "MCPWM0",
+                        "reset_while_running",
+                    ),
+                    (
+                        self.mcpwm.counts_unit(1) && !gates.clocked(Block::Mcpwm1),
+                        "MCPWM1",
+                        "clock_off_while_running",
+                    ),
+                    (
+                        held.contains(&Block::Mcpwm1)
+                            && !self.gates.held(Block::Mcpwm1)
+                            && self.mcpwm_runs(1),
+                        "MCPWM1",
+                        "reset_while_running",
+                    ),
+                    (
                         i2c0 && held.contains(&Block::I2c0),
                         "I2C0",
                         "reset_while_sending",
@@ -2171,6 +2245,17 @@ impl Soc {
                     .write(now, offset, value, apb)
                     .unwrap_or_else(|setting| {
                         self.ending = Some(Ending::Refused(Refused::Register("LEDC", setting)));
+                        true
+                    })
+            }
+            MCPWM0 | MCPWM1 => {
+                let unit = usize::from(base == MCPWM1);
+                let crypto = self.clock.source.crypto_pwm();
+                self.mcpwm
+                    .write(unit, now, offset, value, crypto)
+                    .unwrap_or_else(|setting| {
+                        let name = ["MCPWM0", "MCPWM1"][unit];
+                        self.ending = Some(Ending::Refused(Refused::Register(name, setting)));
                         true
                     })
             }
@@ -2509,6 +2594,14 @@ impl Soc {
                 self.ledc = Ledc::new();
                 self.idle_ledc();
             }
+            Block::Mcpwm0 => {
+                self.mcpwm.reset(0);
+                self.idle_mcpwm(0);
+            }
+            Block::Mcpwm1 => {
+                self.mcpwm.reset(1);
+                self.idle_mcpwm(1);
+            }
             Block::Gdma => self.gdma = Gdma::new(),
             Block::Sha => self.sha = Sha::new(),
             Block::Aes => self.aes = Aes::new(),
@@ -2579,6 +2672,8 @@ impl Soc {
             SPI2 => Block::Spi2,
             SPI3 => Block::Spi3,
             LEDC => Block::Ledc,
+            MCPWM0 => Block::Mcpwm0,
+            MCPWM1 => Block::Mcpwm1,
             GDMA => Block::Gdma,
             SHA => Block::Sha,
             AES => Block::Aes,
@@ -2605,9 +2700,10 @@ impl Soc {
         word & !(BLOCK - 1) == RMT && Rmt::fifo(word & (BLOCK - 1))
     }
 
-    /// A clock store whose new APB rate differs while channel 0 sends, or while an LEDC timer
-    /// counts that clock. The store writes nothing. A source the model does not run still writes,
-    /// and `switch_clock` ends that run.
+    /// A clock store whose new APB rate differs while channel 0 sends, while an LEDC timer
+    /// counts that clock, or while an MCPWM timer counts `CRYPTO_PWM_CLK`, which changes with
+    /// it. The store writes nothing. A source the model does not run still writes, and
+    /// `switch_clock` ends that run.
     fn refuse_clock_change(&mut self, word: u32, value: u32, now: Tick) -> Result<(), Exit> {
         if word != SYSTEM + SYSCLK_CONF && word != SYSTEM + CPU_PER_CONF {
             return Ok(());
@@ -2653,6 +2749,8 @@ impl Soc {
             ("RMT", "clock_change_while_sending")
         } else if self.ledc.counts_apb() {
             ("LEDC", "clock_change_while_running")
+        } else if let Some(unit) = (0..mcpwm::UNITS).find(|&unit| self.mcpwm.counts_unit(unit)) {
+            (["MCPWM0", "MCPWM1"][unit], "clock_change_while_running")
         } else if let Some(index) = uart {
             (uart::NAMES[index], "clock_change_while_sending")
         } else if self.pcnt.has_pending() {
@@ -2759,6 +2857,8 @@ impl Soc {
             (self.sha.busy(now), "SHA", "sleep_while_running"),
             (self.rsa.busy(now), "RSA", "sleep_while_running"),
             (self.ledc.counts(), "LEDC", "sleep_while_running"),
+            (self.mcpwm.counts_unit(0), "MCPWM0", "sleep_while_running"),
+            (self.mcpwm.counts_unit(1), "MCPWM1", "sleep_while_running"),
             (self.uart.busy(), "UART", "sleep_while_sending"),
             (self.usb.tx_busy(), "USB_SERIAL_JTAG", "sleep_while_sending"),
             (
@@ -3171,16 +3271,18 @@ impl Soc {
                 }
                 self.rearmed |= after.deadline != before.deadline
                     || after.ledc != before.ledc
+                    || after.mcpwm != before.mcpwm
                     || after.i2c != before.i2c
                     || after.aes != before.aes
-                    || self.ledc.has_output();
+                    || self.ledc.has_output()
+                    || self.mcpwm.has_output();
             } else if systimer {
-                self.rearmed |= self.ledc.has_output();
+                self.rearmed |= self.ledc.has_output() || self.mcpwm.has_output();
             }
             self.rearmed |= self.usb.next_event(now) != usb_due;
             return Ok(());
         }
-        self.settle_ledc(now);
+        self.settle_pwm(now);
         self.rmt.settle(now);
         // A UART store routes no pad to LEDC and moves no RMT event.
         let uart = uart::Uarts::index(base).is_some();
@@ -3260,6 +3362,7 @@ impl Soc {
         Armed {
             deadline: self.watchdogs.deadline(),
             ledc: self.ledc.next(self.clock.source.apb()),
+            mcpwm: self.mcpwm.next(),
             i2c_runs: [self.i2c[0].runs(), self.i2c[1].runs()],
             i2c: [self.i2c[0].next_event(), self.i2c[1].next_event()],
             aes: self.aes.next_event(),

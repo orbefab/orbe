@@ -79,6 +79,15 @@ impl Source {
             Source::Pll(_) => TICK_HZ / 80_000_000,
         }
     }
+
+    /// Ticks per `CRYPTO_PWM_CLK` cycle, MCPWM's clock: 160 MHz from the PLL, and the CPU's
+    /// clock from the crystal (ESP32-S3 TRM v1.8, Table 7.2-5).
+    pub(crate) fn crypto_pwm(self) -> u64 {
+        match self {
+            Source::Xtal(_) => self.cpu(),
+            Source::Pll(_) => TICK_HZ / 160_000_000,
+        }
+    }
 }
 
 /// The map from core cycles to ticks: from cycle `since` on, each cycle is `per_cycle` ticks

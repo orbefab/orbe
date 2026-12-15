@@ -30,7 +30,6 @@ const RADIO: Sim = Not("the Wi-Fi and Bluetooth radio");
 const SDIO: Sim = Not("the SDIO slave");
 const UHCI: Sim = Not("a UART DMA controller");
 const I2S: Sim = Not("an I2S audio port");
-const MCPWM: Sim = Not("the motor-control PWM that ESP32Servo drives servos with");
 const OTG: Sim = Not("the USB OTG port that TinyUSB, USB MSC and USB HID use");
 const CACHE_TAGS: Sim = Not("the cache tag memory");
 
@@ -82,7 +81,7 @@ const BLOCKS: &[(u32, &str, Sim)] = &[
     (0x6001_a000, "RESERVED", RESERVED),
     (0x6001_cc00, "NRX", RADIO),
     (0x6001_d000, "BB", RADIO),
-    (0x6001_e000, "MCPWM0", MCPWM),
+    (0x6001_e000, "MCPWM0", Runs),
     (0x6001_f000, "TIMG0", Runs),
     (0x6002_0000, "TIMG1", Runs),
     (
@@ -108,7 +107,7 @@ const BLOCKS: &[(u32, &str, Sim)] = &[
         Not("the peripheral backup that light sleep uses"),
     ),
     (0x6002_b000, "TWAI", Not("the CAN bus controller")),
-    (0x6002_c000, "MCPWM1", MCPWM),
+    (0x6002_c000, "MCPWM1", Runs),
     (0x6002_d000, "I2S1", I2S),
     (0x6002_e000, "UART2", Runs),
     (0x6002_f000, "RADIO", RADIO),
@@ -216,6 +215,8 @@ mod tests {
             "RMT",
             "PCNT",
             "LEDC",
+            "MCPWM0",
+            "MCPWM1",
             "TIMG0",
             "TIMG1",
             "SYSTIMER",
@@ -251,11 +252,6 @@ mod tests {
             }
         }
         let refused = [
-            (
-                0x6001_e10c,
-                "MCPWM0",
-                "the motor-control PWM that ESP32Servo drives servos with",
-            ),
             (0x6000_f034, "I2S0", "an I2S audio port"),
             (0x6002_b000, "TWAI", "the CAN bus controller"),
             (0x6003_1204, "RADIO", "the Wi-Fi and Bluetooth radio"),

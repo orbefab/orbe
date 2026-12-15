@@ -27,6 +27,13 @@ https://github.com/adafruit/Adafruit_BusIO/archive/refs/tags/1.17.0.tar.gz.
 The wire1 sketch uses Adafruit SSD1306 2.5.17, Adafruit GFX Library 2.0.0 and Adafruit BusIO
 1.17.4 under those same licenses.
 
+The esp32servo app also links ESP32Servo 6.0.0, Copyright (c) 2017 John K. Bennett and its
+contributors, installed with `arduino-cli lib install`. It is free software under the GNU Lesser
+General Public License, version 2.1 or any later version (LGPL-2.1-or-later). Its text is in
+packages/engine/tests/firmware/sketch/LICENSE-runtime. Its source is the archive at
+https://downloads.arduino.cc/libraries/github.com/madhephaestus/ESP32Servo-6.0.0.zip
+with SHA-256 bd686d3465be22e4ecf0abf3221a4a92cd359f9eac9d34cf6b303b86ded622fe.
+
 The station, setmac, macswap, adc2wifi, lightsleep, tcp, http, https and mqtt apps also link ESP-IDF's Wi-Fi, PHY and coexistence libraries (esp_wifi/lib,
 esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which Espressif ships as object code under the
 Apache License 2.0, and more of Mbed TLS, under the terms above. The mqtt app also links ESP-IDF's
@@ -152,3 +159,5 @@ lightsleep   packages/scene/tests/fixtures/esp32s3-stock-lightsleep
              app 886736 19f7faaf4242e0c101fe94c029d7a989eb9aa3abff0aa3d46f17a7259623420c
 log          packages/scene/tests/fixtures/esp32s3-stock-log
              app 273488 161ac75045995bbc6dacc21e8552127057497197c9a80e8c6ff3714401ea9d58
+esp32servo   packages/scene/tests/fixtures/esp32s3-stock-esp32servo
+             app 288832 f630e4d1554cdd18f43bf623aec7f68b7e09a7e7847af57d7a21112abe80c657
