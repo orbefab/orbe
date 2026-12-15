@@ -1079,7 +1079,7 @@ impl Open {
     }
 
     /// The engine columns, nets and parts a condition on `bound` reads.
-    fn columns_of(&self, bound: &Bound) -> Vec<EngineRef> {
+    pub(super) fn columns_of(&self, bound: &Bound) -> Vec<EngineRef> {
         let part = |engine: &str| EngineRef::Part(engine_name(engine));
         let lamp = |index: usize| self.light.lamps()[index].column.clone();
         match bound {

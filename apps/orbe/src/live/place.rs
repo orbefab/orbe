@@ -162,9 +162,11 @@ impl Place {
 }
 
 /// The process exists and has not ended. A zombie has ended; its parent has not reaped it
-/// yet. A client that sees the socket close must still keep the crash log. A child of this
-/// process that has ended is reaped here, which needs no `/proc`, so it reads as dead on macOS
-/// too. A pid this user cannot signal belongs to another user, so it is not a session.
+/// yet. A first thread that is a zombie while the process's other threads still exit has not:
+/// they hold its files open. A client that sees the socket close must still keep the crash
+/// log. A child of this process that has ended is reaped here, which needs no `/proc`, so it
+/// reads as dead on macOS too. A pid this user cannot signal belongs to another user, so it is
+/// not a session.
 pub(super) fn pid_alive(pid: u32) -> bool {
     let Some(raw) = rustix::process::Pid::from_raw(pid as i32) else {
         return false;
@@ -176,10 +178,16 @@ pub(super) fn pid_alive(pid: u32) -> bool {
         return false;
     }
     match state(pid) {
-        Some(state) => !matches!(state, 'Z' | 'X'),
+        Some('Z' | 'X') => threads(pid) > 1,
+        Some(_) => true,
         // On Linux the entry is gone only when the process was reaped after `kill` saw it.
         None => !cfg!(target_os = "linux"),
     }
+}
+
+/// The threads `/proc/<pid>/task` lists, the first one's zombie among them.
+fn threads(pid: u32) -> usize {
+    fs::read_dir(format!("/proc/{pid}/task")).map_or(0, Iterator::count)
 }
 
 /// The state letter in `/proc/<pid>/stat`, such as `R` or `Z`.
