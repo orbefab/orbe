@@ -1,0 +1,46 @@
+{
+  "part": "bme280-module",
+  "source": {
+    "script": "model.py",
+    "sha256": "70ca16962375af092be8118323d322d65572c60041a0a047b71ec11e7bb0b0a1",
+    "bytes": 1422
+  },
+  "files": {
+    "bme280-module.glb": {
+      "sha256": "7890490c4562c85566f19f9ec0afa01be3fe54c22b926a6de21177c3f2cbec65",
+      "bytes": 1780
+    }
+  },
+  "box": {
+    "min": [-6.5, -5.25, 2.54],
+    "max": [6.5, 5.25, 4.14]
+  },
+  "kept_nodes": [],
+  "draw_calls": 1,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 1,
+      "primitives_out": 1
+    },
+    "composition": {
+      "children": 13,
+      "lowest_node": "pcb",
+      "z_mm": 2.54,
+      "draw_calls": 38
+    }
+  }
+}

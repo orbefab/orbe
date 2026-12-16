@@ -1,0 +1,123 @@
+// BME280 module with a 3.3 V regulator and I2C level shifters, the 4-pin board sold for 3.3 V
+// and 5 V boards. The circuit is the schematic on the LEAP#829 page: a 5-pin 3.3 V LDO (pins I,
+// GND, en, by, O) with en on VIN, C1 1 uF on VIN, C2 4.7 uF and C3 100 nF on 3.3 V, C4 100 nF
+// on the BME280, and one BSS138 per line with its gate on 3.3 V, its source on the sensor side
+// and its drain on the header side, each side pulled up by 10 kohm (R3 to R6) to its own rail.
+// The BME280's VDD, VDDIO and CSB sit on 3.3 V and SDO on ground, so it answers at 0x76. The
+// catalog's LP2985-33 has that LDO's pinout and stands in for it. The schematic numbers the
+// header VIN, SCL, SDA, GND. The pin order here is the board's silkscreen, VIN, GND, SCL, SDA,
+// as the ProtoSupplies listing gives it. The 13 x 10.5 mm outline is that listing's. Part
+// positions are this model's own: no source dimensions them.
+{
+  "format": 7,
+  "part": "bme280-module",
+  "version": "0.1.0",
+  "title": "BME280 module, 4-pin I2C, 3.3 V or 5 V",
+  "summary": "BME280 humidity, pressure and temperature module with a 3.3 V regulator, I2C level translators and a 4-pin header. VIN takes 3.3 V or 5 V. It answers at address 0x76.",
+  "tags": ["bme280", "gy-bme280", "humidity", "hygrometer", "temperature", "thermometer", "pressure", "barometer", "altimeter", "weather", "sensor", "i2c", "breakout", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "BST-BME280-DS001-24": "https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf",
+    "LEAP#829 BME280 5V module schematic": "https://leap-tardate-com.netlify.app/Electronics101/BME280/Module5V/",
+    "ProtoSupplies BME280 I2C module listing": "https://protosupplies.com/product/bme280-i2c-pressure-humidity-temperature-sensor-module/"
+  },
+  "real": {
+    "generic": true,
+    "maker": null,
+    "number": "BME280 I2C module",
+    "datasheet": "BST-BME280-DS001-24"
+  },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/bme280-i2c-pressure-humidity-temperature-sensor-module/", "checked": "2026-12-15" }
+  ],
+  "uses": {
+    "bme280": "0.1.0",
+    "pin-header-1x4": "0.1.0",
+    "lp2985-sot23-5": "0.2.3",
+    "nmos-bss138-sot23": "0.1.4",
+    "resistor-0603": "0.2.0",
+    "capacitor-0603": "0.2.0"
+  },
+  "parts": {
+    "j": { "type": "pin-header-1x4" },
+    "u": { "type": "bme280" },
+    "reg": { "type": "lp2985-sot23-5" },
+    "q_scl": { "type": "nmos-bss138-sot23" },
+    "q_sda": { "type": "nmos-bss138-sot23" },
+    "r_scl_hv": { "type": "resistor-0603", "resistance": "10k" },
+    "r_sda_hv": { "type": "resistor-0603", "resistance": "10k" },
+    "r_scl_lv": { "type": "resistor-0603", "resistance": "10k" },
+    "r_sda_lv": { "type": "resistor-0603", "resistance": "10k" },
+    "c_in": { "type": "capacitor-0603", "capacitance": "1u" },
+    "c_out": { "type": "capacitor-0603", "capacitance": "4.7u" },
+    "c_3v3": { "type": "capacitor-0603", "capacitance": "100n" },
+    "c_vdd": { "type": "capacitor-0603", "capacitance": "100n" }
+  },
+  "wires": [
+    ["j.1", "reg.IN", { "kind": "trace" }],
+    ["j.1", "reg.ON_OFF", { "kind": "trace" }],
+    ["j.1", "c_in.a", { "kind": "trace" }],
+    ["j.1", "r_scl_hv.a", { "kind": "trace" }],
+    ["j.1", "r_sda_hv.a", { "kind": "trace" }],
+    ["j.2", "reg.GND", { "kind": "trace" }],
+    ["j.2", "c_in.b", { "kind": "trace" }],
+    ["j.2", "c_out.b", { "kind": "trace" }],
+    ["j.2", "c_3v3.b", { "kind": "trace" }],
+    ["j.2", "c_vdd.b", { "kind": "trace" }],
+    ["j.2", "u.GND", { "kind": "trace" }],
+    ["j.2", "u.SDO", { "kind": "trace" }],
+    ["reg.OUT", "c_out.a", { "kind": "trace" }],
+    ["reg.OUT", "c_3v3.a", { "kind": "trace" }],
+    ["reg.OUT", "c_vdd.a", { "kind": "trace" }],
+    ["reg.OUT", "u.VDD", { "kind": "trace" }],
+    ["reg.OUT", "u.VDDIO", { "kind": "trace" }],
+    ["reg.OUT", "u.CSB", { "kind": "trace" }],
+    ["reg.OUT", "q_scl.G", { "kind": "trace" }],
+    ["reg.OUT", "q_sda.G", { "kind": "trace" }],
+    ["reg.OUT", "r_scl_lv.a", { "kind": "trace" }],
+    ["reg.OUT", "r_sda_lv.a", { "kind": "trace" }],
+    ["j.3", "q_scl.D", { "kind": "trace" }],
+    ["j.3", "r_scl_hv.b", { "kind": "trace" }],
+    ["q_scl.S", "r_scl_lv.b", { "kind": "trace" }],
+    ["q_scl.S", "u.SCK", { "kind": "trace" }],
+    ["j.4", "q_sda.D", { "kind": "trace" }],
+    ["j.4", "r_sda_hv.b", { "kind": "trace" }],
+    ["q_sda.S", "r_sda_lv.b", { "kind": "trace" }],
+    ["q_sda.S", "u.SDI", { "kind": "trace" }]
+  ],
+  "layout": {
+    "j": { "at": [0, -3.98, 0] },
+    "u": { "at": [2.0, 2.8, 4.14] },
+    "reg": { "at": [-3.5, 2.8, 4.14] },
+    "c_in": { "at": [-5.6, 2.8, 4.14], "rotate": [0, 0, 90] },
+    "c_out": { "at": [-1.3, 2.8, 4.14], "rotate": [0, 0, 90] },
+    "c_3v3": { "at": [-0.2, 2.8, 4.14], "rotate": [0, 0, 90] },
+    "c_vdd": { "at": [4.2, 2.8, 4.14], "rotate": [0, 0, 90] },
+    "q_scl": { "at": [-3.2, -0.9, 4.14] },
+    "q_sda": { "at": [0.4, -0.9, 4.14] },
+    "r_scl_hv": { "at": [-5.7, -0.9, 4.14], "rotate": [0, 0, 90] },
+    "r_sda_hv": { "at": [2.6, -0.9, 4.14], "rotate": [0, 0, 90] },
+    "r_scl_lv": { "at": [3.8, -0.9, 4.14], "rotate": [0, 0, 90] },
+    "r_sda_lv": { "at": [5.0, -0.9, 4.14], "rotate": [0, 0, 90] }
+  },
+  "pins": {
+    "VIN": "j.1",
+    "GND": "j.2",
+    "SCL": "j.3",
+    "SDA": "j.4"
+  },
+  "not_simulated": [
+    {
+      "what": "SPI and the address jumper",
+      "why": "The real board straps CSB high and SDO to ground with a trace you can cut for 0x77, and the simulated board is fixed at 0x76."
+    },
+    {
+      "what": "the regulator's part number",
+      "why": "Boards fit one of several 3.3 V LDOs, and the simulated board uses the catalog's LP2985-33, which has the schematic's 5-pin pinout."
+    },
+    {
+      "what": "accuracy and response time",
+      "why": "A real BME280 reads within about 1 C, 1 hPa and 3 %RH and lags a humidity step by about 1 s, and the simulated one reads the scene's values."
+    }
+  ]
+}
