@@ -3,7 +3,8 @@
 // (GND in h1, 5V in h2, GPIO9 in h8, GPIO8 in h11). The module's header, SDA, SCL, VCC, GND,
 // plugs into j27 to j30, turned 180 degrees so its board hangs off that edge of the breadboard.
 // VCC takes 5V, and the module's own regulator makes the 3.3 V its pull-ups and reset circuit
-// sit on, so the bus stays at 3.3 V.
+// sit on, so the bus stays at 3.3 V. The breadboard is turned 180 degrees, so row j faces the
+// viewer, the screen reads upright and the wires land behind the module's header.
 {
   "format": 4,
   "parts": {
@@ -17,7 +18,7 @@
     "oled": { "type": "oled-sh1106-128x64" },
   },
   "layout": {
-    "bb": { "at": [0, 0, 0] },
+    "bb": { "at": [0, 0, 0], "rotate": [0, 0, 180] },
     "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
     "usb": { "mate": "board.j2" },
     "oled": { "on": { "GND": "bb.j30" }, "rotate": [0, 0, 180] }, // VCC in j29, SCL in j28, SDA in j27
