@@ -72,7 +72,7 @@ expect @led1 off
 - Digital I/O and interrupts run on every simulated GPIO, and any peripheral routes to any of them. ADC1 is on GPIO1 to GPIO10 and ADC2 on GPIO11 to GPIO20.
 - With `--fqbn esp32:esp32:esp32s3`, Arduino-ESP32 puts `Wire` on GPIO8 (SDA) and GPIO9 (SCL). `SPI` is on GPIO10 (SS), GPIO11 (MOSI), GPIO12 (SCK) and GPIO13 (MISO). `Serial` is on GPIO43 and GPIO44, `Serial1` TX on GPIO16 and RX on GPIO15, and `Serial2` TX on GPIO20 and RX on GPIO19.
 - Strapping pins GPIO0, 3, 45 and 46 act as normal GPIOs, since orbe skips the boot ROM. GPIO39 to GPIO42 are normal GPIOs once configured. GPIO26 to GPIO32 are the flash and stop the run with `chip.flash_command`.
-- These run: the pins, the one-shot ADC, the temperature sensor, PCNT, LEDC, RMT channel 0, SPI2, SPI3, I2C0 and I2C1 as masters, UART0 to UART2, the timers and both cores.
+- These run: the pins, the one-shot ADC, the temperature sensor, PCNT, LEDC, MCPWM as ESP32Servo drives it, RMT channel 0, SPI2, SPI3, I2C0 and I2C1 as masters, UART0 to UART2, the timers and both cores.
 - Wi-Fi runs when the scene has `network`. Load `orbe skills get wifi`.
 - Light sleep works with `esp_light_sleep_start()` and a timer wakeup. GPIO outputs stay held, Serial resumes after wake and Wi-Fi stays associated across it. Deep sleep, power-down domains, other wakeup sources and a running PWM, SPI or I2C transfer at sleep entry stop the run with `error[chip.unsupported_setting]`. Sleep current draw is not simulated.
 - PCNT runs all four units from real pin edges, with quadrature counting, the glitch filter, limits, thresholds and interrupts. `ESP32Encoder` works.
@@ -83,6 +83,6 @@ expect @led1 off
 - `Adafruit_NeoPixel` and `rmtWrite` send each frame over RMT. Only resistors may sit between the pin and DIN. A part on that line that would not read the levels the pin sends through them warns `warning[chip.link_levels]` and ignores the data, and the run goes on. `orbe part <id>` gives each part's input levels.
 - A stock sketch's boot touches some registers the model does not keep, quietly, so `expect no diagnostics` passes. Another register the model does not keep, in a peripheral it runs, is `warning[chip.unmodeled_register]`.
 - An app built with `PSRAM=opi` needs a chip with PSRAM, as `orbe part <board>` says. On one without, it stops the run at boot with `error[chip.flash_command]`. Keep PSRAM off there, the FQBN's default.
-- A peripheral the model does not run stops the run at its first access with `error[chip.unsupported_setting]` that names it. These are Bluetooth, MCPWM, I2S, TWAI and USB OTG. ESP32Servo uses MCPWM, so drive a servo with `ledcAttach`. `touchRead` returns before it reaches the touch sensor, so nothing flags it.
+- A peripheral the model does not run stops the run at its first access with `error[chip.unsupported_setting]` that names it. These are Bluetooth, I2S, TWAI and USB OTG. `touchRead` returns before it reaches the touch sensor, so nothing flags it.
 - Flash writes work, so `Preferences`, `EEPROM`, `nvs_flash_init` and `LittleFS` save and read back data. A status register write stops the run with `error[chip.flash_command]`.
 - `3V3` at 2.44 V or below stops the chip and releases its pins. When it rises back to 3.0 V, the run stops with `error[chip.power_on_restart]`, since power-on restart is not simulated yet.

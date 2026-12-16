@@ -444,6 +444,38 @@ fn a_stock_servo_signal_is_50_hz_with_its_pulse_widths() {
     run(&mut live, path, "expect no diagnostics");
 }
 
+/// ESP32Servo 6.0.0's `servo.attach(18)` puts GPIO18 on MCPWM0's PWM0A, its timer at 1 MHz
+/// and a 20 ms period. `servo.write` of 0, 90 and 180 degrees maps them to 544, 1472 and
+/// 2400 us, then to 27, 75 and 122 of 1024 steps, and IDF's `mcpwm_set_duty` to compare
+/// values of 527, 1464 and 2382 of the 20000 counts, each a microsecond high. The SG90 then
+/// turns to each angle within its 500 ms.
+#[test]
+fn a_stock_esp32servo_sketch_turns_the_servo_through_mcpwm() {
+    let (project, mut live) = open("esp32s3-stock-esp32servo");
+    let path = project.path();
+    let steps = [
+        ("0", 527, "expect @servo.angle < 5deg"),
+        ("90", 1464, "expect @servo.angle > 88deg"),
+        ("180", 2382, "expect @servo.angle > 175deg"),
+    ];
+    for (angle, us, near_angle) in steps {
+        run(
+            &mut live,
+            path,
+            &format!(r#"step --until serial contains "angle {angle}""#),
+        );
+        let (period, high_ps) = cycle(&mut live, path);
+        assert!(near(period, 20 * MS, TICK), "{angle}: period {period} ps");
+        assert!(
+            near(high_ps, us * US, TICK),
+            "{angle}: high {high_ps} ps, want {us} us"
+        );
+        run(&mut live, path, "step 400ms");
+        run(&mut live, path, near_angle);
+    }
+    run(&mut live, path, "expect no diagnostics");
+}
+
 /// `analogWrite(18, 128)` at the core's defaults, 1 kHz and 8 bits: half of each 1 ms period.
 #[test]
 fn a_stock_analog_write_is_1_khz_at_half_duty() {

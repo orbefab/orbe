@@ -52,6 +52,7 @@ mod image;
 mod keys;
 mod ledc;
 mod matrix;
+mod mcpwm;
 mod pcnt;
 mod psram;
 mod rmt;
@@ -234,8 +235,8 @@ pub enum Halt {
         record: bool,
         sample: bool,
     },
-    /// The LEDC updates that took effect at `at` moved a pad's drive, after the `Change` at
-    /// `at` that holds their records. [`Esp32s3::drive`] gives the new drives.
+    /// The LEDC updates or MCPWM events that took effect at `at` moved a pad's drive, after the
+    /// `Change` at `at` that holds any records. [`Esp32s3::drive`] gives the new drives.
     Moved(Tick),
     /// The run ended at this tick. The chip runs no further.
     Fault(Tick, Fault),
@@ -373,8 +374,8 @@ pub struct Esp32s3 {
     reported_trains: usize,
     /// The tick through which every UART stop bit's end and USB packet's read was reported.
     reported_serial: Tick,
-    /// The LEDC and UART signal changes that move a pad's drive and are not reported yet: each
-    /// one's tick, signal and level, kept in tick order.
+    /// The LEDC, MCPWM and UART signal changes that move a pad's drive and are not reported
+    /// yet: each one's tick, signal and level, kept in tick order.
     moves: Vec<(Tick, u16, bool)>,
     /// The fault that ends the run, not reported yet.
     fault: Option<(Tick, Fault)>,
@@ -800,7 +801,7 @@ impl Esp32s3 {
             {
                 self.soc.settle_aes(self.now());
                 self.settle_spi_dma();
-                self.settle_ledc();
+                self.settle_pwm();
                 self.settle_i2c(limit);
                 self.settle_rmt();
                 self.settle_uart();
@@ -857,9 +858,11 @@ impl Esp32s3 {
             }
             let watchdog = self.soc.watchdogs.deadline();
             let due = watchdog.map(|expiry| self.soc.clock.round_up(expiry.at));
-            let ledc = [
+            let pwm = [
                 self.soc.ledc.next(self.soc.clock.source.apb()),
                 self.soc.ledc.first_output(),
+                self.soc.mcpwm.next(),
+                self.soc.mcpwm.first_output(),
             ]
             .into_iter()
             .flatten()
@@ -894,7 +897,7 @@ impl Esp32s3 {
                 settles,
                 sar_fair,
                 packet,
-                ledc.map(|at| Tick(at.0 + 1)),
+                pwm.map(|at| Tick(at.0 + 1)),
                 i2c.map(|at| Tick(at.0 + 1)),
                 rmt,
                 uart,
@@ -1044,15 +1047,15 @@ impl Esp32s3 {
         self.moves.insert(index, (at, signal, level));
     }
 
-    /// Lets every LEDC update take effect and every PWM edge pass that is due at a tick whose
-    /// instructions have all run, before any fault. An edge that moves a pad's drive waits for
-    /// its `Moved` halt to change the signal, and so does every later edge of that signal, so
-    /// they land in order. The others change it at once.
-    fn settle_ledc(&mut self) {
+    /// Lets every LEDC update take effect and every LEDC and MCPWM edge pass that is due at a
+    /// tick whose instructions have all run, before any fault. An edge that moves a pad's drive
+    /// waits for its `Moved` halt to change the signal, and so does every later edge of that
+    /// signal, so they land in order. The others change it at once.
+    fn settle_pwm(&mut self) {
         let Some(through) = self.now().0.checked_sub(1) else {
             return;
         };
-        self.soc.settle_ledc(Tick(through));
+        self.soc.settle_pwm(Tick(through));
         let fault = self.fault.map(|(at, _)| at);
         let before_fault = |at: Tick| fault.is_none_or(|fault| at < fault);
         let duties = self
@@ -1065,7 +1068,7 @@ impl Esp32s3 {
             if !before_fault(edge.at) {
                 continue;
             }
-            let signal = ledc::SIGNAL + u16::from(edge.channel);
+            let signal = edge.signal;
             let queued = self.moves.iter().rev().find(|m| m.1 == signal);
             let moves = match queued {
                 Some(&(_, _, level)) => level != edge.level,
@@ -1256,7 +1259,7 @@ impl Esp32s3 {
     }
 
     /// The earliest halt the core has reached and not reported. An image change and the records
-    /// that end at one cycle are one halt, then the drive moves of that cycle's LEDC updates,
+    /// that end at one cycle are one halt, then the drive moves of that cycle's PWM edges,
     /// and either comes before a fault at that cycle.
     fn next_halt(&self) -> Option<Halt> {
         if self.ended {
@@ -1754,6 +1757,7 @@ mod tests {
     mod crypto;
     mod dual;
     mod i2c;
+    mod mcpwm;
     mod pads;
     mod pcnt;
     mod psram;

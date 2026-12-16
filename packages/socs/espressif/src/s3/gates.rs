@@ -1,9 +1,9 @@
 //! SYSTEM's peripheral clock gates and resets: `SYSTEM_PERIP_CLK_EN0_REG`,
 //! `SYSTEM_PERIP_CLK_EN1_REG`, `SYSTEM_PERIP_RST_EN0_REG` and `SYSTEM_PERIP_RST_EN1_REG`.
 //!
-//! SPI2, SPI3, LEDC, I2C0, I2C1, GDMA, the AES, SHA and RSA accelerators, RMT, PCNT, the three
-//! UARTs and the USB Serial/JTAG unit run their gates. Each runs while its clock bit is set and
-//! its reset bits are clear. A write that leaves one of its reset bits set puts it back to its
+//! SPI2, SPI3, LEDC, MCPWM0, MCPWM1, I2C0, I2C1, GDMA, the AES, SHA and RSA accelerators, RMT,
+//! PCNT, the three UARTs and the USB Serial/JTAG unit run their gates. Each runs while its clock
+//! bit is set and its reset bits are clear. A write that leaves one of its reset bits set puts it back to its
 //! power-on state, and it stays there until they clear. The AES, SHA and RSA accelerators are held
 //! by the digital signature reset bit too (and SHA by the HMAC reset bit), as IDF's
 //! `aes_ll_reset_register`, `sha_ll_reset_register` and `mpi_ll_reset_register` say.
@@ -38,6 +38,8 @@ pub(crate) enum Block {
     Spi2,
     Spi3,
     Ledc,
+    Mcpwm0,
+    Mcpwm1,
     Gdma,
     Aes,
     Sha,
@@ -53,10 +55,12 @@ pub(crate) enum Block {
 }
 
 impl Block {
-    pub(crate) const ALL: [Block; 15] = [
+    pub(crate) const ALL: [Block; 17] = [
         Block::Spi2,
         Block::Spi3,
         Block::Ledc,
+        Block::Mcpwm0,
+        Block::Mcpwm1,
         Block::Gdma,
         Block::Aes,
         Block::Sha,
@@ -76,6 +80,8 @@ impl Block {
             Block::Spi2 => "SPI2",
             Block::Spi3 => "SPI3",
             Block::Ledc => "LEDC",
+            Block::Mcpwm0 => "MCPWM0",
+            Block::Mcpwm1 => "MCPWM1",
             Block::Gdma => "GDMA",
             Block::Aes => "AES",
             Block::Sha => "SHA",
@@ -97,6 +103,8 @@ impl Block {
             Block::Spi2 => (0, 1 << 6, 1 << 6),
             Block::Spi3 => (0, 1 << 16, 1 << 16),
             Block::Ledc => (0, 1 << 11, 1 << 11),
+            Block::Mcpwm0 => (0, 1 << 17, 1 << 17),
+            Block::Mcpwm1 => (0, 1 << 20, 1 << 20),
             Block::Gdma => (1, 1 << 6, 1 << 6),
             Block::Aes => (1, 1 << 1, 1 << 1 | 1 << 4),
             Block::Sha => (1, 1 << 2, 1 << 2 | 1 << 4 | 1 << 5),

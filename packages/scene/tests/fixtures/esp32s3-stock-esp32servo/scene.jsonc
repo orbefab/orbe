@@ -1,0 +1,26 @@
+// GPIO18 drives an SG90 through ESP32Servo 6.0.0, which puts it on MCPWM0's PWM0A: 0, 90 and
+// 180 degrees, each for 500 ms. The servo runs from the board's 5V pin.
+// The app is the stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/esp32servo.
+{
+  "format": 4,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    },
+    "usb": { "type": "usb-cable-micro-b" },
+    "servo": { "type": "servo-sg90" }
+  },
+  "wires": [
+    ["board.GPIO18", "servo.SIGNAL"],
+    ["board.5V", "servo.VCC"],
+    ["servo.GND", "board.GND"]
+  ],
+  "ground": "board.GND",
+  "layout": {
+    "board": { "at": [0, 0, 0] },
+    "usb": { "mate": "board.j2" },
+    "servo": { "at": [0, 80, 0] }
+  }
+}

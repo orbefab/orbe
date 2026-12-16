@@ -278,6 +278,18 @@ APPS: tuple[AppSpec, ...] = (
         note="serial only; QEMU does not model LEDC electrical output",
     ),
     AppSpec(
+        name="esp32s3-stock-esp32servo",
+        kind="fixture",
+        rel_dir="packages/scene/tests/fixtures/esp32s3-stock-esp32servo",
+        boot_mode="dio",
+        orbe_usart="UART0",
+        orbe_stop_ms=1800,
+        qemu_timeout_s=8.0,
+        orbe_timeout_s=30.0,
+        periodic=PeriodicSpec(pattern=re.compile(r"^angle (0|90|180)$"), period_ms=500.0, min_ticks=4),
+        note="serial only; QEMU does not model MCPWM electrical output",
+    ),
+    AppSpec(
         name="esp32s3-stock-ledcdetach",
         kind="fixture",
         rel_dir="packages/scene/tests/fixtures/esp32s3-stock-ledcdetach",
