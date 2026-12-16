@@ -1,0 +1,44 @@
+{
+  "part": "sh1106-oled-132x64",
+  "source": {
+    "script": "model.py",
+    "sha256": "8d4e0a0d946f860ede9bc2e393f611fd344f2aa7f68fb89b43315fab632e28e2",
+    "bytes": 2932
+  },
+  "files": {
+    "sh1106-oled-132x64.glb": {
+      "sha256": "46e192b3e38338fc60abe4ee38853e3ceda8782580b800f284bb97cc6db5d137",
+      "bytes": 25232
+    },
+    "sh1106-oled-132x64.anchors.json": {
+      "sha256": "c047322db0f519b4d5db687b99ecec2aa2b8606b34c9a0a3cd83be983534ccb2",
+      "bytes": 3550
+    }
+  },
+  "box": {
+    "min": [-17.25, -14.5, 0],
+    "max": [17.25, 11.5, 1.4]
+  },
+  "kept_nodes": ["glass"],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 30,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "panel",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": ["glass"]
+    },
+    "merge": {
+      "primitives_in": 33,
+      "primitives_out": 4
+    }
+  }
+}

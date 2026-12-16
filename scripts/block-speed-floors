@@ -1,6 +1,7 @@
 # Simulated seconds per wall second of the 2 s netlist (stop_ps 2000000000000).
 # Each floor is the median of 3 quiet runs on 2026-12-14 on the build machine (12 threads).
-# devkitc-bme280 was measured the same way on 2026-12-15.
+# devkitc-bme280 was measured the same way on 2026-12-15, and devkitc-oled-sh1106 and
+# nano-oled-sh1106 on 2026-12-16.
 # Another machine needs its own floors.
 # scripts/run-hashes.sh --time fails when a median is more than 20% below its floor.
 # A median exactly 20% below still passes.
@@ -9,6 +10,7 @@ devkitc-button-led 5.723
 devkitc-ds18b20 0.750
 devkitc-gy-bmp280 1.612
 devkitc-lcd-st7789 0.570
+devkitc-oled-sh1106 0.360
 devkitc-rotary-encoder 4.419
 devkitc-wifi-bmp280-poster 0.833
 devkitc-wifi-mqtt-relay 0.970
@@ -34,6 +36,7 @@ nano-mpu6050 8.752
 nano-neopixel-ring 1.703
 nano-neopixel-stick 13.583
 nano-oled 1.782
+nano-oled-sh1106 2.954
 nano-pir 19.004
 nano-relay-led 15.087
 nano-rgb-led 29.307

@@ -183,7 +183,7 @@ const SUPPLY: &str = r#"{
 
 /// A 128 x 64 panel with an SH1106 on I2C at 0x3C, with the engine circuit's values.
 const PANEL: &str = r#"{
-  "format": 12, "part": "panel", "version": "0.1.0", "title": "SH1106 panel", "license": "MIT",
+  "format": 13, "part": "panel", "version": "0.1.0", "title": "SH1106 panel", "license": "MIT",
   "pins": { "VDD": [1], "VSS": [2], "SCL": [3], "SDA": [4], "RES": [5] },
   "model": {
     "kind": "sh1106",
@@ -224,7 +224,6 @@ fn filled() -> TempDir {
     ])
 }
 
-#[cfg(feature = "preview")]
 #[test]
 fn an_sh1106_panel_fills_through_a_session() {
     let dir = filled();
@@ -235,19 +234,5 @@ fn an_sh1106_panel_fills_through_a_session() {
             .contains("oled.screen sh1106 128x64 on, 8192 pixels lit, as tests/full.screen"),
         "{}",
         test.stdout
-    );
-}
-
-#[cfg(not(feature = "preview"))]
-#[test]
-fn the_default_build_refuses_an_sh1106_panel() {
-    let check = orbe(filled().path(), &["check"]);
-    assert_eq!(check.code, 1, "{}", check.stdout);
-    assert!(
-        check
-            .stdout
-            .contains("the engine model `sh1106` is not in this orbe yet"),
-        "{}",
-        check.stdout
     );
 }

@@ -14,6 +14,8 @@ A 1.3 inch ST7789 colour TFT takes the stock Adafruit ST7789 library on hardware
 
 A BME280 module reads temperature, humidity and pressure with the stock Adafruit BME280 library. `orbe add devkitc-bme280` prints all three from a DevKitC-1, and `orbe set humidity 60` changes what it prints.
 
+The common 4-pin 1.3 inch SH1106 OLED module takes the stock Adafruit SH110X library on I2C. `orbe add nano-oled-sh1106` draws a frame, a word and a circle on it from a Nano, and `orbe add devkitc-oled-sh1106` does the same from a DevKitC-1.
+
 ## Install
 
 ```sh

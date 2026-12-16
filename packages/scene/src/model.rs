@@ -42,8 +42,8 @@ const SCENE_KEYS: &[&str] = &[
 /// `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
 /// `detent_knob` model. Format 10 is format 9 plus `mate`. Format 11 is format 10 plus a
 /// continuous joint that follows a param the part hands to a child. Format 12 is format 11 plus
-/// the `dc_motor` and `st7789` models. Format 13 is format 12 plus the `bme280` model.
-/// `scripts/registry.sh` reads this line from each release tag.
+/// the `dc_motor` and `st7789` models. Format 13 is format 12 plus the `bme280` and `sh1106`
+/// models. `scripts/registry.sh` reads this line from each release tag.
 #[cfg(not(feature = "preview"))]
 pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 /// Part `format` values this binary reads, with the preview gate open.
@@ -65,7 +65,7 @@ const SCENE_MATE_FORMAT: u32 = 4;
 const HANDED_JOINT_FORMAT: u32 = 11;
 /// The oldest part format that has the `dc_motor` and `st7789` models.
 const MOTOR_FORMAT: u32 = 12;
-/// The oldest part format that has the `bme280` model.
+/// The oldest part format that has the `bme280` and `sh1106` models.
 const BME280_FORMAT: u32 = 13;
 /// The oldest part format whose file params take `"as": "blob"`.
 const BLOB_FORMAT: u32 = 2;
@@ -103,6 +103,7 @@ const SCREEN_FORMAT: u32 = 6;
 /// is refused until the kind is added here, except in a build with the preview gate open.
 const SCREEN_KINDS: &[&str] = &[
     "ssd1306",
+    "sh1106",
     "hd44780_i2c",
     "hd44780",
     "max7219",
@@ -4038,7 +4039,7 @@ fn decode_body(
             format!("set \"format\": {MOTOR_FORMAT} in this part file"),
         );
     }
-    if format < BME280_FORMAT && kind == "bme280" {
+    if format < BME280_FORMAT && matches!(kind, "bme280" | "sh1106") {
         out.push(
             Code::Syntax,
             kind_node.span,

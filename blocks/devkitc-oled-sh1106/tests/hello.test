@@ -1,0 +1,9 @@
+# The sketch draws a frame, "Hello" and a filled circle, and the glass shows them. The frame's
+# left edge is glass column 0, which Adafruit SH110X writes at RAM column 2, and its right edge
+# is glass column 127, RAM column 129.
+open
+# The sketch waits 100 ms for the module's reset capacitor, and begin() 100 ms more before
+# display on.
+step 500ms
+expect @oled.display.screen shows tests/hello.screen
+expect no diagnostics
