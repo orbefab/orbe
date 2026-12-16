@@ -4,7 +4,7 @@
 // pitch and 1.95 mm rows. The engine kind reads the scene's temperature, humidity and pressure
 // and answers on I2C.
 {
-  "format": 12,
+  "format": 13,
   "part": "bme280",
   "version": "0.1.0",
   "title": "BME280 humidity, pressure and temperature sensor",

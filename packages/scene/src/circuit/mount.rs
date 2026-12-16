@@ -467,7 +467,7 @@ fn moved(frame: Frame, joint: &Joint, value: f64) -> Frame {
     }
 }
 
-// These tests read part format 13 or scene format 5, which only the preview gate opens.
+// These tests read part format 14 or scene format 5, which only the preview gate opens.
 #[cfg(all(test, feature = "preview"))]
 mod tests {
     use std::path::Path;
@@ -1047,9 +1047,9 @@ mod tests {
     }
 
     #[test]
-    fn a_part_named_by_path_below_format_13_reads_no_model() {
+    fn a_part_named_by_path_below_format_14_reads_no_model() {
         let older = CASE
-            .replace(r#""format": 13"#, r#""format": 12"#)
+            .replace(r#""format": 14"#, r#""format": 13"#)
             .replace(r#""fit": "mesh","#, "");
         let (body, data, _) = case_read(&case_files(&older));
         assert!(body.is_none());

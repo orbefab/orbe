@@ -1,5 +1,5 @@
 // A printed arm. Its origin is on the underside of its pivot hole, and it runs along +Y.
 {
-  "format": 13, "part": "test-arm", "version": "0.1.0", "title": "Test arm", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "test-arm", "version": "0.1.0", "title": "Test arm", "license": "MIT OR Apache-2.0",
   "mounts": { "tip": { "at": [0, 60, 3] } },
 }

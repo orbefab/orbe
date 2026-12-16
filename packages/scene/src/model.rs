@@ -42,10 +42,10 @@ const SCENE_KEYS: &[&str] = &[
 /// `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
 /// `detent_knob` model. Format 10 is format 9 plus `mate`. Format 11 is format 10 plus a
 /// continuous joint that follows a param the part hands to a child. Format 12 is format 11 plus
-/// the `dc_motor`, `st7789` and `bme280` models. `scripts/registry.sh` reads this line from each
-/// release tag.
+/// the `dc_motor` and `st7789` models. Format 13 is format 12 plus the `bme280` model.
+/// `scripts/registry.sh` reads this line from each release tag.
 #[cfg(not(feature = "preview"))]
-pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 /// Part `format` values this binary reads, with the preview gate open.
 #[cfg(feature = "preview")]
 pub const PART_FORMATS: &[u32] = crate::preview::PART_FORMATS;
@@ -63,8 +63,10 @@ const MATE_FORMAT: u32 = 10;
 const SCENE_MATE_FORMAT: u32 = 4;
 /// The oldest part format whose continuous joint follows a param the part hands to a child.
 const HANDED_JOINT_FORMAT: u32 = 11;
-/// The oldest part format that has the `dc_motor`, `st7789` and `bme280` models.
+/// The oldest part format that has the `dc_motor` and `st7789` models.
 const MOTOR_FORMAT: u32 = 12;
+/// The oldest part format that has the `bme280` model.
+const BME280_FORMAT: u32 = 13;
 /// The oldest part format whose file params take `"as": "blob"`.
 const BLOB_FORMAT: u32 = 2;
 /// The oldest part format whose `ws2812` has `DOUT`, and whose readings take `"of": "rgb"`.
@@ -385,7 +387,7 @@ pub(crate) struct MateDecl {
 impl Part {
     /// The id the part's model and anchors files are named by, and whether those files are
     /// only beside the part file. A part read by id is named by that id, and a store may hold
-    /// its files. A part read by path at part format 13 is named by its file's `part`.
+    /// its files. A part read by path at part format 14 is named by its file's `part`.
     pub(crate) fn model_id(&self) -> (&str, bool) {
         match &self.mech.model {
             Some(id) => (id, true),
@@ -4028,12 +4030,20 @@ fn decode_body(
             }
         }
     }
-    if format < MOTOR_FORMAT && matches!(kind, "dc_motor" | "st7789" | "bme280") {
+    if format < MOTOR_FORMAT && matches!(kind, "dc_motor" | "st7789") {
         out.push(
             Code::Syntax,
             kind_node.span,
             format!("the engine model `{kind}` needs part format {MOTOR_FORMAT}; this file is format {format}"),
             format!("set \"format\": {MOTOR_FORMAT} in this part file"),
+        );
+    }
+    if format < BME280_FORMAT && kind == "bme280" {
+        out.push(
+            Code::Syntax,
+            kind_node.span,
+            format!("the engine model `{kind}` needs part format {BME280_FORMAT}; this file is format {format}"),
+            format!("set \"format\": {BME280_FORMAT} in this part file"),
         );
     }
     if format < DRAW_FORMAT && kind == "detent_knob" {
