@@ -24,8 +24,9 @@
 //! on (SH1106 V2.3, commands 1 and 2, page 19). It has no `20h`, `21h`, `22h`, scroll or `8Dh`,
 //! and its sheet says to send no command its table does not list (Command Table, page 31), so
 //! each of those is an unknown command, and the bytes an SSD1306 would take as its parameters
-//! are commands of their own. Its DC-DC converter, `ADh` then `8Ah` or `8Bh`, takes the charge
-//! pump's place (command 10, page 22).
+//! are commands of their own. `20h`, `8Dh` and `2Eh` alone pass quietly and change nothing,
+//! since Adafruit SH110X and U8g2 send them to every SH1106 and real modules run. Its DC-DC
+//! converter, `ADh` then `8Ah` or `8Bh`, takes the charge pump's place (command 10, page 22).
 
 use std::fmt::Debug;
 
@@ -756,7 +757,11 @@ impl<C: Controller> Oled<C> {
 
     /// Runs a whole SH1106 command, its parameters in `p` (SH1106 V2.3, Command Set, pages 19
     /// to 29). A command its table does not list breaks rule `command` and changes nothing, and
-    /// takes no parameters, so what follows it is read as commands.
+    /// takes no parameters, so what follows it is read as commands. `20h`, `8Dh` and `2Eh` are
+    /// not in the table either and take no parameters, but they pass without a warning: Adafruit
+    /// SH110X sends `20h 10h`, and U8g2's `sh1106_128x64_noname` sends `8Dh 14h`, `20h 00h` and
+    /// `2Eh`, and real modules run both. What follows them only moves the column, which both
+    /// libraries set again before each page.
     fn run_sh1106(&mut self, cx: &mut Cx, at: Time, command: u8, p: &[u8]) {
         let r = &mut self.registers;
         let first = p.first().copied().unwrap_or(0);
@@ -788,7 +793,7 @@ impl<C: Controller> Oled<C> {
                     r.column = column;
                 }
             }
-            0xe3 => {}
+            0xe3 | 0x20 | 0x2e | 0x8d => {}
             _ => cx.broke(COMMAND, at),
         }
     }

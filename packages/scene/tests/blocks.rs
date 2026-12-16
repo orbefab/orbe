@@ -334,6 +334,7 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-bme280"
         | "LICENSE-tlsf"
         | "LICENSE-ssd1306"
+        | "LICENSE-sh110x"
         | "LICENSE-lwip"
         | "LICENSE-wpa-supplicant" => Some("BSD-3-Clause"),
         "LICENSE-ubsan" | "LICENSE-gfx" => Some("BSD-2-Clause"),

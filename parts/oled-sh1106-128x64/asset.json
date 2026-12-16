@@ -1,0 +1,46 @@
+{
+  "part": "oled-sh1106-128x64",
+  "source": {
+    "script": "model.py",
+    "sha256": "cb65af88eff256f83005d05da89ba0aaec367bfd29722ea744b5d88c28977a74",
+    "bytes": 1698
+  },
+  "files": {
+    "oled-sh1106-128x64.glb": {
+      "sha256": "1ce7bbb1004c4cde967aed46f7e46eb7d8fba708d38287beb0c24af0888ed978",
+      "bytes": 22208
+    }
+  },
+  "box": {
+    "min": [-17.7, -16.75, 2.54],
+    "max": [17.7, 16.75, 4.14]
+  },
+  "kept_nodes": [],
+  "draw_calls": 1,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 1,
+      "primitives_out": 1
+    },
+    "composition": {
+      "children": 12,
+      "lowest_node": "u1/(unnamed)",
+      "z_mm": 1.495,
+      "draw_calls": 34
+    }
+  }
+}
