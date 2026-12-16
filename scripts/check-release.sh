@@ -14,13 +14,17 @@
 # and sha256sum or shasum -a 256. It needs bash and curl. wget can fetch the
 # page when curl is absent, and the session check still needs curl.
 #
-# Usage: scripts/check-release.sh <orbe-or-archive>
+# Usage: scripts/check-release.sh [--browser] <orbe-or-archive>
 #
 # `show --no-browser` prints the page URL and opens no browser. The script
 # fetches that page and the script it names. The token in the URL's fragment
 # is the session: the viewer opens ws://<host>/session?t=<token>, then loads
 # each part model from /parts/<id>/<id>.glb. The script checks that upgrade,
 # that a wrong token is refused, and that one model comes back as glTF.
+#
+# --browser, on a machine with a desktop, then runs `show` without --no-browser, so orbe opens
+# the page in the default browser, and waits until that page joins the session. No CI runner
+# has a desktop, so only the release skill's check on a Mac passes it.
 #
 # Each orbe command has a deadline. macOS has no timeout(1), so the wait is a
 # bash loop that kills the command when the time is up. Stopping this script
@@ -31,11 +35,13 @@ scripts_dir=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
   cat <<'EOF'
-usage: scripts/check-release.sh <orbe-or-archive>
+usage: scripts/check-release.sh [--browser] <orbe-or-archive>
 
 <orbe-or-archive>  The orbe binary, or an orbe-<version>-<target>.tar.gz
                    archive. The archive's sha256 file is the same path
                    with .sha256 added, as scripts/release-build.sh writes it.
+--browser          Also open the page in the default browser and wait
+                   until it joins the session. Needs a desktop.
 EOF
 }
 
@@ -338,11 +344,16 @@ upgrade_status() {
 }
 
 input=
+browser=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     -h | --help)
       usage
       exit 0
+      ;;
+    --browser)
+      browser=1
+      shift
       ;;
     --)
       shift
@@ -610,6 +621,35 @@ fetch "$model_url" "$work/model.glb"
 magic=$(od -An -tx1 -N 4 "$work/model.glb" | tr -d '[:space:]' | tr 'A-F' 'a-f')
 [[ $magic == 676c5446 ]] || fail "$model_url does not start with the glTF magic (first bytes ${magic:-none})"
 echo "scripts/check-release.sh: model loaded" >&2
+
+# count_viewers: sets $viewers to how many pages have joined the session, by `show --json`. It
+# runs in this shell, as finish_orbe must.
+count_viewers() {
+  capture_in 15 "$orbe_bin" show --no-browser --json
+  [[ $cmd_out =~ \"viewers\":[[:space:]]*([0-9]+) ]] || fail "orbe show --json named no viewers: $cmd_out"
+  viewers=${BASH_REMATCH[1]}
+}
+if [[ $browser -eq 1 ]]; then
+  # The socket checks above have left, so a page counted after this is the browser's.
+  tries=0
+  count_viewers
+  while [[ $viewers -ne 0 ]]; do
+    tries=$((tries + 1))
+    [[ $tries -lt 20 ]] || fail "the socket checks were still counted as viewers after 10 s"
+    sleep 0.5
+    count_viewers
+  done
+  run_in 15 "$orbe_bin" show
+  tries=0
+  count_viewers
+  while [[ $viewers -eq 0 ]]; do
+    tries=$((tries + 1))
+    [[ $tries -lt 60 ]] || fail "no page joined the session within 30 s of orbe show opening the default browser"
+    sleep 0.5
+    count_viewers
+  done
+  echo "scripts/check-release.sh: the default browser opened the page and it joined the session" >&2
+fi
 
 capture_in 15 "$orbe_bin" close
 closed=$cmd_out
