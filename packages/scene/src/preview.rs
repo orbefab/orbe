@@ -7,7 +7,7 @@
 //!   and a layout's `mount` ([`crate::mechanics`]), and so a Block's folder of its own part,
 //!   which `orbe-registry` takes only with a scene format this build reads;
 //! - the screen kinds the engine draws that `SCREEN_KINDS` in `model.rs` does not list yet,
-//!   such as `ili9341`, `gc9a01` and `sh1106`.
+//!   such as `ili9341` and `gc9a01`.
 //!
 //! A launch PR moves its format into `PART_FORMATS` or `SCENE_FORMATS`, or its kind into
 //! `SCREEN_KINDS`, and takes it out of this list.

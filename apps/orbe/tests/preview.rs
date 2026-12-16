@@ -224,7 +224,6 @@ fn filled() -> TempDir {
     ])
 }
 
-#[cfg(feature = "preview")]
 #[test]
 fn an_sh1106_panel_fills_through_a_session() {
     let dir = filled();
@@ -235,19 +234,5 @@ fn an_sh1106_panel_fills_through_a_session() {
             .contains("oled.screen sh1106 128x64 on, 8192 pixels lit, as tests/full.screen"),
         "{}",
         test.stdout
-    );
-}
-
-#[cfg(not(feature = "preview"))]
-#[test]
-fn the_default_build_refuses_an_sh1106_panel() {
-    let check = orbe(filled().path(), &["check"]);
-    assert_eq!(check.code, 1, "{}", check.stdout);
-    assert!(
-        check
-            .stdout
-            .contains("the engine model `sh1106` is not in this orbe yet"),
-        "{}",
-        check.stdout
     );
 }

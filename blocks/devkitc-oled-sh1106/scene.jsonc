@@ -1,0 +1,32 @@
+// An ESP32-S3-DevKitC-1 drives a 1.3 inch SH1106 OLED module over I2C on Wire's default pins on
+// this board, GPIO8 (SDA) and GPIO9 (SCL). The DevKitC-1 spans columns 1 to 22 with J1 in row h
+// (GND in h1, 5V in h2, GPIO9 in h8, GPIO8 in h11). The module's header, GND, VCC, SCL, SDA,
+// plugs into h27 to h30, turned 180 degrees so its board extends toward the centre channel and
+// leaves row j open for the jumper wires. VCC takes 5V, and the module's own regulator makes the
+// 3.3 V its pull-ups and reset circuit sit on, so the bus stays at 3.3 V.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "build/hello.ino.bin",
+      "partitions": "build/hello.ino.partitions.bin",
+    },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j2`
+    "oled": { "type": "oled-sh1106-128x64" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j2" },
+    "oled": { "on": { "GND": "bb.h30" }, "rotate": [0, 0, 180] }, // VCC in h29, SCL in h28, SDA in h27
+  },
+  "nets": { "GND": "board.GND" },
+  "wires": [
+    ["bb.j2", "bb.j29", { "color": "#d12b2b" }], // 5V to VCC
+    ["bb.j1", "bb.j30", { "color": "#161616" }], // GND to GND
+    ["bb.j8", "bb.j28"], // GPIO9 (SCL) to SCL
+    ["bb.j11", "bb.j27"], // GPIO8 (SDA) to SDA
+  ],
+}

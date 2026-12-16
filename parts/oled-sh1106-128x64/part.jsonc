@@ -1,0 +1,119 @@
+// The common 1.3 inch 128 x 64 SH1106 OLED module on I2C, with a 4-pin header. Seated frame:
+// z = 0 is the header plastic's underside, so the board's underside is at z = 2.54 and its top at
+// z = 4.14. The board is 35.40 x 33.50 mm, the user manual's module PCB size with the long side
+// across, since the 34.5 mm panel spans it. It is centred on the origin, with the header 1.5 mm
+// below its top edge and the panel 1.5 mm below its centre: no drawing gives either place. The
+// parts and their values are the LCDWiki MC130GX schematic: U1 XC6206 with C6 on VCC and C7 and
+// C8 on its 3.3 V output, 1 uF each (drawn and left unwired), R2 and R3 4.7 kohm pull-ups to
+// 3.3 V, R4 4.7 kohm and C3 10 uF on RES, R1 4.7 kohm from BS1 to 3.3 V, and R7 4.7 kohm from
+// D/C to ground for address 0x3C, with R6 not fitted. The back-side placement is this model's own.
+{
+  "format": 7,
+  "part": "oled-sh1106-128x64",
+  "version": "0.1.0",
+  "title": "OLED display module, 1.3 inch 128 x 64, SH1106, I2C",
+  "summary": "1.3 inch 128 x 64 white OLED module with an SH1106 on I2C at 0x3C, for 3.3 V or 5 V. Its glass starts at RAM column 2.",
+  "tags": ["oled", "display", "screen", "sh1106", "128x64", "i2c", "1.3"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "LCDWiki MC130GX schematic": "https://www.lcdwiki.com/res/MC130GX_VX/1.3inch_OLED_MC130GX_Schematic.pdf",
+    "LCDWiki MC130GX and MC130VX user manual, Rev 1.0": "https://www.lcdwiki.com/res/MC130GX_VX/1.3inch_IIC_OLED_Module_MC130GX&MC130VX_User_Manual_EN.pdf",
+    "LCDWiki 1.3 inch IIC OLED module MC130GX": "https://lcdwiki.com/1.3inch_IIC_OLED_Module_SKU:MC130GX",
+  },
+  "real": {
+    "generic": true,
+    "maker": "LCDWiki",
+    "number": "MC130GX",
+    "datasheet": "LCDWiki 1.3 inch IIC OLED module MC130GX",
+  },
+  "uses": {
+    "capacitor-0603": "0.2.0", "pin-header-1x4": "0.1.0", "resistor-0603": "0.2.0",
+    "sh1106-oled-132x64": "0.1.0", "xc6206-sot23": "0.1.2",
+  },
+  "parts": {
+    "j": { "type": "pin-header-1x4" },
+    "display": { "type": "sh1106-oled-132x64" },
+    "u1": { "type": "xc6206-sot23" },
+    "c6": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "LCDWiki MC130GX schematic", "at": "C6, 105, on VCC at U1's input", "basis": "nominal" } } }, "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "c7": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "LCDWiki MC130GX schematic", "at": "C7, 105, on the 3.3 V rail", "basis": "nominal" } } }, "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "c8": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "LCDWiki MC130GX schematic", "at": "C8, 105, on the 3.3 V rail", "basis": "nominal" } } }, "not_simulated": "It smooths the real module's supply, and the simulation leaves this module's rail capacitors out." },
+    "r1": { "type": "resistor-0603", "resistance": { "value": 4700, "unit": "ohm", "source": { "datasheet": { "doc": "LCDWiki MC130GX schematic", "at": "R1, 4.7K, BS1 to 3.3 V", "basis": "nominal" } } } },
+    "r2": { "type": "resistor-0603", "resistance": { "value": 4700, "unit": "ohm", "source": { "datasheet": { "doc": "LCDWiki MC130GX schematic", "at": "R2, 4.7K, SCL to 3.3 V", "basis": "nominal" } } } },
+    "r3": { "type": "resistor-0603", "resistance": { "value": 4700, "unit": "ohm", "source": { "datasheet": { "doc": "LCDWiki MC130GX schematic", "at": "R3, 4.7K, SDA to 3.3 V", "basis": "nominal" } } } },
+    "r4": { "type": "resistor-0603", "resistance": { "value": 4700, "unit": "ohm", "source": { "datasheet": { "doc": "LCDWiki MC130GX schematic", "at": "R4, 4.7K, RES to 3.3 V", "basis": "nominal" } } } },
+    "c3": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "LCDWiki MC130GX schematic", "at": "C3, 10uF, RES to ground", "basis": "nominal" } } } },
+    "r7": { "type": "resistor-0603", "resistance": { "value": 4700, "unit": "ohm", "source": { "datasheet": { "doc": "LCDWiki MC130GX schematic", "at": "R7, 4.7K, D/C to ground, fitted with R6 open for address 0x78, which is 0x3C", "basis": "nominal" } } } },
+  },
+  "wires": [
+    ["j.2", "u1.VIN", { "kind": "trace" }],
+    ["j.1", "u1.VSS", { "kind": "trace" }],
+    // The panel's VDD pins, 6 and 9, both take the 3.3 V rail.
+    ["u1.VOUT", "display.VDD", { "kind": "trace" }],
+    ["u1.VOUT", "display.VBAT", { "kind": "trace" }],
+    ["j.1", "display.VSS", { "kind": "trace" }],
+    ["j.3", "display.SCL", { "kind": "trace" }],
+    ["j.4", "display.SDA", { "kind": "trace" }],
+    ["u1.VOUT", "r2.a", { "kind": "trace" }],
+    ["j.3", "r2.b", { "kind": "trace" }],
+    ["u1.VOUT", "r3.a", { "kind": "trace" }],
+    ["j.4", "r3.b", { "kind": "trace" }],
+    ["u1.VOUT", "r4.a", { "kind": "trace" }],
+    ["display.RES", "r4.b", { "kind": "trace" }],
+    ["display.RES", "c3.a", { "kind": "trace" }],
+    ["j.1", "c3.b", { "kind": "trace" }],
+    ["display.SA0", "r7.a", { "kind": "trace" }],
+    ["j.1", "r7.b", { "kind": "trace" }],
+    // The SH1106's I2C straps: BS1 high through R1, BS0 and BS2 low. CS, R/W#, E/RD# and D3 to
+    // D7 go to ground, as the schematic draws them.
+    ["u1.VOUT", "r1.a", { "kind": "trace" }],
+    ["display.BS1", "r1.b", { "kind": "trace" }],
+    ["j.1", "display.BS0", { "kind": "trace" }],
+    ["j.1", "display.BS2", { "kind": "trace" }],
+    ["j.1", "display.CS", { "kind": "trace" }],
+    ["j.1", "display.RW", { "kind": "trace" }],
+    ["j.1", "display.ERD", { "kind": "trace" }],
+    ["j.1", "display.D3", { "kind": "trace" }],
+    ["j.1", "display.D4", { "kind": "trace" }],
+    ["j.1", "display.D5", { "kind": "trace" }],
+    ["j.1", "display.D6", { "kind": "trace" }],
+    ["j.1", "display.D7", { "kind": "trace" }],
+  ],
+  "layout": {
+    "j": { "at": [0, 15.25, 0] },
+    "display": { "at": [0, -1.5, 4.14] },
+    // Underside: a half turn about X hangs each child from the board's underside.
+    "u1": { "at": [-8.0, 8.0, 2.54], "rotate": [180, 0, 0] },
+    "c6": { "at": [-12.0, 8.0, 2.54], "rotate": [180, 0, 90] },
+    "c7": { "at": [-4.0, 8.0, 2.54], "rotate": [180, 0, 90] },
+    "c8": { "at": [-4.0, 5.0, 2.54], "rotate": [180, 0, 90] },
+    "r1": { "at": [-8.0, 2.0, 2.54], "rotate": [180, 0, 0] },
+    "r2": { "at": [3.0, 9.0, 2.54], "rotate": [180, 0, 0] },
+    "r3": { "at": [3.0, 7.0, 2.54], "rotate": [180, 0, 0] },
+    "r4": { "at": [9.0, 4.0, 2.54], "rotate": [180, 0, 0] },
+    "c3": { "at": [9.0, 1.5, 2.54], "rotate": [180, 0, 0] },
+    "r7": { "at": [3.0, 4.0, 2.54], "rotate": [180, 0, 0] },
+  },
+  "pins": { "GND": "j.1", "VCC": "j.2", "SCL": "j.3", "SDA": "j.4" },
+  "not_simulated": [
+    {
+      "what": "the panel's own parts",
+      "why": "The real module carries charge-pump, VCOMH and IREF parts, and the simulation leaves them out and lights the glass while the DC-DC converter is on."
+    },
+    {
+      "what": "the reset diode",
+      "why": "The real module's diode empties the reset capacitor at power-off, and without it a quick power cycle gives a shorter reset pulse, though the panel still resets."
+    },
+    {
+      "what": "the header order",
+      "why": "Real modules also come with VCC first on the header, and this model has GND first, so check the board in hand."
+    },
+    {
+      "what": "the rail capacitors",
+      "why": "They let a real module ride through supply breaks shorter than about a millisecond, and the simulated module leaves them out, so it browns out and goes blank."
+    },
+    {
+      "what": "clamp diodes",
+      "why": "Real input clamp diodes conduct when a 5 V bus pulls SCL or SDA too high, and the simulated pins draw no clamp current while the voltage rating warns."
+    },
+  ],
+}
