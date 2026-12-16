@@ -211,6 +211,7 @@ reset_to "$code_rev"
 put blocks/b1/block.jsonc '{ "format": 1, "block": "b1", "version": "0.1.1" }'
 put blocks/b1/firmware/main.ino 'void loop() { }'
 put parts/chip/model.py 'model = 2'
+put parts/chip/asset.json '{ "glb": 2 }'
 rev=$(commit block-card)
 lines=("${base_lines[@]}")
 lines[2]="n2  blocks/b1/netlist.json"
@@ -227,6 +228,12 @@ lines=("${base_lines[@]}")
 lines[2]="n2  blocks/b1/netlist.json"
 lines[4]="r2  blocks/b1/run/traces/logic.vcd"
 lines[5]="t2  blocks/b1/orbe-test"
+hashes "$rev" "${lines[@]}"
+expect 1.2.4 "$rev"
+# A reached part's anchors changed: placement reads them, so the netlist is left out too.
+reset_to "$code_rev"
+put parts/chip/chip.anchors.json '{ "anchors": { "a": [1, 0, 0] } }'
+rev=$(commit reached-anchors)
 hashes "$rev" "${lines[@]}"
 expect 1.2.4 "$rev"
 # A part it does not reach changed: the netlist is compared, so a minor.

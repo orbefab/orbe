@@ -28,8 +28,10 @@
 #      circuits/<name>/...       when packages/engine/tests/circuits/<name>/ did not change;
 #      blocks/<id>/netlist.json  when no file the resolve reads changed: blocks/<id>/ but its
 #                                block.jsonc, README.md and firmware/ sources, and each part its
-#                                scene reaches by "type", all the way down, but its model.py,
-#                                *.glb, *.json, LICENSE*, NOTICE* and REUSE.toml;
+#                                scene reaches by "type", all the way down, but its 3D model
+#                                (model.py, asset.json and *.glb) and its LICENSE*, NOTICE*
+#                                and REUSE.toml. Its <id>.anchors.json counts, since
+#                                placement on a breadboard reads it;
 #      blocks/<id>/run/...       when blocks/<id>/netlist.json has the same hash at both;
 #      blocks/<id>/orbe-test     when that netlist hash is the same and blocks/<id>/tests/ did
 #                                not change.
@@ -260,8 +262,8 @@ def block_skip(rest):
 def part_skip(rest):
     name = rest.rsplit("/", 1)[-1]
     return (
-        name == "model.py"
-        or name.endswith((".glb", ".json"))
+        name in ("model.py", "asset.json")
+        or name.endswith(".glb")
         or name.startswith(("LICENSE", "NOTICE"))
         or name == "REUSE.toml"
     )
