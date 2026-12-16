@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Proves scripts/release-checks.sh calls for each by-hand check from the paths that changed, that
-# tests and Markdown call for none but a check's own test, and that a Mac is called for by the
-# installer, the browser opening or macOS-only code, but not by code that only moved or by a
-# change next to it. It runs the script in a small repo.
+# Proves scripts/release-checks.sh skips a check only when every changed path is on its list of
+# paths that feed none of it. Each path a check reads, a path nobody listed and a check's own
+# harness call for it. It runs the script in a small repo.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,151 +16,99 @@ fail() {
 
 mkdir -p "$repo/scripts"
 cp scripts/release-checks.sh "$repo/scripts/"
-
-put() {
-  mkdir -p "$(dirname "$repo/$1")"
-  printf '%s\n' "$2" >"$repo/$1"
-}
-
-live='fn other() {}
-
-fn open_browser(url: &str) {
-    let program = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    run(program, url);
-}
-
-fn after() {}'
-put apps/orbe/src/live.rs "$live"
-put packages/scene/src/files.rs '#[cfg(target_os = "macos")]
-fn cache() -> &'"'"'static str {
-    "Library/Caches"
-}
-
-#[cfg(target_os = "macos")]
-use std::os::macos;
-
-fn shared() {}'
-put packages/engine/src/solve.rs 'fn solve() {}'
-put packages/engine/tests/solve.rs '#[test] fn t() {}'
-put packages/wasm/tests/speed.mjs 'const RUNS = 5;'
-put packages/socs/espressif/src/s3/uart.rs 'fn uart() {}'
-put packages/net/src/lib.rs 'fn net() {}'
-put packages/net/tests/induction.rs 'fn replay() {}'
-put packages/net/tests/http.rs 'fn http() {}'
-put packages/registry/src/lib.rs 'fn registry() {}'
-put scripts/install.sh 'echo install'
-put apps/viewer/e2e/a.spec.ts 'test()'
-put docs/a.md 'Docs.'
-
 git -C "$repo" init -q
-commit() {
-  git -C "$repo" add -A
-  git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$1"
-  git -C "$repo" rev-parse HEAD
-}
-c0=$(commit base)
+git -C "$repo" add -A
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m base
+c0=$(git -C "$repo" rev-parse HEAD)
 git -C "$repo" -c user.name=t -c user.email=t@t tag -a v1.0.0 -m v1.0.0
 
-# check <name> <change...> -- <want lines>: from the tagged commit, applies each change
-# (`path|text`), commits, and checks the four lines the script prints.
+# lines <rev or empty>: the yes or no of each check, on one line.
+lines() {
+  (cd "$repo" && scripts/release-checks.sh ${1:+"$1"}) | tail -n +2 | awk '{ printf "%s%s", sep, $2; sep = " " }'
+}
+
+# check <want> <path>...: from the tag, writes each path, commits, and checks the yes or no of
+# speed, esp32s3-diff, replay and macbook, in that order.
 check() {
-  local name=$1 got want change
+  local want=$1 path got rev
   shift
   git -C "$repo" reset -q --hard "$c0"
-  while [[ $1 != -- ]]; do
-    change=$1
-    put "${change%%|*}" "${change#*|}"
-    shift
+  for path in "$@"; do
+    mkdir -p "$(dirname "$repo/$path")"
+    echo changed >"$repo/$path"
   done
-  shift
-  rev=$(commit "$name")
-  got=$(cd "$repo" && scripts/release-checks.sh "$rev" | tail -n +2 | awk '{ print $1, $2 }')
-  want=$(printf '%s\n' "$@")
-  [[ $got == "$want" ]] || fail "$name printed
-$got
-not
-$want"
+  git -C "$repo" add -A
+  git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m change
+  rev=$(git -C "$repo" rev-parse HEAD)
+  got=$(lines "$rev")
+  [[ $got == "$want" ]] || fail "$* gave $got, not $want"
 }
 
-check nothing "docs/a.md|More." -- \
-  "speed no" "esp32s3-diff no" "replay no" "macbook no"
-check engine "packages/engine/src/solve.rs|fn solve() { fast() }" -- \
-  "speed yes" "esp32s3-diff no" "replay no" "macbook no"
-check tests-only "packages/engine/tests/solve.rs|#[test] fn u() {}" \
-  "apps/viewer/e2e/a.spec.ts|test(1)" "packages/net/tests/http.rs|fn https() {}" -- \
-  "speed no" "esp32s3-diff no" "replay no" "macbook no"
-check speed-harness "packages/wasm/tests/speed.mjs|const RUNS = 7;" -- \
-  "speed yes" "esp32s3-diff no" "replay no" "macbook no"
-check registry "packages/registry/src/lib.rs|fn registry() { 1 }" -- \
-  "speed no" "esp32s3-diff no" "replay no" "macbook no"
-check s3 "packages/socs/espressif/src/s3/uart.rs|fn uart() { 1 }" -- \
-  "speed yes" "esp32s3-diff yes" "replay no" "macbook no"
-check net "packages/net/src/lib.rs|fn net() { 1 }" -- \
-  "speed yes" "esp32s3-diff no" "replay yes" "macbook no"
-check replay-test "packages/net/tests/induction.rs|fn replay() { 1 }" -- \
-  "speed no" "esp32s3-diff no" "replay yes" "macbook no"
-check installer "scripts/install.sh|echo install now" -- \
-  "speed no" "esp32s3-diff no" "replay no" "macbook yes"
-check browser "apps/orbe/src/live.rs|${live/run(program, url);/run(program, url, 1);}" -- \
-  "speed no" "esp32s3-diff no" "replay no" "macbook yes"
-check macos-item "packages/scene/src/files.rs|#[cfg(target_os = \"macos\")]
-fn cache() -> &'static str {
-    \"Library/Caches/orbe\"
-}" -- \
-  "speed yes" "esp32s3-diff no" "replay no" "macbook yes"
-check macos-use "packages/scene/src/files.rs|#[cfg(target_os = \"macos\")]
-fn cache() -> &'static str {
-    \"Library/Caches\"
-}
+all="yes yes yes yes"
+none="no no no no"
 
-#[cfg(target_os = \"macos\")]
-use std::os::darwin;
+# Docs, contributor skills, CI config other than the release build, the site, and tests no
+# check runs feed none of them.
+check "$none" docs/a.md README.md packages/engine/README.md .agents/skills/x/SKILL.md \
+  .claude/settings.json .github/workflows/ci.yml .github/actions/setup/action.yml \
+  apps/site/src/page.ts apps/site/pictures/a.webp
+check "$none" packages/engine/tests/solve.rs apps/orbe/tests/cli.rs apps/viewer/e2e/a.spec.ts \
+  e2e/engines.spec.ts scripts/site-assemble.test.sh
 
-fn shared() {}" -- \
-  "speed yes" "esp32s3-diff no" "replay no" "macbook yes"
-check beside-macos "apps/orbe/src/live.rs|fn other() { 1 }
+# Build inputs, the catalog, fixtures, shared crates and the runner call for every check.
+for path in .cargo/config.toml Cargo.toml Cargo.lock rust-toolchain.toml pnpm-lock.yaml \
+  package.json blocks/nano-button-led/scene.jsonc blocks/nano-button-led/README.md \
+  parts/nano-board/part.jsonc packages/engine/tests/circuits/atmega-blink/netlist.json \
+  packages/engine/tests/circuits/esp32s3-hello/netlist.json \
+  packages/scene/tests/fixtures/esp32s3-stock-serial/app.bin packages/crypto/src/sha256.rs \
+  packages/mcu/src/lib.rs packages/model/src/lib.rs packages/engine/src/bin/orbe-run.rs \
+  packages/engine/src/mcu/mod.rs packages/engine/scripts/blobs.sh \
+  packages/socs/espressif/src/s3/tests/mcpwm.rs packages/socs/espressif/src/s3/boot/state.txt \
+  apps/orbe/src/live/place.rs apps/orbe/src/live/mod.rs apps/orbe/src/live/mac_sub.rs \
+  apps/orbe/Cargo.toml apps/orbe/build.rs apps/orbe/skills/esp32.md skills/orbe/SKILL.md \
+  .github/workflows/release.yml scripts/install.sh scripts/release-build.sh packages/viewer/src/glow.ts \
+  apps/viewer/src/main.ts packages/net/src/lib.rs new-folder/thing.txt; do
+  check "$all" "$path"
+done
 
-fn after() { 1 }
+# A check's harness calls for it, and is on every other check's list.
+check "yes no no no" scripts/check-speed.sh
+check "yes no no no" scripts/run-hashes.sh
+check "yes no no no" scripts/block-speed-floors
+check "yes no no no" packages/wasm/tests/speed.mjs
+check "no yes no no" scripts/diff-esp32s3.sh
+check "no yes no no" scripts/diff_esp32s3.py
+check "no no yes no" packages/net/tests/induction.rs
+check "no no yes no" packages/net/tests/http.rs
+check "no no no yes" scripts/check-release.sh
 
-fn open_browser(url: &str) {
-    let program = if cfg!(target_os = \"macos\") {
-        \"open\"
-    } else {
-        \"xdg-open\"
-    };
-    run(program, url);
-}" "packages/scene/src/files.rs|#[cfg(target_os = \"macos\")]
-fn cache() -> &'static str {
-    \"Library/Caches\"
-}
+# One path a check reads among docs still calls for it.
+check "$all" docs/a.md packages/engine/src/solve.rs
 
-#[cfg(target_os = \"macos\")]
-use std::os::macos;
+# The line names the first three paths and counts the rest.
+check "$all" docs/a.md packages/a.rs packages/b.rs packages/c.rs packages/d.rs
+line=$(cd "$repo" && scripts/release-checks.sh HEAD | grep '^speed')
+[[ $line == "speed         yes  packages/a.rs packages/b.rs packages/c.rs and 1 more" ]] ||
+  fail "the speed line said: $line"
 
-fn shared() { 1 }" -- \
-  "speed yes" "esp32s3-diff no" "replay no" "macbook no"
-
-# The reason names what called for the Mac.
+# Without a commit it reads the working tree, untracked files included.
 git -C "$repo" reset -q --hard "$c0"
-put scripts/install.sh 'echo again'
-rev=$(commit reason)
-line=$(cd "$repo" && scripts/release-checks.sh "$rev" | grep '^macbook')
-[[ $line == *"the installer changed"* ]] || fail "the macbook line said: $line"
+mkdir -p "$repo/docs"
+echo new >"$repo/docs/b.md"
+[[ $(lines) == "$none" ]] || fail "an untracked doc gave $(lines)"
+mkdir -p "$repo/packages/engine/src"
+echo new >"$repo/packages/engine/src/new.rs"
+[[ $(lines) == "$all" ]] || fail "an untracked source file gave $(lines)"
+git -C "$repo" clean -q -fd
 
-# --since compares against that tag, and the working tree is read without a commit.
-put packages/engine/src/solve.rs 'fn solve() { 2 }'
-first=$(cd "$repo" && scripts/release-checks.sh | sed -n '1,2p')
-[[ $first == "since v1.0.0"$'\n'"speed         yes  packages/engine/src/solve.rs" ]] ||
-  fail "the working tree printed $first"
-git -C "$repo" checkout -q -- .
+# --since compares against that tag, the newest tag is the default, and an unknown tag fails.
+check "$all" Cargo.lock
+rev=$(git -C "$repo" rev-parse HEAD)
 git -C "$repo" -c user.name=t -c user.email=t@t tag -a v1.1.0 -m v1.1.0 "$rev"
-[[ $(cd "$repo" && scripts/release-checks.sh "$rev" | grep '^macbook') == "macbook       no" ]] ||
-  fail "the newest tag was not the base"
-[[ $(cd "$repo" && scripts/release-checks.sh --since v1.0.0 "$rev" | grep '^macbook') == macbook*yes* ]] ||
+[[ $(lines "$rev") == "$none" ]] || fail "the newest tag was not the base"
+[[ $(cd "$repo" && scripts/release-checks.sh --since v1.0.0 "$rev" | head -n 1) == "since v1.0.0" ]] ||
+  fail "--since v1.0.0 did not name v1.0.0"
+[[ $(cd "$repo" && scripts/release-checks.sh --since v1.0.0 "$rev" | awk '{ print $2 }' | tail -n +2 | sort -u) == yes ]] ||
   fail "--since v1.0.0 did not compare against v1.0.0"
 set +e
 (cd "$repo" && scripts/release-checks.sh --since v9.0.0 >/dev/null 2>&1)

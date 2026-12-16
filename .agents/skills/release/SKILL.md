@@ -10,18 +10,26 @@ metadata:
 
 Follow these steps in order for every release tag `vX.Y.Z`.
 
-A release is a patch when, since the last release tag, no format version changed, no CLI output the repo pins changed, and the run results of `scripts/run-hashes.sh` are the same, and a minor otherwise. `scripts/next-version.sh` holds that rule, and its header says what each part compares. A patch bumps only the last number of the version, and a minor bumps the middle number and zeroes the last.
+`scripts/next-version.sh` prints `X.Y.Z`, the version this release takes. It names a patch only when every path that changed since the last tag ships nothing a user runs or reads, such as docs, CI config other than the release build, the site and tests. Its header lists those paths. Any other path makes a minor, a path nobody listed included, and stderr names what changed, by part, Block, crate or app. A patch bumps only the last number of the version, and a minor bumps the middle number and zeroes the last.
 
-The by-hand checks follow what changed, not the kind of release. `scripts/release-checks.sh` prints one line for each, `yes` with the paths that call for it, or `no`. Its header says which paths call for each check and why. A check that prints `no` is skipped, since CI on main runs every other check and a by-hand check catches nothing in code it does not run.
+The script cannot tell a fix from a feature, so a minor can be taken as a patch by hand. Read each change it names, and take the patch only when all of these hold.
+
+- No format version changed. The script says so when one did. The registry then names the minor on a part in that format, so the release must take it.
+- `scripts/next-version.sh --runs origin/main` says every run gives the same result. A changed run is a change a user sees. A commit not yet in the cache of `scripts/main-baseline.sh` takes about ten minutes under the shared check lock, so run it on its own.
+- No change adds or changes a command, flag, setting, part, Block, chip feature or skill text a user acts on. Equal runs do not show this, since a new feature needs no run to change.
+
+Then bump to `X.Y.(Z+1)` in step 5 in place of what the script printed, and say in that pull request why each change is a fix.
+
+The by-hand checks follow what changed, not the kind of release. `scripts/release-checks.sh` prints one line for each. A line is `no` only when every path that changed since the tag is on that check's list of paths that feed none of it, and `yes` with the first paths that call for it otherwise. Its header holds the lists. A check that prints `no` is skipped, since CI on main runs every other check.
 
 | Line | Check |
 | --- | --- |
 | `speed` | the speed checks in step 3 |
 | `esp32s3-diff` | the ESP32-S3 differential check in step 4 |
 | `replay` | the WPA2-PSK replay test in step 3 |
-| `macbook` | the check on an Apple silicon Mac in step 10 |
+| `macbook` | the browser check on an Apple silicon Mac in step 10 |
 
-Run both before step 5. `next-version.sh` prints `X.Y.Z`, the version this release takes. The registry names the same version on a part whose format no tag reads, so the release must take it. When code changed since the tag, it compares the run results of the tag and of main, through `scripts/main-baseline.sh`. A commit not yet in that cache takes about five minutes under the shared check lock, so run it on its own. Stderr says why it chose a minor.
+Run both before step 5.
 
 ```sh
 git fetch origin --tags
@@ -103,10 +111,11 @@ git status --short apps/site/pictures
 
 When it drew new pictures, look at a few, commit `apps/site/pictures` and open the pull request. It waits for CI and stays unmerged until publishing. When `git status` lists nothing, there is no pull request, and step 12 starts the site deploy by hand.
 
-Skip drawing when nothing under `packages/`, `parts/` or `blocks/` changed since the last tag, since no picture can change. Step 12 then starts the deploy by hand too.
+Skip drawing when nothing the pictures read changed since the last tag, since no picture can change. They read the catalog, built from `parts/`, `blocks/` and `registry.jsonc`, and draw through `packages/`, the site and the viewer. Card pictures merged after the last release do not count. Step 12 then starts the deploy by hand too.
 
 ```sh
-git diff --quiet vPREV origin/main -- packages parts blocks
+git diff --quiet vPREV origin/main -- packages parts blocks registry.jsonc apps/site apps/viewer \
+  pnpm-lock.yaml ':(exclude)apps/site/pictures'
 ```
 
 That exits 0 when this step is skipped.
@@ -131,10 +140,10 @@ gh release download vX.Y.Z --dir .scratch/release-mac \
 gh attestation verify .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz --repo orbefab/orbe
 ```
 
-When `macbook` is `yes`, also run the release check on an Apple silicon Mac. The runner's check passes `--no-browser` and installs from the archive, so it never opens a browser, and a Linux test never compiles macOS-only code. The line names which of those changed.
+When `macbook` is `yes`, run the release check with `--browser` on an Apple silicon Mac, logged in at its desktop. It runs what the `macOS arm64` job ran, then lets `orbe show` open the page in the Mac's default browser and waits until the page joins the session. The job passes `--no-browser`, since a hosted runner has no desktop, and CI tests the viewer only in Linux browsers. So this is the only check of the browser opening and of the page in a Mac's browser. A failure here stops the release.
 
 ```sh
-scripts/check-release.sh .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz
+scripts/check-release.sh --browser .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz
 ```
 
 11. Write the draft notes for someone installing this release, check each line against the code or a skill, and leave unwired work out. Keep the release a draft, with the title `orbe X.Y.Z`.
