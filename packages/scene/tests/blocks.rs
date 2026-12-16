@@ -133,7 +133,8 @@ fn each_block_names_itself_and_reads_with_the_catalog_alone() {
         assert!(tests > 0, "{id}: tests/");
 
         let scene = dir.join("scene.jsonc");
-        let netlist = orbe_scene::read(&Files::disk(), &scene)
+        // Each Block is read as its own command, so the Blocks do not share one read budget.
+        let netlist = orbe_scene::as_command(|| orbe_scene::read(&Files::disk(), &scene))
             .unwrap_or_else(|found| panic!("{id}: {found:#?}"));
         let board = block["board"].as_str().unwrap();
         let boards: Vec<&str> = netlist
