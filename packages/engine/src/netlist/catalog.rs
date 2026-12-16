@@ -512,7 +512,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Dht22(_) => &Dht22::PINS,
         Chip::Ds18b20(_) => &Ds18b20::PINS,
         Chip::HcSr501(_) => &crate::device::HcSr501::PINS,
-        Chip::Bmp280(_) => &Bmp280::PINS,
+        Chip::Bmp280(_) | Chip::Bme280(_) => &Bmp280::PINS,
         Chip::Mpu6050(_) => &Mpu6050::PINS,
         Chip::Hc595(_) => &Hc595::PINS,
         Chip::HcSr04(_) => &HcSr04::PINS,
@@ -542,7 +542,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Dht22(part) => &part.pins,
         Chip::Ds18b20(part) => &part.pins,
         Chip::HcSr501(part) => &part.pins,
-        Chip::Bmp280(part) => &part.pins,
+        Chip::Bmp280(part) | Chip::Bme280(part) => &part.pins,
         Chip::Mpu6050(part) => &part.pins,
         Chip::Hc595(part) => &part.pins,
         Chip::HcSr04(part) => &part.pins,
@@ -684,6 +684,9 @@ define_kinds! {
             &crate::device::HcSr501::PINS;
         Bmp280, "bmp280",
             crate::device::bmp280::WireBmp280, crate::device::bmp280::resolve_bmp280,
+            &crate::device::Bmp280::PINS;
+        Bme280, "bme280",
+            crate::device::bmp280::WireBmp280, crate::device::bmp280::resolve_bme280,
             &crate::device::Bmp280::PINS;
         Mpu6050, "mpu6050",
             crate::device::mpu6050::WireMpu6050, crate::device::mpu6050::resolve_mpu6050,

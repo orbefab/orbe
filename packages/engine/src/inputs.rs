@@ -107,6 +107,7 @@ impl Inputs {
                     | Chip::Ds18b20(_)
                     | Chip::HcSr501(_)
                     | Chip::Bmp280(_)
+                    | Chip::Bme280(_)
                     | Chip::Mpu6050(_)
                     | Chip::Hc595(_)
                     | Chip::HcSr04(_)

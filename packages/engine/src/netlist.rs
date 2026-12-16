@@ -344,6 +344,7 @@ impl Model {
             | Chip::Ds18b20(_)
             | Chip::HcSr501(_)
             | Chip::Bmp280(_)
+            | Chip::Bme280(_)
             | Chip::Mpu6050(_)
             | Chip::Hc595(_)
             | Chip::HcSr04(_)
@@ -371,7 +372,9 @@ impl Model {
             Chip::Dht22(_) => Some((&crate::device::dht22::ROW, no_events, no_inputs)),
             Chip::Ds18b20(_) => Some((&crate::device::ds18b20::ROW, no_events, no_inputs)),
             Chip::HcSr501(dev) => Some((&crate::device::hc_sr501::ROW, no_events, &dev.inputs)),
-            Chip::Bmp280(_) => Some((&crate::device::bmp280::ROW, no_events, no_inputs)),
+            Chip::Bmp280(_) | Chip::Bme280(_) => {
+                Some((&crate::device::bmp280::ROW, no_events, no_inputs))
+            }
             Chip::Mpu6050(dev) => Some((&crate::device::mpu6050::ROW, no_events, &dev.inputs)),
             Chip::Hc595(_) => Some((&crate::device::hc595::ROW, no_events, no_inputs)),
             Chip::HcSr04(dev) => Some((&crate::device::hc_sr04::ROW, no_events, &dev.inputs)),
@@ -427,6 +430,7 @@ impl Model {
             | Chip::Ds18b20(_)
             | Chip::HcSr501(_)
             | Chip::Bmp280(_)
+            | Chip::Bme280(_)
             | Chip::Mpu6050(_)
             | Chip::Hc595(_)
             | Chip::HcSr04(_)
@@ -472,6 +476,7 @@ impl Model {
             | Chip::Cst816(_)
             | Chip::Dht22(_)
             | Chip::Bmp280(_)
+            | Chip::Bme280(_)
             | Chip::Hc595(_)
             | Chip::Max7219(_)
             | Chip::Ws2812(_)
@@ -681,6 +686,8 @@ pub enum Chip {
     Ds18b20(Box<Ds18b20>),
     HcSr501(Box<crate::device::HcSr501>),
     Bmp280(Box<Bmp280>),
+    /// A BME280, which has a BMP280's pins and fields.
+    Bme280(Box<Bmp280>),
     Mpu6050(Box<Mpu6050>),
     Hc595(Box<crate::device::Hc595>),
     HcSr04(Box<HcSr04>),
