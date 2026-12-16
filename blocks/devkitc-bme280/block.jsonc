@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add devkitc-bme280` installs it into a project.
+{
+  "format": 1,
+  "block": "devkitc-bme280",
+  "version": "0.1.0",
+  "title": "Temperature, humidity and pressure on a DevKitC-1",
+  "summary": "An ESP32-S3-DevKitC-1 reads a BME280 module over I2C at address 0x76, with VIN on 3V3 and Wire's default pins, GPIO8 (SDA) and GPIO9 (SCL). Adafruit BME280's stock example prints temperature, pressure, altitude and humidity every second.",
+  "board": "esp32s3-devkitc-1",
+  "tags": ["bme280", "temperature", "humidity", "pressure", "weather", "i2c", "esp32-s3"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

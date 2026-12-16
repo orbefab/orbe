@@ -1,0 +1,23 @@
+# The sketch reads the BME280 once a second at the library's default settings, normal mode
+# with 16x oversampling on all three readings. Each set lands on the next print. Pressure
+# prints in hPa, the library's pascals over 100. With VIN on 3.3 V the regulator is in dropout
+# and passes nearly all of it on to the sensor.
+open
+step --until serial contains "-- Default Test --" --timeout 2s
+expect @env.VIN > 3.2V
+expect @env.u.VDD > 2.9V
+expect @env.u.VDD <= 3.3V
+expect @env.SDA > 3.2V
+set temperature 20
+set humidity 45
+set pressure 101325
+step --until serial contains "Humidity = 45.00 %" --timeout 3s
+expect serial contains "Temperature = 20.00 °C"
+expect serial contains "Pressure = 1013.25 hPa"
+set temperature 30
+set humidity 80
+set pressure 90000
+step --until serial contains "Humidity = 80.00 %" --timeout 3s
+expect serial contains "Temperature = 30.00 °C"
+expect serial contains "Pressure = 900.00 hPa"
+expect no diagnostics

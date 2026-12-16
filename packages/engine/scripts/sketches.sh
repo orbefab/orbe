@@ -17,7 +17,8 @@
 # includes Adafruit_ST7789.h also links Adafruit ST7735 and ST7789, Adafruit GFX with its
 # SPITFT and the runtime's SPI library, against the same headers. A sketch that
 # includes Adafruit_BMP280.h also links that library, Adafruit BusIO, Adafruit Unified Sensor
-# and the runtime's SPI library. A sketch that includes LiquidCrystal.h or LiquidCrystal_I2C.h
+# and the runtime's SPI library, and one that includes Adafruit_BME280.h links Adafruit BME280
+# with the same three. A sketch that includes LiquidCrystal.h or LiquidCrystal_I2C.h
 # also links that library, pinned below. A sketch that includes OneWire.h also links OneWire,
 # and one that includes DallasTemperature.h also links DallasTemperature, both pinned below.
 # A clock other than 16 MHz gets its own core and Wire archives.
@@ -38,6 +39,8 @@ neopixel_url=https://github.com/adafruit/Adafruit_NeoPixel/archive/refs/tags/1.1
 neopixel_sha256=3aa189a5a397a13539fcb58ff297ab9dc4a4faf45115e48afd533f1337cb0f3b
 bmp280_url=https://github.com/adafruit/Adafruit_BMP280_Library/archive/refs/tags/3.0.0.tar.gz
 bmp280_sha256=54018faa0cb89ef25b54c79b1ab274e4010e9b2e41632446c72ac6ceed8f1241
+bme280_url=https://github.com/adafruit/Adafruit_BME280_Library/archive/refs/tags/2.3.0.tar.gz
+bme280_sha256=0dce42a4de868fdbf8792f710634679818aab6a3600b6acdecad907357db5379
 sensor_url=https://github.com/adafruit/Adafruit_Sensor/archive/refs/tags/1.1.15.tar.gz
 sensor_sha256=1763c21c969a74d69e4d29082c7458a2d474d51e5ad0e2c4803dda8e1c372d9a
 servo_url=https://github.com/arduino-libraries/Servo/archive/refs/tags/1.3.0.tar.gz
@@ -104,6 +107,7 @@ unpack avr-gcc-7.3.0 "$toolchain_url" "$toolchain_sha256"
 unpack avr-runtime-1.8.6 "$runtime_url" "$runtime_sha256"
 unpack adafruit-neopixel-1.15.5 "$neopixel_url" "$neopixel_sha256"
 unpack adafruit-bmp280-3.0.0 "$bmp280_url" "$bmp280_sha256"
+unpack adafruit-bme280-2.3.0 "$bme280_url" "$bme280_sha256"
 unpack adafruit-sensor-1.1.15 "$sensor_url" "$sensor_sha256"
 unpack arduino-servo-1.3.0 "$servo_url" "$servo_sha256"
 unpack adafruit-ssd1306-2.5.17 "$ssd1306_url" "$ssd1306_sha256"
@@ -123,6 +127,7 @@ bin=$tools/avr-gcc-7.3.0/avr/bin
 runtime=$tools/avr-runtime-1.8.6/avr-1.8.6
 neopixel=$tools/adafruit-neopixel-1.15.5/Adafruit_NeoPixel-1.15.5
 bmp280=$tools/adafruit-bmp280-3.0.0/Adafruit_BMP280_Library-3.0.0
+bme280=$tools/adafruit-bme280-2.3.0/Adafruit_BME280_Library-2.3.0
 sensor=$tools/adafruit-sensor-1.1.15/Adafruit_Sensor-1.1.15
 servo=$tools/arduino-servo-1.3.0/Servo-1.3.0/src
 ssd1306=$tools/adafruit-ssd1306-2.5.17/Adafruit_SSD1306-2.5.17
@@ -254,6 +259,22 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
       "$spi/SPI.cpp" -o "$work/$name-spi.o"
     library+=("${bmp_flags[@]}")
     archives+=("$work/$name-bmp280.o" "$work/$name-i2cdevice.o" "$work/$name-spidevice.o" \
+      "$work/$name-sensor.o" "$work/$name-spi.o")
+  fi
+  if grep -q '^#include <Adafruit_BME280.h>' "$dir/$name.ino"; then
+    bme_flags=(-I"$bme280" -I"$busio" -I"$sensor" -I"$spi" -I"$wire" -DARDUINO=10806)
+    "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${bme_flags[@]}" \
+      "$bme280/Adafruit_BME280.cpp" -o "$work/$name-bme280.o"
+    "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${bme_flags[@]}" \
+      "$busio/Adafruit_I2CDevice.cpp" -o "$work/$name-i2cdevice.o"
+    "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${bme_flags[@]}" \
+      "$busio/Adafruit_SPIDevice.cpp" -o "$work/$name-spidevice.o"
+    "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${bme_flags[@]}" \
+      "$sensor/Adafruit_Sensor.cpp" -o "$work/$name-sensor.o"
+    "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" -I"$spi" \
+      "$spi/SPI.cpp" -o "$work/$name-spi.o"
+    library+=("${bme_flags[@]}")
+    archives+=("$work/$name-bme280.o" "$work/$name-i2cdevice.o" "$work/$name-spidevice.o" \
       "$work/$name-sensor.o" "$work/$name-spi.o")
   fi
   if grep -q '^#include <Adafruit_SSD1306.h>' "$dir/$name.ino"; then

@@ -78,15 +78,21 @@ if (profiled !== undefined && !ids.includes(profiled)) {
 // than 20% below its native floor. Every AVR Block runs here so its Worker rate and first-picture
 // time are measured and printed.
 // An EXEMPT entry with `since`, `floor` and `why` waives the Worker 1.5x bar. `floor` is the
-// Worker real-time factor measured on 2026-12-14, the median of 5 runs. `since` is the day the
-// exemption was set, and `why` is why the 1.5x bar does not hold. The check fails when the median
-// is more than 20% below `floor`. That Worker run uses a wall-time cap on the timed span so a slow
-// Block still reports its rate and checks first-picture without timing out.
+// Worker real-time factor measured on 2026-12-14 (nano-bme280's on 2026-12-15), the median of 5
+// runs. `since` is the day the exemption was set, and `why` is why the 1.5x bar does not hold.
+// The check fails when the median is more than 20% below `floor`. That Worker run uses a
+// wall-time cap on the timed span so a slow Block still reports its rate and checks first-picture
+// without timing out.
 // - `firstPicture` alone waives only the Worker first-picture budget (5 s). It needs no floor, and
 //   the Block stays on the 1.5x bar. That run has no wall-time cap.
 // PAGE is timed on the main thread at 4x as well as in the Worker. The Worker run keeps the 1.5x
 // bar. The main-thread floor was measured the same day, and that run fails more than 20% below it.
 const EXEMPT = {
+  "nano-bme280": {
+    since: "2026-12-15",
+    floor: 0.162,
+    why: "I2C through the module's two BSS138 level shifters, which stay on full physics",
+  },
   "nano-dc-motor-mosfet": {
     since: "2026-12-09",
     floor: 0.359,

@@ -12,6 +12,8 @@ A DC motor runs on full physics, with its winding, back-EMF, inertia and frictio
 
 A 1.3 inch ST7789 colour TFT takes the stock Adafruit ST7789 library on hardware SPI. `orbe add nano-lcd-st7789` draws coloured squares and a word on it from a Nano, and `orbe add devkitc-lcd-st7789` does the same from a DevKitC-1.
 
+A BME280 module reads temperature, humidity and pressure with the stock Adafruit BME280 library. `orbe add nano-bme280` prints all three from a Nano, `orbe add devkitc-bme280` does the same from a DevKitC-1, and `orbe set humidity 60` changes what they print.
+
 ## Install
 
 ```sh
