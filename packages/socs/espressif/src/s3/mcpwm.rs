@@ -34,14 +34,17 @@
 //!
 //! These end the run with `chip.unsupported_setting`, naming the unit: a timer that counts down
 //! or up and down, a timer stopped or frozen while it counts, a start and stop command, a
-//! counting timer at a period of 0, an immediate period change of a counting timer, a group
-//! prescaler change while a timer counts, a timer's synchronisation input or software sync, an
-//! update method on sync or one that holds the update, toggle actions and actions on the
-//! `event_t0` and `event_t1` triggers, software-forced outputs, the dead-time generator, the
-//! carrier, the fault handler, fault detection, capture, any interrupt enable and a cleared
-//! shadow-update enable. `MCPWM_TIMERx_STATUS_REG`, `MCPWM_INT_RAW_REG` and `MCPWM_INT_ST_REG`
-//! are not kept. The registers come from IDF's `soc/esp32s3/register/soc/mcpwm_reg.h`, with
-//! the reset values TRM v1.8's Registers 36.1 to 36.74 give.
+//! counting timer at a period of 0, an immediate period change of a counting timer, a change to
+//! the group prescaler `MCPWM_CLK_PRESCALE` while a timer of the unit counts, a timer's
+//! synchronisation input or software sync, an update method on sync or one that holds the
+//! update, toggle actions and actions on the `event_t0` and `event_t1` triggers, software-forced
+//! outputs, the dead-time generator, the carrier, the fault handler, fault detection, capture,
+//! any interrupt enable and a cleared shadow-update enable. A change to a timer's own
+//! `MCPWM_TIMERx_PRESCALE` while it counts is kept and does not end the run, since the timer
+//! took its prescaler when it started. `MCPWM_TIMERx_STATUS_REG`, `MCPWM_INT_RAW_REG` and
+//! `MCPWM_INT_ST_REG` are not kept. The registers come from IDF's
+//! `soc/esp32s3/register/soc/mcpwm_reg.h`, with the reset values TRM v1.8's Registers 36.1 to
+//! 36.74 give.
 
 use super::clock::Tick;
 use super::soc::Edge;
