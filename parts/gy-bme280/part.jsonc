@@ -1,0 +1,102 @@
+// GY-BME280-3.3. Seated frame: z = 0 is the header plastic's underside, so the board's
+// underside is at z = 2.54 and its top at z = 4.14. The circuit is the breakout schematic on
+// the LEAP#830 page: R1 to R3, 10 kΩ each, pull CSB, SDI (SDA) and SCK (SCL) up to VCC, R4,
+// 10 kΩ, pulls SDO to GND, so the I2C address is 0x76 unless SDO is tied high, and C1 1 uF and
+// C2 100 nF decouple VCC, which is both VDD and VDDIO. The ProtoSupplies listing agrees on the
+// 10 kΩ pull-ups and the CSB pull-up, calls the SDO resistor a weak pull-down without a value
+// and names no capacitors, so the values here are the schematic's. The board has no regulator
+// and no level shifter. The header order, VCC, GND, SCL, SDA, CSB, SDO, is the silkscreen in
+// both sources. The 15.5 x 11.5 mm outline is the ProtoSupplies listing's. Hole and part
+// positions are this model's own: no source dimensions them.
+{
+  "format": 13,
+  "part": "gy-bme280",
+  "version": "0.1.0",
+  "title": "GY-BME280-3.3 humidity, pressure and temperature module",
+  "summary": "BME280 humidity, pressure and temperature breakout for 3.3 V, with I2C pull-ups and a 6-pin header but no regulator or level shifter. It answers at I2C address 0x76.",
+  "tags": ["bme280", "gy-bme280", "humidity", "hygrometer", "temperature", "thermometer", "pressure", "barometer", "altimeter", "weather", "sensor", "i2c", "breakout", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "BST-BME280-DS001-24": "https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf",
+    "LEAP#830 BME280 3.3V module schematic": "https://leap-tardate-com.netlify.app/Electronics101/BME280/Module3V/",
+    "ProtoSupplies GY-BME280 module listing": "https://protosupplies.com/product/gy-bme280-pressure-humidity-temperature-sensor-module/"
+  },
+  "real": {
+    "generic": true,
+    "maker": null,
+    "number": "GY-BME280-3.3",
+    "datasheet": "BST-BME280-DS001-24"
+  },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/gy-bme280-pressure-humidity-temperature-sensor-module/", "checked": "2026-12-15" }
+  ],
+  "uses": {
+    "bme280": "0.1.0",
+    "pin-header-1x6": "0.1.0",
+    "resistor-0603": "0.2.0",
+    "capacitor-0603": "0.2.0"
+  },
+  "parts": {
+    "j": { "type": "pin-header-1x6" },
+    "u": { "type": "bme280" },
+    "r_csb": { "type": "resistor-0603", "resistance": "10k" },
+    "r_sda": { "type": "resistor-0603", "resistance": "10k" },
+    "r_scl": { "type": "resistor-0603", "resistance": "10k" },
+    "r_sdo": { "type": "resistor-0603", "resistance": "10k" },
+    "c1": { "type": "capacitor-0603", "capacitance": "1u" },
+    "c2": { "type": "capacitor-0603", "capacitance": "100n" }
+  },
+  "wires": [
+    ["j.1", "u.VDD", { "kind": "trace" }],
+    ["j.1", "u.VDDIO", { "kind": "trace" }],
+    ["j.1", "r_scl.a", { "kind": "trace" }],
+    ["j.1", "r_sda.a", { "kind": "trace" }],
+    ["j.1", "r_csb.a", { "kind": "trace" }],
+    ["j.1", "c1.a", { "kind": "trace" }],
+    ["j.1", "c2.a", { "kind": "trace" }],
+    ["j.2", "u.GND", { "kind": "trace" }],
+    ["j.2", "r_sdo.a", { "kind": "trace" }],
+    ["j.2", "c1.b", { "kind": "trace" }],
+    ["j.2", "c2.b", { "kind": "trace" }],
+    ["j.3", "u.SCK", { "kind": "trace" }],
+    ["r_scl.b", "u.SCK", { "kind": "trace" }],
+    ["j.4", "u.SDI", { "kind": "trace" }],
+    ["r_sda.b", "u.SDI", { "kind": "trace" }],
+    ["j.5", "u.CSB", { "kind": "trace" }],
+    ["r_csb.b", "u.CSB", { "kind": "trace" }],
+    ["j.6", "u.SDO", { "kind": "trace" }],
+    ["r_sdo.b", "u.SDO", { "kind": "trace" }]
+  ],
+  "layout": {
+    "j": { "at": [0, -4.48, 0] },
+    "u": { "at": [0, 2.3, 4.14], "rotate": [0, 0, 180] },
+    "c1": { "at": [0, 4.6, 4.14] },
+    "c2": { "at": [-3.8, -1.1, 4.14], "rotate": [0, 0, 90] },
+    "r_scl": { "at": [-1.9, -1.1, 4.14], "rotate": [0, 0, 90] },
+    "r_sda": { "at": [0, -1.1, 4.14], "rotate": [0, 0, 90] },
+    "r_csb": { "at": [1.9, -1.1, 4.14], "rotate": [0, 0, 90] },
+    "r_sdo": { "at": [3.8, -1.1, 4.14], "rotate": [0, 0, 90] }
+  },
+  "pins": {
+    "VCC": "j.1",
+    "GND": "j.2",
+    "SCL": "j.3",
+    "SDA": "j.4",
+    "CSB": "j.5",
+    "SDO": "j.6"
+  },
+  "not_simulated": [
+    {
+      "what": "the regulator and the level shifters",
+      "why": "Some BME280 boards add a regulator and level shifters for 5 V, and this 3.3 V board has neither, so 5 V on its pins warns."
+    },
+    {
+      "what": "SPI",
+      "why": "The real module switches to SPI when CSB is pulled low, and the simulated BME280 talks only I2C and flags any SPI use."
+    },
+    {
+      "what": "accuracy",
+      "why": "A real BME280 reads within about 1 C, 1 hPa and 3 %RH of the truth, and the simulated one reads the scene's exact values, limited only by its resolution."
+    }
+  ]
+}

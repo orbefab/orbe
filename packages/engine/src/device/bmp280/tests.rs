@@ -3,7 +3,13 @@
 
 use orbe_model::{Cx, Device, Dir, Fields, I2cTarget, Levels, Quantity, Readings, Time};
 
-use super::model::{Bmp280, compensate_pressure, compensate_temperature, measure_us, osr_count};
+use super::model::{
+    Bmp280, Bmp280Sensor, Sensor, compensate_pressure, compensate_temperature, osr_count,
+};
+
+fn measure_us(osr_t: u32, osr_p: u32) -> u64 {
+    Bmp280Sensor::phases(osr_t, osr_p, 0).total_us()
+}
 
 #[test]
 fn the_example_raw_temperature_compensates_to_25_08_c() {

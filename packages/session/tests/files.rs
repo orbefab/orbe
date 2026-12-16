@@ -120,24 +120,28 @@ fn walk(base: &Path, path: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
     }
 }
 
-/// What the reader makes of one Block, as text. This does not play the Block's tests.
+/// What the reader makes of one Block, as text. This does not play the Block's tests. The read
+/// and the lint are what one `orbe check` does, so they read within one command's budget, as
+/// that command does. Without it every Block a test reads on this thread shares one budget.
 fn reading(files: &Files, base: &Path, block: &str) -> Vec<String> {
     let scene = base.join("blocks").join(block).join("scene.jsonc");
-    vec![
-        match orbe_scene::read(files, &scene) {
-            Ok(netlist) => format!(
-                "{}\n{} {:?} {} {:?}\n{}",
-                netlist.json,
-                netlist.parts,
-                netlist.nets,
-                netlist.ground,
-                netlist.refs,
-                serde_json::to_string(&netlist.view).unwrap()
-            ),
-            Err(found) => format!("{found:#?}"),
-        },
-        format!("{:#?}", orbe_scene::lint(files, &scene)),
-    ]
+    orbe_scene::as_command(|| {
+        vec![
+            match orbe_scene::read(files, &scene) {
+                Ok(netlist) => format!(
+                    "{}\n{} {:?} {} {:?}\n{}",
+                    netlist.json,
+                    netlist.parts,
+                    netlist.nets,
+                    netlist.ground,
+                    netlist.refs,
+                    serde_json::to_string(&netlist.view).unwrap()
+                ),
+                Err(found) => format!("{found:#?}"),
+            },
+            format!("{:#?}", orbe_scene::lint(files, &scene)),
+        ]
+    })
 }
 
 /// How far each window runs, from `open`. Every Block's firmware is out of reset by then.

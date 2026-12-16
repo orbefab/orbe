@@ -2333,7 +2333,7 @@ fn view_span(json: &Value, bin: &[u8], acc: &Value, packed: usize) -> Option<Spa
     })
 }
 
-// These tests read part format 13 or scene format 5, which only the preview gate opens.
+// These tests read part format 14 or scene format 5, which only the preview gate opens.
 #[cfg(all(test, feature = "preview"))]
 mod tests {
     use std::path::Path;
@@ -4070,7 +4070,7 @@ mod tests {
 
     fn part(id: &str, extra: &str) -> String {
         format!(
-            r#"{{ "format": 13, "part": "{id}", "version": "0.1.0", "title": "{id}", "license": "MIT OR Apache-2.0", {extra} }}"#
+            r#"{{ "format": 14, "part": "{id}", "version": "0.1.0", "title": "{id}", "license": "MIT OR Apache-2.0", {extra} }}"#
         )
     }
 
@@ -4849,7 +4849,7 @@ mod tests {
             "ground": "servo.GND"
         }"#;
         let arm = r#"{
-            "format": 13, "part": "test-arm", "version": "0.1.0", "title": "Test arm", "license": "MIT OR Apache-2.0",
+            "format": 14, "part": "test-arm", "version": "0.1.0", "title": "Test arm", "license": "MIT OR Apache-2.0",
             "fit": "mesh"
         }"#;
         let files = Files::memory([
@@ -4940,7 +4940,7 @@ mod tests {
             "ground": "servo.GND"
         }"#;
         let arm = r#"{
-            "format": 13, "part": "test-arm", "version": "0.1.0", "title": "Test arm", "license": "MIT OR Apache-2.0",
+            "format": 14, "part": "test-arm", "version": "0.1.0", "title": "Test arm", "license": "MIT OR Apache-2.0",
             "pins": { "A": [1] },
             "mounts": { "tip": { "at": [0, 60, 3] } }
         }"#;
@@ -5182,7 +5182,7 @@ mod tests {
     /// The matrix's mounts and the keepouts a case leaves clear: each header's long pins and
     /// their Dupont housings on the back, and the window in front of the LEDs.
     #[cfg(not(target_arch = "wasm32"))]
-    const MATRIX: &str = r#""format": 13,
+    const MATRIX: &str = r#""format": 14,
       "mounts": {
         "h1": { "at": [-66.0, -13.0, 4.14], "hole": 3.0 },
         "h2": { "at": [-66.0, 13.0, 4.14], "hole": 3.0 },
@@ -5197,7 +5197,7 @@ mod tests {
 
     /// The Dupont housings under both of the DevKitC-1's headers.
     #[cfg(not(target_arch = "wasm32"))]
-    const BOARD: &str = r#""format": 13,
+    const BOARD: &str = r#""format": 14,
       "keepouts": {
         "j1_plug": { "box": [[-12.7, -24.7425, -18.0], [-10.16, 31.1375, 0.0]] },
         "j3_plug": { "box": [[10.16, -24.7425, -18.0], [12.7, 31.1375, 0.0]] }
@@ -5207,7 +5207,7 @@ mod tests {
     /// so a mate-frame box [[-4, -5, -20], [4, 5, -2]] is this axis-aligned box. It is inside
     /// the opening and still reaches through the wall.
     #[cfg(not(target_arch = "wasm32"))]
-    const USB: &str = r#""format": 13, "keepouts": { "plug": { "box": [[-19.6, -4.6, 10.59], [-2.4, 4.6, 17.79]] } },"#;
+    const USB: &str = r#""format": 14, "keepouts": { "plug": { "box": [[-19.6, -4.6, 10.59], [-2.4, 4.6, 17.79]] } },"#;
 
     /// Every lint line of the clock: the matrix on standoffs behind the window, the board behind
     /// the matrix's Dupont housings with the cable in its UART socket, and the case at `glb_name`.

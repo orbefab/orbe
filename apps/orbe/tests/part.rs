@@ -1236,6 +1236,8 @@ fn catalog_tags_make_each_part_findable() {
         ("thermometer", "dht22"),
         ("thermometer", "gy-bmp280"),
         ("hygrometer", "dht22"),
+        ("hygrometer", "gy-bme280"),
+        ("bme280", "gy-bme280"),
         ("pot", "potentiometer-wh148"),
         ("dial", "potentiometer-wh148"),
         ("speaker", "buzzer-12mm"),

@@ -1,0 +1,46 @@
+{
+  "part": "gy-bme280",
+  "source": {
+    "script": "model.py",
+    "sha256": "e1373869ce65b42bd2e154511447f3b27782251eb0c0368d07005c0d8c85de49",
+    "bytes": 2155
+  },
+  "files": {
+    "gy-bme280.glb": {
+      "sha256": "5fb6219c4ff85c6401accdb2ee6e4a8b1a67699880373a395f6ac5c0aa6a5787",
+      "bytes": 33092
+    }
+  },
+  "box": {
+    "min": [-7.75, -5.75, 2.54],
+    "max": [7.75, 5.75, 4.18]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 2,
+      "primitives_out": 2
+    },
+    "composition": {
+      "children": 8,
+      "lowest_node": "pcb",
+      "z_mm": 2.54,
+      "draw_calls": 30
+    }
+  }
+}

@@ -63,6 +63,7 @@ use crate::netlist::{Event, MIN_GAP_PS, Schedule, Value as NetValue};
 pub fn reads(kind: &str) -> &'static [Quantity] {
     match kind {
         "bmp280" => bmp280::model::Bmp280::WORLD,
+        "bme280" => bmp280::model::Bme280::WORLD,
         "dht22" => dht22::model::Dht22::WORLD,
         "ds18b20" => ds18b20::model::Ds18b20::WORLD,
         "mpu6050" => mpu6050::model::Mpu6050::WORLD,

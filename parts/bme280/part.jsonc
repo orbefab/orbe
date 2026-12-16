@@ -1,0 +1,181 @@
+// Bosch BME280, BST-BME280-DS001-24. The LGA-8 pin order is the sheet's Table 35. Package
+// outline from Figure 20 (section 7.5): 2.50 x 2.50 x 0.93 mm metal-lid LGA, 0.130 mm
+// substrate, 2.30 x 2.30 mm lid, 0.30 mm vent hole, and eight 0.35 x 0.35 mm pads on 0.65 mm
+// pitch and 1.95 mm rows. The engine kind reads the scene's temperature, humidity and pressure
+// and answers on I2C.
+{
+  "format": 13,
+  "part": "bme280",
+  "version": "0.1.0",
+  "title": "BME280 humidity, pressure and temperature sensor",
+  "summary": "Bosch BME280 humidity, barometric pressure and temperature sensor in an 8-pad 2.5 x 2.5 mm LGA. It talks I2C: SDO low is 0x76, SDO high is 0x77.",
+  "tags": ["bme280", "humidity", "hygrometer", "temperature", "thermometer", "pressure", "barometer", "altimeter", "sensor", "i2c", "lga"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "BST-BME280-DS001-24": "https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf"
+  },
+  "real": {
+    "generic": false,
+    "maker": "Bosch Sensortec",
+    "number": "BME280",
+    "datasheet": "BST-BME280-DS001-24"
+  },
+  "pins": {
+    "GND": [1, 7],
+    "CSB": [2],
+    "SDI": [3],
+    "SCK": [4],
+    "SDO": [5],
+    "VDDIO": [6],
+    "VDD": [8]
+  },
+  "model": {
+    "kind": "bme280",
+    "pins": {
+      "VDD": "VDD",
+      "VDDIO": "VDDIO",
+      "GND": "GND",
+      "CSB": "CSB",
+      "SDI": "SDI",
+      "SCK": "SCK",
+      "SDO": "SDO"
+    },
+    "low_resistance": {
+      "value": 108.0,
+      "unit": "ohm",
+      "source": {
+        "closed_form": {
+          "note": "Table 32, Vol_SDI maximum 20 % of VDDIO at 3 mA with VDDIO 1.62 V. 0.324 V / 3 mA. The sheet gives no typical, so the open drain is that maximum."
+        }
+      }
+    },
+    "input_threshold": {
+      "low": {
+        "value": 0.2,
+        "unit": "1",
+        "source": {
+          "datasheet": {
+            "doc": "BST-BME280-DS001-24",
+            "at": "Table 32 (page 35), Vil_si maximum 20 % of VDDIO, VDDIO from 1.2 V to 3.6 V",
+            "basis": "max"
+          }
+        }
+      },
+      "high": {
+        "value": 0.8,
+        "unit": "1",
+        "source": {
+          "datasheet": {
+            "doc": "BST-BME280-DS001-24",
+            "at": "Table 32 (page 35), Vih_si minimum 80 % of VDDIO, VDDIO from 1.2 V to 3.6 V",
+            "basis": "min"
+          }
+        }
+      }
+    },
+    "ratings": {
+      "supply_voltage": {
+        "value": 4.25,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "BST-BME280-DS001-24",
+            "at": "Table 5 (page 13), voltage at any supply pin, VDD and VDDIO, maximum 4.25 V",
+            "basis": "absolute_max"
+          }
+        }
+      },
+      "pin_margin": {
+        "value": 0.3,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "BST-BME280-DS001-24",
+            "at": "Table 5 (page 13), voltage at any supply pin and at any interface pin, -0.3 V to VDDIO + 0.3 V",
+            "basis": "absolute_max"
+          }
+        }
+      },
+      "supply_min": {
+        "value": 1.71,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "BST-BME280-DS001-24",
+            "at": "Table 1 (page 8), supply voltage internal domains VDD, 1.71 V to 3.6 V",
+            "basis": "min"
+          }
+        }
+      },
+      "io_supply_min": {
+        "value": 1.2,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "BST-BME280-DS001-24",
+            "at": "Table 1 (page 8), supply voltage I/O domain VDDIO, 1.2 V to 3.6 V",
+            "basis": "min"
+          }
+        }
+      },
+      "temperature": {
+        "min": {
+          "value": -40.0,
+          "unit": "degC",
+          "source": {
+            "datasheet": {
+              "doc": "BST-BME280-DS001-24",
+              "at": "Table 4 (page 11), operating range T, operational, -40 to 85 °C",
+              "basis": "min"
+            }
+          }
+        },
+        "max": {
+          "value": 85.0,
+          "unit": "degC",
+          "source": {
+            "datasheet": {
+              "doc": "BST-BME280-DS001-24",
+              "at": "Table 4 (page 11), operating range T, operational, -40 to 85 °C",
+              "basis": "max"
+            }
+          }
+        }
+      }
+    }
+  },
+  "not_simulated": [
+    {
+      "what": "SPI",
+      "why": "The real BME280 talks SPI when CSB is low, and the simulated one talks only I2C and flags any SPI use."
+    },
+    {
+      "what": "NVM copy",
+      "why": "A real BME280 briefly sets im_update while it copies its trimming words, and the simulated copy is instant, so the bit stays 0."
+    },
+    {
+      "what": "data register shadowing",
+      "why": "A real BME280 holds a burst read's registers until its stop, and the simulated one may change them mid-burst when a conversion ends."
+    },
+    {
+      "what": "the supply current's maximum column, and a separate VDDIO current",
+      "why": "A real BME280's draw varies from part to part and VDDIO draws its own current, and the simulated sensor draws the typical figures from VDD only."
+    },
+    {
+      "what": "humidity response time",
+      "why": "A real BME280 takes about 1 s to follow a humidity step, and the simulated one reads the scene's humidity at the next measurement."
+    },
+    {
+      "what": "damage past Table 5",
+      "why": "A real BME280 may drift or fail past its absolute maximum voltages, and the simulated one keeps answering while its voltage rating warns."
+    },
+    {
+      "what": "accuracy",
+      "why": "A real BME280 reads within about 1 C, 1 hPa and 3 %RH of the truth, and the simulated one reads the scene's exact value, limited by its resolution."
+    },
+    {
+      "what": "temperature past the operating range",
+      "why": "A real BME280 may drift or fail outside -40 to 85 C, and the simulated one keeps answering with the nearer end of that range."
+    }
+  ]
+}

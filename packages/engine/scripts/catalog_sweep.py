@@ -44,6 +44,7 @@ EXCLUSIONS = {
     "atmega328p-tqfp32": "atmega328p runs firmware, which a SPICE deck cannot",
     "esp32s3-qfn56": "esp32s3 runs firmware, which a SPICE deck cannot",
     "esp32s3r8-qfn56": "esp32s3 runs firmware, which a SPICE deck cannot",
+    "bme280": "digital I2C/SPI sensor behavioral model, not an analog SPICE device",
     "bmp280": "digital I2C/SPI sensor behavioral model, not an analog SPICE device",
     "cst816s-qfn20": "digital I2C touch controller behavioral model, not an analog SPICE device",
     "ds18b20": "digital 1-Wire sensor behavioral model, not an analog SPICE device",

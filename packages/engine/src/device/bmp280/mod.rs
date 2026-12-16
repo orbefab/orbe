@@ -1,9 +1,12 @@
-//! The `bmp280` temperature and pressure sensor part. [`model`] is the device: the register
-//! file and the conversion. This file is its netlist struct, its JSON wire type, and the
-//! electrical side. `SDI` is open drain. `SCK`, `CSB` and `SDO` are inputs. The host's I2C
-//! engine runs the bus. SDO low is address 0x76 and SDO high is 0x77. CSB low selects SPI,
-//! and the engine does not answer on I2C while it is low.
+//! The `bmp280` temperature and pressure sensor part and the `bme280` that adds humidity. Both
+//! kinds share the pins, the netlist struct, the wire type and the electrical side here, and
+//! [`model`] runs both devices: the register file and the conversion. `SDI` is open drain.
+//! `SCK`, `CSB` and `SDO` are inputs. The host's I2C engine runs the bus. SDO low is address
+//! 0x76 and SDO high is 0x77. CSB low selects SPI, and the engine does not answer on I2C while
+//! it is low.
 
+#[cfg(test)]
+mod bme280_tests;
 pub(crate) mod model;
 #[cfg(test)]
 mod tests;
@@ -12,7 +15,7 @@ use std::borrow::Cow;
 
 use serde::Deserialize;
 
-use orbe_model::{Device, Fields};
+use orbe_model::{Device, Fields, Quantity};
 
 use super::Row;
 use crate::active::i2c::{Bus, Engine};
@@ -53,7 +56,14 @@ pub(crate) const DC_PATHS: [(usize, usize); 1] = [(SDI, GND)];
 /// No events. The sensor reads the world.
 pub(crate) const ROW: Row = Row::new(&[]);
 
-pub(crate) fn chip(part: PartId, dev: &Bmp280) -> Chip {
+/// Which chip a part is. Every pin, rating and threshold is the same on both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Variant {
+    Bmp280,
+    Bme280,
+}
+
+pub(crate) fn chip(part: PartId, dev: &Bmp280, variant: Variant) -> Chip {
     let pins = dev.pins;
     let low = Stage {
         drop: 0.0,
@@ -117,11 +127,18 @@ pub(crate) fn chip(part: PartId, dev: &Bmp280) -> Chip {
         supply: None,
         draw: Some((pins[VDD], pins[GND])),
         takes: crate::active::Takes::default(),
-        core: Core::Device(Box::new(Native::new(
-            model::Bmp280::new(&Fields::NONE).expect("a bmp280 takes no params"),
-            Engine::new(BUS),
-            model::OUTPUTS,
-        ))),
+        core: match variant {
+            Variant::Bmp280 => Core::Device(Box::new(Native::new(
+                model::Bmp280::new(&Fields::NONE).expect("a bmp280 takes no params"),
+                Engine::new(BUS),
+                model::OUTPUTS,
+            ))),
+            Variant::Bme280 => Core::Device(Box::new(Native::new(
+                model::Bme280::new(&Fields::NONE).expect("a bme280 takes no params"),
+                Engine::new(BUS),
+                model::OUTPUTS,
+            ))),
+        },
     }
 }
 
@@ -133,6 +150,10 @@ pub(crate) fn chip(part: PartId, dev: &Bmp280) -> Chip {
 /// Table 2 minimums, past the sheet's maximum too, where the ratings warn. Below them it is off
 /// and draws nothing. It reads the netlist's `temperature` and `pressure`. `VDD` draws the
 /// Table 2 typical current.
+///
+/// A `bme280` is the same part with humidity: its I2C, pins, thresholds and supply minimums
+/// match (BST-BME280-DS001-24 Tables 1, 5 and 32, §6.2). It reads the netlist's `humidity` as
+/// well, and its draw is its own Table 1 typical.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bmp280 {
     pub pins: [NetId; 7],
@@ -247,6 +268,14 @@ struct WireRatings {
 }
 
 pub(crate) fn resolve_bmp280(ctx: ParseCtx<'_>, wire: WireBmp280) -> Option<Bmp280> {
+    resolve(ctx, wire, model::Bmp280::WORLD)
+}
+
+pub(crate) fn resolve_bme280(ctx: ParseCtx<'_>, wire: WireBmp280) -> Option<Bmp280> {
+    resolve(ctx, wire, model::Bme280::WORLD)
+}
+
+fn resolve(ctx: ParseCtx<'_>, wire: WireBmp280, reads: &[Quantity]) -> Option<Bmp280> {
     let ParseCtx {
         name,
         part: part_ref,
@@ -302,7 +331,7 @@ pub(crate) fn resolve_bmp280(ctx: ParseCtx<'_>, wire: WireBmp280) -> Option<Bmp2
     );
     let temperature = resolve_temperature_range(part_ref, wire.ratings.temperature, out);
     let mut declared = true;
-    for &quantity in model::Bmp280::WORLD {
+    for &quantity in reads {
         if world.schedule(quantity).is_none() {
             declared = false;
             out.push(Diagnostic::NetlistWorld {
