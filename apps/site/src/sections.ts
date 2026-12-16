@@ -36,10 +36,10 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "ssd1306-oled-128x64": "Displays",
 
   bme280: "Sensors",
-  "bme280-module": "Sensors",
   bmp280: "Sensors",
   dht22: "Sensors",
   ds18b20: "Sensors",
+  "gy-bme280": "Sensors",
   "gy-bmp280": "Sensors",
   "hc-sr04": "Sensors",
   "hc-sr501": "Sensors",

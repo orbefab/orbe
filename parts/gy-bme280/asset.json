@@ -1,22 +1,22 @@
 {
-  "part": "bme280-module",
+  "part": "gy-bme280",
   "source": {
     "script": "model.py",
-    "sha256": "70ca16962375af092be8118323d322d65572c60041a0a047b71ec11e7bb0b0a1",
-    "bytes": 1422
+    "sha256": "e1373869ce65b42bd2e154511447f3b27782251eb0c0368d07005c0d8c85de49",
+    "bytes": 2155
   },
   "files": {
-    "bme280-module.glb": {
-      "sha256": "7890490c4562c85566f19f9ec0afa01be3fe54c22b926a6de21177c3f2cbec65",
-      "bytes": 1780
+    "gy-bme280.glb": {
+      "sha256": "5fb6219c4ff85c6401accdb2ee6e4a8b1a67699880373a395f6ac5c0aa6a5787",
+      "bytes": 33092
     }
   },
   "box": {
-    "min": [-6.5, -5.25, 2.54],
-    "max": [6.5, 5.25, 4.14]
+    "min": [-7.75, -5.75, 2.54],
+    "max": [7.75, 5.75, 4.18]
   },
   "kept_nodes": [],
-  "draw_calls": 1,
+  "draw_calls": 2,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -33,14 +33,14 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 1,
-      "primitives_out": 1
+      "primitives_in": 2,
+      "primitives_out": 2
     },
     "composition": {
-      "children": 13,
+      "children": 8,
       "lowest_node": "pcb",
       "z_mm": 2.54,
-      "draw_calls": 38
+      "draw_calls": 30
     }
   }
 }
