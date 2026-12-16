@@ -1,6 +1,6 @@
 ---
 name: release
-description: Release orbe. Cut, check, tag and publish a vX.Y.Z release, including the patch-release path, card pictures, draft archive checks and newcomer install. Use when explicitly preparing, tagging, checking or publishing an orbe release.
+description: Release orbe. Cut, check, tag and publish a vX.Y.Z release, including the patch or minor version, the by-hand checks it needs, card pictures, draft archive checks and newcomer install. Use when explicitly preparing, tagging, checking or publishing an orbe release.
 disable-model-invocation: true
 metadata:
   internal: "true"
@@ -10,13 +10,31 @@ metadata:
 
 Follow these steps in order for every release tag `vX.Y.Z`.
 
-A release is a patch when, since the last release tag, nothing under `packages/` changed and `Cargo.lock` did not change, and a minor otherwise. `scripts/next-version.sh` holds that rule. A patch bumps only the last number of the version, and a minor bumps the middle number and zeroes the last. A patch skips the speed check in step 3 and step 4, because CI runs the engine, viewer and site checks on main and those two checks only catch engine or viewer changes. It also skips step 8 when no part or Block changed since the last tag. Every other step still runs, including main CI, the draft's Linux check, the Mac check, the release draft, publishing and the newcomer install.
+`scripts/next-version.sh` prints `X.Y.Z`, the version this release takes. It names a patch only when every path that changed since the last tag ships nothing a user runs or reads, such as docs, CI config other than the release build, the site and tests. Its header lists those paths. Any other path makes a minor, a path nobody listed included, and stderr names what changed, by part, Block, crate or app. A patch bumps only the last number of the version, and a minor bumps the middle number and zeroes the last.
 
-Run this before step 5. It prints `X.Y.Z`, the version this release takes by that rule. The registry names the same version on a part whose format no tag reads, so the release must take it.
+The script cannot tell a fix from a feature, so a minor can be taken as a patch by hand. Read each change it names, and take the patch only when all of these hold.
+
+- No format version changed. The script says so when one did. The registry then names the minor on a part in that format, so the release must take it.
+- `scripts/next-version.sh --runs origin/main` says every run gives the same result. A changed run is a change a user sees. A commit not yet in the cache of `scripts/main-baseline.sh` takes about ten minutes under the shared check lock, so run it on its own.
+- No change adds or changes a command, flag, setting, part, Block, chip feature or skill text a user acts on. Equal runs do not show this, since a new feature needs no run to change.
+
+Then bump to `X.Y.(Z+1)` in step 5 in place of what the script printed, and say in that pull request why each change is a fix.
+
+The by-hand checks follow what changed, not the kind of release. `scripts/release-checks.sh` prints one line for each. A line is `no` only when every path that changed since the tag is on that check's list of paths that feed none of it, and `yes` with the first paths that call for it otherwise. Its header holds the lists. A check that prints `no` is skipped, since CI on main runs every other check.
+
+| Line | Check |
+| --- | --- |
+| `speed` | the speed checks in step 3 |
+| `esp32s3-diff` | the ESP32-S3 differential check in step 4 |
+| `replay` | the WPA2-PSK replay test in step 3 |
+| `macbook` | the browser check on an Apple silicon Mac in step 10 |
+
+Run both before step 5.
 
 ```sh
 git fetch origin --tags
 scripts/next-version.sh origin/main
+scripts/release-checks.sh origin/main
 ```
 
 ## Before the tag
@@ -35,26 +53,32 @@ rm -rf .scratch/site apps/site/dist
 df -h /
 ```
 
-3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged, then run the WPA2-PSK replay test and, alone on a quiet machine, the speed checks. `scripts/check-speed.sh` times the browser. `scripts/run-hashes.sh --time` checks every Block against the floor in `scripts/block-speed-floors`. `CI` on `main` covers every other check in `scripts/check.sh full`; the replay test's capture host refuses CI runners. After step 5 merges, confirm `CI` on `main` is green on that commit too before tagging. If `scripts/check-speed.sh` misses and the load average it prints at the start is above about 4, run it again once the machine is quiet.
+3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged. `CI` on `main` covers every check in `scripts/check.sh full` but the speed check, which needs a quiet machine, and the replay test, whose capture host refuses CI runners. After step 5 merges, confirm `CI` on `main` is green on that commit too before tagging.
 
 ```sh
 git fetch origin
 gh run list --workflow ci.yml --branch main --commit "$(git rev-parse origin/main)" --limit 1
+```
+
+When `replay` is `yes`, run the WPA2-PSK replay test.
+
+```sh
 packages/engine/scripts/blobs.sh --induction >/dev/null
 scripts/queue.sh cargo nextest run -p orbe-net --test induction
+```
+
+When `speed` is `yes`, run the speed checks alone on a quiet machine. `scripts/check-speed.sh` times the browser. `scripts/run-hashes.sh --time` checks every Block against the floor in `scripts/block-speed-floors`. If `scripts/check-speed.sh` misses and the load average it prints at the start is above about 4, run it again once the machine is quiet.
+
+```sh
 scripts/check-speed.sh
 scripts/run-hashes.sh --time
 ```
 
-A patch skips `scripts/check-speed.sh` and `scripts/run-hashes.sh --time` and still confirms that `CI` on `main` is green.
-
-4. Run the ESP32-S3 differential check on Linux.
+4. When `esp32s3-diff` is `yes`, run the ESP32-S3 differential check on Linux.
 
 ```sh
 scripts/diff-esp32s3.sh
 ```
-
-A patch skips this step.
 
 5. Bump the workspace version with `scripts/bump-version.sh`, and merge that pull request before the tag. The script updates `Cargo.toml`, `docs/engine/run-folder.md` and `Cargo.lock`, and fails if `Cargo.lock` changes anything other than workspace crate `version` lines.
 
@@ -76,21 +100,25 @@ git push origin vX.Y.Z
 
 ## Between the tag and publishing
 
-8. In a checkout of the tag, draw the card pictures, look at a few new ones, commit `apps/site/pictures`, and open the pull request. The pictures read the catalog built from tags, so they can be drawn only after the tag exists, and the pull request waits for CI and stays unmerged until publishing.
+8. In a checkout of the tag, draw the card pictures. The pictures read the catalog built from tags, so they can be drawn only after the tag exists.
 
 ```sh
 pnpm install --frozen-lockfile
 scripts/site.sh
 pnpm --filter @orbe/site pictures
+git status --short apps/site/pictures
 ```
 
-A patch skips this step when no part or Block changed since the last tag.
+When it drew new pictures, look at a few, commit `apps/site/pictures` and open the pull request. It waits for CI and stays unmerged until publishing. When `git status` lists nothing, there is no pull request, and step 12 starts the site deploy by hand.
+
+Skip drawing when nothing the pictures read changed since the last tag, since no picture can change. They read the catalog, built from `parts/`, `blocks/` and `registry.jsonc`, and draw through `packages/`, the site and the viewer. Card pictures merged after the last release do not count. Step 12 then starts the deploy by hand too.
 
 ```sh
-git diff --quiet vPREV origin/main -- parts blocks
+git diff --quiet vPREV origin/main -- packages parts blocks registry.jsonc apps/site apps/viewer \
+  pnpm-lock.yaml ':(exclude)apps/site/pictures'
 ```
 
-That exits 0 when the patch skips this step.
+That exits 0 when this step is skipped.
 
 9. Download the draft's Linux archive, check that the Release workflow attested its build, and run the release check on it. A failed `gh attestation verify` means the archive did not come from this repository's Release workflow, so stop and do not publish.
 
@@ -102,14 +130,20 @@ gh attestation verify .scratch/release-linux/orbe-X.Y.Z-x86_64-unknown-linux-gnu
 scripts/check-release.sh .scratch/release-linux/orbe-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz
 ```
 
-10. On an Apple silicon Mac, verify the attestation of the draft's `aarch64-apple-darwin` archive and run `scripts/check-release.sh` on it.
+10. Check the macOS build. The Release run from step 7 built the `aarch64-apple-darwin` archive on a hosted macOS runner and ran `scripts/check-release.sh` on it there before attesting it, so its `macOS arm64` job passing is the macOS check. On any machine, download that archive from the draft, check its checksum, and verify its attestation. A failed check or verify means the archive is not the one that job built, so stop and do not publish. On macOS use `shasum -a 256 -c` for `sha256sum -c`.
 
 ```sh
 gh release download vX.Y.Z --dir .scratch/release-mac \
   --pattern 'orbe-*-aarch64-apple-darwin.tar.gz' \
   --pattern 'orbe-*-aarch64-apple-darwin.tar.gz.sha256'
+(cd .scratch/release-mac && sha256sum -c orbe-X.Y.Z-aarch64-apple-darwin.tar.gz.sha256)
 gh attestation verify .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz --repo orbefab/orbe
-scripts/check-release.sh .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz
+```
+
+When `macbook` is `yes`, run the release check with `--browser` on an Apple silicon Mac, logged in at its desktop. It runs what the `macOS arm64` job ran, then lets `orbe show` open the page in the Mac's default browser and waits until the page joins the session. The job passes `--no-browser`, since a hosted runner has no desktop, and CI tests the viewer only in Linux browsers. So this is the only check of the browser opening and of the page in a Mac's browser. A failure here stops the release.
+
+```sh
+scripts/check-release.sh --browser .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz
 ```
 
 11. Write the draft notes for someone installing this release, check each line against the code or a skill, and leave unwired work out. Keep the release a draft, with the title `orbe X.Y.Z`.
@@ -120,11 +154,14 @@ gh release edit vX.Y.Z --draft=true --title "orbe X.Y.Z" --notes-file RELEASE_NO
 
 ## Publish
 
-12. Publish the release and then merge the pictures pull request, so the push that deploys the site carries the new card pictures. Watch the Site workflow until it passes.
+12. Publish the release, then deploy the site, so the live catalog serves the new tag. With a pictures pull request from step 8, merge it, and the push to main deploys the site with the new card pictures. Without one, start the Site workflow on main with deploy on. Watch the Site workflow until it passes.
 
 ```sh
 gh release edit vX.Y.Z --draft=false --latest
+gh workflow run site.yml --ref main -f deploy=true
 ```
+
+Run the last line only when there is no pictures pull request.
 
 13. Install the published release the way a newcomer does, into an empty directory. `"$dir/orbe" --version` prints `X.Y.Z`, `"$dir/orbe" search` finds a new part, and a new Block installs from the live catalog and passes its tests.
 
