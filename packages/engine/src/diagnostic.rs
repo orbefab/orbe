@@ -2957,6 +2957,17 @@ impl Diagnostic {
 
     /// The same text, with each ref named by `namer`.
     pub fn message_with(&self, namer: &dyn Fn(&Ref) -> String) -> String {
+        self.message_in(namer, &|ps| format!("{ps} ps"))
+    }
+
+    /// The same text, with each ref named by `namer` and each time and span in picoseconds
+    /// written by `time`, so a reader can name them in its own units. The times stay in
+    /// `t_ps` and `data`.
+    pub fn message_in(
+        &self,
+        namer: &dyn Fn(&Ref) -> String,
+        time: &dyn Fn(u64) -> String,
+    ) -> String {
         match self {
             Diagnostic::NetlistSyntax { path, detail, .. } => {
                 format!("schema mismatch at `{path}` ({detail})")
@@ -3332,8 +3343,8 @@ impl Diagnostic {
             } if *at > Time::ZERO => {
                 let unknown = namer(unknown);
                 format!(
-                    "Newton did not converge at {unknown} after {iterations} iterations in the restart solve at {} ps; source stepping reached {source_scale}",
-                    at.as_ps()
+                    "Newton did not converge at {unknown} after {iterations} iterations in the restart solve at {}; source stepping reached {source_scale}",
+                    time(at.as_ps())
                 )
             }
             Diagnostic::SolverConvergence {
@@ -3356,7 +3367,8 @@ impl Diagnostic {
             } => {
                 let unknown = namer(unknown);
                 format!(
-                    "Newton did not converge at {unknown} after {iterations} iterations; the time step halved to {step_ps} ps"
+                    "Newton did not converge at {unknown} after {iterations} iterations; the time step halved to {step_ps_time}",
+                    step_ps_time = time(*step_ps)
                 )
             }
             Diagnostic::SolverConvergence {
@@ -3368,13 +3380,13 @@ impl Diagnostic {
             } => {
                 let unknown = namer(unknown);
                 format!(
-                    "Newton did not converge at {unknown} after {iterations} iterations in the probe at {} ps locating a chip event",
-                    at.as_ps()
+                    "Newton did not converge at {unknown} after {iterations} iterations in the probe at {} locating a chip event",
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipUnsettled { at, rounds, .. } => format!(
-                "the chips kept changing state for {rounds} solves at {} ps",
-                at.as_ps()
+                "the chips kept changing state for {rounds} solves at {}",
+                time(at.as_ps())
             ),
             Diagnostic::ChipSupplyCycling {
                 part,
@@ -3385,7 +3397,8 @@ impl Diagnostic {
                 let part = namer(part);
                 let net = namer(net);
                 format!(
-                    "{part} supply {net} cycled with a {period_ps} ps period; add capacitance on the supply or make the supply stiffer"
+                    "{part} supply {net} cycled with a {period_ps_time} period; add capacitance on the supply or make the supply stiffer",
+                    period_ps_time = time(*period_ps)
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3395,8 +3408,8 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} left SDA unmoved because SCL was high at {} ps, breaking rule {}, the first time",
-                    at.as_ps(),
+                    "{part} left SDA unmoved because SCL was high at {}, breaking rule {}, the first time",
+                    time(at.as_ps()),
                     rule_text(&ProtocolRule::SdaWhileSclHigh)
                 )
             }
@@ -3407,9 +3420,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} dropped a bit that broke rule {} at {} ps, the first time",
+                    "{part} dropped a bit that broke rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Bit),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3419,9 +3432,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} did not answer a read that broke rule {} at {} ps, the first time",
+                    "{part} did not answer a read that broke rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Interval),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3431,9 +3444,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} did not answer on I2C because CSB was low, breaking rule {} at {} ps, the first time",
+                    "{part} did not answer on I2C because CSB was low, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Spi),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3443,9 +3456,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} was set to 3-wire SPI, which is not modelled, breaking rule {} at {} ps, the first time",
+                    "{part} was set to 3-wire SPI, which is not modelled, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Spi3w),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3455,9 +3468,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} ignored a write to config (0xF5) in normal mode (BST-BMP280-DS001 §4.3.5; write sleep mode to ctrl_meas 0xF4 before config), breaking rule {} at {} ps, the first time",
+                    "{part} ignored a write to config (0xF5) in normal mode (BST-BMP280-DS001 §4.3.5; write sleep mode to ctrl_meas 0xF4 before config), breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::ConfigInNormal),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3467,8 +3480,8 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} is below 4.5 V at {} ps, so it moves slower, breaking rule {}, the first time",
-                    at.as_ps(),
+                    "{part} is below 4.5 V at {}, so it moves slower, breaking rule {}, the first time",
+                    time(at.as_ps()),
                     rule_text(&ProtocolRule::Supply)
                 )
             }
@@ -3479,8 +3492,8 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} supply sags under the servo's moving draw at {} ps, so the shaft holds, breaking rule {}, the first time",
-                    at.as_ps(),
+                    "{part} supply sags under the servo's moving draw at {}, so the shaft holds, breaking rule {}, the first time",
+                    time(at.as_ps()),
                     rule_text(&ProtocolRule::SupplySag)
                 )
             }
@@ -3491,9 +3504,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} did not run a scroll command, breaking rule {} at {} ps, the first time",
+                    "{part} did not run a scroll command, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Scroll),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3503,9 +3516,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} answered a read with 0xFF bytes, breaking rule {} at {} ps, the first time",
+                    "{part} answered a read with 0xFF bytes, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Read),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3515,9 +3528,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} dropped an 8-bit bus operation on a 4-bit backpack, breaking rule {} at {} ps, the first time",
+                    "{part} dropped an 8-bit bus operation on a 4-bit backpack, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::BusWidth),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3527,9 +3540,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} does not run the 5x10 font, breaking rule {} at {} ps, the first time",
+                    "{part} does not run the 5x10 font, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Font),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3539,9 +3552,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} ran a write that came after the HD44780U internal reset's busy time but before its power-on reset wait elapsed (15 ms after VCC reaches 4.5 V), earlier than the sheet allows, breaking rule {} at {} ps, the first time",
+                    "{part} ran a write that came after the HD44780U internal reset's busy time but before its power-on reset wait elapsed (15 ms after VCC reaches 4.5 V), earlier than the sheet allows, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::InitWait),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3551,9 +3564,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} dropped a write that came inside the HD44780U internal reset's busy time (10 ms after VCC reaches 4.5 V, or the 40 ms wait after 2.7 V below it), breaking rule {} at {} ps, the first time",
+                    "{part} dropped a write that came inside the HD44780U internal reset's busy time (10 ms after VCC reaches 4.5 V, or the 40 ms wait after 2.7 V below it), breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::InitBusy),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3563,9 +3576,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} ran a bus cycle with its supply under the module's minimum operating voltage, outside its sheet, breaking rule {} at {} ps, the first time",
+                    "{part} ran a bus cycle with its supply under the module's minimum operating voltage, outside its sheet, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::LowSupply),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3575,8 +3588,8 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} had a logic input held between VIL and VIH at {} ps, where the logic level is not guaranteed, breaking rule {}, the first time",
-                    at.as_ps(),
+                    "{part} had a logic input held between VIL and VIH at {}, where the logic level is not guaranteed, breaking rule {}, the first time",
+                    time(at.as_ps()),
                     rule_text(&ProtocolRule::InputLevel)
                 )
             }
@@ -3605,9 +3618,9 @@ impl Diagnostic {
                     }
                 };
                 format!(
-                    "{part} took a bus cycle where {what}, breaking rule {} at {} ps, the first time",
+                    "{part} took a bus cycle where {what}, breaking rule {} at {}, the first time",
                     rule_text(rule),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3617,9 +3630,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} has its display on with VDD - V0 under the HD44780U LCD voltage floor, so its glass shows no characters; wire V0 to a contrast pot's wiper turned toward VSS, breaking rule {} at {} ps, the first time",
+                    "{part} has its display on with VDD - V0 under the HD44780U LCD voltage floor, so its glass shows no characters; wire V0 to a contrast pot's wiper turned toward VSS, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Contrast),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3629,9 +3642,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} saw a 1-Wire reset with VDD at or below 0.1 V and did not answer; parasite power is not modelled, breaking rule {} at {} ps, the first time",
+                    "{part} saw a 1-Wire reset with VDD at or below 0.1 V and did not answer; parasite power is not modelled, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::ParasitePower),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3641,9 +3654,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} answered Read Scratchpad with stale data while a temperature conversion was in progress, breaking rule {} at {} ps, the first time",
+                    "{part} answered Read Scratchpad with stale data while a temperature conversion was in progress, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Converting),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3653,9 +3666,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} took a register access that turns on or reads its FIFO, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {} ps, the first time",
+                    "{part} took a register access that turns on or reads its FIFO, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {}, the first time",
                     rule_text(rule),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3665,9 +3678,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} took a register access that turns on, loads or reads its digital motion processor, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {} ps, the first time",
+                    "{part} took a register access that turns on, loads or reads its digital motion processor, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {}, the first time",
                     rule_text(rule),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3677,9 +3690,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} took a register write that turns on its auxiliary I2C master or bypass, which is not modelled, breaking rule {} at {} ps, the first time",
+                    "{part} took a register write that turns on its auxiliary I2C master or bypass, which is not modelled, breaking rule {} at {}, the first time",
                     rule_text(rule),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3689,9 +3702,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} took a register write that turns on an interrupt or FSYNC, which is not modelled, so INT stays undriven; poll the data registers instead, breaking rule {} at {} ps, the first time",
+                    "{part} took a register write that turns on an interrupt or FSYNC, which is not modelled, so INT stays undriven; poll the data registers instead, breaking rule {} at {}, the first time",
                     rule_text(rule),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3701,9 +3714,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} took a register write that turns on low-power cycling or axis standby, which is not modelled, so every axis keeps sampling, breaking rule {} at {} ps, the first time",
+                    "{part} took a register write that turns on low-power cycling or axis standby, which is not modelled, so every axis keeps sampling, breaking rule {} at {}, the first time",
                     rule_text(rule),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3713,9 +3726,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} took a register write that turns on a self-test, which is not modelled, so the axes read their inputs without the self-test response, breaking rule {} at {} ps, the first time",
+                    "{part} took a register write that turns on a self-test, which is not modelled, so the axes read their inputs without the self-test response, breaking rule {} at {}, the first time",
                     rule_text(rule),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3725,9 +3738,9 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} ignored a TRIG pulse shorter than 10 us, breaking rule {} at {} ps, the first time",
+                    "{part} ignored a TRIG pulse shorter than 10 us, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::TriggerWidth),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3737,33 +3750,39 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} ran a command that came inside a wait its datasheet sets, earlier than the sheet allows, breaking rule {} at {} ps, the first time",
+                    "{part} ran a command that came inside a wait its datasheet sets, earlier than the sheet allows, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Timing),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol { part, at, rule } => {
                 let part = namer(part);
                 format!(
-                    "{part} dropped a transfer that broke rule {} at {} ps, the first time",
+                    "{part} dropped a transfer that broke rule {} at {}, the first time",
                     rule_text(rule),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipFloatingInput { pin, net, at } => {
                 let pin = namer(pin);
                 let net = namer(net);
+                // A board pin and its net often share a scene name.
+                let on = if net == pin {
+                    String::new()
+                } else {
+                    format!(" on {net}")
+                };
                 format!(
-                    "{pin} floats on {net} at {} ps, and the firmware has taken in its level since the pin last became an input with its pull-up off, alone or with the rest of its port: there is no DC path to a supply or to ground, and a capacitor does not hold the pin's level, so the level is whatever leakage and noise leave; add a pull-up or a pull-down resistor, or turn the pin's pull-up on",
-                    at.as_ps()
+                    "{pin} floats{on} at {}, and the firmware has taken in its level since the pin last became an input with its pull-up off, alone or with the rest of its port: there is no DC path to a supply or to ground, and a capacitor does not hold the pin's level, so the level is whatever leakage and noise leave; add a pull-up or a pull-down resistor, or turn the pin's pull-up on",
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipLinkMiswired { part, at, sender } => {
                 let part = namer(part);
                 format!(
-                    "{part} dropped an SPI transaction from #{} whose data lanes are not on its own data pins at {} ps, the first time",
+                    "{part} dropped an SPI transaction from #{} whose data lanes are not on its own data pins at {}, the first time",
                     sender.as_str(),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipLinkUnsupported {
@@ -3777,16 +3796,16 @@ impl Diagnostic {
                 let other = namer(other);
                 match kind {
                     LinkKind::Spi => format!(
-                        "{pin} sent an SPI record from {peripheral} at {} ps, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output as records rather than pin edges and runs hardware SPI only into parts that take SPI directly, so use shiftOut or bit-banged SPI instead",
-                        at.as_ps()
+                        "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output as records rather than pin edges and runs hardware SPI only into parts that take SPI directly, so use shiftOut or bit-banged SPI instead",
+                        time(at.as_ps())
                     ),
                     LinkKind::Pulses => format!(
-                        "{pin} sent a pulse record from {peripheral} at {} ps, but its net reaches {other}, which does not take pulse records there; the model sends {peripheral} output as records rather than pin edges, so the data line may carry only resistors between the pin and the pixel's data input",
-                        at.as_ps()
+                        "{pin} sent a pulse record from {peripheral} at {}, but its net reaches {other}, which does not take pulse records there; the model sends {peripheral} output as records rather than pin edges, so the data line may carry only resistors between the pin and the pixel's data input",
+                        time(at.as_ps())
                     ),
                     LinkKind::Duty => format!(
-                        "{pin} sent a duty record from {peripheral} at {} ps, but its net reaches {other}, which does not take duty records there",
-                        at.as_ps()
+                        "{pin} sent a duty record from {peripheral} at {}, but its net reaches {other}, which does not take duty records there",
+                        time(at.as_ps())
                     ),
                 }
             }
@@ -3844,8 +3863,8 @@ impl Diagnostic {
                     ),
                 };
                 format!(
-                    "{pin} sent {record} from {peripheral} at {} ps, but {other} on {net} sees its {level} at {volts} V, {breaks}, {then}; warned once per net and level",
-                    at.as_ps()
+                    "{pin} sent {record} from {peripheral} at {}, but {other} on {net} sees its {level} at {volts} V, {breaks}, {then}; warned once per net and level",
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipUnsupportedInstruction {
@@ -3868,10 +3887,10 @@ impl Diagnostic {
                 };
                 let part = namer(part);
                 format!(
-                    "{part} reached {what} at {pc:#010x}{}{}, which the model does not run, at {} ps",
+                    "{part} reached {what} at {pc:#010x}{}{}, which the model does not run, at {}",
                     symbol_text(symbol),
                     core_text(*app),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipUnmappedFetch {
@@ -3883,10 +3902,10 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} fetched code at {pc:#010x}{}{}, where the model maps no memory, at {} ps",
+                    "{part} fetched code at {pc:#010x}{}{}, where the model maps no memory, at {}",
                     symbol_text(symbol),
                     core_text(*app),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipHalted {
@@ -3898,10 +3917,10 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} halted at {pc:#010x}{}{}, a jump to itself that no interrupt or watchdog can leave, at {} ps",
+                    "{part} halted at {pc:#010x}{}{}, a jump to itself that no interrupt or watchdog can leave, at {}",
                     symbol_text(symbol),
                     core_text(*app),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipUnsupportedSetting {
@@ -3957,10 +3976,10 @@ impl Diagnostic {
                 };
                 let part = namer(part);
                 format!(
-                    "{part} {what} at {pc:#010x}{}{}, {why}, at {} ps",
+                    "{part} {what} at {pc:#010x}{}{}, {why}, at {}",
                     symbol_text(symbol),
                     core_text(*app),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipWatchdog {
@@ -3972,8 +3991,8 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} {watchdog} watchdog's stage {stage} ran out and reset the {reset} at {} ps; the firmware neither fed nor disabled it",
-                    at.as_ps()
+                    "{part} {watchdog} watchdog's stage {stage} ran out and reset the {reset} at {}; the firmware neither fed nor disabled it",
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipEfuseProgram {
@@ -3985,10 +4004,10 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} started an eFuse program command at {pc:#010x}{}{}, which would burn eFuses, at {} ps",
+                    "{part} started an eFuse program command at {pc:#010x}{}{}, which would burn eFuses, at {}",
                     symbol_text(symbol),
                     core_text(*app),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipFlashCommand {
@@ -4063,10 +4082,10 @@ impl Diagnostic {
                 };
                 let part = namer(part);
                 format!(
-                    "{part} {what} at {pc:#010x}{}{}, {why}, at {} ps",
+                    "{part} {what} at {pc:#010x}{}{}, {why}, at {}",
                     symbol_text(symbol),
                     core_text(*app),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipUnsupportedClock {
@@ -4078,10 +4097,10 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} picked a CPU clock the model does not run, the RC fast clock or a reserved setting, at {pc:#010x}{}{} at {} ps",
+                    "{part} picked a CPU clock the model does not run, the RC fast clock or a reserved setting, at {pc:#010x}{}{} at {}",
                     symbol_text(symbol),
                     core_text(*app),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipRestart {
@@ -4093,10 +4112,10 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} reset itself at {pc:#010x}{}{} at {} ps; the model does not run the boot ROM, so the chip stays in reset",
+                    "{part} reset itself at {pc:#010x}{}{} at {}; the model does not run the boot ROM, so the chip stays in reset",
                     symbol_text(symbol),
                     core_text(*app),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipFaultRestart {
@@ -4109,7 +4128,7 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} reset itself at {pc:#010x}{}{} {}, at {} ps",
+                    "{part} reset itself at {pc:#010x}{}{} {}, at {}",
                     symbol_text(symbol),
                     core_text(*app),
                     match reason {
@@ -4120,14 +4139,14 @@ impl Diagnostic {
                         ResetReason::Brownout => "after a brownout",
                         ResetReason::Unreadable => "with no reset reason the model can read",
                     },
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipPowerOnRestart { part, at } => {
                 let part = namer(part);
                 format!(
-                    "{part} supply returned at {} ps; power-on restart of the ESP32-S3 is not simulated yet",
-                    at.as_ps()
+                    "{part} supply returned at {}; power-on restart of the ESP32-S3 is not simulated yet",
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipUnmappedLoad {
@@ -4140,10 +4159,10 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} loaded from {address:#010x} at {pc:#010x}{}{}, where the MMU maps no flash, at {} ps",
+                    "{part} loaded from {address:#010x} at {pc:#010x}{}{}, where the MMU maps no flash, at {}",
                     symbol_text(symbol),
                     core_text(*app),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipPsramPastEnd {
@@ -4157,11 +4176,11 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} {} {address:#010x} at {pc:#010x}{}{}, which is past the 8 MB PSRAM and not modelled, at {} ps",
+                    "{part} {} {address:#010x} at {pc:#010x}{}{}, which is past the 8 MB PSRAM and not modelled, at {}",
                     if *write { "stored to" } else { "loaded from" },
                     symbol_text(symbol),
                     core_text(*app),
-                    at.as_ps()
+                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipUnmodeledRegister {
@@ -4177,14 +4196,14 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} {} {register} at {address:#010x}, {} {} ps from {pc:#010x}{}{}",
+                    "{part} {} {register} at {address:#010x}, {} {} from {pc:#010x}{}{}",
                     if *write { "wrote" } else { "read" },
                     if *kept {
                         "whose effect the model does not run, at"
                     } else {
                         "which the model does not keep, first at"
                     },
-                    at.as_ps(),
+                    time(at.as_ps()),
                     symbol_text(symbol),
                     core_text(*app)
                 )
@@ -4202,22 +4221,22 @@ impl Diagnostic {
                 at: Some(at),
                 ..
             } => format!(
-                "the trace holds {limit} rows; the step at {} ps did not fit",
-                at.as_ps()
+                "the trace holds {limit} rows; the step at {} did not fit",
+                time(at.as_ps())
             ),
             Diagnostic::TraceRowInterpolated { at, from, to } => format!(
-                "the row at {} ps did not solve; it is the line between the steps at {} ps and {} ps",
-                at.as_ps(),
-                from.as_ps(),
-                to.as_ps()
+                "the row at {} did not solve; it is the line between the steps at {} and {}",
+                time(at.as_ps()),
+                time(from.as_ps()),
+                time(to.as_ps())
             ),
-            Diagnostic::RatingCurrent(excursion) => over_rating(excursion, "A", namer),
-            Diagnostic::RatingPower(excursion) => over_rating(excursion, "W", namer),
-            Diagnostic::RatingVoltage(excursion) => outside_window(excursion, namer),
-            Diagnostic::RatingSupplyLow(excursion) => supply_low(excursion, namer),
-            Diagnostic::RegulatorCurrentLimit(excursion) => regulator_limit(excursion, namer),
-            Diagnostic::RatingTemperature(excursion) => outside_temperature(excursion, namer),
-            Diagnostic::MosfetBodyDiode(excursion) => mosfet_body_diode(excursion, namer),
+            Diagnostic::RatingCurrent(excursion) => over_rating(excursion, "A", namer, time),
+            Diagnostic::RatingPower(excursion) => over_rating(excursion, "W", namer, time),
+            Diagnostic::RatingVoltage(excursion) => outside_window(excursion, namer, time),
+            Diagnostic::RatingSupplyLow(excursion) => supply_low(excursion, namer, time),
+            Diagnostic::RegulatorCurrentLimit(excursion) => regulator_limit(excursion, namer, time),
+            Diagnostic::RatingTemperature(excursion) => outside_temperature(excursion, namer, time),
+            Diagnostic::MosfetBodyDiode(excursion) => mosfet_body_diode(excursion, namer, time),
             Diagnostic::NetworkHttp {
                 at,
                 method,
@@ -4225,22 +4244,22 @@ impl Diagnostic {
                 path,
                 status,
             } => format!(
-                "{method} {host}{path} got {status}, breaking rule unmatched_route at {} ps, the first time",
-                at.as_ps()
+                "{method} {host}{path} got {status}, breaking rule unmatched_route at {}, the first time",
+                time(at.as_ps())
             ),
             Diagnostic::NetworkTls { at, host } => format!(
-                "{host} sent a TLS alert at {} ps, breaking rule client_alert, the first time; pin the Orbe test CA or call setInsecure()",
-                at.as_ps()
+                "{host} sent a TLS alert at {}, breaking rule client_alert, the first time; pin the Orbe test CA or call setInsecure()",
+                time(at.as_ps())
             ),
             Diagnostic::NetworkDns { at, part, name } => format!(
-                "{} looked up `{name}`, which the network's DNS does not answer, at {} ps, breaking rule unknown_name, the first time",
+                "{} looked up `{name}`, which the network's DNS does not answer, at {}, breaking rule unknown_name, the first time",
                 part.as_ref().map_or("a station".to_string(), namer),
-                at.as_ps()
+                time(at.as_ps())
             ),
             Diagnostic::NetworkJoin { at, part } => format!(
-                "{} failed the WPA2 handshake with reason 15 at {} ps, breaking rule password, the first time; the password the sketch passes to WiFi.begin is not the access point's",
+                "{} failed the WPA2 handshake with reason 15 at {}, breaking rule password, the first time; the password the sketch passes to WiFi.begin is not the access point's",
                 part.as_ref().map_or("a station".to_string(), namer),
-                at.as_ps()
+                time(at.as_ps())
             ),
         }
     }
@@ -4632,7 +4651,12 @@ pub(crate) fn number_text(value: f64) -> String {
     }
 }
 
-fn over_rating(excursion: &Excursion, unit: &str, namer: &dyn Fn(&Ref) -> String) -> String {
+fn over_rating(
+    excursion: &Excursion,
+    unit: &str,
+    namer: &dyn Fn(&Ref) -> String,
+    time: &dyn Fn(u64) -> String,
+) -> String {
     let Excursion {
         quantity,
         limit,
@@ -4651,12 +4675,12 @@ fn over_rating(excursion: &Excursion, unit: &str, namer: &dyn Fn(&Ref) -> String
     } else {
         format!("over its {} rating", value(*limit))
     };
-    let rating = format!("{bound}{}", for_time(*over_ps));
+    let rating = format!("{bound}{}", for_time(time, *over_ps));
     match (basis, held_ps) {
         (_, Some(held)) => format!(
-            "{quantity} is {} now, {bound}; it warns if held about {} ps",
+            "{quantity} is {} now, {bound}; it warns if held about {}",
             value(*sample),
-            significant_ps(held.get())
+            time(significant_ps(held.get()))
         ),
         (Basis::Sustained { tau_ps, average }, None) => format!(
             "{quantity} {} with a {} ms time constant{}, {rating}",
@@ -4744,16 +4768,20 @@ pub fn while_it_is(sample: String, reading: String) -> String {
     }
 }
 
-/// ` for {over_ps} ps` once a run has been over for some time. Nothing for an operating
+/// ` for {over_ps}`, as `time` writes it, once a run has been over for some time. Nothing for an operating
 /// point, which has no duration, or for a finding first over on the last accepted step.
-fn for_time(over_ps: Option<u64>) -> String {
+fn for_time(time: &dyn Fn(u64) -> String, over_ps: Option<u64>) -> String {
     match over_ps {
-        Some(over) if over > 0 => format!(" for {over} ps"),
+        Some(over) if over > 0 => format!(" for {}", time(over)),
         _ => String::new(),
     }
 }
 
-fn outside_window(excursion: &VoltageExcursion, namer: &dyn Fn(&Ref) -> String) -> String {
+fn outside_window(
+    excursion: &VoltageExcursion,
+    namer: &dyn Fn(&Ref) -> String,
+    time: &dyn Fn(u64) -> String,
+) -> String {
     let VoltageExcursion {
         pin,
         low,
@@ -4771,13 +4799,13 @@ fn outside_window(excursion: &VoltageExcursion, namer: &dyn Fn(&Ref) -> String) 
                 significant_text(*peak),
                 significant_text(*low),
                 significant_text(*high),
-                for_time(*over_ps)
+                for_time(time, *over_ps)
             ),
             (None, Some(high)) => format!(
                 "{pin} reaches {} V over the chip's ground, above its {} V maximum operating supply{}",
                 significant_text(*peak),
                 significant_text(*high),
-                for_time(*over_ps)
+                for_time(time, *over_ps)
             ),
             (_, None) => unreachable!("an operating voltage below a floor is rating.supply_low"),
         };
@@ -4800,18 +4828,22 @@ fn outside_window(excursion: &VoltageExcursion, namer: &dyn Fn(&Ref) -> String) 
     format!(
         "{pin} reaches {} V{over_ground}, outside {window}{}",
         significant_text(*peak),
-        for_time(*over_ps)
+        for_time(time, *over_ps)
     )
 }
 
-fn outside_temperature(excursion: &TemperatureExcursion, namer: &dyn Fn(&Ref) -> String) -> String {
+fn outside_temperature(
+    excursion: &TemperatureExcursion,
+    namer: &dyn Fn(&Ref) -> String,
+    time: &dyn Fn(u64) -> String,
+) -> String {
     format!(
         "{} sits at {} degC, outside its {} degC to {} degC operating temperature{}",
         namer(&excursion.part),
         significant_text(excursion.peak),
         significant_text(excursion.low),
         significant_text(excursion.high),
-        for_time(excursion.over_ps)
+        for_time(time, excursion.over_ps)
     )
 }
 
@@ -4826,7 +4858,11 @@ fn frequency_text(hz: u32) -> String {
     }
 }
 
-fn supply_low(excursion: &SupplyExcursion, namer: &dyn Fn(&Ref) -> String) -> String {
+fn supply_low(
+    excursion: &SupplyExcursion,
+    namer: &dyn Fn(&Ref) -> String,
+    time: &dyn Fn(u64) -> String,
+) -> String {
     let SupplyExcursion {
         pin,
         min,
@@ -4843,11 +4879,15 @@ fn supply_low(excursion: &SupplyExcursion, namer: &dyn Fn(&Ref) -> String) -> St
         "{pin} supply drops to {} V over the chip's ground, below its {} V minimum{at_clock}{}",
         significant_text(*voltage),
         significant_text(*min),
-        for_time(*over_ps)
+        for_time(time, *over_ps)
     )
 }
 
-fn regulator_limit(excursion: &CurrentLimitExcursion, namer: &dyn Fn(&Ref) -> String) -> String {
+fn regulator_limit(
+    excursion: &CurrentLimitExcursion,
+    namer: &dyn Fn(&Ref) -> String,
+    time: &dyn Fn(u64) -> String,
+) -> String {
     let CurrentLimitExcursion {
         pin,
         limit,
@@ -4864,11 +4904,15 @@ fn regulator_limit(excursion: &CurrentLimitExcursion, namer: &dyn Fn(&Ref) -> St
         significant_text(*target),
         significant_text(*current),
         significant_text(*voltage),
-        for_time(*over_ps),
+        for_time(time, *over_ps),
     )
 }
 
-fn mosfet_body_diode(excursion: &BodyDiodeExcursion, namer: &dyn Fn(&Ref) -> String) -> String {
+fn mosfet_body_diode(
+    excursion: &BodyDiodeExcursion,
+    namer: &dyn Fn(&Ref) -> String,
+    time: &dyn Fn(u64) -> String,
+) -> String {
     let BodyDiodeExcursion {
         part,
         channel,
@@ -4887,7 +4931,7 @@ fn mosfet_body_diode(excursion: &BodyDiodeExcursion, namer: &dyn Fn(&Ref) -> Str
         "{part} {high} sits {} V above {low}, past its {} V body diode forward voltage; the body diode is not simulated, so a real part would conduct from {high} to {low}{}",
         significant_text(*peak),
         significant_text(*forward_voltage),
-        for_time(*over_ps),
+        for_time(time, *over_ps),
     )
 }
 
