@@ -3,6 +3,8 @@
 stack:  .word 0x4020c000
 save:   .word 0x4020d000
 fibp:   .word fib8
+fib4p:  .word fib4
+fib12p: .word fib12
     .org 0x400
     .global start
 start:
@@ -24,7 +26,7 @@ start:
 end:
     j end
 
-    # fib(n) by call4: the argument and the result in a2.
+    # fib(n) by call4 and callx4: the argument and the result in a2.
     .align 4
 fib4:
     entry a1, 32
@@ -33,7 +35,8 @@ fib4:
     call4 fib4
     mov.n a3, a6
     addi a6, a2, -2
-    call4 fib4
+    l32r a4, fib4p
+    callx4 a4
     add.n a2, a3, a6
     s32i a2, a1, 0
 1:  retw.n
@@ -53,7 +56,7 @@ fib8:
     s32i a2, a1, 0
 1:  retw
 
-    # fib(n) by call12.
+    # fib(n) by call12 and callx12.
     .align 4
 fib12:
     entry a1, 48
@@ -62,7 +65,8 @@ fib12:
     call12 fib12
     mov.n a4, a14
     addi a14, a2, -2
-    call12 fib12
+    l32r a12, fib12p
+    callx12 a12
     add.n a2, a4, a14
     s32i a2, a1, 0
 1:  retw.n
