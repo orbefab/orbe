@@ -142,14 +142,25 @@ impl Subnet {
 
 /// The address a station sends from in `msdu`, from its LLC header on, when it is a host address
 /// of `subnet` other than the router's: the sender address of an ARP packet, or the source of
-/// an IPv4 datagram. A probe, from 0.0.0.0, names none.
+/// an IPv4 datagram. A probe, from 0.0.0.0, names none, and nor does a DHCP client message,
+/// such as a renewal a station sends from the address it leased before (RFC 2131 §4.3.2),
+/// since a station asking the server for a lease is not holding an address of its own.
 pub(crate) fn sender_address(subnet: &Subnet, msdu: &[u8]) -> Option<Ipv4Addr> {
     let (ethertype, body) = msdu
         .strip_prefix(&LLC_SNAP)
         .and_then(|rest| rest.split_first_chunk::<2>())?;
     let ip = match u16::from_be_bytes(*ethertype) {
         ARP => ipv4_at(body, 14)?,
-        IPV4 => Datagram::parse(body)?.src,
+        IPV4 => {
+            let ip = Datagram::parse(body)?;
+            let dhcp = ip.protocol == UDP
+                && udp(&ip)
+                    .is_some_and(|(sport, dport, _)| sport == DHCP_CLIENT && dport == DHCP_SERVER);
+            if dhcp {
+                return None;
+            }
+            ip.src
+        }
         _ => return None,
     };
     subnet.station_host(ip).then_some(ip)

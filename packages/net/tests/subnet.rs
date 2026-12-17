@@ -748,3 +748,32 @@ fn a_station_back_with_a_static_address_after_a_lease_joins_with_it() {
         air.rows_seen()
     );
 }
+
+// A station that took a lease, left, and joined again renews it from the address it holds,
+// unicast to the router (RFC 2131 §4.3.2). It is asking for a lease, not holding an address of
+// its own, so it joins with the lease and no `static_ip` row. The renewal once read as a
+// static address first, a row just before the router's ACK.
+#[test]
+fn a_station_back_renewing_its_lease_is_not_static() {
+    let request = lan::dhcp(lan::REQUEST, [0; 4], Some(LEASE), Some(ROUTER));
+    let renew = lan::dhcp(lan::REQUEST, LEASE, None, None);
+    let script = join_and_discover(Script::default(), STA, 10.0)
+        .send(ms(15.0), clear(STA, Mac::BROADCAST, &request))
+        .send(ms(20.0), common::deauth(3))
+        .send(ms(30.0), common::auth(0, 1))
+        .send(ms(31.0), common::assoc(common::SSID, None))
+        .send(ms(35.0), clear(STA, BSSID, &renew));
+    let mut net = network(Security::Open);
+    let mut air = Air::new(script);
+    air.run_through(&mut net, ms(40.0));
+    assert_eq!(net.joined().ip(STA), Some(Ipv4Addr::from(LEASE)));
+    let rows = air.rows_seen();
+    assert!(
+        !rows.iter().any(|row| row.contains(r#""static_ip""#)),
+        "{rows:?}"
+    );
+    let acks = (rows.iter())
+        .filter(|row| row.contains(r#""dhcp_ack""#))
+        .count();
+    assert_eq!(acks, 2, "{rows:?}");
+}
