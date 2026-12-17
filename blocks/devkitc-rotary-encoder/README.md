@@ -4,4 +4,9 @@ The module runs from 3V3, CLK goes to GPIO4, DT to GPIO5 and SW to GPIO6 with `I
 
 `orbe set @enc.detents 3` turns the knob three detents clockwise and `orbe press @enc.sw` presses it.
 
+```sh
+# Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
+arduino-cli compile --fqbn esp32:esp32:esp32s3 --output-dir build firmware/encoder
+```
+
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.

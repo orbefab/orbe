@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "pnp-2n3906-to92",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "PNP transistor, 2N3906 (TO-92)",
   "summary": "General-purpose PNP transistor for switching up to 200 mA, in plastic TO-92, with its leads formed to 2.54 mm (0.1 inch) for a breadboard.",
   "tags": ["transistor", "bjt", "pnp", "2n3906", "switch", "amplifier", "through-hole"],
@@ -32,6 +32,5 @@
     { "what": "switching times", "why": "A real saturated 2N3906 takes up to about 225 ns to turn off, and the simulated one has no storage time." },
     { "what": "breakdown", "why": "A real 2N3906 breaks down past 40 V collector-emitter or 5 V emitter-base, and the simulation does not check those limits." },
     { "what": "temperature", "why": "A real 2N3906 changes with temperature, and the simulated one keeps its 25 C fit." },
-    { "what": "edges driven hard from a pin", "why": "With no coil or other transistor on its circuit, it switches at once, without the edge's shape and heat, until a slow or weak drive, a fault or a near rating." },
   ],
 }

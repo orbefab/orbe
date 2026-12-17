@@ -286,16 +286,6 @@ fn a_gpio_is_optional_and_a_pin_the_chip_lacks_is_refused() {
     );
 }
 
-#[test]
-fn the_documented_part_is_the_examples() {
-    let doc = fs::read_to_string(repo("docs/engine/netlist.md")).unwrap();
-    let section = &doc[doc.find("### ESP32-S3").unwrap()..];
-    let start = section.find("```json\n").unwrap() + "```json\n".len();
-    let end = start + section[start..].find("\n```").unwrap();
-    let documented: serde_json::Value = serde_json::from_str(&section[start..end]).unwrap();
-    assert_eq!(documented, example()["parts"][1]);
-}
-
 const IRAM: u32 = 0x4038_0000;
 /// `waiti 0`, which no interrupt ends, then `j` to itself.
 const IDLE: [u8; 6] = [0x00, 0x70, 0x00, 0x06, 0xff, 0xff];

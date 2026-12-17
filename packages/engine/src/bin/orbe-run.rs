@@ -22,26 +22,7 @@ enum Command {
         /// `blobs` folder beside the netlist, in the order given. Repeatable.
         #[arg(long = "blobs", value_name = "DIR")]
         blobs: Vec<PathBuf>,
-        /// Tests only: lets each transistor that may run as a guarded switch do so, as a
-        /// session does.
-        #[cfg(feature = "switch-shortcut")]
-        #[arg(long)]
-        shortcut: bool,
     },
-}
-
-fn run(
-    netlist: &std::path::Path,
-    out: &std::path::Path,
-    blobs: &[PathBuf],
-    shortcut: bool,
-) -> Result<orbe_engine::run_folder::Results, orbe_engine::runner::Failure> {
-    #[cfg(feature = "switch-shortcut")]
-    if shortcut {
-        return orbe_engine::runner::run_file_shortcut(netlist, out, blobs);
-    }
-    let _ = shortcut;
-    run_file(netlist, out, blobs)
 }
 
 fn main() -> ExitCode {
@@ -66,18 +47,7 @@ fn main() -> ExitCode {
             netlist,
             out,
             blobs,
-            #[cfg(feature = "switch-shortcut")]
-            shortcut,
-        } => match run(&netlist, &out, &blobs, {
-            #[cfg(feature = "switch-shortcut")]
-            {
-                shortcut
-            }
-            #[cfg(not(feature = "switch-shortcut"))]
-            {
-                false
-            }
-        }) {
+        } => match run_file(&netlist, &out, &blobs) {
             Ok(results) => {
                 let report = RunReport::new(&out, &results);
                 emit(report.status(), &report)

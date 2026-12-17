@@ -488,29 +488,7 @@ pub(crate) fn error(
     (next, moved): (&Solution, &[f64]),
     ranges: &Ranges,
 ) -> Error {
-    error_with(stores, past, at, last, h_ps, (next, moved), ranges, |_| {
-        false
-    })
-}
-
-/// [`error`] with no error on each store `skip` marks: a guarded switch's capacitance, open in
-/// this step. Out of line, so the step that runs no switch keeps [`error`] as it was.
-#[cold]
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn error_skipping(
-    stores: &Stores,
-    past: &Past,
-    at: Time,
-    last: &Solution,
-    h_ps: u64,
-    (next, moved): (&Solution, &[f64]),
-    ranges: &Ranges,
-    skip: &[bool],
-) -> Error {
-    error_with(stores, past, at, last, h_ps, (next, moved), ranges, |k| {
-        skip[k]
-    })
+    error_with(stores, past, at, last, h_ps, (next, moved), ranges)
 }
 
 #[inline(always)]
@@ -523,7 +501,6 @@ fn error_with(
     h_ps: u64,
     (next, moved): (&Solution, &[f64]),
     ranges: &Ranges,
-    skip: impl Fn(usize) -> bool,
 ) -> Error {
     let h = seconds(h_ps);
     let since = |then: Time| seconds(at.as_ps() - then.as_ps());
@@ -535,9 +512,6 @@ fn error_with(
         .zip(ranges.spans.iter().zip(&ranges.until))
         .enumerate()
     {
-        if skip(k) {
-            continue;
-        }
         let x0 = store.state(last);
         let x = store.state(next);
         let predicted = |h1: f64, h2: f64, d1: f64, d2: f64| {

@@ -25,8 +25,6 @@ pub mod chip;
 pub mod device;
 mod element;
 mod inputs;
-#[cfg(feature = "rail-island")]
-mod island;
 mod ladder;
 mod lte;
 pub mod mcu;
@@ -41,7 +39,6 @@ mod ratings;
 pub mod runner;
 pub mod semiconductor;
 mod session;
-mod shortcut;
 mod sparse;
 mod step;
 mod topology;
@@ -63,7 +60,6 @@ pub use session::{
     NetworkRow, Planned, Probe, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status,
     WorldApplied, WorldChange,
 };
-pub use shortcut::{Guard as SwitchGuard, Mode as SwitchMode, SwitchChange, SwitchEvent};
 pub use topology::{Unsupplied, floating_nets, unsupplied_chips};
 
 /// What a run's steps and solves cost, counted exactly. No number is written into the run
@@ -198,35 +194,6 @@ pub fn simulate_stats(netlist: &Netlist) -> (Results, RunStats) {
 #[cfg(feature = "step-rows")]
 pub fn simulate_steps(netlist: &Netlist) -> Results {
     simulate_with(netlist, Rows::Steps).0
-}
-
-/// Tests only: [`simulate_stats`] with every transistor that may run as a guarded switch doing
-/// so, as a session runs it. A batch run leaves it off, so the ngspice references check full
-/// physics.
-#[cfg(feature = "switch-shortcut")]
-pub fn simulate_shortcut(netlist: &Netlist) -> (Results, RunStats) {
-    simulate_budget(
-        netlist,
-        Rows::Grid,
-        session::Budget {
-            shortcut: true,
-            ..session::BUDGET
-        },
-    )
-}
-
-/// Tests only: [`run_with`] through [`simulate_shortcut`].
-#[cfg(feature = "switch-shortcut")]
-pub fn run_shortcut(input: &[u8], blobs: &Blobs, created_at: Timestamp) -> Completed {
-    let (netlist, results) = match netlist::parse_with(input, blobs) {
-        Ok(n) => {
-            let r = simulate_shortcut(&n).0;
-            (Some(n), r)
-        }
-        Err(d) => (None, Results::rejected(d)),
-    };
-    let folder = run_folder::render(input, netlist.as_ref(), &results, created_at);
-    Completed { results, folder }
 }
 
 fn simulate_with(netlist: &Netlist, rows: Rows) -> (Results, RunStats) {

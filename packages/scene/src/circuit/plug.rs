@@ -1,6 +1,21 @@
 //! A scene's `on`: a part plugged into a board with holes, such as a breadboard. One pin's leg
 //! goes into the hole `on` names, the part turns about Z by `rotate`, and every other leg must
 //! land in a hole too. Each leg's pin then joins its hole, as a `contact` wire would.
+//!
+//! A pin on two or more legs goes in by its lowest lead, such as a switch's `a` by lead 1 or an
+//! `atmega328p-dip28`'s `GND` by lead 8. A scene names pins, not leads, so `on` has no other way
+//! to choose. Naming the hole another of the pin's legs would land in seats the part elsewhere,
+//! a different circuit that still checks, so the skill shows that case.
+//!
+//! `on` was weighed against two other forms. With `at` and a `contact` wire per leg, the agent
+//! works out millimetres from the hole grid and lists every leg, the scene repeats the board's
+//! geometry, and a leg one hole off gives a different circuit with no error. `mate` joins two
+//! connectors by the frames their part files declare, which is more than a hole needs.
+//!
+//! A board's joined holes are data, its `holes` strips, not a child part per strip, which would
+//! cost a node and a draw call per strip, nor part `wires` of kind `trace`, which would take 700
+//! pairs on an 830-point board for the viewer to skip. The viewer, hover and lint need each strip
+//! whole, which a list of pairs leaves them to rebuild.
 
 use std::collections::{BTreeMap, BTreeSet};
 

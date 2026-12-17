@@ -47,13 +47,24 @@ macro_rules! cases {
 
 cases!(
     bss138_shifter,
+    coil_on_supply,
+    damped_inductor_off,
     h_three_phase_resistive,
     hb_20k_fast,
+    hb_20k_low_bus_shoot_through,
+    hb_20k_resistive,
     hb_20k_shoot_through,
     hb_20k_tight_dead_time,
+    hb_asymmetric_dead_time,
     hb_zero_dead_time,
     inductive_single_off,
     motor_pwm_490,
+    nano_buzzer,
+    pwm_miller_60v_inductive,
+    relay_coil_other_loop,
+    relay_coil_shared_supply,
+    supply_peak_rated,
+    supply_steps,
 );
 
 /// Every folder holds a transient netlist and a `case.json` that names its source, says what

@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "pmos-fdn340p-sot23",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "FDN340P P-channel MOSFET, SOT-23",
   "license": "MIT OR Apache-2.0",
   "summary": "onsemi FDN340P P-channel MOSFET in SOT-23. Lead 1 is the gate, lead 2 the source and lead 3 the drain. The dot marks lead 1.",
@@ -125,6 +125,5 @@
     { "what": "voltage-dependent capacitances", "why": "A real FDN340P's capacitances change with voltage, and the simulated ones are fixed, so gate charge is approximate." },
     { "what": "breakdown", "why": "A real FDN340P breaks down past 20 V drain or 8 V gate, and the simulation does not check those limits." },
     { "what": "temperature", "why": "A real FDN340P changes with temperature, and the simulated one keeps its 25 C fit." },
-    { "what": "edges driven hard from a pin", "why": "With no coil or other transistor on its circuit, it switches at once, without the edge's shape and heat, until a slow or weak drive, a fault or a near rating." },
   ],
 }

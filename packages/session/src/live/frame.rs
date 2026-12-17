@@ -642,8 +642,8 @@ impl Open {
             .map_or(*initial, |(_, closed)| *closed)
     }
 
-    /// What a frame shows now. `None` inside an edge the switch shortcut left out whose solve
-    /// fails, where the command's reply carries the fault.
+    /// What a frame shows now. `None` when the engine's columns cannot be read, where the
+    /// command's reply carries the fault.
     fn sample(&self) -> Option<Sample> {
         let probe = read_probe(&self.engine, &self.refs).ok()?;
         let bound = &self.channels;

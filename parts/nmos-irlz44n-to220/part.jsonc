@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "nmos-irlz44n-to220",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "N-channel MOSFET, IRLZ44N (TO-220)",
   "summary": "55 V, 47 A logic-level N-channel power MOSFET in TO-220. A 5 V pin turns it fully on, at 0.025 ohm at most, for motors and lamps.",
   "tags": ["transistor", "mosfet", "nmos", "switch", "power", "motor", "logic-level", "through-hole"],
@@ -31,6 +31,5 @@
     { "what": "voltage-dependent capacitances", "why": "A real IRLZ44N's capacitances change with voltage, and the simulated ones are fixed, so gate charge is approximate." },
     { "what": "breakdown and avalanche", "why": "A real IRLZ44N breaks down or avalanches past 55 V drain or 16 V gate, and the simulation does not check those limits." },
     { "what": "temperature", "why": "A real IRLZ44N changes with temperature, and the simulated one keeps its 25 C fit." },
-    { "what": "edges driven hard from a pin", "why": "With no coil or other transistor on its circuit, it switches at once, without the edge's shape and heat, until a slow or weak drive, a fault or a near rating." },
   ],
 }

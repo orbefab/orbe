@@ -1,6 +1,18 @@
 //! Where the reader reads a project from: the disk, or a set of files held in memory, such as a
 //! scene and its parts handed to a browser. A Block on disk reads the `parts/` beside `blocks/`.
 //! A Block in memory reads the part folders handed in with [`Files::with_catalog`].
+//!
+//! A project reads only inside its folder: the scene, each part file by id or by `./` path,
+//! each part's GLB and anchors, and each file param. A Block's part reads only inside the
+//! `parts/` beside `blocks/`, and a file param a part file names only inside that part's own
+//! folder. A read on disk opens the folder and then each name in the path from the folder
+//! before it, never letting the system follow a link, so a folder another program swaps for a
+//! link out while the file is read cannot lead the read out. That protects everything beneath
+//! the project folder. The folder opened, the folders above it and orbe's installed catalog are
+//! trusted as named, since a program that can swap those already controls what orbe reads. A
+//! hard link is a second name for the same file, not a link to follow, and nothing on the disk
+//! tells which folders hold its other names, so a file hard-linked in from outside reads as the
+//! project's own. `orbe_session::test` follows a test path named on the command line.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};

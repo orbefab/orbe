@@ -1,0 +1,15 @@
+{
+  "covers": "An N-channel MOSFET switching a 0.1 H, 15 ohm coil with a flyback diode from 60 V at about 490 Hz through a 1 kohm gate resistor, over 40 ms. Each edge sits on a long Miller plateau, and at each turn-off the coil's current moves into the flyback diode, past its 1 A rating, which full physics warns about.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a slow gate switching a coil at a high bus voltage."
+  },
+  "warnings": [
+    {
+      "code": "rating.current",
+      "refs": [
+        "#d_fly.i"
+      ]
+    }
+  ]
+}

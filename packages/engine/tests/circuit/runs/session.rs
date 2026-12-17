@@ -1,7 +1,6 @@
 //! A session advanced in seeded chunks reads what a batch run of the same netlist holds: its
 //! serial rows, its diagnostics and its last row. It uses only the public items a binding calls:
-//! `orbe_engine::run`, `orbe_engine::simulate` and `Session`, and `orbe_engine::run_shortcut`
-//! where a batch run steps the transistors a session switches at once as that session does.
+//! `orbe_engine::run_with`, `orbe_engine::simulate` and `Session`.
 
 use orbe_model::Time;
 
@@ -154,10 +153,10 @@ fn assert_serial_rows(name: &str, folder: &RunFolder, rows: &[String]) {
 }
 
 /// `json` opened with `blobs` and advanced in chunks to its end with no input reads what
-/// `orbe-run run --shortcut` writes for it, which runs each transistor as a session does. An
-/// `op` analysis opens no session, and `orbe-run run` still writes its folder.
+/// `orbe-run run` writes for it. An `op` analysis opens no session, and `orbe-run run` still
+/// writes its folder.
 fn reads_as_a_batch_run(name: &str, json: &[u8], blobs: &Blobs, seed: u64) {
-    let batch = orbe_engine::run_shortcut(json, blobs, created_at());
+    let batch = orbe_engine::run_with(json, blobs, created_at());
     let mut session = match Session::open_json(json, blobs) {
         Ok(session) => session,
         Err(Refused::Op) => {

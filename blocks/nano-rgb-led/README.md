@@ -4,4 +4,9 @@ D9 drives the red die through 220 ohm, D10 and D11 drive green and blue through 
 
 `orbe get @rgb.red` reads one die.
 
+```sh
+# Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
+arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/rgb
+```
+
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.

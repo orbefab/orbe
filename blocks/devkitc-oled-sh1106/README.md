@@ -4,4 +4,9 @@ The sketch uses Adafruit SH110X 2.1.15 and Adafruit GFX 1.13.0 to draw a frame, 
 
 `tests/hello.screen` holds what the glass shows, and `orbe get @oled` prints the same rows.
 
+```sh
+# Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
+arduino-cli compile --fqbn esp32:esp32:esp32s3 --output-dir build firmware/hello
+```
+
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.

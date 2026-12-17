@@ -1,0 +1,21 @@
+{
+  "covers": "A 10 kHz half bridge on a 12 V bus into 4.8 ohm, its high side driven through 100 ohm and its low side through 1 ohm, so one transistor turns off far slower than the other turns on, over 4 ms. The bus and the low side carry peak current ratings, so a dead time the gate resistors eat shows as overlap current.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a bridge whose dead time the drives make uneven."
+  },
+  "warnings": [
+    {
+      "code": "rating.current",
+      "refs": [
+        "#vbus.i"
+      ]
+    },
+    {
+      "code": "rating.current",
+      "refs": [
+        "#q_ls.id"
+      ]
+    }
+  ]
+}

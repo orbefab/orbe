@@ -1,0 +1,21 @@
+{
+  "covers": "An N-channel MOSFET switching 24 ohm at 1 kHz from 12 V, with 2 nF across the load and a 0.55 A peak rating on the supply. Each edge charges or empties the capacitor in a spike, and full physics warns on the supply's current and the transistor's power at the edges.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as an inrush through a snubber capacitor at each edge."
+  },
+  "warnings": [
+    {
+      "code": "rating.power",
+      "refs": [
+        "#q1.p"
+      ]
+    },
+    {
+      "code": "rating.current",
+      "refs": [
+        "#v12.i"
+      ]
+    }
+  ]
+}

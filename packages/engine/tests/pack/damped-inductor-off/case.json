@@ -1,0 +1,15 @@
+{
+  "covers": "An N-channel MOSFET holding a 100 uH, 10 ohm coil on 12 V with a 2 kohm resistor across it, turned off once at 1 ms and run to 5 ms. The turn-off drives the drain past the rail, and full physics warns that the MOSFET's missing body diode would conduct.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a single coil turn-off with a damping resistor and no diode."
+  },
+  "warnings": [
+    {
+      "code": "mosfet.body_diode",
+      "refs": [
+        "#q1"
+      ]
+    }
+  ]
+}

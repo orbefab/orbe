@@ -12,12 +12,9 @@ fn read(path: &str) -> String {
     fs::read_to_string(repo(path)).unwrap()
 }
 
+/// The ATmega328P document `docs/engine/netlist.md` describes.
 fn documented() -> String {
-    let doc = read("docs/engine/netlist.md");
-    let section = &doc[doc.find("### ATmega328P").unwrap()..];
-    let start = section.find("```json\n").unwrap() + "```json\n".len();
-    let end = start + section[start..].find("\n```").unwrap();
-    section[start..end].to_string()
+    read("packages/engine/tests/circuit/runs/documented/atmega328p.json")
 }
 
 #[test]
