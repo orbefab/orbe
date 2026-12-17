@@ -1,0 +1,15 @@
+{
+  "covers": "An N-channel MOSFET switching 24 ohm at 1 kHz from a supply that steps up by 50 mV every 50 us from 4.037 ms to 14 V at 5.987 ms. Each step is a change on the rail while the load switches, and the load's 7 W peak rating warns once the rail is high enough.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a rail that steps while a load switches on it."
+  },
+  "warnings": [
+    {
+      "code": "rating.power",
+      "refs": [
+        "#r_l.p"
+      ]
+    }
+  ]
+}

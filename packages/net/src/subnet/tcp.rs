@@ -742,6 +742,7 @@ impl Tcp {
         }
     }
 
+    #[cfg(any(test, feature = "test-api"))]
     pub(crate) fn unlisten(&mut self, port: u16) {
         if let Ok(pos) = self.listeners.binary_search(&port) {
             self.listeners.remove(pos);
@@ -760,6 +761,7 @@ impl Tcp {
     }
 
     /// Closes `port` when the application opened it. A host or broker port stays listening.
+    #[cfg(any(test, feature = "test-api"))]
     pub(crate) fn unlisten_app(&mut self, port: u16) -> bool {
         let Ok(pos) = self.app_ports.binary_search(&port) else {
             return false;
@@ -773,6 +775,7 @@ impl Tcp {
         self.listeners.binary_search(&port).is_ok()
     }
 
+    #[cfg(any(test, feature = "test-api"))]
     pub(crate) fn is_app_port(&self, port: u16) -> bool {
         self.app_ports.binary_search(&port).is_ok()
     }
@@ -787,6 +790,7 @@ impl Tcp {
         self.conn(id).map(Connection::peer)
     }
 
+    #[cfg(any(test, feature = "test-api"))]
     pub(crate) fn readable(&self, id: TcpId) -> usize {
         self.conn(id).map_or(0, |c| c.rx.len())
     }

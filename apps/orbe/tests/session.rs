@@ -137,6 +137,182 @@ fn a_live_read_gives_the_engine_value_pressed_at_50ms_and_read_at_100ms() {
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
+/// Only the word right after `contains` is text. A needle `contains` leaves each flag after it
+/// a flag, and a lone `--` ends `step`'s own `--until` and `--timeout` too.
+#[test]
+fn a_needle_contains_leaves_the_flags_after_it_flags() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    runtime.orbe(dir.path(), &["open", "--session", "cc"]).ok();
+    let run = |args: &[&str]| runtime.orbe(dir.path(), args);
+    let json = run(&[
+        "expect",
+        "--session",
+        "cc",
+        "serial",
+        "contains",
+        "contains",
+        "--json",
+    ]);
+    assert_eq!(json.code, 1, "{}{}", json.stdout, json.stderr);
+    let envelope = json.json();
+    assert_eq!(envelope["error"]["code"], "expect_failed", "{envelope}");
+    assert_eq!(
+        envelope["data"]["expected"], "serial contains \"contains\"",
+        "{envelope}"
+    );
+    let text = run(&[
+        "expect",
+        "serial",
+        "contains",
+        "contains",
+        "--session",
+        "cc",
+    ]);
+    assert_eq!(text.code, 1, "{}{}", text.stdout, text.stderr);
+    assert!(
+        format!("{}{}", text.stdout, text.stderr)
+            .contains("error[expect_failed]: expected serial contains \"contains\""),
+        "{}{}",
+        text.stdout,
+        text.stderr
+    );
+    for help in ["--help", "-h"] {
+        let run = run(&[
+            "expect",
+            "--session",
+            "cc",
+            "serial",
+            "contains",
+            "contains",
+            help,
+        ]);
+        assert_eq!(run.code, 0, "{help}: {}{}", run.stdout, run.stderr);
+        assert!(run.stdout.contains("Usage: orbe expect"), "{}", run.stdout);
+    }
+    let until = run(&[
+        "step",
+        "--session",
+        "cc",
+        "--until",
+        "serial",
+        "contains",
+        "contains",
+        "--timeout",
+        "1ms",
+        "--json",
+    ]);
+    assert_eq!(until.code, 1, "{}{}", until.stdout, until.stderr);
+    let envelope = until.json();
+    assert_eq!(envelope["error"]["code"], "until_timeout", "{envelope}");
+    assert_eq!(
+        envelope["data"]["check"]["expected"], "serial contains \"contains\"",
+        "{envelope}"
+    );
+    // After a lone `--`, `--timeout` and `--until` are words of the condition, never `step`'s.
+    let after = run(&[
+        "step",
+        "--session",
+        "cc",
+        "--until",
+        "serial",
+        "contains",
+        "foo",
+        "--",
+        "--timeout",
+        "1ms",
+    ]);
+    assert_eq!(after.code, 2, "{}{}", after.stdout, after.stderr);
+    assert!(
+        after.stderr.contains("is not a condition"),
+        "{}",
+        after.stderr
+    );
+    let before = run(&[
+        "step",
+        "--session",
+        "cc",
+        "--",
+        "--until",
+        "serial",
+        "contains",
+        "foo",
+        "--timeout",
+        "1ms",
+    ]);
+    assert_eq!(before.code, 2, "{}{}", before.stdout, before.stderr);
+    assert!(
+        before.stderr.contains("takes a duration"),
+        "{}",
+        before.stderr
+    );
+    runtime.orbe(dir.path(), &["close", "--session", "cc"]).ok();
+}
+
+/// An LCD line's text is text, so a word there that starts with `-` is what the line holds, and
+/// a flag after that text is a flag.
+#[test]
+fn an_lcd_line_s_text_is_never_a_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    common::copy_dir(&common::repo().join("blocks/nano-lcd1602"), dir.path());
+    fs::remove_file(dir.path().join("block.jsonc")).unwrap();
+    common::link_parts(dir.path());
+    let runtime = Runtime::new();
+    runtime.orbe(dir.path(), &["open", "--session", "lcd"]).ok();
+    let run = |args: &[&str]| runtime.orbe(dir.path(), args);
+    for text in ["--json", "--help", "-h"] {
+        let run = run(&["expect", "--session", "lcd", "@lcd.text", "line", "0", text]);
+        assert_eq!(run.code, 1, "{text}: {}{}", run.stdout, run.stderr);
+        let both = format!("{}{}", run.stdout, run.stderr);
+        assert!(
+            both.contains(&format!(
+                "error[expect_failed]: expected @lcd.text line 0 \"{text}\""
+            )),
+            "{text}: {both}"
+        );
+    }
+    let json = run(&[
+        "expect",
+        "--session",
+        "lcd",
+        "@lcd.text",
+        "line",
+        "0",
+        "hi",
+        "--json",
+    ]);
+    assert_eq!(json.code, 1, "{}{}", json.stdout, json.stderr);
+    assert_eq!(
+        json.json()["data"]["expected"],
+        "@lcd.text line 0 \"hi\"",
+        "{}",
+        json.stdout
+    );
+    let until = run(&[
+        "step",
+        "--session",
+        "lcd",
+        "--until",
+        "@lcd.text",
+        "line",
+        "0",
+        "--timeout=5s",
+        "--timeout",
+        "1ms",
+        "--json",
+    ]);
+    assert_eq!(until.code, 1, "{}{}", until.stdout, until.stderr);
+    let envelope = until.json();
+    assert_eq!(envelope["error"]["code"], "until_timeout", "{envelope}");
+    assert_eq!(
+        envelope["data"]["check"]["expected"], "@lcd.text line 0 \"--timeout=5s\"",
+        "{envelope}"
+    );
+    runtime
+        .orbe(dir.path(), &["close", "--session", "lcd"])
+        .ok();
+}
+
 #[test]
 fn a_command_with_no_session_says_which_open_to_run() {
     let dir = project("open\n");
@@ -290,17 +466,22 @@ fn close_during_a_long_step_returns() {
     assert!(runtime.sockets().is_empty(), "close left the session");
 }
 
-/// Opens a session whose `step` and `play` never return from t = 5 ms on, as a stuck engine
-/// would not, and which ends as stuck after 1 s with no finished slice.
+/// Opens a session whose `step` and `play` never return from t = 5 ms on, and work on, as a
+/// stuck engine would, and which ends as stuck after 1 s with no finished slice. `envs` adds
+/// seams, such as `ORBE_TEST_HANG_SLEEPS` for an engine blocked at no processor time.
 fn stuck_session(runtime: &Runtime, dir: &Path, name: &str) {
-    let open = Run::new(
-        runtime
-            .command(dir, &["open", "--session", name])
-            .env("ORBE_TEST_HANG_AT", "5ms")
-            .env("ORBE_TEST_STALL", "1s")
-            .output()
-            .unwrap(),
-    );
+    stuck_session_with(runtime, dir, name, &[]);
+}
+
+fn stuck_session_with(runtime: &Runtime, dir: &Path, name: &str, envs: &[(&str, &str)]) {
+    let mut command = runtime.command(dir, &["open", "--session", name]);
+    command
+        .env("ORBE_TEST_HANG_AT", "5ms")
+        .env("ORBE_TEST_STALL", "1s");
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    let open = Run::new(command.output().unwrap());
     assert_eq!(open.code, 0, "{}{}", open.stdout, open.stderr);
 }
 
@@ -316,8 +497,95 @@ fn wait_hung(runtime: &Runtime, name: &str) {
 fn assert_stuck_log(text: &str, what: &str) {
     let path = crashed_log(text);
     let log = fs::read_to_string(path).unwrap();
-    assert!(log.contains(&format!("is stuck: {what} at t=")), "{log}");
-    assert!(log.contains("finished no 1 ms slice in 1 s"), "{log}");
+    let (_, why) = log
+        .split_once(&format!("is stuck: {what} at t="))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(why.contains(" finished no 1 ms slice in "), "{log}");
+    #[cfg(target_os = "linux")]
+    assert!(
+        log.contains(" s of processor time, so it could not stop"),
+        "{log}"
+    );
+    assert!(log.contains("This is an orbe bug"), "{log}");
+}
+
+/// An engine blocked at no processor time is stuck too, as soon as one that works, since no
+/// other work starved it.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the clock shows the blocked step was answered inside the client's wait"
+)]
+fn a_step_blocked_at_no_processor_time_ends_the_session_as_stuck() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    stuck_session_with(
+        &runtime,
+        dir.path(),
+        "blocked",
+        &[("ORBE_TEST_HANG_SLEEPS", "1")],
+    );
+    let started = std::time::Instant::now();
+    let run = runtime.orbe(dir.path(), &["step", "1s", "--session", "blocked"]);
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "the step took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(run.code, 4, "{}{}", run.stdout, run.stderr);
+    assert_stuck_log(&run.stderr, "a step");
+    #[cfg(target_os = "linux")]
+    assert!(
+        fs::read_to_string(crashed_log(&run.stderr))
+            .unwrap()
+            .contains("in which it worked 0.0 s of processor time"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A stuck engine the machine starved, given a quarter of its processor time, goes on past its
+/// 1 s watch and says why in its log. Once it has worked 1 s of processor time on the slice it
+/// is stuck.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_starved_stuck_step_goes_on_until_it_works_the_limit() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    stuck_session_with(
+        &runtime,
+        dir.path(),
+        "starved",
+        &[("ORBE_TEST_CPU_SHARE", "25")],
+    );
+    let run = runtime.orbe(dir.path(), &["step", "1s", "--session", "starved"]);
+    assert_eq!(run.code, 4, "{}{}", run.stdout, run.stderr);
+    let log = fs::read_to_string(crashed_log(&run.stderr)).unwrap();
+    assert!(
+        log.contains(
+            "session `starved` waits for the processor: a step at t=5ms finished no 1 ms slice in "
+        ),
+        "{log}"
+    );
+    assert!(
+        log.contains("it goes on, and is stuck once it works 1 s of processor time on this slice"),
+        "{log}"
+    );
+    let (quiet, worked) = log
+        .split_once("is stuck: a step at t=5ms finished no 1 ms slice in ")
+        .and_then(|(_, rest)| rest.split_once(" s, in which it worked "))
+        .and_then(|(quiet, rest)| Some((quiet, rest.split_once(" s of processor time")?.0)))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(
+        quiet.parse::<f64>().is_ok_and(|quiet| quiet >= 3.0),
+        "past the 1 s watch: {log}"
+    );
+    assert!(
+        worked
+            .parse::<f64>()
+            .is_ok_and(|worked| (1.0..2.0).contains(&worked)),
+        "{log}"
+    );
 }
 
 #[test]
@@ -408,6 +676,83 @@ fn a_slow_scene_that_finishes_its_slices_plays_and_steps() {
     assert_eq!(pause.code, 0, "{}{}", pause.stdout, pause.stderr);
 }
 
+/// A slice that works 3 s of wall time against a 1 s watch, on a machine that gives the process
+/// a twentieth of it, is starved, not stuck. The session says so once in its log, finishes the
+/// step and stays open.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_starved_slice_is_said_in_the_log_and_never_ends_the_session() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    let open = Run::new(
+        runtime
+            .command(dir.path(), &["open", "--session", "starved"])
+            .env("ORBE_TEST_SLICE_WALL", "3s")
+            .env("ORBE_TEST_STALL", "1s")
+            .env("ORBE_TEST_CPU_SHARE", "5")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(open.code, 0, "{}{}", open.stdout, open.stderr);
+    let step = runtime.orbe(dir.path(), &["step", "2ms", "--session", "starved"]);
+    assert_eq!(step.code, 0, "{}{}", step.stdout, step.stderr);
+    let log = fs::read_to_string(runtime.sessions().join("starved").join("log")).unwrap();
+    assert_eq!(
+        log.matches("session `starved` waits for the processor: a step at t=")
+            .count(),
+        1,
+        "once for the step: {log}"
+    );
+    assert!(log.contains("of processor time; it goes on"), "{log}");
+    assert!(!log.contains("` is stuck: "), "{log}");
+    let snapshot = runtime.orbe(dir.path(), &["snapshot", "--session", "starved"]);
+    assert_eq!(snapshot.code, 0, "{}{}", snapshot.stdout, snapshot.stderr);
+}
+
+/// A slice of 3 s against a 2 s watch, on a machine that gives the process two fifths of its
+/// time for the first 2.2 s and all of it after. The slice is starved at the watch, then works
+/// more than half its time, and needs less than 2 s of processor time. It stays starved until
+/// it has worked 2 s, so it finishes, and the session stays open.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_starved_slice_the_machine_frees_up_finishes_and_is_never_stuck() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    let open = Run::new(
+        runtime
+            .command(dir.path(), &["open", "--session", "freed"])
+            .env("ORBE_TEST_SLICE_WALL", "3s")
+            .env("ORBE_TEST_STALL", "2s")
+            .env("ORBE_TEST_CPU_SHARE", "40")
+            .env("ORBE_TEST_CPU_SHARE_FOR", "2200ms")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(open.code, 0, "{}{}", open.stdout, open.stderr);
+    let step = runtime.orbe(dir.path(), &["step", "1ms", "--session", "freed"]);
+    assert_eq!(step.code, 0, "{}{}", step.stdout, step.stderr);
+    let log = fs::read_to_string(runtime.sessions().join("freed").join("log")).unwrap();
+    assert_eq!(
+        log.matches("session `freed` waits for the processor: a step at t=")
+            .count(),
+        1,
+        "{log}"
+    );
+    assert!(!log.contains("` is stuck: "), "{log}");
+    let snapshot = runtime.orbe(dir.path(), &["snapshot", "--session", "freed"]);
+    assert_eq!(snapshot.code, 0, "{}{}", snapshot.stdout, snapshot.stderr);
+}
+
+/// A slice that works 3 s against a 1 s watch on an idle machine is stuck, as it always was.
+#[test]
+fn a_slice_that_works_past_the_watch_is_stuck() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    slow_session(&runtime, dir.path(), "worked", "3s", "1s");
+    let step = runtime.orbe(dir.path(), &["step", "2ms", "--session", "worked"]);
+    assert_eq!(step.code, 4, "{}{}", step.stdout, step.stderr);
+}
+
 /// A session process stopped with `SIGSTOP` for three times its watch, inside a `play` tick,
 /// is no stuck engine: once `SIGCONT` lets it go on, it plays on and answers `pause`.
 #[test]
@@ -491,7 +836,8 @@ fn close_ends_a_stuck_session_in_one_call() {
             "{stuck}: {left:?}"
         );
         let log = fs::read_to_string(runtime.sessions().join(stuck).join(&left[0])).unwrap();
-        assert!(log.contains("is stuck:"), "{stuck}: {log}");
+        assert!(log.contains("was closed while"), "{stuck}: {log}");
+        assert!(!log.contains("orbe bug"), "{stuck}: {log}");
         assert!(
             runtime.daemons().is_empty(),
             "{stuck}: the process lives on"
@@ -1616,6 +1962,49 @@ fn close_on_a_crashed_session_removes_its_socket() {
     );
 }
 
+/// `close --all` closes the sessions of the project it runs in, named or not, and leaves those
+/// of another project open, naming them.
+#[test]
+fn close_all_closes_this_projects_sessions_and_names_the_others() {
+    let mine = project("open\n");
+    let theirs = project("open\n");
+    let runtime = Runtime::new();
+    runtime.orbe(mine.path(), &["open"]).ok();
+    runtime
+        .orbe(mine.path(), &["open", "--session", "mine2"])
+        .ok();
+    runtime
+        .orbe(theirs.path(), &["open", "--session", "theirs"])
+        .ok();
+    let run = runtime.orbe(mine.path(), &["close", "--all"]).ok();
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(lines.len(), 3, "{}", run.stdout);
+    assert!(lines.contains(&"mine2: closed at t=0s"), "{}", run.stdout);
+    assert_eq!(
+        lines[2],
+        "still open in other projects: theirs; close one with `orbe close --session theirs`"
+    );
+    let left = runtime.orbe(theirs.path(), &["snapshot", "--session", "theirs"]);
+    assert_eq!(left.code, 0, "{}{}", left.stdout, left.stderr);
+
+    let run = runtime
+        .orbe(mine.path(), &["close", "--all", "--json"])
+        .ok();
+    let envelope: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(envelope["data"]["sessions"], serde_json::json!([]));
+    assert_eq!(envelope["data"]["others"], serde_json::json!(["theirs"]));
+    let run = runtime.orbe(mine.path(), &["close", "--all"]).ok();
+    assert!(
+        run.stdout.starts_with(
+            "no sessions of this project are running\nstill open in other projects: theirs;"
+        ),
+        "{}",
+        run.stdout
+    );
+    runtime.orbe(theirs.path(), &["close", "--all"]).ok();
+    wait_until("every closed process ends", || runtime.daemons().is_empty());
+}
+
 #[test]
 fn close_all_reports_an_entry_it_cannot_remove_as_what_it_is() {
     let dir = project("open\n");
@@ -1944,7 +2333,7 @@ fn opens_at_once_leave_only_the_listening_process_in_the_log() {
     assert_eq!(session_files(&runtime), ["lg"]);
     assert_eq!(
         state_files(&runtime, "lg"),
-        ["lock", "log", "pid", "sock", "version"]
+        ["lock", "log", "pid", "scene", "sock", "version"]
     );
     let log = fs::read_to_string(runtime.sessions().join("lg/log")).unwrap();
     assert_eq!(log, "", "the log holds only the listening process's output");
@@ -2160,7 +2549,8 @@ fn opens_at_once_over_a_killed_process_leave_only_the_session_files() {
             &format!("round {round} leaves only the session's files"),
             || {
                 session_files(&runtime) == ["sl"]
-                    && state_files(&runtime, "sl") == ["lock", "log", "pid", "sock", "version"]
+                    && state_files(&runtime, "sl")
+                        == ["lock", "log", "pid", "scene", "sock", "version"]
             },
         );
         runtime.orbe(dir.path(), &["close", "--session", "sl"]).ok();
@@ -2287,7 +2677,7 @@ fn an_open_read_after_the_no_scene_wait_still_opens_on_the_process_it_started() 
     assert_eq!(session_files(&runtime), ["late"]);
     assert_eq!(
         state_files(&runtime, "late"),
-        ["lock", "log", "pid", "sock", "version"]
+        ["lock", "log", "pid", "scene", "sock", "version"]
     );
     runtime
         .orbe(dir.path(), &["close", "--session", "late"])

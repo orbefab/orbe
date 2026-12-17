@@ -1124,15 +1124,10 @@ fn segments(word: &str, ids: &[String]) -> Vec<String> {
 
 /// The id closest to `name`, when one is close enough to be a likely typo.
 fn closest(name: &str, ids: &[String]) -> Option<String> {
-    let want = name.to_lowercase();
-    ids.iter()
-        .filter(|id| id.as_str() != name)
-        .map(|id| (strsim::jaro_winkler(&want, &id.to_lowercase()), id.clone()))
-        .filter(|(score, _)| *score >= 0.8)
-        .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
-        .map(|(_, id)| id)
+    near_names(name, ids).into_iter().next()
 }
 
+/// The ids close enough to `name` to be a likely typo, closest first, at most eight.
 fn near_names(name: &str, ids: &[String]) -> Vec<String> {
     let want = name.to_lowercase();
     let mut scored: Vec<(f64, String)> = ids
@@ -2546,8 +2541,8 @@ fn fetch_in(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
     }
 }
 
-/// Fetches in waves of at most [`FETCH_LIMIT`]. Each https request names the width of
-/// its wave, so a test server can hold that wave until every request in it has arrived.
+/// Fetches in waves of at most [`FETCH_LIMIT`]. In a debug build each https request names the
+/// width of its wave, so a test server can hold that wave until every request in it has arrived.
 fn fetch_many(requests: &[(String, u64)]) -> Vec<Result<Got, Fail>> {
     if requests.len() <= 1 {
         return requests
@@ -2643,7 +2638,10 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
     // before it serves the same file.
     let request = url.replace('@', "%40");
     let agent = format!("orbe/{}", env!("CARGO_PKG_VERSION"));
+    // A test server holds a wave until every request in it arrives. A release build sends no
+    // header a catalog host has no use for.
     let header = format!("X-Orbe-Parallel: {parallel}");
+    let name_wave = cfg!(debug_assertions) && parallel > 1;
     let mut command = Command::new("curl");
     command.args([
         "-q",
@@ -2668,7 +2666,7 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
         "--write-out",
         "%{stderr}%{url_effective}",
     ]);
-    if parallel > 1 {
+    if name_wave {
         command.args(["--header", header.as_str()]);
     }
     let mut child = match command
@@ -2683,7 +2681,7 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
             return Err(registry(
                 url,
                 "could not be fetched, because curl is not on PATH",
-                "`orbe add` needs curl",
+                "install curl; orbe reaches the catalog with it",
             ));
         }
         Err(_) => return Err(registry(url, "could not be reached", NETWORK)),

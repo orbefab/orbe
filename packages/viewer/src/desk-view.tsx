@@ -21,12 +21,16 @@ export function ChipRow({
   dispatch,
   phone,
   folds,
+  networked,
   unread,
 }: {
   desk: Desk;
   dispatch: (action: DeskAction) => void;
   phone: boolean;
   folds: ReadonlySet<CardId>;
+  /** The session has sent a network line. Until then the Network chip stays out of the row,
+   * unless its card is open or folded. */
+  networked: boolean;
   unread: Readonly<Partial<Record<CardId, number>>>;
 }) {
   return (
@@ -39,6 +43,7 @@ export function ChipRow({
     >
       {CHIPS.map((card) => {
         const on = pressed(desk, card, phone, folds);
+        if (card === "network" && !networked && desk.cards.network === "closed") return null;
         return (
           <button
             aria-pressed={on}

@@ -397,12 +397,6 @@ impl Open {
         if let Some((signal, _)) = pin {
             self.engine.watch_edges(Some(signal));
         }
-        // A switch on a net the condition reads runs full physics while the wait lasts, so the
-        // shortcut moves neither what the condition reads nor when it holds.
-        if let Some((_, _, bound)) = &until {
-            let columns = self.columns_of(bound);
-            self.engine.watch_switches_touching(&columns);
-        }
         let from = self.engine.now().as_ps();
         let end = match step {
             Step::For(length) => from
@@ -429,9 +423,6 @@ impl Open {
             Err(error) => {
                 if pin.is_some() {
                     self.engine.watch_edges(None);
-                }
-                if until.is_some() {
-                    self.engine.watch_switches_touching(&[]);
                 }
                 return Err(fail(error));
             }
@@ -464,7 +455,7 @@ impl Open {
         first.extend(self.drain(status != Status::Running).changes);
         first.sort_by_key(Change::ps);
         list(first);
-        // A probe that fails inside a left-out edge ends the step with its fault.
+        // A probe that fails ends the step with its fault.
         let mut fault = None;
         let mut met = None;
         if let Some((_, _, bound)) = &until {
@@ -532,9 +523,6 @@ impl Open {
         if pin.is_some() {
             self.engine.watch_edges(None);
         }
-        if until.is_some() {
-            status = self.engine.watch_switches_touching(&[]);
-        }
         let ended = match fault {
             Some(error) => Err(error),
             None => self.step_end(
@@ -578,7 +566,7 @@ impl Open {
         }
         match (status, until) {
             (Status::Faulted, _) => Err(failed(self.faulted(), data)),
-            (_, Some((_, timeout, bound))) if met.is_none() => {
+            (_, Some((_, timeout, _))) if met.is_none() => {
                 let error = if from.saturating_add(timeout.as_ps()) > self.stop_ps {
                     Error::new(
                         Code::Ended,
@@ -595,7 +583,7 @@ impl Open {
                         }),
                     )
                 };
-                Err(failed(self.noting_shortcut(error, &bound), data))
+                Err(failed(error, data))
             }
             _ => Ok(data),
         }

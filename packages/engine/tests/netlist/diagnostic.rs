@@ -1,13 +1,15 @@
 use orbe_model::Time;
 
+use orbe_engine::blob::{Role, Sha256, Source};
 use orbe_engine::diagnostic::{
-    AnalysisRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion, LinkKind,
-    LinkLevel, LinkLevels, LinkLimit, ProtocolRule, ScheduleRule, Severity, Solve, SupplyExcursion,
-    ValueRule, WaveformRule,
+    AnalysisRule, BlobRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion,
+    FirmwareRule, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule, ScheduleRule, Severity,
+    Solve, SupplyExcursion, TemperatureExcursion, ValueRule, VoltageExcursion, WaveformRule,
+    WorldRule,
 };
 use orbe_engine::name::{Name, NameError, Ref};
 use orbe_engine::netlist::{Average, Basis};
-use orbe_mcu::{FlashRefusal, ResetReason, Setting};
+use orbe_mcu::{FlashRefusal, ResetReason, Setting, Unsupported};
 
 fn name(text: &str) -> Name {
     Name::new(text).unwrap()
@@ -236,6 +238,193 @@ fn samples() -> Vec<Diagnostic> {
     ]
 }
 
+/// A sample of each code `samples` leaves out, so every code has one for the generated page.
+fn other_samples() -> Vec<Diagnostic> {
+    let at = Time::from_ps(5_000);
+    let u1 = || part("u1");
+    let pc = 0x4200_0010;
+    vec![
+        Diagnostic::NetlistFirmware {
+            part: u1(),
+            line: Some(3),
+            rule: FirmwareRule::Checksum,
+        },
+        Diagnostic::NetlistBlob {
+            part: u1(),
+            role: Role::Elf,
+            sha256: Sha256::of(b"elf"),
+            rule: BlobRule::Missing,
+            bytes: 3,
+            found: None,
+            source: Source::Folders,
+        },
+        Diagnostic::NetlistSameNet {
+            pin: Ref::Pin(name("u1"), name("GND_22")),
+            with: Ref::Pin(name("u1"), name("GND_8")),
+            found: name("agnd"),
+            expected: name("gnd"),
+        },
+        Diagnostic::NetlistWorld {
+            part: Some(part("t1")),
+            field: "resistance.quantity".into(),
+            name: "wind".into(),
+            rule: WorldRule::Unknown,
+        },
+        Diagnostic::NetShort {
+            part: part("v1"),
+            net: Ref::Net(name("n1")),
+        },
+        Diagnostic::ChipSupplyCycling {
+            part: u1(),
+            net: Ref::Net(name("vcc")),
+            at,
+            period_ps: 1_000,
+        },
+        Diagnostic::ChipFloatingInput {
+            pin: Ref::Pin(name("u1"), name("PD2")),
+            net: Ref::Net(name("d2")),
+            at,
+        },
+        Diagnostic::ChipUnsupportedInstruction {
+            part: u1(),
+            at,
+            op: "unknown",
+            reason: Unsupported::Op,
+            pc,
+            app: false,
+            symbol: None,
+        },
+        Diagnostic::ChipUnmappedFetch {
+            part: u1(),
+            at,
+            pc,
+            app: false,
+            symbol: None,
+        },
+        Diagnostic::ChipHalted {
+            part: u1(),
+            at,
+            pc,
+            app: false,
+            symbol: None,
+        },
+        Diagnostic::ChipUnsupportedSetting {
+            part: u1(),
+            at,
+            peripheral: "SPI2",
+            setting: Setting::Transfer("dma"),
+            pc,
+            app: false,
+            symbol: None,
+        },
+        Diagnostic::ChipWatchdog {
+            part: u1(),
+            at,
+            watchdog: "TIMG0",
+            stage: 0,
+            reset: "system",
+        },
+        Diagnostic::ChipEfuseProgram {
+            part: u1(),
+            at,
+            pc,
+            app: false,
+            symbol: None,
+        },
+        Diagnostic::ChipFlashCommand {
+            part: u1(),
+            at,
+            command: Some(0x01),
+            reason: FlashRefusal::StatusWrite,
+            pc,
+            app: false,
+            symbol: None,
+        },
+        Diagnostic::ChipUnsupportedClock {
+            part: u1(),
+            at,
+            pc,
+            app: false,
+            symbol: None,
+        },
+        Diagnostic::ChipRestart {
+            part: u1(),
+            at,
+            pc,
+            app: false,
+            symbol: None,
+        },
+        Diagnostic::ChipStackOverflow {
+            part: u1(),
+            at,
+            sp: 0xfa,
+            pc: 0x2ec,
+            symbol: None,
+        },
+        Diagnostic::ChipFaultRestart {
+            part: u1(),
+            at,
+            reason: ResetReason::Panic,
+            pc,
+            app: false,
+            symbol: None,
+        },
+        Diagnostic::ChipPowerOnRestart { part: u1(), at },
+        Diagnostic::ChipUnmappedLoad {
+            part: u1(),
+            at,
+            address: 0x6000_0000,
+            pc,
+            app: false,
+            symbol: None,
+        },
+        Diagnostic::ChipPsramPastEnd {
+            part: u1(),
+            at,
+            address: 0x3d80_0000,
+            write: true,
+            pc,
+            app: false,
+            symbol: None,
+        },
+        Diagnostic::ChipUnmodeledRegister {
+            part: u1(),
+            at,
+            address: 0x6000_8088,
+            register: "RTCIO+0x88".into(),
+            pc,
+            app: false,
+            symbol: None,
+            write: true,
+            kept: false,
+        },
+        Diagnostic::TraceRowInterpolated {
+            at,
+            from: Time::from_ps(4_000),
+            to: Time::from_ps(6_000),
+        },
+        Diagnostic::RatingVoltage(VoltageExcursion {
+            pin: Ref::Pin(name("u1"), name("PC0")),
+            low: Some(-0.5),
+            high: Some(5.5),
+            peak: 9.0,
+            peak_at: Time::ZERO,
+            first: Time::ZERO,
+            over_ps: None,
+            operating: false,
+        }),
+        Diagnostic::RatingTemperature(TemperatureExcursion {
+            part: u1(),
+            low: -40.0,
+            high: 85.0,
+            peak: 90.0,
+            peak_at: at,
+            first: at,
+            over_ps: Some(1_000),
+        }),
+    ]
+}
+
 fn by_code<'a>(found: &'a [Diagnostic], code: &str) -> &'a Diagnostic {
     found
         .iter()
@@ -272,33 +461,140 @@ fn codes_are_unique_and_match_the_grammar() {
     }
 }
 
-/// `docs/engine/diagnostics.md` gives each code its own `## <code>` heading, and the first line
-/// under it starts with the code's severity.
-#[test]
-fn each_code_has_its_heading_in_the_diagnostics_doc() {
-    let doc = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/engine/diagnostics.md"),
-    )
-    .unwrap();
-    for diagnostic in samples() {
-        let code = diagnostic.code();
-        let heading = format!("\n## {code}\n");
-        let at = doc
-            .find(&heading)
-            .unwrap_or_else(|| panic!("no heading {heading:?}"));
-        let line = doc[at + heading.len()..]
-            .lines()
-            .find(|line| !line.is_empty())
-            .unwrap();
-        let severity = match diagnostic.severity() {
+/// The line in `docs/engine/diagnostics.md` above which the page is written by hand. Below it,
+/// each code's section is generated from its `Diagnostic` variant.
+const GENERATED: &str = "<!-- Each code below is generated from its `Diagnostic` variant in packages/engine/src/diagnostic.rs. Run scripts/bless.sh after changing one. -->";
+
+/// Each variant of `Diagnostic` in `src/diagnostic.rs` with the text of its doc comment, in the
+/// order the enum declares them.
+fn variant_docs() -> Vec<(String, Vec<String>)> {
+    let source =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/diagnostic.rs")).unwrap();
+    let body = source
+        .split_once("pub enum Diagnostic {\n")
+        .unwrap()
+        .1
+        .split_once("\n}\n")
+        .unwrap()
+        .0;
+    let mut variants = Vec::new();
+    let mut doc = Vec::new();
+    for line in body.lines() {
+        if let Some(text) = line.strip_prefix("    ///") {
+            doc.push(text.strip_prefix(' ').unwrap_or(text).to_owned());
+        } else if line.starts_with("    ") && line[4..].starts_with(char::is_uppercase) {
+            let name: String = line[4..]
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+            assert!(!doc.is_empty(), "Diagnostic::{name} has no doc comment");
+            variants.push((name, std::mem::take(&mut doc)));
+        }
+    }
+    variants
+}
+
+/// Doc comment lines as Markdown, with each paragraph and list item on one line. Code blocks,
+/// table rows and headings stay as they are.
+fn markdown(doc: &[String]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut fence = false;
+    let mut joinable = false;
+    for line in doc {
+        if line.starts_with("```") {
+            fence = !fence;
+            out.push(line.clone());
+            joinable = false;
+        } else if fence {
+            out.push(line.clone());
+        } else if line.is_empty() {
+            out.push(String::new());
+            joinable = false;
+        } else if line.starts_with('|') || line.starts_with('#') {
+            out.push(line.clone());
+            joinable = false;
+        } else if joinable && (line.starts_with(' ') || !is_item(line)) {
+            let last = out.last_mut().unwrap();
+            last.push(' ');
+            last.push_str(line.trim_start());
+        } else {
+            out.push(line.clone());
+            joinable = true;
+        }
+    }
+    out.join("\n")
+}
+
+/// Whether `line` starts a list item, `- ` or a number and `. `.
+fn is_item(line: &str) -> bool {
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    line.starts_with("- ") || (digits > 0 && line[digits..].starts_with(". "))
+}
+
+/// `a`, `a and b`, or `a, b and c`, each in backticks.
+fn listed(keys: &[&String]) -> String {
+    let keys: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
+    match keys.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The page is its hand-written opening, then one section per code, generated from the code's
+/// variant and its sample. A section gives the code's severity and the `data` keys its sample
+/// writes, then the variant's doc comment.
+fn diagnostics_doc(opening: &str) -> String {
+    let samples: Vec<Diagnostic> = samples().into_iter().chain(other_samples()).collect();
+    let mut page = format!("{opening}{GENERATED}\n");
+    for (variant, doc) in variant_docs() {
+        let sample = samples
+            .iter()
+            .find(|sample| {
+                let debug = format!("{sample:?}");
+                debug.starts_with(&variant)
+                    && !debug[variant.len()..].starts_with(char::is_alphanumeric)
+            })
+            .unwrap_or_else(|| panic!("no sample of Diagnostic::{variant}"));
+        let severity = match sample.severity() {
             Severity::Error => "error",
             Severity::Warning => "warning",
         };
-        assert!(
-            line.starts_with(&format!("Severity `{severity}`.")),
-            "{code} is `{severity}`, and its section says {line:?}"
-        );
+        let json = serde_json::to_value(sample).unwrap();
+        let keys: Vec<&String> = json["data"].as_object().unwrap().keys().collect();
+        let data = if keys.is_empty() {
+            "`data` is `{}`.".to_owned()
+        } else {
+            format!("`data` holds {}.", listed(&keys))
+        };
+        page.push_str(&format!(
+            "\n## {}\n\nSeverity `{severity}`. {data}\n\n{}\n",
+            sample.code(),
+            markdown(&doc)
+        ));
     }
+    page
+}
+
+/// `docs/engine/diagnostics.md` below its hand-written opening is what the `Diagnostic`
+/// variants generate. `ORBE_BLESS=1`, as `scripts/bless.sh` sets it, rewrites it.
+#[test]
+fn diagnostics_doc_is_the_generated_one() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/engine/diagnostics.md");
+    let mut committed = std::fs::read_to_string(&path).unwrap();
+    let at = committed
+        .find(GENERATED)
+        .expect("docs/engine/diagnostics.md has lost its generated line");
+    let generated = diagnostics_doc(&committed[..at]);
+    if std::env::var_os("ORBE_BLESS").is_some() {
+        std::fs::write(&path, &generated).unwrap();
+        committed = std::fs::read_to_string(&path).unwrap();
+    }
+    assert!(
+        committed == generated,
+        "docs/engine/diagnostics.md is not the page the Diagnostic variants generate; run scripts/bless.sh"
+    );
 }
 
 #[test]

@@ -65,7 +65,10 @@ impl Runtime {
             .env_remove("ORBE_TEST_STOP")
             .env_remove("ORBE_TEST_HANG_AT")
             .env_remove("ORBE_TEST_STALL")
-            .env_remove("ORBE_TEST_SLICE_WALL");
+            .env_remove("ORBE_TEST_SLICE_WALL")
+            .env_remove("ORBE_TEST_HANG_SLEEPS")
+            .env_remove("ORBE_TEST_CPU_SHARE")
+            .env_remove("ORBE_TEST_CPU_SHARE_FOR");
         crate::registry_env::apply_if(&mut command, args);
         command
     }

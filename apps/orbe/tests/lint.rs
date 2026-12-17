@@ -1429,7 +1429,8 @@ fn lint_stays_fast_with_twenty_four_relays() {
 }
 
 /// A 2N2222 with its leads formed to 2.54 mm sits one leg in each strip. Turned along a column,
-/// the three legs share a strip and short. The Nano drives the base, and 220 ohm limits the LED.
+/// the three legs share a strip and short, and the base resistor's lead is then alone in the
+/// strip the base left. The Nano drives the base, and 220 ohm limits the LED.
 #[test]
 fn a_2n2222_formed_to_the_breadboard_pitch_seats_one_leg_per_strip() {
     for (rotate, shorted) in [("0", false), ("90", true)] {
@@ -1468,7 +1469,11 @@ fn a_2n2222_formed_to_the_breadboard_pitch_seats_one_leg_per_strip() {
         let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         let codes: Vec<String> = warned(&run.stdout).into_iter().map(|(_, c)| c).collect();
-        let want: &[&str] = if shorted { &["scene.shorted"] } else { &[] };
+        let want: &[&str] = if shorted {
+            &["scene.shorted", "scene.unconnected"]
+        } else {
+            &[]
+        };
         assert_eq!(codes, want, "rotate {rotate}: {}", run.stdout);
     }
 }
@@ -1834,4 +1839,100 @@ fn tight_valid_placements_and_good_fixtures_stay_clean() {
         "{}",
         run.stdout
     );
+}
+
+/// The unconnected warnings `orbe lint` prints, one message each.
+fn unconnected_messages(run: &Run) -> Vec<String> {
+    run.stdout
+        .lines()
+        .filter_map(|line| line.split_once("warning[scene.unconnected]: "))
+        .map(|(_, message)| message.to_string())
+        .collect()
+}
+
+/// A lead seated in a breadboard strip that holds nothing else joins nothing, as a pin with no
+/// wire does. A resistor with one lead in the strip of the Nano's D13 and the other alone in a
+/// power rail warns on that lead, and one with both leads alone warns that nothing is wired to
+/// it. Two resistors that share a strip, with a wire into each other end, stay quiet.
+#[test]
+fn a_lead_alone_in_a_breadboard_strip_warns_unconnected() {
+    let alone = project(
+        r#"{ "format": 4, "parts": { "bb": { "type": "breadboard-400" }, "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-mini-b" }, "r1": { "type": "resistor-axial", "resistance": "10k" }, "r2": { "type": "resistor-axial", "resistance": "10k" } }, "nets": { "GND": "nano.GND" }, "layout": { "bb": { "at": [0, 0, 0] }, "nano": { "on": { "D13": "bb.d1" } }, "usb": { "mate": "nano.usb" }, "r1": { "on": { "a": "bb.a1" }, "rotate": [0, 0, -90] }, "r2": { "on": { "a": "bb.a20" } } } }
+"#,
+    );
+    let run = orbe(alone.path(), &["lint", "scene.jsonc"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        unconnected_messages(&run),
+        ["`r1` has no wire on b", "nothing is wired to `r2`"],
+        "{}",
+        run.stdout
+    );
+
+    let shared = project(
+        r#"{ "format": 4, "parts": { "bb": { "type": "breadboard-400" }, "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-mini-b" }, "r2": { "type": "resistor-axial", "resistance": "10k" }, "r3": { "type": "resistor-axial", "resistance": "10k" } }, "nets": { "GND": "nano.GND" }, "wires": [["nano.D13", "bb.e20"], ["nano.GND", "bb.e28"]], "layout": { "bb": { "at": [0, 0, 0] }, "nano": { "on": { "D13": "bb.d1" } }, "usb": { "mate": "nano.usb" }, "r2": { "on": { "a": "bb.a20" } }, "r3": { "on": { "a": "bb.b24" } } } }
+"#,
+    );
+    let run = orbe(shared.path(), &["lint", "scene.jsonc"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(unconnected_messages(&run).is_empty(), "{}", run.stdout);
+}
+
+/// With the firmware not built yet, `lint` still reads the wiring: it prints the missing file
+/// with the skill that builds the board, warns of a lead alone in a strip, and says which rules
+/// wait for the chip. `nets` prints the nets after the same error. Both exit as `check` does.
+#[test]
+fn lint_and_nets_read_the_wiring_while_the_firmware_is_missing() {
+    let dir = project(
+        r#"{ "format": 4, "parts": { "bb": { "type": "breadboard-400" }, "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-mini-b" }, "r1": { "type": "resistor-axial", "resistance": "10k" } }, "nets": { "GND": "nano.GND" }, "layout": { "bb": { "at": [0, 0, 0] }, "nano": { "on": { "D13": "bb.d1" } }, "usb": { "mate": "nano.usb" }, "r1": { "on": { "a": "bb.a1" }, "rotate": [0, 0, -90] } } }
+"#,
+    );
+    fs::remove_file(dir.path().join("build/button.ino.hex")).unwrap();
+    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains(
+            "error[firmware_missing]: `nano.firmware`: no file at `build/button.ino.hex`\n  hint: build it as `orbe skills get arduino` shows"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(
+        unconnected_messages(&run),
+        ["`r1` has no wire on b"],
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains(
+            "`net.floating`, `scene.led_no_resistor` and `scene.no_supply` read the chips, so they wait for the firmware\n1 error and 1 warning in scene.jsonc\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    let linted = orbe(dir.path(), &["lint", "scene.jsonc", "--json"]);
+    assert_eq!(linted.code, 1, "{}{}", linted.stdout, linted.stderr);
+    let envelope = json(&linted);
+    assert_eq!(envelope["error"]["code"], "firmware_missing", "{envelope}");
+    assert_eq!(envelope["data"]["diagnostics"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        envelope["data"]["skipped"],
+        serde_json::json!(["net.floating", "scene.led_no_resistor", "scene.no_supply"])
+    );
+
+    let nets = orbe(dir.path(), &["nets", "scene.jsonc"]);
+    assert_eq!(nets.code, 1, "{}{}", nets.stdout, nets.stderr);
+    assert!(
+        nets.stdout.contains("error[firmware_missing]"),
+        "{}",
+        nets.stdout
+    );
+    assert!(
+        nets.stdout
+            .lines()
+            .any(|line| line.starts_with("nano__D13: ") && line.contains("r1.a")),
+        "{}",
+        nets.stdout
+    );
+    assert!(!nets.stdout.contains("(floating)"), "{}", nets.stdout);
 }

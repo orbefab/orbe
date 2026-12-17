@@ -4,4 +4,9 @@ Rows R1 to R4 go to D11 to D8, and columns C1 to C4 go to D5 to D2. The sketch r
 
 `orbe press @pad.k1` and `orbe release @pad.k1` press and release a key from the CLI.
 
+```sh
+# Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
+arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/keypad
+```
+
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.

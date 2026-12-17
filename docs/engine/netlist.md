@@ -846,110 +846,7 @@ A chip has no `ratings` field and no `i`, `v`, or `p`. Its logic levels are refs
 
 `kind` is `atmega328p`, an ATmega328P running firmware, Microchip DS40002061B. Pins are the 28-pin DIP's, named as Figure 1-1 prints them and listed in package order: `PC6`, `PD0` to `PD4`, `VCC`, `GND_8`, `PB6`, `PB7`, `PD5` to `PD7`, `PB0` to `PB5`, `AVCC`, `AREF`, `GND_22`, and `PC0` to `PC5`, then `ADC6` and `ADC7`. The two ground pins carry their pin numbers, because a pin name is unique. The DIP's 28 are required, so an unused one sits on a net of its own. `ADC6` and `ADC7` are the TQFP's two inputs of the ADC alone (§1.1.9), with no port behind them, so they join nothing at DC. A part may leave either out, as the DIP has neither, and the ADC reads 0 V on a channel whose pin the part leaves out. `GND_8` and `GND_22` name one net: Figure 1-1 names both pins `GND`, and §1.1.2 gives that pin one function, ground. A part that puts them on two nets is `netlist.same_net` on its `GND_22` pin.
 
-This document runs `packages/engine/tests/firmware/toggle.S` at 16 MHz into 1 kohm on PB5. `cx1` and `cx2` are the crystal's load capacitors and `cref` decouples `AREF`. Each is held at 0 V at the operating point, which gives its net a DC path.
-
-```json
-{
-  "version": 1,
-  "seed": 0,
-  "analysis": { "transient": { "stop_ps": 20000000, "max_step_ps": 1000000, "grid_ps": 1000000 } },
-  "ground": "gnd",
-  "nets": [
-    "gnd", "aref", "pb0", "pb1", "pb2", "pb3", "pb4", "pb5", "pc0", "pc1", "pc2", "pc3", "pc4",
-    "pc5", "pc6", "pd0", "pd1", "pd2", "pd3", "pd4", "pd5", "pd6", "pd7", "vcc", "xtal1",
-    "xtal2"
-  ],
-  "parts": [
-    {
-      "name": "v1",
-      "kind": "voltage_source",
-      "pins": { "p": "vcc", "n": "gnd" },
-      "voltage": { "value": 5.0, "unit": "V" }
-    },
-    {
-      "name": "r1",
-      "kind": "resistor",
-      "pins": { "a": "pb5", "b": "gnd" },
-      "resistance": { "value": 1000.0, "unit": "ohm" },
-      "ratings": { "power": null }
-    },
-    {
-      "name": "cx1",
-      "kind": "capacitor",
-      "pins": { "a": "xtal1", "b": "gnd" },
-      "capacitance": { "value": 2.2e-11, "unit": "F" },
-      "initial": { "value": 0.0, "unit": "V" }
-    },
-    {
-      "name": "cx2",
-      "kind": "capacitor",
-      "pins": { "a": "xtal2", "b": "gnd" },
-      "capacitance": { "value": 2.2e-11, "unit": "F" },
-      "initial": { "value": 0.0, "unit": "V" }
-    },
-    {
-      "name": "cref",
-      "kind": "capacitor",
-      "pins": { "a": "aref", "b": "gnd" },
-      "capacitance": { "value": 1e-07, "unit": "F" },
-      "initial": { "value": 0.0, "unit": "V" }
-    },
-    {
-      "name": "u1",
-      "kind": "atmega328p",
-      "pins": {
-        "PC6": "pc6", "PD0": "pd0", "PD1": "pd1", "PD2": "pd2", "PD3": "pd3", "PD4": "pd4",
-        "VCC": "vcc", "GND_8": "gnd", "PB6": "xtal1", "PB7": "xtal2", "PD5": "pd5",
-        "PD6": "pd6", "PD7": "pd7", "PB0": "pb0", "PB1": "pb1", "PB2": "pb2", "PB3": "pb3",
-        "PB4": "pb4", "PB5": "pb5", "AVCC": "vcc", "AREF": "aref", "GND_22": "gnd",
-        "PC0": "pc0", "PC1": "pc1", "PC2": "pc2", "PC3": "pc3", "PC4": "pc4", "PC5": "pc5"
-      },
-      "firmware": ":10000000259A1D9A0FE10A95F1F700000000000003\n:02001000F8CF27\n:00000001FF\n",
-      "clock_hz": { "value": 16000000, "unit": "Hz" },
-      "fuses": { "low": 255, "high": 217, "extended": 253 },
-      "output": {
-        "high_drop": {
-          "value": 0.0, "unit": "V"
-        },
-        "high_resistance": {
-          "value": 25.0, "unit": "ohm"
-        },
-        "low_drop": {
-          "value": 0.0, "unit": "V"
-        },
-        "low_resistance": {
-          "value": 25.0, "unit": "ohm"
-        }
-      },
-      "pull_up_resistance": {
-        "value": 35714.0, "unit": "ohm"
-      },
-      "reset_pull_up_resistance": {
-        "value": 46296.0, "unit": "ohm"
-      },
-      "leakage_resistance": {
-        "value": 5500000.0, "unit": "ohm"
-      },
-      "input_threshold": {
-        "low": {
-          "value": 0.42, "unit": "1"
-        },
-        "high": {
-          "value": 0.52, "unit": "1"
-        }
-      },
-      "reset_threshold": {
-        "low": {
-          "value": 0.42, "unit": "1"
-        },
-        "high": {
-          "value": 0.44, "unit": "1"
-        }
-      }
-    }
-  ]
-}
-```
+The document in [`atmega328p.json`](../../packages/engine/tests/circuit/runs/documented/atmega328p.json) runs `packages/engine/tests/firmware/toggle.S` at 16 MHz into 1 kohm on PB5. `cx1` and `cx2` are the crystal's load capacitors and `cref` decouples `AREF`. Each is held at 0 V at the operating point, which gives its net a DC path.
 
 `packages/engine/tests/firmware/toggle.S` drives PB5 low at cycle 2, high at cycle 4, and toggles it every 100 cycles after that. A cycle of a 16 MHz crystal is 62,500 ps, so PB5 rises at 250,000 ps, falls at 6,500,000 ps, and rises again at 12,750,000 ps. Each edge lands at its picosecond, as [engine.md](engine.md#active-chips) says, and `#u1.logic.PB5` changes there.
 
@@ -1027,15 +924,7 @@ Each port pin, `PC6` included, is a DC path to `VCC` and to `GND_8` in every dri
 | `reset_voltage` | 13.0 V | Voltage on RESET with respect to Ground, -0.5 V to +13.0 V |
 | `supply_voltage` | 6.0 V | Maximum Operating Voltage, 6.0 V |
 
-```json
-"ratings": {
-  "pin_current": { "value": 0.04, "unit": "A" },
-  "supply_current": { "value": 0.2, "unit": "A" },
-  "rail_margin": { "value": 0.5, "unit": "V" },
-  "reset_voltage": { "value": 13.0, "unit": "V" },
-  "supply_voltage": { "value": 6.0, "unit": "V" }
-}
-```
+[`atmega328p-ratings.json`](../../packages/engine/tests/circuit/runs/documented/atmega328p-ratings.json) holds this `ratings` object.
 
 The run works out each port pin's current from the row and the drive the firmware has in force: the output stage, the pull-up and both leakages above, out of the pin into the circuit. `VCC`'s current is the sum every port pin draws from `VCC`, and `GND_8`'s the sum every port pin sinks into it. With `active_current` or `reset_current`, both sums also hold the core's own draw through the conductance in force for that row. [diagnostics.md](diagnostics.md#ratingcurrent) says how the run reports a current over its rating, and [diagnostics.md](diagnostics.md#ratingvoltage) a pin outside its window. These are the model's numbers. The stage is linear, so a pin shorted to the other rail reads 200 mA at 5 V, about twice a real driver's. No clamp diode conducts, so a pin past a rail draws no clamp current.
 
@@ -1754,33 +1643,7 @@ A `pulses_replay` has no `ratings` object and no `i`, `v`, or `p`. It has no log
 
 `kind` is `esp32s3`, an ESP32-S3 running a bare-metal program or booting an app from its flash, as [esp32s3.md](esp32s3.md) describes. Pins are `VCC`, `GND`, the GPIOs a board can wire (`GPIO0` to `GPIO21`, `GPIO26` to `GPIO32`, and `GPIO38` to `GPIO48`), and `CHIP_PU`. GPIO22 to GPIO25 do not exist, and GPIO33 to GPIO37 belong to the in-package PSRAM. `VCC` and `GND` are required. Every GPIO and `CHIP_PU` are optional. A GPIO with no net is neither stamped nor watched, and its pad reads what it drives. When `CHIP_PU` is wired, it is an input-only watch at `input_threshold` (`0.25 * VDD` / `0.75 * VDD`): pulling it low holds the chip in reset, and releasing it high restarts the chip with reset reason `POWERON_RESET` (`0x01`), preserving external flash writes. GPIO0 low at that release, the download-boot strap, ends the run with `chip.unsupported_setting`. When `CHIP_PU` is omitted, the chip behaves as if `CHIP_PU` were tied high. A pin outside that list is `netlist.pins`.
 
-`packages/engine/tests/circuits/esp32s3-blink` drives the WP7113ID of `packages/engine/tests/circuits/led-5v` from GPIO21 through 330 ohm at 3.3 V. Its part is:
-
-```json
-{
-  "name": "u1",
-  "kind": "esp32s3",
-  "pins": { "VCC": "vcc", "GND": "gnd", "GPIO21": "gpio21" },
-  "firmware": {
-    "elf": {
-      "sha256": "36f33508452c63a7527edff29db0da3e534714c5737c660a441a1c056effe3aa",
-      "bytes": 3800
-    }
-  },
-  "output": {
-    "high_drop": { "value": 0.0, "unit": "V" },
-    "high_resistance": { "value": 16.5, "unit": "ohm" },
-    "low_drop": { "value": 0.0, "unit": "V" },
-    "low_resistance": { "value": 17.68, "unit": "ohm" }
-  },
-  "pull_up_resistance": { "value": 45000.0, "unit": "ohm" },
-  "leakage_resistance": { "value": 66000000.0, "unit": "ohm" },
-  "input_threshold": {
-    "low": { "value": 0.25, "unit": "1" },
-    "high": { "value": 0.75, "unit": "1" }
-  }
-}
-```
+`packages/engine/tests/circuits/esp32s3-blink` drives the WP7113ID of `packages/engine/tests/circuits/led-5v` from GPIO21 through 330 ohm at 3.3 V. Its part is the second in [its `netlist.json`](../../packages/engine/tests/circuits/esp32s3-blink/netlist.json).
 
 `packages/engine/tests/circuits/esp32s3-hello` boots an ESP-IDF app from the flash instead. Its part replaces `firmware` with the flash's regions and names the mask ROM beside them:
 

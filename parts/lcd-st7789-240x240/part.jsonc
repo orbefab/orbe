@@ -10,7 +10,7 @@
 {
   "format": 7,
   "part": "lcd-st7789-240x240",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "TFT display module, 1.3 inch 240 x 240, ST7789, SPI",
   "summary": "1.3 inch 240x240 colour IPS TFT module, an ST7789 on 4-wire SPI, for 3.3 V or 5 V. Adafruit ST7789's init(240, 240) drives it. BL high or open lights it.",
   "tags": ["tft", "lcd", "display", "screen", "colour", "st7789", "240x240", "spi", "1.3"],
@@ -26,7 +26,7 @@
     "datasheet": "Waveshare 1.3inch LCD Module wiki",
   },
   "uses": {
-    "capacitor-0603": "0.2.0", "npn-l8050-sot23": "0.2.4", "pin-header-1x8": "0.1.0",
+    "capacitor-0603": "0.2.0", "npn-l8050-sot23": "0.2.5", "pin-header-1x8": "0.1.0",
     "resistor-0603": "0.2.0", "st7789-tft": "0.1.0",
   },
   "parts": {

@@ -11,10 +11,16 @@
 // holes. Maker Portal's photo of the same clone shows the USB-B socket it puts there. The DIP-28 socket and
 // its notch toward the ICSP header are the DIP boards' place, as Joy-IT's ARD_R3DIP shows it; the
 // headers, holes and ICSP header are RobotDyn's dimension diagram.
+// These files transcribe connectivity, values by role and measured positions, and copy no drawing,
+// text or logo. The only image they rest on is the CC0 photo of the clone. Arduino's board and
+// schematic files are not used, so every file here is MIT OR Apache-2.0. model.py draws the bare
+// board: the outline, the holes, and a printed pin legend with no names or logos.
+// It runs from USB through F1 and Q1, where the Nano runs through a Schottky diode. 3V3 comes
+// from the LP2985 on the engine's fit.
 {
   "format": 7,
   "part": "uno-board",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "title": "Uno R3 compatible board",
   "summary": "Uno R3 compatible: ATmega328P at 16 MHz, CH340G USB-serial driving D0 through 1k. D13 drives led_l, so its pull-up reads low. SDA/SCL join A4/A5, IOREF joins 5V, sw_reset grounds RESET.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "ch340g", "arduino", "uno", "r3"],
@@ -35,7 +41,7 @@
     "ams1117-sot223": "0.2.3", "atmega328p-dip28": "0.2.5", "barrel-jack-dc21": "0.2.4", "capacitor-0603": "0.2.0",
     "capacitor-electrolytic-smd": "0.2.3", "ch340g": "0.2.4", "crystal-hc49us": "0.2.1", "diode-cd1206": "0.2.1",
     "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.0", "led-0805": "0.2.3", "lp2985-sot23-5": "0.2.3",
-    "pin-header-2x3": "0.2.0", "pmos-fdn340p-sot23": "0.2.4", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
+    "pin-header-2x3": "0.2.0", "pmos-fdn340p-sot23": "0.2.5", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
     "socket-strip-1x10": "0.2.0", "socket-strip-1x6": "0.2.0", "socket-strip-1x8": "0.2.1",
     "tactile-switch-ts42": "0.2.1", "usb-b-socket": "0.3.0",
   },
@@ -144,6 +150,8 @@
     // C14 ties RESET to ground. The schematic prints no value, so 100n is a placeholder.
     // It is not simulated: a guessed capacitor on RESET would change the reset edge.
     "c_reset_gnd": { "type": "capacitor-0603", "capacitance": "100n", "not_simulated": "It ties RESET to ground on the real board, and its schematic prints no value." },
+    // D13 drives the L LED through 1k, as on RobotDyn's board, so D13 with its pull-up on reads
+    // low, about 1.45 V. A clone that buffers D13 through an LM358 reads high there.
     "led_l": { "type": "led-0805", "color": "yellow" },
     "r_l": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "R16, 1k, to the L LED", "basis": "nominal" } } } },
     "led_on": { "type": "led-0805", "color": "green" },

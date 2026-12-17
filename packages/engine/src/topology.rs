@@ -73,7 +73,13 @@ pub struct Unsupplied {
 /// and an op-amp from `out` to `vcc`. A wire or contact is already one net. The walk never
 /// enters ground. It never crosses a chip's pins either: a chip fed only through a signal
 /// pin's protection diode is not supplied, since the engine leaves the diodes out and its
-/// supply stays near 0 V.
+/// supply stays near 0 V. On the Nano with its socket's source removed, the AA pack of
+/// `nano-aa-pack` reaches only A0, through its divider, so A0 sits at 2.99 V and the 5V rail at
+/// 0.3 mV. A walk through chip pins would also reach the CH340's TX source through the 1k into
+/// D0, and call every board supplied.
+///
+/// The supply pins are the ones a kind's model draws from, `VCC` and `AVCC` on the ATmega328P
+/// and `VCC`, which joins every power pin, on the ESP32-S3.
 pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
     let count = netlist.nets().len();
     // Each net's upstream neighbours, and whether the step crosses a resistance too large to

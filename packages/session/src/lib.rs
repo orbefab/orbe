@@ -24,7 +24,9 @@ pub const EXIT_IO: u8 = 3;
 /// The session's process is gone.
 pub const EXIT_LOST: u8 = 4;
 
-pub use command::{COMMANDS, Command, ParamSet, Spec, Step, Touch, UNTIL_TIMEOUT, WorldSet, spec};
+pub use command::{
+    COMMANDS, Command, ParamSet, Spec, Step, Touch, UNTIL_TIMEOUT, WorldSet, spec, takes_text,
+};
 pub use condition::{Amount, Condition, Needle, Op, Rgb, State as Want, Unit};
 pub use duration::Duration;
 pub use layout::{LayoutAtError, layout_at};

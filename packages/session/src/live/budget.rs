@@ -60,7 +60,23 @@ impl Live {
         if let (Command::Step(step), Some((from_ps, end_ps, elapsed))) = (command, timed_out) {
             say_step_timeout(&mut reply, step, from_ps, end_ps, budget, elapsed, hint);
         }
+        if hint == StepTimeoutHint::Test {
+            drop_snapshot_hint(&mut reply);
+        }
         reply
+    }
+}
+
+/// A test prints no `snapshot`, so an unmet `--until` in a test file says to check the circuit
+/// and not to run one.
+fn drop_snapshot_hint(reply: &mut Reply) {
+    if let Some(error) = &mut reply.error
+        && error.code == Code::UntilTimeout
+    {
+        error.hint = error
+            .hint
+            .replace(" with `snapshot`", "")
+            .replace(" with snapshot.", ".");
     }
 }
 
@@ -312,5 +328,38 @@ mod tests {
             "step stopped at t=25ms (asked for 3s) after the 120s wall-time limit (4800x slower than real time)"
         );
         assert!(error.hint.contains("--step-timeout"), "{}", error.hint);
+    }
+
+    #[test]
+    fn an_unmet_until_in_a_test_names_no_snapshot() {
+        let until = |hint: &str| Reply {
+            session: "tests/slow.test".into(),
+            t_ps: 5_000_000_000,
+            state: State::Paused,
+            data: Data::None,
+            error: Some(Error::new(Code::UntilTimeout, "not met", hint)),
+            previous_crash: None,
+        };
+        for (hint, left) in [
+            (
+                "step longer with `--timeout`, or check the circuit with `snapshot`; a note",
+                "step longer with `--timeout`, or check the circuit; a note",
+            ),
+            (
+                "`@led1` carries 1mA. It needs 2mA. Check the circuit with snapshot.",
+                "`@led1` carries 1mA. It needs 2mA. Check the circuit.",
+            ),
+        ] {
+            let mut reply = until(hint);
+            drop_snapshot_hint(&mut reply);
+            assert_eq!(reply.error.unwrap().hint, left);
+        }
+        let mut other = until("check the circuit with `snapshot`");
+        other.error.as_mut().unwrap().code = Code::ExpectFailed;
+        drop_snapshot_hint(&mut other);
+        assert_eq!(
+            other.error.unwrap().hint,
+            "check the circuit with `snapshot`"
+        );
     }
 }

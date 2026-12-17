@@ -173,6 +173,77 @@ pub fn lint(files: &Files, scene: &Path) -> Result<Vec<Diagnostic>, Vec<Diagnost
     compile(files, scene, true, None).map(|(_, warnings)| warnings)
 }
 
+/// What a scene gives when the only thing that stops it is firmware not built yet: the wiring
+/// reads, with each chip whose firmware is missing left out.
+pub struct Unbuilt {
+    /// The `firmware_missing` errors.
+    pub errors: Vec<Diagnostic>,
+    /// The netlist, with each such chip left out.
+    pub netlist: Netlist,
+    /// The lint warnings of every rule but [`Unbuilt::skipped`]'s.
+    pub warnings: Vec<Diagnostic>,
+    /// The codes of the lint rules that read the chips, which wait for the firmware.
+    pub skipped: &'static [&'static str],
+}
+
+/// [`lint`], except that a scene whose only errors are `firmware_missing` still lints, as
+/// [`Unbuilt`] says. Any other error is `Err`, as `lint` gives it.
+pub fn lint_unbuilt(
+    files: &Files,
+    scene: &Path,
+) -> Result<Result<Vec<Diagnostic>, Unbuilt>, Vec<Diagnostic>> {
+    match compile(files, scene, true, None) {
+        Ok((_, warnings)) => Ok(Ok(warnings)),
+        Err(errors) if only_firmware(&errors) => past_firmware(files, scene, true)
+            .map(Err)
+            .map_err(|_| errors),
+        Err(errors) => Err(errors),
+    }
+}
+
+/// [`read`], except that a scene whose only errors are `firmware_missing` still gives its
+/// netlist, as [`Unbuilt`] says.
+pub fn read_unbuilt(
+    files: &Files,
+    scene: &Path,
+) -> Result<Result<Netlist, Unbuilt>, Vec<Diagnostic>> {
+    match compile(files, scene, false, None) {
+        Ok((netlist, _)) => Ok(Ok(netlist)),
+        Err(errors) if only_firmware(&errors) => past_firmware(files, scene, false)
+            .map(Err)
+            .map_err(|_| errors),
+        Err(errors) => Err(errors),
+    }
+}
+
+fn only_firmware(errors: &[Diagnostic]) -> bool {
+    !errors.is_empty() && errors.iter().all(|e| e.code == Code::FirmwareMissing)
+}
+
+/// The scene read again with each missing firmware's chip left out.
+fn past_firmware(files: &Files, scene: &Path, lint: bool) -> Result<Unbuilt, ()> {
+    let mut findings = diagnostic::Findings::default();
+    let project = project::load(files, scene, &mut findings).map_err(|_| ())?;
+    let mut warnings = diagnostic::Findings::default();
+    let mut lints = diagnostic::Findings::default();
+    let netlist = circuit::compile(
+        &project,
+        &mut findings,
+        &mut warnings,
+        lint.then_some(&mut lints),
+        None,
+        true,
+    )
+    .ok_or(())?;
+    lints.extend_from(&warnings.copied_since(0));
+    Ok(Unbuilt {
+        errors: findings.into_diagnostics(&project.sources),
+        netlist,
+        warnings: lints.into_diagnostics(&project.sources),
+        skipped: &circuit::NEED_FIRMWARE,
+    })
+}
+
 /// What [`layout`] refuses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayoutError {
@@ -290,6 +361,7 @@ fn compile(
         &mut warnings,
         lint.then_some(&mut lints),
         paths,
+        false,
     );
     match netlist {
         Some(mut netlist) if findings.is_empty() => {

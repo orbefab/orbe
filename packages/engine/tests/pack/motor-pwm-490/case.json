@@ -1,0 +1,8 @@
+{
+  "covers": "An NMOS switching a DC motor, a 1.5 mH, 5 ohm winding with 3 V of back EMF, on 6 V at 490 Hz and half duty, its gate driven from 5 V through 245 ohm, with a flyback diode across the motor. Coil turn-off is a check orbe never skips.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as the low-side MOSFET motor stage an Arduino's 490 Hz analogWrite drives."
+  },
+  "warnings": []
+}

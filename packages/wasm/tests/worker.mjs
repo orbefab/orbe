@@ -2,7 +2,8 @@
 // page runs it: loaded and checked by the viewer's registry client, opened, played, pressed. Then
 // it times one simulated second of nano-button-led in a worker thread, ticking as fast as it can.
 // Usage: node packages/wasm/tests/worker.mjs PKG_DIR REGISTRY_DIR
-import { readdir, readFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -25,8 +26,8 @@ function check(name, pass, observed) {
 }
 
 /** A Block open in worker.js: its messages so far, and a way to wait for one. */
-function open(block) {
-  const worker = new Worker(new URL("worker.js", pkg));
+function open(block, from = pkg) {
+  const worker = new Worker(new URL("worker.js", from));
   const seen = [];
   const waiting = new Set();
   worker.on("message", (text) => {
@@ -162,6 +163,26 @@ async function refused() {
   }
 }
 
+/** A package whose engine does not load: its `open` is answered with `closed`, not silence. */
+async function unloaded() {
+  const dir = await mkdtemp(join(tmpdir(), "orbe-worker-"));
+  try {
+    for (const name of ["worker.js", "orbe_wasm.js"]) await copyFile(new URL(name, pkg), join(dir, name));
+    await writeFile(join(dir, "orbe_wasm_bg.wasm"), "not a wasm module");
+    const session = open({ name: "nano-button-led", files: new Map() }, pathToFileURL(`${dir}/`));
+    try {
+      const closed = await session.until((m) => m.type === "closed", 10_000, "closed");
+      check("a Worker whose engine does not load closes the Block and says why", closed.reason.startsWith("the simulator did not load: "), closed);
+    } catch (error) {
+      check(`unloaded: ${error.message}`, false, session.seen);
+    } finally {
+      await session.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 /** Wall milliseconds for one simulated second of `id`, ticked as fast as the thread runs. */
 async function speed(id) {
   const block = await loadBlock(index, id, readBytes);
@@ -261,6 +282,7 @@ await buttonLed("nano-button-led", "nano");
 await buttonLed("uno-button-led", "uno", "@uno.led_l");
 await fade();
 await refused();
+await unloaded();
 await lightInWorker();
 await lightOnMainThread();
 await speed("nano-button-led");

@@ -139,11 +139,11 @@ fn netlist(
     parts: serde_json::Value,
     pins: &[(&str, &str)],
 ) -> serde_json::Value {
-    let doc = fs::read_to_string(repo("docs/engine/netlist.md")).unwrap();
-    let section = &doc[doc.find("### ATmega328P").unwrap()..];
-    let start = section.find("```json\n").unwrap() + "```json\n".len();
-    let end = start + section[start..].find("\n```").unwrap();
-    let mut netlist: serde_json::Value = serde_json::from_str(&section[start..end]).unwrap();
+    let doc = fs::read_to_string(repo(
+        "packages/engine/tests/circuit/runs/documented/atmega328p.json",
+    ))
+    .unwrap();
+    let mut netlist: serde_json::Value = serde_json::from_str(&doc).unwrap();
     netlist["analysis"]["transient"] = serde_json::json!({
         "stop_ps": 200_000_000u64, "max_step_ps": 10_000_000u64, "grid_ps": 10_000_000u64
     });
