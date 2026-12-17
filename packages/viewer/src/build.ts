@@ -30,11 +30,6 @@ import { type Box, routeWire, type WireEnd, type WirePath } from "./wire-geometr
  * part (x, y, z) lands at world (x, z, -y). It is the same turn glTF puts on a GLB's root. */
 export const TO_THREE = new Euler(-Math.PI / 2, 0, 0);
 
-/** The `what` of the `not_simulated` entry each transistor card writes for the switch shortcut,
- * which hover shows with the part's ref, since the shortcut changes what a run of that part
- * leaves out. */
-export const SHORTCUT_NOTE = "edges driven hard from a pin";
-
 const GLTF_TURN = new Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
 const TURN_TOLERANCE = 1e-6;
 
@@ -76,8 +71,6 @@ export interface Tag {
   readonly instance?: { readonly pressable: boolean };
   /** Why the ref is not simulated, for hover. */
   readonly why?: string;
-  /** The card's switch shortcut note, as `orbe part` prints it, for hover. */
-  readonly note?: string;
   /** Why the instance could not be drawn as its part data says, so it shows its GLB as
    * loaded. */
   readonly error?: string;
@@ -547,11 +540,9 @@ function build(builder: Builder, instance: InstanceBase, path: readonly string[]
   builder.groups.set(path.join("."), group);
   const pressable = builder.scene.parts[instance.part]?.controls.press !== undefined;
   const why = instance.not_simulated;
-  const shortcut = builder.scene.parts[instance.part]?.not_simulated?.find((entry) => entry.what === SHORTCUT_NOTE);
-  const note = shortcut === undefined ? undefined : `${shortcut.what}: ${shortcut.why}`;
   try {
     drawBody(builder, group, instance, path);
-    tag(group, { ref, instance: { pressable }, ...(why === undefined ? {} : { why }), ...(note === undefined ? {} : { note }) });
+    tag(group, { ref, instance: { pressable }, ...(why === undefined ? {} : { why }) });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     builder.errors.push(`${ref}: ${message}`);

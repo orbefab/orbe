@@ -2,10 +2,13 @@
 // The plastic is 2.54 mm, so the board's underside is at z = 2.54 and its top at z = 4.14.
 // Child values with a schematic source are the engine's board example values by role, from
 // packages/engine/tests/circuits/atmega-board-button/netlist.json.
+// Its 14 leaf parts, 28 children in all, join by traces. The viewer draws the board from its
+// children's 3D models, with no merged model, and the header children's plastic sits under the
+// board so it seats on a breadboard.
 {
   "format": 7,
   "part": "nano-board",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "title": "Nano (CH340 clone)",
   "summary": "Nano clone: ATmega328P at 16 MHz. Its CH340G holds D0 high through 1k and feeds 3V3, 30 mA max. D13 drives led_l, so its pull-up reads low. sw_reset grounds RESET.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "arduino", "nano"],
@@ -39,6 +42,7 @@
     "usb_serial": { "type": "ch340g" },
     "regulator": { "type": "ams1117-sot223" },
     "sw_reset": { "type": "tactile-switch-smd" },
+    // A three-terminal 16 MHz ceramic resonator, as on the official board, until a clone's photo shows otherwise.
     "resonator": { "type": "resonator-cstce" },
     "r_l": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "RN2A, 1K", "basis": "nominal" } } } },
     "r_pwr": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "RN4D, 1K", "basis": "nominal" } } } },
@@ -176,7 +180,7 @@
     "5V": "j2.12", "VIN": "j2.15",
   },
   // Nothing on the board drives AREF, A6 or A7. A scene that leaves one open is the board as
-  // designed.
+  // designed. A6 and A7 are the TQFP's ADC6 and ADC7 and read their voltage.
   "open": ["AREF", "A6", "A7"],
   "not_simulated": [
     { "what": "a measured USB rail", "pins": ["5V"], "why": "A real Nano's 5V pin reads about 4.5 V to 5 V with the USB port and diode, and the simulated pin sits one typical diode drop under 5 V." },

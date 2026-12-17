@@ -1,0 +1,8 @@
+{
+  "covers": "The same half bridge as hb-20k-shoot-through with 50 ns of dead time each side, close to the gates' own switching time. Bridge dead time is a check orbe never skips.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a motor bridge built from discrete MOSFETs, switching at 20 kHz, with the dead time cut close."
+  },
+  "warnings": []
+}

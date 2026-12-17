@@ -1,0 +1,15 @@
+{
+  "covers": "The same half bridge into a 1 mH, 2 ohm winding, with 500 ns of dead time, over 10 ms. In each dead time the winding's current flows through the low-side flyback diode, past that diode's 1 A rating, which full physics warns about.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a motor bridge built from discrete MOSFETs, switching at 20 kHz into a winding."
+  },
+  "warnings": [
+    {
+      "code": "rating.current",
+      "refs": [
+        "#d_ls.i"
+      ]
+    }
+  ]
+}

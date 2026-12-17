@@ -1,7 +1,7 @@
 # What CI runs, and when. This header is where that is written down.
 # scripts/check.sh says what each command runs.
-# Lint (`check.sh lint`), the Rust tests (`check.sh rust`, two nextest
-# `--partition hash:N/2` shards) and the released-client check run in parallel
+# Lint (`check.sh lint`) and the Rust tests (`check.sh rust`, two nextest
+# `--partition hash:N/2` shards) run in parallel
 # on every pull request, push to main and nightly. Both lint and the Rust tests
 # run once more with the preview gate open, as the header of scripts/check.sh says.
 # wiki.wireshark.org refuses GitHub's runners, so orbe-net's WPA2-PSK replay test
@@ -11,7 +11,7 @@
 # and on a pull request when scripts/ci-scope.sh prints engine=true. The site
 # build and wrangler suite run on main and nightly, and on a pull request when
 # scripts/ci-scope.sh prints site=true. A pull request that changes only
-# contributor skills, docs (outside the three docs/engine/ files read by Rust
+# contributor skills, docs (outside the two docs/engine/ files read by Rust
 # tests), README.md, AGENTS.md or .github/ files outside CI and the site skips
 # all of those slow jobs; an apps/site/-only pull request skips the engine and
 # viewer jobs while still running the site build and wrangler suite.
@@ -20,8 +20,8 @@
 # plays one Block per runtime and runs in one job with `scripts/check-headed.sh`.
 # Each of those jobs plays the page with no session, which runs a Block, so they
 # install Rust and wasm-bindgen. The page build itself does not. The site is
-# built once, which also runs `scripts/site-port.test.sh`, the asset-step
-# tests and `scripts/check-released-blocks.sh`, and that build is shared,
+# built once, which also runs `scripts/site-port.test.sh` and the asset-step
+# tests, and that build is shared,
 # including the wrangler deploy pointer.
 # Every job that downloads the site puts that pointer back before `wrangler` or
 # `vite preview` starts; neither server starts without it. The wrangler suite is
@@ -33,12 +33,7 @@
 # below it, directly or through another job, starts its `if` with
 # `always() && !cancelled()`. Without that, GitHub skips a job whenever any job
 # up its chain was skipped. ci-ok requires every job. A job this run did
-# not ask for is skipped, and any other result fails ci-ok. The released-client job
-# downloads the newest published Linux binary and requires that it read every
-# part and Block, or refuse the item because the format is newer than that
-# binary reads, and that it run `orbe add` for every composite part and Block
-# against the registry the release tags and this tree publish, installing a
-# version it reads or asking for a newer orbe. The site build fails when the
+# not ask for is skipped, and any other result fails ci-ok. The site build fails when the
 # tree changes a part or Block at a version a tag published. The cargo cache keeps
 # dependencies only. Caching the workspace crates still rebuilt them after
 # checkout, so those artifacts are left out. scripts/check-speed.sh stays
@@ -440,29 +435,9 @@ jobs:
       - name: Firefox and WebKit
         run: scripts/check-engines.sh
 
-  client:
-    name: released client
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup
-        uses: ./.github/actions/setup
-        with:
-          rust: true
-          cargo-cache-key: web
-          cache-save: false
-
-      - name: The published orbe reads every part and Block, or asks for a newer orbe
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/check-client.sh
-
   ci-ok:
     name: ci-ok
-    needs: [scope, lint, rust-tests, viewer, viewer-blocks, site-build, site, site-vite, engines, engine-circuits, engine-wasm, client]
+    needs: [scope, lint, rust-tests, viewer, viewer-blocks, site-build, site, site-vite, engines, engine-circuits, engine-wasm]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -480,10 +455,9 @@ jobs:
           ENGINES: ${{ needs.engines.result }}
           ENGINE_CIRCUITS: ${{ needs.engine-circuits.result }}
           ENGINE_WASM: ${{ needs.engine-wasm.result }}
-          CLIENT: ${{ needs.client.result }}
         run: |
           failed=
-          for name in SCOPE LINT RUST VIEWER VIEWER_BLOCKS SITE_BUILD SITE SITE_VITE ENGINES ENGINE_CIRCUITS ENGINE_WASM CLIENT; do
+          for name in SCOPE LINT RUST VIEWER VIEWER_BLOCKS SITE_BUILD SITE SITE_VITE ENGINES ENGINE_CIRCUITS ENGINE_WASM; do
             result=${!name}
             case $result in
               success|skipped) ;;

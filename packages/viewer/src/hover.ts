@@ -5,8 +5,6 @@ export interface Hovered {
   readonly ref: Ref;
   /** Why the ref is not simulated. */
   readonly why: string | undefined;
-  /** The card's switch shortcut note, on a transistor the shortcut may run. */
-  readonly note?: string;
   /** Why the instance is not drawn as its part data says. */
   readonly error: string | undefined;
   /** A breadboard hole's strip, such as `strip bb.a20 to bb.e20`. */

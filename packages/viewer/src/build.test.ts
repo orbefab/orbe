@@ -1,7 +1,7 @@
 import { Box3, BoxGeometry, type CylinderGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { buildScene, disposeBuilt, drawnBoxes, fromGltf, hitOn, isPickTarget, SEE_THROUGH_OPACITY, SHORTCUT_NOTE, showPrinted, tagOf } from "./build";
+import { buildScene, disposeBuilt, drawnBoxes, fromGltf, hitOn, isPickTarget, SEE_THROUGH_OPACITY, showPrinted, tagOf } from "./build";
 import { poseFrame, wrapAngle } from "./pose";
 import type { FrameMessage, Instance, PartData, SceneMessage } from "./protocol";
 
@@ -284,34 +284,6 @@ describe("buildScene", () => {
     );
     const group = built.root.getObjectByName("@nano.r_tx");
     expect(group !== undefined && tagOf(group)?.why).toBe("It feeds the TX LED.");
-  });
-
-  test("a transistor carries its card's switch shortcut note for hover, and other notes stay off it", () => {
-    const why = "With no coil or other transistor on its circuit, it switches at once.";
-    const transistor = partData("board.glb", {
-      not_simulated: [
-        { what: "temperature", why: "It keeps its 25 C fit." },
-        { what: SHORTCUT_NOTE, why },
-      ],
-    });
-    const lamp = partData("lamp.glb", { not_simulated: [{ what: "temperature", why: "It keeps its 25 C fit." }] });
-    const built = buildScene(
-      scene(
-        [
-          { name: "q1", part: "transistor", params: {}, placement: at, children: [] },
-          { name: "led1", part: "lamp", params: {}, placement: at, children: [] },
-        ],
-        { parts: { ...parts, transistor, lamp } }
-      ),
-      models
-    );
-    const tagged = (ref: string) => {
-      const group = built.root.getObjectByName(ref);
-      return group === undefined ? undefined : tagOf(group);
-    };
-    expect(tagged("@q1")?.note).toBe(`${SHORTCUT_NOTE}: ${why}`);
-    expect(tagged("@q1")?.why).toBeUndefined();
-    expect(tagged("@led1")?.note).toBeUndefined();
   });
 
   test("a lead of a part that is not simulated takes a reason only from the scene's pin list", () => {

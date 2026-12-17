@@ -1,0 +1,27 @@
+{
+  "covers": "The nano-buzzer Block's circuit cut to 400 ms. A Nano's D8 plays a tone into a 2N2222's base through 1 kohm, and the transistor switches the buzzer's coil from 5 V through 10 ohm. It holds a coil a chip's pin switches, with the board's regulators and the firmware running.",
+  "source": {
+    "kind": "real_build",
+    "says": "The nano-buzzer Block's scene, as its netlist was on main when the case was added, with its stop cut to 400 ms."
+  },
+  "warnings": [
+    {
+      "code": "net.floating",
+      "refs": [
+        "#net.nano__A6"
+      ]
+    },
+    {
+      "code": "net.floating",
+      "refs": [
+        "#net.nano__A7"
+      ]
+    },
+    {
+      "code": "net.floating",
+      "refs": [
+        "#net.nano__AREF"
+      ]
+    }
+  ]
+}

@@ -222,6 +222,11 @@ impl Findings {
         self.0.is_empty()
     }
 
+    /// There are findings, and each has `code`.
+    pub(crate) fn only(&self, code: Code) -> bool {
+        !self.0.is_empty() && self.0.iter().all(|finding| finding.code == code)
+    }
+
     /// Placed, sorted by file, line and column, with repeats dropped. A part used several times
     /// reports a finding inside it once.
     pub(crate) fn into_diagnostics(self, sources: &Sources) -> Vec<Diagnostic> {

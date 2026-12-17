@@ -19,7 +19,7 @@ The input is JSON. The folder holds `manifest.json`, `netlist.json`, `diagnostic
 | `packages/socs/microchip` | `orbe-microchip` | The ATmega328P around `orbe-avr`, and its bridge on `orbe-mcu`. `orbe-engine` runs it for each `atmega328p` part. |
 | `packages/socs/espressif` | `orbe-espressif` | The ESP32-S3 around `orbe-xtensa`: both cores in one time order, its memories, its peripherals and its boot path, from the captured state in `src/s3/boot/state.txt`, and its bridge on `orbe-mcu`. `orbe-engine` runs it for each `esp32s3` part. [esp32s3.md](esp32s3.md) says what it models. |
 
-`packages/engine/tests/circuits` holds the netlists the tests and checks run, each with its blobs and references. `packages/engine/tests/firmware` holds their firmware sources and images. `packages/engine/scripts` holds the scripts that rebuild that firmware and check run folders apart from the engine.
+`packages/engine/tests/circuits` holds the netlists the tests and checks run, each with its blobs and references. `packages/engine/tests/pack` holds the hard-case pack, circuits where a simpler model could get a verdict wrong, each naming its source. Its [README](../../packages/engine/tests/pack/README.md) says how to add a case. `packages/engine/tests/firmware` holds their firmware sources and images. `packages/engine/scripts` holds the scripts that rebuild that firmware and check run folders apart from the engine.
 
 ## Local test CA
 
@@ -85,6 +85,21 @@ diff -u /tmp/engine-before /tmp/engine-after
 
 The runs go through `orbe-run`. `RUNNER` selects the binary `scripts/run-hashes.sh` runs. When `RUNNER` is unset, the script builds release `orbe-run`.
 
+## Comparing a branch
+
+`scripts/compare-runs.sh` runs every Block and every case of the hard-case pack on a base commit and on the working tree, and compares each pair of run folders with `packages/engine/scripts/compare_runs.py`. [run-folder.md](run-folder.md#comparing-two-runs) says what that tool counts as a verdict, a time and a reading.
+
+The base defaults to the merge base of `origin/main` and `HEAD`, and `--base <ref>` names another. `scripts/main-baseline.sh` builds the base once per machine and keeps its release `orbe-run` and the netlist each Block's scene resolved to there, so the base side runs that commit's scenes and parts. The working tree's side runs its own. A Block runs its first 2 s, as in the run manifest. A pack case runs to its own stop, from the working tree's netlist on both sides.
+
+```sh
+git fetch origin main
+scripts/compare-runs.sh                                  # every Block and pack case, about ten minutes
+scripts/compare-runs.sh nano-button-led pack/hb-20k-fast # only these
+scripts/compare-runs.sh --warnings                       # also list each run's warnings
+```
+
+The run folders stay in `.scratch/compare/base` and `.scratch/compare/branch`, or under `--out <dir>`, so `compare_runs.py` can compare them again with other options. It exits 0 when every verdict is the same, 1 when one changed, and 2 when it cannot read a run in full, as [run-folder.md](run-folder.md#comparing-two-runs) says.
+
 ## Check
 
 [`scripts/check.sh`](../../scripts/check.sh) runs the checks in tiers, and its header says what each tier runs and needs. The header of [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) says what CI runs, and when. `fast` is lint and the Rust tests, except the engine tests marked `#[ignore = "full tier"]`. `full` adds the engine's slower checks: those tests, the Python checkers under `packages/engine/scripts`, each example circuit checked by its script, the WASI and wasm package checks, the speed check, and `web`.
@@ -103,6 +118,6 @@ No tier builds firmware. `packages/engine/scripts/esp32s3-firmware.sh` rebuilds 
 
 ## Pages
 
-The schema is [netlist.md](netlist.md). How the engine steps, and how accurate it is, is [engine.md](engine.md). The folder is [run-folder.md](run-folder.md). The codes are [diagnostics.md](diagnostics.md). The ngspice references are [reference.md](reference.md). The ATmega328P behind the `atmega328p` kind is [avr.md](avr.md). The ESP32-S3 behind the `esp32s3` kind is [esp32s3.md](esp32s3.md). The contract a device implements is [model.md](model.md), and the one a microcontroller implements is [mcu.md](mcu.md). How to add an analog kind, and where a chip kind goes, is [add-a-kind.md](add-a-kind.md). The package that runs a Block in a browser Worker, and the check that every Block keeps up with real time there, is [docs/wasm.md](../wasm.md).
+The schema is [netlist.md](netlist.md). How the engine steps, and how accurate it is, is [engine.md](engine.md). The folder is [run-folder.md](run-folder.md). The codes are [diagnostics.md](diagnostics.md). The ngspice references are [reference.md](reference.md). The ATmega328P behind the `atmega328p` kind is [avr.md](avr.md). The ESP32-S3 behind the `esp32s3` kind is [esp32s3.md](esp32s3.md). The toolchain versions and build commands every firmware image comes from are [toolchains.md](toolchains.md). The contract a device implements is [model.md](model.md), and the one a microcontroller implements is [mcu.md](mcu.md). How to add an analog kind, and where a chip kind goes, is [add-a-kind.md](add-a-kind.md). The package that runs a Block in a browser Worker, and the check that every Block keeps up with real time there, is [docs/wasm.md](../wasm.md).
 
 The compiled sketch images in `packages/engine/tests/firmware/sketch/` and in `blocks/*/build/` link third-party code under its own licenses. [NOTICE](../../packages/engine/tests/firmware/sketch/NOTICE) names the test images, and each Block's `firmware/NOTICE` names its image. The engine does not link that code. The catalog part `esp32s3-qfn56` carries a mask ROM. [Licences in this repo](../registry.md#licences-in-this-repo) names that part's licence.

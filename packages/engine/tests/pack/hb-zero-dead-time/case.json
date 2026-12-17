@@ -1,0 +1,8 @@
+{
+  "covers": "A PMOS and NMOS half bridge on 12 V into 4.8 ohm with both gates driven from one 20 kHz source through 100 ohm each. Both transistors conduct while the gates pass between their thresholds, at every edge.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a bridge whose two gates share one drive, a wiring that leaves no dead time."
+  },
+  "warnings": []
+}

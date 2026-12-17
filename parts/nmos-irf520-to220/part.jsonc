@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "nmos-irf520-to220",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "title": "N-channel MOSFET, IRF520 (TO-220)",
   "summary": "100 V, 9.2 A N-channel power MOSFET in TO-220. Not logic-level: a 5 V gate passes about 2 A at most, and 10 V turns it fully on.",
   "tags": ["transistor", "mosfet", "nmos", "switch", "power", "motor", "through-hole"],
@@ -30,6 +30,5 @@
     { "what": "voltage-dependent capacitances", "why": "A real IRF520's capacitances change with voltage, and the simulated ones are fixed, so gate charge is approximate." },
     { "what": "breakdown and avalanche", "why": "A real IRF520 breaks down or avalanches past 100 V drain or 20 V gate, and the simulation does not check those limits." },
     { "what": "temperature", "why": "A real IRF520 changes with temperature, and the simulated one keeps its 25 C fit." },
-    { "what": "edges driven hard from a pin", "why": "With no coil or other transistor on its circuit, it switches at once, without the edge's shape and heat, until a slow or weak drive, a fault or a near rating." },
   ],
 }

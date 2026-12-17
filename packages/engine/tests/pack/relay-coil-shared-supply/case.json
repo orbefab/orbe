@@ -1,0 +1,8 @@
+{
+  "covers": "The relay and MOSFET circuit of relay-coil-other-loop on a 12 V supply with 0.5 ohm of its own resistance, so the coil's current and each of the transistor's edges move the rail they share.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a relay coil that shares a supply with a switching transistor."
+  },
+  "warnings": []
+}

@@ -12,8 +12,8 @@
 #
 # Both outputs are `false` when every changed file is README.md, AGENTS.md,
 # under .agents/skills/, under .claude/skills/, under docs/ except
-# docs/engine/diagnostics.md, docs/engine/netlist.md and
-# docs/engine/run-folder.md (read by packages/engine tests), or under .github/
+# docs/engine/diagnostics.md and docs/engine/run-folder.md (read by
+# packages/engine tests), or under .github/
 # except .github/workflows/ci.yml and .github/actions/. Files under apps/site/
 # also skip `engine` (the engine jobs, viewer jobs, and `scripts/check.sh fast`
 # Rust checks), while still setting `site=true` so the site build and tests run.
@@ -59,14 +59,14 @@ under() {
 }
 
 # A file every slow CI job (engine, viewer and site) can skip. ci.yml and
-# .github/actions/ change how CI runs, and three files under docs/engine/ are
+# .github/actions/ change how CI runs, and two files under docs/engine/ are
 # read by packages/engine tests.
 skippable() {
   local path=$1
   case "$path" in
     README.md | AGENTS.md) return 0 ;;
     .github/workflows/ci.yml) return 1 ;;
-    docs/engine/diagnostics.md | docs/engine/netlist.md | docs/engine/run-folder.md) return 1 ;;
+    docs/engine/diagnostics.md | docs/engine/run-folder.md) return 1 ;;
   esac
   under "$path" .github/actions && return 1
   # site.yml and .github/wrangler/ change how the site deploys.

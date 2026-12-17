@@ -12,10 +12,15 @@
 #   orbe-run         release orbe-run, for RUNNER= in scripts/run-hashes.sh
 #   run-hashes       the stdout of scripts/run-hashes.sh at that commit
 #   orbe-test/<id>   the stdout of `orbe test -v blocks/<id>` for each Block
+#   netlists/<id>.json  the netlist v1 each Block's scene resolves to at that commit
+#   blobs/           the blobs those scenes read, each file named by its SHA-256
+#
+# scripts/compare-runs.sh runs the base side of a comparison from those netlists.
 #
 # The folder is $ORBE_BASELINE_DIR/<sha>, and ORBE_BASELINE_DIR defaults to
 # $XDG_CACHE_HOME/orbe/baseline, else ~/.cache/orbe/baseline. A folder that
-# exists is complete. A cached commit prints at once, without the lock.
+# holds netlists/ is complete. A cached commit prints at once, without the lock.
+# A folder an older copy of this script wrote, without netlists/, is built again.
 # Otherwise the script takes a build slot of the shared check lock
 # (scripts/check-lock.sh), then ORBE_BASELINE_DIR/.build.lock, so one build at
 # a time uses the worktree and the target. It checks out the commit in the
@@ -90,7 +95,7 @@ cache_lock() {
 # Prints the commit folder and exits if it exists, marking it used.
 print_if_cached() {
   cache_lock -s
-  if [[ -d $out ]]; then
+  if [[ -d $out/netlists ]]; then
     touch "$out"
     echo "$out"
     exit 0
@@ -134,11 +139,16 @@ export CARGO_TARGET_DIR=$base/target
 cp "$CARGO_TARGET_DIR/release/orbe" "$CARGO_TARGET_DIR/release/orbe-run" "$tmp/"
 check_lock_release_slot
 
+# run-hashes.sh built the scene resolver beside orbe-run.
+resolve=$CARGO_TARGET_DIR/release/examples/netlist
+mkdir -p "$tmp/netlists" "$tmp/blobs"
 for block in "$src"/blocks/*/scene.jsonc; do
   name=$(basename "$(dirname "$block")")
   (cd "$src" && "$tmp/orbe" test -v "blocks/$name") >"$tmp/orbe-test/$name"
+  (cd "$src" && "$resolve" --blobs "$tmp/blobs" "blocks/$name/scene.jsonc") >"$tmp/netlists/$name.json"
 done
 
+rm -rf "$out"
 mv -T "$tmp" "$out"
 touch "$out"
 echo "main-baseline: built ${sha:0:12} in $((SECONDS - start)) s" >&2

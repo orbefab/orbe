@@ -16,9 +16,13 @@ httparse.workspace = true
 # Lets a test replay a capture: a `Config` takes the capture's nonce counter and group key, and
 # the network keeps each MSDU it took from a station. Only this crate's own tests turn it on.
 replay = []
+# Tests only: the calls that drive the router's TCP stack and add an HTTP host to a running
+# network directly, for the TCP, HTTP and MQTT tests here and in orbe-engine. Nothing a run
+# reaches calls them.
+test-api = []
 
 [dev-dependencies]
-orbe-net = { path = ".", features = ["replay"] }
+orbe-net = { path = ".", features = ["replay", "test-api"] }
 orbe-crypto.workspace = true
 orbe-model.workspace = true
 

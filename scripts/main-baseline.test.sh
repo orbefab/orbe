@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Proves scripts/main-baseline.sh builds a commit once, makes a second call for the
-# same commit wait and reuse it, leaves no folder for a failed build, keeps a folder a
+# Proves scripts/main-baseline.sh builds a commit once, keeps each Block's netlist and
+# blobs, makes a second call for the same commit wait and reuse it, builds a folder an
+# older script wrote again, leaves no folder for a failed build, keeps a folder a
 # caller is still using, removes old ones, builds with its own orbe-run whatever RUNNER
 # says, and takes a relative ORBE_BASELINE_DIR from the caller's directory. It runs the
 # script in a small repo whose run-hashes.sh is a stub.
@@ -35,6 +36,14 @@ sleep "${FAKE_SLEEP:-0}"
 mkdir -p "$CARGO_TARGET_DIR/release"
 printf '#!/usr/bin/env bash\necho "orbe $*"\n' >"$CARGO_TARGET_DIR/release/orbe"
 chmod +x "$CARGO_TARGET_DIR/release/orbe"
+mkdir -p "$CARGO_TARGET_DIR/release/examples"
+cat >"$CARGO_TARGET_DIR/release/examples/netlist" <<'NETLIST'
+#!/usr/bin/env bash
+mkdir -p "$2"
+echo blob >"$2/0000"
+echo "{\"scene\": \"$3\"}"
+NETLIST
+chmod +x "$CARGO_TARGET_DIR/release/examples/netlist"
 # Like the real script, it builds orbe-run only when RUNNER is unset.
 if [[ -z ${RUNNER:-} ]]; then
   printf '#!/usr/bin/env bash\necho "runner %s"\n' "$(git rev-parse HEAD)" >"$CARGO_TARGET_DIR/release/orbe-run"
@@ -65,6 +74,8 @@ grep -q 'circuits/x/manifest.json' "$dir/run-hashes" || fail "no manifest in $di
 grep -qx "runner $c1" "$dir/run-hashes" || fail "the manifest was not made by the orbe-run of $c1"
 [[ $(cat "$dir/orbe-test/a") == "orbe test -v blocks/a" ]] || fail "no orbe test output for blocks/a"
 [[ -f $dir/orbe-test/b ]] || fail "no orbe test output for blocks/b"
+[[ $(cat "$dir/netlists/a.json") == '{"scene": "blocks/a/scene.jsonc"}' ]] || fail "no netlist for blocks/a"
+[[ -f $dir/netlists/b.json && -f $dir/blobs/0000 ]] || fail "no netlist for blocks/b or no blobs"
 [[ $(runs) -eq 1 ]] || fail "the first call ran run-hashes $(runs) times"
 
 again=$("$repo/scripts/main-baseline.sh" "$c1" 2>/dev/null)
@@ -87,6 +98,12 @@ set -e
 [[ $code -ne 0 ]] || fail "a failed run-hashes exited 0"
 [[ ! -e $base/$c3 ]] || fail "a failed build left $base/$c3"
 compgen -G "$base/.tmp-*" >/dev/null && fail "a failed build left a temporary folder"
+
+# A folder an older script wrote, without netlists/, is built again.
+rm -rf "$base/$c1/netlists"
+before=$(runs)
+"$repo/scripts/main-baseline.sh" "$c1" >/dev/null 2>&1
+[[ -d $base/$c1/netlists && $(runs) -eq $((before + 1)) ]] || fail "a folder without netlists/ was not built again"
 
 # A caller in a folder printed an hour ago runs its orbe after a build of another
 # commit, with KEEP=1. The folder stays, because it was printed in the last day.

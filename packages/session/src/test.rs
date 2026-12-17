@@ -66,6 +66,17 @@ impl Report {
         self.lines.last().filter(|line| !line.reply.ok())
     }
 
+    /// The test stopped at a `step` that ran out of wall time. That is a timeout, not a failed
+    /// check: the run says nothing of the circuit past the time it reached.
+    pub fn timed_out(&self) -> bool {
+        self.failure().is_some_and(|line| {
+            line.reply
+                .error
+                .as_ref()
+                .is_some_and(|error| error.code == Code::StepTimeout)
+        })
+    }
+
     /// `orbe check`'s exit codes: 0 when it passed, 1 for a failed check or any other refusal
     /// at run time, 2 for a malformed line or file, 3 for an io error.
     pub fn exit(&self) -> u8 {

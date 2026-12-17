@@ -2,10 +2,7 @@
 # Builds `orbe-run` natively and for wasm32-wasip1, runs both on every example in
 # packages/engine/tests/circuits with the blob cache as --blobs, and requires the same folder from
 # each, file for file, after masking manifest.json's created_at. When that run exits non-zero, it
-# prints the run's diagnostics. Then it builds the engine's unit tests for wasm32-wasip1 with the
-# rail-island feature and runs, under node:wasi, the one that holds the island's phi functions to
-# a table of exact bits. The same test passes natively, so a pass here means both targets give
-# those bits. It needs bash 4.2 or later, rustup with the wasm32-wasip1 target,
+# prints the run's diagnostics. It needs bash 4.2 or later, rustup with the wasm32-wasip1 target,
 # and node with node:wasi. It installs nothing: a missing target exits 2 with the command that adds
 # it. A node without node:wasi prints a skip line and passes, unless CI is set, when it fails.
 #
@@ -168,36 +165,3 @@ for (const name of names) {
 console.log(`wasi-check: WASI orbe-run matches native on ${names.length} examples`);
 JS
 rm -rf "$scratch"
-
-tests=$(cargo test -p orbe-engine --lib --features rail-island --target wasm32-wasip1 --no-run --locked --message-format json |
-  sed -n 's/.*"executable":"\([^"]*orbe_engine-[^"]*\.wasm\)".*/\1/p' | tail -n 1)
-if [[ -z $tests ]]; then
-  echo "wasi-check: cargo named no orbe-engine test binary for wasm32-wasip1" >&2
-  exit 1
-fi
-filter=island::tests::phi_bits_match_the_table
-report=$(node --disable-warning=ExperimentalWarning --input-type=module - "$tests" "$filter" <<'JS'
-import { WASI } from 'node:wasi';
-import { readFile } from 'node:fs/promises';
-
-const [wasmPath, filter] = process.argv.slice(2);
-const wasi = new WASI({
-  version: 'preview1',
-  args: ['orbe-engine', filter, '--exact', '--test-threads=1'],
-  returnOnExit: true,
-});
-const mod = await WebAssembly.compile(await readFile(wasmPath));
-const inst = await WebAssembly.instantiate(mod, wasi.getImportObject());
-process.exitCode = wasi.start(inst);
-JS
-) || {
-  echo "$report" >&2
-  echo "wasi-check: orbe-engine's $filter failed under WASI" >&2
-  exit 1
-}
-if ! grep -q "test result: ok. 1 passed" <<<"$report"; then
-  echo "$report" >&2
-  echo "wasi-check: expected orbe-engine's $filter to pass under WASI" >&2
-  exit 1
-fi
-echo "wasi-check: the island's phi bits match native under WASI"

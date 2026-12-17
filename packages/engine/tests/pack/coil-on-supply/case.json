@@ -1,0 +1,8 @@
+{
+  "covers": "An N-channel MOSFET switching 24 ohm at 1 kHz from a 12 V source through a 1 uH inductor in the supply line. Each turn-off rings the rail the inductor feeds, which a model that leaves out the edge would not see.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a supply lead's inductance in a switched load's path."
+  },
+  "warnings": []
+}

@@ -451,12 +451,14 @@ impl SubnetState {
         }
     }
 
+    #[cfg(any(test, feature = "test-api"))]
     pub(crate) fn tcp_read(&mut self, at: Time, subnet: &Subnet, id: TcpId) -> (Vec<u8>, Outcome) {
         let mut segs = Vec::new();
         let bytes = self.tcp.read(at, subnet.router, id, &mut segs);
         (bytes, wrap_tcp_segments(subnet.router, segs))
     }
 
+    #[cfg(any(test, feature = "test-api"))]
     pub(crate) fn tcp_write(
         &mut self,
         at: Time,
@@ -469,12 +471,14 @@ impl SubnetState {
         (written, wrap_tcp_segments(subnet.router, segs))
     }
 
+    #[cfg(any(test, feature = "test-api"))]
     pub(crate) fn tcp_close(&mut self, at: Time, subnet: &Subnet, id: TcpId) -> Outcome {
         let mut segs = Vec::new();
         self.tcp.close(at, subnet.router, id, &mut segs);
         wrap_tcp_segments(subnet.router, segs)
     }
 
+    #[cfg(any(test, feature = "test-api"))]
     pub(crate) fn tcp_abort(&mut self, subnet: &Subnet, id: TcpId) -> Outcome {
         let mut segs = Vec::new();
         self.tcp.abort(subnet.router, id, &mut segs);

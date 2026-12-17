@@ -31,7 +31,7 @@ A run folder is the same on x86-64 and `wasm32-wasip1`, byte for byte, `created_
 - Every crate takes the workspace lint `unsafe_code = "forbid"`.
 - `packages/engine/scripts/wasi-check.sh` compares every example's folder from both targets in `scripts/check.sh full`.
 
-A feature that takes more than one PR lands its engine code unwired, where no part, Block or skill reaches it, because a release tag ships everything on main and the catalog keeps a published part for good. A kind a part may name, or a format, waits behind the preview gate, with a run in `apps/orbe/tests/preview.rs`, as [contributing.md](../../../docs/contributing.md#unlaunched-features) says. Its parts, Blocks, skill text and README lines land together in one launch PR, as `AGENTS.md` says.
+A feature that takes more than one PR lands its engine code unwired, where no part, Block or skill reaches it, because a release tag ships everything on main. The PR sets the GitHub milestone it launches in, and by that milestone's release the feature is launched or deleted. A kind a part may name, or a format, waits behind the preview gate, with a run in `apps/orbe/tests/preview.rs`, as [contributing.md](../../../docs/contributing.md#unlaunched-features) says. Its parts, Blocks, skill text and README lines land together in one launch PR, as `AGENTS.md` says.
 
 ## Check against the sheet, or say so
 
@@ -77,22 +77,29 @@ scripts/run-hashes.sh > /tmp/hashes-branch
 diff -u "$base/run-hashes" /tmp/hashes-branch
 ```
 
-`scripts/main-baseline.sh` builds a commit once per machine and keeps its manifest, its release `orbe` and `orbe-run`, and each Block's `orbe test -v` output in `$base/orbe-test/`. Use it instead of building the base yourself, because a second build of main costs minutes and gigabytes, and the next check reuses the first.
+`scripts/main-baseline.sh` builds a commit once per machine and keeps its manifest, its release `orbe` and `orbe-run`, each Block's `orbe test -v` output in `$base/orbe-test/`, and each Block's netlist in `$base/netlists/`. Use it instead of building the base yourself, because a second build of main costs minutes and gigabytes, and the next check reuses the first.
 
-Every changed line is explained in the PR, because each line is a reading a user can see change. A refactor or a speed change should move none. A line that moves is an accuracy change, and the PR says which reading changed, by how much, and why the new one is closer to the sheet or to ngspice. A new example adds its own lines and changes no others.
+Compare every Block and the hard-case pack against the merge base with the compare tool, under the same condition. It names each verdict that changed and each reading's worst move, which a hash line does not. [docs/engine/README.md](../../../docs/engine/README.md#comparing-a-branch) says how it picks the base and what it passes on.
+
+```sh
+scripts/compare-runs.sh               # every Block and pack case, about ten minutes
+scripts/compare-runs.sh <name> ...    # only these Blocks or pack cases
+```
+
+Every changed line is explained in the PR, because each line is a result a maker can see change. A refactor moves no line. A simplification shows, with the compare tool in a release build, no verdict change and every held reading within the bar on every Block and the hard-case pack, and the same PR deletes the old model. A bug fix that changes results cites the datasheet, ngspice or a bench capture. A new example adds its own lines and changes no others.
 
 What a clean run does not prove.
 
 - Matching LEDs, pins and screens in `observations.json` does not prove the analog traces or the currents. Compare `traces/` and the ratings in `diagnostics.json` too.
 - The ngspice suite skips every example with a chip other than the 555, an `op_amp`, or `npn-blinker`, so a microcontroller, device chip or op-amp change has no analog reference there.
-- `scripts/run-hashes.sh` covers only the examples and Blocks that exist. A case none of them reaches moves no line, so add an example for it.
+- `scripts/run-hashes.sh` and `scripts/compare-runs.sh` cover only the examples, Blocks and pack cases that exist. A case none of the Blocks reaches joins the hard-case pack in its own PR, naming its source. `packages/engine/tests/pack/README.md` says how.
 - `orbe-device-check` proves only that a `model.rs` names nothing but `orbe-model` and `std`.
 
 ## Speed
 
-Speed comes from fewer solves. The one way to leave physics out is a guarded shortcut, as the transistor switch in `packages/engine/src/shortcut.rs` is. It keeps the exact static law, returns to full physics for the rest of the run when any guard trips, and keeps every observation and warning what full physics gives. Each card it touches says what the trace leaves out, and a batch run keeps it off so the ngspice references still check the exact model. Skip idle work, solve less of the circuit, or reuse a factorization. Do not raise a tolerance, a floor or Newton's limits, because users read the currents and voltages those bounds hold. A small voltage floor on supply capacitors made a board run five times faster, moved its capacitor currents by several percent and raised a false rating warning.
+Measure the simplest path first. A faster solver, a looser tolerance and a simpler model are all simplifications, and each lands only under the rule in [docs/decisions.md](../../../docs/decisions.md#accuracy-dec-16-2026). Too slow is a reason to look for an allowed simplification, never to break the rule. Do not build heavy code for one Block. Lighten its test instead.
 
-- Speed targets match what each use needs (`docs/wasm.md#speed`). Catalog Blocks in the browser keep Worker 1x at least 1.5x real time and first picture at most 5 s, while a switched power stage that stays on full physics may run below 1x in the browser as labelled slow motion. A Block under the Worker bar has an `EXEMPT` entry in `packages/wasm/tests/speed.mjs` with the date it was set, its measured Worker floor and a one-line reason. The check fails when that Block runs more than 20% below its floor. An entry with only `firstPicture` waives the 5 s budget and leaves the Block on the 1.5x bar.
+- Speed targets match what each use needs (`docs/wasm.md#speed`). Catalog Blocks in the browser keep Worker 1x at least 1.5x real time and first picture at most 5 s, while a switched power stage may run below 1x in the browser as labelled slow motion. A Block under the Worker bar has an `EXEMPT` entry in `packages/wasm/tests/speed.mjs` with the date it was set, its measured Worker floor and a one-line reason. The check fails when that Block runs more than 20% below its floor. An entry with only `firstPicture` waives the 5 s budget and leaves the Block on the 1.5x bar.
 - A scene should still reach 0.25x real time natively, or 0.15x for a switched power stage, so multi-second steps stay inside the step timeouts. The regression gate is the stored floor, including when the Block is already under that target. `scripts/run-hashes.sh --time` times every Block, DevKitC included, prints simulated seconds per wall second, and fails more than 20% below the floor in `scripts/block-speed-floors`. Leave `--time` off when you diff two manifests.
 - knob-dial also runs on the page thread under Chrome's 4x CPU throttle and fails more than 20% below its own floor in `PAGE`. A 1.25x line used to watch that thread for every AVR Block and did not fail the check. It watched play rate on the page thread, from when simulation ran there. knob-dial was the Block under the line, so the line is gone and that Block keeps the run. A floor is not a reason for a physics shortcut.
 - Slow never changes a result at a given simulated time. A change that makes a result depend on speed is a bug.

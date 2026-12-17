@@ -280,7 +280,7 @@ fn parse_set(args: &[String]) -> Result<Command, String> {
         let names: Vec<&str> = Quantity::ALL.iter().map(|q| q.name()).collect();
         names.join(", ")
     };
-    let publish = |name: &str| ["network.mqtt.publish", "network.mqtt.retain"].contains(&name);
+    let publish = |name: &str| PUBLISH.contains(&name);
     if let [name, topic, payload] = args
         && publish(name)
     {
@@ -356,14 +356,53 @@ fn parse_set(args: &[String]) -> Result<Command, String> {
     Ok(Command::Set(WorldSet { quantity, value }))
 }
 
+/// Whether the word that follows `operands` in a `name` command is text the command reads as it
+/// is, so a word there that starts with `-` is never a flag. These are the one word right after
+/// `contains`, an LCD line's text, an MQTT topic and payload, and the value `set` takes. Each is
+/// a word the command needs, so a flag never stands there. `get network.mqtt` reads the whole
+/// broker without a topic, so a word after it that starts with `-` is a flag. `step`'s operands
+/// start with `--until`.
+pub fn takes_text(name: &str, operands: &[&str]) -> bool {
+    match name {
+        "set" => match operands {
+            [_] => true,
+            [name, _] => PUBLISH.contains(name),
+            _ => false,
+        },
+        "get" => operands == ["network.mqtt.retained"],
+        "expect" => condition_takes_text(operands),
+        "step" => matches!(operands, ["--until", rest @ ..] if condition_takes_text(rest)),
+        _ => false,
+    }
+}
+
+/// [`takes_text`] for the words of a condition, as [`Condition::parse`] reads them. The word
+/// after `contains` is text only right after the subject's `contains`, so in `serial contains
+/// contains --json` the second `contains` is the text and `--json` a flag.
+fn condition_takes_text(words: &[&str]) -> bool {
+    matches!(
+        words,
+        [_, "contains"] | ["network.mqtt"] | ["network.mqtt", _] | ["network.mqtt", _, "contains"]
+    ) || matches!(words, [r, "line", _] if r.starts_with('@'))
+}
+
+/// The `set` paths that publish, each followed by a topic and a payload.
+const PUBLISH: [&str; 2] = ["network.mqtt.publish", "network.mqtt.retain"];
+
 fn parse_step(args: &[String]) -> Result<Step, String> {
     match args {
         [flag, rest @ ..] if flag == "--until" => {
+            // A `--timeout` where the condition reads text, as in `serial contains --timeout=5s`,
+            // is that text.
+            let text = |words: &[String]| {
+                let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                condition_takes_text(&words)
+            };
             let (words, timeout) = match rest {
-                [words @ .., flag, value] if flag == "--timeout" => {
+                [words @ .., flag, value] if flag == "--timeout" && !text(words) => {
                     (words, Duration::parse(value)?)
                 }
-                [words @ .., flag] if flag.starts_with("--timeout=") => {
+                [words @ .., flag] if flag.starts_with("--timeout=") && !text(words) => {
                     (words, Duration::parse(&flag["--timeout=".len()..])?)
                 }
                 words => (words, UNTIL_TIMEOUT),

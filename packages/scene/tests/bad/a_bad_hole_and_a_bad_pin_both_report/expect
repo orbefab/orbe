@@ -1,0 +1,2 @@
+scene.unknown_pin scene.jsonc:13:21 | `r1` has no pin `c`
+scene.unknown_pin scene.jsonc:13:26 | `bb` has no hole `z99`

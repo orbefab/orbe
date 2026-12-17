@@ -22,8 +22,9 @@
 # Sourced by every script that builds Rust or wasm, drives a browser or times the engine and
 # that people start on their own: scripts/check.sh, check-speed.sh, check-wasm.sh,
 # check-site.sh, check-viewer-e2e.sh, check-block.sh, check-headed.sh, check-engines.sh,
-# wasm.sh, site.sh, compare-throughput.sh, run-hashes.sh, main-baseline.sh, release-build.sh,
-# diff-esp32s3.sh, packages/engine/scripts/wasi-check.sh and packages/scene/scripts/wasi-check.sh.
+# wasm.sh, site.sh, compare-throughput.sh, run-hashes.sh, main-baseline.sh, compare-runs.sh,
+# release-build.sh, diff-esp32s3.sh, packages/engine/scripts/wasi-check.sh and
+# packages/scene/scripts/wasi-check.sh.
 # scripts/queue.sh takes it for any other command.
 #
 # It uses flock(1) on files named /tmp/orbe-check-<uid>.*. Every job holds `.lock` on FD 9,

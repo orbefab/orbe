@@ -579,3 +579,52 @@ Whether a directory is a previous run depends on its manifest alone, so a transi
 `traces/index.json` keeps its own `format`. A change that bumps it also bumps `run_format`, so `run_format` alone answers whether a reader can read the folder.
 
 `orbe-run run` replaces a previous run of any `run_format`. [Replacing a directory](#replacing-a-directory) says how it recognises one.
+
+## Comparing two runs
+
+`packages/engine/scripts/compare_runs.py <base> <branch>` compares two run folders and reports what changed. When either folder holds a run's files, both must. Given two folders that are not runs, it pairs each run folder under the first with the one at the same path under the second, and a run only one tree holds is a change. Of each run folder it reads `manifest.json`, `diagnostics.json`, `observations.json` and every file under `traces/`, and no other file. It compares a file only when both folders hold it, and it sorts what it finds three ways.
+
+The tool follows links. A link inside a run folder must lead to a file or folder inside that run folder. A link in a tree, above the run folders, may lead anywhere. A link that leads nowhere, or that leads back to a folder holding it, is an error.
+
+A **verdict** is what the run decides. A verdict that differs is a change, and the tool exits 1.
+
+- In `diagnostics.json`, each diagnostic's `code`, `severity` and `refs`, its kind, part and pin, and each `data` value that is not a decimal or a `_ps` time. Diagnostics pair in order within each kind, part and pin, so one that only one run raised is a change.
+- In `traces/logic.vcd`, each signal's level at t = 0 and its levels after that, in order, and the order of the edges across signals. Two edges that swap places, even at one time or by less than `--time-ps` allows, are a change.
+- In each CSV of `traces/`, the rows in order with every column but the times. Rows are compared within each sender, its `part`, `usart` and `pin` where the file has them, because two senders' rows can swap places in the file when a time moves.
+- In `traces/network.jsonl`, the rows in order with every field but the `_ps` times.
+- A time one run gives and the other leaves empty or null, such as a diagnostic's `t_ps`.
+- Every other file in `traces/`, such as a frame memory file or a glass PNG, byte for byte. That is each file but the CSVs, `logic.vcd`, `network.jsonl`, `index.json` and the files `index.json` names.
+- In `observations.json`, `end_ps`, each switch's edge states in order, `displays`, `leds`, and `logic` when the folders have no `logic.vcd`.
+- A file, a CSV column, an `analog.f64` column, an `op` ref or a signal one engine folder holds and the other lacks.
+
+A **time** is when something happened. That is a signal's edge, a switch's edge, a row's `t_ps` and any other `_ps` column or field, and a diagnostic's `t_ps`. The report gives the most each one moved. A time that moves counts as a change, unless `--time-ps <ps>` allows that much.
+
+A **reading** is a number the run measures. That is each column of `analog.f64`, at every row and at its envelope's minimum and maximum between rows, `op` when the run has no trace, and each decimal or `_ps` value in a diagnostic's `data`. The report lists the readings that moved, worst first, with how far, where, and that as a share of the column's span over the base run. A column whose span is under a millionth of the widest span in its unit, such as the femtovolts an ideal rail wanders, takes that millionth as its span, as the engine's own model tests do. A `data` value's share is of its own size. A reading fails the comparison only when `--bar <share>` is given and it moves by more.
+
+`manifest.json` and `netlist.json` are not compared. The report notes when the two runs read different netlists. Two runs of one netlist on one build report no change. `--limit <n>` sets how many times and readings each run lists, 5 by default, and `--warnings` lists each second run's warnings by kind, part and pin, with how many and when the first came.
+
+```text
+pack/hb-20k-fast: same verdicts, 1 time past 0 ps, 34 readings moved
+  time     warning rating.current #d_ls.i starts moved by up to 9 ps
+  reading  #d_ls.p moved 0.2235 W at the high between rows at 9.95 ms, 9.24% of its span 2.419 W
+  reading  #l_load.i moved 0.2007 A at the row at 9.985 ms, 8.48% of its span 2.366 A
+```
+
+The tool exits with one of three codes.
+
+- 0 when it read every file in full and every verdict is the same.
+- 1 when a verdict changed, a run is in only one tree, or a time or a reading passed its option. Two trees whose runs pair with none exit 1 too.
+- 2 when it cannot answer. It prints what was wrong on stderr. That is a folder that is missing or holds no run, two trees that hold no run at all, a `--bar` that is not a finite share of 0 or more, a link the tool cannot follow, an engine folder without `manifest.json`, `diagnostics.json` or `observations.json`, and a file that is empty, cut short, not UTF-8 or not the shape this page gives. A `manifest.json` that is not an object, a CSV row with more or fewer cells than its header, a time that is not a whole number of picoseconds, a value in `analog.f64` or `envelope.f64` that is not finite, a JSON number that is NaN, infinite or too large for a float, a trace with no rows, and a `logic.vcd` cut off in its header or inside `$dumpvars`, or with a `$scope` that has no name, are all of these.
+
+[README.md](README.md#comparing-a-branch) says how to compare every Block and the hard-case pack between two commits.
+
+### A folder from a capture
+
+The tool reads a folder the engine did not write the same way, so a capture from a real board can fill one. A folder whose `manifest.json` has no `run_format`, or that has no `manifest.json`, compares only on what both folders hold. A file, a signal or a column the other folder lacks is noted, and is not a change. Such a folder needs no `netlist.json`.
+
+The report adds a `compared` line naming each file it compared. A file counts only when the tool compared at least one value in it, so an `observations.json` that shares no key with the other folder's does not count. The two folders must share at least one file it can compare, and their samples and edges must overlap in time. Otherwise there is nothing to compare, and the tool exits 2.
+
+- `logic.vcd` may use a timescale of 1, 10 or 100 `s`, `ms`, `us`, `ns` or `ps`, and holds single-bit signals, each named by its `$scope` and `$var` as a ref is. A signal's level at the start is the one `$dumpvars` or `#0` gives it. A file without either starts each signal unknown, and its first value is an edge at its own time. A capture's clock can put two edges at one time, so edges at one time have no order there.
+- `index.json`, `time.u64` and `analog.f64` may hold only the probed columns, at sample times of their own. When the two folders' rows differ, the tool reads the second between its rows as straight lines at the first's rows, and compares no envelope. `envelope.f64` and its key may be absent.
+- A CSV is read by its header's names, so a capture writes the columns it has, such as `t_ps,part,usart,byte` for the bytes a UART sent.
+- `diagnostics.json` and `observations.json` may be absent.
