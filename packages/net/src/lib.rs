@@ -314,6 +314,7 @@ impl Config {
     /// Opens TCP `port` on the router for passive connections from t = 0. Port 0 is ignored.
     /// The same port twice is one listener. `None` when HTTP, HTTPS, or the MQTT broker
     /// already listens there.
+    #[cfg(feature = "test-api")]
     pub fn with_tcp_port(mut self, port: u16) -> Option<Config> {
         if port == 0 || self.tcp_ports.binary_search(&port).is_ok() {
             return Some(self);
@@ -614,6 +615,7 @@ impl Network {
     /// when this is the first host of that scheme and the port already belongs to HTTP, HTTPS,
     /// a TCP listener, or the MQTT broker: the network is unchanged, as with
     /// [`Config::with_http_host`]. A second host of the same scheme shares the one listener.
+    #[cfg(feature = "test-api")]
     pub fn add_http_host(&mut self, host: HttpHost) -> bool {
         let tls = host.is_tls();
         let port = if tls {
@@ -797,6 +799,7 @@ impl Network {
     /// ignored. The same port twice is one listener. Returns `false` when an HTTP host, an
     /// HTTPS host, or the MQTT broker already listens there: the network is unchanged, as with
     /// [`Config::with_tcp_port`]. Returns `true` when the application is listening on `port`.
+    #[cfg(feature = "test-api")]
     pub fn tcp_listen(&mut self, port: u16) -> bool {
         if port == 0 || self.state.subnet.tcp.is_app_port(port) {
             return true;
@@ -811,6 +814,7 @@ impl Network {
     /// Stops listening for new TCP connections on a port the application opened with
     /// [`tcp_listen`](Self::tcp_listen) or [`Config::with_tcp_port`]. Existing connections stay
     /// open. A port held by an HTTP host, an HTTPS host, or the MQTT broker keeps listening.
+    #[cfg(feature = "test-api")]
     pub fn tcp_unlisten(&mut self, port: u16) {
         if !self.state.subnet.tcp.unlisten_app(port) {
             return;
@@ -825,32 +829,38 @@ impl Network {
     }
 
     /// Returns the next accepted TCP connection on `port`, in acceptance order.
+    #[cfg(feature = "test-api")]
     pub fn tcp_accept(&mut self, port: u16) -> Option<TcpId> {
         self.state.subnet.tcp.accept(port)
     }
 
     /// The peer endpoint and local port of an active TCP connection.
+    #[cfg(feature = "test-api")]
     pub fn tcp_peer(&self, id: TcpId) -> Option<TcpPeer> {
         self.state.subnet.tcp.peer(id)
     }
 
     /// Number of in-order bytes buffered and ready to read on `id`.
+    #[cfg(feature = "test-api")]
     pub fn tcp_readable(&self, id: TcpId) -> usize {
         self.state.subnet.tcp.readable(id)
     }
 
     /// Whether the peer has sent FIN (or the connection is no longer open).
+    #[cfg(feature = "test-api")]
     pub fn tcp_peer_closed(&self, id: TcpId) -> bool {
         self.state.subnet.tcp.peer_closed(id)
     }
 
     /// Whether the connection is still active (not reset or fully closed).
+    #[cfg(feature = "test-api")]
     pub fn tcp_is_open(&self, id: TcpId) -> bool {
         self.state.subnet.tcp.is_open(id)
     }
 
     /// Drains received in-order bytes from `id` at `at`, queuing a window update ACK if reading
     /// reopened a shrunk receive window. Refuses a time before [`reached`](Self::reached).
+    #[cfg(feature = "test-api")]
     pub fn tcp_read(&mut self, at: Time, id: TcpId) -> Result<Vec<u8>, PastEvent> {
         self.check_time(at)?;
         let config = Arc::clone(&self.config);
@@ -862,6 +872,7 @@ impl Network {
     /// Queues `data` to send on `id` at `at` and emits ready segments up to the peer window cap.
     /// Returns the number of bytes accepted (0 if `id` is closed or unknown). Refuses a time
     /// before [`reached`](Self::reached).
+    #[cfg(feature = "test-api")]
     pub fn tcp_write(&mut self, at: Time, id: TcpId, data: &[u8]) -> Result<usize, PastEvent> {
         self.check_time(at)?;
         let config = Arc::clone(&self.config);
@@ -872,6 +883,7 @@ impl Network {
 
     /// Closes the server's write half of `id` at `at`, sending FIN once all queued bytes go.
     /// Refuses a time before [`reached`](Self::reached).
+    #[cfg(feature = "test-api")]
     pub fn tcp_close(&mut self, at: Time, id: TcpId) -> Result<(), PastEvent> {
         self.check_time(at)?;
         let config = Arc::clone(&self.config);
@@ -882,6 +894,7 @@ impl Network {
 
     /// Aborts `id` immediately at `at` with RST+ACK and removes the connection. Refuses a time
     /// before [`reached`](Self::reached).
+    #[cfg(feature = "test-api")]
     pub fn tcp_abort(&mut self, at: Time, id: TcpId) -> Result<(), PastEvent> {
         self.check_time(at)?;
         let config = Arc::clone(&self.config);
