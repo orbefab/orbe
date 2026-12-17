@@ -496,6 +496,25 @@ test.describe("landing", () => {
     expect(body).not.toContain("Boards today:");
   });
 
+  test("the start page says what orbe counts and how to turn it off", async () => {
+    const privacy = page.locator("#privacy");
+    await expect(privacy.getByRole("heading", { name: "Privacy" })).toBeVisible();
+    const text = (await privacy.textContent()) ?? "";
+    for (const value of [
+      "X-Orbe-Env",
+      "linux, macos, windows or other",
+      "x86_64, aarch64 or other",
+      "add, search, part, blocks or other",
+      "claude, codex, gemini, cursor, copilot, opencode, other or none",
+      "X-Orbe-Count",
+      "It reads no IP address and keeps no ID.",
+      "DO_NOT_TRACK=1",
+      "ORBE_NO_COUNT=1",
+    ]) {
+      expect(text, value).toContain(value);
+    }
+  });
+
   test("the start page has no player and no Block cards", async () => {
     await expect(page.getByTestId("block-stage")).toHaveCount(0);
     await expect(page.locator("canvas")).toHaveCount(0);
@@ -1818,15 +1837,19 @@ test.describe("registry count", () => {
     expect(config.analytics_engine_datasets).toEqual([{ binding: "REGISTRY_COUNT", dataset: "orbe_registry_requests" }]);
   });
 
-  test("orbe's request for the index writes one data point with its kind and version, and no IP", async ({ host }) => {
+  test("orbe's request for the index writes one data point with its kind, version and facts, and no IP", async ({ host }) => {
     const ip = "203.0.113.7";
     const got = await counted(host.base, "/orbe/r/index.json", {
       "User-Agent": "orbe/0.12.0",
+      "X-Orbe-Env": "os=linux arch=x86_64 cmd=add ci=0 agent=claude",
+      "X-Orbe-Count": "1",
       "CF-Connecting-IP": ip,
       "X-Forwarded-For": ip,
     });
     expect(got.status).toBe(200);
-    expect(got.points).toEqual([{ indexes: ["index"], blobs: ["index", "", "orbe/0.12.0"], doubles: [200] }]);
+    expect(got.points).toEqual([
+      { indexes: ["index"], blobs: ["index", "", "orbe/0.12.0", "linux", "x86_64", "add", "0", "claude"], doubles: [200, 1] },
+    ]);
     expect(JSON.stringify(got.points)).not.toContain(ip);
   });
 
@@ -1837,12 +1860,19 @@ test.describe("registry count", () => {
     const row = newestRow(index.items, "led-5mm");
     const got = await counted(host.base, `/orbe/r/${row.url}`, { "User-Agent": BROWSER });
     expect(got.status, row.url).toBe(200);
-    expect(got.points).toEqual([{ indexes: ["record"], blobs: ["record", "led-5mm", "browser"], doubles: [200] }]);
+    expect(got.points).toEqual([{ indexes: ["record"], blobs: ["record", "led-5mm", "browser", "", "", "", "", ""], doubles: [200, 0] }]);
   });
 
-  test("an unknown agent counts as other, and a missing record keeps no name", async ({ host }) => {
-    const got = await counted(host.base, "/orbe/r/no-such-part.json", { "User-Agent": "curl/8.5.0" });
-    expect(got.points).toEqual([{ indexes: ["record"], blobs: ["record", "", "other"], doubles: [404] }]);
+  test("an unknown agent counts as other, a missing record keeps no name, and bad facts count as other", async ({ host }) => {
+    const got = await counted(host.base, "/orbe/r/no-such-part.json", {
+      "User-Agent": "curl/8.5.0",
+      "X-Orbe-Env": "os=plan9 arch=x86_64 cmd=add ci=0 agent=me@example.com",
+      "X-Orbe-Count": "7",
+    });
+    expect(got.status).toBe(404);
+    expect(got.points).toEqual([
+      { indexes: ["record"], blobs: ["record", "", "other", "other", "x86_64", "add", "0", "other"], doubles: [404, 0] },
+    ]);
   });
 
   test("the server answers each agent's registry request as before", async ({ host }) => {

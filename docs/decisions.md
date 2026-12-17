@@ -75,7 +75,9 @@ orbe says what it simplified or did not check, where it matters, and never on ev
 - From 1.0.0 on, the catalog keeps every published version within a major version of orbe. It is rebuilt only at a new major version.
 
 ## Telemetry (Dec 16 2026)
-- The registry counts its requests on the server, by path kind, record name and orbe version, with no change to orbe and no IP address read.
+- The registry counts its requests on the server, by path kind, record name and orbe version, with no IP address read.
+- orbe counts installs anonymously, with no ID and no connection of its own. Requests to the official registry carry the OS, the architecture, the command, whether it runs in CI and which coding agent runs it, each from a closed list. Once a calendar week, outside CI, the index request also carries how long ago the install first reached the registry, in four buckets. CI and the agent are read from the presence of known variables, never their text.
+- `DO_NOT_TRACK`, `ORBE_NO_COUNT` and `ORBE_REGISTRY` turn it off, and then orbe's requests are what they were before the count. The first run that counts says so once, with a link to the Privacy section of the Get orbe page, which lists every value. This is the one thing orbe adds to a command that the command did not ask for.
 
 ## Platforms (Dec 16 2026)
 orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported yet. [Releases](#releases-dec-16-2026) says how macOS is checked at each tag.

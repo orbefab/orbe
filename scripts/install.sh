@@ -262,6 +262,7 @@ if [ "$version" != latest ]; then
 fi
 
 echo "install.sh: installed $installed ($target) to $abs/orbe"
+echo "install.sh: orbe counts installs anonymously, with no ID and no IP. DO_NOT_TRACK=1 or ORBE_NO_COUNT=1 turns it off. https://orbefab.com/orbe/#privacy"
 on_path=0
 rest=${PATH-}
 while [ -n "$rest" ]; do

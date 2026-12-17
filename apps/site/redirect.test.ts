@@ -8,6 +8,8 @@ type Env = { ASSETS: { fetch: (request: Request) => Promise<Response> }; REGISTR
 
 const ORIGIN = "https://orbefab.com";
 const SHA = "0123456789abcdef".repeat(4);
+// The five X-Orbe-Env blobs of a request that sends no X-Orbe-Env.
+const NO_ENV = ["", "", "", "", ""];
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
 
 // The asset server holds the index, the schemas, led-5mm's records and one file.
@@ -50,10 +52,10 @@ async function pointFor(path: string, headers: Record<string, string> = {}): Pro
 describe("the registry count", () => {
   test("a request for the index writes one data point with its kind and orbe's version", async () => {
     const points = await pointFor("/orbe/r/index.json", { "User-Agent": "orbe/0.12.0" });
-    expect(points).toEqual([{ indexes: ["index"], blobs: ["index", "", "orbe/0.12.0"], doubles: [200] }]);
+    expect(points).toEqual([{ indexes: ["index"], blobs: ["index", "", "orbe/0.12.0", ...NO_ENV], doubles: [200, 0] }]);
   });
 
-  test("it reads only the User-Agent header, and no IP reaches the point", async () => {
+  test("it reads only the User-Agent and orbe's two count headers, and no IP reaches the point", async () => {
     const { points, dataset } = recorder();
     const request = new Request(`${ORIGIN}/orbe/r/index.json`, {
       headers: {
@@ -72,7 +74,7 @@ describe("the registry count", () => {
     };
     const response = (await worker.fetch(request, { ASSETS: assets(), REGISTRY_COUNT: dataset })) as Response;
     expect(response.status).toBe(200);
-    expect(read).toEqual(["user-agent"]);
+    expect(read).toEqual(["user-agent", "x-orbe-env", "x-orbe-count"]);
     expect(points).toHaveLength(1);
     expect(JSON.stringify(points)).not.toContain("203.0.113");
   });
@@ -92,18 +94,18 @@ describe("the registry count", () => {
     ];
     for (const [path, kind, name, status] of cases) {
       const points = await pointFor(path, { "User-Agent": "orbe/0.12.0" });
-      expect(points, path).toEqual([{ indexes: [kind], blobs: [kind, name, "orbe/0.12.0"], doubles: [status] }]);
+      expect(points, path).toEqual([{ indexes: [kind], blobs: [kind, name, "orbe/0.12.0", ...NO_ENV], doubles: [status, 0] }]);
     }
   });
 
   test("a record the registry does not hold keeps no name", async () => {
     const points = await pointFor("/orbe/r/my-local-part.json", { "User-Agent": "orbe/0.12.0" });
-    expect(points).toEqual([{ indexes: ["record"], blobs: ["record", "", "orbe/0.12.0"], doubles: [404] }]);
+    expect(points).toEqual([{ indexes: ["record"], blobs: ["record", "", "orbe/0.12.0", ...NO_ENV], doubles: [404, 0] }]);
   });
 
   test("a revalidated record keeps its name", async () => {
     const points = await pointFor("/orbe/r/led-5mm.json", { "User-Agent": "orbe/0.12.0", "If-None-Match": '"same"' });
-    expect(points).toEqual([{ indexes: ["record"], blobs: ["record", "led-5mm", "orbe/0.12.0"], doubles: [304] }]);
+    expect(points).toEqual([{ indexes: ["record"], blobs: ["record", "led-5mm", "orbe/0.12.0", ...NO_ENV], doubles: [304, 0] }]);
   });
 
   test("a browser is counted apart from orbe, and any other agent as other", async () => {
@@ -119,6 +121,99 @@ describe("the registry count", () => {
     for (const [headers, agent] of cases) {
       const points = await pointFor("/orbe/r/led-5mm.json", headers);
       expect(points.map((point) => point.blobs[2]), JSON.stringify(headers)).toEqual([agent]);
+    }
+  });
+
+  test("orbe's facts and week's count are kept", async () => {
+    const points = await pointFor("/orbe/r/index.json", {
+      "User-Agent": "orbe/0.13.0",
+      "X-Orbe-Env": "os=linux arch=x86_64 cmd=add ci=0 agent=claude",
+      "X-Orbe-Count": "2",
+    });
+    expect(points).toEqual([
+      {
+        indexes: ["index"],
+        blobs: ["index", "", "orbe/0.13.0", "linux", "x86_64", "add", "0", "claude"],
+        doubles: [200, 2],
+      },
+    ]);
+  });
+
+  test("every value on each list is kept, in any order", async () => {
+    const lists: [string, string[]][] = [
+      ["os", ["linux", "macos", "windows", "other"]],
+      ["arch", ["x86_64", "aarch64", "other"]],
+      ["cmd", ["add", "search", "part", "blocks", "other"]],
+      ["ci", ["0", "1"]],
+      ["agent", ["claude", "codex", "gemini", "cursor", "copilot", "opencode", "other", "none"]],
+    ];
+    for (const [slot, [key, values]] of lists.entries()) {
+      for (const value of values) {
+        const header = `agent=none ci=1 cmd=part arch=aarch64 os=macos ${key}=${value}`.replace(new RegExp(`${key}=\\S+ `), "");
+        const points = await pointFor("/orbe/r/index.json", { "User-Agent": "orbe/0.13.0", "X-Orbe-Env": header });
+        expect(points[0]?.blobs[3 + slot], header).toBe(value);
+      }
+    }
+    for (const count of ["1", "2", "3", "4"]) {
+      const points = await pointFor("/orbe/r/index.json", { "User-Agent": "orbe/0.13.0", "X-Orbe-Count": count });
+      expect(points[0]?.doubles, count).toEqual([200, Number(count)]);
+    }
+  });
+
+  test("an unknown, malformed, oversized or hostile header is kept as other, or as no count", async () => {
+    const env: [string, string[]][] = [
+      ["os=linux arch=x86_64 cmd=add ci=0 agent=claude-code", ["linux", "x86_64", "add", "0", "other"]],
+      ["os=Linux arch=arm64 cmd=test ci=true agent=", ["other", "other", "other", "other", "other"]],
+      ["os=linux", ["linux", "other", "other", "other", "other"]],
+      ["", ["other", "other", "other", "other", "other"]],
+      ["garbage", ["other", "other", "other", "other", "other"]],
+      ["os=linux os=macos arch=x86_64 cmd=add ci=0 agent=none", ["other", "x86_64", "add", "0", "none"]],
+      ["os=linux,arch=x86_64 cmd=add ci=0 agent=none", ["other", "other", "add", "0", "none"]],
+      ["os=linux  arch=x86_64\tcmd=add ci=0 agent=none", ["linux", "other", "other", "0", "none"]],
+      ["os==linux arch=x86_64 cmd=add ci=0 agent=none", ["other", "x86_64", "add", "0", "none"]],
+      ["__proto__=x constructor=y os=toString arch=x86_64 cmd=add ci=0 agent=none", ["other", "x86_64", "add", "0", "none"]],
+      ["os=<script>alert(1)</script> arch=../../etc cmd=add ci=0 agent=none", ["other", "other", "add", "0", "none"]],
+      ["os=linux arch=x86_64 cmd=add ci=0 agent=none email=me@example.com ip=203.0.113.7", ["linux", "x86_64", "add", "0", "none"]],
+      [`os=linux arch=x86_64 cmd=add ci=0 agent=none ${"x".repeat(200)}`, ["other", "other", "other", "other", "other"]],
+      [`os=linux arch=x86_64 cmd=add ci=0 agent=none pad=${"x".repeat(90)}`, ["other", "other", "other", "other", "other"]],
+    ];
+    for (const [header, blobs] of env) {
+      const points = await pointFor("/orbe/r/index.json", { "User-Agent": "orbe/0.13.0", "X-Orbe-Env": header });
+      expect(points, header).toHaveLength(1);
+      expect(points[0]?.blobs.slice(3), header).toEqual(blobs);
+      expect(JSON.stringify(points), header).not.toMatch(/example|203\.0|script|etc|x{10}|proto|constructor/);
+    }
+    for (const count of ["0", "5", "-1", "1.0", "01", "one", "1,1", "4".repeat(1000), "Infinity", "NaN", ""]) {
+      const points = await pointFor("/orbe/r/index.json", { "User-Agent": "orbe/0.13.0", "X-Orbe-Count": count });
+      expect(points[0]?.doubles, count).toEqual([200, 0]);
+    }
+  });
+
+  test("a repeated header is kept as other, or as no count", async () => {
+    const headers = new Headers({ "User-Agent": "orbe/0.13.0" });
+    headers.append("X-Orbe-Env", "os=linux arch=x86_64 cmd=add ci=0 agent=none");
+    headers.append("X-Orbe-Env", "os=linux arch=x86_64 cmd=add ci=0 agent=none");
+    headers.append("X-Orbe-Count", "1");
+    headers.append("X-Orbe-Count", "1");
+    const { points, dataset } = recorder();
+    const request = new Request(`${ORIGIN}/orbe/r/index.json`, { headers });
+    const response = (await worker.fetch(request, { ASSETS: assets(), REGISTRY_COUNT: dataset })) as Response;
+    expect(response.status).toBe(200);
+    expect(points[0]?.blobs.slice(3)).toEqual(["other", "other", "other", "other", "other"]);
+    expect(points[0]?.doubles).toEqual([200, 0]);
+  });
+
+  test("a bad header never changes the response", async () => {
+    for (const headers of [
+      { "X-Orbe-Env": "x".repeat(8000), "X-Orbe-Count": "9".repeat(8000) },
+      { "X-Orbe-Env": "os=linux arch=x86_64 cmd=add ci=0 agent=claude", "X-Orbe-Count": "1" },
+      {},
+    ]) {
+      const { dataset } = recorder();
+      const response = await get(`/orbe/r/files/${SHA}`, { "User-Agent": "orbe/0.13.0", ...headers }, { ASSETS: assets(), REGISTRY_COUNT: dataset });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+      expect(await response.text()).toBe(`body of /orbe/r/files/${SHA}`);
     }
   });
 
