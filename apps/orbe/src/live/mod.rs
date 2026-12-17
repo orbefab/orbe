@@ -277,7 +277,9 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
             let pixels: Vec<Option<u16>> = glass
                 .hex
                 .as_bytes()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|digits| {
                     std::str::from_utf8(digits)
                         .ok()

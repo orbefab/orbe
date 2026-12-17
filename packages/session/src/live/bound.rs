@@ -1086,7 +1086,7 @@ impl Open {
         let (_, engines) = self.screen_target(r)?;
         let glass = self.glass_of(&engines);
         let mut hex = String::with_capacity(glass.rgba.len());
-        for px in glass.rgba.chunks_exact(4) {
+        for px in glass.rgba.as_chunks::<4>().0 {
             if px[3] == 0 {
                 hex.push_str("----");
             } else {
