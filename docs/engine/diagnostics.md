@@ -320,9 +320,9 @@ The message is:
 {method} {host}{path} got {status}, breaking rule unmatched_route at {t_ps} ps, the first time
 ```
 
-`data` holds `host`, `method`, `path`, `rule` and `status`. `rule` is `unmatched_route`. `status` is 404 or 405.
+`data` holds `host`, `method`, `path`, `rule` and `status`. `rule` is `unmatched_route` for a `status` of 404 or 405, and `refused_request` for 400, 408, 417 or 501.
 
-A request the router answers with 404 or 405 breaks the rule. The same method, host and path warns once, at that first row's time, however many times it is requested again. A different path warns again, and so does a different method on the same path. A 405 is unmatched the same way a 404 is. A request that gets any other status does not warn.
+A request the router answers with 404 or 405 breaks `unmatched_route`. A request the router refuses before any route answers it breaks `refused_request`. That is 400 for a malformed head or a body cut short, 408 for one not finished within 60 s, 417 for an `Expect` other than `100-continue`, and 501 for a `Transfer-Encoding`, such as a chunked body. Its method, host and path are those read before the refusal, and each is empty when it was not. A connection that sent no byte before its 408 made no request, so it makes no row and does not warn. The same method, host and path warns once, at that first row's time, however many times it is requested again. A different path warns again, and so does a different method on the same path. A 405 is unmatched the same way a 404 is. A request that gets any other status does not warn.
 
 ## network.tls
 
@@ -365,6 +365,20 @@ The message is:
 `{part}` is `a station` when no one chip has the MAC. `data` holds `part` and `rule`. `rule` is `password`. `part` is the ref, or `null`.
 
 The rule is broken when a station leaves, or the access point drops it, with reason 15, a 4-way handshake timeout. The access point ignores each answer whose MIC is not under the network's `passphrase`, which is what a wrong password sends, so the station stops waiting for message 3 and leaves, as an ESP32 does, or the access point gives up first. One station warns once. An open network never breaks the rule.
+
+## network.unreachable
+
+Severity `warning`. Refs hold the chip whose station sent, when one chip has that station's MAC, and are empty otherwise. `t_ps` is the time of the first packet for that address.
+
+The message is:
+
+```text
+{part} sent to {ip}, which no host on the network answers, at {t_ps} ps, breaking rule unreachable, the first time; the router forwards nothing, so reach a server by a name in the network's hosts
+```
+
+`{part}` is `a station` when no one chip has the MAC. `data` holds `ip`, `part` and `rule`. `rule` is `unreachable`. `part` is the ref, or `null`.
+
+An `unreachable` row breaks the rule: an IPv4 packet for an address other than the router's, or an ARP request for one, which no host answers since the router is the only one. Multicast, broadcast and a packet from 0.0.0.0 do not. One address warns once, at that first row's time, whichever station sends. A second address warns on its own.
 
 ## solver.singular
 

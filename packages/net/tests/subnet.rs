@@ -11,6 +11,7 @@ use common::{
 use orbe_model::Time;
 use orbe_model::air::{AirFrame, Ofdm, Preamble, Rate};
 use orbe_net::{Config, Mac, Network, Security, Subnet};
+use std::net::Ipv4Addr;
 
 fn run(script: Script, until: Time, mut net: Network) -> Air {
     let mut air = Air::new(script);
@@ -656,4 +657,65 @@ fn waking_station_delivers_held_frames_before_later_queued_frames() {
         ms(40.0).as_ps()
     );
     assert_eq!(drops(&air), vec![expected.as_str(); 8]);
+}
+
+// A station with a static address, which never asks for a lease, has joined once it sends from
+// it. A datagram or an ARP request for an address no host answers gets an `unreachable` row,
+// since the router forwards nothing. A probe, a multicast and the router's own address do not.
+// The router once dropped each with no row, and a static station never read as joined.
+#[test]
+fn a_static_station_joins_and_a_packet_past_the_router_is_unreachable() {
+    let mine = [192, 168, 1, 50];
+    let script = Script::default()
+        .send(ms(10.0), common::auth(0, 1))
+        .send(ms(20.0), common::assoc(common::SSID, None))
+        .send(
+            ms(25.0),
+            clear(STA, Mac::BROADCAST, &lan::arp_request([0; 4], mine)),
+        )
+        .send(
+            ms(30.0),
+            clear(STA, Mac::BROADCAST, &lan::arp_request(mine, ROUTER)),
+        )
+        .send(
+            ms(40.0),
+            clear(STA, BSSID, &lan::udp(mine, 4000, [8, 8, 8, 8], 53, b"q")),
+        )
+        .send(
+            ms(45.0),
+            clear(
+                STA,
+                BSSID,
+                &lan::udp(mine, 5353, [224, 0, 0, 251], 5353, b"m"),
+            ),
+        )
+        .send(
+            ms(50.0),
+            clear(
+                STA,
+                Mac::BROADCAST,
+                &lan::arp_request(mine, [192, 168, 1, 60]),
+            ),
+        );
+    let mut net = network(Security::Open);
+    let mut air = Air::new(script);
+    air.run_through(&mut net, ms(60.0));
+    assert_eq!(net.joined().ip(STA), Some(Ipv4Addr::from(mine)));
+    let rows: Vec<_> = (air.rows_seen().into_iter())
+        .filter(|row| row.contains("static_ip") || row.contains("unreachable"))
+        .map(|row| {
+            row.split_once(r#""event":"#)
+                .expect("an event")
+                .1
+                .to_string()
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            r#""static_ip","sta":"00:0d:93:82:36:3a","ip":"192.168.1.50"}"#,
+            r#""unreachable","sta":"00:0d:93:82:36:3a","ip":"8.8.8.8"}"#,
+            r#""unreachable","sta":"00:0d:93:82:36:3a","ip":"192.168.1.60"}"#,
+        ]
+    );
 }

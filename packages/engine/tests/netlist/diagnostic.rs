@@ -228,6 +228,11 @@ fn samples() -> Vec<Diagnostic> {
             at: Time::from_ps(14_000),
             part: None,
         },
+        Diagnostic::NetworkUnreachable {
+            at: Time::from_ps(15_000),
+            part: Some("#board".parse().unwrap()),
+            ip: "8.8.8.8".into(),
+        },
     ]
 }
 
@@ -321,9 +326,15 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(8_000)));
         } else if code == "mosfet.body_diode" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(9_500)));
-        } else if let Some(i) = ["network.http", "network.tls", "network.dns", "network.join"]
-            .iter()
-            .position(|network| *network == code)
+        } else if let Some(i) = [
+            "network.http",
+            "network.tls",
+            "network.dns",
+            "network.join",
+            "network.unreachable",
+        ]
+        .iter()
+        .position(|network| *network == code)
         {
             assert_eq!(
                 diagnostic.at(),
@@ -506,6 +517,22 @@ fn refs_and_time_follow_the_variant() {
     assert_eq!(
         join,
         r##"{"code":"network.join","severity":"warning","refs":[],"t_ps":14000,"message":"a station failed the WPA2 handshake with reason 15 at 14000 ps, breaking rule password, the first time; the password the sketch passes to WiFi.begin is not the access point's","data":{"part":null,"rule":"password"}}"##
+    );
+    let unreachable = serde_json::to_string(by_code(&found, "network.unreachable")).unwrap();
+    assert_eq!(
+        unreachable,
+        r##"{"code":"network.unreachable","severity":"warning","refs":["#board"],"t_ps":15000,"message":"#board sent to 8.8.8.8, which no host on the network answers, at 15000 ps, breaking rule unreachable, the first time; the router forwards nothing, so reach a server by a name in the network's hosts","data":{"ip":"8.8.8.8","part":"#board","rule":"unreachable"}}"##
+    );
+    let refused = Diagnostic::NetworkHttp {
+        at: Time::from_ps(16_000),
+        method: "POST".into(),
+        host: "plain.orbe.test".into(),
+        path: "/readings".into(),
+        status: 501,
+    };
+    assert_eq!(
+        serde_json::to_string(&refused).unwrap(),
+        r##"{"code":"network.http","severity":"warning","refs":[],"t_ps":16000,"message":"POST plain.orbe.test/readings got 501, breaking rule refused_request at 16000 ps, the first time","data":{"host":"plain.orbe.test","method":"POST","path":"/readings","rule":"refused_request","status":501}}"##
     );
 }
 

@@ -835,7 +835,8 @@ pub enum Diagnostic {
     RatingTemperature(TemperatureExcursion),
     /// A MOSFET was reverse-biased past its body diode's forward voltage, which the model omits.
     MosfetBodyDiode(BodyDiodeExcursion),
-    /// An HTTP request got 404 or 405. Once per method, host and path.
+    /// An HTTP request got 404 or 405, which no route matched, or 400, 408, 417 or 501, which
+    /// the router refused before a route could answer. Once per method, host and path.
     NetworkHttp {
         at: Time,
         method: String,
@@ -855,6 +856,14 @@ pub enum Diagnostic {
     /// A station or the access point gave up the WPA2 handshake with reason 15, because no
     /// answer of the station's carried a MIC under the network's passphrase. Once per station.
     NetworkJoin { at: Time, part: Option<Ref> },
+    /// A station sent to an address no host on the network answers, which the router drops,
+    /// since it forwards nothing. Once per address. `part` is the chip whose MAC the station
+    /// is, when one chip has it.
+    NetworkUnreachable {
+        at: Time,
+        part: Option<Ref>,
+        ip: String,
+    },
 }
 
 /// Which record kind [`Diagnostic::ChipLinkUnsupported`] could not route faithfully, or
@@ -1116,6 +1125,7 @@ impl Diagnostic {
             Diagnostic::NetworkTls { .. } => "network.tls",
             Diagnostic::NetworkDns { .. } => "network.dns",
             Diagnostic::NetworkJoin { .. } => "network.join",
+            Diagnostic::NetworkUnreachable { .. } => "network.unreachable",
         }
     }
 
@@ -1141,7 +1151,8 @@ impl Diagnostic {
             | Diagnostic::NetworkHttp { .. }
             | Diagnostic::NetworkTls { .. }
             | Diagnostic::NetworkDns { .. }
-            | Diagnostic::NetworkJoin { .. } => Severity::Warning,
+            | Diagnostic::NetworkJoin { .. }
+            | Diagnostic::NetworkUnreachable { .. } => Severity::Warning,
             Diagnostic::NetlistSyntax { .. }
             | Diagnostic::NetlistVersion { .. }
             | Diagnostic::NetlistName { .. }
@@ -1227,7 +1238,8 @@ impl Diagnostic {
             Diagnostic::NetworkHttp { at, .. }
             | Diagnostic::NetworkTls { at, .. }
             | Diagnostic::NetworkDns { at, .. }
-            | Diagnostic::NetworkJoin { at, .. } => Some(*at),
+            | Diagnostic::NetworkJoin { at, .. }
+            | Diagnostic::NetworkUnreachable { at, .. } => Some(*at),
             Diagnostic::NetlistSyntax { .. }
             | Diagnostic::NetlistVersion { .. }
             | Diagnostic::NetlistName { .. }
@@ -1314,9 +1326,9 @@ impl Diagnostic {
             Diagnostic::RatingTemperature(excursion) => vec![excursion.part.clone()],
             Diagnostic::MosfetBodyDiode(excursion) => vec![excursion.part.clone()],
             Diagnostic::NetworkHttp { .. } | Diagnostic::NetworkTls { .. } => Vec::new(),
-            Diagnostic::NetworkDns { part, .. } | Diagnostic::NetworkJoin { part, .. } => {
-                part.iter().cloned().collect()
-            }
+            Diagnostic::NetworkDns { part, .. }
+            | Diagnostic::NetworkJoin { part, .. }
+            | Diagnostic::NetworkUnreachable { part, .. } => part.iter().cloned().collect(),
         }
     }
 
@@ -2635,7 +2647,8 @@ impl Diagnostic {
                 path,
                 status,
             } => format!(
-                "{method} {host}{path} got {status}, breaking rule unmatched_route at {} ps, the first time",
+                "{method} {host}{path} got {status}, breaking rule {} at {} ps, the first time",
+                http_rule(*status),
                 at.as_ps()
             ),
             Diagnostic::NetworkTls { at, host } => format!(
@@ -2649,6 +2662,11 @@ impl Diagnostic {
             ),
             Diagnostic::NetworkJoin { at, part } => format!(
                 "{} failed the WPA2 handshake with reason 15 at {} ps, breaking rule password, the first time; the password the sketch passes to WiFi.begin is not the access point's",
+                part.as_ref().map_or("a station".to_string(), namer),
+                at.as_ps()
+            ),
+            Diagnostic::NetworkUnreachable { at, part, ip } => format!(
+                "{} sent to {ip}, which no host on the network answers, at {} ps, breaking rule unreachable, the first time; the router forwards nothing, so reach a server by a name in the network's hosts",
                 part.as_ref().map_or("a station".to_string(), namer),
                 at.as_ps()
             ),
@@ -2994,7 +3012,7 @@ impl Diagnostic {
                 "host": host,
                 "method": method,
                 "path": path,
-                "rule": "unmatched_route",
+                "rule": http_rule(*status),
                 "status": status,
             }),
             Diagnostic::NetworkTls { host, .. } => serde_json::json!({
@@ -3009,6 +3027,11 @@ impl Diagnostic {
             Diagnostic::NetworkJoin { part, .. } => serde_json::json!({
                 "part": part.as_ref().map(ToString::to_string),
                 "rule": "password",
+            }),
+            Diagnostic::NetworkUnreachable { part, ip, .. } => serde_json::json!({
+                "ip": ip,
+                "part": part.as_ref().map(ToString::to_string),
+                "rule": "unreachable",
             }),
         }
     }
@@ -3236,6 +3259,15 @@ fn frequency_text(hz: u32) -> String {
         format!("{} kHz", significant_text(hz / 1e3))
     } else {
         format!("{} Hz", significant_text(hz))
+    }
+}
+
+/// The rule a `network.http` status breaks: `unmatched_route` for 404 and 405, which no route
+/// matched, and `refused_request` for a request the router refused before routing it.
+fn http_rule(status: u16) -> &'static str {
+    match status {
+        404 | 405 => "unmatched_route",
+        _ => "refused_request",
     }
 }
 

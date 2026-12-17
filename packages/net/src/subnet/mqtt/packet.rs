@@ -58,6 +58,9 @@ pub(crate) enum ClientPacket {
     ConnectBadProtocolLevel,
     /// CONNECT with zero-length ClientId and CleanSession = 0 (`[MQTT-3.1.3-8]`).
     ConnectIdentifierRejected,
+    /// CONNECT with a ClientId and CleanSession = 0, which asks for a session kept across
+    /// connections (Section 3.1.2.4). The broker keeps none.
+    ConnectPersistentSession,
     Publish(PublishPacket),
     PubAck {
         packet_id: u16,
@@ -310,6 +313,9 @@ fn parse_connect(mut body: &[u8]) -> Result<ClientPacket, ()> {
     // `[MQTT-3.1.3-7]` and `[MQTT-3.1.3-8]`.
     if client_id.is_empty() && !clean_session {
         return Ok(ClientPacket::ConnectIdentifierRejected);
+    }
+    if !clean_session {
+        return Ok(ClientPacket::ConnectPersistentSession);
     }
 
     Ok(ClientPacket::Connect(ConnectPacket {

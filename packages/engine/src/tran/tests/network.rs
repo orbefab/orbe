@@ -309,6 +309,18 @@ fn a_network_field_out_of_its_rule_names_what_is_allowed() {
             "{\"ssid\":\"orbe\",\"bssid\":\"02:6f:72:62:65:01\",\"channel\":6,\"mqtt\":{\"host\":\"mqtt.test\",\"retained\":{\"a\\u0000b\":\"off\"}}}",
             "schema mismatch at `network` (`a\u{0}b` is not a retained topic; a retained topic is non-empty and has no `+`, `#` or NUL at line 1 column 336)",
         ),
+        (
+            r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"mqtt":{"host":"mqtt.test","retained":{"cmd/relay":""}}}"#,
+            "schema mismatch at `network` (`cmd/relay` has an empty retained payload, which retains nothing; give it a payload or leave the topic out at line 1 column 334)",
+        ),
+        (
+            r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"hosts":{"app.test":{"routes":{"GET /ok":{"status":204,"body":"gone"}}}}}"#,
+            "schema mismatch at `network` (`GET /ok` has status 204 and a body, which that status never sends; leave out `body` and `json` at line 1 column 351)",
+        ),
+        (
+            r#"{"ssid":"orbe","bssid":"02:6f:72:62:65:01","channel":6,"hosts":{"app.test":{"routes":{"GET /ok":{"status":304,"json":null}}}}}"#,
+            "schema mismatch at `network` (`GET /ok` has status 304 and a body, which that status never sends; leave out `body` and `json` at line 1 column 349)",
+        ),
     ];
     for (network, message) in cases {
         assert_eq!(refuse(network), message);
@@ -316,14 +328,14 @@ fn a_network_field_out_of_its_rule_names_what_is_allowed() {
 }
 
 #[test]
-fn a_host_and_a_broker_in_the_netlist_resolve_and_keep_an_empty_body() {
+fn a_host_and_a_broker_in_the_netlist_resolve() {
     let network = r#", "network": {
         "ssid": "orbe", "bssid": "02:6f:72:62:65:01", "channel": 6,
         "hosts": {
             "Plain.Orbe.Test": {"routes": {"GET /config": {"json": {"interval_s": 5}}}},
             "api.orbe.test": {"tls": true, "routes": {"POST /readings": {"status": 201, "body": "ok"}}}
         },
-        "mqtt": {"host": "mqtt.orbe.test", "retained": {"cmd/relay": "off", "empty": ""}}
+        "mqtt": {"host": "mqtt.orbe.test", "retained": {"cmd/relay": "off"}}
     }"#;
     let netlist = circuit(1, 1, network);
     let config = netlist.network().unwrap();
@@ -335,10 +347,6 @@ fn a_host_and_a_broker_in_the_netlist_resolve_and_keep_an_empty_body() {
     assert_eq!(
         mqtt.retained.get("cmd/relay").map(Vec::as_slice),
         Some(&b"off"[..])
-    );
-    assert_eq!(
-        mqtt.retained.get("empty").map(Vec::as_slice),
-        Some(&b""[..])
     );
 }
 

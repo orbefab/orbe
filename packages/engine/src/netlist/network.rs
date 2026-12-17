@@ -239,6 +239,15 @@ fn hosts(mut config: Config, hosts: &BTreeMap<String, WireHost>) -> Result<Confi
             if !(100..=599).contains(&route.status) {
                 return Err("`status` is 100 to 599".to_string());
             }
+            // RFC 9110 6.4.1: a 1xx, 204 or 304 response has no content, so a body given
+            // for one would never be sent.
+            let bodiless = route.status < 200 || matches!(route.status, 204 | 304);
+            if bodiless && (route.body.is_some() || !matches!(route.json, JsonBody::Absent)) {
+                return Err(format!(
+                    "`{key}` has status {} and a body, which that status never sends; leave out `body` and `json`",
+                    route.status
+                ));
+            }
             let body = route_body(route)?;
             built = built.route(method, path, HttpRoute::new(route.status, body));
         }
@@ -315,6 +324,13 @@ fn broker(config: Config, mqtt: &WireMqtt) -> Result<Config, String> {
         if topic.is_empty() || topic.contains(['+', '#', '\0']) {
             return Err(format!(
                 "`{topic}` is not a retained topic; a retained topic is non-empty and has no `+`, `#` or NUL"
+            ));
+        }
+        // MQTT 3.1.1 3.3.1.3: a retained message with no payload clears the topic, so the
+        // broker would keep nothing for it.
+        if payload.is_empty() {
+            return Err(format!(
+                "`{topic}` has an empty retained payload, which retains nothing; give it a payload or leave the topic out"
             ));
         }
         built

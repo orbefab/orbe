@@ -39,6 +39,9 @@ pub enum MqttDisconnReason {
     KeepAliveTimeout,
     /// Another client completed CONNECT with the same ClientId (`"takeover"`).
     Takeover,
+    /// The client's CONNECT asked for a session kept across connections, CleanSession 0, which
+    /// the broker does not keep (`"persistent_session"`).
+    PersistentSession,
 }
 
 /// What happened. `sta` is a station's address, or `ff:ff:ff:ff:ff:ff` for a frame to every
@@ -119,6 +122,19 @@ pub enum Event {
         sta: Mac,
         name: String,
     },
+    /// The router dropped an ARP Request or an IPv4 datagram from the station for `ip`, an
+    /// address no host on the network answers. The router answers its own address and forwards
+    /// nothing.
+    Unreachable {
+        sta: Mac,
+        ip: Ipv4Addr,
+    },
+    /// A station that never took a lease sent from `ip`, a host address of the subnet, so it
+    /// holds that address as one its firmware set, and has joined with it.
+    StaticIp {
+        sta: Mac,
+        ip: Ipv4Addr,
+    },
     /// The router's SNTP server sent the station the time, `utc_ms` milliseconds from
     /// 1970-01-01T00:00:00Z, rounded down.
     Sntp {
@@ -197,6 +213,8 @@ impl Event {
             | Event::DhcpNak { sta, .. }
             | Event::Dns { sta, .. }
             | Event::NxDomain { sta, .. }
+            | Event::Unreachable { sta, .. }
+            | Event::StaticIp { sta, .. }
             | Event::Sntp { sta, .. }
             | Event::MqttConn { sta, .. }
             | Event::MqttSub { sta, .. }
@@ -226,6 +244,7 @@ impl Row {
             MqttDisconnReason::PacketTooLarge => "packet_too_large",
             MqttDisconnReason::KeepAliveTimeout => "keep_alive_timeout",
             MqttDisconnReason::Takeover => "takeover",
+            MqttDisconnReason::PersistentSession => "persistent_session",
         };
         let _ = match &self.event {
             Event::Up => write!(out, "\"ap_up\""),
@@ -287,6 +306,12 @@ impl Row {
                 "\"nxdomain\",\"sta\":\"{sta}\",\"name\":\"{}\"",
                 json_text(name)
             ),
+            Event::Unreachable { sta, ip } => {
+                write!(out, "\"unreachable\",\"sta\":\"{sta}\",\"ip\":\"{ip}\"")
+            }
+            Event::StaticIp { sta, ip } => {
+                write!(out, "\"static_ip\",\"sta\":\"{sta}\",\"ip\":\"{ip}\"")
+            }
             Event::Sntp { sta, utc_ms } => write!(
                 out,
                 "\"sntp\",\"sta\":\"{sta}\",\"sent\":\"{}\"",
@@ -574,6 +599,7 @@ mod tests {
             (MqttDisconnReason::PacketTooLarge, "packet_too_large"),
             (MqttDisconnReason::KeepAliveTimeout, "keep_alive_timeout"),
             (MqttDisconnReason::Takeover, "takeover"),
+            (MqttDisconnReason::PersistentSession, "persistent_session"),
         ] {
             assert_eq!(
                 json(Event::MqttDisconn { sta: STA, reason }),
