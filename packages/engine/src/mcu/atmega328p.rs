@@ -191,10 +191,11 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 /// its bursts as records: every part on its `SCK`, its `MOSI` and the chip select of each target
 /// on that `SCK` is one of those targets, or a resistor that feeds an LED to the chip's own
 /// `VCC` or `GND` with nothing else between them, each target's `D0` is on `MOSI` and none
-/// drives `MISO`, each chip select is one port pin of its own, and each target reads its highs
-/// and lows on the chip's own supply. Any other part on those nets, such as a part that reads
-/// the edges, another resistor or another pin of the chip, keeps the edges, and so does a target
-/// on another supply.
+/// drives `MISO`, each chip select is one port pin of its own, and each target reads on the
+/// chip's own ground, and on the chip's own supply reads its highs and lows. A target on another
+/// supply takes the records too, held to their levels at each record's end. Any other part on
+/// those nets, such as a part that reads the edges, another resistor or another pin of the chip,
+/// keeps the edges.
 pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
     for k in 0..actives.len() {
         let Some(cs) = record_bus(netlist, actives, k) else {
@@ -300,8 +301,12 @@ fn record_bus(netlist: &Netlist, actives: &[Chip], k: usize) -> Option<Vec<usize
     Some(cs)
 }
 
-/// Whether `target` reads each of `outputs`' highs as high and lows as low, on the same supply
-/// and ground, through the pin's leakage to both rails, as the record's level check does.
+/// Whether `target` can take records from each of `outputs` on its own ground. On the chip's
+/// own supply it must read each high as high and each low as low, through the pin's leakage to
+/// both rails, as the record's level check does. On another supply the levels hang on two rails
+/// the run sets, so the record's level check alone holds them at each record's end, as
+/// `active/route.rs` says: a taker that would not read a level does not take the record, and a
+/// level past its input rating warns.
 fn reads_levels(outputs: &[Output], used: [usize; 3], target: &Chip) -> bool {
     let Some(input) = target.takes.levels else {
         return true;
@@ -312,12 +317,10 @@ fn reads_levels(outputs: &[Output], used: [usize; 3], target: &Chip) -> bool {
         let (up, down) = (1.0 / output.high.resistance, 1.0 / output.low.resistance);
         let high = (up + leak) / (up + 2.0 * leak);
         let low = leak / (down + 2.0 * leak);
-        input.vcc == output.vcc
-            && input.gnd == output.gnd
+        input.gnd == output.gnd
             && output.high.drop == 0.0
             && output.low.drop == 0.0
-            && high > input.high
-            && low <= input.low
+            && (input.vcc != output.vcc || (high > input.high && low <= input.low))
     })
 }
 

@@ -9,8 +9,8 @@ use super::active::{US, resistor, scripted};
 use super::avr::{FUSES, MHZ_16, atmega, stepped_board};
 use super::fixtures::open;
 use crate::active::script::{self, Taken};
-use crate::active::{self, Core, Floor, InputLevels, SpiTarget};
-use crate::diagnostic::Diagnostic;
+use crate::active::{self, Core, SpiTarget};
+use crate::diagnostic::{Diagnostic, LinkLimit};
 use crate::logic::Level;
 use crate::name::Ref;
 use crate::netlist::Netlist;
@@ -222,33 +222,49 @@ fn another_pin_of_the_chip_on_sck_keeps_the_edges() {
     assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
 }
 
+/// An `st7789` on a 3.3 V supply beside the 5 V chip takes the records, as a 3.3 V display
+/// wired to a Nano's `3V3` does. The 5 V highs on `SCLK` and `DIN` pass the panel's input
+/// rating, so each of those lines warns. Once a target on another supply kept every byte on its
+/// edges, an analog solve for each, which took minutes for one frame.
 #[test]
-fn a_target_on_another_supply_keeps_the_edges() {
+fn a_panel_on_another_supply_takes_the_records_and_warns_past_its_rating() {
     let supply = r#"{ "name": "v2", "kind": "voltage_source", "pins": { "p": "v33", "n": "gnd" },
           "voltage": { "value": 3.3, "unit": "V" } }"#;
-    let parts = [resistor("rrx", "rx", "gnd", 1000.0), supply.to_string()];
+    let panel = r#"{ "name": "lcd1", "kind": "st7789",
+          "pins": { "VCC": "v33", "GND": "gnd", "CS": "pb2", "SCLK": "pb5", "DIN": "pb3",
+                    "DC": "pb1", "RST": "v33", "BL": "v33" },
+          "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                               "high": { "value": 0.7, "unit": "1" } },
+          "ratings": { "rail_margin": { "value": 0.3, "unit": "V" },
+                       "supply_voltage": { "value": 4.6, "unit": "V" } } }"#;
     let netlist = stepped_board(
         BURST_STOP,
         US,
-        &["rx", "v33"],
-        &parts,
+        &["v33"],
+        &[supply.to_string(), panel.to_string()],
         atmega("vcc", SPI_BURST, MHZ_16, FUSES),
     );
-    let mut target = target(&netlist);
-    let levels = |vcc: &str| InputLevels {
-        vcc: net(&netlist, vcc),
-        gnd: net(&netlist, "gnd"),
-        low: 0.3,
-        high: 0.7,
-        rail_margin: None,
-        floor: Floor::Rated,
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.warnings.clear();
+    session.advance_to(Time::from_ps(BURST_STOP));
+    let mut diagnostics = Vec::new();
+    let trace = session.outcome(&mut diagnostics).trace.unwrap();
+    assert!(
+        edges(&trace, "PB5").len() <= 1,
+        "SCK holds: the bytes went as records"
+    );
+    let warned = |net: &str, limit: LinkLimit| {
+        diagnostics.iter().any(|diagnostic| {
+            matches!(diagnostic, Diagnostic::ChipLinkLevels(levels)
+                if levels.limit == limit && levels.net.to_string() == net)
+        })
     };
-    for (vcc, records) in [("vcc", true), ("v33", false)] {
-        target.takes.levels = Some(levels(vcc));
-        let mut session = open(&netlist, vec![target.clone()], BUDGET);
-        session.warnings.clear();
-        let (taken, _, _) = finish(session, BURST_STOP);
-        assert_eq!(!taken.is_empty(), records, "{vcc}: {taken:?}");
+    for net in ["#net.pb3", "#net.pb5"] {
+        assert!(warned(net, LinkLimit::Max), "{net} warns: {diagnostics:?}");
+        assert!(
+            !warned(net, LinkLimit::Vih),
+            "{net} reads its high: {diagnostics:?}"
+        );
     }
 }
 
