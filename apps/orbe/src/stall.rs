@@ -214,13 +214,14 @@ impl Watch {
                 let now = now();
                 let away = now.saturating_duration_since(looked).saturating_sub(LOOK);
                 looked = now;
-                let sched = read
-                    .lock()
-                    .ok()
-                    .and_then(|thread| thread.as_ref().and_then(Thread::sched))
-                    .map(|sched| percent.map_or(sched, |percent| share(sched, percent)));
                 let found = match seen.lock() {
                     Ok(mut slot) => slot.as_mut().map(|run| {
+                        // Read only while a run is armed, so an idle session reads nothing.
+                        let sched = read
+                            .lock()
+                            .ok()
+                            .and_then(|thread| thread.as_ref().and_then(Thread::sched))
+                            .map(|sched| percent.map_or(sched, |percent| share(sched, percent)));
                         let stalled = run.look(now, away, sched);
                         let look = judge(&stalled);
                         let first = look == Look::Starved && !run.said_starved;
