@@ -710,7 +710,8 @@ fn orbe_with_env(dir: &std::path::Path, args: &[&str], envs: &[(&str, &str)]) ->
         .env_remove("ORBE_TEST_SLICE_WALL")
         .env_remove("ORBE_TEST_STALL")
         .env_remove("ORBE_TEST_HANG_SLEEPS")
-        .env_remove("ORBE_TEST_CPU_SHARE");
+        .env_remove("ORBE_TEST_CPU_SHARE")
+        .env_remove("ORBE_TEST_CPU_SHARE_FOR");
     for (key, value) in envs {
         command.env(key, value);
     }
@@ -1045,6 +1046,33 @@ fn a_starved_slow_slice_ends_at_the_steps_own_limit() {
     );
     assert!(!run.stdout.contains("orbe bug"), "{}", run.stdout);
     assert!(!run.stdout.contains("cannot tell"), "{}", run.stdout);
+}
+
+/// A slice of 4.5 s against a 1 s limit and its 2 s grace, on a machine that gives the process
+/// two fifths of its time for the first 3.3 s of the step and all of it after. The slice is
+/// starved at 3 s, then works more than half its time, and needs less than 3 s of processor
+/// time. It stays starved until it has worked 3 s, so it finishes and the test passes.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_starved_slice_the_machine_frees_up_is_never_called_stuck() {
+    let dir = project("open\nstep 1ms\nexpect no diagnostics\n");
+    let run = orbe_with_env(
+        dir.path(),
+        &["test", "--step-timeout", "1s"],
+        &[
+            ("ORBE_TEST_SLICE_WALL", "4500ms"),
+            ("ORBE_TEST_CPU_SHARE", "40"),
+            ("ORBE_TEST_CPU_SHARE_FOR", "3300ms"),
+        ],
+    );
+    assert!(!run.stdout.contains("orbe bug"), "{}", run.stdout);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr
+            .contains("tests/a.test:2: step 1ms: at t=0s the step finished no 1 ms slice in "),
+        "{}",
+        run.stderr
+    );
 }
 
 /// `blocks/uno-button-led` with a 10 kohm pull-up from 5V to D6. D6 is the comparator's `AIN0`,

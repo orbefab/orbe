@@ -11,8 +11,10 @@
 //! time since its last slice on a processor, and spent the rest waiting for one. A thread
 //! blocked at no processor time waits for none, so it is stuck. A starved run goes on until it
 //! has worked as much processor time as it would have had by the limit on an idle machine, and
-//! is stuck then. Only Linux says how long a thread waited for a processor. Elsewhere no run is
-//! starved, and the wall clock alone judges.
+//! is stuck then. It stays starved when the machine gives it its time back, so it never ends
+//! before it has worked that long, unless it then spends most of its time neither working nor
+//! waiting for a processor, as a blocked thread does. Only Linux says how long a thread waited
+//! for a processor. Elsewhere no run is starved, and the wall clock alone judges.
 
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -48,6 +50,8 @@ pub(crate) struct Stalled {
     pub running: Duration,
     pub quiet: Duration,
     pub sched: Option<Sched>,
+    /// An earlier look judged this slice starved.
+    pub was_starved: bool,
 }
 
 impl Stalled {
@@ -67,14 +71,22 @@ impl Stalled {
 
     /// What a run is once its wall-time limit is `due`. By then it would have worked `work` of
     /// processor time on an idle machine. A run that was not starved is stuck at the limit. A
-    /// starved one goes on until it works `work`.
+    /// starved one stays starved, even once the machine gives it its time back, until it works
+    /// `work`. It is stuck sooner only once it spends most of its time neither working nor
+    /// waiting for a processor, as a blocked thread does.
     pub(crate) fn judge(&self, due: bool, work: Duration) -> Look {
+        let starved = if self.was_starved {
+            self.sched
+                .is_some_and(|sched| sched.ran + sched.waited >= sched.over / 2)
+        } else {
+            self.starved()
+        };
         if !due {
             Look::Going
-        } else if !self.starved() || self.sched.is_some_and(|sched| sched.ran >= work) {
-            Look::End(Why::Stuck)
-        } else {
+        } else if starved && self.sched.is_some_and(|sched| sched.ran < work) {
             Look::Starved
+        } else {
+            Look::End(Why::Stuck)
         }
     }
 
@@ -149,7 +161,12 @@ struct Running {
     /// What the engine's thread had done, at a look, and that look's time, from the first look
     /// after the last slice. The watch reads it, so a slice costs no read.
     since: Option<(Sched, Instant, u64)>,
+    /// A look judged the current slice starved. A new slice clears it.
+    starved: bool,
     said_starved: bool,
+    /// In a debug build, the engine's totals as read and as counted at the look its
+    /// `ORBE_TEST_CPU_SHARE` ended.
+    lifted: Option<(Sched, Sched)>,
 }
 
 impl Running {
@@ -165,6 +182,7 @@ impl Running {
         }
         if self.since.is_none_or(|(_, _, beats)| beats != self.beats) {
             self.since = sched.map(|sched| (sched, now, self.beats));
+            self.starved = false;
         }
         let sched = match (sched, self.since) {
             (Some(now_sched), Some((then, at, _))) => Some(Sched {
@@ -180,7 +198,37 @@ impl Running {
             running: now.saturating_duration_since(self.started),
             quiet: now.saturating_duration_since(self.beat),
             sched,
+            was_starved: self.starved,
         }
+    }
+
+    /// Keeps what a look found, so a slice judged starved stays starved until it ends. True the
+    /// first time the run is starved, when the watch says so.
+    fn saw(&mut self, look: Look) -> bool {
+        let starved = look == Look::Starved;
+        self.starved |= starved;
+        let first = starved && !self.said_starved;
+        self.said_starved |= starved;
+        first
+    }
+
+    /// The engine's totals `sched` at `now` as a machine `busy` with other work leaves them.
+    fn busy(&mut self, sched: Sched, busy: Busy, now: Instant) -> Sched {
+        if let Some((read, counted)) = self.lifted {
+            return Sched {
+                ran: counted.ran + sched.ran.saturating_sub(read.ran),
+                waited: counted.waited + sched.waited.saturating_sub(read.waited),
+                over: sched.over,
+            };
+        }
+        let counted = share(sched, busy.percent);
+        if busy
+            .lasts
+            .is_some_and(|lasts| now.saturating_duration_since(self.started) >= lasts)
+        {
+            self.lifted = Some((sched, counted));
+        }
+        counted
     }
 }
 
@@ -206,7 +254,7 @@ impl Watch {
         let engine: Arc<Mutex<Option<Thread>>> = Arc::new(Mutex::new(None));
         let seen = Arc::clone(&running);
         let read = Arc::clone(&engine);
-        let percent = cpu_share();
+        let busy = busy();
         let _ = thread::Builder::new().spawn(move || {
             let mut looked = now();
             loop {
@@ -221,11 +269,10 @@ impl Watch {
                             .lock()
                             .ok()
                             .and_then(|thread| thread.as_ref().and_then(Thread::sched))
-                            .map(|sched| percent.map_or(sched, |percent| share(sched, percent)));
+                            .map(|sched| busy.map_or(sched, |busy| run.busy(sched, busy, now)));
                         let stalled = run.look(now, away, sched);
                         let look = judge(&stalled);
-                        let first = look == Look::Starved && !run.said_starved;
-                        run.said_starved |= first;
+                        let first = run.saw(look);
                         (stalled, look, first)
                     }),
                     Err(_) => return,
@@ -260,7 +307,9 @@ impl Watch {
                 beat: now,
                 beats: 0,
                 since: None,
+                starved: false,
                 said_starved: false,
+                lifted: None,
             });
         }
     }
@@ -344,16 +393,30 @@ fn share(sched: Sched, percent: u32) -> Sched {
     }
 }
 
+/// A machine busy with other work, as a debug build's seams set it.
+#[derive(Clone, Copy)]
+struct Busy {
+    /// The percent of the engine's processor time the watch counts.
+    percent: u32,
+    /// How long into a run the machine stays busy. After that it gives the run all its time.
+    lasts: Option<Duration>,
+}
+
 /// In a debug build, `ORBE_TEST_CPU_SHARE`, the percent of the engine's processor time the watch
 /// counts, with the rest counted as a wait for a processor, as on a machine busy with other
-/// work. A release build has none.
-fn cpu_share() -> Option<u32> {
+/// work. `ORBE_TEST_CPU_SHARE_FOR` is the wall time into each run that the share lasts, after
+/// which the watch counts all of it. A release build has neither.
+fn busy() -> Option<Busy> {
     #[cfg(debug_assertions)]
     {
-        std::env::var("ORBE_TEST_CPU_SHARE")
+        let percent = std::env::var("ORBE_TEST_CPU_SHARE")
             .ok()
             .and_then(|text| text.parse::<u32>().ok())
-            .filter(|share| *share <= 100)
+            .filter(|share| *share <= 100)?;
+        Some(Busy {
+            percent,
+            lasts: test_duration("ORBE_TEST_CPU_SHARE_FOR").map(wall),
+        })
     }
     #[cfg(not(debug_assertions))]
     {
@@ -448,7 +511,9 @@ mod tests {
             beat: at,
             beats: 0,
             since: None,
+            starved: false,
             said_starved: false,
+            lifted: None,
         }
     }
 
@@ -554,6 +619,89 @@ mod tests {
         );
         // Half its time on a processor is enough to be told stuck at the limit.
         assert_eq!(stalled(15.0, 15.0).judge(true, work), Look::End(Why::Stuck));
+    }
+
+    /// A slice judged starved at its limit stays starved when the machine gives it its time
+    /// back, though it then works more than half its time, until it has worked the limit's
+    /// processor time.
+    #[test]
+    fn a_starved_slice_stays_starved_until_it_works_the_limit() {
+        let work = secs(4.0);
+        let start = now();
+        let mut running = run(start);
+        running.look(start, Duration::ZERO, sched(0.0, 0.0));
+        // A third of the processor for 4 s.
+        let stalled = running.look(start + secs(4.0), Duration::ZERO, sched(1.3, 2.7));
+        assert_eq!(stalled.judge(true, work), Look::Starved);
+        assert!(running.saw(Look::Starved), "said the first time");
+        // The machine frees up: 1.7 s more at full speed is past half the time on a processor.
+        let stalled = running.look(start + secs(5.7), Duration::ZERO, sched(3.0, 2.7));
+        assert!(!stalled.starved());
+        assert_eq!(stalled.judge(true, work), Look::Starved);
+        assert!(!running.saw(Look::Starved), "said once");
+        let stalled = running.look(start + secs(6.7), Duration::ZERO, sched(4.0, 2.7));
+        assert_eq!(stalled.judge(true, work), Look::End(Why::Stuck));
+        assert_eq!(
+            stalled.stuck_text(),
+            "finished no 1 ms slice in 6.7 s, in which it worked 4.0 s of processor time"
+        );
+    }
+
+    /// A starved slice that then blocks, neither working nor waiting for a processor most of its
+    /// time, is stuck before it works the limit, since no machine starves it any more.
+    #[test]
+    fn a_starved_slice_that_blocks_is_stuck() {
+        let work = secs(4.0);
+        let start = now();
+        let mut running = run(start);
+        running.look(start, Duration::ZERO, sched(0.0, 0.0));
+        let stalled = running.look(start + secs(4.0), Duration::ZERO, sched(1.3, 2.7));
+        running.saw(stalled.judge(true, work));
+        let stalled = running.look(start + secs(7.0), Duration::ZERO, sched(1.4, 2.8));
+        assert_eq!(stalled.judge(true, work), Look::Starved);
+        let stalled = running.look(start + secs(9.0), Duration::ZERO, sched(1.4, 2.8));
+        assert_eq!(stalled.judge(true, work), Look::End(Why::Stuck));
+    }
+
+    /// A new slice is judged afresh.
+    #[test]
+    fn a_new_slice_is_not_starved_for_the_last_one() {
+        let start = now();
+        let mut running = run(start);
+        running.look(start, Duration::ZERO, sched(0.0, 0.0));
+        let stalled = running.look(start + secs(4.0), Duration::ZERO, sched(1.3, 2.7));
+        running.saw(stalled.judge(true, secs(4.0)));
+        assert!(running.starved);
+        running.beats += 1;
+        running.beat = start + secs(5.0);
+        let stalled = running.look(start + secs(5.0), Duration::ZERO, sched(2.3, 2.7));
+        assert!(!stalled.was_starved);
+        let stalled = running.look(start + secs(9.0), Duration::ZERO, sched(6.3, 2.7));
+        assert_eq!(stalled.judge(true, secs(1.0)), Look::End(Why::Stuck));
+    }
+
+    /// A busy machine's share ends `lasts` into the run, and from then the watch counts all
+    /// the processor time the engine works on top of what it counted.
+    #[test]
+    fn a_busy_machine_that_frees_up_counts_the_rest() {
+        let start = now();
+        let mut running = run(start);
+        let busy = Busy {
+            percent: 25,
+            lasts: Some(secs(4.0)),
+        };
+        assert_eq!(
+            running.busy(sched(2.0, 0.0).unwrap(), busy, start + secs(2.0)),
+            sched(0.5, 1.5).unwrap()
+        );
+        assert_eq!(
+            running.busy(sched(4.0, 0.0).unwrap(), busy, start + secs(4.0)),
+            sched(1.0, 3.0).unwrap()
+        );
+        assert_eq!(
+            running.busy(sched(6.0, 0.0).unwrap(), busy, start + secs(6.0)),
+            sched(3.0, 3.0).unwrap()
+        );
     }
 
     /// Where the platform says nothing of a thread, the wall clock judges alone, as before, and

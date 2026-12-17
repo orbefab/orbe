@@ -533,6 +533,40 @@ fn a_starved_slice_is_said_in_the_log_and_never_ends_the_session() {
     assert_eq!(snapshot.code, 0, "{}{}", snapshot.stdout, snapshot.stderr);
 }
 
+/// A slice of 3 s against a 2 s watch, on a machine that gives the process two fifths of its
+/// time for the first 2.2 s and all of it after. The slice is starved at the watch, then works
+/// more than half its time, and needs less than 2 s of processor time. It stays starved until
+/// it has worked 2 s, so it finishes, and the session stays open.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_starved_slice_the_machine_frees_up_finishes_and_is_never_stuck() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    let open = Run::new(
+        runtime
+            .command(dir.path(), &["open", "--session", "freed"])
+            .env("ORBE_TEST_SLICE_WALL", "3s")
+            .env("ORBE_TEST_STALL", "2s")
+            .env("ORBE_TEST_CPU_SHARE", "40")
+            .env("ORBE_TEST_CPU_SHARE_FOR", "2200ms")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(open.code, 0, "{}{}", open.stdout, open.stderr);
+    let step = runtime.orbe(dir.path(), &["step", "1ms", "--session", "freed"]);
+    assert_eq!(step.code, 0, "{}{}", step.stdout, step.stderr);
+    let log = fs::read_to_string(runtime.sessions().join("freed").join("log")).unwrap();
+    assert_eq!(
+        log.matches("session `freed` waits for the processor: a step at t=")
+            .count(),
+        1,
+        "{log}"
+    );
+    assert!(!log.contains("` is stuck: "), "{log}");
+    let snapshot = runtime.orbe(dir.path(), &["snapshot", "--session", "freed"]);
+    assert_eq!(snapshot.code, 0, "{}{}", snapshot.stdout, snapshot.stderr);
+}
+
 /// A slice that works 3 s against a 1 s watch on an idle machine is stuck, as it always was.
 #[test]
 fn a_slice_that_works_past_the_watch_is_stuck() {
