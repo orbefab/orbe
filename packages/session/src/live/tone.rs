@@ -69,6 +69,12 @@
 //! 17 ms, so a coil it still drives swings there. Play notes the coil on every step the engine
 //! accepts, and keeps its average between notes too. Each pin edge lands a step, so a pulse of
 //! any width moves it. A pitch above 20 kHz is not heard and reads 0.
+//!
+//! Earlier rules, a median per note, two agreeing cycles to start a note, a filter for pulses 4
+//! times shorter than the half-cycles after them, a first cycle after a rest that never counts,
+//! a note taken from the cycle before one that follows a counting cycle of another pitch, and a
+//! 0.5% band with no allowance for jitter, each broke a case a random melody, `tone_cases` or
+//! `tone_stress` finds.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
