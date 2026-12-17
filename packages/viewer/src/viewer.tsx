@@ -359,6 +359,8 @@ interface DeskProps {
   touch: boolean;
   marks: Map<Ref, HTMLElement>;
   unread: Readonly<Partial<Record<CardId, number>>>;
+  /** The session has sent a network line, so the Network chip has something to show. */
+  networked: boolean;
   bar: ReactNode;
   pad: ReactNode;
   onFree: (free: Rect[] | null) => void;
@@ -366,7 +368,7 @@ interface DeskProps {
 
 /** The play bar, the rails of cards, the chips and the probe markers. It reads `get` for the
  * Part and Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, setProbes, probing, setProbing, touch, marks, unread, bar, pad, onFree }: DeskProps) {
+function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, setProbes, probing, setProbing, touch, marks, unread, networked, bar, pad, onFree }: DeskProps) {
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
   const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
@@ -584,7 +586,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
         {pad}
       </div>
       <div className="pointer-events-none absolute z-20 flex items-center gap-2" ref={bottom} style={{ left: gutter, right: gutter, bottom: gutter }}>
-        <div className="min-w-0 flex-1">{hide ? null : <ChipRow desk={desk} dispatch={dispatch} folds={phone ? NO_FOLDS : folds} phone={phone} unread={unread} />}</div>
+        <div className="min-w-0 flex-1">{hide ? null : <ChipRow desk={desk} dispatch={dispatch} folds={phone ? NO_FOLDS : folds} networked={networked} phone={phone} unread={unread} />}</div>
         {bar}
       </div>
     </>
@@ -653,6 +655,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
   const [touch, setTouch] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
   const [preview, setPreview] = useState<Pick | null>(null);
   const [unread, setUnread] = useState<Partial<Record<CardId, number>>>({});
+  const [networked, setNetworked] = useState(false);
 
   const onBuilt = useCallback(
     (next: BuiltScene) => {
@@ -692,6 +695,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           screens.current = [];
           setSendErrors([]);
           setUnread({});
+          setNetworked(false);
           setScene(message);
         } else if (message.type === "frame") {
           const peaks = ledPeak.current;
@@ -708,6 +712,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           const wide = (box?.offsetWidth ?? PHONE_PX) >= PHONE_PX;
           const lines = message.serial !== undefined && message.serial.replace !== true ? Math.max(1, message.serial.text.split("\n").length - 1) : 0;
           const sent = message.network !== undefined && message.network.replace !== true ? message.network.lines.length : 0;
+          if (message.network !== undefined && message.network.lines.length > 0) setNetworked(true);
           const warned = before === null ? 0 : Math.max(0, message.diagnostics - before.diagnostics);
           const missed: Partial<Record<CardId, number>> = {};
           if (lines > 0 && message.serial?.text !== "" && !shows(deskNow.current, "serial", !wide)) missed.serial = lines;
@@ -935,6 +940,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           setProbes={setProbes}
           setProbing={setProbing}
           size={size}
+          networked={networked}
           touch={touch}
           source={source}
           unread={unread}
