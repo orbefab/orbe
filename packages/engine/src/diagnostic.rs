@@ -3929,8 +3929,14 @@ impl Diagnostic {
                         ),
                     ),
                 };
+                // A pin and its net often share a scene name.
+                let on = if net == other {
+                    String::new()
+                } else {
+                    format!(" on {net}")
+                };
                 format!(
-                    "{pin} sent {record} from {peripheral} at {}, but {other} on {net} sees its {level} at {volts} V, {breaks}, {then}; warned once per net and level",
+                    "{pin} sent {record} from {peripheral} at {}, but {other}{on} sees its {level} at {volts} V, {breaks}, {then}; warned once per net and level",
                     time(at.as_ps())
                 )
             }

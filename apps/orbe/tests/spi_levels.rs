@@ -45,8 +45,8 @@ fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
     };
     let test = [
         "open\nstep 1500ms\nexpect @lcd.display.screen shows tests/hello.screen\n".to_string(),
-        over("(lcd.DIN) on #net.lcd__DIN", "4.76"),
-        over("(lcd.CLK) on #net.lcd__CLK", "4.68"),
+        over("but lcd.DIN", "4.76"),
+        over("but lcd.CLK", "4.68"),
     ]
     .concat();
     fs::write(dir.path().join("tests/hello.test"), test).unwrap();
