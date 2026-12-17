@@ -12,9 +12,9 @@
 # build and wrangler suite run on main and nightly, and on a pull request when
 # scripts/ci-scope.sh prints site=true. A pull request that changes only
 # contributor skills, docs (outside the three docs/engine/ files read by Rust
-# tests), README.md, AGENTS.md or non-CI .github/ files skips all of those slow
-# jobs; an apps/site/-only pull request skips the engine and viewer jobs while
-# still running the site build and wrangler suite.
+# tests), README.md, AGENTS.md or .github/ files outside CI and the site skips
+# all of those slow jobs; an apps/site/-only pull request skips the engine and
+# viewer jobs while still running the site build and wrangler suite.
 # The viewer fixture is two shards of one Playwright run;
 # `scripts/check-viewer.sh` runs in shard 1/2 only. The browser Block suite
 # plays one Block per runtime and runs in one job with `scripts/check-headed.sh`.
@@ -55,7 +55,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -102,7 +101,8 @@ jobs:
       - name: Install shellcheck
         run: |
           if ! command -v shellcheck >/dev/null; then
-            sudo apt-get update
+            # A source the runner image adds can be down. Ubuntu's own lists still load.
+            sudo apt-get update || echo "apt-get update failed for a source. Installing from the lists it read."
             sudo apt-get install -y shellcheck
           fi
 
@@ -330,7 +330,8 @@ jobs:
 
       - name: Install ngspice
         run: |
-          sudo apt-get update
+          # A source the runner image adds can be down. Ubuntu's own lists still load.
+          sudo apt-get update || echo "apt-get update failed for a source. Installing from the lists it read."
           sudo apt-get install -y ngspice
 
       - name: Setup
