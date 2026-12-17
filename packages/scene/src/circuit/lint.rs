@@ -1176,7 +1176,7 @@ fn no_model(s: &Scope, out: &mut Findings) {
 }
 
 fn floating(s: &Scope, out: &mut Findings) {
-    for found in orbe_engine::floating_nets(&s.engine) {
+    for found in orbe_engine::floating_nets(s.engine) {
         let Diagnostic::NetFloating { net: Ref::Net(net) } = &found else {
             continue;
         };
@@ -1410,7 +1410,7 @@ fn reach_held(
 /// chip pin drives its net unless a resistor feeds that net from a held net off the path, since
 /// then the pin more likely reads the net.
 fn led_no_resistor(s: &Scope, out: &mut Findings) {
-    let engine = &s.engine;
+    let engine = s.engine;
     let mut fixed = vec![false; engine.nets().len()];
     let mut chip = vec![false; engine.nets().len()];
     let mut names = vec![""; engine.nets().len()];
