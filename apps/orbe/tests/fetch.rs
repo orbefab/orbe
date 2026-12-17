@@ -717,23 +717,34 @@ fn check_open_and_test_do_not_use_the_network() {
     }
 }
 
+/// Every command that reads the catalog needs curl, so the hint names no one command.
 #[test]
-fn a_missing_curl_says_orbe_add_needs_it() {
+fn a_missing_curl_says_to_install_it() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("no-bin");
     fs::create_dir(&missing).unwrap();
-    let (code, stdout, stderr) = run_env(
-        dir.path(),
-        &["add", "led-5mm"],
-        "https://127.0.0.1:1/{name}.json",
-        &[("PATH", missing.to_str().unwrap())],
-    );
-    assert_eq!(code, 1, "{stdout}{stderr}");
-    assert!(
-        stderr.contains("could not be fetched, because curl is not on PATH"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("hint: `orbe add` needs curl\n"), "{stderr}");
+    for args in [
+        &["add", "led-5mm"][..],
+        &["part", "led-5mm"],
+        &["search", "led"],
+    ] {
+        let (code, stdout, stderr) = run_env(
+            dir.path(),
+            args,
+            "https://127.0.0.1:1/{name}.json",
+            &[("PATH", missing.to_str().unwrap())],
+        );
+        assert_eq!(code, 1, "{args:?}: {stdout}{stderr}");
+        assert!(
+            stderr.contains("could not be fetched, because curl is not on PATH"),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("hint: install curl; orbe reaches the catalog with it\n"),
+            "{args:?}: {stderr}"
+        );
+        assert!(!stderr.contains("orbe add"), "{args:?}: {stderr}");
+    }
 }
 
 #[test]

@@ -319,10 +319,103 @@ fn a_flag_on_a_test_line_is_a_usage_error_except_as_serial_text() {
         "{}",
         run.stdout
     );
-    let live = runtime
-        .orbe(dir, &["expect", "serial", "contains", "--help"])
-        .ok();
-    assert!(live.stdout.contains("Usage: orbe expect"));
+    // A live command reads the word after `contains` as its text too, never as a flag. A
+    // `--json` or `--session` past it still is one.
+    runtime.orbe(dir, &["open"]).ok();
+    let live = runtime.orbe(dir, &["expect", "serial", "contains", "--help"]);
+    assert_eq!(live.code, 1, "{}{}", live.stdout, live.stderr);
+    let both = format!("{}{}", live.stdout, live.stderr);
+    assert!(
+        both.contains("error[expect_failed]: expected serial contains \"--help\""),
+        "{both}"
+    );
+    assert!(!both.contains("Usage:"), "{both}");
+    let json = runtime.orbe(dir, &["expect", "serial", "contains", "--json", "--json"]);
+    assert_eq!(json.code, 1, "{}{}", json.stdout, json.stderr);
+    let envelope: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    assert_eq!(envelope["data"]["expected"], "serial contains \"--json\"");
+    let text = runtime.orbe(dir, &["expect", "serial", "contains", "--session"]);
+    assert_eq!(text.code, 1, "{}{}", text.stdout, text.stderr);
+    assert!(
+        format!("{}{}", text.stdout, text.stderr)
+            .contains("expected serial contains \"--session\""),
+        "{}{}",
+        text.stdout,
+        text.stderr
+    );
+    // The text `--` is the text, and a flag after it is still one.
+    let dashes = runtime.orbe(dir, &["expect", "serial", "contains", "--", "--json"]);
+    assert_eq!(dashes.code, 1, "{}{}", dashes.stdout, dashes.stderr);
+    let envelope: serde_json::Value = serde_json::from_str(&dashes.stdout).unwrap();
+    assert_eq!(envelope["data"]["expected"], "serial contains \"--\"");
+    let until = runtime.orbe(
+        dir,
+        &[
+            "step",
+            "--until",
+            "serial",
+            "contains",
+            "--",
+            "--timeout",
+            "1ms",
+            "--json",
+        ],
+    );
+    assert_eq!(until.code, 1, "{}{}", until.stdout, until.stderr);
+    let envelope: serde_json::Value = serde_json::from_str(&until.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "until_timeout", "{envelope}");
+    // A `--timeout` where the condition reads text is that text.
+    let until = runtime.orbe(
+        dir,
+        &[
+            "step",
+            "--until",
+            "serial",
+            "contains",
+            "--timeout=5s",
+            "--timeout",
+            "1ms",
+            "--json",
+        ],
+    );
+    let envelope: serde_json::Value = serde_json::from_str(&until.stdout).unwrap();
+    assert_eq!(
+        envelope["data"]["check"]["expected"], "serial contains \"--timeout=5s\"",
+        "{envelope}"
+    );
+    // A flag before the command's name stays a flag, never the text it would land in.
+    for args in [
+        &["--json", "expect", "serial", "contains"][..],
+        &["--json", "set", "network.mqtt.publish", "t"],
+    ] {
+        let run = runtime.orbe(dir, args);
+        assert_eq!(run.code, 2, "{args:?}: {}{}", run.stdout, run.stderr);
+        let envelope: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+        assert_eq!(envelope["error"]["code"], "usage", "{args:?}: {envelope}");
+    }
+    // A topic `get network.mqtt.retained` needs and a `set` value are text too.
+    for args in [
+        &["get", "network.mqtt.retained", "--json"][..],
+        &["get", "network.mqtt.retained", "--help"],
+        &["set", "@led1", "--json"],
+        &["set", "@led1", "--help"],
+    ] {
+        let run = runtime.orbe(dir, args);
+        let both = format!("{}{}", run.stdout, run.stderr);
+        assert!(
+            !both.starts_with('{') && !both.contains("Usage:"),
+            "{args:?}: {both}"
+        );
+        assert!(both.contains("error["), "{args:?}: {both}");
+    }
+    // `get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag.
+    let whole = runtime.orbe(dir, &["get", "network.mqtt", "--json"]);
+    let envelope: serde_json::Value = serde_json::from_str(&whole.stdout).unwrap();
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    let help = runtime.orbe(dir, &["get", "network.mqtt", "--help"]);
+    assert_eq!(help.code, 0, "{}{}", help.stdout, help.stderr);
+    assert!(help.stdout.contains("Usage: orbe get"), "{}", help.stdout);
+    runtime.orbe(dir, &["close"]).ok();
     fs::write(
         dir.join("tests/text.test"),
         "open\nexpect serial contains \"a\\nb\"\n",

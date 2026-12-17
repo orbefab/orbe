@@ -362,6 +362,21 @@ impl Circuit<'_> {
             .clone()
     }
 
+    /// `scene.unknown_pin` for an `on` entry whose pin the part does not have.
+    fn unknown_plug_pin(&mut self, inst: usize, plug: &Plug) {
+        let Some(part) = self.part(inst) else {
+            return;
+        };
+        let hint = did_you_mean(&plug.pin, part.pins.iter().map(|p| p.name.as_str()), "");
+        let pins = part.pin_list();
+        self.out.push(
+            Code::UnknownPin,
+            plug.pin_span,
+            format!("`{}` has no pin `{}`", plug.name, plug.pin),
+            format!("{hint}its pins: {pins}"),
+        );
+    }
+
     fn seat(
         &mut self,
         plug: &Plug,
@@ -446,6 +461,10 @@ impl Circuit<'_> {
                     crate::holes::holes_text(board_holes.iter().map(|h| h.name.as_str()))
                 ),
             );
+            // The pin is checked too, so fixing the hole does not uncover a second error.
+            if !self.keys.contains_key(&(inst, plug.pin.clone())) {
+                self.unknown_plug_pin(inst, plug);
+            }
             return None;
         };
 
@@ -463,14 +482,7 @@ impl Circuit<'_> {
             pin_keys.len(),
         ) {
             (None, _, _) => {
-                let part = self.part(inst)?;
-                let hint = did_you_mean(&plug.pin, part.pins.iter().map(|p| p.name.as_str()), "");
-                self.out.push(
-                    Code::UnknownPin,
-                    plug.pin_span,
-                    format!("`{}` has no pin `{}`", plug.name, plug.pin),
-                    format!("{hint}its pins: {}", part.pin_list()),
-                );
+                self.unknown_plug_pin(inst, plug);
                 return None;
             }
             (Some(_), [], _) => {

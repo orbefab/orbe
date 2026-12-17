@@ -9,19 +9,25 @@ import init, { Block, Session, tickMs } from "./orbe_wasm.js";
 const pending = [];
 let receive = (data) => pending.push(data);
 let post;
-if (typeof self === "undefined") {
-  const { parentPort } = await import("node:worker_threads");
-  const { readFile } = await import("node:fs/promises");
-  parentPort.on("message", (data) => receive(data));
-  post = (text) => parentPort.postMessage(text);
-  await init({ module_or_path: await readFile(new URL("./orbe_wasm_bg.wasm", import.meta.url)) });
-} else {
-  self.onmessage = (event) => receive(event.data);
-  post = (text) => self.postMessage(text);
-  await init();
+// Why the engine did not load, so each `open` is answered with `closed` rather than nothing.
+let failed = null;
+try {
+  if (typeof self === "undefined") {
+    const { parentPort } = await import("node:worker_threads");
+    const { readFile } = await import("node:fs/promises");
+    parentPort.on("message", (data) => receive(data));
+    post = (text) => parentPort.postMessage(text);
+    await init({ module_or_path: await readFile(new URL("./orbe_wasm_bg.wasm", import.meta.url)) });
+  } else {
+    self.onmessage = (event) => receive(event.data);
+    post = (text) => self.postMessage(text);
+    await init();
+  }
+} catch (error) {
+  failed = `the simulator did not load: ${error?.message ?? error}`;
 }
 
-const tick = tickMs();
+const tick = failed === null ? tickMs() : 0;
 let session = null;
 let timer = null;
 let last = 0;
@@ -51,6 +57,10 @@ function open({ name, files }) {
 }
 
 receive = (data) => {
+  if (failed !== null) {
+    if (data?.type === "open") post(JSON.stringify({ type: "closed", reason: failed }));
+    return;
+  }
   if (session === null) {
     if (data?.type === "open") open(data);
     return;

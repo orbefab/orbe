@@ -1,0 +1,16 @@
+// One `on` entry names a hole the breadboard does not have and a pin the resistor does not
+// have. Both are reported, so fixing one does not uncover the other.
+{
+  "format": 1,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "at": [200, 0, 0] },
+    "r1": { "on": { "c": "bb.z99" } },
+  },
+  "wires": [["r1.a", "nano.D13"], ["r1.b", "nano.GND"]],
+}
