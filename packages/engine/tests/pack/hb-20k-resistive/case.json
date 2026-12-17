@@ -1,0 +1,8 @@
+{
+  "covers": "A half bridge of a P-channel and an N-channel MOSFET with a flyback diode on each, switching a 12 V bus into a 4.8 ohm load at 20 kHz through 10 ohm gate resistors, with dead time between the drives, over 10 ms. It holds the plain bridge every other 20 kHz case changes one thing of.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a motor bridge built from discrete MOSFETs, switching at 20 kHz into a resistive load."
+  },
+  "warnings": []
+}

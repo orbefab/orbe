@@ -240,11 +240,6 @@ impl Log {
         &self.meters[index].reading
     }
 
-    /// The column of the voltage across the part `index` meters.
-    pub(super) fn column(&self, index: usize) -> &orbe_engine::name::Ref {
-        &self.meters[index].column
-    }
-
     /// The coil voltage at `now_ps`, and its average since the last probe, from its integral.
     /// The average holds a pulse narrower than the time between probes.
     pub(super) fn note(&mut self, probe: &Probe, now_ps: u64) {

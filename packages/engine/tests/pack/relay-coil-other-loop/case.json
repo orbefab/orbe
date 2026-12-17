@@ -1,0 +1,8 @@
+{
+  "covers": "An N-channel MOSFET switching 24 ohm from an ideal 12 V rail at 1 kHz, beside a relay whose 0.505 H coil a switch closes at 5.037 ms on its own loop. The contact closes where the coil's current reaches its pull-in, so the time the lamp lights rests on the coil's rise.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a relay coil on a loop of its own beside a switching transistor."
+  },
+  "warnings": []
+}

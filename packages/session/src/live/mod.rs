@@ -521,9 +521,8 @@ fn engine_name(name: &str) -> Name {
     Name::new(name).expect("the reader writes valid engine names")
 }
 
-/// The engine's columns at `now`. Inside the edges the switch shortcut left out, the engine
-/// solves them on full physics, and when that solve fails its fault is the reply, as for a run
-/// that faulted. The engine runs on where it stood, so the next call reads again.
+/// The engine's columns at `now`. A fault the read meets is the reply, as for a run that
+/// faulted.
 fn read_probe<'e>(engine: &'e Session, refs: &RefMap) -> Result<Probe<'e>, Error> {
     engine.probe().map_err(|fault| faulted(Some(&fault), refs))
 }
@@ -2051,105 +2050,6 @@ mod tests {
         live.run(&command)
     }
 
-    fn line(live: &mut Live, text: &str) -> Reply {
-        live.run(&Command::parse(text, Path::new("")).unwrap().unwrap())
-    }
-
-    /// `blocks/nano-buzzer` opened as `orbe open` opens it. A 2N2222 switches the buzzer from
-    /// D8's tone through 1 kohm, so it runs the switch shortcut once its first two edges ran on
-    /// full physics.
-    fn buzzer() -> Live {
-        let scene =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-buzzer/scene.jsonc");
-        let mut live = Live::new("t", Files::disk());
-        let opened = live.run(&Command::Open(scene));
-        assert!(opened.ok(), "{}", opened.text());
-        live
-    }
-
-    fn entered(live: &Live) -> Vec<String> {
-        let engine = &live.open.as_ref().unwrap().engine;
-        engine
-            .switch_log()
-            .iter()
-            .filter(|event| matches!(event.change, orbe_engine::SwitchChange::Entered(_)))
-            .map(|event| event.part.as_str().to_string())
-            .collect()
-    }
-
-    /// A read inside an edge the shortcut left out solves that edge on full physics. When that
-    /// solve fails, every command that reads there replies with its fault, as a session that
-    /// faulted does, and runs nothing. The session stands where it stood, so once the solve
-    /// works again the next call reads what it read before, and time goes on.
-    #[test]
-    fn a_read_whose_edge_solve_fails_replies_with_the_fault() {
-        let mut live = buzzer();
-        assert!(step(&mut live, "100ms").ok());
-        assert_eq!(entered(&live), ["q1"]);
-        // D8's next rise turns q1 on in the shortcut, and the step stops 1 ps after it, inside
-        // the edge the shortcut left out.
-        let inside = step(&mut live, "--until @nano.D8 high");
-        assert!(inside.ok(), "{}", inside.text());
-        let before = line(&mut live, "get @q1.p");
-        assert!(before.ok(), "{}", before.text());
-
-        live.open.as_mut().unwrap().engine.starve_restarts(true);
-        for text in ["get @q1.p", "expect @q1.p > 0W", "snapshot", "step 1ms"] {
-            let reply = line(&mut live, text);
-            let error = reply.error.as_ref().expect(text);
-            assert_eq!(error.code, Code::Faulted, "{text}: {}", reply.text());
-            assert_eq!(
-                error.message, "the simulation faulted with solver.convergence",
-                "{text}"
-            );
-            assert_eq!(
-                (reply.t_ps, reply.state),
-                (inside.t_ps, State::Paused),
-                "{text}"
-            );
-        }
-
-        live.open.as_mut().unwrap().engine.starve_restarts(false);
-        assert_eq!(line(&mut live, "get @q1.p"), before);
-        let after = step(&mut live, "1ms");
-        assert!(after.ok(), "{}", after.text());
-        assert_eq!(after.t_ps, inside.t_ps + 1_000_000_000);
-    }
-
-    /// A failed expect or until on a reading of a transistor the shortcut ran, or of a part on
-    /// its nets, says so in its hint and names the card. One that reads elsewhere, or before
-    /// the transistor entered, does not.
-    #[test]
-    fn a_failed_condition_on_a_switch_the_shortcut_ran_says_so() {
-        const NOTE: &str = "q1 ran the switch shortcut, which leaves out each edge's shape and heat, as `orbe part npn-2n2222-to92` says";
-        let mut live = buzzer();
-        let early = line(&mut live, "expect @bz1.v > 10V");
-        assert_eq!(early.error.unwrap().hint, "", "q1 has not entered");
-
-        assert!(step(&mut live, "100ms").ok());
-        assert_eq!(entered(&live), ["q1"]);
-        for text in [
-            "expect @bz1.v > 10V",
-            "expect @q1.ic > 1A",
-            "expect @bz1.hz > 2000Hz",
-        ] {
-            let failed = line(&mut live, text);
-            let error = failed.error.as_ref().expect(text);
-            assert_eq!(error.code, Code::ExpectFailed, "{text}");
-            assert_eq!(error.hint, NOTE, "{text}");
-        }
-        let elsewhere = line(&mut live, "expect @nano.led_pwr off");
-        assert_eq!(elsewhere.error.unwrap().hint, "");
-
-        let until = step(&mut live, "--until @bz1.v > 10V --timeout 5ms");
-        let error = until.error.unwrap();
-        assert_eq!(error.code, Code::UntilTimeout);
-        assert_eq!(
-            error.hint,
-            format!("step longer with `--timeout`, or check the circuit with `snapshot`; {NOTE}")
-        );
-    }
-
     #[test]
     fn a_step_that_lands_on_the_stop_succeeds_and_the_next_has_ended() {
         let mut live = stopping_at_50ms();
@@ -2210,70 +2110,5 @@ t=50ms (from 50ms), @led1 off at 50ms
         assert_eq!(unmet.error.as_ref().unwrap().code, Code::Ended);
         let actual = &unmet.check().unwrap().actual;
         assert!(actual.starts_with("led1 off, i="), "{}", unmet.text());
-    }
-
-    /// `blocks/nano-buzzer` opened as [`buzzer`] opens it, with every transistor on full
-    /// physics, as a batch run steps it.
-    fn buzzer_full() -> Live {
-        let scene =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-buzzer/scene.jsonc");
-        let netlist = orbe_scene::read(&Files::disk(), &scene).unwrap();
-        let mut open = Open::new(
-            &netlist.json,
-            &netlist.blobs,
-            netlist.refs,
-            netlist.view,
-            "scene.jsonc".into(),
-            Files::disk(),
-        )
-        .unwrap_or_else(|f| panic!("{:?}", f.error));
-        open.engine = Session::open_json_full(netlist.json.as_bytes(), &netlist.blobs).unwrap();
-        let mut live = Live::new("t", Files::disk());
-        live.open = Some(open);
-        live
-    }
-
-    /// A wait on a reading of a switch's nets runs that switch on full physics while it waits,
-    /// so it stops where full physics stops and reads there what full physics reads. Once the
-    /// wait ends, the switch enters the shortcut again.
-    #[test]
-    fn an_until_on_a_switch_reads_as_full_physics() {
-        let mut short = buzzer();
-        let mut full = buzzer_full();
-        for live in [&mut short, &mut full] {
-            assert!(step(live, "100ms").ok());
-        }
-        assert_eq!(entered(&short), ["q1"]);
-        assert_eq!(entered(&full), [] as [&str; 0]);
-
-        for wait in ["--until @bz1.v > 3V", "--until @bz1.v < 1V"] {
-            let (waited, reference) = (step(&mut short, wait), step(&mut full, wait));
-            assert!(waited.ok(), "{}", waited.text());
-            assert_eq!(waited.t_ps, reference.t_ps, "{wait}");
-            for text in ["get @bz1.v", "get @q1.ic", "get @q1.p"] {
-                assert_eq!(
-                    line(&mut short, text),
-                    line(&mut full, text),
-                    "{wait}: {text}"
-                );
-            }
-        }
-        assert!(step(&mut short, "5ms").ok());
-        let changes: Vec<orbe_engine::SwitchChange> = (short.open.as_ref().unwrap().engine)
-            .switch_log()
-            .iter()
-            .map(|event| event.change)
-            .collect();
-        assert!(
-            matches!(
-                changes[..],
-                [
-                    orbe_engine::SwitchChange::Entered(_),
-                    orbe_engine::SwitchChange::Watched,
-                    orbe_engine::SwitchChange::Entered(_),
-                ]
-            ),
-            "{changes:?}"
-        );
     }
 }

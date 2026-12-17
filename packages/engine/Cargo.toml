@@ -26,16 +26,6 @@ step-rows = []
 # Tests only: expose the `test_live` dummy device as a wire kind so downstream crates can test
 # live inputs end to end without wiring any production part.
 test-live = []
-# Tests only: a batch run with each transistor that may run as a guarded ideal switch doing so,
-# as every session does, through `simulate_shortcut` and `orbe-run run --shortcut`, and the
-# session's test views of its switches. A batch run without it steps them on full physics.
-switch-shortcut = []
-# Tests only: `Session::starve_restarts`, so a crate downstream can make a solve inside a
-# left-out switch edge fail.
-test-edge-fault = []
-# Tests only, until the step loop takes it: the rail island's coupled exact step in
-# `src/island.rs`. Nothing a run reaches calls it.
-rail-island = []
 # The `orbe-run` binary and the run report it prints. `orbe` and `orbe-wasm` leave this off, so
 # they build neither.
 runner = ["dep:clap"]
@@ -46,7 +36,8 @@ path = "src/bin/orbe-run.rs"
 required-features = ["runner"]
 
 [dev-dependencies]
-orbe-engine = { path = ".", features = ["step-rows", "runner", "switch-shortcut"] }
+orbe-engine = { path = ".", features = ["step-rows", "runner"] }
+orbe-net = { workspace = true, features = ["test-api"] }
 orbe-scratch.workspace = true
 orbe-crypto.workspace = true
 jsonc-parser = { workspace = true, features = ["serde"] }

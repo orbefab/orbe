@@ -1,0 +1,8 @@
+{
+  "covers": "The same 20 kHz half bridge on a 1 V bus, with the low side's drive turning on before the high side's turns off, over 2 ms. Both transistors conduct at once in each overlap, and the bus is too low for the current to show in a rating, so a simpler model must still carry each overlap's current.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a shoot-through that a low bus keeps quiet."
+  },
+  "warnings": []
+}

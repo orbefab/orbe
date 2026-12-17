@@ -763,7 +763,7 @@ export function SceneView({
     }
     const at = { object: found.object, x: event.nativeEvent.clientX, y: event.nativeEvent.clientY };
     const hole = found.tag.instance === undefined ? undefined : holeUnder(scene, found.tag.ref, found.object, hit.point, event);
-    hover.set(hole ?? { ref: found.tag.ref, why: found.tag.why, note: found.tag.note, error: found.tag.error, ...at });
+    hover.set(hole ?? { ref: found.tag.ref, why: found.tag.why, error: found.tag.error, ...at });
   };
 
   // The fingers down on the canvas. A second one makes the pair a camera move: whatever the first
