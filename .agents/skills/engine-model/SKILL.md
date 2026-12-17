@@ -7,7 +7,7 @@ metadata:
 
 # Engine models
 
-Users read the engine's voltages, currents, pins and screens as if they came from a bench. A wrong number that runs clean is the costliest engine bug, because nothing tells the user. This skill says where a change goes, how to check it, and the habits past changes needed.
+Makers act on the engine's verdicts and held readings. A wrong verdict that runs clean is the costliest engine bug, because nothing tells the maker. [docs/decisions.md](../../../docs/decisions.md#accuracy-dec-16-2026) holds the rule every change keeps. This skill says where a change goes, how to check it, and the habits past changes needed.
 
 ## Where a change goes
 
@@ -33,10 +33,12 @@ A run folder is the same on x86-64 and `wasm32-wasip1`, byte for byte, `created_
 
 A feature that takes more than one PR lands its engine code unwired, where no part, Block or skill reaches it, because a release tag ships everything on main and the catalog keeps a published part for good. A kind a part may name, or a format, waits behind the preview gate, with a run in `apps/orbe/tests/preview.rs`, as [contributing.md](../../../docs/contributing.md#unlaunched-features) says. Its parts, Blocks, skill text and README lines land together in one launch PR, as `AGENTS.md` says.
 
-## Behave like the bench or fail loudly
+## Check against the sheet, or say so
 
 - A mode or setting the model does not run is refused out loud. A chip ends the run with `chip.unsupported_setting`. A device calls `cx.broke(rule, at)`, which is a `chip.protocol` warning, as the BMP280 does for SPI. A register a chip does not keep warns `chip.unmodeled_register` at its first access. A quiet zero is a wrong answer the user cannot see.
 - A part outside its ratings keeps working and warns with a `rating.*` diagnostic. A real part past its sheet often still runs for a while, and the warning is how the user learns it is at risk.
+- One model per part kind. Nothing switches models during a run, and no full-physics twin stays beside a simplified model.
+- Never skip the check on coil turn-off, power-on, inrush, a load step on a rail, or bridge dead time. A simpler model may carry the check only when the hard-case pack shows it fires wherever full physics fires.
 - An unpowered part does nothing, as on the bench. It drives nothing, draws nothing and keeps no state the sheet says it loses. `MIN_SUPPLY_V`, `supply_released` and `supply_powered` in `docs/engine/model.md` carry this.
 - Every number cites its datasheet beside it, with the revision and the table or section, as `packages/engine/src/device/bmp280/model.rs` does. Past models pasted a default from another part and invented ratings, and only a reader with the sheet open caught them.
 
@@ -67,7 +69,7 @@ Limit `--run-ignored only` to the test targets the change touches, not every tar
 
 A new analog kind commits its `deck.cir` and `ngspice.json`, or says why it has none under Skips in `docs/engine/reference.md`.
 
-Diff the run manifest against the merge base once per PR in an independent check, not by the writer. Run it only when the change reaches circuits or Blocks that already run. An unwired change, which nothing a user runs reaches, skips it.
+Diff the run manifest against the merge base once per PR. Run it only when the change reaches circuits or Blocks that already run. An unwired change, which nothing a user runs reaches, skips it.
 
 ```sh
 base=$(scripts/main-baseline.sh "$(git merge-base origin/main HEAD)")
@@ -93,9 +95,14 @@ Speed comes from fewer solves. The one way to leave physics out is a guarded sho
 - Speed targets match what each use needs (`docs/wasm.md#speed`). Catalog Blocks in the browser keep Worker 1x at least 1.5x real time and first picture at most 5 s, while a switched power stage that stays on full physics may run below 1x in the browser as labelled slow motion. A Block under the Worker bar has an `EXEMPT` entry in `packages/wasm/tests/speed.mjs` with the date it was set, its measured Worker floor and a one-line reason. The check fails when that Block runs more than 20% below its floor. An entry with only `firstPicture` waives the 5 s budget and leaves the Block on the 1.5x bar.
 - A scene should still reach 0.25x real time natively, or 0.15x for a switched power stage, so multi-second steps stay inside the step timeouts. The regression gate is the stored floor, including when the Block is already under that target. `scripts/run-hashes.sh --time` times every Block, DevKitC included, prints simulated seconds per wall second, and fails more than 20% below the floor in `scripts/block-speed-floors`. Leave `--time` off when you diff two manifests.
 - knob-dial also runs on the page thread under Chrome's 4x CPU throttle and fails more than 20% below its own floor in `PAGE`. A 1.25x line used to watch that thread for every AVR Block and did not fail the check. It watched play rate on the page thread, from when simulation ran there. knob-dial was the Block under the line, so the line is gone and that Block keeps the run. A floor is not a reason for a physics shortcut.
-- A part inside a board or module that gives way to a simpler stand-in, or is left out, meets the rule in the [write-part skill](../write-part/SKILL.md#a-simpler-part-inside-a-board).
-- Every fast path keeps a check that it matches the exact path. `Ratings::through` in `packages/engine/src/ratings.rs` samples a skipped probe anyway in a debug build and asserts it found nothing. A chip's or core's fast path gets a default-build test that runs it against plain stepping and compares every state the host can read, as `packages/socs/microchip/tests/counted_runs.rs` and `packages/cores/xtensa/tests/inline.rs` do.
+- Slow never changes a result at a given simulated time. A change that makes a result depend on speed is a bug.
+- A part inside a board or module is detail. A stand-in for it keeps the board's held readings within the bar and the checks that are never skipped, and its card says what stands in for what.
+- A core's or chip's fast path gives the same results as plain stepping, bit for bit, and a default-build test runs both and compares every state the host can read, as `packages/socs/microchip/tests/counted_runs.rs` and `packages/cores/xtensa/tests/inline.rs` do. `Ratings::through` in `packages/engine/src/ratings.rs` samples a skipped probe anyway in a debug build and asserts it found nothing.
 - Measure on a quiet machine with nothing else building, at a 1-minute load under 2. The browser check has missed its bar under load and passed on a quiet rerun. `scripts/compare-throughput.sh` refuses to time above that load. `scripts/check-speed.sh`, `scripts/compare-throughput.sh` and `scripts/run-hashes.sh --time` wait for the machine to themselves. Run any other timing step after its build, alone in a `scripts/queue.sh --quiet` call.
 - Run `scripts/check-speed.sh` on the merge base and the branch and compare the medians. `docs/wasm.md#speed` says how it measures. `--profile BLOCK` names the hot functions on the page thread at 4x. `scripts/run-hashes.sh --time` times each native circuit and every Block. `RUNNER="$base/orbe-run" scripts/run-hashes.sh --time` times the merge base's runner from `scripts/main-baseline.sh`.
 - Run `scripts/check.sh full` on any change meant to make the engine faster. It adds the browser speed check and the wasm parity check that `fast` skips.
 - An `EXEMPT` entry that sets a floor is not a speed fix, because the check stops holding the Block to the Worker 1.5x bar. The floor only stops a further drop. Set a speed floor from a quiet measurement of the check that reads it. Do not lower a speed floor to let a slowdown pass.
+
+## Docs
+
+A model's doc holds its contract. It says what the model does and guarantees, and what it simplifies or leaves out. Derivations go in comments beside the code, or nowhere when the code and tests already say it. A list the code holds, such as diagnostic codes with their groups or format fields, is generated from it.

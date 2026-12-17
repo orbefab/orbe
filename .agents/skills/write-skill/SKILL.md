@@ -13,7 +13,7 @@ A CLI skill is for a user's agent that builds a circuit with orbe.
 
 - `apps/orbe/skills/<name>.md` is compiled into the binary, and `orbe skills get <name>` prints it. So the text always matches the installed version.
 - `apps/orbe/src/skills.rs` lists the skills in order, each with its one-line `about`. A new skill needs a row there.
-- The six skills are `core`, `arduino`, `esp32`, `wifi`, `scenes` and `testing`. `core` is read before every build, so it holds only the rules, the check loop, one worked example, troubleshooting and the routing table. A new feature goes in its topic skill, with a routing row when it needs one. Each fact lives in one skill.
+- `apps/orbe/src/skills.rs` lists the skills. `core` is read before every build, so it holds only the rules, the check loop, one worked example, troubleshooting and the routing table. A new feature goes in its topic skill, with a routing row when it needs one. Each fact lives in one skill.
 - `skills/orbe/SKILL.md` is the stub `npx skills add orbefab/orbe` installs. It points to `orbe skills get core` and holds no usage of its own. It stays the only skill a user can install, and a test fails on any other `SKILL.md` outside `.agents/skills/`.
 
 A contributor skill is for an agent working on orbe itself.
@@ -55,7 +55,8 @@ A line that gets five noes goes in.
 - Real hardware knowledge misleads where orbe differs, so those facts stay. Time is paused between commands. A read sees the state just before its time. What a whole chip family leaves unsimulated stays too. The toolchain contract names the board, the core version and the file the scene loads.
 - A part's facts live on its card, `parts/<id>/part.jsonc`, which `orbe part <id>` prints. A skill holds no part-specific fact and no part list. It points to `orbe search` and `orbe part <id>`.
 - A board is a part too. Its pins, supplies, on-board parts and quirks go on its card, and a skill points the reader at `orbe part <board>`. `arduino` and `esp32` keep what the chip family does, with runnable examples, since that holds on every board it sits on.
-- orbe behaves like the bench or fails loudly. A skill never teaches a way around a model that is silently wrong. Fix the model, or make it refuse with a hint.
+- orbe checks against each part's datasheet and says what it simplified or did not check. A skill never teaches a way around a model that is silently wrong. Fix the model, or make it refuse with a hint.
+- A skill never tells the agent to change the maker's circuit or firmware to make orbe faster, to design a damage case unasked, or to hide or silence a warning.
 - No hidden actions. `docs/decisions.md` says why. A skill never asks an agent to guess or quietly fix what orbe refused.
 
 ## Where each fact goes

@@ -20,9 +20,13 @@ A Block is a starter project that `orbe add <id>` installs into an empty folder.
 | `firmware/LICENSE-*` | One file per licence the image carries. |
 | `firmware/NOTICE` | How the image was built, each library with its version, source archive and SHA-256, which `LICENSE-*` file holds which licence, and the licence of every Block file. |
 | `tests/<name>.test` | One test file, since the Block tests expect `orbe test` to report `1 passed`. `orbe skills get testing` gives its syntax. |
-| `README.md` | A title, then 2 to 4 sentences on the wiring, the sketch and its libraries. It lands in the user's project, and the details belong in scene comments and `NOTICE`. |
+| `README.md` | A title, then 2 to 4 sentences on the wiring, the sketch and its libraries. It lands in the user's project, and the details belong in scene comments and `NOTICE`. A Block that differs from a common shortcut adds a shortcut note of at most two sentences. It gives the shortcut, the warning orbe gives for it, and when it tends to fail. |
 
 A Block has no `parts/` folder. It reads the `parts/` beside `blocks/`, so it always runs the parts of its own commit, and the scene reader refuses a Block that holds `parts`.
+
+## Build it in spec
+
+A Block is a proven starting point for the maker. Use the in-spec fix when it is free or small, and name the common shortcut in the README. Carry a margin warning only when the fix is large, and never carry or accept a damage warning. [Outside the guarantee](../../../docs/decisions.md#outside-the-guarantee-dec-16-2026) defines free, small and large. When the fix part is not in the catalog yet, add it in the Block's launch PR, and do not ship the shortcut meanwhile.
 
 ## Firmware
 
@@ -42,9 +46,11 @@ No script builds an ESP32-S3 Block. Compile with Arduino CLI 1.5.1 and `esp32:es
 
 The test drives the circuit and asserts what a user would see, because a test that reads only what the sketch prints passes on a broken circuit. Assert readings such as `@led1 lit`, `@nano.D13 high`, `@servo.angle > 60deg`, `@oled.display.screen shows tests/hello.screen` or a sensor reading. It ends with `expect no diagnostics`, so a new warning from a part or chip fails the Block. When a warning is intended, assert it with `expect diagnostics contains` and say why in a comment, as `blocks/devkitc-gy-bmp280/tests/bmp280.test` does.
 
+A Block finishes its own tests inside the step limits on the CI runner, or it does not ship. A slow Block gets a lighter test, not heavy code.
+
 ## Versions
 
-A Block whose files change, its image included, or whose scene runs a part at a new version, needs a `version` no tag has published. A record names its parts' versions, and `scripts/registry.sh`, which the site build runs in CI, refuses a published version with other files or other part versions. A Block already raised since the last tag keeps its new version. The keys in `apps/site/pictures/manifest.json` move only at a release, when the pictures are drawn from the tag (the [release](../release/SKILL.md) skill), so a Block change leaves `apps/site/pictures` alone.
+A Block whose files change, its image included, or whose scene runs a part at a new version, needs a `version` no tag has published. A record names its parts' versions, and `scripts/registry.sh`, which the site build runs in CI, refuses a published version with other files or other part versions. A Block already raised since the last tag keeps its new version. The keys in `apps/site/pictures/manifest.json` move only at a release, when the pictures are drawn from the tag (the [release](../release/SKILL.md) skill), so a Block change leaves `apps/site/pictures` alone. A Block launches when its own work is done, in its launch PR, like any feature.
 
 ## Check loop
 
