@@ -2,7 +2,7 @@
 {
   "format": 14,
   "part": "joystick-ky023-pot",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "KY-023 axis potentiometer, 10 kohm (internal)",
   "summary": "Unlisted 10 kohm linear potentiometer forming one axis of a KY-023 thumb joystick module.",
   "tags": ["potentiometer", "joystick", "analog", "internal"],

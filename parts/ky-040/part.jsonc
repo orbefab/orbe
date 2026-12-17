@@ -9,7 +9,7 @@
 {
   "format": 8,
   "part": "ky-040",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Rotary encoder module with push button (KY-040)",
   "summary": "KY-040 rotary encoder: 30 detents a turn, each one CLK and DT change, CLK first clockwise. 10k pull-ups on CLK and DT, none on SW. Set @<id>.detents; press @<id>.sw.",
   "tags": ["encoder", "rotary-encoder", "rotary", "quadrature", "ky-040", "ky040", "ec11", "knob", "detent", "button", "switch", "input", "module"],
@@ -26,7 +26,7 @@
     "datasheet": "Handsontec Rotary Encoder for Arduino/Raspberry, data specs",
   },
   "uses": {
-    "ec11-encoder": "0.1.0",
+    "ec11-encoder": "0.1.1",
     "ec11-switch": "0.1.0",
     "resistor-0603": "0.2.0",
   },

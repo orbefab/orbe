@@ -9,7 +9,7 @@
 {
   "format": 14,
   "part": "st77916-round-lcd-360",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Round TFT touch panel, 1.8 inch 360 x 360, ST77916, QSPI",
   "summary": "1.8 inch round 360 x 360 TFT with an ST77916 on QSPI, 32-bit commands, and a 20-pin FPC. Big-endian RGB565; INVON shows true colours. LEDK high lights the backlight.",
   "tags": ["display", "screen", "tft", "lcd", "round", "st77916", "qspi", "360x360", "1.8"],

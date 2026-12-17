@@ -10,7 +10,7 @@
 {
   "format": 14,
   "part": "servo-sg90",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "title": "SG90 micro servo",
   "summary": "9 g 180° micro servo (0.12 s/60° at 4.8 V, starts at 90°). 0.5–2.4 ms pulses span 0°–180°, clamping past stops; shaft holds its angle when pulses stop.",
   "tags": ["servo", "sg90", "motor", "pwm", "hobby", "starter"],

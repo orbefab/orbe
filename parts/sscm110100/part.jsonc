@@ -11,7 +11,7 @@
 {
   "format": 14,
   "part": "sscm110100",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Two-way detector switch, Alps SSCM110100 (knob contacts)",
   "summary": "Alps SSCM110100 two-way detector switch as a knob's detent contacts: each detent closes B (clockwise) or A (counter-clockwise) to C for low_time. Set @<id>.detents to turn it.",
   "tags": ["switch", "detector", "knob", "detent", "alps", "sscm", "internal"],

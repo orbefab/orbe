@@ -6,7 +6,7 @@
 {
   "format": 14,
   "part": "dc-motor-rf300fa",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "DC motor, Mabuchi RF-300FA-12350",
   "summary": "24 mm brushed DC motor, 1.5 to 6 V, on full physics. Unloaded it runs 7200 rpm at 6 V. Switched on there, it peaks at 0.76 A. Reads rpm.",
   "tags": ["motor", "dc-motor", "brushed", "rf-300", "mabuchi", "actuator", "pwm", "rpm"],

@@ -2,7 +2,7 @@
 {
   "format": 14,
   "part": "led-5mm",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "title": "5 mm LED, red",
   "summary": "Round 5 mm through-hole LED, red and diffused, two leads on 2.54 mm. The longer lead is the anode.",
   "tags": ["led", "light", "indicator", "through-hole", "red"],

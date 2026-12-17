@@ -14,7 +14,7 @@
 {
   "format": 14,
   "part": "esp32s3-qfn56",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "title": "ESP32-S3, QFN-56",
   "summary": "Espressif ESP32-S3, a dual-core Xtensa LX7 microcontroller with Wi-Fi and Bluetooth LE, in a 7 x 7 mm QFN-56.",
   "tags": ["microcontroller", "esp32-s3", "qfn"],

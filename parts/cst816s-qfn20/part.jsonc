@@ -7,7 +7,7 @@
 {
   "format": 14,
   "part": "cst816s-qfn20",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "CST816S touch controller, QFN-20",
   "summary": "Hynitron CST816S capacitive touch controller in a 3 x 3 mm QFN-20, an I2C target at 0x15. IRQ pulses low on each touch; RST is active low.",
   "tags": ["touch", "touchscreen", "cst816", "cst816s", "i2c", "qfn"],

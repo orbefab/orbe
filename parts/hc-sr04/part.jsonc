@@ -5,7 +5,7 @@
 {
   "format": 14,
   "part": "hc-sr04",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "HC-SR04 ultrasonic distance sensor",
   "summary": "5 V ultrasonic rangefinder, 2–400 cm. Pulse TRIG high >=10 us; after 200 us, ECHO stays high for the round-trip time (38 ms past 4 m).",
   "tags": ["hc-sr04", "hcsr04", "ultrasonic", "sonar", "distance", "rangefinder", "sensor", "5v", "digital", "through-hole"],

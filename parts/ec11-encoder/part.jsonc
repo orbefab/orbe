@@ -6,7 +6,7 @@
 {
   "format": 14,
   "part": "ec11-encoder",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "EC11 rotary encoder contacts and shaft, 30 detents (internal)",
   "summary": "Unlisted contacts and shaft of an Alps EC11E15244G1-type encoder inside the KY-040 module. Set `detents` to turn the shaft; A and B close to C in 2-bit Gray code.",
   "tags": ["encoder", "rotary", "quadrature", "ec11", "internal"],
