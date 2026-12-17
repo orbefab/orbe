@@ -65,6 +65,14 @@
       "why": "While hardware SPI sends a burst, the L LED shows D13's idle level, and the real LED flickers with SCK."
     },
     {
+      "pins": [
+        "D11",
+        "D13"
+      ],
+      "what": "hardware SPI edges to a display",
+      "why": "A display on wires or resistors alone takes each burst as one record, its levels solved through the resistors and settled as if each line held 25 pF."
+    },
+    {
       "what": "upload auto-reset",
       "why": "On the real board the CH340G's DTR resets the chip through a capacitor for an upload, and the simulated board runs no upload."
     },
