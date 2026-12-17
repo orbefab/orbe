@@ -5,20 +5,23 @@
 //! A line is the record's net and every net it reaches through resistors, stopping at fixed
 //! supply and ground rails. It may hold only the sender's own pin, pins that take that record
 //! kind, and resistors, so a series resistor or a pull-up or pull-down is fine. On an SPI line,
-//! an LED fed through a resistor whose net holds nothing else, back to the sender's own supply
-//! or ground, reads nothing and is fine too, as the Nano's L LED on SCK is. Anything else on
-//! it, such as a capacitor, a transistor or another chip's pin, would miss the edges, and the
-//! first such record ends the run with `chip.link_unsupported`.
+//! an LED fed from the sender's pin through a resistor whose net holds nothing else, back to
+//! the sender's own supply or ground, reads nothing and is fine too, as the Nano's L LED on SCK
+//! is. Anything else on it, such as a capacitor, a transistor or another chip's pin, would
+//! miss the edges, and the first such record ends the run with `chip.link_unsupported`.
 //!
 //! An SPI target whose CS is on another net than the record's, such as a CS the firmware drives
 //! as a GPIO, takes the record while its CS reads low at the record's end, and not while it
 //! reads high. A CS between its VIL and VIH warns `chip.link_levels` and takes nothing.
 //!
 //! Each record that passes is then held to the levels it implies. The sender's high and low,
-//! from its output stage through the line's resistors to the rails as the solution holds them
-//! at the record's end, should each read as that level at every taker's input, within the
-//! input's rating. A level that fails warns `chip.link_levels`, which names the net, the level
-//! and the limit, and the run goes on. A taker that would not read a level as sent, past its
+//! from its output stage through the line's resistors and LED loads to the rails as the
+//! solution holds them at the record's end, should each read as that level at every taker's
+//! input, within the input's rating. On an SPI clock or data line the level a taker reads is
+//! the one the line reaches half a clock period after the other level, with [`LINE_FARADS`] at
+//! each taker, since the line must settle inside that half period for the taker to read it.
+//! A level that fails warns `chip.link_levels`, which names the net, the level and the limit,
+//! and the run goes on. A taker that would not read a level as sent, past its
 //! VIH or VIL, does not take the record, as the part ignores data it cannot read. Nor does a
 //! taker whose supply is below what it reads at, as an unpowered part reads nothing, and that
 //! warns nothing but its input rating. What it reads at is its model's own powered state:
@@ -46,7 +49,17 @@ use crate::mna::Solution;
 use crate::name::{Name, Ref};
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::newton::{Circuit, Side};
+use crate::semiconductor::junction::Shockley;
 use crate::watch::Levels;
+
+/// Farad, the most capacitance a record line's taker is taken to hold, for how fast the line
+/// settles. The engine models no pin, input or wire capacitance, so this is a bound, not a
+/// part's value: a CMOS logic input, its package pin and a breadboard wire to it come to a
+/// few pF up to some tens of pF, and the bound sits at the top of that. A line that settles
+/// inside half a clock period with it settles on any short wiring, and one that does not may
+/// not settle on the bench either, so a taker that would not reach its VIH or VIL by then does
+/// not take the record, and warns.
+pub(crate) const LINE_FARADS: f64 = 25e-12;
 
 /// Which signal an active line carries.
 #[derive(Clone, Copy)]
@@ -260,6 +273,7 @@ impl Routing {
                     at,
                     high: duty.duty > 0,
                     low: u64::from(duty.duty) < 1 << duty.resolution,
+                    clock_hz: None,
                 };
                 let nets = &self.lines[self.line(*net)][..];
                 self.check_levels(netlist, &sent, nets, landed, &mut checked);
@@ -325,6 +339,7 @@ impl Routing {
                     at,
                     high: false,
                     low: true,
+                    clock_hz: None,
                 };
                 let diagnostic = Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
                     pin: sent.pin_ref(netlist),
@@ -354,6 +369,10 @@ impl Routing {
         landed: Option<Landed<'_>>,
         checked: &mut Checked,
     ) -> Option<Diagnostic> {
+        let clock_hz = match &record.kind {
+            RecordKind::Spi { spi, .. } => Some(spi.clock_hz),
+            RecordKind::Pulses { .. } | RecordKind::Duty { .. } => None,
+        };
         let mut lane = |pin: &'static str, net: NetId, line: Line, through: bool| {
             self.check_line(
                 netlist,
@@ -366,6 +385,7 @@ impl Routing {
                     at,
                     high: true,
                     low: true,
+                    clock_hz: clock_hz.filter(|_| matches!(line, Line::SpiSclk | Line::SpiData)),
                 },
                 through,
                 landed,
@@ -568,7 +588,7 @@ impl Routing {
                 checked.refused.push(part);
             }
         };
-        let mut solved: Option<(Vec<f64>, Vec<f64>)> = None;
+        let mut solved: Option<(Solved, Solved)> = None;
         for &net in nets {
             for &(part, pin) in &self.net_pins[net.index()] {
                 if !self.takes(part, pin, sent.line) {
@@ -605,17 +625,38 @@ impl Routing {
                         }
                     };
                     (
-                        self.solve(netlist, nets, sent, drive(true), x),
-                        self.solve(netlist, nets, sent, drive(false), x),
+                        self.solve(netlist, nets, sent, output, drive(true), x),
+                        self.solve(netlist, nets, sent, output, drive(false), x),
                     )
                 });
                 let k = nets.binary_search(&net).expect("the net is on its line");
-                let (high, low) = (high[k] - gnd, low[k] - gnd);
+                let (dc_high, dc_low) = (high.volts[k] - gnd, low.volts[k] - gnd);
+                // What the line reaches half a clock period after the other level, through the
+                // stage that drives it.
+                let settle = |solved: &Solved| {
+                    let (Some(hz), Some(&ohm)) = (sent.clock_hz, solved.ohms.get(k)) else {
+                        return 1.0;
+                    };
+                    let half = 0.5 / f64::from(hz);
+                    1.0 - libm::exp(-half / (ohm * LINE_FARADS))
+                };
+                let (rise, fall) = (settle(high), settle(low));
+                let seen_high = if rise < 1.0 {
+                    dc_low + (dc_high - dc_low) * rise
+                } else {
+                    dc_high
+                };
+                let seen_low = if fall < 1.0 {
+                    dc_high - (dc_high - dc_low) * fall
+                } else {
+                    dc_low
+                };
+                let (high, low) = (dc_high, dc_low);
                 let (reads_high, reads_low) = (reads && sent.high, reads && sent.low);
                 let breaks = [
-                    (reads_high && high <= input.high * span).then_some((
+                    (reads_high && seen_high <= input.high * span).then_some((
                         LinkLevel::High,
-                        high,
+                        seen_high,
                         LinkLimit::Vih,
                         input.high * span,
                     )),
@@ -623,9 +664,9 @@ impl Routing {
                         .rail_margin
                         .filter(|&margin| sent.high && high > span + margin)
                         .map(|margin| (LinkLevel::High, high, LinkLimit::Max, span + margin)),
-                    (reads_low && low > input.low * span).then_some((
+                    (reads_low && seen_low > input.low * span).then_some((
                         LinkLevel::Low,
-                        low,
+                        seen_low,
                         LinkLimit::Vil,
                         input.low * span,
                     )),
@@ -658,15 +699,18 @@ impl Routing {
 
     /// The voltage of each of the line's `nets` while the sender's pin drives `drive`: a nodal
     /// solve of the line's resistors, with each resistor's far end on a fixed rail held where
-    /// `x` has it. Takers draw no current.
+    /// `x` has it, and on an SPI line each LED load `output` feeds, with its junction's own law
+    /// and series resistance. Takers draw no current. On a line whose record has a clock, each
+    /// net's resistance to the sources too, with each LED load left out, which only raises it.
     fn solve(
         &self,
         netlist: &Netlist,
         nets: &[NetId],
         sent: &Sent,
+        output: &Output,
         drive: Drive,
         x: &Solution,
-    ) -> Vec<f64> {
+    ) -> Solved {
         let n = nets.len();
         let mut g = vec![0.0; n * n];
         let mut b = vec![0.0; n];
@@ -704,8 +748,82 @@ impl Routing {
                 }
             }
         }
+        let ohms = if sent.clock_hz.is_some() {
+            (0..n)
+                .map(|k| {
+                    let mut g = g.clone();
+                    let mut unit = vec![0.0; n];
+                    unit[k] = 1.0;
+                    gauss(&mut g, &mut unit, n);
+                    unit[k]
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let branches = self.led_branches(netlist, sent, output, x);
+        if branches.is_empty() {
+            gauss(&mut g, &mut b, n);
+            return Solved { volts: b, ohms };
+        }
+        // Each LED load's resistor joins the pin's net to a net that holds only it and its LED,
+        // so the loads draw their current from the pin's net alone. The line is linear past
+        // them, so its voltages are those with no load, less its resistance from each net to
+        // the pin's net times what the loads draw, which the pin's own voltage sets.
+        let mut z = vec![0.0; n];
+        z[s] = 1.0;
+        let mut gz = g.clone();
+        gauss(&mut gz, &mut z, n);
         gauss(&mut g, &mut b, n);
-        b
+        let draw = |v: f64| {
+            branches.iter().fold((0.0, 0.0), |(i, di), branch| {
+                let (current, slope) = branch.draw(v);
+                (i + current, di + slope)
+            })
+        };
+        let rails = branches.iter().map(|branch| branch.rail);
+        let lo = rails.clone().fold(b[s], f64::min);
+        let hi = rails.fold(b[s], f64::max);
+        let pin = root(lo, hi, |v| {
+            let (current, slope) = draw(v);
+            (v - b[s] + z[s] * current, 1.0 + z[s] * slope)
+        });
+        let (current, _) = draw(pin);
+        let volts = (b.iter().zip(&z))
+            .map(|(&free, &ohm)| free - ohm * current)
+            .collect();
+        Solved { volts, ohms }
+    }
+
+    /// Each LED load on `sent`'s SPI line that `output` feeds, as [`Routing::lights`] admits it.
+    fn led_branches(
+        &self,
+        netlist: &Netlist,
+        sent: &Sent,
+        output: &Output,
+        x: &Solution,
+    ) -> Vec<LedBranch> {
+        if !matches!(sent.line, Line::SpiCs | Line::SpiSclk | Line::SpiData) {
+            return Vec::new();
+        }
+        (self.led_loads.iter())
+            .filter(|load| load.on(sent.net, [output.vcc, output.gnd]))
+            .map(|load| {
+                let Model::Led(led) = &netlist.part(load.led).model else {
+                    unreachable!("an LED load is an LED");
+                };
+                let Model::Resistor(resistor) = &netlist.part(load.resistor).model else {
+                    unreachable!("an LED load's resistor is a resistor");
+                };
+                LedBranch {
+                    law: led.law(),
+                    ohm: resistor.resistance.read(Side::Before, sent.at)
+                        + led.series_resistance.si.get(),
+                    forward: led.pins[1] == load.to,
+                    rail: x.voltage(load.to),
+                }
+            })
+            .collect()
     }
 
     fn taker(&self, part: PartId) -> Option<&Taker> {
@@ -817,6 +935,83 @@ pub(crate) fn led_loads(netlist: &Netlist) -> Vec<LedLoad> {
     loads
 }
 
+/// A line's voltage at each of its nets, and on a line with a clock each net's resistance to
+/// the line's sources.
+struct Solved {
+    volts: Vec<f64>,
+    /// Ohm, by net, or empty on a line with no clock.
+    ohms: Vec<f64>,
+}
+
+/// An LED load as the pin's net sees it: its resistor, then its LED to a rail.
+struct LedBranch {
+    law: Shockley,
+    /// Ohm, its resistor and its LED's series resistance.
+    ohm: f64,
+    /// Its anode is on the resistor's side, so it conducts while the pin's net is above `rail`.
+    forward: bool,
+    /// Volt, where its rail sits.
+    rail: f64,
+}
+
+impl LedBranch {
+    /// Ampere the branch draws from the pin's net at `v` volts, and its slope.
+    fn draw(&self, v: f64) -> (f64, f64) {
+        let across = if self.forward {
+            v - self.rail
+        } else {
+            self.rail - v
+        };
+        // The junction takes what the resistance leaves: `vj + i(vj) * ohm = across`.
+        let current = |vj: f64| {
+            let (id, gd, _, voltage) = self.law.evaluate(vj);
+            // Past the law's cap, its linear extension, as a solve stamps it.
+            (id + gd * (vj - voltage), gd)
+        };
+        let vj = root(across.min(0.0), across.max(0.0), |vj| {
+            let (i, gd) = current(vj);
+            (vj + i * self.ohm - across, 1.0 + gd * self.ohm)
+        });
+        let (i, gd) = current(vj);
+        let slope = gd / (1.0 + gd * self.ohm);
+        if self.forward {
+            (i, slope)
+        } else {
+            (-i, slope)
+        }
+    }
+}
+
+/// The root of `f`, which rises across `[lo, hi]` from at most 0 to at least 0, by Newton's
+/// steps kept inside the bracket, and halving where a step would leave it. `f` gives its value
+/// and its slope.
+fn root(mut lo: f64, mut hi: f64, f: impl Fn(f64) -> (f64, f64)) -> f64 {
+    let mut x = 0.5 * (lo + hi);
+    for _ in 0..200 {
+        let (y, slope) = f(x);
+        if y == 0.0 {
+            return x;
+        }
+        if y < 0.0 {
+            lo = x;
+        } else {
+            hi = x;
+        }
+        let step = x - y / slope;
+        let next = if slope > 0.0 && step > lo && step < hi {
+            step
+        } else {
+            0.5 * (lo + hi)
+        };
+        let tolerance = 1e-15 * x.abs().max(1.0);
+        if (next - x).abs() <= tolerance || hi - lo <= tolerance {
+            return next;
+        }
+        x = next;
+    }
+    x
+}
+
 /// One record line: who sent it, on which pin and net, and when it ended.
 struct Sent {
     sender: PartId,
@@ -829,6 +1024,9 @@ struct Sent {
     /// duty no low.
     high: bool,
     low: bool,
+    /// Hertz of an SPI record's clock on its clock and data lines, whose levels must settle
+    /// inside half its period.
+    clock_hz: Option<u32>,
 }
 
 impl Sent {
@@ -972,7 +1170,7 @@ fn lines(netlist: &Netlist, fixed_rails: &[bool]) -> (Vec<usize>, Vec<Vec<NetId>
 /// Solves `g · v = b` in place, `g` being `n` by `n` row-major, leaving `v` in `b`. A line's
 /// matrix is diagonally dominant with the sender's stage on its diagonal, so it pivots on the
 /// diagonal.
-fn gauss(g: &mut [f64], b: &mut [f64], n: usize) {
+pub(crate) fn gauss(g: &mut [f64], b: &mut [f64], n: usize) {
     for col in 0..n {
         let pivot = g[col * n + col];
         for row in col + 1..n {

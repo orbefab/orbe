@@ -556,6 +556,11 @@ pub struct Junction {
 impl Junction {
     pub const PINS: [&'static str; 2] = ["anode", "cathode"];
 
+    /// Its junction's law, without the series resistance.
+    pub(crate) fn law(&self) -> Shockley {
+        self.law
+    }
+
     /// `k*T/q` at 298.15 K, from the exact SI values of `k` and `q`.
     pub const VT: f64 = 1.380649e-23 * 298.15 / 1.602176634e-19;
 }

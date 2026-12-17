@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::active::route::{NetLines, led_loads};
+use crate::active::route::{LedLoad, NetLines, gauss, led_loads};
 use crate::active::{Chip, Core, Output, Supply};
 use crate::diagnostic::{Diagnostic, FirmwareRule, ValueRule};
 use crate::mna::Node;
@@ -28,6 +28,7 @@ use crate::netlist::json::{
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
 use crate::watch::{Signal, Watch};
+use crate::world::Param;
 use orbe_microchip::{
     Bridge, FuseBytes, HexRule, PACKAGE, PORT_PINS, Pad, Port, parse_hex, port_index,
 };
@@ -198,11 +199,13 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 /// `MISO`. Each target's `CS` is on the line of one port pin of its own, with nothing but
 /// targets' `CS` pins and resistors there, or is tied: on a fixed rail, or on a line of only
 /// targets' `CS` pins and resistors. A tied target takes the bytes no pin selects, framed by its
-/// own `CS` as each record's end reads it. Each target reads on the chip's own ground, and on
-/// the chip's own supply reads its highs and lows. A target on another supply, or behind a
-/// resistor, takes the records too, held to their levels at each record's end. Any other part
-/// on those lines, such as a capacitor, a part that reads the edges or another pin of the chip,
-/// keeps the edges.
+/// own `CS` as each record's end reads it. A `CS` with no path to a rail floats, so it is not
+/// tied. Each target reads on the chip's own ground, and on the chip's own supply reads its
+/// highs and lows. A target on another supply, or behind a resistor, takes the records too,
+/// held to their levels at each record's end. Any other part on those lines, such as a
+/// capacitor, a part that reads the edges or another pin of the chip, keeps the edges, and so
+/// does a line whose resistors or LED loads could break a rating at a level the records never
+/// put on it, as [`within_ratings`] says.
 pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
     let host = |chip: &Chip| matches!(chip.core, Core::Mcu(super::Mcu::Atmega328p(_)));
     if !actives.iter().any(host) {
@@ -290,7 +293,9 @@ fn record_bus(
         let output = &chip.outputs[output];
         (loads.iter()).any(|load| load.led == id && load.on(net, [output.vcc, output.gnd]))
     };
-    let only = |net: NetId, output: usize, lane: usize| {
+    // Every part on the line of `output`'s own pin, which an LED load hangs from.
+    let only = |output: usize, lane: usize| {
+        let net = net(output);
         on(net).into_iter().all(|pin| {
             pin == (part, PORT_PINS[output])
                 || target_pin(lane, pin)
@@ -298,9 +303,25 @@ fn record_bus(
                 || lights(net, output, pin)
         })
     };
-    if !only(net(sck), sck, 1) || !only(net(mosi), mosi, 2) {
+    if !only(sck, 1) || !only(mosi, 2) {
         return None;
     }
+    let Model::Chip(crate::netlist::Chip::Atmega328p(model)) = &netlist.part(part).model else {
+        return None;
+    };
+    let ratings = model.ratings.as_ref();
+    let volts = ratings.and_then(|r| r.supply_voltage.as_ref().map(|v| v.si.get()));
+    let pin_current = ratings.and_then(|r| r.pin_current.as_ref().map(|r| r.si.get()));
+    let rated = |output: usize| {
+        within_ratings(
+            netlist,
+            lines,
+            &loads,
+            &chip.outputs[output],
+            volts,
+            pin_current,
+        )
+    };
     let mut cs = Vec::new();
     let mut tied = false;
     for target in &targets {
@@ -318,7 +339,7 @@ fn record_bus(
         });
         let used = match select {
             Some(select) => {
-                if !only(bus.cs, select, 0) {
+                if !only(select, 0) {
                     return None;
                 }
                 if !cs.contains(&select) {
@@ -327,10 +348,17 @@ fn record_bus(
                 vec![sck, mosi, select]
             }
             None => {
+                // A resistor from the line to a rail holds it, and with none it floats.
+                let pulled = |(id, _): (PartId, usize)| {
+                    let Model::Resistor(r) = &netlist.part(id).model else {
+                        return false;
+                    };
+                    r.pins.iter().any(|&end| lines.fixed(end))
+                };
+                let pins = on(bus.cs);
                 let held = lines.fixed(bus.cs)
-                    || on(bus.cs)
-                        .into_iter()
-                        .all(|pin| target_pin(0, pin) || resistor(pin));
+                    || (pins.iter().all(|&pin| target_pin(0, pin) || resistor(pin))
+                        && pins.into_iter().any(pulled));
                 if !held {
                     return None;
                 }
@@ -338,11 +366,120 @@ fn record_bus(
                 vec![sck, mosi]
             }
         };
-        if !reads_levels(&chip.outputs, &used, target) {
+        if !reads_levels(&chip.outputs, &used, target) || !used.iter().all(|&k| rated(k)) {
             return None;
         }
     }
     Some((cs, tied))
+}
+
+/// Whether no rating on the line of `output`'s pin can break at either level the pin drives.
+/// A record leaves the line at the pin's idle level, so the run never solves the other level
+/// there and checks no rating on it, as it does for each edge. Every net of a line of
+/// resistors sits between the levels of its sources, so with the pin's supply and each rail
+/// at most `volts`, the chip's rated supply, a resistor carries at most `volts` across it, an
+/// LED load at most `volts` over its resistor and its LED's series resistance, and the pin at
+/// most `volts` over its weaker stage and the line's resistance to its rails with each LED
+/// load shorted. When one of those bounds passes a resistor's power or voltage rating, an
+/// LED's current or power rating, or its reverse voltage where the pin can reverse it, or the
+/// pin's current rating, or a world quantity drives a resistor on the line, or a resistor is a
+/// sounding drive, or a rating cannot be bounded with no rated supply, the line keeps its
+/// edges, where the run solves each level and checks every rating on it.
+fn within_ratings(
+    netlist: &Netlist,
+    lines: &NetLines,
+    loads: &[LedLoad],
+    output: &Output,
+    volts: Option<f64>,
+    pin_current: Option<f64>,
+) -> bool {
+    let line = lines.line(output.pin);
+    let n = line.len();
+    let index = |net: NetId| line.binary_search(&net).ok();
+    let mut g = vec![0.0; n * n];
+    let to_rail = |g: &mut [f64], i: usize, ohm: f64| g[i * n + i] += 1.0 / ohm;
+    let under = |bound: f64, rating: Option<&Rating>| {
+        rating.is_none_or(|rating| volts.is_some_and(|_| bound <= rating.si.get()))
+    };
+    let v = volts.unwrap_or(f64::INFINITY);
+    let across = |rating: Option<&Value>| rating.is_none_or(|max| v <= max.si.get());
+    for (_, part) in netlist.parts() {
+        let Model::Resistor(resistor) = &part.model else {
+            continue;
+        };
+        let [a, b] = resistor.pins.map(index);
+        if a.is_none() && b.is_none() {
+            continue;
+        }
+        let Param::Fixed(value) = &resistor.resistance else {
+            return false;
+        };
+        let ohm = value.si.get();
+        if !under(v * v / ohm, resistor.max_power.as_ref())
+            || !across(resistor.max_voltage.as_ref())
+            || resistor.operating.is_some()
+        {
+            return false;
+        }
+        match (a, b) {
+            (Some(a), Some(b)) => {
+                g[a * n + a] += 1.0 / ohm;
+                g[b * n + b] += 1.0 / ohm;
+                g[a * n + b] -= 1.0 / ohm;
+                g[b * n + a] -= 1.0 / ohm;
+            }
+            (Some(i), None) | (None, Some(i)) => to_rail(&mut g, i, ohm),
+            (None, None) => unreachable!("the resistor is on the line"),
+        }
+    }
+    for load in loads
+        .iter()
+        .filter(|load| load.on(output.pin, [output.vcc, output.gnd]))
+    {
+        let Model::Led(led) = &netlist.part(load.led).model else {
+            unreachable!("an LED load is an LED");
+        };
+        let Model::Resistor(resistor) = &netlist.part(load.resistor).model else {
+            unreachable!("an LED load's resistor is a resistor");
+        };
+        let Param::Fixed(value) = &resistor.resistance else {
+            return false;
+        };
+        let series = led.series_resistance.si.get();
+        let current = v / (value.si.get() + series);
+        // The pin can hold it reversed only when it conducts toward the rail the pin rises
+        // to, or away from the one it falls to.
+        let forward = led.pins[1] == load.to;
+        let reversed = (forward && load.to == output.vcc) || (!forward && load.to == output.gnd);
+        if !under(current, led.max_current.as_ref())
+            || !under(current * v, led.max_power.as_ref())
+            || (reversed && !across(led.reverse_voltage.as_ref()))
+        {
+            return false;
+        }
+        // Shorted, it is its series resistance from the net between to its rail.
+        let between = resistor.pins.into_iter().find(|&end| end != load.from);
+        if let Some(i) = between.and_then(index) {
+            to_rail(&mut g, i, series);
+        }
+    }
+    let Some(rating) = pin_current else {
+        return true;
+    };
+    if volts.is_none() {
+        return false;
+    }
+    // The line's resistance from the pin to its rails: a unit current into the pin's net, with
+    // a gigaohm on each net so a line with no path to a rail still solves.
+    for i in 0..n {
+        g[i * n + i] += 1e-9;
+    }
+    let mut r = vec![0.0; n];
+    let s = index(output.pin).expect("the pin's net is on its line");
+    r[s] = 1.0;
+    gauss(&mut g, &mut r, n);
+    let stage = output.high.resistance.min(output.low.resistance);
+    v / (stage + r[s]) <= rating
 }
 
 /// Whether `target` can take records from each of `outputs` on its own ground. On the chip's

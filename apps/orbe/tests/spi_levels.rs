@@ -28,7 +28,9 @@ fn project(scene: &str) -> tempfile::TempDir {
 }
 
 /// Once the panel on another supply kept every SPI byte on its edges, an analog solve for each,
-/// and the first frame stopped the step at 684 ms as stuck after two minutes.
+/// and the first frame stopped the step at 684 ms as stuck after two minutes. `CLK` sits on
+/// `D13`, whose L LED draws about 3 mA through 1 kohm, so its high is 4.68 V where `DIN`'s is
+/// 4.76 V. It once read 4.76 V on both, as the level check left the LED out.
 #[test]
 fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
     let block = common::repo().join("blocks/nano-lcd-st7789");
@@ -36,13 +38,15 @@ fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
     let five_volt = r#"["bb.b12", "bb.g20""#;
     assert!(scene.contains(five_volt), "the Block wires 5V to VCC");
     let dir = project(&scene.replace(five_volt, r#"["bb.b2", "bb.g20""#));
-    let over = |pin: &str| {
-        format!("expect diagnostics contains \"{pin} sees its high at 4.76 V, over the 3.59 V\"\n")
+    let over = |pin: &str, volts: &str| {
+        format!(
+            "expect diagnostics contains \"{pin} sees its high at {volts} V, over the 3.59 V\"\n"
+        )
     };
     let test = [
         "open\nstep 1500ms\nexpect @lcd.display.screen shows tests/hello.screen\n".to_string(),
-        over("(lcd.DIN) on #net.lcd__DIN"),
-        over("(lcd.CLK) on #net.lcd__CLK"),
+        over("(lcd.DIN) on #net.lcd__DIN", "4.76"),
+        over("(lcd.CLK) on #net.lcd__CLK", "4.68"),
     ]
     .concat();
     fs::write(dir.path().join("tests/hello.test"), test).unwrap();
