@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Rewrites the files generated from code: the viewer's protocol.ts from the viewer messages in
-# packages/session, and docs/engine/diagnostics.md from the Diagnostic variants in
+# Rewrites the files generated from code, the viewer's protocol.ts from the viewer messages in
+# packages/session and docs/engine/diagnostics.md from the Diagnostic variants in
 # packages/engine.
 set -euo pipefail
 cd "$(dirname "$0")/.."

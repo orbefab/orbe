@@ -529,7 +529,7 @@ fn listed(keys: &[&String]) -> String {
     }
 }
 
-/// The page: its hand-written opening, then one section per code, generated from the code's
+/// The page is its hand-written opening, then one section per code, generated from the code's
 /// variant and its sample. A section gives the code's severity and the `data` keys its sample
 /// writes, then the variant's doc comment.
 fn diagnostics_doc(opening: &str) -> String {
@@ -570,13 +570,14 @@ fn diagnostics_doc(opening: &str) -> String {
 fn diagnostics_doc_is_the_generated_one() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/engine/diagnostics.md");
-    let committed = std::fs::read_to_string(&path).unwrap();
+    let mut committed = std::fs::read_to_string(&path).unwrap();
     let at = committed
         .find(GENERATED)
         .expect("docs/engine/diagnostics.md has lost its generated line");
     let generated = diagnostics_doc(&committed[..at]);
     if std::env::var_os("ORBE_BLESS").is_some() {
         std::fs::write(&path, &generated).unwrap();
+        committed = std::fs::read_to_string(&path).unwrap();
     }
     assert!(
         committed == generated,
