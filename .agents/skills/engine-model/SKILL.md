@@ -77,15 +77,22 @@ scripts/run-hashes.sh > /tmp/hashes-branch
 diff -u "$base/run-hashes" /tmp/hashes-branch
 ```
 
-`scripts/main-baseline.sh` builds a commit once per machine and keeps its manifest, its release `orbe` and `orbe-run`, and each Block's `orbe test -v` output in `$base/orbe-test/`. Use it instead of building the base yourself, because a second build of main costs minutes and gigabytes, and the next check reuses the first.
+`scripts/main-baseline.sh` builds a commit once per machine and keeps its manifest, its release `orbe` and `orbe-run`, each Block's `orbe test -v` output in `$base/orbe-test/`, and each Block's netlist in `$base/netlists/`. Use it instead of building the base yourself, because a second build of main costs minutes and gigabytes, and the next check reuses the first.
 
-Every changed line is explained in the PR, because each line is a reading a user can see change. A refactor or a speed change should move none. A line that moves is an accuracy change, and the PR says which reading changed, by how much, and why the new one is closer to the sheet or to ngspice. A new example adds its own lines and changes no others.
+Compare every Block and the hard-case pack against the merge base with the compare tool, under the same condition. It names each verdict that changed and each reading's worst move, which a hash line does not. [docs/engine/README.md](../../../docs/engine/README.md#comparing-a-branch) says how it picks the base and what it passes on.
+
+```sh
+scripts/compare-runs.sh               # every Block and pack case, about ten minutes
+scripts/compare-runs.sh <name> ...    # only these Blocks or pack cases
+```
+
+Every changed line is explained in the PR, because each line is a result a maker can see change. A refactor moves no line. A simplification shows, with the compare tool in a release build, no verdict change and every held reading within the bar on every Block and the hard-case pack, and the same PR deletes the old model. A bug fix that changes results cites the datasheet, ngspice or a bench capture. A new example adds its own lines and changes no others.
 
 What a clean run does not prove.
 
 - Matching LEDs, pins and screens in `observations.json` does not prove the analog traces or the currents. Compare `traces/` and the ratings in `diagnostics.json` too.
 - The ngspice suite skips every example with a chip other than the 555, an `op_amp`, or `npn-blinker`, so a microcontroller, device chip or op-amp change has no analog reference there.
-- `scripts/run-hashes.sh` covers only the examples and Blocks that exist. A case none of them reaches moves no line, so add an example for it.
+- `scripts/run-hashes.sh` and `scripts/compare-runs.sh` cover only the examples, Blocks and pack cases that exist. A case none of the Blocks reaches joins the hard-case pack in its own PR, naming its source. `packages/engine/tests/pack/README.md` says how.
 - `orbe-device-check` proves only that a `model.rs` names nothing but `orbe-model` and `std`.
 
 ## Speed
