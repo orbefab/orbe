@@ -2,6 +2,7 @@
 //! note names a register it keeps without running, once per run. The checks are on for a host
 //! that asks, as a timeline does, and off for a bare core.
 
+use crate::common::runs::{MAIN, RETI, SEI, image, seen, step_until};
 use crate::common::{imm, in_io, ldi, lds, out, sbi, spin, sts};
 
 use orbe_mcu::{Fault, Mcu, Note, Unsupported};
@@ -579,6 +580,157 @@ fn moving_the_stack_pointer_is_not_the_store_that_is_noted() {
     let cpu = run(&words, 100);
     let noted = cpu.stack_overflow().expect("the push is noted");
     assert_eq!((noted.pc, noted.sp), (8, 0x00E0));
+}
+
+const SREG_IO: u16 = 0x3F;
+const TCCR0B_IO: u16 = 0x25;
+const TCNT0_IO: u16 = 0x26;
+const PORTB_IO: u16 = 0x05;
+const TIFR0: u16 = 0x0035;
+const TIMSK0: u16 = 0x006E;
+const TIMER0_OVF: usize = 0x20;
+const CLI: u16 = 0x94F8;
+
+fn pop(d: u16) -> u16 {
+    0x900F | (d << 4)
+}
+
+/// `st X, r`.
+fn st_x(r: u16) -> u16 {
+    0x920C | (r << 4)
+}
+
+/// avr-gcc's prologue for a frame that moves the stack pointer from `0x0110` to `0x00E0`,
+/// then a push into it. `SPH` goes first, and `SREG` comes back before `SPL`, so the `OUT` to
+/// `SREG` runs while the stack pointer reads `0x0010`.
+fn prologue() -> Vec<u16> {
+    vec![
+        ldi(16, 0x01),
+        out(16, SPH_IO),
+        ldi(16, 0x10),
+        out(16, SPL_IO),
+        ldi(28, 0xE0),
+        ldi(29, 0x00),
+        in_io(0, SREG_IO),
+        CLI,
+        out(29, SPH_IO),
+        out(0, SREG_IO),
+        out(28, SPL_IO),
+        push(16),
+        ldi(17, 1),
+        spin(),
+    ]
+}
+
+/// The word of the push in [`prologue`].
+const PROLOGUE_PUSH: u16 = 11;
+
+fn watched(load: &dyn Fn(&mut Cpu)) -> Cpu {
+    let mut cpu = Cpu::new();
+    cpu.watch_gaps();
+    load(&mut cpu);
+    cpu
+}
+
+/// A run and the same program stepped one instruction at a time note the same store, and every
+/// other state the host reads matches too.
+fn noted_alike(load: &dyn Fn(&mut Cpu), limit: u64, label: &str) -> Option<StackOverflow> {
+    let mut run = watched(load);
+    let mut stepped = watched(load);
+    run.run_until(limit);
+    step_until(&mut stepped, limit);
+    assert_eq!(run.stack_overflow(), stepped.stack_overflow(), "{label}");
+    assert_eq!(seen(&mut run), seen(&mut stepped), "{label}");
+    run.stack_overflow()
+}
+
+/// The `OUT` that restores `SREG` between `SPH` and `SPL` names its register, so it is not the
+/// store that is noted, in a run as in a stepped core. A run once took that `OUT` inside its
+/// free run and noted the push, while a stepped core noted the `OUT` with the passing value.
+#[test]
+fn an_avr_gcc_prologue_notes_the_push_in_a_run_as_in_a_stepped_core() {
+    let words = prologue();
+    let noted = noted_alike(&|cpu| cpu.load_words(&words), 100, "prologue");
+    assert_eq!(
+        noted,
+        Some(StackOverflow {
+            at: 11,
+            pc: PROLOGUE_PUSH,
+            sp: 0x00E0,
+        })
+    );
+}
+
+/// A pending interrupt makes a run step the `OUT` to `SREG` on the bus. With `I` clear the
+/// Timer0 overflow waits through the whole prologue, and the push is still the store noted.
+#[test]
+fn a_pending_interrupt_leaves_the_prologue_noting_the_push() {
+    let mut words = vec![
+        ldi(16, 0xFF),
+        out(16, TCNT0_IO),
+        ldi(16, 0x01),
+        out(16, TCCR0B_IO),
+    ];
+    words.extend(sts(16, TIMSK0));
+    words.extend(prologue());
+    let noted = noted_alike(&|cpu| cpu.load_words(&words), 100, "pending");
+    let head = 6;
+    assert_eq!(
+        noted.map(|n| (n.pc, n.sp)),
+        Some((head + PROLOGUE_PUSH, 0x00E0))
+    );
+    let mut cpu = watched(&|cpu| cpu.load_words(&words));
+    cpu.run_until(100);
+    assert_eq!(cpu.peek(TIFR0) & 1, 1, "the overflow waits");
+}
+
+/// With `I` set, a Timer0 overflow lands at each instruction of the prologue in turn. Whether
+/// it lands before the move, inside it, or after it, a run and a stepped core note the same
+/// store, and none notes the stack pointer the move passes through.
+#[test]
+fn an_interrupt_at_each_step_of_the_prologue_notes_alike() {
+    for start in 0xE0..=0xFF_u16 {
+        let mut main = vec![ldi(16, start), out(16, TCNT0_IO), ldi(16, 0x01)];
+        main.extend(sts(16, TIMSK0));
+        main.push(out(16, TCCR0B_IO));
+        main.push(SEI);
+        main.extend(prologue());
+        let words = image(&main, &[TIMER0_OVF], &[RETI]);
+        let noted = noted_alike(
+            &|cpu| cpu.load_words(&words),
+            400,
+            &format!("TCNT0 {start:#04x}"),
+        )
+        .expect("the push or the interrupt entry is noted");
+        assert!(noted.sp <= 0x00E0, "TCNT0 {start:#04x}: {noted:?}");
+        assert!(
+            usize::from(noted.pc) >= MAIN,
+            "TCNT0 {start:#04x}: {noted:?}"
+        );
+    }
+}
+
+/// A sketch whose stack fills RAM to `0x0100` exactly pushes its last byte there and leaves the
+/// stack pointer at `0x00FF`. Its stores to the registers under it, by address or through a
+/// pointer, are not pushes, so nothing is noted.
+#[test]
+fn a_stack_full_to_the_last_byte_of_ram_is_not_noted() {
+    let words = [
+        ldi(16, 0x01),
+        out(16, SPH_IO),
+        ldi(16, 0x00),
+        out(16, SPL_IO),
+        ldi(26, 0x25),
+        ldi(27, 0x00),
+        push(16),
+        out(16, PORTB_IO),
+        st_x(16),
+        pop(16),
+        ldi(17, 1),
+        spin(),
+    ];
+    let cpu = run(&words, 100);
+    assert_eq!((cpu.stack_overflow(), cpu.reg(17)), (None, 1));
 }
 
 /// §8.3: data memory ends at RAMEND, `0x08FF`. A load or store past it reaches no memory the

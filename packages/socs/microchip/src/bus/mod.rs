@@ -186,6 +186,15 @@ impl orbe_avr::Bus for Bus {
         self.store(core, addr, value, cycles);
     }
 
+    /// A push or a store through a pointer, which [`Self::stack_watched`] checks.
+    #[inline(always)]
+    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
+        if self.stack_watched(core, addr) {
+            self.stack_store(core);
+        }
+        self.store(core, addr, value, cycles);
+    }
+
     /// The core peeks only for an instruction it runs, so a peek of `PINx` is the firmware's
     /// read, as a load is.
     #[inline(always)]
@@ -232,7 +241,7 @@ impl orbe_avr::Bus for Bus {
     /// schedule.
     #[inline(always)]
     fn store_idle(&self, core: &Core, addr: u16, value: u8) -> bool {
-        if self.stack_watched(core, addr) {
+        if self.stack_near(core, addr) {
             return false;
         }
         if (SRAM_BASE..=RAMEND).contains(&addr)
@@ -987,9 +996,6 @@ impl Bus {
         if (SRAM_BASE..=RAMEND).contains(&addr) {
             self.sram[usize::from(addr - SRAM_BASE)] = value;
             return;
-        }
-        if self.stack_watched(core, addr) {
-            self.stack_store(core);
         }
         if addr <= 0x001F {
             core.set_reg(addr as u8, value);

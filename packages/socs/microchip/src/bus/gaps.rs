@@ -6,7 +6,6 @@
 use orbe_avr::Core;
 
 use super::{Bus, SRAM_BASE};
-use crate::chip::{SPH, SPL};
 use crate::gaps::{Gaps, Noted, Refusal, Refused, StackOverflow, Unmodeled};
 
 const EECR: u16 = 0x003F;
@@ -113,16 +112,24 @@ impl Bus {
         self.refuse(what, self.cycle, core.pc());
     }
 
-    /// A store under SRAM while the stack pointer sits there too, before any is noted: a push
-    /// that ran the stack out of RAM, or a store into a frame there. A store to `SPL` or `SPH`
-    /// is not one. avr-gcc moves the stack pointer `SPH` first, so between the two stores it
-    /// holds neither the old value nor the new.
+    /// A push or a store through a pointer at `addr`, under SRAM and at or above the stack
+    /// pointer, before any is noted. That is a push that ran the stack out of RAM, or a store
+    /// into a frame there. A store at an address its word names, `OUT`, `STS`, `SBI` or `CBI`, writes
+    /// the register on purpose and is not one. avr-gcc moves the stack pointer `SPH` first and
+    /// restores `SREG` before `SPL`, so that `OUT` runs while the stack pointer holds neither
+    /// the old value nor the new. A sketch whose stack is full to `0x0100` leaves the stack
+    /// pointer at `0x00FF`, and its stores to the registers under it are not pushes.
     #[inline(always)]
     pub(super) fn stack_watched(&self, core: &Core, addr: u16) -> bool {
+        addr < SRAM_BASE && core.sp() <= addr && self.gaps.on && self.gaps.stack_overflow.is_none()
+    }
+
+    /// A store at `addr` that [`Self::stack_watched`] names now or one push later, as the second
+    /// byte of a call's return address. A spin skip asks for both bytes before the call pushes.
+    #[inline(always)]
+    pub(super) fn stack_near(&self, core: &Core, addr: u16) -> bool {
         addr < SRAM_BASE
-            && addr != SPL
-            && addr != SPH
-            && core.sp() < SRAM_BASE
+            && core.sp().saturating_sub(1) <= addr
             && self.gaps.on
             && self.gaps.stack_overflow.is_none()
     }

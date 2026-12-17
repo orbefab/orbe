@@ -93,9 +93,9 @@ pub struct Noted {
     pub write: bool,
 }
 
-/// The first store under SRAM while the stack pointer sat there too, in the registers and I/O
-/// space below `0x0100`: the stack ran out of RAM, which the sketch's build leaves to the maker.
-/// The chip runs on, as it does, and the pushes overwrite the I/O registers.
+/// The first push, or store through a pointer, into a stack under SRAM, in the registers and
+/// I/O space below `0x0100`. The stack ran out of RAM, which the sketch's build leaves to the
+/// maker. The chip runs on, as it does, and the pushes overwrite the I/O registers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StackOverflow {
     /// The oscillator cycle from power-on.
